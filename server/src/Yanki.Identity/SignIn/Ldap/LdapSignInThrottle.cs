@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Yanki.Identity.SignIn.Ldap;
@@ -16,12 +17,13 @@ internal sealed class LdapSignInThrottle : IDisposable
     private readonly SignInRefusalAuditGate _refusals;
     private readonly TimeSpan _addressWindow;
 
-    public LdapSignInThrottle(IOptions<LdapSignInOptions> options, TimeProvider timeProvider)
+    public LdapSignInThrottle(IOptions<LdapSignInOptions> options, TimeProvider timeProvider, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(loggerFactory);
         LdapSignInOptions value = options.Value;
-        _refusals = new SignInRefusalAuditGate(timeProvider);
+        _refusals = new SignInRefusalAuditGate(timeProvider, loggerFactory.CreateLogger<SignInRefusalAuditGate>());
         _addressWindow = value.ClientAddressWindow;
 
         _perAddress = PartitionedRateLimiter.Create<string, string>(key => RateLimitPartition.GetSlidingWindowLimiter(

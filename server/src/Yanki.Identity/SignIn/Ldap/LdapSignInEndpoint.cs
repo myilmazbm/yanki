@@ -208,10 +208,34 @@ internal static partial class LdapSignInEndpoint
 
         if (result.Status == DirectoryCredentialStatus.Verified && result.User is { State: UserState.Active } user)
         {
-            IResult completed = await completer.CompleteAsync(context, user, SessionAuthMethod.LdapBind, serverSide);
+            // The row says succeeded before the session is issued: a session never exists while its row
+            // still counts as a failure. If issuing it fails, the row becomes an error that does not count
+            // (the password was right).
             await audit.UpdateAsync(
                 Entry(SignInAuditActions.LdapSucceeded, "succeeded", name, client, user.IdentitySourceId, user.UserId) with { Id = attempt },
                 serverSide);
+            IResult completed;
+            try
+            {
+                completed = await completer.CompleteAsync(context, user, SessionAuthMethod.LdapBind, serverSide);
+            }
+            catch (Exception ex)
+            {
+                LogCompleterFailed(logger, ex.GetType().Name);
+                try
+                {
+                    await audit.UpdateAsync(
+                        Entry(SignInAuditActions.LdapError, "completer_error", name, client, user.IdentitySourceId, user.UserId) with { Id = attempt },
+                        serverSide);
+                }
+                catch (DbException db)
+                {
+                    LogDatabaseUnavailable(logger, db.GetType().Name);
+                }
+
+                throw;
+            }
+
             LogSucceeded(logger, user.UserId);
             return completed;
         }
@@ -321,4 +345,7 @@ internal static partial class LdapSignInEndpoint
 
     [LoggerMessage(EventId = 2407, Level = LogLevel.Warning, Message = "LDAP sign-in could not reach SQL ({ExceptionType}).")]
     private static partial void LogDatabaseUnavailable(ILogger logger, string exceptionType);
+
+    [LoggerMessage(EventId = 2408, Level = LogLevel.Error, Message = "LDAP sign-in verified the credentials but the session could not be issued ({ExceptionType}).")]
+    private static partial void LogCompleterFailed(ILogger logger, string exceptionType);
 }
