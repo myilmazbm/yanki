@@ -1,6 +1,9 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Core.Sessions;
 
 namespace Yanki.Identity.Sessions;
 
@@ -11,6 +14,12 @@ namespace Yanki.Identity.Sessions;
 internal static class SessionsRegistration
 {
     /// <summary>
+    /// The realtime module's switch for development tokens. Read here, not through its options type,
+    /// because Identity does not reference Realtime; the host refuses the switch outside Development.
+    /// </summary>
+    internal const string AllowDevTokensKey = "Yanki:Realtime:AllowDevTokens";
+
+    /// <summary>
     /// Registers the real <c>ISessionAuthenticator</c> (a plain <c>AddSingleton</c>, which wins over the
     /// realtime module's fail-closed and development fallbacks), <c>ISessionIssuer</c>, <c>ISessionRevoker</c>,
     /// the <see cref="IdentityAuthenticationSchemes.Session"/> handler (never the default scheme), <see cref="ISignInCompleter"/>, the revocation poll
@@ -20,6 +29,54 @@ internal static class SessionsRegistration
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
+
+        services.AddOptions<SessionOptions>()
+            .Bind(configuration.GetSection(SessionOptions.SectionName))
+            .ValidateDataAnnotations()
+            .Validate(
+                static o => o.AbsoluteLifetimeDays >= o.SlidingLifetimeDays,
+                "Yanki:Identity:Sessions:AbsoluteLifetimeDays must not be shorter than SlidingLifetimeDays.")
+            .Validate(
+                static o => o.CacheTrustWindowMs >= 2 * o.EndPollIntervalMs,
+                "Yanki:Identity:Sessions:CacheTrustWindowMs must be at least twice EndPollIntervalMs.")
+            .Validate(
+                static o => o.EndPollOverlapMs >= 2 * o.EndPollIntervalMs,
+                "Yanki:Identity:Sessions:EndPollOverlapMs must be at least twice EndPollIntervalMs.")
+            .ValidateOnStart();
+
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<SqlSessionStore>();
+        services.TryAddSingleton<SessionCache>();
+        services.TryAddSingleton<SessionActivityQueue>();
+        services.TryAddSingleton<SessionEndDispatcher>();
+        services.TryAddSingleton<SessionCookieOrigins>();
+
+        // The development fallback is whatever the realtime module registered before this call
+        // (its dev-token authenticator); only when dev tokens are switched on.
+        ServiceDescriptor? previous = configuration.GetValue<bool>(AllowDevTokensKey)
+            ? services.LastOrDefault(static d => d.ServiceType == typeof(ISessionAuthenticator) && !d.IsKeyedService)
+            : null;
+        services.AddSingleton<ISessionAuthenticator>(sp => new SessionAuthenticator(
+            sp.GetRequiredService<SqlSessionStore>(),
+            sp.GetRequiredService<SessionCache>(),
+            sp.GetRequiredService<SessionActivityQueue>(),
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<SessionOptions>>(),
+            sp.GetRequiredService<TimeProvider>(),
+            previous is null ? null : CreateFallback(sp, previous)));
+
+        services.TryAddSingleton<ISessionIssuer, SessionIssuer>();
+        services.TryAddSingleton<ISessionRevoker, SessionRevoker>();
+        services.TryAddSingleton<ISignInCompleter, SignInCompleter>();
+
+        services.AddSingleton<SessionEndPoller>();
+        services.AddHostedService(static sp => sp.GetRequiredService<SessionEndPoller>());
+        services.AddSingleton<SessionActivityWriter>();
+        services.AddHostedService(static sp => sp.GetRequiredService<SessionActivityWriter>());
+        services.AddSingleton<SessionSweeper>();
+        services.AddHostedService(static sp => sp.GetRequiredService<SessionSweeper>());
+
+        new AuthenticationBuilder(services)
+            .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(IdentityAuthenticationSchemes.Session, displayName: null, configureOptions: null);
     }
 
     /// <summary>
@@ -28,5 +85,11 @@ internal static class SessionsRegistration
     public static void MapEndpoints(RouteGroupBuilder group)
     {
         ArgumentNullException.ThrowIfNull(group);
+        SessionEndpoints.Map(group);
     }
+
+    private static ISessionAuthenticator CreateFallback(IServiceProvider services, ServiceDescriptor descriptor) =>
+        (ISessionAuthenticator)(descriptor.ImplementationInstance
+            ?? descriptor.ImplementationFactory?.Invoke(services)
+            ?? ActivatorUtilities.CreateInstance(services, descriptor.ImplementationType!));
 }

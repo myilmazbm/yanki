@@ -3,7 +3,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Yanki.Core.Diagnostics;
 using Yanki.Core.Sessions;
 using Yanki.IntegrationTests.Data;
-using Yanki.Realtime.Sessions;
 using Yanki.Server;
 using Yanki.Server.Diagnostics;
 using Yanki.Server.Hosting;
@@ -39,8 +38,9 @@ public sealed class HostCompositionTests : IDisposable
     [Fact]
     public async Task Production_node_without_an_authenticator_composes_like_serve()
     {
-        // Before M1 there is no real ISessionAuthenticator. With dev tokens off a production node
-        // must still build and map /ws (every Hello is then refused), not fail at startup.
+        // With dev tokens off a production node must build and map /ws, not fail at startup, and its
+        // authenticator is the real one of the sessions area (m1-sessions), never the realtime
+        // module's fail-closed or development fallback.
         var arguments = new HostStartupArguments(
             ConfigFile: null,
             Roles: null,
@@ -69,7 +69,7 @@ public sealed class HostCompositionTests : IDisposable
         YankiHostFactory.ConfigureApplication(app);
         Modules.MapModules(app);
 
-        Assert.IsType<FailClosedSessionAuthenticator>(app.Services.GetRequiredService<ISessionAuthenticator>());
+        Assert.IsType<Yanki.Identity.Sessions.SessionAuthenticator>(app.Services.GetRequiredService<ISessionAuthenticator>());
     }
 
     [RequiresSqlServerFact]
