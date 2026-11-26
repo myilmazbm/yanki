@@ -172,8 +172,8 @@ WS yolu M1'de, Origin `Hello`'da ve aramadan önce · K8 giriş adı küçük ha
 - **Süresi dolan giriş devirlerinin süpürülmesi** — m1-oidc: `ISignInHandoffStore.PurgeExpiredAsync`'i zamanlar.
 - **Oturuma göre bağlantı araması** — m1-sessions: `RealtimeSessionConnectionCloser`'ın tam taramasını kayıttaki bir
   indeksle değiştirmek isterse o dosyayı alır; çerçeve, kapatma kodu ve el sıkışma kaydı değişmez.
-- **`Yanki:Server:PublicUrl` artık kullanılıyor** — lider: `docs/configuration.md` onu hâlâ "ayrılmış, henüz kullanılmıyor"
-  diye anlatıyor ve `Yanki:Identity:KeyRing:ProtectionDescriptor`'ı listelemiyor; o belge bu paketin değil.
+- **Grup tanımlayıcısının gerçek etki alanında doğrulanması** — lider (laboratuvar): merge sonrası `SID=<grup>` ile
+  `yanki doctor keyring`; testler şifreleme yolunu yalnız `LOCAL=user` ile sınar.
 
 ## Loglama
 
