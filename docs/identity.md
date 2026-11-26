@@ -222,7 +222,7 @@ Komut satırı (`yanki.exe`, düğümün kendisinde; yalnız yükseltilmiş yere
 
 | Komut | Ne zaman | Ne yapar |
 |---|---|---|
-| `yanki identity-source add --file <yol\|-> --data-dir <dizin>` | ilk kurulum: henüz org_admin yokken | `POST /api/v1/admin/identity-sources` gövdesiyle aynı belgeyi aynı kod yolundan (`IdentitySourceAdmin.CreateAsync`) yazar: aynı doğrulama, aynı sır koruması, aynı audit eylemi (`identity_source.create`, `via = "cli"` ve işletmecinin SID'i). Belge ve sır hiçbir çıktıya, loga veya audit'e girmez. Yalnız `add` vardır; sonraki değişiklikler admin API'siyledir |
+| `yanki identity-source add --file <yol\|-> --data-dir <dizin>` | ilk kurulum: henüz org_admin yokken | `POST /api/v1/admin/identity-sources` gövdesiyle aynı belgeyi aynı kod yolundan (`IdentitySourceAdmin.CreateAsync`) yazar: aynı doğrulama, aynı sır koruması, aynı audit eylemi (`identity_source.create`, `via = "cli"` ve işletmecinin SID'i). `config` ve sır hiçbir çıktıya, loga veya audit'e girmez; audit belgeden yalnız `kind`/`name`/`homeDomain`/`enabled` taşır. Yalnız `add` vardır; sonraki değişiklikler admin API'siyledir |
 | `yanki admin grant\|revoke <upn> --data-dir <dizin>` | acil durum (K9) | `users.is_org_admin_granted` bayrağını yazar; audit `user.org_admin.grant/ungrant`, `via = "cli"` |
 
 Oturum istemeyen uçların hepsi bilerek öyledir: sağlık ve ping uçları kimliksiz yoklama içindir, `/ws` kimliği `Hello`'da
