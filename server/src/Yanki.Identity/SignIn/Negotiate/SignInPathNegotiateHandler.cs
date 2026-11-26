@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Text.Encodings.Web;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Negotiate;
 using Microsoft.AspNetCore.Http;
@@ -20,11 +21,13 @@ namespace Yanki.Identity.SignIn.Negotiate;
 /// until the sessions scheme exists) and a challenge is a bare 401, so no other endpoint ever answers
 /// with <c>WWW-Authenticate: Negotiate</c>.
 /// <para>
-/// On the sign-in path, before a token reaches SSPI: a client address that has used up its failures
-/// (<see cref="NegotiateSignInThrottle"/>) gets 429, and with NTLM off (K5) a token that is not
-/// Kerberos (<see cref="NegotiateToken"/>) gets the endpoint's refusal. Neither reaches SSPI, so neither
-/// makes a domain controller check a password. A handshake that fails inside SSPI uses up one failure
-/// of the address. Each of these writes its audit row here (the endpoint never sees them).
+/// On the sign-in path, before a token reaches SSPI: with NTLM off (K5) a token that is not Kerberos
+/// (<see cref="NegotiateToken"/>) gets the endpoint's refusal, and a client address that already has
+/// its maximum of legs inside SSPI or has used up its failures (<see cref="NegotiateSignInThrottle"/>)
+/// gets 429. None of these reaches SSPI, so none makes a domain controller check a password. A
+/// handshake that fails inside SSPI uses up one failure of the address. Each of these writes its audit
+/// row here (the endpoint never sees them); the refusals before SSPI are counted
+/// (<see cref="SignInRefusalAuditGate"/>).
 /// </para>
 /// </summary>
 internal sealed partial class SignInPathNegotiateHandler(
@@ -40,6 +43,15 @@ internal sealed partial class SignInPathNegotiateHandler(
 
     /// <summary>Partition prefix of the address refusals in the refusal count.</summary>
     private const string AddressPartition = "negotiate:address:";
+
+    /// <summary>Partition prefix of the in-flight refusals in the refusal count.</summary>
+    private const string ConcurrencyPartition = "negotiate:in_flight:";
+
+    /// <summary>Partition prefix of the NTLM tokens refused before SSPI in the refusal count.</summary>
+    private const string NtlmPartition = "negotiate:ntlm:";
+
+    /// <summary>Partition prefix of the unreadable tokens refused before SSPI in the refusal count.</summary>
+    private const string UnrecognizedPartition = "negotiate:unrecognized:";
 
     private readonly ILogger _log = loggerFactory.CreateLogger<SignInPathNegotiateHandler>();
 
@@ -64,32 +76,24 @@ internal sealed partial class SignInPathNegotiateHandler(
         // The framework ignores the header over HTTP/2 and HTTP/3 (the endpoint asks for HTTP/1.1).
         bool http1 = !HttpProtocol.IsHttp2(Request.Protocol) && !HttpProtocol.IsHttp3(Request.Protocol);
         string addressKey = SignInClient.Key(SignInClient.Address(Context));
+        RateLimitLease? inFlight = null;
         if (carriesToken && http1)
         {
-            if (throttle.IsBlocked(addressKey))
-            {
-                if (throttle.CountRefusal(AddressPartition + addressKey) is { } count)
-                {
-                    await AuditAsync(new SignInAuditEntry(
-                        SignInAuditActions.NegotiateRefused,
-                        "address_rate_limited",
-                        SignInClient.Address(Context),
-                        Refusals: count.Refusals,
-                        PreviousWindowRefusals: count.PreviousWindowRefusals));
-                }
-
-                LogRateLimited(_log);
-                await SignInResponses.TooManyAttempts(Context, throttle.Window).ExecuteAsync(Context);
-                return true;
-            }
-
+            // Refused before SSPI: no domain controller checks anything, so this does not use up the
+            // address's failures (a few clients that fall back to NTLM must not block Kerberos for
+            // everyone behind their address). Its rows are counted like rate-limit refusals, since such a
+            // token costs nothing to send.
             if (!settings.AllowNtlm && ClassifyToken() is not NegotiateTokenKind.Kerberos and var kind)
             {
-                throttle.RecordFailure(addressKey);
-                await AuditAsync(kind == NegotiateTokenKind.Ntlm
-                    ? new SignInAuditEntry(SignInAuditActions.NegotiateRefused, "ntlm_not_allowed", SignInClient.Address(Context), Method: SessionAuthMethod.Ntlm)
-                    : new SignInAuditEntry(SignInAuditActions.NegotiateFailed, "unrecognized_token", SignInClient.Address(Context)));
-                if (kind == NegotiateTokenKind.Ntlm)
+                bool ntlm = kind == NegotiateTokenKind.Ntlm;
+                if (throttle.CountRefusal((ntlm ? NtlmPartition : UnrecognizedPartition) + addressKey) is { } count)
+                {
+                    await AuditAsync(ntlm
+                        ? new SignInAuditEntry(SignInAuditActions.NegotiateRefused, "ntlm_not_allowed", SignInClient.Address(Context), Method: SessionAuthMethod.Ntlm, Refusals: count.Refusals, PreviousWindowRefusals: count.PreviousWindowRefusals)
+                        : new SignInAuditEntry(SignInAuditActions.NegotiateFailed, "unrecognized_token", SignInClient.Address(Context), Refusals: count.Refusals, PreviousWindowRefusals: count.PreviousWindowRefusals));
+                }
+
+                if (ntlm)
                 {
                     NegotiateSignInEndpoint.LogNtlmRefused(_log);
                 }
@@ -101,33 +105,83 @@ internal sealed partial class SignInPathNegotiateHandler(
                 await SignInResponses.Refused.ExecuteAsync(Context);
                 return true;
             }
-        }
 
-        bool handled;
-        try
-        {
-            handled = await base.HandleRequestAsync();
-        }
-        catch
-        {
-            if (carriesToken)
+            // A failure is only known once its leg returns from SSPI. The lease is taken before the
+            // failure check and released only after the failure is recorded, so every leg that enters
+            // SSPI has seen the failures of all legs that left before it.
+            inFlight = throttle.EnterHandshake(addressKey);
+            if (!inFlight.IsAcquired)
             {
-                throttle.RecordFailure(addressKey);
-                await AuditFailureAsync(SignInAuditActions.NegotiateError, "handshake_error");
+                inFlight.Dispose();
+                await RefuseRateLimitedAsync("address_concurrency_limited", ConcurrencyPartition + addressKey, TimeSpan.FromSeconds(1));
+                return true;
             }
 
-            throw;
+            if (throttle.IsBlocked(addressKey))
+            {
+                inFlight.Dispose();
+                await RefuseRateLimitedAsync("address_rate_limited", AddressPartition + addressKey, throttle.Window);
+                return true;
+            }
         }
 
-        // The handler answered by itself: either the next leg of a multi-leg handshake (401 with a
-        // token in WWW-Authenticate) or a failed one (400, or 401 with a bare challenge).
-        if (handled && carriesToken && !IsContinuation(Response))
+        try
+        {
+            bool handled;
+            try
+            {
+                handled = await base.HandleRequestAsync();
+            }
+            catch
+            {
+                if (carriesToken)
+                {
+                    RecordFailure();
+                    await AuditFailureAsync(SignInAuditActions.NegotiateError, "handshake_error");
+                }
+
+                throw;
+            }
+
+            // The handler answered by itself: either the next leg of a multi-leg handshake (401 with a
+            // token in WWW-Authenticate) or a failed one (400, or 401 with a bare challenge).
+            if (handled && carriesToken && !IsContinuation(Response))
+            {
+                RecordFailure();
+                await AuditFailureAsync(SignInAuditActions.NegotiateFailed, "handshake_failed");
+            }
+
+            return handled;
+        }
+        finally
+        {
+            inFlight?.Dispose();
+        }
+
+        void RecordFailure()
         {
             throttle.RecordFailure(addressKey);
-            await AuditFailureAsync(SignInAuditActions.NegotiateFailed, "handshake_failed");
+
+            // Recorded: the next leg may enter (the audit write below need not hold the slot).
+            inFlight?.Dispose();
+            inFlight = null;
+        }
+    }
+
+    private async Task RefuseRateLimitedAsync(string outcome, string partition, TimeSpan retryAfter)
+    {
+        if (throttle.CountRefusal(partition) is { } count)
+        {
+            await AuditAsync(new SignInAuditEntry(
+                SignInAuditActions.NegotiateRefused,
+                outcome,
+                SignInClient.Address(Context),
+                Refusals: count.Refusals,
+                PreviousWindowRefusals: count.PreviousWindowRefusals));
         }
 
-        return handled;
+        LogRateLimited(_log, outcome);
+        await SignInResponses.TooManyAttempts(Context, retryAfter).ExecuteAsync(Context);
     }
 
     /// <summary>The kind of the <c>Authorization: Negotiate</c> token, read the way the framework reads the header.</summary>
@@ -202,6 +256,6 @@ internal sealed partial class SignInPathNegotiateHandler(
     [LoggerMessage(EventId = 2422, Level = LogLevel.Warning, Message = "Negotiate handshake failure could not be audited ({ExceptionType}).")]
     private static partial void LogAuditUnavailable(ILogger logger, string exceptionType);
 
-    [LoggerMessage(EventId = 2423, Level = LogLevel.Warning, Message = "Negotiate sign-in refused: address_rate_limited.")]
-    private static partial void LogRateLimited(ILogger logger);
+    [LoggerMessage(EventId = 2423, Level = LogLevel.Warning, Message = "Negotiate sign-in refused: {Outcome}.")]
+    private static partial void LogRateLimited(ILogger logger, string outcome);
 }

@@ -40,7 +40,10 @@ internal static class NegotiateSignInRegistration
                 static o => o.MaxFailuresPerClientAddress >= 1,
                 $"{IdentityConfigurationSections.Negotiate}:{nameof(NegotiateSignInOptions.MaxFailuresPerClientAddress)} must be at least 1.")
             .Validate(
-                static o => o.ClientAddressWindow >= TimeSpan.FromSeconds(1) && o.ClientAddressWindow <= TimeSpan.FromDays(1),
+                static o => o.MaxConcurrentHandshakesPerClientAddress is >= 1 and <= 100,
+                $"{IdentityConfigurationSections.Negotiate}:{nameof(NegotiateSignInOptions.MaxConcurrentHandshakesPerClientAddress)} must be between 1 and 100.")
+            .Validate(
+                static o => o.ClientAddressWindow >=TimeSpan.FromSeconds(1) && o.ClientAddressWindow <= TimeSpan.FromDays(1),
                 $"{IdentityConfigurationSections.Negotiate}:{nameof(NegotiateSignInOptions.ClientAddressWindow)} must be between 00:00:01 and 1.00:00:00.")
             .ValidateOnStart();
 

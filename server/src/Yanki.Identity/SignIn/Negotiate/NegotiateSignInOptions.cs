@@ -17,12 +17,22 @@ public sealed class NegotiateSignInOptions
     public bool AllowNtlm { get; set; }
 
     /// <summary>
-    /// Failed handshakes (and refused NTLM tokens) one client address may cause inside
+    /// Handshakes that failed inside SSPI one client address may cause inside
     /// <see cref="ClientAddressWindow"/>, on one node, before its tokens are no longer passed to SSPI (429).
     /// A failed NTLM handshake is a wrong password at the domain controller, so with
-    /// <see cref="AllowNtlm"/> on this is what bounds password guessing and lockouts through this endpoint.
+    /// <see cref="AllowNtlm"/> on this (with <see cref="MaxConcurrentHandshakesPerClientAddress"/>) is what
+    /// bounds password guessing and lockouts through this endpoint. Tokens refused before SSPI (NTLM while
+    /// it is off) do not use it up: they never reach a domain controller.
     /// </summary>
     public int MaxFailuresPerClientAddress { get; set; } = 10;
+
+    /// <summary>
+    /// Handshake legs of one client address inside SSPI at the same time, on one node; one more gets 429
+    /// at once. A failure is only known once its leg returns, so without this many legs sent together
+    /// would all pass the failure limit: at most <see cref="MaxFailuresPerClientAddress"/> plus this
+    /// many less one fail inside SSPI per window.
+    /// </summary>
+    public int MaxConcurrentHandshakesPerClientAddress { get; set; } = 4;
 
     /// <summary>Sliding window of <see cref="MaxFailuresPerClientAddress"/>.</summary>
     public TimeSpan ClientAddressWindow { get; set; } = TimeSpan.FromMinutes(5);
