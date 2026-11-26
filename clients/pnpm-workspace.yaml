@@ -1,6 +1,7 @@
 packages:
   - 'packages/*'
   - 'apps/*'
+  - 'tools/*'
 
 # pnpm >=10 blocks lifecycle scripts unless allow-listed here
 allowBuilds:

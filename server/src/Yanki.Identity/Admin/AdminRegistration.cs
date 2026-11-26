@@ -25,6 +25,9 @@ internal static class AdminRegistration
 
         // Scoped: the config handlers belong to other areas, which may register them scoped.
         services.AddScoped<IdentitySourceAdmin>();
+        services.AddScoped(static services => new IdentitySourceBootstrap(
+            services.GetRequiredService<IdentitySourceAdmin>(),
+            services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>()));
         services.AddSingleton<SessionAdmin>();
         services.AddSingleton<OrgAdminGrants>();
     }

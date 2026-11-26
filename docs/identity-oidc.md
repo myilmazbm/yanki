@@ -164,17 +164,19 @@ yollarıyla aynı `sign_in.` ad alanındadır (`docs/identity.md` "Audit eylemle
    `https://<PublicUrl>/api/v1/auth/oidc/callback`, sır üretilir ve admin API ile `clientSecret` olarak bir kez girilir.
 2. Uygulama grubuna bir "Web API" ve `openid` izni; istemci kimliği `aud` olarak döner.
 3. Talep kuralı: AD'den `objectGUID` değerini değişmez bir özel talep olarak (ör. `objectguid`) id token'a koyar.
-   Değer GUID'in **metin** biçimi olmalıdır: dizin alanı `users.external_id`'ye `objectGUID`'i `D` biçiminde, küçük harfle
-   yazar ve `FindByExternalIdAsync` AD kaynağında yalnız `Guid.TryParse`'ın okuduğu metin biçimlerini (`D`, `N`, `B`, `P`,
-   büyük/küçük harf fark etmez) kabul eder. ADFS'in varsayılanı olan base64 (`objectGUID`'in 16 baytı) **tanınmaz**: her
-   kullanıcı `refused:UnknownUser` ile reddedilir. Talep kuralı değeri GUID metnine çevirmelidir.
+   İki biçim de kabul edilir (`OidcExternalId`, `OidcTokenService` talebi dizine vermeden önce çevirir): GUID **metni**
+   (`Guid.TryParse`'ın okuduğu `D`, `N`, `B`, `P` biçimleri, büyük/küçük harf fark etmez) olduğu gibi geçer; ADFS'in
+   varsayılanı olan **base64** (tam 16 bayt, AD'nin bayt sırasıyla, yani `Guid(byte[])` düzeni) GUID metnine (`D`, küçük
+   harf) çevrilir. Başka her değer değişmeden geçer ve dizin onu tanımaz: `refused:UnknownUser`. Dizin alanı
+   `users.external_id`'ye `objectGUID`'i `D` biçiminde yazar. Testler: `OidcExternalIdTests` (metin, base64, 15/17 bayt
+   ve base64 olmayan değerler). **Gerçek ADFS ile doğrulanmadı** (laboratuvarda ADFS yok, K2; L22).
 4. `issuer` olarak metadata'daki değer (genellikle `https://<adfs>/adfs`) girilir.
 
 ## Laboratuvarda doğrulanacaklar (ADFS bulunduğunda)
 
 - Gerçek ADFS metadata'sı: `issuer`'ın birebir eşleşmesi, `token_endpoint_auth_methods_supported`, `jwks_uri`.
-- `objectGUID` talebinin GUID metni olarak gelmesi (yukarıda, madde 3): bir kullanıcıyla giriş, audit `sign_in.oidc|success`;
-  base64 gelirse `refused:UnknownUser`. Base64'ü de kabul etmek bir eşleme ayarı veya çözümleyici değişikliğidir (karar gerekir).
+- `objectGUID` talebinin iki biçimi (yukarıda, madde 3): talep kuralı GUID metni verirken ve ADFS'in varsayılan base64'üyle
+  birer kullanıcı girişi, ikisinde de audit `sign_in.oidc|success`.
 - Tarayıcıyla tam giriş: `__Host-yanki_oidc_*` çerezinin ADFS dönüşünde gelmesi (`SameSite=Lax`, üst düzey GET).
 - ADFS imza sertifikası dönüşümünde (`Update-AdfsCertificate`) girişin kesintisiz sürmesi.
 - Yerel istemcinin sistem tarayıcısından `yanki://` dönüşü (M4/M6).

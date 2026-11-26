@@ -158,7 +158,9 @@ internal sealed partial class IdentitySourceAdmin
                 AdminAudit.IdentitySourceCreate,
                 AdminAudit.TargetIdentitySource,
                 id,
-                new { kind = request.Kind.ToString(), name = request.Name, homeDomain = request.HomeDomain, enabled = request.Enabled },
+                actor.ViaCommandLine
+                    ? (object)new { kind = request.Kind.ToString(), name = request.Name, homeDomain = request.HomeDomain, enabled = request.Enabled, via = "cli", operatorSid = actor.OperatorSid }
+                    : new { kind = request.Kind.ToString(), name = request.Name, homeDomain = request.HomeDomain, enabled = request.Enabled },
                 cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);

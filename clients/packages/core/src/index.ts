@@ -25,6 +25,21 @@ export type {
   WsClientState,
 } from './ws/types.js';
 
+// HTTP sign-in, session and sign-out
+export { createAuthClient, DEFAULT_SESSION_KEY, SESSION_DELIVERY_HEADER } from './auth/client.js';
+export type { AuthClient, AuthClientOptions } from './auth/client.js';
+export { isYankiAuthError, YankiAuthError } from './auth/errors.js';
+export type { YankiAuthErrorInit, YankiAuthErrorReason } from './auth/errors.js';
+export type { HttpFetch, HttpRequestInitLike, HttpResponseLike } from './auth/http.js';
+export type {
+  CurrentSessionResponse,
+  LdapSignInRequest,
+  ProblemDetails,
+  SessionDelivery,
+  SignedInSession,
+  SignInResponse,
+} from './auth/types.js';
+
 // Transport seam
 export {
   defaultWebSocketFactory,

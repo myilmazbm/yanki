@@ -176,14 +176,9 @@ WS yolu M1'de, Origin `Hello`'da ve aramadan önce · K8 giriş adı küçük ha
 - **Plandan sapma, audit aynı işlemde değil** — oturum iptali ve elle sync'te audit satırı değişiklikten sonra yazılır
   (`docs/admin-api.md` "Plandan sapma"); kuralı tutmak `ISessionRevoker`/`IDirectorySyncTrigger` sözleşmesinin audit kaydını
   alması demektir (Core sözleşme değişikliği, lider kararı).
-- **`docs/m1-plan.md` §4 "en çok yoklama aralığı kadar"** — yalnız yoklamalar başarılıyken doğrudur; yoklama başarısızken üst
-  sınır `CacheTrustWindowMs` (1 sn) (`docs/identity-sessions.md`). Plan metni lider tarafından düzeltilmeli.
 - **Örtük UPN ile açık UPN iki ayrı LDAP sayacı** — bilinen sınır, sayılarla `docs/identity-signin.md` "Açık noktalar"da.
-- **Hız sınırı redlerinin audit'i** — pencere sonu kuyruğu, düğüm yerel sayaç, taşmada ret başına yazım: belgelenmiş sapma
-  (`docs/identity-signin.md`), lider kabulü bekler.
-- **Core yorumu** — `ISessionAuthenticator` uzaktan "GET, HEAD, OPTIONS" der; uygulama OPTIONS'ı da denetler (daha sıkı).
-- **OpenAPI şema adları** — `IdentitySourceResponse.config` için şema `JsonElement` adını taşır ve iki enum'un açıklaması
-  "Stored as tinyint" der (Core domain yorumları); host'un OpenAPI dönüştürücüsü olmadan (host dosyası) değiştirilemez.
+- **Hız sınırı redlerinin audit'i** — pencere başına 1., 10., 100., … ret yazılır, sayaç düğüm yereldir: belgelenmiş sapma
+  (`docs/identity-signin.md`), kabul edilmiş istisna olarak `docs/m1-plan.md`'de.
 - **Grup tanımlayıcısının gerçek etki alanında doğrulanması** — laboratuvar listesinde (L20).
 
 ## Loglama
@@ -222,6 +217,13 @@ Düğümün eşlediği her HTTP ucu (M1 sonu). "Oturum": `RequireSession()` (pol
 | GET | `/api/v1/admin/users/{userId}/sessions` | org_admin | evet | Authz `SessionsRead` |
 | DELETE | `/api/v1/admin/users/{userId}/sessions` | org_admin | evet | Authz `SessionsRevoke` |
 | DELETE | `/api/v1/admin/sessions/{sessionId}` | org_admin | evet | Authz `SessionsRevoke` |
+
+Komut satırı (`yanki.exe`, düğümün kendisinde; yalnız yükseltilmiş yerel yönetici, HTTP'den geçmez):
+
+| Komut | Ne zaman | Ne yapar |
+|---|---|---|
+| `yanki identity-source add --file <yol\|-> --data-dir <dizin>` | ilk kurulum: henüz org_admin yokken | `POST /api/v1/admin/identity-sources` gövdesiyle aynı belgeyi aynı kod yolundan (`IdentitySourceAdmin.CreateAsync`) yazar: aynı doğrulama, aynı sır koruması, aynı audit eylemi (`identity_source.create`, `via = "cli"` ve işletmecinin SID'i). `config` ve sır hiçbir çıktıya, loga veya audit'e girmez; audit belgeden yalnız `kind`/`name`/`homeDomain`/`enabled` taşır. Yalnız `add` vardır; sonraki değişiklikler admin API'siyledir |
+| `yanki admin grant\|revoke <upn> --data-dir <dizin>` | acil durum (K9) | `users.is_org_admin_granted` bayrağını yazar; audit `user.org_admin.grant/ungrant`, `via = "cli"` |
 
 Oturum istemeyen uçların hepsi bilerek öyledir: sağlık ve ping uçları kimliksiz yoklama içindir, `/ws` kimliği `Hello`'da
 doğrular, giriş uçları oturumu verir. Durum değiştiren ama oturumsuz tek uçlar giriş uçlarıdır; hepsi kendi hız sınırını
@@ -303,7 +305,7 @@ sütunundadır. Giriş satırlarının hepsi `sign_in.` ad alanındadır.
 | `sign_in.oidc` (sonuç `data.outcome`'ta) | m1-oidc | `identity_source` / kaynak kimliği |
 | `sign_in.oidc_redeem` | m1-oidc | `identity_source` / kaynak kimliği |
 | `directory.sync` (sync raporu) | m1-directory | `identity_source` / kaynak kimliği |
-| `identity_source.create/update/delete/sync` | m1-admin | `identity_source` / kaynak kimliği |
+| `identity_source.create/update/delete/sync` | m1-admin (`create` ayrıca CLI: `data.via = "cli"`) | `identity_source` / kaynak kimliği |
 | `session.revoke`, `user.sessions.revoke` | m1-admin | `session` / `user` |
 | `user.org_admin.grant/ungrant` | m1-admin (CLI) | `user` / kullanıcı kimliği |
 

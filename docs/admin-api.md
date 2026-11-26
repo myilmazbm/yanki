@@ -1,7 +1,7 @@
 # Yankı kimlik yönetimi API'si ve yetkilendirme (M1)
 
 Bu belge `m1-admin` paketinin parçalarını anlatır: tek yetki karar noktası `IAuthz`, `/api/v1/admin` altındaki kimlik
-kaynağı ve oturum uçları, acil durum CLI'ı `yanki admin` ve OpenAPI belgesi. Genel bakış: `docs/identity.md`; kararlar:
+kaynağı ve oturum uçları, acil durum CLI'ı `yanki admin`, ilk kaynağın CLI'ı `yanki identity-source add` ve OpenAPI belgesi. Genel bakış: `docs/identity.md`; kararlar:
 `docs/m1-plan.md` §2 (özellikle K6, K8, K9). Yönetim arayüzü M3'tedir; M1 yalnız REST ve CLI verir.
 
 ## Yetkilendirme (`IAuthz`)
@@ -78,7 +78,7 @@ Her uç oturumsuz isteğe 401, yetkisiz isteğe 403 döner. Tür ve kimlik yönt
   `target_id` = kaynak/oturum/kullanıcı kimliği, `ip_address` = isteğin istemci adresi (forwarded headers sonrası). `data`
   yalnız kimlikleri, sayıları ve kaynak adı/etki alanı gibi operatör değerlerini taşır; `config`, sır, UPN veya kişi adı yazılmaz.
 - Eylem adları: `identity_source.create|update|delete|sync`, `session.revoke`, `user.sessions.revoke`,
-  `user.org_admin.grant|ungrant`.
+  `user.org_admin.grant|ungrant`. CLI'dan gelen satırın `data`'sı ayrıca `"via":"cli"` ve `"operatorSid"` taşır.
 - Kimlik kaynağı yazmaları kendi `SqlTransaction`'ında yapılır. İptal ve sync tetikleme değişikliğini başka bir alanın Core
   sözleşmesi (`ISessionRevoker`, `IDirectorySyncTrigger`) kendi deyiminde/işleminde yapar ve commit eder; admin API audit
   satırını sözleşme döndükten hemen sonra yazar (değişiklikten sonra audit). Ayrıntı ve gerekçe aşağıda.
@@ -128,6 +128,30 @@ yanki admin revoke <upn>    # 'grant' ile verileni kaldır
 - Değişiklik ve audit satırı (`actor_id = null`, `data = {"via":"cli","operatorSid":"S-1-5-..."}`; hesap adı değil SID)
   aynı işlemdedir. Yetki yeni doğrulanan oturumlarda geçerlidir; kaldırma `Authz`'ın veritabanı denetimi sayesinde hemen
   etkilidir.
+
+## `yanki identity-source add` (ilk kaynak)
+
+```
+yanki identity-source add --file <yol | -> --data-dir <DataDir>
+```
+
+- Yeni kurulumda admin API'sini kullanacak org_admin yoktur (org_admin bir kullanıcıdır, kullanıcı bir kaynaktan gelir);
+  ilk kaynak bu komutla, SQL yazmadan eklenir. Yalnız `add` vardır; sonraki her değişiklik admin API'siyledir.
+- Belge `POST /api/v1/admin/identity-sources` gövdesinin aynısıdır (`-` standart girdiden okur, en çok 64 KiB). Dosya da
+  standart girdi de konsol kod sayfasından bağımsız **UTF-8** okunur (BOM'a uyulur); Windows PowerShell 5.1 borudan ASCII
+  gönderdiği için orada önce `$OutputEncoding = [Text.UTF8Encoding]::new($false)` gerekir, yoksa Türkçe karakterli bir
+  belge `--file <yol>` ile verilir (`docs/operations.md` 11.3). HTTP
+  API'sinin JSON seçenekleriyle okunur ve **aynı koddan** geçer (`IdentitySourceBootstrap` → `IdentitySourceAdmin.CreateAsync`):
+  aynı doğrulama, türün işleyicisiyle aynı sır koruması (anahtar halkası), aynı ad çakışması kuralı, aynı audit eylemi
+  `identity_source.create` (`actor_id = null`, `data` ayrıca `"via":"cli","operatorSid":"S-1-5-..."`), değişiklik ve satır
+  aynı işlemde.
+- Yalnız **yükseltilmiş yerel yönetici** (`yanki admin` ile aynı denetim). Sır içeren bir belge için komutu çalıştıran hesap
+  düğümün anahtar halkasını kullanabilmelidir (`LOCAL=machine`: o makinede yönetici; `SID=<grup>`: grubun üyesi); ilk AD
+  kaynağı servis kimliğiyle bağlandığından genellikle sır taşımaz.
+- Çıkış kodları: 0 eklendi; 1 reddedildi (yetki yok, okunamayan/boş/büyük belge, geçersiz belge, ad çakışması). Hata
+  iletileri admin API'sinin alan hatalarıdır; belge, sır ve JSON ayrıştırma iletisi yazdırılmaz (yalnız konumu).
+- Çalışan düğüm yeni kaynağı ayrıca bir şey yapmadan alır: zamanlayıcısı her `SchedulerInterval`'de (1 dk) etkin AD
+  kaynaklarını okur, raporu olmayan kaynak hemen sıraya girer. Ölçülen bekleme `docs/operations.md` 11.3'tedir.
 
 ## OpenAPI
 

@@ -128,7 +128,7 @@ jobs:
           git branch -f buf-base "$BUF_BASE"
           pnpm --filter @yanki/protocol exec buf breaking ../../../api/proto --against '../../../.git#branch=buf-base,subdir=api/proto'
 
-      - name: Generate protocol code
+      - name: Generate protocol code and OpenAPI types
         run: pnpm gen
 
       # The generated TypeScript is committed. If regenerating changes it, or produces a file
@@ -138,8 +138,8 @@ jobs:
       - name: Check generated code is up to date
         working-directory: .
         run: |
-          git add --intent-to-add clients/packages/protocol/src/gen
-          git diff --exit-code --text -- clients/packages/protocol/src/gen
+          git add --intent-to-add clients/packages/protocol/src/gen clients/packages/core/src/auth/gen
+          git diff --exit-code --text -- clients/packages/protocol/src/gen clients/packages/core/src/auth/gen
 
       - name: Typecheck
         run: pnpm typecheck

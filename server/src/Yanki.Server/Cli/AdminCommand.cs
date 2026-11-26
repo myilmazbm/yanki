@@ -124,7 +124,7 @@ internal static class AdminCommand
     }
 
     /// <summary>The SID (never the name) of the account running the command, for the audit row.</summary>
-    private static string? OperatorSid()
+    internal static string? OperatorSid()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -136,7 +136,7 @@ internal static class AdminCommand
     }
 
     /// <summary>True for a member of BUILTIN\Administrators running elevated (a filtered UAC token is refused).</summary>
-    private static bool IsElevatedLocalAdministrator()
+    internal static bool IsElevatedLocalAdministrator()
     {
         if (!OperatingSystem.IsWindows())
         {

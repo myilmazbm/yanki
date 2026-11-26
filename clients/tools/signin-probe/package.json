@@ -1,0 +1,29 @@
+{
+  "name": "@yanki/signin-probe",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Lab tool: signs in to a real node over the LDAP form, connects the @yanki/core WebSocket client and reports Welcome and how the server ends the session. Not a product.",
+  "bin": {
+    "yanki-signin-probe": "./dist/signin-probe.mjs"
+  },
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/signin-probe.mjs --log-level=warning",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@yanki/core": "workspace:*",
+    "@yanki/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "@yanki/config": "workspace:*",
+    "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11"
+  }
+}
