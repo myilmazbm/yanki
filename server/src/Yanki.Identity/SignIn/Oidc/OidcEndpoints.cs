@@ -2,8 +2,10 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -57,8 +59,8 @@ internal static class OidcEndpoints
     }
 
     private static async Task<IResult> ListSourcesAsync(
-        OidcAvailability availability,
-        OidcSourceStore store,
+        [FromServices] OidcAvailability availability,
+        [FromServices] OidcSourceStore store,
         CancellationToken cancellationToken)
     {
         if (await availability.GetProblemAsync(cancellationToken) is not null)
@@ -73,19 +75,19 @@ internal static class OidcEndpoints
     private static async Task<IResult> StartAsync(
         Guid sourceId,
         HttpContext context,
-        OidcAvailability availability,
-        OidcSourceStore store,
-        OidcTokenService tokens,
-        OidcStateProtector protector,
-        IOptions<OidcOptions> options,
-        TimeProvider timeProvider,
-        ILogger<OidcAvailability> logger,
+        [FromServices] OidcAvailability availability,
+        [FromServices] OidcSourceStore store,
+        [FromServices] OidcTokenService tokens,
+        [FromServices] OidcStateProtector protector,
+        [FromServices] IOptions<OidcOptions> options,
+        [FromServices] TimeProvider timeProvider,
+        [FromServices] ILogger<OidcAvailability> logger,
         CancellationToken cancellationToken)
     {
         NoStore(context);
         if (await availability.GetProblemAsync(cancellationToken) is { } problem)
         {
-            OidcLog.Disabled(logger, problem);
+            LogDisabled(availability, logger, problem);
             return Unavailable();
         }
 
@@ -168,26 +170,29 @@ internal static class OidcEndpoints
 
     private static async Task<IResult> CallbackAsync(
         HttpContext context,
-        OidcAvailability availability,
-        OidcSourceStore store,
-        OidcTokenService tokens,
-        OidcStateProtector protector,
-        OidcStateReplayGuard replayGuard,
-        ISecretProtector secrets,
-        IDirectoryUserResolver users,
-        ISignInHandoffStore handoffs,
-        ISignInCompleter completer,
-        IOptions<OidcOptions> options,
-        TimeProvider timeProvider,
-        ILogger<OidcAvailability> logger,
+        [FromServices] OidcAvailability availability,
+        [FromServices] OidcSourceStore store,
+        [FromServices] OidcTokenService tokens,
+        [FromServices] OidcStateProtector protector,
+        [FromServices] OidcStateReplayGuard replayGuard,
+        [FromServices] ISecretProtector secrets,
+        [FromServices] ISignInHandoffStore handoffs,
+        [FromServices] IOptions<OidcOptions> options,
+        [FromServices] TimeProvider timeProvider,
+        [FromServices] ILogger<OidcAvailability> logger,
         CancellationToken cancellationToken)
     {
         NoStore(context);
         if (await availability.GetProblemAsync(cancellationToken) is { } problem)
         {
-            OidcLog.Disabled(logger, problem);
+            LogDisabled(availability, logger, problem);
             return Unavailable();
         }
+
+        // Resolved only once the area is known to be available: before the directory and sessions areas
+        // are registered they do not exist, and the gate above has already answered 503.
+        IDirectoryUserResolver users = context.RequestServices.GetRequiredService<IDirectoryUserResolver>();
+        ISignInCompleter completer = context.RequestServices.GetRequiredService<ISignInCompleter>();
 
         IQueryCollection query = context.Request.Query;
         if (protector.TryUnprotect(Single(query, "state")) is not { } state)
@@ -279,14 +284,12 @@ internal static class OidcEndpoints
     }
 
     private static async Task<IResult> RedeemAsync(
-        OidcRedeemRequest? request,
+        [FromBody] OidcRedeemRequest? request,
         HttpContext context,
-        OidcAvailability availability,
-        OidcSourceStore store,
-        IDirectoryUserResolver users,
-        ISignInHandoffStore handoffs,
-        ISignInCompleter completer,
-        ILogger<OidcAvailability> logger,
+        [FromServices] OidcAvailability availability,
+        [FromServices] OidcSourceStore store,
+        [FromServices] ISignInHandoffStore handoffs,
+        [FromServices] ILogger<OidcAvailability> logger,
         CancellationToken cancellationToken)
     {
         NoStore(context);
@@ -294,6 +297,9 @@ internal static class OidcEndpoints
         {
             return Unavailable();
         }
+
+        IDirectoryUserResolver users = context.RequestServices.GetRequiredService<IDirectoryUserResolver>();
+        ISignInCompleter completer = context.RequestServices.GetRequiredService<ISignInCompleter>();
 
         if (request?.Code is not { Length: > 0 and <= 128 } code || !IsCodeVerifier(request.CodeVerifier))
         {
@@ -333,6 +339,20 @@ internal static class OidcEndpoints
             context.Connection.RemoteIpAddress, cancellationToken);
         OidcLog.Redeemed(logger, user.UserId);
         return await completer.CompleteAsync(context, user, redemption.AuthMethod, cancellationToken);
+    }
+
+    // The configuration reason is logged once at startup; only the key ring refusal, which appears at
+    // run time, is worth a warning per request.
+    private static void LogDisabled(OidcAvailability availability, ILogger logger, string problem)
+    {
+        if (ReferenceEquals(problem, availability.StaticProblem))
+        {
+            OidcLog.RefusedWhileDisabled(logger, problem);
+        }
+        else
+        {
+            OidcLog.Disabled(logger, problem);
+        }
     }
 
     private static IResult Unavailable() =>

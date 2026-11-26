@@ -1,0 +1,177 @@
+# Yankı kimlik modülü — OIDC girişi (m1-oidc)
+
+> **Durum: gerçek bir ADFS'e karşı doğrulanmadı.** Laboratuvarda ADFS yok (karar K2). Kod, test projesindeki süreç içi
+> sahte OpenID sağlayıcısına (`FakeOpenIdProvider`) karşı yazıldı ve sınandı; ADFS'in gerçek talepleri, uç nokta
+> davranışları ve anahtar dönüşümü ilk gerçek kurulumda doğrulanmalıdır (aşağıda "Laboratuvarda doğrulanacaklar").
+
+Genel bakış ve sözleşmeler: `docs/identity.md`. Kararlar: `docs/m1-plan.md` §2 (K3, K6), güvenlik noktaları §4 "OIDC".
+Kod: `server/src/Yanki.Identity/SignIn/Oidc/`.
+
+## Model (K3)
+
+Yankı sunucusu **bağlı taraftır** (relying party): sağlayıcıda tek bir gizli istemci (confidential client) kaydı,
+yetkilendirme kodu akışı + PKCE S256, `state` ve `nonce` sunucuda üretilir ve doğrulanır, token doğrulaması tek yerdedir.
+
+- **Tarayıcı**: `start` → sağlayıcı → `callback` → oturum çerezi (`ISignInCompleter`) ve kendi `return_path`'ine 303.
+- **Yerel istemci** (masaüstü/mobil, sistem tarayıcısıyla): `start`'a kendi `redirect_uri`'sini, PKCE S256
+  `code_challenge`'ını ve isteğe bağlı kendi `state`'ini verir. `callback` tarayıcıya oturum vermez; istemcinin
+  `redirect_uri`'sine tek kullanımlık, kısa ömürlü bir **devir kodu** ile döner. İstemci kodu ve kendi `code_verifier`'ını
+  `redeem`'e gönderip oturumu alır. Kod `ISignInHandoffStore`'dadır (SQL), yani herhangi bir düğümde kullanılabilir;
+  istemcinin challenge'ına bağlıdır ve ilk denemede (sonucu ne olursa olsun) tükenir.
+
+```
+istemci ──GET start──► Yankı ──302──► sağlayıcı /authorize ──302──► Yankı callback
+                                                                    ├─ tarayıcı: çerez + 303 return_path
+                                                                    └─ yerel:   302 redirect_uri?code=<devir>&state=<istemcinin>
+yerel istemci ──POST redeem {code, codeVerifier}──► Yankı ──► oturum (gövdede)
+```
+
+## Uçlar (`/api/v1/auth/oidc`)
+
+| Uç | Ne yapar |
+|---|---|
+| `GET sources` | Etkin OIDC kaynaklarının `id` ve `name`'i (giriş sayfası için). |
+| `GET {sourceId}/start` | Akışı başlatır. Tarayıcı: isteğe bağlı `return_path` (yalnız yerel yol: `/` ile başlar, `//` veya `/\` değil). Yerel istemci: `redirect_uri` (yapılandırmadakiyle **birebir**), `code_challenge` (43 karakter), `code_challenge_method=S256`, isteğe bağlı `state` (≤256 görünür ASCII). Geçersiz istek 400, çerez yazılmaz. |
+| `GET callback` | Sağlayıcıya kayıtlı yönlendirme URI'si. Tüm ret nedenleri istemciye tek tip yanıt verir (tarayıcı 400, yerel istemci `error=access_denied`). |
+| `POST redeem` | `{ "code": "...", "codeVerifier": "..." }` → oturum. Her ret 400 ve aynı ileti. |
+
+Uçlar şimdilik OpenAPI belgesinden hariçtir (`ExcludeFromDescription`); bkz. "Açık noktalar".
+
+Bütün yanıtlarda `Cache-Control: no-store` ve `Referrer-Policy: no-referrer` vardır. Yönlendirmeler, çerçevenin hedef
+URL'yi Information seviyesinde loglayan `RedirectResult`'ı yerine log yazmayan kendi sonucuyla yapılır (URL'ler
+korunan `state`, `nonce` ve devir kodunu taşır).
+
+## Yapılandırma
+
+### Kaynak (`identity_sources`, `kind = Oidc`, `config` JSON)
+
+`OidcSourceConfigHandler` (`IIdentitySourceConfigHandler`) admin API'sinden gelen nesneyi doğrular:
+
+| Alan | Zorunlu | Açıklama |
+|---|---|---|
+| `issuer` | evet | Sağlayıcının metadata'daki `issuer` değeri, birebir (ör. `https://adfs.corp.example/adfs`); yalnız https. |
+| `metadataAddress` | hayır | Varsayılan `issuer + /.well-known/openid-configuration`; yalnız https. |
+| `clientId` | evet | Yankı'nın sağlayıcıdaki gizli istemci kimliği; beklenen `aud`. |
+| `clientSecret` | ilk yazımda | **Yalnız yazılır.** `ISecretProtector` ile korunup `clientSecretProtected` (`dp1:` blob) olarak saklanır; okumada yalnız `clientSecretSet: true` döner. Güncellemede gönderilmezse saklı olan korunur. |
+| `scopes` | hayır | Varsayılan `["openid"]`; `openid` her zaman eklenir. |
+| `userIdClaim` | evet | Kullanıcıyı eşleyen **değişmez** talep (ör. ADFS'te `objectGUID`'den üretilen özel talep). `email`, `upn`, `unique_name`, `preferred_username`, ad talepleri ve bunların WS-Fed URI'leri reddedilir. |
+| `directorySourceId` | evet | Bu sağlayıcının kullanıcılarının sync edildiği dizin kaynağı (AD). |
+| `allowedAlgorithms` | hayır | Varsayılan `["RS256"]`; yalnız RS/PS/ES ailesi. `none` ve `HS*` asla. |
+
+Bilinmeyen alan hatadır. Okunan nesne olduğu gibi geri gönderilebilir (`clientSecretSet` yok sayılır).
+
+### Düğüm (`Yanki:Identity:Oidc`, `OidcOptions`)
+
+| Ayar | Varsayılan | Sınır |
+|---|---|---|
+| `StateLifetime` | 10 dk | 1–30 dk |
+| `HandoffLifetime` | 60 sn | 5 sn – `ISignInHandoffStore.MaxLifetime` (5 dk) |
+| `ClockSkew` | 1 dk | 0–5 dk |
+| `MetadataRefreshInterval` | 1 sa | ≥ 1 dk |
+| `MinimumForcedRefreshInterval` | 1 dk | 0 – `MetadataRefreshInterval` |
+| `BackchannelTimeout` | 10 sn | 0–1 dk |
+| `HandoffPurgeInterval` | 5 dk | ≥ 10 sn |
+| `NativeRedirectUris` | boş (yerel giriş kapalı) | özel şema (`yanki://auth/oidc`), https veya loopback http; parça yok |
+| `BrowserReturnPath` | `/` | yerel yol |
+
+Sınır dışı değerle düğüm açılmaz (`ValidateOnStart`).
+
+Sağlayıcıya verilen yönlendirme URI'si **her zaman** `Yanki:Server:PublicUrl` + `/api/v1/auth/oidc/callback`'tir, isteğin
+`Host` başlığından türetilmez. ADFS'te tam olarak bu değer kayıtlı olmalıdır.
+
+## Ne zaman kapalıdır
+
+`state` ve korelasyon verisi tarayıcı üzerinden, kümenin paylaşılan Data Protection anahtar halkasıyla korunarak taşınır
+(amaç `Yanki.Identity.Oidc.State.v1`); böylece bir düğümde başlayan giriş başka bir düğümde biter. Halka kullanılamıyorsa
+çerçeve düğüme yerel bir halkaya düşer ve giriş yalnız iki ayak aynı düğüme düştüğünde çalışır, diğerlerinde sessizce
+bozulurdu. Bu yüzden OIDC girişi şu durumlarda **hiç açılmaz**: uçlar 503 döner, neden açılışta Warning olarak loglanır ve
+`yanki doctor oidc` söyler (etkin OIDC kaynağı varsa Error, yoksa Warning):
+
+- Development dışında `Yanki:Identity:KeyRing:ProtectionDescriptor` ayarlı değil, ya da DPAPI-NG yok (Windows dışı);
+- korumalı halkada şifresiz bir anahtar var (halka reddedilmiş; dakikada en çok bir kez yoklanır);
+- `Yanki:Server:PublicUrl` mutlak bir https adresi değil (Development'ta ve `AllowInsecureHttp` ile http de olur);
+- dizin (`IDirectoryUserResolver`) veya oturum (`ISignInCompleter`) alanı kayıtlı değil.
+
+## Doğrulama zinciri (callback)
+
+1. `state` bu kümenin bu amaçla koruduğu bir değer mi (değilse 400, audit yok — kimin olduğu bilinmiyor).
+2. Korelasyon çerezi silinir (ne olursa olsun harcanır). `state` süresi geçmiş mi; çerez (`__Host-yanki_oidc_<id>`,
+   `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`) var ve özeti `state`'tekiyle eşleşiyor mu; bu `state` bu düğümde daha
+   önce işlendi mi.
+3. Sağlayıcı hata döndürmedi ve kod var; kaynak etkin; istemci sırrı çözülebiliyor.
+4. Kod, PKCE doğrulayıcısı ve aynı yönlendirme URI'siyle token ucunda kullanılır (`client_secret_basic`; metadata yalnız
+   `client_secret_post` derse o).
+5. Metadata'nın `issuer`'ı yapılandırılanla birebir aynı, uçlar https, anahtar kümesi boş değil.
+6. `id_token`: imza yalnız `allowedAlgorithms` ve metadata'daki anahtarlarla; `iss`; `aud`; birden çok `aud` varsa `azp`
+   zorunlu, `azp` varsa bizim istemcimiz; `exp` zorunlu, `exp`/`nbf` `ClockSkew` payıyla, düğümün `TimeProvider`'ıyla.
+   Bilinmeyen anahtar veya geçersiz imzada metadata bir kez zorla yeniden çekilir (anahtar dönüşümü,
+   `MinimumForcedRefreshInterval` ile sınırlı) ve bir kez daha denenir.
+7. `nonce` bu girişinki (sabit zamanlı karşılaştırma).
+8. `userIdClaim` değeri (≤256) ile `IDirectoryUserResolver.FindByExternalIdAsync(directorySourceId, değer)`. Bulunamayan
+   kullanıcı **reddedilir, oluşturulmaz**; etkin olmayan kullanıcı reddedilir.
+9. Audit satırı (`auth.oidc.sign_in`, `success` veya `refused:<neden>`), sonra çerez veya devir kodu.
+
+`redeem` kullanıcıyı kodun bağlı olduğu `users` satırının `(identity_source_id, external_id)`'si ile dizinden **yeniden**
+çözer: callback ile redeem arasında devre dışı bırakılan kullanıcı oturum almaz. Audit: `auth.oidc.redeem`.
+
+Süresi dolan devir kodlarını `OidcHandoffPurgeService` `HandoffPurgeInterval`'da bir siler (`docs/identity.md` "Açık
+noktalar" maddesi).
+
+## Güvenlik noktaları (§4 "OIDC") ve onları sabitleyen testler
+
+Testler `server/tests/Yanki.IntegrationTests/Identity/SignIn/Oidc/` (sahte sağlayıcıyla, LocalDB) ve
+`server/tests/Yanki.UnitTests/Identity/SignIn/Oidc/` altındadır. Her kural için kodu bozan bir değişiklik ilgili testi
+kırar (geliştirme sırasında tek tek denendi).
+
+| Kural | Test |
+|---|---|
+| `iss`, `aud`, `azp` | `OidcSignInTests.An_id_token_that_fails_validation_is_refused` (wrong/no issuer, wrong/no audience, several audiences without azp, azp of another client) |
+| `exp`/`nbf` küçük payla | aynı teori (expired beyond the skew, no expiry, not yet valid) |
+| Yalnız izinli `alg`, yalnız metadata anahtarları | aynı teori (alg none, HS256 with the client secret, unpublished key); `OidcSourceConfigHandlerTests.Only_asymmetric_algorithms_may_be_allowed` |
+| Anahtar dönüşümü | `Rotated_signing_keys_are_fetched_again_and_the_old_key_stops_working` |
+| `nonce` | `The_nonce_of_an_earlier_sign_in_is_refused`, teori (no nonce) |
+| `state` tek kullanım, tarayıcıya bağlı, süreli, sahte | `A_state_is_used_once_only_in_its_browser_and_only_in_time` |
+| PKCE | Sahte sağlayıcı doğrulayıcıyı challenge'la karşılaştırır; her başarılı akış bunu kanıtlar; `start` S256 dışını reddeder |
+| Yönlendirme URI'si birebir | `A_browser_ends_with_the_session_cookie_and_the_exact_registered_redirect_uri` (Host başlığı farklıyken bile kayıtlı URI), `A_return_path_or_native_redirect_uri_that_is_not_an_exact_match_is_refused_before_anything_starts` |
+| Devir kodu tek kullanımlık, kısa ömürlü, istemciye özgü | `OidcNativeHandoffTests.A_hand_over_code_works_once_on_any_node_and_only_for_the_client_that_started` |
+| Değişmez taleple eşleme, bilinmeyen kullanıcı oluşturulmaz | `A_user_that_does_not_resolve_or_is_not_active_is_refused_and_not_created`, `A_user_claim_that_can_change_is_refused`, teori (only a upn) |
+| Sır yalnız korunarak, asla geri okunmaz | `OidcSourceConfigHandlerTests` |
+| Paylaşılan halka yoksa kapalı | `OidcAvailabilityTests`, `OidcHostTests` |
+| Token, kod, state, nonce, devir kodu, istemci sırrı loglanmaz | Her akış testi `AssertNothingSecretLogged` ile biter (Trace seviyesinde, çerçeve logları dahil) |
+
+## Loglama
+
+Yalnız kaynak ve kullanıcı kimlikleri (GUID), ret nedeni (`OidcFailure`), istisna tür adı ve HTTP durum kodu. Token,
+yetkilendirme kodu, devir kodu, `state`, `nonce`, PKCE değerleri, talep değerleri, UPN ve ad hiçbir loga girmez. Audit
+satırında yöntem ve sonuç vardır; istemci adresi audit'e yazılır, loga yazılmaz.
+
+## ADFS kurulumu (doğrulanmamış taslak)
+
+1. ADFS'te bir "Server application" (gizli istemci) oluşturulur; yönlendirme URI'si
+   `https://<PublicUrl>/api/v1/auth/oidc/callback`, sır üretilir ve admin API ile `clientSecret` olarak bir kez girilir.
+2. Uygulama grubuna bir "Web API" ve `openid` izni; istemci kimliği `aud` olarak döner.
+3. Talep kuralı: AD'den `objectGUID` değerini değişmez bir özel talep olarak (ör. `objectguid`) id token'a koyar.
+   Değerin biçimi, dizin alanının `users.external_id`'ye yazdığı biçimle **birebir** aynı olmalıdır (aşağıya bakın).
+4. `issuer` olarak metadata'daki değer (genellikle `https://<adfs>/adfs`) girilir.
+
+## Laboratuvarda doğrulanacaklar (ADFS bulunduğunda)
+
+- Gerçek ADFS metadata'sı: `issuer`'ın birebir eşleşmesi, `token_endpoint_auth_methods_supported`, `jwks_uri`.
+- `objectGUID` talebinin biçimi (ADFS varsayılanı base64'tür) ile m1-directory'nin `external_id` biçiminin aynı olması;
+  değilse ADFS talep kuralı dönüştürmeli veya bir eşleme ayarı eklenmeli (karar gerekir).
+- Tarayıcıyla tam giriş: `__Host-yanki_oidc_*` çerezinin ADFS dönüşünde gelmesi (`SameSite=Lax`, üst düzey GET).
+- ADFS imza sertifikası dönüşümünde (`Update-AdfsCertificate`) girişin kesintisiz sürmesi.
+- Yerel istemcinin sistem tarayıcısından `yanki://` dönüşü (M4/M6).
+- Trust'sız forest'ın kendi ADFS'i ikinci bir OIDC kaynağı olarak (§5 madde 9).
+
+## Açık noktalar
+
+- **Tarayıcı çerezinin seçimi**: callback, `ISignInCompleter`'ın üst düzey bir GET tarayıcı isteğinde çerezi seçtiğini
+  varsayar; seçmezse giriş tamamlanmaz (500, gövde ve token tarayıcıya gitmez, Error loglanır). m1-sessions merge'ünde bu
+  sınanmalı.
+- **OpenAPI**: uçlar OpenAPI'den hariç; m1-admin'in kayıtlı belgesi ile çakışmasın diye. Merge sonrası belgeye eklenmesi
+  lider kararıdır.
+- **Durum tekrar koruması küme çapında değil**: aynı `state` bir düğümde en çok bir kez işlenir; başka bir düğümde tekrar
+  için saldırganın korelasyon çerezine de sahip olması gerekir ve sağlayıcının kodu tek kullanımlıktır. Küme çapı bir kayıt
+  şema gerektirirdi.
+- **Hız sınırı yok**: `start`/`callback` anonimdir; tekrar korumasının düğüm belleği `StateLifetime` ile sınırlıdır.

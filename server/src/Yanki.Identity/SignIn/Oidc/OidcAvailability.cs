@@ -1,6 +1,8 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
+using Yanki.Core.Identity;
 using Yanki.Identity.Secrets;
 
 namespace Yanki.Identity.SignIn.Oidc;
@@ -20,6 +22,8 @@ namespace Yanki.Identity.SignIn.Oidc;
 /// <para>The redirect URI given to the provider must be exactly the one registered there; it is built
 /// from <c>Yanki:Server:PublicUrl</c> and never from the request's Host header, so a node without a
 /// public url cannot run the sign-in either.</para>
+/// <para>Nor can a node on which the directory area (<see cref="IDirectoryUserResolver"/>) or the
+/// sessions area (<see cref="ISignInCompleter"/>) is not registered.</para>
 /// </remarks>
 internal sealed class OidcAvailability
 {
@@ -38,8 +42,10 @@ internal sealed class OidcAvailability
         KeyRingInspector inspector,
         IHostEnvironment environment,
         IOptions<ServerOptions> server,
+        IServiceProviderIsService registered,
         TimeProvider timeProvider)
     {
+        ArgumentNullException.ThrowIfNull(registered);
         ArgumentNullException.ThrowIfNull(keyRing);
         ArgumentNullException.ThrowIfNull(environment);
         ArgumentNullException.ThrowIfNull(server);
@@ -64,6 +70,14 @@ internal sealed class OidcAvailability
             StaticProblem =
                 "OIDC sign-in is disabled on this node: Yanki:Server:PublicUrl is not set to an absolute https url, " +
                 "and the redirect URI registered at the provider is built from it.";
+        }
+        else if (!registered.IsService(typeof(IDirectoryUserResolver)) || !registered.IsService(typeof(ISignInCompleter)))
+        {
+            // The directory area maps the user, the sessions area issues the session; a node built
+            // without either cannot finish a sign-in.
+            StaticProblem =
+                "OIDC sign-in is disabled on this node: no IDirectoryUserResolver or ISignInCompleter is registered " +
+                "(the directory and sessions areas of the identity module).";
         }
         else
         {

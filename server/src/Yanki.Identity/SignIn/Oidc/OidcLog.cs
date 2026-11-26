@@ -14,6 +14,9 @@ internal static partial class OidcLog
     [LoggerMessage(EventId = 2302, Level = LogLevel.Warning, Message = "{Problem}")]
     public static partial void Disabled(ILogger logger, string problem);
 
+    [LoggerMessage(EventId = 2311, Level = LogLevel.Debug, Message = "OIDC request answered with 503: {Problem}")]
+    public static partial void RefusedWhileDisabled(ILogger logger, string problem);
+
     [LoggerMessage(EventId = 2303, Level = LogLevel.Information,
         Message = "OIDC sign-in started for source {SourceId} (native client: {Native}).")]
     public static partial void Started(ILogger logger, Guid sourceId, bool native);
