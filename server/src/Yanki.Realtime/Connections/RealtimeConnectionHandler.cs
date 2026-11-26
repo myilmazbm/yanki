@@ -262,12 +262,13 @@ internal sealed class RealtimeConnectionHandler(
 
         if (!TryResolveCredential(hello, request, out SessionCredential credential))
         {
-            // A cookie from an origin that is not allowed (or from a client that sent no Origin) is
-            // refused before the token is looked up, so a hostile page learns nothing and touches nothing.
-            if (logger.IsEnabled(LogLevel.Information))
+            // No token and no acceptable cookie (none at all, or one from an origin that is not
+            // allowed): refused here, without the authenticator, so the cookie is never looked up and
+            // both cases look the same from outside. Debug only: a hostile page can trigger this at will.
+            if (logger.IsEnabled(LogLevel.Debug))
             {
-                logger.LogInformation(
-                    "Connection {ConnectionId}: session cookie refused, the upgrade's Origin is not allowed.",
+                logger.LogDebug(
+                    "Connection {ConnectionId}: Hello without a token and without an accepted session cookie.",
                     connection.ConnectionId);
             }
 
@@ -332,7 +333,8 @@ internal sealed class RealtimeConnectionHandler(
     /// Builds the credential for the authenticator (decision K7, <c>docs/protocol.md</c> "Uç nokta"):
     /// a non-empty <c>Hello.token</c> is a Bearer token and the cookie is ignored; an empty one falls
     /// back to the session cookie of the upgrade request, but only when the upgrade's <c>Origin</c> is
-    /// on the allow-list. Returns <see langword="false"/> for a cookie that must not be used. Read
+    /// on the allow-list. Returns <see langword="false"/> when there is nothing to authenticate: no
+    /// token and either no cookie or a cookie that must not be used. Read
     /// lazily at Hello time, so the cookie value is not copied for connections that never get there.
     /// </summary>
     private bool TryResolveCredential(Hello hello, HttpRequest request, out SessionCredential credential)
@@ -345,8 +347,8 @@ internal sealed class RealtimeConnectionHandler(
 
         if (!request.Cookies.TryGetValue(SessionCookie.Name, out string? cookie) || string.IsNullOrEmpty(cookie))
         {
-            credential = SessionCredential.Bearer(string.Empty);
-            return true;
+            credential = default;
+            return false;
         }
 
         // Browsers send exactly one Origin on every WebSocket upgrade; none, or several, is not a

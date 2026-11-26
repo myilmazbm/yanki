@@ -24,6 +24,11 @@ public interface ISessionConnectionCloser
     /// <paramref name="sessionIds"/>. Non-blocking: frames are queued and the close is requested; it
     /// does not wait for the transport.
     /// </summary>
+    /// <remarks>
+    /// The caller passes every session that ended, on every node, whether or not this node holds a
+    /// connection for it: the call also records the sessions for handshakes still authenticating, and
+    /// that record is what keeps a session ending mid-handshake from getting a live connection.
+    /// </remarks>
     /// <param name="sessionIds">Sessions that ended. Pass one set per poll, not one call per session.</param>
     /// <param name="reason">Selects the diagnostic message of the Error frame.</param>
     /// <returns>The number of connections asked to close.</returns>

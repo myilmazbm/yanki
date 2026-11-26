@@ -14,7 +14,8 @@ namespace Yanki.IntegrationTests.Realtime;
 /// What the realtime handshake hands to <see cref="ISessionAuthenticator"/> (decision K7,
 /// docs/protocol.md "Uç nokta"): a non-empty <c>Hello.token</c> is a Bearer credential and the cookie
 /// is ignored; an empty one falls back to the session cookie only when the upgrade's Origin is the
-/// node's public origin. A refused cookie never reaches the authenticator.
+/// node's public origin. A refused cookie, like a Hello with nothing to authenticate, never reaches
+/// the authenticator.
 /// </summary>
 public sealed class SessionCredentialTests
 {
@@ -49,8 +50,9 @@ public sealed class SessionCredentialTests
         await RejectedHelloAsync(host, token: string.Empty, cookie: "cookie-token", origin: null, cts.Token);
         Assert.Null(capture.Next());
 
+        // No token and no cookie: refused the same way as a refused cookie, without the authenticator.
         await RejectedHelloAsync(host, token: string.Empty, cookie: null, origin: PublicOrigin, cts.Token);
-        Assert.Equal(new SessionCredential(string.Empty, SessionCredentialKind.Bearer), capture.Next());
+        Assert.Null(capture.Next());
 
         // The record never prints the token, so a credential in a failing assertion leaks nothing.
         Assert.DoesNotContain("cookie-token", SessionCredential.Cookie("cookie-token").ToString(), StringComparison.Ordinal);
