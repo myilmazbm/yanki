@@ -16,7 +16,12 @@ public sealed class IdentitySource
     /// <summary>Federation domain the users of this source belong to.</summary>
     public string HomeDomain { get; set; } = string.Empty;
 
-    /// <summary>Provider specific settings as JSON (bind DN, filters, endpoints). Secrets live in DPAPI, not here.</summary>
+    /// <summary>
+    /// Provider specific settings as JSON (bind DN, filters, endpoints, admin group). A secret the
+    /// source cannot do without (bind password of an untrusted forest, OIDC client secret) is stored
+    /// here only as a DPAPI-NG blob protected to the nodes' security group (decision K6, see
+    /// <c>Yanki.Core.Identity.ISecretProtector</c>); never in clear text.
+    /// </summary>
     public string? Config { get; set; }
 
     public bool Enabled { get; set; }
@@ -42,8 +47,21 @@ public sealed class User
     /// <summary>Federation domain this user belongs to. Local users carry the deployment's own domain.</summary>
     public string HomeDomain { get; set; } = string.Empty;
 
-    /// <summary>Login name, unique per <see cref="HomeDomain"/>.</summary>
+    /// <summary>
+    /// Login name, unique per <see cref="HomeDomain"/>. For directory users this is the lower-cased
+    /// UPN (decision K8); a collision between two sources is reported, never merged.
+    /// </summary>
     public string UserName { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Windows security identifier in string form (<c>S-1-5-21-...</c>), from <c>objectSid</c>.
+    /// Negotiate/Kerberos resolves the signed-in user by this value. Unique when present; null for
+    /// local accounts and for sources that are not Active Directory.
+    /// </summary>
+    public string? Sid { get; set; }
+
+    /// <summary>User principal name as the directory spells it (case preserved). Informational; lookups use <see cref="UserName"/>.</summary>
+    public string? Upn { get; set; }
 
     public string DisplayName { get; set; } = string.Empty;
 
@@ -58,7 +76,18 @@ public sealed class User
 
     public UserState State { get; set; }
 
+    /// <summary>
+    /// org_admin derived from the identity source's admin group (decision K9). Recomputed by every
+    /// directory sync and sign-in refresh.
+    /// </summary>
     public bool IsOrgAdmin { get; set; }
+
+    /// <summary>
+    /// org_admin granted explicitly by the emergency CLI (<c>yanki admin grant</c>, decision K9).
+    /// Directory sync never changes it, so a grant survives a sync that finds no group membership.
+    /// The effective role is <c>IsOrgAdmin || IsOrgAdminGranted</c>.
+    /// </summary>
+    public bool IsOrgAdminGranted { get; set; }
 
     public bool IsBot { get; set; }
 
@@ -123,6 +152,34 @@ public sealed class Session
 
     public string? UserAgent { get; set; }
 
-    /// <summary>Set when the session is revoked (sign-out, admin action, password change).</summary>
+    /// <summary>How the user proved their identity when this session was issued.</summary>
+    public SessionAuthMethod AuthMethod { get; set; }
+
+    /// <summary>
+    /// Set when the session is revoked (sign-out, admin action, disabled user). Every node polls
+    /// this column (filtered index) to close the session's open connections (decision K4).
+    /// </summary>
     public DateTime? RevokedAt { get; set; }
+}
+
+/// <summary>
+/// How a <see cref="Session"/> was authenticated. Stored as <c>tinyint</c>; values are permanent and
+/// only ever appended.
+/// </summary>
+public enum SessionAuthMethod
+{
+    /// <summary>Not recorded (sessions issued before the column existed).</summary>
+    Unknown = 0,
+
+    /// <summary>Negotiate, completed with Kerberos.</summary>
+    Kerberos = 1,
+
+    /// <summary>Negotiate, completed with NTLM (only when configuration allows it, decision K5).</summary>
+    Ntlm = 2,
+
+    /// <summary>User name and password verified by an LDAP bind against the user's identity source.</summary>
+    LdapBind = 3,
+
+    /// <summary>OpenID Connect (ADFS), the server acting as relying party (decision K3).</summary>
+    Oidc = 4,
 }

@@ -2,7 +2,7 @@
 
 Tek gerçek kaynak: `server/src/Yanki.Data`. Varlıklar (POCO) `Yanki.Core/Domain` altında, EF Core
 yapılandırmaları `Yanki.Data/Configurations` altındadır. Şema `Migrations/20260905131614_Init` ile
-oluşturulur.
+oluşturulur; `Migrations/20261126133041_M1Identity` M1 kimlik kolonlarını ekler (yalnız ekleme, geri alınabilir).
 
 Hedef: **SQL Server 2025** (üretimde Always On AG, geliştirmede `(localdb)\MSSQLLocalDB` 17.0).
 10.000–50.000 kullanıcı, tek `yanki.exe`, ayrı bir kuyruk/önbellek ürünü yok: iş kuyruğu da küme
@@ -57,7 +57,9 @@ geçmişi (`calls`, `call_participants`) bilinçli olarak FK taşımaz — gerek
 ### Kimlik
 
 **`identity_sources`** — Kullanıcıların geldiği dizin (yerel, AD, LDAP, OIDC, SAML). `name` benzersiz.
-`config` JSON'dur (bind DN, filtre, uç noktalar); sırlar burada değil DPAPI'dedir.
+`config` JSON'dur (bind DN, filtre, uç noktalar, admin grubu); şemasını kaynak türünün
+`IIdentitySourceConfigHandler`'ı belirler. Vazgeçilemeyen sırlar (trust'sız forest bağlanma parolası, OIDC
+istemci sırrı) burada yalnız düğüm grubuna korunmuş DPAPI-NG blob'u olarak durur, düz metin asla (karar K6).
 Kısıt: `ck_identity_sources_config_json`.
 
 **`users`** — Kişi veya bot. PK kümelenmiş sıralı GUID.
@@ -65,6 +67,14 @@ Kısıt: `ck_identity_sources_config_json`.
 - `UQ (identity_source_id, external_id) WHERE external_id IS NOT NULL`: dizin nesnesi başına bir satır;
   yerel hesaplarda `external_id` NULL olduğu için filtre şart.
 - `IX (email) WHERE email IS NOT NULL`: davet ve arama.
+- `user_name`, dizin kullanıcılarında küçük harfli UPN'dir (karar K8); iki kaynakta aynı ad sync hatası olarak
+  raporlanır, birleştirilmez.
+- `sid nvarchar(184)` (`objectSid`'in metin biçimi) ve `UQ (sid) WHERE sid IS NOT NULL`: Negotiate/Kerberos
+  kullanıcıyı SID ile bulur; SID tüm kaynaklarda tek kullanıcıyı gösterir. `upn nvarchar(1024)`: dizindeki
+  yazımıyla UPN, yalnız bilgi; arama `user_name` iledir, indeks yoktur.
+- `is_org_admin` kaynağın admin grubundan gelir ve her sync'te yeniden hesaplanır; `is_org_admin_granted`
+  yalnız acil durum CLI'ının (`yanki admin grant`) verdiği yetkidir ve sync ona dokunmaz. Etkin rol ikisinin
+  VEYA'sıdır (karar K9).
 - Silme **yumuşaktır** (`state = Deleted`): eski mesajların göndereni her zaman çözülebilsin diye
   mezar taşı kalır.
 
@@ -76,6 +86,10 @@ Kısıt: `ck_identity_sources_config_json`.
 (`token_hash`, `UQ`). Kimlik doğrulama tek bir `token_hash` seek'idir.
 - `IX (user_id)`: "oturumlarım", toplu iptal.
 - `IX (expires_at)`: süresi dolanların süpürülmesi.
+- `IX (revoked_at) WHERE revoked_at IS NOT NULL`: iptal yoklaması (karar K4). Her düğüm saniyede birkaç kez
+  "son yoklamamdan beri iptal edilenler"i okur; filtre sayesinde indeks yalnız iptal edilmiş satırları taşır ve
+  sorgu kısa bir aralık seek'idir.
+- `auth_method tinyint` (`SessionAuthMethod`): oturumun hangi yolla verildiği; M1 öncesi satırlarda 0 (Unknown).
 - `user_id` FK'si `NO ACTION`'dır (`CASCADE` değil): kullanıcı normalde yumuşak silinir ve
   `users → devices → sessions` zinciri zaten kaskad olduğu için ikinci bir kaskad yolu
   SQL Server tarafından reddedilirdi.
@@ -117,8 +131,8 @@ Karşılaştırma SQL Server'ın `uniqueidentifier` sıralamasına göredir (son
 - `UQ (sender_id, client_msg_id)`: gönderimi **idempotent** yapar. Anahtar gönderici başına
   küreseldir (konuşma başına değil); aynı `client_msg_id` başka bir konuşmada yeniden kullanılırsa
   bu bir tekrar değil çakışmadır (aşağıda).
-- `IX (parent_id, seq) INCLUDE (conversation_id) WHERE parent_id IS NOT NULL`: konu görünümü.
-  (`INCLUDE (conversation_id)` etkisizdir; bkz. "Neden filtreli indeks".)
+- `IX (parent_id, seq) WHERE parent_id IS NOT NULL`: konu görünümü. (`Init`'teki etkisiz
+  `INCLUDE (conversation_id)` `M1Identity` göçünde kaldırıldı; bkz. "Neden filtreli indeks".)
 - `created_at`: gönderen düğümün saatidir ve **yalnız bilgi amaçlıdır**. Satır kilidi beklenmeden
   önce alındığı için `seq` ile monoton olması garanti değildir; sıralama her yerde `seq` iledir.
 - `body nvarchar(max)`, `metadata nvarchar(max)` + `CHECK (metadata IS NULL OR ISJSON(metadata) = 1)`.
@@ -276,10 +290,10 @@ Ham SQL yazan yollar (iş kuyruğu) aynı üreticiyi `Yanki.Data.ValueGeneration
 - `IX_messages_parent_id_seq ... WHERE parent_id IS NOT NULL`: mesajların küçük bir azınlığı konu
   yanıtıdır. Filtreli indeks yalnız o satırları taşır — üretimde tam indeksin küçük bir kesri kadar
   yer kaplar, ekleme başına bakım maliyeti yalnız yanıtlarda oluşur ve `parent_id IS NULL` olan
-  milyonlarca satır indekse hiç girmez. `INCLUDE (conversation_id)` ise **etkisizdir**:
+  milyonlarca satır indekse hiç girmez. `Init`'teki `INCLUDE (conversation_id)` **etkisizdi**:
   `conversation_id` kümelenmiş anahtarın parçası olduğu için zaten her kümelenmemiş indekste
-  bulunur, ve konu görünümü `body`/`sender_id` için yine anahtar araması yapar. Yalnız bunun için
-  göç kesilmez; ilk M1 göçünde kaldırılacak.
+  bulunur, ve konu görünümü `body`/`sender_id` için yine anahtar araması yapar. `M1Identity` göçü
+  onu kaldırdı.
 - Aynı gerekçe `jobs` tablosunda daha da belirgindir: `WHERE state = 0` filtresi sayesinde talep
   indeksi yalnızca bekleyen işleri içerir, yani bitmiş milyonlarca iş satırı kuyruk sorgusunu
   yavaşlatmaz.
@@ -289,9 +303,9 @@ Ham SQL yazan yollar (iş kuyruğu) aynı üreticiyi `Yanki.Data.ValueGeneration
 
 ## `users.sid` ve `users.upn`
 
-Planın listelediği `users.sid` ve `users.upn` kolonları v0 şemasında yoktur; dizin nesnesi yalnız
-`external_id` ile eşlenir. Negotiate/Kerberos bir objectGUID değil SID verdiği için bu iki kolon M1
-kimlik çalışmasında **ekleme (additive) bir göçle** gelecek.
+v0 şemasında dizin nesnesi yalnız `external_id` (`objectGUID`) ile eşleniyordu. Negotiate/Kerberos bir
+objectGUID değil SID verdiği için `sid` ve `upn` M1'de **ekleme (additive) bir göçle**, `M1Identity`, geldi
+(bkz. "Kimlik"). Taşınmış kullanıcının `sIDHistory`'si eşleme için kullanılmaz.
 
 ## `messages` ve yabancı anahtarlar
 
@@ -368,6 +382,7 @@ sona ekleme yapılır (proto sözleşmelerindeki kuralın aynısı).
 | `PushKind` | `devices.push_kind` | 0 None · 1 Fcm · 2 Apns · 3 WebPush |
 | `JobState` | `jobs.state` | 0 Pending · 1 Running · 2 Succeeded · 3 Dead · 4 Cancelled |
 | `FederationPeerState` | `federation_peers.state` | 0 Pending · 1 Active · 2 Suspended · 3 Revoked |
+| `SessionAuthMethod` | `sessions.auth_method` | 0 Unknown · 1 Kerberos · 2 Ntlm · 3 LdapBind · 4 Oidc |
 
 `cluster_nodes.roles` enum değil, `Yanki.Core.Hosting.NodeRole` bit maskesidir (`int`):
 1 Api · 2 Worker · 4 Search · 8 PushRelay.
@@ -504,6 +519,16 @@ YANKI_DB='Server=(localdb)\MSSQLLocalDB;Database=yanki_scratch;Trusted_Connectio
 > DATA_COMPRESSION = PAGE` ifadesini o göçün sonunda **tekrar** çalıştırın; aksi halde sıkıştırma
 > sessizce kaybolur. `MigrationTests.Messages_is_page_compressed_and_clustered_on_conversation_and_seq`
 > bunu yakalar.
+
+### `M1Identity` göçünde elle eklenen adım
+
+EF, `IX_messages_parent_id_seq`'teki `INCLUDE`'u kaldırmak için indeksi düşürüp yeniden oluşturur; yeni
+indeks `Init`'in sayfa sıkıştırmasını kaybederdi. Üretilen `DropIndex`/`CreateIndex` çifti her iki yönde tek
+bir ifadeyle değiştirildi:
+`CREATE INDEX [IX_messages_parent_id_seq] ON [messages] (...) WHERE [parent_id] IS NOT NULL WITH (DROP_EXISTING = ON, DATA_COMPRESSION = PAGE);`
+(`Down()` aynı ifadeyi `INCLUDE ([conversation_id])` ile çalıştırır). Göç yalnız SQL Server 2016'dan beri
+var olan söz dizimi kullanır; laboratuvardaki SQL Server 2022'de ve üretimdeki 2025'te aynı çalışır.
+`IdentityMigrationTests` göçü M0 verisi olan bir veritabanında ileri, geri ve yeniden ileri uygular.
 
 ### Göçlerin uygulanması (çalışma zamanı)
 

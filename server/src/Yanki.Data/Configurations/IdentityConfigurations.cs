@@ -40,6 +40,12 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(x => x.JobTitle).HasColumnName("title").HasMaxLength(128);
         builder.Property(x => x.Department).HasMaxLength(128);
 
+        // String form of a SID: "S-1-" plus at most 15 sub-authorities of up to 10 digits each.
+        builder.Property(x => x.Sid).HasMaxLength(184);
+
+        // AD allows up to 1024 characters; not indexed, sign-in looks users up by user_name (K8).
+        builder.Property(x => x.Upn).HasMaxLength(1024);
+
         // Login name is unique inside a federation domain, not globally.
         builder.HasIndex(x => new { x.HomeDomain, x.UserName }).IsUnique();
 
@@ -49,6 +55,12 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
             .HasFilter("[external_id] IS NOT NULL");
 
         builder.HasIndex(x => x.Email).HasFilter("[email] IS NOT NULL");
+
+        // Negotiate resolves the signed-in user by SID; a SID identifies exactly one user across
+        // every source (forests do not share domain SIDs).
+        builder.HasIndex(x => x.Sid)
+            .IsUnique()
+            .HasFilter("[sid] IS NOT NULL");
 
         builder.HasOne<IdentitySource>()
             .WithMany()
@@ -97,6 +109,10 @@ internal sealed class SessionConfiguration : IEntityTypeConfiguration<Session>
 
         // Retention: expired sessions are swept along this index.
         builder.HasIndex(x => x.ExpiresAt);
+
+        // Revocation poll (K4): every node reads "revoked since my last poll" a few times a second.
+        // Filtered, so the index holds revoked rows only and the poll is a short range seek.
+        builder.HasIndex(x => x.RevokedAt).HasFilter("[revoked_at] IS NOT NULL");
 
         // NO ACTION, not CASCADE: a user is normally soft deleted (UserState.Deleted) and a hard
         // delete has to purge sessions explicitly. It also keeps the delete graph acyclic, since
