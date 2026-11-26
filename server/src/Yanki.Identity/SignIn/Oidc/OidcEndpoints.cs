@@ -49,13 +49,14 @@ internal static class OidcEndpoints
     private const int MaxClientStateLength = 256;
     private const int MaxReturnPathLength = 512;
 
-    public static void Map(RouteGroupBuilder group)
+    public static RouteGroupBuilder Map(RouteGroupBuilder group)
     {
         RouteGroupBuilder oidc = group.MapGroup("/oidc").ExcludeFromDescription();
         oidc.MapGet("/sources", ListSourcesAsync);
         oidc.MapGet("/{sourceId:guid}/start", StartAsync);
         oidc.MapGet("/callback", CallbackAsync);
         oidc.MapPost("/redeem", RedeemAsync);
+        return oidc;
     }
 
     private static async Task<IResult> ListSourcesAsync(
@@ -197,8 +198,11 @@ internal static class OidcEndpoints
         IQueryCollection query = context.Request.Query;
         if (protector.TryUnprotect(Single(query, "state")) is not { } state)
         {
-            // Not ours: nothing is known about the request, so nothing is audited.
+            // Not ours: nothing in the request can be trusted, so the entry names no source.
             OidcLog.Refused(logger, null, OidcFailure.InvalidState, null);
+            await store.AuditAsync(
+                OidcSourceStore.SignInAuditAction, null, null, null, "refused:" + OidcFailure.InvalidState,
+                context.Connection.RemoteIpAddress, cancellationToken);
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: SignInFailed);
         }
 
@@ -255,6 +259,31 @@ internal static class OidcEndpoints
             {
                 throw new OidcSignInException(OidcFailure.InactiveUser);
             }
+
+            if (state.IsNative)
+            {
+                string handoff = await handoffs.CreateAsync(
+                    user.UserId, SessionAuthMethod.Oidc, state.NativeChallenge!, options.Value.HandoffLifetime, cancellationToken);
+                await store.AuditAsync(
+                    OidcSourceStore.SignInAuditAction, state.SourceId, user.UserId, user.DisplayName, "success",
+                    context.Connection.RemoteIpAddress, cancellationToken);
+                OidcLog.Succeeded(logger, user.UserId, state.SourceId, native: true);
+                return new SilentRedirectResult(NativeRedirect(state, "code", handoff));
+            }
+
+            // The success entry is written once the result has seen the session cookie (or the refusal if not).
+            IResult completed = await completer.CompleteAsync(context, user, SessionAuthMethod.Oidc, cancellationToken);
+            DirectoryUser signedIn = user;
+            Guid sourceId = state.SourceId;
+            return new CookieThenRedirectResult(
+                completed,
+                state.ReturnPath ?? options.Value.BrowserReturnPath,
+                signedIn.UserId,
+                logger,
+                (cookieSet, ct) => store.AuditAsync(
+                    OidcSourceStore.SignInAuditAction, sourceId, signedIn.UserId, cookieSet ? signedIn.DisplayName : null,
+                    cookieSet ? "success" : "refused:CookieNotSet", context.Connection.RemoteIpAddress, ct),
+                () => OidcLog.Succeeded(logger, signedIn.UserId, sourceId, native: false));
         }
         catch (OidcSignInException ex)
         {
@@ -262,26 +291,35 @@ internal static class OidcEndpoints
             await store.AuditAsync(
                 OidcSourceStore.SignInAuditAction, state.SourceId, user?.UserId, null, "refused:" + ex.Failure,
                 context.Connection.RemoteIpAddress, cancellationToken);
+            return Refused(state);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // A transient failure after the state was spent (directory, SQL, provider metadata): the
+            // native client must still get back to its app, and the attempt is audited when SQL allows.
+            string type = ex.GetType().Name;
+            OidcLog.Failed(logger, state.SourceId, type);
+            try
+            {
+                await store.AuditAsync(
+                    OidcSourceStore.SignInAuditAction, state.SourceId, user?.UserId, null, "error:" + type,
+                    context.Connection.RemoteIpAddress, cancellationToken);
+            }
+            catch (Exception auditEx) when (!cancellationToken.IsCancellationRequested)
+            {
+                OidcLog.AuditFailed(logger, OidcSourceStore.SignInAuditAction, auditEx.GetType().Name);
+            }
+
             return state.IsNative
                 ? new SilentRedirectResult(NativeRedirect(state, "error", "access_denied"))
-                : Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: SignInFailed);
+                : Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: SignInFailed);
         }
-
-        await store.AuditAsync(
-            OidcSourceStore.SignInAuditAction, state.SourceId, user.UserId, user.DisplayName, "success",
-            context.Connection.RemoteIpAddress, cancellationToken);
-        OidcLog.Succeeded(logger, user.UserId, state.SourceId, state.IsNative);
-
-        if (state.IsNative)
-        {
-            string handoff = await handoffs.CreateAsync(
-                user.UserId, SessionAuthMethod.Oidc, state.NativeChallenge!, options.Value.HandoffLifetime, cancellationToken);
-            return new SilentRedirectResult(NativeRedirect(state, "code", handoff));
-        }
-
-        IResult completed = await completer.CompleteAsync(context, user, SessionAuthMethod.Oidc, cancellationToken);
-        return new CookieThenRedirectResult(completed, state.ReturnPath ?? options.Value.BrowserReturnPath, user.UserId, logger);
     }
+
+    private static IResult Refused(OidcState state) =>
+        state.IsNative
+            ? new SilentRedirectResult(NativeRedirect(state, "error", "access_denied"))
+            : Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: SignInFailed);
 
     private static async Task<IResult> RedeemAsync(
         [FromBody] OidcRedeemRequest? request,
@@ -301,9 +339,14 @@ internal static class OidcEndpoints
         IDirectoryUserResolver users = context.RequestServices.GetRequiredService<IDirectoryUserResolver>();
         ISignInCompleter completer = context.RequestServices.GetRequiredService<ISignInCompleter>();
 
+        // A refused code names no user or source this node can trust: the entry has no target, and its
+        // address is what an administrator follows up.
         if (request?.Code is not { Length: > 0 and <= 128 } code || !IsCodeVerifier(request.CodeVerifier))
         {
             OidcLog.RedeemRefused(logger, "malformed request");
+            await store.AuditAsync(
+                OidcSourceStore.RedeemAuditAction, null, null, null, "refused:MalformedRequest",
+                context.Connection.RemoteIpAddress, cancellationToken);
             return InvalidGrant();
         }
 
@@ -311,6 +354,9 @@ internal static class OidcEndpoints
         if (await handoffs.RedeemAsync(code, OidcStateProtector.S256(request.CodeVerifier!), cancellationToken) is not { } redemption)
         {
             OidcLog.RedeemRefused(logger, "unknown, expired, used or bound to another client");
+            await store.AuditAsync(
+                OidcSourceStore.RedeemAuditAction, null, null, null, "refused:InvalidCode",
+                context.Connection.RemoteIpAddress, cancellationToken);
             return InvalidGrant();
         }
 
@@ -324,13 +370,10 @@ internal static class OidcEndpoints
         if (user is null || user.UserId != redemption.UserId || user.State != UserState.Active)
         {
             OidcLog.RedeemRefused(logger, "user not active");
-            if (user is not null)
-            {
-                await store.AuditAsync(
-                    OidcSourceStore.RedeemAuditAction, user.IdentitySourceId, redemption.UserId, null, "refused:InactiveUser",
-                    context.Connection.RemoteIpAddress, cancellationToken);
-            }
-
+            await store.AuditAsync(
+                OidcSourceStore.RedeemAuditAction, user?.IdentitySourceId, redemption.UserId, null,
+                user is null ? "refused:UnknownUser" : "refused:InactiveUser",
+                context.Connection.RemoteIpAddress, cancellationToken);
             return InvalidGrant();
         }
 
@@ -428,9 +471,16 @@ internal static class OidcEndpoints
     /// Runs the sign-in completer's result, keeps what it set (the session cookie), drops its body and
     /// sends the browser to its return path. The completer owns the cookie; this only changes where the
     /// browser goes next. If the completer did not set the session cookie the sign-in is not completed:
-    /// a body could carry the token, and a browser page must never show it.
+    /// a body could carry the token, and a browser page must never show it. The audit entry is written
+    /// here, after the cookie is known: "success" or "refused:CookieNotSet".
     /// </summary>
-    private sealed class CookieThenRedirectResult(IResult inner, string location, Guid userId, ILogger logger) : IResult
+    private sealed class CookieThenRedirectResult(
+        IResult inner,
+        string location,
+        Guid userId,
+        ILogger logger,
+        Func<bool, CancellationToken, Task> audit,
+        Action succeeded) : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
@@ -457,12 +507,15 @@ internal static class OidcEndpoints
             response.Headers.ContentLength = default;
             if (cookieSet && response.StatusCode is >= 200 and < 300)
             {
+                await audit(true, httpContext.RequestAborted);
+                succeeded();
                 response.StatusCode = StatusCodes.Status303SeeOther;
                 response.Headers.Location = location;
                 return;
             }
 
             OidcLog.CookieNotSet(logger, userId);
+            await audit(false, httpContext.RequestAborted);
             response.Headers.SetCookie = response.Headers.SetCookie
                 .Where(static header => header is not null && !header.StartsWith(SessionCookie.Name + "=", StringComparison.Ordinal))
                 .ToArray();

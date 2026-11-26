@@ -54,10 +54,13 @@ internal sealed class OidcScenario : IAsyncDisposable
     }
 
     /// <summary>Adds a node on the same database (and so the same key ring), sharing the directory fake.</summary>
-    public async Task<OidcTestHost> AddNodeAsync(string environment = "Development", string? descriptor = null)
+    public async Task<OidcTestHost> AddNodeAsync(
+        string environment = "Development",
+        string? descriptor = null,
+        IReadOnlyDictionary<string, string?>? settings = null)
     {
         OidcTestHost node = await OidcTestHost.StartAsync(
-            Fixture.ConnectionString, Provider, Clock, environment, descriptor, _nodes.Count > 0 ? Node.Directory : null);
+            Fixture.ConnectionString, Provider, Clock, environment, descriptor, _nodes.Count > 0 ? Node.Directory : null, settings);
         _nodes.Add(node);
         return node;
     }
@@ -215,6 +218,23 @@ internal sealed class OidcScenario : IAsyncDisposable
         await using var command = new SqlCommand(
             "SELECT action + '|' + JSON_VALUE(data, '$.outcome') FROM audit_logs WHERE target_id = @source ORDER BY at, id;", connection);
         command.Parameters.AddWithValue("@source", SourceId.ToString("D"));
+        var outcomes = new List<string>();
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            outcomes.Add(reader.GetString(0));
+        }
+
+        return outcomes;
+    }
+
+    /// <summary>Audit outcomes of <paramref name="action"/> that name no source (refused codes, forged states), oldest first.</summary>
+    public async Task<List<string>> UntargetedAuditOutcomesAsync(string action, CancellationToken cancellationToken)
+    {
+        await using SqlConnection connection = await Fixture.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            "SELECT JSON_VALUE(data, '$.outcome') FROM audit_logs WHERE target_id IS NULL AND action = @action ORDER BY at, id;", connection);
+        command.Parameters.AddWithValue("@action", action);
         var outcomes = new List<string>();
         await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))

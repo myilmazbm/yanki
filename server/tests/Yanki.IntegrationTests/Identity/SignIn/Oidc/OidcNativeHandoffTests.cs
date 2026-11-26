@@ -25,6 +25,7 @@ public sealed class OidcNativeHandoffTests(YankiDatabaseFixture fixture) : IClas
         await using OidcScenario scenario = await OidcScenario.CreateAsync(fixture);
         await scenario.SeedAsync(ct);
         OidcTestHost other = await scenario.AddNodeAsync();
+        int untargetedBefore = (await scenario.UntargetedAuditOutcomesAsync("auth.oidc.redeem", ct)).Count;
 
         (string code, string verifier) = await NativeSignInAsync(scenario, clientState: "app-state-1", ct);
 
@@ -72,6 +73,11 @@ public sealed class OidcNativeHandoffTests(YankiDatabaseFixture fixture) : IClas
 
         Assert.Single(other.Completer.Completed);
         Assert.Empty(scenario.Node.Completer.Completed);
+
+        // Every refused redemption is in the audit trail, the stolen code included.
+        Assert.Equal(
+            ["refused:InvalidCode", "refused:InvalidCode", "refused:InvalidCode", "refused:InvalidCode", "refused:MalformedRequest"],
+            (await scenario.UntargetedAuditOutcomesAsync("auth.oidc.redeem", ct)).Skip(untargetedBefore));
         scenario.AssertNothingSecretLogged();
     }
 
@@ -89,6 +95,40 @@ public sealed class OidcNativeHandoffTests(YankiDatabaseFixture fixture) : IClas
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Empty(scenario.Node.Completer.Completed);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_transient_failure_after_the_state_was_spent_returns_the_app_an_error_and_is_audited()
+    {
+        CancellationToken ct = Timeout;
+        await using OidcScenario scenario = await OidcScenario.CreateAsync(fixture);
+        await scenario.SeedAsync(ct);
+        scenario.Node.Directory.Failure = new InvalidOperationException("directory unavailable");
+
+        string verifier = NewVerifier();
+        var browser = new TestCookies();
+        using HttpResponseMessage start = await scenario.StartAsync(scenario.Node, browser, NativeQuery(verifier, "s2"), ct);
+        Uri callback = await scenario.AuthorizeAsync(start.Headers.Location!, ct);
+        using HttpResponseMessage done = await scenario.CallbackAsync(scenario.Node, browser, callback, ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, done.StatusCode);
+        var query = QueryHelpers.ParseQuery(done.Headers.Location!.Query);
+        Assert.Equal("access_denied", query["error"].ToString());
+        Assert.Equal("s2", query["state"].ToString());
+        Assert.False(query.ContainsKey("code"));
+
+        // A browser gets 503, not a 500 page.
+        (HttpResponseMessage browserDone, _) = await scenario.SignInAsync(new TestCookies(), null, ct);
+        using (browserDone)
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, browserDone.StatusCode);
+        }
+
+        Assert.Empty(scenario.Node.Completer.Completed);
+        Assert.Equal(
+            ["auth.oidc.sign_in|error:InvalidOperationException", "auth.oidc.sign_in|error:InvalidOperationException"],
+            await scenario.AuditOutcomesAsync(ct));
+        scenario.AssertNothingSecretLogged();
     }
 
     [RequiresSqlServerFact]

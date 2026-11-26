@@ -74,10 +74,14 @@ internal sealed class OidcSourceStore(IServiceScopeFactory scopes, TimeProvider 
         return row is null ? null : (row.IdentitySourceId, row.ExternalId!);
     }
 
-    /// <summary>Appends one audit entry. The data names the outcome and the reason, never a token, code or claim value.</summary>
+    /// <summary>
+    /// Appends one audit entry. The data names the outcome and the reason, never a token, code or claim
+    /// value. <paramref name="identitySourceId"/> is null when the request named no source this node
+    /// can trust (a forged state, a hand-over code that does not redeem).
+    /// </summary>
     public async Task AuditAsync(
         string action,
-        Guid identitySourceId,
+        Guid? identitySourceId,
         Guid? userId,
         string? actorName,
         string outcome,
@@ -93,7 +97,7 @@ internal sealed class OidcSourceStore(IServiceScopeFactory scopes, TimeProvider 
             ActorName = actorName is { Length: > 0 } ? actorName[..Math.Min(actorName.Length, 256)] : null,
             Action = action,
             TargetType = "identity_source",
-            TargetId = identitySourceId.ToString("D"),
+            TargetId = identitySourceId?.ToString("D"),
             IpAddress = remoteAddress?.ToString(),
             Data = JsonSerializer.Serialize(new { method = "oidc", outcome }),
         });

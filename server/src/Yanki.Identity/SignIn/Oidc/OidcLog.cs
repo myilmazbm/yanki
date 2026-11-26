@@ -39,6 +39,14 @@ internal static partial class OidcLog
         Message = "OIDC browser sign-in for user {UserId}: the sign-in completer did not set the session cookie; the sign-in was not completed.")]
     public static partial void CookieNotSet(ILogger logger, Guid userId);
 
+    [LoggerMessage(EventId = 2312, Level = LogLevel.Error,
+        Message = "OIDC sign-in for source {SourceId} failed: {ExceptionType}.")]
+    public static partial void Failed(ILogger logger, Guid sourceId, string exceptionType);
+
+    [LoggerMessage(EventId = 2313, Level = LogLevel.Warning,
+        Message = "Writing the OIDC audit entry {Action} failed: {ExceptionType}.")]
+    public static partial void AuditFailed(ILogger logger, string action, string exceptionType);
+
     [LoggerMessage(EventId = 2309, Level = LogLevel.Debug, Message = "Deleted {Count} expired sign-in hand-over code(s).")]
     public static partial void Purged(ILogger logger, int count);
 

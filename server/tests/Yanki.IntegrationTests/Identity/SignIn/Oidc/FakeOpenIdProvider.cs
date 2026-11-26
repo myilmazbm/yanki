@@ -26,6 +26,12 @@ public enum FakeSigning
 
     /// <summary>RS256 with a key the provider never publishes.</summary>
     UnpublishedKey,
+
+    /// <summary>The published key and its kid, but RS512, an algorithm the source does not allow.</summary>
+    PublishedKeyWithAnotherAlgorithm,
+
+    /// <summary>RS256 with the key the provider published before its last <see cref="FakeOpenIdProvider.RotateSigningKey"/>.</summary>
+    RetiredKey,
 }
 
 /// <summary>What goes into the next id token; tests change one field to build a negative case.</summary>
@@ -66,6 +72,7 @@ internal sealed class FakeOpenIdProvider : IAsyncDisposable
     private readonly TimeProvider _clock;
     private readonly ConcurrentDictionary<string, PendingCode> _codes = new(StringComparer.Ordinal);
     private RsaSecurityKey _signingKey = NewKey();
+    private RsaSecurityKey? _retiredKey;
     private int _metadataRequests;
     private int _tokenRequests;
 
@@ -121,11 +128,17 @@ internal sealed class FakeOpenIdProvider : IAsyncDisposable
     }
 
     /// <summary>Replaces the signing key; the old one disappears from the key set, as after an ADFS certificate rollover.</summary>
-    public void RotateSigningKey() => _signingKey = NewKey();
+    public void RotateSigningKey()
+    {
+        _retiredKey?.Rsa?.Dispose();
+        _retiredKey = _signingKey;
+        _signingKey = NewKey();
+    }
 
     public async ValueTask DisposeAsync()
     {
         _signingKey.Rsa?.Dispose();
+        _retiredKey?.Rsa?.Dispose();
         await _app.DisposeAsync();
     }
 
@@ -297,6 +310,12 @@ internal sealed class FakeOpenIdProvider : IAsyncDisposable
                     var key = new RsaSecurityKey(rogue) { KeyId = _signingKey.KeyId };
                     return handler.CreateToken(json, new SigningCredentials(key, SecurityAlgorithms.RsaSha256));
                 }
+
+            case FakeSigning.PublishedKeyWithAnotherAlgorithm:
+                return handler.CreateToken(json, new SigningCredentials(_signingKey, SecurityAlgorithms.RsaSha512));
+            case FakeSigning.RetiredKey:
+                RsaSecurityKey retired = _retiredKey ?? throw new InvalidOperationException("No key has been rotated out yet.");
+                return handler.CreateToken(json, new SigningCredentials(retired, SecurityAlgorithms.RsaSha256));
 
             default:
                 return handler.CreateToken(json, new SigningCredentials(_signingKey, SecurityAlgorithms.RsaSha256));

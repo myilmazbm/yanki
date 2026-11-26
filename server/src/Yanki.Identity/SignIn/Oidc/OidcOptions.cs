@@ -46,6 +46,17 @@ public sealed class OidcOptions
     /// </summary>
     public string[] NativeRedirectUris { get; set; } = [];
 
+    /// <summary>
+    /// Requests one client address may make to the OIDC endpoints (start, callback, redeem, sources) per
+    /// <see cref="RateLimitWindow"/>; beyond it the node answers 429. A sign-in takes two or three requests,
+    /// so the default leaves room for retries while it bounds how fast an anonymous client can make the node
+    /// call the provider and write audit rows. 1–10000.
+    /// </summary>
+    public int RateLimitPermits { get; set; } = 30;
+
+    /// <summary>Fixed window of <see cref="RateLimitPermits"/>. Bounded to 1 second–1 hour.</summary>
+    public TimeSpan RateLimitWindow { get; set; } = TimeSpan.FromMinutes(1);
+
     /// <summary>Local path a browser is sent to after a successful sign-in when it did not ask for another one.</summary>
     public string BrowserReturnPath { get; set; } = "/";
 }

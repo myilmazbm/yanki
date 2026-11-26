@@ -124,13 +124,25 @@ internal sealed class OidcStateReplayGuard(TimeProvider timeProvider)
 {
     private const int SweepThreshold = 1024;
 
+    /// <summary>
+    /// At most one full sweep per interval: a map full of live entries is not walked on every call, so
+    /// the cost of a callback does not grow with the number of sign-ins of the last state lifetime.
+    /// </summary>
+    internal static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(30);
+
     private readonly ConcurrentDictionary<string, DateTimeOffset> _consumed = new(StringComparer.Ordinal);
+    private long _nextSweepTicks;
+
+    /// <summary>Number of remembered sign-ins (tests).</summary>
+    internal int Count => _consumed.Count;
 
     /// <summary>True the first time <paramref name="stateId"/> is consumed; false on every later attempt.</summary>
     public bool TryConsume(string stateId, DateTimeOffset expiresAt)
     {
         DateTimeOffset now = timeProvider.GetUtcNow();
-        if (_consumed.Count >= SweepThreshold)
+        long next = Interlocked.Read(ref _nextSweepTicks);
+        if (_consumed.Count >= SweepThreshold && now.UtcTicks >= next &&
+            Interlocked.CompareExchange(ref _nextSweepTicks, (now + SweepInterval).UtcTicks, next) == next)
         {
             foreach (KeyValuePair<string, DateTimeOffset> entry in _consumed)
             {

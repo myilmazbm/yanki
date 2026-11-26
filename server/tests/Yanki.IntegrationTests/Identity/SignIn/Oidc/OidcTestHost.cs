@@ -55,7 +55,8 @@ internal sealed class OidcTestHost : IAsyncDisposable
         FakeTimeProvider clock,
         string environment = "Development",
         string? descriptor = null,
-        FakeDirectory? directory = null)
+        FakeDirectory? directory = null,
+        IReadOnlyDictionary<string, string?>? settings = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.UseTestServer();
@@ -68,6 +69,10 @@ internal sealed class OidcTestHost : IAsyncDisposable
             [$"{KeyRingOptions.SectionName}:ProtectionDescriptor"] = descriptor,
             [$"{OidcOptions.SectionName}:NativeRedirectUris:0"] = NativeRedirectUri,
         });
+        if (settings is not null)
+        {
+            builder.Configuration.AddInMemoryCollection(settings);
+        }
 
         var logs = new CollectingLoggerProvider();
         builder.Logging.ClearProviders();
@@ -87,6 +92,7 @@ internal sealed class OidcTestHost : IAsyncDisposable
         services.Configure<ServerOptions>(builder.Configuration.GetSection("Yanki:Server"));
         services.AddYankiData(builder.Configuration);
         services.AddRouting();
+        services.AddRateLimiter(static options => options.RejectionStatusCode = StatusCodes.Status429TooManyRequests);
 
         // As AddYankiIdentity wires the foundation parts.
         SecretsRegistration.AddServices(services, builder.Configuration);
@@ -100,6 +106,8 @@ internal sealed class OidcTestHost : IAsyncDisposable
             .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
 
         WebApplication app = builder.Build();
+        app.UseRouting();
+        app.UseRateLimiter();
         RouteGroupBuilder auth = app.MapGroup(IdentityEndpointRouteBuilderExtensions.AuthRoutePrefix);
         OidcSignInRegistration.MapEndpoints(auth);
         await app.StartAsync();
@@ -136,9 +144,17 @@ internal sealed class FakeDirectory : IDirectoryUserResolver
     public ValueTask<DirectoryUser?> FindBySidAsync(string sid, CancellationToken cancellationToken) =>
         ValueTask.FromResult<DirectoryUser?>(null);
 
+    /// <summary>When set, every lookup throws it (the directory or SQL is temporarily unavailable).</summary>
+    public Exception? Failure { get; set; }
+
     public ValueTask<DirectoryUser?> FindByExternalIdAsync(Guid identitySourceId, string externalId, CancellationToken cancellationToken)
     {
         Lookups.Add((identitySourceId, externalId));
+        if (Failure is { } failure)
+        {
+            return ValueTask.FromException<DirectoryUser?>(failure);
+        }
+
         return ValueTask.FromResult(_users.TryGetValue((identitySourceId, externalId), out DirectoryUser? user) ? user : null);
     }
 }

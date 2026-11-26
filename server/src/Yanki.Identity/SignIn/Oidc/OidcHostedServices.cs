@@ -41,6 +41,12 @@ internal sealed class OidcOptionsValidation : IValidateOptions<OidcOptions>
             errors.Add($"{Section}:BackchannelTimeout must be positive and at most 00:01:00.");
         }
 
+        if (options.RateLimitPermits is < 1 or > 10000 ||
+            options.RateLimitWindow < TimeSpan.FromSeconds(1) || options.RateLimitWindow > TimeSpan.FromHours(1))
+        {
+            errors.Add($"{Section}:RateLimitPermits must be between 1 and 10000 and RateLimitWindow between 00:00:01 and 01:00:00.");
+        }
+
         if (options.HandoffPurgeInterval < TimeSpan.FromSeconds(10))
         {
             errors.Add($"{Section}:HandoffPurgeInterval must be at least 00:00:10.");

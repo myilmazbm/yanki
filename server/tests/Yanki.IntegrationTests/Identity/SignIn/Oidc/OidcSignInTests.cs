@@ -92,6 +92,7 @@ public sealed class OidcSignInTests(YankiDatabaseFixture fixture) : IClassFixtur
         { "alg none", static t => t with { Signing = FakeSigning.None } },
         { "HS256 with the client secret", static t => t with { Signing = FakeSigning.SymmetricWithClientSecret } },
         { "signed with a key the provider never published", static t => t with { Signing = FakeSigning.UnpublishedKey } },
+        { "published key under an algorithm the source does not allow (RS512)", static t => t with { Signing = FakeSigning.PublishedKeyWithAnotherAlgorithm } },
         { "replayed nonce of another sign-in", static t => t with { Nonce = "nonce-of-an-earlier-sign-in-0123456789" } },
         { "no nonce", static t => t with { Nonce = null } },
         { "no immutable user claim (only a upn)", static t => t with { Claims = new Dictionary<string, object?> { [FakeOpenIdProvider.UserIdClaim] = null } } },
@@ -170,7 +171,7 @@ public sealed class OidcSignInTests(YankiDatabaseFixture fixture) : IClassFixtur
         Assert.Equal(2, scenario.Node.Completer.Completed.Count);
 
         // A token still signed with the retired key no longer validates: the published set is the only trust.
-        scenario.Provider.Customize = static t => t with { Signing = FakeSigning.UnpublishedKey };
+        scenario.Provider.Customize = static t => t with { Signing = FakeSigning.RetiredKey };
         (HttpResponseMessage third, _) = await scenario.SignInAsync(new TestCookies(), null, ct);
         using (third)
         {
@@ -329,6 +330,37 @@ public sealed class OidcSignInTests(YankiDatabaseFixture fixture) : IClassFixtur
             Assert.DoesNotContain("session-token-", body, StringComparison.Ordinal);
         }
 
+        Assert.Equal(["auth.oidc.sign_in|refused:CookieNotSet"], await scenario.AuditOutcomesAsync(ct));
         scenario.AssertNothingSecretLogged();
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_client_address_over_the_rate_limit_gets_429_before_anything_runs()
+    {
+        CancellationToken ct = Timeout;
+        await using OidcScenario scenario = await OidcScenario.CreateAsync(fixture);
+        await scenario.SeedAsync(ct);
+        OidcTestHost limited = await scenario.AddNodeAsync(settings: new Dictionary<string, string?>
+        {
+            ["Yanki:Identity:Oidc:RateLimitPermits"] = "2",
+            ["Yanki:Identity:Oidc:RateLimitWindow"] = "01:00:00",
+        });
+
+        for (int i = 0; i < 2; i++)
+        {
+            using HttpResponseMessage allowed = await scenario.StartAsync(limited, new TestCookies(), null, ct);
+            Assert.Equal(HttpStatusCode.Redirect, allowed.StatusCode);
+        }
+
+        var browser = new TestCookies();
+        using HttpResponseMessage refused = await scenario.StartAsync(limited, browser, null, ct);
+        Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+        Assert.Empty(browser.All);
+
+        int tokenRequests = scenario.Provider.TokenRequests;
+        using HttpClient client = limited.CreateBrowser();
+        using HttpResponseMessage callback = await client.GetAsync("/api/v1/auth/oidc/callback?code=x&state=y", ct);
+        Assert.Equal(HttpStatusCode.TooManyRequests, callback.StatusCode);
+        Assert.Equal(tokenRequests, scenario.Provider.TokenRequests);
     }
 }

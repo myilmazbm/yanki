@@ -1,3 +1,6 @@
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,6 +17,9 @@ namespace Yanki.Identity.SignIn.Oidc;
 /// </summary>
 internal static class OidcSignInRegistration
 {
+    /// <summary>Rate limit policy of every OIDC endpoint: a fixed window per client address.</summary>
+    internal const string RateLimitPolicy = "yanki.oidc";
+
     /// <summary>
     /// Adds the OIDC relying party (decision K3), the OIDC <c>IIdentitySourceConfigHandler</c> and the
     /// native-client handoff. Binds <see cref="IdentityConfigurationSections.Oidc"/>.
@@ -40,6 +46,23 @@ internal static class OidcSignInRegistration
                 UseCookies = false,
             });
 
+        // The endpoints are anonymous and a callback costs a provider round trip and an audit row: one
+        // client address gets OidcOptions.RateLimitPermits requests per window (429 beyond, the status
+        // the foundation's AddRateLimiter sets).
+        services.Configure<RateLimiterOptions>(static options => options.AddPolicy(RateLimitPolicy, static context =>
+        {
+            OidcOptions settings = context.RequestServices.GetRequiredService<IOptions<OidcOptions>>().Value;
+            return RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? string.Empty,
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = settings.RateLimitPermits,
+                    Window = settings.RateLimitWindow,
+                    QueueLimit = 0,
+                    AutoReplenishment = true,
+                });
+        }));
+
         services.TryAddSingleton<OidcAvailability>();
         services.TryAddSingleton<OidcStateProtector>();
         services.TryAddSingleton<OidcStateReplayGuard>();
@@ -59,6 +82,6 @@ internal static class OidcSignInRegistration
     public static void MapEndpoints(RouteGroupBuilder group)
     {
         ArgumentNullException.ThrowIfNull(group);
-        OidcEndpoints.Map(group);
+        OidcEndpoints.Map(group).RequireRateLimiting(RateLimitPolicy);
     }
 }
