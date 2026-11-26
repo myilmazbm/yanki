@@ -4,15 +4,17 @@ using Yanki.Protocol.V1;
 namespace Yanki.Realtime.Connections;
 
 /// <summary>
-/// In-memory connection index. Reads are lock free; the (much rarer) mutations of the per-user
-/// buckets are serialised by a single lock so a bucket is never removed while another thread is
-/// adding to it.
+/// In-memory connection index: by connection, by user and by session. Reads are lock free; the
+/// (much rarer) mutations of the per-user and per-session buckets are serialised by one lock each,
+/// so a bucket is never removed while another thread is adding to it.
 /// </summary>
 public sealed class ConnectionRegistry : IConnectionRegistry
 {
     private readonly ConcurrentDictionary<Guid, ClientConnection> _connections = new();
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, ClientConnection>> _byUser = new();
     private readonly Lock _userGate = new();
+    private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, ClientConnection>> _bySession = new();
+    private readonly Lock _sessionGate = new();
 
     /// <inheritdoc />
     public int Count => _connections.Count;
@@ -27,6 +29,12 @@ public sealed class ConnectionRegistry : IConnectionRegistry
     /// <inheritdoc />
     public IReadOnlyList<ClientConnection> GetByUser(Guid userId) =>
         _byUser.TryGetValue(userId, out ConcurrentDictionary<Guid, ClientConnection>? bucket)
+            ? [.. bucket.Values]
+            : [];
+
+    /// <inheritdoc />
+    public IReadOnlyList<ClientConnection> GetBySession(Guid sessionId) =>
+        _bySession.TryGetValue(sessionId, out ConcurrentDictionary<Guid, ClientConnection>? bucket)
             ? [.. bucket.Values]
             : [];
 
@@ -87,6 +95,44 @@ public sealed class ConnectionRegistry : IConnectionRegistry
         }
     }
 
+    /// <summary>
+    /// Walks the connections of one session without copying them (session revocation and expiry,
+    /// <c>RealtimeSessionConnectionCloser</c>). Empty when this node holds none.
+    /// </summary>
+    internal IEnumerable<ClientConnection> EnumerateSession(Guid sessionId)
+    {
+        if (!_bySession.TryGetValue(sessionId, out ConcurrentDictionary<Guid, ClientConnection>? bucket))
+        {
+            yield break;
+        }
+
+        foreach (KeyValuePair<Guid, ClientConnection> entry in bucket)
+        {
+            yield return entry.Value;
+        }
+    }
+
+    /// <summary>
+    /// Indexes a connection under the session of its principal, which must already be attached.
+    /// The handshake calls this right after attaching the principal and before it looks at the
+    /// closer's record of ended sessions, so the closer's lookup and the handshake's check cannot
+    /// both miss each other (see <c>RealtimeSessionConnectionCloser</c>).
+    /// </summary>
+    internal void AttachSession(ClientConnection connection)
+    {
+        if (connection.Principal is not { } principal)
+        {
+            throw new InvalidOperationException("The connection has no principal to index.");
+        }
+
+        lock (_sessionGate)
+        {
+            ConcurrentDictionary<Guid, ClientConnection> bucket =
+                _bySession.GetOrAdd(principal.SessionId, static _ => new ConcurrentDictionary<Guid, ClientConnection>());
+            bucket[connection.ConnectionId] = connection;
+        }
+    }
+
     /// <summary>Registers a freshly accepted (still unauthenticated) connection.</summary>
     internal void Add(ClientConnection connection) =>
         _connections[connection.ConnectionId] = connection;
@@ -108,15 +154,29 @@ public sealed class ConnectionRegistry : IConnectionRegistry
         }
     }
 
-    /// <summary>Removes a connection from both indexes. Idempotent.</summary>
+    /// <summary>Removes a connection from every index. Idempotent.</summary>
     internal void Remove(ClientConnection connection)
     {
         _connections.TryRemove(connection.ConnectionId, out _);
 
-        if (connection.UserId is not { } userId)
+        if (connection.Principal is not { } principal)
         {
             return;
         }
+
+        lock (_sessionGate)
+        {
+            if (_bySession.TryGetValue(principal.SessionId, out ConcurrentDictionary<Guid, ClientConnection>? sessionBucket))
+            {
+                sessionBucket.TryRemove(connection.ConnectionId, out _);
+                if (sessionBucket.IsEmpty)
+                {
+                    _bySession.TryRemove(principal.SessionId, out _);
+                }
+            }
+        }
+
+        Guid userId = principal.UserId;
 
         lock (_userGate)
         {

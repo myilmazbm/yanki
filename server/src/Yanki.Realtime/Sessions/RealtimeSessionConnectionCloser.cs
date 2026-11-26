@@ -14,16 +14,16 @@ namespace Yanki.Realtime.Sessions;
 /// <c>rid</c> followed by close 1008.
 /// </summary>
 /// <remarks>
-/// <para>One pass over the node's connections per call, with a set lookup per connection and no
-/// allocation. Revocations are rare and the caller batches one poll's worth of sessions into one
-/// call, so this stays off every hot path. A per-session index in the registry (m1-sessions) would
-/// only change the lookup here; the frame and the close code do not change.</para>
-/// <para>Handshake race: a connection whose authenticator call is still running has no principal
-/// yet, so the scan cannot see it, and the poll that reported the session will not report it again.
-/// Every ended session is therefore also recorded for <see cref="EndedSessionRetention"/>, and the
-/// handshake checks <see cref="HasEnded"/> right after attaching the principal. This method records
-/// before it scans and the handshake attaches before it checks, each with a full fence in between,
-/// so for any interleaving either the scan sees the principal or the handshake sees the record.</para>
+/// <para>One lookup per ended session in the registry's per-session index, so the cost follows the
+/// number of ended sessions and of their connections, not the size of the node. Revocations are rare
+/// and the caller batches one poll's worth of sessions into one call.</para>
+/// <para>Handshake race: a connection whose authenticator call is still running is not indexed under
+/// its session yet, so the lookup cannot see it, and the poll that reported the session will not
+/// report it again. Every ended session is therefore also recorded for
+/// <see cref="EndedSessionRetention"/>, and the handshake checks <see cref="HasEnded"/> right after
+/// attaching the principal and indexing the connection under its session. This method records
+/// before it looks up and the handshake indexes before it checks, each with a full fence in between,
+/// so for any interleaving either the lookup sees the connection or the handshake sees the record.</para>
 /// </remarks>
 internal sealed partial class RealtimeSessionConnectionCloser(
     ConnectionRegistry registry,
@@ -67,21 +67,22 @@ internal sealed partial class RealtimeSessionConnectionCloser(
         string message = reason == SessionEndReason.Expired ? ExpiredMessage : RevokedMessage;
         int closed = 0;
 
-        foreach (ClientConnection connection in registry.EnumerateConnections())
+        foreach (Guid sessionId in sessionIds)
         {
-            if (connection.Principal is not { } principal ||
-                connection.IsClosing ||
-                !sessionIds.Contains(principal.SessionId))
+            foreach (ClientConnection connection in registry.EnumerateSession(sessionId))
             {
-                continue;
-            }
+                if (connection.IsClosing)
+                {
+                    continue;
+                }
 
-            metrics.ErrorRaised(ErrorCode.Unauthenticated);
-            connection.SendThenClose(
-                ServerFrames.Error(ErrorCode.Unauthenticated, message),
-                RealtimeCloseCodes.PolicyViolation,
-                nameof(ErrorCode.Unauthenticated));
-            closed++;
+                metrics.ErrorRaised(ErrorCode.Unauthenticated);
+                connection.SendThenClose(
+                    ServerFrames.Error(ErrorCode.Unauthenticated, message),
+                    RealtimeCloseCodes.PolicyViolation,
+                    nameof(ErrorCode.Unauthenticated));
+                closed++;
+            }
         }
 
         LogSessionsClosed(logger, sessionIds.Count, closed, reason);
