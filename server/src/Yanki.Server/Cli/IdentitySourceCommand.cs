@@ -100,7 +100,7 @@ internal static class IdentitySourceCommand
 
         Console.WriteLine($"Identity source {result.SourceId:D} added (audited).");
         Console.WriteLine(
-            "A running node starts its first directory sync within its scheduler interval (one minute by default); users can sign in once it has run.");
+            "Its users can sign in now; a running node also starts the first directory sync of the source within its scheduler interval (one minute by default), no restart needed.");
         return ExitCode.Success;
     }
 
