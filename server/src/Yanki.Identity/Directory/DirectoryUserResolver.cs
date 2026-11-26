@@ -38,6 +38,7 @@ internal sealed partial class DirectoryUserResolver(
     DirectoryStore store,
     DirectoryConnections connections,
     DirectoryRefresher refresher,
+    DirectorySessionRevocation revocation,
     TimeProvider timeProvider,
     IOptions<DirectoryOptions> options,
     ILogger<DirectoryUserResolver> logger) : IDirectoryUserResolver
@@ -107,6 +108,7 @@ internal sealed partial class DirectoryUserResolver(
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
 
         bool unavailable = false;
+        bool goneFromOwnSource = false;
         foreach (DirectorySource source in sources)
         {
             DirectoryAccount? account;
@@ -132,20 +134,45 @@ internal sealed partial class DirectoryUserResolver(
 
             if (account is null)
             {
+                // The user's own directory answered and has no such account (deleted, or moved out of the base DN
+                // or filter): not an outage, the account is gone.
+                goneFromOwnSource |= row is not null && row.IdentitySourceId == source.Id;
                 continue;
             }
 
-            UserRow? refreshed = await refresher.ApplyAsync(source, account, isAdmin, cancellationToken);
+            UserRow? refreshed;
+            try
+            {
+                refreshed = await refresher.ApplyAsync(source, account, isAdmin, linked.Token);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is OperationCanceledException or TimeoutException)
+            {
+                // The sign-in's own limit ran out while waiting for the database.
+                throw new DirectoryUnavailableException("The directory user could not be refreshed in time.", ex);
+            }
+
             return refreshed?.ToDirectoryUser();
         }
 
         if (row is not null)
         {
+            if (goneFromOwnSource)
+            {
+                // Like a user the sync finds vanished: not active, and its sessions are revoked. The row itself is left
+                // to the sync, whose vanish guard protects against a wrong base DN or filter.
+                LogGone(logger, row.Id, row.IdentitySourceId);
+                await revocation.RevokeAsync([row.Id], cancellationToken);
+                return (row.State == UserState.Active ? row with { State = UserState.Disabled } : row).ToDirectoryUser();
+            }
+
             return row.ToDirectoryUser();
         }
 
         return unavailable ? throw new DirectoryUnavailableException() : null;
     }
+
+    [LoggerMessage(EventId = 4142, Level = LogLevel.Warning, Message = "User {UserId} is no longer in its directory source {SourceId}; resolved as disabled and its sessions are revoked.")]
+    private static partial void LogGone(ILogger logger, Guid userId, Guid sourceId);
 
     [LoggerMessage(EventId = 4141, Level = LogLevel.Warning, Message = "Directory lookup in source {SourceId} failed; falling back to the stored user if there is one.")]
     private static partial void LogDirectoryUnavailable(ILogger logger, Exception exception, Guid sourceId);

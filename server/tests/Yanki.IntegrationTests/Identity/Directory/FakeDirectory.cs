@@ -64,6 +64,12 @@ internal sealed class FakeDirectory : ILdapConnector
     /// <summary>When set, a search fails once this many pages have been served in total.</summary>
     public int? FailAfterPages { get; set; }
 
+    /// <summary>
+    /// Runs once, after the next page that ends a search (no further cookie) has been computed and before it is
+    /// returned: lets a test act between a sync's read and its apply.
+    /// </summary>
+    public Func<Task>? AfterLastPage { get; set; }
+
     /// <summary>Evaluates an administrator's raw filter; default: matches everyone.</summary>
     public Func<FakeUser, string, bool>? RawFilter { get; set; }
 
@@ -192,7 +198,7 @@ internal sealed class FakeDirectory : ILdapConnector
 
     private sealed class Connection(FakeDirectory directory) : ILdapConnection
     {
-        public ValueTask<LdapPage> SearchPageAsync(LdapSearch search, ImmutableArray<byte>? cookie, CancellationToken cancellationToken)
+        public async ValueTask<LdapPage> SearchPageAsync(LdapSearch search, ImmutableArray<byte>? cookie, CancellationToken cancellationToken)
         {
             lock (directory.Searches)
             {
@@ -217,7 +223,13 @@ internal sealed class FakeDirectory : ILdapConnector
                 nextCookie = [.. bytes];
             }
 
-            return ValueTask.FromResult(new LdapPage(page, nextCookie));
+            if (nextCookie is null && directory.AfterLastPage is { } after)
+            {
+                directory.AfterLastPage = null;
+                await after();
+            }
+
+            return new LdapPage(page, nextCookie);
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

@@ -124,6 +124,33 @@ public sealed class DirectoryLookupTests(YankiDatabaseFixture fixture) : IClassF
     }
 
     [RequiresSqlServerFact]
+    public async Task A_known_user_gone_from_its_own_directory_resolves_disabled_and_loses_its_sessions()
+    {
+        await using var harness = new DirectoryHarness(fixture);
+        string suffix = DirectoryHarness.NewSuffix();
+        Guid source = await harness.CreateSourceAsync(DirectoryHarness.Config(suffix));
+        FakeUser leaver = harness.Directory.Add($"leaver@{suffix}");
+        await harness.Syncer.RunAsync(source, Ct);
+        Guid id = (await harness.UsersAsync(source))[DirectoryAccount.FormatExternalId(leaver.ObjectGuid)].Id;
+
+        // Deleted in AD (or moved out of the base DN): a still-valid Kerberos ticket must not sign in as active.
+        harness.Directory.Users.Remove(leaver);
+
+        DirectoryUser? bySid = await harness.Resolver.FindBySidAsync(leaver.Sid!, Ct);
+        Assert.Equal(id, bySid!.UserId);
+        Assert.Equal(UserState.Disabled, bySid.State);
+        Assert.Contains((id, SessionRevocationReason.UserDisabled), harness.Revoker.UserRevocations);
+
+        DirectoryUser? byGuid = await harness.Resolver.FindByExternalIdAsync(source, DirectoryAccount.FormatExternalId(leaver.ObjectGuid), Ct);
+        Assert.Equal(UserState.Disabled, byGuid!.State);
+
+        // An outage is not a deletion: the stored user still resolves as it is.
+        harness.Directory.Users.Add(leaver);
+        harness.Directory.FailConnect = LdapFailure.Unavailable;
+        Assert.Equal(UserState.Active, (await harness.Resolver.FindBySidAsync(leaver.Sid!, Ct))!.State);
+    }
+
+    [RequiresSqlServerFact]
     public async Task External_id_lookup_uses_the_object_guid_and_non_directory_sources_read_sql_only()
     {
         await using var harness = new DirectoryHarness(fixture);

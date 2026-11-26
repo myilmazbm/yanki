@@ -17,7 +17,7 @@ internal sealed partial class DirectoryRefresher(DirectoryStore store, Directory
         ArgumentNullException.ThrowIfNull(account);
 
         HashSet<Guid> admins = isAdmin ? [account.ObjectGuid] : [];
-        ApplyResult result = await store.ApplyAsync(source, [account], admins, fullSync: false, report: null, cancellationToken);
+        ApplyResult result = await store.ApplyAsync(source, [account], admins, fullSync: false, report: null, readStartedAt: null, cancellationToken);
         foreach (SyncError error in result.Plan.Errors)
         {
             LogRefused(logger, source.Id, account.ObjectGuid, DirectorySyncReport.KindName(error.Kind), error.ConflictingUserId);

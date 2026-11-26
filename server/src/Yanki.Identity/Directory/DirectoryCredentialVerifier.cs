@@ -116,7 +116,18 @@ internal sealed partial class DirectoryCredentialVerifier(
             return Result(DirectoryCredentialStatus.AccountDisabled, source.Id);
         }
 
-        UserRow? row = await refresher.ApplyAsync(source, account, isAdmin, cancellationToken);
+        UserRow? row;
+        try
+        {
+            row = await refresher.ApplyAsync(source, account, isAdmin, linked.Token);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is OperationCanceledException or TimeoutException)
+        {
+            // The sign-in's own limit ran out while waiting for the database.
+            LogBindUnavailable(logger, source.Id, LdapFailure.Unavailable, 0);
+            return Result(DirectoryCredentialStatus.SourceUnavailable, source.Id);
+        }
+
         if (row is null)
         {
             return Result(DirectoryCredentialStatus.InvalidCredentials, source.Id);

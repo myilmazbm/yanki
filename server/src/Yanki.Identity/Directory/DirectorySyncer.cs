@@ -131,24 +131,64 @@ internal sealed partial class DirectorySyncer(
             throw;
         }
 
-        ApplyResult result = await store.ApplyAsync(
-            source,
-            accounts,
-            admins,
-            fullSync: true,
-            plan => DirectorySyncReport.ForPlan(plan, startedAt, Elapsed(started), admins.Count, skipped, _options.ReportErrorLimit),
-            ct);
+        ApplyResult result;
+        try
+        {
+            // startedAt was taken before the read: rows a sign-in refresh writes while the read runs are newer.
+            result = await store.ApplyAsync(
+                source,
+                accounts,
+                admins,
+                fullSync: true,
+                plan => DirectorySyncReport.ForPlan(plan, startedAt, Elapsed(started), admins.Count, skipped, _options.ReportErrorLimit),
+                startedAt,
+                ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogApplyFailed(logger, ex, sourceId);
+            await WriteFailureReportAsync(sourceId, startedAt, started, "Applying the directory read to the database failed; nothing was changed.");
+            throw;
+        }
+
         SyncPlan applied = result.Plan;
         long elapsedMs = (long)Elapsed(started).TotalMilliseconds;
         LogCompleted(logger, sourceId, applied.Seen, applied.Inserts.Count, applied.Updates.Count, applied.Disabled, applied.Errors.Count, elapsedMs);
 
-        int revoked = await revocation.RevokeAsync(await store.UsersWithLiveSessionsAsync(sourceId, ct), ct);
+        int revoked;
+        try
+        {
+            revoked = await revocation.RevokeAsync(await store.UsersWithLiveSessionsAsync(sourceId, ct), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogApplyFailed(logger, ex, sourceId);
+            await WriteFailureReportAsync(
+                sourceId, startedAt, started, "The users were updated, but revoking the sessions of disabled users failed; the next run retries it.");
+            throw;
+        }
+
         if (revoked > 0)
         {
             LogRevoked(logger, sourceId, revoked);
         }
 
         return SyncRunOutcome.Completed;
+    }
+
+    /// <summary>Writes a failed report; a failure to write it is logged, never hides the original error.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "The caller rethrows the original failure; the report is best effort on top of it.")]
+    private async Task WriteFailureReportAsync(Guid sourceId, DateTime startedAt, long started, string failure)
+    {
+        try
+        {
+            await store.WriteReportAsync(sourceId, DirectorySyncReport.ForFailure(startedAt, Elapsed(started), failure), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            LogReportFailed(logger, ex, sourceId);
+        }
     }
 
     private TimeSpan Elapsed(long started) => timeProvider.GetElapsedTime(started);
@@ -174,6 +214,12 @@ internal sealed partial class DirectorySyncer(
     [LoggerMessage(EventId = 4107, Level = LogLevel.Warning, Message = "Directory sync of source {SourceId}: releasing the leader lock failed.")]
     private static partial void LogReleaseFailed(ILogger logger, Exception exception, Guid sourceId);
 
-    [LoggerMessage(EventId = 4106, Level = LogLevel.Information, Message = "Directory sync of source {SourceId}: revoked {Revoked} session(s) of disabled users.")]
+    [LoggerMessage(EventId = 4108, Level = LogLevel.Error, Message = "Directory sync of source {SourceId}: applying the read or revoking sessions failed.")]
+    private static partial void LogApplyFailed(ILogger logger, Exception exception, Guid sourceId);
+
+    [LoggerMessage(EventId = 4109, Level = LogLevel.Error, Message = "Directory sync of source {SourceId}: the failed report could not be written.")]
+    private static partial void LogReportFailed(ILogger logger, Exception exception, Guid sourceId);
+
+    [LoggerMessage(EventId = 4106,Level = LogLevel.Information, Message = "Directory sync of source {SourceId}: revoked {Revoked} session(s) of disabled users.")]
     private static partial void LogRevoked(ILogger logger, Guid sourceId, int revoked);
 }

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Yanki.Core.Domain;
+using Yanki.Core.Identity;
 using Yanki.Core.Sessions;
 using Yanki.Identity.Directory;
 using Yanki.Identity.Directory.Ldap;
@@ -188,6 +189,109 @@ public sealed class DirectorySyncTests(YankiDatabaseFixture fixture) : IClassFix
         JsonElement error = report.RootElement.GetProperty("errors")[0];
         Assert.Equal(DirectoryAccount.FormatExternalId(clash.ObjectGuid), error.GetProperty("objectGuid").GetString());
         Assert.Equal(local, error.GetProperty("conflictingUserId").GetGuid());
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_name_held_in_another_case_is_a_collision_in_the_sync_and_at_sign_in()
+    {
+        await using var harness = new DirectoryHarness(fixture);
+        string suffix = DirectoryHarness.NewSuffix();
+        Guid source = await harness.CreateSourceAsync(DirectoryHarness.Config(suffix));
+
+        // The unique index compares names with the column's case-insensitive collation.
+        Guid local = (await fixture.CreateUsersAsync(1, "case-" + suffix, Ct))[0];
+        await using (SqlConnection connection = await fixture.OpenAsync(Ct))
+        await using (var rename = new SqlCommand("UPDATE users SET user_name = @name WHERE id = @id;", connection))
+        {
+            rename.Parameters.AddWithValue("@name", $"Local@{suffix.ToUpperInvariant()}");
+            rename.Parameters.AddWithValue("@id", local);
+            await rename.ExecuteNonQueryAsync(Ct);
+        }
+
+        FakeUser clash = harness.Directory.Add($"local@{suffix}");
+        FakeUser fine = harness.Directory.Add($"fine@{suffix}");
+
+        Assert.Equal(SyncRunOutcome.Completed, await harness.Syncer.RunAsync(source, Ct));
+
+        Assert.Equal([DirectoryAccount.FormatExternalId(fine.ObjectGuid)], (await harness.UsersAsync(source)).Keys);
+        using JsonDocument report = JsonDocument.Parse((await harness.LatestReportAsync(source))!);
+        JsonElement error = Assert.Single(report.RootElement.GetProperty("errors").EnumerateArray());
+        Assert.Equal("name_collision", error.GetProperty("kind").GetString());
+        Assert.Equal(DirectoryAccount.FormatExternalId(clash.ObjectGuid), error.GetProperty("objectGuid").GetString());
+        Assert.Equal(local, error.GetProperty("conflictingUserId").GetGuid());
+
+        // The sign-in refresh refuses it the same way instead of failing on the index.
+        Assert.Equal(DirectoryCredentialStatus.InvalidCredentials, (await harness.Verifier.VerifyAsync(clash.Upn!, clash.Password, Ct)).Status);
+        Assert.Single(await harness.UsersAsync(source));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_sign_in_refresh_during_the_read_is_not_undone_by_the_apply()
+    {
+        await using var harness = new DirectoryHarness(fixture);
+        string suffix = DirectoryHarness.NewSuffix();
+        Guid source = await harness.CreateSourceAsync(DirectoryHarness.Config(suffix));
+        harness.Directory.Add($"stays@{suffix}");
+        FakeUser returning = harness.Directory.Add($"returning@{suffix}");
+        await harness.Syncer.RunAsync(source, Ct);
+        returning.Disabled = true;
+        await harness.Syncer.RunAsync(source, Ct);
+        Assert.Equal(UserState.Disabled, (await harness.UsersAsync(source))[DirectoryAccount.FormatExternalId(returning.ObjectGuid)].State);
+
+        // While the next sync is reading: a new employee signs in, and the returning one is enabled again and signs in.
+        FakeUser? newcomer = null;
+        Guid newcomerId = Guid.Empty;
+        Guid returningId = Guid.Empty;
+        harness.Directory.AfterLastPage = async () =>
+        {
+            fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+            newcomer = harness.Directory.Add($"newcomer@{suffix}");
+            returning.Disabled = false;
+            DirectoryCredentialResult signIn = await harness.Verifier.VerifyAsync(newcomer.Upn!, newcomer.Password, Ct);
+            Assert.Equal(DirectoryCredentialStatus.Verified, signIn.Status);
+            newcomerId = signIn.User!.UserId;
+            DirectoryUser? back = await harness.Resolver.FindByExternalIdAsync(source, DirectoryAccount.FormatExternalId(returning.ObjectGuid), Ct);
+            Assert.Equal(UserState.Active, back!.State);
+            returningId = back.UserId;
+            await harness.AddSessionAsync(newcomerId);
+            await harness.AddSessionAsync(returningId);
+        };
+
+        Assert.Equal(SyncRunOutcome.Completed, await harness.Syncer.RunAsync(source, Ct));
+
+        Assert.Null(harness.Directory.AfterLastPage);
+        Dictionary<string, DbUser> users = await harness.UsersAsync(source);
+        Assert.Equal(UserState.Active, users[DirectoryAccount.FormatExternalId(newcomer!.ObjectGuid)].State);
+        Assert.Equal(UserState.Active, users[DirectoryAccount.FormatExternalId(returning.ObjectGuid)].State);
+        Assert.DoesNotContain(harness.Revoker.UserRevocations, r => r.UserId == newcomerId || r.UserId == returningId);
+
+        // The next sync reads them and has nothing to change.
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        await harness.Syncer.RunAsync(source, Ct);
+        Assert.All((await harness.UsersAsync(source)).Values, u => Assert.Equal(UserState.Active, u.State));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_failed_apply_writes_a_failed_report()
+    {
+        await using var harness = new DirectoryHarness(fixture, new Dictionary<string, string?> { ["Yanki:Identity:Directory:WriteLockTimeout"] = "00:00:01" });
+        string suffix = DirectoryHarness.NewSuffix();
+        Guid source = await harness.CreateSourceAsync(DirectoryHarness.Config(suffix));
+        harness.Directory.Add($"one@{suffix}");
+        await harness.Syncer.RunAsync(source, Ct);
+
+        // Another writer holds the home domain's write lock for longer than the sync waits.
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        await using SqlConnection other = await fixture.OpenAsync(Ct);
+        await using (SqlTransaction holding = (SqlTransaction)await other.BeginTransactionAsync(Ct))
+        {
+            Assert.True(await SqlAppLock.TryAcquireTransactionLockAsync(other, holding, DirectoryStore.WriteLockResource(DirectoryHarness.HomeDomain), TimeSpan.Zero, Ct));
+            await Assert.ThrowsAsync<TimeoutException>(() => harness.Syncer.RunAsync(source, Ct));
+            await holding.RollbackAsync(Ct);
+        }
+
+        using JsonDocument report = JsonDocument.Parse((await harness.LatestReportAsync(source))!);
+        Assert.Equal("failed", report.RootElement.GetProperty("status").GetString());
     }
 
     [RequiresSqlServerFact]

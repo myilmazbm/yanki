@@ -42,8 +42,9 @@ ve güvenlik noktaları: `docs/m1-plan.md` §2, §4.
 
 - Bilinmeyen alan reddedilir (yazım hatası sessizce yok sayılmaz).
 - `bindPassword` yalnız yazılır: `ISecretProtector` ile korunur ve `bindPasswordProtected` (`dp1:` blob'u) olarak saklanır.
-  Okuma (`Redact`) blob'u siler, yalnız `bindPasswordSet: true|false` döner. Güncellemede parola gönderilmezse, **aynı**
-  `bindUser` için eski blob taşınır; `bindUser` değişirse parola yeniden istenir. Girdide `bindPasswordProtected`
+  Okuma (`Redact`) blob'u siler, yalnız `bindPasswordSet: true|false` döner. Güncellemede parola gönderilmezse eski blob
+  yalnız `bindUser`, `domain`, `servers`, `port`, `transport` ve `globalCatalog` **aynı** kaldıysa taşınır; biri değişirse
+  parola yeniden istenir (sırrı okuyamayan bir yazar kaynağı kendi sunucusuna çevirip parolayı oraya gönderttiremez). Girdide `bindPasswordProtected`
   kabul edilmez (başka bir blob'un yapıştırılması). Anahtar halkası yoksa sır düz metin olarak saklanmaz, istek reddedilir.
 
 ## Sync
@@ -61,12 +62,20 @@ ve güvenlik noktaları: `docs/m1-plan.md` §2, §4.
   `department`, `userAccountControl`. `sIDHistory` okunmaz. Admin grubu üyeleri ayrı bir sayfalı aramayla,
   `(memberOf:1.2.840.113556.1.4.1941:=<grup>)` (LDAP_MATCHING_RULE_IN_CHAIN) ile çözülür.
 - **Okuma yarıda kalırsa hiçbir şey değişmez**: uygulama yalnız tam bir okumadan sonra çalışır; dizin kesintisi kimseyi
-  devre dışı bırakmaz. Başarısız çalıştırma bir `failed` raporu yazar ve iş geri çekilmeyle (en çok 3 deneme) yeniden dener.
+  devre dışı bırakmaz. Başarısız çalıştırma (okuma, sır, yapılandırma, uygulama veya oturum iptali hatası) bir `failed`
+  raporu yazar ve iş geri çekilmeyle (en çok 3 deneme) yeniden dener. Arama sonucu `Success` değilse (ör. `baseDn`
+  sunucunun adlandırma bağlamı dışındayken dönen referral) okuma başarısızdır, boş okuma sayılmaz.
 - **Uygulama**: tek bir işlemde, ev alanının yazma kilidi (`yanki-directory-write:<home_domain>`, `Transaction` sahipli)
   altında: kaynağın satırları ve diğer kaynakların ad/SID'leri okunur, `SyncPlanner` planı hesaplar, değişen satırlar
   geçici tabloya toplu kopyalanır ve **tek** `UPDATE` + tek `INSERT` ile yazılır (iki kullanıcının ad değiştokuşu tek
-  deyimde geçerlidir), rapor aynı işlemde `audit_logs`'a girer. LDAP girişindeki tek kullanıcı tazelemesi aynı kilidi ve
-  aynı planlayıcıyı kullanır; böylece çakışma her zaman bulunur, benzersiz indeks hatası olarak patlamaz.
+  deyimde geçerlidir), rapor aynı işlemde `audit_logs`'a girer. Girişteki tek kullanıcı tazelemesi aynı planlayıcıyı
+  kullanır; önce kilitsiz okumalarla planlar ve yazılacak bir şey yoksa (girişlerin neredeyse hepsi) kilide hiç girmez,
+  varsa kilidi alıp yeniden planlar. Kilit beklemesi tazelemede `SignInTimeout` ile sınırlıdır. Adlar
+  `UQ(home_domain, user_name)` ile aynı kuralla, yani sütunun harmanlamasıyla (büyük/küçük harf ve genişlik duyarsız)
+  karşılaştırılır: ad grupları SQL'de çıkarılır. Böylece çakışma her zaman bulunur, benzersiz indeks hatası olarak patlamaz.
+- **Okuma sırasında tazelenen satırlar**: uygulama, okumanın başladığı andan sonra yazılmış (`updated_at`) satırı ne
+  kaybolmuş sayar ne de üzerine yazar; o satır okumadan yenidir (okuma sürerken girişte oluşturulan yeni çalışan veya
+  yeniden etkinleşen hesap). Bir sonraki sync onu normal okur. Karşılaştırma düğüm saatleriyle yapılır.
 
 ### Eşleme kuralları (`SyncPlanner`)
 
@@ -118,7 +127,9 @@ satırı tutulur, sayılar her zaman tamdır. Zamanlayıcı da bu satıra bakar 
 - **`FindBySidAsync`** (Negotiate): SID metni katı biçimde ayrıştırılır, ikili biçime çevrilip `objectSid` filtresine
   kaçışlı girer. Önce SQL; kullanıcı biliniyorsa kendi kaynağında, bilinmiyorsa tüm etkin AD kaynaklarında aranır ve
   satır tek kullanıcılık planla tazelenir (sync'ten önce gelen yeni çalışan, devre dışı bırakılmış hesap, admin grubu).
-  Dizine ulaşılamazsa bilinen kullanıcı SQL'den döner; bilinmeyen kullanıcı geçici hatadır
+  Dizine ulaşılamazsa bilinen kullanıcı SQL'den döner; kendi kaynağı yanıt verip hesabı bulamazsa (silinmiş veya
+  `baseDn`/`userFilter` dışına taşınmış) kullanıcı `Disabled` döner ve oturumları iptal edilir (satırı sync yazar,
+  toplu kaybolma koruması orada geçerlidir); bilinmeyen kullanıcı geçici hatadır
   (`DirectoryUnavailableException`); hiçbir kaynakta yoksa `null`. Yalnız birincil SID eşlenir.
 - **`FindByExternalIdAsync`** (OIDC): AD kaynağında `external_id` `objectGUID`'dir (her GUID biçimi kabul edilir) ve aynı
   tazeleme yapılır; diğer türlerde yalnız SQL okunur.

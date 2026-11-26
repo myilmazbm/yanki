@@ -16,7 +16,8 @@ internal sealed record StoredUser(
     string? Department,
     UserState State,
     bool IsOrgAdmin,
-    bool IsOrgAdminGranted = false)
+    bool IsOrgAdminGranted = false,
+    DateTime UpdatedAt = default)
 {
     /// <summary>Prints the id and state only.</summary>
     public override string ToString() => $"StoredUser {{ Id = {Id}, State = {State} }}";
@@ -134,6 +135,14 @@ internal static class SyncPlanner
     /// <param name="fullSync">True for a sync, where rows the directory did not return have vanished; false for a single-user refresh.</param>
     /// <param name="options">Guard settings.</param>
     /// <param name="newId">Id generator for inserted rows.</param>
+    /// <param name="nameComparer">
+    /// Equality of login names as the unique index <c>UQ(home_domain, user_name)</c> sees it (the column's collation,
+    /// which ignores case and width); ordinal when null.
+    /// </param>
+    /// <param name="readStartedAt">
+    /// Full sync only: when the directory read began. A row written after that (a sign-in refresh during the read)
+    /// is newer than the read: it is neither counted as vanished nor overwritten, and keeps its name and SID.
+    /// </param>
     public static SyncPlan Plan(
         IReadOnlyCollection<StoredUser> sourceUsers,
         IReadOnlyCollection<TakenIdentity> elsewhere,
@@ -141,7 +150,9 @@ internal static class SyncPlanner
         IReadOnlySet<Guid> admins,
         bool fullSync,
         DirectoryOptions options,
-        Func<Guid> newId)
+        Func<Guid> newId,
+        IEqualityComparer<string>? nameComparer = null,
+        DateTime? readStartedAt = null)
     {
         ArgumentNullException.ThrowIfNull(sourceUsers);
         ArgumentNullException.ThrowIfNull(elsewhere);
@@ -149,6 +160,8 @@ internal static class SyncPlanner
         ArgumentNullException.ThrowIfNull(admins);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(newId);
+        IEqualityComparer<string> names = nameComparer ?? StringComparer.Ordinal;
+        bool NewerThanRead(StoredUser user) => fullSync && readStartedAt is { } started && user.UpdatedAt > started;
 
         var plan = new SyncPlan();
         var byGuid = new Dictionary<Guid, StoredUser>();
@@ -180,6 +193,13 @@ internal static class SyncPlanner
                 {
                     continue;
                 }
+
+                if (NewerThanRead(existing))
+                {
+                    // Written after this read began: the read is older than the row and must not overwrite it.
+                    plan.Unchanged++;
+                    continue;
+                }
             }
 
             var candidate = new Candidate(account, existing);
@@ -201,7 +221,7 @@ internal static class SyncPlanner
         }
 
         // 2. Names and SIDs that are held and will not move.
-        var fixedNames = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var fixedNames = new Dictionary<string, Guid>(names);
         var fixedSids = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         foreach (TakenIdentity taken in elsewhere)
         {
@@ -218,7 +238,7 @@ internal static class SyncPlanner
 
         foreach (StoredUser user in sourceUsers)
         {
-            if (!seenRows.Contains(user.Id) || user.State == UserState.Deleted)
+            if (!seenRows.Contains(user.Id) || user.State == UserState.Deleted || NewerThanRead(user))
             {
                 Hold(fixedNames, fixedSids, user);
             }
@@ -235,9 +255,10 @@ internal static class SyncPlanner
         while (changed)
         {
             changed = false;
-            foreach (var group in candidates.Where(static c => !c.Rejected).GroupBy(static c => c.Name!, StringComparer.Ordinal).ToList())
+            foreach (var group in candidates.Where(static c => !c.Rejected).GroupBy(static c => c.Name!, names).ToList())
             {
-                changed |= ResolveGroup(plan, [.. group], fixedNames, SyncErrorKind.NameCollision, static (c, value) => c.Existing?.UserName == value, fixedNames, fixedSids);
+                changed |= ResolveGroup(plan, [.. group], fixedNames, SyncErrorKind.NameCollision,
+                    (c, value) => c.Existing is { } held && names.Equals(held.UserName, value), fixedNames, fixedSids);
             }
 
             foreach (var group in candidates.Where(static c => !c.Rejected && c.Account.Sid is not null)
@@ -294,7 +315,8 @@ internal static class SyncPlanner
         if (fullSync)
         {
             // A row without an external id was not written by the sync and is never matched; it is left alone.
-            var vanished = sourceUsers.Where(u => u.State == UserState.Active && u.ExternalId is not null && !seenRows.Contains(u.Id)).ToList();
+            // Nor is a row written after the read began (a refresh provisioned or re-enabled it meanwhile).
+            var vanished = sourceUsers.Where(u => u.State == UserState.Active && u.ExternalId is not null && !seenRows.Contains(u.Id) && !NewerThanRead(u)).ToList();
             int active = sourceUsers.Count(static u => u.State == UserState.Active);
             if (vanished.Count > 0 && active >= options.VanishGuardMinimumUsers &&
                 vanished.Count * 100L > active * (long)options.MaxVanishedPercent)

@@ -164,6 +164,42 @@ public sealed class SyncPlannerTests
     }
 
     [Fact]
+    public void Rows_written_after_the_read_began_are_neither_vanished_nor_overwritten()
+    {
+        var readStarted = new DateTime(2026, 11, 1, 12, 0, 0, DateTimeKind.Utc);
+        DirectoryAccount reenabled = Account("back@corp.example");
+        StoredUser refreshedBack = Stored(reenabled) with { UpdatedAt = readStarted.AddSeconds(1) };
+        StoredUser provisioned = Stored(Account("new@corp.example")) with { UpdatedAt = readStarted.AddSeconds(2) };
+        StoredUser old = Stored(Account("old@corp.example")) with { UpdatedAt = readStarted.AddDays(-1) };
+        DirectoryAccount wantsNewName = Account("new@corp.example");
+
+        // The read is older than both refreshed rows: it saw "back" disabled and did not see "new" at all.
+        SyncPlan plan = SyncPlanner.Plan(
+            [refreshedBack, provisioned, old], [], [reenabled with { Disabled = true }, wantsNewName], new HashSet<Guid>(),
+            fullSync: true, Options, Guid.NewGuid, readStartedAt: readStarted);
+
+        UserWrite only = Assert.Single(plan.Updates);
+        Assert.Equal(old.Id, only.Id); // only the old row vanished
+        Assert.Equal(1, plan.Vanished);
+        Assert.Empty(plan.Inserts);    // the refreshed row still holds its name
+        Assert.Equal(new SyncError(SyncErrorKind.NameCollision, wantsNewName.ObjectGuid, provisioned.Id), Assert.Single(plan.Errors));
+    }
+
+    [Fact]
+    public void Names_are_compared_the_way_the_unique_index_compares_them()
+    {
+        var holder = new TakenIdentity(Guid.NewGuid(), "Alice@Corp.Example", null);
+        DirectoryAccount alice = Account("alice@corp.example");
+
+        SyncPlan ordinal = SyncPlanner.Plan([], [holder], [alice], new HashSet<Guid>(), fullSync: true, Options, Guid.NewGuid);
+        SyncPlan collated = SyncPlanner.Plan([], [holder], [alice], new HashSet<Guid>(), fullSync: true, Options, Guid.NewGuid, StringComparer.OrdinalIgnoreCase);
+
+        Assert.Single(ordinal.Inserts); // what would hit UQ(home_domain, user_name)
+        Assert.Empty(collated.Inserts);
+        Assert.Equal(new SyncError(SyncErrorKind.NameCollision, alice.ObjectGuid, holder.UserId), Assert.Single(collated.Errors));
+    }
+
+    [Fact]
     public void Admin_membership_is_recomputed_and_informational_fields_are_clipped()
     {
         DirectoryAccount admin = Account("boss@corp.example") with { DisplayName = new string('d', 300), Email = new string('e', 400) };

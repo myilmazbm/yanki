@@ -43,9 +43,10 @@ internal sealed record ApplyResult(SyncPlan Plan, IReadOnlyDictionary<Guid, User
 /// </summary>
 /// <remarks>
 /// Every write of directory users of one home domain (a full sync of any source and a single-user
-/// refresh at sign-in) runs in a transaction that holds the application lock
+/// refresh at sign-in that has something to write) runs in a transaction that holds the application lock
 /// <c>yanki-directory-write:&lt;home domain&gt;</c>, so the planner sees the names and SIDs of every source
-/// exactly as they are when it writes (K8: a collision is found, never hit as a unique-index error).
+/// exactly as they are when it writes, and compares names with the column's collation (K8: a collision is
+/// found, never hit as a unique-index error).
 /// </remarks>
 internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvider timeProvider, IOptions<DirectoryOptions> options)
 {
@@ -59,7 +60,7 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
         "u.id, u.identity_source_id, u.external_id, u.home_domain, u.user_name, u.display_name, u.state, u.is_org_admin, u.is_org_admin_granted";
 
     private const string StoredUserColumns =
-        "id, external_id, user_name, sid, upn, display_name, email, title, department, state, is_org_admin, is_org_admin_granted";
+        "id, external_id, user_name, sid, upn, display_name, email, title, department, state, is_org_admin, is_org_admin_granted, updated_at";
 
     private readonly DirectoryOptions _options = options.Value;
 
@@ -117,6 +118,10 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
     /// home domain's write lock, in one transaction. A full sync also writes its report in that
     /// transaction (built by <paramref name="report"/> from the plan).
     /// </summary>
+    /// <remarks>
+    /// For a full sync, <c>readStartedAt</c> is when the directory read began: rows written after it (a sign-in
+    /// refresh during the read) are newer than the read and left alone (<see cref="SyncPlanner.Plan"/>).
+    /// </remarks>
     /// <exception cref="TimeoutException">The write lock was not granted in time.</exception>
     public async Task<ApplyResult> ApplyAsync(
         DirectorySource source,
@@ -124,6 +129,7 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
         IReadOnlySet<Guid> admins,
         bool fullSync,
         Func<SyncPlan, string>? report,
+        DateTime? readStartedAt,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -133,20 +139,33 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
             throw new ArgumentException("A refresh applies exactly one account.", nameof(accounts));
         }
 
-        DateTime now = Now();
+        DirectoryAccount? single = fullSync ? null : accounts.First();
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
+
+        if (single is not null)
+        {
+            // A refresh runs on every sign-in and almost always changes nothing: plan from plain reads first
+            // and take the home domain's write lock only when there is something to write.
+            (List<StoredUser> readUsers, SyncPlan readPlan) =
+                await LoadAndPlanAsync(connection, null, source, accounts, admins, fullSync, single, readStartedAt, cancellationToken);
+            if (readPlan.Inserts.Count + readPlan.Updates.Count == 0)
+            {
+                return Result(source, readPlan, readUsers, fullSync);
+            }
+        }
+
+        DateTime now = Now();
         await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
 
-        if (!await SqlAppLock.TryAcquireTransactionLockAsync(connection, transaction, WriteLockResource(source.HomeDomain), _options.WriteLockTimeout, cancellationToken))
+        // A sign-in waits no longer than its own limit (the caller's token bounds it too).
+        TimeSpan lockTimeout = fullSync || _options.SignInTimeout >= _options.WriteLockTimeout ? _options.WriteLockTimeout : _options.SignInTimeout;
+        if (!await SqlAppLock.TryAcquireTransactionLockAsync(connection, transaction, WriteLockResource(source.HomeDomain), lockTimeout, cancellationToken))
         {
             throw new TimeoutException("The directory write lock was not granted in time.");
         }
 
-        DirectoryAccount? single = fullSync ? null : accounts.First();
-        List<StoredUser> sourceUsers = await LoadSourceUsersAsync(connection, transaction, source, single, cancellationToken);
-        List<TakenIdentity> elsewhere = await LoadElsewhereAsync(connection, transaction, source, single, cancellationToken);
-
-        SyncPlan plan = SyncPlanner.Plan(sourceUsers, elsewhere, accounts, admins, fullSync, _options, Yanki.Data.ValueGeneration.SequentialGuid.Next);
+        (List<StoredUser> sourceUsers, SyncPlan plan) =
+            await LoadAndPlanAsync(connection, transaction, source, accounts, admins, fullSync, single, readStartedAt, cancellationToken);
         if (plan.Inserts.Count + plan.Updates.Count > 0)
         {
             await WritePlanAsync(connection, transaction, source, plan, now, cancellationToken);
@@ -158,8 +177,12 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
         }
 
         await transaction.CommitAsync(cancellationToken);
+        return Result(source, plan, sourceUsers, fullSync);
+    }
 
-        // Only a refresh needs the resulting rows; a full sync returns the plan.
+    /// <summary>Only a refresh needs the resulting rows; a full sync returns the plan.</summary>
+    private static ApplyResult Result(DirectorySource source, SyncPlan plan, List<StoredUser> sourceUsers, bool fullSync)
+    {
         var users = new Dictionary<Guid, UserRow>();
         if (!fullSync)
         {
@@ -172,6 +195,100 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
         }
 
         return new ApplyResult(plan, users);
+    }
+
+    private async Task<(List<StoredUser> SourceUsers, SyncPlan Plan)> LoadAndPlanAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        DirectorySource source,
+        IReadOnlyCollection<DirectoryAccount> accounts,
+        IReadOnlySet<Guid> admins,
+        bool fullSync,
+        DirectoryAccount? single,
+        DateTime? readStartedAt,
+        CancellationToken cancellationToken)
+    {
+        List<StoredUser> sourceUsers = await LoadSourceUsersAsync(connection, transaction, source, single, cancellationToken);
+        List<TakenIdentity> elsewhere = await LoadElsewhereAsync(connection, transaction, source, single, cancellationToken);
+        IEqualityComparer<string> names = await NameComparerAsync(
+            connection,
+            transaction,
+            accounts.Where(static a => a.Upn is not null).Select(static a => SyncPlanner.LoginName(a.Upn!))
+                .Concat(sourceUsers.Select(static u => u.UserName))
+                .Concat(elsewhere.Where(static t => t.UserName is not null).Select(static t => t.UserName!)),
+            cancellationToken);
+        SyncPlan plan = SyncPlanner.Plan(
+            sourceUsers, elsewhere, accounts, admins, fullSync, _options, Yanki.Data.ValueGeneration.SequentialGuid.Next, names, readStartedAt);
+        return (sourceUsers, plan);
+    }
+
+    /// <summary>
+    /// Equality of login names as <c>UQ(home_domain, user_name)</c> sees it. The column has the database's default
+    /// collation (case- and width-insensitive, trailing spaces ignored, some character pairs equal), which no .NET
+    /// comparer reproduces exactly, so SQL itself groups the names: each name maps to the first of its group.
+    /// </summary>
+    private async Task<IEqualityComparer<string>> NameComparerAsync(
+        SqlConnection connection, SqlTransaction? transaction, IEnumerable<string> candidates, CancellationToken cancellationToken)
+    {
+        List<string> names = [.. candidates.Where(static n => n.Length <= SyncPlanner.UserNameMaxLength).Distinct(StringComparer.Ordinal)];
+        if (names.Count <= 1)
+        {
+            return StringComparer.Ordinal;
+        }
+
+        await using (SqlCommand create = Command(
+            """
+            CREATE TABLE #directory_names (
+                id int NOT NULL PRIMARY KEY NONCLUSTERED,
+                name nvarchar(128) COLLATE DATABASE_DEFAULT NOT NULL,
+                INDEX ix_directory_names_name CLUSTERED (name));
+            """,
+            connection,
+            transaction))
+        {
+            await create.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        using (var table = new DataTable { Locale = CultureInfo.InvariantCulture })
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("name", typeof(string));
+            for (int i = 0; i < names.Count; i++)
+            {
+                table.Rows.Add(i, names[i]);
+            }
+
+            using var bulk = new SqlBulkCopy(connection, SqlBulkCopyOptions.Default, transaction)
+            {
+                DestinationTableName = "#directory_names",
+                BulkCopyTimeout = connections.CommandTimeoutSeconds * 4,
+            };
+            bulk.ColumnMappings.Add("id", "id");
+            bulk.ColumnMappings.Add("name", "name");
+            await bulk.WriteToServerAsync(table, cancellationToken);
+        }
+
+        var keys = new Dictionary<string, string>(names.Count, StringComparer.Ordinal);
+        await using (SqlCommand group = Command(
+            """
+            SELECT a.id, MIN(b.id)
+              FROM #directory_names AS a
+              JOIN #directory_names AS b ON b.name = a.name
+             GROUP BY a.id;
+            DROP TABLE #directory_names;
+            """,
+            connection,
+            transaction))
+        {
+            group.CommandTimeout = connections.CommandTimeoutSeconds * 4;
+            await using SqlDataReader reader = await group.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                keys[names[reader.GetInt32(0)]] = names[reader.GetInt32(1)];
+            }
+        }
+
+        return new CollationNameComparer(keys);
     }
 
     /// <summary>Writes a report outside a sync transaction (a failed run).</summary>
@@ -242,7 +359,7 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
     public static string TargetId(Guid sourceId) => sourceId.ToString("D", CultureInfo.InvariantCulture);
 
     private async Task<List<StoredUser>> LoadSourceUsersAsync(
-        SqlConnection connection, SqlTransaction transaction, DirectorySource source, DirectoryAccount? single, CancellationToken cancellationToken)
+        SqlConnection connection, SqlTransaction? transaction, DirectorySource source, DirectoryAccount? single, CancellationToken cancellationToken)
     {
         string sql = single is null
             ? $"SELECT {StoredUserColumns} FROM users WHERE identity_source_id = @src;"
@@ -274,14 +391,15 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
                 NullableString(reader, 8),
                 (UserState)reader.GetByte(9),
                 reader.GetBoolean(10),
-                reader.GetBoolean(11)));
+                reader.GetBoolean(11),
+                DateTime.SpecifyKind(reader.GetDateTime(12), DateTimeKind.Utc)));
         }
 
         return users;
     }
 
     private async Task<List<TakenIdentity>> LoadElsewhereAsync(
-        SqlConnection connection, SqlTransaction transaction, DirectorySource source, DirectoryAccount? single, CancellationToken cancellationToken)
+        SqlConnection connection, SqlTransaction? transaction, DirectorySource source, DirectoryAccount? single, CancellationToken cancellationToken)
     {
         string sql = single is null
             ? """
@@ -488,4 +606,22 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
         parameter.Scale = 3;
         parameter.Value = value;
     }
+}
+
+/// <summary>
+/// Login-name equality computed by SQL Server under the column's collation: each name maps to the representative
+/// of its group, and names are equal when their representatives are. Names it was not built with compare ordinally.
+/// </summary>
+internal sealed class CollationNameComparer(IReadOnlyDictionary<string, string> keys) : IEqualityComparer<string>
+{
+    public bool Equals(string? x, string? y) =>
+        x is null || y is null ? ReferenceEquals(x, y) : string.Equals(Key(x), Key(y), StringComparison.Ordinal);
+
+    public int GetHashCode(string obj)
+    {
+        ArgumentNullException.ThrowIfNull(obj);
+        return StringComparer.Ordinal.GetHashCode(Key(obj));
+    }
+
+    private string Key(string name) => keys.TryGetValue(name, out string? key) ? key : name;
 }
