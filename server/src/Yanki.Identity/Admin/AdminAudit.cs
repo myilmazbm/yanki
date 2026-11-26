@@ -8,7 +8,13 @@ namespace Yanki.Identity.Admin;
 /// <summary>Who performed an administrative action. Ids only: no names, no UPNs.</summary>
 /// <param name="UserId">The acting user; null for the local CLI.</param>
 /// <param name="IpAddress">Client address of the request; null for the CLI.</param>
-internal readonly record struct AdminActor(Guid? UserId, string? IpAddress);
+/// <param name="ViaCommandLine">True when the action came from <c>yanki.exe</c> run by a local administrator.</param>
+/// <param name="OperatorSid">Windows SID (never the name) of that administrator; null otherwise.</param>
+internal readonly record struct AdminActor(Guid? UserId, string? IpAddress, bool ViaCommandLine = false, string? OperatorSid = null)
+{
+    /// <summary>The local command line, recorded in audit rows as <c>via = "cli"</c> with the operator's SID.</summary>
+    public static AdminActor CommandLine(string? operatorSid) => new(UserId: null, IpAddress: null, ViaCommandLine: true, operatorSid);
+}
 
 /// <summary>
 /// Writes <c>audit_logs</c> rows for administrative actions. Changes this area makes itself write the
