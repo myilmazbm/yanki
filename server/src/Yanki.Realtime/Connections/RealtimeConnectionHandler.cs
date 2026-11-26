@@ -84,7 +84,7 @@ internal sealed class RealtimeConnectionHandler(
             }
             else
             {
-                await ReadLoopAsync(socket, connection, startTimestamp, context.RequestAborted);
+                await ReadLoopAsync(socket, connection, context.Request, startTimestamp, context.RequestAborted);
             }
         }
         finally
@@ -114,7 +114,7 @@ internal sealed class RealtimeConnectionHandler(
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "One misbehaving connection must never take down the request pipeline; the failure is logged and the connection closed.")]
-    private async Task ReadLoopAsync(WebSocket socket, ClientConnection connection, long startTimestamp, CancellationToken cancellationToken)
+    private async Task ReadLoopAsync(WebSocket socket, ClientConnection connection, HttpRequest request, long startTimestamp, CancellationToken cancellationToken)
     {
         int chunkSize = Math.Min(ReceiveChunkBytes, _options.MaxFrameBytes);
         byte[] chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
@@ -125,7 +125,7 @@ internal sealed class RealtimeConnectionHandler(
                 InboundMessage message = await ReceiveMessageAsync(socket, chunk, _options.MaxFrameBytes, cancellationToken);
                 try
                 {
-                    if (!await HandleMessageAsync(connection, message, startTimestamp, cancellationToken))
+                    if (!await HandleMessageAsync(connection, message, request, startTimestamp, cancellationToken))
                     {
                         return;
                     }
@@ -151,6 +151,7 @@ internal sealed class RealtimeConnectionHandler(
     private async ValueTask<bool> HandleMessageAsync(
         ClientConnection connection,
         InboundMessage message,
+        HttpRequest request,
         long startTimestamp,
         CancellationToken cancellationToken)
     {
@@ -182,12 +183,13 @@ internal sealed class RealtimeConnectionHandler(
         }
 
         metrics.FrameReceived(ServerFrames.TypeTag(frame));
-        return await DispatchAsync(connection, frame, startTimestamp, cancellationToken);
+        return await DispatchAsync(connection, frame, request, startTimestamp, cancellationToken);
     }
 
     private async ValueTask<bool> DispatchAsync(
         ClientConnection connection,
         ClientFrame frame,
+        HttpRequest request,
         long startTimestamp,
         CancellationToken cancellationToken)
     {
@@ -200,7 +202,7 @@ internal sealed class RealtimeConnectionHandler(
                 return false;
             }
 
-            return await HandleHelloAsync(connection, frame, startTimestamp, cancellationToken);
+            return await HandleHelloAsync(connection, frame, request, startTimestamp, cancellationToken);
         }
 
         switch (frame.BodyCase)
@@ -236,6 +238,7 @@ internal sealed class RealtimeConnectionHandler(
     private async ValueTask<bool> HandleHelloAsync(
         ClientConnection connection,
         ClientFrame frame,
+        HttpRequest request,
         long startTimestamp,
         CancellationToken cancellationToken)
     {
@@ -253,7 +256,7 @@ internal sealed class RealtimeConnectionHandler(
         SessionPrincipal? principal;
         try
         {
-            principal = await authenticator.AuthenticateAsync(hello.Token, cancellationToken);
+            principal = await authenticator.AuthenticateAsync(ResolveCredential(hello, request), cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -287,6 +290,27 @@ internal sealed class RealtimeConnectionHandler(
 
         EnforceConnectionBudget(evictions, principal.UserId);
         return true;
+    }
+
+    /// <summary>
+    /// Builds the credential for the authenticator (decision K7, <c>docs/protocol.md</c> "Uç nokta"):
+    /// a non-empty <c>Hello.token</c> is a Bearer token; an empty one falls back to the session cookie
+    /// of the upgrade request. The <c>Origin</c> header travels with either, and the authenticator
+    /// refuses a cookie whose origin is not allowed. Read lazily at Hello time, so the cookie value is
+    /// not copied for connections that never get that far.
+    /// </summary>
+    private static SessionCredential ResolveCredential(Hello hello, HttpRequest request)
+    {
+        string? origin = request.Headers.Origin.Count > 0 ? request.Headers.Origin.ToString() : null;
+
+        if (hello.Token.Length > 0)
+        {
+            return SessionCredential.Bearer(hello.Token, origin);
+        }
+
+        return request.Cookies.TryGetValue(SessionCookie.Name, out string? cookie) && !string.IsNullOrEmpty(cookie)
+            ? SessionCredential.Cookie(cookie, origin)
+            : SessionCredential.Bearer(string.Empty, origin);
     }
 
     /// <summary>
