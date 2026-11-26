@@ -35,6 +35,12 @@ export interface AuthClientOptions {
   delivery?: SessionDelivery;
   /** `KvStore` key. Default {@link DEFAULT_SESSION_KEY}. */
   storageKey?: string;
+  /**
+   * Lets {@link AuthClient.signInWithPassword} send the password to an `http://` origin, in clear
+   * text. Only for a lab node that runs the documented plain-HTTP exception; default `false`, and
+   * then a password sign-in to a non-https origin fails before any request is made.
+   */
+  allowInsecurePasswordOverHttp?: boolean;
 }
 
 /**
@@ -155,6 +161,13 @@ export function createAuthClient(options: AuthClientOptions): AuthClient {
 
   return {
     async signInWithPassword(userName, password) {
+      // The server's 403 https_required would arrive only after the password crossed the network.
+      if (!/^https:/i.test(origin) && options.allowInsecurePasswordOverHttp !== true) {
+        throw new YankiAuthError({
+          reason: 'bad-request',
+          message: 'password sign-in needs https',
+        });
+      }
       const request: LdapSignInRequest = { userName, password };
       const response = await send(
         PATHS.ldap,

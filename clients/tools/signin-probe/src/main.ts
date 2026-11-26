@@ -100,7 +100,22 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function revoke(settings: ProbeSettings, sessionId: string): Promise<number> {
+/** `nodeId` of the node that answers `GET /api/v1/ping` at `base`, or undefined. */
+async function nodeIdOf(base: string, token: string): Promise<string | undefined> {
+  const response = await fetch(`${base}/api/v1/ping`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  if (response.status !== 200) return undefined;
+  const body = (await response.json()) as { nodeId?: unknown };
+  return typeof body.nodeId === 'string' ? body.nodeId : undefined;
+}
+
+interface Revoked {
+  started: number;
+  nodeId: string | undefined;
+}
+
+async function revoke(settings: ProbeSettings, sessionId: string): Promise<Revoked> {
   const adminPassword = process.env.YANKI_PROBE_ADMIN_PASSWORD;
   if (adminPassword === undefined || adminPassword === '' || settings.adminUser === undefined) {
     throw new UsageError('--end revoke needs --admin-user and YANKI_PROBE_ADMIN_PASSWORD.');
@@ -110,9 +125,12 @@ async function revoke(settings: ProbeSettings, sessionId: string): Promise<numbe
     baseUrl: base,
     fetch,
     store: new MemoryStorage().kv,
+    allowInsecurePasswordOverHttp: settings.allowInsecureHttp,
   });
   await admin.signInWithPassword(settings.adminUser, adminPassword);
   const token = await admin.getToken();
+  // Which node takes the revoke: the two-node variant must not revoke on the Welcome node.
+  const nodeId = await nodeIdOf(base, token);
   const started = performance.now();
   const response = await fetch(`${base}/api/v1/admin/sessions/${encodeURIComponent(sessionId)}`, {
     method: 'DELETE',
@@ -122,12 +140,14 @@ async function revoke(settings: ProbeSettings, sessionId: string): Promise<numbe
   report('revoked', {
     sessionId,
     node: base,
+    nodeId,
+    twoNode: base !== settings.url,
     status: response.status,
     requestMs: round(requestMs),
   });
   await admin.signOut().catch(() => undefined);
   if (response.status !== 204) throw new Error(`revoke answered ${response.status.toString()}`);
-  return started;
+  return { started, nodeId };
 }
 
 function round(ms: number): number {
@@ -139,7 +159,12 @@ async function run(settings: ProbeSettings): Promise<boolean> {
   const password = await readPassword(settings);
 
   const storage = new MemoryStorage();
-  const auth = createAuthClient({ baseUrl: settings.url, fetch, store: storage.kv });
+  const auth = createAuthClient({
+    baseUrl: settings.url,
+    fetch,
+    store: storage.kv,
+    allowInsecurePasswordOverHttp: settings.allowInsecureHttp,
+  });
   const signInStarted = performance.now();
   const session = await auth.signInWithPassword(settings.user, password);
   report('signedIn', {
@@ -173,12 +198,14 @@ async function run(settings: ProbeSettings): Promise<boolean> {
     reconnects++;
   });
 
+  let welcomeNodeId: string | undefined;
   const welcomed = new Promise<number>((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error('no Welcome in time'));
     }, settings.welcomeTimeoutMs);
     ws.on('welcome', (welcome) => {
       clearTimeout(timer);
+      welcomeNodeId = welcome.nodeId;
       report('welcome', {
         sessionId: welcome.sessionId,
         userId: welcome.userId,
@@ -198,10 +225,16 @@ async function run(settings: ProbeSettings): Promise<boolean> {
   const welcomeAt = await welcomed;
 
   let endStarted: number | undefined;
+  // Two-node variant (--revoke-url differs): the revoke must reach another node than Welcome's.
+  let otherNodeOk = true;
   if (settings.end !== 'wait') {
     await sleep(settings.settleMs);
     if (settings.end === 'revoke') {
-      endStarted = await revoke(settings, session.sessionId);
+      const revoked = await revoke(settings, session.sessionId);
+      endStarted = revoked.started;
+      if ((settings.revokeUrl ?? settings.url) !== settings.url) {
+        otherNodeOk = revoked.nodeId !== undefined && revoked.nodeId !== welcomeNodeId;
+      }
     } else {
       endStarted = performance.now();
       await auth.signOut();
@@ -221,11 +254,14 @@ async function run(settings: ProbeSettings): Promise<boolean> {
 
   // A conforming client stays closed: give a reconnect the chance to show itself.
   await sleep(2_000);
+  // A close before the revoke or sign-out was sent proves nothing about its timing.
   const ok =
     closeCode === 1008 &&
     errorCode === 'UNAUTHENTICATED' &&
     reconnects === 0 &&
-    ws.state === 'closed';
+    ws.state === 'closed' &&
+    (endStarted === undefined || closedAt >= endStarted) &&
+    otherNodeOk;
   report('closed', {
     closeCode,
     errorCode,

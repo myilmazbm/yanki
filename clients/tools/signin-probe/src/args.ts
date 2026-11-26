@@ -22,6 +22,8 @@ export interface ProbeSettings {
   welcomeTimeoutMs: number;
   /** Delay between `Welcome` and the revoke or sign-out, so the session is settled on every node. */
   settleMs: number;
+  /** Accept `http://` for `--url` and `--revoke-url`: the passwords then cross the network in clear text. */
+  allowInsecureHttp: boolean;
 }
 
 /** Usage problem; the message names the parameter, never a value. */
@@ -35,7 +37,7 @@ Signs in over the LDAP form, connects the @yanki/core WebSocket client with the 
 prints one JSON object per line: signedIn, welcome, [revoked | signedOut], closed, result.
 
 Options (each also as an environment variable):
-  --url <origin>          YANKI_PROBE_URL          node origin (https; http only for a lab node)
+  --url <origin>          YANKI_PROBE_URL          node origin (https)
   --user <upn>            YANKI_PROBE_USER         user principal name
   --password-stdin                                 read the password from stdin (first line)
                           YANKI_PROBE_PASSWORD     otherwise the password comes from here
@@ -47,6 +49,8 @@ Options (each also as an environment variable):
   --wait-ms <n>           YANKI_PROBE_WAIT_MS      wait for the close (default 300000)
   --welcome-timeout-ms <n> YANKI_PROBE_WELCOME_TIMEOUT_MS  (default 15000)
   --settle-ms <n>         YANKI_PROBE_SETTLE_MS    pause before revoke/sign-out (default 1000)
+  --allow-insecure-http   YANKI_PROBE_ALLOW_INSECURE_HTTP=1  accept http:// origins (a lab node
+                          with the plain-HTTP exception); passwords then travel in clear text
 
 A password is never accepted as an argument and never printed.
 Exit code: 0 the server closed with 1008 and UNAUTHENTICATED, 1 anything else, 2 usage.`;
@@ -84,6 +88,7 @@ export function parseArgs(
   }
 
   let passwordFromStdin = false;
+  let allowInsecureHttp = env.YANKI_PROBE_ALLOW_INSECURE_HTTP === '1';
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] ?? '';
     // Never echo anything that is not a flag name: it could be a mistyped password.
@@ -93,6 +98,10 @@ export function parseArgs(
     const name = arg.split('=')[0] ?? '';
     if (arg === '--password-stdin') {
       passwordFromStdin = true;
+      continue;
+    }
+    if (arg === '--allow-insecure-http') {
+      allowInsecureHttp = true;
       continue;
     }
     if (/pass|secret|token|cred/i.test(name)) {
@@ -109,7 +118,7 @@ export function parseArgs(
     i++;
   }
 
-  const url = origin(required(raw, 'url', '--url'), '--url');
+  const url = origin(required(raw, 'url', '--url'), '--url', allowInsecureHttp);
   const end = raw.get('end') ?? 'wait';
   if (end !== 'wait' && end !== 'revoke' && end !== 'signout') {
     throw new UsageError('--end must be wait, revoke or signout.');
@@ -121,11 +130,15 @@ export function parseArgs(
     passwordFromStdin,
     caFile: raw.get('caFile'),
     end,
-    revokeUrl: revokeUrlText === undefined ? undefined : origin(revokeUrlText, '--revoke-url'),
+    revokeUrl:
+      revokeUrlText === undefined
+        ? undefined
+        : origin(revokeUrlText, '--revoke-url', allowInsecureHttp),
     adminUser: raw.get('adminUser'),
     waitMs: integer(raw.get('waitMs'), 300_000, '--wait-ms'),
     welcomeTimeoutMs: integer(raw.get('welcomeTimeoutMs'), 15_000, '--welcome-timeout-ms'),
     settleMs: integer(raw.get('settleMs'), 1_000, '--settle-ms'),
+    allowInsecureHttp,
   };
   if (settings.end === 'revoke' && settings.adminUser === undefined) {
     throw new UsageError('--end revoke needs --admin-user (and YANKI_PROBE_ADMIN_PASSWORD).');
@@ -148,15 +161,20 @@ function required(
   return value;
 }
 
-function origin(text: string, flag: string): string {
+function origin(text: string, flag: string, allowHttp: boolean): string {
   let parsed: URL;
   try {
     parsed = new URL(text);
   } catch {
     throw new UsageError(`${flag} must be an absolute URL.`);
   }
+  if (parsed.protocol === 'http:' && !allowHttp) {
+    throw new UsageError(
+      `${flag} is http, so passwords would travel in clear text: use https, or --allow-insecure-http for a lab node.`,
+    );
+  }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new UsageError(`${flag} must be http(s).`);
+    throw new UsageError(`${flag} must be an https URL.`);
   }
   return parsed.origin;
 }

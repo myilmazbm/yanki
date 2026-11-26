@@ -95,6 +95,31 @@ describe('auth client', () => {
     expect((await restarted.current())?.sessionId).toBe(signedIn.sessionId);
   });
 
+  it('never sends a password to an http origin unless explicitly allowed', async () => {
+    const { fetch, calls } = fakeFetch({ status: 200, body: signedIn });
+    const auth = createAuthClient({
+      baseUrl: 'http://yanki.test',
+      fetch,
+      store: new MemoryStorage().kv,
+    });
+
+    const error: unknown = await auth
+      .signInWithPassword('ada@corp.example', 'pw')
+      .catch((e: unknown) => e);
+
+    expect(isYankiAuthError(error) && error.reason).toBe('bad-request');
+    expect(calls).toHaveLength(0);
+
+    const lab = createAuthClient({
+      baseUrl: 'http://yanki.test',
+      fetch,
+      store: new MemoryStorage().kv,
+      allowInsecurePasswordOverHttp: true,
+    });
+    await lab.signInWithPassword('ada@corp.example', 'pw');
+    expect(calls[0]?.url).toBe('http://yanki.test/api/v1/auth/ldap');
+  });
+
   it('cookie delivery sends credentials, stores no token and resolves an empty token', async () => {
     const storage = new MemoryStorage();
     const body = { ...signedIn, token: undefined };
