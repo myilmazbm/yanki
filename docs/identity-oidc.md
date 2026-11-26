@@ -52,7 +52,7 @@ korunan `state`, `nonce` ve devir kodunu taşır).
 | `issuer` | evet | Sağlayıcının metadata'daki `issuer` değeri, birebir (ör. `https://adfs.corp.example/adfs`); yalnız https. |
 | `metadataAddress` | hayır | Varsayılan `issuer + /.well-known/openid-configuration`; yalnız https. |
 | `clientId` | evet | Yankı'nın sağlayıcıdaki gizli istemci kimliği; beklenen `aud`. |
-| `clientSecret` | ilk yazımda | **Yalnız yazılır.** `ISecretProtector` ile korunup `clientSecretProtected` (`dp1:` blob) olarak saklanır; okumada yalnız `clientSecretSet: true` döner. Güncellemede gönderilmezse saklı olan korunur. |
+| `clientSecret` | ilk yazımda | **Yalnız yazılır.** `ISecretProtector` ile korunup `clientSecretProtected` (`dp1:` blob) olarak saklanır; okumada yalnız `clientSecretSet: true` döner. Güncellemede gönderilmezse saklı olan korunur; ancak `issuer`, `metadataAddress` veya `clientId` değişiyorsa yeni sır zorunludur (yoksa saklı sır başka bir token ucuna gönderilebilirdi). |
 | `scopes` | hayır | Varsayılan `["openid"]`; `openid` her zaman eklenir. |
 | `userIdClaim` | evet | Kullanıcıyı eşleyen **değişmez** talep (ör. ADFS'te `objectGUID`'den üretilen özel talep). `email`, `upn`, `unique_name`, `preferred_username`, ad talepleri ve bunların WS-Fed URI'leri reddedilir. |
 | `directorySourceId` | evet | Bu sağlayıcının kullanıcılarının sync edildiği dizin kaynağı (AD). |
@@ -71,6 +71,7 @@ Bilinmeyen alan hatadır. Okunan nesne olduğu gibi geri gönderilebilir (`clien
 | `MinimumForcedRefreshInterval` | 1 dk | 0 – `MetadataRefreshInterval` |
 | `BackchannelTimeout` | 10 sn | 0–1 dk |
 | `HandoffPurgeInterval` | 5 dk | ≥ 10 sn |
+| `RateLimitPermits` / `RateLimitWindow` | 30 / 1 dk | 1–10000 / 1 sn – 1 sa; istemci adresi başına sabit pencere, aşımda 429 |
 | `NativeRedirectUris` | boş (yerel giriş kapalı) | özel şema (`yanki://auth/oidc`), https veya loopback http; parça yok |
 | `BrowserReturnPath` | `/` | yerel yol |
 
@@ -94,7 +95,8 @@ bozulurdu. Bu yüzden OIDC girişi şu durumlarda **hiç açılmaz**: uçlar 503
 
 ## Doğrulama zinciri (callback)
 
-1. `state` bu kümenin bu amaçla koruduğu bir değer mi (değilse 400, audit yok — kimin olduğu bilinmiyor).
+0. Tüm `/oidc` uçları istemci adresi başına hız sınırı altındadır (`RateLimitPermits`/`RateLimitWindow`, aşımda 429).
+1. `state` bu kümenin bu amaçla koruduğu bir değer mi (değilse 400; hedefsiz audit `refused:InvalidState` — kaynak bilinmiyor).
 2. Korelasyon çerezi silinir (ne olursa olsun harcanır). `state` süresi geçmiş mi; çerez (`__Host-yanki_oidc_<id>`,
    `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`) var ve özeti `state`'tekiyle eşleşiyor mu; bu `state` bu düğümde daha
    önce işlendi mi.
@@ -109,10 +111,13 @@ bozulurdu. Bu yüzden OIDC girişi şu durumlarda **hiç açılmaz**: uçlar 503
 7. `nonce` bu girişinki (sabit zamanlı karşılaştırma).
 8. `userIdClaim` değeri (≤256) ile `IDirectoryUserResolver.FindByExternalIdAsync(directorySourceId, değer)`. Bulunamayan
    kullanıcı **reddedilir, oluşturulmaz**; etkin olmayan kullanıcı reddedilir.
-9. Audit satırı (`auth.oidc.sign_in`, `success` veya `refused:<neden>`), sonra çerez veya devir kodu.
+9. Yerel istemciye devir kodu, tarayıcıya çerez. Audit (`auth.oidc.sign_in`): `success` (tarayıcıda yalnız oturum çerezi
+   görüldükten sonra; görülmezse `refused:CookieNotSet`), `refused:<neden>`, ya da geçici bir hatada (dizin, SQL,
+   metadata) `error:<istisna türü>`; bu son durumda yerel istemci `error=access_denied` ile uygulamaya döner, tarayıcı 503 alır.
 
 `redeem` kullanıcıyı kodun bağlı olduğu `users` satırının `(identity_source_id, external_id)`'si ile dizinden **yeniden**
-çözer: callback ile redeem arasında devre dışı bırakılan kullanıcı oturum almaz. Audit: `auth.oidc.redeem`.
+çözer: callback ile redeem arasında devre dışı bırakılan kullanıcı oturum almaz. Audit: `auth.oidc.redeem`; bilinmeyen, süresi geçmiş, kullanılmış veya başka istemciye bağlı kod `refused:InvalidCode`,
+biçimsiz istek `refused:MalformedRequest` olarak hedefsiz (kaynak yok, istemci adresiyle) yazılır.
 
 Süresi dolan devir kodlarını `OidcHandoffPurgeService` `HandoffPurgeInterval`'da bir siler (`docs/identity.md` "Açık
 noktalar" maddesi).
@@ -127,8 +132,11 @@ kırar (geliştirme sırasında tek tek denendi).
 |---|---|
 | `iss`, `aud`, `azp` | `OidcSignInTests.An_id_token_that_fails_validation_is_refused` (wrong/no issuer, wrong/no audience, several audiences without azp, azp of another client) |
 | `exp`/`nbf` küçük payla | aynı teori (expired beyond the skew, no expiry, not yet valid) |
-| Yalnız izinli `alg`, yalnız metadata anahtarları | aynı teori (alg none, HS256 with the client secret, unpublished key); `OidcSourceConfigHandlerTests.Only_asymmetric_algorithms_may_be_allowed` |
-| Anahtar dönüşümü | `Rotated_signing_keys_are_fetched_again_and_the_old_key_stops_working` |
+| Yalnız izinli `alg`, yalnız metadata anahtarları | aynı teori (alg none, HS256 with the client secret, unpublished key, published key under RS512); `OidcSourceConfigHandlerTests.Only_asymmetric_algorithms_may_be_allowed` |
+| Anahtar dönüşümü | `Rotated_signing_keys_are_fetched_again_and_the_old_key_stops_working` (emekli anahtarla imzalı token reddedilir) |
+| Sır yalnız verildiği sağlayıcıya | `OidcSourceConfigHandlerTests.An_update_that_changes_the_provider_without_a_new_secret_is_refused` |
+| Hız sınırı | `A_client_address_over_the_rate_limit_gets_429_before_anything_runs`; tekrar koruması tam taramayı aralıkta en çok bir kez yapar: `OidcStateReplayGuardTests` |
+| Her sonuç audit'te | `A_transient_failure_after_the_state_was_spent_returns_the_app_an_error_and_is_audited`, `A_hand_over_code_works_once_...` (reddedilen kodlar), `A_completer_that_does_not_set_the_cookie_...` |
 | `nonce` | `The_nonce_of_an_earlier_sign_in_is_refused`, teori (no nonce) |
 | `state` tek kullanım, tarayıcıya bağlı, süreli, sahte | `A_state_is_used_once_only_in_its_browser_and_only_in_time` |
 | PKCE | Sahte sağlayıcı doğrulayıcıyı challenge'la karşılaştırır; her başarılı akış bunu kanıtlar; `start` S256 dışını reddeder |
@@ -174,4 +182,5 @@ satırında yöntem ve sonuç vardır; istemci adresi audit'e yazılır, loga ya
 - **Durum tekrar koruması küme çapında değil**: aynı `state` bir düğümde en çok bir kez işlenir; başka bir düğümde tekrar
   için saldırganın korelasyon çerezine de sahip olması gerekir ve sağlayıcının kodu tek kullanımlıktır. Küme çapı bir kayıt
   şema gerektirirdi.
-- **Hız sınırı yok**: `start`/`callback` anonimdir; tekrar korumasının düğüm belleği `StateLifetime` ile sınırlıdır.
+- **Hız sınırı adres başınadır**: NAT arkasındaki çok sayıda istemci tek adresi paylaşıyorsa `RateLimitPermits` artırılmalı;
+  tekrar korumasının düğüm belleği `StateLifetime` ve hız sınırıyla sınırlıdır.
