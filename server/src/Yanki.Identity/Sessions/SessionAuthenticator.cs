@@ -16,6 +16,9 @@ namespace Yanki.Identity.Sessions;
 /// <para>A refused token never reaches the cache, the activity queue or a log. On a lookup that does
 /// not finish within <see cref="SessionOptions.LookupTimeout"/> or fails in SQL the call throws
 /// (temporarily unavailable), it never returns null for it.</para>
+/// <para>Until the node's end poll has succeeded once, a well-formed token is not looked up either:
+/// the call throws <see cref="InvalidOperationException"/> (temporarily unavailable). A session
+/// accepted before that could be revoked before the poll's first window and never be closed here.</para>
 /// <para>Development only: when the realtime module was configured with <c>AllowDevTokens</c> (which
 /// the host refuses outside Development), Bearer tokens with the <c>dev:</c> prefix go to the
 /// authenticator that module registered. A real token never contains a colon.</para>
@@ -79,6 +82,11 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
             return cached.Principal;
         }
 
+        if (!_cache.PollSucceededOnce)
+        {
+            throw new InvalidOperationException("The session end poll has not succeeded yet on this node.");
+        }
+
         long epoch = _cache.Epoch;
         ActiveSessionRow? row = await LookupAsync(hash, now, cancellationToken);
         if (row is null)
@@ -99,11 +107,11 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
 
     private async Task<ActiveSessionRow?> LookupAsync(TokenHash hash, DateTime now, CancellationToken cancellationToken)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(_options.LookupTimeout);
+        using var timeout = new CancellationTokenSource(_options.LookupTimeout, _timeProvider);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         try
         {
-            return await _store.FindActiveAsync(hash.ToStoredForm(), now, now - _options.AbsoluteLifetime, timeout.Token);
+            return await _store.FindActiveAsync(hash.ToStoredForm(), now, now - _options.AbsoluteLifetime, linked.Token);
         }
         catch (Exception ex) when ((ex is OperationCanceledException or SqlException) && timeout.IsCancellationRequested)
         {

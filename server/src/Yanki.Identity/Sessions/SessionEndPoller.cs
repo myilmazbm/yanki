@@ -17,8 +17,10 @@ namespace Yanki.Identity.Sessions;
 /// snapshot although their timestamp is older; expiries are read on the node clock, the clock the
 /// authenticator judges them on.</para>
 /// <para>The first poll starts the revocation window at the database's now minus the overlap and the
-/// expiry window at the node's start: the cache starts empty and there are no connections yet, so
-/// nothing that ended earlier can be live here.</para>
+/// expiry window at the node's start. Nothing that ended earlier can be live here: the cache starts
+/// empty, and <see cref="SessionAuthenticator"/> accepts no session from SQL (so no connection is
+/// opened) until this first poll has succeeded, so every session the node accepts was read after the
+/// first window began.</para>
 /// </remarks>
 internal sealed class SessionEndPoller(
     SqlSessionStore store,
@@ -42,10 +44,13 @@ internal sealed class SessionEndPoller(
     {
         DateTime now = SqlSessionStore.Truncate(timeProvider.GetUtcNow());
 
+        // The cache's trust is measured from here, before SQL is read: the poll's data is this old.
+        long startedAt = timeProvider.GetTimestamp();
+
         // A poll that hangs must not hold the windows (and the cache's trust) forever.
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(_options.LookupTimeout);
-        EndPollResult result = await store.PollEndedAsync(_revokedAfter, _options.EndPollOverlap, _expiredAfter, now, timeout.Token);
+        using var timeout = new CancellationTokenSource(_options.LookupTimeout, timeProvider);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        EndPollResult result = await store.PollEndedAsync(_revokedAfter, _options.EndPollOverlap, _expiredAfter, now, linked.Token);
 
         // Drop and close before the cache is trusted again for this round.
         int revoked = dispatcher.DispatchRevoked(result.Revoked, result.RevocationFrom);
@@ -57,7 +62,7 @@ internal sealed class SessionEndPoller(
 
         _revokedAfter = result.DatabaseNow - _options.EndPollOverlap;
         _expiredAfter = now;
-        cache.MarkPollSucceeded();
+        cache.MarkPollSucceeded(startedAt);
 
         if (++_polls % PrunePeriod == 0)
         {

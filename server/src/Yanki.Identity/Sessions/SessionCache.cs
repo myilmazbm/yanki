@@ -9,7 +9,9 @@ namespace Yanki.Identity.Sessions;
 /// when read from SQL and is trusted only while the end poll keeps succeeding (decision K4): a
 /// revoked or expired session leaves it before its connections are closed, and when the poll fails
 /// for longer than <see cref="SessionOptions.CacheTrustWindow"/> every lookup goes to SQL again. The
-/// cache starts empty, so a restarting node cannot miss a revocation.
+/// cache starts empty and takes no entry before the first poll has succeeded: only from then on is
+/// every revocation guaranteed to reach this node (<see cref="SessionAuthenticator"/> refuses to
+/// look sessions up before that).
 /// </summary>
 internal sealed class SessionCache
 {
@@ -37,15 +39,27 @@ internal sealed class SessionCache
     /// </summary>
     public long Epoch => Interlocked.Read(ref _epoch);
 
-    /// <summary>Whether the end poll succeeded recently enough for cached entries to be used.</summary>
+    /// <summary>
+    /// Whether the end poll has succeeded at least once. Before that, revocations committed since the
+    /// node started may never reach it, so no session is accepted from SQL or kept in the cache.
+    /// </summary>
+    public bool PollSucceededOnce => Volatile.Read(ref _pollSucceededOnce) != 0;
+
+    /// <summary>
+    /// Whether the end poll succeeded recently enough for cached entries to be used: the last
+    /// successful poll <em>started</em> at most <see cref="SessionOptions.CacheTrustWindow"/> ago.
+    /// </summary>
     public bool IsTrusted =>
-        Volatile.Read(ref _pollSucceededOnce) != 0 &&
+        PollSucceededOnce &&
         _timeProvider.GetElapsedTime(Interlocked.Read(ref _lastPollTimestamp)) <= _options.CacheTrustWindow;
 
-    /// <summary>The end poll calls this after every successful poll.</summary>
-    public void MarkPollSucceeded()
+    /// <summary>
+    /// The end poll calls this after every successful poll, with the <see cref="TimeProvider"/>
+    /// timestamp taken just before the poll read SQL: its data is that old, not as old as its return.
+    /// </summary>
+    public void MarkPollSucceeded(long pollStartedTimestamp)
     {
-        Interlocked.Exchange(ref _lastPollTimestamp, _timeProvider.GetTimestamp());
+        Interlocked.Exchange(ref _lastPollTimestamp, pollStartedTimestamp);
         Volatile.Write(ref _pollSucceededOnce, 1);
     }
 
@@ -74,7 +88,7 @@ internal sealed class SessionCache
     public void Add(TokenHash hash, CachedSession entry, long epochBeforeLookup)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        if (_byToken.Count >= _options.MaxCachedSessions)
+        if (!PollSucceededOnce || _byToken.Count >= _options.MaxCachedSessions)
         {
             return;
         }
