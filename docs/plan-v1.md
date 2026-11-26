@@ -320,9 +320,9 @@ istisna olarak açık; taş **istisnalarla kapandı** (sahibin kararı, aşağı
   CPU yavaşlatma); koşullar: 4×'te ilk görüntü 168 ms (kapı 50 ms) ve yukarı kaydırmada görsel sıçrama
   (`skipAnimationFrameInResizeObserver` düz kaydırmada gideriyor, geçmiş yüklenirken yalnız azaltıyor). Headless
   Edge, sanal 60 Hz saat; WebView2 ve gerçek ofis PC'si ölçülmedi; önerilen ayarın 3 koşuluk doğrulaması açık.
-- Açık — CI hiç çalışmadı: repo'nun uzak deposu henüz yok. Sahibin kararı (2026-11-25): depo GitHub'da ve herkese
-  açık olacak; yayın öncesi denetim (gizli bilgi, kişisel veri, lisans, CI) bittikten sonra açılır. Tek CI tanımı
-  GitHub Actions'tır (Azure DevOps tanımı silindi); iş akışı ilk kez ilk push'ta çalışacak.
+- Karşılandı — CI: depo 2026-11-26'da GitHub'da herkese açık olarak yayımlandı (yayın öncesi denetim: gizli bilgi,
+  kişisel veri, lisans). Tek CI tanımı GitHub Actions'tır (Azure DevOps tanımı silindi). İlk push'taki çalışma ilk
+  denemede geçti (sunucu, istemciler, kurulum betikleri); elle başlatılan prova çalışmasında MSI işi de geçti.
 - **Kapanış (2026-11-26, sahibin kararı): M0 istisnalarla kapatıldı, M1 başlar.** İstisnalar: Spike A gerçek
   sunucu donanımını bekliyor ve **M5'ten önce** yapılmalıdır (aramalar/toplantılar LiveKit kararına dayanır);
   Spike B ikinci bir AD forest'ını bekliyor — M1 tek forest ile başlar ve çok-forest giriş o zamana kadar
