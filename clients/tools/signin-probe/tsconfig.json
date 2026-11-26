@@ -1,0 +1,7 @@
+{
+  "extends": "@yanki/config/tsconfig/node.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "*.ts"]
+}

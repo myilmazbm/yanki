@@ -10,6 +10,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "gen": "openapi-typescript ../../../api/openapi/yanki.v1.json -o src/auth/gen/openapi.ts --empty-objects-unknown && prettier --write --log-level warn src/auth/gen/openapi.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.src.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
@@ -25,6 +26,8 @@
     "@yanki/test-utils": "workspace:*",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
+    "openapi-typescript": "^7.13.0",
+    "prettier": "^3.9.6",
     "typescript": "^5.9.3",
     "vitest": "^4.1.11"
   }

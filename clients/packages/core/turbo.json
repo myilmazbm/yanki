@@ -1,0 +1,10 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "gen": {
+      "inputs": ["../../../api/openapi/yanki.v1.json"],
+      "outputs": ["src/auth/gen/**"]
+    }
+  }
+}
