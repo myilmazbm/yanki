@@ -44,7 +44,7 @@ internal sealed class ActiveDirectoryConfigHandler(ISecretProtector protector) :
                 errors.Add("Secrets cannot be stored on this node: secret protection is not configured (see 'yanki doctor keyring').");
             }
         }
-        else if (ExistingSecret(existingConfig, config.BindUser) is { } carried)
+        else if (ExistingSecret(existingConfig, config) is { } carried)
         {
             protectedPassword = carried;
         }
@@ -82,8 +82,12 @@ internal sealed class ActiveDirectoryConfigHandler(ISecretProtector protector) :
         return root.ToJsonString();
     }
 
-    /// <summary>The stored blob, carried over only while the bind account stays the same.</summary>
-    private static string? ExistingSecret(string? existingConfig, string bindUser)
+    /// <summary>
+    /// The stored blob, carried over only while the bind account and every setting that decides where and how
+    /// it is sent (domain, servers, port, transport, global catalog) stay the same. Otherwise a writer who cannot
+    /// read the secret could point the source at a host of its own and receive the bind credential there.
+    /// </summary>
+    private static string? ExistingSecret(string? existingConfig, ActiveDirectorySourceConfig updated)
     {
         if (existingConfig is null)
         {
@@ -93,7 +97,14 @@ internal sealed class ActiveDirectoryConfigHandler(ISecretProtector protector) :
         try
         {
             ActiveDirectorySourceConfig existing = ActiveDirectorySourceConfig.Parse(existingConfig);
-            return string.Equals(existing.BindUser, bindUser, StringComparison.OrdinalIgnoreCase) ? existing.BindPasswordProtected : null;
+            bool sameTarget =
+                string.Equals(existing.BindUser, updated.BindUser, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(existing.Domain, updated.Domain, StringComparison.OrdinalIgnoreCase) &&
+                existing.Servers.SequenceEqual(updated.Servers, StringComparer.OrdinalIgnoreCase) &&
+                existing.EffectivePort == updated.EffectivePort &&
+                existing.Transport == updated.Transport &&
+                existing.GlobalCatalog == updated.GlobalCatalog;
+            return sameTarget ? existing.BindPasswordProtected : null;
         }
         catch (Exception ex) when (ex is FormatException or JsonException)
         {

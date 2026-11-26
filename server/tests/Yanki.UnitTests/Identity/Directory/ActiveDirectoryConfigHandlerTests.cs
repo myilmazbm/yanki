@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Yanki.Core.Identity;
 using Yanki.Identity.Directory;
 
@@ -49,7 +50,7 @@ public sealed class ActiveDirectoryConfigHandlerTests
     public async Task The_bind_password_is_stored_protected_and_never_read_back()
     {
         IdentitySourceConfigResult created = await PrepareAsync(
-            """{"domain":"other.example","baseDn":"DC=other,DC=example","bindUser":"svc@other.example","bindPassword":"Bind-Secret-42"}""");
+            """{"domain":"other.example","servers":["dc1.other.example"],"baseDn":"DC=other,DC=example","bindUser":"svc@other.example","bindPassword":"Bind-Secret-42"}""");
 
         Assert.True(created.IsValid);
         Assert.DoesNotContain("Bind-Secret-42", created.Config, StringComparison.Ordinal);
@@ -73,6 +74,23 @@ public sealed class ActiveDirectoryConfigHandlerTests
         // ...but not for another account.
         string otherAccount = read.Replace("svc@other.example", "admin@other.example", StringComparison.Ordinal);
         Assert.False((await PrepareAsync(otherAccount, created.Config)).IsValid);
+
+        // ...nor when the update points the same account somewhere else: the secret would go to that host.
+        foreach ((string property, JsonNode value) in new (string, JsonNode)[]
+                 {
+                     ("servers", new JsonArray("dc9.attacker.example")),
+                     ("domain", JsonValue.Create("attacker.example")),
+                     ("port", JsonValue.Create(3269)),
+                     ("transport", JsonValue.Create("negotiate")),
+                     ("globalCatalog", JsonValue.Create(true)),
+                 })
+        {
+            JsonObject moved = JsonNode.Parse(read)!.AsObject();
+            moved[property] = value;
+            IdentitySourceConfigResult refused = await PrepareAsync(moved.ToJsonString(), created.Config);
+            Assert.False(refused.IsValid, property);
+            Assert.Contains(refused.Errors, e => e.Contains("'bindPassword' is required", StringComparison.Ordinal));
+        }
     }
 
     [Fact]
