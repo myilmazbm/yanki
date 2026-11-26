@@ -193,13 +193,12 @@ public sealed class NegotiateSocketTests(ITestOutputHelper output) : IDisposable
                 Assert.Equal(RefusedBody, response.Body);
             }
 
-            Assert.Equal(2, _audit.Entries.Count);
-            Assert.All(_audit.Entries, row =>
-            {
-                Assert.Equal(SignInAuditActions.NegotiateRefused, row.Action);
-                Assert.Equal("ntlm_not_allowed", row.Outcome);
-                Assert.Equal(SessionAuthMethod.Ntlm, row.Method);
-            });
+            // Such a token costs nothing to send: the refusals are counted, the first one is written.
+            SignInAuditEntry row = Assert.Single(_audit.Entries);
+            Assert.Equal(SignInAuditActions.NegotiateRefused, row.Action);
+            Assert.Equal("ntlm_not_allowed", row.Outcome);
+            Assert.Equal(SessionAuthMethod.Ntlm, row.Method);
+            Assert.Equal(1, row.Refusals);
             Assert.Empty(_resolver.Lookups);
             Assert.Empty(_completer.Calls);
             Assert.Contains(host.Logs.Lines, l => l.Contains("[2412]", StringComparison.Ordinal));
@@ -253,6 +252,90 @@ public sealed class NegotiateSocketTests(ITestOutputHelper output) : IDisposable
                 (SignInAuditActions.NegotiateRefused, "address_rate_limited", 1),
             ],
             _audit.Entries.Select(e => (e.Action, e.Outcome, e.Refusals)));
+    }
+
+    [WindowsFact]
+    public async Task NTLM_refused_before_SSPI_does_not_use_up_the_address_allowance()
+    {
+        await using SignInTestHost host = await StartAsync(
+            allowNtlm: false,
+            new() { ["Yanki:Identity:Negotiate:MaxFailuresPerClientAddress"] = "2" });
+        using HttpClient http = CreateClient(host, defaultCredentials: false, HttpVersionPolicy.RequestVersionExact, HttpVersion.Version11);
+        string ntlm = Convert.ToBase64String(NtlmNegotiateMessage());
+
+        for (int i = 0; i < 5; i++)
+        {
+            using HttpResponseMessage refused = await SendAsync(http, ntlm);
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        }
+
+        // A Kerberos token from the same address still reaches SSPI (which rejects this made-up one).
+        using HttpResponseMessage kerberos = await SendAsync(http, Convert.ToBase64String(BogusKerberosToken()));
+
+        Assert.NotEqual(HttpStatusCode.TooManyRequests, kerberos.StatusCode);
+        Assert.Contains(_audit.Entries, e => e.Outcome is "handshake_failed" or "handshake_error");
+        Assert.Single(_audit.Entries, e => e.Outcome == "ntlm_not_allowed");
+    }
+
+    [WindowsFact]
+    public async Task An_address_with_its_maximum_in_SSPI_gets_429_before_SSPI()
+    {
+        await using SignInTestHost host = await StartAsync(
+            allowNtlm: true,
+            new() { ["Yanki:Identity:Negotiate:MaxConcurrentHandshakesPerClientAddress"] = "1" });
+        using HttpClient http = CreateClient(host, defaultCredentials: false, HttpVersionPolicy.RequestVersionExact, HttpVersion.Version11);
+        var throttle = host.Services.GetRequiredService<Yanki.Identity.SignIn.Negotiate.NegotiateSignInThrottle>();
+
+        // Stands in for a leg of the same address that is still inside SSPI.
+        using (System.Threading.RateLimiting.RateLimitLease v4 = throttle.EnterHandshake("127.0.0.1"))
+        using (System.Threading.RateLimiting.RateLimitLease v6 = throttle.EnterHandshake("::1"))
+        {
+            Assert.True(v4.IsAcquired && v6.IsAcquired);
+            using HttpResponseMessage busy = await SendAsync(http, "AAAAAAAAAAAAAAAA");
+
+            Assert.Equal(HttpStatusCode.TooManyRequests, busy.StatusCode);
+            Assert.True(busy.Headers.RetryAfter?.Delta > TimeSpan.Zero);
+            Assert.False(busy.Headers.Contains(HeaderNames.WWWAuthenticate));
+            SignInAuditEntry row = Assert.Single(_audit.Entries);
+            Assert.Equal((SignInAuditActions.NegotiateRefused, "address_concurrency_limited"), (row.Action, row.Outcome));
+        }
+
+        // Once that leg has left, the same token reaches SSPI again.
+        using HttpResponseMessage failed = await SendAsync(http, "AAAAAAAAAAAAAAAA");
+        Assert.NotEqual(HttpStatusCode.TooManyRequests, failed.StatusCode);
+        Assert.Equal("handshake_failed", _audit.Entries.Last().Outcome);
+    }
+
+    [WindowsFact]
+    public async Task Concurrent_failing_handshakes_reach_SSPI_no_more_than_the_allowance_plus_the_concurrency()
+    {
+        const int failures = 2;
+        const int concurrency = 1;
+        await using SignInTestHost host = await StartAsync(
+            allowNtlm: true,
+            new()
+            {
+                ["Yanki:Identity:Negotiate:MaxFailuresPerClientAddress"] = failures.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["Yanki:Identity:Negotiate:MaxConcurrentHandshakesPerClientAddress"] = concurrency.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            });
+        using HttpClient http = CreateClient(host, defaultCredentials: false, HttpVersionPolicy.RequestVersionExact, HttpVersion.Version11);
+
+        // Many connections, one token each, all at once (what N type-3 messages sent together look like).
+        HttpResponseMessage[] responses = await Task.WhenAll(Enumerable.Range(0, 24).Select(_ => SendAsync(http, "AAAAAAAAAAAAAAAA")));
+        try
+        {
+            int inSspi = _audit.Entries.Count(e => e.Outcome == "handshake_failed");
+            output.WriteLine($"Reached SSPI: {inSspi} of {responses.Length}");
+            Assert.InRange(inSspi, 1, failures + concurrency - 1);
+            Assert.Equal(responses.Length - inSspi, responses.Count(r => r.StatusCode == HttpStatusCode.TooManyRequests));
+        }
+        finally
+        {
+            foreach (HttpResponseMessage response in responses)
+            {
+                response.Dispose();
+            }
+        }
     }
 
     [WindowsFact]
@@ -353,6 +436,26 @@ public sealed class NegotiateSocketTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(NegotiateAuthenticationStatusCode.ContinueNeeded, status);
         Assert.True(message.AsSpan().StartsWith("NTLMSSP\0"u8));
         return message;
+    }
+
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient http, string token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Path, UriKind.Relative));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Negotiate", token);
+        return await http.SendAsync(request);
+    }
+
+    /// <summary>A GSS-API token that names Kerberos but carries no valid AP-REQ.</summary>
+    private static byte[] BogusKerberosToken()
+    {
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        using (writer.PushSequence(new Asn1Tag(TagClass.Application, 0, isConstructed: true)))
+        {
+            writer.WriteObjectIdentifier("1.2.840.113554.1.2.2");
+            writer.WriteOctetString(new byte[16]);
+        }
+
+        return writer.Encode();
     }
 
     /// <summary>A GSS-API SPNEGO <c>NegTokenInit</c> (RFC 4178) offering <paramref name="mechanisms"/>.</summary>

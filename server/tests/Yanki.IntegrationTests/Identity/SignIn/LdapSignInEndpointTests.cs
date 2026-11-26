@@ -156,6 +156,28 @@ public sealed class LdapSignInEndpointTests(YankiDatabaseFixture fixture) : ICla
     }
 
     [RequiresSqlServerFact]
+    public async Task A_right_password_whose_session_cannot_be_issued_is_not_counted_as_a_failure()
+    {
+        string name = UniqueName();
+        DirectoryUser user = TestUsers.Active();
+        _verifier.Handler = (_, _, _) => ValueTask.FromResult(new DirectoryCredentialResult(DirectoryCredentialStatus.Verified, user, user.IdentitySourceId));
+        _completer.Throw = new InvalidOperationException("The sessions area failed.");
+        await using SignInTestHost host = await StartAsync();
+
+        // TestServer hands the unhandled exception to the client; a real server answers 500.
+        Exception? error = await Record.ExceptionAsync(async () =>
+        {
+            using HttpResponseMessage response = await PostAsync(host, name, "Right-Password-1");
+            Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        });
+        Assert.True(error is null or InvalidOperationException, error?.ToString());
+
+        Assert.Equal([(SignInAuditActions.LdapError, "completer_error")], await RowsAsync(name));
+        Assert.Equal(0, (await host.Services.GetRequiredService<ISignInAuditLog>().CountLdapFailuresAsync(LdapSignInName.KeyOf(name)!, TimeSpan.FromMinutes(15), CancellationToken.None)).Count);
+        Assert.Contains(host.Logs.Lines, l => l.Contains("[2408]", StringComparison.Ordinal));
+    }
+
+    [RequiresSqlServerFact]
     public async Task The_per_name_limit_stops_asking_the_directory_until_the_window_passes()
     {
         string name = UniqueName();

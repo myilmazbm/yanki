@@ -103,9 +103,17 @@ internal sealed class FakeSignInCompleter : ISignInCompleter
 
     public IReadOnlyCollection<(DirectoryUser User, SessionAuthMethod Method)> Calls => _calls;
 
+    /// <summary>When set, issuing the session fails with this exception.</summary>
+    public Exception? Throw { get; set; }
+
     public Task<IResult> CompleteAsync(HttpContext context, DirectoryUser user, SessionAuthMethod method, CancellationToken cancellationToken)
     {
         _calls.Enqueue((user, method));
+        if (Throw is { } exception)
+        {
+            return Task.FromException<IResult>(exception);
+        }
+
         return Task.FromResult(Results.Json(new { userId = user.UserId, method = method.ToString() }));
     }
 }

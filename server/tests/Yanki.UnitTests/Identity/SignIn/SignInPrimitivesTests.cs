@@ -175,6 +175,49 @@ public sealed class SignInPrimitivesTests
         clock.Advance(window);
         Assert.Equal(new SignInRefusalCount(1, 123), gate.Next("address:192.0.2.7", window));
         Assert.Null(gate.Next("address:192.0.2.7", window));
+        Assert.Equal(0, gate.Overflows);
+    }
+
+    [Fact]
+    public void A_full_refusal_gate_counts_the_refusals_it_cannot_keep()
+    {
+        using var gate = new SignInRefusalAuditGate(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        TimeSpan window = TimeSpan.FromMinutes(5);
+        for (int i = 0; i < SignInRefusalAuditGate.Capacity; i++)
+        {
+            gate.Next("address:" + i, window);
+        }
+
+        Assert.Equal(0, gate.Overflows);
+
+        // A partition past the capacity is not kept: every refusal of it is a first one (and written).
+        Assert.Equal(new SignInRefusalCount(1, null), gate.Next("address:spray", window));
+        Assert.Equal(new SignInRefusalCount(1, null), gate.Next("address:spray", window));
+        Assert.True(gate.Overflows >= 1);
+    }
+
+    [Fact]
+    public void Only_the_configured_number_of_handshakes_per_address_is_in_SSPI_at_once()
+    {
+        using var throttle = new NegotiateSignInThrottle(
+            Microsoft.Extensions.Options.Options.Create(new NegotiateSignInOptions { MaxConcurrentHandshakesPerClientAddress = 2 }),
+            new FakeTimeProvider(DateTimeOffset.UtcNow),
+            Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
+
+        using System.Threading.RateLimiting.RateLimitLease first = throttle.EnterHandshake("192.0.2.7");
+        System.Threading.RateLimiting.RateLimitLease second = throttle.EnterHandshake("192.0.2.7");
+        using System.Threading.RateLimiting.RateLimitLease third = throttle.EnterHandshake("192.0.2.7");
+        using System.Threading.RateLimiting.RateLimitLease other = throttle.EnterHandshake("192.0.2.8");
+
+        Assert.True(first.IsAcquired);
+        Assert.True(second.IsAcquired);
+        Assert.False(third.IsAcquired);
+        Assert.True(other.IsAcquired);
+
+        // A leg that leaves SSPI frees its slot.
+        second.Dispose();
+        using System.Threading.RateLimiting.RateLimitLease fourth = throttle.EnterHandshake("192.0.2.7");
+        Assert.True(fourth.IsAcquired);
     }
 
     private static string Base64(byte[] token) => Convert.ToBase64String(token);
