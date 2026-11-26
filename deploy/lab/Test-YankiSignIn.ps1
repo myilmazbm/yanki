@@ -30,9 +30,11 @@
       Disabled   -DisableAccountDn with -LdapCredential (the same account) and
                  -IdentitySourceId: connects that user, disables the account with the caller's
                  directory rights (ADSI), triggers a sync and waits for the close
-                 (Error UNAUTHENTICATED + 1008). With -SqlConnectionString it also measures the
-                 time from the session's revoked_at to the close (the node and this script must
-                 share a clock: run it on a node). The account is enabled again at the end.
+                 (Error UNAUTHENTICATED + 1008). With -SqlConnectionString it also estimates the
+                 time from the session's revoked_at to the close: revoked_at is stamped by the
+                 database server's clock, so the same query reads SYSUTCDATETIME() and the offset
+                 to this machine is taken at the midpoint of the round trip (uncertainty: half the
+                 round trip plus one clock tick). The account is enabled again at the end.
       Probe      -ProbeResultPath: output files of clients/tools/signin-probe; each must end
                  with result ok, and a measured revoke or sign-out must close within -MaxCloseMs.
 
@@ -88,7 +90,15 @@
     Id of the Active Directory identity source whose sync the disabled-user section triggers.
 
 .PARAMETER SqlConnectionString
-    Read-only access to the node database (sessions.revoked_at), for the disabled-user timing.
+    Read-only access to the node database with Windows authentication (Integrated Security=true):
+    sessions.revoked_at for the disabled-user timing, audit_logs for the NTLM refusal reason. A
+    connection string with a password (Password= or Pwd=) is refused, since it would sit on the
+    command line.
+
+.PARAMETER AllowInsecureHttp
+    Accept http:// origins for the LDAP-form calls (-AdminCredential, -LdapCredential,
+    -RateLimitUserName). Without it the script refuses to send a password to a non-https origin,
+    because the node's 403 https_required arrives only after the password crossed the network.
 
 .PARAMETER ProbeResultPath
     One or more files with the JSON-lines output of signin-probe.
@@ -136,7 +146,8 @@ param(
     [int] $MaxCloseMs = 1000,
     [ValidateRange(10, 3600)]
     [int] $SyncTimeoutSeconds = 180,
-    [switch] $SkipNegotiate
+    [switch] $SkipNegotiate,
+    [switch] $AllowInsecureHttp
 )
 
 Set-StrictMode -Version Latest
@@ -334,6 +345,16 @@ foreach ($origin in @($NodeUrl, $SecondNodeUrl) | Where-Object { $_ }) {
     [Net.AuthenticationManager]::CustomTargetNameDictionary[$origin + '/'] = 'HTTP/' + ([Uri]$origin).Host
 }
 if ($NodeAddressUrl) { $NodeAddressUrl = Get-Origin $NodeAddressUrl 'NodeAddressUrl' }
+$script:PasswordOverHttp = [bool]$AllowInsecureHttp
+if (($AdminCredential -or $LdapCredential -or $RateLimitUserName) -and ([Uri]$NodeUrl).Scheme -ne 'https' -and -not $script:PasswordOverHttp) {
+    throw '-NodeUrl is http: the LDAP-form calls would send passwords in clear text. Use https, or -AllowInsecureHttp for a lab node.'
+}
+if ($SqlConnectionString) {
+    $sqlBuilder = New-Object System.Data.SqlClient.SqlConnectionStringBuilder $SqlConnectionString
+    if ($sqlBuilder.Password -or -not $sqlBuilder.IntegratedSecurity) {
+        throw '-SqlConnectionString must use Integrated Security=true and carry no password.'
+    }
+}
 if ($SkipNegotiate -and -not $AdminCredential -and ($Iterations -gt 0) -and -not $LdapCredential) {
     Write-Warning 'Without Negotiate and without -AdminCredential no administrator call is possible.'
 }
@@ -397,6 +418,10 @@ function New-WindowsSession {
 
 function New-LdapSession {
     param([string] $Origin, [System.Management.Automation.PSCredential] $Credential)
+    # The node refuses plain HTTP with 403, but only after the password crossed the network.
+    if (([Uri]$Origin).Scheme -ne 'https' -and -not $script:PasswordOverHttp) {
+        throw "Refusing to send a password to $Origin over plain HTTP (use https, or -AllowInsecureHttp for a lab node)."
+    }
     $body = @{ userName = $Credential.UserName; password = $Credential.GetNetworkCredential().Password } | ConvertTo-Json -Compress
     $r = Invoke-Yanki -Method Post -Url "$Origin/api/v1/auth/ldap" -Headers $DeliveryHeader -Body $body
     return [pscustomobject]@{ Response = $r; Body = (ConvertFrom-YankiJson $r.Body) }
@@ -409,6 +434,27 @@ function New-WrongCredential {
     foreach ($c in ([guid]::NewGuid().ToString('N') + 'Aa1!').ToCharArray()) { $secure.AppendChar($c) }
     $secure.MakeReadOnly()
     return (New-Object System.Management.Automation.PSCredential($UserName, $secure))
+}
+
+# First row of a query against the node database, as an object[] (null when there is no row).
+function Get-SqlRow {
+    param([string] $Query, [hashtable] $Parameters = @{})
+    $cn = New-Object System.Data.SqlClient.SqlConnection $SqlConnectionString
+    $cn.Open()
+    try {
+        $cmd = $cn.CreateCommand()
+        $cmd.CommandText = $Query
+        foreach ($key in $Parameters.Keys) { [void]$cmd.Parameters.AddWithValue($key, $Parameters[$key]) }
+        $reader = $cmd.ExecuteReader()
+        try {
+            if (-not $reader.Read()) { return $null }
+            $values = New-Object object[] $reader.FieldCount
+            [void]$reader.GetValues($values)
+            return , $values
+        }
+        finally { $reader.Dispose() }
+    }
+    finally { $cn.Close() }
 }
 
 function Get-Bearer {
@@ -485,6 +531,8 @@ function Measure-Revocation {
             if ($revoke.Status -ne 204) { $problems.Add("revoke $i answered $($revoke.Status)"); continue }
             if (-not $opened.Socket.WaitClosed(10000)) { $problems.Add("socket $i still open after 10 s"); continue }
             $ms = ConvertTo-Millisecond $start $opened.Socket.ClosedAtTimestamp
+            # A close before the revoke was sent says nothing about revocation.
+            if ($ms -lt 0) { $problems.Add("socket $i closed $(-$ms) ms before the revoke was sent"); continue }
             $samples.Add($ms)
             $code = Get-ErrorCodeName $opened.Socket.LastError
             if ($opened.Socket.CloseCode -ne 1008 -or $code -ne 'ERROR_CODE_UNAUTHENTICATED') {
@@ -573,8 +621,21 @@ if (-not $SkipNegotiate -and $NodeAddressUrl) {
         Write-Check 'ntlm-allowed' $ok $detail
     }
     else {
+        # The 403 body (sign_in_refused) is shared with other Negotiate refusals; the reason is in
+        # the audit. The audit gate writes the 1st, 10th, 100th ... refusal of an address per window,
+        # so the newest row may be an earlier NTLM refusal of the same window.
         $code = Get-JsonValue $byAddress.Body 'code'
-        Write-Check 'ntlm-refused' ($byAddress.Response.Status -eq 403) "sign-in by address (no SPN, NTLM) -> $($byAddress.Response.Status) $code"
+        $ok = $byAddress.Response.Status -eq 403
+        $detail = "sign-in by address (no SPN, NTLM) -> $($byAddress.Response.Status) $code"
+        if ($SqlConnectionString) {
+            $row = Get-SqlRow ("SELECT TOP 1 JSON_VALUE(CAST(data AS nvarchar(max)), '$.outcome') FROM audit_logs " +
+                "WHERE action = 'sign_in.negotiate.refused' ORDER BY at DESC;")
+            $outcome = if ($row) { [string]$row[0] } else { '<no row>' }
+            $ok = $ok -and $outcome -eq 'ntlm_not_allowed'
+            $detail += ", newest sign_in.negotiate.refused audit outcome $outcome"
+        }
+        else { $detail += ' (reason not checked: no -SqlConnectionString)' }
+        Write-Check 'ntlm-refused' $ok $detail
     }
 }
 
@@ -647,20 +708,33 @@ if ($DisableAccountDn) {
             else { $detail += "still open after $SyncTimeoutSeconds s" }
             $ok = $sync.Status -eq 202 -and $closed -and $opened.Socket.CloseCode -eq 1008 -and $code -eq 'ERROR_CODE_UNAUTHENTICATED'
             if ($closed -and $SqlConnectionString) {
-                $closedUtc = [DateTime]::UtcNow.AddMilliseconds(-(ConvertTo-Millisecond $opened.Socket.ClosedAtTimestamp ([Diagnostics.Stopwatch]::GetTimestamp())))
+                # revoked_at is the database server's clock (SYSUTCDATETIME), which may be another
+                # machine: read that clock in the same query and place it at the round trip's midpoint
+                # on this machine's Stopwatch, so no two wall clocks are compared.
                 $cn = New-Object System.Data.SqlClient.SqlConnection $SqlConnectionString
                 $cn.Open()
                 try {
                     $cmd = $cn.CreateCommand()
-                    $cmd.CommandText = 'SELECT revoked_at FROM sessions WHERE id = @id;'
+                    $cmd.CommandText = 'SELECT revoked_at, SYSUTCDATETIME() FROM sessions WHERE id = @id;'
                     [void]$cmd.Parameters.AddWithValue('@id', [guid](Get-JsonValue $victim.Body 'sessionId'))
-                    $revokedAt = $cmd.ExecuteScalar()
+                    $sent = [Diagnostics.Stopwatch]::GetTimestamp()
+                    $reader = $cmd.ExecuteReader()
+                    try {
+                        $revokedAt = $null; $dbNow = $null
+                        if ($reader.Read()) { $revokedAt = $reader.GetValue(0); $dbNow = $reader.GetDateTime(1) }
+                    }
+                    finally { $reader.Dispose() }
+                    $received = [Diagnostics.Stopwatch]::GetTimestamp()
                 }
                 finally { $cn.Close() }
                 if ($revokedAt -is [DateTime]) {
-                    $revokedUtc = [DateTime]::SpecifyKind($revokedAt, [DateTimeKind]::Utc)
-                    $lag = [math]::Round(($closedUtc - $revokedUtc).TotalMilliseconds, 1)
-                    $detail += "; revoked_at -> close $lag ms (bound $MaxCloseMs)"
+                    $halfTrip = (ConvertTo-Millisecond $sent $received) / 2
+                    $midpoint = $sent + [long](($received - $sent) / 2)
+                    # Both database values come from the same clock; 16 ms covers one default Windows tick.
+                    $tolerance = [math]::Round($halfTrip + 16, 1)
+                    $lag = [math]::Round((ConvertTo-Millisecond $midpoint $opened.Socket.ClosedAtTimestamp) + ($dbNow - $revokedAt).TotalMilliseconds, 1)
+                    $detail += "; revoked_at -> close $lag ms +/- $tolerance ms (database clock read in the same query; bound $MaxCloseMs)"
+                    if ($lag -lt -$tolerance) { $detail += '; the close precedes revoked_at'; $ok = $false }
                     $ok = $ok -and $lag -le $MaxCloseMs
                 }
                 else { $detail += '; revoked_at is not set'; $ok = $false }
@@ -689,7 +763,17 @@ foreach ($path in @($ProbeResultPath | Where-Object { $_ })) {
     $sinceEnd = Get-JsonValue $closed 'sinceEndRequestMs'
     $detail = "Welcome node $(Get-JsonValue $welcome 'nodeId'); close $(Get-JsonValue $closed 'closeCode') / $(Get-JsonValue $closed 'errorCode')"
     if ($null -ne $sinceEnd) { $detail += ", $sinceEnd ms after the request (bound $MaxCloseMs)" }
-    $ok = [bool](Get-JsonValue $result 'ok') -and ($null -eq $sinceEnd -or [double]$sinceEnd -le $MaxCloseMs)
+    $ok = [bool](Get-JsonValue $result 'ok') -and ($null -eq $sinceEnd -or ([double]$sinceEnd -ge 0 -and [double]$sinceEnd -le $MaxCloseMs))
+    if ($null -ne $sinceEnd -and [double]$sinceEnd -lt 0) { $detail += '; closed before the request was sent' }
+    # Two-node variant (the probe's --revoke-url differs from --url): the node that took the revoke
+    # (its /api/v1/ping nodeId) must not be the Welcome node.
+    $revoked = $byName['revoked']
+    if ($revoked -and (Get-JsonValue $revoked 'twoNode')) {
+        $revokeNode = [string](Get-JsonValue $revoked 'nodeId')
+        $distinctNodes = $revokeNode -and $revokeNode -ne [string](Get-JsonValue $welcome 'nodeId')
+        $detail += ", revoke on node $(if ($revokeNode) { $revokeNode } else { '<unknown>' })"
+        $ok = $ok -and $distinctNodes
+    }
     if (-not $ok -and (Get-JsonValue $result 'message')) { $detail += "; $(Get-JsonValue $result 'message')" }
     Write-Check $name $ok $detail
 }
