@@ -612,7 +612,7 @@ if (-not $SkipNegotiate -and $NodeAddressUrl) {
     # rows are told apart by id, without comparing any clock.
     $knownRefusals = $null
     if ($SqlConnectionString -and -not $ExpectNtlmAllowed) {
-        $known = Get-SqlRow "SELECT STRING_AGG(CAST(id AS nvarchar(36)), ',') FROM audit_logs WHERE action = 'sign_in.negotiate.refused';"
+        $known = Get-SqlRow "SELECT STRING_AGG(CAST(id AS nvarchar(max)), ',') FROM audit_logs WHERE action = 'sign_in.negotiate.refused';"
         $knownRefusals = if ($known -and $known[0] -isnot [DBNull]) { [string]$known[0] } else { '' }
     }
     $byAddress = New-WindowsSession $NodeAddressUrl
