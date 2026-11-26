@@ -506,7 +506,7 @@ class YankiWsClient implements WsClient {
 
   private isFatalErrorCode(code: ErrorCode): boolean {
     if (code === ErrorCode.PROTOCOL_VERSION_UNSUPPORTED) return true;
-    // `docs/protocol.md` P7: this client always sends Hello first, so HELLO_REQUIRED only means the
+    // `docs/protocol.md` handshake step 1: this client always sends Hello first, so HELLO_REQUIRED only means the
     // Hello arrived after the server's Hello timeout. The server still closes; handleClose retries.
     if (code === ErrorCode.HELLO_REQUIRED) return true;
     if (code === ErrorCode.UNAUTHENTICATED) return !this.options.retryOnAuthFailure;

@@ -45,7 +45,7 @@ internal sealed class TestDrainCoordinator : IDrainCoordinator, IDisposable
 /// <summary>An authenticator that rejects every token; used to test the UNAUTHENTICATED path.</summary>
 internal sealed class RejectingSessionAuthenticator : ISessionAuthenticator
 {
-    public ValueTask<SessionPrincipal?> AuthenticateAsync(string token, CancellationToken cancellationToken) =>
+    public ValueTask<SessionPrincipal?> AuthenticateAsync(SessionCredential credential, CancellationToken cancellationToken) =>
         ValueTask.FromResult<SessionPrincipal?>(null);
 }
 

@@ -40,6 +40,12 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(x => x.JobTitle).HasColumnName("title").HasMaxLength(128);
         builder.Property(x => x.Department).HasMaxLength(128);
 
+        // String form of a SID: "S-1-" plus at most 15 sub-authorities of up to 10 digits each.
+        builder.Property(x => x.Sid).HasMaxLength(184);
+
+        // AD allows up to 1024 characters; not indexed, sign-in looks users up by user_name (K8).
+        builder.Property(x => x.Upn).HasMaxLength(1024);
+
         // Login name is unique inside a federation domain, not globally.
         builder.HasIndex(x => new { x.HomeDomain, x.UserName }).IsUnique();
 
@@ -49,6 +55,12 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
             .HasFilter("[external_id] IS NOT NULL");
 
         builder.HasIndex(x => x.Email).HasFilter("[email] IS NOT NULL");
+
+        // Negotiate resolves the signed-in user by SID; a SID identifies exactly one user across
+        // every source (forests do not share domain SIDs).
+        builder.HasIndex(x => x.Sid)
+            .IsUnique()
+            .HasFilter("[sid] IS NOT NULL");
 
         builder.HasOne<IdentitySource>()
             .WithMany()
@@ -98,6 +110,10 @@ internal sealed class SessionConfiguration : IEntityTypeConfiguration<Session>
         // Retention: expired sessions are swept along this index.
         builder.HasIndex(x => x.ExpiresAt);
 
+        // Revocation poll (K4): every node reads "revoked since my last poll" a few times a second.
+        // Filtered, so the index holds revoked rows only and the poll is a short range seek.
+        builder.HasIndex(x => x.RevokedAt).HasFilter("[revoked_at] IS NOT NULL");
+
         // NO ACTION, not CASCADE: a user is normally soft deleted (UserState.Deleted) and a hard
         // delete has to purge sessions explicitly. It also keeps the delete graph acyclic, since
         // users -> devices -> sessions already cascades.
@@ -111,5 +127,47 @@ internal sealed class SessionConfiguration : IEntityTypeConfiguration<Session>
             .WithMany()
             .HasForeignKey(x => x.DeviceId)
             .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class SignInHandoffConfiguration : IEntityTypeConfiguration<SignInHandoff>
+{
+    public void Configure(EntityTypeBuilder<SignInHandoff> builder)
+    {
+        // No DbSet on YankiDbContext (the table belongs to the identity module), so the plural
+        // table name is spelled out; access goes through Set<SignInHandoff>() or raw SQL.
+        builder.ToTable("sign_in_handoffs");
+
+        builder.HasKey(x => x.Id).IsClustered();
+        builder.Property(x => x.Id).ValueGeneratedOnAdd().HasValueGenerator<SequentialGuidValueGenerator>();
+
+        builder.Property(x => x.CodeHash).HasMaxLength(88).IsRequired();
+        builder.Property(x => x.ClientBinding).HasMaxLength(128).IsRequired();
+
+        // Redemption is a single seek on the hash.
+        builder.HasIndex(x => x.CodeHash).IsUnique();
+
+        // Purge of expired codes.
+        builder.HasIndex(x => x.ExpiresAt);
+
+        // A hand-over dies with its user; it is seconds old and carries nothing worth keeping.
+        builder.HasOne<User>()
+            .WithMany()
+            .HasForeignKey(x => x.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class DataProtectionKeyConfiguration : IEntityTypeConfiguration<DataProtectionKey>
+{
+    public void Configure(EntityTypeBuilder<DataProtectionKey> builder)
+    {
+        builder.ToTable("data_protection_keys");
+
+        builder.HasKey(x => x.Id).IsClustered();
+        builder.Property(x => x.Id).ValueGeneratedOnAdd().HasValueGenerator<SequentialGuidValueGenerator>();
+
+        builder.Property(x => x.FriendlyName).HasMaxLength(256);
+        builder.Property(x => x.Xml).IsRequired();
     }
 }

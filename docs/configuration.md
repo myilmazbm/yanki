@@ -128,7 +128,7 @@ ikinci bir süreç çalıştırmayı imkânsız kılar.
 | Anahtar | Tür | Varsayılan | Ortam değişkeni | Açıklama |
 |---|---|---|---|---|
 | `Yanki:Server:Urls` | string[] | `["https://+:8443"]` (Development'ta `["https://localhost:8443"]`) | `YANKI_Server__Urls__0` | Kestrel'in dinlediği adresler. `http://` yalnızca `AllowInsecureHttp` true iken kabul edilir. |
-| `Yanki:Server:PublicUrl` | string? | – | `YANKI_Server__PublicUrl` | **Ayrılmış, henüz kullanılmıyor.** Yük dengeleyicinin dışarıya verdiği adres olacak; şimdiden doğrulanır (mutlak http(s) URL). |
+| `Yanki:Server:PublicUrl` | string? | – | `YANKI_Server__PublicUrl` | Yük dengeleyicinin dışarıya verdiği adres (mutlak http(s) URL, doğrulanır). Kökeni (şema + ana bilgisayar + bağlantı noktası) tarayıcı oturum çerezinin kabul edildiği **tek** kökendir: `/ws` el sıkışması ve durum değiştiren HTTP istekleri çerezi yalnız bu `Origin`'den kabul eder (`docs/protocol.md` "Uç nokta"). Ayarlı değilse hiçbir çerez kabul edilmez; Bearer token'lı istemciler etkilenmez. |
 | `Yanki:Server:AllowInsecureHttp` | bool | `false` | `YANKI_Server__AllowInsecureHttp` | `http://` uçlarına ve Development dışında geliştirme sertifikasına izin verir. Üretimde **açmayın**. |
 | `Yanki:Server:DrainSeconds` | int | `30` | `YANKI_Server__DrainSeconds` | Kapanış başladıktan sonra düğümün hizmet vermeye devam ettiği süre. 0–3600. Host'un kapanma zaman aşımı `DrainSeconds + 15` saniyedir. |
 | `Yanki:Server:KnownProxies` | string[] | `[]` | `YANKI_Server__KnownProxies__0` | `X-Forwarded-*` başlıklarına güvenilen proxy IP adresleri. Liste boşken iletilen başlıklar tümüyle yok sayılır. |
@@ -162,6 +162,17 @@ Kurallar:
 - Sertifika, HTTPS ucu bağlanırken çözümlenir; bu sayede `yanki doctor` sertifikası bozuk bir düğümde de çalışır.
 
 Kestrel HTTP/1.1 + HTTP/2 konuşur, `Server` başlığını göndermez, Development dışında HSTS uygular.
+
+### `Yanki:Identity:KeyRing` (kimlik modülü)
+
+| Anahtar | Tür | Varsayılan | Ortam değişkeni | Açıklama |
+|---|---|---|---|---|
+| `Yanki:Identity:KeyRing:ProtectionDescriptor` | string? | – | `YANKI_Identity__KeyRing__ProtectionDescriptor` | Kümenin SQL'deki Data Protection anahtar halkasını şifreleyen DPAPI-NG tanımlayıcısı; üretimde `SID=<düğümlerin servis hesabını içeren grubun SID'i>` (`LOCAL=machine`/`LOCAL=user` yalnız tek düğümlük laboratuvar ve test). Kimlik kaynağı sırları (trust'sız forest bağlanma parolası, OIDC istemci sırrı) bu halkayla korunur. |
+
+Tanımlayıcı yoksa: Development'ta halka SQL'de **şifresiz** tutulur ve açılışta uyarı loglanır; başka her ortamda sır
+koruma yoktur, sır kullanan her işlem ayarı adlandıran bir yapılandırma hatası verir ve `yanki doctor` `keyring` satırında
+Error gösterir. Düğüm her durumda açılır. Etki alanı önkoşulları ve şifresiz anahtar kuralı: `docs/identity.md` "Sırlar ve
+anahtar halkası".
 
 ---
 

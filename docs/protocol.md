@@ -8,10 +8,21 @@ uyar; `api/fixtures/ws/*.json` altın akışları her iki tarafın testlerinde �
 
 - Uç nokta `/ws`'dir (`Yanki:Realtime:Path`), sorgu parametresi yoktur; protokol sürümü `Hello.protoVersion` ile
   taşınır. HTTP/1.1 GET upgrade ve HTTP/2 extended CONNECT (RFC 8441) kabul edilir.
-- Kimlik doğrulama bugün yalnızca `Hello.token` üzerindendir. Çerez ile kimliği doğrulanan web istemcileri
-  `Hello.token`'ı boş bırakacaksa (frames.proto yorumu), bu M1'de bir Origin izin listesi ve HttpContext'e erişen bir
-  doğrulayıcı gerektirir: sunucu çerez değerini token olarak doğrular ve `Origin`, `Yanki:Server:PublicUrl` veya
-  yapılandırılmış izin listesiyle eşleşmiyorsa upgrade'i **reddetmelidir**.
+- Kimlik bilgisi `Hello` ile gelir (karar K7). `Hello.token` doluysa Bearer token'dır (masaüstü, mobil, betik
+  istemcileri) ve çerez yok sayılır. Boşsa (frames.proto yorumu: çerezle kimliği doğrulanan web istemcisi) sunucu upgrade
+  isteğinin `__Host-yanki_session` çerezini token olarak kullanır; çerezin değeri Bearer istemcinin tuttuğu opak token'ın
+  aynısıdır.
+- Çerez ortamdan gelen (ambient) bir kimlik bilgisidir; tarayıcı onu başka sitelerin başlattığı isteklere de ekler. Bu yüzden
+  sunucu çerezi **aramadan önce** upgrade isteğinin `Origin`'ine bakar ve yalnız `Origin` düğümün genel kökeniyse
+  (`Yanki:Server:PublicUrl`'in şema + ana bilgisayar + bağlantı noktası) çerezi doğrulayıcıya verir. Aksi halde çerez hiç
+  aranmaz (kayan süre, son görülme yazımı, zamanlama farkı oluşmaz) ve `Hello` reddedilen token gibi `Error{UNAUTHENTICATED}`
+  + 1008 alır (adım 3). Karşılaştırma tamdır: şema ve ana bilgisayar büyük/küçük harf duyarsız, açık varsayılan bağlantı
+  noktası örtük olana eşit (`https://a:443` = `https://a`); başka bağlantı noktası, `http`/`https` farkı, sonda nokta
+  (`a.` ≠ `a`), alt alan adı reddedilir. `Origin` yoksa, birden çoksa, `null` ise ya da yalın `http(s)://ana-bilgisayar[:port]`
+  değilse çerez kullanılmaz: tarayıcılar her WebSocket upgrade'inde tam bir `Origin` gönderir, çerez sunan tarayıcı-dışı bir
+  istemci Bearer kullanmalıdır. `PublicUrl` yoksa hiçbir çerez kabul edilmez. Bearer token'ın kabulü `Origin`'e bağlı değildir.
+- Ret upgrade'de (HTTP 403) yapılmaz: tarayıcı başarısız bir upgrade'i yalnız 1006 olarak görür ve istemci backoff ile sonsuza
+  dek yeniden denerdi; normatif sinyal `Hello`'daki rettir.
 
 ## Kodlama
 
@@ -33,7 +44,8 @@ uyar; `api/fixtures/ws/*.json` altın akışları her iki tarafın testlerinde �
    yeniden bağlanır.
 2. `protoVersion != 1` → `Error{PROTOCOL_VERSION_UNSUPPORTED}`, kapatma 1002.
 3. Token doğrulanamazsa → `Error{UNAUTHENTICATED}`, kapatma 1008. Gerçek bir doğrulayıcı yokken (M1 öncesi, geliştirme
-   jetonları kapalı) düğüm açılır ve her `Hello` `Error{UNAUTHENTICATED}` + 1008 alır. `Yanki:Realtime:AllowDevTokens=true`
+   jetonları kapalı) düğüm açılır ve her `Hello` `Error{UNAUTHENTICATED}` + 1008 alır; geliştirme jetonları yalnız Bearer
+   olarak (`Hello.token`) kabul edilir, çerezle asla. `Yanki:Realtime:AllowDevTokens=true`
    Development dışında, `Yanki:Server:AllowInsecureHttp=true` değilse başlangıçta reddedilir.
 4. Başarı → `Welcome`. `Hello`'dan sonra ikinci bir `Hello` → `Error{ALREADY_AUTHENTICATED}` (bağlantı açık kalır).
 5. `Welcome`'dan önce gelen diğer tüm çerçeveler → `Error{HELLO_REQUIRED}`, kapatma 1008.
@@ -60,7 +72,7 @@ Sunucunun kullandığı WebSocket kapatma kodları ve istemcinin zorunlu davran�
 | 1001 | Drain (`Reconnect{reason:"draining"}` sonrası), düşürme (`Reconnect{reason:"too_many_connections"}` sonrası) veya bağlantıda beklenmeyen sunucu hatası (çerçevesiz) | `Reconnect` alındıysa `reason`'a göre (aşağıya bakın), yoksa backoff ile yeniden bağlan |
 | 1002 | `PROTOCOL_VERSION_UNSUPPORTED` | kalıcı; `closed` |
 | 1003 | Ayrıştırılamayan JSON, binary çerçeve | kalıcı; `closed` (istemci hatası) |
-| 1008 | `HELLO_REQUIRED` (Welcome öncesi Hello-dışı çerçeve veya Hello zaman aşımı), `UNAUTHENTICATED` | `Error{HELLO_REQUIRED}` sonrası: backoff ile yeniden bağlan (Hello geç ulaştı). `Error{UNAUTHENTICATED}` sonrası veya öncesinde `Error` çerçevesi yoksa: kalıcı; `closed` (istemci `retryOnAuthFailure` ile yeniden deneyebilir) |
+| 1008 | `HELLO_REQUIRED` (Welcome öncesi Hello-dışı çerçeve veya Hello zaman aşımı), `UNAUTHENTICATED` (el sıkışmada veya açık bağlantıda oturum sona erince, aşağıya bakın) | `Error{HELLO_REQUIRED}` sonrası: backoff ile yeniden bağlan (Hello geç ulaştı). `Error{UNAUTHENTICATED}` sonrası veya öncesinde `Error` çerçevesi yoksa: kalıcı; `closed` (istemci `retryOnAuthFailure` ile yeniden deneyebilir) |
 | 1009 | Çerçeve `MaxFrameBytes`'ı aştı (`Error{INVALID_FRAME}` sonrası) | backoff ile yeniden bağlan |
 | 1013 | Drain sırasında yeni bağlantı reddedildi (`Reconnect` çerçevesi **yok**) | backoff ile yeniden bağlan |
 
@@ -82,6 +94,26 @@ kapatmasına yanıt), `draining` (1001 ve 1013), `too_many_connections` (1001), 
 - `"too_many_connections"` — aynı kullanıcının daha yeni bir bağlantısı canlı, bu bağlantı düşürüldü (`MaxConnectionsPerUser`).
   İstemci **yeniden bağlanmaz** (`closed`, `evicted` olayı); aksi halde iki cihaz sırayla birbirini düşürür.
   Uygulama kararı verir ("başka cihazda oturum açıldı").
+
+## Oturumun sona ermesi (iptal ve süre dolumu)
+
+Açık bir bağlantının arkasındaki oturum iptal edilirse (çıkış, yönetici iptali, dizinde devre dışı bırakılan kullanıcı) veya
+kayan ya da mutlak süresi dolarsa sunucu o oturumun **bu ve diğer tüm düğümlerdeki** her bağlantısına:
+
+1. `rid` taşımayan `Error{UNAUTHENTICATED}` gönderir (`message` yalnız tanılama içindir: "The session has been revoked."
+   veya "The session has expired.");
+2. ardından 1008 ile kapatır (kapatma `reason`'ı `Unauthenticated`, el sıkışmadaki retle aynı).
+
+Yeni bir çerçeve tipi veya kapatma kodu yoktur; bu, el sıkışmadaki retle aynı sinyaldir ve istemci aynı davranır: `closed`,
+yeniden bağlanmaz (aynı token yeniden reddedilirdi). `retryOnAuthFailure` açık istemci `getToken()` ile yeni bir token
+alarak yeniden bağlanır; uygulama kullanıcıyı giriş ekranına yönlendirir. Yalnız ilgili oturumun bağlantıları kapanır;
+aynı kullanıcının başka oturumları açık kalır.
+
+Zamanlama: iptal SQL'e (`sessions.revoked_at`) yazılır; her düğüm iptalleri 250–500 ms aralıkla yoklar ve kendi
+bağlantılarını kapatır. El sıkışması tam o anda doğrulayıcıda olan bir bağlantı da kaçmaz: düğüm sona eren oturumları bir
+süre hatırlar ve el sıkışma, ilkeyi bağladıktan sonra bu kayda bakar; oturum sona erdiyse `Welcome` yerine
+`Error{UNAUTHENTICATED}` (Hello'nun `rid`'iyle) + 1008 gelir (karar K4; M2'de mesh yalnız hızlandırır, doğruluk ona dayanmaz). Sözleşme: iptal çağrısı döndükten
+sonra **1 sn** içinde o oturumun hiçbir düğümde açık bağlantısı kalmaz. Altın akış: `api/fixtures/ws/session_revoked.json`.
 
 `Welcome.sessionId` bu WebSocket bağlantısının kimliğidir (bağlantı başına yeni UUIDv7); kimlik doğrulama oturumunun
 (`sessions` satırı) kimliği değildir. Sunucu logları bu değeri gösterir (admin paneli geldiğinde o da gösterecek).
@@ -118,6 +150,8 @@ kapatmasına yanıt), `draining` (1001 ve 1013), `too_many_connections` (1001), 
 
 - `dir`: `c2s` istemciden sunucuya, `s2c` sunucudan istemciye, `server-action` sunucu tarafı test kancasına talimat
   (`{"dir":"server-action","action":"drain"}`; hiçbir istemci çerçevesi drain tetikleyemez). İstemci oynatıcısı bu girdileri atlar.
+  Eylemler: `drain` (düğüm drain'e başlar), `revoke-session` (fixture'ın tek kimliği doğrulanmış bağlantısının oturumu
+  sona erer; sunucu testi bunu iptal yoklamasının yaptığı çağrıyla, `ISessionConnectionCloser` ile yapar).
 - Üst seviye `"close": {"code": N}` — sunucu son çerçeveden sonra bağlantıyı bu kodla kapatır. Sunucu testleri kodu
   doğrular; istemci testleri kapanışı oynatır ve istemcinin kod tablosundaki beklenen duruma (`closed`/`reconnecting`) geçtiğini doğrular.
 - Üst seviye `"clientReplay": false` — dizi istemci tarafı protokol ihlali içerir (Hello öncesi Ping, ikinci Hello,

@@ -5,9 +5,11 @@ using Yanki.Core.Sessions;
 namespace Yanki.Realtime.Sessions;
 
 /// <summary>
-/// Development-only authenticator that accepts <c>dev:&lt;userId-guid-or-name&gt;</c> tokens.
+/// Development-only authenticator that accepts <c>dev:&lt;userId-guid-or-name&gt;</c> Bearer tokens.
 /// Registered only when <c>Yanki:Realtime:AllowDevTokens</c> is true and no other
 /// <see cref="ISessionAuthenticator"/> has been registered. Replaced by Yanki.Identity in M1.
+/// Cookie credentials are always refused: a dev token must never become an ambient credential a
+/// cross-site page could use.
 /// </summary>
 /// <remarks>
 /// A name is mapped to a stable, deterministic user id (SHA-256 of the name, formatted as a
@@ -26,11 +28,14 @@ public sealed class DevTokenSessionAuthenticator : ISessionAuthenticator
     private static readonly byte[] NamespaceSalt = Encoding.UTF8.GetBytes("yanki/dev-token/v1/");
 
     /// <inheritdoc />
-    public ValueTask<SessionPrincipal?> AuthenticateAsync(string token, CancellationToken cancellationToken)
+    public ValueTask<SessionPrincipal?> AuthenticateAsync(SessionCredential credential, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (string.IsNullOrEmpty(token) || !token.StartsWith(TokenPrefix, StringComparison.Ordinal))
+        string token = credential.Token;
+        if (credential.Kind != SessionCredentialKind.Bearer ||
+            string.IsNullOrEmpty(token) ||
+            !token.StartsWith(TokenPrefix, StringComparison.Ordinal))
         {
             return ValueTask.FromResult<SessionPrincipal?>(null);
         }

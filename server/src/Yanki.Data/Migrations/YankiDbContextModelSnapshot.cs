@@ -17,7 +17,7 @@ namespace Yanki.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.11")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -556,6 +556,36 @@ namespace Yanki.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Yanki.Core.Domain.DataProtectionKey", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("FriendlyName")
+                        .HasMaxLength(256)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(256)")
+                        .HasColumnName("friendly_name");
+
+                    b.Property<string>("Xml")
+                        .IsRequired()
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("xml");
+
+                    b.HasKey("Id");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Id"));
+
+                    b.ToTable("data_protection_keys", (string)null);
+                });
+
             modelBuilder.Entity("Yanki.Core.Domain.Device", b =>
                 {
                     b.Property<Guid>("Id")
@@ -916,8 +946,6 @@ namespace Yanki.Data.Migrations
                     b.HasIndex("ParentId", "Seq")
                         .HasFilter("[parent_id] IS NOT NULL");
 
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ParentId", "Seq"), new[] { "ConversationId" });
-
                     b.HasIndex("SenderId", "ClientMsgId")
                         .IsUnique();
 
@@ -1018,6 +1046,10 @@ namespace Yanki.Data.Migrations
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("id");
 
+                    b.Property<byte>("AuthMethod")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("auth_method");
+
                     b.Property<Guid?>("DeviceId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("device_id");
@@ -1069,12 +1101,70 @@ namespace Yanki.Data.Migrations
 
                     b.HasIndex("ExpiresAt");
 
+                    b.HasIndex("RevokedAt")
+                        .HasFilter("[revoked_at] IS NOT NULL");
+
                     b.HasIndex("TokenHash")
                         .IsUnique();
 
                     b.HasIndex("UserId");
 
                     b.ToTable("sessions");
+                });
+
+            modelBuilder.Entity("Yanki.Core.Domain.SignInHandoff", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<byte>("AuthMethod")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("auth_method");
+
+                    b.Property<string>("ClientBinding")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(128)")
+                        .HasColumnName("client_binding");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(88)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(88)")
+                        .HasColumnName("code_hash");
+
+                    b.Property<DateTime?>("ConsumedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("consumed_at");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("expires_at");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Id"));
+
+                    b.HasIndex("CodeHash")
+                        .IsUnique();
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("sign_in_handoffs", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.Team", b =>
@@ -1264,6 +1354,10 @@ namespace Yanki.Data.Migrations
                         .HasColumnType("bit")
                         .HasColumnName("is_org_admin");
 
+                    b.Property<bool>("IsOrgAdminGranted")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_org_admin_granted");
+
                     b.Property<string>("JobTitle")
                         .HasMaxLength(128)
                         .IsUnicode(true)
@@ -1274,6 +1368,12 @@ namespace Yanki.Data.Migrations
                         .HasColumnType("datetime2(3)")
                         .HasColumnName("last_seen_at");
 
+                    b.Property<string>("Sid")
+                        .HasMaxLength(184)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(184)")
+                        .HasColumnName("sid");
+
                     b.Property<byte>("State")
                         .HasColumnType("tinyint")
                         .HasColumnName("state");
@@ -1281,6 +1381,12 @@ namespace Yanki.Data.Migrations
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("datetime2(3)")
                         .HasColumnName("updated_at");
+
+                    b.Property<string>("Upn")
+                        .HasMaxLength(1024)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(1024)")
+                        .HasColumnName("upn");
 
                     b.Property<string>("UserName")
                         .IsRequired()
@@ -1295,6 +1401,10 @@ namespace Yanki.Data.Migrations
 
                     b.HasIndex("Email")
                         .HasFilter("[email] IS NOT NULL");
+
+                    b.HasIndex("Sid")
+                        .IsUnique()
+                        .HasFilter("[sid] IS NOT NULL");
 
                     b.HasIndex("HomeDomain", "UserName")
                         .IsUnique();
@@ -1358,6 +1468,15 @@ namespace Yanki.Data.Migrations
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Yanki.Core.Domain.SignInHandoff", b =>
+                {
+                    b.HasOne("Yanki.Core.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

@@ -336,10 +336,10 @@ public sealed class HandshakeTests
     {
         private readonly DevTokenSessionAuthenticator _inner = new();
 
-        public async ValueTask<SessionPrincipal?> AuthenticateAsync(string token, CancellationToken cancellationToken)
+        public async ValueTask<SessionPrincipal?> AuthenticateAsync(SessionCredential credential, CancellationToken cancellationToken)
         {
             await Task.Delay(delay, cancellationToken);
-            return await _inner.AuthenticateAsync(token, cancellationToken);
+            return await _inner.AuthenticateAsync(credential, cancellationToken);
         }
     }
 }

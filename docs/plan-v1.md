@@ -121,7 +121,7 @@ Bileşen bazında "ne yerine ne":
   2. **OIDC** (`...Authentication.OpenIdConnect`) → kurumun ADFS'i (trust'sız forestlar için her forest'ın kendi ADFS'i tanımlanabilir).
   3. **LDAP bind** (kullanıcı adı/parola formu, `user@domain` ile kaynağa yönlendirme) — trust yok ve ADFS yoksa.
   4. SAML (`Sustainsys.Saml2`) → v1.1.
-- **Oturum**: opaque token (32 bayt, SHA-256 hash `sessions`'ta), web'de httpOnly cookie, Tauri/RN'de Bearer; 30 gün kayan / 90 gün mutlak; anında iptal (node-yerel 60 sn LRU + bus ile invalidation).
+- **Oturum**: opaque token (32 bayt, SHA-256 hash `sessions`'ta), web'de httpOnly cookie, Tauri/RN'de Bearer; 30 gün kayan / 90 gün mutlak; anında iptal (node-yerel önbellek; her node SQL'deki iptalleri 250–500 ms aralıkla yoklar ve bağlantıları ≤1 sn'de kapatır; M2'de mesh yalnız hızlandırır).
 - **RBAC**: sabit roller `org_admin`, `team_owner`, `team_member`, `conv_owner`, `conv_member`, `guest`; tek `Authz` sınıfından geçer.
 
 ### 3.7 Federasyon (v1.1) — v1'de alınacak önlemler
@@ -168,7 +168,7 @@ Bileşen bazında "ne yerine ne":
 - Liste: **react-virtuoso** (`firstItemIndex` ile zıplamasız prepend, `followOutput`, `rangeChanged` okundu). Editör: **TipTap** (mention/emoji/markdown kısayolları). Stil: Tailwind v4 + Radix/shadcn. İlk bundle ≤250 KB gz; TipTap, livekit-client, pdf.js, emoji verisi lazy.
 - Kalıcılık: Dexie 4 Web Worker içinde (comlink); son 200 mesaj/konuşma (500 konuşma, ~50 MB), tam kullanıcı dizini, taslaklar, outbox. **Outbox**: `clientMsgId` compose'da; optimistik render'dan ÖNCE persist; 3 hatadan sonra "gönderilemedi, yeniden dene" ama asla düşürülmez.
 - Çoklu sekme: Web Locks lider seçimi, tek WS, BroadcastChannel.
-- Giriş: intranet bölgesinde `fetch('/auth/negotiate')` ile sessiz Kerberos; olmazsa OIDC (PKCE, `oidc-client-ts`) veya LDAP formu.
+- Giriş: intranet bölgesinde `fetch('/auth/negotiate')` ile sessiz Kerberos; olmazsa sunucunun OIDC akışına yönlendirme (sunucu ADFS'e RP'dir, istemcide OIDC kütüphanesi yok) veya LDAP formu.
 
 ### 4.3 Masaüstü (Tauri 2, Windows öncelikli)
 - WebView2 → Negotiate desteği ile domain makinelerinde **sıfır tık SSO**; `getDisplayMedia` WebView2'de çalışır (Chromium picker). macOS/Linux ikincil; macOS ekran paylaşımı için Rust yakalama plugin'i spike'ı C2'de, başarısızsa Electron kararı orada verilir.
@@ -179,7 +179,7 @@ Bileşen bazında "ne yerine ne":
 - Expo SDK ≥54, dev client, `expo prebuild`; build Fastlane ile şirket içi Mac runner (EAS yok). JS OTA v1'de yok, dağıtım MDM ile (Apple Business Manager Custom Apps / Managed Google Play; Managed App Config ile `serverUrl`).
 - Expo Router; `@livekit/react-native` + `react-native-callkeep` + `react-native-voip-push-notification`; Android ön plan servisi (`microphone|camera`); `op-sqlite` (FTS5) önbellek; `expo-secure-store` + biyometrik kilit (5 dk).
 - Arka planda kalıcı WS yok; `AppState active` → reconnect + resume.
-- Giriş: `expo-auth-session` (ASWebAuthenticationSession/Custom Tabs) → ADFS OIDC; veya LDAP formu.
+- Giriş: `expo-auth-session` (ASWebAuthenticationSession/Custom Tabs) ile sunucunun OIDC akışı (sunucu ADFS'e RP'dir); dönüşte `yanki://` deep link'teki tek kullanımlık kod Yankı oturumuna çevrilir; veya LDAP formu.
 
 ### 4.5 Yerleşik Admin Paneli (web `/admin`)
 - Kimlik kaynakları + sync durumu, kullanıcı/takım yönetimi, politikalar (retention, DND, dosya limiti, federasyon allowlist), **node sağlığı ve canlı metrikler** (WS sayısı, fan-out p99, SQL bekleme, LiveKit oda/katılımcı, TURN kullanımı), istemci hata raporları, arama kalitesi (RTT/jitter/kayıp), audit log, oturum iptali.
@@ -188,7 +188,7 @@ Bileşen bazında "ne yerine ne":
 
 ## 5. Kurulum, İşletim, Güvenlik
 - **Kurulum**: `Yanki.Server.msi` (WiX) → `yanki.exe` Windows servisi (gMSA), `C:\ProgramData\Yanki\` config+log; `Install-Yanki.ps1`: SQL şema (`yanki migrate` EF bundle), sertifika bağlama (Windows cert store), güvenlik duvarı kuralları, SPN kontrolü; `yanki doctor`: AD/GC erişimi, SQL, paylaşım, LiveKit, saat senkronu, sertifika doğrulaması.
-- **Config**: `appsettings.Production.json` + ortam değişkenleri; sır yok (gMSA + Windows cert store); zorunlu değerler yoksa başlangıçta fail-fast.
+- **Config**: `appsettings.Production.json` + ortam değişkenleri; yapılandırmada düz metin sır yok (gMSA + Windows cert store); kaçınılmaz sırlar (trust'sız forest bağlanma hesabı, OIDC istemci sırrı) yalnız düğüm grubuna DPAPI-NG ile şifrelenmiş olarak `identity_sources.config`'te; zorunlu değerler yoksa başlangıçta fail-fast.
 - **HA**: LB `/readyz` (SQL, paylaşım, ≥1 LiveKit); SQL Always On AG (2 senkron replika); paylaşım WSFC veya DFS-R; medya N node.
 - **Sıfır kesinti güncelleme**: servis durdurulurken node LB'de unready → WS istemcilere `reconnect{jitter 0–10 sn}` → 30 sn drain; MSI upgrade node node; EF migration "expand/contract" kuralı; bir minor sürüm skew'i tolere edilir.
 - **Loglama/izleme**: Serilog rolling dosya (JSON) + Warning↑ Event Log; `System.Diagnostics.Metrics` → SQL `metrics_1m` (admin panel) ve isteğe bağlı OTLP/Prometheus `/metrics` (kurumun mevcut SCOM/Zabbix/Prometheus'u için).

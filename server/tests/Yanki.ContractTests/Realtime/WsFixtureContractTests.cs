@@ -1,5 +1,9 @@
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Yanki.Core.Sessions;
+using Yanki.Realtime.Connections;
 using Yanki.Realtime.Protocol;
+using Yanki.Realtime.Sessions;
 using Yanki.Testing.Realtime;
 
 namespace Yanki.ContractTests.Realtime;
@@ -12,7 +16,7 @@ namespace Yanki.ContractTests.Realtime;
 /// </summary>
 public sealed class WsFixtureContractTests
 {
-    /// <summary>The flows M0 must cover. Guards against a fixture being deleted or renamed.</summary>
+    /// <summary>The flows M0 and M1 must cover. Guards against a fixture being deleted or renamed.</summary>
     public static TheoryData<string> RequiredFixtures =>
     [
         "already_authenticated.json",
@@ -22,6 +26,7 @@ public sealed class WsFixtureContractTests
         "hello_required.json",
         "ping_pong.json",
         "reconnect_on_drain.json",
+        "session_revoked.json",
         "unauthenticated.json",
     ];
 
@@ -61,7 +66,8 @@ public sealed class WsFixtureContractTests
         var fixture = WsFixture.Load(name);
         using CancellationTokenSource cts = TestTimeouts.Cts();
 
-        await using RealtimeTestHost host = await RealtimeTestHost.StartAsync();
+        await using RealtimeTestHost host = await RealtimeTestHost.StartAsync(
+            configureServices: static services => services.AddYankiRealtimeSessionCloser());
         await using RealtimeTestClient client = await host.ConnectAsync(cts.Token);
 
         foreach (JsonElement entry in fixture.Frames.EnumerateArray())
@@ -116,6 +122,23 @@ public sealed class WsFixtureContractTests
         action switch
         {
             "drain" => host.Drain.BeginDrainAsync(TimeSpan.FromSeconds(10), cancellationToken),
+            "revoke-session" => RevokeTheOnlySession(host),
             _ => throw new InvalidOperationException($"Unknown fixture server action '{action}'."),
         };
+
+    /// <summary>
+    /// Ends the session of the fixture's single authenticated connection through the production
+    /// <see cref="ISessionConnectionCloser"/>, the call the revocation poll makes (docs/protocol.md,
+    /// "Oturumun sona ermesi").
+    /// </summary>
+    private static Task RevokeTheOnlySession(RealtimeTestHost host)
+    {
+        ClientConnection connection = Assert.Single(host.Registry.Snapshot(), static c => c.IsAuthenticated);
+        var closer = host.Services.GetRequiredService<ISessionConnectionCloser>();
+
+        int closed = closer.CloseSessions(new HashSet<Guid> { connection.Principal!.SessionId }, SessionEndReason.Revoked);
+
+        Assert.Equal(1, closed);
+        return Task.CompletedTask;
+    }
 }

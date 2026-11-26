@@ -10,6 +10,6 @@ namespace Yanki.Realtime.Sessions;
 internal sealed class FailClosedSessionAuthenticator : ISessionAuthenticator
 {
     /// <inheritdoc />
-    public ValueTask<SessionPrincipal?> AuthenticateAsync(string token, CancellationToken cancellationToken) =>
+    public ValueTask<SessionPrincipal?> AuthenticateAsync(SessionCredential credential, CancellationToken cancellationToken) =>
         ValueTask.FromResult<SessionPrincipal?>(null);
 }

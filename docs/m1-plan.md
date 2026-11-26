@@ -1,6 +1,6 @@
 # M1 Kimlik — iş paketi planı
 
-Durum: taslak, sahibin kararlarını bekliyor (2026-11-26). Kapsamın kaynağı `docs/plan-v1.md` §3.6 ve §9 (M1 satırı);
+Durum: sahibin kararları verildi (2026-11-26; K1–K9 §2'deki önerilerle aynı). Kapsamın kaynağı `docs/plan-v1.md` §3.6 ve §9 (M1 satırı);
 bu belge onu bugünkü koda ve tek forest'lı laboratuvara göre paketlere böler. Uygulama ayrıntısı tasarlanmaz.
 
 ## 0. Bugün elimizde ne var (koddan)
@@ -83,50 +83,50 @@ deep link ve güvenli depolama M3/M6'nın çıkış kriterine **açıkça** taş
 
 ## 2. Sahibin vermesi gereken kararlar
 
-**K1. M1 hangi kriterle kapanır?** Öneri: "tek forest + scripted istemci" ile kapanır; çok-forest girişi, OIDC'nin ADFS'le
+**K1. M1 hangi kriterle kapanır?** — **Karar: tek forest + betik istemci, adlandırılmış istisnalarla.** Öneri: "tek forest + scripted istemci" ile kapanır; çok-forest girişi, OIDC'nin ADFS'le
 kanıtı ve web/RN girişi adlandırılmış istisna olarak M0'daki gibi kayda geçer, çok-forest için "ikinci forest bulunduğunda
 yapılacak doğrulama listesi" (§5) tutulur. — Evet: M2 bloklanmaz, risk görünür kalır. Hayır: M1 ikinci forest ve web/RN gelene
 kadar açık kalır; M2 kimlik isteyen her işte dev token'la ilerler.
 
-**K2. OIDC M1'de mi ve laboratuvara ADFS eklenebilir mi?** Öneri: M1'de sahte sağlayıcıya karşı yazılır ve incelenir; mevcut
+**K2. OIDC M1'de mi ve laboratuvara ADFS eklenebilir mi?** — **Karar: M1'de sahte sağlayıcıyla; laboratuvarda ADFS yok, gerçek doğrulama istisna.** Öneri: M1'de sahte sağlayıcıya karşı yazılır ve incelenir; mevcut
 laboratuvara ADFS rolü (Windows Server rolü, üretimde yeni ürün değil) eklenebiliyorsa M1 içinde gerçek doğrulama yapılır. —
 ADFS eklenir: OIDC M1'de kanıtlanır. Eklenmez: kod M1'de, kanıt istisna. OIDC M6'ya ertelenir: ~0,6–1,1M token tasarruf, ama
 trust'sız forest için LDAP dışında yol kalmaz ve en riskli doğrulama kodu en son ve tek başına incelenir.
 
-**K3. OIDC modeli.** Öneri: **sunucu RP** (gizli istemci, yetkilendirme kodu + PKCE, `state`/`nonce` sunucuda); web yönlendirmeyle,
+**K3. OIDC modeli.** — **Karar: sunucu RP; yerel istemci tek kullanımlık kodla devralır.** Öneri: **sunucu RP** (gizli istemci, yetkilendirme kodu + PKCE, `state`/`nonce` sunucuda); web yönlendirmeyle,
 RN sistem tarayıcısıyla sunucunun `/auth/oidc/start`'ına gider ve dönüşte tek kullanımlık kısa ömürlü bir kodu Yankı oturumuna
 çevirir. — Sunucu RP: ADFS'e tek istemci kaydı, token doğrulama tek yerde, forest başına ADFS yapılandırması yalnız sunucuda;
 istemci sırrı gerekir (K6). İstemci PKCE (§4.2/§4.4 metni): sunucu sırsızdır ama istemcinin getirdiği ADFS token'ını doğrulamak
 zorundadır (aud/iss/imza), her forest'ın ADFS'ine her istemci tipi ayrı kaydedilir. Her iki durumda `docs/plan-v1.md` §3.6 veya
 §4.2/§4.4'ten biri düzeltilmelidir.
 
-**K4. Mesh yokken iptal diğer düğümlere 1 sn'de nasıl ulaşır?** Öneri: her düğüm SQL'deki iptalleri ~250–500 ms aralıkla tek bir
+**K4. Mesh yokken iptal diğer düğümlere 1 sn'de nasıl ulaşır?** — **Karar: SQL yoklaması 250–500 ms; mesh M2'de yalnız hızlandırır.** Öneri: her düğüm SQL'deki iptalleri ~250–500 ms aralıkla tek bir
 indeksli sorguyla okur (iptal edilen oturumlar `revoked_at` üzerinden), yerel önbelleği ve bağlantıları kapatır; M2'de mesh yalnız
 hızlandırıcı olarak eklenir. — SQL yoklaması: "doğruluk bus'a dayanmaz" kilitli kuralıyla uyumlu, yeni ürün yok, düğüm başına
 saniyede 2–4 hafif sorgu; ama §3.6'daki "bus ile invalidation" metni değişir (**kilitli karara dokunmaz, plan metnine dokunur**).
 Mesh'i öne çekmek: M2'nin en riskli parçası M1'e girer (önerilmez). Yalnız tek düğüm: çıkış kriteri çok düğümde karşılanmaz.
 
-**K5. NTLM kabul edilsin mi?** Öneri: varsayılan yalnız Kerberos; NTLM'e yapılandırmayla izin (laboratuvar/geri dönüş). — Yalnız
+**K5. NTLM kabul edilsin mi?** — **Karar: varsayılan yalnız Kerberos; NTLM yapılandırmayla.** Öneri: varsayılan yalnız Kerberos; NTLM'e yapılandırmayla izin (laboratuvar/geri dönüş). — Yalnız
 Kerberos: IP ile veya SPN'siz adla gelen istemci girişte düşer (doğru davranış, ama destek çağrısı üretir); localhost testleri
 NTLM'e düştüğü için Kerberos laboratuvarda başka bir makineden sınanmalıdır. NTLM açık: her ortamda "çalışır", ama zayıf
 protokol ve LB arkasında bağlantı yakınlığı sorunları kabul edilir.
 
-**K6. Sırlar nerede (trust'sız forest bağlanma hesabı, OIDC istemci sırrı)?** Öneri: DPAPI-NG, koruyucu olarak düğüm bilgisayar
+**K6. Sırlar nerede (trust'sız forest bağlanma hesabı, OIDC istemci sırrı)?** — **Karar: DPAPI-NG (düğüm grubu), şifreli olarak `identity_sources.config`'te.** Öneri: DPAPI-NG, koruyucu olarak düğüm bilgisayar
 hesaplarının güvenlik grubu (`docs/operations.md` §2'deki `YankiNodes`); şifreli blob `identity_sources.config` içinde. —
 DPAPI-NG: Windows'un kendi özelliği, her düğüm çözer, yeni ürün yok; §5 "sır yok" ifadesi "sır yalnız DPAPI-NG ile" diye düzeltilir.
 Makine DPAPI: her düğüme ayrı girilir, çok düğümde işletim yükü. Sır hiç tutulmaz: trust'sız forest yalnız kullanıcının kendi
 bind'ı ile girer, sync yapılamaz (kullanıcı ilk girişte oluşturulur), OIDC yalnız istemci-PKCE modeliyle mümkün olur.
 
-**K7. Çerezle doğrulanan web WS yolu (boş `Hello.token` + Origin izin listesi) M1'de mi?** Öneri: evet, sunucu tarafı M1'de
+**K7. Çerezle doğrulanan web WS yolu (boş `Hello.token` + Origin izin listesi) M1'de mi?** — **Karar: evet, sunucu tarafı M1'de.** Öneri: evet, sunucu tarafı M1'de
 (`docs/protocol.md` bunu M1'e yazıyor; `ISessionAuthenticator` sözleşmesi bir kez değişsin). — Evet: ~+0,2–0,4M token, kanıtı
 M3'te tarayıcıda. Hayır: M1 yalnız Bearer; M3'te Core sözleşmesi ve Realtime el sıkışması yeniden açılır.
 
-**K8. Giriş adı (`users.user_name`) ne olur?** `UQ(home_domain, user_name)` v1'de tek `home_domain` ile tüm forest'lar için
+**K8. Giriş adı (`users.user_name`) ne olur?** — **Karar: küçük harfli UPN; çakışma raporlanır, birleştirilmez.** `UQ(home_domain, user_name)` v1'de tek `home_domain` ile tüm forest'lar için
 küreseldir. Öneri: küçük harfli UPN; çakışma (trust'sız iki forest'ta aynı UPN) sessizce birleştirilmez, sync hatası olarak
 admin'e raporlanır. — UPN: kullanıcının bildiği ad, mention için uzun. `sAMAccountName`: kısa ama forest'lar arası çakışması
 neredeyse kesin. `sam@kaynak` gibi türetilmiş ad: benzersiz ama kullanıcıya yabancı.
 
-**K9. `org_admin` nereden gelir?** Öneri: kaynak başına yapılandırılan bir AD grubu (iç içe çözümlü), sync'te ve girişte
+**K9. `org_admin` nereden gelir?** — **Karar: kaynak başına bir AD grubu + acil durum CLI'ı.** Öneri: kaynak başına yapılandırılan bir AD grubu (iç içe çözümlü), sync'te ve girişte
 değerlendirilir; ilk kurulum ve acil durum için `yanki admin grant <upn>` CLI'ı (yerel yönetici, audit'li). — Grup: yetki AD'de
 yönetilir, kaldırılınca bir sonraki sync'te düşer. Yalnız CLI/DB: AD'den bağımsız, ama yetki kaldırma unutulur.
 
@@ -167,6 +167,7 @@ kendi dosyasıdır (`docs/configuration.md` modül bölümlerini modül belgeler
   süre dolumunda kapanması; K7 evetse çerez verme ve WS Origin denetimi; süresi dolan oturum süpürmesi.
 - **Dosyalar**: `server/src/Yanki.Identity/Sessions/**`, `server/src/Yanki.Realtime/Connections/ConnectionRegistry.cs`,
   `IConnectionRegistry.cs`, `ClientConnection.cs`, `RealtimeConnectionHandler.cs` (foundation bittikten sonra; K7 Origin denetimi),
+  `server/src/Yanki.Realtime/Sessions/RealtimeSessionConnectionCloser.cs` (oturuma göre arama buraya eklenir),
   `server/tests/*/Identity/Sessions/**`, `server/tests/*/Realtime/Revocation*`,
   `docs/identity-sessions.md`.
 - **Bağımlılık**: m1-foundation.
@@ -180,7 +181,8 @@ kendi dosyasıdır (`docs/configuration.md` modül bölümlerini modül belgeler
 - **Yapar**: AD kaynak yapılandırması (`identity_sources.config` şeması), LDAP bağlantı fabrikası (servis kimliğiyle Negotiate bind;
   K6 için sırlı bind), sayfalı sync, `objectGUID`/`objectSid`/UPN eşleme, devre dışı/kaybolan kullanıcı → `Disabled` + oturum iptali
   (Core arayüzü), admin grubu çözümü (K9), girişte tek kullanıcı tazeleme (sync'ten önce gelen yeni çalışan), lider kilidi ve
-  zamanlayıcı, `yanki doctor` `ad` kontrolü.
+  zamanlayıcı, `yanki doctor` `ad` kontrolü. `user_name` 128 karakterde kalır: UPN'i daha uzun olan kullanıcı kırpılmaz,
+  K8 çakışması gibi admin'e raporlanan bir sync hatasıdır.
 - **Dosyalar**: `server/src/Yanki.Identity/Directory/**`, `server/tests/*/Identity/Directory/**`, `docs/identity-directory.md`.
 - **Bağımlılık**: m1-foundation.
 - **Doğrulama**: birim testleri sahte dizin sonuçlarıyla (sayfalama, yeniden adlandırma, UPN değişimi, silinme, K8 çakışması);
@@ -216,7 +218,8 @@ kendi dosyasıdır (`docs/configuration.md` modül bölümlerini modül belgeler
 - **Amaç**: `Authz` ve kaynak/oturum yönetimi REST uçları; OpenAPI üretimi.
 - **Yapar**: `Authz` (org_admin; diğer roller için yer), `/api/v1/admin/identity-sources` CRUD (sırlar yazılabilir, asla okunamaz),
   elle sync tetikleme (`jobs`), oturum listeleme ve iptal (tekil / kullanıcının tümü), `audit_logs` kayıtları, `yanki admin grant` CLI
-  (K9), OpenAPI belgesinin build'de `api/openapi/yanki.v1.json`'a üretilmesi.
+  (K9), OpenAPI: build'de üretim yok, yeni paket ve csproj değişikliği yok; host'u Development'ta açıp belgeyi çeken ve
+  commit'li `api/openapi/yanki.v1.json` ile karşılaştıran bir test (yeniden üretme yolu belgelenir).
 - **Dosyalar**: `server/src/Yanki.Identity/Admin/**`, `server/src/Yanki.Identity/Authorization/**`,
   `server/src/Yanki.Server/Cli/AdminCommand.cs` (yeni) ve `YankiCommandLine.cs` (tek satır), `api/openapi/**`,
   `server/tests/*/Identity/Admin/**`, `docs/admin-api.md`.

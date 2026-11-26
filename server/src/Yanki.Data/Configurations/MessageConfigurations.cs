@@ -24,8 +24,7 @@ internal sealed class MessageConfiguration : IEntityTypeConfiguration<Message>
 
         // Thread view. Filtered, because only a small minority of messages are replies.
         builder.HasIndex(x => new { x.ParentId, x.Seq })
-            .HasFilter("[parent_id] IS NOT NULL")
-            .IncludeProperties(x => x.ConversationId);
+            .HasFilter("[parent_id] IS NOT NULL");
 
         builder.Property(x => x.Body);
         builder.Property(x => x.Metadata);
