@@ -1,11 +1,32 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
+  <PropertyGroup>
+    <Description>Identity: sessions, Active Directory sync, Negotiate/LDAP/OIDC sign-in, authorization and the identity admin API.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Yanki.Core\Yanki.Core.csproj" />
     <ProjectReference Include="..\Yanki.Data\Yanki.Data.csproj" />
   </ItemGroup>
 
-  <PropertyGroup>
-  </PropertyGroup>
+  <!-- Every package M1 needs, added once by m1-foundation so the parallel packages never touch
+       this file or Directory.Packages.props (docs/m1-plan.md section 3). Rate limiting, data
+       protection (DPAPI-NG) and the memory cache are part of the shared framework. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+    <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" />
+    <PackageReference Include="System.DirectoryServices.Protocols" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Yanki.UnitTests" />
+    <InternalsVisibleTo Include="Yanki.IntegrationTests" />
+    <InternalsVisibleTo Include="Yanki.ContractTests" />
+  </ItemGroup>
 
 </Project>

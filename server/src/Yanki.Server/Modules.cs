@@ -1,13 +1,15 @@
 using Yanki.Data;
+using Yanki.Identity;
 using Yanki.Realtime;
+using Yanki.Realtime.Sessions;
 
 namespace Yanki.Server;
 
 /// <summary>
 /// The single place where feature modules are wired into the host. Each module gets one
 /// registration line in <see cref="AddModules"/> and, when it has endpoints, one mapping line in
-/// <see cref="MapModules"/>. Today Yanki.Data and Yanki.Realtime are wired; the other module
-/// projects are referenced but have no code yet.
+/// <see cref="MapModules"/>. Today Yanki.Data, Yanki.Realtime and Yanki.Identity are wired; the
+/// other module projects are referenced but have no code yet.
 /// </summary>
 public static class Modules
 {
@@ -22,6 +24,13 @@ public static class Modules
 
         builder.Services.AddYankiData(builder.Configuration);
         builder.Services.AddYankiRealtime(builder.Configuration);
+        builder.Services.AddYankiRealtimeSessionCloser();
+
+        // After Realtime: a real ISessionAuthenticator registered by Identity is the last
+        // registration and wins over Realtime's fail-closed / development TryAdd. Identity also
+        // registers the services behind the host's UseAuthentication, UseAuthorization and
+        // UseRateLimiter (YankiHostFactory.ConfigureApplication).
+        builder.Services.AddYankiIdentity(builder.Configuration);
 
         // Contract each module must honour:
         //   - readiness probes register health checks tagged "ready";
@@ -43,5 +52,6 @@ public static class Modules
         // middleware after everything added here, so this is early enough.
         app.UseWebSockets();
         app.MapYankiRealtime();
+        app.MapYankiIdentity();
     }
 }
