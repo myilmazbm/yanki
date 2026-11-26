@@ -23,8 +23,8 @@ public interface ISessionAuthenticator
     /// decides about the request's origin first and passes a cookie on only when that decision allows
     /// it; a refused cookie is never looked up (no sliding-expiry or last-seen write, no timing signal).
     /// The realtime handshake accepts a cookie only from an origin in <see cref="OriginAllowList"/>.
-    /// The HTTP session handler (m1-sessions) applies the same list to state-changing methods
-    /// (anything but GET, HEAD, OPTIONS); browsers send no Origin on same-origin GET and HEAD, which
+    /// The HTTP session handler (m1-sessions) applies the same list to every method but GET and HEAD
+    /// (OPTIONS included); browsers send no Origin on same-origin GET and HEAD, which
     /// therefore must not require one, and must never change state.</para>
     /// <para>The token is a secret: it must never reach a log, an exception message or a frame.</para>
     /// </remarks>

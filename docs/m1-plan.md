@@ -251,11 +251,18 @@ Dalga 1'in beş paketi dosya paylaşmaz ve aynı anda koşabilir; bütçe sıkı
 `signin-windows` + `admin`, en son `oidc`. Merge sırası: sessions → directory → signin-windows → admin → oidc (sonrakiler
 öncekinin gerçek uygulamasıyla bir kez yeniden derlenir).
 
+### Kabul edilen istisnalar (M1 entegrasyonu)
+- `m1-sessions`, dosya listesinde olmayan `server/tests/Yanki.IntegrationTests/Host/HostCompositionTests.cs`'i değiştirdi
+  (kabul edildi).
+- LDAP/Negotiate giriş hız sınırı redlerinin audit'i bir seli yalnız alttan sınırlar (pencere başına 1., 10., 100., … ret
+  yazılır; sayaç düğüm yereldir); `docs/identity-signin.md` "Açık noktalar"da belgelendi, kabul edildi.
+
 ## 4. İncelemecinin bakacağı güvenlik noktaları
 
 - **Token/oturum (sessions, foundation)**: `RandomNumberGenerator` ile 32 bayt; yalnız özet saklanır; token hiçbir log, hata iletisi,
   `Welcome`/`Error` çerçevesi veya sorgu dizesinde yok; her girişte yeni token (fixation yok); iptal ve devre dışı kullanıcı önbellekte
-  en çok yoklama aralığı kadar yaşar; mutlak süre kayan süreyle uzamaz; açık WS süre dolunca da kapanır; `last_seen_at` yazımı sıcak
+  yoklamalar başarılıyken en çok yoklama aralığı kadar, yoklama başarısız ya da yavaşken en çok önbellek güven penceresi
+  (`CacheTrustWindowMs`, 1 sn) kadar yaşar; mutlak süre kayan süreyle uzamaz; açık WS süre dolunca da kapanır; `last_seen_at` yazımı sıcak
   yolu kilitlemez; doğrulayıcının SQL çağrısı süre sınırlı ve istisna/ null ayrımı sözleşmeye uygun (geçici hata ≠ reddet).
 - **Çerez/Origin (K7)**: `HttpOnly`, `Secure`, `SameSite`, `__Host-` öneki; çerezle gelen durum değiştiren HTTP isteklerinde Origin
   denetimi; WS upgrade'de Origin izin listesi `PublicUrl` ile; boş `Hello.token` yalnız çerez varsa.

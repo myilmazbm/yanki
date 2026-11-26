@@ -1033,8 +1033,7 @@
             "description": "Whether sign-in and sync use the source."
           },
           "config": {
-            "description": "The kind-specific configuration object; secrets may be included and are stored protected.",
-            "$ref": "#/components/schemas/JsonElement"
+            "description": "The kind-specific configuration object; secrets may be included and are stored protected."
           }
         },
         "description": "Body of `POST /api/v1/admin/identity-sources`."
@@ -1129,7 +1128,7 @@
           "oidc",
           "saml"
         ],
-        "description": "Where a User comes from. Stored as `tinyint`."
+        "description": "Where a User comes from."
       },
       "IdentitySourceResponse": {
         "required": [
@@ -1166,15 +1165,7 @@
             "description": "Whether sign-in and sync use the source."
           },
           "config": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "description": "The kind-specific configuration with every secret removed by the kind's handler (a field may say\nthat a secret is set, never what it is); null when the source has no configuration or no handler\nfor its kind is installed.",
-                "$ref": "#/components/schemas/JsonElement"
-              }
-            ]
+            "description": "The kind-specific configuration with every secret removed by the kind's handler (a field may say\nthat a secret is set, never what it is); null when the source has no configuration or no handler\nfor its kind is installed."
           },
           "createdAt": {
             "type": "string",
@@ -1189,7 +1180,6 @@
         },
         "description": "An identity source as the admin API shows it. Secrets are never included."
       },
-      "JsonElement": {},
       "LdapSignInRequest": {
         "type": "object",
         "properties": {
@@ -1325,7 +1315,7 @@
           "ldap-bind",
           "oidc"
         ],
-        "description": "How a Session was authenticated. Stored as `tinyint`; values are permanent and\nonly ever appended."
+        "description": "How a Session was authenticated. Values are permanent and\nonly ever appended."
       },
       "SessionResponse": {
         "required": [
@@ -1483,8 +1473,7 @@
             "description": "Whether sign-in and sync use the source."
           },
           "config": {
-            "description": "The complete kind-specific configuration (as read, edited). A secret left out keeps its stored\nvalue; a secret included replaces it.",
-            "$ref": "#/components/schemas/JsonElement"
+            "description": "The complete kind-specific configuration (as read, edited). A secret left out keeps its stored\nvalue; a secret included replaces it."
           }
         },
         "description": "Body of `PUT /api/v1/admin/identity-sources/{id}`. Kind and home domain cannot change."

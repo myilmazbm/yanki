@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting.WindowsServices;
@@ -176,7 +177,10 @@ internal static class YankiHostFactory
 
         if (builder.Environment.IsDevelopment())
         {
+            // The call stays argument-free: the XML comment generator intercepts it and adds its own
+            // transformer; Yanki's runs after that one (PostConfigure), on the descriptions it wrote.
             builder.Services.AddOpenApi();
+            builder.Services.PostConfigure<OpenApiOptions>(YankiOpenApi.DocumentName, YankiOpenApi.Configure);
         }
 
         var knownProxies = builder.Configuration

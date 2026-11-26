@@ -118,7 +118,7 @@ internal sealed class OidcTokenService(
             throw new OidcSignInException(OidcFailure.MissingUserClaim);
         }
 
-        return externalId;
+        return OidcExternalId.Normalize(externalId);
     }
 
     internal async Task<OpenIdConnectConfiguration> GetMetadataAsync(
