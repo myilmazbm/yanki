@@ -293,7 +293,8 @@ internal static class SyncPlanner
         // 5. Vanished users (full sync only).
         if (fullSync)
         {
-            var vanished = sourceUsers.Where(u => u.State == UserState.Active && !seenRows.Contains(u.Id)).ToList();
+            // A row without an external id was not written by the sync and is never matched; it is left alone.
+            var vanished = sourceUsers.Where(u => u.State == UserState.Active && u.ExternalId is not null && !seenRows.Contains(u.Id)).ToList();
             int active = sourceUsers.Count(static u => u.State == UserState.Active);
             if (vanished.Count > 0 && active >= options.VanishGuardMinimumUsers &&
                 vanished.Count * 100L > active * (long)options.MaxVanishedPercent)
@@ -305,7 +306,7 @@ internal static class SyncPlanner
                 foreach (StoredUser user in vanished)
                 {
                     plan.Updates.Add(new UserWrite(
-                        user.Id, user.ExternalId ?? string.Empty, user.UserName, user.Sid, user.Upn, user.DisplayName,
+                        user.Id, user.ExternalId!, user.UserName, user.Sid, user.Upn, user.DisplayName,
                         user.Email, user.Title, user.Department, UserState.Disabled, IsOrgAdmin: false));
                     plan.Disabled++;
                     plan.Vanished++;
