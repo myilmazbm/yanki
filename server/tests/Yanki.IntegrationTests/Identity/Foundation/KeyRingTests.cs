@@ -56,6 +56,39 @@ public sealed class KeyRingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
     }
 
     [RequiresSqlServerFact]
+    public async Task A_protected_node_refuses_a_ring_that_still_holds_an_unencrypted_key()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // DPAPI-NG is Windows only, like production.
+        }
+
+        // Development wrote an unencrypted key; the same database now runs with a descriptor.
+        await ClearKeyRingAsync();
+        await using (ServiceProvider development = BuildNode(Environments.Development, descriptor: null))
+        {
+            await development.GetRequiredService<ISecretProtector>().ProtectAsync("dev-secret", CancellationToken.None);
+        }
+
+        await using (ServiceProvider node = BuildNode(Environments.Production, descriptor: "LOCAL=user"))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await node.GetRequiredService<ISecretProtector>().ProtectAsync("bind-password", CancellationToken.None));
+            Assert.Contains("WITHOUT encryption", error.Message, StringComparison.Ordinal);
+
+            DoctorResult doctor = await KeyRingCheck(node).RunAsync(CancellationToken.None);
+            Assert.Equal(DoctorSeverity.Error, doctor.Severity);
+            Assert.Contains("DELETE FROM data_protection_keys", doctor.Message, StringComparison.Ordinal);
+        }
+
+        // The remedy the message gives, then a restarted node: a protected key is created and used.
+        await ExecuteAsync("DELETE FROM data_protection_keys WHERE xml NOT LIKE '%encryptedSecret%';");
+        await using ServiceProvider restarted = BuildNode(Environments.Production, descriptor: "LOCAL=user");
+        DoctorResult healthy = await KeyRingCheck(restarted).RunAsync(CancellationToken.None);
+        Assert.Equal(DoctorSeverity.Ok, healthy.Severity);
+    }
+
+    [RequiresSqlServerFact]
     public async Task Outside_development_without_a_descriptor_secrets_fail_with_a_configuration_error()
     {
         await using ServiceProvider node = BuildNode(Environments.Production, descriptor: null);
@@ -91,10 +124,12 @@ public sealed class KeyRingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
     }
 
     // Product code never deletes keys; tests start from an empty ring so each mode creates its own.
-    private async Task ClearKeyRingAsync()
+    private Task ClearKeyRingAsync() => ExecuteAsync("DELETE FROM data_protection_keys;");
+
+    private async Task ExecuteAsync(string sql)
     {
         await using var connection = await fixture.OpenAsync(CancellationToken.None);
-        await using var command = new Microsoft.Data.SqlClient.SqlCommand("DELETE FROM data_protection_keys;", connection);
+        await using var command = new Microsoft.Data.SqlClient.SqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync(CancellationToken.None);
     }
 }

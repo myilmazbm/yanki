@@ -7,7 +7,10 @@ namespace Yanki.Identity.Secrets;
 /// <see cref="ISecretProtector"/> on the cluster key ring, with its own purpose so no other protector
 /// of the key ring (OIDC state, cookies) can read or produce these blobs.
 /// </summary>
-internal sealed class DataProtectionSecretProtector(IDataProtectionProvider provider, KeyRingState state) : ISecretProtector
+internal sealed class DataProtectionSecretProtector(
+    IDataProtectionProvider provider,
+    KeyRingState state,
+    KeyRingInspector inspector) : ISecretProtector
 {
     /// <summary>Data Protection purpose of identity source secrets. Changing it orphans every stored secret.</summary>
     internal const string Purpose = "Yanki.Identity.SourceSecrets.v1";
@@ -20,7 +23,7 @@ internal sealed class DataProtectionSecretProtector(IDataProtectionProvider prov
     public async ValueTask<string> ProtectAsync(string secret, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(secret);
-        EnsureConfigured();
+        await EnsureUsableAsync(cancellationToken);
 
         // The first use of a key can call a domain controller (DPAPI-NG); keep it off the caller's thread.
         string payload = await Task.Run(() => _protector.Protect(secret), cancellationToken);
@@ -30,7 +33,7 @@ internal sealed class DataProtectionSecretProtector(IDataProtectionProvider prov
     public async ValueTask<string> UnprotectAsync(string protectedSecret, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(protectedSecret);
-        EnsureConfigured();
+        await EnsureUsableAsync(cancellationToken);
 
         if (!protectedSecret.StartsWith(BlobPrefix, StringComparison.Ordinal))
         {
@@ -41,11 +44,18 @@ internal sealed class DataProtectionSecretProtector(IDataProtectionProvider prov
         return await Task.Run(() => _protector.Unprotect(payload), cancellationToken);
     }
 
-    private void EnsureConfigured()
+    private async Task EnsureUsableAsync(CancellationToken cancellationToken)
     {
         if (state.Problem is { } problem)
         {
             throw new InvalidOperationException(problem);
+        }
+
+        // One small query per use; secret use is rare (admin writes, sync binds), never per request.
+        if (state.Mode == KeyRingMode.Protected &&
+            await inspector.CountUnprotectedKeysAsync(cancellationToken) is var unprotected and > 0)
+        {
+            throw new InvalidOperationException(KeyRingInspector.UnprotectedKeysProblem(unprotected));
         }
     }
 }

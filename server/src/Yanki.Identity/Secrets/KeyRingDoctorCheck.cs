@@ -7,7 +7,8 @@ namespace Yanki.Identity.Secrets;
 /// <summary>
 /// <c>yanki doctor</c> <c>keyring</c>: protects and unprotects a random probe through the secret
 /// protector, which loads (or on a fresh cluster creates) the key ring in SQL and runs DPAPI-NG
-/// against the domain controller. Error when not configured or when the round trip fails.
+/// against the domain controller. Error when not configured, when the protected ring still holds a
+/// key stored without encryption, or when the round trip fails.
 /// </summary>
 internal sealed class KeyRingDoctorCheck(ISecretProtector protector, KeyRingState state) : IDoctorCheck
 {
@@ -32,6 +33,11 @@ internal sealed class KeyRingDoctorCheck(ISecretProtector protector, KeyRingStat
             {
                 return DoctorResult.Error("The key ring round trip returned a different value.", details);
             }
+        }
+        catch (InvalidOperationException ex)
+        {
+            // A configuration refusal of the secret protector (unprotected keys in protected mode).
+            return DoctorResult.Error(ex.Message, details);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {

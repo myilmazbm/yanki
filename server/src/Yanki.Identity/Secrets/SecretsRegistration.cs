@@ -51,6 +51,7 @@ internal static class SecretsRegistration
                     }
                 });
 
+        services.TryAddSingleton<KeyRingInspector>();
         services.TryAddSingleton<ISecretProtector, DataProtectionSecretProtector>();
         services.AddSingleton<IDoctorCheck, KeyRingDoctorCheck>();
         services.AddHostedService<KeyRingStartupLog>();

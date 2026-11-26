@@ -100,7 +100,8 @@ Politika `YankiSession` şemasıyla yalnız o uç için kimlik doğrular ve kiml
 
 `ISessionRevoker` `sessions.revoked_at`'i yazar. Her düğüm (çağıran dahil) iptalleri 250–500 ms aralıkla
 `IX_sessions_revoked_at` üzerinden yoklar, önce yerel önbelleğinden düşürür, sonra `ISessionConnectionCloser.CloseSessions`
-ile tek çağrıda kapatır. Süresi dolan oturumların açık bağlantıları aynı yoldan `SessionEndReason.Expired` ile kapanır.
+ile tek çağrıda kapatır. Çağıran, **sona eren her oturumu, her düğümde, o düğümde bağlantısı olsun olmasın** verir: çağrı
+oturumları el sıkışması süren bağlantılar için de kaydeder ve yarışı kapatan bu kayıttır. Süresi dolan oturumların açık bağlantıları aynı yoldan `SessionEndReason.Expired` ile kapanır.
 
 El sıkışma yarışı: doğrulayıcı oturumu henüz döndürmemişken yoklama çalışırsa bağlantının ilkesi yoktur ve tarama onu
 göremez; yoklama aynı iptali bir daha bildirmez. Bu yüzden kapatıcı sona eren oturumları 2 dk hatırlar (önce kaydeder, sonra
@@ -117,7 +118,8 @@ Tek mekanizma: tüm düğümlerin paylaştığı **ASP.NET Data Protection anaht
   `identity_sources.config`'te durur. Admin API sırları yazabilir, asla döndürmez (`IIdentitySourceConfigHandler.Redact`).
 - m1-oidc düğümler arası durum korumasını (OIDC `state`/correlation) aynı halkadan, `IDataProtectionProvider` ile kendi
   amacıyla alır; hiçbir şeye sahip olmaz.
-- Anahtar satırları **asla silinmez veya değiştirilmez**: emekli bir anahtar koruduğunu çözmek için hâlâ gereklidir.
+- Anahtar satırları **asla silinmez veya değiştirilmez**: emekli bir anahtar koruduğunu çözmek için hâlâ gereklidir. Tek
+  istisna aşağıdaki şifresiz anahtarlardır; onları ürün değil, operatör bilerek siler.
 
 Tanımlayıcıya göre davranış (`KeyRingMode`, açılışta bir kez loglanır):
 
@@ -129,6 +131,17 @@ Tanımlayıcıya göre davranış (`KeyRingMode`, açılışta bir kez loglanır
 | Ayarlı, Windows dışı | aynı | aynı | Error |
 
 Düğüm her durumda açılır; kimlik yapılandırması olmayan düğüm bugünkü gibi davranır.
+
+**Şifresiz anahtar korumalı halkada.** Development tasarım gereği şifresiz anahtar yazar. Aynı veritabanı sonra bir
+tanımlayıcıyla çalışırsa anahtar yöneticisi o anahtarı süresi dolana kadar varsayılan olarak kullanmaya devam ederdi ve onunla
+korunan her sır SQL'i okuyabilen herkese açık olurdu. Korumalı kipte, XML'inde `encryptedSecret` olmayan bir `key` satırı
+varken `ISecretProtector` çalışmayı **reddeder** (satırı ve nasıl kaldırılacağını söyleyen yapılandırma hatası) ve
+`yanki doctor keyring` Error verir; düğüm yine açılır. Çare: `DELETE FROM data_protection_keys WHERE xml NOT LIKE
+'%encryptedSecret%'`, tüm düğümleri yeniden başlatmak (halka bellekte önbelleklidir), o anahtarla saklanmış sırları yeniden
+girmek. **İptal (revoke) değil ret** seçildi: iptal, bir yapılandırma anahtarından ötürü paylaşılan küme durumunu sessizce
+değiştirir ve o anahtarın koruduğunu kimse karar vermeden okunamaz kılardı; ret operatöre kararı ve görünür bir hatayı
+bırakır. Ret yalnız `ISecretProtector`'ı kapsar; aynı halkayı kullanan kısa ömürlü OIDC durum koruması için uyarı doctor
+satırıdır.
 
 Grup tanımlayıcısının (`SID=<grup SID'i>`) çalışması için etki alanında gerekenler:
 1. **KDS kök anahtarı** (`Add-KdsRootKey`; gMSA için zaten gerekir) ve Windows Server 2012 veya sonrası DC'ler.
