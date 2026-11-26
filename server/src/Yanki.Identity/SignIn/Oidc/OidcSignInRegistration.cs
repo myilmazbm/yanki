@@ -1,6 +1,10 @@
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Yanki.Core.Diagnostics;
+using Yanki.Core.Identity;
 
 namespace Yanki.Identity.SignIn.Oidc;
 
@@ -18,6 +22,35 @@ internal static class OidcSignInRegistration
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
+
+        services.AddOptions<OidcOptions>()
+            .Bind(configuration.GetSection(OidcOptions.SectionName))
+            .ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OidcOptions>, OidcOptionsValidation>());
+        services.TryAddSingleton(TimeProvider.System);
+
+        services.AddHttpClient(OidcMetadataCache.HttpClientName, static (provider, client) =>
+            {
+                client.Timeout = provider.GetRequiredService<IOptions<OidcOptions>>().Value.BackchannelTimeout;
+                client.MaxResponseContentBufferSize = 1024 * 1024;
+            })
+            .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+            });
+
+        services.TryAddSingleton<OidcAvailability>();
+        services.TryAddSingleton<OidcStateProtector>();
+        services.TryAddSingleton<OidcStateReplayGuard>();
+        services.TryAddSingleton<OidcMetadataCache>();
+        services.TryAddSingleton<OidcTokenService>();
+        services.TryAddSingleton<OidcSourceStore>();
+
+        services.AddSingleton<IIdentitySourceConfigHandler, OidcSourceConfigHandler>();
+        services.AddSingleton<IDoctorCheck, OidcDoctorCheck>();
+        services.AddHostedService<OidcStartupLog>();
+        services.AddHostedService<OidcHandoffPurgeService>();
     }
 
     /// <summary>
@@ -26,5 +59,6 @@ internal static class OidcSignInRegistration
     public static void MapEndpoints(RouteGroupBuilder group)
     {
         ArgumentNullException.ThrowIfNull(group);
+        OidcEndpoints.Map(group);
     }
 }
