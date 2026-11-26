@@ -12,7 +12,12 @@ namespace Yanki.Identity.Sessions;
 /// <param name="HomeDomain">Federation domain of the user.</param>
 /// <param name="DisplayName">Display name of the user.</param>
 /// <param name="IsOrgAdmin">Whether the user holds org_admin.</param>
-public sealed record CurrentSessionResponse(Guid SessionId, Guid UserId, string HomeDomain, string DisplayName, bool IsOrgAdmin);
+public sealed record CurrentSessionResponse(Guid SessionId, Guid UserId, string HomeDomain, string DisplayName, bool IsOrgAdmin)
+{
+    /// <summary>Ids and state only; never the display name or domain.</summary>
+    public override string ToString() =>
+        $"CurrentSessionResponse {{ SessionId = {SessionId}, UserId = {UserId}, IsOrgAdmin = {IsOrgAdmin} }}";
+}
 
 /// <summary>Session endpoints under <c>/api/v1/auth</c>.</summary>
 internal static class SessionEndpoints

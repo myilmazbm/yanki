@@ -79,8 +79,12 @@ public sealed class SessionOptions
     [Range(1, 1_440)]
     public int SweepIntervalMinutes { get; set; } = 60;
 
-    /// <summary>Days an ended (expired or revoked) session is kept for the admin listing before it is deleted.</summary>
-    [Range(0, 365)]
+    /// <summary>
+    /// Days an ended (expired or revoked) session is kept for the admin listing before it is deleted.
+    /// At least one: a row must outlive every node's end poll window, or a node would never see that
+    /// the session ended.
+    /// </summary>
+    [Range(1, 365)]
     public int EndedSessionRetentionDays { get; set; } = 7;
 
     /// <summary><c>SameSite</c> of the session cookie. <c>Lax</c> lets the OIDC callback land signed in; <c>Strict</c> is allowed.</summary>
