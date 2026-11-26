@@ -607,6 +607,14 @@ if (-not $SkipNegotiate -and $first.Response.Status -eq 200 -and $adminToken) {
 }
 
 if (-not $SkipNegotiate -and $NodeAddressUrl) {
+    # The refusal rows that exist before the request, so the reason check below can tell a row this
+    # request wrote from an older one. audit_logs.at is the node's clock, not the database's, so the
+    # rows are told apart by id, without comparing any clock.
+    $knownRefusals = $null
+    if ($SqlConnectionString -and -not $ExpectNtlmAllowed) {
+        $known = Get-SqlRow "SELECT STRING_AGG(CAST(id AS nvarchar(36)), ',') FROM audit_logs WHERE action = 'sign_in.negotiate.refused';"
+        $knownRefusals = if ($known -and $known[0] -isnot [DBNull]) { [string]$known[0] } else { '' }
+    }
     $byAddress = New-WindowsSession $NodeAddressUrl
     if ($ExpectNtlmAllowed) {
         $ok = $byAddress.Response.Status -eq 200
@@ -623,16 +631,24 @@ if (-not $SkipNegotiate -and $NodeAddressUrl) {
     else {
         # The 403 body (sign_in_refused) is shared with other Negotiate refusals; the reason is in
         # the audit. The audit gate writes the 1st, 10th, 100th ... refusal of an address per window,
-        # so the newest row may be an earlier NTLM refusal of the same window.
+        # so this request may have written no row: then only an older row can give the reason, and
+        # the detail says that the reason is not tied to this request.
         $code = Get-JsonValue $byAddress.Body 'code'
         $ok = $byAddress.Response.Status -eq 403
         $detail = "sign-in by address (no SPN, NTLM) -> $($byAddress.Response.Status) $code"
         if ($SqlConnectionString) {
-            $row = Get-SqlRow ("SELECT TOP 1 JSON_VALUE(CAST(data AS nvarchar(max)), '$.outcome') FROM audit_logs " +
-                "WHERE action = 'sign_in.negotiate.refused' ORDER BY at DESC;")
-            $outcome = if ($row) { [string]$row[0] } else { '<no row>' }
+            $select = "SELECT TOP 1 JSON_VALUE(CAST(data AS nvarchar(max)), '$.outcome') FROM audit_logs WHERE action = 'sign_in.negotiate.refused'"
+            $row = Get-SqlRow ($select + " AND id NOT IN (SELECT TRY_CAST(value AS uniqueidentifier) FROM STRING_SPLIT(@known, ',') WHERE value <> '') ORDER BY at DESC;") @{ '@known' = $knownRefusals }
+            if ($row) {
+                $outcome = [string]$row[0]
+                $detail += ", audit row written since the request started: outcome $outcome"
+            }
+            else {
+                $row = Get-SqlRow ($select + ' ORDER BY at DESC;')
+                $outcome = if ($row) { [string]$row[0] } else { '<no row>' }
+                $detail += ", no audit row written for this request (audit gate); newest older row: outcome $outcome (reason NOT tied to this request)"
+            }
             $ok = $ok -and $outcome -eq 'ntlm_not_allowed'
-            $detail += ", newest sign_in.negotiate.refused audit outcome $outcome"
         }
         else { $detail += ' (reason not checked: no -SqlConnectionString)' }
         Write-Check 'ntlm-refused' $ok $detail
