@@ -2,7 +2,8 @@
 
 Tek gerçek kaynak: `server/src/Yanki.Data`. Varlıklar (POCO) `Yanki.Core/Domain` altında, EF Core
 yapılandırmaları `Yanki.Data/Configurations` altındadır. Şema `Migrations/20260905131614_Init` ile
-oluşturulur; `Migrations/20261126133041_M1Identity` M1 kimlik kolonlarını ekler (yalnız ekleme, geri alınabilir).
+oluşturulur; `Migrations/20261126133041_M1Identity` M1 kimlik kolonlarını ve iki tabloyu (`sign_in_handoffs`,
+`data_protection_keys`) ekler (yalnız ekleme, geri alınabilir).
 
 Hedef: **SQL Server 2025** (üretimde Always On AG, geliştirmede `(localdb)\MSSQLLocalDB` 17.0).
 10.000–50.000 kullanıcı, tek `yanki.exe`, ayrı bir kuyruk/önbellek ürünü yok: iş kuyruğu da küme
@@ -42,13 +43,15 @@ conversations 1──* messages         (FK yok; bkz. "messages ve yabancı anah
 
 conversations 1──* calls 1──* call_participants
 
+users 1──* sign_in_handoffs          (tek kullanımlık giriş devri, K3)
+
 İşletim (uygulama grafiğinden bağımsız):
-jobs · cluster_nodes · metrics_1m · client_errors · audit_logs · federation_peers
+jobs · cluster_nodes · metrics_1m · client_errors · audit_logs · federation_peers · data_protection_keys
 ```
 
 Yabancı anahtarlar yalnızca kimlik ve üyelik tablolarında vardır: `users → identity_sources`,
 `team_members → teams|users`, `conversations → teams`, `dm_pairs → conversations`,
-`conversation_members → conversations|users`, `devices → users`, `sessions → users|devices`.
+`conversation_members → conversations|users`, `devices → users`, `sessions → users|devices`, `sign_in_handoffs → users`.
 Mesaj kapsamındaki tablolar (`messages`, `reactions`, `attachments`, `thread_meta`) ve arama/çağrı
 geçmişi (`calls`, `call_participants`) bilinçli olarak FK taşımaz — gerekçe aşağıda.
 
@@ -67,8 +70,9 @@ Kısıt: `ck_identity_sources_config_json`.
 - `UQ (identity_source_id, external_id) WHERE external_id IS NOT NULL`: dizin nesnesi başına bir satır;
   yerel hesaplarda `external_id` NULL olduğu için filtre şart.
 - `IX (email) WHERE email IS NOT NULL`: davet ve arama.
-- `user_name`, dizin kullanıcılarında küçük harfli UPN'dir (karar K8); iki kaynakta aynı ad sync hatası olarak
-  raporlanır, birleştirilmez.
+- `user_name`, dizin kullanıcılarında küçük harfli UPN'dir (karar K8) ve 128 karakterde kalır. UPN'i daha uzun olan
+  veya küçük harfli UPN'i başka bir kaynakta zaten kullanılan kullanıcı oluşturulmaz: sync bunu yöneticiye hata olarak
+  raporlar; ad kırpılmaz, birleştirilmez.
 - `sid nvarchar(184)` (`objectSid`'in metin biçimi) ve `UQ (sid) WHERE sid IS NOT NULL`: Negotiate/Kerberos
   kullanıcıyı SID ile bulur; SID tüm kaynaklarda tek kullanıcıyı gösterir. `upn nvarchar(1024)`: dizindeki
   yazımıyla UPN, yalnız bilgi; arama `user_name` iledir, indeks yoktur.
@@ -93,6 +97,17 @@ Kısıt: `ck_identity_sources_config_json`.
 - `user_id` FK'si `NO ACTION`'dır (`CASCADE` değil): kullanıcı normalde yumuşak silinir ve
   `users → devices → sessions` zinciri zaten kaskad olduğu için ikinci bir kaskad yolu
   SQL Server tarafından reddedilirdi.
+
+**`sign_in_handoffs`** — Tarayıcıda tamamlanan bir girişi onu başlatan yerel istemciye devreden tek kullanımlık kod
+(karar K3). Kodun kendisi saklanmaz, yalnız SHA-256 özeti (`code_hash`, `UQ`). `client_binding` kodu başlatan istemciye
+bağlar (OIDC'de yerel istemcinin PKCE S256 challenge'ı); kullanım bunu aynen sunmalıdır. İlk kullanım denemesi, sonucu ne
+olursa olsun `consumed_at`'i yazar (tek atomik `UPDATE ... OUTPUT`). Ömür saniyelerdir (en çok 5 dk); `IX (expires_at)`
+süpürme içindir. `user_id` FK'si `CASCADE`'dir: saniyelik bir devrin kullanıcısından ayrı yaşaması anlamsızdır.
+Erişim `Yanki.Identity.Handoff.ISignInHandoffStore` üzerindendir.
+
+**`data_protection_keys`** — Tüm düğümlerin paylaştığı ASP.NET Data Protection anahtar halkası (karar K6): anahtar başına bir
+XML satırı, DPAPI-NG ile yapılandırılmış tanımlayıcıya (düğüm grubu) şifreli. Satırlar **asla güncellenmez veya silinmez**:
+emekli bir anahtar, bir zamanlar koruduğunu çözmek için hâlâ gerekir. Yalnız `Yanki.Identity.Secrets` okur ve yazar.
 
 ### Takımlar
 

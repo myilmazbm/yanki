@@ -53,6 +53,8 @@ public sealed class IdentityMigrationTests(YankiDatabaseFixture fixture) : IClas
             ct,
             new SqlParameter("@id", userId)));
 
+        Assert.True(await TableExistsAsync("sign_in_handoffs", ct));
+        Assert.True(await TableExistsAsync("data_protection_keys", ct));
         Assert.Equal("([sid] IS NOT NULL)|1", await IndexAsync("users", "IX_users_sid", ct));
         Assert.Equal("([revoked_at] IS NOT NULL)|0", await IndexAsync("sessions", "IX_sessions_revoked_at", ct));
         Assert.Null(await ThreadIndexIncludesAsync(ct));
@@ -63,6 +65,8 @@ public sealed class IdentityMigrationTests(YankiDatabaseFixture fixture) : IClas
         Assert.False(await ColumnExistsAsync("users", "sid", ct));
         Assert.False(await ColumnExistsAsync("sessions", "auth_method", ct));
         Assert.Null(await IndexAsync("sessions", "IX_sessions_revoked_at", ct));
+        Assert.False(await TableExistsAsync("sign_in_handoffs", ct));
+        Assert.False(await TableExistsAsync("data_protection_keys", ct));
         Assert.Equal("conversation_id", await ThreadIndexIncludesAsync(ct));
         Assert.Equal(0, await UncompressedMessageIndexesAsync(ct));
         Assert.Equal(1, await fixture.ScalarAsync<int>(
@@ -86,6 +90,12 @@ public sealed class IdentityMigrationTests(YankiDatabaseFixture fixture) : IClas
             cancellationToken,
             new SqlParameter("@table", "dbo." + table),
             new SqlParameter("@column", column)) == 1;
+
+    private async Task<bool> TableExistsAsync(string table, CancellationToken cancellationToken) =>
+        await fixture.ScalarAsync<int>(
+            "SELECT CASE WHEN OBJECT_ID(@table, N'U') IS NULL THEN 0 ELSE 1 END;",
+            cancellationToken,
+            new SqlParameter("@table", "dbo." + table)) == 1;
 
     /// <summary><c>filter|is_unique</c> of an index, or null when it does not exist.</summary>
     private Task<string?> IndexAsync(string table, string index, CancellationToken cancellationToken) =>

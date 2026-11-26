@@ -129,3 +129,45 @@ internal sealed class SessionConfiguration : IEntityTypeConfiguration<Session>
             .OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+internal sealed class SignInHandoffConfiguration : IEntityTypeConfiguration<SignInHandoff>
+{
+    public void Configure(EntityTypeBuilder<SignInHandoff> builder)
+    {
+        // No DbSet on YankiDbContext (the table belongs to the identity module), so the plural
+        // table name is spelled out; access goes through Set<SignInHandoff>() or raw SQL.
+        builder.ToTable("sign_in_handoffs");
+
+        builder.HasKey(x => x.Id).IsClustered();
+        builder.Property(x => x.Id).ValueGeneratedOnAdd().HasValueGenerator<SequentialGuidValueGenerator>();
+
+        builder.Property(x => x.CodeHash).HasMaxLength(88).IsRequired();
+        builder.Property(x => x.ClientBinding).HasMaxLength(128).IsRequired();
+
+        // Redemption is a single seek on the hash.
+        builder.HasIndex(x => x.CodeHash).IsUnique();
+
+        // Purge of expired codes.
+        builder.HasIndex(x => x.ExpiresAt);
+
+        // A hand-over dies with its user; it is seconds old and carries nothing worth keeping.
+        builder.HasOne<User>()
+            .WithMany()
+            .HasForeignKey(x => x.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class DataProtectionKeyConfiguration : IEntityTypeConfiguration<DataProtectionKey>
+{
+    public void Configure(EntityTypeBuilder<DataProtectionKey> builder)
+    {
+        builder.ToTable("data_protection_keys");
+
+        builder.HasKey(x => x.Id).IsClustered();
+        builder.Property(x => x.Id).ValueGeneratedOnAdd().HasValueGenerator<SequentialGuidValueGenerator>();
+
+        builder.Property(x => x.FriendlyName).HasMaxLength(256);
+        builder.Property(x => x.Xml).IsRequired();
+    }
+}

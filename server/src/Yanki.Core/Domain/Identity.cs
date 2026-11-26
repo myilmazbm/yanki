@@ -183,3 +183,56 @@ public enum SessionAuthMethod
     /// <summary>OpenID Connect (ADFS), the server acting as relying party (decision K3).</summary>
     Oidc = 4,
 }
+
+/// <summary>
+/// One-time hand-over of a completed sign-in to a native client (decision K3): the OIDC callback runs
+/// in the system browser, the native app redeems the code for a session on any node. Table
+/// <c>sign_in_handoffs</c>.
+/// </summary>
+public sealed class SignInHandoff
+{
+    /// <summary>Clustered primary key, sequential GUID.</summary>
+    public Guid Id { get; set; }
+
+    /// <summary>Base64 of SHA-256 over the one-time code. Unique; the code itself is never stored.</summary>
+    public string CodeHash { get; set; } = string.Empty;
+
+    /// <summary>The user the code signs in.</summary>
+    public Guid UserId { get; set; }
+
+    /// <summary>How the identity behind the code was proven; becomes the session's method.</summary>
+    public SessionAuthMethod AuthMethod { get; set; }
+
+    /// <summary>
+    /// What binds the code to the client that started the sign-in (for OIDC the PKCE S256 challenge
+    /// the native client sent); redemption must present a matching value.
+    /// </summary>
+    public string ClientBinding { get; set; } = string.Empty;
+
+    public DateTime CreatedAt { get; set; }
+
+    /// <summary>Codes live seconds, not minutes; expired rows are purged along this column.</summary>
+    public DateTime ExpiresAt { get; set; }
+
+    /// <summary>Set by the first redemption attempt, successful or not. A consumed code never works again.</summary>
+    public DateTime? ConsumedAt { get; set; }
+}
+
+/// <summary>
+/// One key of the ASP.NET Data Protection key ring shared by every node (decision K6). The XML is
+/// encrypted with DPAPI-NG to the configured protection descriptor. Rows are never updated or deleted:
+/// a retired key is still needed to unprotect what it protected. Table <c>data_protection_keys</c>.
+/// </summary>
+public sealed class DataProtectionKey
+{
+    /// <summary>Clustered primary key, sequential GUID.</summary>
+    public Guid Id { get; set; }
+
+    /// <summary>Name the key manager gives the element (<c>key-&lt;guid&gt;</c>).</summary>
+    public string? FriendlyName { get; set; }
+
+    /// <summary>The key element as XML (encrypted payload inside).</summary>
+    public string Xml { get; set; } = string.Empty;
+
+    public DateTime CreatedAt { get; set; }
+}
