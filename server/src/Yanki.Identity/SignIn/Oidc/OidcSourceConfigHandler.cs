@@ -12,7 +12,8 @@ namespace Yanki.Identity.SignIn.Oidc;
 /// </summary>
 /// <remarks>
 /// Input fields: <c>issuer</c>, <c>metadataAddress</c> (optional), <c>clientId</c>, <c>clientSecret</c>
-/// (write-only; omitted on update keeps the stored one), <c>scopes</c> (optional), <c>userIdClaim</c>,
+/// (write-only; omitted on update keeps the stored one, but only while issuer, metadata address and
+/// client id stay the same),<c>scopes</c> (optional), <c>userIdClaim</c>,
 /// <c>directorySourceId</c>, <c>allowedAlgorithms</c> (optional). <c>clientSecretSet</c>, which a read
 /// returns, is accepted and ignored so a read object can be sent back. Any other field is an error.
 /// </remarks>
@@ -103,8 +104,24 @@ internal sealed class OidcSourceConfigHandler(ISecretProtector protector) : IIde
             errors.Add($"allowedAlgorithms must be a non-empty subset of {string.Join(", ", OidcSourceConfig.PermittedAlgorithms)}.");
         }
 
-        string? protectedSecret = clientSecret is null ? OidcSourceConfig.TryParse(existingConfig)?.ClientSecretProtected : null;
-        if (clientSecret is null && protectedSecret is null)
+        string? effectiveMetadata = metadata ?? (issuer is null ? null : issuer.TrimEnd('/') + "/.well-known/openid-configuration");
+        string? protectedSecret = null;
+        if (clientSecret is null && OidcSourceConfig.TryParse(existingConfig) is { } existing)
+        {
+            // The stored secret stays only with the provider it was given for: otherwise an administrator
+            // could point the source at another token endpoint and have the next sign-in send it there.
+            if (string.Equals(issuer, existing.Issuer, StringComparison.Ordinal) &&
+                string.Equals(effectiveMetadata, existing.MetadataAddress, StringComparison.Ordinal) &&
+                string.Equals(clientId, existing.ClientId, StringComparison.Ordinal))
+            {
+                protectedSecret = existing.ClientSecretProtected;
+            }
+            else
+            {
+                errors.Add("clientSecret is required when issuer, metadataAddress or clientId changes.");
+            }
+        }
+        else if (clientSecret is null)
         {
             errors.Add("clientSecret is required.");
         }
@@ -130,7 +147,7 @@ internal sealed class OidcSourceConfigHandler(ISecretProtector protector) : IIde
         var config = new OidcSourceConfig
         {
             Issuer = issuer!,
-            MetadataAddress = metadata ?? issuer!.TrimEnd('/') + "/.well-known/openid-configuration",
+            MetadataAddress = effectiveMetadata!,
             ClientId = clientId!,
             ClientSecretProtected = protectedSecret!,
             Scopes = scopes.Distinct(StringComparer.Ordinal).ToArray(),

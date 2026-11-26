@@ -54,6 +54,24 @@ public sealed class OidcSourceConfigHandlerTests
     }
 
     [Theory]
+    [InlineData("issuer", "https://attacker.example/adfs")]
+    [InlineData("metadataAddress", "https://attacker.example/.well-known/openid-configuration")]
+    [InlineData("clientId", "another-client")]
+    public async Task An_update_that_changes_the_provider_without_a_new_secret_is_refused(string field, string value)
+    {
+        IdentitySourceConfigResult created = await Handler.PrepareAsync(Input(), null, CancellationToken.None);
+        var read = (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(Handler.Redact(created.Config!))!;
+        read[field] = value;
+
+        using JsonDocument changed = JsonDocument.Parse(read.ToJsonString());
+        IdentitySourceConfigResult updated = await Handler.PrepareAsync(changed.RootElement, created.Config, CancellationToken.None);
+
+        Assert.False(updated.IsValid);
+        Assert.Null(updated.Config);
+        Assert.Contains("clientSecret is required when issuer, metadataAddress or clientId changes.", updated.Errors);
+    }
+
+    [Theory]
     [InlineData("email")]
     [InlineData("upn")]
     [InlineData("UPN")]
