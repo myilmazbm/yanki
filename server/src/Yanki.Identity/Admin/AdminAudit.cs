@@ -11,9 +11,10 @@ namespace Yanki.Identity.Admin;
 internal readonly record struct AdminActor(Guid? UserId, string? IpAddress);
 
 /// <summary>
-/// Writes <c>audit_logs</c> rows for administrative actions, always on the connection (and inside the
-/// transaction) of the change it records, so there is no change without its row and no row without
-/// its change. <c>actor_name</c> stays null: the row carries the actor's id.
+/// Writes <c>audit_logs</c> rows for administrative actions. Changes this area makes itself write the
+/// row on their connection and inside their transaction; changes made behind another area's Core
+/// contract (session revocation, sync trigger) write it right after the contract returns
+/// (<see cref="SessionAdmin"/>). <c>actor_name</c> stays null: the row carries the actor's id.
 /// </summary>
 internal static class AdminAudit
 {

@@ -1,5 +1,4 @@
 using System.Data;
-using System.Transactions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -7,25 +6,22 @@ using Yanki.Core.Domain;
 using Yanki.Core.Identity;
 using Yanki.Core.Sessions;
 using Yanki.Data;
-using IsolationLevel = System.Transactions.IsolationLevel;
 
 namespace Yanki.Identity.Admin;
 
 /// <summary>
 /// Session listing and revocation, and the manual directory sync trigger. The changes themselves are
 /// made by other areas behind Core contracts (<see cref="ISessionRevoker"/>, m1-sessions;
-/// <see cref="IDirectorySyncTrigger"/>, m1-directory); this class makes each change and its audit row
-/// one transaction by calling the contract inside an ambient <see cref="TransactionScope"/> and
-/// writing the audit row in the same scope.
+/// <see cref="IDirectorySyncTrigger"/>, m1-directory), each in its own statement or transaction; this
+/// class writes the audit row right after the contract returns (audit after the change).
 /// </summary>
 /// <remarks>
-/// SqlClient enlists every connection opened inside the scope (<c>Enlist=true</c> is the default),
-/// and a connection closed before the next one opens hands the same pooled connection on, so the
-/// scope stays a local SQL transaction. An implementation that holds two connections open at once
-/// inside the scope would need a distributed transaction, which .NET refuses unless explicitly
-/// enabled: the call fails loudly and nothing is changed. An implementation must therefore not
-/// suppress the ambient transaction, keep at most one connection open at a time, and not use the EF
-/// retrying execution strategy inside it (docs/admin-api.md, transactions and audit).
+/// The contract call is deliberately not wrapped in an ambient <see cref="System.Transactions.TransactionScope"/>:
+/// a second pooled connection opened asynchronously inside such a scope can promote it to a distributed
+/// transaction, which .NET refuses, and holding the revoker's UPDATE uncommitted while the audit row is
+/// written would delay what other nodes' end poll sees (K4). Once the change is made, the audit row is
+/// written without the request's cancellation token so a disconnecting client does not skip it; if the
+/// write fails anyway, the change stays, the failure is logged with the ids and the request fails.
 /// </remarks>
 internal sealed partial class SessionAdmin(
     SqlConnectionSource connections,
@@ -33,8 +29,6 @@ internal sealed partial class SessionAdmin(
     IOptions<AdminOptions> options,
     ILogger<SessionAdmin> logger)
 {
-    private static readonly TimeSpan ScopeTimeout = TimeSpan.FromSeconds(30);
-
     public async Task<IReadOnlyList<SessionResponse>?> ListAsync(Guid userId, CancellationToken cancellationToken)
     {
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
@@ -83,8 +77,6 @@ internal sealed partial class SessionAdmin(
     /// <summary>Revokes one session. Null when it does not exist; false when it was no longer active.</summary>
     public async Task<bool?> RevokeSessionAsync(AdminActor actor, ISessionRevoker revoker, Guid sessionId, CancellationToken cancellationToken)
     {
-        using TransactionScope scope = NewScope();
-
         Guid? userId = await ScalarGuidAsync("SELECT user_id FROM sessions WHERE id = @id;", sessionId, cancellationToken);
         if (userId is null)
         {
@@ -94,10 +86,9 @@ internal sealed partial class SessionAdmin(
         bool revoked = await revoker.RevokeSessionAsync(sessionId, SessionRevocationReason.Administrator, cancellationToken);
         if (revoked)
         {
-            await AuditAsync(actor, AdminAudit.SessionRevoke, AdminAudit.TargetSession, sessionId, new { userId }, cancellationToken);
+            await AuditAsync(actor, AdminAudit.SessionRevoke, AdminAudit.TargetSession, sessionId, new { userId });
         }
 
-        scope.Complete();
         if (revoked)
         {
             LogSessionRevoked(logger, sessionId, userId.Value, actor.UserId);
@@ -109,8 +100,6 @@ internal sealed partial class SessionAdmin(
     /// <summary>Revokes every active session of a user. Null when the user does not exist.</summary>
     public async Task<int?> RevokeUserSessionsAsync(AdminActor actor, ISessionRevoker revoker, Guid userId, CancellationToken cancellationToken)
     {
-        using TransactionScope scope = NewScope();
-
         if (await ScalarGuidAsync("SELECT id FROM users WHERE id = @id;", userId, cancellationToken) is null)
         {
             return null;
@@ -119,10 +108,9 @@ internal sealed partial class SessionAdmin(
         int revoked = await revoker.RevokeUserSessionsAsync(userId, SessionRevocationReason.Administrator, cancellationToken);
         if (revoked > 0)
         {
-            await AuditAsync(actor, AdminAudit.UserSessionsRevoke, AdminAudit.TargetUser, userId, new { revoked }, cancellationToken);
+            await AuditAsync(actor, AdminAudit.UserSessionsRevoke, AdminAudit.TargetUser, userId, new { revoked });
         }
 
-        scope.Complete();
         if (revoked > 0)
         {
             LogUserSessionsRevoked(logger, revoked, userId, actor.UserId);
@@ -134,8 +122,6 @@ internal sealed partial class SessionAdmin(
     /// <summary>Queues a sync of one source. Null when the trigger knows no such source.</summary>
     public async Task<Guid?> RequestSyncAsync(AdminActor actor, IDirectorySyncTrigger trigger, Guid identitySourceId, CancellationToken cancellationToken)
     {
-        using TransactionScope scope = NewScope();
-
         Guid jobId;
         try
         {
@@ -146,16 +132,10 @@ internal sealed partial class SessionAdmin(
             return null;
         }
 
-        await AuditAsync(actor, AdminAudit.IdentitySourceSync, AdminAudit.TargetIdentitySource, identitySourceId, new { jobId }, cancellationToken);
-        scope.Complete();
+        await AuditAsync(actor, AdminAudit.IdentitySourceSync, AdminAudit.TargetIdentitySource, identitySourceId, new { jobId });
         LogSyncRequested(logger, identitySourceId, jobId, actor.UserId);
         return jobId;
     }
-
-    private static TransactionScope NewScope() => new(
-        TransactionScopeOption.Required,
-        new TransactionOptions { IsolationLevel = IsolationLevel.ReadCommitted, Timeout = ScopeTimeout },
-        TransactionScopeAsyncFlowOption.Enabled);
 
     private async Task<Guid?> ScalarGuidAsync(string sql, Guid id, CancellationToken cancellationToken)
     {
@@ -165,21 +145,33 @@ internal sealed partial class SessionAdmin(
         return await command.ExecuteScalarAsync(cancellationToken) is Guid value ? value : null;
     }
 
-    private async Task AuditAsync(AdminActor actor, string action, string targetType, Guid targetId, object data, CancellationToken cancellationToken)
+    // The change is already made: the row is written even when the request is cancelled.
+    private async Task AuditAsync(AdminActor actor, string action, string targetType, Guid targetId, object data)
     {
-        await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
-        await AdminAudit.WriteAsync(
-            connection,
-            transaction: null,
-            connections.CommandTimeoutSeconds,
-            AdminSql.Now(timeProvider),
-            actor,
-            action,
-            targetType,
-            targetId,
-            data,
-            cancellationToken);
+        try
+        {
+            await using SqlConnection connection = await connections.OpenAsync(CancellationToken.None);
+            await AdminAudit.WriteAsync(
+                connection,
+                transaction: null,
+                connections.CommandTimeoutSeconds,
+                AdminSql.Now(timeProvider),
+                actor,
+                action,
+                targetType,
+                targetId,
+                data,
+                CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is SqlException or InvalidOperationException or TimeoutException)
+        {
+            LogAuditFailed(logger, ex, action, targetType, targetId, actor.UserId);
+            throw;
+        }
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Audit row {Action} for {TargetType} {TargetId} by administrator {ActorId} could not be written after the change was made.")]
+    private static partial void LogAuditFailed(ILogger logger, Exception exception, string action, string targetType, Guid targetId, Guid? actorId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Session {SessionId} of user {UserId} revoked by administrator {ActorId}.")]
     private static partial void LogSessionRevoked(ILogger logger, Guid sessionId, Guid userId, Guid? actorId);

@@ -1,6 +1,5 @@
 using System.Net;
 using System.Text.Json;
-using Microsoft.Data.SqlClient;
 using Yanki.Core.Sessions;
 using Yanki.IntegrationTests.Data;
 
@@ -8,8 +7,8 @@ namespace Yanki.IntegrationTests.Identity.Admin;
 
 /// <summary>
 /// Session listing and revocation, and the manual sync trigger. The change is made by the Core
-/// contract (a SQL-writing fake revoker here); the admin API makes it and its audit row one
-/// transaction, so a failing step leaves neither behind.
+/// contract (a SQL-writing fake revoker here) in its own transaction, outside any ambient transaction of
+/// the admin API; the audit row is written right after the contract returns, and only for a change.
 /// </summary>
 public sealed class SessionAdminTests(AdminHostFixture host) : IClassFixture<AdminHostFixture>
 {
@@ -29,7 +28,7 @@ public sealed class SessionAdminTests(AdminHostFixture host) : IClassFixture<Adm
             using JsonDocument listed = JsonDocument.Parse(
                 await client.GetStringAsync(new Uri($"/api/v1/admin/users/{user:D}/sessions", UriKind.Relative), Ct));
             Guid[] ids = [.. listed.RootElement.EnumerateArray().Select(session => session.GetProperty("id").GetGuid())];
-            Assert.Equal([first, second], ids.Order());
+            Assert.Equal(new[] { first, second }.Order(), ids.Order());
             Assert.Equal("ldap-bind", listed.RootElement[0].GetProperty("authMethod").GetString());
             Assert.False(listed.RootElement[0].TryGetProperty("tokenHash", out _));
 
@@ -39,7 +38,7 @@ public sealed class SessionAdminTests(AdminHostFixture host) : IClassFixture<Adm
             Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
             Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
-            Assert.True(host.Revoker.SawAmbientTransaction);
+            Assert.False(host.Revoker.SawAmbientTransaction);
             Assert.Contains(host.Revoker.Calls, call => call == (first, SessionRevocationReason.Administrator));
 
             using JsonDocument after = JsonDocument.Parse(
@@ -83,7 +82,7 @@ public sealed class SessionAdminTests(AdminHostFixture host) : IClassFixture<Adm
     }
 
     [RequiresSqlServerFact]
-    public async Task A_revocation_that_fails_after_writing_is_rolled_back_with_its_audit_row()
+    public async Task A_revocation_that_fails_writes_no_audit_row()
     {
         (HttpClient client, Guid admin) = await host.AdminAsync(Ct);
         using (client)
@@ -102,9 +101,7 @@ public sealed class SessionAdminTests(AdminHostFixture host) : IClassFixture<Adm
                 host.Revoker.ThrowAfterWrite = false;
             }
 
-            // The revoker's UPDATE joined the admin API's transaction, so it was rolled back.
-            Assert.Equal(0, await host.Database.ScalarAsync<int>(
-                "SELECT COUNT(*) FROM sessions WHERE id = @id AND revoked_at IS NOT NULL;", Ct, new SqlParameter("@id", session)));
+            // Whatever the failing revoker committed is its own; the admin API records no change it was not told of.
             Assert.Empty(await host.AuditByAsync(admin, Ct));
         }
     }
@@ -121,7 +118,7 @@ public sealed class SessionAdminTests(AdminHostFixture host) : IClassFixture<Adm
             Assert.Equal(
                 FakeSyncTrigger.DeterministicJobId(source),
                 JsonDocument.Parse(await accepted.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("jobId").GetGuid());
-            Assert.True(host.SyncTrigger.SawAmbientTransaction);
+            Assert.False(host.SyncTrigger.SawAmbientTransaction);
 
             Guid unknown = Guid.NewGuid();
             host.SyncTrigger.Unknown[unknown] = true;

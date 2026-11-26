@@ -69,22 +69,24 @@ Her uç oturumsuz isteğe 401, yetkisiz isteğe 403 döner. Tür ve kimlik yönt
 
 ## İşlem ve audit
 
-- Her yazma `audit_logs`'a **değişiklikle aynı işlemde** bir satır bırakır; değişiklik olmadan satır, satır olmadan
-  değişiklik olmaz. Hiçbir şeyi değiştirmeyen çağrı (zaten iptal edilmiş oturum, iptal edilecek oturumu olmayan kullanıcı,
+- Her yazma `audit_logs`'a bir satır bırakır. Admin API'nin kendi yaptığı değişikliklerde (kimlik kaynağı, `yanki admin`)
+  satır **değişiklikle aynı işlemdedir**; değişiklik olmadan satır, satır olmadan değişiklik olmaz. İptal ve sync tetiklemede
+  satır değişiklikten **hemen sonra** yazılır (aşağıda). Hiçbir şeyi değiştirmeyen çağrı (zaten iptal edilmiş oturum, iptal
+  edilecek oturumu olmayan kullanıcı,
   zaten verilmiş yetki) satır yazmaz. Reddedilen (401/403) istek hiçbir şeyi değiştirmez.
 - Satır kimlik taşır, ad taşımaz: `actor_id` = oturumun kullanıcısı (CLI için `null`), `actor_name` her zaman `null`,
   `target_id` = kaynak/oturum/kullanıcı kimliği, `ip_address` = isteğin istemci adresi (forwarded headers sonrası). `data`
   yalnız kimlikleri, sayıları ve kaynak adı/etki alanı gibi operatör değerlerini taşır; `config`, sır, UPN veya kişi adı yazılmaz.
 - Eylem adları: `identity_source.create|update|delete|sync`, `session.revoke`, `user.sessions.revoke`,
   `user.org_admin.grant|ungrant`.
-- Kimlik kaynağı yazmaları kendi `SqlTransaction`'ında yapılır. İptal ve sync tetikleme değişikliği başka bir alanın Core
-  sözleşmesi yapar; admin API sözleşmeyi bir ortam (ambient) `TransactionScope` içinde çağırır ve audit satırını aynı
-  kapsamda yazar. SqlClient kapsam içinde açılan her bağlantıyı işleme katar ve kapanan bağlantının havuzdaki bağlantısını
-  bir sonrakine verir; kapsam yerel bir SQL işlemi olarak kalır. **Uygulayıcılar için koşul** (`ISessionRevoker`,
-  `IDirectorySyncTrigger`): ortam işlemini bastırmamak (`TransactionScopeOption.Suppress` yok), aynı anda en çok bir
-  bağlantı açık tutmak ve kapsam içinde EF'in yeniden deneyen yürütme stratejisini kullanmamak. Aksi halde .NET dağıtık
-  işlemi reddeder, çağrı yüksek sesle düşer ve hiçbir şey değişmez (`SessionAdminTests`: yazdıktan sonra hata veren iptal
-  geri alınır, audit satırı da yazılmaz).
+- Kimlik kaynağı yazmaları kendi `SqlTransaction`'ında yapılır. İptal ve sync tetikleme değişikliğini başka bir alanın Core
+  sözleşmesi (`ISessionRevoker`, `IDirectorySyncTrigger`) kendi deyiminde/işleminde yapar ve commit eder; admin API audit
+  satırını sözleşme döndükten hemen sonra yazar (değişiklikten sonra audit). Sözleşme bilerek bir ortam (ambient)
+  `TransactionScope` içinde çağrılmaz: kapsam içinde async açılan ikinci havuz bağlantısı işlemi dağıtık işleme yükseltebilir
+  (.NET reddeder, rastgele 500) ve iptalin UPDATE'ini audit yazılırken commit'siz tutmak diğer düğümlerin bitiş yoklamasının
+  onu kaçırmasına yol açabilir (K4). Değişiklik yapıldıktan sonra audit isteğin iptal belirteci olmadan yazılır; yazma yine de
+  düşerse değişiklik kalır, hata kimliklerle loglanır ve istek 500 döner. Değişiklik ile satırın tek işlemde olması
+  gerekiyorsa sözleşme kararıdır (lider): sözleşme audit kaydını veya bir `SqlTransaction`'ı alıp kendi işleminde yazmalı.
 
 ## `yanki admin` (K9)
 
