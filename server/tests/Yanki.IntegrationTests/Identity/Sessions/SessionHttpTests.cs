@@ -216,8 +216,8 @@ public sealed class SessionHttpTests(YankiDatabaseFixture fixture) : IClassFixtu
             using HttpResponseMessage unknown = await SendAsync(http, HttpMethod.Get, "/api/v1/auth/session", cookie: null, bearer: "not-a-token", []);
         }
 
-        string log = string.Concat(await Task.WhenAll(Directory.GetFiles(logDirectory).Select(f => File.ReadAllTextAsync(f))));
-        Directory.Delete(logDirectory, recursive: true);
+        string log = string.Concat(await Task.WhenAll(System.IO.Directory.GetFiles(logDirectory).Select(f => File.ReadAllTextAsync(f))));
+        System.IO.Directory.Delete(logDirectory, recursive: true);
 
         Assert.Contains("\"EventId\":{\"Id\":2100", log.Replace(" ", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
         foreach (string token in new[] { bearerToken, cookieToken })

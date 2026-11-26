@@ -19,13 +19,13 @@ public sealed class OidcHostTests : IDisposable
 
     static OidcHostTests() => YankiTestEnvironment.Ensure();
 
-    public OidcHostTests() => Directory.CreateDirectory(_dataDirectory);
+    public OidcHostTests() => System.IO.Directory.CreateDirectory(_dataDirectory);
 
     public void Dispose()
     {
         try
         {
-            Directory.Delete(_dataDirectory, recursive: true);
+            System.IO.Directory.Delete(_dataDirectory, recursive: true);
         }
         catch (IOException)
         {

@@ -44,7 +44,7 @@ internal sealed class SessionNodeHost : IAsyncDisposable
         Action<WebApplication>? configureApp = null)
     {
         string dataDirectory = Path.Combine(Path.GetTempPath(), "yanki-tests", "data-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dataDirectory);
+        System.IO.Directory.CreateDirectory(dataDirectory);
 
         var arguments = new HostStartupArguments(
             ConfigFile: null,
@@ -120,7 +120,7 @@ internal sealed class SessionNodeHost : IAsyncDisposable
         await _app.DisposeAsync();
         try
         {
-            Directory.Delete(_dataDirectory, recursive: true);
+            System.IO.Directory.Delete(_dataDirectory, recursive: true);
         }
         catch (IOException)
         {
