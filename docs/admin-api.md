@@ -81,12 +81,34 @@ Her uç oturumsuz isteğe 401, yetkisiz isteğe 403 döner. Tür ve kimlik yönt
   `user.org_admin.grant|ungrant`.
 - Kimlik kaynağı yazmaları kendi `SqlTransaction`'ında yapılır. İptal ve sync tetikleme değişikliğini başka bir alanın Core
   sözleşmesi (`ISessionRevoker`, `IDirectorySyncTrigger`) kendi deyiminde/işleminde yapar ve commit eder; admin API audit
-  satırını sözleşme döndükten hemen sonra yazar (değişiklikten sonra audit). Sözleşme bilerek bir ortam (ambient)
-  `TransactionScope` içinde çağrılmaz: kapsam içinde async açılan ikinci havuz bağlantısı işlemi dağıtık işleme yükseltebilir
-  (.NET reddeder, rastgele 500) ve iptalin UPDATE'ini audit yazılırken commit'siz tutmak diğer düğümlerin bitiş yoklamasının
-  onu kaçırmasına yol açabilir (K4). Değişiklik yapıldıktan sonra audit isteğin iptal belirteci olmadan yazılır; yazma yine de
-  düşerse değişiklik kalır, hata kimliklerle loglanır ve istek 500 döner. Değişiklik ile satırın tek işlemde olması
-  gerekiyorsa sözleşme kararıdır (lider): sözleşme audit kaydını veya bir `SqlTransaction`'ı alıp kendi işleminde yazmalı.
+  satırını sözleşme döndükten hemen sonra yazar (değişiklikten sonra audit). Ayrıntı ve gerekçe aşağıda.
+
+### Plandan sapma: iptal ve sync tetiklemede audit aynı işlemde değil (`docs/m1-plan.md` §4)
+
+`docs/m1-plan.md` §4 "Admin/RBAC" maddesi "audit satırı aynı işlemde" der. Üç uçta bu kural **tutulmaz**:
+`DELETE /sessions/{sessionId}`, `DELETE /users/{userId}/sessions` ve `POST /identity-sources/{id}/sync`. M1 entegrasyonunda
+karar verildi (Core sözleşmesi değişmeden tutulamaz):
+
+- İptal edici (`SqlSessionStore.RevokeCoreAsync`) bağlantısını ortam işleminin **dışında** açar ve hemen kendi başına
+  commit eder. Bu K4'ün gereğidir: `revoked_at` damgası ile commit arasındaki her bekleme diğer düğümlerin yoklama
+  penceresini kaçırtır; bu yüzden iptalin UPDATE'i audit satırı yazılırken commit'siz tutulamaz ve iptal edicinin
+  satırlarında kilit tutan bir çağıran işlemi onu komut zaman aşımına kadar bekletir (`docs/identity-sessions.md`).
+  Sync tetikleyicisi de `jobs` satırını kendi bağlantısında yazar. Ortam `TransactionScope`'u ayrıca async açılan ikinci
+  havuz bağlantısıyla dağıtık işleme yükselir (.NET reddeder).
+- Kuralı tutmanın tek yolu sözleşmenin audit kaydını (veya bir `SqlTransaction`'ı) alıp kendi işleminde yazmasıdır; bu
+  `Yanki.Core` sözleşme değişikliğidir ve M1 entegrasyonunun kapsamı dışındadır.
+
+Hata biçimi (kesin):
+- Değişiklik commit edildikten sonra uç önce değişikliği kimlikleriyle Information düzeyinde loglar (oturum, kullanıcı,
+  sayı veya iş kimliği ve yönetici kimliği), sonra audit satırını isteğin iptal belirteci **olmadan** yazar (istemcinin
+  kopması satırı atlatmaz).
+- Yazma herhangi bir istisnayla düşerse `SessionAdmin` bunu **Error** düzeyinde eylem adı, hedef türü, hedef kimliği ve
+  yönetici kimliğiyle loglar ve istisnayı yükseltir; istek 500 döner, değişiklik kalır. Satırsız değişiklik hiçbir zaman
+  sessiz değildir (`SessionAdminTests`: audit yazımı veritabanında reddedildiğinde iptal kalır, yanıt 500, Error satırı
+  kimlikleri taşır).
+- Kalan boşluk: süreç commit ile audit yazımı arasında ölürse satır da log satırı da olmayabilir (Information satırı
+  logun boşaltılmasına bağlıdır). İptalin yeniden denenmesi bir şey değiştirmez ve satır yazmaz; sync'in yeniden denenmesi
+  aynı iş kimliğini döndürür ve satırı yazar.
 
 ## `yanki admin` (K9)
 

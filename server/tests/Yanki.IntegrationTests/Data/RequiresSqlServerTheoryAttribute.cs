@@ -1,6 +1,4 @@
-using Yanki.IntegrationTests.Data;
-
-namespace Yanki.IntegrationTests.Identity.Admin;
+namespace Yanki.IntegrationTests.Data;
 
 /// <summary>The <see cref="TheoryAttribute"/> counterpart of <see cref="RequiresSqlServerFactAttribute"/>.</summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]

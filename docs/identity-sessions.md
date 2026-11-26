@@ -81,10 +81,14 @@ SELECT 2, NULL, SYSUTCDATETIME()   -- filigran
 - İptal eden düğüm beklemez: `SessionRevoker` SQL'e yazdıktan sonra kendi düğümünde hemen düşürür ve kapatır; yoklama aynı
   iptali bir daha iletmez.
 - İptal yazımı: `revoked_at = SYSUTCDATETIME()` ifadenin başında sabitlenir, oysa diğer düğümler satırı ancak commit'ten
-  sonra görür ve en çok `EndPollOverlapMs` geriye bakar. Bu yüzden iptal kendi işleminde önce satırları kilitler
-  (`UPDLOCK, HOLDLOCK`), sonra damgalar ve hemen commit eder: kilit beklemesi damgadan önce olur. Bağlantı çağıranın ortam
-  işlemine (`TransactionScope`) katılmaz; iptal kendi başına commit edilir, çağıranın geri alması onu geri almaz
-  (`SessionEndPollTests`: satır kilitliyken bekleyen iptal diğer düğüme yine ulaşır; ortam işlemi geri alınsa da iptal kalır).
+  sonra görür ve en çok `EndPollOverlapMs` geriye bakar. Bu yüzden iptal kendi işleminde önce satırları özel kilitle
+  kilitler (`XLOCK, ROWLOCK, HOLDLOCK`; X kilidi paylaşımlı kilitlerle de uyuşmaz, böylece kilitli okuyucular, örneğin
+  SERIALIZABLE veya `READCOMMITTEDLOCK`, de damgadan önce beklenir), sonra damgalar ve hemen commit eder: her kilit
+  beklemesi damgadan önce olur. Bağlantı çağıranın ortam işlemine (`TransactionScope`) katılmaz; iptal kendi başına commit
+  edilir, çağıranın geri alması onu geri almaz (`SessionEndPollTests`: satır kilitliyken bekleyen iptal diğer düğüme yine
+  ulaşır; ortam işlemi geri alınsa da iptal kalır). **Çağıran, iptal ediciyi çağırırken kendi işleminde `sessions`
+  satırlarında kilit tutmamalıdır**: iptal ayrı bağlantıda çalıştığı için çağıranın kilidini komut zaman aşımına kadar bekler
+  (SQL Server'ın göremediği iki bağlantılı bir kilitlenme) ve başarısız olur.
 - Ölçüm (LocalDB, iki süreç içi host, gerçek saat, 10 tur): diğer düğümde kapanış 234–261 ms, p100 < 1 sn
   (`RevocationAcrossNodesTests`).
 

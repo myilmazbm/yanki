@@ -19,8 +19,26 @@ namespace Yanki.IntegrationTests.Identity.Sessions;
 /// The <c>YankiSession</c> HTTP scheme, the sign-in completer and the session endpoints on a real
 /// node (docs/m1-plan.md section 4, "Çerez/Origin (K7)" and "Loglama").
 /// </summary>
+/// <remarks>
+/// Not run in parallel with other classes: one test reads the node's own log file, and while other
+/// in-process hosts start and stop at the same time, the host's Serilog setup lets log events of one
+/// host land in another host's sink (seen as a missing event or a file still held open).
+/// </remarks>
+[Collection(SessionLogFileGroup.Name)]
 public sealed class SessionHttpTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
 {
+    /// <summary>
+    /// Reads a log file the Serilog file sink may still hold open: with several hosts in one test
+    /// process, a stopped host's logger is not always closed at once, and a plain read then fails
+    /// with a sharing violation depending on test order.
+    /// </summary>
+    private static async Task<string> ReadSharedAsync(string path)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return await reader.ReadToEndAsync();
+    }
+
     private const string ProbeRoute = "/test/session-probe";
     private const string SignInRoute = "/test/sign-in";
     private const string Foreign = "https://evil.example";
@@ -216,8 +234,15 @@ public sealed class SessionHttpTests(YankiDatabaseFixture fixture) : IClassFixtu
             using HttpResponseMessage unknown = await SendAsync(http, HttpMethod.Get, "/api/v1/auth/session", cookie: null, bearer: "not-a-token", []);
         }
 
-        string log = string.Concat(await Task.WhenAll(System.IO.Directory.GetFiles(logDirectory).Select(f => File.ReadAllTextAsync(f))));
-        System.IO.Directory.Delete(logDirectory, recursive: true);
+        string log = string.Concat(await Task.WhenAll(System.IO.Directory.GetFiles(logDirectory).Select(ReadSharedAsync)));
+        try
+        {
+            System.IO.Directory.Delete(logDirectory, recursive: true);
+        }
+        catch (IOException)
+        {
+            // The file may still be open (see ReadSharedAsync); a leftover temp directory is harmless.
+        }
 
         Assert.Contains("\"EventId\":{\"Id\":2100", log.Replace(" ", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
         foreach (string token in new[] { bearerToken, cookieToken })
@@ -309,4 +334,11 @@ public sealed class SessionHttpTests(YankiDatabaseFixture fixture) : IClassFixtu
                 : new SessionPrincipal(Guid.CreateVersion7(), Guid.CreateVersion7(), "yanki.test", null, "Probe", IsOrgAdmin: false));
         }
     }
+}
+
+/// <summary>A collection that runs alone, after the parallel ones (see <see cref="SessionHttpTests"/>).</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class SessionLogFileGroup
+{
+    public const string Name = "Session log file";
 }

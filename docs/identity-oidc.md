@@ -111,12 +111,16 @@ bozulurdu. Bu yüzden OIDC girişi şu durumlarda **hiç açılmaz**: uçlar 503
 7. `nonce` bu girişinki (sabit zamanlı karşılaştırma).
 8. `userIdClaim` değeri (≤256) ile `IDirectoryUserResolver.FindByExternalIdAsync(directorySourceId, değer)`. Bulunamayan
    kullanıcı **reddedilir, oluşturulmaz**; etkin olmayan kullanıcı reddedilir.
-9. Yerel istemciye devir kodu, tarayıcıya çerez. Audit (`auth.oidc.sign_in`): `success` (tarayıcıda yalnız oturum çerezi
+9. Yerel istemciye devir kodu, tarayıcıya çerez. Audit (`sign_in.oidc`): `success` (tarayıcıda yalnız oturum çerezi
    görüldükten sonra; görülmezse `refused:CookieNotSet`), `refused:<neden>`, ya da geçici bir hatada (dizin, SQL,
    metadata) `error:<istisna türü>`; bu son durumda yerel istemci `error=access_denied` ile uygulamaya döner, tarayıcı 503 alır.
+   Durum harcandıktan sonraki her audit yazımı en iyi çabadır: yazım düşerse olay 2313 (yalnız istisna türü) loglanır ve yanıt
+   değişmez; verilmiş oturumun çerezi tarayıcıya yine ulaşır, ret yine ret olarak (yerel istemciye `access_denied`) döner
+   (`A_failed_audit_write_neither_undoes_a_browser_sign_in_nor_turns_a_refusal_into_a_500`). Satır kullanıcıyı kimliğiyle
+   taşır; `actor_name` her zaman `null`'dır (modülün tüm audit satırları gibi, ad yazılmaz).
 
 `redeem` kullanıcıyı kodun bağlı olduğu `users` satırının `(identity_source_id, external_id)`'si ile dizinden **yeniden**
-çözer: callback ile redeem arasında devre dışı bırakılan kullanıcı oturum almaz. Audit: `auth.oidc.redeem`; bilinmeyen, süresi geçmiş, kullanılmış veya başka istemciye bağlı kod `refused:InvalidCode`,
+çözer: callback ile redeem arasında devre dışı bırakılan kullanıcı oturum almaz. Audit: `sign_in.oidc_redeem`; bilinmeyen, süresi geçmiş, kullanılmış veya başka istemciye bağlı kod `refused:InvalidCode`,
 biçimsiz istek `refused:MalformedRequest` olarak hedefsiz (kaynak yok, istemci adresiyle) yazılır.
 
 Süresi dolan devir kodlarını `OidcHandoffPurgeService` `HandoffPurgeInterval`'da bir siler (`docs/identity.md` "Açık
@@ -151,7 +155,8 @@ kırar (geliştirme sırasında tek tek denendi).
 
 Yalnız kaynak ve kullanıcı kimlikleri (GUID), ret nedeni (`OidcFailure`), istisna tür adı ve HTTP durum kodu. Token,
 yetkilendirme kodu, devir kodu, `state`, `nonce`, PKCE değerleri, talep değerleri, UPN ve ad hiçbir loga girmez. Audit
-satırında yöntem ve sonuç vardır; istemci adresi audit'e yazılır, loga yazılmaz.
+satırında yöntem ve sonuç vardır, ad yoktur; istemci adresi audit'e yazılır, loga yazılmaz. Eylem adları Windows giriş
+yollarıyla aynı `sign_in.` ad alanındadır (`docs/identity.md` "Audit eylemleri").
 
 ## ADFS kurulumu (doğrulanmamış taslak)
 
@@ -159,14 +164,17 @@ satırında yöntem ve sonuç vardır; istemci adresi audit'e yazılır, loga ya
    `https://<PublicUrl>/api/v1/auth/oidc/callback`, sır üretilir ve admin API ile `clientSecret` olarak bir kez girilir.
 2. Uygulama grubuna bir "Web API" ve `openid` izni; istemci kimliği `aud` olarak döner.
 3. Talep kuralı: AD'den `objectGUID` değerini değişmez bir özel talep olarak (ör. `objectguid`) id token'a koyar.
-   Değerin biçimi, dizin alanının `users.external_id`'ye yazdığı biçimle **birebir** aynı olmalıdır (aşağıya bakın).
+   Değer GUID'in **metin** biçimi olmalıdır: dizin alanı `users.external_id`'ye `objectGUID`'i `D` biçiminde, küçük harfle
+   yazar ve `FindByExternalIdAsync` AD kaynağında yalnız `Guid.TryParse`'ın okuduğu metin biçimlerini (`D`, `N`, `B`, `P`,
+   büyük/küçük harf fark etmez) kabul eder. ADFS'in varsayılanı olan base64 (`objectGUID`'in 16 baytı) **tanınmaz**: her
+   kullanıcı `refused:UnknownUser` ile reddedilir. Talep kuralı değeri GUID metnine çevirmelidir.
 4. `issuer` olarak metadata'daki değer (genellikle `https://<adfs>/adfs`) girilir.
 
 ## Laboratuvarda doğrulanacaklar (ADFS bulunduğunda)
 
 - Gerçek ADFS metadata'sı: `issuer`'ın birebir eşleşmesi, `token_endpoint_auth_methods_supported`, `jwks_uri`.
-- `objectGUID` talebinin biçimi (ADFS varsayılanı base64'tür) ile m1-directory'nin `external_id` biçiminin aynı olması;
-  değilse ADFS talep kuralı dönüştürmeli veya bir eşleme ayarı eklenmeli (karar gerekir).
+- `objectGUID` talebinin GUID metni olarak gelmesi (yukarıda, madde 3): bir kullanıcıyla giriş, audit `sign_in.oidc|success`;
+  base64 gelirse `refused:UnknownUser`. Base64'ü de kabul etmek bir eşleme ayarı veya çözümleyici değişikliğidir (karar gerekir).
 - Tarayıcıyla tam giriş: `__Host-yanki_oidc_*` çerezinin ADFS dönüşünde gelmesi (`SameSite=Lax`, üst düzey GET).
 - ADFS imza sertifikası dönüşümünde (`Update-AdfsCertificate`) girişin kesintisiz sürmesi.
 - Yerel istemcinin sistem tarayıcısından `yanki://` dönüşü (M4/M6).
@@ -174,11 +182,10 @@ satırında yöntem ve sonuç vardır; istemci adresi audit'e yazılır, loga ya
 
 ## Açık noktalar
 
-- **Tarayıcı çerezinin seçimi**: callback, `ISignInCompleter`'ın üst düzey bir GET tarayıcı isteğinde çerezi seçtiğini
-  varsayar; seçmezse giriş tamamlanmaz (500, gövde ve token tarayıcıya gitmez, Error loglanır). m1-sessions merge'ünde bu
-  sınanmalı.
-- **OpenAPI**: uçlar OpenAPI'den hariç; m1-admin'in kayıtlı belgesi ile çakışmasın diye. Merge sonrası belgeye eklenmesi
-  lider kararıdır.
+- **Tarayıcı çerezinin seçimi** (M1 entegrasyonunda kapandı): gerçek `SignInCompleter` `X-Yanki-Session-Delivery: bearer`
+  başlığı yoksa token'ı yalnız çereze koyar; tarayıcının üst düzey GET'i bu başlığı gönderemez, callback'in beklediği budur.
+  Başlığı gönderen yerel istemci `redeem`'de token'ı gövdede alır.
+- **OpenAPI** (M1 entegrasyonunda kapandı): dört uç belgede (`OidcListSources`, `OidcStart`, `OidcCallback`, `OidcRedeem`).
 - **Durum tekrar koruması küme çapında değil**: aynı `state` bir düğümde en çok bir kez işlenir; başka bir düğümde tekrar
   için saldırganın korelasyon çerezine de sahip olması gerekir ve sağlayıcının kodu tek kullanımlıktır. Küme çapı bir kayıt
   şema gerektirirdi.

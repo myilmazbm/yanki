@@ -107,6 +107,47 @@ public sealed class SessionAdminTests(AdminHostFixture host) : IClassFixture<Adm
     }
 
     [RequiresSqlServerFact]
+    public async Task A_revocation_whose_audit_row_cannot_be_written_stays_and_is_logged_as_an_error()
+    {
+        (HttpClient client, Guid admin) = await host.AdminAsync(Ct);
+        using (client)
+        {
+            Guid user = await host.CreateUserAsync(orgAdmin: false, Ct);
+            Guid session = await host.CreateSessionAsync(user, Ct);
+
+            // The audit insert fails after the revoker committed (docs/admin-api.md "Plandan sapma").
+            string trigger = "tr_refuse_admin_audit_" + Guid.NewGuid().ToString("N");
+            await host.ExecuteAsync(
+                $"CREATE TRIGGER {trigger} ON audit_logs AFTER INSERT AS " +
+                $"IF EXISTS (SELECT 1 FROM inserted WHERE target_id = '{session:D}') THROW 50000, 'audit refused', 1;",
+                Ct);
+            try
+            {
+                using HttpResponseMessage response = await Send(client, "DELETE", $"/api/v1/admin/sessions/{session:D}");
+                Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+            }
+            finally
+            {
+                await host.ExecuteAsync($"DROP TRIGGER {trigger};", CancellationToken.None);
+            }
+
+            // The change stands without its row, and the failure names the action and every id.
+            Assert.Equal(1, await host.Database.ScalarAsync<int>(
+                "SELECT COUNT(*) FROM sessions WHERE id = @id AND revoked_at IS NOT NULL;", Ct, new Microsoft.Data.SqlClient.SqlParameter("@id", session)));
+            Assert.Empty(await host.AuditByAsync(admin, Ct));
+            string error = Assert.Single(host.SessionAdminLog.Lines, line =>
+                line.Contains("could not be written after the change was made", StringComparison.Ordinal) &&
+                line.Contains(session.ToString("D"), StringComparison.Ordinal));
+            Assert.StartsWith("Error ", error, StringComparison.Ordinal);
+            Assert.Contains("session.revoke", error, StringComparison.Ordinal);
+            Assert.Contains(admin.ToString("D"), error, StringComparison.Ordinal);
+            Assert.Contains(host.SessionAdminLog.Lines, line =>
+                line.StartsWith("Information ", StringComparison.Ordinal) &&
+                line.Contains($"Session {session:D} of user {user:D} revoked by administrator {admin:D}", StringComparison.Ordinal));
+        }
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_manual_sync_is_queued_through_the_trigger_and_audited()
     {
         (HttpClient client, Guid admin) = await host.AdminAsync(Ct);

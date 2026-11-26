@@ -149,21 +149,24 @@ public sealed class IdentitySourceAdminTests(AdminHostFixture host) : IClassFixt
         (HttpClient client, _) = await host.AdminAsync(Ct);
         using (client)
         {
+            // SAML has no configuration handler in M1 (Active Directory and OIDC have real ones since the
+            // directory and OIDC areas were merged), so nothing can tell which of its fields are secret.
             Guid id = Guid.NewGuid();
             await host.ExecuteAsync(
                 """
                 INSERT INTO identity_sources (id, kind, name, home_domain, config, enabled, created_at, updated_at)
-                VALUES (@id, 3, @name, 'corp.example', '{"clientSecret":"raw-oidc-secret"}', 1, SYSUTCDATETIME(), SYSUTCDATETIME());
+                VALUES (@id, 4, @name, 'corp.example', '{"signingSecret":"raw-saml-secret"}', 1, SYSUTCDATETIME(), SYSUTCDATETIME());
                 """,
                 Ct,
                 new SqlParameter("@id", id),
-                new SqlParameter("@name", Unique("oidc")));
+                new SqlParameter("@name", Unique("saml")));
 
             string single = await client.GetStringAsync(new Uri($"/api/v1/admin/identity-sources/{id:D}", UriKind.Relative), Ct);
             string list = await client.GetStringAsync(new Uri("/api/v1/admin/identity-sources", UriKind.Relative), Ct);
 
-            Assert.DoesNotContain("raw-oidc-secret", single, StringComparison.Ordinal);
-            Assert.DoesNotContain("raw-oidc-secret", list, StringComparison.Ordinal);
+            Assert.DoesNotContain("raw-saml-secret", single, StringComparison.Ordinal);
+            Assert.DoesNotContain("raw-saml-secret", list, StringComparison.Ordinal);
+            Assert.Equal("saml", JsonDocument.Parse(single).RootElement.GetProperty("kind").GetString());
             Assert.Equal(JsonValueKind.Null, JsonDocument.Parse(single).RootElement.GetProperty("config").ValueKind);
 
             using HttpResponseMessage update = await SendAsync(client, "PUT", $"/api/v1/admin/identity-sources/{id:D}",

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Identity.Sessions;
 using Yanki.Identity.SignIn.Ldap;
 
 namespace Yanki.Identity.SignIn.Negotiate;
@@ -15,7 +16,6 @@ namespace Yanki.Identity.SignIn.Negotiate;
 /// </summary>
 internal static class NegotiateSignInRegistration
 {
-
     /// <summary>
     /// Adds the <see cref="IdentityAuthenticationSchemes.Negotiate"/> scheme (never the default: the challenge
     /// belongs to the sign-in endpoint only). Binds <see cref="IdentityConfigurationSections.Negotiate"/>.
@@ -43,7 +43,7 @@ internal static class NegotiateSignInRegistration
                 static o => o.MaxConcurrentHandshakesPerClientAddress is >= 1 and <= 100,
                 $"{IdentityConfigurationSections.Negotiate}:{nameof(NegotiateSignInOptions.MaxConcurrentHandshakesPerClientAddress)} must be between 1 and 100.")
             .Validate(
-                static o => o.ClientAddressWindow >=TimeSpan.FromSeconds(1) && o.ClientAddressWindow <= TimeSpan.FromDays(1),
+                static o => o.ClientAddressWindow >= TimeSpan.FromSeconds(1) && o.ClientAddressWindow <= TimeSpan.FromDays(1),
                 $"{IdentityConfigurationSections.Negotiate}:{nameof(NegotiateSignInOptions.ClientAddressWindow)} must be between 00:00:01 and 1.00:00:00.")
             .ValidateOnStart();
 
@@ -77,9 +77,14 @@ internal static class NegotiateSignInRegistration
             .WithName("SignInNegotiate")
             .WithTags("auth")
             .WithSummary("Signs in with Windows integrated authentication (Kerberos; NTLM only when configured). HTTP/1.1 only.")
-            .Produces(StatusCodes.Status200OK)
+            .WithDescription(
+                "Send X-Yanki-Session-Delivery: bearer to receive the token in the body; without it the token is set " +
+                "as the session cookie only. The 401 carries the Negotiate challenge.")
+            .Produces<SignInResponse>()
             .Produces(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+            .Produces(StatusCodes.Status505HttpVersionNotsupported);
     }
 }

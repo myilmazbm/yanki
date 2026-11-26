@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using Yanki.Core.Diagnostics;
 using Yanki.Core.Domain;
 using Yanki.Core.Identity;
@@ -170,6 +171,39 @@ public sealed class DirectoryLookupTests(YankiDatabaseFixture fixture) : IClassF
     }
 
     [RequiresSqlServerFact]
+    public async Task A_sign_in_whose_own_limit_runs_out_on_the_write_lock_reports_the_directory_unavailable()
+    {
+        // The sign-in limit is shorter than the lock wait, so it fires while sp_getapplock is still
+        // waiting; SqlClient then throws SqlException, not OperationCanceledException (review m1-directory N1).
+        await using var harness = new DirectoryHarness(fixture, new Dictionary<string, string?>
+        {
+            ["Yanki:Identity:Directory:SignInTimeout"] = "00:00:20",
+            ["Yanki:Identity:Directory:WriteLockTimeout"] = "00:00:30",
+        });
+        await harness.DisableAllSourcesAsync();
+        string suffix = DirectoryHarness.NewSuffix();
+        await harness.CreateSourceAsync(DirectoryHarness.Config(suffix));
+        FakeUser newcomer = harness.Directory.Add($"newcomer@{suffix}");
+        FakeUser other = harness.Directory.Add($"other@{suffix}");
+
+        // A full sync of the same home domain is applying: it holds the write lock.
+        await using SqlConnection holder = await fixture.OpenAsync(Ct);
+        await using var holding = (SqlTransaction)await holder.BeginTransactionAsync(Ct);
+        Assert.True(await SqlAppLock.TryAcquireTransactionLockAsync(
+            holder, holding, DirectoryStore.WriteLockResource(DirectoryHarness.HomeDomain), TimeSpan.Zero, Ct));
+
+        Task<DirectoryCredentialResult> verify = harness.Verifier.VerifyAsync($"newcomer@{suffix}", newcomer.Password, Ct).AsTask();
+        await WaitForLockWaiterAsync();
+        fixture.Clock.Advance(TimeSpan.FromSeconds(21));
+        Assert.Equal(DirectoryCredentialStatus.SourceUnavailable, (await verify).Status);
+
+        Task<DirectoryUser?> resolve = harness.Resolver.FindBySidAsync(other.Sid!, Ct).AsTask();
+        await WaitForLockWaiterAsync();
+        fixture.Clock.Advance(TimeSpan.FromSeconds(21));
+        await Assert.ThrowsAsync<DirectoryUnavailableException>(() => resolve);
+    }
+
+    [RequiresSqlServerFact]
     public async Task Doctor_reports_each_enabled_source()
     {
         await using var harness = new DirectoryHarness(fixture);
@@ -186,5 +220,18 @@ public sealed class DirectoryLookupTests(YankiDatabaseFixture fixture) : IClassF
         DoctorResult down = await harness.AdCheck.RunAsync(Ct);
         Assert.Equal(DoctorSeverity.Error, down.Severity);
         Assert.Contains("Unavailable", Assert.Single(down.Details!).Value, StringComparison.Ordinal);
+    }
+
+    /// <summary>Waits until a request of this database waits for an application lock.</summary>
+    private async Task WaitForLockWaiterAsync()
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (await fixture.ScalarAsync<int>(
+                   "SELECT COUNT(*) FROM sys.dm_tran_locks WHERE resource_type = 'APPLICATION' AND request_status = 'WAIT' AND resource_database_id = DB_ID();",
+                   Ct) == 0)
+        {
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(10), "Nothing waited for the directory write lock.");
+            await Task.Delay(20, Ct);
+        }
     }
 }

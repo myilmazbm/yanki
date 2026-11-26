@@ -17,7 +17,7 @@ internal sealed class SessionRevoker(
     /// <inheritdoc />
     public async ValueTask<bool> RevokeSessionAsync(Guid sessionId, SessionRevocationReason reason, CancellationToken cancellationToken)
     {
-        DateTime now = SqlSessionStore.Truncate(timeProvider.GetUtcNow());
+        DateTime now = IdentitySql.Truncate(timeProvider.GetUtcNow());
         DateTime? revokedAt = await store.RevokeAsync(sessionId, now, cancellationToken);
         if (revokedAt is not { } at)
         {
@@ -32,7 +32,7 @@ internal sealed class SessionRevoker(
     /// <inheritdoc />
     public async ValueTask<int> RevokeUserSessionsAsync(Guid userId, SessionRevocationReason reason, CancellationToken cancellationToken)
     {
-        DateTime now = SqlSessionStore.Truncate(timeProvider.GetUtcNow());
+        DateTime now = IdentitySql.Truncate(timeProvider.GetUtcNow());
         IReadOnlyList<RevokedSession> revoked = await store.RevokeUserAsync(userId, now, cancellationToken);
         if (revoked.Count == 0)
         {

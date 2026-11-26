@@ -91,7 +91,7 @@ public sealed partial class OrgAdminGrants(SqlConnectionSource connections, Time
             return new OrgAdminGrantResult(OrgAdminGrantOutcome.Unchanged, id, active, groupAdmin);
         }
 
-        DateTime now = AdminSql.Now(timeProvider);
+        DateTime now = IdentitySql.Now(timeProvider);
         await using (var update = new SqlCommand(
             "UPDATE users SET is_org_admin_granted = @granted, updated_at = @now WHERE id = @id;",
             connection,
@@ -100,7 +100,7 @@ public sealed partial class OrgAdminGrants(SqlConnectionSource connections, Time
         {
             update.Parameters.Add("@granted", SqlDbType.Bit).Value = granted;
             update.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
-            AdminSql.AddTimestamp(update, "@now", now);
+            IdentitySql.AddTimestamp(update, "@now", now);
             await update.ExecuteNonQueryAsync(cancellationToken);
         }
 
@@ -121,6 +121,6 @@ public sealed partial class OrgAdminGrants(SqlConnectionSource connections, Time
         return new OrgAdminGrantResult(OrgAdminGrantOutcome.Changed, id, active, groupAdmin);
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Emergency org_admin grant set to {Granted} for user {UserId} from the command line.")]
+    [LoggerMessage(EventId = 2502, Level = LogLevel.Warning, Message = "Emergency org_admin grant set to {Granted} for user {UserId} from the command line.")]
     private static partial void LogGrantChanged(ILogger logger, bool granted, Guid userId);
 }

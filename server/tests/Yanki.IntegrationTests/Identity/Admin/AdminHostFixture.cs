@@ -22,6 +22,7 @@ using Yanki.Data;
 using Yanki.Identity;
 using Yanki.IntegrationTests.Data;
 using Yanki.IntegrationTests.Host;
+using Yanki.IntegrationTests.Identity.SignIn;
 using Yanki.Server;
 using Yanki.Server.Hosting;
 
@@ -52,6 +53,12 @@ public sealed class AdminHostFixture : IAsyncLifetime
     public FakeSyncTrigger SyncTrigger { get; } = new();
 
     public SqlFakeRevoker Revoker { get; private set; } = null!;
+
+    /// <summary>
+    /// What <c>SessionAdmin</c> logs. The product host routes logging through Serilog, which ignores
+    /// added providers, so its one logger is replaced with a capturing one.
+    /// </summary>
+    internal CapturingLoggerProvider SessionAdminLog { get; } = new();
 
     public IServiceProvider Services => _app?.Services ?? throw new InvalidOperationException("The admin host is not running.");
 
@@ -90,6 +97,8 @@ public sealed class AdminHostFixture : IAsyncLifetime
         // Last registrations win over whatever the other areas register once they are merged.
         builder.Services.AddSingleton<IIdentitySourceConfigHandler>(ConfigHandler);
         builder.Services.AddSingleton<IDirectorySyncTrigger>(SyncTrigger);
+        builder.Services.AddSingleton<ILogger<Yanki.Identity.Admin.SessionAdmin>>(
+            new CapturedLogger<Yanki.Identity.Admin.SessionAdmin>(SessionAdminLog));
         builder.Services.AddSingleton<SqlFakeRevoker>();
         builder.Services.AddSingleton<ISessionRevoker>(services => services.GetRequiredService<SqlFakeRevoker>());
         builder.Services.PostConfigure<AuthenticationOptions>(static options =>
@@ -380,4 +389,18 @@ public sealed class SqlFakeRevoker(SqlConnectionSource connections) : ISessionRe
 
         return ThrowAfterWrite ? throw new InvalidOperationException("Revoker failed after writing.") : rows;
     }
+}
+
+/// <summary>An <see cref="ILogger{TCategoryName}"/> that writes to a <see cref="CapturingLoggerProvider"/>.</summary>
+internal sealed class CapturedLogger<T>(CapturingLoggerProvider provider) : ILogger<T>
+{
+    private readonly ILogger _inner = provider.CreateLogger(typeof(T).FullName!);
+
+    public IDisposable? BeginScope<TState>(TState state)
+        where TState : notnull => _inner.BeginScope(state);
+
+    public bool IsEnabled(LogLevel logLevel) => _inner.IsEnabled(logLevel);
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        _inner.Log(logLevel, eventId, state, exception, formatter);
 }

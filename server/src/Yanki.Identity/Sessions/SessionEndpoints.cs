@@ -33,6 +33,7 @@ internal static class SessionEndpoints
         group.MapPost(SignOutRoute, SignOutAsync)
             .RequireSession()
             .WithName("SignOut")
+            .WithTags("auth")
             .WithSummary("Revokes the current session and clears the session cookie.")
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status401Unauthorized);
@@ -40,6 +41,7 @@ internal static class SessionEndpoints
         group.MapGet(SessionRoute, GetSession)
             .RequireSession()
             .WithName("GetSession")
+            .WithTags("auth")
             .WithSummary("Returns the current session.")
             .Produces<CurrentSessionResponse>()
             .Produces(StatusCodes.Status401Unauthorized);

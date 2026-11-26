@@ -17,11 +17,14 @@ internal sealed record OidcSource(Guid Id, string Name, OidcSourceConfig Config)
 /// <summary>Reads OIDC sources and the user a hand-over names, and writes the sign-in audit entries.</summary>
 internal sealed class OidcSourceStore(IServiceScopeFactory scopes, TimeProvider timeProvider)
 {
-    /// <summary>Audit action of every OIDC sign-in outcome that reached a known source.</summary>
-    internal const string SignInAuditAction = "auth.oidc.sign_in";
+    /// <summary>
+    /// Audit action of every OIDC callback outcome (the outcome is in <c>data.outcome</c>). In the
+    /// <c>sign_in.</c> namespace the Windows sign-in paths use (<c>sign_in.ldap.*</c>, <c>sign_in.negotiate.*</c>).
+    /// </summary>
+    internal const string SignInAuditAction = "sign_in.oidc";
 
     /// <summary>Audit action of a hand-over redemption.</summary>
-    internal const string RedeemAuditAction = "auth.oidc.redeem";
+    internal const string RedeemAuditAction = "sign_in.oidc_redeem";
 
     /// <summary>The enabled OIDC source <paramref name="id"/> with a usable config, otherwise null.</summary>
     public async Task<OidcSource?> FindEnabledAsync(Guid id, CancellationToken cancellationToken)
@@ -77,13 +80,13 @@ internal sealed class OidcSourceStore(IServiceScopeFactory scopes, TimeProvider 
     /// <summary>
     /// Appends one audit entry. The data names the outcome and the reason, never a token, code or claim
     /// value. <paramref name="identitySourceId"/> is null when the request named no source this node
-    /// can trust (a forged state, a hand-over code that does not redeem).
+    /// can trust (a forged state, a hand-over code that does not redeem). The row carries the user's id,
+    /// never a name: <c>actor_name</c> stays null, as in every audit row of the module.
     /// </summary>
     public async Task AuditAsync(
         string action,
         Guid? identitySourceId,
         Guid? userId,
-        string? actorName,
         string outcome,
         IPAddress? remoteAddress,
         CancellationToken cancellationToken)
@@ -94,7 +97,7 @@ internal sealed class OidcSourceStore(IServiceScopeFactory scopes, TimeProvider 
         {
             At = timeProvider.GetUtcNow().UtcDateTime,
             ActorId = userId,
-            ActorName = actorName is { Length: > 0 } ? actorName[..Math.Min(actorName.Length, 256)] : null,
+            ActorName = null,
             Action = action,
             TargetType = "identity_source",
             TargetId = identitySourceId?.ToString("D"),

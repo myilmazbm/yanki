@@ -24,7 +24,7 @@ internal sealed class SqlSignInHandoffStore(SqlConnectionSource connections, Tim
         ArgumentOutOfRangeException.ThrowIfGreaterThan(lifetime, ISignInHandoffStore.MaxLifetime);
 
         string code = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        DateTime now = Now();
+        DateTime now = IdentitySql.Now(timeProvider);
 
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(
@@ -39,8 +39,8 @@ internal sealed class SqlSignInHandoffStore(SqlConnectionSource connections, Tim
         command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
         command.Parameters.Add("@method", SqlDbType.TinyInt).Value = (byte)authMethod;
         command.Parameters.Add("@binding", SqlDbType.NVarChar, 128).Value = clientBinding;
-        AddTimestamp(command, "@now", now);
-        AddTimestamp(command, "@expires", now + lifetime);
+        IdentitySql.AddTimestamp(command, "@now", now);
+        IdentitySql.AddTimestamp(command, "@expires", now + lifetime);
         await command.ExecuteNonQueryAsync(cancellationToken);
 
         return code;
@@ -64,7 +64,7 @@ internal sealed class SqlSignInHandoffStore(SqlConnectionSource connections, Tim
             connection)
         { CommandTimeout = connections.CommandTimeoutSeconds };
         command.Parameters.Add("@hash", SqlDbType.NVarChar, 88).Value = Hash(code);
-        AddTimestamp(command, "@now", Now());
+        IdentitySql.AddTimestamp(command, "@now", IdentitySql.Now(timeProvider));
 
         await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
@@ -84,22 +84,9 @@ internal sealed class SqlSignInHandoffStore(SqlConnectionSource connections, Tim
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
         await using var command = new SqlCommand("DELETE FROM sign_in_handoffs WHERE expires_at <= @now;", connection)
         { CommandTimeout = connections.CommandTimeoutSeconds };
-        AddTimestamp(command, "@now", Now());
+        IdentitySql.AddTimestamp(command, "@now", IdentitySql.Now(timeProvider));
         return await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static string Hash(string code) => Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(code)));
-
-    private DateTime Now()
-    {
-        DateTime now = timeProvider.GetUtcNow().UtcDateTime;
-        return new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
-    }
-
-    private static void AddTimestamp(SqlCommand command, string name, DateTime value)
-    {
-        SqlParameter parameter = command.Parameters.Add(name, SqlDbType.DateTime2);
-        parameter.Scale = 3;
-        parameter.Value = value;
-    }
 }

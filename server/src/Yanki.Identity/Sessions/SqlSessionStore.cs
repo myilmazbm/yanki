@@ -83,8 +83,8 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
         command.Parameters.Add("@ua", SqlDbType.NVarChar, 512).Value = (object?)userAgent ?? DBNull.Value;
         command.Parameters.Add("@method", SqlDbType.TinyInt).Value = (byte)authMethod;
         command.Parameters.Add("@active", SqlDbType.TinyInt).Value = (byte)UserState.Active;
-        AddTimestamp(command, "@now", issuedAt);
-        AddTimestamp(command, "@expires", expiresAt);
+        IdentitySql.AddTimestamp(command, "@now", issuedAt);
+        IdentitySql.AddTimestamp(command, "@expires", expiresAt);
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
@@ -116,8 +116,8 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
             connection);
         command.Parameters.Add("@hash", SqlDbType.NVarChar, 88).Value = tokenHash;
         command.Parameters.Add("@active", SqlDbType.TinyInt).Value = (byte)UserState.Active;
-        AddTimestamp(command, "@now", now);
-        AddTimestamp(command, "@issuedAfter", issuedAfter);
+        IdentitySql.AddTimestamp(command, "@now", now);
+        IdentitySql.AddTimestamp(command, "@issuedAfter", issuedAfter);
 
         await using SqlDataReader reader = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
@@ -185,8 +185,8 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
             connection);
         command.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = ids.ToString();
         command.Parameters.Add("@absolute", SqlDbType.Int).Value = checked((int)absolute.TotalSeconds);
-        AddTimestamp(command, "@now", now);
-        AddTimestamp(command, "@slide", now + sliding);
+        IdentitySql.AddTimestamp(command, "@now", now);
+        IdentitySql.AddTimestamp(command, "@slide", now + sliding);
         return await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -210,9 +210,16 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
     /// committed later than that after its timestamp would be missed by every other node.
     /// </summary>
     /// <remarks>
-    /// <para>The rows are locked first (<c>UPDLOCK, HOLDLOCK</c>), so any wait on another writer
-    /// happens before the timestamp is taken; the <c>UPDATE</c> that takes <c>SYSUTCDATETIME()</c>
-    /// then waits on nothing and the transaction commits right after it.</para>
+    /// <para>The rows (and, through <c>HOLDLOCK</c>, the key range of the predicate) are locked first
+    /// with exclusive locks (<c>XLOCK, ROWLOCK, HOLDLOCK</c>). An exclusive lock is incompatible with
+    /// shared locks as well as with update and exclusive ones, so every wait, on another writer or on a
+    /// lock-based reader (SERIALIZABLE, REPEATABLE READ, <c>READCOMMITTEDLOCK</c>), happens before the
+    /// timestamp is taken; the <c>UPDATE</c> that takes <c>SYSUTCDATETIME()</c> then waits on nothing
+    /// and the transaction commits right after it.</para>
+    /// <para>A caller must not hold locks on <c>sessions</c> rows in its own transaction when it calls
+    /// the revoker: the revocation runs on a connection of its own, so it would wait on the caller's
+    /// lock until the command timeout (a deadlock across two connections SQL Server cannot detect) and
+    /// then fail.</para>
     /// <para>The connection is opened outside any ambient <see cref="TransactionScope"/>: the
     /// revocation commits on its own, even when the caller (an admin action with its audit row, a
     /// directory sync) runs in a transaction. A caller's rollback does not undo it, and its commit
@@ -232,13 +239,13 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
         }
 
         await using SqlConnection connection = opened;
-        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted,cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
         var revoked = new List<RevokedSession>();
         await using (SqlCommand command = Command(sql, connection))
         {
             command.Transaction = transaction;
             command.Parameters.Add(keyName, SqlDbType.UniqueIdentifier).Value = key;
-            AddTimestamp(command, "@now", now);
+            IdentitySql.AddTimestamp(command, "@now", now);
             await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
@@ -254,7 +261,7 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
     private const string RevokeSessionSql =
         """
         DECLARE @locked int;
-        SELECT @locked = COUNT(*) FROM sessions WITH (UPDLOCK, HOLDLOCK)
+        SELECT @locked = COUNT(*) FROM sessions WITH (XLOCK, ROWLOCK, HOLDLOCK)
         WHERE id = @id AND revoked_at IS NULL AND expires_at > @now;
         UPDATE sessions
         SET revoked_at = SYSUTCDATETIME()
@@ -266,7 +273,7 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
     private const string RevokeUserSql =
         """
         DECLARE @locked int;
-        SELECT @locked = COUNT(*) FROM sessions WITH (UPDLOCK, HOLDLOCK)
+        SELECT @locked = COUNT(*) FROM sessions WITH (XLOCK, ROWLOCK, HOLDLOCK)
         WHERE user_id = @user AND revoked_at IS NULL AND expires_at > @now;
         UPDATE sessions
         SET revoked_at = SYSUTCDATETIME()
@@ -299,8 +306,8 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
         from.Scale = 3;
         from.Value = revokedAfter is { } value ? value : DBNull.Value;
         command.Parameters.Add("@overlapMs", SqlDbType.Int).Value = checked((int)overlap.TotalMilliseconds);
-        AddTimestamp(command, "@expiredAfter", expiredAfter);
-        AddTimestamp(command, "@now", now);
+        IdentitySql.AddTimestamp(command, "@expiredAfter", expiredAfter);
+        IdentitySql.AddTimestamp(command, "@now", now);
 
         var revoked = new List<RevokedSession>();
         var expired = new List<Guid>();
@@ -362,7 +369,7 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
             {
                 await using SqlCommand command = Command(sql, connection);
                 command.Parameters.Add("@batch", SqlDbType.Int).Value = SweepBatchSize;
-                AddTimestamp(command, "@cutoff", cutoff);
+                IdentitySql.AddTimestamp(command, "@cutoff", cutoff);
                 int deleted = await command.ExecuteNonQueryAsync(cancellationToken);
                 total += deleted;
                 if (deleted < SweepBatchSize)
@@ -385,18 +392,4 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
         new(sql, connection) { CommandTimeout = connections.CommandTimeoutSeconds };
 
     private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
-
-    private static void AddTimestamp(SqlCommand command, string name, DateTime value)
-    {
-        SqlParameter parameter = command.Parameters.Add(name, SqlDbType.DateTime2);
-        parameter.Scale = 3;
-        parameter.Value = value;
-    }
-
-    /// <summary>Truncates to the millisecond, the precision of every <c>datetime2(3)</c> column.</summary>
-    internal static DateTime Truncate(DateTimeOffset value)
-    {
-        long ticks = value.UtcTicks;
-        return new DateTime(ticks - (ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
-    }
 }

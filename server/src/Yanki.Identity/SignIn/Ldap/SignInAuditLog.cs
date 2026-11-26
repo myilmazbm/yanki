@@ -121,7 +121,7 @@ internal sealed class SqlSignInAuditLog(SqlConnectionSource connections, TimePro
             connection)
         { CommandTimeout = connections.CommandTimeoutSeconds };
         command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = entry.Id ?? NewId();
-        AddTimestamp(command, "@at", Now());
+        IdentitySql.AddTimestamp(command, "@at", IdentitySql.Now(timeProvider));
         command.Parameters.Add("@ip", SqlDbType.NVarChar, 45).Value = (object?)SignInClient.Format(entry.ClientAddress) ?? DBNull.Value;
         AddColumns(command, entry);
         await command.ExecuteNonQueryAsync(cancellationToken);
@@ -175,7 +175,7 @@ internal sealed class SqlSignInAuditLog(SqlConnectionSource connections, TimePro
         command.Parameters.Add("@key", SqlDbType.NVarChar, 128).Value = nameKey;
         command.Parameters.Add("@succeeded", SqlDbType.NVarChar, 64).Value = SignInAuditActions.LdapSucceeded;
         command.Parameters.Add("@failed", SqlDbType.NVarChar, 64).Value = SignInAuditActions.LdapFailed;
-        AddTimestamp(command, "@since", Now() - window);
+        IdentitySql.AddTimestamp(command, "@since", IdentitySql.Now(timeProvider) - window);
 
         await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
@@ -240,12 +240,6 @@ internal sealed class SqlSignInAuditLog(SqlConnectionSource connections, TimePro
         _ => "unknown",
     };
 
-    private DateTime Now()
-    {
-        DateTime now = timeProvider.GetUtcNow().UtcDateTime;
-        return new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
-    }
-
     private static void AddColumns(SqlCommand command, SignInAuditEntry entry)
     {
         command.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = (object?)entry.UserId ?? DBNull.Value;
@@ -253,12 +247,5 @@ internal sealed class SqlSignInAuditLog(SqlConnectionSource connections, TimePro
         command.Parameters.Add("@targetType", SqlDbType.NVarChar, 64).Value = (object?)entry.TargetType ?? DBNull.Value;
         command.Parameters.Add("@targetId", SqlDbType.NVarChar, 128).Value = (object?)entry.TargetId ?? DBNull.Value;
         command.Parameters.Add("@data", SqlDbType.NVarChar, -1).Value = Data(entry);
-    }
-
-    private static void AddTimestamp(SqlCommand command, string name, DateTime value)
-    {
-        SqlParameter parameter = command.Parameters.Add(name, SqlDbType.DateTime2);
-        parameter.Scale = 3;
-        parameter.Value = value;
     }
 }

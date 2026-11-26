@@ -13,6 +13,7 @@ using Yanki.Core.Domain;
 using Yanki.Core.Identity;
 using Yanki.Core.Sessions;
 using Yanki.Identity.Handoff;
+using Yanki.Identity.Sessions;
 
 namespace Yanki.Identity.SignIn.Oidc;
 
@@ -51,11 +52,46 @@ internal static class OidcEndpoints
 
     public static RouteGroupBuilder Map(RouteGroupBuilder group)
     {
-        RouteGroupBuilder oidc = group.MapGroup("/oidc").ExcludeFromDescription();
-        oidc.MapGet("/sources", ListSourcesAsync);
-        oidc.MapGet("/{sourceId:guid}/start", StartAsync);
-        oidc.MapGet("/callback", CallbackAsync);
-        oidc.MapPost("/redeem", RedeemAsync);
+        RouteGroupBuilder oidc = group.MapGroup("/oidc").WithTags("auth");
+        oidc.MapGet("/sources", ListSourcesAsync)
+            .WithName("OidcListSources")
+            .WithSummary("Lists the enabled OIDC sign-in sources (id and name) for a sign-in page.")
+            .Produces<OidcSourceSummary[]>()
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+        oidc.MapGet("/{sourceId:guid}/start", StartAsync)
+            .WithName("OidcStart")
+            .WithSummary("Starts an OIDC sign-in and redirects the browser to the identity provider.")
+            .WithDescription(
+                "A browser may add a local return_path. A native client adds redirect_uri (exactly one of the configured " +
+                "native redirect URIs), code_challenge with code_challenge_method=S256 and optionally its own state.")
+            .Produces(StatusCodes.Status302Found)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
+            .ProducesProblem(StatusCodes.Status502BadGateway)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+        oidc.MapGet("/callback", CallbackAsync)
+            .WithName("OidcCallback")
+            .WithSummary("The redirect URI registered at the identity provider; not called by clients directly.")
+            .WithDescription(
+                "A browser ends with the session cookie and a 303 to its return path; a native client is redirected " +
+                "to its redirect URI with a one-time hand-over code, or with error=access_denied.")
+            .Produces(StatusCodes.Status302Found)
+            .Produces(StatusCodes.Status303SeeOther)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+        oidc.MapPost("/redeem", RedeemAsync)
+            .WithName("OidcRedeem")
+            .WithSummary("Exchanges a native client's one-time hand-over code and its PKCE verifier for a session.")
+            .WithDescription(
+                "Send X-Yanki-Session-Delivery: bearer to receive the token in the body; without it the token is set " +
+                "as the session cookie only.")
+            .Produces<SignInResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
         return oidc;
     }
 
@@ -201,7 +237,7 @@ internal static class OidcEndpoints
             // Not ours: nothing in the request can be trusted, so the entry names no source.
             OidcLog.Refused(logger, null, OidcFailure.InvalidState, null);
             await store.AuditAsync(
-                OidcSourceStore.SignInAuditAction, null, null, null, "refused:" + OidcFailure.InvalidState,
+                OidcSourceStore.SignInAuditAction, null, null, "refused:" + OidcFailure.InvalidState,
                 context.Connection.RemoteIpAddress, cancellationToken);
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: SignInFailed);
         }
@@ -265,7 +301,7 @@ internal static class OidcEndpoints
                 string handoff = await handoffs.CreateAsync(
                     user.UserId, SessionAuthMethod.Oidc, state.NativeChallenge!, options.Value.HandoffLifetime, cancellationToken);
                 await store.AuditAsync(
-                    OidcSourceStore.SignInAuditAction, state.SourceId, user.UserId, user.DisplayName, "success",
+                    OidcSourceStore.SignInAuditAction, state.SourceId, user.UserId, "success",
                     context.Connection.RemoteIpAddress, cancellationToken);
                 OidcLog.Succeeded(logger, user.UserId, state.SourceId, native: true);
                 return new SilentRedirectResult(NativeRedirect(state, "code", handoff));
@@ -281,16 +317,27 @@ internal static class OidcEndpoints
                 signedIn.UserId,
                 logger,
                 (cookieSet, ct) => store.AuditAsync(
-                    OidcSourceStore.SignInAuditAction, sourceId, signedIn.UserId, cookieSet ? signedIn.DisplayName : null,
+                    OidcSourceStore.SignInAuditAction, sourceId, signedIn.UserId,
                     cookieSet ? "success" : "refused:CookieNotSet", context.Connection.RemoteIpAddress, ct),
                 () => OidcLog.Succeeded(logger, signedIn.UserId, sourceId, native: false));
         }
         catch (OidcSignInException ex)
         {
             OidcLog.Refused(logger, state.SourceId, ex.Failure, ex.Detail);
-            await store.AuditAsync(
-                OidcSourceStore.SignInAuditAction, state.SourceId, user?.UserId, null, "refused:" + ex.Failure,
-                context.Connection.RemoteIpAddress, cancellationToken);
+
+            // Best effort, like every audit write after the state was spent: a failed write must not turn
+            // the refusal into a 500 that leaves a native client's system browser stranded (oidc-2).
+            try
+            {
+                await store.AuditAsync(
+                    OidcSourceStore.SignInAuditAction, state.SourceId, user?.UserId, "refused:" + ex.Failure,
+                    context.Connection.RemoteIpAddress, cancellationToken);
+            }
+            catch (Exception auditEx) when (!cancellationToken.IsCancellationRequested)
+            {
+                OidcLog.AuditFailed(logger, OidcSourceStore.SignInAuditAction, auditEx.GetType().Name);
+            }
+
             return Refused(state);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -302,7 +349,7 @@ internal static class OidcEndpoints
             try
             {
                 await store.AuditAsync(
-                    OidcSourceStore.SignInAuditAction, state.SourceId, user?.UserId, null, "error:" + type,
+                    OidcSourceStore.SignInAuditAction, state.SourceId, user?.UserId, "error:" + type,
                     context.Connection.RemoteIpAddress, cancellationToken);
             }
             catch (Exception auditEx) when (!cancellationToken.IsCancellationRequested)
@@ -345,7 +392,7 @@ internal static class OidcEndpoints
         {
             OidcLog.RedeemRefused(logger, "malformed request");
             await store.AuditAsync(
-                OidcSourceStore.RedeemAuditAction, null, null, null, "refused:MalformedRequest",
+                OidcSourceStore.RedeemAuditAction, null, null, "refused:MalformedRequest",
                 context.Connection.RemoteIpAddress, cancellationToken);
             return InvalidGrant();
         }
@@ -355,7 +402,7 @@ internal static class OidcEndpoints
         {
             OidcLog.RedeemRefused(logger, "unknown, expired, used or bound to another client");
             await store.AuditAsync(
-                OidcSourceStore.RedeemAuditAction, null, null, null, "refused:InvalidCode",
+                OidcSourceStore.RedeemAuditAction, null, null, "refused:InvalidCode",
                 context.Connection.RemoteIpAddress, cancellationToken);
             return InvalidGrant();
         }
@@ -371,14 +418,14 @@ internal static class OidcEndpoints
         {
             OidcLog.RedeemRefused(logger, "user not active");
             await store.AuditAsync(
-                OidcSourceStore.RedeemAuditAction, user?.IdentitySourceId, redemption.UserId, null,
+                OidcSourceStore.RedeemAuditAction, user?.IdentitySourceId, redemption.UserId,
                 user is null ? "refused:UnknownUser" : "refused:InactiveUser",
                 context.Connection.RemoteIpAddress, cancellationToken);
             return InvalidGrant();
         }
 
         await store.AuditAsync(
-            OidcSourceStore.RedeemAuditAction, user.IdentitySourceId, user.UserId, user.DisplayName, "success",
+            OidcSourceStore.RedeemAuditAction, user.IdentitySourceId, user.UserId, "success",
             context.Connection.RemoteIpAddress, cancellationToken);
         OidcLog.Redeemed(logger, user.UserId);
         return await completer.CompleteAsync(context, user, redemption.AuthMethod, cancellationToken);
@@ -507,7 +554,9 @@ internal static class OidcEndpoints
             response.Headers.ContentLength = default;
             if (cookieSet && response.StatusCode is >= 200 and < 300)
             {
-                await audit(true, httpContext.RequestAborted);
+                // The session exists and its cookie is set: a failed audit write must not throw it away
+                // (UseExceptionHandler would clear Set-Cookie and answer 500, orphaning the session).
+                await AuditBestEffortAsync(true, httpContext.RequestAborted);
                 succeeded();
                 response.StatusCode = StatusCodes.Status303SeeOther;
                 response.Headers.Location = location;
@@ -515,11 +564,23 @@ internal static class OidcEndpoints
             }
 
             OidcLog.CookieNotSet(logger, userId);
-            await audit(false, httpContext.RequestAborted);
+            await AuditBestEffortAsync(false, httpContext.RequestAborted);
             response.Headers.SetCookie = response.Headers.SetCookie
                 .Where(static header => header is not null && !header.StartsWith(SessionCookie.Name + "=", StringComparison.Ordinal))
                 .ToArray();
             response.StatusCode = StatusCodes.Status500InternalServerError;
+        }
+
+        private async Task AuditBestEffortAsync(bool cookieSet, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await audit(cookieSet, cancellationToken);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                OidcLog.AuditFailed(logger, OidcSourceStore.SignInAuditAction, ex.GetType().Name);
+            }
         }
     }
 }

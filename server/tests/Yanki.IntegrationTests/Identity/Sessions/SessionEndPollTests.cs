@@ -172,7 +172,18 @@ public sealed class SessionEndPollTests(YankiDatabaseFixture fixture) : IClassFi
     }
 
     [RequiresSqlServerFact]
-    public async Task A_revocation_that_waits_on_a_row_lock_still_reaches_the_other_nodes()
+    public Task A_revocation_that_waits_on_a_row_lock_still_reaches_the_other_nodes() =>
+        // Another writer holds the session row (a touch batch, a sweep, an admin transaction).
+        RevocationWaitingOnALockReachesTheOtherNodeAsync("lock-wait-", "UPDATE sessions SET user_agent = user_agent WHERE id = @id;");
+
+    [RequiresSqlServerFact]
+    public Task A_revocation_that_waits_on_a_reader_holding_a_shared_lock_still_reaches_the_other_nodes() =>
+        // A lock-based reader (SERIALIZABLE, HOLDLOCK, a default TransactionScope) holds an S lock on the
+        // row. An update lock is compatible with it, so with UPDLOCK the wait moved into the UPDATE, after
+        // its timestamp, and the other node missed the revocation (review finding m1-sessions R1).
+        RevocationWaitingOnALockReachesTheOtherNodeAsync("shared-lock-", "SELECT COUNT(*) FROM sessions WITH (HOLDLOCK) WHERE id = @id;");
+
+    private async Task RevocationWaitingOnALockReachesTheOtherNodeAsync(string prefix, string holdSql)
     {
         CancellationToken ct = CancellationToken.None;
         var revoking = new SessionParts(fixture.ConnectionString);
@@ -181,14 +192,13 @@ public sealed class SessionEndPollTests(YankiDatabaseFixture fixture) : IClassFi
             o.EndPollIntervalMs = 50;
             o.EndPollOverlapMs = 500;
         });
-        Guid userId = (await fixture.CreateUsersAsync(1, "lock-wait-", ct))[0];
+        Guid userId = (await fixture.CreateUsersAsync(1, prefix, ct))[0];
         IssuedSession session = await revoking.IssueAsync(userId, ct);
         await other.Poller.PollOnceAsync(ct);
 
-        // Another writer holds the session row (a touch batch, a sweep, an admin transaction).
         await using SqlConnection blocker = await fixture.OpenAsync(ct);
         await using SqlTransaction transaction = (SqlTransaction)await blocker.BeginTransactionAsync(ct);
-        await using (var hold = new SqlCommand("UPDATE sessions SET user_agent = user_agent WHERE id = @id;", blocker, transaction))
+        await using (var hold = new SqlCommand(holdSql, blocker, transaction))
         {
             hold.Parameters.AddWithValue("@id", session.SessionId);
             await hold.ExecuteNonQueryAsync(ct);
@@ -203,7 +213,7 @@ public sealed class SessionEndPollTests(YankiDatabaseFixture fixture) : IClassFi
             await other.Poller.PollOnceAsync(ct);
         }
 
-        Assert.False(revoke.IsCompleted, "The revocation should be waiting for the row lock.");
+        Assert.False(revoke.IsCompleted, "The revocation should be waiting for the lock.");
         await transaction.RollbackAsync(ct);
         Assert.True(await revoke);
 

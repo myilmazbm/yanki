@@ -25,6 +25,423 @@
         }
       }
     },
+    "/api/v1/auth/signout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Revokes the current session and clears the session cookie.",
+        "operationId": "SignOut",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/session": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Returns the current session.",
+        "operationId": "GetSession",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentSessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/negotiate": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Signs in with Windows integrated authentication (Kerberos; NTLM only when configured). HTTP/1.1 only.",
+        "description": "Send X-Yanki-Session-Delivery: bearer to receive the token in the body; without it the token is set as the session cookie only. The 401 carries the Negotiate challenge.",
+        "operationId": "SignInNegotiate",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "505": {
+            "description": "HTTP Version Not Supported"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/ldap": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Signs in with a user principal name and password (LDAP bind against the user's identity source).",
+        "description": "Send X-Yanki-Session-Delivery: bearer to receive the token in the body; without it the token is set as the session cookie only. Every credential failure has the same 401 answer.",
+        "operationId": "SignInLdap",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LdapSignInRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/oidc/sources": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Lists the enabled OIDC sign-in sources (id and name) for a sign-in page.",
+        "operationId": "OidcListSources",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OidcSourceSummary"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/oidc/{sourceId}/start": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Starts an OIDC sign-in and redirects the browser to the identity provider.",
+        "description": "A browser may add a local return_path. A native client adds redirect_uri (exactly one of the configured native redirect URIs), code_challenge with code_challenge_method=S256 and optionally its own state.",
+        "operationId": "OidcStart",
+        "parameters": [
+          {
+            "name": "sourceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Found"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/oidc/callback": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "The redirect URI registered at the identity provider; not called by clients directly.",
+        "description": "A browser ends with the session cookie and a 303 to its return path; a native client is redirected to its redirect URI with a one-time hand-over code, or with error=access_denied.",
+        "operationId": "OidcCallback",
+        "responses": {
+          "302": {
+            "description": "Found"
+          },
+          "303": {
+            "description": "See Other"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/oidc/redeem": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Exchanges a native client's one-time hand-over code and its PKCE verifier for a session.",
+        "description": "Send X-Yanki-Session-Delivery: bearer to receive the token in the body; without it the token is set as the session cookie only.",
+        "operationId": "OidcRedeem",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OidcRedeemRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/identity-sources": {
       "get": {
         "tags": [
@@ -622,6 +1039,41 @@
         },
         "description": "Body of `POST /api/v1/admin/identity-sources`."
       },
+      "CurrentSessionResponse": {
+        "required": [
+          "sessionId",
+          "userId",
+          "homeDomain",
+          "displayName",
+          "isOrgAdmin"
+        ],
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "The session (not the WebSocket connection id).",
+            "format": "uuid"
+          },
+          "userId": {
+            "type": "string",
+            "description": "The signed-in user.",
+            "format": "uuid"
+          },
+          "homeDomain": {
+            "type": "string",
+            "description": "Federation domain of the user."
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Display name of the user."
+          },
+          "isOrgAdmin": {
+            "type": "boolean",
+            "description": "Whether the user holds org_admin."
+          }
+        },
+        "description": "The current session as the client sees it."
+      },
       "HttpValidationProblemDetails": {
         "type": "object",
         "properties": {
@@ -738,6 +1190,63 @@
         "description": "An identity source as the admin API shows it. Secrets are never included."
       },
       "JsonElement": {},
+      "LdapSignInRequest": {
+        "type": "object",
+        "properties": {
+          "userName": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "User principal name, `user@suffix`; the suffix selects the configured identity source."
+          },
+          "password": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The directory password. Never logged, stored or echoed."
+          }
+        },
+        "description": "Body of `POST /api/v1/auth/ldap` (`application/json` only). Any other member is ignored."
+      },
+      "OidcRedeemRequest": {
+        "required": [
+          "code",
+          "codeVerifier"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "codeVerifier": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "OidcSourceSummary": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "PingResponse": {
         "required": [
           "version",
@@ -904,6 +1413,45 @@
         },
         "description": "Response of `DELETE /api/v1/admin/users/{userId}/sessions`."
       },
+      "SignInResponse": {
+        "required": [
+          "sessionId",
+          "userId",
+          "expiresAt",
+          "absoluteExpiresAt"
+        ],
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "The new session.",
+            "format": "uuid"
+          },
+          "userId": {
+            "type": "string",
+            "description": "The signed-in user.",
+            "format": "uuid"
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "Sliding expiry.",
+            "format": "date-time"
+          },
+          "absoluteExpiresAt": {
+            "type": "string",
+            "description": "Expiry no use can extend.",
+            "format": "date-time"
+          },
+          "token": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The Bearer token; present only when the client sent `X-Yanki-Session-Delivery: bearer`, absent otherwise."
+          }
+        },
+        "description": "Body of a successful sign-in."
+      },
       "SyncRequestedResponse": {
         "required": [
           "jobId"
@@ -946,6 +1494,9 @@
   "tags": [
     {
       "name": "yanki"
+    },
+    {
+      "name": "auth"
     },
     {
       "name": "admin"

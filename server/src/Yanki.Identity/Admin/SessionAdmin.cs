@@ -44,7 +44,7 @@ internal sealed partial class SessionAdmin(
         { CommandTimeout = connections.CommandTimeoutSeconds };
         command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
         command.Parameters.Add("@limit", SqlDbType.Int).Value = options.Value.SessionListLimit;
-        AdminSql.AddTimestamp(command, "@now", AdminSql.Now(timeProvider));
+        IdentitySql.AddTimestamp(command, "@now", IdentitySql.Now(timeProvider));
 
         await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken) || reader.GetInt32(0) == 0)
@@ -86,12 +86,8 @@ internal sealed partial class SessionAdmin(
         bool revoked = await revoker.RevokeSessionAsync(sessionId, SessionRevocationReason.Administrator, cancellationToken);
         if (revoked)
         {
-            await AuditAsync(actor, AdminAudit.SessionRevoke, AdminAudit.TargetSession, sessionId, new { userId });
-        }
-
-        if (revoked)
-        {
             LogSessionRevoked(logger, sessionId, userId.Value, actor.UserId);
+            await AuditAsync(actor, AdminAudit.SessionRevoke, AdminAudit.TargetSession, sessionId, new { userId });
         }
 
         return revoked;
@@ -108,12 +104,8 @@ internal sealed partial class SessionAdmin(
         int revoked = await revoker.RevokeUserSessionsAsync(userId, SessionRevocationReason.Administrator, cancellationToken);
         if (revoked > 0)
         {
-            await AuditAsync(actor, AdminAudit.UserSessionsRevoke, AdminAudit.TargetUser, userId, new { revoked });
-        }
-
-        if (revoked > 0)
-        {
             LogUserSessionsRevoked(logger, revoked, userId, actor.UserId);
+            await AuditAsync(actor, AdminAudit.UserSessionsRevoke, AdminAudit.TargetUser, userId, new { revoked });
         }
 
         return revoked;
@@ -132,8 +124,8 @@ internal sealed partial class SessionAdmin(
             return null;
         }
 
-        await AuditAsync(actor, AdminAudit.IdentitySourceSync, AdminAudit.TargetIdentitySource, identitySourceId, new { jobId });
         LogSyncRequested(logger, identitySourceId, jobId, actor.UserId);
+        await AuditAsync(actor, AdminAudit.IdentitySourceSync, AdminAudit.TargetIdentitySource, identitySourceId, new { jobId });
         return jobId;
     }
 
@@ -145,7 +137,11 @@ internal sealed partial class SessionAdmin(
         return await command.ExecuteScalarAsync(cancellationToken) is Guid value ? value : null;
     }
 
-    // The change is already made: the row is written even when the request is cancelled.
+    // The change is already made and logged with its ids (the Information line above each call): the
+    // row is written even when the request is cancelled. Whatever the write fails with, the failure is
+    // logged at Error with the action and the ids before it propagates
+    // (the request answers 500), so a change without its audit row is never silent (docs/admin-api.md,
+    // "Plandan sapma").
     private async Task AuditAsync(AdminActor actor, string action, string targetType, Guid targetId, object data)
     {
         try
@@ -155,7 +151,7 @@ internal sealed partial class SessionAdmin(
                 connection,
                 transaction: null,
                 connections.CommandTimeoutSeconds,
-                AdminSql.Now(timeProvider),
+                IdentitySql.Now(timeProvider),
                 actor,
                 action,
                 targetType,
@@ -163,22 +159,22 @@ internal sealed partial class SessionAdmin(
                 data,
                 CancellationToken.None);
         }
-        catch (Exception ex) when (ex is SqlException or InvalidOperationException or TimeoutException)
+        catch (Exception ex)
         {
             LogAuditFailed(logger, ex, action, targetType, targetId, actor.UserId);
             throw;
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Audit row {Action} for {TargetType} {TargetId} by administrator {ActorId} could not be written after the change was made.")]
+    [LoggerMessage(EventId = 2503, Level = LogLevel.Error, Message = "Audit row {Action} for {TargetType} {TargetId} by administrator {ActorId} could not be written after the change was made.")]
     private static partial void LogAuditFailed(ILogger logger, Exception exception, string action, string targetType, Guid targetId, Guid? actorId);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Session {SessionId} of user {UserId} revoked by administrator {ActorId}.")]
+    [LoggerMessage(EventId = 2504, Level = LogLevel.Information, Message = "Session {SessionId} of user {UserId} revoked by administrator {ActorId}.")]
     private static partial void LogSessionRevoked(ILogger logger, Guid sessionId, Guid userId, Guid? actorId);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "{Count} session(s) of user {UserId} revoked by administrator {ActorId}.")]
+    [LoggerMessage(EventId = 2505, Level = LogLevel.Information, Message = "{Count} session(s) of user {UserId} revoked by administrator {ActorId}.")]
     private static partial void LogUserSessionsRevoked(ILogger logger, int count, Guid userId, Guid? actorId);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Directory sync of identity source {SourceId} requested as job {JobId} by administrator {ActorId}.")]
+    [LoggerMessage(EventId = 2506, Level = LogLevel.Information, Message = "Directory sync of identity source {SourceId} requested as job {JobId} by administrator {ActorId}.")]
     private static partial void LogSyncRequested(ILogger logger, Guid sourceId, Guid jobId, Guid? actorId);
 }
