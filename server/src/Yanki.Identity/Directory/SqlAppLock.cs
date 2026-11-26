@@ -21,6 +21,24 @@ internal static class SqlAppLock
     public static Task<bool> TryAcquireTransactionLockAsync(SqlConnection connection, SqlTransaction transaction, string resource, TimeSpan timeout, CancellationToken cancellationToken) =>
         AcquireAsync(connection, transaction, resource, "Transaction", timeout, cancellationToken);
 
+    /// <summary>
+    /// Releases a session lock. Needed because a pooled connection is not really closed: without this
+    /// the lock would live on in the pool until the physical connection is reset or reused.
+    /// </summary>
+    public static async Task ReleaseSessionLockAsync(SqlConnection connection, string resource)
+    {
+        if (connection.State != ConnectionState.Open)
+        {
+            return;
+        }
+
+        await using var command = new SqlCommand("sp_releaseapplock", connection) { CommandType = CommandType.StoredProcedure };
+        command.Parameters.Add("@Resource", SqlDbType.NVarChar, 255).Value = resource.Length <= 255 ? resource : resource[..255];
+        command.Parameters.Add("@LockOwner", SqlDbType.NVarChar, 32).Value = "Session";
+        command.Parameters.Add("@Result", SqlDbType.Int).Direction = ParameterDirection.ReturnValue;
+        await command.ExecuteNonQueryAsync(CancellationToken.None);
+    }
+
     private static async Task<bool> AcquireAsync(
         SqlConnection connection,
         SqlTransaction? transaction,

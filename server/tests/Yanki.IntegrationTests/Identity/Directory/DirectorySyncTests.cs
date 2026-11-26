@@ -245,6 +245,11 @@ public sealed class DirectorySyncTests(YankiDatabaseFixture fixture) : IClassFix
 
         Assert.Equal(SyncRunOutcome.Skipped, await harness.Syncer.RunAsync(source, Ct));
         Assert.Empty(harness.Directory.Connections);
+
+        // Once released, this node syncs, and gives the lock back even though its connection returns to the pool.
+        await SqlAppLock.ReleaseSessionLockAsync(other, DirectoryStore.SyncLockResource(source));
+        Assert.Equal(SyncRunOutcome.Completed, await harness.Syncer.RunAsync(source, Ct));
+        Assert.True(await SqlAppLock.TryAcquireSessionLockAsync(other, DirectoryStore.SyncLockResource(source), TimeSpan.Zero, Ct));
     }
 
     [RequiresSqlServerFact]

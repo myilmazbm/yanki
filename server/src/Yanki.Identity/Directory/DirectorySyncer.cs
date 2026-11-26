@@ -53,13 +53,34 @@ internal sealed partial class DirectorySyncer(
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         CancellationToken ct = linked.Token;
 
+        string resource = DirectoryStore.SyncLockResource(sourceId);
         await using SqlConnection lockConnection = await store.OpenAsync(ct);
-        if (!await SqlAppLock.TryAcquireSessionLockAsync(lockConnection, DirectoryStore.SyncLockResource(sourceId), TimeSpan.Zero, ct))
+        if (!await SqlAppLock.TryAcquireSessionLockAsync(lockConnection, resource, TimeSpan.Zero, ct))
         {
             LogSkipped(logger, sourceId);
             return SyncRunOutcome.Skipped;
         }
 
+        try
+        {
+            return await RunLockedAsync(sourceId, ct);
+        }
+        finally
+        {
+            try
+            {
+                await SqlAppLock.ReleaseSessionLockAsync(lockConnection, resource);
+            }
+            catch (SqlException ex)
+            {
+                // Released anyway when the physical connection is reset or closed.
+                LogReleaseFailed(logger, ex, sourceId);
+            }
+        }
+    }
+
+    private async Task<SyncRunOutcome> RunLockedAsync(Guid sourceId, CancellationToken ct)
+    {
         DirectorySource? source = await store.GetSourceAsync(sourceId, ct);
         if (source is not { Kind: IdentitySourceKind.ActiveDirectory, Enabled: true })
         {
@@ -149,6 +170,9 @@ internal sealed partial class DirectorySyncer(
         Level = LogLevel.Information,
         Message = "Directory sync of source {SourceId}: {Seen} seen, {Created} created, {Updated} updated, {Disabled} disabled, {Errors} errors in {ElapsedMs} ms.")]
     private static partial void LogCompleted(ILogger logger, Guid sourceId, int seen, int created, int updated, int disabled, int errors, long elapsedMs);
+
+    [LoggerMessage(EventId = 4107, Level = LogLevel.Warning, Message = "Directory sync of source {SourceId}: releasing the leader lock failed.")]
+    private static partial void LogReleaseFailed(ILogger logger, Exception exception, Guid sourceId);
 
     [LoggerMessage(EventId = 4106, Level = LogLevel.Information, Message = "Directory sync of source {SourceId}: revoked {Revoked} session(s) of disabled users.")]
     private static partial void LogRevoked(ILogger logger, Guid sourceId, int revoked);
