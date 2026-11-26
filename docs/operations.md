@@ -735,3 +735,124 @@ if ($p.ExitCode -ne 0) { throw "msiexec /x exited with $($p.ExitCode); see unins
 ```
 
 Hiçbir durumda SQL veritabanı ve dosya payı silinmez; onlar elle kaldırılır.
+
+---
+
+## 11. Kimlik kurulumu (M1)
+
+Bir düğümde kimliğin çalışması için gerekenler, kurulum sırasıyla. Modülün ayrıntısı `docs/identity.md` ve
+`docs/identity-*.md`'dedir; burada yalnız işletim adımları ve laboratuvarda ölçülenler durur.
+
+### 11.1 Servis kimliği ve SPN
+
+- Üretim: servis gMSA ile çalışır ve `HTTP/<ad>` SPN'i yalnız gMSA'dadır (bölüm 2). İstemciler düğüme **o adla**
+  bağlanır; yük dengeleyicinin adı SPN'in adıdır.
+- Laboratuvar: LocalSystem veya NetworkService ile çalışan düğümde bilet bilgisayar hesabına kesilir; etki alanının
+  `HOST/<fqdn>` SPN'i `HTTP/<fqdn>`'i de karşılar, ek SPN gerekmez (laboratuvarda ölçüldü: bilgisayar hesabının
+  mevcut SPN'leriyle Kerberos girişi 200, olay 2411 `Kerberos`).
+- **NTLM'e düşen istekler (K5, varsayılan ret, 403 + olay 2412):** IP adresiyle veya `localhost` ile gelen istek
+  (SPN yok) ve **düğümün kendi üzerinden, oturumun varsayılan kimliğiyle** yapılan istek. Windows yerel makineye giden
+  varsayılan kimlik bilgisini Kerberos yerine NTLM döngüsüyle doğrular; laboratuvarda düğümün kendisinden
+  `-UseDefaultCredentials` ile yapılan giriş NTLM'e düştü, aynı hesabın açık kimlik bilgisiyle (`-Credential`) yapılan
+  girişi Kerberos oldu. Kerberos'u varsayılan kimlikle sınamak için istek **başka bir etki alanı üyesinden** gelmelidir.
+- NTLM'e açıkça izin: `Yanki:Identity:Negotiate:AllowNtlm=true` (laboratuvarda sınandı: IP ile giriş 200,
+  `authMethod` `ntlm`). Yalnız geri dönüş için; NTLM bir parola denemesidir (`docs/identity-signin.md`).
+
+### 11.2 HTTPS
+
+LDAP formu düz HTTP'yi reddeder (`403 https_required`); tek istisna `Yanki:Server:AllowInsecureHttp=true` olan
+laboratuvar düğümüdür. Sertifika bölüm 3'teki gibi `LocalMachine\My`'den okunur; SAN'lar istemcilerin kullandığı her adı
+(ve IP ile bağlanılacaksa adresi) taşır. Laboratuvar kabulü kendinden imzalı bir sertifikayla yapıldı; sürücü onu
+parmak iziyle sabitler, probe `--ca-file` ile güvenir; hiçbir makinenin güven deposuna sertifika eklenmez.
+
+### 11.3 Active Directory kimlik kaynağı
+
+Kaynak `identity_sources` satırıdır; yapılandırması `docs/identity-directory.md` "Kaynak yapılandırması"ndadır. Bir
+org_admin varken admin API ile eklenir:
+
+```powershell
+$body = @{
+    kind = 'active-directory'; name = 'corp'; homeDomain = 'corp.example'; enabled = $true
+    config = @{
+        domain = 'corp.example'; servers = @('dc1.corp.example'); transport = 'ldaps'
+        baseDn = 'DC=corp,DC=example'; upnSuffixes = @('corp.example')
+        adminGroupDn = 'CN=Yanki Admins,OU=Groups,DC=corp,DC=example'
+    }
+} | ConvertTo-Json -Depth 5
+Invoke-RestMethod -Method Post -Uri https://yanki.corp/api/v1/admin/identity-sources `
+    -Headers @{ Authorization = "Bearer $token" } -ContentType application/json -Body $body
+```
+
+- `transport = 'ldaps'` için DC'nin LDAPS sertifikası düğümün güven deposunca doğrulanmalıdır; yoksa
+  `transport = 'negotiate'` (389, imzalı + şifreli bind) kullanılır. Düz LDAP seçeneği yoktur.
+- Sync servis kimliğiyle (gMSA; laboratuvarda bilgisayar hesabı) bağlanır; hesabın `baseDn` altını okuyabilmesi yeter.
+- **İlk kaynak (açık nokta).** Admin API bir org_admin ister, org_admin bir Yankı kullanıcısıdır, kullanıcı da bir
+  kaynaktan gelir: bugün ilk kaynağı oluşturan bir ürün yolu (CLI) **yoktur**. Laboratuvarda ilk kaynak doğrudan SQL ile
+  eklendi (testlerin yaptığı gibi, `INSERT INTO identity_sources (id, kind, name, home_domain, config, enabled,
+  created_at, updated_at) VALUES (NEWID(), 1, N'corp', N'corp.example', N'<config JSON>', 1, SYSUTCDATETIME(),
+  SYSUTCDATETIME())`; `config` sırsız olmalıdır, çünkü sır yalnız admin API'de korunur). Bir `yanki identity-source add`
+  komutu gelene kadar ilk kurulum budur.
+
+### 11.4 Admin grubu ve acil durum yetkisi
+
+- `adminGroupDn` grubunun (iç içe gruplar dahil) üyeleri her sync'te ve her girişte `org_admin` olur; gruptan çıkan
+  kullanıcı bir sonraki sync'ten sonra admin uçlarında 403 alır (laboratuvarda ölçüldü: çıkarma + sync → 403;
+  `globalCatalog: true` ise grup evrensel olmalıdır).
+- Acil durum: yükseltilmiş yerel yönetici olarak `yanki admin grant <upn> --data-dir <DataDir>`; kullanıcı en az bir kez
+  sync edilmiş veya giriş yapmış olmalıdır. Kaldırma `yanki admin revoke <upn>`. Her ikisi `audit_logs`'a SID ile yazar.
+
+### 11.5 Anahtar halkası tanımlayıcısı
+
+`Yanki:Identity:KeyRing:ProtectionDescriptor` (`docs/identity.md` "Sırlar ve anahtar halkası"):
+
+- Birden çok makinede: `SID=<düğüm bilgisayar hesaplarının (veya gMSA'nın) grubu>`. Etki alanında bir **KDS kök anahtarı**
+  gerekir (`Add-KdsRootKey`; gMSA için zaten gerekir). Var olup olmadığı salt okunur görülebilir:
+  `CN=Master Root Keys,CN=Group Key Distribution Service,CN=Services,<yapılandırma bağlamı>` altında nesne sayısı.
+- Tek makine (laboratuvar; aynı makinedeki iki süreç dahil): `LOCAL=machine`.
+- Tanımlayıcı yoksa düğüm açılır ama sır yazılamaz (`yanki doctor keyring` Error).
+
+### 11.6 `yanki doctor`
+
+Kimliğin satırları: `ad` (her etkin AD kaynağı için bağlanma + arama süresi ve son sync), `keyring` (gerçek bir
+koru/çöz gidiş-dönüşü), `oidc` (`PublicUrl` https değilse OIDC kapalı uyarısı). Örnek (laboratuvar):
+
+```
+ad             OK        98 ms   1 source(s): 0 unreachable, 0 with sync problems.
+    corp: bind and search ok in 42 ms; last sync succeeded (0 errors) 2 min ago
+keyring        OK        705 ms  Key ring in SQL, protected with DPAPI-NG; round trip succeeded.
+oidc           WARNING   58 ms   OIDC sign-in is disabled on this node: Yanki:Server:PublicUrl is not set …
+```
+
+Kurulum sırasında (`Install-Yanki.ps1`'in son adımı) tanımlayıcı henüz yazılmadıysa `keyring` Error verir; tanımlayıcı
+eklenip servis yeniden başlatıldıktan sonra yeniden çalıştırın.
+
+### 11.7 Laboratuvar kabulü (`deploy/lab/Test-YankiSignIn.ps1`)
+
+M1 çıkış kriterinin sürücüsü. Bütün adlar ve adresler parametredir; parola ve token hiçbir yere yazılmaz.
+
+```powershell
+# Negotiate (Kerberos), NTLM reddi, iptal: tek ve iki düğüm
+.\deploy\lab\Test-YankiSignIn.ps1 -NodeUrl https://node1.corp.example:8443 -SecondNodeUrl https://node2.corp.example:8443 `
+    -NodeAddressUrl https://192.0.2.10:8443 -TrustedCertificateThumbprint <parmak-izi>
+# LDAP formu, hız sınırı, AD'de devre dışı bırakılan kullanıcı, probe sonuçları
+.\deploy\lab\Test-YankiSignIn.ps1 -NodeUrl https://node1.corp.example:8443 -SkipNegotiate -AdminCredential (Get-Credential) `
+    -LdapCredential (Get-Credential) -RateLimitUserName spare@corp.example -DisableAccountDn 'CN=…' `
+    -IdentitySourceId <kaynak> -SqlConnectionString '<düğümün bağlantı dizesi>' -ProbeResultPath .\probe-*.jsonl
+```
+
+Tek etki alanı üyesi düğümün kendisi olan laboratuvarda `-WindowsCredential` ile çalıştırın (11.1, NTLM döngüsü).
+Probe (`clients/tools/signin-probe`, `pnpm --filter @yanki/signin-probe build`) Node 22+ olan herhangi bir makineden
+düğümün adresine çalışır; parolalar yalnız `YANKI_PROBE_PASSWORD` / `YANKI_PROBE_ADMIN_PASSWORD` veya stdin'den gelir.
+
+| Denetim | Neyi kanıtlar | Ne olursa FAIL |
+|---|---|---|
+| `negotiate-sign-in` | Negotiate ucu 200 ve gövdede token | NTLM'e düşen istek (403), kullanıcı bulunamaz/etkin değil (403), dizin yok (503) |
+| `kerberos-ticket` | çağıranın bilet önbelleğinde `HTTP/<düğüm>` | bilet yok (NTLM kullanıldı veya başka ad); `-WindowsCredential` ile atlanır |
+| `session-auth-method` | admin listesinde oturumun `authMethod`'u `kerberos` | `ntlm` veya oturum listelenmiyor; çağıran org_admin değil (403) |
+| `ntlm-refused` / `ntlm-allowed` | K5: adresle giriş 403 / `AllowNtlm` ile 200 ve `ntlm` | NTLM kapalıyken 200; açıkken ret |
+| `ldap-sign-in`, `sign-out`, `non-admin-forbidden` | LDAP formu 200, çıkıştan sonra token 401, admin olmayan 403 | başka herhangi bir durum kodu |
+| `revoke-one-node` / `revoke-two-nodes` | iptal isteğinin gönderilmesinden WS kapanışına kadar süre ≤ `-MaxCloseMs` (1000), kapanış 1008 + `UNAUTHENTICATED` | süre sınırı aşılırsa, başka kapanış kodu/hata, 10 sn'de kapanmayan WS |
+| `two-distinct-nodes` | iki varyantın `Welcome.nodeId`'si farklı | iki URL aynı düğüme gidiyor |
+| `ldap-wrong-password`, `ldap-rate-limit` | aynı 401 gövdesi, sonra 429 + `Retry-After` | gövdeler farklı (bilgi sızıntısı) veya sınır yok |
+| `disabled-user` | AD'de devre dışı + sync → WS 1008 + `UNAUTHENTICATED`; `revoked_at`'ten kapanışa ≤ 1000 ms | sync kullanıcıyı devre dışı bırakmıyor veya WS açık kalıyor |
+| `probe <ad>` | `@yanki/core` ile Welcome ve sunucunun kapatması; ölçülen süre ≤ 1000 ms | `result.ok` false veya süre aşımı |
