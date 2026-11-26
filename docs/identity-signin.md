@@ -131,8 +131,8 @@ Negotiate (`Yanki:Identity:Negotiate`): `Enabled` (true; kapalıyken yolda hiçb
 
 Ad başına sınır, adın AD'nin adları karşılaştırdığı biçimde katlanmış haline göredir: NFKC (genişlik farkı yok sayılır),
 hiragana katakana olarak, küçük harf. Böylece aynı hesabın tam/yarım genişlikli yazımları ayrı sayaç almaz. Aynı kullanıcı
-iki farklı adla (ör. örtük `sam@dns-adı` UPN'i ile açık UPN) bind edebiliyorsa iki ayrı sayaç olur; dizin sözleşmesi
-başarısız bir bind'da hesabı döndürmediği için bu kapatılamadı (Açık noktalar). `MaxFailuresPerUser` buna göre seçilmelidir.
+iki farklı adla (ör. örtük `sam@dns-adı` UPN'i ile açık UPN) bind edebiliyorsa iki ayrı sayaç olur (bilinen sınır, aşağıda
+"Açık noktalar"). `MaxFailuresPerUser` buna göre seçilmelidir.
 
 ## Audit
 
@@ -200,7 +200,16 @@ satırına girmediğini sınar.
 - Ad anahtarı anahtarsız SHA-256'dır, küme anahtar halkasından HMAC değildir: anahtar dönüşü sayaçları ve audit
   eşleşmesini böler, yönetici bilinen bir UPN'in satırlarını kendisi hesaplayarak bulabilmelidir; artık yalnız geçerli UPN'ler
   (gizli olmayan dizin adları) anahtar olur.
-- Örtük UPN (`sam@dns-adı`) ile açık UPN aynı hesap için iki sayaçtır; kapatmak için `IDirectoryCredentialVerifier`
-  başarısız bind'da da çözümlenen hesabı döndürmelidir (Core sözleşme değişikliği, m1-directory ile).
-- Yeni uçlar OpenAPI belgesine girer (`SignInNegotiate`, `SignInLdap`); m1-admin'in `api/openapi/yanki.v1.json` drift testi
-  merge sonrası bu uçları içermelidir.
+- **Bilinen sınır (M1 entegrasyonunda karar):** örtük UPN (`sam@dns-adı`) ile açık UPN aynı hesap için iki ayrı sayaçtır.
+  Uç sınırı bind'dan **önce**, yazılan ada göre uygular; o anda kanonik adı öğrenmenin tek yolu bir dizin veya SQL araması
+  olurdu (`users` `sAMAccountName` tutmaz, `IDirectoryCredentialVerifier` hesabı yalnız başarılı bind'da döndürür). Sözleşme
+  bunu araması olmadan vermediği için kapatılmadı. Yalnız kaynağın `upnSuffixes`'inde etki alanının DNS adı varsa ve hesabın
+  `sAMAccountName@dns-adı`'ı açık UPN'inden farklıysa geçerlidir (örtük adla bind başarılı olsa bile giriş tamamlanmaz:
+  hesap `userPrincipalName` ile aranır; ama parola DC'ye gider ve `badPwdCount`'a sayılır). Sonuç, sayılarla: varsayılan
+  `MaxFailuresPerUser = 3` ve `FailureWindow = 15 dk` ile saldırgan bir hesaba pencere başına 3 yerine **6** parola
+  denemesi (saatte 12 yerine 24) yaptırabilir; iki düğümde her sayacın birer denemelik yarışıyla en çok **8**. AD kilitleme
+  eşiği bunun üstünde olmalıdır: Windows varsayılanı 10 yeter; CIS'in 5'i için `MaxFailuresPerUser = 1` (iki düğümde en
+  çok 4) seçilmelidir. Adres başına sınır (`MaxAttemptsPerClientAddress`, 5 dk'da 20, düğüm başına) ayrıca geçerlidir.
+  Kapatmak için Core sözleşmesi başarısız bind'da çözümlenen hesabı döndürmeli ve sayaç hesaba göre de tutulmalıdır.
+- OpenAPI (M1 entegrasyonunda kapandı): `SignInNegotiate` ve `SignInLdap` `api/openapi/yanki.v1.json`'da, yanıtları
+  `SignInResponse`.
