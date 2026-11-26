@@ -18,6 +18,9 @@ namespace Yanki.IntegrationTests.Identity.SignIn;
 /// </summary>
 internal sealed class SignInTestHost : IAsyncDisposable
 {
+    /// <summary>An endpoint that requires authorization (the default policy and scheme).</summary>
+    public const string ProtectedPath = "/api/v1/protected";
+
     private readonly WebApplication _app;
 
     private SignInTestHost(WebApplication app, CapturingLoggerProvider logs)
@@ -82,6 +85,7 @@ internal sealed class SignInTestHost : IAsyncDisposable
 
         configureServices(builder.Services);
         builder.Services.AddAuthentication();
+        builder.Services.AddAuthorization();
         NegotiateSignInRegistration.AddServices(builder.Services, builder.Configuration);
         LdapSignInRegistration.AddServices(builder.Services, builder.Configuration);
         if (fakeNegotiate)
@@ -92,10 +96,15 @@ internal sealed class SignInTestHost : IAsyncDisposable
 
         WebApplication app = builder.Build();
         app.UseAuthentication();
+        app.UseAuthorization();
         var auth = app.MapGroup(IdentityEndpointRouteBuilderExtensions.AuthRoutePrefix);
         NegotiateSignInRegistration.MapEndpoints(auth);
         LdapSignInRegistration.MapEndpoints(auth);
         app.MapPost("/api/v1/other", () => "other");
+
+        // Asks for an authenticated user under the default policy: until the sessions scheme exists the
+        // lone Negotiate scheme is the implicit default, so this is where its challenge would leak.
+        app.MapPost(ProtectedPath, () => "protected").RequireAuthorization();
 
         await app.StartAsync();
         return new SignInTestHost(app, logs);

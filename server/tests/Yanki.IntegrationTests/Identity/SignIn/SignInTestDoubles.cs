@@ -57,13 +57,38 @@ internal sealed class CapturingLoggerProvider : ILoggerProvider
 /// <summary>Keeps the audit rows in memory (the Negotiate tests; the LDAP tests use SQL).</summary>
 internal sealed class InMemorySignInAuditLog : ISignInAuditLog
 {
-    private readonly ConcurrentQueue<SignInAuditEntry> _entries = new();
+    private readonly Lock _gate = new();
+    private readonly List<SignInAuditEntry> _entries = [];
 
-    public IReadOnlyCollection<SignInAuditEntry> Entries => _entries;
+    public IReadOnlyCollection<SignInAuditEntry> Entries
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _entries];
+            }
+        }
+    }
 
     public ValueTask AppendAsync(SignInAuditEntry entry, CancellationToken cancellationToken)
     {
-        _entries.Enqueue(entry);
+        lock (_gate)
+        {
+            _entries.Add(entry);
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask UpdateAsync(SignInAuditEntry entry, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            int index = _entries.FindIndex(e => e.Id is not null && e.Id == entry.Id);
+            _entries[index] = entry;
+        }
+
         return ValueTask.CompletedTask;
     }
 

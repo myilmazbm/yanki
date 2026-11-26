@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Yanki.Core.Domain;
@@ -34,13 +35,67 @@ public sealed class LdapSignInEndpointTests(YankiDatabaseFixture fixture) : ICla
         using HttpResponseMessage response = await PostAsync(host, name, string.Empty);
 
         await AssertFailedAsync(response);
-
-        // Before the name is even looked at: a malformed name with an empty password is "empty_password".
-        await AssertFailedAsync(await PostAsync(host, "CORP\\user", string.Empty));
-
         Assert.Empty(_verifier.Calls);
         Assert.Equal([(SignInAuditActions.LdapRefused, "empty_password")], await RowsAsync(name));
-        Assert.Equal([(SignInAuditActions.LdapRefused, "empty_password")], await RowsAsync("CORP\\user"));
+
+        // Before the name is even looked at: a malformed name with an empty password is "empty_password"
+        // too, and its row names no target. What was typed into the name field may be the password
+        // (typed into the wrong box), so not even a hash of it is kept.
+        string typedPassword = "Pa55-" + Guid.NewGuid().ToString("N");
+        int before = await UntargetedRowsAsync(SignInAuditActions.LdapRefused, "empty_password");
+        await AssertFailedAsync(await PostAsync(host, typedPassword, string.Empty));
+
+        Assert.Equal(before + 1, await UntargetedRowsAsync(SignInAuditActions.LdapRefused, "empty_password"));
+        Assert.Equal(0, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM audit_logs WHERE target_id = @hash;",
+            CancellationToken.None,
+            new SqlParameter("@hash", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(typedPassword.ToLowerInvariant()))))));
+        Assert.Empty(_verifier.Calls);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_bind_counts_even_when_the_client_goes_away_during_it()
+    {
+        string name = UniqueName();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var aborted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        IHttpContextAccessor? accessor = null;
+        _verifier.Handler = async (_, _, ct) =>
+        {
+            // A verifier that honours its token: the client's abort must not reach it.
+            accessor!.HttpContext!.RequestAborted.Register(() => aborted.TrySetResult());
+            entered.TrySetResult();
+            await release.Task.WaitAsync(ct);
+            return new DirectoryCredentialResult(DirectoryCredentialStatus.InvalidCredentials, null, TestUsers.SourceId);
+        };
+        await using SignInTestHost host = await StartAsync(configure: services => services.AddHttpContextAccessor());
+        accessor = host.Services.GetRequiredService<IHttpContextAccessor>();
+        using HttpClient http = host.CreateClient();
+        using var abort = new CancellationTokenSource();
+        using StringContent content = JsonContent(name, "Wrong-Password-1");
+
+        Task<HttpResponseMessage> attempt = http.PostAsync(new Uri(Path, UriKind.Relative), content, abort.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        // While the bind is in flight the attempt already counts.
+        Assert.Equal([(SignInAuditActions.LdapFailed, "pending")], await RowsAsync(name));
+
+        // The client goes away; the server sees the abort while the bind is still in flight.
+        await abort.CancelAsync();
+        await aborted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        release.SetResult();
+        Assert.NotNull(await Record.ExceptionAsync(() => attempt.WaitAsync(TimeSpan.FromSeconds(30))));
+
+        // The result is recorded after the client is gone, and the name's count went up.
+        DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+        while ((await RowsAsync(name)).SequenceEqual([(SignInAuditActions.LdapFailed, "pending")]) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.Equal([(SignInAuditActions.LdapFailed, "invalid_credentials")], await RowsAsync(name));
+        Assert.Equal(1, (await host.Services.GetRequiredService<ISignInAuditLog>().CountLdapFailuresAsync(LdapSignInName.KeyOf(name)!, TimeSpan.FromMinutes(15), CancellationToken.None)).Count);
     }
 
     [RequiresSqlServerFact]
@@ -119,7 +174,7 @@ public sealed class LdapSignInEndpointTests(YankiDatabaseFixture fixture) : ICla
             Assert.Contains("too_many_attempts", await limited.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         }
 
-        // A repeated refusal inside the window is not written again.
+        // A repeated refusal inside the window is counted, not written again (the 10th would be).
         using (HttpResponseMessage again = await PostAsync(host, name, "Wrong-Password-1"))
         {
             Assert.Equal(HttpStatusCode.TooManyRequests, again.StatusCode);
@@ -176,9 +231,23 @@ public sealed class LdapSignInEndpointTests(YankiDatabaseFixture fixture) : ICla
             await AssertFailedAsync(await PostAsync(host, UniqueName(), "Wrong-Password-1"));
         }
 
-        using HttpResponseMessage limited = await PostAsync(host, UniqueName(), "Wrong-Password-1");
-        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        int before = await UntargetedRowsAsync(SignInAuditActions.LdapRefused, "address_rate_limited");
+        for (int i = 0; i < 12; i++)
+        {
+            using HttpResponseMessage limited = await PostAsync(host, UniqueName(), "Wrong-Password-1");
+            Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        }
+
         Assert.Equal(4, _verifier.Calls.Count);
+
+        // Twelve refusals, two rows: the 1st and the 10th, each with the count so far.
+        Assert.Equal(before + 2, await UntargetedRowsAsync(SignInAuditActions.LdapRefused, "address_rate_limited"));
+        Assert.Equal(10, await fixture.ScalarAsync<int>(
+            """
+            SELECT MAX(CAST(JSON_VALUE(data, '$.refusals') AS int)) FROM audit_logs
+            WHERE action = 'sign_in.ldap.refused' AND JSON_VALUE(data, '$.outcome') = 'address_rate_limited';
+            """,
+            CancellationToken.None));
     }
 
     [RequiresSqlServerFact]
@@ -255,6 +324,26 @@ public sealed class LdapSignInEndpointTests(YankiDatabaseFixture fixture) : ICla
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Contains("https_required", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         Assert.Empty(_verifier.Calls);
+        Assert.True(await UntargetedRowsAsync(SignInAuditActions.LdapRefused, "https_required") > 0);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_node_without_a_verifier_answers_503_and_leaves_a_row()
+    {
+        int before = await UntargetedRowsAsync(SignInAuditActions.LdapError, "not_configured");
+        await using SignInTestHost host = await SignInTestHost.StartAsync(
+            new Dictionary<string, string?> { ["Yanki:Server:AllowInsecureHttp"] = "true" },
+            services =>
+            {
+                services.AddSingleton(fixture.Resolve<SqlConnectionSource>());
+                services.AddSingleton<TimeProvider>(fixture.Clock);
+                services.AddSingleton<Yanki.Identity.ISignInCompleter>(_completer);
+            });
+
+        using HttpResponseMessage response = await PostAsync(host, UniqueName(), "Wrong-Password-1");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal(before + 1, await UntargetedRowsAsync(SignInAuditActions.LdapError, "not_configured"));
     }
 
     [RequiresSqlServerFact]
@@ -274,6 +363,7 @@ public sealed class LdapSignInEndpointTests(YankiDatabaseFixture fixture) : ICla
             Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
         }
 
+        int before = await UntargetedRowsAsync(SignInAuditActions.LdapRefused, "bad_request");
         foreach (HttpContent body in new HttpContent[] { broken, huge })
         {
             using HttpResponseMessage response = await http.PostAsync(new Uri(Path, UriKind.Relative), body);
@@ -281,6 +371,7 @@ public sealed class LdapSignInEndpointTests(YankiDatabaseFixture fixture) : ICla
         }
 
         Assert.Empty(_verifier.Calls);
+        Assert.Equal(before + 2, await UntargetedRowsAsync(SignInAuditActions.LdapRefused, "bad_request"));
     }
 
     [RequiresSqlServerFact]
@@ -324,7 +415,7 @@ public sealed class LdapSignInEndpointTests(YankiDatabaseFixture fixture) : ICla
 
     private static string UniqueName() => $"u{Guid.NewGuid():N}@corp.example";
 
-    private async Task<SignInTestHost> StartAsync(Dictionary<string, string?>? overrides = null)
+    private async Task<SignInTestHost> StartAsync(Dictionary<string, string?>? overrides = null, Action<IServiceCollection>? configure = null)
     {
         var settings = new Dictionary<string, string?>
         {
@@ -341,6 +432,7 @@ public sealed class LdapSignInEndpointTests(YankiDatabaseFixture fixture) : ICla
             services.AddSingleton<TimeProvider>(fixture.Clock);
             services.AddSingleton<IDirectoryCredentialVerifier>(_verifier);
             services.AddSingleton<Yanki.Identity.ISignInCompleter>(_completer);
+            configure?.Invoke(services);
         });
     }
 
@@ -365,6 +457,13 @@ public sealed class LdapSignInEndpointTests(YankiDatabaseFixture fixture) : ICla
         }
     }
 
+    /// <summary>Rows of one action and outcome that name no target (the tests of this class run one at a time).</summary>
+    private Task<int> UntargetedRowsAsync(string action, string outcome) => fixture.ScalarAsync<int>(
+        "SELECT COUNT(*) FROM audit_logs WHERE action = @action AND JSON_VALUE(data, '$.outcome') = @outcome AND target_id IS NULL;",
+        CancellationToken.None,
+        new SqlParameter("@action", action),
+        new SqlParameter("@outcome", outcome));
+
     private async Task<List<(string Action, string Outcome)>> RowsAsync(string name)
     {
         await using SqlConnection connection = await fixture.OpenAsync(CancellationToken.None);
@@ -374,7 +473,7 @@ public sealed class LdapSignInEndpointTests(YankiDatabaseFixture fixture) : ICla
             WHERE target_type = 'sign_in_name' AND target_id = @key ORDER BY at, id;
             """,
             connection);
-        command.Parameters.AddWithValue("@key", LdapSignInName.KeyOf(name));
+        command.Parameters.AddWithValue("@key", LdapSignInName.KeyOf(name) ?? throw new ArgumentException("Not a UPN.", nameof(name)));
         await using SqlDataReader reader = await command.ExecuteReaderAsync();
         var rows = new List<(string, string)>();
         while (await reader.ReadAsync())

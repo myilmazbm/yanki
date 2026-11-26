@@ -11,8 +11,8 @@ namespace Yanki.IntegrationTests.Identity.SignIn;
 /// <summary>
 /// The decisions of <c>/api/v1/auth/negotiate</c> after a handshake, on the in-memory server with a fake
 /// handshake (<see cref="FakeNegotiateHandler"/>): K5 (Kerberos only unless NTLM is allowed), the user by
-/// SID, one refusal answer, an audit row for every attempt, and the challenge on this endpoint only.
-/// The real SSPI handshake is in <see cref="NegotiateSocketTests"/>.
+/// SID, one refusal answer and an audit row for every attempt. The real handler (SSPI, the checks before
+/// it, and the challenge on this endpoint only) is in <see cref="NegotiateSocketTests"/>.
 /// </summary>
 public sealed class NegotiateSignInEndpointTests
 {
@@ -34,23 +34,6 @@ public sealed class NegotiateSignInEndpointTests
         Assert.Equal("Negotiate", Assert.Single(response.Headers.WwwAuthenticate).Scheme);
         Assert.Empty(_audit.Entries);
         Assert.Empty(_completer.Calls);
-    }
-
-    [Fact]
-    public async Task No_other_endpoint_challenges_with_Negotiate()
-    {
-        await using SignInTestHost host = await StartAsync(allowNtlm: false);
-        using HttpClient http = host.CreateClient();
-
-        using HttpResponseMessage other = await http.PostAsync(new Uri("/api/v1/other", UriKind.Relative), null);
-        using HttpResponseMessage ldap = await http.PostAsync(
-            new Uri(IdentityEndpointRouteBuilderExtensions.AuthRoutePrefix + "/ldap", UriKind.Relative),
-            new StringContent("""{"userName":"user@corp.example","password":""}""", System.Text.Encoding.UTF8, "application/json"));
-
-        Assert.Equal(HttpStatusCode.OK, other.StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, ldap.StatusCode);
-        Assert.False(other.Headers.Contains(HeaderNames.WWWAuthenticate));
-        Assert.False(ldap.Headers.Contains(HeaderNames.WWWAuthenticate));
     }
 
     [Fact]

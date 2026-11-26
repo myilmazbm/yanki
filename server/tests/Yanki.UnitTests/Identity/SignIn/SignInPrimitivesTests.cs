@@ -1,4 +1,6 @@
+using System.Formats.Asn1;
 using System.Security.Claims;
+using Microsoft.Extensions.Time.Testing;
 using Yanki.Core.Domain;
 using Yanki.Identity.SignIn.Ldap;
 using Yanki.Identity.SignIn.Negotiate;
@@ -68,6 +70,184 @@ public sealed class SignInPrimitivesTests
         Assert.Equal(64, a.Key.Length);
         Assert.Equal("User@Corp.Example", a.UserPrincipalName);
         Assert.DoesNotContain("corp", a.Key, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("\uFF4A\uFF44\uFF4F\uFF45@corp.example", "jdoe@corp.example")]
+    [InlineData("\uFF2A\uFF24\uFF2F\uFF25@\uFF23\uFF2F\uFF32\uFF30.example", "jdoe@corp.example")]
+    [InlineData("\u3086\u304D@corp.example", "\u30E6\u30AD@corp.example")]
+    [InlineData("\uFF95\uFF77@corp.example", "\u30E6\u30AD@corp.example")]
+    public void Spellings_that_Active_Directory_treats_as_one_name_share_one_key(string variant, string plain)
+    {
+        Assert.True(LdapSignInName.TryParse(variant, out LdapSignInName? a));
+        Assert.True(LdapSignInName.TryParse(plain, out LdapSignInName? b));
+        Assert.Equal(b.Key, a.Key);
+    }
+
+    [Fact]
+    public void A_fullwidth_metacharacter_is_refused_as_the_one_it_stands_for()
+    {
+        // NFKC turns U+FF0A and U+FF08 into '*' and '(' before the name is checked.
+        Assert.False(LdapSignInName.TryParse("\uFF0A@corp.example", out _));
+        Assert.False(LdapSignInName.TryParse("u\uFF08ser@corp.example", out _));
+        Assert.False(LdapSignInName.TryParse("us\uD800er@corp.example", out _));
+        Assert.True(LdapSignInName.TryParse("\uFF4A\uFF44\uFF4F\uFF45@corp.example", out LdapSignInName? name));
+        Assert.Equal("jdoe@corp.example", name.UserPrincipalName);
+    }
+
+    [Fact]
+    public void Only_a_well_formed_name_has_a_key()
+    {
+        Assert.NotNull(LdapSignInName.KeyOf("user@corp.example"));
+        Assert.Null(LdapSignInName.KeyOf("CORP\\user"));
+        Assert.Null(LdapSignInName.KeyOf("Pa55word!"));
+    }
+
+    private const string Spnego = "1.3.6.1.5.5.2";
+    private const string Kerberos = "1.2.840.113554.1.2.2";
+    private const string MicrosoftKerberos = "1.2.840.48018.1.2.2";
+    private const string Ntlm = "1.3.6.1.4.1.311.2.2.10";
+    private const string Negoex = "1.3.6.1.4.1.311.2.2.30";
+
+    private static readonly byte[] NtlmNegotiate = [.. "NTLMSSP\0"u8, 1, 0, 0, 0, 0x07, 0x82, 0x08, 0xa2];
+
+    [Fact]
+    public void A_raw_or_wrapped_NTLM_token_is_NTLM()
+    {
+        Assert.Equal(NegotiateTokenKind.Ntlm, NegotiateToken.Classify(Convert.ToBase64String(NtlmNegotiate)));
+        Assert.StartsWith("TlRMTVNTUA", Convert.ToBase64String(NtlmNegotiate), StringComparison.Ordinal);
+
+        // Optimistic NTLM token, even when Kerberos is offered first.
+        Assert.Equal(NegotiateTokenKind.Ntlm, NegotiateToken.Classify(Base64(Init([MicrosoftKerberos, Kerberos, Ntlm], NtlmNegotiate))));
+
+        // Only NTLM offered, no token yet.
+        Assert.Equal(NegotiateTokenKind.Ntlm, NegotiateToken.Classify(Base64(Init([Ntlm], null))));
+
+        // A later leg that carries NTLM, or names it as the chosen mechanism.
+        Assert.Equal(NegotiateTokenKind.Ntlm, NegotiateToken.Classify(Base64(Response(null, NtlmNegotiate))));
+        Assert.Equal(NegotiateTokenKind.Ntlm, NegotiateToken.Classify(Base64(Response(Ntlm, null))));
+    }
+
+    [Fact]
+    public void A_Kerberos_token_is_Kerberos()
+    {
+        byte[] apReq = Gss(Kerberos, [0x01, 0x00, 0x6e, 0x00]);
+        Assert.Equal(NegotiateTokenKind.Kerberos, NegotiateToken.Classify(Base64(apReq)));
+        Assert.Equal(NegotiateTokenKind.Kerberos, NegotiateToken.Classify(Base64(Init([MicrosoftKerberos, Kerberos, Ntlm], apReq))));
+        Assert.Equal(NegotiateTokenKind.Kerberos, NegotiateToken.Classify(Base64(Init([Negoex, MicrosoftKerberos, Ntlm], [.. "NEGOEXTS"u8]))));
+        Assert.Equal(NegotiateTokenKind.Kerberos, NegotiateToken.Classify(Base64(Response(null, apReq))));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not base64!")]
+    [InlineData("AAAAAAAAAAAAAAAA")]
+    [InlineData("YIIBAA==")]
+    public void Anything_else_is_unrecognized(string token) =>
+        Assert.Equal(NegotiateTokenKind.Unrecognized, NegotiateToken.Classify(token));
+
+    [Fact]
+    public void A_mechanism_list_without_Kerberos_or_NTLM_or_a_foreign_GSS_token_is_unrecognized()
+    {
+        Assert.Equal(NegotiateTokenKind.Unrecognized, NegotiateToken.Classify(Base64(Init([Negoex], null))));
+        Assert.Equal(NegotiateTokenKind.Unrecognized, NegotiateToken.Classify(Base64(Gss("1.2.3.4", [0x00]))));
+    }
+
+    [Fact]
+    public void Refusals_are_written_at_1_10_100_and_the_next_window_reports_the_last()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var gate = new SignInRefusalAuditGate(clock);
+        TimeSpan window = TimeSpan.FromMinutes(5);
+
+        var written = new List<SignInRefusalCount>();
+        for (int i = 0; i < 123; i++)
+        {
+            if (gate.Next("address:192.0.2.7", window) is { } count)
+            {
+                written.Add(count);
+            }
+        }
+
+        Assert.Equal([new(1, null), new(10, null), new(100, null)], written);
+        Assert.Equal(new SignInRefusalCount(1, null), gate.Next("address:192.0.2.8", window));
+
+        clock.Advance(window);
+        Assert.Equal(new SignInRefusalCount(1, 123), gate.Next("address:192.0.2.7", window));
+        Assert.Null(gate.Next("address:192.0.2.7", window));
+    }
+
+    private static string Base64(byte[] token) => Convert.ToBase64String(token);
+
+    private static byte[] Gss(string mechanism, byte[] inner)
+    {
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        using (writer.PushSequence(new Asn1Tag(TagClass.Application, 0, isConstructed: true)))
+        {
+            writer.WriteObjectIdentifier(mechanism);
+
+            // Stands in for the mechanism's own token (for Kerberos: TOK_ID and the AP-REQ).
+            writer.WriteOctetString(inner);
+        }
+
+        return writer.Encode();
+    }
+
+    private static byte[] Init(string[] mechanisms, byte[]? mechToken)
+    {
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        using (writer.PushSequence(new Asn1Tag(TagClass.Application, 0, isConstructed: true)))
+        {
+            writer.WriteObjectIdentifier(Spnego);
+            using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, isConstructed: true)))
+            using (writer.PushSequence())
+            {
+                using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, isConstructed: true)))
+                using (writer.PushSequence())
+                {
+                    foreach (string mechanism in mechanisms)
+                    {
+                        writer.WriteObjectIdentifier(mechanism);
+                    }
+                }
+
+                if (mechToken is not null)
+                {
+                    using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 2, isConstructed: true)))
+                    {
+                        writer.WriteOctetString(mechToken);
+                    }
+                }
+            }
+        }
+
+        return writer.Encode();
+    }
+
+    private static byte[] Response(string? supportedMech, byte[]? responseToken)
+    {
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 1, isConstructed: true)))
+        using (writer.PushSequence())
+        {
+            if (supportedMech is not null)
+            {
+                using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 1, isConstructed: true)))
+                {
+                    writer.WriteObjectIdentifier(supportedMech);
+                }
+            }
+
+            if (responseToken is not null)
+            {
+                using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 2, isConstructed: true)))
+                {
+                    writer.WriteOctetString(responseToken);
+                }
+            }
+        }
+
+        return writer.Encode();
     }
 
     [Theory]

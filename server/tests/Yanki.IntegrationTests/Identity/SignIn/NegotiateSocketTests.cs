@@ -1,5 +1,7 @@
+using System.Formats.Asn1;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -44,6 +46,8 @@ public sealed class WindowsFactAttribute : FactAttribute
 public sealed class NegotiateSocketTests(ITestOutputHelper output) : IDisposable
 {
     private const string Path = IdentityEndpointRouteBuilderExtensions.AuthRoutePrefix + "/negotiate";
+
+    private const string RefusedBody = """{"title":"Sign-in refused.","status":403,"code":"sign_in_refused"}""";
 
     private readonly X509Certificate2 _certificate = CreateCertificate();
     private readonly FakeDirectoryUserResolver _resolver = new();
@@ -149,6 +153,144 @@ public sealed class NegotiateSocketTests(ITestOutputHelper output) : IDisposable
     }
 
     [WindowsFact]
+    public async Task Off_the_sign_in_path_a_challenge_is_a_bare_401()
+    {
+        await using SignInTestHost host = await StartAsync(allowNtlm: true);
+        using HttpClient http = CreateClient(host, defaultCredentials: true, HttpVersionPolicy.RequestVersionExact, HttpVersion.Version11);
+
+        // The lone Negotiate scheme is the implicit default: an endpoint that requires authorization
+        // challenges it. Off the sign-in path that challenge carries no WWW-Authenticate, so neither a
+        // browser nor this client (which has credentials to offer) starts a handshake.
+        using HttpResponseMessage response = await http.PostAsync(new Uri(SignInTestHost.ProtectedPath, UriKind.Relative), null);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.False(response.Headers.Contains(HeaderNames.WWWAuthenticate));
+        Assert.Empty(_audit.Entries);
+        Assert.Empty(_completer.Calls);
+    }
+
+    [WindowsFact]
+    public async Task With_NTLM_off_an_NTLM_token_is_refused_before_SSPI()
+    {
+        _resolver.BySid[_sid] = TestUsers.Active();
+        byte[] negotiateMessage = NtlmNegotiateMessage();
+        string raw = "Negotiate " + Convert.ToBase64String(negotiateMessage);
+
+        // SPNEGO that offers Kerberos first but carries the NTLM message as its optimistic token.
+        string wrapped = "Negotiate " + Convert.ToBase64String(SpnegoInit(["1.2.840.48018.1.2.2", "1.2.840.113554.1.2.2", "1.3.6.1.4.1.311.2.2.10"], negotiateMessage));
+
+        await using (SignInTestHost host = await StartAsync(allowNtlm: false))
+        await using (RawHttpsConnection connection = await RawHttpsConnection.OpenAsync(host.BaseAddress!, _certificate.Thumbprint))
+        {
+            foreach (string authorization in new[] { raw, wrapped })
+            {
+                RawHttpResponse response = await connection.PostAsync(Path, authorization);
+
+                // SSPI answers an NTLM negotiate message with a challenge in WWW-Authenticate; this answer
+                // has none, so it came before SSPI.
+                Assert.Equal(403, response.StatusCode);
+                Assert.Empty(response.Values(HeaderNames.WWWAuthenticate));
+                Assert.Equal(RefusedBody, response.Body);
+            }
+
+            Assert.Equal(2, _audit.Entries.Count);
+            Assert.All(_audit.Entries, row =>
+            {
+                Assert.Equal(SignInAuditActions.NegotiateRefused, row.Action);
+                Assert.Equal("ntlm_not_allowed", row.Outcome);
+                Assert.Equal(SessionAuthMethod.Ntlm, row.Method);
+            });
+            Assert.Empty(_resolver.Lookups);
+            Assert.Empty(_completer.Calls);
+            Assert.Contains(host.Logs.Lines, l => l.Contains("[2412]", StringComparison.Ordinal));
+        }
+
+        // The same message with NTLM allowed does reach SSPI, which answers with the next leg.
+        await using (SignInTestHost host = await StartAsync(allowNtlm: true))
+        await using (RawHttpsConnection connection = await RawHttpsConnection.OpenAsync(host.BaseAddress!, _certificate.Thumbprint))
+        {
+            RawHttpResponse response = await connection.PostAsync(Path, raw);
+
+            Assert.Equal(401, response.StatusCode);
+            Assert.Contains(response.Values(HeaderNames.WWWAuthenticate), v => v.Length > "Negotiate ".Length);
+        }
+    }
+
+    [WindowsFact]
+    public async Task Failed_handshakes_use_up_the_address_allowance_and_then_SSPI_is_not_asked()
+    {
+        await using SignInTestHost host = await StartAsync(
+            allowNtlm: true,
+            new() { ["Yanki:Identity:Negotiate:MaxFailuresPerClientAddress"] = "2" });
+        using HttpClient http = CreateClient(host, defaultCredentials: false, HttpVersionPolicy.RequestVersionExact, HttpVersion.Version11);
+
+        async Task<HttpResponseMessage> SendAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Path, UriKind.Relative));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Negotiate", "AAAAAAAAAAAAAAAA");
+            return await http.SendAsync(request);
+        }
+
+        for (int i = 0; i < 2; i++)
+        {
+            using HttpResponseMessage failed = await SendAsync();
+            Assert.NotEqual(HttpStatusCode.OK, failed.StatusCode);
+            Assert.NotEqual(HttpStatusCode.TooManyRequests, failed.StatusCode);
+        }
+
+        for (int i = 0; i < 2; i++)
+        {
+            using HttpResponseMessage limited = await SendAsync();
+            Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+            Assert.True(limited.Headers.RetryAfter?.Delta > TimeSpan.Zero);
+        }
+
+        // Two handshakes failed in SSPI; the first refusal is written with its count, the second only counted.
+        Assert.Equal(
+            [
+                (SignInAuditActions.NegotiateFailed, "handshake_failed", (int?)null),
+                (SignInAuditActions.NegotiateFailed, "handshake_failed", null),
+                (SignInAuditActions.NegotiateRefused, "address_rate_limited", 1),
+            ],
+            _audit.Entries.Select(e => (e.Action, e.Outcome, e.Refusals)));
+    }
+
+    [WindowsFact]
+    public async Task A_completed_sign_in_leaves_no_identity_on_the_connection()
+    {
+        _resolver.BySid[_sid] = TestUsers.Active();
+        await using SignInTestHost host = await StartAsync(allowNtlm: true);
+        await using RawHttpsConnection connection = await RawHttpsConnection.OpenAsync(host.BaseAddress!, _certificate.Thumbprint);
+        using var client = new NegotiateAuthentication(new NegotiateAuthenticationClientOptions { Package = "Negotiate", TargetName = "HTTP/localhost" });
+
+        byte[]? token = client.GetOutgoingBlob(ReadOnlySpan<byte>.Empty, out _);
+        RawHttpResponse response;
+        while (true)
+        {
+            Assert.NotNull(token);
+            response = await connection.PostAsync(Path, "Negotiate " + Convert.ToBase64String(token));
+            string? next = response.Values(HeaderNames.WWWAuthenticate).FirstOrDefault(v => v.Length > "Negotiate ".Length);
+            if (response.StatusCode != 401 || next is null)
+            {
+                break;
+            }
+
+            token = client.GetOutgoingBlob(Convert.FromBase64String(next["Negotiate ".Length..]), out _);
+        }
+
+        Assert.Equal(200, response.StatusCode);
+        output.WriteLine($"Negotiated package: {Assert.Single(_completer.Calls).Method}");
+
+        // The same connection, no header: no identity is left over from the sign-in (a pooling proxy
+        // may send another user's request on it).
+        RawHttpResponse again = await connection.PostAsync(Path);
+
+        Assert.Equal(401, again.StatusCode);
+        Assert.Equal("Negotiate", Assert.Single(again.Values(HeaderNames.WWWAuthenticate)));
+        Assert.Single(_completer.Calls);
+    }
+
+    [WindowsFact]
     public async Task In_the_real_host_only_the_sign_in_endpoint_challenges()
     {
         YankiTestEnvironment.Ensure();
@@ -203,9 +345,59 @@ public sealed class NegotiateSocketTests(ITestOutputHelper output) : IDisposable
         }
     }
 
-    private async Task<SignInTestHost> StartAsync(bool allowNtlm) =>
+    /// <summary>The NTLM negotiate message (type 1) this process's own credentials start with.</summary>
+    private static byte[] NtlmNegotiateMessage()
+    {
+        using var ntlm = new NegotiateAuthentication(new NegotiateAuthenticationClientOptions { Package = "NTLM", TargetName = "HTTP/localhost" });
+        byte[] message = ntlm.GetOutgoingBlob(ReadOnlySpan<byte>.Empty, out NegotiateAuthenticationStatusCode status)!;
+        Assert.Equal(NegotiateAuthenticationStatusCode.ContinueNeeded, status);
+        Assert.True(message.AsSpan().StartsWith("NTLMSSP\0"u8));
+        return message;
+    }
+
+    /// <summary>A GSS-API SPNEGO <c>NegTokenInit</c> (RFC 4178) offering <paramref name="mechanisms"/>.</summary>
+    private static byte[] SpnegoInit(string[] mechanisms, byte[] mechToken)
+    {
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        using (writer.PushSequence(new Asn1Tag(TagClass.Application, 0, isConstructed: true)))
+        {
+            writer.WriteObjectIdentifier("1.3.6.1.5.5.2");
+            using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, isConstructed: true)))
+            using (writer.PushSequence())
+            {
+                using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, isConstructed: true)))
+                using (writer.PushSequence())
+                {
+                    foreach (string mechanism in mechanisms)
+                    {
+                        writer.WriteObjectIdentifier(mechanism);
+                    }
+                }
+
+                using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 2, isConstructed: true)))
+                {
+                    writer.WriteOctetString(mechToken);
+                }
+            }
+        }
+
+        return writer.Encode();
+    }
+
+    private async Task<SignInTestHost> StartAsync(bool allowNtlm, Dictionary<string, string?>? overrides = null)
+    {
+        var settings = new Dictionary<string, string?> { ["Yanki:Identity:Negotiate:AllowNtlm"] = allowNtlm ? "true" : "false" };
+        foreach ((string key, string? value) in overrides ?? [])
+        {
+            settings[key] = value;
+        }
+
+        return await StartKestrelAsync(settings);
+    }
+
+    private async Task<SignInTestHost> StartKestrelAsync(Dictionary<string, string?> settings) =>
         await SignInTestHost.StartKestrelAsync(
-            new Dictionary<string, string?> { ["Yanki:Identity:Negotiate:AllowNtlm"] = allowNtlm ? "true" : "false" },
+            settings,
             services =>
             {
                 services.AddSingleton<IDirectoryUserResolver>(_resolver);
