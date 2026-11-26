@@ -75,6 +75,10 @@ internal static class SessionsRegistration
         services.AddSingleton<SessionSweeper>();
         services.AddHostedService(static sp => sp.GetRequiredService<SessionSweeper>());
 
+        // With a single registered scheme ASP.NET Core would promote it to the default and run it on
+        // every request (/ws, health probes, ping). There is never a default scheme here
+        // (docs/identity.md); endpoints ask for a session with RequireSession().
+        services.AddSingleton<IAuthenticationSchemeProvider, ExplicitDefaultSchemeProvider>();
         new AuthenticationBuilder(services)
             .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(IdentityAuthenticationSchemes.Session, displayName: null, configureOptions: null);
     }

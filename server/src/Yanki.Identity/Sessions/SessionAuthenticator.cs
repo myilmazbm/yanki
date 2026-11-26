@@ -56,7 +56,8 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
 
         if (_developmentFallback is not null &&
             credential.Kind == SessionCredentialKind.Bearer &&
-            credential.Token.StartsWith(DevelopmentTokenPrefix, StringComparison.Ordinal))
+            credential.Token is { } devToken &&
+            devToken.StartsWith(DevelopmentTokenPrefix, StringComparison.Ordinal))
         {
             return await _developmentFallback.AuthenticateAsync(credential, cancellationToken);
         }
