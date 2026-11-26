@@ -9,15 +9,20 @@ uyar; `api/fixtures/ws/*.json` altın akışları her iki tarafın testlerinde �
 - Uç nokta `/ws`'dir (`Yanki:Realtime:Path`), sorgu parametresi yoktur; protokol sürümü `Hello.protoVersion` ile
   taşınır. HTTP/1.1 GET upgrade ve HTTP/2 extended CONNECT (RFC 8441) kabul edilir.
 - Kimlik bilgisi `Hello` ile gelir (karar K7). `Hello.token` doluysa Bearer token'dır (masaüstü, mobil, betik
-  istemcileri). Boşsa (frames.proto yorumu: çerezle kimliği doğrulanan web istemcisi) sunucu upgrade isteğinin
-  `__Host-yanki_session` çerezini token olarak kullanır. Her iki durumda upgrade isteğinin `Origin` başlığı doğrulayıcıya
-  iletilir (`ISessionAuthenticator`, `SessionCredential`).
-- Çerez ortamdan gelen (ambient) bir kimlik bilgisidir: `Origin`, `Yanki:Server:PublicUrl` veya yapılandırılmış izin
-  listesiyle eşleşmiyorsa ya da hiç yoksa çerez **kabul edilmez**; sonuç reddedilen token'la aynıdır
-  (`Error{UNAUTHENTICATED}` + 1008, adım 3); `Welcome`'dan önce hiçbir veri akmadığı için bu yeterlidir. Ret upgrade'de
-  (HTTP 403) yapılmaz: tarayıcı başarısız bir upgrade'i yalnız 1006 olarak görür ve istemci backoff ile sonsuza dek yeniden
-  denerdi; normatif sinyal `Hello`'daki rettir. Bearer token'ın kabulü `Origin`'e bağlı değildir. Çerezin değeri, Bearer
-  istemcinin tuttuğu opak token'ın aynısıdır.
+  istemcileri) ve çerez yok sayılır. Boşsa (frames.proto yorumu: çerezle kimliği doğrulanan web istemcisi) sunucu upgrade
+  isteğinin `__Host-yanki_session` çerezini token olarak kullanır; çerezin değeri Bearer istemcinin tuttuğu opak token'ın
+  aynısıdır.
+- Çerez ortamdan gelen (ambient) bir kimlik bilgisidir; tarayıcı onu başka sitelerin başlattığı isteklere de ekler. Bu yüzden
+  sunucu çerezi **aramadan önce** upgrade isteğinin `Origin`'ine bakar ve yalnız `Origin` düğümün genel kökeniyse
+  (`Yanki:Server:PublicUrl`'in şema + ana bilgisayar + bağlantı noktası) çerezi doğrulayıcıya verir. Aksi halde çerez hiç
+  aranmaz (kayan süre, son görülme yazımı, zamanlama farkı oluşmaz) ve `Hello` reddedilen token gibi `Error{UNAUTHENTICATED}`
+  + 1008 alır (adım 3). Karşılaştırma tamdır: şema ve ana bilgisayar büyük/küçük harf duyarsız, açık varsayılan bağlantı
+  noktası örtük olana eşit (`https://a:443` = `https://a`); başka bağlantı noktası, `http`/`https` farkı, sonda nokta
+  (`a.` ≠ `a`), alt alan adı reddedilir. `Origin` yoksa, birden çoksa, `null` ise ya da yalın `http(s)://ana-bilgisayar[:port]`
+  değilse çerez kullanılmaz: tarayıcılar her WebSocket upgrade'inde tam bir `Origin` gönderir, çerez sunan tarayıcı-dışı bir
+  istemci Bearer kullanmalıdır. `PublicUrl` yoksa hiçbir çerez kabul edilmez. Bearer token'ın kabulü `Origin`'e bağlı değildir.
+- Ret upgrade'de (HTTP 403) yapılmaz: tarayıcı başarısız bir upgrade'i yalnız 1006 olarak görür ve istemci backoff ile sonsuza
+  dek yeniden denerdi; normatif sinyal `Hello`'daki rettir.
 
 ## Kodlama
 
@@ -105,7 +110,9 @@ alarak yeniden bağlanır; uygulama kullanıcıyı giriş ekranına yönlendirir
 aynı kullanıcının başka oturumları açık kalır.
 
 Zamanlama: iptal SQL'e (`sessions.revoked_at`) yazılır; her düğüm iptalleri 250–500 ms aralıkla yoklar ve kendi
-bağlantılarını kapatır (karar K4; M2'de mesh yalnız hızlandırır, doğruluk ona dayanmaz). Sözleşme: iptal çağrısı döndükten
+bağlantılarını kapatır. El sıkışması tam o anda doğrulayıcıda olan bir bağlantı da kaçmaz: düğüm sona eren oturumları bir
+süre hatırlar ve el sıkışma, ilkeyi bağladıktan sonra bu kayda bakar; oturum sona erdiyse `Welcome` yerine
+`Error{UNAUTHENTICATED}` (Hello'nun `rid`'iyle) + 1008 gelir (karar K4; M2'de mesh yalnız hızlandırır, doğruluk ona dayanmaz). Sözleşme: iptal çağrısı döndükten
 sonra **1 sn** içinde o oturumun hiçbir düğümde açık bağlantısı kalmaz. Altın akış: `api/fixtures/ws/session_revoked.json`.
 
 `Welcome.sessionId` bu WebSocket bağlantısının kimliğidir (bağlantı başına yeni UUIDv7); kimlik doğrulama oturumunun

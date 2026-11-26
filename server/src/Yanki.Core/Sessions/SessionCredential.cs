@@ -10,33 +10,28 @@ public enum SessionCredentialKind
     Bearer = 0,
 
     /// <summary>
-    /// The <see cref="SessionCookie.Name"/> cookie, attached by a browser. On the WebSocket it is used
-    /// only when <c>Hello.token</c> is empty (decision K7).
+    /// The <see cref="SessionCookie.Name"/> cookie, attached by a browser. The caller has already
+    /// applied the <see cref="OriginAllowList"/> rule before building such a credential (decision K7).
     /// </summary>
     Cookie = 1,
 }
 
 /// <summary>
-/// The input of <see cref="ISessionAuthenticator.AuthenticateAsync"/>: the opaque session token plus
-/// the request context an implementation needs to judge it (decision K7).
+/// The input of <see cref="ISessionAuthenticator.AuthenticateAsync"/>: the opaque session token and
+/// where it came from. It deliberately carries no request context: the Origin decision for a cookie
+/// is the caller's and is taken before the token is looked up at all.
 /// </summary>
 /// <param name="Token">The opaque session token. May be empty (nothing was presented); never logged.</param>
 /// <param name="Kind">Where the token came from.</param>
-/// <param name="Origin">
-/// The request's <c>Origin</c> header when it has one (browsers send it on every WebSocket upgrade
-/// and on cross-origin and state-changing HTTP requests), otherwise <see langword="null"/>.
-/// </param>
-public readonly record struct SessionCredential(string Token, SessionCredentialKind Kind, string? Origin)
+public readonly record struct SessionCredential(string Token, SessionCredentialKind Kind)
 {
     /// <summary>A token presented explicitly (<c>Hello.token</c> or <c>Authorization: Bearer</c>).</summary>
-    public static SessionCredential Bearer(string token, string? origin = null) =>
-        new(token ?? string.Empty, SessionCredentialKind.Bearer, origin);
+    public static SessionCredential Bearer(string token) => new(token ?? string.Empty, SessionCredentialKind.Bearer);
 
-    /// <summary>A token taken from the session cookie.</summary>
-    public static SessionCredential Cookie(string token, string? origin) =>
-        new(token ?? string.Empty, SessionCredentialKind.Cookie, origin);
+    /// <summary>A token taken from the session cookie of a request whose Origin the caller has accepted.</summary>
+    public static SessionCredential Cookie(string token) => new(token ?? string.Empty, SessionCredentialKind.Cookie);
 
     /// <summary>Never prints the token, so a credential that ends up in a log or an assertion message leaks nothing.</summary>
     public override string ToString() =>
-        $"SessionCredential {{ Kind = {Kind}, Origin = {Origin ?? "<none>"}, Token = <redacted, {Token?.Length ?? 0} chars> }}";
+        $"SessionCredential {{ Kind = {Kind}, Token = <redacted, {Token?.Length ?? 0} chars> }}";
 }

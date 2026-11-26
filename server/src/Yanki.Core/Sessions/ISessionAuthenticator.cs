@@ -18,11 +18,14 @@ public interface ISessionAuthenticator
     /// <para>Returning <see langword="null"/> means the credential is rejected: the client gets
     /// <c>Error{UNAUTHENTICATED}</c> and close 1008. Throwing means "temporarily unavailable": the
     /// connection is closed with a retryable code and the client may reconnect with backoff.</para>
-    /// <para>A <see cref="SessionCredentialKind.Cookie"/> credential is ambient (the browser attaches
-    /// it to any request, cross-site ones included), so an implementation must reject it unless
-    /// <see cref="SessionCredential.Origin"/> is on the origin allow-list (<c>Yanki:Server:PublicUrl</c>
-    /// plus configured origins). A <see cref="SessionCredentialKind.Bearer"/> credential is not
-    /// ambient and is judged by the token alone.</para>
+    /// <para>The authenticator judges the token only. A <see cref="SessionCredentialKind.Cookie"/>
+    /// credential is ambient (a browser attaches it to requests other sites start), so the caller
+    /// decides about the request's origin first and passes a cookie on only when that decision allows
+    /// it; a refused cookie is never looked up (no sliding-expiry or last-seen write, no timing signal).
+    /// The realtime handshake accepts a cookie only from an origin in <see cref="OriginAllowList"/>.
+    /// The HTTP session handler (m1-sessions) applies the same list to state-changing methods
+    /// (anything but GET, HEAD, OPTIONS); browsers send no Origin on same-origin GET and HEAD, which
+    /// therefore must not require one, and must never change state.</para>
     /// <para>The token is a secret: it must never reach a log, an exception message or a frame.</para>
     /// </remarks>
     /// <param name="credential">What the client presented, and where it came from.</param>

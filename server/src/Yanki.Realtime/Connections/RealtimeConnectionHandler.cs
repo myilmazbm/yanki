@@ -3,12 +3,14 @@ using System.Net.WebSockets;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Yanki.Core.Configuration;
 using Yanki.Core.Hosting;
 using Yanki.Core.Sessions;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Configuration;
 using Yanki.Realtime.Diagnostics;
 using Yanki.Realtime.Protocol;
+using Yanki.Realtime.Sessions;
 
 namespace Yanki.Realtime.Connections;
 
@@ -25,7 +27,9 @@ internal sealed class RealtimeConnectionHandler(
     IDrainCoordinator drainCoordinator,
     RealtimeMetrics metrics,
     TimeProvider timeProvider,
-    ILogger<RealtimeConnectionHandler> logger)
+    ILogger<RealtimeConnectionHandler> logger,
+    IOptions<ServerOptions> serverOptions,
+    RealtimeSessionConnectionCloser? sessionCloser = null)
 {
     /// <summary>
     /// Size of the per-connection receive buffer. Every protocol-v1 control frame fits, so the
@@ -35,6 +39,9 @@ internal sealed class RealtimeConnectionHandler(
     private const int ReceiveChunkBytes = 4096;
 
     private readonly RealtimeOptions _options = options.Value;
+
+    /// <summary>Origins a session cookie is accepted from (decision K7): the node's public url.</summary>
+    private readonly OriginAllowList _cookieOrigins = OriginAllowList.FromServerOptions(serverOptions.Value);
 
     public async Task HandleAsync(HttpContext context)
     {
@@ -253,10 +260,26 @@ internal sealed class RealtimeConnectionHandler(
             return false;
         }
 
+        if (!TryResolveCredential(hello, request, out SessionCredential credential))
+        {
+            // A cookie from an origin that is not allowed (or from a client that sent no Origin) is
+            // refused before the token is looked up, so a hostile page learns nothing and touches nothing.
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                logger.LogInformation(
+                    "Connection {ConnectionId}: session cookie refused, the upgrade's Origin is not allowed.",
+                    connection.ConnectionId);
+            }
+
+            Reject(connection, ErrorCode.Unauthenticated, "The session token was rejected.",
+                RealtimeCloseCodes.PolicyViolation, frame.Rid);
+            return false;
+        }
+
         SessionPrincipal? principal;
         try
         {
-            principal = await authenticator.AuthenticateAsync(ResolveCredential(hello, request), cancellationToken);
+            principal = await authenticator.AuthenticateAsync(credential, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -273,6 +296,19 @@ internal sealed class RealtimeConnectionHandler(
         }
 
         connection.AttachPrincipal(principal, hello.DeviceId, hello.Client?.Platform ?? string.Empty);
+
+        // The session may have ended while the authenticator was running: the closer then scanned
+        // before the principal was attached and skipped this connection. Attach first, then look at
+        // the closer's record of ended sessions; the closer records first, then scans. With a full
+        // fence on both sides at least one of them sees the other, so the connection cannot stay live.
+        Interlocked.MemoryBarrier();
+        if (sessionCloser is not null && sessionCloser.HasEnded(principal.SessionId))
+        {
+            Reject(connection, ErrorCode.Unauthenticated, RealtimeSessionConnectionCloser.RevokedMessage,
+                RealtimeCloseCodes.PolicyViolation, frame.Rid);
+            return false;
+        }
+
         IReadOnlyList<ClientConnection> evictions =
             registry.AttachUser(connection, principal.UserId, _options.MaxConnectionsPerUser);
 
@@ -294,23 +330,35 @@ internal sealed class RealtimeConnectionHandler(
 
     /// <summary>
     /// Builds the credential for the authenticator (decision K7, <c>docs/protocol.md</c> "Uç nokta"):
-    /// a non-empty <c>Hello.token</c> is a Bearer token; an empty one falls back to the session cookie
-    /// of the upgrade request. The <c>Origin</c> header travels with either, and the authenticator
-    /// refuses a cookie whose origin is not allowed. Read lazily at Hello time, so the cookie value is
-    /// not copied for connections that never get that far.
+    /// a non-empty <c>Hello.token</c> is a Bearer token and the cookie is ignored; an empty one falls
+    /// back to the session cookie of the upgrade request, but only when the upgrade's <c>Origin</c> is
+    /// on the allow-list. Returns <see langword="false"/> for a cookie that must not be used. Read
+    /// lazily at Hello time, so the cookie value is not copied for connections that never get there.
     /// </summary>
-    private static SessionCredential ResolveCredential(Hello hello, HttpRequest request)
+    private bool TryResolveCredential(Hello hello, HttpRequest request, out SessionCredential credential)
     {
-        string? origin = request.Headers.Origin.Count > 0 ? request.Headers.Origin.ToString() : null;
-
         if (hello.Token.Length > 0)
         {
-            return SessionCredential.Bearer(hello.Token, origin);
+            credential = SessionCredential.Bearer(hello.Token);
+            return true;
         }
 
-        return request.Cookies.TryGetValue(SessionCookie.Name, out string? cookie) && !string.IsNullOrEmpty(cookie)
-            ? SessionCredential.Cookie(cookie, origin)
-            : SessionCredential.Bearer(string.Empty, origin);
+        if (!request.Cookies.TryGetValue(SessionCookie.Name, out string? cookie) || string.IsNullOrEmpty(cookie))
+        {
+            credential = SessionCredential.Bearer(string.Empty);
+            return true;
+        }
+
+        // Browsers send exactly one Origin on every WebSocket upgrade; none, or several, is not a
+        // browser we can vouch for, and a non-browser client has no business using the cookie.
+        if (request.Headers.Origin.Count != 1 || !_cookieOrigins.IsAllowed(request.Headers.Origin[0]))
+        {
+            credential = default;
+            return false;
+        }
+
+        credential = SessionCredential.Cookie(cookie);
+        return true;
     }
 
     /// <summary>
