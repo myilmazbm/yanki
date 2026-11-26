@@ -48,8 +48,12 @@ Not: `Yanki.Identity.Directory` bir ad alanıdır; modül içinde `System.IO.Dir
 | `Identity.ISecretProtector` | DPAPI-NG ile sır koruma (K6) | atanmadı (bkz. "Açık noktalar") | Admin API, dizin, OIDC |
 | `Identity.IAuthz` | Tek yetki karar noktası, varsayılan ret | m1-admin | Admin API ve sonraki her rol isteyen uç |
 
-`Yanki.Identity` ayrıca `HttpContext.GetSessionPrincipal()`/`SetSessionPrincipal()` verir: oturum şeması isteğin
-`SessionPrincipal`'ını iliştirir, uçlar talep adlarına bağlı kalmadan okur.
+`Yanki.Identity` kökünde iki HTTP düzeyi dikiş daha vardır:
+
+| Sözleşme | Amaç | Uygular | Çağırır |
+|---|---|---|---|
+| `ISignInCompleter` | Başarılı her girişi aynı bitirir: oturumu verir, token'ı tarayıcıya çerezle, Bearer istemciye gövdede döner | m1-sessions | Negotiate, LDAP, OIDC uçları |
+| `HttpContext.GetSessionPrincipal()`/`SetSessionPrincipal()` | Oturum şeması isteğin `SessionPrincipal`'ını iliştirir, uçlar talep adlarına bağlı kalmadan okur | m1-sessions (yazar) | Admin API ve sonraki uçlar (okur) |
 
 Gerçek `ISessionAuthenticator` düz `AddSingleton` ile kaydedilir; `Modules.AddModules` Identity'yi Realtime'dan sonra
 çağırdığı için son kayıt kazanır ve Realtime'ın `TryAdd` ile koyduğu fail-closed/dev doğrulayıcı devre dışı kalır.
@@ -105,6 +109,12 @@ adı küçük harfli UPN, çakışma raporlanır · K9 `org_admin` kaynak başı
   Tasarımı m1-oidc'nindir; gerekirse göçü lider seri olarak ekler (`docs/m1-plan.md` §7 risk 7).
 - **ASP.NET Data Protection anahtar halkası** düğümler arası paylaşılmalı (OIDC `state`/correlation çerezi başka düğüme
   dönebilir). SMB/DFS paylaşımı mı SQL tablosu mu, karar verilmedi; ikisi de `ProtectKeysWithDpapiNG` ile korunur.
+- **OpenAPI'nin build'de üretimi** (m1-admin) `Microsoft.Extensions.ApiDescription.Server` paketini ve
+  `Yanki.Server.csproj` değişikliğini ister; ikisi de m1-admin'in dosyası değildir ve paket build sırasında uygulamayı
+  başlatır. Paketsiz seçenek: host'u Development'ta açıp `/openapi/v1.json`'u `api/openapi/yanki.v1.json` ile karşılaştıran
+  bir drift testi. Lider seçer.
+- `RealtimeSessionConnectionCloser` bağlantıları tek geçişte tarar (iptal başına değil, yoklama başına). m1-sessions kayda
+  oturum indeksi eklerse bu dosyayı da alır; çerçeve ve kapatma kodu değişmez.
 
 ## Loglama
 
