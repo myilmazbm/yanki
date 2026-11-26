@@ -25,7 +25,7 @@ public sealed class OidcNativeHandoffTests(YankiDatabaseFixture fixture) : IClas
         await using OidcScenario scenario = await OidcScenario.CreateAsync(fixture);
         await scenario.SeedAsync(ct);
         OidcTestHost other = await scenario.AddNodeAsync();
-        int untargetedBefore = (await scenario.UntargetedAuditOutcomesAsync("auth.oidc.redeem", ct)).Count;
+        int untargetedBefore = (await scenario.UntargetedAuditOutcomesAsync("sign_in.oidc_redeem", ct)).Count;
 
         (string code, string verifier) = await NativeSignInAsync(scenario, clientState: "app-state-1", ct);
 
@@ -77,7 +77,7 @@ public sealed class OidcNativeHandoffTests(YankiDatabaseFixture fixture) : IClas
         // Every refused redemption is in the audit trail, the stolen code included.
         Assert.Equal(
             ["refused:InvalidCode", "refused:InvalidCode", "refused:InvalidCode", "refused:InvalidCode", "refused:MalformedRequest"],
-            (await scenario.UntargetedAuditOutcomesAsync("auth.oidc.redeem", ct)).Skip(untargetedBefore));
+            (await scenario.UntargetedAuditOutcomesAsync("sign_in.oidc_redeem", ct)).Skip(untargetedBefore));
         scenario.AssertNothingSecretLogged();
     }
 
@@ -126,7 +126,7 @@ public sealed class OidcNativeHandoffTests(YankiDatabaseFixture fixture) : IClas
 
         Assert.Empty(scenario.Node.Completer.Completed);
         Assert.Equal(
-            ["auth.oidc.sign_in|error:InvalidOperationException", "auth.oidc.sign_in|error:InvalidOperationException"],
+            ["sign_in.oidc|error:InvalidOperationException", "sign_in.oidc|error:InvalidOperationException"],
             await scenario.AuditOutcomesAsync(ct));
         scenario.AssertNothingSecretLogged();
     }

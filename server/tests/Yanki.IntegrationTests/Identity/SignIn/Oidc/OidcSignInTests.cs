@@ -55,8 +55,45 @@ public sealed class OidcSignInTests(YankiDatabaseFixture fixture) : IClassFixtur
 
         // Mapped from the immutable claim of the configured directory source, not from the UPN in the token.
         Assert.Equal((fixture.IdentitySourceId, scenario.ExternalId), Assert.Single(scenario.Node.Directory.Lookups));
-        Assert.Equal(["auth.oidc.sign_in|success"], await scenario.AuditOutcomesAsync(ct));
+        Assert.Equal(["sign_in.oidc|success"], await scenario.AuditOutcomesAsync(ct));
         scenario.AssertNothingSecretLogged();
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_failed_audit_write_neither_undoes_a_browser_sign_in_nor_turns_a_refusal_into_a_500()
+    {
+        CancellationToken ct = Timeout;
+        await using OidcScenario scenario = await OidcScenario.CreateAsync(fixture);
+        await scenario.SeedAsync(ct);
+        var browser = new TestCookies();
+
+        // A transient SQL failure on the audit insert, after the session was issued (review finding oidc-5).
+        string trigger = "tr_refuse_oidc_audit_" + Guid.NewGuid().ToString("N");
+        await ExecuteAsync(
+            $"CREATE TRIGGER {trigger} ON audit_logs AFTER INSERT AS " +
+            $"IF EXISTS (SELECT 1 FROM inserted WHERE target_id = '{scenario.SourceId:D}') THROW 50000, 'audit refused', 1;",
+            ct);
+        try
+        {
+            using HttpResponseMessage start = await scenario.StartAsync(scenario.Node, browser, null, ct);
+            Uri callback = await scenario.AuthorizeAsync(start.Headers.Location!, ct);
+            using HttpResponseMessage done = await scenario.CallbackAsync(scenario.Node, browser, callback, ct);
+
+            // The session the completer issued still reaches the browser.
+            Assert.Equal(HttpStatusCode.SeeOther, done.StatusCode);
+            Assert.Contains(done.Headers.GetValues("Set-Cookie"), static c => c.StartsWith("__Host-yanki_session=", StringComparison.Ordinal));
+
+            // The same callback again is refused; its refused audit row fails too, and the answer stays the refusal.
+            using HttpResponseMessage replayed = await scenario.CallbackAsync(scenario.Node, browser, callback, ct);
+            Assert.Equal(HttpStatusCode.BadRequest, replayed.StatusCode);
+        }
+        finally
+        {
+            await ExecuteAsync($"DROP TRIGGER {trigger};", CancellationToken.None);
+        }
+
+        Assert.Empty(await scenario.AuditOutcomesAsync(ct));
+        Assert.Equal(2, scenario.Node.Logs.Lines.Count(static line => line.Contains("Writing the OIDC audit entry", StringComparison.Ordinal)));
     }
 
     [RequiresSqlServerFact]
@@ -118,7 +155,7 @@ public sealed class OidcSignInTests(YankiDatabaseFixture fixture) : IClassFixtur
         Assert.Empty(scenario.Node.Completer.Completed);
         Assert.Equal(1, scenario.Provider.TokenRequests);
         string outcome = Assert.Single(await scenario.AuditOutcomesAsync(ct));
-        Assert.StartsWith("auth.oidc.sign_in|refused:", outcome, StringComparison.Ordinal);
+        Assert.StartsWith("sign_in.oidc|refused:", outcome, StringComparison.Ordinal);
         scenario.AssertNothingSecretLogged();
     }
 
@@ -141,7 +178,7 @@ public sealed class OidcSignInTests(YankiDatabaseFixture fixture) : IClassFixtur
         }
 
         Assert.Single(scenario.Node.Completer.Completed);
-        Assert.Equal(["auth.oidc.sign_in|success", "auth.oidc.sign_in|refused:NonceMismatch"], await scenario.AuditOutcomesAsync(ct));
+        Assert.Equal(["sign_in.oidc|success", "sign_in.oidc|refused:NonceMismatch"], await scenario.AuditOutcomesAsync(ct));
     }
 
     [RequiresSqlServerFact]
@@ -240,7 +277,7 @@ public sealed class OidcSignInTests(YankiDatabaseFixture fixture) : IClassFixtur
         Assert.Single(scenario.Node.Completer.Completed);
         Assert.Equal(1, scenario.Provider.TokenRequests);
         Assert.Equal(
-            ["auth.oidc.sign_in|success", "auth.oidc.sign_in|refused:StateReplayed", "auth.oidc.sign_in|refused:CorrelationMismatch", "auth.oidc.sign_in|refused:StateExpired"],
+            ["sign_in.oidc|success", "sign_in.oidc|refused:StateReplayed", "sign_in.oidc|refused:CorrelationMismatch", "sign_in.oidc|refused:StateExpired"],
             await scenario.AuditOutcomesAsync(ct));
         scenario.AssertNothingSecretLogged();
     }
@@ -271,7 +308,7 @@ public sealed class OidcSignInTests(YankiDatabaseFixture fixture) : IClassFixtur
         Assert.Empty(scenario.Node.Completer.Completed);
         Assert.Equal(users, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM users;", ct));
         Assert.Equal(
-            ["auth.oidc.sign_in|refused:UnknownUser", "auth.oidc.sign_in|refused:InactiveUser"],
+            ["sign_in.oidc|refused:UnknownUser", "sign_in.oidc|refused:InactiveUser"],
             await scenario.AuditOutcomesAsync(ct));
     }
 
@@ -330,7 +367,7 @@ public sealed class OidcSignInTests(YankiDatabaseFixture fixture) : IClassFixtur
             Assert.DoesNotContain("session-token-", body, StringComparison.Ordinal);
         }
 
-        Assert.Equal(["auth.oidc.sign_in|refused:CookieNotSet"], await scenario.AuditOutcomesAsync(ct));
+        Assert.Equal(["sign_in.oidc|refused:CookieNotSet"], await scenario.AuditOutcomesAsync(ct));
         scenario.AssertNothingSecretLogged();
     }
 
@@ -362,5 +399,12 @@ public sealed class OidcSignInTests(YankiDatabaseFixture fixture) : IClassFixtur
         using HttpResponseMessage callback = await client.GetAsync("/api/v1/auth/oidc/callback?code=x&state=y", ct);
         Assert.Equal(HttpStatusCode.TooManyRequests, callback.StatusCode);
         Assert.Equal(tokenRequests, scenario.Provider.TokenRequests);
+    }
+
+    private async Task ExecuteAsync(string sql, CancellationToken ct)
+    {
+        await using Microsoft.Data.SqlClient.SqlConnection connection = await fixture.OpenAsync(ct);
+        await using var command = new Microsoft.Data.SqlClient.SqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(ct);
     }
 }
