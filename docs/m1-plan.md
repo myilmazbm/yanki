@@ -167,6 +167,7 @@ kendi dosyasıdır (`docs/configuration.md` modül bölümlerini modül belgeler
   süre dolumunda kapanması; K7 evetse çerez verme ve WS Origin denetimi; süresi dolan oturum süpürmesi.
 - **Dosyalar**: `server/src/Yanki.Identity/Sessions/**`, `server/src/Yanki.Realtime/Connections/ConnectionRegistry.cs`,
   `IConnectionRegistry.cs`, `ClientConnection.cs`, `RealtimeConnectionHandler.cs` (foundation bittikten sonra; K7 Origin denetimi),
+  `server/src/Yanki.Realtime/Sessions/RealtimeSessionConnectionCloser.cs` (oturuma göre arama buraya eklenir),
   `server/tests/*/Identity/Sessions/**`, `server/tests/*/Realtime/Revocation*`,
   `docs/identity-sessions.md`.
 - **Bağımlılık**: m1-foundation.
@@ -180,7 +181,8 @@ kendi dosyasıdır (`docs/configuration.md` modül bölümlerini modül belgeler
 - **Yapar**: AD kaynak yapılandırması (`identity_sources.config` şeması), LDAP bağlantı fabrikası (servis kimliğiyle Negotiate bind;
   K6 için sırlı bind), sayfalı sync, `objectGUID`/`objectSid`/UPN eşleme, devre dışı/kaybolan kullanıcı → `Disabled` + oturum iptali
   (Core arayüzü), admin grubu çözümü (K9), girişte tek kullanıcı tazeleme (sync'ten önce gelen yeni çalışan), lider kilidi ve
-  zamanlayıcı, `yanki doctor` `ad` kontrolü.
+  zamanlayıcı, `yanki doctor` `ad` kontrolü. `user_name` 128 karakterde kalır: UPN'i daha uzun olan kullanıcı kırpılmaz,
+  K8 çakışması gibi admin'e raporlanan bir sync hatasıdır.
 - **Dosyalar**: `server/src/Yanki.Identity/Directory/**`, `server/tests/*/Identity/Directory/**`, `docs/identity-directory.md`.
 - **Bağımlılık**: m1-foundation.
 - **Doğrulama**: birim testleri sahte dizin sonuçlarıyla (sayfalama, yeniden adlandırma, UPN değişimi, silinme, K8 çakışması);
@@ -216,7 +218,8 @@ kendi dosyasıdır (`docs/configuration.md` modül bölümlerini modül belgeler
 - **Amaç**: `Authz` ve kaynak/oturum yönetimi REST uçları; OpenAPI üretimi.
 - **Yapar**: `Authz` (org_admin; diğer roller için yer), `/api/v1/admin/identity-sources` CRUD (sırlar yazılabilir, asla okunamaz),
   elle sync tetikleme (`jobs`), oturum listeleme ve iptal (tekil / kullanıcının tümü), `audit_logs` kayıtları, `yanki admin grant` CLI
-  (K9), OpenAPI belgesinin build'de `api/openapi/yanki.v1.json`'a üretilmesi.
+  (K9), OpenAPI: build'de üretim yok, yeni paket ve csproj değişikliği yok; host'u Development'ta açıp belgeyi çeken ve
+  commit'li `api/openapi/yanki.v1.json` ile karşılaştıran bir test (yeniden üretme yolu belgelenir).
 - **Dosyalar**: `server/src/Yanki.Identity/Admin/**`, `server/src/Yanki.Identity/Authorization/**`,
   `server/src/Yanki.Server/Cli/AdminCommand.cs` (yeni) ve `YankiCommandLine.cs` (tek satır), `api/openapi/**`,
   `server/tests/*/Identity/Admin/**`, `docs/admin-api.md`.

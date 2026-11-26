@@ -13,7 +13,7 @@ internal static class SessionsRegistration
     /// <summary>
     /// Registers the real <c>ISessionAuthenticator</c> (a plain <c>AddSingleton</c>, which wins over the
     /// realtime module's fail-closed and development fallbacks), <c>ISessionIssuer</c>, <c>ISessionRevoker</c>,
-    /// the <see cref="IdentityAuthenticationSchemes.Session"/> handler as default scheme, the revocation poll
+    /// the <see cref="IdentityAuthenticationSchemes.Session"/> handler (never the default scheme), <see cref="ISignInCompleter"/>, the revocation poll
     /// and the expiry sweep. Binds <see cref="IdentityConfigurationSections.Sessions"/>.
     /// </summary>
     public static void AddServices(IServiceCollection services, IConfiguration configuration)

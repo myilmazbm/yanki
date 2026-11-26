@@ -8,8 +8,8 @@ public static class IdentityAuthenticationSchemes
 {
     /// <summary>
     /// Yanki's own session: Bearer header or session cookie, resolved through
-    /// <c>Yanki.Core.Sessions.ISessionAuthenticator</c>. Registered by the sessions area, which also
-    /// makes it the default authenticate scheme.
+    /// <c>Yanki.Core.Sessions.ISessionAuthenticator</c>. Registered by the sessions area. Never the
+    /// default scheme: endpoints require it with <c>RequireSession()</c>.
     /// </summary>
     public const string Session = "YankiSession";
 

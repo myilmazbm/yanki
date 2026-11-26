@@ -29,7 +29,12 @@ public sealed record SessionIssueRequest(
     SessionAuthMethod AuthMethod,
     Guid? DeviceId,
     IPAddress? RemoteAddress,
-    string? UserAgent);
+    string? UserAgent)
+{
+    /// <summary>Leaves out the client address and user agent, which are personal data.</summary>
+    public override string ToString() =>
+        $"SessionIssueRequest {{ UserId = {UserId}, AuthMethod = {AuthMethod}, DeviceId = {DeviceId?.ToString() ?? "<none>"} }}";
+}
 
 /// <summary>
 /// Result of <see cref="ISessionIssuer.IssueAsync"/>. <see cref="Token"/> is the only copy of the
