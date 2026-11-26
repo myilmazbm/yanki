@@ -121,6 +121,6 @@ public sealed partial class OrgAdminGrants(SqlConnectionSource connections, Time
         return new OrgAdminGrantResult(OrgAdminGrantOutcome.Changed, id, active, groupAdmin);
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Emergency org_admin grant set to {Granted} for user {UserId} from the command line.")]
+    [LoggerMessage(EventId = 2502, Level = LogLevel.Warning, Message = "Emergency org_admin grant set to {Granted} for user {UserId} from the command line.")]
     private static partial void LogGrantChanged(ILogger logger, bool granted, Guid userId);
 }

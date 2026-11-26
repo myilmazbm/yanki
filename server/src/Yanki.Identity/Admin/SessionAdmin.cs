@@ -166,15 +166,15 @@ internal sealed partial class SessionAdmin(
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Audit row {Action} for {TargetType} {TargetId} by administrator {ActorId} could not be written after the change was made.")]
+    [LoggerMessage(EventId = 2503, Level = LogLevel.Error, Message = "Audit row {Action} for {TargetType} {TargetId} by administrator {ActorId} could not be written after the change was made.")]
     private static partial void LogAuditFailed(ILogger logger, Exception exception, string action, string targetType, Guid targetId, Guid? actorId);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Session {SessionId} of user {UserId} revoked by administrator {ActorId}.")]
+    [LoggerMessage(EventId = 2504, Level = LogLevel.Information, Message = "Session {SessionId} of user {UserId} revoked by administrator {ActorId}.")]
     private static partial void LogSessionRevoked(ILogger logger, Guid sessionId, Guid userId, Guid? actorId);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "{Count} session(s) of user {UserId} revoked by administrator {ActorId}.")]
+    [LoggerMessage(EventId = 2505, Level = LogLevel.Information, Message = "{Count} session(s) of user {UserId} revoked by administrator {ActorId}.")]
     private static partial void LogUserSessionsRevoked(ILogger logger, int count, Guid userId, Guid? actorId);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Directory sync of identity source {SourceId} requested as job {JobId} by administrator {ActorId}.")]
+    [LoggerMessage(EventId = 2506, Level = LogLevel.Information, Message = "Directory sync of identity source {SourceId} requested as job {JobId} by administrator {ActorId}.")]
     private static partial void LogSyncRequested(ILogger logger, Guid sourceId, Guid jobId, Guid? actorId);
 }

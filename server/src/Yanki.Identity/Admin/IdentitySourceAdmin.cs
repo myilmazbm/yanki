@@ -399,7 +399,7 @@ internal sealed partial class IdentitySourceAdmin
         return document.RootElement.Clone();
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Admin action {Action} on identity source {SourceId} by user {ActorId}.")]
+    [LoggerMessage(EventId = 2501, Level = LogLevel.Information, Message = "Admin action {Action} on identity source {SourceId} by user {ActorId}.")]
     private static partial void LogChanged(ILogger logger, string action, Guid sourceId, Guid? actorId);
 
     private sealed record StoredSource(

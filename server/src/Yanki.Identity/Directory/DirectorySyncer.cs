@@ -220,6 +220,6 @@ internal sealed partial class DirectorySyncer(
     [LoggerMessage(EventId = 4109, Level = LogLevel.Error, Message = "Directory sync of source {SourceId}: the failed report could not be written.")]
     private static partial void LogReportFailed(ILogger logger, Exception exception, Guid sourceId);
 
-    [LoggerMessage(EventId = 4106,Level = LogLevel.Information, Message = "Directory sync of source {SourceId}: revoked {Revoked} session(s) of disabled users.")]
+    [LoggerMessage(EventId = 4106, Level = LogLevel.Information, Message = "Directory sync of source {SourceId}: revoked {Revoked} session(s) of disabled users.")]
     private static partial void LogRevoked(ILogger logger, Guid sourceId, int revoked);
 }
