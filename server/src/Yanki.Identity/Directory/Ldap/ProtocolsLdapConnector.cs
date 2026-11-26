@@ -97,6 +97,19 @@ internal sealed class ProtocolsLdapConnector : ILdapConnector
         _ => null,
     };
 
+    /// <summary>
+    /// Refuses a search result that is not <see cref="ResultCode.Success"/>. With referral chasing off the
+    /// library returns a referral (10) as an empty response without a paging cookie instead of throwing;
+    /// taken as complete, that would read as "no users" and a sync would disable everyone.
+    /// </summary>
+    internal static void EnsureSuccess(ResultCode resultCode)
+    {
+        if (resultCode != ResultCode.Success)
+        {
+            throw new LdapOperationException(LdapFailure.Refused, (int)resultCode, null);
+        }
+    }
+
     private sealed class Connection(LdapConnection connection, TimeSpan timeout) : ILdapConnection
     {
         public async ValueTask<LdapPage> SearchPageAsync(LdapSearch search, ImmutableArray<byte>? cookie, CancellationToken cancellationToken)
@@ -126,6 +139,7 @@ internal sealed class ProtocolsLdapConnector : ILdapConnector
                 throw translated;
             }
 
+            EnsureSuccess(response.ResultCode);
             var entries = new List<LdapEntry>(response.Entries.Count);
             foreach (SearchResultEntry entry in response.Entries)
             {

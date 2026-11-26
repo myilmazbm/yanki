@@ -1,4 +1,6 @@
 using System.DirectoryServices.Protocols;
+using System.Net;
+using System.Net.Sockets;
 using Yanki.Identity.Directory;
 using Yanki.Identity.Directory.Ldap;
 
@@ -106,6 +108,49 @@ public sealed class LdapRulesTests
         Assert.True(sealedBind.SessionOptions.Signing);
         Assert.True(sealedBind.SessionOptions.Sealing);
         Assert.Equal(AuthType.Negotiate, sealedBind.AuthType);
+    }
+
+    [Fact]
+    public async Task A_simple_bind_opens_with_a_tls_handshake_on_the_wire()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The connector is Windows only, like production.
+        }
+
+        // A loopback listener stands in for the directory: the first byte the client sends must be a TLS
+        // handshake record (0x16), never an LDAP message (0x30) that would carry the password in clear.
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var plan = new LdapConnectionPlan(["127.0.0.1"], port, useSsl: true, TimeSpan.FromSeconds(5));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        Task<ILdapConnection> connect = new ProtocolsLdapConnector()
+            .ConnectAsync(plan, LdapCredential.Account("user@corp.example", "Wire-Secret-1"), timeout.Token).AsTask();
+        byte[] first = new byte[1];
+        int read;
+        using (TcpClient client = await listener.AcceptTcpClientAsync(timeout.Token))
+        {
+            read = await client.GetStream().ReadAsync(first, timeout.Token);
+        }
+
+        await Assert.ThrowsAsync<LdapOperationException>(() => connect);
+        Assert.Equal(1, read);
+        Assert.Equal(0x16, first[0]);
+    }
+
+    [Theory]
+    [InlineData(ResultCode.Referral)]
+    [InlineData(ResultCode.NoSuchObject)]
+    [InlineData(ResultCode.SizeLimitExceeded)]
+    public void A_search_result_other_than_success_is_a_failed_read_not_an_empty_one(ResultCode code)
+    {
+        LdapOperationException refused = Assert.Throws<LdapOperationException>(() => ProtocolsLdapConnector.EnsureSuccess(code));
+
+        Assert.Equal(LdapFailure.Refused, refused.Failure);
+        Assert.Equal((int)code, refused.ResultCode);
+        ProtocolsLdapConnector.EnsureSuccess(ResultCode.Success);
     }
 
     [Theory]
