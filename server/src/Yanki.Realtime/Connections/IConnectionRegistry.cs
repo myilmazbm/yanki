@@ -20,6 +20,13 @@ public interface IConnectionRegistry
     /// <summary>Snapshot of the authenticated connections of one user; empty when the user is offline here.</summary>
     IReadOnlyList<ClientConnection> GetByUser(Guid userId);
 
+    /// <summary>
+    /// Snapshot of the authenticated connections of one session (<c>SessionPrincipal.SessionId</c>);
+    /// empty when this node holds none. Several connections share a session when one sign-in opens
+    /// more than one socket (tabs of a browser sharing the session cookie).
+    /// </summary>
+    IReadOnlyList<ClientConnection> GetBySession(Guid sessionId);
+
     /// <summary>Number of authenticated connections held by one user on this node.</summary>
     int CountForUser(Guid userId);
 

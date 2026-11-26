@@ -297,11 +297,13 @@ internal sealed class RealtimeConnectionHandler(
         }
 
         connection.AttachPrincipal(principal, hello.DeviceId, hello.Client?.Platform ?? string.Empty);
+        registry.AttachSession(connection);
 
-        // The session may have ended while the authenticator was running: the closer then scanned
-        // before the principal was attached and skipped this connection. Attach first, then look at
-        // the closer's record of ended sessions; the closer records first, then scans. With a full
-        // fence on both sides at least one of them sees the other, so the connection cannot stay live.
+        // The session may have ended while the authenticator was running: the closer then looked the
+        // session up before this connection was indexed under it and skipped it. Index first, then
+        // look at the closer's record of ended sessions; the closer records first, then looks up.
+        // With a full fence on both sides at least one of them sees the other, so the connection
+        // cannot stay live.
         Interlocked.MemoryBarrier();
         if (sessionCloser is not null && sessionCloser.HasEnded(principal.SessionId))
         {
