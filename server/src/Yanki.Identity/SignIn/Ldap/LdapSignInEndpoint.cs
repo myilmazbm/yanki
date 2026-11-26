@@ -18,11 +18,14 @@ namespace Yanki.Identity.SignIn.Ldap;
 /// <see cref="ISignInCompleter"/>. This endpoint never issues a token itself.
 /// </summary>
 /// <remarks>
-/// Order of the checks: HTTPS, the per-address limit (in memory), the body, an <b>empty password</b>
-/// (refused before the name is even parsed, before any SQL and before the directory), the name, the
-/// one-at-a-time slot of the name, the cluster-wide failure count of the name (SQL), the bind. Every
-/// outcome after the body has been read writes one audit row, except repeats of a rate limit refusal
-/// inside the same window. Every credential failure has the same answer
+/// Order of the checks: the per-address limit (in memory), the configuration, HTTPS, the body, an
+/// <b>empty password</b> (refused before the name is even parsed, before any SQL and before the
+/// directory), the name, the one-at-a-time slot of the name, the cluster-wide failure count of the
+/// name (SQL), the bind. Every attempt writes one audit row; a rate-limit refusal is counted and
+/// written with its count (<see cref="SignInRefusalAuditGate"/>). The row of a bind is written as a
+/// failure <i>before</i> the bind and changed to the result afterwards, and from the bind on nothing
+/// listens to the client's abort, so an attempt that reaches the directory always counts. Every
+/// credential failure has the same answer
 /// (<see cref="SignInResponses.Failed"/>) and counts the same towards the per-name limit, so neither
 /// the answer nor the moment the limit starts tells an unknown user from a wrong password, a disabled
 /// or a locked account.
@@ -35,10 +38,10 @@ internal static partial class LdapSignInEndpoint
     /// <summary>Largest request body read (bytes).</summary>
     public const int MaxBodyBytes = 8 * 1024;
 
-    /// <summary>Partition prefix of the address refusals in the audit suppression.</summary>
+    /// <summary>Partition prefix of the address refusals in the refusal count.</summary>
     private const string AddressPartition = "address:";
 
-    /// <summary>Partition prefix of the name refusals in the audit suppression.</summary>
+    /// <summary>Partition prefix of the name refusals in the refusal count.</summary>
     private const string NamePartition = "name:";
 
     public static async Task<IResult> HandleAsync(HttpContext context)
@@ -52,20 +55,6 @@ internal static partial class LdapSignInEndpoint
         }
 
         ILogger logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(LdapSignInEndpoint).FullName!);
-        IDirectoryCredentialVerifier? verifier = services.GetService<IDirectoryCredentialVerifier>();
-        ISignInCompleter? completer = services.GetService<ISignInCompleter>();
-        if (verifier is null || completer is null)
-        {
-            LogNotConfigured(logger, verifier is null ? nameof(IDirectoryCredentialVerifier) : nameof(ISignInCompleter));
-            return SignInResponses.Unavailable;
-        }
-
-        if (!context.Request.IsHttps && !options.AllowInsecureHttp)
-        {
-            LogPlainHttp(logger);
-            return SignInResponses.HttpsRequired;
-        }
-
         var throttle = services.GetRequiredService<LdapSignInThrottle>();
         var audit = services.GetRequiredService<ISignInAuditLog>();
         CancellationToken cancellationToken = context.RequestAborted;
@@ -77,28 +66,53 @@ internal static partial class LdapSignInEndpoint
         {
             if (!addressLease.IsAcquired)
             {
-                if (throttle.ShouldAuditRefusal(AddressPartition + addressKey, throttle.AddressWindow))
+                if (throttle.CountRefusal(AddressPartition + addressKey, throttle.AddressWindow) is { } count)
                 {
-                    await audit.AppendAsync(new SignInAuditEntry(SignInAuditActions.LdapRefused, "address_rate_limited", client), cancellationToken);
+                    await audit.AppendAsync(
+                        new SignInAuditEntry(
+                            SignInAuditActions.LdapRefused,
+                            "address_rate_limited",
+                            client,
+                            Refusals: count.Refusals,
+                            PreviousWindowRefusals: count.PreviousWindowRefusals),
+                        cancellationToken);
                 }
 
                 LogRefused(logger, "address_rate_limited");
                 return SignInResponses.TooManyAttempts(context, throttle.AddressWindow);
             }
 
+            IDirectoryCredentialVerifier? verifier = services.GetService<IDirectoryCredentialVerifier>();
+            ISignInCompleter? completer = services.GetService<ISignInCompleter>();
+            if (verifier is null || completer is null)
+            {
+                await audit.AppendAsync(new SignInAuditEntry(SignInAuditActions.LdapError, "not_configured", client), cancellationToken);
+                LogNotConfigured(logger, verifier is null ? nameof(IDirectoryCredentialVerifier) : nameof(ISignInCompleter));
+                return SignInResponses.Unavailable;
+            }
+
+            if (!context.Request.IsHttps && !options.AllowInsecureHttp)
+            {
+                await audit.AppendAsync(new SignInAuditEntry(SignInAuditActions.LdapRefused, "https_required", client), cancellationToken);
+                LogPlainHttp(logger);
+                return SignInResponses.HttpsRequired;
+            }
+
             LdapSignInRequest? request = await ReadAsync(context, cancellationToken);
             if (request is null)
             {
+                await audit.AppendAsync(new SignInAuditEntry(SignInAuditActions.LdapRefused, "bad_request", client), cancellationToken);
+                LogRefused(logger, "bad_request");
                 return SignInResponses.BadRequest;
             }
 
             // An empty password is an anonymous (unauthenticated) bind, which a directory reports as
-            // success. Refused before anything else looks at the request.
+            // success. Refused before anything else looks at the request. The row names the name only
+            // when it is a well-formed UPN: whatever else is in the name field may be a password typed
+            // into the wrong box, and not even its hash is kept.
             if (string.IsNullOrEmpty(request.Password))
             {
-                string? typedKey = request.UserName is { Length: > 0 and <= LdapSignInName.MaxLength } typed
-                    ? LdapSignInName.KeyOf(typed)
-                    : null;
+                string? typedKey = LdapSignInName.TryParse(request.UserName, out LdapSignInName? typed) ? typed.Key : null;
                 await audit.AppendAsync(
                     new SignInAuditEntry(
                         SignInAuditActions.LdapRefused,
@@ -148,7 +162,7 @@ internal static partial class LdapSignInEndpoint
     [SuppressMessage(
         "Design",
         "CA1031:Do not catch general exception types",
-        Justification = "Any verifier failure other than cancellation is a temporarily unavailable directory; its message is never surfaced.")]
+        Justification = "Any verifier failure is a temporarily unavailable directory; its message is never surfaced.")]
     private static async Task<IResult> VerifyAsync(
         HttpContext context,
         IDirectoryCredentialVerifier verifier,
@@ -160,36 +174,44 @@ internal static partial class LdapSignInEndpoint
         IPAddress? client,
         CancellationToken cancellationToken)
     {
+        // The attempt counts from before the bind: if its result never comes back (the client went away,
+        // the node stopped, SQL failed afterwards) the row stays a failure. Only the request token
+        // can stop this write, and then no bind follows.
+        Guid attempt = SqlSignInAuditLog.NewId();
+        await audit.AppendAsync(Entry(SignInAuditActions.LdapFailed, "pending", name, client) with { Id = attempt }, cancellationToken);
+
+        // From here on the client's abort is not listened to: a bind that went to the directory must be
+        // recorded whatever the client does. The verifier bounds the bind with its own timeout (its
+        // contract), SQL with the command timeout.
+        CancellationToken serverSide = CancellationToken.None;
         DirectoryCredentialResult result;
         try
         {
-            result = await verifier.VerifyAsync(name.UserPrincipalName, password, cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
+            result = await verifier.VerifyAsync(name.UserPrincipalName, password, serverSide);
         }
         catch (Exception ex)
         {
-            // Only the type: a directory exception message can carry the DN or the name.
-            await audit.AppendAsync(Entry(SignInAuditActions.LdapError, "directory_error", name, client), cancellationToken);
+            // Whether the directory saw the password is unknown, so the row stays a failure that counts.
+            // Only the type is logged: a directory exception message can carry the DN or the name.
+            await audit.UpdateAsync(Entry(SignInAuditActions.LdapFailed, "directory_error", name, client) with { Id = attempt }, serverSide);
             LogDirectoryUnavailable(logger, "directory_error", ex.GetType().Name);
             return SignInResponses.Unavailable;
         }
 
         if (result.Status == DirectoryCredentialStatus.SourceUnavailable)
         {
-            await audit.AppendAsync(Entry(SignInAuditActions.LdapError, "source_unavailable", name, client, result.IdentitySourceId), cancellationToken);
+            // The verifier reports that it did not reach the directory: nothing to count.
+            await audit.UpdateAsync(Entry(SignInAuditActions.LdapError, "source_unavailable", name, client, result.IdentitySourceId) with { Id = attempt }, serverSide);
             LogDirectoryUnavailable(logger, "source_unavailable", null);
             return SignInResponses.Unavailable;
         }
 
         if (result.Status == DirectoryCredentialStatus.Verified && result.User is { State: UserState.Active } user)
         {
-            IResult completed = await completer.CompleteAsync(context, user, SessionAuthMethod.LdapBind, cancellationToken);
-            await audit.AppendAsync(
-                Entry(SignInAuditActions.LdapSucceeded, "succeeded", name, client, user.IdentitySourceId, user.UserId),
-                cancellationToken);
+            IResult completed = await completer.CompleteAsync(context, user, SessionAuthMethod.LdapBind, serverSide);
+            await audit.UpdateAsync(
+                Entry(SignInAuditActions.LdapSucceeded, "succeeded", name, client, user.IdentitySourceId, user.UserId) with { Id = attempt },
+                serverSide);
             LogSucceeded(logger, user.UserId);
             return completed;
         }
@@ -205,9 +227,9 @@ internal static partial class LdapSignInEndpoint
             _ => "unknown_status",
         };
 
-        await audit.AppendAsync(
-            Entry(SignInAuditActions.LdapFailed, outcome, name, client, result.IdentitySourceId, result.User?.UserId),
-            cancellationToken);
+        await audit.UpdateAsync(
+            Entry(SignInAuditActions.LdapFailed, outcome, name, client, result.IdentitySourceId, result.User?.UserId) with { Id = attempt },
+            serverSide);
         LogFailed(logger, outcome);
         return SignInResponses.Failed;
     }
@@ -221,9 +243,15 @@ internal static partial class LdapSignInEndpoint
         TimeSpan window,
         CancellationToken cancellationToken)
     {
-        if (throttle.ShouldAuditRefusal(NamePartition + outcome + ":" + name.Key, window))
+        if (throttle.CountRefusal(NamePartition + outcome + ":" + name.Key, window) is { } count)
         {
-            await audit.AppendAsync(Entry(SignInAuditActions.LdapRefused, outcome, name, client), cancellationToken);
+            await audit.AppendAsync(
+                Entry(SignInAuditActions.LdapRefused, outcome, name, client) with
+                {
+                    Refusals = count.Refusals,
+                    PreviousWindowRefusals = count.PreviousWindowRefusals,
+                },
+                cancellationToken);
         }
     }
 

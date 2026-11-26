@@ -9,7 +9,8 @@ namespace Yanki.Identity.SignIn.Ldap;
 /// verifier routes; an unknown suffix contacts nothing). This gate makes sure no input can be read as
 /// a server, a URL, an address or an LDAP filter fragment before it gets there: no <c>DOMAIN\user</c>,
 /// no <c>ldap://</c>, no port, no IP literal, no filter metacharacters, no whitespace or control
-/// characters.
+/// characters. The name is NFKC-normalized before it is checked, so a fullwidth or other compatibility
+/// form is checked (and bound) as the plain character it stands for.
 /// </summary>
 internal sealed class LdapSignInName
 {
@@ -25,12 +26,14 @@ internal sealed class LdapSignInName
         Key = key;
     }
 
-    /// <summary>The name as typed, trimmed; what the verifier binds with. Personal data: never logged.</summary>
+    /// <summary>The name as typed, trimmed and NFKC-normalized; what the verifier binds with. Personal data: never logged.</summary>
     public string UserPrincipalName { get; }
 
     /// <summary>
-    /// Upper-case hex SHA-256 of the lower-cased name (64 characters): the per-user rate limit partition
-    /// and the audit target, so neither keeps what was typed.
+    /// Upper-case hex SHA-256 of the name folded the way Active Directory compares names (NFKC, so width
+    /// is ignored; hiragana as katakana; lower case), 64 characters: the per-user rate limit partition
+    /// and the audit target, so neither keeps what was typed, and no equivalent spelling of one account
+    /// gets a count of its own.
     /// </summary>
     public string Key { get; }
 
@@ -46,8 +49,7 @@ internal sealed class LdapSignInName
             return false;
         }
 
-        string trimmed = raw.Trim();
-        if (trimmed.Length is 0 or > MaxLength)
+        if (Normalize(raw) is not { Length: > 0 and <= MaxLength } trimmed)
         {
             return false;
         }
@@ -63,15 +65,42 @@ internal sealed class LdapSignInName
             return false;
         }
 
-        name = new LdapSignInName(trimmed, KeyOf(trimmed));
+        name = new LdapSignInName(trimmed, Hash(trimmed));
         return true;
     }
 
-    /// <summary>The <see cref="Key"/> of a name (exposed for tests and for a name that failed to parse).</summary>
-    public static string KeyOf(string name)
+    /// <summary>The <see cref="Key"/> of a well-formed name (for tests); null when it does not parse.</summary>
+    public static string? KeyOf(string name) => TryParse(name, out LdapSignInName? parsed) ? parsed.Key : null;
+
+    /// <summary>NFKC of the trimmed name, or null when it is not valid UTF-16.</summary>
+    private static string? Normalize(string raw)
     {
-        ArgumentNullException.ThrowIfNull(name);
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name.Trim().ToLowerInvariant())));
+        string trimmed = raw.Trim();
+        try
+        {
+            return trimmed.Normalize(NormalizationForm.FormKC).Trim();
+        }
+        catch (ArgumentException)
+        {
+            // A lone surrogate.
+            return null;
+        }
+    }
+
+    private static string Hash(string normalized)
+    {
+        // Active Directory matches names ignoring case, width and kana type; NFKC took care of width.
+        Span<char> folded = normalized.Length <= MaxLength ? stackalloc char[normalized.Length] : new char[normalized.Length];
+        int length = normalized.AsSpan().ToLowerInvariant(folded);
+        for (int i = 0; i < length; i++)
+        {
+            if (folded[i] is >= 'ぁ' and <= 'ゖ')
+            {
+                folded[i] = (char)(folded[i] + 0x60);
+            }
+        }
+
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(folded[..length].ToArray())));
     }
 
     private static bool IsLocalPart(ReadOnlySpan<char> local)
