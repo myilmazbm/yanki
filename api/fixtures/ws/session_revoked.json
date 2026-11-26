@@ -1,0 +1,53 @@
+{
+  "description": "The session behind an open connection is revoked (sign-out, administrator, disabled user) or expires: the server sends UNAUTHENTICATED without a rid and closes with 1008, and a conforming client stays closed instead of reconnecting with the dead token.",
+  "frames": [
+    {
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-000000000030",
+        "hello": {
+          "protoVersion": 1,
+          "token": "dev:u1",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33",
+          "client": {
+            "platform": "web",
+            "appVersion": "0.1.0",
+            "os": "windows",
+            "locale": "tr-TR"
+          }
+        }
+      }
+    },
+    {
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "…",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000,
+          "serverVersion": "…"
+        }
+      }
+    },
+    {
+      "dir": "server-action",
+      "action": "revoke-session"
+    },
+    {
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_UNAUTHENTICATED",
+          "message": "…"
+        }
+      }
+    }
+  ],
+  "close": {
+    "code": 1008
+  }
+}
