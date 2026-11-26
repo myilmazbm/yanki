@@ -35,8 +35,13 @@ okuma `WWW-Authenticate`'siz çıplak bir 401'dir. Bu ikincisi şart: .NET 7'den
 Kimlik modülü varsayılan şemayı hiç ayarlamaz (`docs/identity.md`); süreç genelindeki
 `SuppressAutoDefaultScheme` anahtarına dokunulmadı.
 
-**K5: varsayılan yalnız Kerberos.** NTLM ile tamamlanan el sıkışma `Yanki:Identity:Negotiate:AllowNtlm=true` değilse
-reddedilir (`403`, audit `ntlm_not_allowed`, log olayı 2412 "NTLM"). IP adresiyle, SPN'i olmayan bir adla veya etki alanı
+**K5: varsayılan yalnız Kerberos.** `Yanki:Identity:Negotiate:AllowNtlm=true` değilse NTLM reddedilir (`403`, audit
+`ntlm_not_allowed`, log olayı 2412 "NTLM"), ve bu ret **SSPI'den önce** olur: `SignInPathNegotiateHandler` istemcinin
+token'ını SSPI'ye vermeden okur (`NegotiateToken`: GSS-API çerçevesi, SPNEGO `NegTokenInit`/`NegTokenResp`, NTLMSSP imzası).
+Ham NTLMSSP iletisi, NTLM taşıyan veya yalnız NTLM sunan SPNEGO iletisi ve okunamayan her token (kapalı başarısızlık) aynı
+`403 sign_in_refused` yanıtını alır. Böylece NTLM kapalıyken bir NTLM denemesi hiçbir zaman DC'ye parola denetletmez,
+`badPwdCount`'u artırmaz ve doğru/yanlış parola arasında yanıt farkı yoktur. Uçtaki el sıkışma sonrası yöntem denetimi
+ikinci savunma olarak kalır. IP adresiyle, SPN'i olmayan bir adla veya etki alanı
 dışından gelen istemci NTLM'e düşer; bu doğru davranıştır ama destek çağrısı üretir, log satırı bunu söyler. Her başarılı
 girişin yöntemi log olayı 2411'de ve audit satırında (`data.method`) görünür. Bilet, token veya `Authorization` başlığı
 hiçbir yerde loglanmaz.
@@ -54,26 +59,47 @@ Tarayıcının yeniden denemesi bu ortamda sınanmadı (M3/laboratuvar).
 (`HTTP/localhost` SPN'i yoktur); bu yalnız boru hattının kanıtıdır: el sıkışma, SID, yöntem tespiti, K5 reddi,
 `ISignInCompleter`. Kerberos'un kendisi laboratuvar denetimidir (aşağıda).
 
+**İstemci adresi başına sınır.** SSPI'de başarısız olan her el sıkışma (ve SSPI'den önce reddedilen her NTLM token'ı)
+adresin payından birini harcar (`MaxFailuresPerClientAddress`, varsayılan 10 / `ClientAddressWindow` 5 dk, düğüm başına
+kayan pencere). Pay bitince o adresin token'ları SSPI'ye hiç verilmez: `429 too_many_attempts` + `Retry-After`. Yalnız
+başarısızlıklar sayılır, böylece aynı vekil adresinin arkasındaki çok sayıda kullanıcı girişi etkilenmez. NTLM açıkken
+başarısız NTLM el sıkışması DC'de yanlış paroladır; bu sınır o durumda parola denemesini ve hesap kilitletmeyi sınırlayan
+şeydir.
+
+**Bağlantıda kimlik tutulmaz.** `PersistNtlmCredentials` ve `PersistKerberosCredentials` kapalıdır (çerçevenin NTLM
+varsayılanı açıktır): giriş tek istektir; tamamlanan bir el sıkışmanın kimliği aynı bağlantıdaki sonraki başlıksız isteğe
+taşınmaz. Bağlantıları havuzlayan bir vekil arkasında başka bir kullanıcının isteği o bağlantıya düşebilir.
+
 Yük dengeleyici arkasında istemci adresi yalnız `Yanki:Server:KnownProxies`'ten gelen `X-Forwarded-For` ile değişir (host).
 SPN servis hesabındadır (gMSA, `HTTP/<ad>`; `docs/operations.md` §2), tek kayıt.
 
 ## LDAP formu
 
 Denetim sırası (`LdapSignInEndpoint`):
-1. HTTPS: düz HTTP yalnız `Yanki:Server:AllowInsecureHttp=true` olan laboratuvar düğümünde kabul edilir (`403 https_required`).
-2. İstemci adresi başına sınır (bellekte, düğüm başına kayan pencere).
-3. Gövde: yalnız `application/json` (form gönderimi yönlendirmede `415` alır; başka siteden bir HTML formu CORS ön
+1. İstemci adresi başına sınır (bellekte, düğüm başına kayan pencere). Aşağıdaki her adım bir audit satırı yazdığı için
+   önce bu gelir: adres başına SQL yazımı da sınırlıdır.
+2. Yapılandırma: doğrulayıcı veya `ISignInCompleter` kayıtlı değilse `503` (audit `not_configured`).
+3. HTTPS: düz HTTP yalnız `Yanki:Server:AllowInsecureHttp=true` olan laboratuvar düğümünde kabul edilir (`403 https_required`).
+4. Gövde: yalnız `application/json` (form gönderimi yönlendirmede `415` alır; başka siteden bir HTML formu CORS ön
    kontrolü olmadan buraya gönderemez), en çok 8 KB; `userName` ve `password` dışındaki her alan yok sayılır.
-4. **Boş parola**: adın kendisine bile bakılmadan, SQL'den ve dizinden önce reddedilir (boş parolayla bind anonim bind'dır
+5. **Boş parola**: adın kendisine bile bakılmadan, SQL'den ve dizinden önce reddedilir (boş parolayla bind anonim bind'dır
    ve "başarılı" döner).
-5. Ad: yalnız UPN (`user@sonek`). Sonek yapılandırılmış kaynaklar arasında seçim yapan tek şeydir; seçimi doğrulayıcı
+6. Ad: önce NFKC ile normalleştirilir (tam genişlikli `ｊｄｏｅ` → `jdoe`; tam genişlikli `（` → `(` ve reddedilir), sonra
+   yalnız UPN (`user@sonek`) kabul edilir. Sonek yapılandırılmış kaynaklar arasında seçim yapan tek şeydir; seçimi doğrulayıcı
    yapar ve bilinmeyen sonek hiçbir sunucuya bağlanmaz. Bu kapı, hiçbir girdinin sunucu, URL, port, IP literal'i veya
    filtre parçası olarak okunamamasını sağlar: `DOMAIN\user`, `ldap://`, `:389`, `192.0.2.10`, `* ( ) \ NUL`, boşluk ve
    denetim karakterleri reddedilir. RFC 4515 kaçışı yine doğrulayıcının işidir (m1-directory).
-6. Ad başına aynı anda tek deneme (düğümde).
-7. Ad başına başarısızlık sayısı, **küme genelinde**, `audit_logs`'tan: penceredeki `sign_in.ldap.failed` satırları, adın
+7. Ad başına aynı anda tek deneme (düğümde).
+8. Ad başına başarısızlık sayısı, **küme genelinde**, `audit_logs`'tan: penceredeki `sign_in.ldap.failed` satırları, adın
    son başarısından sonrakiler (başarılı bind dizinin kendi sayacını da sıfırlar). Sınırdaysa dizine sorulmaz (`429`).
-8. Bind (`IDirectoryCredentialVerifier`), etkin kullanıcı ise `ISignInCompleter`.
+9. Bind (`IDirectoryCredentialVerifier`), etkin kullanıcı ise `ISignInCompleter`.
+
+**Bind her zaman sayılır.** Denemenin satırı bind'dan **önce** `sign_in.ldap.failed` / `pending` olarak yazılır ve bind'dan
+sonra sonuçla değiştirilir (zamanı denemenin zamanı kalır). Bind'dan itibaren istemcinin iptali dinlenmez (doğrulayıcı kendi
+zaman aşımıyla, SQL komut zaman aşımıyla sınırlıdır): istemci bağlantıyı bind sırasında koparsa da, düğüm durursa da, sonuç
+yazılamazsa da deneme sayılmış olur. Doğrulayıcının istisnası (DC parolayı görmüş olabilir) da sayılır
+(`failed` / `directory_error`, yanıt `503`); yalnız doğrulayıcının "dizine ulaşılamadı" dediği `SourceUnavailable`
+sayılmaz (`error` / `source_unavailable`). Başarı satırı aynı satırın `succeeded`'e çevrilmesidir ve sayacı sıfırlar.
 
 **Tek tip yanıt.** Bilinmeyen kullanıcı, yanlış parola, devre dışı, kilitli, süresi dolmuş parola, bilinmeyen sonek ve
 Yankı'da etkin olmayan kullanıcı aynı `401 sign_in_failed` gövdesini alır ve **hepsi** ad başına sınıra aynı şekilde sayılır;
@@ -90,37 +116,45 @@ bağlıdır, kullanıcıya değil).
 | `ClientAddressWindow` | 5 dk | |
 | `Enabled` | true | Kapalıyken uç 404. |
 
-Negotiate: `Yanki:Identity:Negotiate:Enabled` (true), `AllowNtlm` (false).
+Negotiate (`Yanki:Identity:Negotiate`): `Enabled` (true; kapalıyken yolda hiçbir token SSPI'ye gitmez), `AllowNtlm` (false),
+`MaxFailuresPerClientAddress` (10), `ClientAddressWindow` (5 dk).
 
-Sınırlar UPN'in küçük harfli biçimine göredir. Aynı kullanıcı iki yapılandırılmış sonekle (ör. örtük `sam@dns-adı` UPN'i)
-bind edebiliyorsa iki ayrı sayaç olur; bu durumda `MaxFailuresPerUser` buna göre seçilmelidir.
+Ad başına sınır, adın AD'nin adları karşılaştırdığı biçimde katlanmış haline göredir: NFKC (genişlik farkı yok sayılır),
+hiragana katakana olarak, küçük harf. Böylece aynı hesabın tam/yarım genişlikli yazımları ayrı sayaç almaz. Aynı kullanıcı
+iki farklı adla (ör. örtük `sam@dns-adı` UPN'i ile açık UPN) bind edebiliyorsa iki ayrı sayaç olur; dizin sözleşmesi
+başarısız bir bind'da hesabı döndürmediği için bu kapatılamadı (Açık noktalar). `MaxFailuresPerUser` buna göre seçilmelidir.
 
 ## Audit
 
-Her deneme bir `audit_logs` satırı bırakır (tek istisna: aynı pencere içinde tekrarlanan hız sınırı reddi; ilk ret yazılır,
-selin geri kalanı yazılmaz). Satırlar parola, bilet, token veya yazılan adı **içermez**.
+Her deneme bir `audit_logs` satırı bırakır; düz HTTP, bozuk gövde (`bad_request`) ve yapılandırılmamış düğüm (`not_configured`)
+dahil. Tek fark hız sınırı redlerindedir: her ret bölüm (adres veya ad) ve pencere başına **sayılır**, satır pencerenin 1.,
+10., 100., … reddinde o ana kadarki sayıyla (`data.refusals`) yazılır ve sonraki pencerenin ilk satırı bir önceki pencerenin
+kesin sayısını taşır (`data.previous_window_refusals`). Böylece bir sel pencere başına birkaç satıra mal olur (her ret bir SQL
+yazımı olmaz) ama audit izi selin büyüklüğünü ve süresini gösterir. Sayaçlar düğüm yereldir. Tek istisna yönlendirmenin
+kendisinin verdiği `415`'tir (JSON olmayan gövde; uç hiç çalışmaz). Satırlar parola, bilet, token veya yazılan adı **içermez**.
 
 | `action` | Ne zaman | `target_type` / `target_id` |
 |---|---|---|
 | `sign_in.ldap.succeeded` | oturum verildi | `sign_in_name` / ad anahtarı |
-| `sign_in.ldap.failed` | kimlik bilgisi kabul edilmedi (sayılır) | `sign_in_name` / ad anahtarı |
-| `sign_in.ldap.refused` | boş parola, geçersiz ad, hız sınırı (sayılmaz) | ad anahtarı (biliniyorsa) |
-| `sign_in.ldap.error` | dizin veya SQL yok | ad anahtarı |
+| `sign_in.ldap.failed` | bind öncesi `pending`, kimlik bilgisi kabul edilmedi, doğrulayıcı istisnası (sayılır) | `sign_in_name` / ad anahtarı |
+| `sign_in.ldap.refused` | düz HTTP, bozuk gövde, boş parola, geçersiz ad, hız sınırı (sayılmaz) | ad anahtarı (ad geçerli UPN ise) |
+| `sign_in.ldap.error` | dizin ulaşılamaz (`source_unavailable`), uç yapılandırılmamış | ad anahtarı (biliniyorsa) |
 | `sign_in.negotiate.succeeded` | oturum verildi | `user` / kullanıcı kimliği |
-| `sign_in.negotiate.refused` | NTLM, bilinmeyen/etkin olmayan kullanıcı, SID yok, tanınmayan paket | `user` (biliniyorsa) |
-| `sign_in.negotiate.failed` | el sıkışma işleyicide başarısız (geçersiz token, kimlik bilgisi hatası) | — |
+| `sign_in.negotiate.refused` | NTLM (SSPI'den önce veya sonra), adres sınırı, bilinmeyen/etkin olmayan kullanıcı, SID yok, tanınmayan paket | `user` (biliniyorsa) |
+| `sign_in.negotiate.failed` | el sıkışma işleyicide başarısız (geçersiz token, kimlik bilgisi hatası), NTLM kapalıyken okunamayan token | — |
 | `sign_in.negotiate.error` | dizin yok | — |
 
-Ad anahtarı küçük harfli UPN'in SHA-256'sıdır (64 onaltılık karakter): bilinmeyen bir adın satırı da sayılabilir, ama
-yazılan ad saklanmaz. `data` JSON'u: `outcome` (ayrıntı), `method` (`kerberos`, `ntlm`, `ldap_bind`), `source` (kaynak
+Ad anahtarı katlanmış UPN'in SHA-256'sıdır (64 onaltılık karakter): bilinmeyen bir adın satırı da sayılabilir, ama yazılan
+ad saklanmaz. Anahtar yalnız geçerli bir UPN için yazılır: boş parolalı bir istekte ad alanında UPN olmayan bir şey varsa
+(ör. yanlış kutuya yazılmış parola) satırda hedef yoktur, o metnin özeti bile saklanmaz. `data` JSON'u: `outcome` (ayrıntı), `method` (`kerberos`, `ntlm`, `ldap_bind`), `source` (kaynak
 kimliği) ve yalnız Yankı kullanıcısı olmayan kanıtlanmış bir Windows kimliği için `sid` (yöneticinin kimin denediğini
 görebilmesi için). `actor_id` bilinen kullanıcıdır; `ip_address` istemci adresidir. Sayım sorgusu
-`IX_audit_logs_target_type_target_id_at` üzerinde iki seek'tir. Başarı satırı `ISignInCompleter`'dan sonra yazılır; SQL o
-anda düşerse yanıt `503` olur ve verilen oturumun token'ı istemciye hiç ulaşmaz.
+`IX_audit_logs_target_type_target_id_at` üzerinde iki seek'tir. Başarı satırı `ISignInCompleter`'dan sonra yazılır (iki uçta
+da istemcinin iptali dinlenmeden); SQL o anda düşerse yanıt `503` olur ve verilen oturumun token'ı istemciye hiç ulaşmaz.
 
 ## Loglama
 
-Olaylar 2401–2407 (LDAP) ve 2411–2422 (Negotiate). Loglanan: sonuç (`outcome`), yöntem, kullanıcı kimliği (GUID), istisna
+Olaylar 2401–2407 (LDAP) ve 2411–2423 (Negotiate). Loglanan: sonuç (`outcome`), yöntem, kullanıcı kimliği (GUID), istisna
 **türü**. Loglanmayan: parola, bilet, token, `Authorization` başlığı, yazılan ad, UPN, SID, istemci adresi, dizin istisnasının
 iletisi (DN veya ad taşıyabilir). `LdapSignInEndpointTests` parolanın ve adın hiçbir log satırına, yanıta veya audit
 satırına girmediğini sınar.
@@ -142,7 +176,16 @@ satırına girmediğini sınar.
 - Sign-in audit yazıcısı (`ISignInAuditLog`, `SqlSignInAuditLog`) `SignIn/Ldap/` klasöründedir ve Negotiate tarafından da
   kullanılır; paylaşılan bir `SignIn/` klasörü paketin dosya listesinde yoktu. m1-admin'in audit yazıcısıyla birleştirilmesi
   lider kararıdır.
-- Negotiate ucunda hız sınırı yoktur (Kerberos/NTLM denemesi parola yazdırmaz ve hesap kilitlemez); işleyicide başarısız
-  olan her el sıkışma bir audit satırı yazar.
+- NTLM bir parola denemesidir ve DC'de hesabı kilitletebilir; NTLM kapalıyken (varsayılan) token SSPI'ye hiç ulaşmaz. NTLM
+  açıkken yalnız istemci adresi başına sınır vardır; NTLM type-3 iletisindeki ada göre ad başına sınır yapılmadı. NTLM'i
+  açan kurulum bunu bilmelidir; gerekirse lider kararı.
+- Hız sınırı redlerinin sayısı düğüm yereldir ve pencerenin son "10'un kuvveti"nden sonraki kısmı, ardından aynı bölümden
+  bir ret daha gelmezse yazılmaz (alt sınır 10 kat içinde doğrudur). Her reddi tek tek yazmak yerine bu seçildi; lider
+  aksini isterse her ret yazılabilir.
+- Ad anahtarı anahtarsız SHA-256'dır, küme anahtar halkasından HMAC değildir: anahtar dönüşü sayaçları ve audit
+  eşleşmesini böler, yönetici bilinen bir UPN'in satırlarını kendisi hesaplayarak bulabilmelidir; artık yalnız geçerli UPN'ler
+  (gizli olmayan dizin adları) anahtar olur.
+- Örtük UPN (`sam@dns-adı`) ile açık UPN aynı hesap için iki sayaçtır; kapatmak için `IDirectoryCredentialVerifier`
+  başarısız bind'da da çözümlenen hesabı döndürmelidir (Core sözleşme değişikliği, m1-directory ile).
 - Yeni uçlar OpenAPI belgesine girer (`SignInNegotiate`, `SignInLdap`); m1-admin'in `api/openapi/yanki.v1.json` drift testi
   merge sonrası bu uçları içermelidir.
