@@ -137,7 +137,10 @@ yanki identity-source add --file <yol | -> --data-dir <DataDir>
 
 - Yeni kurulumda admin API'sini kullanacak org_admin yoktur (org_admin bir kullanıcıdır, kullanıcı bir kaynaktan gelir);
   ilk kaynak bu komutla, SQL yazmadan eklenir. Yalnız `add` vardır; sonraki her değişiklik admin API'siyledir.
-- Belge `POST /api/v1/admin/identity-sources` gövdesinin aynısıdır (`-` standart girdiden okur, en çok 64 KiB). HTTP
+- Belge `POST /api/v1/admin/identity-sources` gövdesinin aynısıdır (`-` standart girdiden okur, en çok 64 KiB). Dosya da
+  standart girdi de konsol kod sayfasından bağımsız **UTF-8** okunur (BOM'a uyulur); Windows PowerShell 5.1 borudan ASCII
+  gönderdiği için orada önce `$OutputEncoding = [Text.UTF8Encoding]::new($false)` gerekir, yoksa Türkçe karakterli bir
+  belge `--file <yol>` ile verilir (`docs/operations.md` 11.3). HTTP
   API'sinin JSON seçenekleriyle okunur ve **aynı koddan** geçer (`IdentitySourceBootstrap` → `IdentitySourceAdmin.CreateAsync`):
   aynı doğrulama, türün işleyicisiyle aynı sır koruması (anahtar halkası), aynı ad çakışması kuralı, aynı audit eylemi
   `identity_source.create` (`actor_id = null`, `data` ayrıca `"via":"cli","operatorSid":"S-1-5-..."`), değişiklik ve satır

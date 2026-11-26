@@ -4,11 +4,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.SqlClient;
-using Microsoft.Extensions.DependencyInjection;
 using Yanki.Core.Domain;
 using Yanki.Core.Identity;
 using Yanki.Core.Sessions;
-using Yanki.Identity.Admin;
 using Yanki.IntegrationTests.Data;
 using Yanki.IntegrationTests.Host;
 using Yanki.IntegrationTests.Identity.Sessions;
@@ -27,6 +25,7 @@ namespace Yanki.IntegrationTests.Identity.Admin;
 public sealed class IdentitySourceCommandTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
 {
     private const string Secret = "Boot-bind-Secret-0123";
+    private const string BaseDn = "DC=corp,DC=example";
     private const string KeyRing = "Yanki:Identity:KeyRing:ProtectionDescriptor=LOCAL=user";
 
     static IdentitySourceCommandTests() => YankiTestEnvironment.Ensure();
@@ -97,7 +96,7 @@ public sealed class IdentitySourceCommandTests(YankiDatabaseFixture fixture) : I
     {
         using CancellationTokenSource cts = TestTimeouts.Cts();
         string existing = "boot-" + Guid.NewGuid().ToString("N");
-        Assert.Equal(ExitCode.Success, await RunStdinAsync(Document(existing, withSecret: false), cts.Token));
+        Assert.Equal(ExitCode.Success, (await RunStdinAsync(Document(existing, withSecret: false), cts.Token)).Exit);
 
         string fresh = "boot-" + Guid.NewGuid().ToString("N");
         string[] refused =
@@ -114,24 +113,34 @@ public sealed class IdentitySourceCommandTests(YankiDatabaseFixture fixture) : I
         int audits = await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM audit_logs;", cts.Token);
         foreach (string document in refused)
         {
-            Assert.Equal(ExitCode.Failure, await RunStdinAsync(document, cts.Token));
+            (int exit, string printed) = await RunStdinAsync(document, cts.Token);
+            Assert.Equal(ExitCode.Failure, exit);
+
+            // What the command prints on a refusal (stdout and stderr): the errors, never the document.
+            Assert.NotEmpty(printed);
+            Assert.DoesNotContain(Secret, printed, StringComparison.Ordinal);
+            Assert.DoesNotContain(existing, printed, StringComparison.Ordinal);
+            Assert.DoesNotContain(fresh, printed, StringComparison.Ordinal);
+            Assert.DoesNotContain(BaseDn, printed, StringComparison.Ordinal);
         }
 
         Assert.Equal(sources, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM identity_sources;", cts.Token));
         Assert.Equal(audits, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM audit_logs;", cts.Token));
+    }
 
-        // What the command prints on a refusal: the errors, never the document.
-        await using SessionNodeHost node = await SessionNodeHost.StartAsync(
-            fixture.ConnectionString, [KeyRing, "Yanki:Identity:Directory:SyncEnabled=false"]);
-        await using AsyncServiceScope scope = node.Services.CreateAsyncScope();
-        IdentitySourceAddResult result = await scope.ServiceProvider.GetRequiredService<IdentitySourceBootstrap>()
-            .AddAsync(refused[4], operatorSid: null, cts.Token);
-        Assert.Equal(IdentitySourceAddOutcome.Invalid, result.Outcome);
-        Assert.All(result.Errors, error =>
-        {
-            Assert.DoesNotContain(Secret, error, StringComparison.Ordinal);
-            Assert.DoesNotContain(fresh, error, StringComparison.Ordinal);
-        });
+    [RequiresSqlServerFact]
+    public async Task Standard_input_is_read_as_utf8_whatever_the_console_code_page()
+    {
+        using CancellationTokenSource cts = TestTimeouts.Cts();
+        const string adminGroupDn = "CN=Yankı Yöneticileri,OU=Kullanıcılar,DC=corp,DC=example";
+        string name = "boot-" + Guid.NewGuid().ToString("N");
+        string document = Document(name, withSecret: false).Replace(
+            "\"upnSuffixes\"", "\"adminGroupDn\":\"" + adminGroupDn + "\",\"upnSuffixes\"", StringComparison.Ordinal);
+
+        Assert.Equal(ExitCode.Success, (await RunStdinAsync(document, cts.Token)).Exit);
+
+        StoredRow stored = (await StoredAsync(name, cts.Token))!;
+        Assert.Equal(adminGroupDn, JsonNode.Parse(stored.Config)!["adminGroupDn"]!.GetValue<string>());
     }
 
     [RequiresSqlServerFact]
@@ -141,7 +150,13 @@ public sealed class IdentitySourceCommandTests(YankiDatabaseFixture fixture) : I
         string name = "boot-" + Guid.NewGuid().ToString("N");
 
         int exit = await IdentitySourceCommand.RunAsync(
-            Arguments(), "-", isLocalAdministrator: () => false, new StringReader(Document(name, withSecret: false)), cts.Token);
+            Arguments(),
+            "-",
+            isLocalAdministrator: () => false,
+            () => new MemoryStream(Encoding.UTF8.GetBytes(Document(name, withSecret: false))),
+            TextWriter.Null,
+            TextWriter.Null,
+            cts.Token);
 
         Assert.Equal(ExitCode.Failure, exit);
         Assert.Null(await StoredAsync(name, cts.Token));
@@ -152,15 +167,28 @@ public sealed class IdentitySourceCommandTests(YankiDatabaseFixture fixture) : I
         string suffix = "t" + Guid.NewGuid().ToString("N")[..8] + ".example";
         string secret = withSecret ? ",\"bindUser\":\"svc-yanki@corp.example\",\"bindPassword\":\"" + Secret + "\"" : string.Empty;
         return "{\"kind\":\"active-directory\",\"name\":\"" + name + "\",\"homeDomain\":\"yanki.test\",\"enabled\":true," +
-            "\"config\":{\"domain\":\"corp.example\",\"servers\":[\"dc1.corp.example\"],\"baseDn\":\"DC=corp,DC=example\"," +
+            "\"config\":{\"domain\":\"corp.example\",\"servers\":[\"dc1.corp.example\"],\"baseDn\":\"" + BaseDn + "\"," +
             "\"upnSuffixes\":[\"" + suffix + "\"]" + secret + "}}";
     }
 
     private Task<int> RunAsync(string path, CancellationToken ct) =>
-        IdentitySourceCommand.RunAsync(Arguments(), path, isLocalAdministrator: () => true, TextReader.Null, ct);
+        IdentitySourceCommand.RunAsync(
+            Arguments(), path, isLocalAdministrator: () => true, () => Stream.Null, TextWriter.Null, TextWriter.Null, ct);
 
-    private Task<int> RunStdinAsync(string document, CancellationToken ct) =>
-        IdentitySourceCommand.RunAsync(Arguments(), "-", isLocalAdministrator: () => true, new StringReader(document), ct);
+    /// <summary>Pipes the document's UTF-8 bytes to the command, as a shell does; returns everything it printed.</summary>
+    private async Task<(int Exit, string Printed)> RunStdinAsync(string document, CancellationToken ct)
+    {
+        using var printed = new StringWriter();
+        int exit = await IdentitySourceCommand.RunAsync(
+            Arguments(),
+            "-",
+            isLocalAdministrator: () => true,
+            () => new MemoryStream(new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(document)),
+            printed,
+            printed,
+            ct);
+        return (exit, printed.ToString());
+    }
 
     private HostStartupArguments Arguments() => new(
         ConfigFile: null,

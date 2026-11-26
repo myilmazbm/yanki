@@ -781,8 +781,14 @@ Kaynak `identity_sources` satırıdır; yapılandırması `docs/identity-directo
               "adminGroupDn": "CN=Yanki Admins,OU=Groups,DC=corp,DC=example" } }
 '@ | Set-Content -Encoding UTF8 .\corp-source.json
 & "$env:ProgramFiles\Yanki\yanki.exe" identity-source add --file .\corp-source.json --data-dir "$env:ProgramData\Yanki"
-# veya standart girdiden: Get-Content .\corp-source.json -Raw | yanki identity-source add --file - --data-dir ...
+# veya standart girdiden (UTF-8 okunur; Windows PowerShell 5.1 önce: $OutputEncoding = [Text.UTF8Encoding]::new($false)):
+# Get-Content .\corp-source.json -Raw -Encoding UTF8 | yanki identity-source add --file - --data-dir ...
 ```
+
+- Standart girdi, konsol kod sayfası ne olursa olsun **UTF-8** okunur (BOM varsa ona göre). Windows PowerShell 5.1 yerel
+  bir programa varsayılan olarak ASCII gönderir (`$OutputEncoding`): `ı`, `ö` gibi harfler `?` olur ve geçerli bir DN
+  olarak saklanır. Bu kabukta borudan önce `$OutputEncoding = [Text.UTF8Encoding]::new($false)` yapın ya da Türkçe karakterli
+  belgeyi (OU, grup adı) `--file <yol>` ile verin; dosya UTF-8 okunur, BOM'la da olur.
 
 - Belge admin API'siyle aynı doğrulamadan, aynı sır korumasından ve aynı ad kuralından geçer; audit satırı
   `identity_source.create`, `via = "cli"` ve işletmecinin SID'iyle. Çıkış 0 eklendi, 1 reddedildi; hata iletisi belgeyi
