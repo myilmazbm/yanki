@@ -27,13 +27,13 @@ public static class SessionDelivery
 /// <param name="UserId">The signed-in user.</param>
 /// <param name="ExpiresAt">Sliding expiry.</param>
 /// <param name="AbsoluteExpiresAt">Expiry no use can extend.</param>
-/// <param name="Token">The Bearer token; present only when the client asked for it with <see cref="SessionDelivery.HeaderName"/>.</param>
+/// <param name="Token">The Bearer token; present only when the client sent <c>X-Yanki-Session-Delivery: bearer</c>, absent otherwise.</param>
 public sealed record SignInResponse(
     Guid SessionId,
     Guid UserId,
     DateTimeOffset ExpiresAt,
     DateTimeOffset AbsoluteExpiresAt,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Token)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Token = null)
 {
     /// <summary>Never prints the token.</summary>
     public override string ToString() =>

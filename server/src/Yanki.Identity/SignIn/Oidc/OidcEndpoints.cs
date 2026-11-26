@@ -13,6 +13,7 @@ using Yanki.Core.Domain;
 using Yanki.Core.Identity;
 using Yanki.Core.Sessions;
 using Yanki.Identity.Handoff;
+using Yanki.Identity.Sessions;
 
 namespace Yanki.Identity.SignIn.Oidc;
 
@@ -51,11 +52,46 @@ internal static class OidcEndpoints
 
     public static RouteGroupBuilder Map(RouteGroupBuilder group)
     {
-        RouteGroupBuilder oidc = group.MapGroup("/oidc").ExcludeFromDescription();
-        oidc.MapGet("/sources", ListSourcesAsync);
-        oidc.MapGet("/{sourceId:guid}/start", StartAsync);
-        oidc.MapGet("/callback", CallbackAsync);
-        oidc.MapPost("/redeem", RedeemAsync);
+        RouteGroupBuilder oidc = group.MapGroup("/oidc").WithTags("auth");
+        oidc.MapGet("/sources", ListSourcesAsync)
+            .WithName("OidcListSources")
+            .WithSummary("Lists the enabled OIDC sign-in sources (id and name) for a sign-in page.")
+            .Produces<OidcSourceSummary[]>()
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+        oidc.MapGet("/{sourceId:guid}/start", StartAsync)
+            .WithName("OidcStart")
+            .WithSummary("Starts an OIDC sign-in and redirects the browser to the identity provider.")
+            .WithDescription(
+                "A browser may add a local return_path. A native client adds redirect_uri (exactly one of the configured " +
+                "native redirect URIs), code_challenge with code_challenge_method=S256 and optionally its own state.")
+            .Produces(StatusCodes.Status302Found)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
+            .ProducesProblem(StatusCodes.Status502BadGateway)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+        oidc.MapGet("/callback", CallbackAsync)
+            .WithName("OidcCallback")
+            .WithSummary("The redirect URI registered at the identity provider; not called by clients directly.")
+            .WithDescription(
+                "A browser ends with the session cookie and a 303 to its return path; a native client is redirected " +
+                "to its redirect URI with a one-time hand-over code, or with error=access_denied.")
+            .Produces(StatusCodes.Status302Found)
+            .Produces(StatusCodes.Status303SeeOther)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+        oidc.MapPost("/redeem", RedeemAsync)
+            .WithName("OidcRedeem")
+            .WithSummary("Exchanges a native client's one-time hand-over code and its PKCE verifier for a session.")
+            .WithDescription(
+                "Send X-Yanki-Session-Delivery: bearer to receive the token in the body; without it the token is set " +
+                "as the session cookie only.")
+            .Produces<SignInResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
         return oidc;
     }
 

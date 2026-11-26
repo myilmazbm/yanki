@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Identity.Sessions;
 
 namespace Yanki.Identity.SignIn.Ldap;
 
@@ -63,8 +64,11 @@ internal static class LdapSignInRegistration
             .WithName("SignInLdap")
             .WithTags("auth")
             .WithSummary("Signs in with a user principal name and password (LDAP bind against the user's identity source).")
+            .WithDescription(
+                "Send X-Yanki-Session-Delivery: bearer to receive the token in the body; without it the token is set " +
+                "as the session cookie only. Every credential failure has the same 401 answer.")
             .Accepts<LdapSignInRequest>("application/json")
-            .Produces(StatusCodes.Status200OK)
+            .Produces<SignInResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
