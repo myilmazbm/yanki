@@ -1,5 +1,9 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Core.Diagnostics;
+using Yanki.Core.Identity;
+using Yanki.Identity.Directory.Ldap;
 
 namespace Yanki.Identity.Directory;
 
@@ -18,5 +22,28 @@ internal static class DirectoryRegistration
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
+
+        services.AddOptions<DirectoryOptions>()
+            .Bind(configuration.GetSection(IdentityConfigurationSections.Directory))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+
+        // The LDAP wire: the one seam tests replace.
+        services.TryAddSingleton<ILdapConnector, ProtocolsLdapConnector>();
+
+        services.TryAddSingleton<DirectoryStore>();
+        services.TryAddSingleton<DirectoryConnections>();
+        services.TryAddSingleton<DirectorySessionRevocation>();
+        services.TryAddSingleton<DirectoryRefresher>();
+        services.TryAddSingleton<DirectorySyncer>();
+
+        services.TryAddSingleton<IDirectoryUserResolver, DirectoryUserResolver>();
+        services.TryAddSingleton<IDirectoryCredentialVerifier, DirectoryCredentialVerifier>();
+        services.TryAddSingleton<IDirectorySyncTrigger, DirectorySyncTrigger>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIdentitySourceConfigHandler, ActiveDirectoryConfigHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDoctorCheck, ActiveDirectoryDoctorCheck>());
+
+        services.AddHostedService<DirectorySyncWorker>();
     }
 }
