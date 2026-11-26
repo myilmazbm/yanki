@@ -81,6 +81,7 @@ public sealed class SessionLifecycleTests(YankiDatabaseFixture fixture) : IClass
         parts.Clock.Advance(TimeSpan.FromMinutes(10));
         DateTime[] lastSeenBefore = await LastSeenAsync([revoked, expired, disabled], ct);
 
+        await parts.Poller.PollOnceAsync(ct);
         Assert.NotNull(await parts.AuthenticateAsync(valid.Token, ct));
         Assert.True(parts.Activity.Reader.TryRead(out Guid touched));
         Assert.Equal(valid.SessionId, touched);
@@ -106,6 +107,7 @@ public sealed class SessionLifecycleTests(YankiDatabaseFixture fixture) : IClass
         // Any lookup against this endpoint hangs and then throws; a refusal without lookup returns null at once.
         using var silent = new SilentSqlEndpoint();
         var parts = new SessionParts(silent.ConnectionString, o => o.LookupTimeoutMs = 200);
+        parts.MarkPolled();
         string valid = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
 
         string[] malformed =
@@ -130,7 +132,11 @@ public sealed class SessionLifecycleTests(YankiDatabaseFixture fixture) : IClass
         }
 
         Assert.False(parts.Activity.Reader.TryRead(out _));
-        await Assert.ThrowsAnyAsync<Exception>(async () => await parts.AuthenticateAsync(valid, ct));
+
+        // The well-formed one is looked up: it waits on the silent endpoint until the lookup timeout.
+        Task<SessionPrincipal?> lookup = parts.AuthenticateAsync(valid, ct).AsTask();
+        parts.Clock.Advance(parts.Options.LookupTimeout);
+        await Assert.ThrowsAsync<TimeoutException>(async () => await lookup);
     }
 
     [RequiresSqlServerFact]
@@ -138,15 +144,22 @@ public sealed class SessionLifecycleTests(YankiDatabaseFixture fixture) : IClass
     {
         using var silent = new SilentSqlEndpoint();
         var parts = new SessionParts(silent.ConnectionString, o => o.LookupTimeoutMs = 300);
+        parts.MarkPolled();
         string token = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
 
+        // The bound runs on the injected clock: the lookup hangs until that clock passes it.
         var stopwatch = Stopwatch.StartNew();
-        await Assert.ThrowsAsync<TimeoutException>(async () => await parts.AuthenticateAsync(token, CancellationToken.None));
+        Task<SessionPrincipal?> lookup = parts.AuthenticateAsync(token, CancellationToken.None).AsTask();
+        await Task.Delay(200);
+        Assert.False(lookup.IsCompleted, "The lookup should still be waiting on the silent endpoint.");
+        parts.Clock.Advance(parts.Options.LookupTimeout);
+        await Assert.ThrowsAsync<TimeoutException>(async () => await lookup);
         Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5), $"The bounded lookup took {stopwatch.ElapsedMilliseconds} ms.");
 
         // A database that answers with an error is a failure too, never "no such session".
         var builder = new SqlConnectionStringBuilder(fixture.ConnectionString) { InitialCatalog = "yanki_missing_" + Guid.NewGuid().ToString("N"), ConnectRetryCount = 0 };
         var missing = new SessionParts(builder.ConnectionString, o => o.LookupTimeoutMs = 10_000);
+        missing.MarkPolled();
         await Assert.ThrowsAnyAsync<SqlException>(async () => await missing.AuthenticateAsync(token, CancellationToken.None));
     }
 
@@ -158,6 +171,7 @@ public sealed class SessionLifecycleTests(YankiDatabaseFixture fixture) : IClass
         Guid userId = (await fixture.CreateUsersAsync(1, "sliding-", ct))[0];
         IssuedSession session = await parts.IssueAsync(userId, ct);
         DateTime issuedAt = await SessionParts.SessionColumnAsync<DateTime>(fixture, session.SessionId, "issued_at", ct);
+        await parts.Poller.PollOnceAsync(ct);
 
         // Used every 20 days: each use slides the expiry to now + 30 days, until day 90 caps it.
         for (int day = 20; day <= 80; day += 20)
@@ -193,6 +207,7 @@ public sealed class SessionLifecycleTests(YankiDatabaseFixture fixture) : IClass
         var parts = new SessionParts(fixture.ConnectionString);
         Guid userId = (await fixture.CreateUsersAsync(1, "sparse-", ct))[0];
         IssuedSession session = await parts.IssueAsync(userId, ct);
+        await parts.Poller.PollOnceAsync(ct);
 
         // Within the write interval nothing is queued, however often the session is used.
         for (int i = 0; i < 5; i++)

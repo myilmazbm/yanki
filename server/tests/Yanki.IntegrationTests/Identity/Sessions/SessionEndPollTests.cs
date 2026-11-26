@@ -1,3 +1,4 @@
+using System.Transactions;
 using System.Xml.Linq;
 using Microsoft.Data.SqlClient;
 using Yanki.Core.Sessions;
@@ -107,21 +108,127 @@ public sealed class SessionEndPollTests(YankiDatabaseFixture fixture) : IClassFi
         Guid userId = (await fixture.CreateUsersAsync(1, "trust-", ct))[0];
         IssuedSession session = await parts.IssueAsync(userId, ct);
 
-        // Never polled: every lookup is read from SQL.
-        Assert.False(parts.Cache.IsTrusted);
-        Assert.NotNull(await parts.AuthenticateAsync(session.Token, ct));
-        await RenameAsync(userId, "first rename", ct);
-        Assert.Equal("first rename", (await parts.AuthenticateAsync(session.Token, ct))!.DisplayName);
-
         await parts.Poller.PollOnceAsync(ct);
         Assert.True(parts.Cache.IsTrusted);
-        await RenameAsync(userId, "second rename", ct);
-        Assert.Equal("first rename", (await parts.AuthenticateAsync(session.Token, ct))!.DisplayName);
+        Assert.Equal("trust- 0", (await parts.AuthenticateAsync(session.Token, ct))!.DisplayName);
+        await RenameAsync(userId, "renamed", ct);
+        Assert.Equal("trust- 0", (await parts.AuthenticateAsync(session.Token, ct))!.DisplayName);
 
         // The poll has not succeeded for longer than the trust window: back to SQL.
         parts.Clock.Advance(parts.Options.CacheTrustWindow + TimeSpan.FromMilliseconds(1));
         Assert.False(parts.Cache.IsTrusted);
-        Assert.Equal("second rename", (await parts.AuthenticateAsync(session.Token, ct))!.DisplayName);
+        Assert.Equal("renamed", (await parts.AuthenticateAsync(session.Token, ct))!.DisplayName);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_node_accepts_no_session_before_its_first_end_poll_succeeds()
+    {
+        CancellationToken ct = CancellationToken.None;
+        var parts = new SessionParts(fixture.ConnectionString);
+        Guid userId = (await fixture.CreateUsersAsync(1, "first-poll-", ct))[0];
+        IssuedSession session = await parts.IssueAsync(userId, ct);
+
+        // The first poll fails: the session is not accepted (temporarily unavailable, not "no").
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => parts.Poller.PollOnceAsync(new CancellationToken(canceled: true)));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await parts.AuthenticateAsync(session.Token, ct));
+        Assert.Equal(0, parts.Cache.Count);
+
+        // Revoked on another node before this node's first window: nothing here may still accept it.
+        await SessionParts.ExecuteAsync(fixture, "UPDATE sessions SET revoked_at = SYSUTCDATETIME() WHERE id = @id;", ct,
+            new SqlParameter("@id", session.SessionId));
+        await parts.Poller.PollOnceAsync(ct);
+        Assert.Null(await parts.AuthenticateAsync(session.Token, ct));
+        Assert.Equal(0, parts.Cache.Count);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task While_the_poll_fails_a_revoked_session_is_served_from_the_cache_at_most_one_trust_window()
+    {
+        CancellationToken ct = CancellationToken.None;
+        var parts = new SessionParts(fixture.ConnectionString);
+        Guid userId = (await fixture.CreateUsersAsync(1, "poll-fails-", ct))[0];
+        IssuedSession session = await parts.IssueAsync(userId, ct);
+
+        await parts.Poller.PollOnceAsync(ct);
+        Assert.NotNull(await parts.AuthenticateAsync(session.Token, ct));
+
+        // Another node revokes; this node's next poll fails.
+        await SessionParts.ExecuteAsync(fixture, "UPDATE sessions SET revoked_at = SYSUTCDATETIME() WHERE id = @id;", ct,
+            new SqlParameter("@id", session.SessionId));
+        parts.Clock.Advance(parts.Options.EndPollInterval);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => parts.Poller.PollOnceAsync(new CancellationToken(canceled: true)));
+
+        // Within the trust window of the last successful poll's start the cache still answers ...
+        parts.Clock.Advance(parts.Options.CacheTrustWindow - parts.Options.EndPollInterval);
+        Assert.NotNull(await parts.AuthenticateAsync(session.Token, ct));
+
+        // ... and not one moment longer: SQL says revoked.
+        parts.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Null(await parts.AuthenticateAsync(session.Token, ct));
+
+        // The next successful poll still reads the revocation the failed one missed.
+        await parts.Poller.PollOnceAsync(ct);
+        Assert.Equal([SessionEndReason.Revoked], parts.Closer.ReasonsFor(session.SessionId));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_revocation_that_waits_on_a_row_lock_still_reaches_the_other_nodes()
+    {
+        CancellationToken ct = CancellationToken.None;
+        var revoking = new SessionParts(fixture.ConnectionString);
+        var other = new SessionParts(fixture.ConnectionString, o =>
+        {
+            o.EndPollIntervalMs = 50;
+            o.EndPollOverlapMs = 500;
+        });
+        Guid userId = (await fixture.CreateUsersAsync(1, "lock-wait-", ct))[0];
+        IssuedSession session = await revoking.IssueAsync(userId, ct);
+        await other.Poller.PollOnceAsync(ct);
+
+        // Another writer holds the session row (a touch batch, a sweep, an admin transaction).
+        await using SqlConnection blocker = await fixture.OpenAsync(ct);
+        await using SqlTransaction transaction = (SqlTransaction)await blocker.BeginTransactionAsync(ct);
+        await using (var hold = new SqlCommand("UPDATE sessions SET user_agent = user_agent WHERE id = @id;", blocker, transaction))
+        {
+            hold.Parameters.AddWithValue("@id", session.SessionId);
+            await hold.ExecuteNonQueryAsync(ct);
+        }
+
+        Task<bool> revoke = revoking.Revoker.RevokeSessionAsync(session.SessionId, SessionRevocationReason.Administrator, ct).AsTask();
+
+        // The other node keeps polling for three times its overlap while the revocation waits.
+        for (int i = 0; i < 6; i++)
+        {
+            await Task.Delay(250, ct);
+            await other.Poller.PollOnceAsync(ct);
+        }
+
+        Assert.False(revoke.IsCompleted, "The revocation should be waiting for the row lock.");
+        await transaction.RollbackAsync(ct);
+        Assert.True(await revoke);
+
+        await other.Poller.PollOnceAsync(ct);
+        Assert.Equal([SessionEndReason.Revoked], other.Closer.ReasonsFor(session.SessionId));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_revocation_commits_on_its_own_inside_a_caller_transaction()
+    {
+        CancellationToken ct = CancellationToken.None;
+        var parts = new SessionParts(fixture.ConnectionString);
+        Guid userId = (await fixture.CreateUsersAsync(1, "ambient-", ct))[0];
+        IssuedSession one = await parts.IssueAsync(userId, ct);
+        IssuedSession two = await parts.IssueAsync(userId, ct);
+
+        // The caller's transaction rolls back (no Complete): the revocations stand.
+        using (new TransactionScope(TransactionScopeAsyncFlowOption.Enabled))
+        {
+            Assert.True(await parts.Revoker.RevokeSessionAsync(one.SessionId, SessionRevocationReason.Administrator, ct));
+            Assert.Equal(1, await parts.Revoker.RevokeUserSessionsAsync(userId, SessionRevocationReason.UserDisabled, ct));
+        }
+
+        Assert.Equal(1, await SessionParts.SessionColumnAsync<int>(fixture, one.SessionId, RevokedFlag, ct));
+        Assert.Equal(1, await SessionParts.SessionColumnAsync<int>(fixture, two.SessionId, RevokedFlag, ct));
     }
 
     [RequiresSqlServerFact]
@@ -176,6 +283,8 @@ public sealed class SessionEndPollTests(YankiDatabaseFixture fixture) : IClassFi
         Assert.True(sessionAccess.Contains(("Index Seek", "[IX_sessions_expires_at]")), seen);
         Assert.DoesNotContain(sessionAccess, x => x.Op is "Clustered Index Scan" or "Index Scan" or "Table Scan" or "Key Lookup");
     }
+
+    private const string RevokedFlag = "CASE WHEN revoked_at IS NULL THEN 0 ELSE 1 END";
 
     private Task<int> RenameAsync(Guid userId, string name, CancellationToken ct) =>
         SessionParts.ExecuteAsync(fixture, "UPDATE users SET display_name = @n WHERE id = @id;", ct,

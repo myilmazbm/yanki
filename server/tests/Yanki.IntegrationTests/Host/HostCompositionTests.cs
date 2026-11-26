@@ -11,7 +11,7 @@ namespace Yanki.IntegrationTests.Host;
 
 /// <summary>
 /// Composes the host the way the commands do (<c>serve</c>, <c>doctor</c>) with settings the shared
-/// test environment does not cover: a production node without an authenticator, and a database
+/// test environment does not cover: a production node without development tokens, and a database
 /// that does not exist yet.
 /// </summary>
 public sealed class HostCompositionTests : IDisposable
@@ -36,7 +36,7 @@ public sealed class HostCompositionTests : IDisposable
     }
 
     [Fact]
-    public async Task Production_node_without_an_authenticator_composes_like_serve()
+    public async Task Production_node_composes_like_serve_with_the_real_session_authenticator()
     {
         // With dev tokens off a production node must build and map /ws, not fail at startup, and its
         // authenticator is the real one of the sessions area (m1-sessions), never the realtime

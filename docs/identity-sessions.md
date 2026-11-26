@@ -20,12 +20,15 @@ Doğrulayıcı yalnız token'a bakar; çerezin Origin kararı çağıranındır 
 
 1. Biçim: tam 43 base64url karakteri, son karakterde artık bit yok. Aksi her şey (boş, `dev:` öneki üretimde, dolgu, `+`,
    `/`, boşluk, ikinci yazılış) **arama ve yazma olmadan** `null`.
-2. Önbellek: token özetiyle anahtarlı. Yalnız son başarılı yoklama `CacheTrustWindowMs` (1 sn) içindeyse kullanılır;
-   girdi en çok `CacheEntryLifetimeSeconds` (60 sn) yaşar ve süresi dolmuş oturumu hiç döndürmez.
-3. SQL: tek ifade, `token_hash` UQ indeksi. Bilinmeyen, iptal edilmiş, süresi (kayan veya mutlak) dolmuş ve kullanıcısı
+2. Önbellek: token özetiyle anahtarlı. Yalnız son başarılı yoklamanın **başlangıcı** `CacheTrustWindowMs` (1 sn) içindeyse
+   kullanılır; girdi en çok `CacheEntryLifetimeSeconds` (60 sn) yaşar ve süresi dolmuş oturumu hiç döndürmez.
+3. İlk yoklama: düğümün oturum sonu yoklaması bir kez başarılı olmadan biçimi doğru token SQL'de aranmaz ve önbelleğe girmez;
+   çağrı `InvalidOperationException` atar (geçici hata: HTTP 503, WS'te yeniden denenebilir kapanış). Böylece düğümün kabul
+   ettiği her oturum ilk yoklama penceresi başladıktan sonra okunmuştur ve iptali o pencerelerden birinde görülür.
+4. SQL: tek ifade, `token_hash` UQ indeksi. Bilinmeyen, iptal edilmiş, süresi (kayan veya mutlak) dolmuş ve kullanıcısı
    etkin olmayan oturumların hepsini aynı `WHERE` eler: aynı yol, aynı "satır yok", yazma yok. Dışarıdan bilinmeyenle iptal
    edilmiş ayırt edilemez.
-4. Süre sınırı: bağlantı + sorgu `LookupTimeoutMs` (2 sn) ile sınırlı; aşılırsa `TimeoutException`, SQL hatası istisna olarak
+5. Süre sınırı: bağlantı + sorgu `LookupTimeoutMs` (2 sn) ile sınırlı (enjekte edilen `TimeProvider` ile); aşılırsa `TimeoutException`, SQL hatası istisna olarak
    çıkar. Geçici hata asla `null` (ret) değildir: WS'te yeniden denenebilir kapanış, HTTP'de 503.
 
 Reddedilen token önbelleğe, etkinlik kuyruğuna veya loga girmez.
@@ -36,13 +39,17 @@ fail-closed ve dev doğrulayıcısı kullanılmaz (`HostCompositionTests`).
 
 ## Önbellek ve iptal yarışları
 
-- Düğüm önbelleği boş başlar; yeniden başlayan düğüm iptali kaçıramaz.
+- Düğüm önbelleği boş başlar ve ilk başarılı yoklamaya kadar ne SQL'den oturum kabul eder ne önbelleğe alır; yeniden başlayan
+  düğüm iptali kaçıramaz (`SessionEndPollTests`: ilk yoklama başarısızken oturum kabul edilmez).
 - Sona eren oturum, bağlantıları kapatılmadan **önce** önbellekten düşer (`SessionEndDispatcher`).
 - SQL okuması ile önbelleğe ekleme arasındaki yarış: okuma öncesi alınan dönem (`Epoch`) eklemeden sonra değişmişse girdi
   tutulmaz (ekle, tam bariyer, dönemi oku / dönemi artır, düşür). Böylece iptalden hemen önce okunmuş bir oturum önbellekte
   kalamaz.
-- Yoklama başarısızsa önbelleğe güven `CacheTrustWindowMs` sonunda biter, her arama SQL'e gider (SQL de yoksa geçici hata).
-  İptal edilmiş oturum önbellekte en çok bu süre yaşar.
+- Yoklamalar başarılıyken iptal edilmiş oturum önbellekten bir sonraki yoklamada düşer (en çok bir yoklama aralığı artı
+  yoklamanın kendi süresi). Yoklama başarısız ya da yavaşsa önbelleğe güven, son başarılı yoklamanın **başladığı** andan
+  `CacheTrustWindowMs` (1 sn) sonra biter, her arama SQL'e gider (SQL de yoksa geçici hata). Yoklama başarısızken HTTP'de
+  iptal edilmiş oturumun önbellekten kabul edilmesinin üst sınırı bu 1 sn'dir, bir yoklama aralığı değil
+  (`docs/m1-plan.md` §4'teki "en çok yoklama aralığı kadar" ifadesi yalnız başarılı yoklamalar için doğrudur).
 - İptal olmayan kullanıcı satırı değişiklikleri (görünen ad, org_admin) en geç `CacheEntryLifetimeSeconds` içinde görünür.
   Devre dışı bırakılan kullanıcının oturumlarını dizin sync'i `ISessionRevoker.RevokeUserSessionsAsync` ile iptal eder; yol
   iptalle aynıdır.
@@ -73,6 +80,11 @@ SELECT 2, NULL, SYSUTCDATETIME()   -- filigran
   yarışı için de kaydeder.
 - İptal eden düğüm beklemez: `SessionRevoker` SQL'e yazdıktan sonra kendi düğümünde hemen düşürür ve kapatır; yoklama aynı
   iptali bir daha iletmez.
+- İptal yazımı: `revoked_at = SYSUTCDATETIME()` ifadenin başında sabitlenir, oysa diğer düğümler satırı ancak commit'ten
+  sonra görür ve en çok `EndPollOverlapMs` geriye bakar. Bu yüzden iptal kendi işleminde önce satırları kilitler
+  (`UPDLOCK, HOLDLOCK`), sonra damgalar ve hemen commit eder: kilit beklemesi damgadan önce olur. Bağlantı çağıranın ortam
+  işlemine (`TransactionScope`) katılmaz; iptal kendi başına commit edilir, çağıranın geri alması onu geri almaz
+  (`SessionEndPollTests`: satır kilitliyken bekleyen iptal diğer düğüme yine ulaşır; ortam işlemi geri alınsa da iptal kalır).
 - Ölçüm (LocalDB, iki süreç içi host, gerçek saat, 10 tur): diğer düğümde kapanış 234–261 ms, p100 < 1 sn
   (`RevocationAcrossNodesTests`).
 
@@ -142,7 +154,7 @@ iptal edilmiş oturumları 1000'lik gruplarla siler (süre ve iptal indeksleri).
 | `ActivityFlushIntervalMs` | 1000 | |
 | `LookupTimeoutMs` | 2000 | doğrulayıcının ve yoklamanın SQL sınırı |
 | `SweepIntervalMinutes` | 60 | |
-| `EndedSessionRetentionDays` | 7 | |
+| `EndedSessionRetentionDays` | 7 | 1–365; 0 olamaz (satır diğer düğümlerin yoklamasından önce silinirdi) |
 | `CookieSameSite` | `Lax` | `Strict` de olur |
 
 ## Loglama

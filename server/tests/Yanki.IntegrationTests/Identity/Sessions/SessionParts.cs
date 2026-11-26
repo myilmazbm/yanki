@@ -73,6 +73,12 @@ internal sealed class SessionParts
     public ValueTask<IssuedSession> IssueAsync(Guid userId, CancellationToken cancellationToken) =>
         Issuer.IssueAsync(new SessionIssueRequest(userId, SessionAuthMethod.LdapBind, null, IPAddress.Parse("192.0.2.10"), "probe/1.0"), cancellationToken);
 
+    /// <summary>
+    /// Lets the authenticator look sessions up without a successful end poll, for parts whose
+    /// database never answers; parts on a real database run <see cref="SessionEndPoller.PollOnceAsync"/>.
+    /// </summary>
+    public void MarkPolled() => Cache.MarkPollSucceeded(Clock.GetTimestamp());
+
     public ValueTask<SessionPrincipal?> AuthenticateAsync(string token, CancellationToken cancellationToken) =>
         Authenticator.AuthenticateAsync(SessionCredential.Bearer(token), cancellationToken);
 

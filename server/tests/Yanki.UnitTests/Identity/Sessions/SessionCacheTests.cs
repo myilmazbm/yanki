@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Yanki.Core.Sessions;
@@ -35,19 +36,21 @@ public sealed class SessionCacheTests
     {
         SessionCache cache = new(Options.Create(_options), _clock);
         (TokenHash hash, CachedSession entry) = Entry(expiresIn: TimeSpan.FromMinutes(30));
-        cache.Add(hash, entry, cache.Epoch);
 
-        Assert.Null(cache.TryGet(hash, Now));
-        cache.MarkPollSucceeded();
+        // Before the first successful poll nothing is kept.
+        cache.Add(hash, entry, cache.Epoch);
+        Assert.Equal(0, cache.Count);
+        cache.MarkPollSucceeded(_clock.GetTimestamp());
+        cache.Add(hash, entry, cache.Epoch);
         Assert.Same(entry, cache.TryGet(hash, Now));
 
         _clock.Advance(_options.CacheTrustWindow + TimeSpan.FromMilliseconds(1));
         Assert.Null(cache.TryGet(hash, Now));
-        cache.MarkPollSucceeded();
+        cache.MarkPollSucceeded(_clock.GetTimestamp());
         Assert.Same(entry, cache.TryGet(hash, Now));
 
         _clock.Advance(_options.CacheEntryLifetime);
-        cache.MarkPollSucceeded();
+        cache.MarkPollSucceeded(_clock.GetTimestamp());
         Assert.Null(cache.TryGet(hash, Now));
         Assert.Equal(0, cache.Count);
 
@@ -55,6 +58,51 @@ public sealed class SessionCacheTests
         cache.Add(other, otherEntry, cache.Epoch);
         cache.Drop([otherEntry.Principal.SessionId]);
         Assert.Null(cache.TryGet(other, Now));
+    }
+
+    [Fact]
+    public void Trust_is_measured_from_the_start_of_the_last_successful_poll_not_its_end()
+    {
+        SessionCache cache = new(Options.Create(_options), _clock);
+        (TokenHash hash, CachedSession entry) = Entry();
+        cache.MarkPollSucceeded(_clock.GetTimestamp());
+        cache.Add(hash, entry, cache.Epoch);
+
+        // A slow poll: it read SQL at its start and returned most of a trust window later.
+        long started = _clock.GetTimestamp();
+        _clock.Advance(_options.CacheTrustWindow - TimeSpan.FromMilliseconds(100));
+        cache.MarkPollSucceeded(started);
+        Assert.Same(entry, cache.TryGet(hash, Now));
+
+        // Its data is now older than the window, however recently it returned.
+        _clock.Advance(TimeSpan.FromMilliseconds(101));
+        Assert.Null(cache.TryGet(hash, Now));
+    }
+
+    [Fact]
+    public void Ended_sessions_cannot_be_swept_before_other_nodes_have_polled_them()
+    {
+        Assert.False(IsValid(new SessionOptions { EndedSessionRetentionDays = 0 }));
+        Assert.True(IsValid(new SessionOptions { EndedSessionRetentionDays = 1 }));
+
+        static bool IsValid(SessionOptions options) =>
+            Validator.TryValidateObject(options, new ValidationContext(options), [], validateAllProperties: true);
+    }
+
+    [Fact]
+    public void Records_with_personal_data_print_only_ids_and_state()
+    {
+        Guid sessionId = Guid.CreateVersion7();
+        Guid userId = Guid.CreateVersion7();
+        var response = new CurrentSessionResponse(sessionId, userId, "corp.example", "Secret Name", IsOrgAdmin: true);
+        var row = new ActiveSessionRow(sessionId, userId, null, Now, Now, Now, "corp.example", "Secret Name", IsOrgAdmin: true);
+
+        foreach (string printed in new[] { response.ToString(), row.ToString() })
+        {
+            Assert.Contains(sessionId.ToString(), printed, StringComparison.Ordinal);
+            Assert.DoesNotContain("Secret Name", printed, StringComparison.Ordinal);
+            Assert.DoesNotContain("corp.example", printed, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -90,7 +138,7 @@ public sealed class SessionCacheTests
     private SessionCache Trusted()
     {
         var cache = new SessionCache(Options.Create(_options), _clock);
-        cache.MarkPollSucceeded();
+        cache.MarkPollSucceeded(_clock.GetTimestamp());
         return cache;
     }
 

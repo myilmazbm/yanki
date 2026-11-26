@@ -76,6 +76,21 @@ internal sealed class SessionNodeHost : IAsyncDisposable
         Modules.MapModules(app);
         configureApp?.Invoke(app);
         await app.StartAsync();
+
+        // A node accepts no session from SQL before its first end poll; wait for it like a load
+        // balancer waits for a new node, so the tests do not race it.
+        var cache = app.Services.GetRequiredService<Yanki.Identity.Sessions.SessionCache>();
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (!cache.PollSucceededOnce)
+        {
+            if (waited.Elapsed > TimeSpan.FromSeconds(30))
+            {
+                throw new TimeoutException("The node's first session end poll did not succeed within 30 s.");
+            }
+
+            await Task.Delay(10);
+        }
+
         return new SessionNodeHost(app, dataDirectory);
     }
 
