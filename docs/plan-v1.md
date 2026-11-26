@@ -328,6 +328,13 @@ istisna olarak açık; taş **istisnalarla kapandı** (sahibin kararı, aşağı
   Spike B ikinci bir AD forest'ını bekliyor — M1 tek forest ile başlar ve çok-forest giriş o zamana kadar
   **kanıtlanmamış risk** olarak kalır.
 - Ad (2026-11-26): proje "Talky" çalışma adıyla geliştirildi; bu ad aynı alanda başka bir ürünce kullanıldığı için Yankı (ASCII: Yanki) olarak değiştirildi. Lisans: Apache-2.0.
+- Bilerek sonraya bırakılanlar: servis çıkış kodu / SCM kurtarma davranışı (gerçek servis kurulumu ister), rol
+  kapılama (M2; roller bugün yalnızca raporlanır), encode-once fan-out (M2), SQL'e göre saat kayması `doctor`
+  kontrolü (M2), OpenAPI üretimi (M1, ilk gerçek REST uç noktalarıyla). §5'teki AD/GC, pay ve LiveKit `doctor`
+  kontrolleri ilgili modüllerle gelir.
+- Plan metnine notlar: §3.3'teki `?v=1` geçersizdir — uç nokta `/ws`'dir, sürüm `Hello.protoVersion` ile taşınır.
+  §3.5: UUIDv7 yalnızca `messages.id` içindir, diğer PK'ler EF sıralı GUID'dir; `users.sid`/`upn` şema v0'da yoktur,
+  M1'de ek göçle gelir (`docs/data-model.md`).
 
 **M1 durumu (2026-11-26).** Kapsam teslim edildi; çıkış kriteri sahibin kabul ettiği biçimde (K1: tek forest + betik
 istemci) laboratuvarda ölçüldü ve karşılandı; aşağıdaki istisnalarla. Kapanış sahibin kararıdır.
@@ -337,7 +344,8 @@ istemci) laboratuvarda ölçüldü ve karşılandı; aşağıdaki istisnalarla. 
   `clients/tools/signin-probe`; laboratuvar sürücüsü `deploy/lab/Test-YankiSignIn.ps1`; `docs/operations.md` §11.
 - Laboratuvar: tek forest (bir etki alanı denetleyicisi), Windows Server 2025 düğüm VM'i (LocalSystem, kendinden imzalı
   sertifika, HTTPS), SQL Server 2022 (başka VM); aynı VM'de aynı veritabanına bağlı iki düğüm süreci; geçici bir OU'da üç
-  test kullanıcısı ve bir grup (koşudan sonra silindi). Son tam koşu: sürücünün bütün denetimleri PASS, çıkış 0.
+  test kullanıcısı ve bir grup (koşudan sonra silindi). Son tam koşu: sürücünün `kerberos-ticket` dışındaki bütün
+  denetimleri PASS (`kerberos-ticket` SKIP: açık kimlik bilgisi, aşağıdaki istisnalara bakın), çıkış 0.
 - Karşılandı — Kerberos ile giriş: Negotiate ucu 200; sunucu olayı 2411 `Kerberos` (21/21), oturumun `authMethod`'u
   `kerberos`; IP ile giriş NTLM'e düştü ve 403 (K5), `AllowNtlm=true` ile 200 / `ntlm`. Kerberos, düğümün kendisinden açık
   kimlik bilgisiyle (SSPI) alındı: Windows yerel makineye giden varsayılan kimliği NTLM döngüsüyle doğrular (ölçüldü:
@@ -349,8 +357,8 @@ istemci) laboratuvarda ölçüldü ve karşılandı; aşağıdaki istisnalarla. 
 - Karşılandı — iptal → WS < 1 sn: tek düğüm, sürücü n=10 medyan 4,6 ms / en çok 23,2 ms, probe 9,4 ms; iki düğüm
   (iptal A'da, WS B'de) sürücü n=10 medyan 241,8 ms / en çok 257,7 ms, probe 248,9 ms. Yoklama iki boş düğümde düğüm
   başına saniyede ~4 çalıştırma, ortalama 0,09 ms.
-- Karşılandı — AD'de devre dışı bırakılan kullanıcı: sonraki sync'te `Disabled`, WS sync isteğinden 2,5 sn, `revoked_at`'ten
-  6 ms sonra 1008 + `UNAUTHENTICATED`. Ayrıca: iki sync (ikincisi `updated = 0`), admin grubundan çıkarma + sync → 403,
+- Karşılandı — AD'de devre dışı bırakılan kullanıcı: sonraki sync'te `Disabled`, WS sync isteğinden 2,5 sn sonra 1008 +
+  `UNAUTHENTICATED`. Ayrıca: iki sync (ikincisi `updated = 0`), admin grubundan çıkarma + sync → 403,
   `doctor` `ad`/`keyring` Ok (iki düğümde), admin API'den sırlı kaynak (`dp1:` blob, yanıtta sır yok), `admin grant` audit'i.
 - İstisna — çok-forest (Spike B, K1), ADFS ile OIDC (K2; `objectGUID`'in base64 biçimi artık kabul edilir, gerçek
   ADFS'le sınanmadı), gerçek web/RN girişi (M3/M6): plandaki gibi açık.
@@ -361,13 +369,6 @@ istemci) laboratuvarda ölçüldü ve karşılandı; aşağıdaki istisnalarla. 
   Edge ile HTTP/2 → HTTP/1.1; yük altında 3+ düğüm ve LB; NAT arkasında eşzamanlı el sıkışma.
 - Açık (ürün) — ilk kimlik kaynağını oluşturan bir yol yok: admin API bir org_admin ister, org_admin bir kaynaktan gelir;
   laboratuvarda ilk kaynak SQL ile eklendi (`docs/operations.md` §11.3). Bir CLI komutu (`yanki identity-source add`) gerekir.
-- Bilerek sonraya bırakılanlar: servis çıkış kodu / SCM kurtarma davranışı (gerçek servis kurulumu ister), rol
-  kapılama (M2; roller bugün yalnızca raporlanır), encode-once fan-out (M2), SQL'e göre saat kayması `doctor`
-  kontrolü (M2), OpenAPI üretimi (M1, ilk gerçek REST uç noktalarıyla). §5'teki AD/GC, pay ve LiveKit `doctor`
-  kontrolleri ilgili modüllerle gelir.
-- Plan metnine notlar: §3.3'teki `?v=1` geçersizdir — uç nokta `/ws`'dir, sürüm `Hello.protoVersion` ile taşınır.
-  §3.5: UUIDv7 yalnızca `messages.id` içindir, diğer PK'ler EF sıralı GUID'dir; `users.sid`/`upn` şema v0'da yoktur,
-  M1'de ek göçle gelir (`docs/data-model.md`).
 
 ---
 

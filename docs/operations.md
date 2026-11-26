@@ -843,16 +843,20 @@ M1 çıkış kriterinin sürücüsü. Bütün adlar ve adresler parametredir; pa
 Tek etki alanı üyesi düğümün kendisi olan laboratuvarda `-WindowsCredential` ile çalıştırın (11.1, NTLM döngüsü).
 Probe (`clients/tools/signin-probe`, `pnpm --filter @yanki/signin-probe build`) Node 22+ olan herhangi bir makineden
 düğümün adresine çalışır; parolalar yalnız `YANKI_PROBE_PASSWORD` / `YANKI_PROBE_ADMIN_PASSWORD` veya stdin'den gelir.
+Probe, sürücü ve `@yanki/core` parolayı `http://` bir kökene göndermez (düğümün 403 `https_required` yanıtı parola ağdan
+geçtikten sonra gelir); düz HTTP laboratuvar istisnası için açıkça `--allow-insecure-http` / `-AllowInsecureHttp` /
+`allowInsecurePasswordOverHttp: true` gerekir. `-SqlConnectionString` yalnız Windows kimlik doğrulamasıyla kabul edilir
+(`Password=` içeren dize reddedilir: komut satırında görünürdü).
 
 | Denetim | Neyi kanıtlar | Ne olursa FAIL |
 |---|---|---|
 | `negotiate-sign-in` | Negotiate ucu 200 ve gövdede token | NTLM'e düşen istek (403), kullanıcı bulunamaz/etkin değil (403), dizin yok (503) |
 | `kerberos-ticket` | çağıranın bilet önbelleğinde `HTTP/<düğüm>` | bilet yok (NTLM kullanıldı veya başka ad); `-WindowsCredential` ile atlanır |
 | `session-auth-method` | admin listesinde oturumun `authMethod`'u `kerberos` | `ntlm` veya oturum listelenmiyor; çağıran org_admin değil (403) |
-| `ntlm-refused` / `ntlm-allowed` | K5: adresle giriş 403 / `AllowNtlm` ile 200 ve `ntlm` | NTLM kapalıyken 200; açıkken ret |
+| `ntlm-refused` / `ntlm-allowed` | K5: adresle giriş 403 / `AllowNtlm` ile 200 ve `ntlm`; `-SqlConnectionString` ile en yeni `sign_in.negotiate.refused` audit satırının sonucu `ntlm_not_allowed` (403 gövdesi başka Negotiate retleriyle aynıdır) | NTLM kapalıyken 200; açıkken ret; reddin nedeni NTLM değil |
 | `ldap-sign-in`, `sign-out`, `non-admin-forbidden` | LDAP formu 200, çıkıştan sonra token 401, admin olmayan 403 | başka herhangi bir durum kodu |
-| `revoke-one-node` / `revoke-two-nodes` | iptal isteğinin gönderilmesinden WS kapanışına kadar süre ≤ `-MaxCloseMs` (1000), kapanış 1008 + `UNAUTHENTICATED` | süre sınırı aşılırsa, başka kapanış kodu/hata, 10 sn'de kapanmayan WS |
+| `revoke-one-node` / `revoke-two-nodes` | iptal isteğinin gönderilmesinden WS kapanışına kadar süre 0 ile `-MaxCloseMs` (1000) arasında, kapanış 1008 + `UNAUTHENTICATED` | süre sınırı aşılırsa, WS iptal gönderilmeden kapanırsa, başka kapanış kodu/hata, 10 sn'de kapanmayan WS |
 | `two-distinct-nodes` | iki varyantın `Welcome.nodeId`'si farklı | iki URL aynı düğüme gidiyor |
 | `ldap-wrong-password`, `ldap-rate-limit` | aynı 401 gövdesi, sonra 429 + `Retry-After` | gövdeler farklı (bilgi sızıntısı) veya sınır yok |
-| `disabled-user` | AD'de devre dışı + sync → WS 1008 + `UNAUTHENTICATED`; `revoked_at`'ten kapanışa ≤ 1000 ms | sync kullanıcıyı devre dışı bırakmıyor veya WS açık kalıyor |
-| `probe <ad>` | `@yanki/core` ile Welcome ve sunucunun kapatması; ölçülen süre ≤ 1000 ms | `result.ok` false veya süre aşımı |
+| `disabled-user` | AD'de devre dışı + sync → WS 1008 + `UNAUTHENTICATED` (sync isteğinden kapanışa süre yazılır); `-SqlConnectionString` ile `revoked_at`'ten kapanışa ≤ 1000 ms: `revoked_at` veritabanı sunucusunun saatidir, sürücü aynı sorguda `SYSUTCDATETIME()`'ı okur ve farkı gidiş-dönüşün ortasına yerleştirir (belirsizlik: gidiş-dönüşün yarısı + bir saat tıkı) | sync kullanıcıyı devre dışı bırakmıyor, WS açık kalıyor, kapanış `revoked_at`'ten önce |
+| `probe <ad>` | `@yanki/core` ile Welcome ve sunucunun kapatması; ölçülen süre 0 ile 1000 ms arasında; iki düğüm varyantında (`--revoke-url` farklı) iptali alan düğümün `/api/v1/ping` `nodeId`'si Welcome düğümünden farklı | `result.ok` false, süre aşımı, negatif süre, iptal Welcome düğümüne gitti |
