@@ -337,38 +337,50 @@ istisna olarak açık; taş **istisnalarla kapandı** (sahibin kararı, aşağı
   M1'de ek göçle gelir (`docs/data-model.md`).
 
 **M1 durumu (2026-11-26).** Kapsam teslim edildi; çıkış kriteri sahibin kabul ettiği biçimde (K1: tek forest + betik
-istemci) laboratuvarda ölçüldü ve karşılandı; aşağıdaki istisnalarla. Kapanış sahibin kararıdır.
+istemci) laboratuvarda ölçüldü ve karşılandı; aşağıdaki istisnalarla. Kapanış sahibin kararıdır. Aşağıdaki her sayı ve
+her PASS 2026-11-26'daki son tam koşudandır (son sürücü ve son probe, boş veritabanı, hiçbir SQL ekleme yok).
 - Teslim edilenler: `Yanki.Identity` (oturumlar ve iptal yoklaması, AD sync'i, Negotiate ve LDAP girişi, OIDC sunucu RP'si,
-  `Authz` + `/api/v1/admin`, `yanki admin grant|revoke`, `doctor` `ad`/`keyring`/`oidc`); ek göç; OpenAPI belgesi
-  (`api/openapi/yanki.v1.json`); `@yanki/core` `auth/` (belgeden üretilen tiplerle giriş/oturum/çıkış);
-  `clients/tools/signin-probe`; laboratuvar sürücüsü `deploy/lab/Test-YankiSignIn.ps1`; `docs/operations.md` §11.
+  `Authz` + `/api/v1/admin`, `yanki admin grant|revoke`, ilk kaynak için `yanki identity-source add`, `doctor`
+  `ad`/`keyring`/`oidc`); ek göç; OpenAPI belgesi (`api/openapi/yanki.v1.json`); `@yanki/core` `auth/` (belgeden üretilen
+  tiplerle giriş/oturum/çıkış); `clients/tools/signin-probe`; laboratuvar sürücüsü `deploy/lab/Test-YankiSignIn.ps1`;
+  `docs/operations.md` §11.
 - Laboratuvar: tek forest (bir etki alanı denetleyicisi), Windows Server 2025 düğüm VM'i (LocalSystem, kendinden imzalı
   sertifika, HTTPS), SQL Server 2022 (başka VM); aynı VM'de aynı veritabanına bağlı iki düğüm süreci; geçici bir OU'da üç
-  test kullanıcısı ve bir grup (koşudan sonra silindi). Son tam koşu: sürücünün `kerberos-ticket` dışındaki bütün
-  denetimleri PASS (`kerberos-ticket` SKIP: açık kimlik bilgisi, aşağıdaki istisnalara bakın), çıkış 0.
+  test kullanıcısı ve bir grup (koşudan sonra silindi). Sürücünün üç koşusu: 7, 13 ve 5 PASS, 0 FAIL, çıkış 0;
+  `kerberos-ticket` iki Negotiate koşusunda SKIP (açık kimlik bilgisi, aşağıdaki istisnalara bakın); `AllowNtlm` koşusu
+  tek düğümle olduğundan orada `revoke-two-nodes` SKIP.
+- Karşılandı — kurulumda SQL yok: boş veritabanında (0 kaynak, 0 kullanıcı, 0 audit satırı) ilk kaynak
+  `yanki identity-source add` ile eklendi (çıkış 0, 386 ms; aynı belge yeniden → çıkış 1 ad çakışması; geçersiz belge →
+  çıkış 1, belge yazdırılmadı); audit `identity_source.create`, `via = "cli"` + SID. Komuttan 1,3 sn sonra LDAP girişi 200,
+  admin grubunun üyesi `org_admin` ve admin API'si 200; düğümün kendi sync'i API çağrısı olmadan 51 sn sonra koştu
+  (zamanlayıcı aralığı 1 dk; yeniden başlatma gerekmez, `docs/operations.md` §11.3).
 - Karşılandı — Kerberos ile giriş: Negotiate ucu 200; sunucu olayı 2411 `Kerberos` (21/21), oturumun `authMethod`'u
-  `kerberos`; IP ile giriş NTLM'e düştü ve 403 (K5), `AllowNtlm=true` ile 200 / `ntlm`. Kerberos, düğümün kendisinden açık
-  kimlik bilgisiyle (SSPI) alındı: Windows yerel makineye giden varsayılan kimliği NTLM döngüsüyle doğrular (ölçüldü:
-  aynı hesap varsayılan kimlikle 403 / `ntlm_not_allowed`, bilet önbelleğinde `HTTP/` bileti yok).
+  `kerberos`; IP ile giriş NTLM'e düştü ve 403, reddin nedeni bu isteğin yazdığı audit satırından `ntlm_not_allowed` (K5);
+  `AllowNtlm=true` ile 200 / `ntlm`. Kerberos, düğümün kendisinden açık kimlik bilgisiyle (SSPI) alındı: Windows yerel
+  makineye giden varsayılan kimliği NTLM döngüsüyle doğrular (aynı gün önceki bir tanı koşusunda görüldü; bu koşuda
+  ölçülmedi).
 - Karşılandı — LDAP formu ortak çekirdekle: probe (`@yanki/core` `auth` + WS istemcisi, geliştirici makinesinden
-  düğümün adresine) giriş yaptı, `Welcome` aldı, çıkışta (`signOut`) WS 7,6 ms'de 1008 + `UNAUTHENTICATED` ile kapandı ve
-  yeniden bağlanmadı. Yanlış parola üç kez aynı 401 gövdesi, dördüncüde 429 + `Retry-After`; AD'de devre dışı hesap
-  aynı 401 (audit `account_disabled`).
-- Karşılandı — iptal → WS < 1 sn: tek düğüm, sürücü n=10 medyan 4,6 ms / en çok 23,2 ms, probe 9,4 ms; iki düğüm
-  (iptal A'da, WS B'de) sürücü n=10 medyan 241,8 ms / en çok 257,7 ms, probe 248,9 ms. Yoklama iki boş düğümde düğüm
-  başına saniyede ~4 çalıştırma, ortalama 0,09 ms.
-- Karşılandı — AD'de devre dışı bırakılan kullanıcı: sonraki sync'te `Disabled`, WS sync isteğinden 2,5 sn sonra 1008 +
-  `UNAUTHENTICATED`. Ayrıca: iki sync (ikincisi `updated = 0`), admin grubundan çıkarma + sync → 403,
-  `doctor` `ad`/`keyring` Ok (iki düğümde), admin API'den sırlı kaynak (`dp1:` blob, yanıtta sır yok), `admin grant` audit'i.
+  düğümün adresine) giriş yaptı, `Welcome` aldı, çıkışta (`signOut`) WS 7,1 ms'de 1008 + `UNAUTHENTICATED` ile kapandı ve
+  yeniden bağlanmadı; `http://` kökene bayraksız çalıştırma istek göndermeden çıkış 2 ile reddedildi. Yanlış parola üç kez
+  aynı 401 gövdesi, dördüncüde 429 + `Retry-After` 900; AD'de devre dışı hesap aynı 401 (audit `account_disabled`).
+- Karşılandı — iptal → WS < 1 sn (alt sınır da denetlendi: iptalden önce kapanan örnek yok): tek düğüm, sürücü n=10
+  medyan 4 ms / en çok 21,1 ms ve n=5 medyan 3,9 ms / en çok 4,2 ms, probe 6,6 ms; iki düğüm (iptal A'da, WS B'de) sürücü
+  n=10 medyan 225,9 ms / en çok 258,2 ms ve n=5 medyan 64,9 ms / en çok 261,9 ms, probe 240,7 ms (probe iptali alan
+  düğümü `/api/v1/ping` ile doğruladı: Welcome `lab-b`, iptal `lab-a`). Yoklama iki boş düğümde düğüm başına saniyede ~4
+  çalıştırma, ortalama 0,09 ms.
+- Karşılandı — AD'de devre dışı bırakılan kullanıcı: sonraki sync'te `Disabled`, WS sync isteğinden 7,8 sn sonra 1008 +
+  `UNAUTHENTICATED`; `revoked_at`'ten kapanışa 16,9 ms ± 17,1 ms (tek saat: veritabanının). Ayrıca: iki sync (ikincisi
+  `updated = 0`), admin grubundan çıkarma + sync → 403, `doctor` `ad`/`keyring` Ok (iki düğümde, 0 hata), admin API'den
+  sırlı kaynak (`dp1:` blob, yanıtta sır yok), `admin grant` audit'i SID ile; loglarda test parolası veya token yok (0 satır).
 - İstisna — çok-forest (Spike B, K1), ADFS ile OIDC (K2; `objectGUID`'in base64 biçimi artık kabul edilir, gerçek
   ADFS'le sınanmadı), gerçek web/RN girişi (M3/M6): plandaki gibi açık.
-- İstisna — bu laboratuvarda yapılamayanlar: varsayılan kimlikle Kerberos ve bilet önbelleği kanıtı (ikinci bir etki
-  alanı üyesi istemci gerekir; laboratuvar kuralı başka VM'e izin vermiyor); gMSA + takma ad SPN'i; grup tanımlayıcısı
-  `SID=` (KDS kök anahtarı yok; `LOCAL=machine` ile koşuldu); kilitli hesap (etki alanında kilitleme eşiği 0); iç içe
-  grup (yalnız bir grup izinli; doğrudan üyelik sınandı); LDAPS trafiğinin yakalanması, güvenilmeyen CA ve referral;
-  Edge ile HTTP/2 → HTTP/1.1; yük altında 3+ düğüm ve LB; NAT arkasında eşzamanlı el sıkışma.
-- Açık (ürün) — ilk kimlik kaynağını oluşturan bir yol yok: admin API bir org_admin ister, org_admin bir kaynaktan gelir;
-  laboratuvarda ilk kaynak SQL ile eklendi (`docs/operations.md` §11.3). Bir CLI komutu (`yanki identity-source add`) gerekir.
+- İstisna — bu laboratuvarda yapılamayanlar: varsayılan kimlikle Kerberos ve bilet önbelleği kanıtı (`kerberos-ticket`
+  SKIP; ikinci bir etki alanı üyesi istemci gerekir, laboratuvar kuralı başka VM'e izin vermiyor); gMSA + takma ad SPN'i;
+  grup tanımlayıcısı `SID=` (KDS kök anahtarı yok; `LOCAL=machine` ile koşuldu); kilitli hesap (etki alanında kilitleme
+  eşiği 0); iç içe grup (yalnız bir grup izinli; doğrudan üyelik sınandı); LDAPS trafiğinin yakalanması, güvenilmeyen CA
+  ve referral; Edge ile HTTP/2 → HTTP/1.1; yük altında 3+ düğüm ve LB; NAT arkasında eşzamanlı el sıkışma; sırlı bir
+  belgeyle `identity-source add` laboratuvarda koşulmadı (aynı kod yolu entegrasyon testinde). Koşuya özgü laboratuvar
+  değeri: `Yanki:Identity:Ldap:MaxAttemptsPerClientAddress=500`.
 
 ---
 

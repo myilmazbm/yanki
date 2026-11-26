@@ -741,7 +741,8 @@ Hiçbir durumda SQL veritabanı ve dosya payı silinmez; onlar elle kaldırılı
 ## 11. Kimlik kurulumu (M1)
 
 Bir düğümde kimliğin çalışması için gerekenler, kurulum sırasıyla. Modülün ayrıntısı `docs/identity.md` ve
-`docs/identity-*.md`'dedir; burada yalnız işletim adımları ve laboratuvarda ölçülenler durur.
+`docs/identity-*.md`'dedir; burada yalnız işletim adımları ve laboratuvarda ölçülenler durur. "Laboratuvarda ölçüldü"
+dediğimiz her değer, aksi yazmadıkça, 2026-11-26'daki son tam koşudandır (boş veritabanı, ilk kaynak 11.3'teki komutla).
 
 ### 11.1 Servis kimliği ve SPN
 
@@ -749,12 +750,12 @@ Bir düğümde kimliğin çalışması için gerekenler, kurulum sırasıyla. Mo
   bağlanır; yük dengeleyicinin adı SPN'in adıdır.
 - Laboratuvar: LocalSystem veya NetworkService ile çalışan düğümde bilet bilgisayar hesabına kesilir; etki alanının
   `HOST/<fqdn>` SPN'i `HTTP/<fqdn>`'i de karşılar, ek SPN gerekmez (laboratuvarda ölçüldü: bilgisayar hesabının
-  mevcut SPN'leriyle Kerberos girişi 200, olay 2411 `Kerberos`).
+  mevcut SPN'leriyle Kerberos girişi 200, olay 2411 `Kerberos` 21/21, oturumun `authMethod`'u `kerberos`).
 - **NTLM'e düşen istekler (K5, varsayılan ret, 403 + olay 2412):** IP adresiyle veya `localhost` ile gelen istek
-  (SPN yok) ve **düğümün kendi üzerinden, oturumun varsayılan kimliğiyle** yapılan istek. Windows yerel makineye giden
-  varsayılan kimlik bilgisini Kerberos yerine NTLM döngüsüyle doğrular; laboratuvarda düğümün kendisinden
-  `-UseDefaultCredentials` ile yapılan giriş NTLM'e düştü, aynı hesabın açık kimlik bilgisiyle (`-Credential`) yapılan
-  girişi Kerberos oldu. Kerberos'u varsayılan kimlikle sınamak için istek **başka bir etki alanı üyesinden** gelmelidir.
+  (SPN yok; son koşuda 403 ve bu isteğin yazdığı audit satırı `ntlm_not_allowed`) ve **düğümün kendi üzerinden, oturumun
+  varsayılan kimliğiyle** yapılan istek. Windows yerel makineye giden varsayılan kimlik bilgisini Kerberos yerine NTLM
+  döngüsüyle doğrular; aynı gün önceki bir tanı koşusunda düğümün kendisinden `-UseDefaultCredentials` ile yapılan giriş
+  NTLM'e düştü, aynı hesabın açık kimlik bilgisiyle (`-Credential`) yapılan girişi Kerberos oldu. Kerberos'u varsayılan kimlikle sınamak için istek **başka bir etki alanı üyesinden** gelmelidir.
 - NTLM'e açıkça izin: `Yanki:Identity:Negotiate:AllowNtlm=true` (laboratuvarda sınandı: IP ile giriş 200,
   `authMethod` `ntlm`). Yalnız geri dönüş için; NTLM bir parola denemesidir (`docs/identity-signin.md`).
 
@@ -767,8 +768,36 @@ parmak iziyle sabitler, probe `--ca-file` ile güvenir; hiçbir makinenin güven
 
 ### 11.3 Active Directory kimlik kaynağı
 
-Kaynak `identity_sources` satırıdır; yapılandırması `docs/identity-directory.md` "Kaynak yapılandırması"ndadır. Bir
-org_admin varken admin API ile eklenir:
+Kaynak `identity_sources` satırıdır; yapılandırması `docs/identity-directory.md` "Kaynak yapılandırması"ndadır.
+
+**İlk kaynak (yeni kurulum, henüz org_admin yok):** düğümde yükseltilmiş yerel yönetici olarak, admin API'sinin
+`POST /api/v1/admin/identity-sources` gövdesiyle aynı JSON belgesi:
+
+```powershell
+@'
+{ "kind": "active-directory", "name": "corp", "homeDomain": "corp.example", "enabled": true,
+  "config": { "domain": "corp.example", "servers": ["dc1.corp.example"], "transport": "ldaps",
+              "baseDn": "DC=corp,DC=example", "upnSuffixes": ["corp.example"],
+              "adminGroupDn": "CN=Yanki Admins,OU=Groups,DC=corp,DC=example" } }
+'@ | Set-Content -Encoding UTF8 .\corp-source.json
+& "$env:ProgramFiles\Yanki\yanki.exe" identity-source add --file .\corp-source.json --data-dir "$env:ProgramData\Yanki"
+# veya standart girdiden: Get-Content .\corp-source.json -Raw | yanki identity-source add --file - --data-dir ...
+```
+
+- Belge admin API'siyle aynı doğrulamadan, aynı sır korumasından ve aynı ad kuralından geçer; audit satırı
+  `identity_source.create`, `via = "cli"` ve işletmecinin SID'iyle. Çıkış 0 eklendi, 1 reddedildi; hata iletisi belgeyi
+  yazdırmaz (`docs/admin-api.md`). SQL'e elle bir şey yazılmaz.
+- **Ne kadar beklenir (laboratuvarda ölçüldü):** servis çalışırken komut 386 ms'de döndü; LDAP formuyla giriş komuttan
+  **1,3 sn** sonra 200 oldu (giriş kullanıcıyı dizinden kendisi okur ve oluşturur), admin grubunun üyesi o oturumla
+  `org_admin`'di ve admin API'si 200 döndü. Düğümün kendi sync'i (API çağrısı olmadan) komuttan **51 sn** sonra koştu:
+  zamanlayıcı her `Yanki:Identity:Directory:SchedulerInterval`'de (varsayılan 1 dk) etkin kaynakları okur ve raporu
+  olmayan kaynağı hemen sıraya alır. **Servisi yeniden başlatmak gerekmez**; en kötü bekleme sync için bir zamanlayıcı
+  aralığı (servis yeni başladıysa artı `StartDelay`, 30 sn) artı sync'in süresidir. Negotiate girişi bu koşuda yalnız
+  sync'ten sonra denendi.
+- Komut düğümün yapılandırmasıyla SQL'e bağlanır (çalıştıranın Windows kimliği). Belge bir sır taşıyorsa çalıştıran hesap
+  anahtar halkasını kullanabilmelidir (11.5); servis kimliğiyle bağlanan ilk kaynak genellikle sır taşımaz.
+
+Sonraki kaynaklar ve her değişiklik bir org_admin ile admin API'sinden yapılır:
 
 ```powershell
 $body = @{
@@ -786,17 +815,12 @@ Invoke-RestMethod -Method Post -Uri https://yanki.corp/api/v1/admin/identity-sou
 - `transport = 'ldaps'` için DC'nin LDAPS sertifikası düğümün güven deposunca doğrulanmalıdır; yoksa
   `transport = 'negotiate'` (389, imzalı + şifreli bind) kullanılır. Düz LDAP seçeneği yoktur.
 - Sync servis kimliğiyle (gMSA; laboratuvarda bilgisayar hesabı) bağlanır; hesabın `baseDn` altını okuyabilmesi yeter.
-- **İlk kaynak (açık nokta).** Admin API bir org_admin ister, org_admin bir Yankı kullanıcısıdır, kullanıcı da bir
-  kaynaktan gelir: bugün ilk kaynağı oluşturan bir ürün yolu (CLI) **yoktur**. Laboratuvarda ilk kaynak doğrudan SQL ile
-  eklendi (testlerin yaptığı gibi, `INSERT INTO identity_sources (id, kind, name, home_domain, config, enabled,
-  created_at, updated_at) VALUES (NEWID(), 1, N'corp', N'corp.example', N'<config JSON>', 1, SYSUTCDATETIME(),
-  SYSUTCDATETIME())`; `config` sırsız olmalıdır, çünkü sır yalnız admin API'de korunur). Bir `yanki identity-source add`
-  komutu gelene kadar ilk kurulum budur.
 
 ### 11.4 Admin grubu ve acil durum yetkisi
 
 - `adminGroupDn` grubunun (iç içe gruplar dahil) üyeleri her sync'te ve her girişte `org_admin` olur; gruptan çıkan
-  kullanıcı bir sonraki sync'ten sonra admin uçlarında 403 alır (laboratuvarda ölçüldü: çıkarma + sync → 403;
+  kullanıcı bir sonraki sync'ten sonra admin uçlarında 403 alır (laboratuvarda ölçüldü: önce 200, çıkarma + sync → 403,
+  yeniden ekleme + giriş → 200;
   `globalCatalog: true` ise grup evrensel olmalıdır).
 - Acil durum: yükseltilmiş yerel yönetici olarak `yanki admin grant <upn> --data-dir <DataDir>`; kullanıcı en az bir kez
   sync edilmiş veya giriş yapmış olmalıdır. Kaldırma `yanki admin revoke <upn>`. Her ikisi `audit_logs`'a SID ile yazar.
@@ -817,10 +841,10 @@ Kimliğin satırları: `ad` (her etkin AD kaynağı için bağlanma + arama sür
 koru/çöz gidiş-dönüşü), `oidc` (`PublicUrl` https değilse OIDC kapalı uyarısı). Örnek (laboratuvar):
 
 ```
-ad             OK        98 ms   1 source(s): 0 unreachable, 0 with sync problems.
-    corp: bind and search ok in 42 ms; last sync succeeded (0 errors) 2 min ago
-keyring        OK        705 ms  Key ring in SQL, protected with DPAPI-NG; round trip succeeded.
-oidc           WARNING   58 ms   OIDC sign-in is disabled on this node: Yanki:Server:PublicUrl is not set …
+ad             OK        93 ms   1 source(s): 0 unreachable, 0 with sync problems.
+    corp: bind and search ok in 41 ms; last sync succeeded (0 errors) 0 min ago
+keyring        OK        719 ms  Key ring in SQL, protected with DPAPI-NG; round trip succeeded.
+oidc           WARNING   57 ms   OIDC sign-in is disabled on this node: Yanki:Server:PublicUrl is not set …
 ```
 
 Kurulum sırasında (`Install-Yanki.ps1`'in son adımı) tanımlayıcı henüz yazılmadıysa `keyring` Error verir; tanımlayıcı
@@ -853,7 +877,7 @@ geçtikten sonra gelir); düz HTTP laboratuvar istisnası için açıkça `--all
 | `negotiate-sign-in` | Negotiate ucu 200 ve gövdede token | NTLM'e düşen istek (403), kullanıcı bulunamaz/etkin değil (403), dizin yok (503) |
 | `kerberos-ticket` | çağıranın bilet önbelleğinde `HTTP/<düğüm>` | bilet yok (NTLM kullanıldı veya başka ad); `-WindowsCredential` ile atlanır |
 | `session-auth-method` | admin listesinde oturumun `authMethod`'u `kerberos` | `ntlm` veya oturum listelenmiyor; çağıran org_admin değil (403) |
-| `ntlm-refused` / `ntlm-allowed` | K5: adresle giriş 403 / `AllowNtlm` ile 200 ve `ntlm`; `-SqlConnectionString` ile en yeni `sign_in.negotiate.refused` audit satırının sonucu `ntlm_not_allowed` (403 gövdesi başka Negotiate retleriyle aynıdır) | NTLM kapalıyken 200; açıkken ret; reddin nedeni NTLM değil |
+| `ntlm-refused` / `ntlm-allowed` | K5: adresle giriş 403 / `AllowNtlm` ile 200 ve `ntlm`; `-SqlConnectionString` ile reddin nedeni audit'ten: istekten önce var olan `sign_in.negotiate.refused` satırları kimlikleriyle ayrılır (`at` düğümün saatidir, saat karşılaştırılmaz) ve bu isteğin yazdığı satırın sonucu `ntlm_not_allowed` olmalıdır; audit kapısı bu istek için satır yazmadıysa en yeni eski satır okunur ve ayrıntı "reason NOT tied to this request" der (403 gövdesi başka Negotiate retleriyle aynıdır) | NTLM kapalıyken 200; açıkken ret; reddin nedeni NTLM değil |
 | `ldap-sign-in`, `sign-out`, `non-admin-forbidden` | LDAP formu 200, çıkıştan sonra token 401, admin olmayan 403 | başka herhangi bir durum kodu |
 | `revoke-one-node` / `revoke-two-nodes` | iptal isteğinin gönderilmesinden WS kapanışına kadar süre 0 ile `-MaxCloseMs` (1000) arasında, kapanış 1008 + `UNAUTHENTICATED` | süre sınırı aşılırsa, WS iptal gönderilmeden kapanırsa, başka kapanış kodu/hata, 10 sn'de kapanmayan WS |
 | `two-distinct-nodes` | iki varyantın `Welcome.nodeId`'si farklı | iki URL aynı düğüme gidiyor |
