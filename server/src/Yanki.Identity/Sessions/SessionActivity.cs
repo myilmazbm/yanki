@@ -60,7 +60,7 @@ internal sealed class SessionActivityWriter(
             return 0;
         }
 
-        DateTime now = SqlSessionStore.Truncate(timeProvider.GetUtcNow());
+        DateTime now = IdentitySql.Truncate(timeProvider.GetUtcNow());
         return await store.TouchAsync(batch, now, _options.SlidingLifetime, _options.AbsoluteLifetime, cancellationToken);
     }
 

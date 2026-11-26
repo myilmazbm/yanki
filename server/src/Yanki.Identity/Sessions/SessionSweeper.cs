@@ -21,7 +21,7 @@ internal sealed class SessionSweeper(
     /// <returns>The number of sessions deleted.</returns>
     internal async Task<int> SweepOnceAsync(CancellationToken cancellationToken)
     {
-        DateTime cutoff = SqlSessionStore.Truncate(timeProvider.GetUtcNow() - _options.EndedSessionRetention);
+        DateTime cutoff = IdentitySql.Truncate(timeProvider.GetUtcNow() - _options.EndedSessionRetention);
         int deleted = await store.SweepAsync(cutoff, cancellationToken);
         if (deleted > 0)
         {

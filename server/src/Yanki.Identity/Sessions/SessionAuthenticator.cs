@@ -70,7 +70,7 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
             return null;
         }
 
-        DateTime now = SqlSessionStore.Truncate(_timeProvider.GetUtcNow());
+        DateTime now = IdentitySql.Truncate(_timeProvider.GetUtcNow());
 
         if (_cache.TryGet(hash, now) is { } cached)
         {

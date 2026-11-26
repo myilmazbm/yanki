@@ -37,7 +37,7 @@ internal sealed class SessionIssuer(
         }
 
         Guid sessionId = SequentialGuid.Next();
-        DateTime now = SqlSessionStore.Truncate(timeProvider.GetUtcNow());
+        DateTime now = IdentitySql.Truncate(timeProvider.GetUtcNow());
         DateTime absolute = now + _options.AbsoluteLifetime;
         DateTime sliding = now + _options.SlidingLifetime;
         DateTime expires = sliding < absolute ? sliding : absolute;

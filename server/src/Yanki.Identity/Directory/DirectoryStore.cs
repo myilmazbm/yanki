@@ -154,7 +154,7 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
             }
         }
 
-        DateTime now = Now();
+        DateTime now = IdentitySql.Now(timeProvider);
         await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
 
         // A sign-in waits no longer than its own limit (the caller's token bounds it too).
@@ -295,7 +295,7 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
     public async Task WriteReportAsync(Guid sourceId, string reportJson, CancellationToken cancellationToken)
     {
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
-        await InsertReportAsync(connection, null, sourceId, reportJson, Now(), cancellationToken);
+        await InsertReportAsync(connection, null, sourceId, reportJson, IdentitySql.Now(timeProvider), cancellationToken);
     }
 
     /// <summary>Time and data of the latest sync report of a source.</summary>
@@ -338,7 +338,7 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
             """,
             connection);
         command.Parameters.Add("@src", SqlDbType.UniqueIdentifier).Value = sourceId;
-        AddTimestamp(command, "@now", Now());
+        IdentitySql.AddTimestamp(command, "@now", IdentitySql.Now(timeProvider));
         var ids = new List<Guid>();
         await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
@@ -528,7 +528,7 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
         apply.CommandTimeout = connections.CommandTimeoutSeconds * 4;
         apply.Parameters.Add("@src", SqlDbType.UniqueIdentifier).Value = source.Id;
         apply.Parameters.Add("@hd", SqlDbType.NVarChar, 255).Value = source.HomeDomain;
-        AddTimestamp(apply, "@now", now);
+        IdentitySql.AddTimestamp(apply, "@now", now);
         await apply.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -543,7 +543,7 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
             connection,
             transaction);
         command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = Yanki.Data.ValueGeneration.SequentialGuid.Next();
-        AddTimestamp(command, "@at", now);
+        IdentitySql.AddTimestamp(command, "@at", now);
         command.Parameters.Add("@action", SqlDbType.NVarChar, 64).Value = SyncReportAction;
         command.Parameters.Add("@type", SqlDbType.NVarChar, 64).Value = SourceTargetType;
         command.Parameters.Add("@target", SqlDbType.NVarChar, 128).Value = TargetId(sourceId);
@@ -593,19 +593,6 @@ internal sealed class DirectoryStore(SqlConnectionSource connections, TimeProvid
 
     private SqlCommand Command(string sql, SqlConnection connection, SqlTransaction? transaction = null) =>
         new(sql, connection, transaction) { CommandTimeout = connections.CommandTimeoutSeconds };
-
-    private DateTime Now()
-    {
-        DateTime now = timeProvider.GetUtcNow().UtcDateTime;
-        return new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
-    }
-
-    private static void AddTimestamp(SqlCommand command, string name, DateTime value)
-    {
-        SqlParameter parameter = command.Parameters.Add(name, SqlDbType.DateTime2);
-        parameter.Scale = 3;
-        parameter.Value = value;
-    }
 }
 
 /// <summary>

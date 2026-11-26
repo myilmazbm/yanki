@@ -125,7 +125,7 @@ internal sealed partial class IdentitySourceAdmin
         }
 
         Guid id = SequentialGuid.Next();
-        DateTime now = AdminSql.Now(_timeProvider);
+        DateTime now = IdentitySql.Now(_timeProvider);
 
         await using SqlConnection connection = await _connections.OpenAsync(cancellationToken);
         await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
@@ -145,7 +145,7 @@ internal sealed partial class IdentitySourceAdmin
                 insert.Parameters.Add("@homeDomain", SqlDbType.NVarChar, MaxHomeDomainLength).Value = request.HomeDomain;
                 insert.Parameters.Add("@config", SqlDbType.NVarChar, -1).Value = prepared.Config;
                 insert.Parameters.Add("@enabled", SqlDbType.Bit).Value = request.Enabled;
-                AdminSql.AddTimestamp(insert, "@now", now);
+                IdentitySql.AddTimestamp(insert, "@now", now);
                 await insert.ExecuteNonQueryAsync(cancellationToken);
             }
 
@@ -217,7 +217,7 @@ internal sealed partial class IdentitySourceAdmin
             return ConfigInvalid(prepared);
         }
 
-        DateTime now = AdminSql.Now(_timeProvider);
+        DateTime now = IdentitySql.Now(_timeProvider);
         await using SqlConnection connection = await _connections.OpenAsync(cancellationToken);
         await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
         try
@@ -239,8 +239,8 @@ internal sealed partial class IdentitySourceAdmin
                 update.Parameters.Add("@name", SqlDbType.NVarChar, MaxNameLength).Value = request.Name;
                 update.Parameters.Add("@enabled", SqlDbType.Bit).Value = request.Enabled;
                 update.Parameters.Add("@config", SqlDbType.NVarChar, -1).Value = prepared.Config;
-                AdminSql.AddTimestamp(update, "@now", now);
-                AdminSql.AddTimestamp(update, "@oldUpdatedAt", stored.UpdatedAt);
+                IdentitySql.AddTimestamp(update, "@now", now);
+                IdentitySql.AddTimestamp(update, "@oldUpdatedAt", stored.UpdatedAt);
                 update.Parameters.Add("@oldName", SqlDbType.NVarChar, MaxNameLength).Value = stored.Name;
                 update.Parameters.Add("@oldEnabled", SqlDbType.Bit).Value = stored.Enabled;
                 update.Parameters.Add("@oldConfig", SqlDbType.NVarChar, -1).Value = (object?)stored.Config ?? DBNull.Value;
@@ -290,7 +290,7 @@ internal sealed partial class IdentitySourceAdmin
 
     public async Task<AdminResult<bool>> DeleteAsync(AdminActor actor, Guid id, CancellationToken cancellationToken)
     {
-        DateTime now = AdminSql.Now(_timeProvider);
+        DateTime now = IdentitySql.Now(_timeProvider);
         await using SqlConnection connection = await _connections.OpenAsync(cancellationToken);
         await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
         try

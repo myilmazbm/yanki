@@ -44,7 +44,7 @@ internal sealed partial class SessionAdmin(
         { CommandTimeout = connections.CommandTimeoutSeconds };
         command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
         command.Parameters.Add("@limit", SqlDbType.Int).Value = options.Value.SessionListLimit;
-        AdminSql.AddTimestamp(command, "@now", AdminSql.Now(timeProvider));
+        IdentitySql.AddTimestamp(command, "@now", IdentitySql.Now(timeProvider));
 
         await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken) || reader.GetInt32(0) == 0)
@@ -155,7 +155,7 @@ internal sealed partial class SessionAdmin(
                 connection,
                 transaction: null,
                 connections.CommandTimeoutSeconds,
-                AdminSql.Now(timeProvider),
+                IdentitySql.Now(timeProvider),
                 actor,
                 action,
                 targetType,

@@ -83,8 +83,8 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
         command.Parameters.Add("@ua", SqlDbType.NVarChar, 512).Value = (object?)userAgent ?? DBNull.Value;
         command.Parameters.Add("@method", SqlDbType.TinyInt).Value = (byte)authMethod;
         command.Parameters.Add("@active", SqlDbType.TinyInt).Value = (byte)UserState.Active;
-        AddTimestamp(command, "@now", issuedAt);
-        AddTimestamp(command, "@expires", expiresAt);
+        IdentitySql.AddTimestamp(command, "@now", issuedAt);
+        IdentitySql.AddTimestamp(command, "@expires", expiresAt);
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
@@ -116,8 +116,8 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
             connection);
         command.Parameters.Add("@hash", SqlDbType.NVarChar, 88).Value = tokenHash;
         command.Parameters.Add("@active", SqlDbType.TinyInt).Value = (byte)UserState.Active;
-        AddTimestamp(command, "@now", now);
-        AddTimestamp(command, "@issuedAfter", issuedAfter);
+        IdentitySql.AddTimestamp(command, "@now", now);
+        IdentitySql.AddTimestamp(command, "@issuedAfter", issuedAfter);
 
         await using SqlDataReader reader = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
@@ -185,8 +185,8 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
             connection);
         command.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = ids.ToString();
         command.Parameters.Add("@absolute", SqlDbType.Int).Value = checked((int)absolute.TotalSeconds);
-        AddTimestamp(command, "@now", now);
-        AddTimestamp(command, "@slide", now + sliding);
+        IdentitySql.AddTimestamp(command, "@now", now);
+        IdentitySql.AddTimestamp(command, "@slide", now + sliding);
         return await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -238,7 +238,7 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
         {
             command.Transaction = transaction;
             command.Parameters.Add(keyName, SqlDbType.UniqueIdentifier).Value = key;
-            AddTimestamp(command, "@now", now);
+            IdentitySql.AddTimestamp(command, "@now", now);
             await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
@@ -299,8 +299,8 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
         from.Scale = 3;
         from.Value = revokedAfter is { } value ? value : DBNull.Value;
         command.Parameters.Add("@overlapMs", SqlDbType.Int).Value = checked((int)overlap.TotalMilliseconds);
-        AddTimestamp(command, "@expiredAfter", expiredAfter);
-        AddTimestamp(command, "@now", now);
+        IdentitySql.AddTimestamp(command, "@expiredAfter", expiredAfter);
+        IdentitySql.AddTimestamp(command, "@now", now);
 
         var revoked = new List<RevokedSession>();
         var expired = new List<Guid>();
@@ -362,7 +362,7 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
             {
                 await using SqlCommand command = Command(sql, connection);
                 command.Parameters.Add("@batch", SqlDbType.Int).Value = SweepBatchSize;
-                AddTimestamp(command, "@cutoff", cutoff);
+                IdentitySql.AddTimestamp(command, "@cutoff", cutoff);
                 int deleted = await command.ExecuteNonQueryAsync(cancellationToken);
                 total += deleted;
                 if (deleted < SweepBatchSize)
@@ -385,18 +385,4 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
         new(sql, connection) { CommandTimeout = connections.CommandTimeoutSeconds };
 
     private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
-
-    private static void AddTimestamp(SqlCommand command, string name, DateTime value)
-    {
-        SqlParameter parameter = command.Parameters.Add(name, SqlDbType.DateTime2);
-        parameter.Scale = 3;
-        parameter.Value = value;
-    }
-
-    /// <summary>Truncates to the millisecond, the precision of every <c>datetime2(3)</c> column.</summary>
-    internal static DateTime Truncate(DateTimeOffset value)
-    {
-        long ticks = value.UtcTicks;
-        return new DateTime(ticks - (ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
-    }
 }

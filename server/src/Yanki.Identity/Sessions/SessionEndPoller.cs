@@ -35,14 +35,14 @@ internal sealed class SessionEndPoller(
 
     private readonly SessionOptions _options = options.Value;
     private DateTime? _revokedAfter;
-    private DateTime _expiredAfter = SqlSessionStore.Truncate(timeProvider.GetUtcNow());
+    private DateTime _expiredAfter = IdentitySql.Truncate(timeProvider.GetUtcNow());
     private int _failures;
     private int _polls;
 
     /// <summary>One poll. Throws when SQL fails; the windows then stay where they were.</summary>
     internal async Task PollOnceAsync(CancellationToken cancellationToken)
     {
-        DateTime now = SqlSessionStore.Truncate(timeProvider.GetUtcNow());
+        DateTime now = IdentitySql.Truncate(timeProvider.GetUtcNow());
 
         // The cache's trust is measured from here, before SQL is read: the poll's data is this old.
         long startedAt = timeProvider.GetTimestamp();

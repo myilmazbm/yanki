@@ -54,7 +54,7 @@ internal static class AdminAudit
             transaction)
         { CommandTimeout = commandTimeoutSeconds };
         command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = SequentialGuid.Next();
-        AdminSql.AddTimestamp(command, "@at", at);
+        IdentitySql.AddTimestamp(command, "@at", at);
         command.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = (object?)actor.UserId ?? DBNull.Value;
         command.Parameters.Add("@action", SqlDbType.NVarChar, 64).Value = action;
         command.Parameters.Add("@targetType", SqlDbType.NVarChar, 64).Value = targetType;
@@ -75,20 +75,6 @@ internal static class AdminSql
 
     /// <summary>SQL Server error number of a foreign key (REFERENCE constraint) violation.</summary>
     public static bool IsReferenceViolation(SqlException ex) => ex.Number == 547;
-
-    /// <summary>Current UTC time truncated to what <c>datetime2(3)</c> stores.</summary>
-    public static DateTime Now(TimeProvider timeProvider)
-    {
-        DateTime now = timeProvider.GetUtcNow().UtcDateTime;
-        return new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
-    }
-
-    public static void AddTimestamp(SqlCommand command, string name, DateTime value)
-    {
-        SqlParameter parameter = command.Parameters.Add(name, SqlDbType.DateTime2);
-        parameter.Scale = 3;
-        parameter.Value = value;
-    }
 
     /// <summary>A <c>datetime2</c> column read back as UTC.</summary>
     public static DateTimeOffset Utc(DateTime value) => new(DateTime.SpecifyKind(value, DateTimeKind.Utc));
