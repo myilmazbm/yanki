@@ -1,0 +1,10 @@
+{
+  // The page runs in the browser only: no Node types in scope.
+  "extends": "@yanki/config/tsconfig/base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "types": [],
+    "allowImportingTsExtensions": true
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
+}

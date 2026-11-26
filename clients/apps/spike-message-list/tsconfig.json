@@ -1,0 +1,12 @@
+{
+  // Everything in the package: the page (DOM) plus the Node-side measurement script, test and
+  // config files. tsconfig.src.json re-checks src/** without Node types.
+  "extends": "@yanki/config/tsconfig/base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "types": ["node"],
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "scripts/**/*.ts", "test/**/*.ts", "*.ts"]
+}

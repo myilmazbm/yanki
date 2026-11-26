@@ -1,0 +1,104 @@
+/* Layout of a conversation view: sidebar, header, list, composer. No web fonts, no images. */
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  font:
+    14px/1.45 'Segoe UI',
+    system-ui,
+    sans-serif;
+  color: #1f2328;
+  background: #ffffff;
+}
+.shell {
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  height: 100%;
+}
+.sidebar {
+  background: #f3f4f6;
+  border-right: 1px solid #e5e7eb;
+}
+.main {
+  display: grid;
+  grid-template-rows: 56px 1fr 88px;
+  min-width: 0;
+  min-height: 0;
+}
+.header,
+.composer {
+  border-bottom: 1px solid #e5e7eb;
+  padding: 16px 20px;
+  font-weight: 600;
+}
+.composer {
+  border-top: 1px solid #e5e7eb;
+  border-bottom: 0;
+}
+.list {
+  min-height: 0;
+}
+
+/* Rows. Spacing is padding, never margin: the virtualiser measures border boxes. */
+.day {
+  padding: 12px 20px 4px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: #57606a;
+}
+.msg {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  column-gap: 12px;
+  padding: 6px 20px 2px;
+}
+.msg.cont {
+  padding-top: 0;
+}
+.avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 40px;
+  text-align: center;
+}
+.gutter {
+  font-size: 11px;
+  line-height: 20px;
+  color: #8c959f;
+  text-align: right;
+}
+.body {
+  min-width: 0;
+}
+.head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.name {
+  font-weight: 600;
+}
+.time {
+  font-size: 12px;
+  color: #57606a;
+}
+.text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.image {
+  margin-top: 4px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #d0d7de, #eaeef2);
+}
