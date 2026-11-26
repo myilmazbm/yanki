@@ -84,6 +84,8 @@ internal static partial class NegotiateSignInEndpoint
                 return await RefuseAsync(audit, logger, new SignInAuditEntry(SignInAuditActions.NegotiateRefused, "unknown_package", client), identity, cancellationToken);
             }
 
+            // With NTLM off, SignInPathNegotiateHandler refuses an NTLM token before SSPI; this is the
+            // check on what the handshake actually produced.
             if (identity.Method == SessionAuthMethod.Ntlm && !options.AllowNtlm)
             {
                 return await RefuseAsync(
@@ -150,7 +152,8 @@ internal static partial class NegotiateSignInEndpoint
                     cancellationToken);
             }
 
-            IResult completed = await completer.CompleteAsync(context, user, identity.Method, cancellationToken);
+            // From here on the client's abort is not listened to: a session that is issued has its row.
+            IResult completed = await completer.CompleteAsync(context, user, identity.Method, CancellationToken.None);
             await audit.AppendAsync(
                 new SignInAuditEntry(
                     SignInAuditActions.NegotiateSucceeded,
@@ -161,7 +164,7 @@ internal static partial class NegotiateSignInEndpoint
                     TargetId: user.UserId.ToString("D"),
                     IdentitySourceId: user.IdentitySourceId,
                     Method: identity.Method),
-                cancellationToken);
+                CancellationToken.None);
             LogSucceeded(logger, identity.Method, user.UserId);
             return completed;
         }
@@ -218,8 +221,8 @@ internal static partial class NegotiateSignInEndpoint
     private static partial void LogSucceeded(ILogger logger, SessionAuthMethod method, Guid userId);
 
     [LoggerMessage(EventId = 2412, Level = LogLevel.Warning,
-        Message = "Negotiate sign-in completed with NTLM, which is not allowed (Yanki:Identity:Negotiate:AllowNtlm). The client did not get a Kerberos ticket for this node's SPN.")]
-    private static partial void LogNtlmRefused(ILogger logger);
+        Message = "Negotiate sign-in with NTLM refused: NTLM is not allowed (Yanki:Identity:Negotiate:AllowNtlm). The client did not get a Kerberos ticket for this node's SPN.")]
+    internal static partial void LogNtlmRefused(ILogger logger);
 
     [LoggerMessage(EventId = 2413, Level = LogLevel.Information, Message = "Negotiate sign-in refused: {Outcome} (package {Package}, user {UserId}).")]
     private static partial void LogRefused(ILogger logger, string outcome, string package, Guid? userId);

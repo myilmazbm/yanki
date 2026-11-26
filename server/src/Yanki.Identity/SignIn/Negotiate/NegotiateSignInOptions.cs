@@ -7,10 +7,23 @@ public sealed class NegotiateSignInOptions
     public bool Enabled { get; set; } = true;
 
     /// <summary>
-    /// Accept a Negotiate handshake that completed with NTLM. Off by default: only Kerberos signs in. A
+    /// Accept a Negotiate handshake that completes with NTLM. Off by default: only Kerberos signs in. A
     /// client that reaches the node by IP address, by a name without an SPN, or from outside the domain
-    /// falls back to NTLM and is refused (403) unless this is on. For a lab or as an explicit fallback;
-    /// the method of every sign-in is in the log and the audit row.
+    /// falls back to NTLM and is refused (403) unless this is on. While it is off, an NTLM token is
+    /// refused before it reaches SSPI, so it never makes the server ask a domain controller to check a
+    /// password. For a lab or as an explicit fallback; the method of every sign-in is in the log and the
+    /// audit row.
     /// </summary>
     public bool AllowNtlm { get; set; }
+
+    /// <summary>
+    /// Failed handshakes (and refused NTLM tokens) one client address may cause inside
+    /// <see cref="ClientAddressWindow"/>, on one node, before its tokens are no longer passed to SSPI (429).
+    /// A failed NTLM handshake is a wrong password at the domain controller, so with
+    /// <see cref="AllowNtlm"/> on this is what bounds password guessing and lockouts through this endpoint.
+    /// </summary>
+    public int MaxFailuresPerClientAddress { get; set; } = 10;
+
+    /// <summary>Sliding window of <see cref="MaxFailuresPerClientAddress"/>.</summary>
+    public TimeSpan ClientAddressWindow { get; set; } = TimeSpan.FromMinutes(5);
 }

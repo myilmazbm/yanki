@@ -35,15 +35,29 @@ internal static class NegotiateSignInRegistration
         ArgumentNullException.ThrowIfNull(configuration);
 
         services.AddOptions<NegotiateSignInOptions>()
-            .Bind(configuration.GetSection(IdentityConfigurationSections.Negotiate));
+            .Bind(configuration.GetSection(IdentityConfigurationSections.Negotiate))
+            .Validate(
+                static o => o.MaxFailuresPerClientAddress >= 1,
+                $"{IdentityConfigurationSections.Negotiate}:{nameof(NegotiateSignInOptions.MaxFailuresPerClientAddress)} must be at least 1.")
+            .Validate(
+                static o => o.ClientAddressWindow >= TimeSpan.FromSeconds(1) && o.ClientAddressWindow <= TimeSpan.FromDays(1),
+                $"{IdentityConfigurationSections.Negotiate}:{nameof(NegotiateSignInOptions.ClientAddressWindow)} must be between 00:00:01 and 1.00:00:00.")
+            .ValidateOnStart();
 
-
-        services.AddAuthentication().AddNegotiate(IdentityAuthenticationSchemes.Negotiate, static _ => { });
+        // Sign-in is one request: nothing is kept on the connection once it is answered. With the
+        // framework default (PersistNtlmCredentials = true) a later request without a header on the
+        // same connection, which a proxy may pool for another user, would carry the first user's identity.
+        services.AddAuthentication().AddNegotiate(IdentityAuthenticationSchemes.Negotiate, static options =>
+        {
+            options.PersistNtlmCredentials = false;
+            options.PersistKerberosCredentials = false;
+        });
         services.Configure<AuthenticationOptions>(static options =>
             options.SchemeMap[IdentityAuthenticationSchemes.Negotiate].HandlerType = typeof(SignInPathNegotiateHandler));
         services.TryAddTransient<SignInPathNegotiateHandler>();
 
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<NegotiateSignInThrottle>();
         services.TryAddSingleton<ISignInAuditLog, SqlSignInAuditLog>();
     }
 
