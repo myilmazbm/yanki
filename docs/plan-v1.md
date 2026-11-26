@@ -289,7 +289,8 @@ Süreler göstergedir (2 backend, 2 frontend, 1 mobil, 1 DevOps/QA varsayımı).
 | **M7 Sertleştirme + GA** (3 hf) | Ağ bozulma matrisi, AG failover tatbikatı, rolling upgrade tatbikatı, 24 s soak, yedek/geri yükleme, runbook'lar, çoklu sekme, 50k sentetik yük | Tüm SLO'lar staging'de; RC 1.0 imzalı MSI + istemci paketleri |
 | **v1.1** | Federasyon (mTLS gRPC, allowlist, ayna), SAML, mobil ekran paylaşımı, Egress kayıt, VP9 SVC, E2EE opsiyonu, misafir/lobi | — |
 
-**M0 durumu (2026-11-25).** M0 kapsamı teslim edildi; çıkış kriteri 1 karşılandı, diğerleri açık; taş **açık**.
+**M0 durumu (2026-11-26).** M0 kapsamı teslim edildi; çıkış kriteri 1 karşılandı, Spike C koşullu geçti, Spike A ve B
+istisna olarak açık; taş **istisnalarla kapandı** (sahibin kararı, aşağıda).
 - Teslim edilenler: repo; `yanki.exe` host'u ve CLI (`serve`, `migrate`, `doctor` — 7 kontrol, `config validate`);
   EF şema v0 (`docs/data-model.md`); `/ws` el sıkışması (Hello/Welcome, Ping/Pong, drain, bağlantı bütçesi;
   `docs/protocol.md`); proto→C#/TS üretimi ve drift kontrolü; MSI + Windows servis kaydı ve kurulum betikleri;
@@ -309,15 +310,23 @@ Süreler göstergedir (2 backend, 2 frontend, 1 mobil, 1 DevOps/QA varsayımı).
   4 aboneyle %0 kayıp); ikinci turda bağımsız incelemenin bulguları düzeltildi ve varsayılan sürüm 1.13.11'e çıktı (o da
   tam kabul koşusunu geçti); üçüncü turda servis durdurmasının LiveKit'i boşaltmadan öldürdüğü düzeltildi; bu bir
   işlev denetimidir, ölçüm değildir (`docs/livekit-windows-spike.md` §1.2–1.4).
-  Gerçek donanımda yük ölçümü bekliyor, kal / Hyper-V kararı M1 başında.
+  Gerçek donanımda yük ölçümü bekliyor; kal / Hyper-V kararı bu ölçümle verilir.
 - Açık, ertelendi — Spike B: çalıştırılmadı. Sahibin kararı (2026-11-25): laboratuvarda tek forest var, ikinci bir
   etki alanı denetleyicisi için kapasite yok ve laboratuvar başka projelerle paylaşılıyor. İki forest'lı bir ortam
   bulunana kadar çok-forest Kerberos **kanıtlanmamış risk** olarak kalır; M1 tek forest ile başlayabilir, ama
   çok-forest kısmı bu spike yapılmadan "bitti" sayılmaz.
-- Açık — Spike C: çalıştırılmadı; M3 açılışına alınması önerildi, sahibinin kararı bekleniyor.
+- Koşullu geçti — Spike C (2026-11-26, `docs/spike-c-message-list.md`): react-virtuoso 100k mesajda tüm kaydırma,
+  atlama, prepend ve yeni mesaj senaryolarında 60 Hz karelerin ≥ %98'ini teslim etti, ≤ 43 DOM satırı (doğal ve 4×
+  CPU yavaşlatma); koşullar: 4×'te ilk görüntü 168 ms (kapı 50 ms) ve yukarı kaydırmada görsel sıçrama
+  (`skipAnimationFrameInResizeObserver` düz kaydırmada gideriyor, geçmiş yüklenirken yalnız azaltıyor). Headless
+  Edge, sanal 60 Hz saat; WebView2 ve gerçek ofis PC'si ölçülmedi; önerilen ayarın 3 koşuluk doğrulaması açık.
 - Açık — CI hiç çalışmadı: repo'nun uzak deposu henüz yok. Sahibin kararı (2026-11-25): depo GitHub'da ve herkese
   açık olacak; yayın öncesi denetim (gizli bilgi, kişisel veri, lisans, CI) bittikten sonra açılır. Tek CI tanımı
   GitHub Actions'tır (Azure DevOps tanımı silindi); iş akışı ilk kez ilk push'ta çalışacak.
+- **Kapanış (2026-11-26, sahibin kararı): M0 istisnalarla kapatıldı, M1 başlar.** İstisnalar: Spike A gerçek
+  sunucu donanımını bekliyor ve **M5'ten önce** yapılmalıdır (aramalar/toplantılar LiveKit kararına dayanır);
+  Spike B ikinci bir AD forest'ını bekliyor — M1 tek forest ile başlar ve çok-forest giriş o zamana kadar
+  **kanıtlanmamış risk** olarak kalır.
 - Ad (2026-11-26): proje "Talky" çalışma adıyla geliştirildi; bu ad aynı alanda başka bir ürünce kullanıldığı için Yankı (ASCII: Yanki) olarak değiştirildi. Lisans: Apache-2.0.
 - Bilerek sonraya bırakılanlar: servis çıkış kodu / SCM kurtarma davranışı (gerçek servis kurulumu ister), rol
   kapılama (M2; roller bugün yalnızca raporlanır), encode-once fan-out (M2), SQL'e göre saat kayması `doctor`
