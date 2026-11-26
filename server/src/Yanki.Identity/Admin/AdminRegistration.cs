@@ -17,6 +17,16 @@ internal static class AdminRegistration
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
+
+        services.AddOptions<AdminOptions>()
+            .Bind(configuration.GetSection(IdentityConfigurationSections.Admin))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        // Scoped: the config handlers belong to other areas, which may register them scoped.
+        services.AddScoped<IdentitySourceAdmin>();
+        services.AddSingleton<SessionAdmin>();
+        services.AddSingleton<OrgAdminGrants>();
     }
 
     /// <summary>
@@ -25,5 +35,6 @@ internal static class AdminRegistration
     public static void MapEndpoints(RouteGroupBuilder group)
     {
         ArgumentNullException.ThrowIfNull(group);
+        AdminEndpoints.Map(group);
     }
 }
