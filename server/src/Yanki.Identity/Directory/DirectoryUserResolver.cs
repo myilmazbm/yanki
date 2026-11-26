@@ -145,9 +145,11 @@ internal sealed partial class DirectoryUserResolver(
             {
                 refreshed = await refresher.ApplyAsync(source, account, isAdmin, linked.Token);
             }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is OperationCanceledException or TimeoutException)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && (timeout.IsCancellationRequested || ex is OperationCanceledException or TimeoutException))
             {
-                // The sign-in's own limit ran out while waiting for the database.
+                // The sign-in's own limit ran out while waiting for the database. Checked on the timer, not
+                // only on the exception type: SqlClient reports a command cancelled mid-flight (the write
+                // lock's sp_getapplock, a read) as a SqlException, not as an OperationCanceledException.
                 throw new DirectoryUnavailableException("The directory user could not be refreshed in time.", ex);
             }
 
