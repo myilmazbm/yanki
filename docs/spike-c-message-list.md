@@ -229,7 +229,20 @@ kaydırmadı. Koşullar:
    gideriyor; geçmiş yüklenirken yukarı kaydırmada yarıya indiriyor ama gidermiyor. Bu bir kare hızı sorunu
    değil, kalite sorunu; ama "sohbet geçmişinde yukarı kaydırmak" ürünün en sık hareketidir.
 
-Açık ölçüm: önerilen ayarın (`skipRaf=1`) üç koşuluk doğrulaması yapılmadı (yalnız 1 × 2 tarama). Tekrar komutu:
+Önerilen ayarın (`skipRaf=1`) üç koşuluk doğrulaması 2026-11-26'da sessiz makinede yapıldı (3 × 2 koşu, medyan):
+
+| | doğal | 4× |
+|---|---|---|
+| Teslim edilen 60 Hz kare, tüm senaryolar | %100 | en düşük %98,33 (S4b), %98,36 (S4a); diğerleri %100 |
+| 33 ms'yi aşan kare | yok | yok |
+| En uzun kare | 21,5 ms (S5b) | 31,4 ms (S4b) |
+| İlk çizim | 32,3 ms | 157,5 ms (154,5–171,8); 50 ms kapısı tutmuyor |
+| S1 yukarı kaydırma, en büyük sıçrama | 1,6 px | 1,6 px |
+| S4b kaydırırken prepend, en büyük sıçrama | 323,8 px | 559,9 px |
+| Atlama / ekleme yerleşme süresi (en çok) | 30,9 ms | 30,1 ms |
+
+Sonuç taramadaki tek koşuyla aynı yönde: kare bütçesi tutuyor, düz yukarı kaydırmadaki sıçrama gidiyor, kaydırırken
+prepend sıçraması kalıyor (4×'te taramada görülen 324–405 px'ten büyük: 560 px). Hüküm değişmez. Tekrar komutu:
 
 ```bash
 cd clients && pnpm --filter @yanki/spike-message-list run measure --query skipRaf=1 --label skipRaf
