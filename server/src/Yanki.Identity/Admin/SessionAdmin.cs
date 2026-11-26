@@ -86,12 +86,8 @@ internal sealed partial class SessionAdmin(
         bool revoked = await revoker.RevokeSessionAsync(sessionId, SessionRevocationReason.Administrator, cancellationToken);
         if (revoked)
         {
-            await AuditAsync(actor, AdminAudit.SessionRevoke, AdminAudit.TargetSession, sessionId, new { userId });
-        }
-
-        if (revoked)
-        {
             LogSessionRevoked(logger, sessionId, userId.Value, actor.UserId);
+            await AuditAsync(actor, AdminAudit.SessionRevoke, AdminAudit.TargetSession, sessionId, new { userId });
         }
 
         return revoked;
@@ -108,12 +104,8 @@ internal sealed partial class SessionAdmin(
         int revoked = await revoker.RevokeUserSessionsAsync(userId, SessionRevocationReason.Administrator, cancellationToken);
         if (revoked > 0)
         {
-            await AuditAsync(actor, AdminAudit.UserSessionsRevoke, AdminAudit.TargetUser, userId, new { revoked });
-        }
-
-        if (revoked > 0)
-        {
             LogUserSessionsRevoked(logger, revoked, userId, actor.UserId);
+            await AuditAsync(actor, AdminAudit.UserSessionsRevoke, AdminAudit.TargetUser, userId, new { revoked });
         }
 
         return revoked;
@@ -132,8 +124,8 @@ internal sealed partial class SessionAdmin(
             return null;
         }
 
-        await AuditAsync(actor, AdminAudit.IdentitySourceSync, AdminAudit.TargetIdentitySource, identitySourceId, new { jobId });
         LogSyncRequested(logger, identitySourceId, jobId, actor.UserId);
+        await AuditAsync(actor, AdminAudit.IdentitySourceSync, AdminAudit.TargetIdentitySource, identitySourceId, new { jobId });
         return jobId;
     }
 
@@ -145,7 +137,11 @@ internal sealed partial class SessionAdmin(
         return await command.ExecuteScalarAsync(cancellationToken) is Guid value ? value : null;
     }
 
-    // The change is already made: the row is written even when the request is cancelled.
+    // The change is already made and logged with its ids (the Information line above each call): the
+    // row is written even when the request is cancelled. Whatever the write fails with, the failure is
+    // logged at Error with the action and the ids before it propagates
+    // (the request answers 500), so a change without its audit row is never silent (docs/admin-api.md,
+    // "Plandan sapma").
     private async Task AuditAsync(AdminActor actor, string action, string targetType, Guid targetId, object data)
     {
         try
@@ -163,7 +159,7 @@ internal sealed partial class SessionAdmin(
                 data,
                 CancellationToken.None);
         }
-        catch (Exception ex) when (ex is SqlException or InvalidOperationException or TimeoutException)
+        catch (Exception ex)
         {
             LogAuditFailed(logger, ex, action, targetType, targetId, actor.UserId);
             throw;
