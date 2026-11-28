@@ -403,6 +403,16 @@ class YankiWsClient implements WsClient {
       case 'reconnect':
         this.handleReconnectFrame(frame.body.value.delayMs, frame.body.value.reason);
         return;
+      // M2 chat events reach the application through the 'frame' event above until the sync
+      // engine (m2-client-core) consumes them here.
+      case 'messageAppended':
+      case 'messageChanged':
+      case 'readUpdated':
+      case 'membershipChanged':
+      case 'typingIndicator':
+      case 'presenceUpdate':
+      case 'replayComplete':
+        return;
       case undefined:
         this.emitError(
           new YankiWsError({
