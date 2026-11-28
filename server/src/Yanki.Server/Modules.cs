@@ -1,15 +1,20 @@
+using Yanki.Core.Chat;
+using Yanki.Core.Configuration;
 using Yanki.Data;
 using Yanki.Identity;
 using Yanki.Realtime;
 using Yanki.Realtime.Sessions;
+using Yanki.Server.Endpoints.Chat;
 
 namespace Yanki.Server;
 
 /// <summary>
 /// The single place where feature modules are wired into the host. Each module gets one
 /// registration line in <see cref="AddModules"/> and, when it has endpoints, one mapping line in
-/// <see cref="MapModules"/>. Today Yanki.Data, Yanki.Realtime and Yanki.Identity are wired; the
-/// other module projects are referenced but have no code yet.
+/// <see cref="MapModules"/>. Wired: Yanki.Data, Yanki.Realtime, Yanki.Identity and (M2) the chat module
+/// (business rules in Yanki.Core/Chat, HTTP endpoints in Endpoints/Chat); the other module projects are
+/// referenced but have no code yet. After wave 0 of M2 this file is m2-hosting's: role gating of the
+/// lines below and the mesh listener (<c>MapYankiMesh</c> on its own endpoint) are added there.
 /// </summary>
 public static class Modules
 {
@@ -32,6 +37,12 @@ public static class Modules
         // UseRateLimiter (YankiHostFactory.ConfigureApplication).
         builder.Services.AddYankiIdentity(builder.Configuration);
 
+        // M2: options shared by several modules, then the chat module and its HTTP endpoints.
+        builder.Services.AddYankiChatOptions(builder.Configuration);
+        builder.Services.AddYankiClusterOptions(builder.Configuration);
+        builder.Services.AddYankiChat(builder.Configuration);
+        builder.Services.AddYankiChatEndpoints();
+
         // Contract each module must honour:
         //   - readiness probes register health checks tagged "ready";
         //   - environment checks register IDoctorCheck singletons;
@@ -53,5 +64,6 @@ public static class Modules
         app.UseWebSockets();
         app.MapYankiRealtime();
         app.MapYankiIdentity();
+        app.MapYankiChat();
     }
 }
