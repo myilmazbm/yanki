@@ -318,6 +318,11 @@ export function referenceFlowTarget(): FlowTarget & { server(): ReferenceServer 
           if (actor?.token === undefined) throw new Error('pause-replay needs a seeded actor');
           reference.pauseReplay(actor.token);
           break;
+        case 'pause-replay-after-bound':
+          if (actor?.token === undefined)
+            throw new Error('pause-replay-after-bound needs a seeded actor');
+          reference.pauseReplay(actor.token, 'after-bound');
+          break;
         case 'resume-replay':
           if (actor?.token === undefined) throw new Error('resume-replay needs a seeded actor');
           reference.resumeReplay(actor.token);

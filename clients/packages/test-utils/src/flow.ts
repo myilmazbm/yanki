@@ -72,7 +72,8 @@ export type FlowStep =
   | { dir: 'drop'; actor: string }
   | { dir: 'server-action'; action: FlowServerAction; actor?: string };
 
-export type FlowServerAction = 'drain' | 'revoke-session' | 'pause-replay' | 'resume-replay';
+export type FlowServerAction =
+  'drain' | 'revoke-session' | 'pause-replay' | 'pause-replay-after-bound' | 'resume-replay';
 
 /** Fixture knobs a runner maps onto its own options (docs/protocol.md, "Kök"). */
 export const FLOW_LIMIT_KEYS = [
@@ -106,11 +107,13 @@ const SERVER_ACTIONS: ReadonlySet<string> = new Set([
   'drain',
   'revoke-session',
   'pause-replay',
+  'pause-replay-after-bound',
   'resume-replay',
 ]);
 const ACTOR_ACTIONS: ReadonlySet<string> = new Set([
   'revoke-session',
   'pause-replay',
+  'pause-replay-after-bound',
   'resume-replay',
 ]);
 

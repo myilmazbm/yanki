@@ -82,12 +82,12 @@ internal static partial class FlowFixtureParser
 
     private static readonly HashSet<string> ServerActions = new(StringComparer.Ordinal)
     {
-        "drain", "revoke-session", "pause-replay", "resume-replay",
+        "drain", "revoke-session", "pause-replay", "pause-replay-after-bound", "resume-replay",
     };
 
     private static readonly HashSet<string> ActorActions = new(StringComparer.Ordinal)
     {
-        "revoke-session", "pause-replay", "resume-replay",
+        "revoke-session", "pause-replay", "pause-replay-after-bound", "resume-replay",
     };
 
     private static readonly HashSet<string> ProducerKinds = new(StringComparer.Ordinal) { "user", "conv", "msg", "token", "ref" };

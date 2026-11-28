@@ -116,7 +116,16 @@ interface ReplayState {
   gates: Set<string>;
   buffer: BufferedEvent[];
   paused: boolean;
+  /** Pause once, after the first replayed conversation's bounds are read (test hook). */
+  pauseAfterBound: boolean;
+  /** Index of the entry being replayed (the replay can pause in the middle). */
+  next: number;
+  /** Bounds of `entries[next]` once read. */
+  bound?: { throughSeq: number; throughRev: number };
+  cursors: Json[];
 }
+
+type ReplayPause = 'none' | 'before-read' | 'after-bound';
 
 interface RefConnection {
   id: number;
@@ -133,17 +142,34 @@ interface RefConnection {
 interface Session {
   userId: string;
   revoked: boolean;
-  pauseNextReplay: boolean;
+  pauseNextReplay: ReplayPause;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NIL = '00000000-0000-0000-0000-000000000000';
 const NOT_FOUND_MESSAGE = 'Conversation not found.';
+/** Group title limit in Unicode code points (docs/protocol.md, POST /conversations/group). */
+const MAX_GROUP_TITLE_LENGTH = 200;
 
 function canonicalUuid(value: unknown): string | null {
   if (typeof value !== 'string' || !UUID.test(value)) return null;
   const lower = value.toLowerCase();
   return lower === NIL ? null : lower;
+}
+
+/** Length in Unicode code points (the unit of the group title limit). */
+function codePointLength(text: string): number {
+  let length = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const unit = text.charCodeAt(i);
+    // A high surrogate followed by a low surrogate is one code point.
+    if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    length += 1;
+  }
+  return length;
 }
 
 function iso(ms: number): string {
@@ -240,15 +266,20 @@ export class ReferenceServer {
   /** A fresh session token for `userId` (each actor gets its own session). */
   issueToken(userId: string): string {
     const token = `ref-${testUuidV7()}`;
-    this.sessions.set(token, { userId, revoked: false, pauseNextReplay: false });
+    this.sessions.set(token, { userId, revoked: false, pauseNextReplay: 'none' });
     return token;
   }
 
-  /** The next Hello authenticated with `token` holds its replay until {@link resumeReplay}. */
-  pauseReplay(token: string): void {
+  /**
+   * The next Hello authenticated with `token` holds its replay until {@link resumeReplay}:
+   * `before-read` before the first read (`pause-replay`), `after-bound` after the first
+   * replayed conversation's bounds are read and before its first frame
+   * (`pause-replay-after-bound`).
+   */
+  pauseReplay(token: string, at: 'before-read' | 'after-bound' = 'before-read'): void {
     const session = this.sessions.get(token);
     if (session === undefined) throw new Error('pause-replay: unknown token');
-    session.pauseNextReplay = true;
+    session.pauseNextReplay = at;
   }
 
   seed(fixture: FlowFixture): ReferenceSeedIds {
@@ -599,7 +630,7 @@ export class ReferenceServer {
         userId = this.addUser(name);
         this.devUsers.set(name, userId);
       }
-      const devSession: Session = { userId, revoked: false, pauseNextReplay: false };
+      const devSession: Session = { userId, revoked: false, pauseNextReplay: 'none' };
       this.sessions.set(token, devSession);
       return devSession;
     }
@@ -650,9 +681,9 @@ export class ReferenceServer {
     const since = hello.since ?? {};
     const sinceRev = hello.sinceRev ?? {};
     if (Object.keys(since).length === 0 && Object.keys(sinceRev).length === 0) return;
-    const paused = session.pauseNextReplay;
-    session.pauseNextReplay = false;
-    this.planReplay(connection, since, sinceRev, paused);
+    const pause = session.pauseNextReplay;
+    session.pauseNextReplay = 'none';
+    this.planReplay(connection, since, sinceRev, pause);
   }
 
   // ---------------------------------------------------------------------------------------
@@ -663,26 +694,39 @@ export class ReferenceServer {
     connection: RefConnection,
     since: Record<string, string | number>,
     sinceRev: Record<string, string | number>,
-    paused: boolean,
+    pause: ReplayPause,
   ): void {
     const userId = connection.userId ?? '';
-    const keys = new Set([...Object.keys(since), ...Object.keys(sinceRev)]);
-    if (keys.size > this.limits.maxResumeConversations) {
+    // Keys are canonicalised before the union and the cap; within one map the lower value of
+    // colliding keys counts; negative values count as 0.
+    const plan = new Map<string, { since?: number; sinceRev?: number }>();
+    const collect = (map: Record<string, string | number>, field: 'since' | 'sinceRev'): void => {
+      for (const [key, raw] of Object.entries(map)) {
+        const canonical = canonicalUuid(key) ?? `raw:${key}`;
+        const value = Math.max(0, int64(raw) ?? 0);
+        const item = plan.get(canonical) ?? {};
+        const current = item[field];
+        item[field] = current === undefined ? value : Math.min(current, value);
+        plan.set(canonical, item);
+      }
+    };
+    collect(since, 'since');
+    collect(sinceRev, 'sinceRev');
+    if (plan.size > this.limits.maxResumeConversations) {
       this.emit(connection, { resyncRequired: { full: true } });
       this.emit(connection, { replayComplete: {} });
       return;
     }
     const resync: string[] = [];
     const candidates: (ReplayEntry & { estimate: number })[] = [];
-    for (const key of keys) {
-      const id = canonicalUuid(key);
-      const conversation = id === null ? undefined : this.conversations.get(id);
+    for (const [key, item] of plan) {
+      const conversation = key.startsWith('raw:') ? undefined : this.conversations.get(key);
       const member = conversation?.members.get(userId);
       if (conversation === undefined || member === undefined) continue; // silently skipped
-      const inSince = key in since;
-      const inSinceRev = key in sinceRev;
-      const sinceSeq = Math.max(0, int64(since[key]) ?? 0);
-      const sinceRevValue = Math.max(0, int64(sinceRev[key]) ?? 0);
+      const inSince = item.since !== undefined;
+      const inSinceRev = item.sinceRev !== undefined;
+      const sinceSeq = item.since ?? 0;
+      const sinceRevValue = item.sinceRev ?? 0;
       if (
         (inSince && sinceSeq > conversation.lastSeq) ||
         (inSinceRev && sinceRevValue > conversation.lastRev)
@@ -733,22 +777,42 @@ export class ReferenceServer {
       entries,
       gates: new Set(entries.map((e) => e.conversationId)),
       buffer: [],
-      paused,
+      paused: pause === 'before-read',
+      pauseAfterBound: pause === 'after-bound',
+      next: 0,
+      cursors: [],
     };
     connection.replay = state;
-    if (!paused) this.runReplay(connection, state);
+    if (!state.paused) this.runReplay(connection, state);
   }
 
   private runReplay(connection: RefConnection, state: ReplayState): void {
     const userId = connection.userId ?? '';
-    const cursors: Json[] = [];
-    for (const entry of state.entries) {
-      if (entry.abandoned) continue;
-      const conversation = this.conversations.get(entry.conversationId);
+    for (; state.next < state.entries.length; state.next += 1) {
+      const entry = state.entries[state.next];
+      const conversation =
+        entry === undefined ? undefined : this.conversations.get(entry.conversationId);
       const member = conversation?.members.get(userId);
-      if (conversation === undefined || member === undefined) continue;
-      const throughSeq = conversation.lastSeq;
-      const throughRev = conversation.lastRev;
+      if (
+        entry === undefined ||
+        entry.abandoned ||
+        conversation === undefined ||
+        member === undefined
+      ) {
+        delete state.bound;
+        continue;
+      }
+      // Both upper bounds are read in one statement when this conversation's replay starts.
+      if (state.bound === undefined) {
+        state.bound = { throughSeq: conversation.lastSeq, throughRev: conversation.lastRev };
+        if (state.pauseAfterBound) {
+          state.pauseAfterBound = false;
+          state.paused = true;
+          return;
+        }
+      }
+      const { throughSeq, throughRev } = state.bound;
+      delete state.bound;
       if (entry.inSince) {
         for (const message of conversation.messages) {
           if (message.seq > entry.from && message.seq <= throughSeq) {
@@ -770,6 +834,8 @@ export class ReferenceServer {
           });
         }
       }
+      // Open the gate: buffered events above the bound go out in order, the rest were in the
+      // replay. A stream that is not replayed for this conversation has no bound.
       state.gates.delete(conversation.id);
       const pending = state.buffer.filter((b) => b.conversationId === conversation.id);
       state.buffer = state.buffer.filter((b) => b.conversationId !== conversation.id);
@@ -781,9 +847,9 @@ export class ReferenceServer {
       const cursor: Json = { conversationId: conversation.id };
       if (entry.inSince) cursor.throughSeq = throughSeq.toString();
       if (entry.inSinceRev) cursor.throughRev = throughRev.toString();
-      cursors.push(cursor);
+      state.cursors.push(cursor);
     }
-    this.emit(connection, { replayComplete: { cursors } });
+    this.emit(connection, { replayComplete: { cursors: state.cursors } });
     delete connection.replay;
   }
 
@@ -957,8 +1023,9 @@ export class ReferenceServer {
           createdAt: iso(existing.createdAt),
         },
       });
+      // Re-broadcast only while the sender is still a member (a removed sender gets the Ack only).
       const conversation = this.conversations.get(existing.conversationId);
-      if (conversation !== undefined)
+      if (conversation?.members.has(userId) === true)
         this.publishMessage(conversation, existing, 'appended', 'DELIVERY_PATH_REBROADCAST');
       return;
     }
@@ -1273,14 +1340,17 @@ export class ReferenceServer {
     return body as Json;
   }
 
-  private requireUserIds(value: unknown): string[] {
+  /** Format only: an array of well-formed ids, duplicates removed. No user lookup. */
+  private parseUserIds(value: unknown): string[] {
     if (!Array.isArray(value))
       throw new RequestError('ERROR_CODE_INVALID_FRAME', 'A user id list is required.');
-    const ids = [...new Set(value.map((v) => this.requireUuid(v, 'userIds')))];
+    return [...new Set(value.map((v) => this.requireUuid(v, 'userIds')))];
+  }
+
+  private requireKnownUsers(ids: string[]): void {
     for (const id of ids) {
       if (!this.users.has(id)) throw new RequestError('ERROR_CODE_NOT_FOUND', 'User not found.');
     }
-    return ids;
   }
 
   private createDm(
@@ -1314,15 +1384,19 @@ export class ReferenceServer {
     body: unknown,
     ok: (status: number, json: unknown) => ReferenceHttpResponse,
   ): ReferenceHttpResponse {
+    // Order: body format → title limit → (rate) → cap by list length → user lookup.
     const request = this.requireBodyObject(body);
-    const listed = this.requireUserIds(request.memberUserIds ?? []);
+    const listed = this.parseUserIds(request.memberUserIds ?? []);
     const title = request.title;
     if (title !== undefined && (typeof title !== 'string' || title === '')) {
       throw new RequestError('ERROR_CODE_INVALID_FRAME', 'title must be a non-empty string.');
     }
+    if (typeof title === 'string' && codePointLength(title) > MAX_GROUP_TITLE_LENGTH)
+      throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'title is too long.');
     const members = [userId, ...listed.filter((id) => id !== userId)];
     if (members.length > this.limits.maxGroupMembers)
       throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'Too many members.');
+    this.requireKnownUsers(listed);
     const conversation = this.createConversation('group', title);
     for (const member of members)
       this.addMember(conversation, member, member === userId ? 'owner' : 'member', 1);
@@ -1335,8 +1409,12 @@ export class ReferenceServer {
     const { conversation } = this.memberConversation(userId, conversationId);
     if (conversation.type !== 'group')
       throw new RequestError('ERROR_CODE_INVALID_FRAME', 'Members can only be added to a group.');
+    // Order: membership → type → body format → (rate) → cap by list length → user lookup → total cap.
     const request = this.requireBodyObject(body);
-    const ids = this.requireUserIds(request.userIds);
+    const ids = this.parseUserIds(request.userIds);
+    if (ids.length > this.limits.maxGroupMembers)
+      throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'Too many members.');
+    this.requireKnownUsers(ids);
     const includeHistory = request.includeHistory === true;
     const added = ids.filter((id) => !conversation.members.has(id));
     if (conversation.members.size + added.length > this.limits.maxGroupMembers) {
@@ -1368,8 +1446,8 @@ export class ReferenceServer {
         'ERROR_CODE_INVALID_FRAME',
         'Members can only be removed from a group.',
       );
-    const target = canonicalUuid(rawTarget);
-    if (target === null) throw new RequestError('ERROR_CODE_NOT_FOUND', 'User not found.');
+    // A malformed target is treated like a well-formed id of no user: "target not a member".
+    const target = canonicalUuid(rawTarget) ?? '';
     if (target !== userId && member.role !== 'owner')
       throw new RequestError('ERROR_CODE_FORBIDDEN', 'Only the owner removes others.');
     const removed = conversation.members.get(target);
