@@ -176,7 +176,7 @@ public sealed class BodyStorageSpike(ITestOutputHelper output)
 
     private static async Task InsertCostAsync(SpikeDatabase db, Population population, SpikeReport report, CancellationToken ct)
     {
-        report.Line("single-row write batch (today's appender batch, 1 writer, warm, 1,000 warm-up + 5,000 measured per run, variants interleaved, 3 rounds):");
+        report.Line("single-row write batch (today's appender batch, 1 writer, 1,000 warm-up + 5,000 measured per run, variants interleaved, 3 rounds; the database is several times the buffer pool, so NC index inserts still read from disk):");
         var text = new TurkishText();
         for (var round = 1; round <= 3; round++)
         {

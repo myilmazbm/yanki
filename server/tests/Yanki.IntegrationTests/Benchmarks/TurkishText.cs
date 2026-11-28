@@ -266,16 +266,23 @@ internal sealed class TextStats
         }
     }
 
-    /// <summary>Share of each Turkish-specific letter among all letters (lower and upper case summed), in percent.</summary>
+    /// <summary>
+    /// Share of each Turkish-specific letter among all letters, in percent. Lower and upper case are summed,
+    /// except for the dotless i: its upper case is the ASCII I (indistinguishable from the I of i-less
+    /// English words), and the dotted capital İ belongs to i, not to ı. So ı counts lower case only and İ
+    /// is reported on its own.
+    /// </summary>
     public string LetterShares()
     {
+        var letters = (double)Math.Max(1, Letters);
         var parts = new List<string>();
         for (var i = 0; i < 6; i++)
         {
-            var share = 100.0 * (_turkish[i] + _turkish[i + 6]) / Math.Max(1, Letters);
-            parts.Add(string.Create(CultureInfo.InvariantCulture, $"{TurkishLetters[i]} {share:F2}%"));
+            var count = TurkishLetters[i] == 'ı' ? _turkish[i] : _turkish[i] + _turkish[i + 6];
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"{TurkishLetters[i]} {100.0 * count / letters:F2}%"));
         }
 
+        parts.Add(string.Create(CultureInfo.InvariantCulture, $"(İ, upper case of i, {100.0 * _turkish[TurkishLetters.IndexOf('İ', StringComparison.Ordinal)] / letters:F2}%)"));
         return string.Join(", ", parts);
     }
 }

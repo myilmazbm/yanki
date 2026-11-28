@@ -11,7 +11,9 @@ namespace Yanki.IntegrationTests.Benchmarks;
 /// <remarks>
 /// The LocalDB instance is shared with other work on the machine, so this class only ever touches
 /// databases whose name it built itself. Cold cache is produced per database (OFFLINE, then ONLINE),
-/// never with the instance-wide DBCC DROPCLEANBUFFERS, so another database's cache is left alone.
+/// never with the instance-wide DBCC DROPCLEANBUFFERS, so another database's buffer pages are left
+/// alone. OFFLINE/ONLINE does clear the plan cache of the whole instance (documented for ALTER
+/// DATABASE SET options), so concurrent work on the shared instance recompiles after each eviction.
 /// </remarks>
 internal sealed class SpikeDatabase : IAsyncDisposable
 {

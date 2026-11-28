@@ -21,15 +21,20 @@ gösteremediği yazılıdır (§1.7).
 | Örnek | Aynı LocalDB örneği eşzamanlı çalışan başka bir paketle paylaşıldı; bütün sayaçlar veritabanı kapsamlıdır (aşağıda) |
 | Sürücü | Microsoft.Data.SqlClient (deponun sürümü), havuzlu bağlantı, istemci aynı makinede, paylaşımlı bellek protokolü |
 
-**LocalDB'nin bu makinedeki sınırları (ölçüldü):**
+**LocalDB'nin bu makinedeki sınırları (ölçüldü; elle koşulan yoklamalar, test düzeneğinde değildir).** Ham çıktıları
+saklanmadı; yeniden koşmak için ifadeler her maddenin sonundadır (kendi `yanki_spike_` veritabanında, sonra düşürülerek).
 
 - **Veritabanı boyutu: veri dosyaları toplamı 51.200 MB (50 GB).** `ALTER DATABASE … MODIFY FILE (SIZE = 51200MB)` kabul edildi;
   51.201 MB ve üstü, ve 50 GB'lık dosyanın yanına ikinci veri dosyası eklemek hata 1827 ile reddedildi ("licensed limit of 51200 MB
   per database"). Günlük dosyası sınıra sayılmıyor (2 GB'a büyütüldü, kabul edildi). 50 GB'lık dosya ~1 sn'de oluştu, yani dosya
-  büyütmesi bu kurulumda sıfırla doldurma beklemiyor.
+  büyütmesi bu kurulumda sıfırla doldurma beklemiyor. Yoklama: `ALTER DATABASE yanki_spike_x MODIFY FILE (NAME = …, SIZE = 51200MB)`,
+  sonra `SIZE = 51201MB` ve `ADD FILE (… SIZE = 64MB)` (ikisi 1827 döner), günlük için `MODIFY FILE (NAME = …_log, SIZE = 2048MB)`.
 - **Arabellek havuzu: kararlı durumda ~1,4 GB.** 13 GB'lık bir tabloda 3 × 200.000 rastgele anahtar okumasından sonra havuzdaki sayfa
   sayısı 1.473 / 1.477 / 1.486 MB'ta durdu (Express'in 1.410 MB'lık havuz sınırıyla uyumlu). Büyük taramalarda ileri okuma geçici olarak
-  2–4 GB'a çıkabildi; kararlı değer 1,4 GB'tır ve aşağıdaki "veri:bellek" oranları buna göredir.
+  2–4 GB'a çıkabildi; kararlı değer 1,4 GB'tır ve aşağıdaki "veri:bellek" oranları buna göredir. Yoklama: her 200.000'lik turdan
+  sonra `SELECT COUNT_BIG(*) * 8 / 1024 FROM sys.dm_os_buffer_descriptors WHERE database_id = DB_ID()` (MB).
+- **`SYSDATETIME()` çözünürlüğü: ~1,1 ms** (§1.2 kilit süresi yönteminin gerekçesi). Yoklama: tek bağlantıda art arda 20.000
+  `SELECT SYSDATETIME()`, istemcide toplanıp farklı değer sayısı ile toplam süreye bölündü (164 ms'de 143 farklı değer).
 - **Sonuç.** `docs/m2-plan.md` K3'teki "LocalDB 500M satırı tutamaz (veritabanı boyutu sınırlı)" cümlesi doğru ama eksik: sınır
   veritabanı başına 50 GB veridir. Bu spike'ın satır boyutlarıyla (`messages` + üç kümelenmemiş indeks ≈ 385 B/satır) bu, tek
   veritabanında en çok ~130M mesaj eder; 500M satır ~190 GB'tır. Önerilen düzeltme (belge `m2-plan.md` bu paketin dosyası değil;
@@ -54,7 +59,8 @@ gösteremediği yazılıdır (§1.7).
   konuşma içinde `seq` ile artan; kimlik o damgadan UUIDv7. Kümelenmemiş indeksler yüklemeden sonra kurulur. Rastgele sırayla
   eklenen indeksler (`(sender_id, client_msg_id)` ve rastgele `id`) %70 doluluk ile kurulur: düzgün rastgele eklemede B-ağacı
   ~ln 2 ≈ %69 doluluğa oturur, yani uzun yaşamış bir üretim indeksinin hâlidir, taze sıralamanın %100'ü değil. Yalnız sona eklenen
-  indeksler %100 ile kurulur. Koşu sonunda doluluk yeniden ölçüldü (aşağıda).
+  indeksler %100 ile kurulur. Koşu sonunda bu kümelenmemiş indekslerin doluluğu yeniden ölçüldü (aşağıda). Kümelenmiş indeks de %100
+  ile yüklendi ve son günler araya karışık yazılmadı; bu §6'dan sapmadır ve sonuçları §1.4'te yazılıdır.
 - **Gövde üreteci** (`TurkishText`): elle yazılmış ~420 sözcüklük gündelik ve iş Türkçesi sözlüğünden Zipf ağırlıklı (sıra^-1)
   sözcük dizileri; Unicode sıkıştırması karakter pencereleri arasında geçiş yaptığı için harf sıklığı kadar sözcük içindeki dizilim de
   önemlidir, bu yüzden gerçek sözcükler kullanıldı. Karışım: belirteçlerin %4'ü ASCII teknik/İngilizce sözcük, %2'si sayı; mesajların
@@ -62,11 +68,15 @@ gösteremediği yazılıdır (§1.7).
   [1, 4000]'e kırpılmış; mesajların %1'i [400, 4000] arasında düzgün dağılımlı uzun yapıştırma. **Gerçek bir derlem yoktu; dağılım
   varsayımdır**, bu yüzden boyut ayrıca uzunluk dilimlerine göre de verildi (başka bir dağılım için yeniden ağırlıklandırılabilir).
   Üretecin ölçülen çıktısı (200.000 mesaj): uzunluk p50 40, p90 152, p99 854, ortalama 87,2 birim; UTF-8'de 1,092 bayt/birim; harflerin
-  %11,67'si ASCII dışı. Türkçeye özgü harflerin harfler içindeki payı (üreteç / başvuru Türkçe metin sıklığı): ç 1,59 / 1,16;
-  ğ 0,97 / 1,13; ı 5,08 / 5,11; ö 0,73 / 0,78; ş 1,71 / 1,78; ü 1,56 / 1,85; toplam 11,67 / 11,8.
+  %11,67'si ASCII dışı. Türkçeye özgü harflerin harfler içindeki payı (üreteç / başvuru Türkçe metin sıklığı; büyük ve küçük harf
+  toplamı, ancak ı yalnız küçük harf: büyüğü ASCII I'dır ve İngilizce sözcüklerin I'sından ayrılamaz; İ, i'nin büyüğü olduğu için ı'ya
+  sayılmaz ve ayrıca %0,16'dır): ç 1,59 / 1,16; ğ 0,97 / 1,13; ı 4,92 / 5,11; ö 0,73 / 0,78; ş 1,71 / 1,78; ü 1,56 / 1,85; altısının
+  toplamı 11,48 / 11,8 (İ ile 11,64; ASCII dışı harf payı 11,67).
 - **Soğuk önbellek**: yalnız spike veritabanı için `ALTER DATABASE … SET OFFLINE` ve `ONLINE` (denetim noktası alır ve o veritabanının
   bütün arabelleklerini düşürür; ardından havuzda o veritabanından 80–95 sistem sayfası kalır, her satırda kayıtlı). Örnek geneli
-  `DBCC DROPCLEANBUFFERS` paylaşımlı örnekte başkasının önbelleğini de boşaltacağı için kullanılmadı. Gövde okumasında ilk istek
+  `DBCC DROPCLEANBUFFERS` paylaşımlı örnekte başkasının önbelleğini de boşaltacağı için kullanılmadı. Sınır: OFFLINE/ONLINE başka
+  veritabanlarının arabelleklerine dokunmaz, ama SQL Server belgelerine göre örneğin bütün plan önbelleğini temizler; örneği paylaşan
+  eşzamanlı iş her soğutmadan sonra planlarını yeniden derler (burada doğrulanmadı: doğrulamak örneğin önbelleğini yeniden boşaltırdı). Gövde okumasında ilk istek
   örneklem dışındaki bir konuşmaya gider (veritabanı açılışını ve kök/ara indeks sayfalarını, üretimde hep sıcak olanları, öder).
 - **Sayaçlar** hep veritabanı kapsamlıdır, örneği paylaşan başka işin sızmaması için: `sys.dm_io_virtual_file_stats(DB_ID())` (veri
   dosyası okumaları, günlük yazma bekleme süresi), `sys.dm_db_index_operational_stats(DB_ID())` (indeks başına G/Ç mandalı bekleyişi,
@@ -75,7 +85,12 @@ gösteremediği yazılıdır (§1.7).
 - **Zamanlama**: istemcide `Stopwatch`. Açık döngü: k'nci işlem `başlangıç + k/hız` anında başlatılır, önceki bitmiş olsun olmasın;
   gecikme planlanan andan ölçülür (koordineli ihmal yok); üretecin gecikmesi (planlanan ile gerçek başlangıç farkı) her satırda
   raporlanır ve bütün koşularda p99 = 0,00 ms, en çok 7,6 ms'dir (üreteç doymadı). Yüzdelikler en yakın sıra yöntemiyle, her işlemin
-  ham değerinden hesaplanır. Varyantlar her turda sırayla (ABC ABC ABC) koşar; kaymanın bir varyanta yüklenmemesi içindir.
+  ham değerinden hesaplanır. Kayıttaki bütün koşularda (94 sonuç satırı) hata sayısı 0'dır; hata işlem sayısına girdiği için
+  aksi halde kapalı döngü iş hacmini şişirirdi. Ham sonuç dosyası depoya alınmadı; lider raporuyla ayrıca verildi.
+- **Sıralama**: gövde (§1.3) ve T4 (§1.5) varyantları her turda sırayla koşar (ABC ABC ABC); kaymanın bir varyanta yüklenmemesi
+  içindir. **T13 (§1.4) böyle değildir**: her varyant kendi veritabanında üç açık döngü koşusunu art arda koştu (AAA BBB CCC; varyantlar
+  arası ~12 dk, paylaşımlı örnekte). Varyant içinde koşudan koşuya düşen veri dosyası okuması (2,93 → 2,49; 1,93 → 1,46) tam bu
+  kaymadır, dolayısıyla T13 gecikme karşılaştırması kayma denetimli değildir.
 - **Kilit tutma süresi ölçümü**: `SYSDATETIME()` farkı kullanılmadı: bu makinede çözünürlüğü ~1,1 ms ölçüldü (164 ms'de 20.000
   okumada 143 farklı değer), ölçülecek süreden büyük. Bunun yerine konuşma satırı kilidi tek bir sıcak konuşmada darboğazken
   (16 yazar, kapalı döngü) **serileşen bölüm = 1 / iş hacmi** alındı; bu, `UPDATE conversations`'tan COMMIT'in günlük yazması
@@ -111,8 +126,10 @@ satır içinde UTF-16 olarak kalır. Uzun dilimde satır ham UTF-16'dan da büy�
 tane sığar ve sayfanın geri kalanı boş kalır. Türkçe metinde Unicode sıkıştırması UTF-8'den biraz daha iyidir (tam dağılımda %2;
 uzun dilimde %6) ve ikisi de `nvarchar(max)`'in ~2/3'üdür. `varchar(max)` ile `varchar(8000)` bu uzunluklarda aynıdır (hepsi satır içi).
 
-**Yazma maliyeti** (bugünkü ekleyici partisi, tek yazar, sıcak, koşu başına 1.000 ısınma + 5.000 ölçülen, 3 tur; istemci gecikmesi ve
-sunucuda INSERT ifadesi başına CPU):
+**Yazma maliyeti** (bugünkü ekleyici partisi, tek yazar, koşu başına 1.000 ısınma eklemesinden sonra 5.000 ölçülen, 3 tur; istemci
+gecikmesi ve sunucuda INSERT ifadesi başına CPU). Önbellek sıcak değildir: veritabanı (dört tablo, her biri kümelenmemiş indeksleriyle
+~1,4–1,9 GB, toplam ~6,8 GB) arabellek havuzunun ~5 katıdır, dolayısıyla kümelenmemiş indekslere eklemeler hâlâ diskten okur ve mutlak sayılar fiziksel
+G/Ç içerir. Karşılaştırma bundan etkilenmez: varyantlar araya karışık koşar ve kümelenmemiş indeksler dördünde aynıdır.
 
 | Gövde tipi | p50 (tur 1/2/3) | p99 (tur 1/2/3) | INSERT CPU µs (tur 1/2/3) |
 |---|---|---|---|
@@ -168,9 +185,9 @@ partisi, istek başına havuzdan bağlantı) → 30 sn kapalı döngü 32 yazar 
 | Açık döngü p99 (koşu 1/2/3) | 1,64 / 1,56 / 1,70 ms | 1,63 / 1,47 / **49,6** ms | 1,50 / 1,47 / 1,44 ms |
 | Açık döngü p99,9 (koşu 1/2/3) | 17,3 / 9,4 / 16,7 ms | 5,1 / 2,2 / 272 ms | 5,4 / 2,7 / 4,1 ms |
 | Kapalı döngü, 32 yazar (tek koşu) | 3.074/sn, p99 48,3 ms | 3.277/sn, p99 32,0 ms | 3.393/sn, p99 31,4 ms |
-| Son sayfada sayfa mandalı (kapalı döngü) | — | 4.146 bekleyiş, toplam 303 ms | 5.325 bekleyiş, toplam 391 ms |
+| Son sayfada sayfa mandalı (kapalı döngü, tek koşu) | — | 4.146 bekleyiş, toplam 303 ms | 5.325 bekleyiş, toplam 391 ms |
 | Nokta okuması soğuk p50 / p99 (tek koşu) | 0,36 / 0,55 ms | 0,33 / 0,50 ms | 0,33 / 0,62 ms |
-| Nokta okuması sıcak p50 / p99 | 0,07 / 0,13 ms | 0,08 / 0,13 ms | 0,07 / 0,12 ms |
+| Nokta okuması sıcak p50 / p99 (tek koşu) | 0,07 / 0,13 ms | 0,08 / 0,13 ms | 0,07 / 0,12 ms |
 | Pencere okuması (son 10 sn, ~31–34k satır), sıcak / soğuk (tek koşu) | 9.456 / 9.134 ms | 529 / 586 ms | 624 / 595 ms |
 | Pencere okuması mantıksal okuma (soğuk) | 1.811.872 (tam tarama) | 357.233 | 367.391 |
 | Koşudan sonra `IX_messages_id` doluluğu | %70,9 | %99,5 | %99,6 |
@@ -180,9 +197,14 @@ Okuma:
   toplam veri okuması ekleme başına ~1 fazla). Zaman sıralı iki gösterimde o indeksin G/Ç'si sıfırdır. Bu NVMe'de bir okuma ~0,1 ms
   sürdüğü için fark p50'de yalnız ~0,05–0,1 ms'dir; sunucu depolamasında okuma süresi büyüdükçe fark onunla çarpılarak büyür.
 - Zaman sıralı kimliğin bilinen riski, sıcak son sayfada mandal yarışıdır: 32 yazarda 100k eklemede toplam 0,3–0,4 sn bekleme
-  (ekleme başına ~3–4 µs). 3.300/sn'de darboğaz değildir; `OPTIMIZE_FOR_SEQUENTIAL_KEY` gerekmedi.
-- T3 (i) pencere okuması rastgele kimlikte hiçbir indeksle yapılamaz (`created_at` üzerinden tam tarama, 50M satırda 9 sn; 500M'de
-  orantılı olarak ~90 sn ve 14 GB yerine ~140 GB okuma); zaman sıralı gösterimlerde ~0,6 sn ve mantıksal okumanın beşte biri.
+  (ekleme başına ~3–4 µs). 3.300/sn'de darboğaz değildir; `OPTIMIZE_FOR_SEQUENTIAL_KEY` gerekmedi. Bu sonuç tek bir 30 sn'lik
+  kapalı döngü koşusuna dayanır (§6 en az üç koşu ister); ekleme başına maliyet sınırın çok altında olduğu için yön değişmez.
+- T3 (i) pencere okuması rastgele kimlikte ek bir zaman indeksi ister. Spike şemasında `created_at` üzerinde indeks yoktur; onsuz okuma
+  kümelenmiş indeksin tam taramasıdır (50M satırda 9 sn; 500M'de orantılı olarak ~90 sn ve 14 GB yerine ~140 GB okuma). `created_at`
+  üzerindeki bir indeks zaman sırasında (sona) eklendiği için pencereyi sıralı gösterimlerdeki `IX_messages_id` gibi karşılardı; boyutu
+  ve ekleme maliyeti ölçülmedi. Zaman sıralı gösterimlerde ek indeks gerekmez: ~0,6 sn ve mantıksal okumanın beşte biri. Yani bu satır
+  "T3 (i) zaman sıralı kimlik gerektirir"i değil, "rastgele kimlik bir indeks daha gerektirir"i gösterir; T13'ün dayanağı ekleme G/Ç'si
+  ve boyut farkıdır.
   (Koşu satırlarındaki "plan uses IX_messages_id: False" bilgisi hatalı bir denetimden geldi: sorgu plan önbelleğinde `dbid` NULL
   olan satırı süzüyordu; denetim sonradan düzeltildi ve 3M satırlık bir binary(16) doğrulama koşusunda plan indeksi kullandı (True). Ayrımı mantıksal okumalar kesin gösterir: tam tarama 1,81M, sıralı
   gösterimlerde 0,36M sayfa, yani indeks aralığı + anahtar aramaları.)
@@ -193,9 +215,16 @@ Okuma:
   önek sıkıştırmasını ikili değerde kullanabiliyor, `uniqueidentifier`'da daha az.
 - Rastgele indeks %70 doluluğuyla kurulduğu için koşu boyunca bölünme yok (yaprak tahsisi 0); yükleme %100 ile yapılsaydı ilk
   eklemeler bölünme yaşardı (bu ölçülmedi).
+- **Kümelenmiş indeks (§6 sapması)**: `(conversation_id, seq)` anahtar sırasında %100 ile toplu yüklendi ve son günler araya karışık
+  yazılmadı. Her gönderim bir konuşmanın sonuna, yani dolu bir indeksin ortasına ekler; bir konuşmaya ilk ekleme o sayfayı böler.
+  Doluluğu bu koşuda kaydedilmedi (düzenek artık yüklemeden önce ve koşudan sonra raporluyor); kanıt yaprak tahsisidir:
+  `PK_messages`'ta 1.000 eklemede 320 / 233 / 188 (koşu 1/2/3, üç varyantta aynı), sıcak tek konuşmanın düz sona eklemesinde (§1.5 S2)
+  ~37, satır/sayfa oranından beklenen ~35. Fark bölünmedir ve koşudan koşuya düşüşü yukarıdaki veri okuması düşüşünü de açıklar.
+  Etki üç varyantta aynıdır (karşılaştırma yanlı değildir), ama ekleme başına mutlak veri okuması (1,5–2,9) ve geçmiş sayfası sayfa
+  sayıları üretim biçimli bir indeksi temsil etmez.
 
 **Bu ölçeğin gösterdiği / gösteremediği.** Gösterdiği: indeks bellek dışındayken ekleme başına G/Ç farkı (mekanizma), boyut farkı,
-pencere okumasının yapılabilir olup olmadığı ve maliyeti, son sayfa mandalının 3.300/sn'de önemsiz olduğu. Gösteremediği: 500M
+zaman indeksi olmadan ve sıralı kimlikle pencere okumasının maliyeti, son sayfa mandalının 3.300/sn'de önemsiz olduğu (tek koşu). Gösteremediği: 500M
 satırda ve sunucu belleğinde oranlar (üretimde 500M satırlık rastgele `IX_messages_id` ~34 GB olur (67 B/satır); sunucunun belleğine sığıp
 sığmaması rastgele G/Ç'yi belirler), sunucu depolamasının okuma gecikmesi, AG'li senkron commit, 3.300/sn'nin üstünde son sayfa
 yarışı (8 zamanlayıcıyla sınırlı), çok yıllık rastgele eklemeden sonraki gerçek doluluk.
@@ -223,7 +252,8 @@ Doğruluk denetimi: üye olmayanın gönderimi iki denetimli varyantta da 50403 
 | S3 karışım, arka plan 800/sn: p99 (tur 1/2/3) | 1,31 / 1,27 / 1,23 ms | 1,33 / 1,31 / 1,29 ms | 1,47 / 1,39 / 1,36 ms |
 | S3 arka plan p99,9 (en kötü tur) | 7,97 ms | 3,66 ms | 10,52 ms |
 
-S1: 1 yazar, sıralı, ağırlıklı konuşmalar, koşu başına 1.000 ısınma + 10.000 ölçülen. S2: sıcak kanalın 16 farklı üyesi, kapalı döngü,
+S1: 1 yazar, sıralı, ağırlıklı konuşmalar, koşu başına 1.000 ısınma + 10.000 ölçülen. S2: 16 yazar, her gönderimde gönderen sıcak
+kanalın 1.000 üyesinden rastgele çekilir (aynı anda iki yazar aynı üye olabilir), kapalı döngü,
 20 sn; serileşen bölüm = 1 / iş hacmi. Günlük: her gönderim tam bir günlük yazması (1,00/gönderim), ortalama günlük yazma beklemesi
 0,049–0,050 ms. Sıcak satırdaki satır kilidi bekleyişi her S2 koşusunda ~15.500–15.900 bekleyiş, toplam ~243–249 sn (16 yazar × 20 sn
 = 320 yazar-sn'nin ~%77'si kilit beklemekle geçer: darboğaz gerçekten konuşma satırı kilididir). S3: iki açık döngü aynı anda
@@ -233,8 +263,14 @@ Okuma:
 - Kilit içindeki ek iş: ExistsCheck serileşen bölüme ~14 µs (+%5), CursorUpdate ~25 µs (+%9) ekler. Tek sıcak konuşmanın üst sınırı
   bu makinede ~3.700/sn'den ~3.400/sn'ye iner; hedef 200/sn'nin ~17 katı.
 - Tek yazar ve karışık yükte fark p50'de 0,03–0,09 ms, p99'da ~0,1 ms; kuyruk (p99,9) gürültüsü varyant farkından büyüktür.
-- CursorUpdate'in ayrı bir üyelik okuması gerektirmemesi (denetim ile imleç tek ifade) ExistsCheck + ayrı imleç UPDATE'inden
-  ucuzdur; ikincisi ölçülmedi, ama iş fazlası (aynı satıra ikinci erişim) açıktır.
+- Ölçülmeyen dördüncü biçim: ExistsCheck kilit içinde, gönderen imleci UPDATE'i COMMIT'ten sonra (aynı partide ya da ayrı ifade).
+  Bu biçimin serileşen bölümü ExistsCheck'inkiyle aynı kalması beklenir (+14 µs; imleç yazması kilidin dışındadır); bedeli gönderim
+  başına bir ifade daha ve büyük olasılıkla ikinci bir günlük yazmasıdır (imleç kendi transaction'ında commit edilir). Sıcak konuşma
+  üst sınırı ölçüt alınırsa bu biçim CursorUpdate'ten (+25 µs) ucuz olabilir; tek yazar gecikmesi ve günlük yükü ölçüt alınırsa
+  CursorUpdate. Sayısı yoktur.
+- **Kilit sırası**: CursorUpdate önce `conversations` satır kilidini (UPDATE … OUTPUT), sonra gönderenin `conversation_members` satır
+  kilidini alır. İkisine birden dokunan her yazar (üye ekleme/çıkarma, okuma imleci yazması) aynı sırayı izlemelidir; aksi halde
+  kilitlenme (deadlock) olur. Bu kısıt `m2-data`'ya geçer.
 
 **Bu ölçeğin gösterdiği / gösteremediği.** Gösterdiği: ek işin kilit içindeki mutlak maliyeti (µs mertebesi) ve göreli payı, reddin
 `seq` harcamadığı. Gösteremediği: **AG'li senkron commit**: serileşen bölüm commit'in günlük sertleşmesini içerir; burada günlük
@@ -257,6 +293,9 @@ olmaması (burada gönderen satırları sıcaktı: G/Ç bekleyişi ~0).
    `thread_meta.root_message_id`) aynı gösterime geçmelidir; aksi halde birleştirmeler sessizce eşleşmez.
 3. **T4: CursorUpdate biçimi** (üyelik denetimi ile gönderen imleci tek `UPDATE conversation_members`, `@@ROWCOUNT = 0` → geri al).
    Maliyeti kilit içinde ~25 µs; sıcak konuşma üst sınırını ~%9 düşürür; hedefin çok üstünde kalır. AG'li ortamda yeniden ölçülmelidir.
+   Ölçülen üç biçim arasında yapılmış bir öneridir: imleci COMMIT'ten sonra yazan biçim (ExistsCheck kilit içinde, +14 µs beklenir,
+   bir ifade ve muhtemelen bir günlük yazması fazla) ölçülmedi (§1.5); sıcak konuşma üst sınırı belirleyici ölçütse önce o ölçülmelidir.
+   CursorUpdate seçilirse kilit sırası `conversations` → `conversation_members` olur ve bu satırlara dokunan bütün yazarlar bunu izler.
 
 ### 1.7 Bu ölçümün sınırları (özet)
 
@@ -266,5 +305,9 @@ olmaması (burada gönderen satırları sıcaktı: G/Ç bekleyişi ~0).
   veritabanı kapsamlı, ama işlemci ve disk paylaşımı süreleri etkileyebilir; GuidSqlOrdered 3. koşusundaki aykırı değer buna benzer).
 - Depolama NVMe'dir; sunucu depolamasında rastgele okumanın bedeli burada ölçülenden büyüktür. Senkron AG commit'i yoktur.
 - Gövde üreteci varsayımdır (gerçek derlem yok); boyutlar dilimlere göre verildi.
-- Her sayı en az üç koşuludur ve tablolarda koşuların hepsi verilmiştir; tek koşulu olanlar (pencere okuması, nokta okuması, kapalı
-  döngü 32 yazar) öyle işaretlidir.
+- Açık döngü koşuları, S1–S3 ve gövde yazma/okuma üç koşuludur ve koşuların hepsi verilmiştir. T13'te tek koşulu olanlar (kapalı
+  döngü 32 yazar, son sayfa mandalı, soğuk ve sıcak nokta okuması, pencere okuması) öyle işaretlidir; bu, §6'nın en az üç koşu
+  şartından sapmadır. T13 varyantları araya karışık değil, art arda koştu (§1.2).
+- `messages`'ın kümelenmiş indeksi %100 ile anahtar sırasında toplu yüklendi, son günler araya karışık yazılmadı (§6 sapması); ekleme
+  başına mutlak G/Ç ve bölünme bu yüzden üretimi temsil etmez (§1.4), varyant karşılaştırmaları etkilenmez.
+- Soğutma (OFFLINE/ONLINE) başka veritabanlarının arabelleğine dokunmaz ama örneğin plan önbelleğini temizler (§1.2).

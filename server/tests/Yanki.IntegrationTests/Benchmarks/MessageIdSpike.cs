@@ -112,6 +112,7 @@ public sealed class MessageIdSpike(ITestOutputHelper output)
             report.Line(line);
         }
 
+        report.Line(await SqlStats.DensityAsync(db, "messages", "PK_messages", ct));
         report.Line(await SqlStats.DensityAsync(db, "messages", "IX_messages_id", ct));
         report.Line(await SqlStats.DensityAsync(db, "messages", "IX_messages_sender_id_client_msg_id", ct));
         report.Line($"database data size {await db.ScalarAsync<long>("SELECT SUM(CAST(FILEPROPERTY(name, 'SpaceUsed') AS bigint)) * 8 / 1024 FROM sys.database_files WHERE type = 0;", ct)} MB used");
@@ -161,6 +162,7 @@ public sealed class MessageIdSpike(ITestOutputHelper output)
         await WindowReadAsync(db, variant, report, ct);
 
         report.Line("after the insert phase:");
+        report.Line(await SqlStats.DensityAsync(db, "messages", "PK_messages", ct));
         report.Line(await SqlStats.DensityAsync(db, "messages", "IX_messages_id", ct));
         report.Line(await SqlStats.DensityAsync(db, "messages", "IX_messages_sender_id_client_msg_id", ct));
     }
@@ -245,7 +247,7 @@ public sealed class MessageIdSpike(ITestOutputHelper output)
         sql = variant == IdRepresentation.GuidAsIs
             ? "SELECT conversation_id, seq, sender_id, body FROM dbo.messages WHERE created_at >= @lo AND created_at < @hi"
             : "SELECT conversation_id, seq, sender_id, body FROM dbo.messages WHERE id >= @lo AND id < @hi";
-        var note = variant == IdRepresentation.GuidAsIs ? " (no index can serve it: created_at predicate, clustered scan)" : " (range seek on IX_messages_id + key lookups)";
+        var note = variant == IdRepresentation.GuidAsIs ? " (no time index in the spike schema: created_at predicate, clustered scan; an extra created_at index would serve it, not measured)" : " (range seek on IX_messages_id + key lookups)";
 
         for (var pass = 0; pass < 2; pass++)
         {

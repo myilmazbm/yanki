@@ -42,6 +42,9 @@ public sealed class WriteBatchSpike(ITestOutputHelper output)
             report.Line(line);
         }
 
+        // Bulk-loaded in key order at 100%: the first send to each conversation splits its tail page.
+        report.Line(await SqlStats.DensityAsync(db, "messages", "PK_messages", ct));
+
         var sql = Modes.ToDictionary(m => m, m => SpikeSchema.AppendSql("messages", id, m));
         var text = new TurkishText();
 
@@ -99,7 +102,7 @@ public sealed class WriteBatchSpike(ITestOutputHelper output)
             }
         }
 
-        report.Line("S2 hot conversation, closed loop: 16 writers (members of the hot channel) x 20 s; serialized section = 1 / throughput");
+        report.Line("S2 hot conversation, closed loop: 16 writers (random hot-channel member per send) x 20 s; serialized section = 1 / throughput");
         for (var round = 1; round <= 3; round++)
         {
             foreach (var mode in Modes)
@@ -126,6 +129,9 @@ public sealed class WriteBatchSpike(ITestOutputHelper output)
                 report.Line($"  round {round} {mode} background: {(await background).Summary()}");
             }
         }
+
+        report.Line("after the insert phase:");
+        report.Line(await SqlStats.DensityAsync(db, "messages", "PK_messages", ct));
     }
 
     private static async Task CheckRejectionAsync(
