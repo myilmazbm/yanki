@@ -1,0 +1,480 @@
+# M2 Gerçek zamanlı çekirdek — iş paketi planı
+
+Durum: taslak, bağımsız inceleme işlendi (2026-11-28: dört okuyucu, 66 bulgu; 49'u koda karşı doğrulandı ve bu metne işlendi). Sahibin
+kararları bekleniyor (§2, K1–K9). Liderin tasarım kararları §3'tedir (T1–T14). Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
+§4.1–§4.2, §6, §7 ve §9 (M2 satırı); bu belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi,
+kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
+
+## 0. Bugün elimizde ne var (koddan)
+
+| Alan | Durum | Kaynak |
+|---|---|---|
+| `/ws` oturum katmanı | Çalışıyor ve testli: Hello/Welcome, Ping/Pong, drain, kullanıcı başına bağlantı bütçesi, oturum iptalinde kapatma. Çıkış kuyruğu 256 çerçevedir; taşınca kuyruğun tamamı atılır ve `ResyncRequired{full}` gider | `server/src/Yanki.Realtime/**`, `docs/protocol.md` |
+| Çerçeve sözleşmesi | Yalnız oturum çerçeveleri. Gönderim, mesaj olayı, okundu, typing, presence yok. `Hello.since` ayrıştırılıyor ama okunmuyor; `Ack` tanımlı ama üretilmiyor | `api/proto/yanki/v1/frames.proto` |
+| Yerel dağıtım | Yok. Kayıt yalnız kullanıcıya ve oturuma göre indeksli; konuşma indeksi, üyelik önbelleği yok; her bağlantı her çerçeveyi kendisi kodluyor | `ConnectionRegistry.cs`, `ClientConnection.cs` |
+| Gelen çerçeve işleme | Sıralı ve satır içi: SQL bekleyen bir gönderim aynı bağlantının Ping'ini bekletir | `RealtimeConnectionHandler.cs` |
+| Mesaj yazma | Çalışıyor: tek ADO.NET partisi, `UPDATE … OUTPUT` ile boşluksuz `seq`, `(sender_id, client_msg_id)` ile idempotent, 64 eşzamanlı yazarla testli. Üyelik denetimi ve gönderenin okuma imleci yok | `SqlMessageAppender` |
+| Mesaj okuma | Yalnız geriye doğru keyset okuyucu (EF derlenmiş sorgu, scoped). İleri okuyucu, `/sync` sorgusu, okundu yazımı, üye listesi okuması yok | `EfMessageReader` |
+| HTTP | Geçmiş, `/sync` ve konuşma uçları yok | — |
+| Şema | M2 tabloları var: `conversations.last_seq`, `dm_pairs`, `conversation_members`, `messages` (kümelenmiş `(conversation_id, seq)`, sayfa sıkıştırma, RCSI açık). Değişiklik sayacı, üyelik sürümü, görünürlük sınırı yok. `messages.id` UUIDv7'dir ama SQL Server'ın sıralamasında zaman sıralı değildir. Kod SQL Server 2025'e özgü bir özellik kullanmıyor | `docs/data-model.md` |
+| Yetki | `IAuthz` kaynak kimliği almıyor; yalnız `org_admin` eylemlerini biliyor | `Yanki.Core/Identity`, `Yanki.Identity/Authorization` |
+| Küme | `mesh.proto` derleniyor, uygulayan yok. `cluster_nodes` ve kayıt deposu var, çağıran yok. Roller ayrıştırılıyor ama hiçbir şeyi kapılamıyor. Dinleyici, düğüm kimlik doğrulaması, peer bağlantısı yok | `api/proto/yanki/cluster/v1/mesh.proto`, `SqlClusterNodeRegistry` |
+| Anahtar halkası | Tanımlayıcı verilmezse düğüm yerel halkayla açılır; belgelerdeki üç düğümlü örnek tanımlayıcı vermiyor | `docs/identity.md`, `docs/operations.md` §4.2 |
+| Düğümler arası iptal | Çalışıyor (SQL yoklaması; M1'de ölçülen en çok 262 ms) | `docs/identity-sessions.md` |
+| İstemci çekirdeği | WS istemcisi (tek URL, `since`'i kendisi kurar), auth modülü, üretilmiş tipler, sahte sunucu ve fixture oynatıcı çalışıyor. Sync motoru, outbox, yerel depo, REST istemcisi yok. Depolama dikişi taslak | `clients/packages/core`, `docs/client-core.md` |
+| Sözleşme fixture'ları | Yalnız yaşam döngüsü (9 dosya). Biçim tek bağlantılı, durumsuz ve yalnız WS; sunucu koşucusu SQL'siz | `api/fixtures/ws`, `server/tests/Yanki.ContractTests` |
+| Yük ve ölçüm | `yanki-wsload` v0: yalnız el sıkışma ve ping. Tohumlama, HTTP yükü, kaos sürücüsü, özellik testi yok. Sunucuda ölçü aletleri kısmi, toplayan yok | `server/tools/Yanki.WsLoad` |
+
+## 1. Kapsam
+
+### 1.1 M2'de yapılır
+- Protokol: gönderim/ack/idempotency, mesaj olayı, resume, okundu, typing, presence, birden çok uç; fixture biçimi v2 ve M2 akışları.
+- Sunucu: gönderim yolu (yetki, yazma, ack), yerel dağıtım, resume, hız ve boyut sınırları; gRPC mesh (2+ düğüm), düğümler arası presence.
+- HTTP: `GET /api/v1/sync`, geçmiş sayfası, bir `rev`'den sonraki değişiklikler, DM ve grup oluşturma, gruba üye ekleme/çıkarma.
+- İstemci çekirdeği: depolama sözleşmesi v1, sync motoru, outbox, API modülü, IndexedDB bağdaştırıcısı.
+- Kanıt araçları: yük üreteci v1, tohumlama aracı, kaos sürücüsü, gerçek çekirdekle çalışan uçtan uca istemci, ölçüm kaydı.
+
+### 1.2 M2'de yapılmaz
+- Düzenleme, reaksiyon, thread, mention, takım ve kanal yönetimi, arama, admin paneli, web arayüzü (M3). Kanallar M2'de yalnız tohumlama ve
+  testle oluşur (T10). Silme için K5'e bakın.
+- Gönderen adı/avatarı gibi kullanıcı dizini uçları (M3); olaylar yalnız `sender_id` taşır.
+- Retention işi (plan §9'da M2 kapsamında değil; `docs/data-model.md`'deki cümle düzeltilir).
+- SQL AG failover, LiveKit düğüm öldürme, 24 saatlik soak (M5/M7).
+- Çoklu sekme, Web Worker içinde depolama, masaüstü/mobil depolama bağdaştırıcıları (M3 ve sonrası).
+
+### 1.3 Çıkış kriterinin açık yazımı (K1'e bağlı)
+1. **Sözleşme**: M2 fixture'ları hem xUnit'te (SQL'li host) hem Vitest'te, dosyalar değişmeden geçer.
+2. **Özellik testleri**: 100 eşzamanlı gönderende `seq` monoton ve boşluksuz; rastgele kopma, tekrar ve sıra bozulmasında istemci durumu
+   sunucunun durumuna yakınsar.
+3. **Yük** (tek düğüm; §6'daki işlemci ayrımıyla): 15k bağlantı, ısınma hariç en az 20 dk kararlı durum, tohumlanmış veritabanına karşı
+   (boyutu kayıtlı); 1k üyeli kanala 200 msg/s ve arka planda sohbet trafiği; fan-out p99 < 150 ms; send→ack p99 < 30 ms. Koşu ancak
+   şunlarla geçerlidir: 0 `ResyncRequired`, 0 kuyruk taşması, 0 `RATE_LIMITED`, ulaşılan hız hedefin %1'i içinde, üreteç doymamış.
+4. **Kaos** (süreç öldürme): üç düğüm süreci, 15k bağlantı üçe dağılmış, madde 3'ün trafiği sürerken rastgele anlarda en az üç öldürme.
+   İşletim sistemi soketleri kapatır; istemcide uç listesi vardır, yük dengeleyici yoktur. Her öldürmede: istemcilerin tümü ≤ 5 sn'de
+   Welcome almış ve `since` oynatması bitmiştir; `/sync` uzlaşması ≤ 15 sn'dir (ayrı raporlanır); öldürmeden sonraki 10 sn içinde her
+   `seq` her alıcıya canlı, yakalama, oynatma ya da HTTP doldurma yoluyla ulaşmıştır (periyodik uzlaşma kapalıyken). Kanaryaların en az
+   üçte biri ve sıcak kanalın gönderenlerinden bir kısmı öldürülen düğümdedir.
+5. **Veri**: 500M satırlık sentetik `messages`. Geçmiş: açık döngü 500 istek/sn, p99 < 50 ms; soğuk ve sıcak önbellek ayrı (§6).
+   `/sync`: periyodik uzlaşma hızında ve madde 4'ün yeniden bağlanma dalgasının hızında p99 < 100 ms; üyelik sayısı en yüksek onda birlik
+   kullanıcı dilimi ayrıca raporlanır (`/sync` `messages`'a dokunmaz; maliyetini üyelik dağılımı belirler).
+6. **Kayıt**: her sayı `docs/m2-measurements.md`'de ölçüm koşullarıyla durur (§6).
+
+Kayıp ölçütlerinin gerçeği SQL'dir: koşu durulduktan sonra okunan `(conversation_id, seq, id)` kümesi, her alıcının üyesi olduğu
+konuşmalar için alıcının durumuyla `id` üzerinden karşılaştırılır. Rapor her teslimi yoluna göre sayar ve ölen düğümün son saniyesinde
+commit ettiği mesajların hangi yoldan ulaştığını gösterir.
+
+Şimdiden adlandırılan istisnalar (M7): sunucu donanımındaki sayılar; host kaybı ve yarı açık bağlantılar (süresi heartbeat ile
+sınırlıdır); ölü host'un tuttuğu satır kilidi; yük dengeleyicinin sağlık denetimi gecikmesi.
+
+## 2. Sahibin vermesi gereken kararlar
+
+**K1. M2 hangi kriterle kapanır?** — Öneri: §1.3'teki açık yazım. `docs/plan-v1.md` §9 "§6/§7 hedeflerini karşılar" diyor; §7 ise SQL AG
+failover, LiveKit düğüm öldürme ve 24 saatlik soak'u da sayıyor, bunlar M5/M7'nin işidir. Kapıların ayrımı: doğruluk (madde 1, 2 ve 4'ün
+kayıp ölçütü) ve yeniden bağlanma süresi M2'yi her koşulda bağlar. Gecikme sayıları (madde 3 ve 5) §6'daki koşullar sağlandığında bağlar;
+o koşullar altında bir hedefin tutmaması istisna değil kusurdur. — Hayır: M2, M5 ve M7'nin altyapısı gelene kadar kapanamaz.
+
+**K2. Performans sayıları nerede ölçülür?** — Bugünkü imkân: bir geliştirme makinesi (16 çekirdek/32 iş parçacığı, 127 GB RAM, NVMe'de
+yüzlerce GB boş). Laboratuvar VM'leri açıkken boş bellek ~18 GB'tır. Seçenekler: (a) geliştirme makinesi, VM'ler açık; (b) aynı makine,
+kayda geçen son koşularda laboratuvar VM'leri kapalı (~90 GB bellek açılır; laboratuvar paylaşımlı olduğu için pencereyi sahip verir);
+(c) ayrı sunucu donanımı. — Öneri: yineleme için (a), kayda geçen koşular için (b). Yük araçları sistem ayarı değiştirmeden çalışacak
+biçimde yazılır (T12). Her iki durumda "sunucu donanımında 15k ve §6 p99'ları" M7'ye adlandırılmış istisnadır; M0'da Spike A için
+yapılanın aynısıdır.
+
+**K3. 500M satırlık ölçüm için bu makineye SQL Server 2025 Developer kurulsun mu?** — LocalDB 500M satırı tutamaz (veritabanı boyutu
+sınırlı); laboratuvarın SQL Server'ı 2022'dir ve başka projelerle paylaşılır. Developer sürümü ücretsizdir, tüm özellikleri taşır ve
+ürünün hedef sürümüdür. Makineye sistem düzeyinde kurulumdur. Disk: veri ~150–200 GB (tahmin), ayrıca tempdb ve yeniden tohumlamayı
+önleyen bir yedek. Bellek sınırını lider koyar (veri:bellek en az 10:1). Yineleme 20–50M satırla, 500M bir kez sonda. — Hayır: ölçüm
+LocalDB'nin tutabildiği en büyük tabloda, bellek birkaç GB'a sınırlanarak yapılır; bu, bellek dışına taşan tabloda fiziksel G/Ç'yi ve
+sorgu planını gösterir, ama rastgele anahtarlı indekslerin 500M'deki boyutunu, kurulum süresini ve tam ölçekteki dağılımı göstermez;
+"500M" sayısı istisna olur.
+
+**K4. Düğümler mesh'te birbirini nasıl doğrular?** — (a) **mTLS**: her düğüm, istemci kimlik doğrulamasına da uygun bir sertifika sunar
+(ayrı bir şablon ya da düğüm hesaplarına otomatik dağıtılan "Computer" şablonu; kurumun "Web Server" şablonu genişletilmez); peer'ler
+tam ad ya da parmak izi izin listesiyle tanınır. Düğüm başına kimlik ve iptal vardır. (b) **TLS + anahtar halkası kanıtı**: iki taraf
+da M1'in ortak anahtar halkasıyla karşılıklı, tek kullanımlık bir kanıt üretir. Gereksinimleri: halka tanımlayıcısı her mesh düğümünde
+zorunlu olur (bugün zorunlu değil), her düğümün sertifikası kendi FQDN'ini taşır, mesh TLS'siz hiç çalışmaz. Vazgeçtiği: halkayı
+çözebilen her hesap mesh'e katılabilir, düğüm başına iptal yoktur ve kanıt protokolünü biz yazarız. — Öneri: **(a)**. İlk taslakta (b)'yi
+önermiştim; inceleme iki dayanağımın yanlış olduğunu gösterdi (çok düğümlü kurulum bugün halkaya dayanmıyor; (b) de düğüm başına
+sertifika adı istiyor), ve elle yazılmış bir kimlik doğrulama protokolü "hatasız" önceliğine ters. Laboratuvarda CA olmadığı için M2'nin
+testi parmak izi izin listesiyle yapılır. Mesh portu 9443. Sahibe soru: halkayı çözebilen bir operatör hesabının mesh'e katılabilmesi
+kabul edilebilir mi? Edilemezse (b) zaten elenir.
+
+**K5. "Gönderen kendi mesajını siler" M2'ye alınsın mı?** — Plan §9 düzenleme ve silmeyi M3'e koyuyor. T1 var olan mesajdaki değişiklikler
+için ayrı bir sayaç ve kurtarma yolu tanımlıyor; bu yol M2'de hiçbir gerçek işlemle sınanmazsa sözleşme M3'te, dondurulmasından hemen
+önce ilk kez denenir. Öneri: yalnız bu tek işlem M2'ye alınır (düzenleme ve reaksiyon M3'te kalır); maliyet tahmini ~0,5–0,9M token. —
+Hayır: sütun, sayaç, protokol alanı, HTTP ucu ve fixture yine M2'de tanımlanır; uygulaması ve kanıtı M3'e kalır.
+
+**K6. Gecelik yük ve kaos koşusu CI'da olsun mu?** — Depo herkese açık; sahibin makinesinde self-hosted runner, fork'tan gelen bir PR'ın o
+makinede kod çalıştırabilmesi demektir. Öneri: runner yok. CI yalnız doğruluğu koşar; yük ve kaos elle ya da yerel zamanlanmış görevle
+koşar ve sonucu `docs/m2-measurements.md`'ye yazılır. Plan §7'deki "sürüm için gecelik yeşil şart" cümlesi M7'de yeniden yazılır.
+
+**K7. Sonradan eklenen ve çıkarılan üye neyi okuyabilir?** — Gizlilik kararıdır ve şemayı belirler. Eklenen üye: (a) tüm geçmişi görür;
+(b) yalnız eklendiği andan sonrasını görür; (c) ekleyen seçer. Çıkarılan üye: (d) sunucudan artık hiçbir şey okuyamaz; (e) çıkarıldığı
+ana kadarki geçmişi okumaya devam eder. — Öneri: gruplarda (c), varsayılanı "eklendiği andan sonrası"; kanallarda tüm geçmiş (kanal
+yönetimi M3); çıkarılan için (d). Hangi yanıt verilirse verilsin üye satırı bir görünürlük sınırı (`visible_from_seq`) taşır ve geçmiş,
+resume, `/sync` ve boşluk doldurma ona göre kırpılır; sütun 500M tohumlamadan önce eklenir.
+
+**K8. Presence kime görünür?** — (a) Kurum içinde oturum açmış herkese; (b) yalnız ortak konuşması olanlara; (c) yalnız aynı kimlik
+kaynağındaki kullanıcılara. Öneri: (a), bağlantı ve kullanıcı başına abonelik üst sınırıyla. Typing ve odak yalnız üyelere gider (T5);
+bu karar yalnız çevrimiçi/çevrimdışı bilgisi içindir.
+
+**K9. Kim kimi gruba ekleyebilir, grup ne kadar büyüyebilir?** — Öneri: her kullanıcı kurumdaki her kullanıcıyı ekleyebilir; grup üst
+sınırı varsayılan 250 (yapılandırılabilir); kullanıcı başına grup oluşturma ve üye ekleme hız sınırı; üye kendisi ayrılabilir, başkasını
+yalnız grubun sahibi çıkarır. Daha büyük topluluklar kanaldır ve M3'ün takım yönetimiyle gelir. — Sınır olmazsa herhangi bir kullanıcı 5k
+üyeli bir grup kurup onu dağıtım yükselticisi olarak kullanabilir.
+
+## 3. Liderin verdiği tasarım kararları
+
+Bunlar kilitli mimarinin (`CLAUDE.md`) içinde kalan ayrıntılardır; `m2-contracts-protocol` bunları `docs/protocol.md`'ye normatif kural
+olarak yazar. Plan metnini değiştirenler işaretlidir.
+
+**T1. `seq` ve `rev`.** `seq` yalnız mesajlar içindir: konuşma başına boşluksuz. Var olan bir mesajdaki değişiklik (M2'de silme, M3'te
+düzenleme ve reaksiyon) konuşma başına ikinci, yine boşluksuz bir sayaçtan `rev` alır; değişen satır `rev` ile damgalanır ve olay
+"mesajın güncel hâli"ni taşır (durum tabanlı: tekrar ve sıra bozulması zararsızdır, en yüksek `rev` kazanır). İstemcinin iki imleci de
+**bitişik su işaretidir**: o değere kadar her şeyin uygulandığı en yüksek `seq` ya da `rev`. `since` ve `since_rev` bunları taşır;
+sıra dışı uygulanan bir olay imleci deliğin ötesine taşımaz, bekleyen delikler depoda saklanır (`docs/protocol.md` ve
+`docs/client-core.md`'deki "son uygulanan" tanımı değişir). `/sync` konuşma başına `last_seq` ve `last_rev` döndürür; bir `rev`'den sonraki
+değişiklikler HTTP'den okunabilir. İndeks `(conversation_id, rev)` üzerinde filtrelidir (`rev IS NOT NULL`): olağan insert yoluna maliyet
+eklemez. Okundu bilgisi ve üyelik `seq`/`rev` almaz: doğrusu `/sync`'ten gelir, canlı olay ipucudur. Okunmamış sayısı
+`last_seq − last_read_seq` kalır; gönderim gönderenin okuma imlecini ilerletir. Kullanıcı başına olay günlüğü yine yoktur.
+
+**T2. Bir düğümde dağıtım sırası.** Commit sırası `seq` sırasıdır ama commit'ten sonraki dağıtım iki iş parçacığında ya da iki düğümde yer
+değiştirebilir. Her düğüm, yerel alıcısı olan konuşma başına bir sıralayıcı tutar: beklenen `seq` gelirse teslim eder; ilerisi küçük ve
+sınırlı bir tamponda bekler, boşluk ~50 ms içinde bus'tan gelmezse SQL'den ileri okunarak doldurulur. Değişmez: sıralayıcı yalnız kendi
+teslim ettiği `(cid, seq)`'i ikinci kez teslim etmez; teslim ettiğinden emin olmadığı hiçbir olayı atmaz (yeni kurulmuş sıralayıcı dahil),
+emin değilse iletir ve istemci tekilleştirir. Sonsuza dek beklemez; SQL'den doldurma başarısız olursa o konuşma için
+`ResyncRequired{conversationIds}` gönderir. Böylece boşluk düğüm başına bir kez doldurulur. İstemci yine `(cid, seq)` ile tekilleştirir
+ve boşluk görürse HTTP ile doldurur.
+
+**T3. Sessiz kayıp için kurtarma tetikleri** (plan §3.2 metnini değiştirir). Canlı yol en iyi çabadır. Planın "2 sn kopmada kendi
+oturumlarına `resync_required`" kuralı kaldırılır: bir düğüm ölünce kalan düğümlerdeki tüm istemcilere aynı anda resync göndermek resync
+fırtınasıdır. Yerine:
+(i) **Sunucu tarafı yakalama.** Düğüm, son pencerede yazılmış mesajları SQL'den okuyup kendi sıralayıcılarından geçirir. Tetikler: peer
+bağlantısının kontrolsüz kopması; bağlantı sayacında boşluk (T9); kopmuş bağlantının yeniden kurulması; `cluster_nodes`'ta canlı görünen
+ama erişilemeyen bir peer varken periyodik olarak. Pencere `[kopma − pay, şimdi]`'dir; kaynağı zaman sıralı mesaj kimliğidir (T13) ve pay,
+izin verilen saat kaymasından, kilit ve havuz beklemesinden büyük seçilir; mesh düğümler arası saat kaymasını ölçer ve sınır aşılırsa uyarır.
+(ii) **Tekrar gönderim yayınlar.** `clientMsgId` tekrarı yalnız ack dönmez; saklanan mesajı olağan olay olarak yeniden yayınlar (commit
+edilip yayınlanamamış mesaj böyle yayınlanır). Gönderenin istemcisi kendi mesajını ack'ten uygular.
+(iii) **İstemci uzlaşması.** Bağlıyken 10 dk ± jitter aralıkla, her bağlantıda ve her `ResyncRequired`'da `/sync`; yeniden bağlanmadan
+sonraki `/sync` jitter'lıdır (T8).
+Ölen düğümün yayınlayamadığı son değişiklikler (`rev`) (iii) ile gelir; bu bilinen ve belgelenen sınırdır.
+
+**T4. Üyelik ve yetki tazeliği bus'a dayanmaz.** `conversations.members_rev` her üye ekleme/çıkarmada aynı transaction'da artar; üye
+yazımı konuşma satırını günceller, yani gönderimle aynı satır kilidinden geçer. Gönderimin üyelik denetimi `UPDATE conversations … OUTPUT`
+'tan sonra, aynı transaction'da, kilit tutulurken yapılır; başarısızsa transaction geri alınır ve `seq` harcanmaz. Mesaj yazımı
+`members_rev`'i aynı ifadeyle döndürür ve olayın küme başlığında taşır. Başka kullanıcılara teslim için yapılan her SQL okuması (boşluk
+doldurma, yakalama, oynatma) `members_rev`'i aynı ifadede döndürür. Düğüm üye listesini ve `members_rev`'i tek ifadeden okur ve önbelleği
+yalnız gelen değer önbellektekinden **büyükse** yeniden yükler. Geçmiş, ileri okuma ve oynatma sorguları üyeliği ve görünürlük sınırını
+(K7) aynı ifadede uygular; denetim ile okuma ayrı adımlar değildir. Üye olmayana her yolda, var olmayan konuşmaya verilen yanıtın aynısı
+verilir (HTTP'de `NOT_FOUND`; `since`'te sessizce atlanır). Tek bir Core arayüzü (`IConversationMembership`, `members_rev` ile doğrulanan
+önbellekli) hem `Authz`'un hem dağıtımın kaynağıdır: HTTP, resume ve odak denetimleri `IAuthz`'dan, gönderim denetimi SQL partisinden geçer.
+
+**T5. Abonelik modeli ve efemer olayların yetkisi.** Mesaj olayları kullanıcının tüm konuşmaları için tüm bağlantılarına gider. Çerçeve
+alıcıya özel alan taşımaz, bir kez kodlanır ve paylaşılır; `ServerFrame.id` olayın kimliğidir. Odak (`Focus`) üyeliğe karşı, okuma
+döngüsünün dışında yetkilendirilir; her üyelik ipucunda ve en geç 60 sn'de bir yeniden doğrulanır. Typing yalnız yetkilendirilmiş odak
+için kabul edilir; alan düğüm, önbelleğinde üye görünmeyen gönderenin typing'ini atar. Üye değişikliği bir geçersizleştirme ipucu
+yayınlar; efemer ve ipucu teslimi için üye önbelleğinin ömrü ~30 sn'dir ve bu süre `docs/protocol.md`'de sızıntı penceresi olarak yazılır.
+Presence açık, bağlantı ve kullanıcı başına sınırlı bir abonelik listesine gider (K8).
+
+**T6. Çerçeveleme** (plan §3.3 metnini değiştirir). Bir WS mesajı bir çerçeve olarak kalır; 10 ms'lik birleştirme M2'de yoktur. Yazıcı
+soket yazmalarını fırsat buldukça toplayabilir. Fan-out ölçümü gerektirirse toplu çerçeve eklemeli bir değişiklik olarak gelir.
+
+**T7. Gelen çerçeve işleme ve sınırlar.** Okuma döngüsü SQL beklemez. Gönderimler bağlantı başına sıralı, küçük ve sınırlı bir kuyruktan
+geçer; Ping, Bye ve typing satır içidir. Kuyruk doluysa ya da sınır aşıldıysa yanıt `RATE_LIMITED` + `retryAfterMs` olur; aşım bağlantıyı
+değil isteği reddeder. Sınırlar: kullanıcı başına gönderim hızı (düğüm başınadır; bu açıkça yazılır) ve büyük konuşmalar için konuşma
+başına gönderim bütçesi (tek bir izinli gönderenin binlerce alıcının kuyruğunu doldurmasını önler). Kuyruk taşması mümkün olan yerde
+konuşma kapsamlıdır (`ResyncRequired{conversationIds}`). Gövde ve metadata için üst sınır vardır; sunucu, her istemciye tek çerçevede
+iletemeyeceği mesajı kabul etmez. Gövdenin karakter sınırı spike'tan sonra belirlenir (saklama biçimini etkiler). Başka konuşmada yeniden
+kullanılan `clientMsgId` için ayrı hata kodu (`CONFLICT`) eklenir.
+
+**T8. Resume ve yeniden bağlanma dalgası.** Welcome'dan sonra bağlantı önce canlı dağıtıma alınır, sonra `since` ve `since_rev`'deki
+konuşmalar (ikisinin birleşimi en çok 50) SQL'den ileri okunur. Oynatma **akış denetimlidir**: sayfa sayfa okur, çıkış kuyruğunun
+boşalmasını bekler ve "dolunca hepsini at" yolundan hiç geçmez. Bir Hello için toplam oynatma üst sınırı ~2.000 çerçevedir; konuşma
+başına 500'ü ya da toplamı aşan konuşmalar `ResyncRequired{conversationIds}` alır ve istemci HTTP ile sayfalar (bitişik su işaretini
+koruyarak). Oynatılan konuşmanın canlı olayları oynatma bitene kadar o bağlantı için sınırlı bir tamponda bekletilir; oynatmanın bittiği
+`seq`'in üstündekiler teslim edilir, altındakiler atılır; tampon taşarsa o konuşma `ResyncRequired` alır. Düğüm başına Hello ve oynatma
+SQL'i için eşzamanlılık sınırı vardır. Kontrolsüz kopmadan sonraki ilk deneme başka bir uca gider ve jitter'lıdır; yeniden bağlanmadan
+sonraki `/sync` bir jitter penceresine yayılır. Hesap (§1.3 madde 4): 15k/3 = 5k istemci iki düğüme döner; hedef, bu dalganın ~2–3 sn'ye
+yayılması ve yeniden bağlanma başına Welcome ile oynatma bitene kadar en çok üç SQL gidiş-dönüşüdür. Bu bütçe `m2-hub-inbound`'da süreç
+içi testle ölçülür; `m2-hosting`'in bağlantı havuzu boyutu o ölçümden türetilir.
+
+**T9. Mesh.** M2'de mesh'e yalnız `api` rolündeki düğümler katılır (sözleşme başka rollere açık kalır; arama sorgusunun mesh üzerinden
+gitmesi M3'ün sorusudur). Her olay tüm peer'lere yayınlanır, alıcı süzer (N ≤ 6). Yük, istemciye gidecek kodlanmış çerçeve ile bir
+yönlendirme başlığıdır (tür, konuşma, `seq`/`rev`, `members_rev`, efemer bayrağı). Her bağlantı yönünde artan bir `link_seq` vardır;
+alıcı boşluğu görür. Peer başına gönderim kuyruğu sınırlıdır: yavaş peer göndereni bekletmez, kuyruk taşarsa bağlantı düşürülür ve T3 (i)
+işler. Efemer olaylar dolulukta ilk düşer. Kontrollü kapanış `NodeBye` ile bildirilir ve yakalama tetiklemez. `cluster_nodes`'taki adres
+kimlik değildir; kimlik K4'ten gelir ve mesh TLS'siz çalışmaz. M1'in SQL iptal yoklaması doğruluk yolu olarak kalır; mesh üzerinden iptal
+ipucu M2'de yoktur.
+
+**T10. Konuşmalar.** Kanal üyeleri açık `conversation_members` satırlarıdır. DM oluşturma idempotenttir: iki kullanıcı aynı anda
+oluşturursa ikisi de aynı konuşmayı alır. M2'de DM ve grup HTTP'den oluşturulur (grup kuralları K9); kanal yalnız tohumlama ve testle oluşur.
+
+**T11. İstemci çekirdeği** (plan §4.1 metnini değiştirir). Çekirdek sıfır çalışma zamanı bağımlılığıyla kalır: store abone olunabilir düz
+bir API'dir, Zustand web uygulamasında yaşar. Depolama sözleşmesi v1 tek çağrıda atomik toplu yazmadır (olayları uygula, imleçleri ve
+delikleri güncelle, outbox kaydını sil). IndexedDB bağdaştırıcısı M2'de ayrı pakette, Dexie ile yazılır. Outbox konuşma başına aynı anda
+tek gönderim uçurur (ack bekler) ve aynı `clientMsgId` ile yeniden dener; böylece reddedilen bir çerçeve sırayı bozamaz. WS istemcisi bir
+uç listesi alır.
+
+**T12. Ölçüm araçları.** Tek yük aracı C# `yanki-wsload`'dur (k6 eklenmez). Gönderim zamanlaması açık döngüdür. Yük gerçek oturumlarla
+koşar: belirteç, ortam değişkeninden gelen ve varsayılanı olmayan bir koşu sırrı ile kullanıcı sırasından türetilir; iki araç da aynı
+türetmeyi yapar, belirteç dosyaya, loga ya da rapora yazılmaz. Tohumlanan oturumlar kısa mutlak ömürlüdür ve tanınır bir kaynak etiketi
+taşır. Tohumlama aracı yalnız, boşken kendi işaretini yazdığı veritabanına yazar ve gerçek bir kimlik kaynağı ya da dizinden gelmiş
+kullanıcı görürse durur. 15k yerel bağlantı için araç birden çok geri döngü kaynak adresi kullanır; sistem ayarı değiştirmez. Kaos
+koşusunda gerçek `@yanki/core` ile 20–50 kanarya istemci çalışır.
+
+**T13. Mesaj kimliği zaman sıralı saklanır** (`docs/data-model.md`'deki erteleme kapanır). `messages.id` SQL Server'ın sıralamasında zaman
+sıralı olacak biçimde saklanır; tel üzerindeki kimlik UUIDv7 olarak kalır. Gerekçe çözümlemeye dayanır: rastgele anahtarlı tekil indeks
+bellek dışına taşınca her insert'te rastgele sayfa okur (500M'de ~20 GB), zaman sıralı indeks sona ekler; T3 (i)'nin pencere okuması da
+bunu ister. Spike iki gösterim arasında seçer ve gerilemediğini doğrular.
+
+**T14. Kod yerleşimi ve olay yolu.** Plan §8 izlenir: iş kuralları `server/src/Yanki.Core/Chat/**`, dağıtım ve küme
+`server/src/Yanki.Realtime/{Hub,Cluster}/**`, sıcak SQL `server/src/Yanki.Data/**`. Core protokol paketine bağlanmaz: iş kuralları alan
+olaylarını (`MessageAppended`, `MessageChanged`, `MembershipChanged`, `ConversationCreated`) bir Core arayüzüne (`IChatEventSink`)
+verir; hub bunu uygular, bir kez kodlar, yerelde teslim eder ve bus'a yayınlar. HTTP'den doğan olaylar da bu yoldan geçer. Dondurulan
+arayüzler varlık sınıfı değil DTO kaydı döndürür.
+
+## 4. İş paketleri
+
+Ortak kurallar: her paket `../YANKI-wt/<id>` worktree'sinde, `wp/<id>` dalında çalışır; kendi derleme ve testini kendisi koşar
+(`CLAUDE.md` komutları). Dalga 0'ın dondurduğu dosyalar sonraki paketlerde değişmez: proto, `docs/protocol.md`, fixture dosyaları, Core
+arayüzleri ve DTO'ları, seçenek sınıfları ve ölçü adları, HTTP imzaları ve uç metadata'sı, OpenAPI belgesi, paket sürümleri, test
+csproj'ları ve `Yanki.slnx`, `pnpm-lock.yaml`, ortak test altyapısı (`YankiDatabaseFixture`, SQL gereksinim öznitelikleri, Realtime test
+düzeneği). İhtiyaç doğarsa paket durur ve lidere yazar; fixture dosyalarını yalnız lider değiştirir. Göç ve model anlık görüntüsü yalnız
+`m2-data`'nındır. `Modules.cs` ve `YankiHostFactory.cs` dalga 0'dan sonra yalnız `m2-hosting`'indir; öbür paketler kendi kayıt dosyalarını
+doldurur. Sıcak yola dokunan paket kendi ölçümünü raporuna koyar. Loglar: mesaj gövdesi hiçbir satıra girmez; Information ve üstünde
+mesaj başına satır yoktur; `(kullanıcı, konuşma)` çifti loglanmaz; ölçü etiketleri yalnız kapalı kümelerden gelir; hata metinleri
+çağıranın kendi isteği dışında kimlik taşımaz.
+
+### m2-contracts-protocol (dalga 0, ilk)
+- **Amaç**: tel üzerindeki sözleşmeyi tek elden dondurmak ve çalıştırılmış fixture'larla kanıtlamak.
+- **Yapar**: T1–T13'ün çerçeveleri ve `docs/protocol.md` normatif bölümleri (gönderim/ack/tekrar/çakışma, olaylar ve sıra, bitişik su
+  işareti, resume ve sınırları, okundu, typing, odak, presence, uç listesi ve ilk deneme kuralı, sınırlar, hata eşlemesi, üye olmayana
+  yanıt, uzlaşma ve jitter, DM oluşturmanın idempotent olması); `mesh.proto` revizyonu (T9, bağlantı olayları); fixture biçimi v2
+  (birden çok aktör, tohum durumu, HTTP girdileri, sunucu eylemleri) ve M2 akış dosyaları ("300 geride resume `full` üretmez", tampon
+  taşması, üst sınır aşımı, üye olmayanın WS ve HTTP'de aynı yanıtı alması dahil); iki koşucunun v2 ayrıştırıcısı; `test-utils` içinde
+  yalnız `seq` ve üyelik tutan asgari bir başvuru sunucusu ve her M2 akışının ona karşı bir kez çalıştırılması; §1.3'teki her sayı için
+  ölçen taraf, saat, başlangıç ve bitiş tanımı (`docs/load-tools.md` taslağı).
+- **Dosyalar**: `api/proto/**`, `api/fixtures/**`, `docs/protocol.md`, `clients/packages/protocol/**`, `clients/packages/test-utils/**`
+  (yalnız ayrıştırıcı ve başvuru sunucusu), `server/tests/Yanki.ContractTests/**` (yalnız ayrıştırıcı), `docs/load-tools.md`.
+- **Bağımlılık**: K4, K5, K7, K8, K9.
+- **Doğrulama**: `buf lint`; `pnpm gen` farksız; v1 fixture'ları v2 ayrıştırıcısıyla geçer; her M2 akışı başvuru sunucusunda geçer.
+
+### m2-contracts-seams (dalga 0, protokol incelemesinden sonra)
+- **Amaç**: kod içindeki dikişleri dondurmak; dalga 1 paketleri yalnız kendi klasörüne yazarak derlensin.
+- **Yapar**: Core arayüzleri ve DTO kayıtları (ileri ve değişen okuyucu, `members_rev` ile; son yazılanlar okuyucusu; sync sorgusu;
+  okundu; `IConversationMembership`; konuşma ve üye yazımı; silme; `IChatEventSink`; yerel teslim ve oynatma kapısı; küme bus'ı ve
+  bağlantı olayları, tek düğüm için bellek içi uygulamasıyla; kodlanmış çerçeve tipi; presence); `RealtimeOptions` ve Core'daki
+  `ClusterOptions` anahtarları, varsayılanları ve doğrulaması; ölçü aleti adları; rol kapılama düzeneği (barındırılan hizmetlerin
+  kullanacağı yardımcı); HTTP işleyicilerinin son imzaları (tipli sonuç birleşimleri, hız sınırı metadata'sı, int64'ün dizge olarak
+  şeması; gövdeler birleşimdeki 501 yanıtını döner), OpenAPI belgesi ve üretilen TS tiplerinin `core/src/api/gen`'e taşınması;
+  modül iskeletleri, klasör başına kayıt kancaları ve `Modules.cs` bağlantıları; saplama mesh hizmet tipi; M2'nin tüm paket sürümleri,
+  csproj başvuruları, test csproj'ları ve `Yanki.slnx` girdileri; istemci bağımlılıkları (fast-check, Dexie, fake-indexeddb) ve yeni
+  paket iskeletleri (`storage-idb`, `tools/chat-probe`); araçlar için açık belirteç özeti yardımcısı (T12); CI'da asgari LocalDB sürümü
+  denetimi ve drift yolu.
+- **Dosyalar**: Core arayüz ve DTO dosyaları, `server/src/Yanki.Core/Configuration/**`, `server/src/Yanki.Realtime` seçenek ve kayıt
+  dosyaları, `Modules.cs`, `server/Directory.Packages.props`, tüm csproj ve `Yanki.slnx`, `api/openapi/**`,
+  `server/src/Yanki.Server/Endpoints/Chat/**` (yalnız imzalar), `clients/package.json` + çalışma alanı + kilit dosyası, `.github/workflows/ci.yml`.
+- **Bağımlılık**: `m2-contracts-protocol`; veri arayüzlerinin dondurma commit'i spike kararından sonra gelir.
+- **Bitti**: sözleşmede açık soru kalmamıştır; kalan her soru lidere yazılı gelmiştir.
+
+### m2-schema-spike (dalga 0, paralel)
+- **Amaç**: 500M tohumlamadan önce dondurulacak fiziksel kararları ölçmek.
+- **Yapar**: gövde saklama seçeneklerini karşılaştırır: `nvarchar(max)`, UTF-8 harmanlamalı `varchar(max)`, Unicode sıkıştırmalı
+  `nvarchar(n ≤ 4000)` (Türkçe karakter sıklığına uyan üreteçle; boyut, insert ve okuma maliyeti); T13 için iki gösterimi; yazma
+  partisinde üyelik denetimi ve gönderen imleciyle send süresi ve kilit tutma süresini (K3 evetse Developer örneğinde). LocalDB'nin
+  boyut sınırını başta ölçer ve belgedeki ifadeyi düzeltir.
+- **Dosyalar**: `server/tests/Yanki.IntegrationTests/Benchmarks/**`, `docs/m2-measurements.md` (ilk bölüm).
+- **Çıktı**: lidere öneri; bu ölçeğin neyi gösteremediği açıkça yazılır.
+
+### m2-data (dalga 1)
+- **Amaç**: sıcak SQL yollarının sahibi; send→ack ve okuma hedeflerinin veri tarafı.
+- **Yapar**: M2 göçü (`members_rev`, `last_rev`, `messages.rev` + filtreli indeks, `visible_from_seq`, T13, spike'ın gövde kararı);
+  scope'suz çağrılabilen ileri, değişen ve son-yazılanlar okuyucuları; `/sync` sorgusu (tek parti, okunmamış aritmetik, `last_rev`);
+  okundu yazımı (monoton); üye listesi + sürüm tek ifadede; DM (idempotent) ve grup yazımı, üye yazımı; yazma partisinin tamamlanması
+  (T4); silme yazımı (K5); büyük tabloda göçün servis başlangıcında koşmaması.
+- **Dosyalar**: `server/src/Yanki.Data/**` (`SqlClusterNodeRegistry` hariç), varlık yapılandırmaları, `server/tests/*/Data/**`,
+  `docs/data-model.md`.
+- **Doğrulama**: her sıcak sorgu için LocalDB entegrasyon testi; göç up/down; "gönderim sırasında üye çıkarma" ve eşzamanlı DM oluşturma
+  testleri; tek konuşmada eşzamanlı yazımda p99 ve kilit süresi ölçümü (önce/sonra).
+
+### m2-chat (dalga 1)
+- **Amaç**: iş kuralları ve HTTP uçları.
+- **Yapar**: kullanım durumları (gönder, okundu, sil, DM/grup oluştur, üye ekle/çıkar, ayrıl); kaynağa bağlı yetki (`conv_member`,
+  `conv_owner`) ve rol tablosu; `/sync`, geçmiş, değişiklikler, konuşma ve üye uçlarının gövdeleri (imzalar ve metadata dondurulmuştur);
+  hata eşlemesi; grup üst sınırı ve oluşturma/ekleme hız sınırları (K9); görünürlük kuralı (K7).
+- **Dosyalar**: `server/src/Yanki.Core/Chat/**`, `server/src/Yanki.Identity/Authorization/**`, `server/src/Yanki.Server/Endpoints/Chat/**`
+  (gövdeler), ilgili testler, `docs/chat-api.md`.
+- **Doğrulama**: sahte veri katmanıyla birim testleri; üye olmayanın her uçta ve her işlemde, var olmayan konuşmayla aynı yanıtı aldığı test.
+
+### m2-hub-delivery (dalga 1)
+- **Amaç**: commit'ten sokete kadar düğüm içi teslim; fan-out hedefinin sahibi.
+- **Yapar**: bir kez kodlanan çıkış kuyruğu ve konuşma kapsamlı taşma; `IChatEventSink` uygulaması; sıralayıcı (T2); üye önbelleği
+  (T4, T5'in ömür kuralı); yerel dağıtım; sunucu tarafı yakalama (T3 i); yerel presence; ölçü aletleri ve koşu sonunda dökümü.
+- **Dosyalar**: `server/src/Yanki.Realtime/Hub/Delivery/**`, `Connections/**`, `Diagnostics/**`, `server/tests/*/Realtime/Delivery/**`.
+- **Doğrulama**: süreç içi 1k üyeli fan-out ölçümü (kodlama sayısı, tahsis, p99); yeni kurulan sıralayıcıda uçuştaki olayın atılmadığı,
+  bağlantı kopukken çıkarılan üyeye SQL'den okunan mesajın gitmediği testler.
+
+### m2-hub-inbound (dalga 1)
+- **Amaç**: soketten commit'e kadar yol ve resume; send→ack ve yeniden bağlanma bütçesinin sahibi.
+- **Yapar**: gelen işlem hattı ve sınırlar (T7); gönder/okundu/sil/typing/odak/presence işleyicileri; resume ve oynatma (T8), Hello ve
+  oynatma için eşzamanlılık sınırı; sunucu fixture koşucusu ve host kurucusu; FsCheck özellik testleri.
+- **Dosyalar**: `server/src/Yanki.Realtime/Hub/Inbound/**`, `Protocol/**`, `Configuration/**`, `server/tests/*/Realtime/Inbound/**`,
+  `server/tests/Yanki.ContractTests/**` (koşucu), `docs/realtime.md`.
+- **Doğrulama**: M2 akışları sadık bir bellek içi veri katmanıyla geçer; resume ile canlı akış arasında eksik ve çift olmadığını gösteren
+  eşzamanlılık testi; "N bağlantılık yeniden bağlanma dalgası, tek LocalDB" bütçe testi ve sayısı.
+
+### m2-hosting (dalga 1)
+- **Amaç**: ikinci port ve roller kurulabilir olsun.
+- **Yapar**: rol kapılama (`/ws`, mesh, zamanlanmış işler; Identity ve Realtime'ın kayıt satırları dahil); mesh için ayrı Kestrel ucu,
+  K4'ün sertifika seçenekleri ve gRPC'nin yalnız o uçta sunulması; `Yanki:Cluster:*` doğrulaması; `doctor` ve önkoşul denetimleri (mesh
+  portu, peer erişimi, saat kayması, sertifika); kurulum betikleri ve güvenlik duvarı; SQL bağlantı havuzu (T8'in ölçümünden).
+- **Dosyalar**: `server/src/Yanki.Server/**` (`Endpoints/Chat` hariç), `server/tests/*/Host/**`, `server/tests/Yanki.UnitTests/Hosting/**`,
+  `deploy/windows/**`, `docs/configuration.md`, `docs/operations.md`.
+- **Doğrulama**: rol başına hangi ucun açık olduğu testleri; gRPC'nin istemci portundan erişilemediği testi; betik çözümleyici.
+
+### m2-mesh (dalga 1; `m2-hosting`'in dinleyicisine oturtulur)
+- **Amaç**: ikinci düğüm; kaos kriterinin sahibi.
+- **Yapar**: üyelik hizmeti (`cluster_nodes` heartbeat, SQL saatiyle canlılık); peer bağlantı yöneticisi (çift başına tek akış,
+  deterministik arayan, sürüm denetimi, `link_seq`, sınırlı kuyruk, saat kayması ölçümü); düğüm kimlik doğrulaması (K4) ve kimliği
+  doğrulanmamış peer'den hiçbir çerçevenin kabul edilmemesi; bus uygulaması ve bağlantı olayları; düğümler arası presence (katılışta
+  anlık görüntü, ölen düğümün girdilerinin silinmesi); `NodeBye` ile drain; beklenen sınırların belgesi (süreç ölümü, host kaybı, bölünme).
+- **Dosyalar**: `server/src/Yanki.Realtime/Cluster/**`, `SqlClusterNodeRegistry` ve testi, `server/tests/*/Cluster/**`, `docs/cluster.md`.
+- **Doğrulama**: tek test sürecinde 2–3 düğüm, ortak LocalDB: bağlantı kopması, öldürme ↔ `NodeBye`, süren bölünme, yeniden kurulma,
+  yavaş peer, çerçeve kaybı; her birinde istemci tarafında eksik `seq` kalmadığı.
+
+### m2-client-core (dalga 1)
+- **Amaç**: istemci tarafının doğruluğu; "0 eksik, 0 çift" hedefinin sahibi.
+- **Yapar**: depolama sözleşmesi v1, uygunluk test paketi ve bellek uygulaması (ilk commit; `m2-client-idb` buradan başlar); WS
+  istemcisinde uç listesi, `since`/`since_rev` su işaretleri ve konuşma kapsamlı `ResyncRequired`; sync motoru (tek yazma yolu, delikler
+  ve backfill, uzlaşma ve jitter); outbox (T11); API modülü; store; durum tutan sahte sohbet sunucusu; istemci fixture koşucusu v2 ve M2
+  akışları; fast-check özellik testleri.
+- **Dosyalar**: `clients/packages/core/src/{ws,sync,outbox,storage,api,store}/**`, `core/src/index.ts`, `core/package.json` (dışa
+  aktarımlar), testleri, `clients/packages/test-utils/**` (sahte sunucu), `docs/client-core.md`.
+- **Doğrulama**: M2 akışları; rastgele sıra/boşluk/tekrar altında değişmezler (su işareti deliği atlamaz); çökme sonrası outbox'ın aynı
+  `clientMsgId` ile sürdüğü ve reddedilen gönderimin sırayı bozmadığı testler.
+
+### m2-client-idb (dalga 1, depolama sözleşmesi commit'inden sonra)
+- **Amaç**: sözleşmeyi en zor hedefinde kanıtlamak.
+- **Yapar**: IndexedDB bağdaştırıcısı; `fake-indexeddb` ile uygunluk paketi. Sözleşmenin IndexedDB'de tutulamayan noktası lidere yazılır.
+- **Dosyalar**: `clients/packages/storage-idb/**`.
+
+### m2-loadtools (dalga 1)
+- **Amaç**: sayıları üretecek araçlar.
+- **Yapar**: `yanki-wsload` v1 (boşta tutma, sohbet, büyük kanala fan-out, yeniden bağlanma dalgası; açık döngü; uç listesi; yoluna göre
+  teslim sayan seq denetimi; JSON rapor ve eşik bayrakları; HTTP modu; kullanılan port sayısı ve port tükenmesi hataları, biri varsa koşu
+  geçersiz); `Yanki.Seed` (toplu kopyalama, kümelenmiş anahtar sırasında; kullanıcılar, oturumlar (T12), DM/grup/1k ve 5k üyeli kanal
+  karışımı, üyelikler, N mesaj; dağılımlar belgeli; sayfa doluluğu ve indeks derinliği raporu; son günler araya girmeli insert'le yazılır;
+  kaldığı yerden sürer; tohumlanan veritabanının yedeği).
+- **Dosyalar**: `server/tools/**`, `docs/load-tools.md`.
+- **Doğrulama**: araçların küçük ölçekli koşusu (LocalDB, 1M satır, 500 bağlantı); raporun eşik aşımında sıfırdan farklı çıkması;
+  tohumlama aracının işaretsiz veritabanını reddettiği test.
+
+### m2-integration (dalga 1'den sonra)
+- **Amaç**: gerçek uygulamaların birlikte çalışması.
+- **Yapar**: hub ↔ chat ↔ data ↔ mesh ↔ hosting dikiş testleri; M2 akışlarının SQL'li host'ta geçmesi; iki gerçek süreçle uçtan uca
+  duman; paket raporlarındaki açık noktalar; belgeler arası tutarlılık.
+- **Dosyalar**: `server/tests/*/Integration/**`, `docs/architecture.md`, `docs/identity.md`, `docs/identity-sessions.md`,
+  `docs/plan-v1.md` (§3.2, §3.3, §4.1, §8 araç yolları).
+
+### m2-e2e (dalga 2)
+- **Amaç**: çıkış kriterini ölçmek.
+- **Yapar**: `chat-probe` (gerçek `@yanki/core`, iki kullanıcı, N gönderim, düğüm öldürme, seq denetimi); kaos sürücüsü (üç gerçek
+  `yanki.exe` süreci, yük altında öldürme, yeniden bağlanma dağılımı, kanaryalar); ölçüm koşuları (§1.3 madde 3–5);
+  `docs/m2-measurements.md`; `docs/plan-v1.md` §9 M2 durumu; CI doğruluk dumanı.
+- **Dosyalar**: `clients/tools/chat-probe/**`, `deploy/lab/**`, `docs/m2-measurements.md`, `docs/plan-v1.md` (§9), `.github/workflows/ci.yml`.
+- **Bağımlılık**: K2, K3.
+
+### Sıra ve paralellik
+Dalga 0: `m2-contracts-protocol` ile `m2-schema-spike` birlikte başlar; protokol incelemeden geçince `m2-contracts-seams` gelir; spike'ın
+kararını lider verir. Dalga 1: dokuz paket paralel; `m2-client-idb` depolama sözleşmesi commit'inden sonra katılır; `m2-data` göçü ilk
+commit'inde verir, `m2-loadtools`'un tohumlama kısmı onu bekler. Birleştirme sırası: data, chat, hub-delivery, hub-inbound, hosting, mesh
+(hosting'in dinleyicisine oturtulmuş olarak), client-core, client-idb, loadtools; sonra `m2-integration`; en son `m2-e2e`. Her paket:
+yazım → iki bağımsız inceleme (§5; tek okuyuculu olanlar §7'de işaretli) → taze bir ajanla düzeltme → ikinci inceleme → son düzeltme.
+
+## 5. İncelemecinin bakacağı noktalar
+
+Doğruluk:
+- Eşzamanlı gönderimde `seq` boşluksuz ve monoton; tekrar gönderim özgün `id` ve `seq` ile ack alır ve yeniden yayınlanır; başka
+  konuşmada aynı `clientMsgId` `CONFLICT` verir, `NOT_FOUND` değil.
+- Resume ile canlı akışın değiştiği anda eksik ya da çift yok; oynatma kuyruğu taşırmıyor; üst sınırlar uygulanıyor.
+- Sıralayıcı emin olmadığını atmıyor, sonsuza dek beklemiyor; tamponu sınırlı; SQL'den doldurma başarısız olursa ne olduğu tanımlı.
+- Kuyruk taşması, yavaş istemci ve yavaş peer hub'ı ve göndereni bloklamıyor.
+- Mesh'te çerçeve kaybı, kopma, süren bölünme, yeniden kurulma ve düğüm ölümünden sonra istemci durumu SQL'e yakınsıyor; `NodeBye`
+  yakalama tetiklemiyor.
+- İstemcide tek yazma yolu; depolama yazımı atomik; su işareti deliği atlamıyor; outbox kaydı ack uygulanmadan silinmiyor.
+
+Güvenlik:
+- Üye olmayan kullanıcı hiçbir yoldan mesaj alamaz, gönderemez, oynatamaz, geçmiş, değişiklik ya da `/sync` satırı göremez (WS, HTTP,
+  `since` ve `since_rev`, boşluk doldurma, yakalama dahil); görünürlük sınırı her okumada uygulanır; yanıt konuşmanın varlığını sızdırmaz.
+- Odak, typing ve presence yetkili; efemer teslimin sızıntı penceresi belgelenen süreyi aşmıyor; abonelik listeleri sınırlı.
+- Hız ve boyut sınırları her girişte; tek bir gönderen büyük konuşmada alıcıların kuyruğunu dolduramıyor; grup sınırları uygulanıyor.
+- Mesh ucu istemci portundan erişilemez; kimliği doğrulanmamış peer hiçbir çerçeve yayınlayamaz; sertifika ya da kanıt loglanmaz.
+- Loglar ortak kurallara uyuyor (gövde, belirteç, kişisel veri, kullanıcı–konuşma çifti yok).
+- Yük ve tohumlama araçları üretim yapılandırmasını zayıflatan bir anahtar eklemiyor; belirteç hiçbir yere yazılmıyor; tohumlama aracı
+  gerçek veritabanını reddediyor.
+- Depo herkese açık: ölçüm kaydı ve raporlarda host, etki alanı, VM, kullanıcı ya da adres adı yok.
+
+## 6. Ölçüm kuralları
+
+- **Ne ölçülür.** Fan-out: gönderenin amaçlanan gönderim anından (yükte taşınır) alıcıda çözümlemeye kadar, aynı host'un yüksek
+  çözünürlüklü saatiyle; teslimler üzerinden p99 ve mesaj başına en yavaş alıcının p99'u ayrı raporlanır. Send→ack: amaçlanan gönderim
+  anından ack'in alınmasına. HTTP: istemci tarafında, gövdenin son baytına kadar. Örnekler histogramda toplanır. Sunucudaki ölçü aletleri
+  yalnız tanı içindir; koşu sonunda süreç içi bir dinleyiciyle rapora dökülür.
+- **Koşullar.** Her sayı şunlarla kaydedilir: makine sınıfı (çekirdek, bellek, disk sınıfı; ad yok), düğüm, üreteç ve SQL için ayrı ve
+  fiziksel çekirdeklere hizalı işlemci maskeleri (başlatılırken verilir), SQL sürümü ve bellek sınırı, veri boyutu ve dağılımı,
+  `ws` ya da `wss`, güç planı, VM'lerin açık olup olmadığı, önbellek durumu, koşu süresi. En az üç koşu; en kötüsü raporlanır.
+- **Üreteç.** Açık döngüdür. Doygunluk = zamanlayıcı gecikmesinin p99'u ve üreteç süreci başına işlemci; doymuşsa ya da port tükenmesi
+  hatası varsa koşu geçersizdir.
+- **Veri.** Konuşma etkinliği çarpık dağılımlı; kullanıcı başına üyelik sayısı yüzlerle 2 bin arasında; gövde uzunluğu dağılımlı.
+  Toplu yüklenen indeks üretimdekinden yoğundur: tohumlama sayfa doluluğunu raporlar ve son günleri araya girmeli yazar.
+- **Soğuk önbellek** = `CHECKPOINT` + temiz arabellek, her istek ayrı bir konuşmaya; istek başına fiziksel okuma raporlanır.
+- **Şema** 500M tohumlamadan önce dondurulur; tohumlanan veritabanı yedeklenir.
+- **CI**'da zamanlama iddiası yoktur.
+- Bir ölçüm yapılamadıysa "yapılamadı" yazılır, nedeniyle; tahmin sayı olarak yazılmaz.
+
+## 7. Maliyet tahmini
+
+M1'in tahmini 4,1–7,5M ajan token'ıydı, gerçekleşen yaklaşık 9M oldu (iki kapanış turuyla). Aşağıdaki aralık aynı oranla büyütülmüştür.
+
+| Paket | Token (aralık) | İnceleme |
+|---|---|---|
+| m2-contracts-protocol | 1,0–1,6M | 2 okuyucu: protokol tutarlılığı; güvenlik |
+| m2-contracts-seams | 0,8–1,3M | 2 okuyucu: dikişlerin paketlere yetmesi; sahiplik çakışması |
+| m2-schema-spike | 0,3–0,5M | 1 okuyucu: ölçümün iddiayı taşıması |
+| m2-data | 1,0–1,6M | 2 okuyucu: sorgu planları ve kilitler; yetki |
+| m2-chat | 0,8–1,3M | 2 okuyucu: iş kuralları; yetki |
+| m2-hub-delivery | 1,0–1,6M | 2 okuyucu: eşzamanlılık; güvenlik |
+| m2-hub-inbound | 1,0–1,6M | 2 okuyucu: eşzamanlılık; sınırlar ve kötüye kullanım |
+| m2-hosting | 0,6–1,0M | 1 okuyucu (kurulum betikleri dahil) |
+| m2-mesh | 1,3–2,1M | 2 okuyucu: hata senaryoları; düğüm kimlik doğrulaması |
+| m2-client-core | 1,3–2,1M | 2 okuyucu: değişmezler; depolama atomikliği |
+| m2-client-idb | 0,4–0,7M | 1 okuyucu |
+| m2-loadtools | 1,0–1,6M | 2 okuyucu: ölçüm dürüstlüğü; gizli bilgi |
+| m2-integration | 0,6–1,0M | 1 okuyucu |
+| m2-e2e | 1,4–2,4M | 2 okuyucu: sayıların kayıtla uyuşması; iddiaların sınırı |
+| Kapanış turu (M1'de gerekti) | 0,8–1,5M | 2 okuyucu |
+| **Toplam (ajan)** | **~13–22M** | |
+| Lider (plan, brifler, birleştirme) | ~0,6–1,0M | — |
+
+Maliyeti belirleyenler: inceleme turu sayısı (paket başına en çok iki tur), 500M tohumlamanın tekrarı (şema dondurulmadan başlanmaz) ve
+K5. Takvim: ajan süresiyle yaklaşık 5–7 gün; bunun en az bir günü tohumlama ve ölçüm koşularıdır.
+
+## 8. Riskler (önem sırasıyla)
+
+1. **Resume, yeniden bağlanma dalgası ve 256 çerçevelik çıkış kuyruğu.** İncelemenin en zayıf bulduğu nokta: akış denetimi olmayan bir
+   oynatma olağan bir resume'u `ResyncRequired{full}`'a, bir düğüm ölümünü `/sync` fırtınasına çevirir. Önlem: T8, bütçe testi, madde
+   3'ün "0 `ResyncRequired`" koşulu. Erken işaret: `resume` akışının ya da dalga testinin ara sıra kırılması.
+2. **Sıcak konuşmada kilit.** Konuşma satırı kilidi yazma partisinin tamamı boyunca tutulur; T4 denetimi kilidin içine alır. Önlem:
+   spike ve `m2-data` ölçümü, önce/sonra. Erken işaret: tek konuşmada 200 msg/s'de send→ack p99'un bütçeyi aşması.
+3. **Büyük kanala dağıtım maliyeti.** 5k üye × 200 msg/s. Önlem: bir kez kodlama, üye listesi önbelleği, konuşma bütçesi, erken süreç içi
+   ölçüm; gerekirse T6.
+4. **Mesh hata semantiği.** Düğüm ölümü, süren bölünme ve yavaş peer kağıt üzerinde çözülü; açığı kaos koşusu gösterir. Önlem: süreç içi
+   çok düğümlü test düzeneği dalga 1'de; kayıp ölçütü teslim yolunu sayar, yani kurtarma yolları bozuk bir canlı yolu gizleyemez.
+5. **Ölçümün dürüstlüğü ve donanım.** Tek makinede üreteç, SQL ve sunucu aynı kutuyu paylaşır. Önlem: §6, K1'in kapı ayrımı, K2 istisnası.
+6. **Anlamsız yeşil sözleşme paketi.** Önlem: akışlar dalga 0'da bir başvuru sunucusunda çalıştırılır; sunucu koşucusu SQL'li host'ta
+   `m2-integration`'da geçer; fixture dosyalarını yalnız lider değiştirir.
+7. **Dalga 0'ın darboğaz olması.** On bir paket onu bekler. Önlem: ikiye bölündü; protokol kısmı önce dondurulur.
+8. **IndexedDB transaction tuzakları.** Önlem: toplu yazma sözleşmesi, uygunluk paketi, Dexie.
+9. **Kapsam.** M2 planın en büyük taşı; on dört paket. Önlem: tur sınırı, K5'in açık kararı.
+10. **Yeniden tohumlama.** Önlem: spike önce, 500M en sonda ve bir kez, yedekle.
+11. **SQL Server 2022 ↔ 2025.** Önlem: uyumluluk düzeyi açıkça belirlenir; fark görülürse kaydedilir.

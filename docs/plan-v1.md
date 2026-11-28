@@ -337,7 +337,8 @@ istisna olarak açık; taş **istisnalarla kapandı** (sahibin kararı, aşağı
   M1'de ek göçle gelir (`docs/data-model.md`).
 
 **M1 durumu (2026-11-26).** Kapsam teslim edildi; çıkış kriteri sahibin kabul ettiği biçimde (K1: tek forest + betik
-istemci) laboratuvarda ölçüldü ve karşılandı; aşağıdaki istisnalarla. Kapanış sahibin kararıdır. Aşağıdaki her sayı ve
+istemci) laboratuvarda ölçüldü ve karşılandı; aşağıdaki istisnalarla. Taş **istisnalarla kapandı**
+(sahibin 2026-11-28 tarihli devam kararı); M2'nin planı `docs/m2-plan.md`'dedir. Aşağıdaki her sayı ve
 her PASS 2026-11-26'daki son tam koşudandır (son sürücü ve son probe, boş veritabanı, hiçbir SQL ekleme yok).
 - Teslim edilenler: `Yanki.Identity` (oturumlar ve iptal yoklaması, AD sync'i, Negotiate ve LDAP girişi, OIDC sunucu RP'si,
   `Authz` + `/api/v1/admin`, `yanki admin grant|revoke`, ilk kaynak için `yanki identity-source add`, `doctor`
