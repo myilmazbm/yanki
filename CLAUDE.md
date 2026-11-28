@@ -19,23 +19,26 @@ yorumlar ve log mesajları İngilizcedir.
 ```bash
 cd server && timeout 480 dotnet build Yanki.slnx -m:1 -p:NodeReuse=false     # uyarılar hatadır
 cd server && dotnet test Yanki.slnx -m:1 -p:NodeReuse=false
-cd clients && pnpm install && pnpm gen && pnpm typecheck && pnpm lint && pnpm test
+cd clients && pnpm install && pnpm format:check && pnpm gen && pnpm typecheck && pnpm lint && pnpm test
 ```
-- `dotnet add package` bu ortamda merkezi paket yönetimiyle asılı kalabiliyor; kullanırsan `timeout 120` ile sar, takılırsa görevi
+- `dotnet add package` kullanılabilir, `timeout 120` ile sar (SDK 10'da asılabiliyordu; SDK 11.0.100 ile 2026-11-28'de asılmadı); takılırsa görevi
   durdur ve sürümü elle yaz: csproj'a `<PackageReference Include="X" />`, `server/Directory.Packages.props`'a
   `<PackageVersion Include="X" Version="…" />`. En son kararlı sürüm:
   `node -e "fetch('https://api.nuget.org/v3-flatcontainer/<küçük-harf-id>/index.json').then(r=>r.json()).then(j=>console.log(j.versions.filter(v=>!v.includes('-')).pop()))"`
-- `dotnet build` çok düğümlü modda asılı kalabiliyor; `-m:1 -p:NodeReuse=false` ve `timeout` ile çalıştır. Uzun süren bir komut arka
+- `dotnet build` ve `dotnet test`'i `timeout` ile çalıştır. `-m:1 -p:NodeReuse=false` CI ile aynıdır ve soğuk derlemeye birkaç saniye ekler
+  (çok düğümlü derleme SDK 10'da asılabiliyordu; SDK 11.0.100 ile 2026-11-28'de beş denemede asılmadı). Uzun süren bir komut arka
   plana alınırsa önce görevi durdur (yalnızca alt süreçleri öldürmek betiği durdurmaz); asılabilecek komutları `|| true` ile maskeleme.
 - pnpm 11: build script izinleri `clients/pnpm-workspace.yaml` → `allowBuilds`. TypeScript **5.9'da sabit** (7.x'e geçme).
 - SQL: `(localdb)\MSSQLLocalDB` (SQL Server 2025 Express LocalDB); `sqllocaldb start MSSQLLocalDB`.
 - Proto değişince: `pnpm gen` (TS, commit'lenir) + .NET build (C#, build sırasında üretilir). `buf lint` temiz olmalı.
+- HTTP API değişince: `api/openapi/yanki.v1.json` yeniden üretilir (`OpenApiDocumentTests`, `YANKI_UPDATE_OPENAPI=1` ile), sonra
+  `pnpm gen` istemci tiplerini günceller (`clients/packages/core/src/auth/gen`, commit'lenir). CI üretilen kodda fark kabul etmez.
 
 ## Paralel çalışma (ekip lideri modeli)
 - Bağımsız iş paketleri Opus ajanlarına, her biri **kendi git worktree'sinde** (`../YANKI-wt/<paket>`, dal `wp/<paket>`) verilir;
   ajanlar ana checkout'a dokunmaz. Lider dalları `main`'e merge eder, derleme/test/inceleme yapar.
 - Dosya sahipliği listeleri çakışmayı önler; `Directory.Packages.props` yalnızca eklemeyle değiştirilir.
-- Commit mesajı sonu: `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>` (lider) / `Claude Opus 5.5` (ajanlar).
+- Commit mesajı sonu: `Co-Authored-By: Claude <model adı> <noreply@anthropic.com>`; lider de ajanlar da commit'i yazan modelin kendi adını yazar.
 
 ## Kod standartları
 - `TreatWarningsAsErrors`, analizörler açık; `CancellationToken` her yerde; zaman için `TimeProvider`; `async void` yok; sync-over-async yok.
