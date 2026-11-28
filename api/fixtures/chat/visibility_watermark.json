@@ -1,0 +1,421 @@
+{
+  "format": 2,
+  "description": "Owner decision pending: K7 (provisional: a member added later sees messages from the moment of adding). A change to a message below the member's visibility boundary is never delivered to that member, and it does not lock the member's rev watermark: the authoritative change read covers rev 1 without returning it (rangeToRev), history and replay start at visibleFromSeq, and an invisible message answers NOT_FOUND.",
+  "clientActor": "carol",
+  "actors": {
+    "alice": {
+      "user": "alice"
+    },
+    "carol": {
+      "user": "carol"
+    },
+    "carol2": {
+      "user": "carol"
+    }
+  },
+  "seed": {
+    "users": [
+      "alice",
+      "carol"
+    ],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          {
+            "user": "carol",
+            "visibleFromSeq": 6
+          }
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 7
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001301",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001302",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:carol}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:carol}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001303",
+        "deleteMessage": {
+          "conversationId": "{{conv:c1}}",
+          "messageId": "{{msg:c1:2}}"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000001303",
+            "id": "{{msg:c1:2}}",
+            "rev": "1"
+          }
+        },
+        {
+          "id": "…",
+          "messageChanged": {
+            "message": {
+              "id": "{{msg:c1:2}}",
+              "conversationId": "{{conv:c1}}",
+              "seq": "2",
+              "rev": "1",
+              "body": "{{absent}}",
+              "metadata": "{{absent}}",
+              "deletedAt": "…"
+            },
+            "path": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "carol",
+      "dir": "barrier"
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001304",
+        "deleteMessage": {
+          "conversationId": "{{conv:c1}}",
+          "messageId": "{{msg:c1:7}}"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000001304",
+            "id": "{{msg:c1:7}}",
+            "rev": "2"
+          }
+        },
+        {
+          "id": "…",
+          "messageChanged": {
+            "message": {
+              "id": "{{msg:c1:7}}",
+              "conversationId": "{{conv:c1}}",
+              "seq": "7",
+              "rev": "2",
+              "body": "{{absent}}",
+              "metadata": "{{absent}}",
+              "deletedAt": "…"
+            },
+            "path": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageChanged": {
+          "message": {
+            "id": "{{msg:c1:7}}",
+            "conversationId": "{{conv:c1}}",
+            "seq": "7",
+            "rev": "2",
+            "body": "{{absent}}",
+            "metadata": "{{absent}}",
+            "deletedAt": "…"
+          },
+          "path": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/changes?sinceRev=0"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "changes": [
+            {
+              "id": "{{msg:c1:7}}",
+              "rev": "2"
+            }
+          ],
+          "rangeFromRev": "1",
+          "rangeToRev": "2",
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversations": [
+            {
+              "id": "{{conv:c1}}",
+              "lastSeq": "7",
+              "lastRev": "2",
+              "lastReadSeq": "5",
+              "visibleFromSeq": "6"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            {
+              "seq": "6",
+              "id": "{{msg:c1:6}}"
+            },
+            {
+              "seq": "7",
+              "id": "{{msg:c1:7}}",
+              "body": "{{absent}}"
+            }
+          ],
+          "rangeFrom": "6",
+          "rangeTo": "7",
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?beforeSeq=6"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [],
+          "rangeFrom": "6",
+          "rangeTo": "5",
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001305",
+        "deleteMessage": {
+          "conversationId": "{{conv:c1}}",
+          "messageId": "{{msg:c1:3}}"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_NOT_FOUND",
+          "message": "…",
+          "rid": "0190f0a1-0000-7000-8000-100000001305"
+        }
+      }
+    },
+    {
+      "actor": "carol2",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001306",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:carol2}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33",
+          "since": {
+            "{{conv:c1}}": "0"
+          },
+          "sinceRev": {
+            "{{conv:c1}}": "0"
+          }
+        }
+      }
+    },
+    {
+      "actor": "carol2",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:carol}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "carol2",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": {
+            "id": "{{msg:c1:6}}",
+            "conversationId": "{{conv:c1}}",
+            "seq": "6",
+            "senderId": "{{user:alice}}",
+            "createdAt": "…",
+            "rev": "{{absent}}",
+            "deletedAt": "{{absent}}",
+            "body": "seed 6"
+          },
+          "path": "DELIVERY_PATH_REPLAY"
+        }
+      }
+    },
+    {
+      "actor": "carol2",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": {
+            "id": "{{msg:c1:7}}",
+            "conversationId": "{{conv:c1}}",
+            "seq": "7",
+            "senderId": "{{user:alice}}",
+            "createdAt": "…",
+            "rev": "2",
+            "deletedAt": "…",
+            "body": "{{absent}}"
+          },
+          "path": "DELIVERY_PATH_REPLAY"
+        }
+      }
+    },
+    {
+      "actor": "carol2",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageChanged": {
+          "message": {
+            "id": "{{msg:c1:7}}",
+            "conversationId": "{{conv:c1}}",
+            "seq": "7",
+            "rev": "2",
+            "body": "{{absent}}",
+            "metadata": "{{absent}}",
+            "deletedAt": "…"
+          },
+          "path": "DELIVERY_PATH_REPLAY"
+        }
+      }
+    },
+    {
+      "actor": "carol2",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "replayComplete": {
+          "cursors": [
+            {
+              "conversationId": "{{conv:c1}}",
+              "throughSeq": "7",
+              "throughRev": "2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "carol2",
+      "dir": "barrier"
+    }
+  ]
+}

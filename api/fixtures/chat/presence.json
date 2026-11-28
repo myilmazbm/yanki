@@ -1,0 +1,295 @@
+{
+  "format": 2,
+  "description": "Owner decision pending: K8 (provisional: presence is visible to every signed-in user). PresenceSubscribe replaces the subscription set (duplicates count once) and is answered by Ack and one snapshot in request order; transitions follow (first connection online, last connection closed or dropped offline); over the limit is LIMIT_EXCEEDED; an unknown user is simply offline; users outside the set produce nothing.",
+  "clientActor": "bob",
+  "limits": {
+    "maxPresenceSubscriptions": 2
+  },
+  "seed": {
+    "users": [
+      "alice",
+      "bob",
+      "carol"
+    ],
+    "conversations": []
+  },
+  "steps": [
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001801",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001802",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001803",
+        "presenceSubscribe": {
+          "userIds": [
+            "{{user:alice}}",
+            "{{user:carol}}",
+            "{{user:alice}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "ack": {
+          "rid": "0190f0a1-0000-7000-8000-100000001803"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "presenceUpdate": {
+          "entries": [
+            {
+              "userId": "{{user:alice}}",
+              "status": "PRESENCE_STATUS_ONLINE"
+            },
+            {
+              "userId": "{{user:carol}}",
+              "status": "PRESENCE_STATUS_OFFLINE"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001804",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:carol}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:carol}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "presenceUpdate": {
+          "entries": [
+            {
+              "userId": "{{user:carol}}",
+              "status": "PRESENCE_STATUS_ONLINE"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "bye": {}
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "close": {
+        "code": 1000
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "presenceUpdate": {
+          "entries": [
+            {
+              "userId": "{{user:carol}}",
+              "status": "PRESENCE_STATUS_OFFLINE"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "drop"
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "presenceUpdate": {
+          "entries": [
+            {
+              "userId": "{{user:alice}}",
+              "status": "PRESENCE_STATUS_OFFLINE"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001805",
+        "presenceSubscribe": {
+          "userIds": [
+            "{{user:alice}}",
+            "{{user:carol}}",
+            "0190f0a1-0000-7000-8000-0000000018ff"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_LIMIT_EXCEEDED",
+          "message": "…",
+          "rid": "0190f0a1-0000-7000-8000-100000001805"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001806",
+        "presenceSubscribe": {
+          "userIds": [
+            "0190f0a1-0000-7000-8000-0000000018ff"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "ack": {
+          "rid": "0190f0a1-0000-7000-8000-100000001806"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "presenceUpdate": {
+          "entries": [
+            {
+              "userId": "0190f0a1-0000-7000-8000-0000000018ff",
+              "status": "PRESENCE_STATUS_OFFLINE"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001807",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:carol}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:carol}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    }
+  ]
+}

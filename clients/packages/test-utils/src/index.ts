@@ -5,6 +5,9 @@
  * - {@link startMockServer} — the same protocol over real `ws` sockets.
  * - {@link createFakeClock} — virtual `TimerHost`, so hours of backoff pass instantly.
  * - {@link loadWsFixtures} / {@link replayFixture} — the `api/fixtures/ws/*.json` golden runner.
+ * - {@link loadFlowFixtures} / {@link runFlow} / {@link ReferenceServer} — the v2 flow parser
+ *   (`api/fixtures/ws` normalised + `api/fixtures/chat`), the server-side flow runner and the
+ *   minimal reference server every M2 flow is executed against once.
  *
  * This package deliberately does not depend on `@yanki/core`; see `src/types.ts`.
  */
@@ -67,3 +70,45 @@ export type {
   WebSocketFactory,
   WebSocketLike,
 } from './types.js';
+
+export {
+  FLOW_LIMIT_KEYS,
+  V1_ACTOR,
+  findFixturesRoot,
+  flowFromWsFixture,
+  loadFlowFixtures,
+  parseFlowFixture,
+} from './flow.js';
+export type {
+  FlowFixture,
+  FlowHttpRequest,
+  FlowHttpResponse,
+  FlowLimitKey,
+  FlowMessagesExpectation,
+  FlowSeed,
+  FlowSeedConversation,
+  FlowSeedMember,
+  FlowServerAction,
+  FlowStep,
+} from './flow.js';
+
+export { matchFlow, substitute } from './flow-match.js';
+export type { FlowValues } from './flow-match.js';
+
+export { referenceFlowTarget, runFlow } from './flow-runner.js';
+export type {
+  FlowConnection,
+  FlowHttpResult,
+  FlowInbound,
+  FlowRunResult,
+  FlowSeedIds,
+  FlowTarget,
+} from './flow-runner.js';
+
+export { DEFAULT_REFERENCE_LIMITS, ReferenceServer } from './reference-server.js';
+export type {
+  ReferenceHttpResponse,
+  ReferenceLimits,
+  ReferenceOutbound,
+  ReferenceSeedIds,
+} from './reference-server.js';

@@ -1,0 +1,206 @@
+{
+  "format": 2,
+  "description": "The replay of one Hello is capped at 2000 frames: conversations are planned smallest first (440 + 450 + 455 + 460 = 1805 frames), the one that would cross the cap (470) and every later one get ResyncRequired, and the order on the wire is ResyncRequired, the replays in plan order, ReplayComplete (T8).",
+  "clientActor": "bob",
+  "seed": {
+    "users": [
+      "alice",
+      "bob"
+    ],
+    "conversations": [
+      {
+        "name": "ca",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 440
+          }
+        ]
+      },
+      {
+        "name": "cb",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 450
+          }
+        ]
+      },
+      {
+        "name": "cc",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 455
+          }
+        ]
+      },
+      {
+        "name": "cd",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 460
+          }
+        ]
+      },
+      {
+        "name": "ce",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 470
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000701",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33",
+          "since": {
+            "{{conv:ca}}": "0",
+            "{{conv:cb}}": "0",
+            "{{conv:cc}}": "0",
+            "{{conv:cd}}": "0",
+            "{{conv:ce}}": "0"
+          }
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "resyncRequired": {
+          "conversationIds": [
+            "{{conv:ce}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "messages": {
+        "conversation": "ca",
+        "fromSeq": 1,
+        "toSeq": 440,
+        "path": "DELIVERY_PATH_REPLAY"
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "messages": {
+        "conversation": "cb",
+        "fromSeq": 1,
+        "toSeq": 450,
+        "path": "DELIVERY_PATH_REPLAY"
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "messages": {
+        "conversation": "cc",
+        "fromSeq": 1,
+        "toSeq": 455,
+        "path": "DELIVERY_PATH_REPLAY"
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "messages": {
+        "conversation": "cd",
+        "fromSeq": 1,
+        "toSeq": 460,
+        "path": "DELIVERY_PATH_REPLAY"
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "replayComplete": {
+          "cursors": [
+            {
+              "conversationId": "{{conv:ca}}",
+              "throughSeq": "440"
+            },
+            {
+              "conversationId": "{{conv:cb}}",
+              "throughSeq": "450"
+            },
+            {
+              "conversationId": "{{conv:cc}}",
+              "throughSeq": "455"
+            },
+            {
+              "conversationId": "{{conv:cd}}",
+              "throughSeq": "460"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    }
+  ]
+}

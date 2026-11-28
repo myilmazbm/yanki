@@ -1,0 +1,235 @@
+{
+  "format": 2,
+  "description": "Creating a direct message is idempotent (T10): the first call creates it (201) and both users get MembershipChanged{membersRev 1}, the reverse call returns the same conversation (200) with no event; a DM with oneself is 400, with an unknown user 404, and members cannot be added to a DM.",
+  "seed": {
+    "users": [
+      "alice",
+      "bob"
+    ],
+    "conversations": []
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001401",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001402",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/dm",
+        "json": {
+          "userId": "{{user:bob}}"
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "conversation": {
+            "id": "{{bind:dm}}",
+            "type": "dm",
+            "dmPeerId": "{{user:bob}}",
+            "title": "{{absent}}",
+            "lastSeq": "0",
+            "lastRev": "0",
+            "lastReadSeq": "0",
+            "visibleFromSeq": "1",
+            "membersRev": "1",
+            "role": "member",
+            "lastMessageAt": "{{absent}}"
+          }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "{{bind:ev}}",
+        "membershipChanged": {
+          "conversationId": "{{ref:dm}}",
+          "membersRev": "1",
+          "addedUserIds": [
+            "{{unordered}}",
+            "{{user:alice}}",
+            "{{user:bob}}"
+          ],
+          "removedUserIds": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "{{ref:ev}}",
+        "membershipChanged": {
+          "conversationId": "{{ref:dm}}",
+          "membersRev": "1",
+          "addedUserIds": [
+            "{{unordered}}",
+            "{{user:alice}}",
+            "{{user:bob}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/dm",
+        "json": {
+          "userId": "{{user:alice}}"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversation": {
+            "id": "{{ref:dm}}",
+            "dmPeerId": "{{user:alice}}",
+            "membersRev": "1"
+          }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "barrier"
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/dm",
+        "json": {
+          "userId": "{{user:alice}}"
+        }
+      },
+      "response": {
+        "status": 400,
+        "json": {
+          "title": "…",
+          "status": 400,
+          "code": "bad_request"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/dm",
+        "json": {
+          "userId": "0190f0a1-0000-7000-8000-0000000014ff"
+        }
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "…",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversations": [
+            {
+              "id": "{{ref:dm}}",
+              "type": "dm",
+              "dmPeerId": "{{user:alice}}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/{{ref:dm}}/members",
+        "json": {
+          "userIds": [
+            "{{user:bob}}"
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "json": {
+          "title": "…",
+          "status": 400,
+          "code": "bad_request"
+        }
+      }
+    }
+  ]
+}

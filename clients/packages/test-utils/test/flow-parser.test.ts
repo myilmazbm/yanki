@@ -1,0 +1,259 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  findFixturesRoot,
+  loadFlowFixtures,
+  matchFlow,
+  parseFlowFixture,
+  referenceFlowTarget,
+  runFlow,
+} from '../src/index.js';
+import type { FlowValues } from '../src/index.js';
+
+/**
+ * The v2 parser rejects what a runner could only misread, and the runner fails loudly on the
+ * mismatches a fixture exists to catch. Without these the "every flow passes" suite could pass
+ * because nothing is compared.
+ */
+let dir: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'yanki-flows-'));
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function write(name: string, body: unknown): string {
+  const file = join(dir, `${name}.json`);
+  writeFileSync(file, JSON.stringify(body));
+  return file;
+}
+
+const base = {
+  format: 2,
+  description: 'test',
+  seed: {
+    users: ['alice', 'bob'],
+    conversations: [
+      {
+        name: 'c1',
+        type: 'group',
+        owner: 'alice',
+        members: ['alice', 'bob'],
+        messages: [{ sender: 'alice', count: 2 }],
+      },
+    ],
+  },
+};
+
+const hello = (actor: string): unknown[] => [
+  {
+    actor,
+    dir: 'c2s',
+    json: {
+      rid: '0190f0a1-0000-7000-8000-000000000001',
+      hello: { protoVersion: 1, token: `{{token:${actor}}}` },
+    },
+  },
+  { actor, dir: 's2c', json: { id: '…', welcome: { userId: `{{user:${actor}}}` } } },
+];
+
+describe('v2 flow parser', () => {
+  it('normalises the nine v1 fixtures into single-actor flows', () => {
+    const flows = loadFlowFixtures(findFixturesRoot()).filter((f) => f.format === 1);
+    expect(flows.map((f) => f.name)).toEqual([
+      'already_authenticated',
+      'bad_version',
+      'bye',
+      'handshake_ok',
+      'hello_required',
+      'ping_pong',
+      'reconnect_on_drain',
+      'session_revoked',
+      'unauthenticated',
+    ]);
+    const drain = flows.find((f) => f.name === 'reconnect_on_drain');
+    expect(drain?.steps.at(-1)).toEqual({ dir: 's2c', actor: 'client', close: { code: 1001 } });
+    expect(flows.find((f) => f.name === 'bad_version')?.clientActor).toBeUndefined();
+    expect(flows.find((f) => f.name === 'handshake_ok')?.clientActor).toBe('client');
+  });
+
+  it.each([
+    ['an unknown actor', { ...base, steps: [{ actor: 'zed', dir: 'barrier' }] }, /unknown actor/],
+    [
+      'an unknown placeholder',
+      { ...base, steps: [{ actor: 'alice', dir: 'c2s', json: { x: '{{nope:1}}' } }] },
+      /unknown placeholder/,
+    ],
+    [
+      'a ref before its bind',
+      { ...base, steps: [{ actor: 'alice', dir: 'c2s', json: { x: '{{ref:m}}' } }] },
+      /before its bind/,
+    ],
+    [
+      'an unseeded message',
+      { ...base, steps: [{ actor: 'alice', dir: 'c2s', json: { x: '{{msg:c1:3}}' } }] },
+      /not a seeded message/,
+    ],
+    [
+      'a matcher token in a sent frame',
+      { ...base, steps: [{ actor: 'alice', dir: 'c2s', json: { x: '{{absent}}' } }] },
+      /only appear in an expectation/,
+    ],
+    [
+      'an unknown conversation key',
+      { ...base, steps: [{ actor: 'alice', dir: 'c2s', json: { since: { '{{conv:zz}}': '0' } } }] },
+      /unknown conversation/,
+    ],
+    [
+      'two s2c forms',
+      { ...base, steps: [{ actor: 'alice', dir: 's2c', json: {}, close: { code: 1000 } }] },
+      /exactly one/,
+    ],
+    [
+      'an unknown limit',
+      { ...base, limits: { nope: 1 }, steps: [{ actor: 'alice', dir: 'barrier' }] },
+      /unknown limit/,
+    ],
+    [
+      'a dm with three members',
+      {
+        ...base,
+        seed: {
+          users: ['a', 'b', 'c'],
+          conversations: [{ name: 'd', type: 'dm', members: ['a', 'b', 'c'] }],
+        },
+        steps: [{ actor: 'a', dir: 'barrier' }],
+      },
+      /exactly two/,
+    ],
+    ['a missing format', { description: 'x', steps: [] }, /"format" must be 2/],
+  ])('rejects %s', (_label, body, error) => {
+    expect(() => parseFlowFixture(write('bad', body))).toThrow(error);
+  });
+
+  it('reads v1 and v2 directories side by side', () => {
+    mkdirSync(join(dir, 'ws'));
+    mkdirSync(join(dir, 'chat'));
+    writeFileSync(
+      join(dir, 'ws', 'one.json'),
+      JSON.stringify({ description: 'v1', frames: [{ dir: 'c2s', json: { ping: { ts: '1' } } }] }),
+    );
+    writeFileSync(
+      join(dir, 'chat', 'two.json'),
+      JSON.stringify({ ...base, steps: [{ actor: 'alice', dir: 'barrier' }] }),
+    );
+    expect(loadFlowFixtures(dir).map((f) => `${f.format.toString()}:${f.name}`)).toEqual([
+      '1:one',
+      '2:two',
+    ]);
+  });
+});
+
+describe('flow matcher', () => {
+  const values = (): FlowValues => ({
+    users: new Map([['alice', 'u-a']]),
+    conversations: new Map(),
+    messages: new Map(),
+    tokens: new Map(),
+    bound: new Map(),
+  });
+
+  it('binds on first use and compares afterwards', () => {
+    const v = values();
+    expect(matchFlow({ id: '{{bind:x}}' }, { id: 'abc' }, v)).toBeNull();
+    expect(matchFlow({ id: '{{bind:x}}' }, { id: 'abc' }, v)).toBeNull();
+    expect(matchFlow({ id: '{{ref:x}}' }, { id: 'abd' }, v)).toMatch(/expected "abc"/);
+  });
+
+  it('leaves no binding behind when the match fails', () => {
+    const v = values();
+    expect(matchFlow({ a: '{{bind:x}}', b: 1 }, { a: 'kept?', b: 2 }, v)).not.toBeNull();
+    expect(v.bound.has('x')).toBe(false);
+  });
+
+  it('treats {{absent}} and unordered arrays as documented', () => {
+    const v = values();
+    expect(matchFlow({ a: '{{absent}}' }, { b: 1 }, v)).toBeNull();
+    expect(matchFlow({ a: '{{absent}}' }, { a: 0 }, v)).not.toBeNull();
+    expect(matchFlow(['{{unordered}}', '{{user:alice}}', 'b'], ['b', 'u-a'], v)).toBeNull();
+    expect(matchFlow(['{{unordered}}', 'a', 'a'], ['a', 'b'], v)).not.toBeNull();
+  });
+});
+
+describe('flow runner failures', () => {
+  it('fails when the server sends a frame the flow does not expect before a barrier', async () => {
+    const file = write('extra', {
+      ...base,
+      steps: [
+        ...hello('alice'),
+        ...hello('bob'),
+        {
+          actor: 'alice',
+          dir: 'c2s',
+          json: {
+            rid: '0190f0a1-0000-7000-8000-000000000002',
+            sendMessage: {
+              conversationId: '{{conv:c1}}',
+              clientMsgId: '0190f0a1-0000-7000-8000-000000000003',
+              body: 'x',
+            },
+          },
+        },
+        { actor: 'bob', dir: 'barrier' },
+      ],
+    });
+    await expect(runFlow(parseFlowFixture(file), referenceFlowTarget())).rejects.toThrow(
+      /before the barrier/,
+    );
+  });
+
+  it('fails on a wrong error code and on a wrong HTTP status', async () => {
+    const wrongCode = write('code', {
+      ...base,
+      steps: [
+        ...hello('alice'),
+        {
+          actor: 'alice',
+          dir: 'c2s',
+          json: {
+            rid: '0190f0a1-0000-7000-8000-000000000002',
+            markRead: { conversationId: '0190f0a1-0000-7000-8000-0000000000ff', seq: '1' },
+          },
+        },
+        { actor: 'alice', dir: 's2c', json: { id: '…', error: { code: 'ERROR_CODE_FORBIDDEN' } } },
+      ],
+    });
+    await expect(runFlow(parseFlowFixture(wrongCode), referenceFlowTarget())).rejects.toThrow(
+      /ERROR_CODE_NOT_FOUND/,
+    );
+    const wrongStatus = write('status', {
+      ...base,
+      steps: [
+        {
+          actor: 'alice',
+          dir: 'http',
+          request: { method: 'GET', path: '/api/v1/conversations/{{conv:c1}}/members' },
+          response: { status: 404 },
+        },
+      ],
+    });
+    await expect(runFlow(parseFlowFixture(wrongStatus), referenceFlowTarget())).rejects.toThrow(
+      /expected HTTP 404, got 200/,
+    );
+  });
+
+  it('rejects a c2s frame that is not a valid ClientFrame', async () => {
+    const file = write('typo', {
+      ...base,
+      steps: [{ actor: 'alice', dir: 'c2s', json: { rid: 'r', sendMesage: {} } }],
+    });
+    await expect(runFlow(parseFlowFixture(file), referenceFlowTarget())).rejects.toThrow(
+      /not a valid ClientFrame/,
+    );
+  });
+});

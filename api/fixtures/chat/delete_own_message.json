@@ -1,0 +1,325 @@
+{
+  "format": 2,
+  "description": "Owner decision pending: K5 (provisional: yes). The sender deletes its own message: Ack{id, rev}, one MessageChanged to every member with the current state (no body, deletedAt, new rev); a repeated delete acks the same rev with no event; deleting someone else's message is FORBIDDEN, an unknown message is NOT_FOUND; the change is readable over HTTP and /sync shows lastRev.",
+  "clientActor": "alice",
+  "seed": {
+    "users": [
+      "alice",
+      "bob"
+    ],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 2
+          },
+          {
+            "sender": "bob",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001201",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001202",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001203",
+        "deleteMessage": {
+          "conversationId": "{{conv:c1}}",
+          "messageId": "{{msg:c1:1}}"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000001203",
+            "id": "{{msg:c1:1}}",
+            "rev": "1",
+            "seq": "{{absent}}"
+          }
+        },
+        {
+          "id": "{{bind:ev}}",
+          "messageChanged": {
+            "message": {
+              "id": "{{msg:c1:1}}",
+              "conversationId": "{{conv:c1}}",
+              "seq": "1",
+              "rev": "1",
+              "body": "{{absent}}",
+              "metadata": "{{absent}}",
+              "deletedAt": "…"
+            },
+            "path": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "{{ref:ev}}",
+        "messageChanged": {
+          "message": {
+            "id": "{{msg:c1:1}}",
+            "conversationId": "{{conv:c1}}",
+            "seq": "1",
+            "rev": "1",
+            "body": "{{absent}}",
+            "metadata": "{{absent}}",
+            "deletedAt": "…"
+          },
+          "path": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001204",
+        "deleteMessage": {
+          "conversationId": "{{conv:c1}}",
+          "messageId": "{{msg:c1:1}}"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "ack": {
+          "rid": "0190f0a1-0000-7000-8000-100000001204",
+          "id": "{{msg:c1:1}}",
+          "rev": "1"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "barrier"
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001205",
+        "deleteMessage": {
+          "conversationId": "{{conv:c1}}",
+          "messageId": "{{msg:c1:2}}"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_FORBIDDEN",
+          "message": "…",
+          "rid": "0190f0a1-0000-7000-8000-100000001205"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001206",
+        "deleteMessage": {
+          "conversationId": "{{conv:c1}}",
+          "messageId": "{{msg:c1:1}}"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_FORBIDDEN",
+          "message": "…",
+          "rid": "0190f0a1-0000-7000-8000-100000001206"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001207",
+        "deleteMessage": {
+          "conversationId": "{{conv:c1}}",
+          "messageId": "0190f0a1-0000-7000-8000-0000000012ff"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_NOT_FOUND",
+          "message": "…",
+          "rid": "0190f0a1-0000-7000-8000-100000001207"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/changes?sinceRev=0"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "changes": [
+            {
+              "id": "{{msg:c1:1}}",
+              "seq": "1",
+              "rev": "1",
+              "body": "{{absent}}",
+              "deletedAt": "…"
+            }
+          ],
+          "rangeFromRev": "1",
+          "rangeToRev": "1",
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversations": [
+            {
+              "id": "{{conv:c1}}",
+              "lastSeq": "3",
+              "lastRev": "1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            {
+              "id": "{{msg:c1:1}}",
+              "rev": "1",
+              "body": "{{absent}}",
+              "deletedAt": "…"
+            },
+            {
+              "id": "{{msg:c1:2}}",
+              "rev": "{{absent}}",
+              "body": "seed 2",
+              "deletedAt": "{{absent}}"
+            },
+            {
+              "id": "{{msg:c1:3}}",
+              "body": "seed 3"
+            }
+          ],
+          "rangeFrom": "1",
+          "rangeTo": "3",
+          "hasMore": false
+        }
+      }
+    }
+  ]
+}
