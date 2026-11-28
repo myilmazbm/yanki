@@ -1754,8 +1754,8 @@ export const PresenceEntrySchema: GenMessage<PresenceEntry, {jsonType: PresenceE
   messageDesc(file_yanki_v1_frames, 25);
 
 /**
- * Server → subscribed connections (ephemeral): the snapshot after PresenceSubscribe, then one
- * entry per transition.
+ * Server → subscribed connections: the snapshot right after the PresenceSubscribe Ack (part of
+ * the reply, NOT ephemeral, never dropped first), then one entry per transition (ephemeral).
  *
  * @generated from message yanki.v1.PresenceUpdate
  */
@@ -1767,8 +1767,8 @@ export type PresenceUpdate = Message<"yanki.v1.PresenceUpdate"> & {
 };
 
 /**
- * Server → subscribed connections (ephemeral): the snapshot after PresenceSubscribe, then one
- * entry per transition.
+ * Server → subscribed connections: the snapshot right after the PresenceSubscribe Ack (part of
+ * the reply, NOT ephemeral, never dropped first), then one entry per transition (ephemeral).
  *
  * @generated from message yanki.v1.PresenceUpdate
  */

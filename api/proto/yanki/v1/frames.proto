@@ -333,8 +333,8 @@ message PresenceEntry {
   PresenceStatus status = 2;
 }
 
-// Server → subscribed connections (ephemeral): the snapshot after PresenceSubscribe, then one
-// entry per transition.
+// Server → subscribed connections: the snapshot right after the PresenceSubscribe Ack (part of
+// the reply, NOT ephemeral, never dropped first), then one entry per transition (ephemeral).
 message PresenceUpdate {
   repeated PresenceEntry entries = 1;
 }

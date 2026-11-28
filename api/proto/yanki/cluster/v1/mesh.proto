@@ -36,7 +36,8 @@ message MeshFrame {
     NodePresence presence = 6;
   }
 
-  // M2. Link sequence of this frame in this direction. Assigned at enqueue to every
+  // M2. Link sequence of this frame in this direction. Assigned at enqueue, only while the link
+  // is up (nothing is enqueued for a peer whose link is down), to every
   // non-ephemeral Publish and to every NodePresence, per (sender incarnation, receiving peer),
   // starting at 1 and increasing by exactly 1; it continues across reconnections of the same
   // incarnation. Ephemeral publishes and control frames carry 0 and consume no number, so
@@ -60,9 +61,11 @@ message NodeHello {
   // M2. UUIDv7 chosen at process start. A new incarnation resets link_seq and the presence
   // entries of the old one.
   string incarnation = 6;
-  // M2. Last link_seq this incarnation enqueued for the receiving peer (0 if none). The
-  // receiver compares it with the last link_seq it received; equal means nothing was lost
-  // while the link was down.
+  // M2. Last link_seq this incarnation enqueued for the receiving peer (0 if none).
+  // Diagnostic only (logged): nothing is enqueued or numbered for a peer while its link is
+  // down and a link's queue is discarded when it drops, so equality proves nothing about
+  // events published while the link was down. A link re-established after an uncontrolled
+  // drop always triggers catch-up from the drop time minus the margin, whatever this says.
   uint64 last_link_seq = 7;
 }
 
