@@ -326,13 +326,14 @@ export class ReferenceServer {
     userId: string,
     role: Role,
     visibleFromSeq: number,
+    lastReadSeq = visibleFromSeq - 1,
   ): void {
     this.joinCounter += 1;
     conversation.members.set(userId, {
       userId,
       role,
       visibleFromSeq,
-      lastReadSeq: visibleFromSeq - 1,
+      lastReadSeq,
       joinOrder: this.joinCounter,
     });
   }
@@ -1343,7 +1344,13 @@ export class ReferenceServer {
     }
     if (added.length > 0) {
       for (const id of added)
-        this.addMember(conversation, id, 'member', includeHistory ? 1 : conversation.lastSeq + 1);
+        this.addMember(
+          conversation,
+          id,
+          'member',
+          includeHistory ? 1 : conversation.lastSeq + 1,
+          conversation.lastSeq,
+        );
       conversation.membersRev += 1;
       this.publishMembership(conversation, added, []);
     }

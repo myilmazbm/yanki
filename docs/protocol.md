@@ -436,8 +436,8 @@ Sahip kararı bekliyor: K7 (geçici yanıt: gruba eklenen üye, ekleyen geçmiş
 kanallarda tüm geçmiş; çıkarılan üye hiçbir şey okuyamaz).
 
 - Her üyelik bir görünürlük sınırı taşır: `visibleFromSeq`. Eklemede `includeHistory = false` (varsayılan) ise
-  `visibleFromSeq = lastSeq + 1`, `true` ise 1; oluşturmadaki ilk üyeler ve kanal üyeleri 1. Eklenen üyenin `lastReadSeq`'i
-  `visibleFromSeq − 1` ile başlar (görmediği mesaj okunmamış sayılmaz).
+  `visibleFromSeq = lastSeq + 1`, `true` ise 1; oluşturmadaki ilk üyeler ve kanal üyeleri 1. Eklenen üyenin `lastReadSeq`'i eklendiği andaki
+  `lastSeq` ile başlar (iki durumda da; geçmişi dahil edilen üye o geçmişi okunmamış görmez).
 - Geçmiş, değişiklikler, oynatma, sıralayıcı doldurma, yakalama ve canlı teslim `seq < visibleFromSeq` olan mesajları o üyeye hiç
   vermez; o mesajların değişiklikleri (`rev`) de verilmez. Bu `seq` ve `rev` değerleri o üyenin su işareti için delik değildir
   (yetkili okumaların aralığı onları kapsar).
