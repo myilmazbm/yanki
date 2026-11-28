@@ -1,0 +1,30 @@
+{
+  "name": "@yanki/chat-probe",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Lab tool (m2-e2e): drives the real @yanki/core against real nodes with two users, sends N messages, kills nodes and checks every seq arrived exactly once. Not a product.",
+  "bin": {
+    "yanki-chat-probe": "./dist/chat-probe.mjs"
+  },
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/chat-probe.mjs --log-level=warning",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@yanki/core": "workspace:*",
+    "@yanki/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "@yanki/config": "workspace:*",
+    "@yanki/test-utils": "workspace:*",
+    "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11"
+  }
+}
