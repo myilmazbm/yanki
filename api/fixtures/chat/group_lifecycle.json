@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "description": "Owner decisions pending: K7 and K9 (provisional: any member adds anyone, the group has an upper bound, only the owner removes others, a member added without history sees messages from the moment of adding). Create a group (creator is owner), add a member (MembershipChanged to every member and the added user), the cap answers 422 and adds nobody, a non-owner cannot remove others (403), adding an existing member changes nothing, the owner leaves and ownership passes to the earliest member, a removed user can no longer send or see the group, a member leaves.",
+  "description": "Owner decisions pending: K7 and K9 (provisional: any member adds anyone, the group has an upper bound, only the owner removes others, a member added without history sees messages from the moment of adding). Create a group with a client-chosen requestId (creator is owner), a retry with the same requestId returns the same group (200, the retry's body ignored, no MembershipChanged, T10) and a request without requestId is 400, add a member (MembershipChanged to every member and the added user), the cap answers 422 and adds nobody, a non-owner cannot remove others (403), adding an existing member changes nothing, the owner leaves and ownership passes to the earliest member, a removed user can no longer send or see the group, a member leaves.",
   "limits": {
     "maxGroupMembers": 3
   },
@@ -99,6 +99,7 @@
         "method": "POST",
         "path": "/api/v1/conversations/group",
         "json": {
+          "requestId": "0190f0a1-0000-7000-8000-300000001501",
           "memberUserIds": [
             "{{user:bob}}",
             "{{user:alice}}"
@@ -152,6 +153,69 @@
           ]
         }
       }
+    },
+    {
+      "actor": "carol",
+      "dir": "barrier"
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/group",
+        "json": {
+          "requestId": "0190f0a1-0000-7000-8000-300000001501",
+          "memberUserIds": [
+            "{{user:carol}}"
+          ],
+          "title": "Baska"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversation": {
+            "id": "{{ref:g}}",
+            "type": "group",
+            "title": "Proje",
+            "role": "owner",
+            "membersRev": "1",
+            "lastSeq": "0",
+            "visibleFromSeq": "1"
+          }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/group",
+        "json": {
+          "memberUserIds": [
+            "{{user:bob}}"
+          ],
+          "title": "Proje"
+        }
+      },
+      "response": {
+        "status": 400,
+        "json": {
+          "title": "…",
+          "status": 400,
+          "code": "bad_request"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "barrier"
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
     },
     {
       "actor": "carol",

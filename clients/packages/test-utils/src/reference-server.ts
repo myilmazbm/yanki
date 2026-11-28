@@ -20,7 +20,7 @@ export interface ReferenceLimits {
   userSendBurst: number;
   userSendPerSecond: number;
   replayLiveBufferCapacity: number;
-  /** 0 = not enforced (the protocol value is a placeholder until the schema spike). */
+  /** UTF-16 code units; 0 = not enforced. Owner decision pending: K10. */
   maxBodyLength: number;
   maxMetadataBytes: number;
   maxFocus: number;
@@ -36,7 +36,7 @@ export const DEFAULT_REFERENCE_LIMITS: Readonly<ReferenceLimits> = {
   userSendBurst: Number.POSITIVE_INFINITY,
   userSendPerSecond: Number.POSITIVE_INFINITY,
   replayLiveBufferCapacity: 128,
-  maxBodyLength: 0,
+  maxBodyLength: 4000,
   maxMetadataBytes: 4096,
   maxFocus: 5,
   maxPresenceSubscriptions: 200,
@@ -233,6 +233,8 @@ export class ReferenceServer {
   private readonly sessions = new Map<string, Session>(); // token → session
   private readonly conversations = new Map<string, RefConversation>();
   private readonly dmIndex = new Map<string, string>();
+  /** `${creatorId}|${requestId}` → group id (POST /conversations/group idempotency, T10). */
+  private readonly groupByRequestId = new Map<string, string>();
   private readonly byClientMsgId = new Map<string, RefMessage>();
   private readonly connections = new Map<number, RefConnection>();
   private readonly buckets = new Map<string, { tokens: number; at: number }>();
@@ -1384,12 +1386,21 @@ export class ReferenceServer {
     body: unknown,
     ok: (status: number, json: unknown) => ReferenceHttpResponse,
   ): ReferenceHttpResponse {
-    // Order: body format → title limit → (rate) → cap by list length → user lookup.
+    // Order: body format → retry of a known requestId → title limit → (rate) → cap by list
+    // length → user lookup.
     const request = this.requireBodyObject(body);
+    const requestId = this.requireUuid(request.requestId, 'requestId');
     const listed = this.parseUserIds(request.memberUserIds ?? []);
     const title = request.title;
     if (title !== undefined && (typeof title !== 'string' || title === '')) {
       throw new RequestError('ERROR_CODE_INVALID_FRAME', 'title must be a non-empty string.');
+    }
+    const requestKey = `${userId}|${requestId}`;
+    const existing = this.groupByRequestId.get(requestKey);
+    if (existing !== undefined) {
+      // The first request wins; a retry by a creator who is no longer a member is a non-member.
+      const { conversation } = this.memberConversation(userId, existing);
+      return ok(200, { conversation: this.syncRow(conversation, userId) });
     }
     if (typeof title === 'string' && codePointLength(title) > MAX_GROUP_TITLE_LENGTH)
       throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'title is too long.');
@@ -1398,6 +1409,7 @@ export class ReferenceServer {
       throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'Too many members.');
     this.requireKnownUsers(listed);
     const conversation = this.createConversation('group', title);
+    this.groupByRequestId.set(requestKey, conversation.id);
     for (const member of members)
       this.addMember(conversation, member, member === userId ? 'owner' : 'member', 1);
     conversation.membersRev = 1;

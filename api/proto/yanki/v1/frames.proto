@@ -120,8 +120,8 @@ message Welcome {
 
 // M2. Static request limits of the node. A value of 0 means "not announced".
 message ServerLimits {
-  // Body length limit of SendMessage. Placeholder: the unit and the value are written by the
-  // lead after the schema spike (docs/protocol.md "Sınırlar").
+  // Body length limit of SendMessage in UTF-16 code units; 4000 by default.
+  // Owner decision pending: K10 (docs/protocol.md "Sınırlar ve hız").
   uint32 max_body_length = 1;
   // UTF-8 bytes of SendMessage.metadata.
   uint32 max_metadata_bytes = 2;

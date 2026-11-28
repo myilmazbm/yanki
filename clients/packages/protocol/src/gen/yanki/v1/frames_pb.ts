@@ -655,8 +655,8 @@ export const WelcomeSchema: GenMessage<Welcome, {jsonType: WelcomeJson}> = /*@__
  */
 export type ServerLimits = Message<"yanki.v1.ServerLimits"> & {
   /**
-   * Body length limit of SendMessage. Placeholder: the unit and the value are written by the
-   * lead after the schema spike (docs/protocol.md "Sınırlar").
+   * Body length limit of SendMessage in UTF-16 code units; 4000 by default.
+   * Owner decision pending: K10 (docs/protocol.md "Sınırlar ve hız").
    *
    * @generated from field: uint32 max_body_length = 1;
    */
@@ -698,8 +698,8 @@ export type ServerLimits = Message<"yanki.v1.ServerLimits"> & {
  */
 export type ServerLimitsJson = {
   /**
-   * Body length limit of SendMessage. Placeholder: the unit and the value are written by the
-   * lead after the schema spike (docs/protocol.md "Sınırlar").
+   * Body length limit of SendMessage in UTF-16 code units; 4000 by default.
+   * Owner decision pending: K10 (docs/protocol.md "Sınırlar ve hız").
    *
    * @generated from field: uint32 max_body_length = 1;
    */

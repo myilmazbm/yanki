@@ -65,7 +65,9 @@ message NodeHello {
   // Diagnostic only (logged): nothing is enqueued or numbered for a peer while its link is
   // down and a link's queue is discarded when it drops, so equality proves nothing about
   // events published while the link was down. A link re-established after an uncontrolled
-  // drop always triggers catch-up from the drop time minus the margin, whatever this says.
+  // drop always triggers catch-up, whatever this says. Every catch-up window starts at the
+  // receiver's own time of the last in-order numbered frame it received from that incarnation,
+  // minus the margin (docs/protocol.md "Mesh (M2)").
   uint64 last_link_seq = 7;
 }
 

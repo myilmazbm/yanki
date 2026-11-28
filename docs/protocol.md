@@ -124,7 +124,10 @@ sonra **1 sn** içinde o oturumun hiçbir düğümde açık bağlantısı kalmaz
 - Kopuş sonrası üstel geri çekilme: 0,5 s başlangıç, ×2, azami 30 s, ±%20 jitter. `Reconnect{delayMs}` `open` durumunda alındıysa ilk deneme `[0, delayMs]` aralığında rastgele gecikir.
   M2'nin uç listesi ve kontrolsüz kopmadan sonraki ilk deneme kuralı: "Uç listesi ve ilk deneme".
 - Yeniden `Hello` gönderilirken `since` ve `sinceRev` haritaları istemcinin **bitişik su işaretlerini** taşır (ikisinin
-  anahtar birleşimi en çok 50 konuşma). Anlamları ve sunucunun oynatması: "Resume (M2)".
+  anahtar birleşimi en çok 50 konuşma). 50'den fazla konuşması olan istemci iki haritaya da aynı 50 konuşmayı koyar: yerelde
+  en son mesaj almış olanlar (son alınan mesajın yerel alınma anı azalan; hiç mesaj almamış konuşmalar en sonda; eşitlikte kanonik kimlik dizgesi küçük olan önce).
+  Kalan konuşmalar oynatılmaz; onları yeniden bağlanmadan sonraki `/sync` uzlaşması getirir. Anlamları ve sunucunun oynatması:
+  "Resume (M2)".
 - Sunucu boşluğu dolduramazsa `ResyncRequired` gönderir; istemci `GET /api/v1/sync` çağırır ve listelenen konuşmaları
   (`full: true` ise bildiği her konuşmayı) HTTP ile doldurur. M2'de `ResyncRequired` mümkün olan her yerde konuşma
   kapsamlıdır (`conversationIds`); `full: true` yalnız konuşma kapsamı olmayan durumlarda gelir.
@@ -197,7 +200,9 @@ Kurallar (istemci):
    Aralık yalnız görünürlük sınırı yüzünden `W + 1`'in üstünden başlıyorsa (HTTP'de `rangeFrom = visibleFromSeq`) da uygulanır
    ve önce kural 3 işler (`V = rangeFrom`). `ReplayComplete.throughSeq` her zaman uygulanır (`W := max(W, throughSeq)`):
    oynatma `max(since, V − 1)`'den başlar; `W`'nin üstünden başladıysa bunun tek nedeni görünürlük sınırıdır, aradaki `seq`'ler
-   görünmezdir ve delik değildir.
+   görünmezdir ve delik değildir. Her yetkili okuma kapsadığı aralığı bildirir: HTTP sayfaları iki ucunu da
+   (`rangeFrom`/`rangeTo`, `rangeFromRev`/`rangeToRev`), `ReplayComplete` yalnız üst ucunu; oynatmanın alt ucu istemcinin kendi
+   Hello değeridir (`since[C]`, `sinceRev[C]`).
 3. `/sync`'teki `visibleFromSeq` (görünürlük sınırı) altındaki `seq`'ler hiçbir zaman delik değildir: `H := max(H, visibleFromSeq − 1)`
    ve ardından `W := max(W, H)` (ör. çevrimdışıyken çıkarılıp geçmişsiz yeniden eklenen üye; `H > W` durumu oluşmaz).
 4. Bir delik 1 sn içinde canlı yoldan ya da oynatmadan kapanmazsa istemci onu HTTP ile doldurur (seq için `afterSeq`, rev için
@@ -291,8 +296,8 @@ mesaj zaten silinmiş: `Ack{id, rev}` mevcut `rev` ile, yeni `rev` ve olay **yok
 - `MessageAppended{message, path}`: `message` mesajın **güncel** hâlidir (canlı yolda yeni mesaj, `rev = 0`; oynatmada silinmiş
   bir mesaj `rev > 0` ve `deletedAt` ile gelebilir). İstemci mesajı `id` ile ekler ya da günceller ve `seq` su işaretini işler.
 - `MessageChanged{message, path}`: güncel hâl ve yeni `rev`. İstemci onu aşağıdaki `rev` kuralıyla uygular ve `rev` su işaretini
-  işler. Elinde olmayan (tarihçedeki) bir mesajın değişikliği de **saklanır** (en azından mesaj kimliği ve `rev`'i; çerçeve
-  güncel hâlin tamamını taşır).
+  işler. Elinde olmayan (tarihçedeki) bir mesajın değişikliği de **saklanır**: istemci çerçevenin taşıdığı güncel hâlin tamamını
+  (mesajın bütün alanları ve `rev`) depoya yazar; mesaj sonradan geçmiş sayfasıyla gelirse `rev` kuralı uygulanır.
 - **`rev` kuralı** (her kaynak için aynı): istemci her mesaj kimliği için gördüğü en yüksek `rev`'i tutar, mesajı tutsun ya da
   tutmasın. Mesaj durumunu hangi kaynaktan gelirse gelsin (`MessageAppended`, `MessageChanged`, geçmiş sayfası, değişiklik
   sayfası, `DeleteMessage`'ın `Ack{id, rev}`'i) yalnız taşıdığı `rev` saklanan `rev`'den küçük değilse uygular; küçükse durum
@@ -422,7 +427,7 @@ bağlantıyı değil isteği reddeder; bağlantı hiçbir sınır yüzünden kap
 
 | Ad | Varsayılan | Kapsam |
 |---|---|---|
-| `maxBodyLength` | **YER TUTUCU** — değer ve birimi (UTF-16 kod birimi, Unicode kod noktası ya da UTF-8 bayt) `m2-schema-spike` kararından sonra lider tarafından tek commit'le yazılır | `SendMessage.body` |
+| `maxBodyLength` | 4.000 UTF-16 kod birimi (Sahip kararı bekliyor: K10; saklama `nvarchar(4000)`, `docs/m2-measurements.md`) | `SendMessage.body` |
 | `maxMetadataBytes` | 4.096 | `SendMessage.metadata`, UTF-8 bayt |
 | `maxFocus` | 5 | `Focus.conversationIds` |
 | `maxPresenceSubscriptions` | 200 (kullanıcı başına düğümde toplam 1.000) | `PresenceSubscribe.userIds` |
@@ -439,7 +444,7 @@ düğümdeki bağlantıları ayrı bütçe kullanır; bu bilinçli bir sınırd�
 | Konuşma başına gönderim | Yalnız üyelik denetimi geçtikten sonra denetlenir ve harcanır (gönderim adım 5, silme, tekrarın yeniden yayını). Büyük konuşmalarda (ör. ≥ 100 üye) konuşmaya giden gönderimlerin toplamı; üye sayısıyla ters orantılı (ör. `250.000 / üye sayısı` mesaj/sn). Tek bir izinli gönderen binlerce alıcının kuyruğunu dolduramaz. §1.3'ün 1k üyeli kanalda 200 msg/s'si bu bütçenin altında kalmalıdır. |
 | Bağlantı başına istek kuyruğu | Sıradaki yanıt bekleyen istekler (ör. 8) |
 | Kullanıcı başına `MarkRead`, `Focus`, `PresenceSubscribe` | Her biri için ayrı kova |
-| Kullanıcı başına konuşma oluşturma ve üye ekleme (HTTP) | K9: ör. dakikada 10 oluşturma, 60 ekleme. Oluşturma kovası grup oluşturmayı ve **yeni** DM oluşturmayı (`201`) kapsar; var olan DM'yi döndüren `200` kovadan düşmez |
+| Kullanıcı başına konuşma oluşturma ve üye ekleme (HTTP) | K9: ör. dakikada 10 oluşturma, 60 ekleme. Oluşturma kovası **yeni** grup ve **yeni** DM oluşturmayı (`201`) kapsar; var olan DM'yi ya da aynı `requestId`'nin grubunu döndüren `200` kovadan düşmez |
 | Kullanıcı başına oynatmalı Hello | "Resume (M2)", "Kullanıcı başına oynatma bütçesi" (ör. dakikada 10) |
 
 **Çıkış kuyruğu taşması** mümkün olan yerde konuşma kapsamlıdır: kalıcı bir C olayı kuyruğa sığmazsa sunucu kuyruktaki C
@@ -557,12 +562,20 @@ yoksa ya da etkin değilse → `404 not_found`; DM zaten varsa → `200` (hız k
 
 ### `POST /api/v1/conversations/group`
 
-Gövde `{"memberUserIds": ["…"], "title": "…"}` (`title` isteğe bağlı). Oluşturan her zaman üye ve sahiptir (listede olsa da
-olmasa da); yinelenenler bir kez sayılır. Yanıt `201 {"conversation": <sync satırı>}` ve `MembershipChanged{membersRev: 1}`.
-Grup oluşturma idempotent değildir (açık soru, raporda).
+Gövde `{"requestId": "…", "memberUserIds": ["…"], "title": "…"}` (`title` isteğe bağlı). Oluşturan her zaman üye ve sahiptir
+(listede olsa da olmasa da); yinelenenler bir kez sayılır. Yanıt `201 {"conversation": <sync satırı>}` ve
+`MembershipChanged{membersRev: 1}`.
 
-Sıra (ilk başarısız adımın yanıtı döner): gövde biçimi (nesne değil, liste dizi değil, listede biçimce geçersiz kimlik, `title`
-dizge değil ya da boş) → `400 bad_request`; `title` grup başlığı sınırını (200 Unicode kod noktası; anahtar adı
+**İdempotentlik** (T10). `requestId` istemcinin seçtiği bir UUID'dir (zorunlu; UUIDv7 önerilir), bir oluşturma isteği için bir
+kez üretilir ve her denemede aynıdır (`clientMsgId` gibi). Anahtar `(oluşturan, requestId)`'dir ve grup var oldukça saklanır;
+başka kullanıcının aynı `requestId`'si ayrı bir anahtardır. Aynı anahtarla gelen tekrar, ilk isteğin oluşturduğu grubu döndürür:
+`200 {"conversation": <sync satırı>}` (güncel hâliyle), `MembershipChanged` ve `membersRev` artışı yok, oluşturma kovasından düşmez;
+tekrarın `memberUserIds`/`title`'ı yok sayılır, ilk istek kazanır. Oluşturan o grubun artık üyesi değilse (ayrıldı ya da çıkarıldı) tekrar `404 not_found` alır
+("Üye olmayana yanıt"). Aynı anahtarla eşzamanlı iki istek tek grup oluşturur; ikisi de aynı grubu alır.
+
+Sıra (ilk başarısız adımın yanıtı döner): gövde biçimi (nesne değil, `requestId` yok ya da biçimce geçersiz, liste dizi değil,
+listede biçimce geçersiz kimlik, `title` dizge değil ya da boş) → `400 bad_request`; anahtar zaten varsa → yukarıdaki `200` ya da
+`404`; `title` grup başlığı sınırını (200 Unicode kod noktası; anahtar adı
 `m2-contracts-seams`'in) aşarsa → `422 limit_exceeded`; oluşturma kovası boşsa → `429`; yinelenenler ve oluşturan çıkarıldıktan
 sonra `1 + liste uzunluğu` grup üst sınırını aşarsa → `422 limit_exceeded` (bu denetim hiçbir kullanıcı aranmadan, yalnız listenin
 uzunluğuyla yapılır); bilinmeyen ya da etkin olmayan kullanıcı → `404 not_found`; oluşturma.
@@ -607,14 +620,15 @@ kazanır.
 
 ## Uç listesi ve ilk deneme
 
-- İstemci bir **uç listesi** alır (bir ya da daha çok tam WS URL'i; yapılandırmadan). İlk bağlantı listeden düzgün rastgele
+M2'de uç listesi istemcinin yapılandırmasından gelir; sunucu uç listesi duyurmaz.
+
+- İstemci bir **uç listesi** alır (bir ya da daha çok tam WS URL'i). İlk bağlantı listeden düzgün rastgele
   seçilen bir uçla başlar; her yeniden bağlanma denemesi listedeki **sonraki** uca gider (sırayla, sona gelince başa). Tek uçlu
   listede bu bir şey değiştirmez.
 - **Kontrolsüz kopma** (kurulu bir bağlantının `Reconnect` çerçevesi olmadan kapanması: 1006, pong zaman aşımı, 1001/1011
   çerçevesiz, vb.) sonrasındaki **ilk** deneme sonraki uca, `[0, 2.000 ms]` düzgün dağılımlı gecikmeyle gider; sonraki denemeler
   olağan üstel geri çekilmeyi izler. `Reconnect{draining}` sonrası deneme `[0, delayMs]` gecikmeyle sonraki uca gider. 1013 olağan
   geri çekilmeyle sonraki uca gider.
-- Sunucu uç listesi duyurmaz (M2); liste istemcinin yapılandırmasıdır.
 
 ## Outbox kuralları (T11)
 
@@ -639,8 +653,13 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   kuyruğa konan çerçeveye verilir: bağlantı kapalıyken o peer için hiçbir şey kuyruğa konmaz ve numaralanmaz, bağlantı düşünce
   kuyruğunda kalan çerçeveler atılır (yeniden kurulmada tekrar gönderilmez). Boşluk, kontrolsüz kopma, yeniden kurulma ve
   "`cluster_nodes`'ta canlı ama erişilemeyen peer" sunucu tarafı yakalamayı (T3 i) tetikler. `NodeBye` ile biten bağlantı
-  tetiklemez. Kontrolsüz kopmadan sonra yeniden kurulma, `NodeHello.lastLinkSeq` ne olursa olsun **her zaman** kopma anından
-  (eksi pay) başlayan yakalamayı tetikler; `lastLinkSeq` yalnız tanı içindir (loglanır), kayıp kararı ona dayanmaz.
+  tetiklemez. Kontrolsüz kopmadan sonra yeniden kurulma, `NodeHello.lastLinkSeq` ne olursa olsun **her zaman** yakalamayı
+  tetikler; `lastLinkSeq` yalnız tanı içindir (loglanır), kayıp kararı ona dayanmaz.
+- **Yakalama penceresinin alt sınırı** (her tetikleyicide aynı): alıcı düğümün o peer'den son çerçeveyi aldığı an (alıcının
+  kendi saati), eksi pay. "Son çerçeve", o enkarnasyondan sırası bozulmadan (`link_seq` = önceki + 1) alınan son numaralı
+  çerçevedir (boşlukta, boşluğu açığa çıkaran çerçeve değil, ondan önceki bitişik son çerçeve); efemer ve denetim çerçeveleri
+  (Heartbeat dahil) sınırı ilerletmez. Kopma anı ya da gönderenin saati kullanılmaz: alıcının en son neyi aldığını
+  yalnız alıcı bilir.
 - Peer başına gönderim kuyruğu sınırlıdır: yavaş peer göndereni bekletmez; kuyruk taşarsa bağlantı düşürülür (T3 i işler). Efemer
   çerçeveler dolulukta önce düşer.
 - `Heartbeat`/`HeartbeatAck` saat kaymasını ölçer; yakalama penceresinin payı ölçülen kaymadan büyük tutulur (T3 i).

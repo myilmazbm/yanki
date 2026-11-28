@@ -26,7 +26,8 @@ sayılar `docs/m2-measurements.md`'ye yazılır. Tanımlar burada bir kez yazıl
 
 ## Teslim yolu
 
-Her teslim yoluna göre sayılır. Yol, istemcinin gördüğünden belirlenir:
+Her teslim yoluna göre sayılır. Yol, istemcinin gördüğünden belirlenir: olay çerçevesindeki isteğe bağlı `path` alanı
+(`DeliveryPath`) canlı yolda yoktur, diğer yollarda yolu adlandırır (`docs/protocol.md` "Abonelik ve teslim").
 
 | Yol | Nasıl tanınır |
 |---|---|
@@ -71,9 +72,15 @@ Aynı `(conversationId, seq)` birden çok yoldan gelirse **ilk** geliş sayılı
 üyeler (K7), konuşmaya o anda üye olanlar. Rapor, ölen düğümün son saniyede commit ettiği mesajların hangi yoldan ulaştığını
 ayrıca gösterir.
 
-**Pencere dışı canlılık**: öldürme pencereleri dışında hayatta kalan düğümler arasındaki teslimlerde yakalama ya da HTTP
-doldurma sayısı sıfırdan büyükse koşu başarısızdır. Sıralayıcı doldurma (`GAP_FILL`) ayrı raporlanır ve başarısızlık sayılmaz
-(açık soru: lider kararı).
+**10 sn sınırının kapsamı**: sınır (a) hayatta kalan düğümlere bağlı alıcıları, bütün konuşmalarında, ve (b) yeniden bağlanan
+istemcileri yalnız yeniden bağlandıkları Hello'nun resume kümesindeki (`since ∪ sinceRev`) konuşmalarda kapsar. Yeniden bağlanan
+istemcinin resume kümesi dışındaki konuşmaları 10 sn sınırına değil, yeniden bağlanmadan sonraki `/sync` uzlaşmasının sınırına
+(≤ 15 sn, yukarıdaki tablo) tabidir; bu konuşmaların teslimi ayrı raporlanır.
+
+**Pencere dışı canlılık**: öldürme pencereleri dışında hayatta kalan düğümler arasındaki teslimler canlı yoldandır. Bu aralıklarda
+koşu şu durumlardan biri olursa başarısızdır: yakalama (`CATCH_UP`) sayısı sıfırdan büyük; HTTP doldurma sayısı sıfırdan büyük;
+düğümün SQL'den boşluk doldurması (`GAP_FILL`, T2) bu aralıklardaki teslimlerin on binde birini (%0,01) aşıyor. Oran, aynı
+aralıklardaki `GAP_FILL` teslimlerinin bütün teslimlere (her yol, ilk gelişler) bölümüdür.
 
 **Kayıp ölçütü** (§1.3): SQL'deki `(conversation_id, seq, id)` kümesi, her alıcının üyesi olduğu konuşmalar için alıcının
 durumuyla `id` üzerinden karşılaştırılır; eksik ve çift ayrı sayılır, ikisi de 0 olmalıdır.
