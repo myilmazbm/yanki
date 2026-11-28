@@ -60,6 +60,9 @@ public static class RealtimeServiceCollectionExtensions
                 static o => o.ReplayMaxFramesPerConversation <= o.ReplayMaxFramesPerHello,
                 "Yanki:Realtime:ReplayMaxFramesPerConversation must not exceed Yanki:Realtime:ReplayMaxFramesPerHello.")
             .Validate(
+                static o => o.ReplayPageSize >= o.ReplayMaxFramesPerConversation,
+                "Yanki:Realtime:ReplayPageSize must be at least Yanki:Realtime:ReplayMaxFramesPerConversation (T8 round-trip budget).")
+            .Validate(
                 static o => o.MaxPresenceSubscriptions <= o.MaxPresenceSubscriptionsPerUser,
                 "Yanki:Realtime:MaxPresenceSubscriptions must not exceed Yanki:Realtime:MaxPresenceSubscriptionsPerUser.")
             .ValidateOnStart();

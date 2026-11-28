@@ -10,7 +10,9 @@ namespace Yanki.Realtime.Hub.Inbound;
 /// <summary>
 /// The inbound pipeline (m2-hub-inbound fills it). Wave-0 skeleton: the v1 behaviour of the read loop,
 /// moved behind <see cref="IInboundFrameHandler"/> unchanged: no handshake limit, <c>Welcome</c> without
-/// limits and without resume, every M2 body answered as unknown.
+/// limits and without resume, every M2 body answered as unknown. It does not call
+/// <see cref="IHubDelivery.ActivateLive"/> yet because wave 0 registers no delivery; m2-hub-inbound adds
+/// that call right after <c>Welcome</c> is queued (see <see cref="IInboundFrameHandler.OnAuthenticatedAsync"/>).
 /// </summary>
 internal sealed class InboundFrameHandler(
     IOptions<RealtimeOptions> options,

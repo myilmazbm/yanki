@@ -6,8 +6,9 @@ namespace Yanki.Core.Conversations;
 /// A committed domain event (plan T14). The business rules (m2-chat) hand every event to
 /// <see cref="IChatEventSink"/> after the transaction that produced it has committed; the hub
 /// (m2-hub-delivery) encodes it once, delivers it to local connections and publishes it to the mesh.
-/// Events from HTTP requests take the same path. Core does not know the wire format: the mapping to
-/// <c>yanki.v1.ServerFrame</c> is the hub's, and each event names the frame it becomes.
+/// Events from HTTP requests take the same path. Core does not know the wire format: the one mapping to
+/// <c>yanki.v1.ServerFrame</c> is the frozen <c>Yanki.Realtime.Contracts.ChatFrames</c>, used by live
+/// delivery and the replay alike, and each event names the frame it becomes.
 /// </summary>
 /// <param name="ConversationId">The conversation the event belongs to.</param>
 public abstract record ChatEvent(Guid ConversationId);
@@ -97,8 +98,11 @@ public sealed record ReadAdvancedEvent(Guid ConversationId, Guid UserId, long La
 /// <list type="bullet">
 /// <item>Call only after the producing transaction committed, once per event, in commit order per
 /// conversation where the caller knows it.</item>
-/// <item>The call accepts the event for delivery and returns; it does not wait for sockets or peers. It may
-/// wait for a member-cache reload the event needs (T4), so the caller must not hold locks across it.</item>
+/// <item>The call only enqueues: it never awaits I/O (no socket, no peer, no SQL) and in practice completes
+/// synchronously, so it adds nothing to the send→ack hot path. A member-cache reload the event needs (T4:
+/// its <c>MembersRev</c> is newer than the cached copy, or the entry is missing or expired) happens on the
+/// delivery side after the call returned; delivery holds the conversation's later events behind it, so
+/// per-conversation commit order is kept. The caller must still not hold locks across the call.</item>
 /// <item>It never throws for a delivery problem (the recovery paths T2/T3 repair a lost live event); it
 /// throws only <see cref="OperationCanceledException"/> when its cancellation token is cancelled.</item>
 /// <item>A send's <c>Ack</c> does not wait for this call to finish being delivered: the protocol gives no

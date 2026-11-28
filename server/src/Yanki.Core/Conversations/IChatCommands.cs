@@ -12,7 +12,8 @@ namespace Yanki.Core.Conversations;
 /// <c>MaxMetadataBytes</c>, the encoded event within <c>MaxFrameBytes</c>) and the per-user budget and
 /// request queue (<c>RATE_LIMITED</c>). The use case does everything after that: duplicate, conflict,
 /// membership, the per-conversation budget, the write, and publishing the events to
-/// <see cref="IChatEventSink"/> before it returns.</para>
+/// <see cref="IChatEventSink"/> before it returns. Publishing only enqueues (see <see cref="IChatEventSink"/>),
+/// so the outcome never waits for a delivery-side member-cache reload or any other delivery I/O.</para>
 /// <para>Transient backend failures surface as <c>Yanki.Core.Data.DataUnavailableException</c> (the caller
 /// answers <c>UNAVAILABLE</c>); any other exception is a bug (<c>INTERNAL</c>). Outcomes are never
 /// exceptions.</para>

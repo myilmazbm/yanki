@@ -4,9 +4,17 @@ namespace Yanki.Realtime.Contracts;
 
 /// <summary>
 /// What the inbound pipeline asks of local delivery (m2-hub-delivery implements; m2-hub-inbound calls):
-/// focus state, typing fan-out and the replay gate. Singleton, thread-safe, never blocks except where a
-/// method says so.
+/// the start of live delivery with the replay gate, focus state and typing fan-out. Singleton, thread-safe,
+/// never blocks except where a method says so.
 /// </summary>
+/// <remarks>
+/// When a connection receives live events: only after <see cref="ActivateLive"/> was called for it.
+/// Being attached to the connection registry (indexed by session and user for the connection budget and
+/// session revocation) does not make a connection a delivery target. Before activation delivery queues
+/// nothing shared on it: no chat event, mesh event, typing, presence transition or membership hint. This
+/// keeps <c>Welcome</c> the first frame on the wire and the gate closed before the first live event of a
+/// replayed conversation can reach the connection (docs/protocol.md "Resume (M2)").
+/// </remarks>
 public interface IHubDelivery
 {
     /// <summary>
@@ -31,13 +39,26 @@ public interface IHubDelivery
     void PublishTyping(IRealtimeConnection connection, Guid conversationId);
 
     /// <summary>
-    /// Opens the resume gate of a connection for the conversations its replay will read (T8; docs/protocol.md
-    /// "Kapı ve tampon"). From now until <see cref="IReplayGate.Complete"/> or <see cref="IReplayGate.Abandon"/>
-    /// for a conversation, its live message events (<c>MessageAppended</c>, <c>MessageChanged</c>) for this
-    /// connection wait in a buffer shared by the gate's conversations (<c>ReplayLiveBufferCapacity</c>);
-    /// typing, read and membership hints pass. One gate per connection at a time.
+    /// Makes the connection a target of live delivery and, atomically with that, closes the resume gate
+    /// (T8; docs/protocol.md "Kapı ve tampon") for <paramref name="gatedConversationIds"/>. Called by the
+    /// inbound pipeline exactly once per connection, inside <c>IInboundFrameHandler.OnAuthenticatedAsync</c>,
+    /// after <c>Welcome</c> is queued and before the replay's plan read. The caller passes the canonical
+    /// keys of <c>Hello.since ∪ Hello.sinceRev</c> that the replay will plan, or an empty set when nothing
+    /// is replayed (no <c>since</c>/<c>sinceRev</c>, or the per-user replay budget is empty).
     /// </summary>
-    IReplayGate OpenReplayGate(IRealtimeConnection connection, IReadOnlyCollection<Guid> conversationIds);
+    /// <remarks>
+    /// <para>From this call until <see cref="IReplayGate.Complete"/> or <see cref="IReplayGate.Abandon"/> for a
+    /// gated conversation, its live message events (<c>MessageAppended</c>, <c>MessageChanged</c>) for this
+    /// connection wait in a buffer shared by the gated conversations (<c>ReplayLiveBufferCapacity</c>);
+    /// typing, read and membership hints pass, and conversations outside the set are delivered at once.</para>
+    /// <para>The plan read decides each gated conversation: a replayed one, or one with nothing to replay,
+    /// ends with <c>Complete(C, throughSeq, throughRev)</c> (the bounds of the plan read for the streams the
+    /// Hello named) or <c>Abandon(C)</c>; one the plan skips (not a member, no such conversation) or answers
+    /// with a <c>ResyncRequired</c> listing it is released with <c>Complete(C, null, null)</c>, after that
+    /// <c>ResyncRequired</c> is queued.</para>
+    /// </remarks>
+    /// <returns>The connection's gate; null when <paramref name="gatedConversationIds"/> is empty.</returns>
+    IReplayGate? ActivateLive(IRealtimeConnection connection, IReadOnlyCollection<Guid> gatedConversationIds);
 }
 
 /// <summary>
@@ -59,8 +80,8 @@ public interface IReplayGate : IDisposable
     ValueTask<bool> WaitForRoomAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Queues one replay frame (<c>MessageAppended</c> or <c>MessageChanged</c> with <c>path: REPLAY</c>) of
-    /// <paramref name="conversationId"/>. Returns false, queueing nothing, when the conversation's gate is no
+    /// Queues one replay frame (<c>MessageAppended</c> or <c>MessageChanged</c> with <c>path: REPLAY</c>,
+    /// built with <see cref="ChatFrames"/>) of <paramref name="conversationId"/>. Returns false, queueing nothing, when the conversation's gate is no
     /// longer held (its buffer overflowed and delivery sent <c>ResyncRequired{[C]}</c>) or the connection is
     /// closing: the replay of that conversation stops and it gets no cursor.
     /// </summary>

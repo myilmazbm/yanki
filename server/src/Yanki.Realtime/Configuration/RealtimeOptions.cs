@@ -140,9 +140,14 @@ public sealed class RealtimeOptions
     [Range(1, 1_000_000)]
     public int ReplayMaxFramesPerHello { get; set; } = 2_000;
 
-    /// <summary>Rows per stream in one replay read (<c>IDeliveryReader.ReadReplayAsync</c> limit).</summary>
-    [Range(1, 1_000)]
-    public int ReplayPageSize { get; set; } = 200;
+    /// <summary>
+    /// Rows per stream in one replay read (<c>IDeliveryReader.ReadReplayAsync</c> limit). Never below
+    /// <see cref="ReplayMaxFramesPerConversation"/> (validated at startup), so every stream of a replay is
+    /// read in one page: with the plan read (limit 0) a reconnect stays within the T8 budget of three SQL
+    /// round trips from <c>Welcome</c> to <c>ReplayComplete</c> even at the per-conversation cap.
+    /// </summary>
+    [Range(1, 100_000)]
+    public int ReplayPageSize { get; set; } = 500;
 
     /// <summary>
     /// Live message events buffered per connection while its replay runs, shared by the replayed

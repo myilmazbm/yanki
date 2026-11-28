@@ -340,7 +340,10 @@ internal sealed class RealtimeConnectionHandler(
         IReadOnlyList<ClientConnection> evictions =
             registry.AttachUser(connection, principal.UserId, _options.MaxConnectionsPerUser);
 
-        // Welcome (and, in M2, the resume replay that follows it) is the inbound pipeline's.
+        // The user index above serves the connection budget and revocation only: the connection is not a
+        // live-delivery target until the inbound pipeline, after queueing Welcome, calls
+        // IHubDelivery.ActivateLive (which also closes the resume gate). Welcome and the resume replay that
+        // follows it are the inbound pipeline's.
         await inbound.OnAuthenticatedAsync(connection, hello, cancellationToken);
 
         TimeSpan elapsed = RealtimeMetrics.Elapsed(startTimestamp);

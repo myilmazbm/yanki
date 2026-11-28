@@ -25,11 +25,15 @@ public interface IInboundFrameHandler
     ValueTask<IDisposable> EnterHandshakeAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// The handshake succeeded: the principal is attached and indexed and the session is live. Must queue
-    /// <c>Welcome</c> on <paramref name="connection"/> before it returns (with <c>Welcome.limits</c> from
-    /// <c>ChatOptions</c> and <c>RealtimeOptions</c>); the read loop then enforces the per-user connection
-    /// budget and resumes reading. Resume replay of <paramref name="hello"/> starts after <c>Welcome</c>
-    /// and must not keep this call from returning (T8: the read loop never waits for SQL).
+    /// The handshake succeeded: the principal is attached, the connection is indexed by session and user
+    /// (for the connection budget and revocation only) and the session is live. The connection is not yet a
+    /// target of live delivery. Before this call returns, and without awaiting anything in between, it must:
+    /// (1) queue <c>Welcome</c> on <paramref name="connection"/> (with <c>Welcome.limits</c> from
+    /// <c>ChatOptions</c> and <c>RealtimeOptions</c>); (2) call <see cref="IHubDelivery.ActivateLive"/> once,
+    /// with the canonical <c>since ∪ sinceRev</c> keys the replay will plan (empty when nothing is
+    /// replayed). The read loop then enforces the per-user connection budget and resumes reading. Only the
+    /// SQL part of the replay of <paramref name="hello"/> (the plan read and its pages) runs after the
+    /// return and must not keep this call from returning (T8: the read loop never waits for SQL).
     /// </summary>
     ValueTask OnAuthenticatedAsync(IRealtimeConnection connection, Hello hello, CancellationToken cancellationToken);
 

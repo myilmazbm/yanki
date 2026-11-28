@@ -9,6 +9,11 @@ namespace Yanki.Realtime.Contracts;
 /// bytes (<c>Publish.payload</c>); a receiving node never re-encodes. Immutable; the bytes are owned by
 /// the instance (not pooled, because the lifetime is shared).
 /// </summary>
+/// <remarks>
+/// <c>Protocol.FrameCodec.FormatServerFrame</c> and <c>Protocol.ServerFrames.TypeTag</c> (m2-hub-inbound's
+/// folder) are part of this frozen surface: their signatures and output stay as they are; their bodies may
+/// change. Frames of chat events are built with <see cref="ChatFrames"/>.
+/// </remarks>
 public sealed class EncodedFrame
 {
     private EncodedFrame(ReadOnlyMemory<byte> utf8, string typeTag, bool ephemeral)
