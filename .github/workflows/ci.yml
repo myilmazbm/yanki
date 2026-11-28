@@ -66,14 +66,14 @@ jobs:
           sqllocaldb start MSSQLLocalDB
           sqllocaldb info MSSQLLocalDB
 
-      # The M2 schema and the measurements assume at least the SQL Server major version below (16 =
-      # SQL Server 2022, the oldest engine the project runs its tests on; production is SQL Server
-      # 2025). A runner image with an older LocalDB would make the integration tests prove nothing about
+      # The M2 schema and the measurements assume the SQL Server major version below (17 = SQL Server
+      # 2025, the only engine production runs on and the LocalDB the runner image has today). A runner
+      # image that falls back to an older LocalDB would make the integration tests prove nothing about
       # the engine the product ships on, so the job stops instead of going green.
       - name: Check the minimum LocalDB version
         shell: pwsh
         env:
-          YANKI_MIN_SQL_MAJOR: '16'
+          YANKI_MIN_SQL_MAJOR: '17'
         run: |
           $line = sqllocaldb info MSSQLLocalDB | Where-Object { $_ -match '^\s*Version:\s*(\d+)\.' } | Select-Object -First 1
           if (-not $line) { throw 'sqllocaldb info printed no version.' }
