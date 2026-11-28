@@ -89,8 +89,9 @@ saklanmadı; yeniden koşmak için ifadeler her maddenin sonundadır (kendi `yan
   aksi halde kapalı döngü iş hacmini şişirirdi. Ham sonuç dosyası depoya alınmadı; lider raporuyla ayrıca verildi.
 - **Sıralama**: gövde (§1.3) ve T4 (§1.5) varyantları her turda sırayla koşar (ABC ABC ABC); kaymanın bir varyanta yüklenmemesi
   içindir. **T13 (§1.4) böyle değildir**: her varyant kendi veritabanında üç açık döngü koşusunu art arda koştu (AAA BBB CCC; varyantlar
-  arası ~12 dk, paylaşımlı örnekte). Varyant içinde koşudan koşuya düşen veri dosyası okuması (2,93 → 2,49; 1,93 → 1,46) tam bu
-  kaymadır, dolayısıyla T13 gecikme karşılaştırması kayma denetimli değildir.
+  arası ~12 dk, paylaşımlı örnekte); dolayısıyla T13 gecikme karşılaştırması kayma denetimli değildir. Varyant içinde koşudan
+  koşuya düşen veri dosyası okumasının (2,93 → 2,49; 1,93 → 1,46) nedeni kayma değil, azalan sayfa bölünmesidir ve üç varyantta
+  aynıdır (§1.4, "Kümelenmiş indeks").
 - **Kilit tutma süresi ölçümü**: `SYSDATETIME()` farkı kullanılmadı: bu makinede çözünürlüğü ~1,1 ms ölçüldü (164 ms'de 20.000
   okumada 143 farklı değer), ölçülecek süreden büyük. Bunun yerine konuşma satırı kilidi tek bir sıcak konuşmada darboğazken
   (16 yazar, kapalı döngü) **serileşen bölüm = 1 / iş hacmi** alındı; bu, `UPDATE conversations`'tan COMMIT'in günlük yazması
@@ -311,3 +312,8 @@ olmaması (burada gönderen satırları sıcaktı: G/Ç bekleyişi ~0).
 - `messages`'ın kümelenmiş indeksi %100 ile anahtar sırasında toplu yüklendi, son günler araya karışık yazılmadı (§6 sapması); ekleme
   başına mutlak G/Ç ve bölünme bu yüzden üretimi temsil etmez (§1.4), varyant karşılaştırmaları etkilenmez.
 - Soğutma (OFFLINE/ONLINE) başka veritabanlarının arabelleğine dokunmaz ama örneğin plan önbelleğini temizler (§1.2).
+
+**Liderin kararları** (2026-11-28, §1.6'dan sonra). Gövde `nvarchar(4000)`'dir; sınırı 4.000 UTF-16 kod birimidir (Sahip kararı
+bekliyor: K10; başka bir yanıt saklama biçimini yeniden açar). Mesaj kimliği zaman sıralı `binary(16)` olarak saklanır; ona başvuran
+sütunlar aynı biçime geçer. Gönderimin üyelik denetimi ile gönderenin okuma imleci, konuşma satırının kilidi içinde tek `UPDATE`'tedir
+(CursorUpdate biçimi).
