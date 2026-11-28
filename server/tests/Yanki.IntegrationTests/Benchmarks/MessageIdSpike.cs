@@ -278,7 +278,7 @@ public sealed class MessageIdSpike(ITestOutputHelper output)
                 FROM sys.dm_exec_query_stats AS qs
                 CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS t
                 CROSS APPLY sys.dm_exec_query_plan(qs.plan_handle) AS qp
-                WHERE t.dbid = DB_ID() AND t.text LIKE '%' + @text + '%' AND t.text NOT LIKE '%dm_exec_query_plan%'
+                WHERE (t.dbid = DB_ID() OR t.dbid IS NULL) AND t.text LIKE '%' + @text + '%' AND t.text NOT LIKE '%dm_exec_query_plan%'
                 ORDER BY qs.last_execution_time DESC;
                 """,
                 ct,
