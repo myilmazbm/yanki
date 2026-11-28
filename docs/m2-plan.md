@@ -2,7 +2,8 @@
 
 Durum: taslak, bağımsız inceleme işlendi (2026-11-28: dört okuyucu, 66 bulgu; 49'u koda karşı doğrulandı ve bu metne işlendi; yeniden yazılan metin
 ayrıca denetlendi ve 14 düzeltme daha işlendi). Sahibin
-kararları bekleniyor (§2, K1–K9). Liderin tasarım kararları §3'tedir (T1–T14). Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
+kararları bekleniyor (§2, K1–K10). Liderin tasarım kararları §3'tedir (T1–T14). Dalga 0'ın protokol paketi ve şema ölçümü kendi
+dallarında yazıldı ve incelendi; sahibin kararlarından önce hiçbiri `main`'e girmez. Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
 §4.1–§4.2, §6, §7 ve §9 (M2 satırı); bu belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi,
 kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
 
@@ -53,10 +54,13 @@ kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
 4. **Kaos** (süreç öldürme): üç düğüm süreci, 15k bağlantı üçe dağılmış, madde 3'ün trafiği sürerken rastgele anlarda en az üç öldürme.
    İşletim sistemi soketleri kapatır; istemcide uç listesi vardır, yük dengeleyici yoktur. Her öldürmede: istemcilerin tümü ≤ 5 sn'de
    Welcome almış ve `since` oynatması bitmiştir; `/sync` uzlaşması ≤ 15 sn'dir (ayrı raporlanır); öldürmeden sonraki 10 sn içinde her
-   `seq` her alıcıya canlı, yakalama, oynatma ya da HTTP doldurma yoluyla ulaşmıştır (periyodik uzlaşma kapalıyken). Kanaryaların en az
+   `seq` her alıcıya canlı, yakalama, oynatma ya da HTTP doldurma yoluyla ulaşmıştır (periyodik uzlaşma kapalıyken). Bu 10 sn hayatta
+   kalan düğümlerdeki alıcıları ve yeniden bağlananların resume kümesindeki konuşmaları kapsar; küme dışındaki konuşmalar `/sync`
+   uzlaşmasının sınırına tabidir. Kanaryaların en az
    üçte biri ve sıcak kanalın gönderenlerinden bir kısmı öldürülen düğümdedir. Öldürülen süreç yeniden başlatılır; sonraki öldürme, küme
    üç düğüme dönüp ölçütler sağlandıktan sonradır. Öldürme pencereleri dışında hayatta kalan düğümler arasındaki teslimlerin tümü canlı
-   yoldandır: o aralıklarda yakalama ya da HTTP doldurma sayısı sıfırdan büyükse koşu başarısızdır.
+   yoldandır: o aralıklarda yakalama ya da HTTP doldurma sayısı sıfırdan büyükse, ya da düğümün SQL'den boşluk doldurması (T2)
+   teslimlerin on binde birini aşarsa koşu başarısızdır. Teslim yolu, olay çerçevesindeki isteğe bağlı bir alandan okunur (canlı yolda yoktur).
 5. **Veri**: 500M satırlık sentetik `messages`. Geçmiş: açık döngü 500 istek/sn, p99 < 50 ms; soğuk ve sıcak önbellek ayrı (§6).
    `/sync`: periyodik uzlaşma hızında ve madde 4'ün yeniden bağlanma dalgasının hızında p99 < 100 ms; üyelik sayısı en yüksek onda birlik
    kullanıcı dilimi ayrıca raporlanır (`/sync` `messages`'a dokunmaz; maliyetini üyelik dağılımı belirler).
@@ -83,8 +87,8 @@ kayda geçen son koşularda laboratuvar VM'leri kapalı (~90 GB bellek açılır
 biçimde yazılır (T12). Her iki durumda "sunucu donanımında 15k ve §6 p99'ları" M7'ye adlandırılmış istisnadır; M0'da Spike A için
 yapılanın aynısıdır.
 
-**K3. 500M satırlık ölçüm için bu makineye SQL Server 2025 Developer kurulsun mu?** — LocalDB 500M satırı tutamaz (veritabanı boyutu
-sınırlı); laboratuvarın SQL Server'ı 2022'dir ve başka projelerle paylaşılır. Developer sürümü ücretsizdir, tüm özellikleri taşır ve
+**K3. 500M satırlık ölçüm için bu makineye SQL Server 2025 Developer kurulsun mu?** — LocalDB 500M satırı tutamaz: ölçülen sınır
+veritabanı başına 50 GB veri ve ~1,4 GB arabellek havuzudur (~130M satır); laboratuvarın SQL Server'ı 2022'dir ve başka projelerle paylaşılır. Developer sürümü ücretsizdir, tüm özellikleri taşır ve
 ürünün hedef sürümüdür. Makineye sistem düzeyinde kurulumdur. Disk: veri ~150–200 GB (tahmin), ayrıca tempdb ve yeniden tohumlamayı
 önleyen bir yedek. Bellek sınırını lider koyar (veri:bellek en az 10:1). Yineleme 20–50M satırla, 500M bir kez sonda. — Hayır: ölçüm
 LocalDB'nin tutabildiği en büyük tabloda, bellek birkaç GB'a sınırlanarak yapılır; bu, bellek dışına taşan tabloda fiziksel G/Ç'yi ve
@@ -128,6 +132,12 @@ sınırı varsayılan 250 (yapılandırılabilir); kullanıcı başına grup olu
 yalnız grubun sahibi çıkarır. Daha büyük topluluklar kanaldır ve M3'ün takım yönetimiyle gelir. — Sınır olmazsa herhangi bir kullanıcı 5k
 üyeli bir grup kurup onu dağıtım yükselticisi olarak kullanabilir.
 
+**K10. Bir mesaj en çok ne kadar uzun olabilir?** — Ölçüm (`docs/m2-measurements.md`): gövde 4.000 karakterle sınırlanırsa satır içinde ve
+sıkıştırılmış saklanır (satır başına ~184 bayt); sınırsız tipte sıkıştırma yoktur (~285 bayt). UTF-8 saklama aynı kazancı sınır olmadan
+verir (~187 bayt) ama .NET ile SQL arasına bir kodlama dönüşümü ekler. Seçenekler: (a) 4.000 karakter (daha uzun metin M4'te dosya
+olarak); (b) daha uzun bir sınır, UTF-8 saklamayla ve dönüşümün ayrıca sınanmasıyla. — Öneri: (a). Sınır sonradan yükseltilebilir, ama
+büyük tabloda bakım penceresi ister.
+
 ## 3. Liderin verdiği tasarım kararları
 
 Bunlar kilitli mimarinin (`CLAUDE.md`) içinde kalan ayrıntılardır; `m2-contracts-protocol` bunları `docs/protocol.md`'ye normatif kural
@@ -139,7 +149,9 @@ düzenleme ve reaksiyon) konuşma başına ikinci, yine boşluksuz bir sayaçtan
 **bitişik su işaretidir**: o değere kadar her şeyin uygulandığı en yüksek `seq` ya da `rev`. `since` ve `since_rev` bunları taşır;
 sıra dışı uygulanan bir olay imleci deliğin ötesine taşımaz, bekleyen delikler depoda saklanır (`docs/protocol.md` ve
 `docs/client-core.md`'deki "son uygulanan" tanımı değişir). Yetkili okuma (oynatma sonu, HTTP değişiklik ya da
-geçmiş sayfası) imleci okuduğu aralığın üst sınırına taşır; üyenin görünürlüğü dışında kalan `seq` ve `rev` delik sayılmaz (K7).
+geçmiş sayfası) imleci okuduğu aralığın üst sınırına taşır; üyenin görünürlüğü dışında kalan `seq` ve `rev` delik sayılmaz (K7). Su işareti bir
+geçmiş sınırının üstünü kapsar: istemcinin hiç yüklemediği eski mesajlar delik değil geçmiştir (ilk sayfa sınırı belirler). Her yetkili
+okuma kapsadığı `seq`/`rev` aralığını bildirir; üzerine yazılmış ya da görünmeyen bir `rev` böylece delik sanılmaz.
 `/sync` konuşma başına `last_seq` ve `last_rev` döndürür; bir `rev`'den sonraki
 değişiklikler HTTP'den okunabilir. İndeks `(conversation_id, rev)` üzerinde filtrelidir (`rev IS NOT NULL`): olağan insert yoluna maliyet
 eklemez. Okundu bilgisi ve üyelik `seq`/`rev` almaz: doğrusu `/sync`'ten gelir, canlı olay ipucudur. Okunmamış sayısı
@@ -171,7 +183,8 @@ sonraki `/sync` jitter'lıdır (T8).
 
 **T4. Üyelik ve yetki tazeliği bus'a dayanmaz.** `conversations.members_rev` her üye ekleme/çıkarmada aynı transaction'da artar; üye
 yazımı konuşma satırını günceller, yani gönderimle aynı satır kilidinden geçer. Gönderimin üyelik denetimi `UPDATE conversations … OUTPUT`
-'tan sonra, aynı transaction'da, kilit tutulurken yapılır; başarısızsa transaction geri alınır ve `seq` harcanmaz. Mesaj yazımı
+'tan sonra, aynı transaction'da, kilit tutulurken yapılır; başarısızsa transaction geri alınır ve `seq` harcanmaz. Denetim ile gönderenin okuma imleci
+tek `UPDATE`'te birleştirilir (spike: kilitli bölüm 0,27 ms'den 0,29 ms'ye çıkar; tek sıcak konuşmanın tavanı ~3.400 gönderim/sn, hedef 200). Mesaj yazımı
 `members_rev`'i aynı ifadeyle döndürür ve olayın küme başlığında taşır. Başka kullanıcılara teslim için yapılan her SQL okuması (boşluk
 doldurma, yakalama, oynatma) `members_rev`'i aynı ifadede döndürür. Düğüm üye listesini ve `members_rev`'i tek ifadeden okur ve önbelleği
 yalnız gelen değer önbellektekinden **büyükse** yeniden yükler; o olay yeniden yüklenen listeyle teslim edilir ve yükleme bitene kadar
@@ -195,7 +208,7 @@ geçer; Ping, Bye ve typing satır içidir. Kuyruk doluysa ya da sınır aşıld
 değil isteği reddeder. Sınırlar: kullanıcı başına gönderim hızı (düğüm başınadır; bu açıkça yazılır) ve büyük konuşmalar için konuşma
 başına gönderim bütçesi (tek bir izinli gönderenin binlerce alıcının kuyruğunu doldurmasını önler). Kuyruk taşması mümkün olan yerde
 konuşma kapsamlıdır (`ResyncRequired{conversationIds}`). Gövde ve metadata için üst sınır vardır; sunucu, her istemciye tek çerçevede
-iletemeyeceği mesajı kabul etmez. Gövdenin karakter sınırı spike'tan sonra belirlenir (saklama biçimini etkiler). Başka konuşmada yeniden
+iletemeyeceği mesajı kabul etmez. Gövde sınırı 4.000 UTF-16 birimidir (K10). Başka konuşmada yeniden
 kullanılan `clientMsgId` için ayrı hata kodu (`CONFLICT`) eklenir.
 
 **T8. Resume ve yeniden bağlanma dalgası.** Welcome'dan sonra bağlantı önce canlı dağıtıma alınır, sonra `since` ve `since_rev`'deki
@@ -220,13 +233,13 @@ kimlik değildir; kimlik K4'ten gelir ve mesh TLS'siz çalışmaz. M1'in SQL ipt
 ipucu M2'de yoktur.
 
 **T10. Konuşmalar.** Kanal üyeleri açık `conversation_members` satırlarıdır. DM oluşturma idempotenttir: iki kullanıcı aynı anda
-oluşturursa ikisi de aynı konuşmayı alır. M2'de DM ve grup HTTP'den oluşturulur (grup kuralları K9); kanal yalnız tohumlama ve testle oluşur.
+oluşturursa ikisi de aynı konuşmayı alır. Grup oluşturma, istemcinin verdiği bir istek kimliğiyle idempotenttir. M2'de DM ve grup HTTP'den oluşturulur (grup kuralları K9); kanal yalnız tohumlama ve testle oluşur.
 
 **T11. İstemci çekirdeği** (plan §4.1 metnini değiştirir). Çekirdek sıfır çalışma zamanı bağımlılığıyla kalır: store abone olunabilir düz
 bir API'dir, Zustand web uygulamasında yaşar. Depolama sözleşmesi v1 tek çağrıda atomik toplu yazmadır (olayları uygula, imleçleri ve
 delikleri güncelle, outbox kaydını sil). IndexedDB bağdaştırıcısı M2'de ayrı pakette, Dexie ile yazılır. Outbox konuşma başına aynı anda
-tek gönderim uçurur (ack bekler) ve aynı `clientMsgId` ile yeniden dener; böylece reddedilen bir çerçeve sırayı bozamaz. WS istemcisi bir
-uç listesi alır.
+tek gönderim uçurur (ack bekler) ve aynı `clientMsgId` ile yeniden dener; böylece reddedilen bir çerçeve sırayı bozamaz. WS istemcisi uç
+listesini yapılandırmadan alır. 50'den fazla konuşması olan istemci `since`'e, yerelde en son mesaj almış 50 konuşmayı koyar.
 
 **T12. Ölçüm araçları.** Tek yük aracı C# `yanki-wsload`'dur (k6 eklenmez). Gönderim zamanlaması açık döngüdür. Yük gerçek oturumlarla
 koşar: belirteç, ortam değişkeninden gelen ve varsayılanı olmayan bir koşu sırrı ile kullanıcı sırasından türetilir; iki araç da aynı
@@ -238,7 +251,9 @@ koşusunda gerçek `@yanki/core` ile 20–50 kanarya istemci çalışır.
 **T13. Mesaj kimliği zaman sıralı saklanır** (`docs/data-model.md`'deki erteleme kapanır). `messages.id` SQL Server'ın sıralamasında zaman
 sıralı olacak biçimde saklanır; tel üzerindeki kimlik UUIDv7 olarak kalır. Gerekçe çözümlemeye dayanır: rastgele anahtarlı tekil indeks
 bellek dışına taşınca her insert'te rastgele sayfa okur (500M'de ~20 GB), zaman sıralı indeks sona ekler; T3 (i)'nin pencere okuması da
-bunu ister. Spike iki gösterim arasında seçer ve gerilemediğini doğrular.
+bunu ister. Spike ölçtü (50M satır, LocalDB): sıralı biçimde insert başına G/Ç beklemesi 0,90'dan 0'a, kimlik indeksi 3,2 GB'tan 2,2 GB'a
+iner; son 10 sn'nin pencere okuması 9,1 sn'lik taramadan ~0,6 sn'ye düşer. Seçilen gösterim `binary(16)`'dır; mesaj kimliğine başvuran
+bütün sütunlar aynı biçime geçer.
 
 **T14. Kod yerleşimi ve olay yolu.** Plan §8 izlenir: iş kuralları `server/src/Yanki.Core/Chat/**`, dağıtım ve küme
 `server/src/Yanki.Realtime/{Hub,Cluster}/**`, sıcak SQL `server/src/Yanki.Data/**`. Core protokol paketine bağlanmaz: iş kuralları alan
@@ -485,7 +500,8 @@ K5. Takvim: ajan süresiyle yaklaşık 5–7 gün; bunun en az bir günü tohuml
    oynatma olağan bir resume'u `ResyncRequired{full}`'a, bir düğüm ölümünü `/sync` fırtınasına çevirir. Önlem: T8, bütçe testi, madde
    3'ün "0 `ResyncRequired`" koşulu. Erken işaret: `resume` akışının ya da dalga testinin ara sıra kırılması.
 2. **Sıcak konuşmada kilit.** Konuşma satırı kilidi yazma partisinin tamamı boyunca tutulur; T4 denetimi kilidin içine alır. Önlem:
-   spike ve `m2-data` ölçümü, önce/sonra. Erken işaret: tek konuşmada 200 msg/s'de send→ack p99'un bütçeyi aşması.
+   spike ve `m2-data` ölçümü, önce/sonra. Erken işaret: tek konuşmada 200 msg/s'de send→ack p99'un bütçeyi aşması. Ölçülmeyen: AG'nin
+   eşzamanlı commit'i kilidin içine ağ gidiş-dönüşü ekler ve tavanı saniyede yüzlere indirebilir (M7).
 3. **Büyük kanala dağıtım maliyeti.** 5k üye × 200 msg/s. Önlem: bir kez kodlama, üye listesi önbelleği, konuşma bütçesi, erken süreç içi
    ölçüm; gerekirse T6.
 4. **Mesh hata semantiği.** Düğüm ölümü, süren bölünme ve yavaş peer kağıt üzerinde çözülü; açığı kaos koşusu gösterir. Önlem: süreç içi
