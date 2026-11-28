@@ -1,0 +1,133 @@
+using Yanki.Cluster.V1;
+
+namespace Yanki.Realtime.Contracts;
+
+/// <summary>
+/// The node-to-node bus as local delivery sees it (plan T9; docs/protocol.md "Mesh (M2)"). m2-mesh
+/// implements it over gRPC; <see cref="InMemoryClusterBus"/> is the single-node (and in-process test)
+/// implementation registered when nothing else is. m2-hub-delivery is the only publisher and the only
+/// subscriber. Correctness never depends on it: everything published here is already committed to SQL,
+/// and losses are repaired by catch-up (<see cref="IClusterReceiver.OnLinkEvent"/>) and client
+/// reconciliation.
+/// </summary>
+public interface IClusterBus
+{
+    /// <summary>
+    /// Attaches the node's single receiver (m2-hub-delivery, at startup). Peer events, peer presence and
+    /// link events reach it from the mesh's receive loops; nothing is delivered before this call and
+    /// nothing after the returned handle is disposed. A second subscription throws.
+    /// </summary>
+    IDisposable Subscribe(IClusterReceiver handler);
+
+    /// <summary>
+    /// Publishes a locally originated event to every peer whose link is up (T9: every event to every peer,
+    /// the receiver filters). Never blocks, never throws: nothing is queued or numbered for a peer whose link
+    /// is down; a full peer queue drops ephemeral events first and drops the link when a durable one does
+    /// not fit (the peer then catches up). Events received from a peer are never re-published.
+    /// </summary>
+    void Publish(ClusterEvent clusterEvent);
+
+    /// <summary>
+    /// Publishes this node's presence transitions (users whose first connection here authenticated, users
+    /// whose last connection here closed) as a non-ephemeral <c>NodePresence</c> delta. The full snapshot
+    /// after every link handshake is the mesh's, from <see cref="IClusterReceiver.GetLocalOnlineUsers"/>.
+    /// </summary>
+    void PublishPresence(IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds);
+}
+
+/// <summary>
+/// A bus event: the routing header of <c>Publish</c> and the frame every recipient receives. The header is
+/// all a receiving node reads; it never decodes <see cref="Frame"/>.
+/// </summary>
+/// <param name="Kind">Event kind (<c>yanki.cluster.v1.EventKind</c>).</param>
+/// <param name="EventId">The frame's <c>ServerFrame.id</c>.</param>
+/// <param name="ConversationId">The conversation (every M2 kind has one; for <c>READ_UPDATED</c> it routes nothing).</param>
+/// <param name="Seq">MESSAGE_APPENDED: the message seq (the receiving sequencer orders on it); else 0.</param>
+/// <param name="Rev">MESSAGE_CHANGED: the new rev; else 0.</param>
+/// <param name="MembersRev">The <c>members_rev</c> of the event's write (T4); 0 for TYPING and READ_UPDATED.</param>
+/// <param name="UserIds">READ_UPDATED: the only recipient; MEMBERSHIP_CHANGED: removed users (extra recipients); else empty.</param>
+/// <param name="SenderUserId">TYPING: the typing user; else null.</param>
+/// <param name="Frame">The encoded <c>ServerFrame</c>; ephemeral exactly for TYPING.</param>
+public sealed record ClusterEvent(
+    EventKind Kind,
+    Guid EventId,
+    Guid ConversationId,
+    long Seq,
+    long Rev,
+    long MembersRev,
+    IReadOnlyList<Guid> UserIds,
+    Guid? SenderUserId,
+    EncodedFrame Frame)
+{
+    /// <summary>Ephemeral events carry <c>link_seq</c> 0 and are dropped first.</summary>
+    public bool Ephemeral => Frame.Ephemeral;
+}
+
+/// <summary>
+/// The receiving side of the bus, implemented by m2-hub-delivery. Called from the mesh's receive loops
+/// (one per peer, concurrently across peers); every method must return quickly and never throw.
+/// </summary>
+public interface IClusterReceiver
+{
+    /// <summary>An event a peer published. Delivered to local recipients only (never re-published).</summary>
+    void OnPeerEvent(string peerNodeId, ClusterEvent clusterEvent);
+
+    /// <summary>
+    /// A peer's presence (<c>NodePresence</c>): with <paramref name="snapshot"/> the complete online list of
+    /// that incarnation, replacing what was held for it; otherwise a delta.
+    /// </summary>
+    void OnPeerPresence(string peerIncarnation, bool snapshot, IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds);
+
+    /// <summary>
+    /// A peer incarnation is gone: it said <c>NodeBye</c>, or it is no longer alive in <c>cluster_nodes</c>,
+    /// or a new incarnation of that node replaced it. Its presence entries are removed (its users go
+    /// <c>OFFLINE</c> unless online elsewhere).
+    /// </summary>
+    void OnPeerGone(string peerIncarnation);
+
+    /// <summary>A link event; catch-up runs when <see cref="ClusterLinkEvent.CatchUp"/> is set (T3 i).</summary>
+    void OnLinkEvent(ClusterLinkEvent linkEvent);
+
+    /// <summary>Users with at least one authenticated connection on this node, for the snapshot after a link handshake.</summary>
+    IReadOnlyCollection<Guid> GetLocalOnlineUsers();
+}
+
+/// <summary>What happened to a link.</summary>
+public enum ClusterLinkEventKind
+{
+    /// <summary>A link came up for the first time with this incarnation (no catch-up).</summary>
+    Established = 0,
+
+    /// <summary>The link dropped without <c>NodeBye</c> (catch-up).</summary>
+    LostUncontrolled = 1,
+
+    /// <summary>A numbered frame arrived with <c>link_seq</c> other than last + 1 (catch-up).</summary>
+    Gap = 2,
+
+    /// <summary>The link came back after an uncontrolled drop; always triggers catch-up, whatever <c>NodeHello.last_link_seq</c> says.</summary>
+    Restored = 3,
+
+    /// <summary>Periodic while the peer is alive in <c>cluster_nodes</c> but unreachable (catch-up).</summary>
+    Unreachable = 4,
+
+    /// <summary>The link ended after <c>NodeBye</c> (no catch-up).</summary>
+    ClosedGracefully = 5,
+}
+
+/// <summary>A link event from the mesh.</summary>
+/// <param name="PeerNodeId">The peer.</param>
+/// <param name="PeerIncarnation">The peer incarnation the event is about.</param>
+/// <param name="Kind">What happened.</param>
+/// <param name="CatchUp">The window to read with <c>IDeliveryReader.ReadRecentAsync</c>, or null when none is needed.</param>
+public sealed record ClusterLinkEvent(string PeerNodeId, string PeerIncarnation, ClusterLinkEventKind Kind, CatchUpWindow? CatchUp);
+
+/// <summary>
+/// A catch-up window, computed by the mesh (docs/protocol.md "Mesh (M2)"): <see cref="FromUtc"/> is this
+/// node's receive time of the last in-order numbered frame from that incarnation minus the margin in effect
+/// (<c>ClusterOptions.CatchUpMarginMs</c>, enlarged by measured skew); for <see cref="ClusterLinkEventKind.Unreachable"/>
+/// ticks it is the previous window's <see cref="ToUtc"/> minus the margin. When nothing was ever received from
+/// the incarnation it is the time this node first tried to reach it minus the margin.
+/// </summary>
+/// <param name="FromUtc">Inclusive lower bound (message id time).</param>
+/// <param name="ToUtc">Inclusive upper bound, the time the event was raised.</param>
+public readonly record struct CatchUpWindow(DateTime FromUtc, DateTime ToUtc);

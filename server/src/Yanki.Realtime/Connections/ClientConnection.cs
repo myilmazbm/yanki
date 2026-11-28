@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Yanki.Core.Sessions;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Configuration;
+using Yanki.Realtime.Contracts;
 using Yanki.Realtime.Diagnostics;
 using Yanki.Realtime.Protocol;
 
@@ -19,7 +20,7 @@ namespace Yanki.Realtime.Connections;
 /// thread; a WebSocket supports one concurrent send and one concurrent receive, so the writer loop
 /// and the reader loop can run in parallel safely.
 /// </remarks>
-public sealed class ClientConnection
+public sealed class ClientConnection : IRealtimeConnection
 {
     private const string OverflowTypeTag = "overflow";
 

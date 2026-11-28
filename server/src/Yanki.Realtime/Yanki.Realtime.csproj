@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Realtime WebSocket front door: handshake, heartbeat, backpressure and drain for protocol v1.</Description>
+    <Description>Realtime: the WebSocket front door, local delivery, resume and the node-to-node mesh.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -11,6 +11,13 @@
   <ItemGroup>
     <ProjectReference Include="..\Yanki.Core\Yanki.Core.csproj" />
     <ProjectReference Include="..\Yanki.Protocol\Yanki.Protocol.csproj" />
+  </ItemGroup>
+
+  <!-- M2: the mesh is served (Grpc.AspNetCore.Server, mapped by m2-hosting on the mesh endpoint only)
+       and dialed (Grpc.Net.Client) from this module (m2-mesh). -->
+  <ItemGroup>
+    <PackageReference Include="Grpc.AspNetCore.Server" />
+    <PackageReference Include="Grpc.Net.Client" />
   </ItemGroup>
 
   <ItemGroup>

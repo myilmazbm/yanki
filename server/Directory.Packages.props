@@ -42,5 +42,12 @@
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.15" />
     <PackageVersion Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.23.0" />
     <PackageVersion Include="System.DirectoryServices.Protocols" Version="10.0.15" />
+    <!-- M2 (m2-contracts-seams): appended, keep alphabetical inside this block. Every package the
+         wave-1 packages need is added here once; wave 1 does not touch this file (docs/m2-plan.md
+         section 4). FsCheck.Xunit 3.x is the line that targets xunit 2.x. -->
+    <PackageVersion Include="FsCheck" Version="3.6.0" />
+    <PackageVersion Include="FsCheck.Xunit" Version="3.6.0" />
+    <PackageVersion Include="Grpc.AspNetCore.Server" Version="2.83.0" />
+    <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.15" />
   </ItemGroup>
 </Project>
