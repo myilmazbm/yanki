@@ -7,8 +7,10 @@ namespace Yanki.Server.Endpoints.Chat;
 /// <c>{"title", "status", "code"}</c>, on 429 also <c>"retryAfterMs"</c> (and the <c>Retry-After</c>
 /// header, whole seconds rounded up, set by the handler). The same code gives a byte-identical body, so
 /// titles are fixed English strings that never carry an id or user data. The code values are frozen;
-/// m2-chat owns the rest of this file (it may add helpers and must keep bodies byte-identical per code,
-/// for example by keeping the problem-details service from adding request-specific fields).
+/// m2-chat owns the rest of this file (it may add helpers and must keep bodies byte-identical per code).
+/// Request-specific and default fields (<c>traceId</c>, <c>type</c>) are removed for every chat route, and
+/// the 401 of the session challenge and the 500/503 of the pipeline get their <c>code</c>, by
+/// <c>ChatEndpointsRegistration.ShapeChatProblem</c> (frozen), so the bodies need not do it.
 /// </summary>
 public static class ChatProblems
 {

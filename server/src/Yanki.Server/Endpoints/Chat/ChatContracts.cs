@@ -6,8 +6,9 @@ namespace Yanki.Server.Endpoints.Chat;
 
 // The wire shapes of the M2 HTTP API (docs/protocol.md "HTTP API (M2)", normative). Frozen by
 // m2-contracts-seams together with the OpenAPI document: field names, types, optionality and the
-// int64-as-string rule change only through the lead. Ids are canonical lower-case UUIDs, times RFC 3339
-// UTC, every int64 a JSON string ("42") that readers also accept as a number.
+// int64-as-string rule change only through the lead. Ids are canonical lower-case UUIDs, times the proto3
+// JSON of a Timestamp (ChatTimestampConverter: UTC, "Z", 0/3/6/9 fractional digits, the same text as on the
+// WebSocket), every int64 a JSON string ("42") that readers also accept as a number.
 
 /// <summary>
 /// A message in its current state: the proto3 JSON of <c>yanki.v1.ChatMessage</c>, the same object as on
@@ -29,11 +30,11 @@ public sealed record ChatMessageDto(
     [property: JsonNumberHandling(ChatJson.LongAsString)] long Seq,
     Guid SenderId,
     Guid ClientMsgId,
-    DateTimeOffset CreatedAt,
+    [property: JsonConverter(typeof(ChatTimestampConverter))] DateTimeOffset CreatedAt,
     [property: JsonNumberHandling(ChatJson.LongAsString), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long Rev = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Body = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Metadata = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? DeletedAt = null)
+    [property: JsonConverter(typeof(ChatTimestampConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? DeletedAt = null)
 {
     /// <summary>Never the body or the metadata.</summary>
     public override string ToString() => $"ChatMessageDto {{ Id = {Id}, Seq = {Seq}, Rev = {Rev} }}";
@@ -62,7 +63,7 @@ public sealed record SyncConversationDto(
     [property: JsonConverter(typeof(ChatEnumConverter<ConversationRole>))] ConversationRole Role,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Title = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? DmPeerId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? LastMessageAt = null)
+    [property: JsonConverter(typeof(ChatTimestampConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? LastMessageAt = null)
 {
     /// <summary>Never the title.</summary>
     public override string ToString() => $"SyncConversationDto {{ Id = {Id}, Type = {Type}, LastSeq = {LastSeq} }}";
@@ -71,7 +72,9 @@ public sealed record SyncConversationDto(
 /// <summary>Response of <c>GET /api/v1/sync</c>: every current membership of the caller, unpaged.</summary>
 /// <param name="Conversations">Order undefined; a conversation not listed is not the caller's.</param>
 /// <param name="ServerTime">Server clock.</param>
-public sealed record SyncResponse(IReadOnlyList<SyncConversationDto> Conversations, DateTimeOffset ServerTime);
+public sealed record SyncResponse(
+    IReadOnlyList<SyncConversationDto> Conversations,
+    [property: JsonConverter(typeof(ChatTimestampConverter))] DateTimeOffset ServerTime);
 
 /// <summary>Response of <c>GET /api/v1/conversations/{id}/messages</c>: a page with its authoritative range.</summary>
 /// <param name="Messages">Seq ascending.</param>
@@ -141,6 +144,98 @@ public static class ChatJson
 {
     /// <summary>int64 on the wire: written as a string, read from a string or a number (docs/protocol.md "Kimlikler ve sayılar").</summary>
     public const JsonNumberHandling LongAsString = JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowReadingFromString;
+}
+
+/// <summary>
+/// The chat problem body as documented in the OpenAPI document (docs/protocol.md "Hata eşlemesi"). The
+/// handlers write it through <see cref="ChatProblems"/>; this record only gives generated clients the
+/// shape of the field they branch on.
+/// </summary>
+/// <param name="Title">Fixed English text, diagnostics only.</param>
+/// <param name="Status">HTTP status.</param>
+/// <param name="Code">What the client branches on.</param>
+/// <param name="RetryAfterMs">On 429 only: when a retry can succeed, in milliseconds (a JSON number).</param>
+public sealed record ChatProblem(
+    string Title,
+    [property: JsonNumberHandling(JsonNumberHandling.Strict)] int Status,
+    [property: JsonConverter(typeof(ChatProblemCodeConverter))] ChatProblemCode Code,
+    [property: JsonNumberHandling(JsonNumberHandling.Strict), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long RetryAfterMs = 0);
+
+/// <summary>The <c>code</c> of a chat problem; on the wire the snake_case names of <see cref="ChatProblems.Codes"/>.</summary>
+public enum ChatProblemCode
+{
+    /// <summary>401: no session, or it ended.</summary>
+    Unauthenticated,
+
+    /// <summary>400: malformed request.</summary>
+    BadRequest,
+
+    /// <summary>403: a member without the right.</summary>
+    Forbidden,
+
+    /// <summary>404: no such conversation or not a member, no such visible message, no such user.</summary>
+    NotFound,
+
+    /// <summary>409: conflict.</summary>
+    Conflict,
+
+    /// <summary>422: a static limit.</summary>
+    LimitExceeded,
+
+    /// <summary>429: a rate budget; see <c>retryAfterMs</c>.</summary>
+    RateLimited,
+
+    /// <summary>503: a transient backend problem or a drain.</summary>
+    Unavailable,
+
+    /// <summary>500: unexpected error.</summary>
+    Internal,
+}
+
+/// <summary>Problem codes as snake_case strings (<c>not_found</c>); integers are refused.</summary>
+public sealed class ChatProblemCodeConverter() : JsonStringEnumConverter<ChatProblemCode>(JsonNamingPolicy.SnakeCaseLower, allowIntegerValues: false);
+
+/// <summary>
+/// A chat API time as the proto3 JSON of <c>google.protobuf.Timestamp</c>, the same text as on the
+/// WebSocket: UTC with <c>Z</c> and 0, 3, 6 or 9 fractional digits (<c>2026-11-28T09:00:00.123Z</c>).
+/// Reads any RFC 3339 form.
+/// </summary>
+public sealed class ChatTimestampConverter : JsonConverter<DateTimeOffset>
+{
+    /// <inheritdoc />
+    public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.String
+            || !DateTimeOffset.TryParse(reader.GetString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out DateTimeOffset value))
+        {
+            throw new JsonException("Expected an RFC 3339 time string.");
+        }
+
+        return value;
+    }
+
+    /// <inheritdoc />
+    public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.WriteStringValue(Format(value));
+    }
+
+    /// <summary>The Timestamp JSON text of <paramref name="value"/>.</summary>
+    public static string Format(DateTimeOffset value)
+    {
+        DateTime utc = value.UtcDateTime;
+        string seconds = utc.ToString("yyyy'-'MM'-'dd'T'HH':'mm':'ss", System.Globalization.CultureInfo.InvariantCulture);
+        long nanos = utc.Ticks % TimeSpan.TicksPerSecond * 100;
+        string fraction = nanos switch
+        {
+            0 => string.Empty,
+            _ when nanos % 1_000_000 == 0 => "." + (nanos / 1_000_000).ToString("D3", System.Globalization.CultureInfo.InvariantCulture),
+            _ when nanos % 1_000 == 0 => "." + (nanos / 1_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture),
+            _ => "." + nanos.ToString("D9", System.Globalization.CultureInfo.InvariantCulture),
+        };
+        return seconds + fraction + "Z";
+    }
 }
 
 /// <summary>Enum values as lower-case strings (<c>dm</c>, <c>owner</c>); integers are refused.</summary>

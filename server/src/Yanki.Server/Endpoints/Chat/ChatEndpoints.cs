@@ -30,6 +30,8 @@ public static class ChatEndpoints
     /// <summary>Route prefix of the chat API.</summary>
     public const string RoutePrefix = "/api/v1";
 
+    private const string ProblemContentType = "application/problem+json";
+
     /// <summary>Maps the chat endpoints. Every endpoint requires a session.</summary>
     public static RouteGroupBuilder MapYankiChat(this IEndpointRouteBuilder endpoints)
     {
@@ -193,15 +195,18 @@ public static class ChatEndpoints
         return Task.FromResult<Results<Ok<RemoveMemberResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
     }
 
-    /// <summary>Documents 401 and 503 (every endpoint) and <paramref name="statusCodes"/> as problem responses.</summary>
+    /// <summary>
+    /// Documents 401 and 503 (every endpoint) and <paramref name="statusCodes"/> as chat problem responses
+    /// (<see cref="ChatProblem"/>, with its <c>code</c>).
+    /// </summary>
     private static RouteHandlerBuilder Problems(this RouteHandlerBuilder builder, params int[] statusCodes)
     {
-        builder.ProducesProblem(StatusCodes.Status401Unauthorized);
+        builder.Produces<ChatProblem>(StatusCodes.Status401Unauthorized, ProblemContentType);
         foreach (int statusCode in statusCodes)
         {
-            builder.ProducesProblem(statusCode);
+            builder.Produces<ChatProblem>(statusCode, ProblemContentType);
         }
 
-        return builder.ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+        return builder.Produces<ChatProblem>(StatusCodes.Status503ServiceUnavailable, ProblemContentType);
     }
 }

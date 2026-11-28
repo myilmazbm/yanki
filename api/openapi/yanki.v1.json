@@ -1026,7 +1026,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1036,7 +1036,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1098,7 +1098,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1108,7 +1108,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1118,7 +1118,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1128,7 +1128,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1183,7 +1183,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1193,7 +1193,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1203,7 +1203,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1213,7 +1213,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1254,7 +1254,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1264,7 +1264,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1274,7 +1274,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1323,7 +1323,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1333,7 +1333,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1343,7 +1343,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1353,7 +1353,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1363,7 +1363,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1373,7 +1373,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1424,7 +1424,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1434,7 +1434,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1444,7 +1444,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1454,7 +1454,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1464,7 +1464,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1515,7 +1515,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1525,7 +1525,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1535,7 +1535,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1545,7 +1545,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1555,7 +1555,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1565,7 +1565,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1614,7 +1614,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1624,7 +1624,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1634,7 +1634,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1644,7 +1644,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1654,7 +1654,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/ChatProblem"
                 }
               }
             }
@@ -1819,6 +1819,49 @@
           }
         },
         "description": "A message in its current state: the proto3 JSON of `yanki.v1.ChatMessage`, the same object as on\nthe WebSocket. Empty fields are omitted (`rev` 0, no body or metadata, not deleted)."
+      },
+      "ChatProblem": {
+        "required": [
+          "title",
+          "status",
+          "code"
+        ],
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Fixed English text, diagnostics only."
+          },
+          "status": {
+            "type": "integer",
+            "description": "HTTP status.",
+            "format": "int32"
+          },
+          "code": {
+            "description": "What the client branches on.",
+            "$ref": "#/components/schemas/ChatProblemCode"
+          },
+          "retryAfterMs": {
+            "type": "integer",
+            "description": "On 429 only: when a retry can succeed, in milliseconds (a JSON number).",
+            "format": "int64"
+          }
+        },
+        "description": "The chat problem body as documented in the OpenAPI document (docs/protocol.md \"Hata eşlemesi\"). The\nhandlers write it through ChatProblems; this record only gives generated clients the\nshape of the field they branch on."
+      },
+      "ChatProblemCode": {
+        "enum": [
+          "unauthenticated",
+          "bad_request",
+          "forbidden",
+          "not_found",
+          "conflict",
+          "limit_exceeded",
+          "rate_limited",
+          "unavailable",
+          "internal"
+        ],
+        "description": "The `code` of a chat problem; on the wire the snake_case names of Codes."
       },
       "ConversationResponse": {
         "required": [

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.OpenApi;
@@ -17,15 +18,98 @@ public static class ChatEndpointsRegistration
 
         services.TryAddSingleton<ChatEndpointServices>();
 
+        // Every problem body on a chat route, whoever writes it (the handlers, the session challenge's empty
+        // 401 through UseStatusCodePages, the exception handler's 500), has the protocol's shape. Frozen.
+        services.Configure<ProblemDetailsOptions>(static options =>
+        {
+            Action<ProblemDetailsContext>? previous = options.CustomizeProblemDetails;
+            options.CustomizeProblemDetails = context =>
+            {
+                previous?.Invoke(context);
+                ShapeChatProblem(context);
+            };
+        });
+
         // Harmless when the host serves no document (outside Development): options nobody reads.
         services.PostConfigure<OpenApiOptions>(YankiOpenApi.DocumentName, static options =>
             options.AddSchemaTransformer(static (schema, context, _) =>
             {
                 Int64AsString(schema, context);
+                TimestampAsDateTime(schema, context);
+
+                // retryAfterMs is absent except on 429: no default, so generated clients type it optional.
+                if (context.JsonPropertyInfo is { } property
+                    && property.DeclaringType == typeof(ChatProblem)
+                    && property.Name == "retryAfterMs")
+                {
+                    schema.Default = null;
+                }
                 return Task.CompletedTask;
             }));
 
         return services;
+    }
+
+    /// <summary>
+    /// The chat problem body (docs/protocol.md "Hata eşlemesi") on the chat routes only (<c>/api/v1/sync</c>,
+    /// <c>/api/v1/conversations/**</c>; the M1 auth and admin bodies stay as they are): exactly
+    /// <c>{"title", "status", "code"}</c> plus <c>retryAfterMs</c> where the handler set it, byte-identical per
+    /// code. Removes the framework's request-specific and default fields (<c>traceId</c>, <c>type</c>,
+    /// <c>detail</c>, <c>instance</c>) and adds the <c>code</c> of the status when the writer set none.
+    /// </summary>
+    internal static void ShapeChatProblem(ProblemDetailsContext context)
+    {
+        if (!IsChatRequest(context.HttpContext.Request.Path))
+        {
+            return;
+        }
+
+        ProblemDetails problem = context.ProblemDetails;
+        problem.Type = null;
+        problem.Detail = null;
+        problem.Instance = null;
+        problem.Extensions.Remove("traceId");
+        if (!problem.Extensions.ContainsKey("code") && CodeFor(problem.Status) is { } code)
+        {
+            problem.Extensions["code"] = code;
+        }
+    }
+
+    private static bool IsChatRequest(PathString path) =>
+        path.StartsWithSegments(ChatEndpoints.RoutePrefix + "/sync", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWithSegments(ChatEndpoints.RoutePrefix + "/conversations", StringComparison.OrdinalIgnoreCase);
+
+    private static string? CodeFor(int? status) => status switch
+    {
+        StatusCodes.Status400BadRequest => ChatProblems.Codes.BadRequest,
+        StatusCodes.Status401Unauthorized => ChatProblems.Codes.Unauthenticated,
+        StatusCodes.Status403Forbidden => ChatProblems.Codes.Forbidden,
+        StatusCodes.Status404NotFound => ChatProblems.Codes.NotFound,
+        StatusCodes.Status409Conflict => ChatProblems.Codes.Conflict,
+        StatusCodes.Status422UnprocessableEntity => ChatProblems.Codes.LimitExceeded,
+        StatusCodes.Status429TooManyRequests => ChatProblems.Codes.RateLimited,
+        StatusCodes.Status500InternalServerError => ChatProblems.Codes.Internal,
+        StatusCodes.Status503ServiceUnavailable => ChatProblems.Codes.Unavailable,
+        _ => null,
+    };
+
+    /// <summary>
+    /// A time written by <see cref="ChatTimestampConverter"/> is documented as <c>{"type": "string", "format":
+    /// "date-time"}</c> (nullable where the property is); the schema exporter cannot see through a custom
+    /// converter on its own.
+    /// </summary>
+    internal static void TimestampAsDateTime(OpenApiSchema schema, OpenApiSchemaTransformerContext context)
+    {
+        if (context.JsonPropertyInfo is not { } property
+            || property.AttributeProvider?.GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonConverterAttribute), inherit: false)
+                is not { } attributes
+            || !attributes.OfType<System.Text.Json.Serialization.JsonConverterAttribute>().Any(static a => a.ConverterType == typeof(ChatTimestampConverter)))
+        {
+            return;
+        }
+
+        schema.Type = property.PropertyType == typeof(DateTimeOffset?) ? JsonSchemaType.String | JsonSchemaType.Null : JsonSchemaType.String;
+        schema.Format = "date-time";
     }
 
     /// <summary>

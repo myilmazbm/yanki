@@ -469,6 +469,41 @@ export interface components {
        */
       deletedAt?: null | string;
     };
+    /**
+     * @description The chat problem body as documented in the OpenAPI document (docs/protocol.md "Hata eşlemesi"). The
+     *     handlers write it through ChatProblems; this record only gives generated clients the
+     *     shape of the field they branch on.
+     */
+    ChatProblem: {
+      /** @description Fixed English text, diagnostics only. */
+      title: string;
+      /**
+       * Format: int32
+       * @description HTTP status.
+       */
+      status: number;
+      /** @description What the client branches on. */
+      code: components['schemas']['ChatProblemCode'];
+      /**
+       * Format: int64
+       * @description On 429 only: when a retry can succeed, in milliseconds (a JSON number).
+       */
+      retryAfterMs?: number;
+    };
+    /**
+     * @description The `code` of a chat problem; on the wire the snake_case names of Codes.
+     * @enum {unknown}
+     */
+    ChatProblemCode:
+      | 'unauthenticated'
+      | 'bad_request'
+      | 'forbidden'
+      | 'not_found'
+      | 'conflict'
+      | 'limit_exceeded'
+      | 'rate_limited'
+      | 'unavailable'
+      | 'internal';
     /** @description Response of the DM and group creation endpoints (`201` created, `200` existing). */
     ConversationResponse: {
       /** @description The caller's sync row of the conversation. */
@@ -1733,7 +1768,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Service Unavailable */
@@ -1742,7 +1777,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
     };
@@ -1777,7 +1812,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Unauthorized */
@@ -1786,7 +1821,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Not Found */
@@ -1795,7 +1830,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Service Unavailable */
@@ -1804,7 +1839,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
     };
@@ -1838,7 +1873,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Unauthorized */
@@ -1847,7 +1882,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Not Found */
@@ -1856,7 +1891,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Service Unavailable */
@@ -1865,7 +1900,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
     };
@@ -1896,7 +1931,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Not Found */
@@ -1905,7 +1940,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Service Unavailable */
@@ -1914,7 +1949,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
     };
@@ -1949,7 +1984,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Unauthorized */
@@ -1958,7 +1993,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Not Found */
@@ -1967,7 +2002,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Unprocessable Entity */
@@ -1976,7 +2011,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Too Many Requests */
@@ -1985,7 +2020,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Service Unavailable */
@@ -1994,7 +2029,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
     };
@@ -2036,7 +2071,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Unauthorized */
@@ -2045,7 +2080,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Not Found */
@@ -2054,7 +2089,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Too Many Requests */
@@ -2063,7 +2098,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Service Unavailable */
@@ -2072,7 +2107,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
     };
@@ -2114,7 +2149,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Unauthorized */
@@ -2123,7 +2158,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Not Found */
@@ -2132,7 +2167,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Unprocessable Entity */
@@ -2141,7 +2176,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Too Many Requests */
@@ -2150,7 +2185,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Service Unavailable */
@@ -2159,7 +2194,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
     };
@@ -2191,7 +2226,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Unauthorized */
@@ -2200,7 +2235,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Forbidden */
@@ -2209,7 +2244,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Not Found */
@@ -2218,7 +2253,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
       /** @description Service Unavailable */
@@ -2227,7 +2262,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
     };
