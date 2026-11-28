@@ -6,6 +6,11 @@ namespace Yanki.Core.Data;
 /// The read hot path. Keyset paging only: history is fetched backwards along the clustered key
 /// <c>(conversation_id, seq)</c>, never with OFFSET and never with a COUNT.
 /// </summary>
+/// <remarks>
+/// M0 contract, superseded in M2 by <see cref="IConversationReader.ReadHistoryAsync"/> (membership,
+/// visibility and the authoritative range in one statement, callable without a scope). It stays only until
+/// m2-data replaces its implementation; the lead removes it at that merge.
+/// </remarks>
 public interface IMessageReader
 {
     /// <summary>Largest page a caller may ask for.</summary>

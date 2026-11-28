@@ -19,6 +19,12 @@ public static class YankiConfiguration
     /// <summary>Section bound to <see cref="LoggingOptions"/>.</summary>
     public const string LoggingSection = "Yanki:Logging";
 
+    /// <summary>Section bound to <see cref="ChatOptions"/> (M2).</summary>
+    public const string ChatSection = "Yanki:Chat";
+
+    /// <summary>Section bound to <see cref="ClusterOptions"/> (M2).</summary>
+    public const string ClusterSection = "Yanki:Cluster";
+
     /// <summary>
     /// Prefix of the environment variables that override <see cref="RootSection"/> settings.
     /// The prefix stands for the root section, so <c>YANKI_Server__Urls__0</c> maps to
