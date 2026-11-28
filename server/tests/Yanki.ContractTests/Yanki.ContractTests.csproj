@@ -2,12 +2,14 @@
 
   <PropertyGroup>
     <IsPackable>false</IsPackable>
-    <Description>Replays the golden WebSocket fixtures in api/fixtures/ws against a self-contained realtime host.</Description>
+    <Description>Replays the golden fixtures (api/fixtures/ws v1, api/fixtures/chat v2) against a self-contained host.</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="FsCheck.Xunit" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
@@ -21,6 +23,9 @@
     <ProjectReference Include="..\..\src\Yanki.Core\Yanki.Core.csproj" />
     <ProjectReference Include="..\..\src\Yanki.Realtime\Yanki.Realtime.csproj" />
     <ProjectReference Include="..\..\src\Yanki.Protocol\Yanki.Protocol.csproj" />
+    <!-- M2 flows (api/fixtures/chat) have HTTP steps: the server runner (m2-hub-inbound) hosts the chat
+         endpoints of Yanki.Server next to the realtime module, over an in-memory data layer. -->
+    <ProjectReference Include="..\..\src\Yanki.Server\Yanki.Server.csproj" />
   </ItemGroup>
 
   <!-- One realtime test host, shared with the integration tests. -->

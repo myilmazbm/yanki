@@ -9,7 +9,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Yanki.Core\Yanki.Core.csproj" />
     <ProjectReference Include="..\..\src\Yanki.Protocol\Yanki.Protocol.csproj" />
+  </ItemGroup>
+
+  <!-- Session tokens derived from the run secret, shared with Yanki.Seed (plan T12). -->
+  <ItemGroup>
+    <Compile Include="..\Shared\LoadSessionTokens.cs" Link="Shared\LoadSessionTokens.cs" />
   </ItemGroup>
 
 </Project>

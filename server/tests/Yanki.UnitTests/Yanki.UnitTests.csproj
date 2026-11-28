@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="FsCheck.Xunit" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
@@ -22,6 +23,11 @@
     <ProjectReference Include="..\..\src\Yanki.Realtime\Yanki.Realtime.csproj" />
     <ProjectReference Include="..\..\src\Yanki.Protocol\Yanki.Protocol.csproj" />
     <ProjectReference Include="..\..\src\Yanki.Server\Yanki.Server.csproj" />
+  </ItemGroup>
+
+  <!-- The load tools' token derivation, pinned here to the server's own session token hashing. -->
+  <ItemGroup>
+    <Compile Include="..\..\tools\Shared\LoadSessionTokens.cs" Link="Tools\LoadSessionTokens.cs" />
   </ItemGroup>
 
 </Project>
