@@ -3,7 +3,8 @@
 Tek gerçek kaynak: `server/src/Yanki.Data`. Varlıklar (POCO) `Yanki.Core/Domain` altında, EF Core
 yapılandırmaları `Yanki.Data/Configurations` altındadır. Şema `Migrations/20260905131614_Init` ile
 oluşturulur; `Migrations/20261126133041_M1Identity` M1 kimlik kolonlarını ve iki tabloyu (`sign_in_handoffs`,
-`data_protection_keys`) ekler (yalnız ekleme, geri alınabilir).
+`data_protection_keys`) ekler (yalnız ekleme, geri alınabilir); `Migrations/20261129071636_M2Chat` M2'nin sayaçlarını,
+görünürlük sınırını, grup anahtarını ve zaman sıralı mesaj kimliğini getirir (aşağıda "M2Chat göçünde elle yazılan adımlar").
 
 Hedef: **SQL Server 2025** (üretimde Always On AG, geliştirmede `(localdb)\MSSQLLocalDB` 17.0).
 10.000–50.000 kullanıcı, tek `yanki.exe`, ayrı bir kuyruk/önbellek ürünü yok: iş kuyruğu da küme
@@ -15,7 +16,7 @@ Hedef: **SQL Server 2025** (üretimde Always On AG, geliştirmede `(localdb)\MSS
 |---|---|---|
 | Ad biçimi | `snake_case` tablo ve kolon | `SnakeCaseNaming.UseSnakeCaseNames()` (aşağıda) |
 | Zaman | `datetime2(3)`, daima UTC | 8 yerine 6 bayt; milisaniye zaten saatlerimizin ve tel protokolünün çözünürlüğü. EF ile okunan her `DateTime` `Kind = Utc` döner (model genelinde `UtcDateTimeConverter`); ham SQL yolları da `Utc` döndürür |
-| Metin | `nvarchar(n)`, gövdeler `nvarchar(max)` | Kurumsal ortamda Türkçe/Unicode zorunlu |
+| Metin | `nvarchar(n)`; mesaj gövdesi `nvarchar(4000)`, `metadata` `nvarchar(max)` | Kurumsal ortamda Türkçe/Unicode zorunlu; gövde sınırı K10 |
 | Enum | `tinyint`, açık sayısal değerlerle | Sıcak satırlarda alan başına 3 bayt tasarruf; değer haritaları aşağıda |
 | İzolasyon | `READ_COMMITTED_SNAPSHOT ON` | Okuyucu asla yazıcının arkasında beklemez; hiçbir okuma yolunda `NOLOCK` yok |
 | Sayfalama | Yalnız keyset (`seq < @before`) | `OFFSET` ve `COUNT(*)` yasak |
@@ -121,8 +122,16 @@ emekli bir anahtar, bir zamanlar koruduğunu çözmek için hâlâ gerekir. Yaln
 - `last_seq bigint`: bu konuşmada dağıtılmış en yüksek sıra numarası. Ekleme işlemi bunu kendi
   işlemi içinde artırır; satır kilidi toplam sırayı üretir (aşağıya bakın).
 - `last_message_at`: konuşma listesinin sıralaması; hiçbir zaman `MAX(seq)` sorgulanmaz.
+- `last_rev bigint` (M2, T1): var olan mesajlardaki değişikliklerin (M2'de silme) ikinci boşluksuz sayacı; `last_seq` ile
+  aynı satır kilidi altında artar.
+- `members_rev bigint` (M2, T4): üye kümesinin sürümü. Oluşturmada 1; her üye ekleme/çıkarmada aynı transaction'da tam
+  1 artar. Üye yazımı bu satırı güncellediği için gönderimle aynı kilitten geçer.
+- `title nvarchar(2000)`: grup başlığı sınırı kod noktası sayar (`Yanki:Chat:MaxGroupTitleLength`, en çok 1.000), yani
+  en çok 2.000 UTF-16 birimi.
+- `create_request_id uniqueidentifier NULL` + `UQ (created_by, create_request_id) WHERE create_request_id IS NOT NULL`
+  (M2, T10): grup oluşturmanın idempotentlik anahtarı; grup var oldukça saklanır.
 - `UQ (team_id, slug) WHERE team_id IS NOT NULL AND slug IS NOT NULL`: kanal kısa adı takım içinde benzersiz.
-- `CHECK (last_seq >= 0)`.
+- `CHECK (last_seq >= 0)`, `CHECK (last_rev >= 0 AND members_rev >= 0)`.
 
 **`dm_pairs`** — Bire bir konuşmanın benzersizlik indeksi: PK `conversation_id`,
 `UQ (user_a, user_b)`, `CHECK (user_a < user_b)`.
@@ -134,15 +143,23 @@ Karşılaştırma SQL Server'ın `uniqueidentifier` sıralamasına göredir (son
 - `last_read_seq` + `mention_count`: **okunmamış sayısı hiçbir zaman hesaplanmaz**, çıkarmadır:
   `conversations.last_seq - conversation_members.last_read_seq`. `messages` üzerinde `COUNT(*)` yapan
   hiçbir yol yoktur.
-- `IX (user_id) INCLUDE (last_read_seq, mention_count, muted, notify_level)`: "konuşma listem"
-  sorgusu kullanıcıya seek eder ve imleç kolonlarını doğrudan indeksten okur.
-- `CHECK (last_read_seq >= 0 AND mention_count >= 0)`.
+- `visible_from_seq bigint` (M2, K7): görünürlük sınırı. `seq < visible_from_seq` olan mesajlar ve onların
+  değişiklikleri bu üyeye hiçbir yoldan verilmez. İlk üyeler ve kanal üyeleri 1; sonradan eklenen üye geçmiş dahil
+  edilmezse `last_seq + 1`. Çıkarılan üyenin satırı silinir (K7 (d)).
+- `IX (user_id) INCLUDE (last_read_seq, mention_count, muted, notify_level, role, visible_from_seq)`: "konuşma
+  listem" (`GET /api/v1/sync`) kullanıcıya seek eder ve üye kolonlarını doğrudan indeksten okur; binlerce üyeliği olan
+  kullanıcı satır başına anahtar araması ödemez.
+- `CHECK (last_read_seq >= 0 AND mention_count >= 0 AND visible_from_seq >= 1)`.
 
 ### Mesajlar
 
 **`messages`** — Kümelenmiş PK `(conversation_id, seq)`. Ayrıntılı gerekçe aşağıda.
-- `id uniqueidentifier`: **UUIDv7** (`Guid.CreateVersion7()`), `UQ NONCLUSTERED`. Dışarıya açık
-  kimlik; tepkiler, konu başlıkları ve federasyon bunu kullanır, sıralama için asla kullanılmaz.
+- `id binary(16)`: **UUIDv7**, sürecin tek monoton kaynağından (`Yanki.Core.Ids.UuidV7`), RFC 9562 bayt sırasıyla
+  (`MessageIdStorage`); SQL Server'ın bayt karşılaştırması zaman sırasıdır (T13). `UQ NONCLUSTERED`. Dışarıya açık
+  kimlik; tepkiler, konu başlıkları, sunucu tarafı yakalama (T3 i) ve federasyon bunu kullanır, konuşma içi sıralama için
+  asla kullanılmaz. Ona başvuran her kolon (`parent_id`, `reactions.message_id`, `attachments.message_id`,
+  `thread_meta.root_message_id`) aynı gösterimdedir; aksi halde birleştirmeler sessizce eşleşmez. Tel ve kayıtlar
+  `Guid` taşır; baytları yalnız veri katmanı görür.
 - `UQ (sender_id, client_msg_id)`: gönderimi **idempotent** yapar. Anahtar gönderici başına
   küreseldir (konuşma başına değil); aynı `client_msg_id` başka bir konuşmada yeniden kullanılırsa
   bu bir tekrar değil çakışmadır (aşağıda).
@@ -150,8 +167,14 @@ Karşılaştırma SQL Server'ın `uniqueidentifier` sıralamasına göredir (son
   `INCLUDE (conversation_id)` `M1Identity` göçünde kaldırıldı; bkz. "Neden filtreli indeks".)
 - `created_at`: gönderen düğümün saatidir ve **yalnız bilgi amaçlıdır**. Satır kilidi beklenmeden
   önce alındığı için `seq` ile monoton olması garanti değildir; sıralama her yerde `seq` iledir.
-- `body nvarchar(max)`, `metadata nvarchar(max)` + `CHECK (metadata IS NULL OR ISJSON(metadata) = 1)`.
-- `deleted_at`: silme yumuşaktır, satır kalır — `seq` boşluksuz kalsın diye.
+- `body nvarchar(4000)` (K10; `docs/m2-measurements.md` §1.3: sayfa sıkıştırması Unicode sıkıştırmasını yalnız
+  `nvarchar(n)`'e uygular, Türkçe metin satır içinde ~2/3 yer tutar), `metadata nvarchar(max)` +
+  `CHECK (metadata IS NULL OR ISJSON(metadata) = 1)`.
+- `rev bigint NULL` (M2, T1): mesajın son değişikliğinin `rev`'i; hiç değişmemiş mesajda NULL. `UQ (conversation_id,
+  rev) WHERE rev IS NOT NULL`: olağan ekleme bu indekse hiç dokunmaz; değişiklik sayfası (`/changes`, oynatmanın `rev`
+  akışı) onun üzerinde aralık taramasıdır. `CHECK (rev IS NULL OR rev > 0)`.
+- `deleted_at`: silme yumuşaktır, satır kalır — `seq` boşluksuz kalsın diye. Silme `body` ve `metadata`'yı boşaltır,
+  yeni `rev` yazar (K5).
 - `DATA_COMPRESSION = PAGE` (tüm indeksler).
 
 **`thread_meta`** — PK `root_message_id` (= `messages.id`). `reply_count`, `last_reply_seq`,
@@ -226,59 +249,90 @@ göçün tamamen ekleme (additive) olması için şimdiden vardır. `UQ (domain)
 4. **Ekleme sonuna yazar.** Her konuşma kendi aralığının sonuna ekler; tek bir "sıcak son sayfa"
    yoktur, ekleme yükü konuşmalara dağılır.
 
-`id` (UUIDv7) kümelenmiş anahtar **olamaz**: SQL Server `uniqueidentifier`'ı son bayt grubundan
-başlayarak sıralar, UUIDv7'nin zaman damgası ise ilk baytlardadır — yani SQL Server açısından
-rastgeledir ve her ekleme sayfa bölünmesi olurdu. Bu yüzden `id` kümelenmemiş benzersiz indekstedir;
-istemciler ve federasyon için zaman sıralıdır. Motor için **maliyetsiz değildir**: aynı rastgelelik
-`IX_messages_id` yaprağına (ve gönderici başına `IX_messages_sender_id_client_msg_id` yaprağına)
-rastgele konumlu ekleme demektir, yani en büyük tabloda iki indeks sayfa bölünmesi ve düşük sayfa
-doluluğu yaşar. Bu bir ölçüm kalemidir: M2'nin 500M satırlık ölçümünde bu iki indeksin ekleme p99'u
-ve sayfa doluluğu ölçülecek, `id`'nin SQL Server sırasına uygun bayt düzeninde saklanıp
-saklanmayacağına orada karar verilecek.
+`id` kümelenmiş anahtar olmaz: konuşmanın geçmişi bitişik kalmalıdır. `id` kümelenmemiş benzersiz indekstedir ve M2'den
+beri zaman sıralı `binary(16)` olarak saklanır (T13): her ekleme indeksin sonuna yazar. M0'daki `uniqueidentifier`
+gösteriminde SQL Server son bayt grubundan başlayarak karşılaştırdığı için UUIDv7 rastgele düşüyordu; spike bunu ölçtü
+(50M satır, LocalDB): sıralı gösterimde `IX_messages_id`'nin ekleme başına G/Ç beklemesi 0,90'dan 0'a, boyutu 3,2 GB'tan
+2,2 GB'a iner, son 10 sn'lik yakalama penceresi 9 sn'lik taramadan ~0,6 sn'lik aralık okumasına düşer
+(`docs/m2-measurements.md` §1.4). Gönderici başına `IX_messages_sender_id_client_msg_id` rastgele konumlu eklemeye devam
+eder (anahtarı istemcinin `clientMsgId`'sidir).
 
-### Boşluksuz `seq` tahsisi
+### Gönderim partisi (M2, T4)
 
-`SqlMessageAppender` tek bir parametreli toplu ifade ve tek bir kısa işlem çalıştırır:
+`SqlChatMessageWriter.AppendAsync` tek bir parametreli toplu ifade, tek gidiş-dönüş ve tek kısa işlemdir:
 
 ```sql
 SET XACT_ABORT ON;
+-- 1. Tekrar ve çakışma: işlemsiz seek (protokol sırası: üyelikten önce)
+SELECT @existing_conversation = conversation_id, @existing_seq = seq
+  FROM dbo.messages WHERE sender_id = @sender_id AND client_msg_id = @client_msg_id;
+-- 2. Yoksa:
 BEGIN TRANSACTION;
-UPDATE dbo.conversations
-   SET last_seq = last_seq + 1, last_message_at = @created_at, updated_at = @created_at
-OUTPUT inserted.last_seq INTO @alloc (seq)
- WHERE id = @conversation_id;
-SELECT @seq = seq FROM @alloc;
-INSERT INTO dbo.messages (conversation_id, seq, id, ...) VALUES (@conversation_id, @seq, @new_id, ...);
+UPDATE dbo.conversations SET last_seq = last_seq + 1, last_message_at = @created_at, updated_at = @created_at
+OUTPUT inserted.last_seq, inserted.members_rev INTO @alloc WHERE id = @conversation_id;
+UPDATE dbo.conversation_members SET last_read_seq = @seq, last_read_at = @created_at
+ WHERE conversation_id = @conversation_id AND user_id = @sender_id;   -- 0 satır: ROLLBACK, seq harcanmaz
+INSERT INTO dbo.messages (conversation_id, seq, id, ...) VALUES (@conversation_id, @seq, @id, ...);
 COMMIT TRANSACTION;
 ```
 
-- Konuşma satırının **özel (exclusive) satır kilidi** UPDATE ile COMMIT arasında birkaç mikrosaniye
-  tutulur; eşzamanlı göndericiler bu kilidin arkasında sıraya girer ve her biri bir sonraki tamsayıyı
-  alır. Toplam sıra buradan gelir; koordinatör, `SEQUENCE` nesnesi veya küme bus'ı gerekmez.
-- Herhangi bir hata işlemi geri alır, dolayısıyla `last_seq` de geri döner: **taahhüt edilmiş
-  numaralar boşluksuzdur.** (`ck_messages_metadata_json` ihlali bunun testidir.)
-- `SET XACT_ABORT ON` toplu ifadenin ilk satırıdır: istemci zaman aşımı veya iptal (attention)
-  TRY/CATCH'e düşmez; bu ayar olmadan işlem açık kalır ve konuşma satırının kilidi havuza dönen
-  bağlantıda, o bağlantı yeniden kullanılana kadar asılı kalırdı. Ayar açıkken sunucu işlemi geri
-  alır. (`MessageAppendTests.A_cancelled_append_does_not_leave_the_conversation_row_locked`.)
-- Numara INSERT'ten önce bilindiği için göndericiye hemen yankılanabilir.
-- Idempotenlik `UQ (sender_id, client_msg_id)` ile sağlanır: yeniden gönderim önce hızlı yolda
-  (işlemsiz seek) mevcut satırı bulur; yarışı kaybeden ekleme 2601/2627 alır, geri alınır ve satırı
-  yeniden okur. Her iki durumda da aynı `(id, seq)` döner ve `Deduplicated = true` işaretlenir.
-- Her iki arama da bulunan satırın `conversation_id`'sini karşılaştırır. Satır **başka bir
-  konuşmaya** aitse toplu ifade `THROW 50409` yapar ve `SqlMessageAppender` bunu
-  `ClientMsgIdConflictException`'a (`InvalidOperationException`'dan türer) çevirir; hedef konuşmaya
-  hiçbir şey yazılmaz ve `last_seq` değişmez. Konuşma bulunamazsa `THROW 50404` →
-  `InvalidOperationException`.
-- Ekleyici **yalnızca kalıcılaştırır**: yetkilendirme, üyelik veya arşiv (`conversations.archived`)
-  denetimi yapmaz. M2'deki gönderim işleyicisi bunları `AppendAsync`'i çağırmadan önce yapmalıdır.
-  `AND archived = 0` ve göndericinin okuma imlecinin aynı toplu ifadeye alınıp alınmayacağına M2'de,
-  sıcak yol ölçümüyle karar verilecek.
-- Ekleyici asla yeniden denemez; başarısız bir gönderimi istemci aynı `clientMsgId` ile yineler
-  (bkz. `docs/protocol.md`).
+- Konuşma satırının **özel (exclusive) satır kilidi** UPDATE ile COMMIT arasında tutulur; eşzamanlı göndericiler bu
+  kilidin arkasında sıraya girer ve her biri bir sonraki tamsayıyı alır. Toplam sıra buradan gelir; koordinatör,
+  `SEQUENCE` nesnesi veya küme bus'ı gerekmez. `members_rev` sıranın ayrıldığı ifadeden döner.
+- **Üyelik denetimi ile gönderenin okuma imleci tek `UPDATE`'tir** (spike'ın CursorUpdate biçimi,
+  `docs/m2-measurements.md` §1.5). Kilit verildikten sonra çalışan ayrı bir ifade olduğu için RCSI altında kilitten önce
+  commit edilmiş her üye değişikliğini görür (üye yazımı önce konuşma satırını günceller). Satır yoksa (üye değil ya da
+  konuşma yok) işlem geri alınır, `last_seq` geri döner: **taahhüt edilmiş numaralar boşluksuzdur.**
+- `SET XACT_ABORT ON` toplu ifadenin ilk satırıdır: istemci zaman aşımı veya iptal (attention) TRY/CATCH'e düşmez; bu ayar
+  olmadan işlem açık kalır ve konuşma satırının kilidi havuza dönen bağlantıda asılı kalırdı.
+  (`ChatWriteTests.A_cancelled_append_does_not_leave_the_conversation_row_locked`.)
+- Idempotenlik `UQ (sender_id, client_msg_id)` ile sağlanır: yeniden gönderim önce işlemsiz seek'te mevcut satırı bulur;
+  yarışı kaybeden ekleme 2601/2627 alır, geri alınır ve satırı yeniden okur. Bulunan satır başka bir konuşmadaysa sonuç
+  `Conflict`'tir; aynı konuşmadaysa `Duplicate`: saklanan mesajın güncel hâli, `members_rev` ve gönderenin hâlâ üye olup
+  olmadığı tek ifadeden döner.
+- Arşiv (`conversations.archived`) gönderim partisinde denetlenmez: M2'de arşivleme yoktur ve sözleşme (`IChatMessageWriter`)
+  onu saymaz.
+- Partide yeniden deneme yoktur; başarısız bir gönderimi istemci aynı `clientMsgId` ile yineler (`docs/protocol.md`).
+- `ClassifyAppendAsync` aynı tekrar, çakışma ve üyelik denetimini yazmadan ve kilit almadan yapar (konuşma başına bütçe
+  tükendiğinde `NOT_FOUND`'u `RATE_LIMITED`'dan ayırmak için).
 
-Doğrulama: `MessageAppendTests.Sequences_are_gapless_and_unique_under_64_concurrent_appenders`
-(64 işçi × 50 ekleme = tam olarak 1..3200, `last_seq = 3200`, LocalDB'de ~1 s, ~3.000 ekleme/s).
+**Kilit sırası** `conversations` → `conversation_members`'tır ve iki tabloya birden dokunan her yazar bunu izler:
+gönderim (yukarıda), silme ve üye yazımı (`UPDLOCK` ile konuşma satırını önce alır, her denetimi kilit verildikten sonra
+yeni bir ifadeyle yapar). Okundu yazımı (`SqlReadCursorWriter`) yalnız üye satırını kilitler; `last_seq`'i satır
+sürümünden okur, gönderimi beklemez.
+
+**Ölçüm** (2026-11-29, bu paket; LocalDB, aynı makinede eşzamanlı başka paketler; küçük veritabanı, yani G/Ç değil
+kilit içindeki iş ölçülür; `ChatWriteBenchmark`, `YANKI_BENCH=1`). 200 üyeli tek konuşma; S1: tek yazar, 1.000 ısınma +
+5.000 ölçülen; S2: 16 yazar, kapalı döngü, 15 sn, serileşen bölüm = 1 / iş hacmi. M0 partisi (üyelik ve imleç yok) ile M2
+partisi aynı turda sırayla, iki koşu × üç tur; gürültülü ilk tur dışarıda bırakılmadan:
+
+| | M0 partisi | M2 partisi |
+|---|---|---|
+| S1 p50 / p99 (sakin turlar) | 0,75–0,77 / 1,05–1,52 ms | 0,73–0,80 / 1,02–1,12 ms |
+| S2 iş hacmi (sakin turlar) | 3.372–3.579 /sn | 3.260–3.372 /sn |
+| S2 serileşen bölüm | 0,279–0,297 ms | 0,297–0,307 ms |
+| S2 p99 (sakin turlar) | 5,7–12,1 ms | 5,9–10,8 ms |
+
+Kilit içindeki ek iş ~10–20 µs'dir (spike'ın öngörüsü ~25 µs); tek sıcak konuşmanın tavanı ~3.300/sn, hedef 200/sn.
+İlk koşunun ilk iki turu makine paylaşımı yüzünden iki varyantta da gürültülüdür (S2 1.400–1.850/sn, p99 30–54 ms) ve
+tabloya alınmadı.
+
+### Okuma yolları (M2)
+
+Her okuma tek ifadedir; RCSI altında satırlar, sayaçlar, üyelik ve görünürlük aynı anlık görüntüden gelir.
+
+- **Kullanıcının kendi okumaları** (`SqlConversationReader`: geçmiş, değişiklikler, `/sync`) çağıranın üye satırını aynı
+  ifadede birleştirir: üye değilse satır yoktur ve yanıt "konuşma yok" ile aynıdır. Geçmiş kümelenmiş anahtarda
+  `TOP (limit + 1)` aralık taramasıdır (fazla satır `hasMore`'u söyler, `COUNT` yok); değişiklikler filtreli
+  `(conversation_id, rev)` indeksinde, görünürlük mesajın `seq`'iyle. `/sync` `messages`'a dokunmaz.
+- **Teslim okumaları** (`SqlDeliveryReader`) her satırla birlikte `members_rev`'i aynı ifadeden döndürür. Yakalama
+  penceresi (`ReadRecentAsync`) `IX_messages_id` üzerinde `FORCESEEK` ile aralık okumasıdır: alt sınır, UUIDv7'nin 48 bitlik
+  milisaniyesi ve ardından sıfırlardır; sonraki sayfa "verilen kimlikten büyük" yerine "bir sonraki kimlikten büyük ya da
+  eşit"tir. Oynatma (`ReadReplayAsync`) bütün konuşmaları tek ifadede okur: istek listesi `OPENJSON` ile gelir (şemada tablo
+  tipi gerekmez), üyelik birleştirmesi üye olmayanı sessizce düşürür, `seq` akışı `max(after, V − 1)`'den başlar, `rev`
+  akışı `seq ≥ V` ister.
+- **Okundu** tek `UPDATE`'tir: `last_read_seq := max(last_read_seq, min(@seq, last_seq))`; `OUTPUT deleted/inserted`
+  ilerleyip ilerlemediğini söyler.
 
 ## Neden sıralı GUID (ve neden `Guid.NewGuid()` değil)
 
@@ -287,7 +341,7 @@ SQL Server `uniqueidentifier` değerlerini **son bayt grubundan** başlayarak ka
 | Üretici | SQL Server sırası | Kullanım |
 |---|---|---|
 | `Guid.NewGuid()` | rastgele | Kümelenmiş anahtar olarak **kullanılmaz** |
-| `Guid.CreateVersion7()` | rastgele (zaman ilk baytlarda) | Yalnız `messages.id`, kümelenmemiş |
+| UUIDv7 (`UuidV7`), `binary(16)` RFC sırası | artan (zaman) | Yalnız `messages.id` ve ona başvuranlar, kümelenmemiş |
 | EF `SequentialGuidValueGenerator` | artan | **Tüm kümelenmiş GUID PK'leri** |
 
 Rastgele bir GUID kümelenmiş indekste rastgele bir sayfaya düşer: her ekleme sayfa bölünmesi
@@ -435,7 +489,8 @@ Kurallar:
 - `audit_logs` yalnız açık bir saklama politikasıyla ve ayrı bir onayla süpürülür; varsayılan
   davranış hiç silmemektir.
 
-Saklama işleri M2'de `jobs` kuyruğunda çalışacaktır; bu belge kalıbı v0'da sabitler.
+Saklama işi M2'nin kapsamında değildir (`docs/plan-v1.md` §9); geldiğinde `jobs` kuyruğunda çalışır ve bu kalıbı
+izler.
 
 ## Yapılandırma ve DI
 
@@ -454,15 +509,17 @@ böylece olağan "Configuration is invalid" yolundan düşer:
 
 ### Geçici hatalar: iki ayrı davranış
 
-- **EF yolları** (`YankiDbContext`: göçler, `EfMessageReader`, ileride EF ile yazılan iş birimleri)
+- **EF yolları** (`YankiDbContext`: göçler, ileride EF ile yazılan iş birimleri)
   `EnableRetryOnFailure(MaxRetryCount)` ile AG yük devretmesi, bağlantı kopması ve kilitlenme kurbanı
   (1205) sınıfı hataları yeniden dener. Komut zaman aşımını (SqlException -2) yeniden **denemez**:
   `CommandTimeoutSeconds`'ı aşan bir sorgu tek denemeden sonra hata verir (EF bunu bilerek dışarıda
   bırakır; zaman aşımına uğrayan komut sunucuda tamamlanmış olabilir). Bu strateji kullanıcının açtığı
   işlemleri (`BeginTransaction`) reddeder: `YankiDbContext` üzerinde işlem açan her iş birimi
   `Database.CreateExecutionStrategy().ExecuteAsync(...)` içine sarılmalıdır.
-- **Ham SQL yolları** (`SqlMessageAppender`, `SqlJobQueue`, `SqlClusterNodeRegistry`, sağlık ve
-  doctor kontrolleri) **asla** yeniden denemez; hata çağırana gider.
+- **Ham SQL yolları** (M2 sohbet yolları, `SqlJobQueue`, `SqlClusterNodeRegistry`, sağlık ve
+  doctor kontrolleri) **asla** yeniden denemez; hata çağırana gider. M2 sohbet yolları geçici hatayı (bağlantı kopması,
+  zaman aşımı, kilitlenme kurbanı, yük devretme, havuz tükenmesi) `DataUnavailableException`'a çevirir (WS'te
+  `UNAVAILABLE`, HTTP'de `503`); iptal `OperationCanceledException` olarak çıkar; başka her hata bir kusurdur.
 - Mesaj ekleme yeniden denemesi **istemcinindir**: gönderim `clientMsgId` sayesinde idempotenttir ve
   istemci zaman aşımında aynı kimlikle yineler. Sunucu tarafında ekleme yeniden denemesi yoktur.
 
@@ -475,8 +532,12 @@ aşımı soğuk LocalDB için 60 s'ye çıkarılır.
 |---|---|---|
 | `YankiDbContext` | havuzlanmış scoped | `AddDbContextPool`, `NoTracking`, `EnableRetryOnFailure`, `CommandTimeout` |
 | `IMigrationRunner` → `EfMigrationRunner` | scoped | |
-| `IMessageReader` → `EfMessageReader` | scoped | derlenmiş keyset sorgusu |
-| `IMessageAppender` → `SqlMessageAppender` | singleton | |
+| `IChatMessageWriter` → `SqlChatMessageWriter` | singleton | gönderim ve silme partisi |
+| `IReadCursorWriter` → `SqlReadCursorWriter` | singleton | okundu imleci |
+| `IConversationReader` → `SqlConversationReader` | singleton | `/sync`, geçmiş, değişiklikler, üye listesi |
+| `IConversationWriter` → `SqlConversationWriter` | singleton | DM, grup, üye yazımı |
+| `IDeliveryReader` → `SqlDeliveryReader` | singleton | boşluk doldurma, yakalama, oynatma |
+| `UuidV7` | singleton (`AddYankiIds`) | sürecin tek monoton kimlik kaynağı |
 | `IJobQueue` → `SqlJobQueue` | singleton | |
 | `IClusterNodeRegistry` → `SqlClusterNodeRegistry` | singleton | |
 | `IDoctorCheck` → `SqlDoctorCheck` | singleton (enumerable) | `yanki doctor` kontrolü, adı `sql` |
@@ -544,6 +605,31 @@ bir ifadeyle değiştirildi:
 (`Down()` aynı ifadeyi `INCLUDE ([conversation_id])` ile çalıştırır). Göç yalnız SQL Server 2016'dan beri
 var olan söz dizimi kullanır; laboratuvardaki SQL Server 2022'de ve üretimdeki 2025'te aynı çalışır.
 `IdentityMigrationTests` göçü M0 verisi olan bir veritabanında ileri, geri ve yeniden ileri uygular.
+
+### `M2Chat` göçünde elle yazılan adımlar
+
+Üretilen dosya şu noktalarda elle düzenlenmiştir:
+
+1. **Mesaj kimliği kolonları** (`messages.id`, `messages.parent_id`, `reactions.message_id`,
+   `thread_meta.root_message_id`, `attachments.message_id`) EF'in `AlterColumn`'u yerine ham SQL ile çevrilir: bağımlılar
+   (`IX_messages_id`, `IX_messages_parent_id_seq`, `PK_reactions`, `PK_thread_meta`, `IX_attachments_message_id`) düşürülür,
+   kolon `binary(16)` yapılır, baytlar RFC sırasına çevrilir, bağımlılar yeniden kurulur. `CAST(uniqueidentifier AS
+   binary(16))` .NET'in `ToByteArray()` düzenini verir (ilk üç grup küçük uçlu); permütasyon kendi tersidir, `Down()` aynı
+   ifadeyi önce uygular, sonra kolonu `uniqueidentifier`'a döndürür. EF'in ürettiği yol birincil anahtar kolonlarında
+   başarısız olur, baytları çevirmez ve indeksleri sıkıştırmasız kurardı.
+2. **Gövde** `nvarchar(4000)`'e daraltılmadan önce 4.000 birimden uzun bir gövde varsa göç `THROW` ile durur (hiçbir şey
+   değişmez); kırpma yoktur.
+3. Var olan satırlar `members_rev = 1` ve `visible_from_seq = 1` alır (oluşturmadaki ilk üyeler gibi).
+4. `IX_messages_conversation_id_rev` `DATA_COMPRESSION = PAGE` ile kurulur ve göçün iki yönü de sonunda
+   `ALTER INDEX ALL ON [messages] REBUILD WITH (DATA_COMPRESSION = PAGE)` çalıştırır.
+
+**Büyük tablo kuralı.** Bu göç `messages`'ı yeniden yazar; büyük bir tabloda dakikalar ile saatler sürer ve şema kilidi
+tutar. `MigrateOnStartup` açıkken `MigrateOnStartupHostedService`, bekleyen bir büyük tablo göçünün
+(`LargeTableMigrations`) tablosu 100.000 satırı aşıyorsa (`sys.partitions`'tan, tarama yok) onu uygulamaz: host başlamaz
+ve ileti açık adımı söyler (düğümleri durdur, `yanki migrate`, yeniden başlat). Komut satırı yolu (`yanki migrate`) bu
+sınırı uygulamaz; komut zaman aşımı 30 dakikadır, çok büyük bir tabloda bakım penceresi gerekir.
+`ChatMigrationTests` göçü M1 verisi olan bir veritabanında ileri, geri ve yeniden ileri uygular (kimlik baytları iki
+yönde, sıkıştırma) ve başlangıçta reddi sınar.
 
 ### Göçlerin uygulanması (çalışma zamanı)
 
