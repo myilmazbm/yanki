@@ -9,7 +9,10 @@ kalır, ek bellek gerekmez. Sahibin isteğiyle süreç sadeleşti: paket başın
 paketi yazıldı, incelendi ve 2026-11-29'da `main`'e birleştirildi; paketlerin lidere bıraktığı noktaların kararları §4'ün sonundadır
 ("Dalga 1'den çıkan lider kararları") ve `m2-integration` ile uygulandı: o paket de yazıldı, incelendi ve aynı gün birleştirildi
 (M2 akışları SQL'li host'ta, dikiş testleri gerçek mesh ile, iki gerçek süreçle duman). Kalan tek paket `m2-e2e`'dir (iki parça, §4):
-ilk parçası (araçlar ve 500M tohumlama) aynı gün yazıldı, incelendi ve birleştirildi; ikinci parçası (kayda geçen koşular) kaldı.
+ilk parçası (araçlar ve 500M tohumlama) aynı gün yazıldı, incelendi ve birleştirildi; ikinci parçası (kayda geçen koşular) 2026-11-30'da
+birleştirildi. **Sonuç: çıkış kriterinin 3. ve 5. maddeleri sağlandı, 4. maddesi (kaos) sağlanmadı; M2 açıktır.** İki ürün bulgusu
+(düğümün ~1,7 sn'lik duraklaması; yeniden bağlanma dalgasında oturum araması zaman aşımı) `m2-stab` paketiyle düzeltilecek ve madde 4
+yeniden ölçülecek (§4, "İkinci parçanın sonucu, lider kararları ve M2'nin durumu").
 Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
 §4.1–§4.2, §6, §7 ve §9 (M2 satırı); bu belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi,
 kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
@@ -573,6 +576,61 @@ Dokuz karar araçlara uygulandı (`wp/m2-e2e-rules`) ve yazmayan bir okuyucu tar
    sayılan hiçbir öldürmede kurbanda yolcu yoksa geçersizdir.
 5. **Hız kuralı yalnız üreteci bağlar.** Onaylanan + atlanan gönderimlerin hedefin %1'i içinde olması üreteç süreci içindir;
    kanaryaların ulaştığı hız raporlanır. `RATE_LIMITED` ve aralık dışı gönderim hatası her istemci sürecinde değerlendirilir.
+
+### İkinci parçanın sonucu, lider kararları ve M2'nin durumu (2026-11-30)
+
+Kayıt `docs/m2-measurements.md`'dedir (madde başına bölüm, sonda satır başına tablo; raporlar `docs/m2-runs/`). Yazıldı, yazmayan bir
+okuyucu tarafından incelendi, bulguları düzeltildi ve `main`'e birleştirildi.
+
+- **Madde 3 (yük, tek düğüm): sağlandı.** Üç geçerli koşu, geçersiz yok; en kötüsü fan-out p99 21,89 ms (sınır 150), send→ack p99
+  18,14 ms (sınır 30), canlı yol dışı ilk geliş %0,0033 (sınır %0,01).
+- **Madde 5 (500M satır): sağlandı**, laboratuvarın koşullarıyla (karar 3). Geçmiş p99 sıcak 11,04 ms, soğuk 3,81 ms (sınır 50);
+  `/sync` p99 periyodik hızda 11,94 ms, dalga hızında 5,03 ms (sınır 100; üyeliği en yüksek onda birlik dilim 14,97 ve 6,36 ms).
+- **Madde 4 (kaos): sağlanmadı.** Beş koşunun hiçbiri geçerli değil ve koşular iki ürün bulgusu gösterdi (karar 6). Kayıp denetimi
+  beş koşunun hepsinde (15 öldürme, koşu başına ~265M beklenen teslim) 0 eksik, 0 uyuşmazlık, 0 hayalet verdi; 15 öldürmenin 14'ünde
+  yeniden bağlanma ≤ 4,44 sn'dir.
+- **M2 açıktır.** Kapanması için kalan: karar 6'daki iki bulgunun düzeltilmesi ve madde 4'ün yeni bir kümesi (paket `m2-stab`).
+
+Kararlar:
+
+1. **K1'in "her koşulda"sı makine sınıfını söyler, ölçüm aracının geçerlilik kurallarını kaldırmaz.** Geliştirme makinesi doğruluk ve
+   yeniden bağlanma süresi için mazeret değildir; ama bir satır ancak en az üç geçerli koşunun en kötüsüyle "sağlandı" olur. Geçersiz
+   koşuda görülen aşım sonuç sayılmaz, nedeni bulunmadan da kapatılmaz. Kayıp denetimi üretecin zamanlamasına dayanmadığı için geçersiz
+   koşulardaki sıfırlar gözlem olarak yazılır; satır geçerli koşularla kapanır. K1'in "yeniden bağlanma süresi" `Welcome` + oynatmadır;
+   `/sync` ≤ 15 sn kriterin ayrı satırıdır ve çıkış için o da sağlanmalıdır.
+2. **Kaosta üreteç doygunluğu yargılanmaz, üretecin duruşu yargılanır.** §6'nın kuralı (zamanlayıcı gecikmesi p99 > 5 ms ⇒ geçersiz)
+   madde 3'ündür: orada yargılanan sayılar milisaniyedir. Madde 4'ün yargılanan sayıları saniyedir (5, 15, 10 sn) ve yavaş bir üreteç
+   onları yalnız kötüleştirir; sunulan yükü hız kuralı korur. Bu yüzden kaosta: (a) gecikmenin p99'u ve 5 ms üstündeki payı raporlanır;
+   (b) öldürme ve yuvaya dönüş aralıklarının dışında üretecin kendisi durmuşsa (bir saniyenin en büyük zamanlayıcı gecikmesi ≥ 1 sn)
+   koşu geçersizdir; (c) bir aralığın içinde aşılan sınır başarısızlıktır, o aralıkta üretecin en büyük gecikmesi aşımın kendisi kadar
+   ya da daha büyükse geçersizliktir. Üretecin raporuna çalışma zamanı ölçüleri (GC duraklamaları, iş parçacığı havuzu) eklenir. Beş
+   koşu, dosyalarından bu kuralla yeniden yargılanır ve kayıttaki tablo ona göre yazılır. Kural geçersizi geçere çevirmek için değil,
+   "karar verilemedi"yi karara çevirmek içindir: beklenen sonuç en az iki koşunun (chaos-2, chaos-5) **başarısız** çıkmasıdır.
+3. **Madde 5'te kararlı durum veri sürücüsünün kuralıdır.** 20 dk kuralı madde 3 ve 4'ün (WebSocket yükü) kuralıdır; madde 5'in
+   ölçütünde süre yoktur. Madde 5'te geçmiş ve dalga hızı en az 5 dk (150.000 ve 187.500 istek), periyodik hız en az 10 dk (15.000
+   istek) koşar: soğuk koşu uzadıkça soğuk kalmaz, dalga hızı gerçekte saniyeler süren bir olayın hızıdır. 23 koşunun 12'si geçerlidir
+   (11 geçersizin 10'u üreteç makinesindeki port tükenmesi, biri çalışmayan soğuk adım). Kayıtlı sapmalar: SQL Server 2022, uyumluluk
+   160 (hedef 2025); 10–12 bin boşta bağlantı (hızlar 15 binin hızlarıdır; ölçüt bağlantı sayısı vermez); düğüm ve SQL sanal makinede
+   olduğu için maske verilemez. Sayılar sınırların 4–20 kat altındadır; sunucu donanımındaki sayılar M7'nin istisnasıdır.
+4. **Sıcak ve soğuk geçmiş aynı konuşmaları seçmez** (rastgele seçim ve sırayla gezilen ayrı liste): ikisi ayrı ayrı sınırın altında
+   kalmalıdır, birbirinin önbellek karşılaştırması değildir. Tanım bunu söyler; yeniden ölçülmez.
+5. **Kayıtlı bir koşu kümesinin koşulu sabittir.** Maske düzeni koşulardan önce yazılır ve küme boyunca değişmez; değişirse yeni küme
+   başlar. Madde 4'ün yeni kümesi aracın varsayılan düzeniyle koşar (üreteç 0–3, SQL 4–7, düğümler 3/3/2 fiziksel çekirdek).
+6. **İki ürün bulgusu düzeltilmeden madde 4 yeniden koşulmaz.**
+   (a) *Düğüm duraklaması.* Düğüm ~1,7 sn teslim yapmadan durabiliyor (load-1, load-3, prova, chaos-5); chaos-5'te bu sırada bir
+   bağlantının kuyruğu taştı ve pencere dışında HTTP doldurma oldu. Önce neden bulunur (düğümün dökümüne çalışma zamanı ölçüleri:
+   GC duraklamaları, iş parçacığı havuzu, duruş algılayıcı), sonra kaynağında düzeltilir; sıcak yol sayıları önce ve sonra yazılır.
+   (b) *Dalgada oturum araması.* 5.000 istemcilik dalgada SQL doyunca oturum araması 2 sn'de bitmiyor, düğüm bağlantıyı geri çeviriyor,
+   istemci uç değiştiriyor ve yük büyüyor (chaos-2 öldürme 1: 7,04 sn, 181 kurtarma `/sync`'i 503). Aşırı yükte dalga yavaşlamalı,
+   kırılmamalıdır: geri çevrilen `Hello` ve 503 alan `/sync` olmamalı. Zaman aşımını ya da havuzu büyütmek düzeltme değildir.
+7. **`MultiNodeSeamTests` yüz gönderen testi** yedi koşuda bir kez `ResyncRequired` ile düştü; (6a) ile aynı aileden olabilir, aynı
+   pakette nedeni bulunur.
+8. **Laboratuvar.** Madde 5 kabul edildiği için 500M veritabanının yedeği silinir. Veritabanı ve düğüm VM'inin oturum açma kaydı M2
+   kapanana kadar durur: (6b)'nin düzeltmesi her HTTP isteğinin geçtiği oturum yolunu değiştirirse kısa doğrulama orada yapılır.
+
+Sıradaki paket **`m2-stab`**, iki adımda: (1) ölçü aletleri ve karar 2'nin kuralı, duraklamanın ve dalganın tanısı ve düzeltmesi, tek
+inceleme, tek düzeltme; (2) lider sonucu okuduktan sonra kayda geçen koşular (madde 4'ün yeni kümesi; sıcak yol değiştiyse madde 3'ün
+de), kaydın incelemesi ve düzeltmesi.
 
 ## 5. İncelemecinin bakacağı noktalar
 

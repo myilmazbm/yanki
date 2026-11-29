@@ -392,6 +392,16 @@ her PASS 2026-11-26'daki son tam koşudandır (son sürücü ve son probe, boş 
   belgeyle `identity-source add` laboratuvarda koşulmadı (aynı kod yolu entegrasyon testinde). Koşuya özgü laboratuvar
   değeri: `Yanki:Identity:Ldap:MaxAttemptsPerClientAddress=500`.
 
+**M2 durumu (2026-11-30).** Kapsam yazıldı ve `main`'dedir; çıkış kriteri `docs/m2-plan.md` §1.3'teki açık yazımla ölçüldü
+(kayıt: `docs/m2-measurements.md`). Taş **açıktır**.
+- Sağlananlar: sözleşme ve özellik testleri (çok düğümlü yüz gönderen testi yedi koşuda bir kez `ResyncRequired` ile düştü;
+  nedeni `m2-stab`'da aranıyor); yük (tek düğüm, 15k bağlantı, 20 dk: fan-out p99 21,89 ms, send→ack p99 18,14 ms);
+  500M satırda geçmiş p99 11,04 ms (sıcak) ve 3,81 ms (soğuk), `/sync` p99 11,94 ms ve 5,03 ms. Yük geliştirme makinesinde, 500M
+  ölçümü laboratuvarın SQL Server 2022'sinde yapıldı; sunucu donanımındaki sayılar M7'nin istisnasıdır.
+- Sağlanmayan: düğüm öldürme kaosu. Beş koşuda kayıp yoktur ve 15 öldürmenin 14'ünde yeniden bağlanma 5 sn'nin altındadır; ama
+  geçerli koşu yoktur ve iki ürün bulgusu açıktır (düğümün ~1,7 sn'lik duraklaması; yeniden bağlanma dalgasında oturum araması zaman
+  aşımı). Düzeltme ve yeniden ölçüm: `docs/m2-plan.md` §4, paket `m2-stab`.
+
 ---
 
 ## 10. Riskler ve Karşı Önlemler
