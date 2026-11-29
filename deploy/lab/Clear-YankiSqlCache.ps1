@@ -94,7 +94,13 @@ $steps | ForEach-Object { Write-Output "  $($_.Sql)" }
 $what = if ($ReadsOnly) { 'read the I/O counter and the pages in the buffer pool' }
 elseif ($WholeInstance) { 'CHECKPOINT and DBCC DROPCLEANBUFFERS (the whole instance; dedicated server only)' }
 else { "CHECKPOINT, then $Database offline and online again (ends its sessions; only its pages leave the buffer pool)" }
-if (-not $PSCmdlet.ShouldProcess("$Server / $Database", $what)) {
+# -ReadsOnly changes nothing, so it does not ask (ConfirmImpact High would otherwise prompt and, without a console, fail).
+if ($ReadsOnly) {
+    if ($WhatIfPreference) {
+        return
+    }
+}
+elseif (-not $PSCmdlet.ShouldProcess("$Server / $Database", $what)) {
     return
 }
 
