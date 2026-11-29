@@ -457,8 +457,9 @@ Yalnız bir düğüm adresi ve koşu sırrı ister; düğüm ve veritabanı baş
 
 **Soğuk önbellek adımı** yük aracının parçası değildir: SQL'e ulaşan makinede, soğuk koşudan hemen önce
 `deploy/lab/Clear-YankiSqlCache.ps1 -Server <örnek> -Database <ad>` çalıştırılır (yalnız Windows kimlik doğrulaması). Betik ne
-çalıştıracağını yazar (`USE`, okuma sayacı, `CHECKPOINT`, `DBCC DROPCLEANBUFFERS`), onay ister (`-WhatIf` hiçbirini çalıştırmaz) ve
-çalıştırır; `DBCC DROPCLEANBUFFERS` örneğin bütün arabelleğini boşaltır ve sysadmin ister. Koşudan sonra `-ReadsOnly` sayacı yeniden
+çalıştıracağını yazar (`USE`, `yanki-seed` işaret tablosu `yanki_seed.state` denetimi, okuma sayacı, `CHECKPOINT`,
+`DBCC DROPCLEANBUFFERS`), onay ister (`-WhatIf` hiçbirini çalıştırmaz) ve çalıştırır; işaret tablosu yoksa başka hiçbir şey
+çalıştırmadan durur; `DBCC DROPCLEANBUFFERS` örneğin bütün arabelleğini boşaltır ve sysadmin ister. Koşudan sonra `-ReadsOnly` sayacı yeniden
 yazar: farkın geçmiş isteği sayısına bölümü istek başına fiziksel okumadır. Veri boyutu, sayfa doluluğu ve indeks derinliği
 `yanki-seed report` ile her koşuyla kaydedilir. 16 binden çok WS bağlantısı tek bir yerel adresten tek bir uzak uca açılamaz:
 uzak düğümde `--source-addresses` makinenin kendi adresleriyle verilir ya da `--users` düşürülür (HTTP isteği rastgele bir istemcinin

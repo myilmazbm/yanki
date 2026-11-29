@@ -130,6 +130,7 @@ internal static class DataCommand
             The script prints and then runs exactly this, nothing else:
 
               USE [{database}];
+              SELECT CASE WHEN OBJECT_ID(N'yanki_seed.state') IS NULL THEN 0 ELSE 1 END;   -- stops unless 1
               SELECT SUM(num_of_reads) AS reads, SUM(num_of_bytes_read) AS bytes_read FROM sys.dm_io_virtual_file_stats(DB_ID(), NULL);
               CHECKPOINT;
               DBCC DROPCLEANBUFFERS;

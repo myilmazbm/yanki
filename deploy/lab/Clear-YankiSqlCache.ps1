@@ -8,10 +8,13 @@
     authentication only (no password on the command line or in a file). The statements, in this order:
 
         USE [<database>];
+        SELECT CASE WHEN OBJECT_ID(N'yanki_seed.state') IS NULL THEN 0 ELSE 1 END;   -- stops unless 1
         SELECT SUM(num_of_reads), SUM(num_of_bytes_read) FROM sys.dm_io_virtual_file_stats(DB_ID(), NULL);
         CHECKPOINT;
         DBCC DROPCLEANBUFFERS;
 
+    The second statement checks that the database carries yanki-seed's marker table (yanki_seed.state); without it the
+    script stops before anything else runs: a database that yanki-seed did not create is not a load database.
     DBCC DROPCLEANBUFFERS empties the buffer pool of the whole instance (every database on it) and needs sysadmin.
     With -ReadsOnly only the read counter is printed (after the run: the difference divided by the run's history
     requests is the physical reads per request). -WhatIf prints and runs nothing.
@@ -30,7 +33,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $reads = 'SELECT SUM(num_of_reads) AS reads, SUM(num_of_bytes_read) AS bytes_read FROM sys.dm_io_virtual_file_stats(DB_ID(), NULL);'
-$statements = @("USE [$Database];", $reads)
+$marker = "SELECT CASE WHEN OBJECT_ID(N'yanki_seed.state') IS NULL THEN 0 ELSE 1 END;"
+$statements = @("USE [$Database];", $marker, $reads)
 if (-not $ReadsOnly) {
     $statements += 'CHECKPOINT;', 'DBCC DROPCLEANBUFFERS;'
 }
@@ -56,7 +60,14 @@ try {
         $command = $connection.CreateCommand()
         $command.CommandText = $statement
         $command.CommandTimeout = 600
-        if ($statement -eq $reads) {
+        if ($statement -eq $marker) {
+            if ([int] $command.ExecuteScalar() -ne 1) {
+                throw "Database $Database has no yanki_seed.state table: not a yanki-seed load database. Nothing was run."
+            }
+
+            Write-Output "Done: $statement"
+        }
+        elseif ($statement -eq $reads) {
             $reader = $command.ExecuteReader()
             try {
                 if ($reader.Read()) {
