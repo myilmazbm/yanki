@@ -88,10 +88,12 @@ public sealed class ClusterOptions
     /// <summary>
     /// The catch-up margin (docs/protocol.md "Mesh (M2)", T3 i). A link trigger (link lost, gap in
     /// <c>link_seq</c>, link restored) reads from the time inside the <c>event_id</c> of the last in-order
-    /// <c>Publish</c> received on that link (for a restored link: the link that dropped) minus this; with no <c>Publish</c> on the link since it was
-    /// established, from this node's time of link establishment minus this plus <see cref="MaxClockSkewMs"/>.
-    /// A periodic run (<see cref="UnreachableCatchUpIntervalMs"/>) reads from the previous run's upper bound
-    /// minus this. Windows have no upper bound.
+    /// <c>Publish</c> received on that link (for a restored link: the link that dropped) minus this; with no
+    /// <c>Publish</c> on the link since it was established, from this node's time of link establishment minus
+    /// this plus <see cref="MaxClockSkewMs"/>. The first link with a peer incarnation reads from the later of
+    /// the time inside <c>NodeHello.incarnation</c> minus this and this node's process start minus this plus
+    /// <see cref="MaxClockSkewMs"/>. A periodic run (<see cref="UnreachableCatchUpIntervalMs"/>) reads from the
+    /// previous run's upper bound minus this. Windows have no upper bound.
     /// </summary>
     /// <remarks>
     /// Requirement: larger than the longest time between making an id (a message id, an event id) and
@@ -101,14 +103,17 @@ public sealed class ClusterOptions
     /// Validation can only check that it is larger than <see cref="MaxClockSkewMs"/>; the write time is the
     /// operator's to bound. When the measured skew exceeds <see cref="MaxClockSkewMs"/>, the margin used by
     /// the bounds that rest on this node's clock grows by the measured skew and the event is logged as an
-    /// error; the bound taken from an <c>event_id</c> does not depend on skew.
+    /// error; the bounds taken from an <c>event_id</c> or an incarnation do not depend on skew between nodes.
+    /// They do assume that the writing node's id clock never goes back: every UUIDv7 a process makes comes
+    /// from one monotonic source (time = max(last, now)), so a backward step of the wall clock cannot give a
+    /// lost message an id older than the last in-order <c>Publish</c>.
     /// </remarks>
     [Range(100, 600_000)]
     public int CatchUpMarginMs { get; set; } = 2_000;
 
     /// <summary>
     /// Clock skew between nodes that is tolerated without enlarging the catch-up margin; added to the margin
-    /// for the bound that rests on this node's time of link establishment.
+    /// for the bounds that rest on this node's time of link establishment or process start.
     /// </summary>
     [Range(1, 60_000)]
     public int MaxClockSkewMs { get; set; } = 500;

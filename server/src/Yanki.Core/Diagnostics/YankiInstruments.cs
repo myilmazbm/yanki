@@ -152,7 +152,8 @@ public static class YankiInstruments
         public const string Result = "result";
 
         /// <summary>
-        /// Trigger: catch-up <c>link_lost</c>, <c>link_gap</c>, <c>link_restored</c>, <c>peer_unreachable</c>;
+        /// Trigger: catch-up <c>link_established</c>, <c>link_lost</c>, <c>link_gap</c>, <c>link_restored</c>,
+        /// <c>peer_unreachable</c>;
         /// member cache <c>miss</c>, <c>expired</c>, <c>members_rev</c>, <c>hint</c>.
         /// </summary>
         public const string Trigger = "trigger";

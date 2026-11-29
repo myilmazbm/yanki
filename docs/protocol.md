@@ -654,6 +654,14 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   "`cluster_nodes`'ta canlı ama erişilemeyen peer" sunucu tarafı yakalamayı (T3 i) tetikler. `NodeBye` ile biten bağlantı
   tetiklemez. Kontrolsüz kopmadan sonra yeniden kurulma, `NodeHello.lastLinkSeq` ne olursa olsun **her zaman** yakalamayı
   tetikler; `lastLinkSeq` yalnız tanı içindir (loglanır), kayıp kararı ona dayanmaz.
+- **Bir enkarnasyonla ilk bağlantı da yakalamayı tetikler** (peer'in yeni enkarnasyonu ya da alıcının kendisi yeniden
+  başlamış olsun): bağlantı kapalıyken peer için hiçbir şey kuyruğa konmadığından, peer'in istemcilere hizmete başlamasıyla
+  bu bağlantının kurulması arasında yazdıkları başka hiçbir yoldan gelmez. Alt sınır şu ikisinin büyüğüdür: peer'in
+  `NodeHello.incarnation` kimliğindeki zaman (UUIDv7, peer'in süreç başlangıcındaki saati; o enkarnasyonun bütün kimlikleri
+  ondan sonradır) eksi pay; alıcının kendi süreç başlangıcı (alıcının saati) eksi geçerli pay artı izin verilen saat kayması
+  (aşağıdaki büyütme dahil). Üst sınır yoktur. Eski enkarnasyonun bağlantısı kopmuş görünmeden (yarı açık akış) yeni
+  enkarnasyondan `NodeHello` gelirse, eski bağlantı kontrolsüz kopmuş sayılır ve kendi sınırıyla yakalama çalışır; `NodeBye`
+  ile bitmiş eski bağlantı için çalışmaz.
 - **Yakalama penceresinin alt sınırı, bağlantı tetikleyicilerinde** (kontrolsüz kopma, `link_seq` boşluğu, yeniden kurulma):
   o bağlantıda peer'den sırası bozulmadan (`link_seq` = önceki + 1) alınan son `Publish`'in `event_id`'sindeki zaman, eksi
   pay. `event_id` bir UUIDv7'dir; onu üreten düğümün, kimliğin üretildiği andaki saatini taşır. Kaybolan çerçevelerin
@@ -661,10 +669,20 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   ne kadar beklediğine bağlı değildir. Boşlukta "son `Publish`", boşluğu açığa çıkaran çerçeve değil, ondan önceki bitişik
   son `Publish`'tir; `NodePresence`, efemer ve denetim çerçeveleri (Heartbeat dahil) sınırı ilerletmez. Yeniden kurulmada
   sınır, kopan bağlantının sınırıdır (kopmada hesaplanan değer). Bağlantı kurulduğundan beri o bağlantıda hiç `Publish`
-  alınmadıysa sınır, alıcının o bağlantıyı kurduğu an (alıcının kendi saati) eksi (pay + izin verilen saat kayması)'dır.
+  alınmadıysa sınır, alıcının o bağlantıyı kurduğu an (alıcının kendi saati) eksi (geçerli pay + izin verilen saat
+  kayması)'dır; geçerli pay, ölçülen kayma izin verileni aşınca aşağıdaki gibi büyütülmüş paydır.
+- **Kimlik saati tek yönlüdür**: `event_id`'ye ve `incarnation`'a dayanan sınırlar, yazan düğümün kimlik saatinin geri
+  gitmediğini varsayar. Bu yüzden bir süreç ürettiği her UUIDv7'yi (mesaj kimliği, olay kimliği, enkarnasyon) tek, süreç
+  başına monoton bir kaynaktan alır: kimliğin zamanı = en büyük(son verilen zaman, şimdi). Duvar saati geri adımlarsa
+  (Windows Time büyük farkta adımlar) kimlik zamanı saat yetişene kadar ilerlemez, geri gitmez. Tek başına
+  `Guid.CreateVersion7()` bu kurala uymaz (monoton değildir).
+- **Yakalamanın kapsamı**: yakalama, kimlik zamanı pencereye düşen **mesajları** güncel durumlarıyla yeniden teslim eder
+  (`IDeliveryReader.ReadRecentAsync`). Kaybolan çerçevedeki daha eski bir mesajın değişikliği (`MESSAGE_CHANGED`: düzenleme,
+  silme), eski bir mesajın tekrar gönderimle yeniden yayını (T3 ii), `MEMBERSHIP_CHANGED` ve `READ_UPDATED` hiçbir pencereye
+  girmez; bunlar istemci uzlaşmasıyla (T3 iii) gelir. Bu sınır yalnız düğüm ölümünde değil, her bağlantı kaybında geçerlidir.
 - **Pay** (`Yanki:Cluster:CatchUpMarginMs`), bir kimliğin üretilmesiyle o kimliği taşıyan olayın yayınlanması arasındaki en
   uzun süreden (kilit ve havuz beklemesi dahil yazma transaction'ı) büyük olmalıdır: kimliği daha eski olup daha sonra
-  yayınlanan bir olay da böylece pencerede kalır. Aşağıdaki periyodik koşunun sınırı alıcının saatine dayandığından pay, bu süre
+  yayınlanan bir mesaj da böylece pencerede kalır (kapsam aşağıda). Aşağıdaki periyodik koşunun sınırı alıcının saatine dayandığından pay, bu süre
   ile izin verilen saat kaymasının (`Yanki:Cluster:MaxClockSkewMs`) toplamından da büyük olmalıdır. Başlangıç doğrulaması yalnız
   payın izin verilen kaymadan büyük olduğunu denetler; yazma süresini yapılandırmadan göremez, onu işletmen pay seçerken gözetir.
 - **Pencerenin üst sınırı yoktur**: okuma sona kadar gider (okuma sırasında commit edilmiş en yeni mesaja kadar).
@@ -675,8 +693,9 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
 - Peer başına gönderim kuyruğu sınırlıdır: yavaş peer göndereni bekletmez; kuyruk taşarsa bağlantı düşürülür (T3 i işler). Efemer
   çerçeveler dolulukta önce düşer.
 - `Heartbeat`/`HeartbeatAck` saat kaymasını ölçer. Ölçülen kayma izin verilen kaymayı aşarsa alıcının saatine dayanan
-  sınırlarda (bağlantı kuruluş anı, periyodik koşu) kullanılan pay ölçülen kayma kadar büyütülür ve olay hata olarak kaydedilir
-  (T3 i). `event_id`'ye dayanan sınır kaymadan etkilenmez.
+  sınırlarda (bağlantı kuruluş anı, alıcının süreç başlangıcı, periyodik koşu) kullanılan pay ölçülen kayma kadar büyütülür ve
+  olay hata olarak kaydedilir (T3 i). `event_id`'ye ve `incarnation`'a dayanan sınırlar iki düğüm arasındaki kaymadan
+  etkilenmez; yazan düğümün saatinin geri adımından ise yukarıdaki monoton kimlik saati korur.
 - Kimlik taşıma katmanındandır (K4: karşılıklı TLS, yerel yapılandırmadaki parmak izi ya da özne izin listesi). Mesh TLS'siz çalışmaz; kimliği doğrulanmamış peer'den hiçbir çerçeve kabul edilmez.
 
 ## Altın fixture biçimi (v1)

@@ -3,8 +3,11 @@
 // Correctness NEVER depends on this bus. Every domain event is committed to SQL Server
 // (with its per-conversation seq or rev) before it is published here; the bus only makes
 // delivery immediate. Lost frames are recovered by server-side catch-up (T3 i: a link that
-// drops uncontrolled, a link_seq gap, a re-established link, a live-but-unreachable peer) and
-// by client reconciliation (T3 iii). There is no "resync every session on link loss" rule.
+// drops uncontrolled, a link_seq gap, a re-established link, the first link with an
+// incarnation, a live-but-unreachable peer) and by client reconciliation (T3 iii). Catch-up
+// re-delivers messages whose id time is in the window; lost changes to older messages and
+// non-message events come only through client reconciliation, on any link loss. There is no
+// "resync every session on link loss" rule.
 //
 // M2: only nodes with the `api` role join the mesh; the contract stays open to other roles.
 // Peer identity comes from the transport (K4: mutual TLS with a thumbprint or subject
@@ -58,8 +61,13 @@ message NodeHello {
   // M2. Mesh contract version this node speaks; 1 in M2. A peer with a different value is
   // refused (closed after its NodeHello, logged as a version error).
   uint32 mesh_version = 5;
-  // M2. UUIDv7 chosen at process start. A new incarnation resets link_seq and the presence
-  // entries of the old one.
+  // M2. UUIDv7 chosen at process start, from the process's monotonic id clock (every id the
+  // process makes later has a time at or after it). A new incarnation resets link_seq and the
+  // presence entries of the old one. The first link with an incarnation triggers catch-up from
+  // the later of (the time inside this id minus the margin) and (the receiver's own process
+  // start minus the margin in effect plus the allowed skew); no upper bound. A NodeHello from a
+  // new incarnation while the old one's link still looks up ends that link as an uncontrolled
+  // drop (its own catch-up runs), unless the old incarnation said NodeBye.
   string incarnation = 6;
   // M2. Last link_seq this incarnation enqueued for the receiving peer (0 if none).
   // Diagnostic only (logged): nothing is enqueued or numbered for a peer while its link is
@@ -97,7 +105,8 @@ message Publish {
   // Unused in M2 (empty, not read). Kept for wire compatibility; routing uses the header below.
   string subject = 1;
   // Event id (UUIDv7) = ServerFrame.id inside payload, for idempotent handling. Made on the
-  // publishing node, so its time component is that node's clock; the receiver takes the
+  // publishing node from its monotonic id clock (never earlier than an id it made before), so
+  // its time component is that node's clock; the receiver takes the
   // catch-up lower bound of a link trigger from the event_id of the last in-order Publish
   // (minus the margin), which makes the bound independent of clock skew and queue delay.
   string event_id = 2;

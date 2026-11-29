@@ -95,10 +95,18 @@ public interface IClusterReceiver
 /// <summary>What happened to a link.</summary>
 public enum ClusterLinkEventKind
 {
-    /// <summary>A link came up for the first time with this incarnation (no catch-up).</summary>
+    /// <summary>
+    /// A link came up for the first time with this peer incarnation, or for the first time since this node
+    /// started (catch-up: nothing is queued for a peer while its link is down, so what the peer wrote before
+    /// the link came up reaches this node only this way).
+    /// </summary>
     Established = 0,
 
-    /// <summary>The link dropped without <c>NodeBye</c> (catch-up).</summary>
+    /// <summary>
+    /// The link dropped without <c>NodeBye</c> (catch-up). Also raised for an old incarnation's link that still
+    /// looked up when a <c>NodeHello</c> from a new incarnation of the same node arrived, unless the old one said
+    /// <c>NodeBye</c>.
+    /// </summary>
     LostUncontrolled = 1,
 
     /// <summary>A numbered frame arrived with <c>link_seq</c> other than last + 1 (catch-up).</summary>
@@ -130,13 +138,21 @@ public sealed record ClusterLinkEvent(string PeerNodeId, string PeerIncarnation,
 /// <see cref="ClusterLinkEventKind.Restored"/>): the time inside the <c>event_id</c> (UUIDv7, the publishing node's
 /// clock) of the last in-order <c>Publish</c> received on that link, minus the margin; for
 /// <see cref="ClusterLinkEventKind.Restored"/> the link is the one that dropped. With no <c>Publish</c> on the link
-/// since it was established: this node's time of link establishment minus (the margin plus
-/// <c>ClusterOptions.MaxClockSkewMs</c>).</item>
+/// since it was established: this node's time of link establishment minus (the margin in effect, enlarged by
+/// measured skew above the allowed one, plus <c>ClusterOptions.MaxClockSkewMs</c>).</item>
+/// <item><see cref="ClusterLinkEventKind.Established"/>: the later of the time inside the peer's
+/// <c>NodeHello.incarnation</c> (UUIDv7, the peer's clock at its process start) minus the margin, and this node's
+/// own process start minus (the margin in effect plus <c>ClusterOptions.MaxClockSkewMs</c>).</item>
 /// <item><see cref="ClusterLinkEventKind.Unreachable"/> ticks: the previous run's upper bound minus the margin in
 /// effect (enlarged by measured skew above the allowed one). A run's upper bound is this node's time when its event
 /// was raised; the first tick follows the run of the link loss, and when the peer was never reached it starts at the
 /// time this node first tried to reach it minus the margin. The mesh keeps these upper bounds itself.</item>
 /// </list>
+/// The bounds taken from a peer's ids assume that peer's id clock never goes back (one monotonic UUIDv7 source per
+/// process, docs/protocol.md "Mesh (M2)"). Scope: catch-up re-delivers messages whose id time is in the window, in
+/// their current state; lost changes to older messages and non-message events (<c>MESSAGE_CHANGED</c> of an older
+/// message, a T3 ii re-broadcast of one, <c>MEMBERSHIP_CHANGED</c>, <c>READ_UPDATED</c>) come only through client
+/// reconciliation (T3 iii), on any link loss.
 /// </summary>
 /// <param name="FromUtc">Inclusive lower bound on the time component of the message id (the writing node's clock, T13).</param>
 public readonly record struct CatchUpWindow(DateTime FromUtc);
