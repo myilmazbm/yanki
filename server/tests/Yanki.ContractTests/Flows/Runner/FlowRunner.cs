@@ -11,8 +11,8 @@ namespace Yanki.ContractTests.Flows.Runner;
 /// <summary>
 /// The server runner of the golden flows (docs/protocol.md "Koşucular"): applies the seed, sets the limits,
 /// runs the steps in order against an <see cref="IFlowHost"/> and closes the open connections at the end.
-/// The same runner drives the realtime-only host here (v1 flows) and the SQL-backed composition root of
-/// m2-integration (<see cref="ServerFlowHost"/>, M2 flows).
+/// The same runner drives the realtime-only host (v1 flows) and the SQL-backed composition root
+/// (<see cref="ServerFlowHost"/>, M2 flows, seeded by <see cref="SqlFlowSeeder"/>).
 /// </summary>
 internal sealed class FlowRunner
 {

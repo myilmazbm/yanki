@@ -7,8 +7,8 @@ import type { ClientDescriptor } from '../ws/types.js';
 /**
  * Everything host-specific that `@yanki/core` may need, in one injected bundle.
  *
- * DRAFT contract, finalised together with `Storage` by the M2 sync engine. No adapters exist
- * yet; the planned ones are:
+ * `Storage` is contract v1 (M2, `docs/client-core.md`); its web adapter is `@yanki/storage-idb`.
+ * The rest of the bundle is assembled by each app (M3 and later); the planned hosts are:
  *
  * | host    | storage             | websocket                     | notifications          |
  * |---------|---------------------|-------------------------------|------------------------|

@@ -8,7 +8,7 @@ namespace Yanki.ContractTests.Flows;
 /// (one actor is one connection), a seeded initial state, HTTP steps and server actions. A v1 file of
 /// <c>api/fixtures/ws</c> is read through the same parser and comes out as a single-actor flow, so one
 /// runner covers both. This type only parses and validates; executing a flow against a host is the
-/// runner's job (m2-hub-inbound, m2-integration).
+/// runner's job (<c>Runner/FlowRunner</c>).
 /// </summary>
 internal sealed record FlowFixture(
     string Name,

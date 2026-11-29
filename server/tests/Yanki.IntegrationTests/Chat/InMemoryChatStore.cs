@@ -8,7 +8,7 @@ namespace Yanki.IntegrationTests.Chat;
 
 /// <summary>
 /// The data layer and the hub seams of the chat module as one in-memory model, written from the frozen
-/// contracts (m2-data and m2-hub-delivery provide the real ones; they meet in m2-integration). One lock;
+/// contracts (the real ones are Yanki.Data and the hub; they meet in the M2 flows and Integration/ tests). One lock;
 /// every read applies membership and visibility the way the contracts say the statements do. Published
 /// events are recorded.
 /// </summary>

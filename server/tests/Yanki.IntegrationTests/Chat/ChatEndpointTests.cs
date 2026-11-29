@@ -14,8 +14,8 @@ namespace Yanki.IntegrationTests.Chat;
 
 /// <summary>
 /// The chat HTTP API and use cases through the real host (docs/protocol.md "HTTP API (M2)", "Üye olmayana
-/// yanıt", "Hata eşlemesi"), over the in-memory store. The happy paths are also pinned by the M2 fixtures in
-/// m2-integration; these tests pin the orderings and answers that a fixture run would not single out.
+/// yanıt", "Hata eşlemesi"), over the in-memory store. The happy paths are also pinned by the M2 fixtures on the
+/// SQL-backed host (Yanki.ContractTests M2FlowTests); these tests pin the orderings and answers that a fixture run would not single out.
 /// </summary>
 public sealed class ChatEndpointTests(ChatHostFixture host) : IClassFixture<ChatHostFixture>
 {

@@ -15,8 +15,8 @@ using Yanki.Testing.Realtime;
 namespace Yanki.ContractTests.Flows.Runner;
 
 /// <summary>
-/// Writes a flow's seed into the database a <see cref="ServerFlowHost"/> runs on (m2-integration implements
-/// it against the M2 schema: users, conversations with their type, owner, members, roles and
+/// Writes a flow's seed into the database a <see cref="ServerFlowHost"/> runs on (<see cref="SqlFlowSeeder"/>
+/// against the M2 schema: users, conversations with their type, owner, members, roles and
 /// <c>visibleFromSeq</c>, messages with body <c>"seed &lt;seq&gt;"</c> advancing the sender's read cursor,
 /// deletions in order, <c>lastRead</c>; <c>membersRev = 1</c> afterwards; docs/protocol.md "Tohum").
 /// </summary>
@@ -33,8 +33,8 @@ internal interface IFlowSeeder
 /// <summary>
 /// Builds the real composition root of <c>yanki.exe</c> (<c>Yanki.Server.Program</c>, every module, real
 /// SQL) for one flow: the flow's limits on the options, the replay pause points registered, the database
-/// given by <see cref="ConnectionString"/> migrated on startup. This is the host m2-integration runs the M2
-/// flows on: <c>FlowRunner.RunAsync(flow, new ServerFlowHostBuilder { … }.StartAsync, ct)</c>.
+/// given by <see cref="ConnectionString"/> migrated on startup. This is the host the M2 flows run on
+/// (<see cref="M2FlowTests"/>): <c>FlowRunner.RunAsync(flow, new ServerFlowHostBuilder { … }.StartAsync, ct)</c>.
 /// </summary>
 /// <remarks>
 /// The host reads its configuration stack itself, so the process-wide parts are environment variables set
