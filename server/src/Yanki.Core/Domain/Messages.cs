@@ -17,8 +17,10 @@ public sealed class Message
 
     /// <summary>
     /// Globally unique message id, a UUIDv7 from the process's monotonic source (<see cref="Ids.UuidV7"/>; its time is
-    /// what server-side catch-up windows read). Nonclustered unique
-    /// index; used by reactions, threads and federation, never for ordering inside a conversation.
+    /// what server-side catch-up windows read). Stored as <c>binary(16)</c> in RFC 9562 byte order, so SQL Server
+    /// sorts it by time (plan T13); every column that refers to a message id uses the same representation.
+    /// Nonclustered unique index; used by reactions, threads, catch-up and federation, never for ordering inside a
+    /// conversation.
     /// </summary>
     public Guid Id { get; set; }
 
@@ -29,7 +31,10 @@ public sealed class Message
     /// <summary>Root message of the thread this message replies to (<see cref="Id"/> of that message).</summary>
     public Guid? ParentId { get; set; }
 
-    /// <summary>Rendered body. Null for messages whose payload is entirely in <see cref="Metadata"/>.</summary>
+    /// <summary>
+    /// Rendered body, at most 4,000 UTF-16 units (K10; <c>nvarchar(4000)</c>, which page compression stores with
+    /// Unicode compression). Null once deleted, or for messages whose payload is entirely in <see cref="Metadata"/>.
+    /// </summary>
     public string? Body { get; set; }
 
     /// <summary>Kind specific payload as JSON (mentions, system event, call summary, attachment ids).</summary>
@@ -37,6 +42,13 @@ public sealed class Message
 
     /// <summary>Client generated id; <c>(sender_id, client_msg_id)</c> is unique, which makes sends idempotent.</summary>
     public Guid ClientMsgId { get; set; }
+
+    /// <summary>
+    /// Rev of the latest change to this message (plan T1; M2: the deletion), from <c>conversations.last_rev</c>.
+    /// Null while the message never changed, so the filtered <c>(conversation_id, rev)</c> index costs the
+    /// ordinary insert nothing.
+    /// </summary>
+    public long? Rev { get; set; }
 
     public DateTime? EditedAt { get; set; }
 
