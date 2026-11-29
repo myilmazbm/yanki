@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -15,7 +16,11 @@ namespace Yanki.WsLoad;
 /// 15k connections on one host exceed one address's default ephemeral port range, and the tool changes no system
 /// setting. With <c>--source-addresses</c> each socket binds to the next loopback address with
 /// <c>SO_REUSE_UNICASTPORT</c>, so Windows picks the port at connect time per 4-tuple instead of reserving it
-/// across all addresses at bind time.
+/// across all addresses at bind time. On a host whose dynamic range is partly excluded (Hyper-V reserves blocks of
+/// it) the auto-reuse pool still ends near the range's free size, whatever the number of source addresses (seen:
+/// WSAENOBUFS at about 14,070 open sockets with 16 addresses). With <c>--source-ports a-b</c> the tool binds each
+/// socket to an explicit port of that range on its source address instead, rotating per address and skipping a port
+/// that is taken or excluded; no system setting changes.
 /// </remarks>
 internal sealed class Transport
 {
@@ -36,12 +41,40 @@ internal sealed class Transport
     private readonly ConcurrentDictionary<string, long> _failuresByError = new(StringComparer.Ordinal);
     private readonly List<double> _failureSeconds = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly (int From, int To)? _ports;
+    private readonly int[] _nextPort;
+    private long _portSkips;
 
-    public Transport(IReadOnlyList<IPAddress> sources)
+    public Transport(IReadOnlyList<IPAddress> sources, (int From, int To)? ports = null)
     {
         _sources = [.. sources];
         _openPerSource = new long[Math.Max(1, _sources.Length)];
         _peakPerSource = new long[Math.Max(1, _sources.Length)];
+        _ports = _sources.Length > 0 ? ports : null;
+        _nextPort = new int[Math.Max(1, _sources.Length)];
+    }
+
+    /// <summary>Binds to the next free explicit port of the range on the slot's address; false when none was free in a full turn.</summary>
+    private bool BindExplicit(Socket socket, int slot)
+    {
+        (int from, int to) = _ports!.Value;
+        int size = to - from + 1;
+        for (int tries = 0; tries < size; tries++)
+        {
+            int port = from + (int)((uint)Interlocked.Increment(ref _nextPort[slot]) % (uint)size);
+            try
+            {
+                socket.Bind(new IPEndPoint(_sources[slot], port));
+                return true;
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
+            {
+                // Taken (a socket of ours in TIME_WAIT, or another program) or excluded: the next one.
+                Interlocked.Increment(ref _portSkips);
+            }
+        }
+
+        return false;
     }
 
     public long PortExhaustionErrors => Interlocked.Read(ref _portExhaustion);
@@ -81,7 +114,14 @@ internal sealed class Transport
             socket = new Socket(remote.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
             try
             {
-                if (_sources.Length > 0)
+                if (_ports is not null)
+                {
+                    if (!BindExplicit(socket, slot))
+                    {
+                        throw new SocketException((int)SocketError.AddressNotAvailable);
+                    }
+                }
+                else if (_sources.Length > 0)
                 {
                     if (OperatingSystem.IsWindows())
                     {
@@ -197,6 +237,8 @@ internal sealed class Transport
         json.WriteNumber("connects", Interlocked.Read(ref _connects));
         json.WriteNumber("connectFailures", ConnectFailures);
         json.WriteNumber("addressInUseRetries", Interlocked.Read(ref _addressInUseRetries));
+        json.WriteString("portSelection", _ports is { } p ? string.Create(CultureInfo.InvariantCulture, $"explicit {p.From}-{p.To} per source address") : _sources.Length > 0 ? "system (SO_REUSE_UNICASTPORT)" : "system");
+        json.WriteNumber("explicitPortSkips", Interlocked.Read(ref _portSkips));
         json.WriteNumber("portExhaustionErrors", PortExhaustionErrors);
         json.WriteNumber("peakOpenSockets", Interlocked.Read(ref _peakOpen));
         lock (_endpointsGate)

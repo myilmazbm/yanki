@@ -30,7 +30,8 @@ internal static class RunSupport
         TimeSpan Duration,
         TimeSpan Settle,
         TimeSpan MinSteady,
-        string SourceAddresses)
+        string SourceAddresses,
+        string SourcePorts = "20000-45000")
     {
         public static Traffic From(ClusterArguments arguments, ClusterDescription cluster, int users, TimeSpan? minSteady = null)
         {
@@ -46,7 +47,8 @@ internal static class RunSupport
                 duration,
                 arguments.Duration("--settle", TimeSpan.FromSeconds(10)),
                 arguments.Duration("--min-steady", minSteady ?? TimeSpan.FromMinutes(20)),
-                arguments.String("--source-addresses", "127.0.0.1-127.0.0.16"));
+                arguments.String("--source-addresses", "127.0.0.1-127.0.0.16"),
+                arguments.String("--source-ports", "20000-45000"));
         }
 
         public List<string> Arguments(IEnumerable<NodeInfo> endpoints, int userOffset, bool withFanout)
@@ -64,6 +66,11 @@ internal static class RunSupport
                 "--min-steady", ClusterArguments.Seconds(MinSteady),
                 "--source-addresses", SourceAddresses,
             };
+            if (SourcePorts != "system")
+            {
+                list.AddRange(["--source-ports", SourcePorts]);
+            }
+
             if (withFanout && FanoutChannel is not null && FanoutRate > 0)
             {
                 list.AddRange(["--fanout-channel", FanoutChannel, "--fanout-rate", Num(FanoutRate), "--fanout-senders", FanoutSenders.ToString(CultureInfo.InvariantCulture)]);
@@ -90,6 +97,7 @@ internal static class RunSupport
             json.WriteNumber("durationSeconds", Duration.TotalSeconds);
             json.WriteNumber("settleSeconds", Settle.TotalSeconds);
             json.WriteNumber("sourceAddresses", WsLoadSourceCount(SourceAddresses));
+            json.WriteString("sourcePorts", SourcePorts == "system" ? "system dynamic range" : "explicit " + SourcePorts + " per source address");
             json.WriteEndObject();
         }
     }

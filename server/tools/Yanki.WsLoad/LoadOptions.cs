@@ -92,6 +92,12 @@ internal sealed record LoadOptions
 
     public IReadOnlyList<IPAddress> SourceAddresses { get; init; } = [];
 
+    /// <summary>
+    /// With <see cref="SourceAddresses"/>: local ports the tool binds itself, per source address, instead of the
+    /// system's dynamic range (null: the system picks, with <c>SO_REUSE_UNICASTPORT</c>).
+    /// </summary>
+    public (int From, int To)? SourcePorts { get; init; }
+
     public int? AllottedCores { get; init; }
 
     public string? ReportPath { get; init; }
@@ -137,6 +143,7 @@ internal sealed record LoadOptions
           --user-offset <n> (0)
           --ramp <n>/s (200)
           --source-addresses <a>[,<a>] or <a>-<b>   Loopback source addresses (127.0.0.x) for >16k local sockets
+          --source-ports <a>-<b>      With --source-addresses: bind these local ports per address (outside the dynamic range)
           --http-connections <n> (256)
 
         Timeline
@@ -295,6 +302,7 @@ internal sealed record LoadOptions
             HttpDistinct = flags.Contains("--http-distinct"),
             HttpConnections = Math.Max(1, (int)Number("--http-connections", 256)),
             SourceAddresses = ParseSources(Get("--source-addresses")),
+            SourcePorts = ParsePorts(Get("--source-ports")),
             AllottedCores = Get("--cores") is null ? null : Math.Max(1, (int)Number("--cores", 1)),
             ReportPath = Get("--report"),
             LedgerPath = Get("--ledger"),
@@ -348,6 +356,23 @@ internal sealed record LoadOptions
         }
 
         return options;
+    }
+
+    internal static (int From, int To)? ParsePorts(string? text)
+    {
+        if (text is null)
+        {
+            return null;
+        }
+
+        string[] parts = text.Split('-');
+        if (parts.Length != 2 || !int.TryParse(parts[0], CultureInfo.InvariantCulture, out int from) || !int.TryParse(parts[1], CultureInfo.InvariantCulture, out int to)
+            || from < 1024 || to > 65535 || from > to)
+        {
+            throw new FormatException($"--source-ports: '{text}' is not a range a-b within 1024-65535.");
+        }
+
+        return (from, to);
     }
 
     internal static IReadOnlyList<IPAddress> ParseSources(string? text)

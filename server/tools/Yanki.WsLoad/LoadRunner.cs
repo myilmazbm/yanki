@@ -13,7 +13,7 @@ namespace Yanki.WsLoad;
 internal sealed class LoadRunner(LoadOptions options, TextWriter output)
 {
     private readonly RunMetrics _metrics = new(options.RunId, TimeSpan.FromMinutes(8) + options.Warmup + options.Duration + options.Settle);
-    private readonly Transport _transport = new(options.SourceAddresses);
+    private readonly Transport _transport = new(options.SourceAddresses, options.SourcePorts);
     private VirtualClient[] _clients = [];
     private volatile string _phase = "ramp";
 
