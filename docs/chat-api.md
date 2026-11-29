@@ -30,7 +30,9 @@ değişikliği görür. Hiçbir satır mesaj gövdesi, başlık ya da (kullanıc
 
 Üye sayısı `LargeConversationMembers`'tan (100) az olan konuşmanın bütçesi yoktur. Büyük konuşmada bütçe
 `LargeConversationDeliveriesPerSecond / üye sayısı` mesaj/sn'dir, anlık hak bir saniyelik miktar (en az 1). Üye sayısı düğümün üye
-önbelleğinden okunur; üyelik kararı her zaman yazma partisinindir. Sıra (`IChatMessageWriter` kuralı):
+önbelleğinden **yükleme yapmadan** okunur (`IConversationMembership.TryGetCached`): önbellekte canlı bir girdi yoksa o istekte bütçe
+atlanır, gönderim ve silme yazmadan önce üye listesi için SQL'e hiç gitmez (girdiyi ilk olayın dağıtımı yükler). Üyelik kararı her
+zaman yazma partisinindir. Sıra (`IChatMessageWriter` kuralı):
 
 1. Bütçe varsa önce bir jeton alınır, sonra yazılır. Yazma `NotMember`, `Conflict` ya da göndereni artık üye olmayan bir `Duplicate`
    dönerse jeton geri verilir.

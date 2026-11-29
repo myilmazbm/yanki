@@ -443,7 +443,7 @@ düğümdeki bağlantıları ayrı bütçe kullanır; bu bilinçli bir sınırd�
 | Bütçe | Neye uygulanır |
 |---|---|
 | Kullanıcı başına gönderim | `SendMessage`, `DeleteMessage` (jeton kovası; ör. 10/sn, anlık 30) |
-| Konuşma başına gönderim | Yalnız üyelik denetimi geçtikten sonra denetlenir ve harcanır (gönderim adım 5, silme, tekrarın yeniden yayını). Büyük konuşmalarda (ör. ≥ 100 üye) konuşmaya giden gönderimlerin toplamı; üye sayısıyla ters orantılı (ör. `250.000 / üye sayısı` mesaj/sn). Tek bir izinli gönderen binlerce alıcının kuyruğunu dolduramaz. §1.3'ün 1k üyeli kanalda 200 msg/s'si bu bütçenin altında kalmalıdır. |
+| Konuşma başına gönderim | Yalnız üyelik denetimi geçtikten sonra denetlenir ve harcanır (gönderim adım 5, silme, tekrarın yeniden yayını). Büyük konuşmalarda (ör. ≥ 100 üye) konuşmaya giden gönderimlerin toplamı; üye sayısıyla ters orantılı (ör. `250.000 / üye sayısı` mesaj/sn). Üye sayısı düğümün üye önbelleğinden yükleme yapılmadan okunur; önbellekte yoksa o istekte bütçe uygulanmaz (gönderim yazmadan önce SQL'e üye listesi için gitmez). Tek bir izinli gönderen binlerce alıcının kuyruğunu dolduramaz. §1.3'ün 1k üyeli kanalda 200 msg/s'si bu bütçenin altında kalmalıdır. |
 | Bağlantı başına istek kuyruğu | Sıradaki yanıt bekleyen istekler (ör. 8) |
 | Kullanıcı başına `MarkRead`, `Focus`, `PresenceSubscribe` | Her biri için ayrı kova |
 | Kullanıcı başına konuşma oluşturma ve üye ekleme (HTTP) | K9: ör. dakikada 10 oluşturma, 60 ekleme. Oluşturma kovası **yeni** grup ve **yeni** DM oluşturmayı (`201`) kapsar; var olan DM'yi ya da aynı `requestId`'nin grubunu döndüren `200` kovadan düşmez |
