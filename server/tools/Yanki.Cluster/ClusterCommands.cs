@@ -112,7 +112,22 @@ internal static class ClusterCommands
             }
         }
 
-        if (!await SqlSide.DatabaseExistsAsync(connection, cancellationToken))
+        bool exists = await SqlSide.DatabaseExistsAsync(connection, cancellationToken);
+        if (!seed)
+        {
+            // Without the seed the nodes would start on a database without the schema or the users the tools sign in
+            // as: refuse with the reason instead of waiting for nodes that cannot get ready.
+            long seeded = exists ? await SqlSide.SeededUsersAsync(connection, cancellationToken) : -1;
+            if (seeded < users)
+            {
+                string reason = seeded < 0
+                    ? $"database {database.Name} {(exists ? "carries no yanki-seed marker" : "does not exist")}"
+                    : string.Create(CultureInfo.InvariantCulture, $"database {database.Name} holds {seeded} seeded users, fewer than --users {users}");
+                throw new UsageException($"--no-seed needs a database that yanki-seed already seeded: {reason}. Run 'up' without --no-seed, or give --users at most the seeded count. 'down --name {name}' removes what this 'up' created.");
+            }
+        }
+
+        if (!exists)
         {
             if (database.FilesDirectory is { } files)
             {

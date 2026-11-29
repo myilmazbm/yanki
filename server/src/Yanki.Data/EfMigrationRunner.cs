@@ -74,12 +74,6 @@ public sealed partial class EfMigrationRunner(
             {
                 LogCreatingDatabase(logger, connections.DatabaseName);
                 await creator.CreateAsync(cancellationToken);
-
-                // The ExistsAsync probe above failed to open the not yet existing database (error 4060), which
-                // puts the pool of the database connection string into its blocking period: for its first
-                // seconds every open of the new database would fail at once, /readyz included. Clear it.
-                connections.ClearPool();
-                SqlConnection.ClearPool((SqlConnection)dbContext.Database.GetDbConnection());
             }
 
             var pending = (await dbContext.Database.GetPendingMigrationsAsync(cancellationToken)).ToList();

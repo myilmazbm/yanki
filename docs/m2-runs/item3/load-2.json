@@ -1,0 +1,821 @@
+{
+  "tool": "yanki-cluster load",
+  "format": "yanki-e2e-load/1",
+  "criterion": "docs/m2-plan.md \u00A71.3 item 3 (docs/load-tools.md \u0022\u00A71.3 madde 3\u0022)",
+  "runId": "load20261129193427",
+  "generatedUtc": "2026-11-29T19:57:13.0342378Z",
+  "verdict": "passed",
+  "invalidReasons": [],
+  "failures": [],
+  "conditions": {
+    "machine": "16 physical cores / 32 logical processors, 127 GB memory",
+    "nodes": 1,
+    "mesh": false,
+    "transport": "ws (loopback)",
+    "processorMasks": {
+      "node": "0xFFFF0000",
+      "generator": "0xFFF",
+      "sql": "0xF000",
+      "note": "masks do not reserve cores; other work on the machine may run on them"
+    },
+    "sqlInstance": "LocalDB (own instance)",
+    "seed": {
+      "generatedUtc": "2026-11-29T18:13:09.0177893Z",
+      "parameters": {
+        "seed": 1,
+        "users": 15050,
+        "dmMin": 100,
+        "dmMax": 2000,
+        "dmAlpha": 1.1,
+        "groups": 15000,
+        "groupMax": 250,
+        "channels": 200,
+        "channelMax": 2000,
+        "channels1k": 2,
+        "channels5k": 1,
+        "messages": 50000000,
+        "zipf": 0.9,
+        "maxPerConversation": 200000,
+        "days": 180,
+        "tailDays": 2,
+        "bodyMedian": 40,
+        "bodySigma": 1,
+        "metadataFraction": 0.03,
+        "unreadFraction": 0.2
+      },
+      "sql": {
+        "productVersion": "17.0.4025.3",
+        "productLevel": "RTM",
+        "edition": "Express Edition (64-bit)",
+        "engineEdition": 4,
+        "compatibilityLevel": 170,
+        "maxServerMemoryMb": 2147483647,
+        "readCommittedSnapshot": true,
+        "recoveryModel": "SIMPLE"
+      },
+      "plan": {
+        "users": 15050,
+        "conversations": {
+          "dm": 2179759,
+          "group": 15000,
+          "channel": 203
+        },
+        "memberships": 4492963,
+        "membershipsPerUser": {
+          "min": 169,
+          "p50": 245,
+          "p90": 462,
+          "p99": 946,
+          "max": 1138,
+          "mean": 298.54
+        },
+        "topDecileMembershipsFrom": 462,
+        "messages": 50000000,
+        "tailMessages": 555124,
+        "messagesPerConversation": {
+          "min": 2,
+          "p50": 5,
+          "p90": 24,
+          "p99": 204,
+          "max": 200000,
+          "mean": 22.78
+        }
+      },
+      "tables": [
+        {
+          "name": "conversation_members",
+          "rows": 4492963,
+          "reservedMb": 735.5,
+          "usedMb": 735.3
+        },
+        {
+          "name": "conversations",
+          "rows": 2194962,
+          "reservedMb": 374.9,
+          "usedMb": 374.5
+        },
+        {
+          "name": "dm_pairs",
+          "rows": 2179759,
+          "reservedMb": 309.8,
+          "usedMb": 309.7
+        },
+        {
+          "name": "messages",
+          "rows": 50000000,
+          "reservedMb": 13062.5,
+          "usedMb": 12976.2
+        },
+        {
+          "name": "sessions",
+          "rows": 15050,
+          "reservedMb": 8.2,
+          "usedMb": 7.4
+        },
+        {
+          "name": "users",
+          "rows": 15050,
+          "reservedMb": 4.2,
+          "usedMb": 4.1
+        }
+      ],
+      "indexes": [
+        {
+          "table": "messages",
+          "index": "PK_messages",
+          "depth": 4,
+          "leafPages": 1049196,
+          "avgPageFullPercent": 84.03,
+          "fragmentationPercent": 31.26,
+          "leafRecords": 50015900,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "messages",
+          "index": "IX_messages_id",
+          "depth": 4,
+          "leafPages": 235674,
+          "avgPageFullPercent": 99.76,
+          "fragmentationPercent": 0.23,
+          "leafRecords": 50105300,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "messages",
+          "index": "IX_messages_parent_id_seq",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "messages",
+          "index": "IX_messages_sender_id_client_msg_id",
+          "depth": 4,
+          "leafPages": 362703,
+          "avgPageFullPercent": 52.71,
+          "fragmentationPercent": 96.62,
+          "leafRecords": 49965900,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "messages",
+          "index": "IX_messages_conversation_id_rev",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "conversation_members",
+          "index": "PK_conversation_members",
+          "depth": 4,
+          "leafPages": 51644,
+          "avgPageFullPercent": 99.94,
+          "fragmentationPercent": 0,
+          "leafRecords": 4480500,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversation_members",
+          "index": "IX_conversation_members_user_id",
+          "depth": 4,
+          "leafPages": 41991,
+          "avgPageFullPercent": 99.12,
+          "fragmentationPercent": 0,
+          "leafRecords": 4494000,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversations",
+          "index": "PK_conversations",
+          "depth": 3,
+          "leafPages": 47780,
+          "avgPageFullPercent": 98.3,
+          "fragmentationPercent": 0,
+          "leafRecords": 2194900,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversations",
+          "index": "IX_conversations_team_id",
+          "depth": 2,
+          "leafPages": 2,
+          "avgPageFullPercent": 65.18,
+          "fragmentationPercent": 50,
+          "leafRecords": 203,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversations",
+          "index": "IX_conversations_team_id_slug",
+          "depth": 2,
+          "leafPages": 2,
+          "avgPageFullPercent": 96.36,
+          "fragmentationPercent": 50,
+          "leafRecords": 203,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversations",
+          "index": "IX_conversations_created_by_create_request_id",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "dm_pairs",
+          "index": "PK_dm_pairs",
+          "depth": 3,
+          "leafPages": 21163,
+          "avgPageFullPercent": 99.23,
+          "fragmentationPercent": 0,
+          "leafRecords": 2183600,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "dm_pairs",
+          "index": "IX_dm_pairs_user_a_user_b",
+          "depth": 3,
+          "leafPages": 18318,
+          "avgPageFullPercent": 99.95,
+          "fragmentationPercent": 0,
+          "leafRecords": 2177700,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "PK_users",
+          "depth": 3,
+          "leafPages": 335,
+          "avgPageFullPercent": 98.77,
+          "fragmentationPercent": 0,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "IX_users_email",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "IX_users_home_domain_user_name",
+          "depth": 3,
+          "leafPages": 184,
+          "avgPageFullPercent": 99.01,
+          "fragmentationPercent": 0.54,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "IX_users_identity_source_id_external_id",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "IX_users_sid",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "PK_sessions",
+          "depth": 3,
+          "leafPages": 419,
+          "avgPageFullPercent": 98.05,
+          "fragmentationPercent": 0.24,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_device_id",
+          "depth": 2,
+          "leafPages": 98,
+          "avgPageFullPercent": 98.64,
+          "fragmentationPercent": 1.02,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_expires_at",
+          "depth": 2,
+          "leafPages": 81,
+          "avgPageFullPercent": 98.68,
+          "fragmentationPercent": 1.23,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_token_hash",
+          "depth": 3,
+          "leafPages": 239,
+          "avgPageFullPercent": 99.56,
+          "fragmentationPercent": 0.42,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_user_id",
+          "depth": 2,
+          "leafPages": 98,
+          "avgPageFullPercent": 98.64,
+          "fragmentationPercent": 1.02,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_revoked_at",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        }
+      ]
+    }
+  },
+  "traffic": {
+    "users": 15000,
+    "rampPerSecond": 500,
+    "fanoutChannel": "load-1k-0",
+    "fanoutRate": 200,
+    "fanoutSenders": 50,
+    "chatRate": 500,
+    "warmupSeconds": 120,
+    "durationSeconds": 1200,
+    "settleSeconds": 10,
+    "sourceAddresses": 16,
+    "sourcePorts": "explicit 20000-44999 per source address"
+  },
+  "server": {
+    "present": true,
+    "framesDropped": 0,
+    "queueOverflows": 0,
+    "resyncRequired": 0,
+    "gapFills": 0,
+    "catchUpMessages": 0,
+    "meshFramesDropped": 0
+  },
+  "generator": {
+    "tool": "yanki-wsload",
+    "format": "yanki-wsload-report/1",
+    "runId": "load20261129193427",
+    "startedUtc": "2026-11-29T19:34:28.4953242Z",
+    "trafficStartUtc": "2026-11-29T19:34:59.5847494Z",
+    "steadySeconds": 1200,
+    "config": {
+      "endpoints": 1,
+      "scheme": "ws",
+      "users": 15000,
+      "userOffset": 0,
+      "rampPerSecond": 500,
+      "warmupSeconds": 120,
+      "durationSeconds": 1200,
+      "fanoutRate": 200,
+      "fanoutSenders": 50,
+      "chatRate": 500,
+      "httpRate": 0,
+      "httpDistinct": false,
+      "sourceAddresses": 16
+    },
+    "generator": {
+      "schedulerLagMs": {
+        "count": 840000,
+        "p50": 0.115,
+        "p99": 0.918,
+        "p999": 3.891,
+        "max": 69.098
+      },
+      "cpuPercentOfAllotted": 30.474,
+      "allottedCores": 12,
+      "logicalProcessors": 12,
+      "highResolutionTimer": true
+    },
+    "connections": {
+      "target": 15000,
+      "everWelcomed": 15000,
+      "synced": 15000,
+      "minSteady": 15000,
+      "maxSteady": 15000,
+      "avgSteady": 15000,
+      "connectFailures": 0,
+      "helloFailures": 0,
+      "authFailures": 0,
+      "evicted": 0,
+      "uncontrolledCloses": 0,
+      "serverReconnects": 0,
+      "initialSyncMs": {
+        "count": 15000,
+        "p50": 19.551,
+        "p99": 206.975,
+        "p999": 371.711,
+        "max": 415.474
+      }
+    },
+    "ports": {
+      "connects": 15230,
+      "connectFailures": 0,
+      "addressInUseRetries": 0,
+      "portSelection": "explicit 20000-44999 per source address",
+      "explicitPortSkips": 0,
+      "portExhaustionErrors": 0,
+      "peakOpenSockets": 15230,
+      "distinctLocalEndpoints": 15230,
+      "connectFailureSeconds": [],
+      "connectFailuresByError": {},
+      "perSourceAddress": [
+        {
+          "index": 0,
+          "peakOpenSockets": 951
+        },
+        {
+          "index": 1,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 2,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 3,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 4,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 5,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 6,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 7,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 8,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 9,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 10,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 11,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 12,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 13,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 14,
+          "peakOpenSockets": 952
+        },
+        {
+          "index": 15,
+          "peakOpenSockets": 951
+        }
+      ]
+    },
+    "streams": {
+      "fanout": {
+        "targetRate": 200,
+        "achievedRate": 200,
+        "scheduled": 240000,
+        "sent": 240000,
+        "acked": 240000,
+        "rateLimited": 0,
+        "errors": 0,
+        "timeouts": 0,
+        "skippedDisconnected": 0,
+        "ackMs": {
+          "count": 240000,
+          "p50": 1.173,
+          "p99": 8.855,
+          "p999": 65.439,
+          "max": 104.6
+        },
+        "liveDeliveryMs": {
+          "count": 239760000,
+          "p50": 2.151,
+          "p99": 10.759,
+          "p999": 67.199,
+          "max": 105.867
+        },
+        "slowestRecipientMs": {
+          "count": 240000,
+          "p50": 3.111,
+          "p99": 13.743,
+          "p999": 69.311,
+          "max": 105.867
+        }
+      },
+      "chat": {
+        "targetRate": 500,
+        "achievedRate": 500,
+        "scheduled": 600000,
+        "sent": 600000,
+        "acked": 600000,
+        "rateLimited": 0,
+        "errors": 0,
+        "timeouts": 0,
+        "skippedDisconnected": 0,
+        "ackMs": {
+          "count": 600000,
+          "p50": 1.752,
+          "p99": 9.351,
+          "p999": 64.223,
+          "max": 106.939
+        },
+        "liveDeliveryMs": {
+          "count": 1849082,
+          "p50": 1.85,
+          "p99": 11.311,
+          "p999": 65.023,
+          "max": 107.773
+        }
+      }
+    },
+    "delivery": {
+      "firstArrivals": {
+        "live": 265773482,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "steadyFirstArrivals": {
+        "live": 241609082,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "duplicates": {
+        "live": 0,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "serverDuplicates": {
+        "live": 0,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "latencyByPathMs": {
+        "live": {
+          "count": 241609082,
+          "p50": 2.149,
+          "p99": 10.767,
+          "p999": 67.199,
+          "max": 107.773
+        }
+      },
+      "idMismatches": 0,
+      "httpFillRequests": 0,
+      "httpFillErrors": 0,
+      "httpFillTruncated": 0,
+      "recoverySyncFailures": 0
+    },
+    "resyncRequired": {
+      "full": 0,
+      "scoped": 0,
+      "conversations": 0
+    },
+    "errors": {
+      "wsRateLimited": 0,
+      "httpRateLimited": 0
+    },
+    "serverQueueOverflow": "not measured by the generator; see the server dump (docs/load-tools.md)",
+    "checks": [
+      {
+        "name": "connections.minSteady",
+        "value": 15000,
+        "limit": 15000,
+        "passed": true
+      },
+      {
+        "name": "connections.synced",
+        "value": 15000,
+        "limit": 15000,
+        "passed": true
+      },
+      {
+        "name": "fanout.liveDelivery.p99Ms",
+        "value": 10.759,
+        "limit": 150,
+        "passed": true
+      },
+      {
+        "name": "fanout.ack.p99Ms",
+        "value": 8.855,
+        "limit": 30,
+        "passed": true
+      },
+      {
+        "name": "fanout.errors",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "fanout.timeouts",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "fanout.skippedDisconnected",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "chat.ack.p99Ms",
+        "value": 9.351,
+        "limit": 30,
+        "passed": true
+      },
+      {
+        "name": "chat.errors",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "chat.timeouts",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "chat.skippedDisconnected",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "recovery.syncFailures",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.live",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.liveDuringReplay",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.gapFill",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.catchUp",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.replay",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.rebroadcast",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.unknown",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "delivery.unknownPath",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "resyncRequired",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "delivery.steadyOffLiveShare",
+        "value": 0,
+        "limit": 0.0001,
+        "passed": true
+      },
+      {
+        "name": "rateLimited",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "idMismatches",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      }
+    ],
+    "invalidReasons": [],
+    "valid": true,
+    "passed": true
+  }
+}

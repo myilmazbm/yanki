@@ -123,7 +123,9 @@ internal static class DataCommand
         ClusterCommands.Unused(arguments);
         Console.WriteLine($"""
             Cold cache for §1.3 item 5 (docs/load-tools.md "§1.3 madde 5"): run on the machine that reaches SQL, right before
-            'yanki-cluster data --phase history-cold'. It needs a login that may run DBCC DROPCLEANBUFFERS (sysadmin).
+            'yanki-cluster data --phase history-cold', with the node stopped (it is started after the step). The step is
+            database scoped: only {database}'s pages leave the buffer pool, a shared server keeps every other cache. It
+            needs ALTER on the database and VIEW SERVER STATE.
 
               powershell -NoProfile -File deploy\lab\Clear-YankiSqlCache.ps1 -Server <sql instance> -Database {database}
 
@@ -131,12 +133,18 @@ internal static class DataCommand
 
               USE [{database}];
               SELECT CASE WHEN OBJECT_ID(N'yanki_seed.state') IS NULL THEN 0 ELSE 1 END;   -- stops unless 1
-              SELECT SUM(num_of_reads) AS reads, SUM(num_of_bytes_read) AS bytes_read FROM sys.dm_io_virtual_file_stats(DB_ID(), NULL);
+              SELECT COUNT_BIG(*) FROM sys.dm_os_buffer_descriptors WHERE database_id = DB_ID(N'{database}');   -- pages before
               CHECKPOINT;
-              DBCC DROPCLEANBUFFERS;
+              USE [master];
+              ALTER DATABASE [{database}] SET OFFLINE WITH ROLLBACK IMMEDIATE;
+              ALTER DATABASE [{database}] SET ONLINE;
+              SELECT COUNT_BIG(*) FROM sys.dm_os_buffer_descriptors WHERE database_id = DB_ID(N'{database}');   -- pages after
+              SELECT SUM(num_of_reads), SUM(num_of_bytes_read) FROM sys.dm_io_virtual_file_stats(DB_ID(N'{database}'), NULL);
 
-            After the run, '-ReadsOnly' prints the read counter again; the difference over the run's history requests is
-            the physical reads per request.
+            Right before the run (node started), '-ReadsOnly' prints the database's pages in memory and the read counter
+            for the record; after the run it prints the counter again: the difference over the run's history requests is
+            the physical reads per request. '-WholeInstance' (DBCC DROPCLEANBUFFERS, sysadmin) empties the whole instance's cache and
+            is for a dedicated SQL Server only.
             """);
         return 0;
     }

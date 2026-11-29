@@ -5,7 +5,10 @@
     <AssemblyName>yanki-wsload</AssemblyName>
     <Description>Realtime load generator v1 (docs/load-tools.md): seeded users over an endpoint list; idle, chat, large-channel fan-out, reconnect wave and HTTP modes, open loop; counts deliveries by path and writes a JSON report with threshold checks.</Description>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <!-- Server GC: at 15k clients and ~200k deliveries/s the workstation GC's pauses stopped the client threads long
+         enough to count as scheduler lag (p99 7.5 ms, generator "saturated" at 37 % CPU) and to inflate every measured
+         latency; with server GC the same run gave lag p99 0.67 ms (docs/m2-measurements.md, item 3). -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>

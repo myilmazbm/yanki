@@ -30,7 +30,8 @@ internal static class RunSupport
         TimeSpan Duration,
         TimeSpan Settle,
         TimeSpan MinSteady,
-        string SourceAddresses)
+        string SourceAddresses,
+        string SourcePorts = "20000-44999")
     {
         public static Traffic From(ClusterArguments arguments, ClusterDescription cluster, int users, TimeSpan? minSteady = null)
         {
@@ -46,7 +47,8 @@ internal static class RunSupport
                 duration,
                 arguments.Duration("--settle", TimeSpan.FromSeconds(10)),
                 arguments.Duration("--min-steady", minSteady ?? TimeSpan.FromMinutes(20)),
-                arguments.String("--source-addresses", "127.0.0.1-127.0.0.8"));
+                arguments.String("--source-addresses", "127.0.0.1-127.0.0.16"),
+                arguments.String("--source-ports", "20000-44999"));
         }
 
         public List<string> Arguments(IEnumerable<NodeInfo> endpoints, int userOffset, bool withFanout)
@@ -64,6 +66,11 @@ internal static class RunSupport
                 "--min-steady", ClusterArguments.Seconds(MinSteady),
                 "--source-addresses", SourceAddresses,
             };
+            if (SourcePorts != "system")
+            {
+                list.AddRange(["--source-ports", SourcePorts]);
+            }
+
             if (withFanout && FanoutChannel is not null && FanoutRate > 0)
             {
                 list.AddRange(["--fanout-channel", FanoutChannel, "--fanout-rate", Num(FanoutRate), "--fanout-senders", FanoutSenders.ToString(CultureInfo.InvariantCulture)]);
@@ -90,6 +97,7 @@ internal static class RunSupport
             json.WriteNumber("durationSeconds", Duration.TotalSeconds);
             json.WriteNumber("settleSeconds", Settle.TotalSeconds);
             json.WriteNumber("sourceAddresses", WsLoadSourceCount(SourceAddresses));
+            json.WriteString("sourcePorts", SourcePorts == "system" ? "system dynamic range" : "explicit " + SourcePorts + " per source address");
             json.WriteEndObject();
         }
     }
@@ -141,7 +149,7 @@ internal static class RunSupport
     }
 
     /// <summary>A client process's live status (<c>yanki-wsload-status/1</c>), or null while it is not there yet.</summary>
-    public sealed record Status(string Phase, long Ticks, long SteadyStart, long SteadyEnd, int Users, int Welcomed, int Reconnecting, int Recovering, int[] Connected, int[] HotSenders);
+    public sealed record Status(string Phase, long Ticks, long SteadyStart, long SteadyEnd, int Users, int Welcomed, int Reconnecting, int Recovering, int[] Connected, int[] HotSenders, int Rehoming, int RehomeSeq, int RehomeUnclosed, long RehomeFaults);
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A status file that is being replaced or half written is read again on the next poll.")]
@@ -162,7 +170,11 @@ internal static class RunSupport
                 r.GetProperty("reconnecting").GetInt32(),
                 r.GetProperty("recovering").GetInt32(),
                 [.. r.GetProperty("connectedByEndpoint").EnumerateArray().Select(static v => v.GetInt32())],
-                [.. r.GetProperty("fanoutSendersByEndpoint").EnumerateArray().Select(static v => v.GetInt32())]);
+                [.. r.GetProperty("fanoutSendersByEndpoint").EnumerateArray().Select(static v => v.GetInt32())],
+                r.TryGetProperty("rehoming", out JsonElement rehoming) ? rehoming.GetInt32() : 0,
+                r.TryGetProperty("rehomeSeq", out JsonElement rehomeSeq) ? rehomeSeq.GetInt32() : 0,
+                r.TryGetProperty("rehomeUnclosed", out JsonElement unclosed) ? unclosed.GetInt32() : 0,
+                r.TryGetProperty("rehomeFaults", out JsonElement faults) ? faults.GetInt64() : 0);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException)
         {
@@ -246,7 +258,7 @@ internal static class RunSupport
     }
 
     /// <summary>Machine class, masks and SQL conditions (plan §6), without any name.</summary>
-    public static void WriteConditions(Utf8JsonWriter json, ClusterDescription cluster, string? nodeMask, string sqlMask, int nodes, bool mesh)
+    public static void WriteConditions(Utf8JsonWriter json, ClusterDescription cluster, string? nodeMask, string sqlMask, int nodes, bool mesh, string? generatorMask = null, string? seedReport = null)
     {
         json.WriteStartObject("conditions");
         json.WriteString("machine", string.Create(
@@ -257,12 +269,12 @@ internal static class RunSupport
         json.WriteString("transport", "ws (loopback)");
         json.WriteStartObject("processorMasks");
         json.WriteString("node", nodeMask ?? "none");
-        json.WriteString("generator", cluster.Affinity.Generator ?? "none");
+        json.WriteString("generator", generatorMask ?? cluster.Affinity.Generator ?? "none");
         json.WriteString("sql", sqlMask);
         json.WriteString("note", "masks do not reserve cores; other work on the machine may run on them");
         json.WriteEndObject();
         json.WriteString("sqlInstance", cluster.Database.LocalDbInstance is null ? "from YANKILOAD_CONNECTION" : "LocalDB (own instance)");
-        CopyFrom(json, cluster.PathOf("seed-report.json"), "seed", ["generatedUtc", "sql", "parameters", "plan", "tables", "indexes"]);
+        CopyFrom(json, seedReport ?? cluster.PathOf("seed-report.json"), "seed", ["generatedUtc", "sql", "parameters", "plan", "tables", "indexes"]);
         json.WriteEndObject();
     }
 

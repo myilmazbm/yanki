@@ -1,0 +1,2641 @@
+{
+  "tool": "yanki-cluster chaos",
+  "format": "yanki-e2e-chaos/2",
+  "criterion": "docs/m2-plan.md \u00A71.3 item 4 (docs/load-tools.md \u0022\u00A71.3 madde 4\u0022)",
+  "runId": "chaos20261129220451",
+  "seed": 1055733494,
+  "generatedUtc": "2026-11-29T22:27:57.4269664Z",
+  "verdict": "invalid",
+  "invalidReasons": [
+    "generator: generator saturated: scheduler lag p99 9.40 ms \u003E 5 ms"
+  ],
+  "failures": [
+    "outside the kill intervals (in rehome intervals: clients not moved): 257 HTTP fill deliveries, 0 of them in rehome intervals (must be 0)"
+  ],
+  "conditions": {
+    "machine": "16 physical cores / 32 logical processors, 127 GB memory",
+    "nodes": 3,
+    "mesh": true,
+    "transport": "ws (loopback)",
+    "processorMasks": {
+      "node": "0x3F0000 / 0xFC00000 / 0xF0000000",
+      "generator": "0xFF",
+      "sql": "0xFF00",
+      "note": "masks do not reserve cores; other work on the machine may run on them"
+    },
+    "sqlInstance": "LocalDB (own instance)",
+    "seed": {
+      "generatedUtc": "2026-11-29T18:13:09.0177893Z",
+      "parameters": {
+        "seed": 1,
+        "users": 15050,
+        "dmMin": 100,
+        "dmMax": 2000,
+        "dmAlpha": 1.1,
+        "groups": 15000,
+        "groupMax": 250,
+        "channels": 200,
+        "channelMax": 2000,
+        "channels1k": 2,
+        "channels5k": 1,
+        "messages": 50000000,
+        "zipf": 0.9,
+        "maxPerConversation": 200000,
+        "days": 180,
+        "tailDays": 2,
+        "bodyMedian": 40,
+        "bodySigma": 1,
+        "metadataFraction": 0.03,
+        "unreadFraction": 0.2
+      },
+      "sql": {
+        "productVersion": "17.0.4025.3",
+        "productLevel": "RTM",
+        "edition": "Express Edition (64-bit)",
+        "engineEdition": 4,
+        "compatibilityLevel": 170,
+        "maxServerMemoryMb": 2147483647,
+        "readCommittedSnapshot": true,
+        "recoveryModel": "SIMPLE"
+      },
+      "plan": {
+        "users": 15050,
+        "conversations": {
+          "dm": 2179759,
+          "group": 15000,
+          "channel": 203
+        },
+        "memberships": 4492963,
+        "membershipsPerUser": {
+          "min": 169,
+          "p50": 245,
+          "p90": 462,
+          "p99": 946,
+          "max": 1138,
+          "mean": 298.54
+        },
+        "topDecileMembershipsFrom": 462,
+        "messages": 50000000,
+        "tailMessages": 555124,
+        "messagesPerConversation": {
+          "min": 2,
+          "p50": 5,
+          "p90": 24,
+          "p99": 204,
+          "max": 200000,
+          "mean": 22.78
+        }
+      },
+      "tables": [
+        {
+          "name": "conversation_members",
+          "rows": 4492963,
+          "reservedMb": 735.5,
+          "usedMb": 735.3
+        },
+        {
+          "name": "conversations",
+          "rows": 2194962,
+          "reservedMb": 374.9,
+          "usedMb": 374.5
+        },
+        {
+          "name": "dm_pairs",
+          "rows": 2179759,
+          "reservedMb": 309.8,
+          "usedMb": 309.7
+        },
+        {
+          "name": "messages",
+          "rows": 50000000,
+          "reservedMb": 13062.5,
+          "usedMb": 12976.2
+        },
+        {
+          "name": "sessions",
+          "rows": 15050,
+          "reservedMb": 8.2,
+          "usedMb": 7.4
+        },
+        {
+          "name": "users",
+          "rows": 15050,
+          "reservedMb": 4.2,
+          "usedMb": 4.1
+        }
+      ],
+      "indexes": [
+        {
+          "table": "messages",
+          "index": "PK_messages",
+          "depth": 4,
+          "leafPages": 1049196,
+          "avgPageFullPercent": 84.03,
+          "fragmentationPercent": 31.26,
+          "leafRecords": 50015900,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "messages",
+          "index": "IX_messages_id",
+          "depth": 4,
+          "leafPages": 235674,
+          "avgPageFullPercent": 99.76,
+          "fragmentationPercent": 0.23,
+          "leafRecords": 50105300,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "messages",
+          "index": "IX_messages_parent_id_seq",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "messages",
+          "index": "IX_messages_sender_id_client_msg_id",
+          "depth": 4,
+          "leafPages": 362703,
+          "avgPageFullPercent": 52.71,
+          "fragmentationPercent": 96.62,
+          "leafRecords": 49965900,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "messages",
+          "index": "IX_messages_conversation_id_rev",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "conversation_members",
+          "index": "PK_conversation_members",
+          "depth": 4,
+          "leafPages": 51644,
+          "avgPageFullPercent": 99.94,
+          "fragmentationPercent": 0,
+          "leafRecords": 4480500,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversation_members",
+          "index": "IX_conversation_members_user_id",
+          "depth": 4,
+          "leafPages": 41991,
+          "avgPageFullPercent": 99.12,
+          "fragmentationPercent": 0,
+          "leafRecords": 4494000,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversations",
+          "index": "PK_conversations",
+          "depth": 3,
+          "leafPages": 47780,
+          "avgPageFullPercent": 98.3,
+          "fragmentationPercent": 0,
+          "leafRecords": 2194900,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversations",
+          "index": "IX_conversations_team_id",
+          "depth": 2,
+          "leafPages": 2,
+          "avgPageFullPercent": 65.18,
+          "fragmentationPercent": 50,
+          "leafRecords": 203,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversations",
+          "index": "IX_conversations_team_id_slug",
+          "depth": 2,
+          "leafPages": 2,
+          "avgPageFullPercent": 96.36,
+          "fragmentationPercent": 50,
+          "leafRecords": 203,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversations",
+          "index": "IX_conversations_created_by_create_request_id",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "dm_pairs",
+          "index": "PK_dm_pairs",
+          "depth": 3,
+          "leafPages": 21163,
+          "avgPageFullPercent": 99.23,
+          "fragmentationPercent": 0,
+          "leafRecords": 2183600,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "dm_pairs",
+          "index": "IX_dm_pairs_user_a_user_b",
+          "depth": 3,
+          "leafPages": 18318,
+          "avgPageFullPercent": 99.95,
+          "fragmentationPercent": 0,
+          "leafRecords": 2177700,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "PK_users",
+          "depth": 3,
+          "leafPages": 335,
+          "avgPageFullPercent": 98.77,
+          "fragmentationPercent": 0,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "IX_users_email",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "IX_users_home_domain_user_name",
+          "depth": 3,
+          "leafPages": 184,
+          "avgPageFullPercent": 99.01,
+          "fragmentationPercent": 0.54,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "IX_users_identity_source_id_external_id",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "IX_users_sid",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "PK_sessions",
+          "depth": 3,
+          "leafPages": 419,
+          "avgPageFullPercent": 98.05,
+          "fragmentationPercent": 0.24,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_device_id",
+          "depth": 2,
+          "leafPages": 98,
+          "avgPageFullPercent": 98.64,
+          "fragmentationPercent": 1.02,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_expires_at",
+          "depth": 2,
+          "leafPages": 81,
+          "avgPageFullPercent": 98.68,
+          "fragmentationPercent": 1.23,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_token_hash",
+          "depth": 3,
+          "leafPages": 239,
+          "avgPageFullPercent": 99.56,
+          "fragmentationPercent": 0.42,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_user_id",
+          "depth": 2,
+          "leafPages": 98,
+          "avgPageFullPercent": 98.64,
+          "fragmentationPercent": 1.02,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_revoked_at",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        }
+      ]
+    }
+  },
+  "traffic": {
+    "users": 15000,
+    "rampPerSecond": 500,
+    "fanoutChannel": "load-1k-0",
+    "fanoutRate": 200,
+    "fanoutSenders": 50,
+    "chatRate": 500,
+    "warmupSeconds": 120,
+    "durationSeconds": 1200,
+    "settleSeconds": 10,
+    "sourceAddresses": 16,
+    "sourcePorts": "explicit 20000-44999 per source address"
+  },
+  "canaries": 30,
+  "canaryKind": "yanki-wsload (first endpoint = ordinal mod nodes)",
+  "rehomeSpreadSeconds": 60,
+  "killsCounted": 3,
+  "killsRequired": 3,
+  "kills": [
+    {
+      "number": 1,
+      "node": 0,
+      "counted": true,
+      "killUtc": "2026-11-29T22:07:41.6879968Z",
+      "exitedMs": 178.9,
+      "restartedSeconds": 0.185,
+      "readySeconds": 1.366,
+      "aliveSeconds": 1.389,
+      "linksUpSeconds": 1.405,
+      "recoveredSeconds": 11.489,
+      "spread": {
+        "generatorByNode": [
+          5000,
+          5000,
+          5000
+        ],
+        "generatorPerNodeExpected": 5000,
+        "low": 0.8,
+        "high": 1.2,
+        "runningNodes": [
+          0,
+          1,
+          2
+        ],
+        "canariesByNode": [
+          10,
+          10,
+          10
+        ],
+        "balanced": true
+      },
+      "placement": {
+        "generatorClients": 5000,
+        "canaries": 10,
+        "canariesConnected": 30,
+        "hotSenders": 18,
+        "hotSendersConnected": 50,
+        "passengers": 7,
+        "met": true
+      },
+      "generator": {
+        "affected": 5000,
+        "reconnectMs": {
+          "count": 5000,
+          "p50": 1460.8,
+          "p99": 2345.6,
+          "max": 2402.6
+        },
+        "welcomeMs": {
+          "count": 5000,
+          "p50": 1269.9,
+          "p99": 2319.8,
+          "max": 2401.3
+        },
+        "replayCompleteMs": {
+          "count": 5000,
+          "p50": 1460.8,
+          "p99": 2345.6,
+          "max": 2402.6
+        },
+        "syncMs": {
+          "count": 5000,
+          "p50": 5260.3,
+          "p99": 9700.7,
+          "max": 10302.7
+        },
+        "missingWelcome": 0,
+        "missingReplayComplete": 0,
+        "missingSync": 0
+      },
+      "canaries": {
+        "affected": 10,
+        "reconnectMs": {
+          "count": 10,
+          "p50": 1620.7,
+          "p99": 2266,
+          "max": 2266
+        },
+        "welcomeMs": {
+          "count": 10,
+          "p50": 1545,
+          "p99": 2121.7,
+          "max": 2121.7
+        },
+        "replayCompleteMs": {
+          "count": 10,
+          "p50": 1620.7,
+          "p99": 2266,
+          "max": 2266
+        },
+        "syncMs": {
+          "count": 10,
+          "p50": 7166.6,
+          "p99": 9946.4,
+          "max": 9946.4
+        },
+        "missingWelcome": 0,
+        "missingReplayComplete": 0,
+        "missingSync": 0
+      },
+      "inInterval": {
+        "sendErrors": 0,
+        "sendTimeouts": 11,
+        "recoverySyncFailures": 0,
+        "wireDuplicates": 512
+      },
+      "delivery": {
+        "killUtc": "2026-11-29T22:07:41.6879968Z",
+        "deadlineViolations": 0,
+        "exemptFirstArrivals": 0,
+        "lastExemptFirstArrivalSeconds": null,
+        "lastSecondMessages": 712,
+        "lastSecondFirstArrivalsByPath": {
+          "live": 200478,
+          "liveDuringReplay": 0,
+          "gapFill": 679,
+          "catchUp": 0,
+          "replay": 316,
+          "rebroadcast": 0,
+          "http": 5,
+          "unknown": 0
+        }
+      }
+    },
+    {
+      "number": 2,
+      "node": 1,
+      "counted": true,
+      "killUtc": "2026-11-29T22:10:44.3511473Z",
+      "exitedMs": 226.1,
+      "restartedSeconds": 0.228,
+      "readySeconds": 1.312,
+      "aliveSeconds": 1.316,
+      "linksUpSeconds": 1.326,
+      "recoveredSeconds": 11.402,
+      "spread": {
+        "generatorByNode": [
+          5000,
+          5000,
+          5000
+        ],
+        "generatorPerNodeExpected": 5000,
+        "low": 0.8,
+        "high": 1.2,
+        "runningNodes": [
+          0,
+          1,
+          2
+        ],
+        "canariesByNode": [
+          10,
+          10,
+          10
+        ],
+        "balanced": true
+      },
+      "placement": {
+        "generatorClients": 5000,
+        "canaries": 10,
+        "canariesConnected": 30,
+        "hotSenders": 15,
+        "hotSendersConnected": 50,
+        "passengers": 14,
+        "met": true
+      },
+      "generator": {
+        "affected": 5000,
+        "reconnectMs": {
+          "count": 5000,
+          "p50": 2315.9,
+          "p99": 3674.5,
+          "max": 3722.5
+        },
+        "welcomeMs": {
+          "count": 5000,
+          "p50": 1420.8,
+          "p99": 2658.9,
+          "max": 2684.4
+        },
+        "replayCompleteMs": {
+          "count": 5000,
+          "p50": 2315.9,
+          "p99": 3674.5,
+          "max": 3722.5
+        },
+        "syncMs": {
+          "count": 5000,
+          "p50": 5530.9,
+          "p99": 9923.7,
+          "max": 10635.1
+        },
+        "missingWelcome": 0,
+        "missingReplayComplete": 0,
+        "missingSync": 0
+      },
+      "canaries": {
+        "affected": 10,
+        "reconnectMs": {
+          "count": 10,
+          "p50": 1803.7,
+          "p99": 2814.4,
+          "max": 2814.4
+        },
+        "welcomeMs": {
+          "count": 10,
+          "p50": 1236.9,
+          "p99": 2025.4,
+          "max": 2025.4
+        },
+        "replayCompleteMs": {
+          "count": 10,
+          "p50": 1803.7,
+          "p99": 2814.4,
+          "max": 2814.4
+        },
+        "syncMs": {
+          "count": 10,
+          "p50": 7509.8,
+          "p99": 9019,
+          "max": 9019
+        },
+        "missingWelcome": 0,
+        "missingReplayComplete": 0,
+        "missingSync": 0
+      },
+      "inInterval": {
+        "sendErrors": 0,
+        "sendTimeouts": 14,
+        "recoverySyncFailures": 0,
+        "wireDuplicates": 133
+      },
+      "delivery": {
+        "killUtc": "2026-11-29T22:10:44.3511473Z",
+        "deadlineViolations": 0,
+        "exemptFirstArrivals": 0,
+        "lastExemptFirstArrivalSeconds": null,
+        "lastSecondMessages": 718,
+        "lastSecondFirstArrivalsByPath": {
+          "live": 201215,
+          "liveDuringReplay": 0,
+          "gapFill": 0,
+          "catchUp": 0,
+          "replay": 1,
+          "rebroadcast": 0,
+          "http": 0,
+          "unknown": 0
+        }
+      }
+    },
+    {
+      "number": 3,
+      "node": 1,
+      "counted": true,
+      "killUtc": "2026-11-29T22:21:58.010446Z",
+      "exitedMs": 199.7,
+      "restartedSeconds": 0.202,
+      "readySeconds": 1.268,
+      "aliveSeconds": 1.277,
+      "linksUpSeconds": 1.287,
+      "recoveredSeconds": 11.483,
+      "spread": {
+        "generatorByNode": [
+          5000,
+          5000,
+          5000
+        ],
+        "generatorPerNodeExpected": 5000,
+        "low": 0.8,
+        "high": 1.2,
+        "runningNodes": [
+          0,
+          1,
+          2
+        ],
+        "canariesByNode": [
+          10,
+          10,
+          10
+        ],
+        "balanced": true
+      },
+      "placement": {
+        "generatorClients": 5000,
+        "canaries": 10,
+        "canariesConnected": 30,
+        "hotSenders": 15,
+        "hotSendersConnected": 50,
+        "passengers": 0,
+        "met": true
+      },
+      "generator": {
+        "affected": 5000,
+        "reconnectMs": {
+          "count": 5000,
+          "p50": 2123,
+          "p99": 3582.5,
+          "max": 3609.3
+        },
+        "welcomeMs": {
+          "count": 5000,
+          "p50": 1815.1,
+          "p99": 3200.9,
+          "max": 3211.9
+        },
+        "replayCompleteMs": {
+          "count": 5000,
+          "p50": 2123,
+          "p99": 3582.5,
+          "max": 3609.3
+        },
+        "syncMs": {
+          "count": 5000,
+          "p50": 5887.5,
+          "p99": 10449.3,
+          "max": 11132.5
+        },
+        "missingWelcome": 0,
+        "missingReplayComplete": 0,
+        "missingSync": 0
+      },
+      "canaries": {
+        "affected": 10,
+        "reconnectMs": {
+          "count": 10,
+          "p50": 1488.1,
+          "p99": 3494.2,
+          "max": 3494.2
+        },
+        "welcomeMs": {
+          "count": 10,
+          "p50": 1366.1,
+          "p99": 2491.2,
+          "max": 2491.2
+        },
+        "replayCompleteMs": {
+          "count": 10,
+          "p50": 1488.1,
+          "p99": 3494.2,
+          "max": 3494.2
+        },
+        "syncMs": {
+          "count": 10,
+          "p50": 5666.7,
+          "p99": 9080.9,
+          "max": 9080.9
+        },
+        "missingWelcome": 0,
+        "missingReplayComplete": 0,
+        "missingSync": 0
+      },
+      "inInterval": {
+        "sendErrors": 0,
+        "sendTimeouts": 20,
+        "recoverySyncFailures": 0,
+        "wireDuplicates": 240
+      },
+      "delivery": {
+        "killUtc": "2026-11-29T22:21:58.010446Z",
+        "deadlineViolations": 0,
+        "exemptFirstArrivals": 0,
+        "lastExemptFirstArrivalSeconds": null,
+        "lastSecondMessages": 712,
+        "lastSecondFirstArrivalsByPath": {
+          "live": 201704,
+          "liveDuringReplay": 0,
+          "gapFill": 0,
+          "catchUp": 0,
+          "replay": 1,
+          "rebroadcast": 0,
+          "http": 0,
+          "unknown": 0
+        }
+      }
+    }
+  ],
+  "rehomes": [
+    {
+      "afterKill": 1,
+      "finished": true,
+      "startSecondsAfterKill": 11.491,
+      "durationSeconds": 67.841,
+      "spread": {
+        "generatorBefore": [
+          0,
+          10000,
+          5000
+        ],
+        "generatorAfter": [
+          5000,
+          5000,
+          5000
+        ],
+        "canariesBefore": [
+          0,
+          20,
+          10
+        ],
+        "canariesAfter": [
+          10,
+          10,
+          10
+        ]
+      },
+      "generator": {
+        "rehomed": 5000,
+        "notBack": 0,
+        "reconnectMs": {
+          "count": 5000,
+          "p50": 3.6,
+          "p99": 24.7,
+          "max": 154.5
+        },
+        "syncMs": {
+          "count": 5000,
+          "p50": 4057.9,
+          "p99": 7925.5,
+          "max": 8020.6
+        },
+        "missingReplayComplete": 0,
+        "missingSync": 0
+      },
+      "canaries": {
+        "rehomed": 10,
+        "notBack": 0,
+        "reconnectMs": {
+          "count": 10,
+          "p50": 4.4,
+          "p99": 24.6,
+          "max": 24.6
+        },
+        "syncMs": {
+          "count": 10,
+          "p50": 3123.9,
+          "p99": 7554.8,
+          "max": 7554.8
+        },
+        "missingReplayComplete": 0,
+        "missingSync": 0
+      },
+      "inInterval": {
+        "sendErrors": 0,
+        "sendTimeouts": 0,
+        "recoverySyncFailures": 0,
+        "wireDuplicates": 34
+      },
+      "lastExemptFirstArrivalSeconds": null
+    },
+    {
+      "afterKill": 2,
+      "finished": true,
+      "startSecondsAfterKill": 11.402,
+      "durationSeconds": 68.217,
+      "spread": {
+        "generatorBefore": [
+          5000,
+          0,
+          10000
+        ],
+        "generatorAfter": [
+          5000,
+          5000,
+          5000
+        ],
+        "canariesBefore": [
+          10,
+          0,
+          20
+        ],
+        "canariesAfter": [
+          10,
+          10,
+          10
+        ]
+      },
+      "generator": {
+        "rehomed": 5000,
+        "notBack": 0,
+        "reconnectMs": {
+          "count": 5000,
+          "p50": 3.7,
+          "p99": 31.5,
+          "max": 1644.7
+        },
+        "syncMs": {
+          "count": 5000,
+          "p50": 4029.5,
+          "p99": 7934.2,
+          "max": 8017.8
+        },
+        "missingReplayComplete": 0,
+        "missingSync": 0
+      },
+      "canaries": {
+        "rehomed": 10,
+        "notBack": 0,
+        "reconnectMs": {
+          "count": 10,
+          "p50": 3.9,
+          "p99": 5.1,
+          "max": 5.1
+        },
+        "syncMs": {
+          "count": 10,
+          "p50": 1757.6,
+          "p99": 6284.4,
+          "max": 6284.4
+        },
+        "missingReplayComplete": 0,
+        "missingSync": 0
+      },
+      "inInterval": {
+        "sendErrors": 0,
+        "sendTimeouts": 0,
+        "recoverySyncFailures": 0,
+        "wireDuplicates": 81
+      },
+      "lastExemptFirstArrivalSeconds": null
+    },
+    {
+      "afterKill": 3,
+      "finished": true,
+      "startSecondsAfterKill": 11.483,
+      "durationSeconds": 67.974,
+      "spread": {
+        "generatorBefore": [
+          5000,
+          0,
+          10000
+        ],
+        "generatorAfter": [
+          5000,
+          5000,
+          5000
+        ],
+        "canariesBefore": [
+          10,
+          0,
+          20
+        ],
+        "canariesAfter": [
+          10,
+          10,
+          10
+        ]
+      },
+      "generator": {
+        "rehomed": 5000,
+        "notBack": 0,
+        "reconnectMs": {
+          "count": 5000,
+          "p50": 3.7,
+          "p99": 29.8,
+          "max": 145.2
+        },
+        "syncMs": {
+          "count": 5000,
+          "p50": 3942.3,
+          "p99": 7933,
+          "max": 8013.6
+        },
+        "missingReplayComplete": 0,
+        "missingSync": 0
+      },
+      "canaries": {
+        "rehomed": 10,
+        "notBack": 0,
+        "reconnectMs": {
+          "count": 10,
+          "p50": 4.1,
+          "p99": 6.4,
+          "max": 6.4
+        },
+        "syncMs": {
+          "count": 10,
+          "p50": 3064.2,
+          "p99": 6198.7,
+          "max": 6198.7
+        },
+        "missingReplayComplete": 0,
+        "missingSync": 0
+      },
+      "inInterval": {
+        "sendErrors": 0,
+        "sendTimeouts": 0,
+        "recoverySyncFailures": 0,
+        "wireDuplicates": 34
+      },
+      "lastExemptFirstArrivalSeconds": null
+    }
+  ],
+  "outsideIntervals": {
+    "sendErrors": 0,
+    "sendTimeouts": 0,
+    "recoverySyncFailures": 0,
+    "recoverySyncFailuresOfRehomedClients": 0,
+    "wireDuplicates": 0,
+    "scope": "send errors and timeouts: outside kill intervals and, inside rehome intervals, of clients not moved; wire duplicates: outside every interval"
+  },
+  "generatorChecks": {
+    "generator": {
+      "rateLimited": 0,
+      "httpFillTruncated": 0,
+      "unknownPath": 0,
+      "rates": {
+        "fanout": {
+          "target": 200,
+          "ackedPlusSkippedPerSecond": 199.992,
+          "judged": true
+        },
+        "chat": {
+          "target": 500,
+          "ackedPlusSkippedPerSecond": 499.97,
+          "judged": true
+        }
+      }
+    },
+    "canaries": {
+      "rateLimited": 0,
+      "httpFillTruncated": 0,
+      "unknownPath": 0,
+      "rates": {
+        "chat": {
+          "target": 2,
+          "ackedPlusSkippedPerSecond": 2,
+          "judged": false
+        }
+      }
+    }
+  },
+  "livenessOutsideIntervals": {
+    "seconds": 1165.6,
+    "firstArrivals": 228122233,
+    "catchUp": 0,
+    "httpFill": 257,
+    "gapFill": 13665,
+    "gapFillShare": 5.9902096434414616E-05,
+    "ofWhichInRehomeIntervals": {
+      "scope": "first arrivals at clients the rehome was not moving",
+      "seconds": 204.1,
+      "firstArrivals": 34405919,
+      "catchUp": 0,
+      "httpFill": 0,
+      "gapFill": 10307
+    }
+  },
+  "strayDrops": 0,
+  "schedulerLagByInterval": {
+    "note": "reported, not judged: the share of steady-state sends whose scheduler lag was over the saturation limit, in 100 ms buckets touching a kill or rehome interval and in the others (p99 within the limit = share at most 1 %)",
+    "generator": {
+      "limitMs": 5,
+      "insideIntervals": {
+        "samples": 166110,
+        "overLimit": 3543,
+        "shareOverLimit": 0.021329
+      },
+      "outsideIntervals": {
+        "samples": 672840,
+        "overLimit": 8042,
+        "shareOverLimit": 0.011952
+      }
+    },
+    "canary": {
+      "limitMs": 5,
+      "insideIntervals": {
+        "samples": 475,
+        "overLimit": 1,
+        "shareOverLimit": 0.002105
+      },
+      "outsideIntervals": {
+        "samples": 1923,
+        "overLimit": 0,
+        "shareOverLimit": 0
+      }
+    }
+  },
+  "loss": {
+    "tool": "yanki-seed audit",
+    "runId": "chaos20261129220451m",
+    "trafficStartUtc": "2026-11-29T22:05:24.2851565Z",
+    "clients": 15030,
+    "clientsNeverWelcomed": 0,
+    "sqlMessages": 938768,
+    "expectedDeliveries": 265755983,
+    "missing": 0,
+    "idMismatches": 0,
+    "phantoms": 0,
+    "deadlineSeconds": 10,
+    "deadlineViolations": 0,
+    "exemptFromDeadline": {
+      "messages": 0,
+      "firstArrivals": 0,
+      "maxSeconds": 0
+    },
+    "kills": [
+      {
+        "killUtc": "2026-11-29T22:07:41.6879968Z",
+        "deadlineViolations": 0,
+        "exemptFirstArrivals": 0,
+        "lastExemptFirstArrivalSeconds": null,
+        "lastSecondMessages": 712,
+        "lastSecondFirstArrivalsByPath": {
+          "live": 200478,
+          "liveDuringReplay": 0,
+          "gapFill": 679,
+          "catchUp": 0,
+          "replay": 316,
+          "rebroadcast": 0,
+          "http": 5,
+          "unknown": 0
+        }
+      },
+      {
+        "killUtc": "2026-11-29T22:10:44.3511473Z",
+        "deadlineViolations": 0,
+        "exemptFirstArrivals": 0,
+        "lastExemptFirstArrivalSeconds": null,
+        "lastSecondMessages": 718,
+        "lastSecondFirstArrivalsByPath": {
+          "live": 201215,
+          "liveDuringReplay": 0,
+          "gapFill": 0,
+          "catchUp": 0,
+          "replay": 1,
+          "rebroadcast": 0,
+          "http": 0,
+          "unknown": 0
+        }
+      },
+      {
+        "killUtc": "2026-11-29T22:21:58.010446Z",
+        "deadlineViolations": 0,
+        "exemptFirstArrivals": 0,
+        "lastExemptFirstArrivalSeconds": null,
+        "lastSecondMessages": 712,
+        "lastSecondFirstArrivalsByPath": {
+          "live": 201704,
+          "liveDuringReplay": 0,
+          "gapFill": 0,
+          "catchUp": 0,
+          "replay": 1,
+          "rebroadcast": 0,
+          "http": 0,
+          "unknown": 0
+        }
+      }
+    ],
+    "rehomes": [
+      {
+        "startUtc": "2026-11-29T22:07:53.1789549Z",
+        "lastExemptFirstArrivalSeconds": null
+      },
+      {
+        "startUtc": "2026-11-29T22:10:55.75294Z",
+        "lastExemptFirstArrivalSeconds": null
+      },
+      {
+        "startUtc": "2026-11-29T22:22:09.4930207Z",
+        "lastExemptFirstArrivalSeconds": null
+      }
+    ],
+    "firstArrivalsByPath": {
+      "live": 265209853,
+      "liveDuringReplay": 2566,
+      "gapFill": 211292,
+      "catchUp": 13373,
+      "replay": 130757,
+      "rebroadcast": 0,
+      "http": 188142,
+      "unknown": 0
+    },
+    "missingSamples": [],
+    "passed": true
+  },
+  "passengers": {
+    "format": "yanki-chat-probe/1",
+    "probeVersion": "2",
+    "mode": "passengers",
+    "verdict": "passed",
+    "reasons": [],
+    "config": {
+      "passengers": 20,
+      "pairs": 10,
+      "pairRatePerSecond": 1,
+      "nodes": 3,
+      "fault": "none"
+    },
+    "convergedAfterStopMs": 87,
+    "kills": [
+      {
+        "number": 1,
+        "node": 0,
+        "counted": true,
+        "passengersOnVictim": 7
+      },
+      {
+        "number": 2,
+        "node": 1,
+        "counted": true,
+        "passengersOnVictim": 14
+      },
+      {
+        "number": 3,
+        "node": 1,
+        "counted": true,
+        "passengersOnVictim": 0
+      }
+    ],
+    "rateLimited": 0,
+    "clients": [
+      {
+        "passenger": "p0",
+        "pair": 0,
+        "firstNode": 0,
+        "welcomes": 3,
+        "reconnects": 3,
+        "onVictimAtKills": [
+          1,
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1323,
+          "localMessages": 1323,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 662,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p1",
+        "pair": 0,
+        "firstNode": 1,
+        "welcomes": 2,
+        "reconnects": 1,
+        "onVictimAtKills": [
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1323,
+          "localMessages": 1323,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p2",
+        "pair": 1,
+        "firstNode": 2,
+        "welcomes": 1,
+        "reconnects": 0,
+        "onVictimAtKills": [],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1323,
+          "localMessages": 1323,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 662,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p3",
+        "pair": 1,
+        "firstNode": 0,
+        "welcomes": 3,
+        "reconnects": 2,
+        "onVictimAtKills": [
+          1,
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1323,
+          "localMessages": 1323,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p4",
+        "pair": 2,
+        "firstNode": 1,
+        "welcomes": 2,
+        "reconnects": 1,
+        "onVictimAtKills": [
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1323,
+          "localMessages": 1323,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 662,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p5",
+        "pair": 2,
+        "firstNode": 2,
+        "welcomes": 1,
+        "reconnects": 0,
+        "onVictimAtKills": [],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1323,
+          "localMessages": 1323,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p6",
+        "pair": 3,
+        "firstNode": 0,
+        "welcomes": 3,
+        "reconnects": 2,
+        "onVictimAtKills": [
+          1,
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1323,
+          "localMessages": 1323,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 662,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p7",
+        "pair": 3,
+        "firstNode": 1,
+        "welcomes": 2,
+        "reconnects": 1,
+        "onVictimAtKills": [
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1323,
+          "localMessages": 1323,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p8",
+        "pair": 4,
+        "firstNode": 2,
+        "welcomes": 1,
+        "reconnects": 0,
+        "onVictimAtKills": [],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1322,
+          "localMessages": 1322,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p9",
+        "pair": 4,
+        "firstNode": 0,
+        "welcomes": 3,
+        "reconnects": 3,
+        "onVictimAtKills": [
+          1,
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1322,
+          "localMessages": 1322,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p10",
+        "pair": 5,
+        "firstNode": 1,
+        "welcomes": 2,
+        "reconnects": 1,
+        "onVictimAtKills": [
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1322,
+          "localMessages": 1322,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p11",
+        "pair": 5,
+        "firstNode": 2,
+        "welcomes": 1,
+        "reconnects": 0,
+        "onVictimAtKills": [],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1322,
+          "localMessages": 1322,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p12",
+        "pair": 6,
+        "firstNode": 0,
+        "welcomes": 3,
+        "reconnects": 2,
+        "onVictimAtKills": [
+          1,
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1322,
+          "localMessages": 1322,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p13",
+        "pair": 6,
+        "firstNode": 1,
+        "welcomes": 2,
+        "reconnects": 1,
+        "onVictimAtKills": [
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1322,
+          "localMessages": 1322,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p14",
+        "pair": 7,
+        "firstNode": 2,
+        "welcomes": 1,
+        "reconnects": 0,
+        "onVictimAtKills": [],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1322,
+          "localMessages": 1322,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p15",
+        "pair": 7,
+        "firstNode": 0,
+        "welcomes": 3,
+        "reconnects": 2,
+        "onVictimAtKills": [
+          1,
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1322,
+          "localMessages": 1322,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p16",
+        "pair": 8,
+        "firstNode": 1,
+        "welcomes": 2,
+        "reconnects": 1,
+        "onVictimAtKills": [
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1322,
+          "localMessages": 1322,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p17",
+        "pair": 8,
+        "firstNode": 2,
+        "welcomes": 1,
+        "reconnects": 0,
+        "onVictimAtKills": [],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1322,
+          "localMessages": 1322,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p18",
+        "pair": 9,
+        "firstNode": 0,
+        "welcomes": 3,
+        "reconnects": 2,
+        "onVictimAtKills": [
+          1,
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1322,
+          "localMessages": 1322,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      },
+      {
+        "passenger": "p19",
+        "pair": 9,
+        "firstNode": 1,
+        "welcomes": 2,
+        "reconnects": 1,
+        "onVictimAtKills": [
+          2
+        ],
+        "rateLimited": 0,
+        "engineErrors": 0,
+        "outboxLeft": 0,
+        "droppedByFault": 0,
+        "state": {
+          "serverMessages": 1322,
+          "localMessages": 1322,
+          "missing": 0,
+          "extra": 0,
+          "idMismatches": 0,
+          "localDuplicates": 0,
+          "cursorBehind": false,
+          "unknown": false
+        },
+        "sends": {
+          "sent": 661,
+          "lost": 0,
+          "duplicated": 0,
+          "outOfOrder": 0,
+          "resolvedNotOnce": 0
+        }
+      }
+    ],
+    "durationMs": 1333078
+  },
+  "serversSource": "node dumps copied into the run folder at the end of the run (each node\u0027s last start)",
+  "servers": {
+    "n0": {
+      "present": true,
+      "framesDropped": 0,
+      "queueOverflows": 0,
+      "resyncRequired": 0,
+      "gapFills": 47,
+      "catchUpMessages": 44806,
+      "meshFramesDropped": 0
+    },
+    "n1": {
+      "present": true,
+      "framesDropped": 0,
+      "queueOverflows": 0,
+      "resyncRequired": 0,
+      "gapFills": 2,
+      "catchUpMessages": 15598,
+      "meshFramesDropped": 0
+    },
+    "n2": {
+      "present": true,
+      "framesDropped": 257,
+      "queueOverflows": 1,
+      "resyncRequired": 271,
+      "gapFills": 33,
+      "catchUpMessages": 45011,
+      "meshFramesDropped": 0
+    }
+  },
+  "generator": {
+    "tool": "yanki-wsload",
+    "format": "yanki-wsload-report/1",
+    "runId": "chaos20261129220451m",
+    "startedUtc": "2026-11-29T22:04:52.91582Z",
+    "trafficStartUtc": "2026-11-29T22:05:23.4321931Z",
+    "steadySeconds": 1200,
+    "config": {
+      "endpoints": 3,
+      "scheme": "ws",
+      "users": 15000,
+      "userOffset": 0,
+      "rampPerSecond": 500,
+      "warmupSeconds": 120,
+      "durationSeconds": 1200,
+      "fanoutRate": 200,
+      "fanoutSenders": 50,
+      "chatRate": 500,
+      "httpRate": 0,
+      "httpDistinct": false,
+      "sourceAddresses": 16
+    },
+    "generator": {
+      "schedulerLagMs": {
+        "count": 838950,
+        "p50": 0.12,
+        "p99": 9.399,
+        "p999": 56.479,
+        "max": 569.787
+      },
+      "cpuPercentOfAllotted": 43.5,
+      "allottedCores": 8,
+      "logicalProcessors": 8,
+      "highResolutionTimer": true
+    },
+    "connections": {
+      "target": 15000,
+      "everWelcomed": 15000,
+      "synced": 15000,
+      "minSteady": 10014,
+      "maxSteady": 15000,
+      "avgSteady": 14979.2,
+      "connectFailures": 0,
+      "helloFailures": 0,
+      "authFailures": 0,
+      "evicted": 0,
+      "uncontrolledCloses": 15000,
+      "serverReconnects": 0,
+      "initialSyncMs": {
+        "count": 15000,
+        "p50": 12.879,
+        "p99": 259.583,
+        "p999": 311.551,
+        "max": 321.269
+      }
+    },
+    "ports": {
+      "connects": 45843,
+      "connectFailures": 0,
+      "addressInUseRetries": 0,
+      "portSelection": "explicit 20000-44999 per source address",
+      "explicitPortSkips": 1,
+      "portExhaustionErrors": 0,
+      "peakOpenSockets": 15500,
+      "distinctLocalEndpoints": 45843,
+      "connectFailureSeconds": [],
+      "connectFailuresByError": {},
+      "perSourceAddress": [
+        {
+          "index": 0,
+          "peakOpenSockets": 968
+        },
+        {
+          "index": 1,
+          "peakOpenSockets": 969
+        },
+        {
+          "index": 2,
+          "peakOpenSockets": 969
+        },
+        {
+          "index": 3,
+          "peakOpenSockets": 969
+        },
+        {
+          "index": 4,
+          "peakOpenSockets": 972
+        },
+        {
+          "index": 5,
+          "peakOpenSockets": 969
+        },
+        {
+          "index": 6,
+          "peakOpenSockets": 969
+        },
+        {
+          "index": 7,
+          "peakOpenSockets": 969
+        },
+        {
+          "index": 8,
+          "peakOpenSockets": 977
+        },
+        {
+          "index": 9,
+          "peakOpenSockets": 969
+        },
+        {
+          "index": 10,
+          "peakOpenSockets": 969
+        },
+        {
+          "index": 11,
+          "peakOpenSockets": 988
+        },
+        {
+          "index": 12,
+          "peakOpenSockets": 988
+        },
+        {
+          "index": 13,
+          "peakOpenSockets": 968
+        },
+        {
+          "index": 14,
+          "peakOpenSockets": 977
+        },
+        {
+          "index": 15,
+          "peakOpenSockets": 968
+        }
+      ]
+    },
+    "streams": {
+      "fanout": {
+        "targetRate": 200,
+        "achievedRate": 199.757,
+        "scheduled": 240000,
+        "sent": 239717,
+        "acked": 239708,
+        "rateLimited": 0,
+        "errors": 0,
+        "timeouts": 9,
+        "skippedDisconnected": 283,
+        "ackMs": {
+          "count": 239708,
+          "p50": 1.31,
+          "p99": 29.359,
+          "p999": 277.759,
+          "max": 646.698
+        },
+        "liveDeliveryMs": {
+          "count": 238925789,
+          "p50": 2.397,
+          "p99": 35.807,
+          "p999": 414.975,
+          "max": 1606.468
+        },
+        "slowestRecipientMs": {
+          "count": 239673,
+          "p50": 3.867,
+          "p99": 67.007,
+          "p999": 995.327,
+          "max": 1606.468
+        }
+      },
+      "chat": {
+        "targetRate": 500,
+        "achievedRate": 499.331,
+        "scheduled": 600000,
+        "sent": 599233,
+        "acked": 599197,
+        "rateLimited": 0,
+        "errors": 0,
+        "timeouts": 36,
+        "skippedDisconnected": 767,
+        "ackMs": {
+          "count": 599197,
+          "p50": 2.014,
+          "p99": 29.967,
+          "p999": 226.431,
+          "max": 593.2
+        },
+        "liveDeliveryMs": {
+          "count": 1850695,
+          "p50": 2.229,
+          "p99": 33.407,
+          "p999": 254.079,
+          "max": 773.385
+        }
+      }
+    },
+    "delivery": {
+      "firstArrivals": {
+        "live": 264941644,
+        "liveDuringReplay": 2566,
+        "gapFill": 210889,
+        "catchUp": 13373,
+        "replay": 130437,
+        "rebroadcast": 0,
+        "http": 188142,
+        "unknown": 0
+      },
+      "steadyFirstArrivals": {
+        "live": 240776484,
+        "liveDuringReplay": 2566,
+        "gapFill": 210889,
+        "catchUp": 13373,
+        "replay": 130434,
+        "rebroadcast": 0,
+        "http": 188142,
+        "unknown": 0
+      },
+      "duplicates": {
+        "live": 3220,
+        "liveDuringReplay": 1,
+        "gapFill": 86,
+        "catchUp": 85,
+        "replay": 5399,
+        "rebroadcast": 0,
+        "http": 18273,
+        "unknown": 0
+      },
+      "serverDuplicates": {
+        "live": 982,
+        "liveDuringReplay": 1,
+        "gapFill": 33,
+        "catchUp": 17,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "latencyByPathMs": {
+        "live": {
+          "count": 240776484,
+          "p50": 2.395,
+          "p99": 35.807,
+          "p999": 413.439,
+          "max": 1606.468
+        },
+        "liveDuringReplay": {
+          "count": 2566,
+          "p50": 206.847,
+          "p99": 672.255,
+          "p999": 701.439,
+          "max": 707.356
+        },
+        "gapFill": {
+          "count": 210889,
+          "p50": 151.423,
+          "p99": 532.991,
+          "p999": 1603.583,
+          "max": 1611.472
+        },
+        "catchUp": {
+          "count": 13373,
+          "p50": 211.327,
+          "p99": 484.351,
+          "p999": 484.607,
+          "max": 487.357
+        },
+        "replay": {
+          "count": 130434,
+          "p50": 904.703,
+          "p99": 2719.743,
+          "p999": 3117.055,
+          "max": 3546.879
+        },
+        "http": {
+          "count": 188142,
+          "p50": 1964.031,
+          "p99": 4098.047,
+          "p999": 4415.487,
+          "max": 4613.988
+        }
+      },
+      "idMismatches": 0,
+      "httpFillRequests": 2417,
+      "httpFillErrors": 0,
+      "httpFillTruncated": 0,
+      "recoverySyncFailures": 0
+    },
+    "resyncRequired": {
+      "full": 0,
+      "scoped": 383,
+      "conversations": 383
+    },
+    "errors": {
+      "wsRateLimited": 0,
+      "httpRateLimited": 0
+    },
+    "serverQueueOverflow": "not measured by the generator; see the server dump (docs/load-tools.md)",
+    "checks": [
+      {
+        "name": "connections.minSteady",
+        "value": 10014,
+        "limit": 15000,
+        "passed": false
+      },
+      {
+        "name": "connections.synced",
+        "value": 15000,
+        "limit": 15000,
+        "passed": true
+      },
+      {
+        "name": "fanout.liveDelivery.p99Ms",
+        "value": 35.807,
+        "limit": 150,
+        "passed": true
+      },
+      {
+        "name": "fanout.ack.p99Ms",
+        "value": 29.359,
+        "limit": 30,
+        "passed": true
+      },
+      {
+        "name": "fanout.errors",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "fanout.timeouts",
+        "value": 9,
+        "limit": 0,
+        "passed": false
+      },
+      {
+        "name": "fanout.skippedDisconnected",
+        "value": 283,
+        "limit": 0,
+        "passed": false
+      },
+      {
+        "name": "chat.ack.p99Ms",
+        "value": 29.967,
+        "limit": 30,
+        "passed": true
+      },
+      {
+        "name": "chat.errors",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "chat.timeouts",
+        "value": 36,
+        "limit": 0,
+        "passed": false
+      },
+      {
+        "name": "chat.skippedDisconnected",
+        "value": 767,
+        "limit": 0,
+        "passed": false
+      },
+      {
+        "name": "recovery.syncFailures",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.live",
+        "value": 982,
+        "limit": 0,
+        "passed": false
+      },
+      {
+        "name": "duplicates.liveDuringReplay",
+        "value": 1,
+        "limit": 0,
+        "passed": false
+      },
+      {
+        "name": "duplicates.gapFill",
+        "value": 33,
+        "limit": 0,
+        "passed": false
+      },
+      {
+        "name": "duplicates.catchUp",
+        "value": 17,
+        "limit": 0,
+        "passed": false
+      },
+      {
+        "name": "duplicates.replay",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.rebroadcast",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.unknown",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "delivery.unknownPath",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "rateLimited",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "idMismatches",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      }
+    ],
+    "invalidReasons": [
+      "generator saturated: scheduler lag p99 9.40 ms \u003E 5 ms"
+    ],
+    "valid": false,
+    "passed": false
+  },
+  "canaryGenerator": {
+    "tool": "yanki-wsload",
+    "format": "yanki-wsload-report/1",
+    "runId": "chaos20261129220451c",
+    "startedUtc": "2026-11-29T22:05:23.1318385Z",
+    "trafficStartUtc": "2026-11-29T22:05:24.2851565Z",
+    "steadySeconds": 1200,
+    "config": {
+      "endpoints": 3,
+      "scheme": "ws",
+      "users": 30,
+      "userOffset": 15000,
+      "rampPerSecond": 30,
+      "warmupSeconds": 120,
+      "durationSeconds": 1200,
+      "fanoutRate": 0,
+      "fanoutSenders": 50,
+      "chatRate": 2,
+      "httpRate": 0,
+      "httpDistinct": false,
+      "sourceAddresses": 16
+    },
+    "generator": {
+      "schedulerLagMs": {
+        "count": 2398,
+        "p50": 0.157,
+        "p99": 0.766,
+        "p999": 2.02,
+        "max": 11.058
+      },
+      "cpuPercentOfAllotted": 0.331,
+      "allottedCores": 8,
+      "logicalProcessors": 8,
+      "highResolutionTimer": true
+    },
+    "connections": {
+      "target": 30,
+      "everWelcomed": 30,
+      "synced": 30,
+      "minSteady": 21,
+      "maxSteady": 30,
+      "avgSteady": 30,
+      "connectFailures": 0,
+      "helloFailures": 0,
+      "authFailures": 0,
+      "evicted": 0,
+      "uncontrolledCloses": 30,
+      "serverReconnects": 0,
+      "initialSyncMs": {
+        "count": 30,
+        "p50": 37.535,
+        "p99": 48.536,
+        "p999": 48.536,
+        "max": 48.536
+      }
+    },
+    "ports": {
+      "connects": 127,
+      "connectFailures": 0,
+      "addressInUseRetries": 0,
+      "portSelection": "explicit 45000-46999 per source address",
+      "explicitPortSkips": 0,
+      "portExhaustionErrors": 0,
+      "peakOpenSockets": 60,
+      "distinctLocalEndpoints": 127,
+      "connectFailureSeconds": [],
+      "connectFailuresByError": {},
+      "perSourceAddress": [
+        {
+          "index": 0,
+          "peakOpenSockets": 3
+        },
+        {
+          "index": 1,
+          "peakOpenSockets": 4
+        },
+        {
+          "index": 2,
+          "peakOpenSockets": 4
+        },
+        {
+          "index": 3,
+          "peakOpenSockets": 4
+        },
+        {
+          "index": 4,
+          "peakOpenSockets": 5
+        },
+        {
+          "index": 5,
+          "peakOpenSockets": 5
+        },
+        {
+          "index": 6,
+          "peakOpenSockets": 4
+        },
+        {
+          "index": 7,
+          "peakOpenSockets": 5
+        },
+        {
+          "index": 8,
+          "peakOpenSockets": 4
+        },
+        {
+          "index": 9,
+          "peakOpenSockets": 4
+        },
+        {
+          "index": 10,
+          "peakOpenSockets": 4
+        },
+        {
+          "index": 11,
+          "peakOpenSockets": 4
+        },
+        {
+          "index": 12,
+          "peakOpenSockets": 4
+        },
+        {
+          "index": 13,
+          "peakOpenSockets": 4
+        },
+        {
+          "index": 14,
+          "peakOpenSockets": 4
+        },
+        {
+          "index": 15,
+          "peakOpenSockets": 3
+        }
+      ]
+    },
+    "streams": {
+      "chat": {
+        "targetRate": 2,
+        "achievedRate": 1.998,
+        "scheduled": 2400,
+        "sent": 2398,
+        "acked": 2398,
+        "rateLimited": 0,
+        "errors": 0,
+        "timeouts": 0,
+        "skippedDisconnected": 2,
+        "ackMs": {
+          "count": 2398,
+          "p50": 1.69,
+          "p99": 19.631,
+          "p999": 143.487,
+          "max": 265.345
+        },
+        "liveDeliveryMs": {
+          "count": 2398,
+          "p50": 1.823,
+          "p99": 22.543,
+          "p999": 182.271,
+          "max": 278.716
+        }
+      }
+    },
+    "delivery": {
+      "firstArrivals": {
+        "live": 268209,
+        "liveDuringReplay": 0,
+        "gapFill": 403,
+        "catchUp": 0,
+        "replay": 320,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "steadyFirstArrivals": {
+        "live": 2398,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "duplicates": {
+        "live": 1,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "serverDuplicates": {
+        "live": 1,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "latencyByPathMs": {
+        "live": {
+          "count": 2398,
+          "p50": 1.823,
+          "p99": 22.543,
+          "p999": 182.271,
+          "max": 278.716
+        }
+      },
+      "idMismatches": 0,
+      "httpFillRequests": 0,
+      "httpFillErrors": 0,
+      "httpFillTruncated": 0,
+      "recoverySyncFailures": 0
+    },
+    "resyncRequired": {
+      "full": 0,
+      "scoped": 0,
+      "conversations": 0
+    },
+    "errors": {
+      "wsRateLimited": 0,
+      "httpRateLimited": 0
+    },
+    "serverQueueOverflow": "not measured by the generator; see the server dump (docs/load-tools.md)",
+    "checks": [
+      {
+        "name": "connections.minSteady",
+        "value": 21,
+        "limit": 30,
+        "passed": false
+      },
+      {
+        "name": "connections.synced",
+        "value": 30,
+        "limit": 30,
+        "passed": true
+      },
+      {
+        "name": "chat.ack.p99Ms",
+        "value": 19.631,
+        "limit": 30,
+        "passed": true
+      },
+      {
+        "name": "chat.errors",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "chat.timeouts",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "chat.skippedDisconnected",
+        "value": 2,
+        "limit": 0,
+        "passed": false
+      },
+      {
+        "name": "recovery.syncFailures",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.live",
+        "value": 1,
+        "limit": 0,
+        "passed": false
+      },
+      {
+        "name": "duplicates.liveDuringReplay",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.gapFill",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.catchUp",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.replay",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.rebroadcast",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.unknown",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "delivery.unknownPath",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "rateLimited",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "idMismatches",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      }
+    ],
+    "invalidReasons": [],
+    "valid": true,
+    "passed": false
+  }
+}

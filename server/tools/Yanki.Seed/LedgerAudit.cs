@@ -54,7 +54,11 @@ internal sealed record LedgerMessage(
 /// <param name="Kills">Kill times (UTC); a kill inside a message's deadline window restarts its clock (§1.3 item 4).</param>
 /// <param name="WindowFrom">With <paramref name="WindowTo"/>: report the delivery paths of messages created in the window.</param>
 /// <param name="WindowTo">End of that window.</param>
-internal sealed record AuditOptions(TimeSpan Margin, TimeSpan? Deadline, IReadOnlyList<DateTime> Kills, DateTime? WindowFrom, DateTime? WindowTo);
+/// <param name="Rehomes">
+/// Starts (UTC) of the chaos driver's rehome intervals: an exempt first arrival after one belongs to it, not to the
+/// kill before it (the latest exempt first arrival is reported per kill and per rehome).
+/// </param>
+internal sealed record AuditOptions(TimeSpan Margin, TimeSpan? Deadline, IReadOnlyList<DateTime> Kills, DateTime? WindowFrom, DateTime? WindowTo, IReadOnlyList<DateTime>? Rehomes = null);
 
 /// <summary>Result of the loss audit.</summary>
 internal sealed class AuditResult
@@ -90,6 +94,9 @@ internal sealed class AuditResult
     /// <summary>Per <c>--kill</c>, in order: what the deadline and the last second before the kill show.</summary>
     public List<KillAudit> Kills { get; } = [];
 
+    /// <summary>Per <c>--rehome</c>, in order: the latest exempt first arrival after its start.</summary>
+    public List<KillAudit> Rehomes { get; } = [];
+
     public bool Passed => Missing == 0 && IdMismatches == 0 && Phantoms == 0 && DeadlineViolations == 0;
 }
 
@@ -101,6 +108,12 @@ internal sealed class KillAudit(DateTime killUtc)
     public long DeadlineViolations { get; set; }
 
     public long ExemptArrivals { get; set; }
+
+    /// <summary>
+    /// The latest exempt first arrival at or after this kill (or rehome start) and before the next kill or rehome
+    /// start; null when none. Reported, not judged (docs/load-tools.md, §1.3 item 4).
+    /// </summary>
+    public DateTime? LastExemptUtc { get; set; }
 
     public long LastSecondMessages { get; set; }
 
@@ -230,6 +243,14 @@ internal static class LedgerAudit
             result.Kills.Add(new KillAudit(kill));
         }
 
+        foreach (DateTime rehome in (options.Rehomes ?? []).Order())
+        {
+            result.Rehomes.Add(new KillAudit(rehome));
+        }
+
+        // Kills and rehome starts in time order: an exempt first arrival belongs to the latest one before it.
+        List<KillAudit> marks = [.. result.Kills.Concat(result.Rehomes).OrderBy(static m => m.KillUtc)];
+
         var clients = ledger.Clients.Where(c => c.Welcomed).ToDictionary(c => c.UserId);
         var received = new Dictionary<(Guid User, Guid Conversation), LedgerConversation>();
         var above = new Dictionary<(Guid User, Guid Conversation), HashSet<long>>();
@@ -352,6 +373,10 @@ internal static class LedgerAudit
                     if (observed.LastExemptUtc is { } exempt)
                     {
                         result.ExemptMaxSeconds = Math.Max(result.ExemptMaxSeconds, (exempt - (due - deadline)).TotalSeconds);
+                        if (marks.LastOrDefault(m => m.KillUtc <= exempt) is { } mark && (mark.LastExemptUtc is not { } before || exempt > before))
+                        {
+                            mark.LastExemptUtc = exempt;
+                        }
                     }
                 }
             }
@@ -428,6 +453,7 @@ internal static class LedgerAudit
             {
                 json.WriteNumber("deadlineViolations", kill.DeadlineViolations);
                 json.WriteNumber("exemptFirstArrivals", kill.ExemptArrivals);
+                WriteLastExempt(json, kill);
             }
 
             json.WriteNumber("lastSecondMessages", kill.LastSecondMessages);
@@ -436,6 +462,19 @@ internal static class LedgerAudit
         }
 
         json.WriteEndArray();
+        if (result.Rehomes.Count > 0)
+        {
+            json.WriteStartArray("rehomes");
+            foreach (KillAudit rehome in result.Rehomes)
+            {
+                json.WriteStartObject();
+                json.WriteString("startUtc", rehome.KillUtc);
+                WriteLastExempt(json, rehome);
+                json.WriteEndObject();
+            }
+
+            json.WriteEndArray();
+        }
 
         WritePaths(json, "firstArrivalsByPath", result.Paths);
         if (options.WindowFrom is { } wf && options.WindowTo is { } wt)
@@ -457,6 +496,18 @@ internal static class LedgerAudit
         json.WriteEndArray();
         json.WriteBoolean("passed", result.Passed);
         json.WriteEndObject();
+    }
+
+    private static void WriteLastExempt(Utf8JsonWriter json, KillAudit mark)
+    {
+        if (mark.LastExemptUtc is { } last)
+        {
+            json.WriteNumber("lastExemptFirstArrivalSeconds", Math.Round((last - mark.KillUtc).TotalSeconds, 3));
+        }
+        else
+        {
+            json.WriteNull("lastExemptFirstArrivalSeconds");
+        }
     }
 
     private static void WritePaths(Utf8JsonWriter json, string name, long[] paths)

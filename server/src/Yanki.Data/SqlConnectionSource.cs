@@ -63,16 +63,6 @@ public sealed class SqlConnectionSource
     public Task<SqlConnection> OpenMasterAsync(CancellationToken cancellationToken) =>
         OpenAsync(MasterConnectionString, cancellationToken);
 
-    /// <summary>
-    /// Empties the pool of the Yanki database connection string, which also ends a blocking period left by a
-    /// failed open (the migration runner calls it after it created the database).
-    /// </summary>
-    public void ClearPool()
-    {
-        using var connection = new SqlConnection(_options.ConnectionString);
-        SqlConnection.ClearPool(connection);
-    }
-
     /// <summary>A command on <paramref name="connection"/> with the configured command timeout.</summary>
     internal SqlCommand NewCommand(string sql, SqlConnection connection) =>
         new(sql, connection) { CommandTimeout = CommandTimeoutSeconds };

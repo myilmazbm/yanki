@@ -22,6 +22,16 @@ export interface WelcomeMark {
   node: number;
 }
 
+/**
+ * An open connection on the wall clock (UTC ms, comparable with the chaos driver's kill times on
+ * the same host): its node, when it was welcomed, and when it left `open` (undefined: still open).
+ */
+export interface ConnectionSpan {
+  node: number;
+  openUtcMs: number;
+  closeUtcMs: number | undefined;
+}
+
 export interface ProbeUserOptions {
   role: string;
   token: string;
@@ -40,6 +50,8 @@ export interface ProbeUserOptions {
 class LossyStorage implements Storage {
   armed = false;
   dropped = 0;
+  /** When set, only a message of this conversation is lost (a passenger's DM). */
+  conversation: string | undefined;
 
   constructor(
     private readonly inner: Storage,
@@ -65,7 +77,12 @@ class LossyStorage implements Storage {
   write(batch: WriteBatch): Promise<void> {
     const messages = batch.putMessages;
     if (!this.armed || this.dropped > 0 || messages === undefined) return this.inner.write(batch);
-    const index = messages.findIndex((m) => m.senderId !== this.selfId && m.body !== '');
+    const index = messages.findIndex(
+      (m) =>
+        m.senderId !== this.selfId &&
+        m.body !== '' &&
+        (this.conversation === undefined || m.conversationId === this.conversation),
+    );
     if (index < 0) return this.inner.write(batch);
     this.dropped++;
     return this.inner.write({ ...batch, putMessages: messages.filter((_, i) => i !== index) });
@@ -180,6 +197,7 @@ export class ProbeUser {
   readonly resolved = new Map<string, number>();
   readonly welcomes: WelcomeMark[] = [];
   readonly replayCompletes: number[] = [];
+  readonly connections: ConnectionSpan[] = [];
   reconnects = 0;
   rateLimited = 0;
   engineErrors = 0;
@@ -235,7 +253,15 @@ export class ProbeUser {
 
     const nodeIndex = new Map(cluster.nodes.map((node) => [node.nodeId, node.index]));
     client.ws.on('welcome', (welcome) => {
-      this.welcomes.push({ at: performance.now(), node: nodeIndex.get(welcome.nodeId) ?? -1 });
+      const node = nodeIndex.get(welcome.nodeId) ?? -1;
+      this.welcomes.push({ at: performance.now(), node });
+      this.connections.push({ node, openUtcMs: Date.now(), closeUtcMs: undefined });
+    });
+    client.ws.on('stateChange', (_state, previous) => {
+      const last = this.connections.at(-1);
+      if (previous === 'open' && last !== undefined && last.closeUtcMs === undefined) {
+        last.closeUtcMs = Date.now();
+      }
     });
     client.ws.on('frame', (frame) => {
       if (frame.body.case === 'replayComplete') this.replayCompletes.push(performance.now());
@@ -259,9 +285,24 @@ export class ProbeUser {
     return this.options.userId;
   }
 
-  /** Arms the store fault, when the probe was asked to break this client. */
-  armFault(): void {
-    if (this.lossy !== undefined) this.lossy.armed = true;
+  /** True when a connection of this user was open on `node` at `utcMs`. */
+  wasOn(node: number, utcMs: number): boolean {
+    return this.connections.some(
+      (c) =>
+        c.node === node &&
+        c.openUtcMs <= utcMs &&
+        (c.closeUtcMs === undefined || c.closeUtcMs >= utcMs),
+    );
+  }
+
+  /**
+   * Arms the store fault, when the probe was asked to break this client; with `conversation`, the
+   * lost message is one of that conversation.
+   */
+  armFault(conversation?: string): void {
+    if (this.lossy === undefined) return;
+    this.lossy.conversation = conversation;
+    this.lossy.armed = true;
   }
 
   get droppedByFault(): number {

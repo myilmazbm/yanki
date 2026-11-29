@@ -7,23 +7,28 @@ namespace Yanki.Cluster;
 
 /// <summary>
 /// §1.3 item 4 as one command on a cluster that is up (docs/load-tools.md "§1.3 madde 4"): every node restarted with a
-/// fresh dump; the item-3 traffic spread over the nodes and a canary process pinned evenly to them; at least
-/// <c>--kills</c> kills of a node chosen at random among those that hold a third of the canaries and a hot-channel
-/// sender, at random moments (seeded); each kill restarted and waited for to <c>t_recovered</c>; then every criterion
-/// evaluated per kill. Exit 0 passed, 1 a criterion failed, 3 invalid.
+/// fresh dump; the item-3 traffic spread over the nodes, a canary process pinned evenly to them and, with the probe
+/// bundle, real-client passengers; kills of a node chosen at random among those that hold a third of the canaries and
+/// a hot-channel sender, at random moments (seeded); each kill restarted and waited for to <c>t_recovered</c>, then
+/// every client brought back to its first endpoint (rehome) before the next one; a kill counts only on a balanced
+/// cluster. Then every criterion evaluated per kill. Exit 0 passed, 1 a criterion failed, 3 invalid.
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal static class ChaosCommand
 {
     private const double ReconnectLimitMs = 5_000;
     private const double SyncLimitMs = 15_000;
+    private const double RateTolerance = 0.01;
     private static readonly TimeSpan DeliveryDeadline = TimeSpan.FromSeconds(10);
 
     public static async Task<int> RunAsync(ClusterArguments arguments, CancellationToken cancellationToken)
     {
         ClusterDescription cluster = ClusterCommands.Load(arguments);
         int canaries = arguments.Int("--canaries", 30);
-        int users = arguments.Int("--users", Math.Min(cluster.Users.Count - canaries, 15_000));
+        string? probe = arguments.String("--probe");
+        int passengers = probe is null ? 0 : arguments.Int("--passengers", 20);
+        double passengerRate = arguments.Double("--passenger-rate", 1);
+        int users = arguments.Int("--users", Math.Min(cluster.Users.Count - canaries - passengers, 15_000));
         var traffic = RunSupport.Traffic.From(arguments, cluster, users, minSteady: TimeSpan.Zero);
         traffic = traffic with { MinSteady = traffic.Duration };
         int kills = arguments.Int("--kills", 3);
@@ -32,18 +37,30 @@ internal static class ChaosCommand
         TimeSpan minGap = arguments.Duration("--min-gap", TimeSpan.FromSeconds(10));
         TimeSpan restartDelay = arguments.Duration("--restart-delay", TimeSpan.Zero);
         TimeSpan recoverTimeout = arguments.Duration("--recover-timeout", TimeSpan.FromSeconds(120));
+        TimeSpan rehomeSpread = arguments.Duration("--rehome-spread", TimeSpan.FromSeconds(60));
         double canaryChat = arguments.Double("--canary-chat-rate", 2);
         string? reportPath = arguments.String("--report");
         List<string> extra = arguments.PassThrough("--wsload:");
+        List<string> probeExtra = arguments.PassThrough("--probe:");
         ClusterCommands.Unused(arguments);
         if (cluster.Nodes.Count < 2)
         {
             throw new UsageException("A chaos run needs a cluster of at least two nodes (the criterion: three).");
         }
 
-        if (users + canaries > cluster.Users.Count)
+        if (users + canaries + passengers > cluster.Users.Count)
         {
-            throw new UsageException($"--users {users} + --canaries {canaries} is more than the {cluster.Users.Count} seeded users.");
+            throw new UsageException($"--users {users} + --canaries {canaries} + --passengers {passengers} is more than the {cluster.Users.Count} seeded users.");
+        }
+
+        if (probe is not null && !File.Exists(probe))
+        {
+            throw new UsageException($"--probe {probe}: no such file (build it: pnpm --filter @yanki/chat-probe build).");
+        }
+
+        if (passengers % 2 != 0)
+        {
+            throw new UsageException("--passengers must be even (they chat in pairs).");
         }
 
         byte[] secret = ClusterCommands.Secret();
@@ -51,7 +68,7 @@ internal static class ChaosCommand
         string folder = RunSupport.RunFolder(cluster, runId);
         reportPath ??= Path.Combine(folder, "chaos-report.json");
         var random = new Random(seed);
-        Console.WriteLine($"Chaos run {runId}: {cluster.Nodes.Count} nodes, {users} users + {canaries} canaries, {kills} kills, seed {seed.ToString(CultureInfo.InvariantCulture)}; files in {folder}");
+        Console.WriteLine($"Chaos run {runId}: {cluster.Nodes.Count} nodes, {users} users + {canaries} canaries + {passengers} passengers, {kills} kills, seed {seed.ToString(CultureInfo.InvariantCulture)}; files in {folder}");
 
         await ClusterCommands.StopAllAsync(cluster, cancellationToken);
         await RunSupport.WaitPastSeedAsync(cluster, cancellationToken);
@@ -60,10 +77,12 @@ internal static class ChaosCommand
         ulong? generatorMask = cluster.Affinity.Generator is { } g ? Native.ParseHex(g) : null;
 
         string Files(string role, string kind) => Path.Combine(folder, $"{role}-{kind}");
+        string control = Path.Combine(folder, "control.json");
         List<string> mainArguments = traffic.Arguments(cluster.Nodes, 0, withFanout: true);
         mainArguments.AddRange(Outputs("main", runId + "m"));
         mainArguments.AddRange(["--allow-resync", .. extra]);
-        var canaryTraffic = traffic with { Users = canaries, ChatRate = canaryChat, Ramp = Math.Max(1, canaries) };
+        // The canaries bind ports of their own (a port the generator left in TIME_WAIT would fail their connect).
+        var canaryTraffic = traffic with { Users = canaries, ChatRate = canaryChat, Ramp = Math.Max(1, canaries), SourcePorts = traffic.SourcePorts == "system" ? "system" : "45000-46999" };
         List<string> canaryArguments = canaryTraffic.Arguments(cluster.Nodes, users, withFanout: false);
         canaryArguments.AddRange(Outputs("canary", runId + "c"));
         canaryArguments.Add("--allow-resync");
@@ -72,32 +91,91 @@ internal static class ChaosCommand
         [
             "--report", Files(role, "report.json"), "--ledger", Files(role, "ledger.json"),
             "--events", Files(role, "events.json"), "--status", Files(role, "status.json"), "--run-id", id,
+            "--control", control,
         ];
 
-        var records = new List<KillRecord>();
-        var notes = new List<string>();
-        var loopFailures = new List<string>();
-        int mainExit;
-        int canaryExit = -1;
+        var run = new ChaosRun
+        {
+            RunId = runId,
+            Seed = seed,
+            Traffic = traffic,
+            Canaries = canaries,
+            Kills = kills,
+            RequiredKills = requiredKills,
+            RehomeSpreadSeconds = rehomeSpread.TotalSeconds,
+            SqlMask = sqlMask,
+            NodeMasks = string.Join(" / ", cluster.Nodes.Select(n => n.Affinity ?? "none")),
+            GeneratorMask = cluster.Affinity.Generator ?? "none",
+            Passengers = new PassengerRun { Run = probe is not null, Clients = passengers },
+        };
+        string stopFile = Path.Combine(folder, "passengers-stop.json");
         using (ToolProcess main = ToolProcess.Start("yanki-wsload", mainArguments, Files("main", "wsload.log"), generatorMask))
         {
-            // The canaries start once every generator client is welcomed and synced (its traffic began): a canary's
-            // message from before a generator client's first /sync would be history for that client.
+            // The canaries and passengers start once every generator client is welcomed and synced (its traffic began):
+            // a message of theirs from before a generator client's first /sync would be history for that client.
             while (RunSupport.ReadStatus(Files("main", "status.json")) is not { Phase: not "ramp" } && !main.Process.HasExited)
             {
                 await Task.Delay(250, cancellationToken);
             }
 
             using ToolProcess? canary = canaries > 0 ? ToolProcess.Start("yanki-wsload", canaryArguments, Files("canary", "wsload.log"), generatorMask, echo: false) : null;
-            await KillLoopAsync(cluster, secret, records, notes, loopFailures, random, kills, minGap, restartDelay, recoverTimeout, Files("main", "status.json"), canary is null ? null : Files("canary", "status.json"), main, cancellationToken);
-            mainExit = await main.WaitAsync(cancellationToken);
+            using ToolProcess? passenger = probe is null ? null : ToolProcess.Start(
+                "node",
+                [
+                    probe, "--passengers", passengers.ToString(CultureInfo.InvariantCulture), "--cluster", cluster.Root,
+                    "--user-offset", (users + canaries).ToString(CultureInfo.InvariantCulture), "--pair-rate", RunSupport.Num(passengerRate),
+                    "--stop-file", stopFile, "--report", Files("passengers", "report.json"), .. probeExtra,
+                ],
+                Files("passengers", "probe.log"),
+                generatorMask,
+                echo: false);
+            var loop = new KillLoop(cluster, secret, run, random, minGap, restartDelay, recoverTimeout, rehomeSpread, control, Files("main", "status.json"), canary is null ? null : Files("canary", "status.json"), main);
+            await loop.RunAsync(cancellationToken);
+
+            // The passengers stop at the end of the steady state plus settle (the generator's "closing"), with the kills.
+            while (!main.Process.HasExited && RunSupport.ReadStatus(Files("main", "status.json")) is not { Phase: "closing" or "done" })
+            {
+                await Task.Delay(250, cancellationToken);
+            }
+
+            WriteStop(stopFile, run.KillRecords);
+            run.MainExit = await main.WaitAsync(cancellationToken);
             if (canary is not null)
             {
-                canaryExit = await canary.WaitAsync(cancellationToken);
+                run.CanaryExit = await canary.WaitAsync(cancellationToken);
+            }
+
+            if (passenger is not null)
+            {
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                limit.CancelAfter(TimeSpan.FromMinutes(5));
+                try
+                {
+                    run.Passengers = run.Passengers with { Exit = await passenger.WaitAsync(limit.Token) };
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    run.Notes.Add("the passengers did not finish within 5 min of the stop");
+                }
             }
         }
 
         await ClusterCommands.StopAllAsync(cluster, cancellationToken);
+
+        // The run folder keeps what its verdict reads from the cluster: a later chaos-verdict must not take another
+        // run's dumps or the current seed for this one (review finding R4).
+        foreach (NodeInfo node in cluster.Nodes)
+        {
+            if (node.DumpPath is { } dump && File.Exists(dump))
+            {
+                File.Copy(dump, Path.Combine(folder, ChaosRun.DumpFile(node.Index)), overwrite: true);
+            }
+        }
+
+        if (File.Exists(cluster.PathOf(ChaosRun.SeedReportFile)))
+        {
+            File.Copy(cluster.PathOf(ChaosRun.SeedReportFile), Path.Combine(folder, ChaosRun.SeedReportFile), overwrite: true);
+        }
 
         // The loss and 10 s criteria against SQL, per kill.
         string auditPath = Path.Combine(folder, "audit.json");
@@ -108,79 +186,154 @@ internal static class ChaosCommand
         }
 
         auditArguments.AddRange(["--deadline-seconds", "10", "--report", auditPath]);
-        foreach (KillRecord kill in records)
+        foreach (KillRecord kill in run.KillRecords)
         {
             auditArguments.AddRange(["--kill", kill.Kill.Utc.ToString("O", CultureInfo.InvariantCulture)]);
         }
 
-        int auditExit = await ToolProcess.RunAsync("yanki-seed", auditArguments, Path.Combine(folder, "audit.log"), null, RunSupport.ToolEnvironment(cluster), cancellationToken);
+        foreach (RehomeRecord rehome in run.Rehomes)
+        {
+            auditArguments.AddRange(["--rehome", rehome.Start.Utc.ToString("O", CultureInfo.InvariantCulture)]);
+        }
 
-        return Evaluate(cluster, runId, seed, traffic, canaries, requiredKills, records, notes, loopFailures, folder, reportPath, sqlMask, mainExit, canaryExit, auditExit, auditPath);
+        run.AuditExit = await ToolProcess.RunAsync("yanki-seed", auditArguments, Path.Combine(folder, "audit.log"), null, RunSupport.ToolEnvironment(cluster), cancellationToken);
+        run.Write(folder);
+        return Evaluate(cluster, run, folder, reportPath);
     }
 
-    private static async Task KillLoopAsync(
+    /// <summary><c>chaos-verdict --run &lt;folder&gt;</c>: judges a chaos run again from the files in its folder.</summary>
+    public static int Verdict(ClusterArguments arguments)
+    {
+        ClusterDescription cluster = ClusterCommands.Load(arguments);
+        string folder = arguments.String("--run") is { } given ? Path.GetFullPath(given) : throw new UsageException("chaos-verdict needs --run <run folder>.");
+        string reportPath = arguments.String("--report") ?? Path.Combine(folder, "chaos-report.json");
+        ClusterCommands.Unused(arguments);
+        return Evaluate(cluster, ChaosRun.Read(folder), folder, reportPath);
+    }
+
+    /// <summary>The passengers' stop file: the kills (node, UTC in ms) so that each passenger knows when it was on the victim.</summary>
+    private static void WriteStop(string path, List<KillRecord> kills)
+    {
+        string temporary = path + ".tmp";
+        using (FileStream file = File.Create(temporary))
+        using (var json = new Utf8JsonWriter(file))
+        {
+            json.WriteStartObject();
+            json.WriteString("format", "yanki-chaos-stop/1");
+            json.WriteStartArray("kills");
+            foreach (KillRecord kill in kills)
+            {
+                json.WriteStartObject();
+                json.WriteNumber("number", kill.Number);
+                json.WriteNumber("node", kill.Node);
+                json.WriteNumber("utcMs", new DateTimeOffset(kill.Kill.Utc, TimeSpan.Zero).ToUnixTimeMilliseconds());
+                json.WriteBoolean("counted", kill.Counted);
+                json.WriteEndObject();
+            }
+
+            json.WriteEndArray();
+            json.WriteEndObject();
+        }
+
+        File.Move(temporary, path, overwrite: true);
+    }
+
+    /// <summary>The kills, each followed by its recovery and its rehome, until enough counted kills or no time is left.</summary>
+    private sealed class KillLoop(
         ClusterDescription cluster,
         byte[] secret,
-        List<KillRecord> records,
-        List<string> notes,
-        List<string> failures,
+        ChaosRun run,
         Random random,
-        int kills,
         TimeSpan minGap,
         TimeSpan restartDelay,
         TimeSpan recoverTimeout,
+        TimeSpan rehomeSpread,
+        string control,
         string mainStatus,
         string? canaryStatus,
-        ToolProcess main,
-        CancellationToken cancellationToken)
+        ToolProcess main)
     {
-        // Wait for the steady state of the generator.
-        RunSupport.Status? status;
-        while (true)
+        private readonly long _frequency = Stopwatch.Frequency;
+
+        public async Task RunAsync(CancellationToken cancellationToken)
         {
-            status = RunSupport.ReadStatus(mainStatus);
-            if (main.Process.HasExited)
+            // Wait for the steady state of the generator.
+            RunSupport.Status? status;
+            while (true)
             {
-                notes.Add("the generator exited before its steady state");
-                return;
+                status = RunSupport.ReadStatus(mainStatus);
+                if (main.Process.HasExited)
+                {
+                    run.Notes.Add("the generator exited before its steady state");
+                    return;
+                }
+
+                if (status is { Phase: "traffic", SteadyStart: > 0 } && Stopwatch.GetTimestamp() >= status.SteadyStart)
+                {
+                    break;
+                }
+
+                await Task.Delay(250, cancellationToken);
             }
 
-            if (status is { Phase: "traffic", SteadyStart: > 0 } && Stopwatch.GetTimestamp() >= status.SteadyStart)
-            {
-                break;
-            }
+            long steadyEnd = status.SteadyEnd;
 
-            await Task.Delay(250, cancellationToken);
+            // A kill cycle: the gap, recovery (40 s), and the rehome spread with its reconcile tail (20 s).
+            long cycleReserve = (long)((40 + rehomeSpread.TotalSeconds + 20) * _frequency);
+            long basis = Stopwatch.GetTimestamp();
+            int counted = 0;
+            for (int k = 1; counted < run.Kills && k <= 3 * run.Kills; k++)
+            {
+                int left = run.Kills - counted;
+                long earliest = basis + (long)(minGap.TotalSeconds * _frequency);
+                long slack = Math.Max(0, steadyEnd - earliest - (left * cycleReserve));
+                long at = earliest + (long)(random.NextDouble() * slack / left);
+                if (at + cycleReserve > steadyEnd)
+                {
+                    run.Notes.Add(string.Create(CultureInfo.InvariantCulture, $"kill {k}: less than {cycleReserve / _frequency} s of steady state left; not done"));
+                    break;
+                }
+
+                while (Stopwatch.GetTimestamp() < at)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(250, Math.Max(1, (at - Stopwatch.GetTimestamp()) * 1000.0 / _frequency))), cancellationToken);
+                }
+
+                KillRecord? record = await KillAsync(k, cancellationToken);
+                if (record is null)
+                {
+                    break;
+                }
+
+                if (record.Counted)
+                {
+                    counted++;
+                }
+
+                if (!await RecoverAsync(record, cancellationToken))
+                {
+                    break;
+                }
+
+                RehomeRecord rehome = await RehomeAsync(k, cancellationToken);
+                if (!rehome.Finished)
+                {
+                    break;
+                }
+
+                basis = rehome.End.Ticks;
+            }
         }
 
-        long steadyEnd = status.SteadyEnd;
-        long frequency = Stopwatch.Frequency;
-        long cycleReserve = 40 * frequency;
-        long basis = Stopwatch.GetTimestamp();
-        for (int k = 1; k <= kills; k++)
+        private async Task<(RunSupport.Status? Main, RunSupport.Status? Canary)> FreshStatusAsync(long after, CancellationToken cancellationToken)
         {
-            int left = kills - k + 1;
-            long earliest = basis + (long)(minGap.TotalSeconds * frequency);
-            long slack = Math.Max(0, steadyEnd - earliest - (left * cycleReserve));
-            long at = earliest + (long)(random.NextDouble() * slack / left);
-            if (at + cycleReserve > steadyEnd)
-            {
-                notes.Add(string.Create(CultureInfo.InvariantCulture, $"kill {k}: less than {cycleReserve / frequency} s of steady state left; not done"));
-                break;
-            }
-
-            while (Stopwatch.GetTimestamp() < at)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(250, Math.Max(1, (at - Stopwatch.GetTimestamp()) * 1000.0 / frequency))), cancellationToken);
-            }
-
-            // Victim and placement rest on a fresh status of both processes (each rewrites its file every 500 ms).
+            // Both processes rewrite their file every 500 ms: a status at most 1 s old (and newer than 'after').
             RunSupport.Status? mainNow = null;
             RunSupport.Status? canaryNow = null;
             for (int attempt = 0; attempt < 50; attempt++)
             {
-                mainNow = Fresh(RunSupport.ReadStatus(mainStatus));
-                canaryNow = canaryStatus is null ? null : Fresh(RunSupport.ReadStatus(canaryStatus));
+                mainNow = Fresh(RunSupport.ReadStatus(mainStatus), after);
+                canaryNow = canaryStatus is null ? null : Fresh(RunSupport.ReadStatus(canaryStatus), after);
                 if (mainNow is not null && (canaryStatus is null || canaryNow is not null))
                 {
                     break;
@@ -189,6 +342,12 @@ internal static class ChaosCommand
                 await Task.Delay(100, cancellationToken);
             }
 
+            return (mainNow, canaryNow);
+        }
+
+        private async Task<KillRecord?> KillAsync(int k, CancellationToken cancellationToken)
+        {
+            (RunSupport.Status? mainNow, RunSupport.Status? canaryNow) = await FreshStatusAsync(0, cancellationToken);
             int n = cluster.Nodes.Count;
             int[] canaryOn = canaryNow?.Connected ?? new int[n];
             int canaryTotal = canaryOn.Sum();
@@ -202,8 +361,8 @@ internal static class ChaosCommand
             using Process? process = NodeHost.Find(node);
             if (process is null)
             {
-                notes.Add($"kill {k}: {node.NodeId} was not running");
-                break;
+                run.Notes.Add($"kill {k}: {node.NodeId} was not running");
+                return null;
             }
 
             var record = new KillRecord
@@ -217,16 +376,28 @@ internal static class ChaosCommand
                 HotSendersOnNode = senders[victim],
                 HotSendersConnected = senders.Sum(),
                 GeneratorClientsOnNode = mainNow?.Connected[victim] ?? 0,
+                GeneratorByEndpoint = mainNow?.Connected ?? new int[n],
+                GeneratorUsers = mainNow?.Users ?? 0,
+                RunningNodes = [.. running],
+                CanariesByEndpoint = canaryOn,
             };
             (Stamp killed, Stamp exited) = NodeHost.Kill(node, process);
             record.Kill = killed;
             record.Exited = exited;
-            records.Add(record);
+            run.KillRecords.Add(record);
             cluster.Write();
             Console.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"kill {k}: {node.NodeId} at {killed.Utc:HH:mm:ss.fff} UTC ({record.GeneratorClientsOnNode} clients, {record.CanariesOnNode}/{canaryTotal} canaries, {record.HotSendersOnNode} hot senders on it)"));
+                $"kill {k}: {node.NodeId} at {killed.Utc:HH:mm:ss.fff} UTC ({record.GeneratorClientsOnNode} clients, {record.CanariesOnNode}/{canaryTotal} canaries, {record.HotSendersOnNode} hot senders on it; spread {string.Join("/", record.GeneratorByEndpoint)}{(record.Counted ? string.Empty : ", NOT COUNTED: unbalanced")})"));
+            return record;
+        }
 
+        /// <summary>Restart, ready, alive, linked, and t_recovered; false when a step did not come (a failed kill).</summary>
+        private async Task<bool> RecoverAsync(KillRecord record, CancellationToken cancellationToken)
+        {
+            int k = record.Number;
+            NodeInfo node = cluster.Nodes[record.Node];
+            Stamp killed = record.Kill;
             if (restartDelay > TimeSpan.Zero)
             {
                 await Task.Delay(restartDelay, cancellationToken);
@@ -236,7 +407,7 @@ internal static class ChaosCommand
             // product did not recover), recorded, and the run goes on to its evaluation.
             Dictionary<string, long> marks = NodeHost.LogMarks(node);
             record.Restarted = Stamp.Now();
-            long timeoutTicks = (long)(recoverTimeout.TotalSeconds * frequency);
+            long timeoutTicks = (long)(recoverTimeout.TotalSeconds * _frequency);
             string? failure = null;
             try
             {
@@ -279,15 +450,15 @@ internal static class ChaosCommand
 
             if (failure is not null)
             {
-                failures.Add(failure);
+                run.LoopFailures.Add(failure);
                 Console.WriteLine(failure);
-                break;
+                return false;
             }
 
             // t_recovered: restarted, alive, linked, and the three criteria decided: every affected client reconnected
             // and reconciled (no client reconnecting or recovering), and the 10 s delivery window over; all within
             // --recover-timeout of t_kill (tested first: a late recovery is no recovery).
-            long decided = killed.Ticks + (long)((DeliveryDeadline.TotalSeconds + 1) * frequency);
+            long decided = killed.Ticks + (long)((DeliveryDeadline.TotalSeconds + 1) * _frequency);
             while (true)
             {
                 RunSupport.Status? m = RunSupport.ReadStatus(mainStatus);
@@ -295,13 +466,13 @@ internal static class ChaosCommand
                 long now = Stopwatch.GetTimestamp();
                 if (main.Process.HasExited)
                 {
-                    notes.Add(string.Create(CultureInfo.InvariantCulture, $"kill {k}: the generator exited before t_recovered"));
+                    run.Notes.Add(string.Create(CultureInfo.InvariantCulture, $"kill {k}: the generator exited before t_recovered"));
                     break;
                 }
 
                 if (now - killed.Ticks > timeoutTicks)
                 {
-                    failures.Add(string.Create(CultureInfo.InvariantCulture, $"kill {k}: not recovered within {recoverTimeout.TotalSeconds:F0} s"));
+                    run.LoopFailures.Add(string.Create(CultureInfo.InvariantCulture, $"kill {k}: not recovered within {recoverTimeout.TotalSeconds:F0} s"));
                     break;
                 }
 
@@ -320,141 +491,200 @@ internal static class ChaosCommand
             Console.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
                 $"kill {k}: ready +{Seconds(record.Ready, killed):F1} s, links +{Seconds(record.LinksUp, killed):F1} s, t_recovered +{(record.RecoveredInTime ? Seconds(record.Recovered, killed) : double.NaN):F1} s"));
-            if (!record.RecoveredInTime)
+            return record.RecoveredInTime;
+        }
+
+        /// <summary>
+        /// Rehome k: both client processes bring every client away from its first endpoint back, spread over
+        /// --rehome-spread; done when both report the request applied and no client rehoming, reconnecting or recovering.
+        /// </summary>
+        private async Task<RehomeRecord> RehomeAsync(int k, CancellationToken cancellationToken)
+        {
+            var rehome = new RehomeRecord { Number = k, Start = Stamp.Now() };
+            run.Rehomes.Add(rehome);
+            (RunSupport.Status? before, RunSupport.Status? canaryBefore) = await FreshStatusAsync(0, cancellationToken);
+            rehome.GeneratorBefore = before?.Connected ?? [];
+            rehome.CanariesBefore = canaryBefore?.Connected ?? [];
+            WriteControl(control, k, rehomeSpread);
+            long timeout = rehome.Start.Ticks + (long)((rehomeSpread + recoverTimeout).TotalSeconds * _frequency);
+            while (true)
             {
-                break;
+                if (main.Process.HasExited)
+                {
+                    run.Notes.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {k}: the generator exited before it ended"));
+                    return rehome;
+                }
+
+                RunSupport.Status? m = RunSupport.ReadStatus(mainStatus);
+                RunSupport.Status? c = canaryStatus is null ? null : RunSupport.ReadStatus(canaryStatus);
+                static bool Done(RunSupport.Status? s, int k, long after) =>
+                    s is { Rehoming: 0, Reconnecting: 0, Recovering: 0 } && s.RehomeSeq >= k && s.Ticks > after;
+                if (Done(m, k, rehome.Start.Ticks) && (canaryStatus is null || Done(c, k, rehome.Start.Ticks)))
+                {
+                    rehome.End = Stamp.Now();
+                    rehome.Finished = true;
+                    rehome.GeneratorAfter = m!.Connected;
+                    rehome.CanariesAfter = c?.Connected ?? [];
+                    break;
+                }
+
+                if (Stopwatch.GetTimestamp() > timeout)
+                {
+                    // Who is stuck decides (lead decision R2): a client the generator never closed is the tool's
+                    // (invalid); a client that closed and is still reconnecting or recovering is the product's (failed).
+                    double after = (rehomeSpread + recoverTimeout).TotalSeconds;
+                    int unclosed = (m?.RehomeUnclosed ?? 0) + (c?.RehomeUnclosed ?? 0);
+                    int moving = (m is null ? 0 : m.Reconnecting + m.Recovering) + (c is null ? 0 : c.Reconnecting + c.Recovering);
+                    rehome.UnclosedAtTimeout = unclosed;
+                    rehome.MovingAtTimeout = moving;
+                    if (unclosed > 0 || m is null || (canaryStatus is not null && c is null))
+                    {
+                        run.Notes.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {k}: {unclosed} clients the generator never closed {after:F0} s after it began (a tool fault){(m is null || (canaryStatus is not null && c is null) ? "; a status file was missing" : string.Empty)}"));
+                    }
+
+                    if (moving > 0)
+                    {
+                        run.LoopFailures.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {k}: {moving} clients closed and still reconnecting or recovering {after:F0} s after it began"));
+                    }
+                    else if (unclosed == 0 && m is not null)
+                    {
+                        run.Notes.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {k}: not reported done {after:F0} s after it began, with no client stuck (request applied: generator {m.RehomeSeq}, canaries {c?.RehomeSeq.ToString(CultureInfo.InvariantCulture) ?? "-"})"));
+                    }
+
+                    return rehome;
+                }
+
+                await Task.Delay(100, cancellationToken);
             }
 
-            basis = record.Recovered.Ticks;
+            Console.WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"rehome {k}: {Seconds(rehome.End, rehome.Start):F1} s, spread {string.Join("/", rehome.GeneratorBefore)} -> {string.Join("/", rehome.GeneratorAfter)}"));
+            return rehome;
         }
+
+        private RunSupport.Status? Fresh(RunSupport.Status? status, long after) =>
+            status is not null && Stopwatch.GetTimestamp() - status.Ticks <= _frequency && status.Ticks > after ? status : null;
     }
 
-    private static RunSupport.Status? Fresh(RunSupport.Status? status) =>
-        status is not null && Stopwatch.GetTimestamp() - status.Ticks <= Stopwatch.Frequency ? status : null;
+    private static void WriteControl(string path, int rehome, TimeSpan spread)
+    {
+        string temporary = path + ".tmp";
+        using (FileStream file = File.Create(temporary))
+        using (var json = new Utf8JsonWriter(file))
+        {
+            json.WriteStartObject();
+            json.WriteString("format", "yanki-wsload-control/1");
+            json.WriteNumber("rehome", rehome);
+            json.WriteNumber("spreadMs", Math.Round(spread.TotalMilliseconds));
+            json.WriteEndObject();
+        }
+
+        File.Move(temporary, path, overwrite: true);
+    }
 
     private static double Seconds(Stamp at, Stamp from) => (at.Ticks - from.Ticks) / (double)Stopwatch.Frequency;
 
-    private static int Evaluate(
-        ClusterDescription cluster,
-        string runId,
-        int seed,
-        RunSupport.Traffic traffic,
-        int canaries,
-        int requiredKills,
-        List<KillRecord> records,
-        List<string> notes,
-        List<string> loopFailures,
-        string folder,
-        string reportPath,
-        string sqlMask,
-        int mainExit,
-        int canaryExit,
-        int auditExit,
-        string auditPath)
+    private static int Evaluate(ClusterDescription cluster, ChaosRun run, string folder, string reportPath)
     {
         string Files(string role, string kind) => Path.Combine(folder, $"{role}-{kind}");
-        var invalid = new List<string>(notes);
-        var failures = new List<string>(loopFailures);
+        RunSupport.Traffic traffic = run.Traffic;
+        List<KillRecord> records = run.KillRecords;
+        var invalid = new List<string>(run.Notes);
+        var failures = new List<string>(run.LoopFailures);
         var files = new List<EventsFile>();
+        var processes = new List<(string Role, string Report)> { ("generator", Files("main", "report.json")) };
         if (File.Exists(Files("main", "events.json")))
         {
             files.Add(EventsFile.Read(Files("main", "events.json"), "generator"));
         }
         else
         {
-            invalid.Add(string.Create(CultureInfo.InvariantCulture, $"no generator events file (yanki-wsload exited with {mainExit})"));
+            invalid.Add(string.Create(CultureInfo.InvariantCulture, $"no generator events file (yanki-wsload exited with {run.MainExit})"));
         }
 
-        if (canaries > 0)
+        if (run.Canaries > 0)
         {
+            processes.Add(("canaries", Files("canary", "report.json")));
             if (File.Exists(Files("canary", "events.json")))
             {
                 files.Add(EventsFile.Read(Files("canary", "events.json"), "canary"));
             }
             else
             {
-                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"no canary events file (exit {canaryExit})"));
+                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"no canary events file (exit {run.CanaryExit})"));
             }
         }
 
-        invalid.AddRange(RunSupport.GeneratorInvalidity(Files("main", "report.json")).Select(r => "generator: " + r));
-        if (canaries > 0)
+        foreach ((string role, string report) in processes)
         {
-            invalid.AddRange(RunSupport.GeneratorInvalidity(Files("canary", "report.json")).Select(r => "canaries: " + r));
+            invalid.AddRange(RunSupport.GeneratorInvalidity(report).Select(r => role + ": " + r));
+        }
+
+        foreach (EventsFile file in files.Where(static f => f.RehomeFaults > 0))
+        {
+            invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{file.Role}: {file.RehomeFaults} rehome tasks ended in an exception (a tool fault)"));
         }
 
         // A kill the product did not recover from decides the run (failed); the kills it prevented do not make it invalid.
-        if (records.Count < requiredKills && loopFailures.Count == 0)
+        int counted = records.Count(k => k.Counted);
+        if (counted < run.RequiredKills && run.LoopFailures.Count == 0)
         {
-            invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{records.Count} kills, the criterion needs at least {requiredKills}"));
+            invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{counted} counted kills ({records.Count} in all), the criterion needs at least {run.RequiredKills}"));
         }
 
-        foreach (KillRecord kill in records.Where(k => !k.PlacementMet))
+        foreach (KillRecord kill in records.Where(k => k.Counted && !k.PlacementMet))
         {
             invalid.Add(string.Create(CultureInfo.InvariantCulture, $"kill {kill.Number}: {kill.CanariesOnNode}/{kill.CanariesConnected} canaries and {kill.HotSendersOnNode} hot senders on the node (needs a third and at least one)"));
         }
 
-        JsonDocument? audit = File.Exists(auditPath) ? JsonDocument.Parse(File.ReadAllText(auditPath)) : null;
+        // The generator's own checks (lead decision 2), from both client processes' reports.
+        var generatorChecks = new List<(string Role, GeneratorReport Report)>();
+        foreach ((string role, string report) in processes)
+        {
+            if (GeneratorReport.Read(report) is not { } r)
+            {
+                continue;
+            }
+
+            generatorChecks.Add((role, r));
+            if (r.RateLimited > 0)
+            {
+                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {r.RateLimited} RATE_LIMITED answers (WebSocket and HTTP)"));
+            }
+
+            if (r.FillTruncated > 0)
+            {
+                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {r.FillTruncated} truncated HTTP fills"));
+            }
+
+            // The rate rule binds the generator process only; the canaries' achieved rate is reported (lead decision).
+            foreach ((string stream, double target, double reached) in r.Rates)
+            {
+                if (role == "generator" && Math.Abs(reached - target) > RateTolerance * target)
+                {
+                    invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role} {stream}: acked + skipped-disconnected {reached:F2}/s is not within 1 % of {target:F2}/s"));
+                }
+            }
+
+            if (r.UnknownPath > 0)
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {r.UnknownPath} deliveries on an unknown path"));
+            }
+        }
+
+        JsonDocument? audit = File.Exists(Path.Combine(folder, "audit.json")) ? JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "audit.json"))) : null;
         if (audit is null)
         {
-            invalid.Add(string.Create(CultureInfo.InvariantCulture, $"no audit report (yanki-seed audit exited with {auditExit})"));
+            invalid.Add(string.Create(CultureInfo.InvariantCulture, $"no audit report (yanki-seed audit exited with {run.AuditExit})"));
         }
 
         using (audit)
         {
-            List<(long From, long To)> windows = [.. records.Select(k => (k.Kill.Ticks, k.WindowEnd(long.MaxValue)))];
-
-            // Clients that dropped on their own, outside any kill of their node.
-            int strayDrops = 0;
-            foreach (EventsFile file in files)
-            {
-                foreach ((_, List<Connection> connections) in file.Clients)
-                {
-                    foreach (Connection c in connections.Where(c => c.CloseKind == EventsFile.Uncontrolled))
-                    {
-                        bool explained = records.Any(k => k.Node == c.Endpoint && c.Close >= k.Kill.Ticks && c.Close <= k.Kill.Ticks + (15 * Stopwatch.Frequency));
-                        if (!explained)
-                        {
-                            strayDrops++;
-                        }
-                    }
-                }
-            }
-
-            if (strayDrops > 0)
-            {
-                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{strayDrops} connections dropped without a kill of their node"));
-            }
-
-            Liveness liveness = Liveness.Outside(files, windows, (long)(traffic.Settle.TotalSeconds * Stopwatch.Frequency));
-            if (liveness.CatchUp > 0)
-            {
-                failures.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill windows: {liveness.CatchUp} catch-up deliveries (must be 0)"));
-            }
-
-            if (liveness.Http > 0)
-            {
-                failures.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill windows: {liveness.Http} HTTP fill deliveries (must be 0)"));
-            }
-
-            if (liveness.GapFillShare > 0.0001)
-            {
-                failures.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill windows: gap fill share {liveness.GapFillShare:P4} > 0.01 %"));
-            }
-
-            JsonElement? auditRoot = audit?.RootElement;
-            long Number(string name) => auditRoot is { } r && r.TryGetProperty(name, out JsonElement v) ? v.GetInt64() : 0;
-            long missing = Number("missing");
-            long mismatches = Number("idMismatches");
-            long phantoms = Number("phantoms");
-            long late = Number("deadlineViolations");
-            if (audit is not null && (missing > 0 || mismatches > 0 || phantoms > 0))
-            {
-                failures.Add(string.Create(CultureInfo.InvariantCulture, $"loss: {missing} missing, {mismatches} id mismatches, {phantoms} phantoms (must be 0)"));
-            }
-
-            long lateOutsideKills = late;
+            // The kill and rehome intervals, each with its affected clients per process.
             var perKill = new List<(KillRecord Kill, KillClients Generator, KillClients Canary, JsonElement? Audit)>();
+            var intervals = new List<Interval>();
+            JsonElement? auditRoot = audit?.RootElement;
             foreach (KillRecord kill in records)
             {
                 var generator = new KillClients();
@@ -472,6 +702,133 @@ internal static class ChaosCommand
                 }
 
                 perKill.Add((kill, generator, canary, killAudit));
+                intervals.Add(new Interval("kill", kill.Number, kill.Kill.Ticks, kill.WindowEnd(long.MaxValue), kill.Node, Affected(generator.Ordinals, canary.Ordinals)));
+            }
+
+            var perRehome = new List<(RehomeRecord Rehome, RehomeClients Generator, RehomeClients Canary, JsonElement? Audit)>();
+            foreach (RehomeRecord rehome in run.Rehomes)
+            {
+                var generator = new RehomeClients();
+                var canary = new RehomeClients();
+                foreach (EventsFile file in files)
+                {
+                    (file.Role == "canary" ? canary : generator).Collect(file, rehome.Start.Ticks, rehome.WindowEnd(long.MaxValue));
+                }
+
+                JsonElement? rehomeAudit = null;
+                if (auditRoot is { } r && r.TryGetProperty("rehomes", out JsonElement list))
+                {
+                    rehomeAudit = list.EnumerateArray().Select(static e => (JsonElement?)e)
+                        .FirstOrDefault(e => e!.Value.GetProperty("startUtc").GetDateTime() == rehome.Start.Utc);
+                }
+
+                perRehome.Add((rehome, generator, canary, rehomeAudit));
+                intervals.Add(new Interval("rehome", rehome.Number, rehome.Start.Ticks, rehome.WindowEnd(long.MaxValue), -1, Affected(generator.Ordinals, canary.Ordinals)));
+                if (generator.NotBack + canary.NotBack > 0)
+                {
+                    failures.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {rehome.Number}: {generator.NotBack + canary.NotBack} clients closed and did not come back"));
+                }
+
+                // A rehomed client is a reconnecting client (lead decision R6): 5 s and 15 s from its own close.
+                foreach ((string who, RehomeClients clients) in new[] { ("generator", generator), ("canaries", canary) })
+                {
+                    int slow = clients.Reconnect.Above(ReconnectLimitMs);
+                    if (slow + clients.MissingReplay > 0)
+                    {
+                        failures.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {rehome.Number} {who}: {slow} reconnects over 5 s, {clients.MissingReplay} without ReplayComplete (max {clients.Reconnect.Max:F0} ms)"));
+                    }
+
+                    int slowSync = clients.Sync.Above(SyncLimitMs);
+                    if (slowSync + clients.MissingSync > 0)
+                    {
+                        failures.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {rehome.Number} {who}: {slowSync} /sync over 15 s, {clients.MissingSync} without a successful /sync (max {clients.Sync.Max:F0} ms)"));
+                    }
+                }
+            }
+
+            long settle = (long)(traffic.Settle.TotalSeconds * Stopwatch.Frequency);
+            IntervalChecks checks = IntervalChecks.Evaluate(files, intervals, settle);
+            if (checks.ErrorsOutside + checks.TimeoutsOutside > 0)
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill intervals and the moved clients of the rehome intervals: {checks.ErrorsOutside} send errors, {checks.TimeoutsOutside} send timeouts (must be 0)"));
+            }
+
+            if (checks.SyncFailuresRehomed > 0)
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{checks.SyncFailuresRehomed} recovery /sync failures of rehomed clients (nothing was killed)"));
+            }
+
+            if (checks.RateLimitedSends > 0 && !invalid.Any(r => r.Contains("RATE_LIMITED", StringComparison.Ordinal)))
+            {
+                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{checks.RateLimitedSends} sends answered RATE_LIMITED"));
+            }
+
+            if (checks.SyncFailuresOutside > 0)
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{checks.SyncFailuresOutside} recovery /sync failures of clients outside the affected sets"));
+            }
+
+            if (checks.WireDuplicatesOutside > 0)
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill and rehome intervals: {checks.WireDuplicatesOutside} wire duplicates (must be 0)"));
+            }
+
+            // Clients that dropped on their own, outside any kill of their node.
+            int strayDrops = 0;
+            foreach (EventsFile file in files)
+            {
+                foreach (EventsClient client in file.Clients)
+                {
+                    foreach (Connection c in client.Connections.Where(c => c.CloseKind == file.Uncontrolled))
+                    {
+                        bool explained = records.Any(k => k.Node == c.Endpoint && c.Close >= k.Kill.Ticks && c.Close <= k.Kill.Ticks + (15 * Stopwatch.Frequency));
+                        if (!explained)
+                        {
+                            strayDrops++;
+                        }
+                    }
+                }
+            }
+
+            if (strayDrops > 0)
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{strayDrops} connections dropped without a kill of their node"));
+            }
+
+            Liveness liveness = Liveness.Outside(
+                files,
+                [.. intervals.Where(static i => i.Kind == "kill").Select(static i => (i.From, i.To))],
+                [.. intervals.Where(static i => i.Kind == "rehome").Select(static i => (i.From, i.To))],
+                settle);
+            const string LivenessScope = "outside the kill intervals (in rehome intervals: clients not moved)";
+            if (liveness.CatchUp > 0)
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{LivenessScope}: {liveness.CatchUp} catch-up deliveries, {liveness.RehomeCatchUp} of them in rehome intervals (must be 0)"));
+            }
+
+            if (liveness.Http > 0)
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{LivenessScope}: {liveness.Http} HTTP fill deliveries, {liveness.RehomeHttp} of them in rehome intervals (must be 0)"));
+            }
+
+            if (liveness.GapFillShare > 0.0001)
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{LivenessScope}: gap fill share {liveness.GapFillShare:P4} > 0.01 %"));
+            }
+
+            long Number(string name) => auditRoot is { } r && r.TryGetProperty(name, out JsonElement v) ? v.GetInt64() : 0;
+            long missing = Number("missing");
+            long mismatches = Number("idMismatches");
+            long phantoms = Number("phantoms");
+            long late = Number("deadlineViolations");
+            if (audit is not null && (missing > 0 || mismatches > 0 || phantoms > 0))
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"loss: {missing} missing, {mismatches} id mismatches, {phantoms} phantoms (must be 0)"));
+            }
+
+            long lateOutsideKills = late;
+            foreach ((KillRecord kill, KillClients generator, KillClients canary, JsonElement? killAudit) in perKill)
+            {
                 foreach ((string who, KillClients clients) in new[] { ("generator", generator), ("canaries", canary) })
                 {
                     int slow = clients.Reconnect.Above(ReconnectLimitMs);
@@ -505,24 +862,64 @@ internal static class ChaosCommand
                 failures.Add(string.Create(CultureInfo.InvariantCulture, $"{lateOutsideKills} messages away from any kill reached a recipient later than 10 s after creation"));
             }
 
+            // The passengers (lead decision 5).
+            PassengerReport? passengerReport = run.Passengers.Run ? PassengerReport.Read(Files("passengers", "report.json")) : null;
+            if (run.Passengers.Run)
+            {
+                if (passengerReport is null)
+                {
+                    invalid.Add(string.Create(CultureInfo.InvariantCulture, $"passengers: no report (chat-probe exited with {run.Passengers.Exit})"));
+                }
+                else
+                {
+                    if (passengerReport.Verdict == "failed")
+                    {
+                        failures.Add("passengers: " + string.Join("; ", passengerReport.Reasons.Take(5)) + (passengerReport.Reasons.Count > 5 ? " …" : string.Empty));
+                    }
+                    else if (passengerReport.Verdict != "passed")
+                    {
+                        invalid.Add($"passengers: {passengerReport.Verdict}: " + string.Join("; ", passengerReport.Reasons.Take(3)));
+                    }
+
+                    if (passengerReport.RateLimited > 0)
+                    {
+                        invalid.Add(string.Create(CultureInfo.InvariantCulture, $"passengers: {passengerReport.RateLimited} RATE_LIMITED answers"));
+                    }
+
+                    if (records.Any(k => k.Counted) && !records.Where(k => k.Counted).Any(k => passengerReport.OnVictim.GetValueOrDefault(k.Number) > 0))
+                    {
+                        invalid.Add("passengers: no passenger on the victim at any counted kill");
+                    }
+                }
+            }
+
             string verdict = invalid.Count > 0 ? "invalid" : failures.Count > 0 ? "failed" : "passed";
             using (FileStream file = File.Create(reportPath))
             using (var json = new Utf8JsonWriter(file, new JsonWriterOptions { Indented = true }))
             {
                 json.WriteStartObject();
                 json.WriteString("tool", "yanki-cluster chaos");
-                json.WriteString("format", "yanki-e2e-chaos/1");
+                json.WriteString("format", "yanki-e2e-chaos/2");
                 json.WriteString("criterion", "docs/m2-plan.md §1.3 item 4 (docs/load-tools.md \"§1.3 madde 4\")");
-                json.WriteString("runId", runId);
-                json.WriteNumber("seed", seed);
+                json.WriteString("runId", run.RunId);
+                json.WriteNumber("seed", run.Seed);
                 json.WriteString("generatedUtc", DateTime.UtcNow);
                 json.WriteString("verdict", verdict);
                 RunSupport.WriteStrings(json, "invalidReasons", invalid);
                 RunSupport.WriteStrings(json, "failures", failures);
-                RunSupport.WriteConditions(json, cluster, string.Join(" / ", cluster.Nodes.Select(n => n.Affinity ?? "none")), sqlMask, cluster.Nodes.Count, mesh: true);
+                string seedCopy = Path.Combine(folder, ChaosRun.SeedReportFile);
+                RunSupport.WriteConditions(json, cluster, run.NodeMasks, run.SqlMask, cluster.Nodes.Count, mesh: true, run.GeneratorMask, seedCopy);
+                if (!File.Exists(seedCopy))
+                {
+                    json.WriteString("conditionsNote", "the run folder holds no seed report: conditions.seed is null");
+                }
+
                 traffic.Write(json);
-                json.WriteNumber("canaries", canaries);
-                json.WriteString("canaryKind", "yanki-wsload stand-in (first endpoint = ordinal mod nodes)");
+                json.WriteNumber("canaries", run.Canaries);
+                json.WriteString("canaryKind", "yanki-wsload (first endpoint = ordinal mod nodes)");
+                json.WriteNumber("rehomeSpreadSeconds", run.RehomeSpreadSeconds);
+                json.WriteNumber("killsCounted", counted);
+                json.WriteNumber("killsRequired", run.RequiredKills);
 
                 json.WriteStartArray("kills");
                 foreach ((KillRecord kill, KillClients generator, KillClients canary, JsonElement? killAudit) in perKill)
@@ -530,6 +927,7 @@ internal static class ChaosCommand
                     json.WriteStartObject();
                     json.WriteNumber("number", kill.Number);
                     json.WriteNumber("node", kill.Node);
+                    json.WriteBoolean("counted", kill.Counted);
                     json.WriteString("killUtc", kill.Kill.Utc);
                     json.WriteNumber("exitedMs", Math.Round((kill.Exited.Ticks - kill.Kill.Ticks) * 1000.0 / Stopwatch.Frequency, 1));
                     WriteOffset(json, "restartedSeconds", kill.Restarted, kill.Kill);
@@ -537,16 +935,31 @@ internal static class ChaosCommand
                     WriteOffset(json, "aliveSeconds", kill.Alive, kill.Kill);
                     WriteOffset(json, "linksUpSeconds", kill.LinksUp, kill.Kill);
                     WriteOffset(json, "recoveredSeconds", kill.Recovered, kill.Kill);
+                    json.WriteStartObject("spread");
+                    WriteInts(json, "generatorByNode", kill.GeneratorByEndpoint);
+                    json.WriteNumber("generatorPerNodeExpected", Math.Round(KillBalance.Expected(kill.GeneratorByEndpoint, kill.GeneratorUsers), 1));
+                    json.WriteNumber("low", KillBalance.Low);
+                    json.WriteNumber("high", KillBalance.High);
+                    WriteInts(json, "runningNodes", kill.RunningNodes);
+                    WriteInts(json, "canariesByNode", kill.CanariesByEndpoint);
+                    json.WriteBoolean("balanced", kill.Counted);
+                    json.WriteEndObject();
                     json.WriteStartObject("placement");
                     json.WriteNumber("generatorClients", kill.GeneratorClientsOnNode);
                     json.WriteNumber("canaries", kill.CanariesOnNode);
                     json.WriteNumber("canariesConnected", kill.CanariesConnected);
                     json.WriteNumber("hotSenders", kill.HotSendersOnNode);
                     json.WriteNumber("hotSendersConnected", kill.HotSendersConnected);
+                    if (passengerReport is not null)
+                    {
+                        json.WriteNumber("passengers", passengerReport.OnVictim.GetValueOrDefault(kill.Number));
+                    }
+
                     json.WriteBoolean("met", kill.PlacementMet);
                     json.WriteEndObject();
                     generator.Write(json, "generator");
                     canary.Write(json, "canaries");
+                    WriteInside(json, checks, "kill " + kill.Number.ToString(CultureInfo.InvariantCulture));
                     if (killAudit is { } ka)
                     {
                         json.WritePropertyName("delivery");
@@ -558,15 +971,102 @@ internal static class ChaosCommand
 
                 json.WriteEndArray();
 
-                json.WriteStartObject("livenessOutsideKillWindows");
+                json.WriteStartArray("rehomes");
+                foreach ((RehomeRecord rehome, RehomeClients generator, RehomeClients canary, JsonElement? rehomeAudit) in perRehome)
+                {
+                    KillRecord? after = records.FirstOrDefault(k => k.Number == rehome.Number);
+                    json.WriteStartObject();
+                    json.WriteNumber("afterKill", rehome.Number);
+                    json.WriteBoolean("finished", rehome.Finished);
+                    if (after is not null)
+                    {
+                        WriteOffset(json, "startSecondsAfterKill", rehome.Start, after.Kill);
+                    }
+
+                    WriteOffset(json, "durationSeconds", rehome.End, rehome.Start);
+                    if (!rehome.Finished)
+                    {
+                        json.WriteNumber("unclosedAtTimeout", rehome.UnclosedAtTimeout);
+                        json.WriteNumber("movingAtTimeout", rehome.MovingAtTimeout);
+                    }
+
+                    json.WriteStartObject("spread");
+                    WriteInts(json, "generatorBefore", rehome.GeneratorBefore);
+                    WriteInts(json, "generatorAfter", rehome.GeneratorAfter);
+                    WriteInts(json, "canariesBefore", rehome.CanariesBefore);
+                    WriteInts(json, "canariesAfter", rehome.CanariesAfter);
+                    json.WriteEndObject();
+                    generator.Write(json, "generator");
+                    canary.Write(json, "canaries");
+                    WriteInside(json, checks, "rehome " + rehome.Number.ToString(CultureInfo.InvariantCulture));
+                    if (rehomeAudit is { } ra && ra.TryGetProperty("lastExemptFirstArrivalSeconds", out JsonElement last))
+                    {
+                        json.WritePropertyName("lastExemptFirstArrivalSeconds");
+                        last.WriteTo(json);
+                    }
+
+                    json.WriteEndObject();
+                }
+
+                json.WriteEndArray();
+
+                json.WriteStartObject("outsideIntervals");
+                json.WriteNumber("sendErrors", checks.ErrorsOutside);
+                json.WriteNumber("sendTimeouts", checks.TimeoutsOutside);
+                json.WriteNumber("recoverySyncFailures", checks.SyncFailuresOutside);
+                json.WriteNumber("recoverySyncFailuresOfRehomedClients", checks.SyncFailuresRehomed);
+                json.WriteNumber("wireDuplicates", checks.WireDuplicatesOutside);
+                json.WriteString("scope", "send errors and timeouts: outside kill intervals and, inside rehome intervals, of clients not moved; wire duplicates: outside every interval");
+                json.WriteEndObject();
+
+                json.WriteStartObject("generatorChecks");
+                foreach ((string role, GeneratorReport r) in generatorChecks)
+                {
+                    json.WriteStartObject(role);
+                    json.WriteNumber("rateLimited", r.RateLimited);
+                    json.WriteNumber("httpFillTruncated", r.FillTruncated);
+                    json.WriteNumber("unknownPath", r.UnknownPath);
+                    json.WriteStartObject("rates");
+                    foreach ((string stream, double target, double reached) in r.Rates)
+                    {
+                        json.WriteStartObject(stream);
+                        json.WriteNumber("target", target);
+                        json.WriteNumber("ackedPlusSkippedPerSecond", Math.Round(reached, 3));
+                        json.WriteBoolean("judged", role == "generator");
+                        json.WriteEndObject();
+                    }
+
+                    json.WriteEndObject();
+                    json.WriteEndObject();
+                }
+
+                json.WriteEndObject();
+
+                json.WriteStartObject("livenessOutsideIntervals");
                 json.WriteNumber("seconds", Math.Round(liveness.Seconds, 1));
                 json.WriteNumber("firstArrivals", liveness.Total);
                 json.WriteNumber("catchUp", liveness.CatchUp);
                 json.WriteNumber("httpFill", liveness.Http);
                 json.WriteNumber("gapFill", liveness.GapFill);
                 json.WriteNumber("gapFillShare", liveness.GapFillShare);
+                json.WriteStartObject("ofWhichInRehomeIntervals");
+                json.WriteString("scope", "first arrivals at clients the rehome was not moving");
+                json.WriteNumber("seconds", Math.Round(liveness.RehomeSeconds, 1));
+                json.WriteNumber("firstArrivals", liveness.RehomeTotal);
+                json.WriteNumber("catchUp", liveness.RehomeCatchUp);
+                json.WriteNumber("httpFill", liveness.RehomeHttp);
+                json.WriteNumber("gapFill", liveness.RehomeGapFill);
+                json.WriteEndObject();
                 json.WriteEndObject();
                 json.WriteNumber("strayDrops", strayDrops);
+                json.WriteStartObject("schedulerLagByInterval");
+                json.WriteString("note", "reported, not judged: the share of steady-state sends whose scheduler lag was over the saturation limit, in 100 ms buckets touching a kill or rehome interval and in the others (p99 within the limit = share at most 1 %)");
+                foreach (EventsFile events in files)
+                {
+                    LagSplit.Write(json, events, [.. intervals.Select(static i => (i.From, i.To))]);
+                }
+
+                json.WriteEndObject();
 
                 if (auditRoot is { } root)
                 {
@@ -574,10 +1074,23 @@ internal static class ChaosCommand
                     root.WriteTo(json);
                 }
 
+                if (!run.Passengers.Run)
+                {
+                    json.WriteStartObject("passengers");
+                    json.WriteBoolean("run", false);
+                    json.WriteString("note", "passengers were not run (no --probe bundle)");
+                    json.WriteEndObject();
+                }
+                else
+                {
+                    RunSupport.CopyFrom(json, Files("passengers", "report.json"), "passengers");
+                }
+
+                json.WriteString("serversSource", "node dumps copied into the run folder at the end of the run (each node's last start)");
                 json.WriteStartObject("servers");
                 foreach (NodeInfo node in cluster.Nodes)
                 {
-                    RunSupport.WriteDump(json, node.NodeId[(node.NodeId.LastIndexOf('-') + 1)..], RunSupport.ReadDump(node.DumpPath));
+                    RunSupport.WriteDump(json, node.NodeId[(node.NodeId.LastIndexOf('-') + 1)..], RunSupport.ReadDump(Path.Combine(folder, ChaosRun.DumpFile(node.Index))));
                 }
 
                 json.WriteEndObject();
@@ -586,10 +1099,35 @@ internal static class ChaosCommand
                 json.WriteEndObject();
             }
 
-            Console.WriteLine($"Chaos run {runId}: {verdict.ToUpperInvariant()}{string.Concat(invalid.Concat(failures).Select(r => Environment.NewLine + "  - " + r))}");
+            Console.WriteLine($"Chaos run {run.RunId}: {verdict.ToUpperInvariant()}{string.Concat(invalid.Concat(failures).Select(r => Environment.NewLine + "  - " + r))}");
             Console.WriteLine($"Report: {reportPath}");
             return verdict switch { "passed" => 0, "failed" => 1, _ => 3 };
         }
+    }
+
+    private static HashSet<(string Role, long Ordinal)> Affected(HashSet<long> generator, HashSet<long> canary) =>
+        [.. generator.Select(static o => ("generator", o)), .. canary.Select(static o => ("canary", o))];
+
+    private static void WriteInside(Utf8JsonWriter json, IntervalChecks checks, string name)
+    {
+        (long errors, long timeouts, long duplicates, long syncs) = checks.Inside.GetValueOrDefault(name);
+        json.WriteStartObject("inInterval");
+        json.WriteNumber("sendErrors", errors);
+        json.WriteNumber("sendTimeouts", timeouts);
+        json.WriteNumber("recoverySyncFailures", syncs);
+        json.WriteNumber("wireDuplicates", duplicates);
+        json.WriteEndObject();
+    }
+
+    private static void WriteInts(Utf8JsonWriter json, string name, IEnumerable<int> values)
+    {
+        json.WriteStartArray(name);
+        foreach (int value in values)
+        {
+            json.WriteNumberValue(value);
+        }
+
+        json.WriteEndArray();
     }
 
     private static void WriteOffset(Utf8JsonWriter json, string name, Stamp at, Stamp from)
@@ -601,6 +1139,67 @@ internal static class ChaosCommand
         else
         {
             json.WriteNumber(name, Math.Round((at.Ticks - from.Ticks) / (double)Stopwatch.Frequency, 3));
+        }
+    }
+
+    /// <summary>What the chaos verdict reads from a client process's wsload report (lead decision 2).</summary>
+    private sealed record GeneratorReport(long RateLimited, long FillTruncated, long UnknownPath, List<(string Stream, double Target, double Reached)> Rates)
+    {
+        public static GeneratorReport? Read(string path)
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            using FileStream stream = File.OpenRead(path);
+            using JsonDocument document = JsonDocument.Parse(stream);
+            JsonElement root = document.RootElement;
+            JsonElement errors = root.GetProperty("errors");
+            JsonElement delivery = root.GetProperty("delivery");
+            double steady = root.GetProperty("steadySeconds").GetDouble();
+            var rates = new List<(string, double, double)>();
+            foreach (JsonProperty s in root.GetProperty("streams").EnumerateObject())
+            {
+                double reached = steady > 0 ? (s.Value.GetProperty("acked").GetInt64() + s.Value.GetProperty("skippedDisconnected").GetInt64()) / steady : 0;
+                rates.Add((s.Name, s.Value.GetProperty("targetRate").GetDouble(), reached));
+            }
+
+            return new GeneratorReport(
+                errors.GetProperty("wsRateLimited").GetInt64() + errors.GetProperty("httpRateLimited").GetInt64(),
+                delivery.GetProperty("httpFillTruncated").GetInt64(),
+                delivery.GetProperty("firstArrivals").GetProperty("unknown").GetInt64() + delivery.GetProperty("duplicates").GetProperty("unknown").GetInt64(),
+                rates);
+        }
+    }
+
+    /// <summary>What the chaos verdict reads from the passengers' report (chat-probe passenger mode).</summary>
+    private sealed record PassengerReport(string Verdict, List<string> Reasons, long RateLimited, Dictionary<int, int> OnVictim)
+    {
+        public static PassengerReport? Read(string path)
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            using FileStream stream = File.OpenRead(path);
+            using JsonDocument document = JsonDocument.Parse(stream);
+            JsonElement root = document.RootElement;
+            var onVictim = new Dictionary<int, int>();
+            if (root.TryGetProperty("kills", out JsonElement kills))
+            {
+                foreach (JsonElement kill in kills.EnumerateArray())
+                {
+                    onVictim[kill.GetProperty("number").GetInt32()] = kill.GetProperty("passengersOnVictim").GetInt32();
+                }
+            }
+
+            return new PassengerReport(
+                root.GetProperty("verdict").GetString() ?? "error",
+                [.. root.GetProperty("reasons").EnumerateArray().Select(static r => r.GetString() ?? string.Empty)],
+                root.TryGetProperty("rateLimited", out JsonElement limited) ? limited.GetInt64() : 0,
+                onVictim);
         }
     }
 }

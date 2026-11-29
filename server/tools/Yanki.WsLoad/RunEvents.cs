@@ -10,13 +10,39 @@ namespace Yanki.WsLoad;
 /// </summary>
 internal static class RunEvents
 {
-    public const string EventsFormat = "yanki-wsload-events/1";
+    public const string EventsFormat = "yanki-wsload-events/2";
     public const string StatusFormat = "yanki-wsload-status/1";
+    public const string ControlFormat = "yanki-wsload-control/1";
+
+    /// <summary>A rehome request of the control file: its number (increasing) and the interval it is spread over.</summary>
+    internal readonly record struct ControlRequest(int Rehome, double SpreadMs);
+
+    /// <summary>The control file's request, or null while the file is missing, being replaced or not a control file.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A control file that is being replaced or half written is read again on the next tick.")]
+    public static ControlRequest? ReadControl(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using JsonDocument document = JsonDocument.Parse(stream);
+            JsonElement root = document.RootElement;
+            return root.GetProperty("format").GetString() == ControlFormat
+                ? new ControlRequest(root.GetProperty("rehome").GetInt32(), Math.Max(0, root.GetProperty("spreadMs").GetDouble()))
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// The events file, written at the end: every welcomed connection of every client as
-    /// <c>[endpoint, welcome, close, closeKind, resume, replayComplete, recoverySync, recoverySyncStatus, recovered]</c>
-    /// and the first-arrival timeline by path.
+    /// <c>[endpoint, welcome, close, closeKind, resume, replayComplete, recoverySync, recoverySyncStatus, recovered]</c>,
+    /// per client its failed sends (<c>s</c>: <c>[intended, resolved, endpoint, kind]</c>, kind 0 error, 1 timeout,
+    /// 2 rate limited) and failed recovery <c>/sync</c>s (<c>f</c>: <c>[at, status, kind]</c>, kind 0 reconnect,
+    /// 1 ResyncRequired), the first-arrival timeline by path and the wire duplicates by path in the same buckets.
     /// </summary>
     public static void WriteEvents(LoadOptions options, RunMetrics metrics, RunContext context, IReadOnlyList<VirtualClient> clients, Stream destination)
     {
@@ -68,14 +94,87 @@ internal static class RunEvents
             }
 
             json.WriteEndArray();
+            List<(long Intended, long Resolved, int Endpoint, int Kind)> sends = client.SendFailures;
+            if (sends.Count > 0)
+            {
+                json.WriteStartArray("s");
+                foreach ((long intended, long resolved, int endpoint, int kind) in sends)
+                {
+                    json.WriteStartArray();
+                    json.WriteNumberValue(intended);
+                    json.WriteNumberValue(resolved);
+                    json.WriteNumberValue(endpoint);
+                    json.WriteNumberValue(kind);
+                    json.WriteEndArray();
+                }
+
+                json.WriteEndArray();
+            }
+
+            List<(long At, int Status, int Kind)> syncs = client.SyncFailures;
+            if (syncs.Count > 0)
+            {
+                json.WriteStartArray("f");
+                foreach ((long at, int status, int kind) in syncs)
+                {
+                    json.WriteStartArray();
+                    json.WriteNumberValue(at);
+                    json.WriteNumberValue(status);
+                    json.WriteNumberValue(kind);
+                    json.WriteEndArray();
+                }
+
+                json.WriteEndArray();
+            }
+
             json.WriteEndObject();
             json.Flush();
         }
 
         json.WriteEndArray();
+        WriteTimeline(json, "timeline", metrics.Timeline);
+        WriteTimeline(json, "wireDuplicates", metrics.WireDuplicates);
+        WriteTimeline(json, "unmovedTimeline", metrics.UnmovedTimeline);
+        json.WriteNumber("rehomeFaults", Interlocked.Read(ref metrics.RehomeFaults));
+        if (metrics.LagTimeline is { } lag)
+        {
+            int used = 0;
+            for (int i = lag.Samples.Length - 1; i >= 0; i--)
+            {
+                if (Interlocked.Read(ref lag.Samples[i]) != 0)
+                {
+                    used = i + 1;
+                    break;
+                }
+            }
 
-        ArrivalTimeline timeline = metrics.Timeline;
-        json.WriteStartObject("timeline");
+            json.WriteStartObject("schedulerLag");
+            json.WriteNumber("bucketMs", ArrivalTimeline.BucketMs);
+            json.WriteNumber("originTicks", lag.Origin);
+            json.WriteNumber("limitMs", lag.LimitMs);
+            json.WriteStartArray("samples");
+            for (int i = 0; i < used; i++)
+            {
+                json.WriteNumberValue(Interlocked.Read(ref lag.Samples[i]));
+            }
+
+            json.WriteEndArray();
+            json.WriteStartArray("over");
+            for (int i = 0; i < used; i++)
+            {
+                json.WriteNumberValue(Interlocked.Read(ref lag.Over[i]));
+            }
+
+            json.WriteEndArray();
+            json.WriteEndObject();
+        }
+
+        json.WriteEndObject();
+    }
+
+    private static void WriteTimeline(Utf8JsonWriter json, string name, ArrivalTimeline timeline)
+    {
+        json.WriteStartObject(name);
         json.WriteNumber("bucketMs", ArrivalTimeline.BucketMs);
         json.WriteNumber("originTicks", timeline.Origin);
         int used = 0;
@@ -103,7 +202,6 @@ internal static class RunEvents
             json.WriteEndArray();
         }
 
-        json.WriteEndObject();
         json.WriteEndObject();
     }
 
@@ -136,14 +234,30 @@ internal static class RunEvents
 
     public static void WriteStatus(string path, LoadOptions options, RunMetrics metrics, RunContext context, VirtualClient[] clients, string phase)
     {
+        // The request number first: ControlAsync publishes it only after every client of that request is marked
+        // rehoming, so the counts below are complete for it (read the other way round, a pass running ahead of the
+        // control loop could show request k with none of its clients rehoming yet).
+        int rehomeSeq = Volatile.Read(ref metrics.RehomeSeq);
         int endpoints = options.Endpoints.Count;
         var connected = new int[endpoints];
         var senders = new int[endpoints];
         int welcomed = 0;
         int reconnecting = 0;
         int recovering = 0;
+        int rehoming = 0;
+        int rehomeUnclosed = 0;
         foreach (VirtualClient client in clients)
         {
+            if (client.Rehoming)
+            {
+                rehoming++;
+            }
+
+            if (client.RehomeUnclosed)
+            {
+                rehomeUnclosed++;
+            }
+
             if (client.Welcomed)
             {
                 welcomed++;
@@ -184,6 +298,10 @@ internal static class RunEvents
             json.WriteNumber("welcomed", welcomed);
             json.WriteNumber("reconnecting", reconnecting);
             json.WriteNumber("recovering", recovering);
+            json.WriteNumber("rehoming", rehoming);
+            json.WriteNumber("rehomeSeq", rehomeSeq);
+            json.WriteNumber("rehomeUnclosed", rehomeUnclosed);
+            json.WriteNumber("rehomeFaults", Interlocked.Read(ref metrics.RehomeFaults));
             WriteArray(json, "connectedByEndpoint", connected);
             WriteArray(json, "fanoutSendersByEndpoint", senders);
             json.WriteEndObject();

@@ -31,7 +31,8 @@ internal sealed class ToolProcess : IDisposable
 
     public static ToolProcess Start(string tool, IEnumerable<string> arguments, string logPath, ulong? affinity, IReadOnlyDictionary<string, string>? environment = null, bool echo = true)
     {
-        var start = new ProcessStartInfo(NodeHost.Program(tool))
+        // "node" is the Node.js on the PATH (the passengers' chat-probe bundle); the rest are this build's tools.
+        var start = new ProcessStartInfo(tool == "node" ? "node" : NodeHost.Program(tool))
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
