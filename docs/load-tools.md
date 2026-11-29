@@ -185,6 +185,13 @@ düğüm öldürüldükten hemen sonra görüldü): böyle biten bağlanma yeni 
 ancak kötüleştirir). Üç denemenin üçü de `AddressAlreadyInUse` ile biten, ya da `AddressNotAvailable`, `NoBufferSpaceAvailable`
 veya `TooManyOpenSockets` ile biten her bağlanma `portExhaustionErrors`'a sayılır; biri bile koşuyu geçersiz kılar. Sürücülerin
 (`load`, `chaos`) varsayılanı 16 kaynak adresidir (`127.0.0.1-127.0.0.16`); kayda geçen koşular 16 adresle yapılır.
+`SO_REUSE_UNICASTPORT`'un portu yine sistemin geçici aralığından gelir: bu makinede aralığın 16.384 portunun ~2.260'ı Hyper-V'nin
+dışlama bloklarındadır ve madde 3'ün 15k provası 16 adresle ~14.070 açık sokette `NoBufferSpaceAvailable` (WSAENOBUFS) ile durdu
+(laboratuvardaki madde 5 aynı tavanı gördü). Bu yüzden `--source-ports a-b` ile araç portu kendisi seçer: her soket kendi kaynak
+adresinde aralığın sıradaki portuna bağlanır (adres başına dönerek; alınmış ya da dışlanmış port atlanır, `ports.explicitPortSkips`),
+sistem ayarı değişmez. Sürücülerin varsayılanı üreteç için `20000-44999`, kanaryalar için ayrı `45000-46999`'dur (bir sürecin
+TIME_WAIT'te bıraktığı 4'lü diğerinin bağlanmasını `AddressAlreadyInUse` ile düşürmesin diye); `--source-ports system` eski
+davranıştır. Rapor seçimi `ports.portSelection`'da yazar.
 
 **Teslim sayımı.** İstemci her konuşma için aldığı `seq`'leri tutar (`W0` üstü bitişik bölge + fazlası). Bir `(conversationId,
 seq)` istemciye **ilk** geldiği yolda sayılır, sonrakiler o yolun `duplicates`'ına. Yollar yukarıdaki tablodadır; ek olarak

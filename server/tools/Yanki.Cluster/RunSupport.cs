@@ -31,7 +31,7 @@ internal static class RunSupport
         TimeSpan Settle,
         TimeSpan MinSteady,
         string SourceAddresses,
-        string SourcePorts = "20000-45000")
+        string SourcePorts = "20000-44999")
     {
         public static Traffic From(ClusterArguments arguments, ClusterDescription cluster, int users, TimeSpan? minSteady = null)
         {
@@ -48,7 +48,7 @@ internal static class RunSupport
                 arguments.Duration("--settle", TimeSpan.FromSeconds(10)),
                 arguments.Duration("--min-steady", minSteady ?? TimeSpan.FromMinutes(20)),
                 arguments.String("--source-addresses", "127.0.0.1-127.0.0.16"),
-                arguments.String("--source-ports", "20000-45000"));
+                arguments.String("--source-ports", "20000-44999"));
         }
 
         public List<string> Arguments(IEnumerable<NodeInfo> endpoints, int userOffset, bool withFanout)

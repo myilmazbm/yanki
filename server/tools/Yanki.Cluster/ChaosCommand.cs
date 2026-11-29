@@ -81,7 +81,8 @@ internal static class ChaosCommand
         List<string> mainArguments = traffic.Arguments(cluster.Nodes, 0, withFanout: true);
         mainArguments.AddRange(Outputs("main", runId + "m"));
         mainArguments.AddRange(["--allow-resync", .. extra]);
-        var canaryTraffic = traffic with { Users = canaries, ChatRate = canaryChat, Ramp = Math.Max(1, canaries) };
+        // The canaries bind ports of their own (a port the generator left in TIME_WAIT would fail their connect).
+        var canaryTraffic = traffic with { Users = canaries, ChatRate = canaryChat, Ramp = Math.Max(1, canaries), SourcePorts = traffic.SourcePorts == "system" ? "system" : "45000-46999" };
         List<string> canaryArguments = canaryTraffic.Arguments(cluster.Nodes, users, withFanout: false);
         canaryArguments.AddRange(Outputs("canary", runId + "c"));
         canaryArguments.Add("--allow-resync");
