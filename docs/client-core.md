@@ -1,8 +1,9 @@
-# `@yanki/core` — istemci çekirdeği (M0)
+# `@yanki/core` — istemci çekirdeği (M2)
 
 `@yanki/core`, Yankı istemcilerinin ortak çekirdeğidir: React web, Tauri masaüstü ve React Native
-uygulamalarının **tamamı** aynı paketi değiştirmeden kullanır. M0'da içeriği gerçek zamanlı
-WebSocket istemcisi, taslak kalıcılık/platform sözleşmeleri ve yardımcı ilkellerdir.
+uygulamalarının **tamamı** aynı paketi değiştirmeden kullanır. İçeriği: gerçek zamanlı WebSocket
+istemcisi, sohbet HTTP API modülü, sync motoru (tek yazma yolu), outbox, abone olunabilir store,
+depolama sözleşmesi v1 ve yardımcı ilkeller. Hepsini `createChatClient` birbirine bağlar.
 
 Normatif davranış `docs/protocol.md`'dedir; bu belge o kuralların TypeScript tarafındaki
 karşılığını, genel API'yi ve test/entegrasyon rehberini anlatır.
@@ -24,15 +25,36 @@ karşılığını, genel API'yi ve test/entegrasyon rehberini anlatır.
 
 ## Hızlı başlangıç
 
+Uygulamanın kullandığı giriş `createChatClient`'tır:
+
+```ts
+import { createChatClient } from '@yanki/core';
+
+const chat = createChatClient({
+  endpoints: ['wss://node1.corp.example/ws', 'wss://node2.corp.example/ws'], // yapılandırmadan
+  baseUrl: 'https://yanki.corp.example',
+  fetch: globalThis.fetch,
+  getToken: () => auth.getToken(),
+  deviceId,
+  client: { platform: 'web', appVersion: '0.1.0', os: 'Windows 11', locale: 'tr-TR' },
+  storage, // MemoryStorage ya da @yanki/storage-idb
+});
+chat.store.subscribe(() => render(chat.store.getState()));
+await chat.start(); // depoyu açar, outbox'ı sürdürür, bağlanır
+await chat.send(conversationId, 'Merhaba'); // kalıcı olunca clientMsgId ile çözülür
+```
+
+Yalnız WebSocket katmanı gerektiğinde:
+
 ```ts
 import { createWsClient } from '@yanki/core';
 
 const client = createWsClient({
-  url: 'wss://yanki.local/ws',
+  endpoints: ['wss://node1.corp.example/ws'],
   getToken: async () => session.accessToken, // her bağlantı denemesinde yeniden okunur
   deviceId, // kurulum başına sabit UUID
   client: { platform: 'web', appVersion: '0.1.0', os: 'Windows 11', locale: 'tr-TR' },
-  getSince: () => store.lastAppliedSeqByConversation(), // en fazla 50 giriş gönderilir
+  getResume: () => engine.resume(), // since + sinceRev; anahtar birleşimi en çok 50
 });
 
 client.on('open', () => ui.setConnected(true));
@@ -51,7 +73,8 @@ client.close('logout'); // Bye gönderir, 1000 ile kapatır, yeniden bağlanmay�
 
 | Seçenek | Varsayılan | Anlamı |
 | --- | --- | --- |
-| `url` | — | `ws://` / `wss://` uç noktası; sunucuda yol `/ws`'dir (`Yanki:Realtime:Path`), sorgu parametresi yoktur — sürüm `Hello.protoVersion` ile gider. |
+| `endpoints` | — | Uç listesi: bir ya da daha çok `ws://` / `wss://` URL'i (sunucuda yol `/ws`, sorgu parametresi yok). İlk bağlantı listeden rastgele bir uçla başlar, her sonraki deneme sıradaki uca gider. |
+| `url` | — | Tek uçlu liste (`endpoints` yerine). |
 | `getToken()` | — | `Hello.token`. **Her** denemede çağrılır; yenilenen token otomatik kullanılır. |
 | `deviceId` | — | Kurulum başına sabit UUID. |
 | `client` | — | `{ platform, appVersion, os, locale }` → `Hello.client`. |
@@ -59,7 +82,8 @@ client.close('logout'); // Bye gönderir, 1000 ile kapatır, yeniden bağlanmay�
 | `webSocketFactory` | global `WebSocket` | Taşıma dikişi. |
 | `timers` | `setTimeout`/`Date.now` | Saat dikişi. |
 | `random` | `Math.random` | `[0,1)` düzgün dağılım; jitter, `rid` ve `Reconnect` penceresi buradan. |
-| `getSince()` | `{}` | `conversationId → uygulanan son seq`. İlk 50 giriş gönderilir. |
+| `getResume()` | `{}` | `{ since, sinceRev }`: konuşma başına bitişik su işaretleri. Her `Hello`'da eşzamanlı okunur; iki haritanın anahtar birleşimi 50'de kesilir. Sync motoru sağlar. |
+| `getSince()` | `{}` | Yalnız `since` (`getResume` yoksa). |
 | `logger` | no-op | `debug/info/warn/error`. |
 | `requestTimeoutMs` | `15000` | `request()` zaman aşımı; aynı zamanda `Welcome` bekleme süresi. |
 | `pongTimeoutMs` | `10000` | `Pong` gelmezse bağlantı ölü sayılır. |
@@ -74,6 +98,7 @@ client.close('logout'); // Bye gönderir, 1000 ile kapatır, yeniden bağlanmay�
 | `state` | `'idle' \| 'connecting' \| 'authenticating' \| 'open' \| 'reconnecting' \| 'closed'` |
 | `rttMs` | Son RTT örneği (ms) ya da `null`. |
 | `welcome` | Açık oturumun `Welcome`'ı ya da `null`. |
+| `endpoint` | Şu anki (ya da son) denemenin ucu. |
 | `connect()` | Bağlanmaya başlar; `close()` sonrası yeniden bağlanmayı tekrar etkinleştirir. Planlanmış bir yeniden bağlanma sırasında (bir `reconnectScheduled` dinleyicisinin içinden bile) zamanlayıcıyı iptal edip hemen dener. |
 | `close(reason?)` | `Bye` gönderir, 1000 ile kapatır, yeniden bağlanmayı kapatır. |
 | `send(body)` | Boş `rid` ile ateşle-unut. Oturum açık değilse `YankiWsError` fırlatır. |
@@ -138,7 +163,7 @@ stateDiagram-v2
 ## El sıkışma
 
 1. Soket açılır açılmaz istemci **ilk çerçeve olarak** `Hello` gönderir. `Hello` bir `rid`
-   (UUIDv7) taşır; `since` haritası `getSince()`'ten gelir ve 50 girişte kesilir.
+   (UUIDv7) taşır; `since` ve `sinceRev` haritaları `getResume()`'dan gelir, anahtar birleşimi 50'de kesilir.
 2. `Welcome` gelene kadar durum `authenticating`. `requestTimeoutMs` içinde `Welcome` gelmezse
    `timeout` hatası yayınlanır, soket kapatılır ve geri çekilmeyle yeniden bağlanılır.
 3. `Welcome` alındığında `heartbeatIntervalMs` benimsenir (0 ise 25 sn), geri çekilme sayacı
@@ -197,8 +222,15 @@ sunucunun zaman aşımından sonra ulaştı) kalıcı değildir: istemci geri ç
 **yankılayabilir de yankılamayabilir de**; istemci her iki durumu da kabul eder (eşleşen bekleyen
 istek olmadığı için hata global `error` olayına düşer). Sahte sunucu varsayılan olarak yankılar.
 
-Resume: her yeni `Hello`'da `getSince()` yeniden okunur, yani kopuş sırasında uygulanmış olan
-`seq` değerleri bir sonraki bağlantıya taşınır.
+Uç listesi (`docs/protocol.md` "Uç listesi ve ilk deneme"): ilk bağlantı listeden düzgün rastgele bir
+uçla başlar, her yeniden bağlanma denemesi sıradaki uca gider (sona gelince başa). Kurulu bir
+bağlantı `Reconnect` çerçevesi olmadan kapanırsa (1006, pong zaman aşımı, çerçevesiz 1001/1011)
+**ilk** deneme geri çekilme tabanı yerine `[0, 2000]` ms düzgün gecikmeyle sıradaki uca gider;
+sonraki denemeler olağan geri çekilmeyi izler. Böylece ölen bir düğümün istemcileri kalan düğümlere
+yayılır.
+
+Resume: her yeni `Hello`'da `getResume()` yeniden okunur; `since` ve `sinceRev` haritaları
+konuşmaların bitişik su işaretlerini taşır, kopuş sırasında uygulanmış olanlar dahil.
 
 ## İstek/yanıt korelasyonu
 
@@ -215,9 +247,80 @@ giderse kimlikler yine de artmaya devam eder.
 
 `createFrameDeduper(capacity)` sınırlı bir LRU'dur ve iki anahtarı bilir: `id` ve
 `(conversationId, seq)`. `WsClient` bunu `id` üzerinden kendiliğinden uygular — yeniden bağlanma
-sonrası tekrar oynatılan bir çerçeve uygulamaya iki kez ulaşmaz. `(conversationId, seq)` anahtarı
-M2'deki senkronizasyon motoru içindir; `int64` değerler `bigint` ya da `string` olarak verilebilir,
-aynı anahtara düşerler.
+sonrası tekrar oynatılan bir çerçeve uygulamaya iki kez ulaşmaz. Sync motoru `(conversationId, seq)` ve `rev` tekilleştirmesini
+LRU ile değil, kalıcı su işaretleri ve rev kuralıyla yapar (aşağıda); deduper'ın `(conversationId,
+seq)` anahtarı yardımcı olarak kalır.
+
+## Sync motoru: tek yazma yolu
+
+`SyncEngine` istemcinin tek yazanıdır (T11). Her durum değişikliği — WebSocket olayı, HTTP sayfası,
+`Ack`, outbox değişikliği — tek bir FIFO kuyruğunda bir görevdir. Görev etkisini bir işlem
+(`Transaction`) üzerinde hesaplar ve sonuç **tek** atomik `storage.write` ile yazılır; bellekteki
+konuşma aynası yalnız yazım çözüldükten sonra değişir. Ardışık çerçeveler tek yazımda uygulanır
+(en çok 256). HTTP çağrıları kuyruğun dışında koşar: yavaş bir sunucu canlı olayları bekletmez.
+Bir yazım başarısız olursa o çerçevelerden hiçbiri işlenmiş sayılmaz (hiçbir su işareti onları
+iddia etmez) ve uzlaşma tetiklenir.
+
+Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları uygulama", "Resume",
+"Uzlaşma ve jitter"):
+
+- **Bitişik su işaretleri.** Konuşma başına `W` (seq) ve `Wr` (rev); sıra dışı uygulanan değerler
+  `seqApplied`/`revApplied` aralıklarında depoda durur, su işareti deliği atlamaz. Yetkili okuma
+  (HTTP sayfası, `ReplayComplete`) okuduğu aralığın tamamını uygulanmış sayar; görünürlük sınırı
+  (`visibleFromSeq`) altı tarihçedir.
+- **Rev kuralı.** Mesajın durumu her kaynaktan (olay, sayfa, `Ack{id, rev}`) yalnız taşıdığı `rev`
+  saklanandan küçük değilse uygulanır; tekrar ve sıra bozulması zararsızdır.
+- **Delik doldurma.** 1 sn içinde canlı yoldan ya da oynatmadan kapanmayan delik HTTP ile doldurulur
+  (`afterSeq` / `sinceRev` sayfaları; aynı anda en çok 4 konuşma); 500'den büyük seq deliğinde son
+  sayfa okunur ve tarihçe sınırı atlanır. Oynatması süren konuşma oynatma bitene kadar beklenir.
+  `/sync`'in gösterdiği delik beklemeden doldurulur. Hata geri çekilmeyle yeniden denenir.
+- **Resume.** `resume()` yerelde en son mesaj almış 50 konuşmanın `W` ve `Wr`'sini verir.
+  `ReplayComplete` imleçleri, `Hello`'daki değer hâlâ su işaretinin altındaysa uygulanır.
+- **Uzlaşma.** `/sync` soğuk başlangıçta hemen, yeniden bağlanmada `[0, 8 sn]`, `ResyncRequired`'da
+  `[0, 1 sn]`, bağlıyken `[9, 11] dk`, kendi üyelik değişikliğinde `[0, 2 sn]` gecikmeyle çağrılır;
+  bekleyen çağrılar birleşir, uçuştayken gelen istek bir sonrakine kalır. Yanıtta bilinmeyen
+  konuşma `H = W = lastSeq`, `Wr = lastRev` ile eklenir (hiçbir şey tutulmadığı için bir şey iddia
+  etmez); istek çıkarken bilinen ama listede olmayan konuşma silinir; `lastSeq`/`lastRev` istek
+  anındaki su işaretinin altındaysa (sunucu geri gitmiş) ya da görünürlük sınırı yükselmişse yerel
+  durum atılıp yeniden kurulur.
+- **Taslak konuşma.** `/sync`'in henüz bilmediği bir konuşmanın olayı bir taslak (`synced: false`)
+  yaratır ve `/sync` ister; taslak imleçlerini `H = 0`'dan sayar, `/sync` onu listeleyince normal
+  satıra döner ve delikleri doldurulur.
+- **Sahiplik.** Depo başka bir kullanıcıya aitse (`Welcome.userId` farklı) ilk iş olarak temizlenir;
+  outbox bu kontrol bitmeden gönderim yapmaz.
+
+## Outbox
+
+`Outbox` kalıcı gönderim kuyruğudur (`docs/protocol.md` "Outbox kuralları"):
+
+- `send(c, body, metadata?)` önce yerel doğrulama yapar (`Welcome.limits` ya da varsayılanlar:
+  boş gövde, gövde uzunluğu, metadata JSON nesnesi ve bayt sınırı; aşım `YankiSendError`), sonra
+  kaydı `clientMsgId` (UUIDv7) ile kalıcı yazar ve onu döndürür.
+- Konuşma başına aynı anda **tek** gönderim uçar; sıradaki, öncekinin `Ack`'ini ya da kalıcı
+  hatasını bekler. Geçici hatalar (`RATE_LIMITED` en erken `retryAfterMs` sonra, `UNAVAILABLE`,
+  `INTERNAL`, zaman aşımı: 1 sn → ×2 → 30 sn) aynı `clientMsgId` ile yinelenir; kopuşta uçan
+  gönderim yeni bağlantıda yeniden gider.
+- Kayıt yalnız `Ack`'in sonucunu (ya da aynı `clientMsgId`'li kendi olayını) uygulayan yazımla
+  silinir. Kalıcı hata (`CONFLICT`, `LIMIT_EXCEEDED`, `INVALID_FRAME`, `NOT_FOUND`, `FORBIDDEN`)
+  kaydı `failed` yapar ve saklar; sıradaki gönderim devam eder. `retrySend`/`discardSend` kullanıcı
+  içindir. Çökmeden sonra kuyruk depodan sürer.
+
+## Store ve API modülü
+
+`ChatStore` abone olunabilir düz bir anlık görüntüdür (`getState()`, `subscribe()`): bağlantı
+durumu, konuşma görünümleri (okunmamış = `lastSeq − lastReadSeq`, bekleyen gönderimler,
+`messagesVersion`), typing (5 sn ömür, kullanıcının mesajı gelince kalkar) ve presence. Mesajlar
+store'da tutulmaz; `messagesVersion` artınca `listMessages()` ile okunur. Zustand bağlaması web
+uygulamasındadır.
+
+`createChatApi` sohbet HTTP uçlarını `HttpFetch` dikişi üzerinden çağırır (`sync`, `history`,
+`changes`, `members`, DM/grup oluşturma, üye ekleme/çıkarma); `int64` alanlar `bigint` olur,
+mesajlar `ChatMessage` şemasıyla ayrıştırılır, hata gövdeleri `YankiApiError`'a (`code`,
+`status`, `retryAfterMs`, `transient`) dönüşür. Hata metinleri kimlik taşımaz.
+
+`createChatClient` bunları bağlar ve bağlantıya bağlı durumu her yeniden bağlanmada kurar: odak
+kümesi (`focus`), presence aboneliği, `MarkRead` (konuşma başına saniyede en çok bir), `Typing`
+(3 sn'de bir, yalnız odak `Ack`'inden sonra).
 
 ## Platform bağlama
 
@@ -274,6 +377,7 @@ aynalanır ve `packages/core/test/contracts.test.ts` iki tanımı derleme zaman�
 | `startMemoryServer()` | Süreç içi taşıma + betiklenebilir protokol. Varsayılan tercih: port yok, G/Ç yok, tam belirlenimci. |
 | `startMockServer()` | Aynı protokol, gerçek `ws` soketleri ve gerçek port (varsayılan yol `/ws`). Gerçek `WebSocket`/kapanış kodlarını doğrulayan bir avuç test için. |
 | `loadWsFixtures()` / `replayFixture()` | `api/fixtures/ws/*.json` altın akış koşucusu. |
+| `startFakeChatServer()` | Durum tutan sahte sohbet sunucusu: başvuru sunucusu (seq, rev, üyelik, oynatma, HTTP) süreç içi soketlerin ve bir `fetch`'in arkasında. Canlı yolda kayıp, tekrar (yarısı yeni olay kimliğiyle) ve sıra bozulması, ani kopma ve HTTP 503 enjekte eder; bir bağlantının içindeki yanıtlar ve oynatma hiç bozulmaz (TCP). `actor(userId)` başka bir kullanıcıyı, `truth(userId)` sunucunun o kullanıcı için tuttuğunu verir. |
 | `welcomeFrame`, `pongFrame`, `ackFrame`, `errorFrame`, `reconnectFrame`, `resyncRequiredFrame` | Çerçeve fabrikaları (proto3 JSON). |
 
 Sahte sunucu düğmeleri: `autoWelcome`, `autoPong`, `autoAck`, `authenticate`, `protoVersion`,
@@ -311,6 +415,23 @@ await clock.advanceAsync(1_000); // geri çekilme penceresi sanal olarak geçer
 - Kabul edilen uzantı: bir `s2c` girdisi `json` yerine `{"close": {"code": 1001}}` taşıyarak
   bağlantıyı kapatabilir — yeniden bağlanma akışları böyle ifade edilir.
 
+M2 akışları (`api/fixtures/chat`) `packages/core/test/chat-flows.test.ts`'te gerçek sohbet
+istemcisiyle, akışın `clientActor`'ı olarak koşar (`flow-client-runner.ts`): `s2c` çerçeveleri
+pasif bir sunucudan oynatılır; `c2s` çerçeveleri istemcinin uygulama API'siyle (`sendMessage`
+outbox'tan) üretilir, uyumlu bir uygulama eyleminin üretemediği çerçeve (sınırı aşan gövde, yeniden
+kullanılan `clientMsgId`, `rid`'siz çerçeve) protokol katmanından gönderilir ve kanonik proto3
+JSON'da alt küme olarak karşılaştırılır (`rid`, `ping.ts`, `clientMsgId` bağlanır). `http`
+adımlarında istek API modülünden çıkar, doğrulanır ve fixture'ın (eksik alanları tamamlanmış)
+yanıtını motor uygular. İstemcinin önceki durumu ilk `Hello`'daki `since`/`sinceRev`'den kurulur.
+Bazı akışlar sonunda istemcinin ulaştığı durumu da sabitler (su işaretleri, outbox).
+
+Özellik testi (`convergence.property.test.ts`, fast-check): istemci, sahte sunucuya karşı canlı yol
+kaybı/tekrarı/sıra bozulması, kopmalar, HTTP hataları ve aynı depoda süreç çökmeleri altında
+sürülür. Her adımdan sonra hiçbir su işareti tutulmayan bir `seq`'i ya da uygulanmamış bir `rev`'i
+iddia etmez; hatalar durduktan 30 sn sonra görünen her delik doldurulmuştur; durulunca depo sunucuya
+eşittir ve her kendi mesaj sunucuda tam bir kez, gönderim sırasıyla vardır. `YANKI_PROPERTY_RUNS`
+koşu sayısını değiştirir (varsayılan 40).
+
 Klasör bulunamazsa ya da boşsa `packages/core/test/fixtures.test.ts` **başarısız olur**; boş geçiş
 yoktur. `api/fixtures/**` turbo `test` görevinin girdisidir, yani bir fixture değişince önbellekteki
 test sonucu geçersiz olur. Mekanizmanın kendisi
@@ -343,19 +464,16 @@ pnpm --filter @yanki/protocol run breaking:proto  # buf breaking, main dalına k
 
 | Giriş | ham | gzip | brotli |
 | --- | --- | --- | --- |
-| tüm genel API, yalnızca çekirdek | 17,00 kB | **5,55 kB** | 5,00 kB |
-| tüm genel API, bağımlılıklar dahil | 117,35 kB | 33,13 kB | 28,76 kB |
-| yalnızca `createWsClient` | 14,05 kB | 4,67 kB | 4,20 kB |
+| tüm genel API, yalnızca çekirdek | 60,79 kB | **18,80 kB** | 16,58 kB |
+| tüm genel API, bağımlılıklar dahil | 164,24 kB | 47,90 kB | 41,46 kB |
+| yalnızca `createWsClient` | 15,34 kB | 5,11 kB | 4,58 kB |
 
-Bütçe "yalnızca çekirdek" için 15 kB gzip'tir; `pnpm size` aşıldığında sıfırdan farklı kodla
-çıkar. "Bağımlılıklar dahil" satırındaki fark protobuf-es çalışma zamanıdır ve uygulamada
+Bütçe "yalnızca çekirdek" için 15 kB gzip'tir ve M0'ın yalnız WebSocket istemcisi için konmuştu;
+sync motoru, outbox, store ve API modülüyle aşılır (18,80 kB). Bütçenin yeniden belirlenmesi
+liderin kararındadır. `pnpm size` aşıldığında sıfırdan farklı kodla çıkar. "Bağımlılıklar dahil" satırındaki fark protobuf-es çalışma zamanıdır ve uygulamada
 `@yanki/protocol` ile paylaşılır.
 
-## M2'de ne geliyor
+## Sonra
 
-- **Senkronizasyon motoru:** `ResyncRequired` üzerine `GET /api/v1/sync` + REST geri doldurma,
-  `(conversationId, seq)` boşluk tespiti, `Storage` üzerinden kalıcı imleç.
-- **Outbox:** `clientMsgId` ile idempotent gönderim kuyruğu, yeniden bağlanmada otomatik
-  yeniden deneme — "mesaj asla kaybolmaz" garantisi burada tamamlanır.
-- **Frame boyut sınırı:** 64 KiB üstü gönderimlerin istemci tarafında tipli hatayla reddi.
 - **Ağ farkındalığı:** `Platform.network` bağlanınca çevrimdışıyken boşuna deneme yapılmaz.
+- Çoklu sekme ve Web Worker içinde depolama M3 ve sonrasıdır.
