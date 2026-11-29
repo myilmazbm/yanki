@@ -599,3 +599,16 @@ belirteciyle gider; `/sync` dilimi üyelik dağılımından gelir).
 - Soğuk önbellek adımı kümenin LocalDB veritabanında (`yanki_rules`, düğümler durmuşken, önce tam bir tarama): veritabanının
   arabellekteki sayfaları önce 27.480, sonra 53; işaretsiz bir veritabanında (`master`) betik hiçbir şey çalıştırmadan durdu.
   `up --no-seed` var olmayan bir veritabanında nedenini yazıp 2 ile çıktı.
+- Kural paketinin incelemesinden çıkan kararların uygulanması (`m2-e2e-record`, aynı gün, aynı makine; tanı içindir, kayda geçmez):
+  üç düğüm, 15.050 tohumlanmış kullanıcı (50M mesaj), 2.000 üreteç istemcisi + 30 kanarya + 20 yolcu, `load-1k-0`'a 200 msg/s +
+  100 msg/s sohbet, ısınma 20 sn, kararlı 5 dk, `--rehome-spread 10s`, tohum 7: üç öldürme sayıldı, her yuvaya dönüş 17,5–18,0 sn
+  sürdü, yuvaya dönenlerin kapanıştan yeniden bağlanması en geç 143 ms, `/sync`'i en geç 8,0 sn; yuvaya dönüş aralıklarındaki 53 sn'de
+  taşınmayan istemcilerin 1,16M ilk gelişinde yakalama, HTTP ve boşluk doldurma 0; **geçti**. Bu koşunun dosyalarının bozulmuş
+  kopyaları `chaos-verdict` ile: yuvaya dönüş 1'in ortasına taşınmayan bir istemcinin gönderim hatası eklenince **kaldı** (R3);
+  aynı aralığın bir dilimine taşınmayan istemcilerin zaman çizelgesinde üç HTTP doldurma eklenince **kaldı** (R3); yuvaya dönen bir
+  istemcinin yeniden bağlanması 6 sn yapılınca **kaldı** ("rehome 1 generator: 1 reconnects over 5 s"; R6); yuvaya dönen bir
+  istemcinin kurtarma `/sync`'i 500 yapılınca **kaldı** (R6); üretecin olay dosyasına bir yuvaya dönüş görevi istisnası yazılınca
+  **geçersiz** (R2); kanaryaların sohbet hızı %10 düşürülünce **geçti** ve rapor hızı `judged: false` ile yazdı (hız kuralı yalnız
+  üretecin); koşu klasöründen dökümler ve tohumlama raporu silinince rapor sunucu toplamlarını `present: false` ve koşulların
+  tohumlama kısmını yok diye yazdı (R4). R2'nin zaman aşımı ayrımı (kapatılmamış istemci geçersiz, kapanıp dönmeyen kaldı) sürücünün
+  döngüsündedir, dosyadan yeniden değerlendirilemez; bu koşuda zaman aşımı olmadı, ayrım yalnız kodla gösterilmiştir.
