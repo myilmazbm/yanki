@@ -381,7 +381,9 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
         if (!KeepIndexes)
         {
             var clock = Stopwatch.StartNew();
-            await AlterSenderIndexAsync("REBUILD WITH (DATA_COMPRESSION = PAGE, SORT_IN_TEMPDB = ON)", cancellationToken);
+            // The sort runs in the seed database, not in tempdb: at 500M rows the sort is ~15 GB, and tempdb belongs
+            // to the whole instance (it stays grown until the service restarts).
+            await AlterSenderIndexAsync("REBUILD WITH (DATA_COMPRESSION = PAGE, SORT_IN_TEMPDB = OFF)", cancellationToken);
             await output.WriteLineAsync($"index {SenderIndex} rebuilt in {clock.Elapsed.TotalSeconds.ToString("F0", CultureInfo.InvariantCulture)} s");
         }
 
