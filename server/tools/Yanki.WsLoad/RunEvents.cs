@@ -136,6 +136,39 @@ internal static class RunEvents
         WriteTimeline(json, "wireDuplicates", metrics.WireDuplicates);
         WriteTimeline(json, "unmovedTimeline", metrics.UnmovedTimeline);
         json.WriteNumber("rehomeFaults", Interlocked.Read(ref metrics.RehomeFaults));
+        if (metrics.LagTimeline is { } lag)
+        {
+            int used = 0;
+            for (int i = lag.Samples.Length - 1; i >= 0; i--)
+            {
+                if (Interlocked.Read(ref lag.Samples[i]) != 0)
+                {
+                    used = i + 1;
+                    break;
+                }
+            }
+
+            json.WriteStartObject("schedulerLag");
+            json.WriteNumber("bucketMs", ArrivalTimeline.BucketMs);
+            json.WriteNumber("originTicks", lag.Origin);
+            json.WriteNumber("limitMs", lag.LimitMs);
+            json.WriteStartArray("samples");
+            for (int i = 0; i < used; i++)
+            {
+                json.WriteNumberValue(Interlocked.Read(ref lag.Samples[i]));
+            }
+
+            json.WriteEndArray();
+            json.WriteStartArray("over");
+            for (int i = 0; i < used; i++)
+            {
+                json.WriteNumberValue(Interlocked.Read(ref lag.Over[i]));
+            }
+
+            json.WriteEndArray();
+            json.WriteEndObject();
+        }
+
         json.WriteEndObject();
     }
 

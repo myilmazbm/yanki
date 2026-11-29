@@ -254,6 +254,9 @@ internal sealed class EventsFile
     /// <summary>Rehome tasks of the process that ended in an exception (a tool fault, lead decision R2).</summary>
     public long RehomeFaults { get; init; }
 
+    /// <summary>Scheduler lag samples and those over the limit per bucket of intended time (null in older files).</summary>
+    public (long Origin, double LimitMs, long[] Samples, long[] Over)? Lag { get; init; }
+
     public long BucketTicks => Stopwatch.Frequency * BucketMs / 1000;
 
     public static EventsFile Read(string path, string role)
@@ -308,6 +311,11 @@ internal sealed class EventsFile
             WireDuplicates = Series(root.GetProperty("wireDuplicates")),
             UnmovedTimeline = root.TryGetProperty("unmovedTimeline", out JsonElement unmoved) ? Series(unmoved) : null,
             RehomeFaults = root.TryGetProperty("rehomeFaults", out JsonElement faults) ? faults.GetInt64() : 0,
+            Lag = root.TryGetProperty("schedulerLag", out JsonElement lag)
+                ? (lag.GetProperty("originTicks").GetInt64(), lag.GetProperty("limitMs").GetDouble(),
+                    [.. lag.GetProperty("samples").EnumerateArray().Select(static v => v.GetInt64())],
+                    [.. lag.GetProperty("over").EnumerateArray().Select(static v => v.GetInt64())])
+                : null,
         };
     }
 
@@ -663,6 +671,58 @@ internal sealed class IntervalChecks
         }
 
         return result;
+    }
+}
+
+/// <summary>
+/// Where a client process's scheduler lag went over the saturation limit: steady-state samples in buckets that touch
+/// a kill or rehome interval and in the others (reported, not judged: the saturation rule is the run's p99).
+/// </summary>
+internal static class LagSplit
+{
+    public static void Write(Utf8JsonWriter json, EventsFile file, IReadOnlyList<(long From, long To)> intervals)
+    {
+        if (file.Lag is not { } lag)
+        {
+            return;
+        }
+
+        long bucket = file.BucketTicks;
+        long inSamples = 0, inOver = 0, outSamples = 0, outOver = 0;
+        for (int b = 0; b < lag.Samples.Length; b++)
+        {
+            long start = lag.Origin + (b * bucket);
+            long end = start + bucket;
+            if (end <= file.SteadyStart || start >= file.SteadyEnd)
+            {
+                continue;
+            }
+
+            if (intervals.Any(w => start < w.To && end > w.From))
+            {
+                inSamples += lag.Samples[b];
+                inOver += b < lag.Over.Length ? lag.Over[b] : 0;
+            }
+            else
+            {
+                outSamples += lag.Samples[b];
+                outOver += b < lag.Over.Length ? lag.Over[b] : 0;
+            }
+        }
+
+        json.WriteStartObject(file.Role);
+        json.WriteNumber("limitMs", lag.LimitMs);
+        json.WriteStartObject("insideIntervals");
+        json.WriteNumber("samples", inSamples);
+        json.WriteNumber("overLimit", inOver);
+        json.WriteNumber("shareOverLimit", inSamples == 0 ? 0 : Math.Round(inOver / (double)inSamples, 6));
+        json.WriteEndObject();
+        json.WriteStartObject("outsideIntervals");
+        json.WriteNumber("samples", outSamples);
+        json.WriteNumber("overLimit", outOver);
+        json.WriteNumber("shareOverLimit", outSamples == 0 ? 0 : Math.Round(outOver / (double)outSamples, 6));
+        json.WriteEndObject();
+        json.WriteEndObject();
     }
 }
 

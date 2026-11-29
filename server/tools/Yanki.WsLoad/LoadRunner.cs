@@ -12,7 +12,10 @@ namespace Yanki.WsLoad;
 /// </summary>
 internal sealed class LoadRunner(LoadOptions options, TextWriter output)
 {
-    private readonly RunMetrics _metrics = new(options.RunId, TimeSpan.FromMinutes(8) + options.Warmup + options.Duration + options.Settle);
+    private readonly RunMetrics _metrics = new(options.RunId, TimeSpan.FromMinutes(8) + options.Warmup + options.Duration + options.Settle)
+    {
+        LagTimeline = new LagTimeline(Stopwatch.GetTimestamp(), TimeSpan.FromMinutes(8) + options.Warmup + options.Duration + options.Settle, options.Thresholds.MaxSchedulerLagP99Ms),
+    };
     private readonly Transport _transport = new(options.SourceAddresses, options.SourcePorts);
     private VirtualClient[] _clients = [];
     private volatile string _phase = "ramp";
@@ -436,7 +439,9 @@ internal sealed class TrafficSchedule(LoadOptions options, RunContext context, V
         bool steady = metrics.InSteady(intended);
         if (steady)
         {
-            metrics.SchedulerLag.RecordTicks(Stopwatch.GetTimestamp() - intended);
+            long lag = Stopwatch.GetTimestamp() - intended;
+            metrics.SchedulerLag.RecordTicks(lag);
+            metrics.LagTimeline?.Add(intended, lag);
             Interlocked.Increment(ref metrics.HttpScheduled);
         }
 

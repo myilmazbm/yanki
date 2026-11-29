@@ -944,7 +944,9 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             {
                 if (item.Intended != 0 && metrics.InSteady(item.Intended))
                 {
-                    metrics.SchedulerLag.RecordTicks(Stopwatch.GetTimestamp() - item.Intended);
+                    long lag = Stopwatch.GetTimestamp() - item.Intended;
+                    metrics.SchedulerLag.RecordTicks(lag);
+                    metrics.LagTimeline?.Add(item.Intended, lag);
                     Interlocked.Increment(ref metrics.Streams[(int)item.Stream!.Value].Sent);
                 }
 

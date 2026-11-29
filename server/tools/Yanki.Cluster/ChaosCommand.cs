@@ -1059,6 +1059,14 @@ internal static class ChaosCommand
                 json.WriteEndObject();
                 json.WriteEndObject();
                 json.WriteNumber("strayDrops", strayDrops);
+                json.WriteStartObject("schedulerLagByInterval");
+                json.WriteString("note", "reported, not judged: the share of steady-state sends whose scheduler lag was over the saturation limit, in 100 ms buckets touching a kill or rehome interval and in the others (p99 within the limit = share at most 1 %)");
+                foreach (EventsFile events in files)
+                {
+                    LagSplit.Write(json, events, [.. intervals.Select(static i => (i.From, i.To))]);
+                }
+
+                json.WriteEndObject();
 
                 if (auditRoot is { } root)
                 {

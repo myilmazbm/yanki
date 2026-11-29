@@ -83,6 +83,12 @@ internal sealed class RunMetrics
     /// <summary>Scheduler lag of every WebSocket send and HTTP request intended in the steady window.</summary>
     public Histogram SchedulerLag { get; } = new();
 
+    /// <summary>
+    /// The scheduler lag samples by intended time per 100 ms, with those above the saturation limit (events file: the
+    /// chaos report shows where in the run the generator lagged; reported, not judged). Null until the runner sets it.
+    /// </summary>
+    public LagTimeline? LagTimeline { get; set; }
+
     /// <summary>Deliveries of this run's steady-state messages by path (first arrivals per recipient).</summary>
     public Histogram[] DeliveryByPath { get; } = Enumerable.Range(0, DeliveryPaths.Count).Select(_ => new Histogram()).ToArray();
 
@@ -168,6 +174,31 @@ internal sealed class RunMetrics
         StartedUtc + TimeSpan.FromSeconds((ticks - StartedTicks) / (double)Stopwatch.Frequency);
 
     public void CountError(string code) => ErrorCodes.AddOrUpdate(code, 1, static (_, n) => n + 1);
+}
+
+/// <summary>Scheduler lag samples and those above a limit, per 100 ms bucket of the intended time. Lock-free.</summary>
+internal sealed class LagTimeline(long origin, TimeSpan span, double limitMs)
+{
+    private readonly long _bucketTicks = Stopwatch.Frequency * ArrivalTimeline.BucketMs / 1000;
+    private readonly long _limitTicks = (long)(limitMs * Stopwatch.Frequency / 1000);
+
+    public long Origin { get; } = origin;
+
+    public double LimitMs { get; } = limitMs;
+
+    public long[] Samples { get; } = new long[Math.Max(1, (int)Math.Ceiling(span.TotalMilliseconds / ArrivalTimeline.BucketMs))];
+
+    public long[] Over { get; } = new long[Math.Max(1, (int)Math.Ceiling(span.TotalMilliseconds / ArrivalTimeline.BucketMs))];
+
+    public void Add(long intended, long lagTicks)
+    {
+        long index = Math.Clamp((intended - Origin) / _bucketTicks, 0, Samples.Length - 1);
+        Interlocked.Increment(ref Samples[index]);
+        if (lagTicks > _limitTicks)
+        {
+            Interlocked.Increment(ref Over[index]);
+        }
+    }
 }
 
 /// <summary>
