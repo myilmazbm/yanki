@@ -1,17 +1,23 @@
 /**
- * Local persistence contract.
+ * Local persistence contract, version 1 (docs/client-core.md "Depolama sözleşmesi v1").
  *
- * DRAFT. These contracts (and `MemoryStorage`, together with the `Platform` contracts in
- * `platform/Platform.ts`) are a first sketch, to be finalised by the M2 sync engine, which
- * needs an atomic "apply a page of events and advance the cursor" operation that this shape
- * does not offer yet. No platform adapters (web IndexedDB, Tauri SQLite, React Native SQLite)
- * exist yet. What is settled: `@yanki/core` never reaches for a concrete store itself.
+ * The sync engine is the only writer. Every state change it makes reaches the store as ONE
+ * {@link WriteBatch} through {@link Storage.write}, which an adapter applies atomically: either
+ * every operation of the batch is durable or none is. That is what lets the engine apply a page
+ * of events, advance the watermarks, record the holes and delete the outbox entries an `Ack`
+ * resolved, all in one step, so a crash at any instant leaves a consistent store behind
+ * (docs/m2-plan.md T11).
  *
- * All `seq` values are the server's per-conversation `int64` sequence and are modelled as
- * `bigint` so they never lose precision.
+ * Adapters are deliberately dumb: no merge rule lives here. The engine reads, decides (rev rule,
+ * watermark rule) and writes the result. Adapters: `MemoryStorage` (reference, tests), the
+ * IndexedDB adapter in `@yanki/storage-idb`. The conformance suite every adapter must pass is
+ * `@yanki/core/storage-conformance`.
+ *
+ * Every `int64` of the protocol (`seq`, `rev`, the read cursor, the member set version) is a
+ * `bigint`, so no value ever loses precision. Times are epoch milliseconds.
  */
 
-/** Simple string key/value area: device id, session hints, feature flags, cursors. */
+/** Simple string key/value area (session, device id, flags). Each call is atomic on its own. */
 export interface KvStore {
   get(key: string): Promise<string | undefined>;
   set(key: string, value: string): Promise<void>;
@@ -20,110 +26,179 @@ export interface KvStore {
   keys(prefix?: string): Promise<string[]>;
 }
 
-/** Delivery state of a message as far as this device is concerned. */
-export type MessageState = 'pending' | 'sent' | 'failed';
+/** `dm`, `group` or `channel` (docs/protocol.md "HTTP API (M2)"). */
+export type ConversationType = 'dm' | 'group' | 'channel';
 
-/** A conversation as cached locally. */
-export interface StoredConversation {
-  id: string;
-  title: string;
-  /** Highest `seq` the client has applied. Feeds `Hello.since`. */
-  lastSeq: bigint;
-  /** Epoch millis of the last activity, used for list ordering. */
-  lastActivityAt: number;
-  unreadCount: number;
-  archived: boolean;
+/** The caller's role in a conversation. */
+export type ConversationRole = 'member' | 'admin' | 'owner';
+
+/** An inclusive range `from ≤ value ≤ to` of `seq` or `rev` values. */
+export interface ValueSpan {
+  from: bigint;
+  to: bigint;
 }
 
-/** A message as cached locally. */
+/**
+ * A conversation as this device knows it: the server's view (from `GET /api/v1/sync`, merged
+ * with the live hints) and the client's own cursors (docs/protocol.md "İstemcinin imleçleri:
+ * bitişik su işareti").
+ */
+export interface StoredConversation {
+  id: string;
+  /**
+   * `false` for a stub: an event arrived for a conversation no `/sync` has listed yet. A stub
+   * records what was applied, but its watermarks claim nothing until the next `/sync`
+   * initialises them.
+   */
+  synced: boolean;
+  /** Absent on a stub. */
+  type?: ConversationType;
+  /** Absent on a stub. */
+  role?: ConversationRole;
+  /** Group or channel title; absent for a DM or an untitled group. */
+  title?: string;
+  /** The other member of a DM. */
+  dmPeerId?: string;
+
+  /** Highest `seq` the client knows exists (from `/sync` or an event). */
+  lastSeq: bigint;
+  /** Highest `rev` the client knows exists. */
+  lastRev: bigint;
+  /** The caller's read cursor; the highest value wins. Unread = `lastSeq − lastReadSeq`. */
+  lastReadSeq: bigint;
+  /** The caller's visibility boundary (K7): no `seq` below it is ever visible. */
+  visibleFromSeq: bigint;
+  /** Version of the member set as last seen. */
+  membersRev: bigint;
+  /** Server time of the newest message, when known. */
+  lastMessageAt?: number;
+
+  /** `H`: the history frontier. `seq ≤ H` is history, never a hole. */
+  historyFrontier: bigint;
+  /** `W`: every visible `seq` with `H < seq ≤ W` has been applied. */
+  seqWatermark: bigint;
+  /** `Wr`: every change with `rev ≤ Wr` has been applied to the messages this device holds. */
+  revWatermark: bigint;
+  /**
+   * Applied `seq` values above `W`, as sorted, disjoint, non-adjacent spans whose first one
+   * starts above `W + 1`. The holes are the gaps between `W` and these spans.
+   */
+  seqApplied: ValueSpan[];
+  /** The same for `rev` above `Wr`. */
+  revApplied: ValueSpan[];
+  /** Local time the newest message of this conversation was received; orders `Hello.since`. */
+  lastReceivedAt?: number;
+  /** A membership hint arrived whose `membersRev` is newer than the member list last read. */
+  membersStale: boolean;
+}
+
+/** A message in its current state (the stored form of `yanki.v1.ChatMessage`). */
 export interface StoredMessage {
   id: string;
   conversationId: string;
+  /** Gapless per conversation, never changes. `(conversationId, seq)` is unique. */
   seq: bigint;
-  authorId: string;
-  /** Epoch millis. */
-  sentAt: number;
+  /** Rev of the latest change applied; `0n` when never changed. The highest rev wins. */
+  rev: bigint;
+  senderId: string;
+  clientMsgId: string;
+  /** Empty once deleted. */
   body: string;
-  /** Idempotency key of the local send that produced it, when this device sent it. */
-  clientMsgId?: string;
-  state: MessageState;
+  /** JSON object text; empty when none or once deleted. */
+  metadata: string;
+  /** Server creation time; `0` when the source did not carry it. */
+  createdAt: number;
+  /** Set once the message is deleted (K5). */
+  deletedAt?: number;
 }
 
-/** Inclusive `seq` window used for history queries. */
-export interface SeqRange {
-  fromSeq: bigint;
-  toSeq: bigint;
-  /** Maximum number of rows to return, newest first. */
-  limit?: number;
-}
+/** Delivery state of an outbox entry. */
+export type OutboxState = 'pending' | 'failed';
 
-/** A send that has not been acknowledged yet. Survives restarts: this is why messages are never lost. */
+/**
+ * A send that has not been acknowledged yet. Survives restarts: the entry is deleted only in
+ * the same write that applies the `Ack`'s result (docs/protocol.md "Outbox kuralları").
+ */
 export interface OutboxEntry {
-  /** Idempotency key sent to the server; retries reuse it. */
+  /** Idempotency key; generated once, reused by every attempt. */
   clientMsgId: string;
   conversationId: string;
   body: string;
-  /** Epoch millis when the user pressed send. */
+  /** JSON object text or empty. */
+  metadata: string;
+  /** Local time the user pressed send. */
   createdAt: number;
-  attempts: number;
-  lastError?: string;
+  /** Send order across the whole outbox; unique and increasing. */
+  order: number;
+  /** `failed` after a permanent error; the user may retry or discard it. */
+  state: OutboxState;
+  /** `yanki.v1.ErrorCode` name of the permanent error, when `failed`. */
+  error?: string;
 }
 
-/** An unsent composer draft. */
-export interface Draft {
-  conversationId: string;
-  text: string;
-  updatedAt: number;
+/**
+ * One atomic write. Operations are applied in this order: `deleteConversations`,
+ * `putConversations`, `putMessages`, `deleteOutbox`, `putOutbox`. A batch that would violate a
+ * constraint (two messages with the same `(conversationId, seq)` but different ids) is rejected
+ * as a whole and changes nothing.
+ */
+export interface WriteBatch {
+  /** Removes the conversations and every message of theirs. Unknown ids are ignored. */
+  deleteConversations?: readonly string[];
+  /** Inserts or replaces by `id`. */
+  putConversations?: readonly StoredConversation[];
+  /** Inserts or replaces by `id`. */
+  putMessages?: readonly StoredMessage[];
+  /** Removes by `clientMsgId`. Unknown ids are ignored. */
+  deleteOutbox?: readonly string[];
+  /** Inserts or replaces by `clientMsgId`. */
+  putOutbox?: readonly OutboxEntry[];
 }
 
-/** Conversation list persistence. */
-export interface ConversationStore {
-  get(id: string): Promise<StoredConversation | undefined>;
-  list(): Promise<StoredConversation[]>;
-  upsert(conversation: StoredConversation): Promise<void>;
-  delete(id: string): Promise<void>;
-  /** `conversationId → lastSeq` for the `Hello.since` cursor. */
-  sinceCursor(limit?: number): Promise<Record<string, bigint>>;
+/**
+ * A message window query. Results are always `seq` ascending.
+ *
+ * - `afterSeq`: the oldest `limit` messages with `seq > afterSeq`;
+ * - `beforeSeq`: the newest `limit` messages with `seq < beforeSeq`;
+ * - neither: the newest `limit` messages.
+ *
+ * Passing both is a caller error; adapters may reject it.
+ */
+export interface MessageQuery {
+  afterSeq?: bigint;
+  beforeSeq?: bigint;
+  limit: number;
 }
 
-/** Message history persistence. */
-export interface MessageStore {
-  get(id: string): Promise<StoredMessage | undefined>;
-  /** Messages of `conversationId` inside `range`, ascending by `seq`. */
-  list(conversationId: string, range: SeqRange): Promise<StoredMessage[]>;
-  upsert(message: StoredMessage): Promise<void>;
-  delete(id: string): Promise<void>;
-  /** Highest applied `seq`, or `undefined` when the conversation is empty locally. */
-  maxSeq(conversationId: string): Promise<bigint | undefined>;
-}
-
-/** Durable send queue. */
-export interface OutboxStore {
-  enqueue(entry: OutboxEntry): Promise<void>;
-  /** Oldest-first, so sends keep their order. */
-  list(limit?: number): Promise<OutboxEntry[]>;
-  update(clientMsgId: string, patch: Partial<Omit<OutboxEntry, 'clientMsgId'>>): Promise<void>;
-  remove(clientMsgId: string): Promise<void>;
-}
-
-/** Composer drafts. */
-export interface DraftStore {
-  get(conversationId: string): Promise<Draft | undefined>;
-  set(draft: Draft): Promise<void>;
-  delete(conversationId: string): Promise<void>;
-  list(): Promise<Draft[]>;
-}
-
-/** Everything a Yanki client persists locally. */
+/**
+ * Everything a Yanki client persists locally.
+ *
+ * Guarantees every adapter gives (checked by the conformance suite):
+ * - {@link Storage.write} is atomic and durable once its promise resolves; a rejected write
+ *   changed nothing.
+ * - Writes take effect in call order, also when the caller does not await between them.
+ * - A read issued after a write resolved sees it.
+ * - Values are copied in and out: mutating an argument or a result never changes the store.
+ * - `bigint` values round-trip exactly (the full `int64` range); absent optional fields stay
+ *   absent.
+ */
 export interface Storage {
   readonly kv: KvStore;
-  readonly conversations: ConversationStore;
-  readonly messages: MessageStore;
-  readonly outbox: OutboxStore;
-  readonly drafts: DraftStore;
-  /** Open/migrate the underlying store. Safe to call more than once. */
+  /** Open or migrate the underlying store. Safe to call more than once. */
   open(): Promise<void>;
   close(): Promise<void>;
-  /** Drop every local row (sign-out). */
+  /** Drop every local row, the key/value area included (sign-out, another user). */
   clear(): Promise<void>;
+
+  /** Apply one batch atomically. */
+  write(batch: WriteBatch): Promise<void>;
+
+  getConversation(id: string): Promise<StoredConversation | undefined>;
+  /** Every conversation, in arbitrary order. */
+  listConversations(): Promise<StoredConversation[]>;
+  /** The messages with these ids, in the same order; `undefined` where none is stored. */
+  getMessages(ids: readonly string[]): Promise<(StoredMessage | undefined)[]>;
+  listMessages(conversationId: string, query: MessageQuery): Promise<StoredMessage[]>;
+  /** Every outbox entry, `order` ascending. */
+  listOutbox(): Promise<OutboxEntry[]>;
 }

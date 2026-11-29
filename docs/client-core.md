@@ -232,13 +232,35 @@ aynı anahtara düşerler.
 `platform/Platform.ts` bunları tek bir arayüzde toplar (`info`, `deviceId`, `storage`, `timers`,
 `logger`, `createWebSocket`, isteğe bağlı `network` ve `notifications`).
 
-`storage/Storage.ts` kalıcılık yüzeyini tanımlar: `kv`, `conversations`, `messages(convId,
-seqRange)`, `outbox`, `drafts`. Tüm `seq` değerleri `bigint`'tir — hassasiyet kaybı yok.
+### Depolama sözleşmesi v1
 
-> **Taslak.** `Storage` ve `Platform` sözleşmeleri ile `MemoryStorage` (taslak referans
-> uygulama) M2 senkronizasyon motoruyla kesinleşecektir; motorun "bir olay sayfasını uygula ve
-> imleci ilerlet" işlemini **atomik** yapabilmesi gerekir, bugünkü şekil bunu sunmaz. Henüz hiçbir
-> platform adaptörü (IndexedDB, SQLite) yoktur; yukarıdaki tablo plandır.
+`storage/Storage.ts` kalıcılık sözleşmesidir (M2'de kesinleşti, T11). Tek yazan sync motorudur ve
+her durum değişikliği **tek** `write(batch)` çağrısıyla gelir: olayları uygula, su işaretlerini ve
+delikleri güncelle, outbox kaydını sil — hepsi ya kalıcıdır ya hiçbiri. Bağdaştırıcı kural bilmez
+(rev kuralı, su işareti kuralı motordadır); yalnız şunları garanti eder:
+
+- `write` atomiktir; reddedilen yazım hiçbir şeyi değiştirmemiştir. Partideki işlemler şu sırayla
+  uygulanır: `deleteConversations` (mesajlarıyla birlikte), `putConversations`, `putMessages`,
+  `deleteOutbox`, `putOutbox`.
+- `(conversationId, seq)` tekildir; aynı yere başka kimlikli mesaj koyan parti bütünüyle reddedilir.
+- Yazımlar çağrı sırasıyla etkili olur (araya `await` girmese de); çözülmüş bir yazımı sonraki okuma görür.
+- Değerler kopyalanarak girer ve çıkar; `bigint` değerler `int64` aralığının tamamında tam döner,
+  olmayan isteğe bağlı alanlar olmayan kalır.
+
+Okumalar: `getConversation`, `listConversations`, `getMessages(ids)`, `listMessages(c, {afterSeq |
+beforeSeq, limit})` (sonuç her zaman `seq` artan) ve `listOutbox()` (`order` artan). `kv` alanı
+(oturum, cihaz kimliği) partinin dışındadır; her çağrısı kendi başına atomiktir.
+
+Konuşma satırı sunucunun görünümünü (`lastSeq`, `lastRev`, `lastReadSeq`, `visibleFromSeq`,
+`membersRev`) ve istemcinin imleçlerini taşır: `historyFrontier` (H), `seqWatermark` (W),
+`revWatermark` (Wr) ve su işaretinin üstünde uygulanmış değerler (`seqApplied`, `revApplied`:
+sıralı, ayrık aralıklar; delikler aralarındaki boşluklardır). `synced: false` bir taslaktır:
+`/sync` onu henüz listelememişken bir olay gelmiştir; imleçleri bir sonraki `/sync`'e kadar bir şey
+iddia etmez.
+
+Uygunluk paketi `@yanki/core/storage-conformance`'tır (`runStorageConformance({ describe, it },
+ad, { create, reopen?, dispose? })`); çerçeveden bağımsızdır, her bağdaştırıcı kendi testinde
+koşar. `MemoryStorage` başvuru uygulamasıdır; IndexedDB bağdaştırıcısı `@yanki/storage-idb`'dedir.
 
 ## Test rehberi
 

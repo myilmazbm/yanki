@@ -82,18 +82,17 @@ export type { Logger, LogFields } from './logger.js';
 // Persistence and host contracts
 export { MemoryStorage } from './storage/MemoryStorage.js';
 export type {
-  ConversationStore,
-  Draft,
-  DraftStore,
+  ConversationRole,
+  ConversationType,
   KvStore,
-  MessageState,
-  MessageStore,
+  MessageQuery,
   OutboxEntry,
-  OutboxStore,
-  SeqRange,
+  OutboxState,
   Storage,
   StoredConversation,
   StoredMessage,
+  ValueSpan,
+  WriteBatch,
 } from './storage/Storage.js';
 export type {
   LocalNotification,
