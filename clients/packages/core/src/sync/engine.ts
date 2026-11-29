@@ -277,6 +277,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     sinceRev: new Map(),
   };
   private readonly replaying = new Set<string>();
+  /** This connection's `ReplayComplete` has been received (queued, maybe not yet applied). */
+  private replayCompleteSeen = false;
   private readonly replayGateTimer: OneShotTimer;
   private connected = false;
   private opens = 0;
@@ -428,6 +430,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     this.opens += 1;
     this.connectionResume = this.lastResume ?? { since: new Map(), sinceRev: new Map() };
     this.lastResume = null;
+    this.replayCompleteSeen = false;
     this.replaying.clear();
     for (const id of this.connectionResume.since.keys()) this.replaying.add(id);
     for (const id of this.connectionResume.sinceRev.keys()) this.replaying.add(id);
@@ -454,6 +457,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   /**
    * Make the store this user's. Returns true when it held another user's rows and was cleared.
+   *
+   * Clear first, record the new owner afterwards: a crash in between leaves the old owner
+   * recorded, so the next start clears again, and no instant exists at which the new owner is
+   * recorded over the old user's rows. `clear()` leaves the key/value area (the session, the
+   * device id, this owner key) alone.
    */
   private async claimStore(userId: string): Promise<boolean> {
     const owner = await this.storage.kv.get(OWNER_KEY);
@@ -495,12 +503,29 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       case 'readUpdated':
       case 'membershipChanged':
       case 'replayComplete':
+        if (body.case === 'replayComplete') this.replayCompleteSeen = true;
         this.tasks.push({ kind: 'frame', frame, at: this.timers.now() });
         this.kick();
         return;
       case 'resyncRequired': {
         const ids = body.value.conversationIds.map((id) => id.toLowerCase());
         const full = body.value.full || ids.length === 0;
+        // docs/protocol.md "İstemcinin imleçleri": the server dropped frames of these
+        // conversations from this connection's queue, so the coming `ReplayComplete` does not
+        // cover what reached the client. Its cursors for them must not raise the watermarks; the
+        // client fills from its own watermarks. Frames arrive in order, so the `ReplayComplete`
+        // is still ahead in the task queue whenever this one precedes it on the wire.
+        if (!this.replayCompleteSeen) {
+          if (full) {
+            this.connectionResume.since.clear();
+            this.connectionResume.sinceRev.clear();
+          } else {
+            for (const id of ids) {
+              this.connectionResume.since.delete(id);
+              this.connectionResume.sinceRev.delete(id);
+            }
+          }
+        }
         if (full) this.endReplay();
         else for (const id of ids) this.replaying.delete(id);
         this.requestSync(this.random() * this.tuning.resyncJitterMs, full ? 'full' : ids);

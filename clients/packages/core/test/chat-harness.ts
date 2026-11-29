@@ -22,7 +22,8 @@ import { seededRandom } from './helpers.js';
 export interface ChatHarness {
   server: FakeChatServer;
   clock: FakeClock;
-  storage: MemoryStorage;
+  /** The store of the current client process. */
+  readonly storage: Storage;
   userId: string;
   readonly client: ChatClient;
   /** Start the current client and wait until it is open. */
@@ -42,6 +43,12 @@ export interface ChatHarnessOptions {
   tuning?: Partial<SyncTuning>;
   /** Users besides the client's own; created on the server. */
   others?: string[];
+  /**
+   * The store a client process opens, called once per process (start and every crash). It must
+   * return a view of one underlying store, which holds exactly what was committed. Default: one
+   * shared `MemoryStorage`.
+   */
+  openStorage?: () => Storage;
 }
 
 class DeadProcess extends Error {}
@@ -51,6 +58,7 @@ function killable(
   clock: FakeClock,
   storage: Storage,
   server: FakeChatServer,
+  inflight: { count: number },
 ): {
   timers: TimerHost;
   storage: Storage;
@@ -59,8 +67,13 @@ function killable(
   kill: () => void;
 } {
   let dead = false;
-  const guard = <T>(run: () => Promise<T>): Promise<T> =>
-    dead ? Promise.reject(new DeadProcess('process is dead')) : run();
+  const guard = <T>(run: () => Promise<T>): Promise<T> => {
+    if (dead) return Promise.reject(new DeadProcess('process is dead'));
+    inflight.count += 1;
+    return run().finally(() => {
+      inflight.count -= 1;
+    });
+  };
   const never = <T>(): Promise<T> =>
     new Promise<T>(() => {
       /* a dead process never sees the answer */
@@ -106,13 +119,18 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
   const random = seededRandom(options.seed ?? 0x5eed);
   const server = startFakeChatServer({ random, chaos: options.chaos ?? {} });
   const clock = createFakeClock();
-  const storage = new MemoryStorage();
+  const memory = new MemoryStorage();
+  const openStorage = options.openStorage ?? ((): Storage => memory);
+  let storage: Storage = memory;
+  /** Storage calls not yet settled; an asynchronous store needs event-loop turns to finish. */
+  const inflight = { count: 0 };
   const userId = server.addUser('client');
   let kill: () => void = () => undefined;
   let client: ChatClient;
 
   const make = (): ChatClient => {
-    const seams = killable(clock, storage, server);
+    storage = openStorage();
+    const seams = killable(clock, storage, server, inflight);
     kill = seams.kill;
     return createChatClient({
       endpoints: ['ws://n1.corp.example/ws', 'ws://n2.corp.example/ws'],
@@ -130,11 +148,31 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
   };
   client = make();
 
-  const settle = async (rounds = 6): Promise<void> => {
-    for (let i = 0; i < rounds; i += 1) await flush();
+  // Virtual time must not run ahead of storage I/O: a real store finishes a write long before a
+  // second passes, an asynchronous fake one (IndexedDB) needs many event-loop turns for it.
+  const drainStorage = async (): Promise<void> => {
+    for (let i = 0; inflight.count > 0; i += 1) {
+      if (i > 100_000) throw new Error('storage calls never settled');
+      await flush();
+    }
   };
+  const settle = async (rounds = 6): Promise<void> => {
+    for (let i = 0; i < rounds; i += 1) {
+      await flush();
+      await drainStorage();
+    }
+  };
+  /** Advance deadline by deadline, letting storage settle after each. */
   const advance = async (ms: number): Promise<void> => {
-    await clock.advanceAsync(ms);
+    const target = clock.now() + Math.max(0, ms);
+    for (let steps = 0; ; steps += 1) {
+      if (steps > 100_000) throw new Error('a timer keeps re-arming itself');
+      const next = clock.armedDeadlines()[0];
+      if (next === undefined || next > target) break;
+      await clock.advanceAsync(Math.max(0, next - clock.now()));
+      await settle(2);
+    }
+    await clock.advanceAsync(Math.max(0, target - clock.now()));
     await settle();
   };
   const waitOpen = async (): Promise<void> => {
@@ -147,7 +185,9 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
   return {
     server,
     clock,
-    storage,
+    get storage() {
+      return storage;
+    },
     userId,
     get client() {
       return client;

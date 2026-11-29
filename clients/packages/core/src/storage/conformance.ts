@@ -462,8 +462,8 @@ export function runStorageConformance(
       assert((await storage.kv.get('flag')) === undefined, 'kv delete');
     });
 
-    test('clear drops everything', async (storage) => {
-      await storage.kv.set('k', 'v');
+    test('clear drops the rows and keeps the key/value area', async (storage) => {
+      await storage.kv.set('session', 'v');
       await storage.write({
         putConversations: [conformanceConversation('c1')],
         putMessages: [conformanceMessage('m1', 'c1', 1n)],
@@ -475,9 +475,26 @@ export function runStorageConformance(
         { conversations: [], messages: [], outbox: [] },
         'after clear',
       );
-      assertEqual(await storage.kv.keys(), [], 'kv after clear');
+      assertEqual(await storage.getMessages(['m1']), [undefined], 'message by id after clear');
+      assert((await storage.kv.get('session')) === 'v', 'kv after clear');
       // Seq slots of cleared messages are free.
       await storage.write({ putMessages: [conformanceMessage('m2', 'c1', 1n)] });
+    });
+
+    test('clear takes effect in call order with writes', async (storage) => {
+      const before = storage.write({
+        putConversations: [conformanceConversation('c1')],
+        putOutbox: [conformanceOutboxEntry('o1', 1)],
+      });
+      const cleared = storage.clear();
+      const after = storage.write({ putConversations: [conformanceConversation('c2')] });
+      await Promise.all([before, cleared, after]);
+      assertEqual(
+        (await storage.listConversations()).map((c) => c.id),
+        ['c2'],
+        'conversations after write, clear, write',
+      );
+      assertEqual(await storage.listOutbox(), [], 'outbox after write, clear, write');
     });
 
     if (options.reopen !== undefined) {

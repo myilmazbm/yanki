@@ -51,7 +51,6 @@ export class MemoryStorage implements Storage {
   }
 
   clear(): Promise<void> {
-    this.kvData.clear();
     this.conversationData.clear();
     this.messageData.clear();
     this.seqIndex.clear();
