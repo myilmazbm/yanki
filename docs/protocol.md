@@ -655,16 +655,30 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   "`cluster_nodes`'ta canlı ama erişilemeyen peer" sunucu tarafı yakalamayı (T3 i) tetikler. `NodeBye` ile biten bağlantı
   tetiklemez. Kontrolsüz kopmadan sonra yeniden kurulma, `NodeHello.lastLinkSeq` ne olursa olsun **her zaman** yakalamayı
   tetikler; `lastLinkSeq` yalnız tanı içindir (loglanır), kayıp kararı ona dayanmaz.
-- **Yakalama penceresinin alt sınırı** (her tetikleyicide aynı): alıcı düğümün o peer'den son çerçeveyi aldığı an (alıcının
-  kendi saati), eksi pay. "Son çerçeve", o enkarnasyondan sırası bozulmadan (`link_seq` = önceki + 1) alınan son numaralı
-  çerçevedir (boşlukta, boşluğu açığa çıkaran çerçeve değil, ondan önceki bitişik son çerçeve); efemer ve denetim çerçeveleri
-  (Heartbeat dahil) sınırı ilerletmez. Kopma anı ya da gönderenin saati kullanılmaz: alıcının en son neyi aldığını
-  yalnız alıcı bilir.
+- **Yakalama penceresinin alt sınırı, bağlantı tetikleyicilerinde** (kontrolsüz kopma, `link_seq` boşluğu, yeniden kurulma):
+  o bağlantıda peer'den sırası bozulmadan (`link_seq` = önceki + 1) alınan son `Publish`'in `event_id`'sindeki zaman, eksi
+  pay. `event_id` bir UUIDv7'dir; onu üreten düğümün, kimliğin üretildiği andaki saatini taşır. Kaybolan çerçevelerin
+  kimlikleri de aynı düğümün saatinden olduğu için sınır iki düğüm arasındaki saat kaymasına ve çerçevelerin peer kuyruğunda
+  ne kadar beklediğine bağlı değildir. Boşlukta "son `Publish`", boşluğu açığa çıkaran çerçeve değil, ondan önceki bitişik
+  son `Publish`'tir; `NodePresence`, efemer ve denetim çerçeveleri (Heartbeat dahil) sınırı ilerletmez. Yeniden kurulmada
+  sınır, kopan bağlantının sınırıdır (kopmada hesaplanan değer). Bağlantı kurulduğundan beri o bağlantıda hiç `Publish`
+  alınmadıysa sınır, alıcının o bağlantıyı kurduğu an (alıcının kendi saati) eksi (pay + izin verilen saat kayması)'dır.
+- **Pay** (`Yanki:Cluster:CatchUpMarginMs`), bir kimliğin üretilmesiyle o kimliği taşıyan olayın yayınlanması arasındaki en
+  uzun süreden (kilit ve havuz beklemesi dahil yazma transaction'ı) büyük olmalıdır: kimliği daha eski olup daha sonra
+  yayınlanan bir olay da böylece pencerede kalır. Aşağıdaki periyodik koşunun sınırı alıcının saatine dayandığından pay, bu süre
+  ile izin verilen saat kaymasının (`Yanki:Cluster:MaxClockSkewMs`) toplamından da büyük olmalıdır. Başlangıç doğrulaması yalnız
+  payın izin verilen kaymadan büyük olduğunu denetler; yazma süresini yapılandırmadan göremez, onu işletmen pay seçerken gözetir.
+- **Pencerenin üst sınırı yoktur**: okuma sona kadar gider (okuma sırasında commit edilmiş en yeni mesaja kadar).
+- **Periyodik yakalama** (`cluster_nodes`'ta canlı ama erişilemeyen peer, T3 i): her koşu, bir önceki koşunun üst sınırı eksi
+  paydan başlar. Bir koşunun üst sınırı, alıcının o koşuyu tetiklediği andır (alıcının saati; okuma o andan sonra başlar ve sona
+  kadar gider). İlk periyodik koşunun "önceki koşusu", bağlantının kopmasıyla tetiklenen koşudur; peer'e hiç ulaşılamadıysa
+  ilk koşu, alıcının ona ilk kez ulaşmayı denediği an eksi paydan başlar.
 - Peer başına gönderim kuyruğu sınırlıdır: yavaş peer göndereni bekletmez; kuyruk taşarsa bağlantı düşürülür (T3 i işler). Efemer
   çerçeveler dolulukta önce düşer.
-- `Heartbeat`/`HeartbeatAck` saat kaymasını ölçer; yakalama penceresinin payı ölçülen kaymadan büyük tutulur (T3 i).
-- Kimlik taşıma katmanındandır (Sahip kararı bekliyor: K4; geçici yanıt karşılıklı TLS, yerel yapılandırmadaki parmak izi ya da
-  özne izin listesi). Mesh TLS'siz çalışmaz; kimliği doğrulanmamış peer'den hiçbir çerçeve kabul edilmez.
+- `Heartbeat`/`HeartbeatAck` saat kaymasını ölçer. Ölçülen kayma izin verilen kaymayı aşarsa alıcının saatine dayanan
+  sınırlarda (bağlantı kuruluş anı, periyodik koşu) kullanılan pay ölçülen kayma kadar büyütülür ve olay hata olarak kaydedilir
+  (T3 i). `event_id`'ye dayanan sınır kaymadan etkilenmez.
+- Kimlik taşıma katmanındandır (K4: karşılıklı TLS, yerel yapılandırmadaki parmak izi ya da özne izin listesi). Mesh TLS'siz çalışmaz; kimliği doğrulanmamış peer'den hiçbir çerçeve kabul edilmez.
 
 ## Altın fixture biçimi (v1)
 

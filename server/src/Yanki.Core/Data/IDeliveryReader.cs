@@ -25,13 +25,14 @@ public interface IDeliveryReader
     Task<ForwardPage?> ReadForwardAsync(Guid conversationId, long afterSeq, long? throughSeq, int limit, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Messages of every conversation written in a time window (T3 i): the time component of the
-    /// time-ordered message id (the writing node's clock, T13) lies in <c>[fromUtc, toUtc]</c>. Ordered by
-    /// the stored id (time order), current state, each with its conversation's <c>members_rev</c> from the
-    /// same statement. Paged by <paramref name="afterId"/> (exclusive; null for the first page). Uses the
-    /// time-ordered unique index on the id; never scans <c>messages</c>.
+    /// Messages of every conversation written since a time (T3 i): the time component of the time-ordered
+    /// message id (the writing node's clock, T13) is at or after <paramref name="fromUtc"/>. The window has
+    /// no upper bound (docs/protocol.md "Mesh (M2)"): the pages run to the newest committed message. Ordered
+    /// by the stored id (time order), current state, each with its conversation's <c>members_rev</c> from
+    /// the same statement. Paged by <paramref name="afterId"/> (exclusive; null for the first page). Uses
+    /// the time-ordered unique index on the id; never scans <c>messages</c>.
     /// </summary>
-    Task<RecentPage> ReadRecentAsync(DateTime fromUtc, DateTime toUtc, Guid? afterId, int limit, CancellationToken cancellationToken);
+    Task<RecentPage> ReadRecentAsync(DateTime fromUtc, Guid? afterId, int limit, CancellationToken cancellationToken);
 
     /// <summary>
     /// The resume replay read for one user, for any number of conversations, in one round trip (T8). Each
@@ -54,7 +55,7 @@ public sealed record RecentMessage(ChatMessageRecord Message, long MembersRev);
 
 /// <summary>Result of <see cref="IDeliveryReader.ReadRecentAsync"/>.</summary>
 /// <param name="Messages">In stored-id (time) order.</param>
-/// <param name="NextAfterId">The id to pass as <c>afterId</c> for the next page; null when the window is exhausted.</param>
+/// <param name="NextAfterId">The id to pass as <c>afterId</c> for the next page; null when no committed message was left above the page when it was read.</param>
 public sealed record RecentPage(IReadOnlyList<RecentMessage> Messages, Guid? NextAfterId);
 
 /// <summary>

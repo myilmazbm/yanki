@@ -43,9 +43,9 @@ public sealed class ClusterOptions
     public int MeshPort { get; set; } = DefaultMeshPort;
 
     /// <summary>
-    /// The certificate this node presents on the mesh, as server and as client. Owner decision pending:
-    /// K4 (provisional answer mutual TLS): it must be valid for client authentication too (a dedicated
-    /// template or the auto-enrolled "Computer" template; the "Web Server" template is not widened).
+    /// The certificate this node presents on the mesh, as server and as client. K4 (mutual TLS): it must
+    /// be valid for client authentication too (a dedicated template or the auto-enrolled "Computer"
+    /// template; the "Web Server" template is not widened).
     /// </summary>
     public CertificateOptions Certificate { get; set; } = new();
 
@@ -86,22 +86,37 @@ public sealed class ClusterOptions
     public int PeerQueueCapacity { get; set; } = 16_384;
 
     /// <summary>
-    /// The catch-up margin: a catch-up window starts at the receiver's time of the last in-order numbered
-    /// frame from the peer minus this (docs/protocol.md "Mesh (M2)"). Larger than
-    /// <see cref="MaxClockSkewMs"/> plus lock and pool waits. When the measured skew exceeds
-    /// <see cref="MaxClockSkewMs"/> the margin in effect grows by the measured skew and the event is logged
-    /// as an error.
+    /// The catch-up margin (docs/protocol.md "Mesh (M2)", T3 i). A link trigger (link lost, gap in
+    /// <c>link_seq</c>, link restored) reads from the time inside the <c>event_id</c> of the last in-order
+    /// <c>Publish</c> received on that link (for a restored link: the link that dropped) minus this; with no <c>Publish</c> on the link since it was
+    /// established, from this node's time of link establishment minus this plus <see cref="MaxClockSkewMs"/>.
+    /// A periodic run (<see cref="UnreachableCatchUpIntervalMs"/>) reads from the previous run's upper bound
+    /// minus this. Windows have no upper bound.
     /// </summary>
+    /// <remarks>
+    /// Requirement: larger than the longest time between making an id (a message id, an event id) and
+    /// publishing its event on the writing node, that is the write transaction including lock and pool
+    /// waits, so that an event whose id is older but which was published later is still covered. Periodic
+    /// runs rest on this node's clock, so there it must exceed that time plus <see cref="MaxClockSkewMs"/>.
+    /// Validation can only check that it is larger than <see cref="MaxClockSkewMs"/>; the write time is the
+    /// operator's to bound. When the measured skew exceeds <see cref="MaxClockSkewMs"/>, the margin used by
+    /// the bounds that rest on this node's clock grows by the measured skew and the event is logged as an
+    /// error; the bound taken from an <c>event_id</c> does not depend on skew.
+    /// </remarks>
     [Range(100, 600_000)]
     public int CatchUpMarginMs { get; set; } = 2_000;
 
-    /// <summary>Clock skew between nodes that is tolerated without enlarging the catch-up margin.</summary>
+    /// <summary>
+    /// Clock skew between nodes that is tolerated without enlarging the catch-up margin; added to the margin
+    /// for the bound that rests on this node's time of link establishment.
+    /// </summary>
     [Range(1, 60_000)]
     public int MaxClockSkewMs { get; set; } = 500;
 
     /// <summary>
     /// Period of the catch-up that runs while a peer is alive in <c>cluster_nodes</c> but its link is down.
-    /// Each run reads from the previous run's upper bound minus <see cref="CatchUpMarginMs"/>.
+    /// Each run reads from the previous run's upper bound (this node's time when that run was raised; the
+    /// run itself reads to the end) minus <see cref="CatchUpMarginMs"/>.
     /// </summary>
     [Range(500, 600_000)]
     public int UnreachableCatchUpIntervalMs { get; set; } = 5_000;
@@ -132,6 +147,9 @@ public sealed class ValidateClusterOptions : IValidateOptions<ClusterOptions>
         var failures = new List<string>();
         DataAnnotationsValidation.Collect(options, failures);
 
+        // The margin must also exceed the longest time from making an id to publishing its event (the write
+        // transaction including lock and pool waits; docs/protocol.md "Mesh (M2)"). That time is not visible
+        // in configuration, so only the part that is, the allowed skew of the periodic runs, is checked here.
         if (options.CatchUpMarginMs <= options.MaxClockSkewMs)
         {
             failures.Add("Yanki:Cluster:CatchUpMarginMs must be larger than Yanki:Cluster:MaxClockSkewMs.");
@@ -149,7 +167,7 @@ public sealed class ValidateClusterOptions : IValidateOptions<ClusterOptions>
 
         if (options.Enabled)
         {
-            // K4 (provisional answer mutual TLS): a mesh node must know whom it accepts. The list comes
+            // K4 (mutual TLS): a mesh node must know whom it accepts. The list comes
             // from local configuration only.
             if (options.AllowedPeerThumbprints.Length == 0 && options.AllowedPeerSubjects.Length == 0)
             {

@@ -122,12 +122,21 @@ public enum ClusterLinkEventKind
 public sealed record ClusterLinkEvent(string PeerNodeId, string PeerIncarnation, ClusterLinkEventKind Kind, CatchUpWindow? CatchUp);
 
 /// <summary>
-/// A catch-up window, computed by the mesh (docs/protocol.md "Mesh (M2)"): <see cref="FromUtc"/> is this
-/// node's receive time of the last in-order numbered frame from that incarnation minus the margin in effect
-/// (<c>ClusterOptions.CatchUpMarginMs</c>, enlarged by measured skew); for <see cref="ClusterLinkEventKind.Unreachable"/>
-/// ticks it is the previous window's <see cref="ToUtc"/> minus the margin. When nothing was ever received from
-/// the incarnation it is the time this node first tried to reach it minus the margin.
+/// A catch-up window, computed by the mesh (docs/protocol.md "Mesh (M2)", <c>ClusterOptions.CatchUpMarginMs</c>).
+/// It has no upper bound: the reader reads every message whose id time is at or after <see cref="FromUtc"/>, to
+/// the end.
+/// <list type="bullet">
+/// <item>Link triggers (<see cref="ClusterLinkEventKind.LostUncontrolled"/>, <see cref="ClusterLinkEventKind.Gap"/>,
+/// <see cref="ClusterLinkEventKind.Restored"/>): the time inside the <c>event_id</c> (UUIDv7, the publishing node's
+/// clock) of the last in-order <c>Publish</c> received on that link, minus the margin; for
+/// <see cref="ClusterLinkEventKind.Restored"/> the link is the one that dropped. With no <c>Publish</c> on the link
+/// since it was established: this node's time of link establishment minus (the margin plus
+/// <c>ClusterOptions.MaxClockSkewMs</c>).</item>
+/// <item><see cref="ClusterLinkEventKind.Unreachable"/> ticks: the previous run's upper bound minus the margin in
+/// effect (enlarged by measured skew above the allowed one). A run's upper bound is this node's time when its event
+/// was raised; the first tick follows the run of the link loss, and when the peer was never reached it starts at the
+/// time this node first tried to reach it minus the margin. The mesh keeps these upper bounds itself.</item>
+/// </list>
 /// </summary>
-/// <param name="FromUtc">Inclusive lower bound (message id time).</param>
-/// <param name="ToUtc">Inclusive upper bound, the time the event was raised.</param>
-public readonly record struct CatchUpWindow(DateTime FromUtc, DateTime ToUtc);
+/// <param name="FromUtc">Inclusive lower bound on the time component of the message id (the writing node's clock, T13).</param>
+public readonly record struct CatchUpWindow(DateTime FromUtc);

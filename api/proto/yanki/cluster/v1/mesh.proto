@@ -7,8 +7,8 @@
 // by client reconciliation (T3 iii). There is no "resync every session on link loss" rule.
 //
 // M2: only nodes with the `api` role join the mesh; the contract stays open to other roles.
-// Peer identity comes from the transport (owner decision pending: K4; provisional answer
-// mutual TLS with a thumbprint or subject allow-list from local configuration). Nothing in a
+// Peer identity comes from the transport (K4: mutual TLS with a thumbprint or subject
+// allow-list from local configuration). Nothing in a
 // frame, including NodeHello, authenticates a peer, and the mesh never runs without TLS.
 // The address in cluster_nodes is not an identity.
 syntax = "proto3";
@@ -65,9 +65,9 @@ message NodeHello {
   // Diagnostic only (logged): nothing is enqueued or numbered for a peer while its link is
   // down and a link's queue is discarded when it drops, so equality proves nothing about
   // events published while the link was down. A link re-established after an uncontrolled
-  // drop always triggers catch-up, whatever this says. Every catch-up window starts at the
-  // receiver's own time of the last in-order numbered frame it received from that incarnation,
-  // minus the margin (docs/protocol.md "Mesh (M2)").
+  // drop always triggers catch-up, whatever this says. The catch-up window of a link trigger
+  // starts at the time inside Publish.event_id of the last in-order Publish received on that
+  // link, minus the margin; it has no upper bound (docs/protocol.md "Mesh (M2)").
   uint64 last_link_seq = 7;
 }
 
@@ -96,7 +96,10 @@ enum EventKind {
 message Publish {
   // Unused in M2 (empty, not read). Kept for wire compatibility; routing uses the header below.
   string subject = 1;
-  // Event id (UUIDv7) = ServerFrame.id inside payload, for idempotent handling.
+  // Event id (UUIDv7) = ServerFrame.id inside payload, for idempotent handling. Made on the
+  // publishing node, so its time component is that node's clock; the receiver takes the
+  // catch-up lower bound of a link trigger from the event_id of the last in-order Publish
+  // (minus the margin), which makes the bound independent of clock skew and queue delay.
   string event_id = 2;
   // The exact UTF-8 proto3-JSON text of the yanki.v1.ServerFrame every recipient receives,
   // encoded once by the originating node and written to client sockets unchanged.
@@ -140,8 +143,8 @@ message HeartbeatAck {
 // M2. Presence of users with at least one authenticated connection on the sending node.
 // A user is online cluster-wide when any live node reports it. Non-ephemeral (carries
 // link_seq): a lost delta is a gap like any other and is repaired by the snapshot that follows
-// every NodeHello exchange. Owner decision pending: K8 (who may see presence) does not change
-// this frame, only who receives the client-facing PresenceUpdate.
+// every NodeHello exchange. Who may see presence (K8: every signed-in user of the organisation)
+// does not change this frame, only who receives the client-facing PresenceUpdate.
 message NodePresence {
   // true: the complete list of users online on the sender, replacing everything the receiver
   // holds for that incarnation (sent right after every NodeHello exchange).
