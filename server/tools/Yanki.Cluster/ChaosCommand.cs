@@ -657,9 +657,10 @@ internal static class ChaosCommand
                 invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {r.FillTruncated} truncated HTTP fills"));
             }
 
+            // The rate rule binds the generator process only; the canaries' achieved rate is reported (lead decision).
             foreach ((string stream, double target, double reached) in r.Rates)
             {
-                if (Math.Abs(reached - target) > RateTolerance * target)
+                if (role == "generator" && Math.Abs(reached - target) > RateTolerance * target)
                 {
                     invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role} {stream}: acked + skipped-disconnected {reached:F2}/s is not within 1 % of {target:F2}/s"));
                 }
@@ -1030,6 +1031,7 @@ internal static class ChaosCommand
                         json.WriteStartObject(stream);
                         json.WriteNumber("target", target);
                         json.WriteNumber("ackedPlusSkippedPerSecond", Math.Round(reached, 3));
+                        json.WriteBoolean("judged", role == "generator");
                         json.WriteEndObject();
                     }
 
