@@ -1,0 +1,353 @@
+using System.Diagnostics;
+using System.Security.Cryptography.X509Certificates;
+using Grpc.Core;
+using Grpc.Net.Client;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
+using Xunit.Abstractions;
+using Yanki.Cluster.V1;
+using Yanki.Core.Data;
+using Yanki.Core.Ids;
+using Yanki.IntegrationTests.Data;
+using Yanki.Realtime.Contracts;
+
+namespace Yanki.IntegrationTests.Cluster;
+
+/// <summary>
+/// The mesh's failure cases (plan §4 m2-mesh "Doğrulama"), each with real nodes, real mutual TLS on loopback and the
+/// real registry: after every link incident each node's receiver ends up with every message the other nodes committed,
+/// live or through the catch-up window the mesh raised, and the windows stay bounded (no window grows with the length
+/// of an outage, so no node re-reads its history).
+/// </summary>
+public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHelper output) : IClassFixture<YankiDatabaseFixture>
+{
+    private static readonly TimeSpan Settle = TimeSpan.FromSeconds(10);
+
+    /// <summary>Slack for scheduling on a busy machine (eight packages build and test here at once).</summary>
+    private static readonly TimeSpan Slack = TimeSpan.FromMilliseconds(750);
+
+    [RequiresSqlServerFact]
+    public async Task A_lost_link_is_caught_up_and_restored_with_a_window_bounded_by_the_watermark()
+    {
+        await using var cluster = NewCluster("a", "b");
+        MeshTestNode a = await cluster.StartAsync("a");
+        MeshTestNode b = await cluster.StartAsync("b");
+        await LinkedAsync(a, b);
+
+        using var traffic = new CancellationTokenSource();
+        Task sendA = a.SendLoopAsync(2, traffic.Token);
+        Task sendB = b.SendLoopAsync(2, traffic.Token);
+        await Task.Delay(500);
+
+        DateTimeOffset dropAt = DateTimeOffset.UtcNow;
+        a.Mesh.DropLink(b.NodeId);
+        await Task.Delay(700);
+        await traffic.CancelAsync();
+        await Task.WhenAll(sendA, sendB);
+
+        await AssertConvergedAsync([a, b]);
+        foreach ((MeshTestNode node, MeshTestNode peer) in new[] { (a, b), (b, a) })
+        {
+            ClusterLinkEvent[] events = node.Receiver.EventsFrom(peer.NodeId);
+            ClusterLinkEvent lost = Assert.Single(events, static e => e.Kind == ClusterLinkEventKind.LostUncontrolled);
+            ClusterLinkEvent restored = Assert.Single(events, static e => e.Kind == ClusterLinkEventKind.Restored);
+
+            // The window starts at the watermark (at most one heartbeat before the drop) minus the margin.
+            DateTime floor = (dropAt - TimeSpan.FromMilliseconds(MeshTestCluster.MarginMs + MeshTestCluster.HeartbeatMs) - Slack).UtcDateTime;
+            Assert.True(lost.CatchUp!.Value.FromUtc >= floor, $"{node.Name}: window from {lost.CatchUp.Value.FromUtc:O}, drop at {dropAt:O}");
+            Assert.Equal(lost.CatchUp, restored.CatchUp);
+        }
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_link_seq_gap_triggers_catch_up_and_a_fresh_link()
+    {
+        await using var cluster = NewCluster("a", "b");
+        MeshTestNode a = await cluster.StartAsync("a");
+        MeshTestNode b = await cluster.StartAsync("b");
+        await LinkedAsync(a, b);
+
+        // Lose exactly one numbered Publish on the wire from a to b.
+        int dropped = 0;
+        a.Faults.DropOutgoing = (peer, frame) =>
+            peer == b.NodeId && frame.BodyCase == MeshFrame.BodyOneofCase.Publish && frame.LinkSeq > 0 &&
+            Interlocked.CompareExchange(ref dropped, 1, 0) == 0;
+
+        TruthMessage lostMessage = a.Send();
+        for (int i = 0; i < 20; i++)
+        {
+            a.Send();
+            await Task.Delay(5);
+        }
+
+        await AssertConvergedAsync([a, b]);
+        Assert.Equal(1, Volatile.Read(ref dropped));
+        Assert.Equal("catch_up", b.Receiver.Delivered[(lostMessage.ConversationId, lostMessage.Seq)]);
+        ClusterLinkEvent[] events = b.Receiver.EventsFrom(a.NodeId);
+        Assert.Single(events, static e => e.Kind == ClusterLinkEventKind.Gap);
+        Assert.Single(events, static e => e.Kind == ClusterLinkEventKind.Restored);
+        Assert.DoesNotContain(events, static e => e.Kind == ClusterLinkEventKind.LostUncontrolled);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_partition_that_lasts_is_covered_by_periodic_catch_up_whose_windows_do_not_grow()
+    {
+        await using var cluster = NewCluster("a", "b", "c");
+        MeshTestNode a = await cluster.StartAsync("a");
+        MeshTestNode b = await cluster.StartAsync("b");
+        MeshTestNode c = await cluster.StartAsync("c");
+        await LinkedAsync(a, b);
+        await LinkedAsync(a, c);
+        await LinkedAsync(b, c);
+
+        using var traffic = new CancellationTokenSource();
+        Task[] senders = [a.SendLoopAsync(5, traffic.Token), b.SendLoopAsync(5, traffic.Token), c.SendLoopAsync(5, traffic.Token)];
+
+        a.Faults.Partition(b.NodeId);
+        b.Faults.Partition(a.NodeId);
+        a.Mesh.DropLink(b.NodeId);
+        await Task.Delay(3_000);
+
+        // While the partition lasts, the periodic runs already brought each side what the other wrote, up to about
+        // one interval ago: a lasting partition is not repaired only at its end.
+        DateTimeOffset healAt = DateTimeOffset.UtcNow;
+        DateTimeOffset coveredUntil = healAt - TimeSpan.FromMilliseconds(2 * MeshTestCluster.UnreachableIntervalMs) - Slack;
+        Assert.DoesNotContain(b.Receiver.Missing([a.NodeId]), m => m.IdTime < coveredUntil);
+        Assert.DoesNotContain(a.Receiver.Missing([b.NodeId]), m => m.IdTime < coveredUntil);
+
+        a.Faults.Heal(b.NodeId);
+        b.Faults.Heal(a.NodeId);
+        await Task.Delay(1_000);
+        await traffic.CancelAsync();
+        await Task.WhenAll(senders);
+
+        await AssertConvergedAsync([a, b, c]);
+        foreach ((MeshTestNode node, MeshTestNode peer) in new[] { (a, b), (b, a) })
+        {
+            (DateTimeOffset At, ClusterLinkEvent Event)[] ticks = node.Receiver.LinkEvents
+                .Where(e => e.Event.PeerNodeId == peer.NodeId && e.Event.Kind == ClusterLinkEventKind.Unreachable)
+                .ToArray();
+            Assert.True(ticks.Length >= 3, $"{node.Name}: {ticks.Length} periodic runs");
+            foreach ((DateTimeOffset at, ClusterLinkEvent tick) in ticks)
+            {
+                TimeSpan width = at.UtcDateTime - tick.CatchUp!.Value.FromUtc;
+                Assert.True(
+                    width <= TimeSpan.FromMilliseconds(MeshTestCluster.UnreachableIntervalMs + MeshTestCluster.MarginMs) + Slack,
+                    $"{node.Name}: periodic window of {width.TotalMilliseconds} ms");
+            }
+        }
+
+        // The third node never lost a link.
+        Assert.DoesNotContain(c.Receiver.LinkEvents, e => (e.Event.PeerNodeId == a.NodeId || e.Event.PeerNodeId == b.NodeId) &&
+            e.Event.Kind is not ClusterLinkEventKind.Established);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_slow_peer_loses_its_link_without_blocking_the_publisher_and_catches_up()
+    {
+        await using var cluster = NewCluster("a", "b");
+        MeshTestNode a = await cluster.StartAsync("a", configure: static s => s["Yanki:Cluster:PeerQueueCapacity"] = "64");
+        MeshTestNode b = await cluster.StartAsync("b");
+        await LinkedAsync(a, b);
+
+        // b stops reading what a sends: the HTTP/2 windows fill, then a's queue.
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Faults.BeforeReceive = (peer, ct) => peer == a.NodeId ? gate.Task.WaitAsync(ct) : Task.CompletedTask;
+        await Task.Delay(100);
+
+        double slowestPublishMs = 0;
+        var stopwatch = new Stopwatch();
+        for (int i = 0; i < 5_000; i++)
+        {
+            stopwatch.Restart();
+            a.Send();
+            slowestPublishMs = Math.Max(slowestPublishMs, stopwatch.Elapsed.TotalMilliseconds);
+        }
+
+        Assert.True(
+            await MeshTestCluster.EventuallyAsync(
+                () => a.Receiver.EventsFrom(b.NodeId).Any(static e => e.Kind == ClusterLinkEventKind.LostUncontrolled),
+                Settle),
+            "a never dropped the link to the slow peer");
+        gate.TrySetResult();
+        b.Faults.BeforeReceive = null;
+
+        await AssertConvergedAsync([a, b]);
+        Assert.True(slowestPublishMs < 50, $"the slowest Publish took {slowestPublishMs} ms");
+        Assert.Contains(b.Receiver.EventsFrom(a.NodeId), static e => e.Kind == ClusterLinkEventKind.Restored);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task NodeBye_triggers_no_catch_up_while_a_killed_node_is_caught_up_and_its_presence_removed()
+    {
+        Guid userOfB = Guid.NewGuid();
+        Guid userOfC = Guid.NewGuid();
+        Guid laterUserOfC = Guid.NewGuid();
+        await using var cluster = NewCluster("a", "b", "c");
+        MeshTestNode a = await cluster.StartAsync("a");
+        MeshTestNode b = await cluster.StartAsync("b", onlineUsers: [userOfB]);
+        MeshTestNode c = await cluster.StartAsync("c", onlineUsers: [userOfC]);
+        await LinkedAsync(a, b);
+        await LinkedAsync(a, c);
+        await LinkedAsync(b, c);
+
+        // Presence: the snapshot after the handshake, then a delta.
+        c.Mesh.PublishPresence([laterUserOfC], []);
+        Assert.True(await MeshTestCluster.EventuallyAsync(
+            () => a.Receiver.PresenceOf(c.Incarnation).Order().SequenceEqual(new[] { userOfC, laterUserOfC }.Order()), Settle));
+        Assert.Equal([userOfB], a.Receiver.PresenceOf(b.Incarnation));
+
+        // Controlled leave.
+        for (int i = 0; i < 50; i++)
+        {
+            c.Send();
+        }
+
+        await c.StopAsync();
+        Assert.True(await MeshTestCluster.EventuallyAsync(() => a.Receiver.Gone.Contains(c.Incarnation), TimeSpan.FromSeconds(2)));
+        Assert.Empty(a.Receiver.PresenceOf(c.Incarnation));
+
+        // Process death, right after a burst.
+        for (int i = 0; i < 50; i++)
+        {
+            b.Send();
+        }
+
+        await b.KillAsync();
+        Assert.True(await MeshTestCluster.EventuallyAsync(
+            () => a.Receiver.Gone.Contains(b.Incarnation),
+            TimeSpan.FromMilliseconds(MeshTestCluster.AliveWindowMs) + Settle));
+        Assert.Empty(a.Receiver.PresenceOf(b.Incarnation));
+
+        await AssertConvergedAsync([a], [b.NodeId, c.NodeId]);
+        ClusterLinkEvent[] fromC = a.Receiver.EventsFrom(c.NodeId);
+        Assert.Contains(fromC, static e => e.Kind == ClusterLinkEventKind.ClosedGracefully);
+        Assert.All(fromC, static e => Assert.True(
+            e.Kind is ClusterLinkEventKind.Established or ClusterLinkEventKind.ClosedGracefully, $"after NodeBye: {e.Kind}"));
+        Assert.Contains(a.Receiver.EventsFrom(b.NodeId), static e => e.Kind == ClusterLinkEventKind.LostUncontrolled);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_new_incarnation_is_caught_up_from_its_start_and_replaces_the_old_one()
+    {
+        await using var cluster = NewCluster("a", "b");
+        MeshTestNode a = await cluster.StartAsync("a");
+        MeshTestNode b = await cluster.StartAsync("b");
+        await LinkedAsync(a, b);
+        string oldIncarnation = b.Incarnation;
+        int port = b.Port;
+
+        await b.KillAsync();
+        MeshTestNode b2 = await cluster.StartAsync("b", port);
+
+        // The new process serves clients before its first link: what it writes then reaches a only by catch-up.
+        for (int i = 0; i < 30; i++)
+        {
+            b2.Send();
+        }
+
+        await LinkedAsync(a, b2);
+        for (int i = 0; i < 30; i++)
+        {
+            a.Send();
+            b2.Send();
+        }
+
+        Assert.True(await MeshTestCluster.EventuallyAsync(() => a.Receiver.Gone.Contains(oldIncarnation), Settle));
+        await AssertConvergedAsync([a], [b2.NodeId]);
+        Assert.True(await MeshTestCluster.EventuallyAsync(() => b2.Receiver.Missing([a.NodeId], b2.StartedAt).Length == 0, Settle));
+        ClusterLinkEvent established = Assert.Single(
+            a.Receiver.EventsFrom(b2.NodeId), e => e.Kind == ClusterLinkEventKind.Established && e.PeerIncarnation == b2.Incarnation);
+        Assert.True(
+            established.CatchUp!.Value.FromUtc >= UuidV7.TimeOf(Guid.Parse(b2.Incarnation)).UtcDateTime - TimeSpan.FromMilliseconds(MeshTestCluster.MarginMs) - TimeSpan.FromMilliseconds(1),
+            "the window of a new incarnation starts at its incarnation time minus the margin");
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_peer_whose_certificate_is_not_on_the_allow_list_can_publish_nothing()
+    {
+        await using var cluster = NewCluster("a");
+        MeshTestNode a = await cluster.StartAsync("a", clientCertificateMode: ClientCertificateMode.AllowCertificate);
+
+        // A dialer with a well-formed certificate that is not on a's list, and one with no certificate at all.
+        using var rogueCertificate = MeshTestCluster.CreateCertificate("rogue");
+        foreach (bool presentCertificate in new[] { true, false })
+        {
+            var handler = new SocketsHttpHandler();
+            string expected = cluster.CertificateOf(a.NodeId).Thumbprint;
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+                certificate is X509Certificate2 presented && presented.Thumbprint == expected;
+            if (presentCertificate)
+            {
+                handler.SslOptions.ClientCertificates = [rogueCertificate];
+            }
+
+            using var channel = GrpcChannel.ForAddress($"https://127.0.0.1:{a.Port}", new GrpcChannelOptions { HttpHandler = handler });
+            using var call = new MeshService.MeshServiceClient(channel).Stream();
+            try
+            {
+                // The direction rule would refuse "0-rogue" too, but nothing is read before the identity check.
+                await call.RequestStream.WriteAsync(new MeshFrame
+                {
+                    Hello = new NodeHello
+                    {
+                        NodeId = "0-rogue",
+                        Version = "0.1.0",
+                        Role = "api",
+                        ClusterId = "mesh-tests",
+                        MeshVersion = 1,
+                        Incarnation = UuidV7.Shared.Next().ToString("D"),
+                    },
+                });
+                await call.RequestStream.WriteAsync(new MeshFrame
+                {
+                    LinkSeq = 1,
+                    Publish = new Publish
+                    {
+                        EventId = UuidV7.Shared.Next().ToString("D"),
+                        Kind = EventKind.MessageAppended,
+                        ConversationId = Guid.NewGuid().ToString("D"),
+                        Seq = 1,
+                    },
+                });
+            }
+            catch (Exception ex) when (ex is RpcException or InvalidOperationException or IOException)
+            {
+                // The call may already be over when the frames are written.
+            }
+
+            RpcException refused = await Assert.ThrowsAsync<RpcException>(() => call.ResponseStream.MoveNext());
+            Assert.Equal(StatusCode.Unauthenticated, refused.StatusCode);
+        }
+
+        await Task.Delay(300);
+        Assert.Empty(a.Receiver.Delivered);
+        Assert.DoesNotContain(a.Receiver.LinkEvents, static e => e.Event.PeerNodeId == "0-rogue");
+    }
+
+    private MeshTestCluster NewCluster(params string[] names) =>
+        new(fixture.Resolve<IClusterNodeRegistry>(), output, names);
+
+    private static async Task LinkedAsync(MeshTestNode first, MeshTestNode second)
+    {
+        bool linked = await MeshTestCluster.EventuallyAsync(
+            () => Linked(first, second) && Linked(second, first),
+            Settle);
+        Assert.True(linked, $"{first.Name} and {second.Name} never linked");
+
+        static bool Linked(MeshTestNode node, MeshTestNode peer) =>
+            node.Receiver.LinkEvents.Any(e => e.Event.PeerIncarnation == peer.Incarnation &&
+                e.Event.Kind is ClusterLinkEventKind.Established or ClusterLinkEventKind.Restored);
+    }
+
+    /// <summary>Every node in <paramref name="nodes"/> ends up with every message the other origins committed.</summary>
+    private static async Task AssertConvergedAsync(MeshTestNode[] nodes, string[]? otherOrigins = null)
+    {
+        foreach (MeshTestNode node in nodes)
+        {
+            string[] origins = [.. nodes.Select(static n => n.NodeId), .. otherOrigins ?? []];
+            bool converged = await MeshTestCluster.EventuallyAsync(() => node.Receiver.Missing(origins).Length == 0, Settle);
+            TruthMessage[] missing = node.Receiver.Missing(origins);
+            Assert.True(converged, $"{node.Name} is missing {missing.Length} messages, first {missing.FirstOrDefault()}");
+        }
+    }
+}
