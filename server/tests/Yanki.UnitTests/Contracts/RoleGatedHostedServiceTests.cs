@@ -28,6 +28,58 @@ public sealed class RoleGatedHostedServiceTests
         Assert.Equal(expected ? 1 : 0, CountingService.Started.Value);
     }
 
+    [Fact]
+    public async Task A_faulted_background_service_stops_the_host_and_a_cancellation_at_stop_does_not()
+    {
+        var lifetime = new RecordingLifetime();
+        var services = new ServiceCollection();
+        services.AddSingleton<INodeInfo>(new FixedNode(NodeRole.Api));
+        services.AddSingleton<IHostApplicationLifetime>(lifetime);
+        services.AddHostedServiceForRole<FailingService>(NodeRole.Api);
+        services.AddHostedServiceForRole<WaitingService>(NodeRole.Api);
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        IHostedService[] gates = [.. provider.GetServices<IHostedService>()];
+        var failing = gates.OfType<RoleGatedHostedService<FailingService>>().Single();
+        var waiting = gates.OfType<RoleGatedHostedService<WaitingService>>().Single();
+        await failing.StartAsync(CancellationToken.None);
+        await waiting.StartAsync(CancellationToken.None);
+        await failing.Watch.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(1, lifetime.StopRequests);
+
+        await waiting.StopAsync(CancellationToken.None);
+        await waiting.Watch.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(1, lifetime.StopRequests);
+    }
+
+    private sealed class FailingService : BackgroundService
+    {
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            await Task.Yield();
+            throw new InvalidOperationException("boom");
+        }
+    }
+
+    private sealed class WaitingService : BackgroundService
+    {
+        protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.Delay(Timeout.Infinite, stoppingToken);
+    }
+
+    private sealed class RecordingLifetime : IHostApplicationLifetime
+    {
+        private int _stopRequests;
+
+        public int StopRequests => Volatile.Read(ref _stopRequests);
+
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+
+        public CancellationToken ApplicationStopping => CancellationToken.None;
+
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+
+        public void StopApplication() => Interlocked.Increment(ref _stopRequests);
+    }
+
     private sealed class CountingService : IHostedService
     {
         public static readonly AsyncLocal<int> Constructed = new();
