@@ -18,25 +18,25 @@ using Yanki.Testing.Realtime;
 namespace Yanki.IntegrationTests.Realtime.Inbound;
 
 /// <summary>
-/// The reconnect wave of plan T8 in process: N connections resume at once against one LocalDB, through the
-/// real inbound pipeline (Hello limit, plan read, page read, flow control, per-node read limit). Measures
-/// the SQL round trips per reconnect from Welcome to <c>ReplayComplete</c> (the T8 budget is three, Hello
-/// authentication included), the wave's duration and per-connection latency, and the most SQL connections
-/// the replay held at once (the input for m2-hosting's pool size).
+/// The reconnect wave of plan T8 in process: N connections resume against one SQL Server through the real
+/// inbound pipeline (Hello limit, plan read, page read, flow control, per-node read limit) and the product's
+/// replay reader on the product schema. Measures the SQL round trips per reconnect from Welcome to
+/// <c>ReplayComplete</c> (the T8 budget is three, Hello authentication included), the wave's duration and
+/// per-connection latency, and the most SQL connections the replay held at once (the input for the pool size).
 /// </summary>
 /// <remarks>
-/// Knobs: <c>YANKI_WAVE_CONNECTIONS</c> (default 500), <c>YANKI_WAVE_READS</c> (replay read limit, default
-/// the option's 32), <c>YANKI_WAVE_POOL</c> (SQL pool size, default 100). Each reconnect resumes 20
-/// conversations 10 messages behind (200 replay frames). The client side reads instantly and delivery is a
-/// pass-through gate, so the numbers are the server's SQL and pipeline cost only; the Hello authentication
-/// is not simulated (one more round trip on a session cache miss). CI asserts the round-trip budget only.
+/// Knobs: <c>YANKI_WAVE_CONNECTIONS</c> (default 500), <c>YANKI_WAVE_READS</c> (replay read limit, default the
+/// option's), <c>YANKI_WAVE_POOL</c> (SQL pool size, default 100), <c>YANKI_WAVE_CONVERSATIONS</c> (resume set
+/// per reconnect, default 20), <c>YANKI_WAVE_BEHIND</c> (of those, how many are behind, default all),
+/// <c>YANKI_WAVE_MISSED</c> (messages behind, default 10), <c>YANKI_WAVE_JITTER_MS</c> (each reconnect starts
+/// after a uniform delay in [0, jitter], default 0: all at once). The client side reads instantly and delivery
+/// is a pass-through gate, so the numbers are the server's SQL and pipeline cost only; the Hello authentication
+/// (one session lookup on a cache miss) is not simulated. CI asserts the round-trip budget only.
 /// </remarks>
 public sealed class ReconnectWaveTests(ITestOutputHelper output)
 {
-    private const int ConversationsPerUser = 20;
     private const int MembersPerConversation = 50;
     private const int MessagesPerConversation = 50;
-    private const int Missed = 10;
 
     [RequiresSqlServerFact]
     public async Task AReconnectWaveReplaysEveryConnectionWithinTheRoundTripBudget()
@@ -44,60 +44,74 @@ public sealed class ReconnectWaveTests(ITestOutputHelper output)
         int connections = Knob("YANKI_WAVE_CONNECTIONS", 500);
         int maxReads = Knob("YANKI_WAVE_READS", new RealtimeOptions().ReplayMaxConcurrentReads);
         int pool = Knob("YANKI_WAVE_POOL", 100);
+        int perUser = Math.Min(Knob("YANKI_WAVE_CONVERSATIONS", 20), new RealtimeOptions().MaxResumeConversations);
+        int behind = Math.Min(Knob("YANKI_WAVE_BEHIND", perUser, allowZero: true), perUser);
+        int missed = Math.Min(Knob("YANKI_WAVE_MISSED", 10), MessagesPerConversation);
+        int jitterMs = Knob("YANKI_WAVE_JITTER_MS", 0);
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
 
-        await using WaveDatabase database = await WaveDatabase.CreateAsync(pool, cts.Token);
+        await using WaveDatabase database = await WaveDatabase.CreateAsync(pool);
         Guid[] users = [.. Enumerable.Range(0, connections + 1).Select(_ => Guid.CreateVersion7())];
-        int conversationCount = Math.Max(ConversationsPerUser, users.Length * ConversationsPerUser / MembersPerConversation);
+        int conversationCount = Math.Max(perUser, users.Length * perUser / MembersPerConversation);
         Guid[] conversations = [.. Enumerable.Range(0, conversationCount).Select(_ => Guid.CreateVersion7())];
         var memberships = new Dictionary<Guid, Guid[]>();
         var rows = new List<(Guid, Guid)>();
         for (int u = 0; u < users.Length; u++)
         {
-            Guid[] mine = [.. Enumerable.Range(0, ConversationsPerUser).Select(j => conversations[((u * ConversationsPerUser) + j) % conversationCount])];
+            Guid[] mine = [.. Enumerable.Range(0, perUser).Select(j => conversations[((u * perUser) + j) % conversationCount])];
             memberships[users[u]] = mine;
             rows.AddRange(mine.Select(c => (c, users[u])));
         }
 
         var seedClock = Stopwatch.StartNew();
-        await database.SeedAsync(conversations, rows, MessagesPerConversation, cts.Token);
+        await database.SeedAsync(users, conversations, rows, MessagesPerConversation, cts.Token);
         output.WriteLine($"seeded {conversationCount} conversations, {rows.Count} memberships, {conversationCount * MessagesPerConversation} messages in {seedClock.Elapsed.TotalSeconds:F1} s");
 
-        var reader = new WaveReplayReader(database);
+        WaveReplayReader reader = database.Reader;
         await using ServiceProvider services = BuildServices(reader, maxReads);
         var handler = services.GetRequiredService<IInboundFrameHandler>();
 
         // Warm-up: plans, pool and JIT, outside the measurement.
-        WaveConnection warm = await ConnectAsync(handler, users[^1], memberships[users[^1]]);
+        WaveConnection warm = await ConnectAsync(handler, users[^1], memberships[users[^1]], behind, missed);
         await warm.Completed.WaitAsync(cts.Token);
         long warmTrips = reader.RoundTrips;
 
         var wave = Stopwatch.StartNew();
-        WaveConnection[] clients = await Task.WhenAll(users.Take(connections).Select(u => Task.Run(() => ConnectAsync(handler, u, memberships[u]))));
+        WaveConnection[] clients = await Task.WhenAll(users.Take(connections).Select(u => Task.Run(async () =>
+        {
+            if (jitterMs > 0)
+            {
+                await Task.Delay(Random.Shared.Next(jitterMs + 1), cts.Token);
+            }
+
+            return await ConnectAsync(handler, u, memberships[u], behind, missed);
+        })));
         await Task.WhenAll(clients.Select(c => c.Completed)).WaitAsync(cts.Token);
         wave.Stop();
 
         double[] latencies = [.. clients.Select(c => c.LatencyMs).Order()];
         long trips = reader.RoundTrips - warmTrips;
         output.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"wave: {connections} reconnects, read limit {maxReads}, pool {pool}: {wave.Elapsed.TotalMilliseconds:F0} ms total, " +
+            $"wave: {connections} reconnects ({perUser} conversations, {behind} of them {missed} behind, jitter {jitterMs} ms), read limit {maxReads}, pool {pool}: {wave.Elapsed.TotalMilliseconds:F0} ms total, " +
             $"Welcome→ReplayComplete p50 {Percentile(latencies, 0.50):F0} ms, p99 {Percentile(latencies, 0.99):F0} ms, max {latencies[^1]:F0} ms; " +
             $"{(double)trips / connections:F2} replay round trips per reconnect; peak {reader.PeakOpenConnections} SQL connections; " +
             $"{clients.Sum(c => c.ReplayFrames)} replay frames; {reader.Failures} failed reads; {clients.Sum(c => c.Resyncs)} resyncs"));
 
-        Assert.All(clients, c => Assert.Equal(ConversationsPerUser * Missed, c.ReplayFrames));
+        Assert.All(clients, c => Assert.Equal(behind * missed, c.ReplayFrames));
         Assert.Equal(0, clients.Sum(c => c.Resyncs));
         Assert.Equal(0, reader.Failures);
-        Assert.Equal(2L * connections, trips);
+
+        // The plan read, then a page read only when a conversation is behind.
+        Assert.Equal((behind > 0 ? 2L : 1L) * connections, trips);
         Assert.True(reader.PeakOpenConnections <= maxReads);
     }
 
-    private static Task<WaveConnection> ConnectAsync(IInboundFrameHandler handler, Guid user, Guid[] conversations)
+    private static Task<WaveConnection> ConnectAsync(IInboundFrameHandler handler, Guid user, Guid[] conversations, int behind, int missed)
     {
         var hello = new Hello { ProtoVersion = 1 };
-        foreach (Guid c in conversations)
+        for (int i = 0; i < conversations.Length; i++)
         {
-            hello.Since[c.ToString("D")] = MessagesPerConversation - Missed;
+            hello.Since[conversations[i].ToString("D")] = MessagesPerConversation - (i < behind ? missed : 0);
         }
 
         return ConnectAsync(handler, user, hello);
@@ -132,8 +146,8 @@ public sealed class ReconnectWaveTests(ITestOutputHelper output)
         return services.BuildServiceProvider();
     }
 
-    private static int Knob(string name, int fallback) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value > 0
+    private static int Knob(string name, int fallback, bool allowZero = false) =>
+        int.TryParse(Environment.GetEnvironmentVariable(name), NumberStyles.None, CultureInfo.InvariantCulture, out int value) && (value > 0 || allowZero)
             ? value
             : fallback;
 
