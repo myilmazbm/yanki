@@ -51,12 +51,17 @@ public sealed class ClusterOptions
 
     /// <summary>
     /// SHA-1 thumbprints of peer certificates this node accepts (K4). From local configuration only,
-    /// never from SQL. A peer is accepted when its chain and key usage validate and its thumbprint or its
-    /// subject is on a list.
+    /// never from SQL. Every peer certificate must be within its validity period and carry an extended key
+    /// usage naming the side it is presented on; a pin never waives that. A pinned thumbprint excuses only an
+    /// untrusted root, a partial chain and an unknown or offline revocation status: a revoked certificate or
+    /// any other chain error is refused even when pinned (docs/configuration.md "Karşılıklı TLS (K4)").
     /// </summary>
     public string[] AllowedPeerThumbprints { get; set; } = [];
 
-    /// <summary>Exact subject names (<c>CN=node1.corp.example</c>) of accepted peer certificates (K4).</summary>
+    /// <summary>
+    /// Exact subject names (<c>CN=node1.corp.example</c>) of accepted peer certificates (K4). A subject match
+    /// counts only with a chain that validates without any error (trusted root, revocation known and good).
+    /// </summary>
     public string[] AllowedPeerSubjects { get; set; } = [];
 
     /// <summary>

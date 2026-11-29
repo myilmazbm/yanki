@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Yanki.Server.Cli;
+using Yanki.Realtime.Cluster;
 using Yanki.Server.Hosting;
 
 namespace Yanki.IntegrationTests.Host;

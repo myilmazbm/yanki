@@ -13,7 +13,7 @@ bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır.
 | `MeshLink` | Bir peer enkarnasyonuyla tek akış: sınırlı ve sıralı gönderim kuyruğu, tek yazıcı, `link_seq` denetimi, filigran. |
 | `MeshPeer` | Bir peer düğümü hakkında bilinenler: kayıt satırı, enkarnasyon, gönderim sayacı, yakalama defteri, saat kayması. |
 | `MeshHostedService` | `api` rolünde ve `Yanki:Cluster:Enabled` iken çalışır: üyelik döngüsü (SQL) ve bakım döngüsü (bellek içi). |
-| `MeshPeerVerifier` | K4 kimlik kuralı; hem kabul edilen akışlarda hem aranan peer'de uygulanır. |
+| `MeshPeerCertificatePolicy` | K4 kimlik kuralı, iki yön için tek sınıf: dinleyicinin TLS geri çağrısı, kabul edilen her akış ve aranan peer. |
 | `MeshStreamService` | `yanki.cluster.v1.MeshService`; her akışı `MeshNode.AcceptAsync`'e verir. |
 | `IMeshCertificateProvider` | Düğümün peer ararken sunduğu sertifika; host kaydeder (aşağıda "Kimlik"). |
 
@@ -34,19 +34,23 @@ bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır.
 
 ## Kimlik (K4)
 
-- Kimlik yalnız taşıma katmanındandır: karşılıklı TLS. Bir peer şu durumda kabul edilir: sertifika geçerlilik süresi
-  içindedir; genişletilmiş anahtar kullanımı (varsa) sunulduğu tarafa izin verir (arayan için istemci, aranan için sunucu
-  kimlik doğrulaması); ve ya SHA-1 parmak izi `AllowedPeerThumbprints`'tedir (sabitleme: zincir aranmaz) ya da tam öznesi
-  `AllowedPeerSubjects`'tedir ve zinciri o kullanım için, iptal denetimi dahil, doğrulanır. Listeler yalnız yerel
-  yapılandırmadan gelir.
-- Kabul eden taraf, istemci sertifikasını **ilk çerçeveyi okumadan önce** denetler; reddedilen akış
-  `UNAUTHENTICATED` ile biter ve gönderdiği hiçbir şey okunmaz. Arayan taraf, aradığı peer'in sertifikasını TLS el
-  sıkışmasında aynı kuralla denetler; ad uyuşmazlığı tek başına ret değildir (kimlik izin listesidir, adres değil).
-- Hiçbir çerçeve, `NodeHello` dahil, kimlik kanıtı değildir. Sertifika, parmak izi ya da özne loglanmaz; ret nedeni
-  kapalı bir kümeden loglanır.
-- Mesh dinleyicisi (`m2-hosting`) istemci sertifikası istemeli ve TLS katmanında varsayılan zincir politikasını
-  uygulamamalıdır; yoksa parmak iziyle sabitlenmiş kendinden imzalı sertifikalar bu denetime hiç ulaşmaz. Dinleyici
-  isterse `MeshPeerVerifier`'ı kendi `ClientCertificateValidation` geri çağrısında da çağırabilir (DI'da kayıtlıdır).
+- Kimlik yalnız taşıma katmanındandır: karşılıklı TLS. İki yön tek politikayı kullanır
+  (`Yanki.Realtime.Cluster.MeshPeerCertificatePolicy`; kurallar `docs/configuration.md` "Karşılıklı TLS (K4)"): sertifika
+  geçerlilik süresi içindedir; genişletilmiş anahtar kullanımı sunulduğu tarafı adlandırır (arayan için istemci, aranan için
+  sunucu kimlik doğrulaması; EKU'su olmayan sertifika reddedilir); ve ya SHA-1 parmak izi `AllowedPeerThumbprints`'tedir ya da
+  tam öznesi `AllowedPeerSubjects`'tedir. Parmak izi sabitlemesi yalnız güvenilmeyen kökü, eksik zinciri ve bilinmeyen ya da
+  çevrimdışı iptal durumunu bağışlar; süre, kullanım amacı ve iptal edilmiş sertifika her zaman reddedilir. Özne eşleşmesi
+  hiç hatası olmayan bir zincir ister (iptal denetimi dahil). Listeler yalnız yerel yapılandırmadan gelir.
+- Kabul eden taraf, istemci sertifikasını hem dinleyicinin TLS geri çağrısında hem de akışın **ilk çerçevesini okumadan
+  önce** aynı politikayla denetler; reddedilen akış `UNAUTHENTICATED` ile biter ve gönderdiği hiçbir şey okunmaz. Arayan
+  taraf, aradığı peer'in sertifikasını TLS el sıkışmasında aynı politikayla denetler; ad uyuşmazlığı tek başına ret değildir
+  (kimlik izin listesidir, adres değil).
+- Hiçbir çerçeve, `NodeHello` dahil, kimlik kanıtı değildir. Sertifika ve özne loglanmaz; ret bir Warning satırına kapalı
+  kümeden bir nedenle ve sertifikanın parmak iziyle yazılır.
+- Düğümün sertifikası host'tan gelir: dinleyicinin sunduğu sertifikayı çözen aynı çözümleme onu mesh'e
+  `IMeshCertificateProvider` olarak verir; iki yön aynı sertifikayı sunar. Dinleyici istemci sertifikası ister ve TLS
+  katmanında varsayılan zincir politikasını değil bu politikayı uygular; yoksa parmak iziyle sabitlenmiş kendinden imzalı
+  sertifikalar bu denetime hiç ulaşmaz.
 
 ## El sıkışma
 

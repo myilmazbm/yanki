@@ -20,7 +20,7 @@ namespace Yanki.Realtime.Cluster;
 /// <c>link_seq</c>, sends through a bounded per-peer queue that never blocks the publisher, measures clock skew,
 /// carries presence, and turns every link incident into a <see cref="ClusterLinkEvent"/> with the catch-up window
 /// the protocol defines. Peers come from <c>cluster_nodes</c> (<see cref="UpdateMembership"/>); identity comes from
-/// mutual TLS only (<see cref="MeshPeerVerifier"/>).
+/// mutual TLS only (<see cref="MeshPeerCertificatePolicy"/>, both directions).
 /// </summary>
 /// <remarks>
 /// Concurrency: <see cref="Publish"/> reads a copy-on-write peer array and takes each peer's lock for the
@@ -35,7 +35,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
     private readonly ClusterOptions _options;
     private readonly INodeInfo _node;
     private readonly TimeProvider _time;
-    private readonly MeshPeerVerifier _verifier;
+    private readonly MeshPeerCertificatePolicy _policy;
     private readonly ILogger<MeshNode> _logger;
     private readonly IServiceProvider _services;
     private readonly Lock _peersGate = new();
@@ -55,7 +55,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         IOptions<ClusterOptions> options,
         INodeInfo node,
         TimeProvider timeProvider,
-        MeshPeerVerifier verifier,
+        MeshPeerCertificatePolicy policy,
         MeshMetrics metrics,
         ILogger<MeshNode> logger,
         IServiceProvider services)
@@ -64,7 +64,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         _options = options.Value;
         _node = node;
         _time = timeProvider;
-        _verifier = verifier;
+        _policy = policy;
         Metrics = metrics;
         _logger = logger;
         _services = services;
@@ -179,10 +179,9 @@ internal sealed class MeshNode : IClusterBus, IDisposable
     public async Task AcceptAsync(IAsyncStreamReader<MeshFrame> requestStream, IServerStreamWriter<MeshFrame> responseStream, ServerCallContext context)
     {
         HttpContext http = context.GetHttpContext();
-        MeshPeerRefusal refusal = _verifier.Check(http.Connection.ClientCertificate, MeshPeerRole.Client);
-        if (refusal != MeshPeerRefusal.None)
+        // The listener's TLS callback applies the same policy; this check makes the stream itself never depend on it.
+        if (!_policy.Accept(http.Connection.ClientCertificate, chain: null, SslPolicyErrors.None, MeshCertificatePurpose.Client, _logger))
         {
-            MeshLog.PeerCertificateRefused(_logger, refusal, MeshPeerRole.Client);
             throw new RpcException(new Status(StatusCode.Unauthenticated, "The peer is not authenticated."));
         }
 
@@ -890,11 +889,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
             ConnectTimeout = TimeSpan.FromMilliseconds(_options.ConnectTimeoutMs),
             EnableMultipleHttp2Connections = false,
             PooledConnectionIdleTimeout = Timeout.InfiniteTimeSpan,
-            SslOptions = new SslClientAuthenticationOptions
-            {
-                ClientCertificates = [certificate],
-                RemoteCertificateValidationCallback = ValidateServerCertificate,
-            },
+            SslOptions = _policy.CreateClientOptions(certificate, _logger),
         };
         var channel = GrpcChannel.ForAddress(new UriBuilder(Uri.UriSchemeHttps, host, port).Uri, new GrpcChannelOptions
         {
@@ -976,21 +971,6 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                 channel.Dispose();
             }
         }
-    }
-
-    private bool ValidateServerCertificate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
-    {
-        // Identity is the allow-list (K4), not the address the registry gave: a name mismatch alone is not a refusal,
-        // and a pinned thumbprint needs no chain. MeshPeerVerifier applies the chain rule to the subject list itself.
-        X509Certificate2? peerCertificate = certificate as X509Certificate2;
-        MeshPeerRefusal refusal = _verifier.Check(peerCertificate, MeshPeerRole.Server);
-        if (refusal != MeshPeerRefusal.None)
-        {
-            MeshLog.PeerCertificateRefused(_logger, refusal, MeshPeerRole.Server);
-            return false;
-        }
-
-        return true;
     }
 
     private void Enqueue(MeshPeer peer, MeshFrame frame, bool ephemeral, string kind, bool presenceDelta = false)

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Yanki.Server;
+using Yanki.Realtime.Cluster;
 using Yanki.Server.Hosting;
 
 namespace Yanki.IntegrationTests.Host;

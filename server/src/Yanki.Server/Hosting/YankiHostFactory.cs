@@ -9,6 +9,7 @@ using Serilog;
 using Yanki.Core.Configuration;
 using Yanki.Core.Diagnostics;
 using Yanki.Core.Hosting;
+using Yanki.Realtime.Cluster;
 using Yanki.Server.Diagnostics;
 using Yanki.Server.Endpoints;
 using Yanki.Server.Logging;

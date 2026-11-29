@@ -4,8 +4,9 @@ using Yanki.Realtime.Contracts;
 namespace Yanki.Realtime.Cluster;
 
 /// <summary>
-/// Source-generated log messages of the mesh. Never a payload, a user, a conversation, a certificate or a proof; peers
-/// are named by node id only. Nothing here is logged per event.
+/// Source-generated log messages of the mesh. Never a payload, a user, a conversation, a certificate or a proof (a
+/// refused certificate is named by its thumbprint only); peers are named by node id only. Nothing here is logged per
+/// event.
 /// </summary>
 internal static partial class MeshLog
 {
@@ -21,9 +22,10 @@ internal static partial class MeshLog
         Message = "Mesh link to {PeerNodeId} closed after NodeBye.")]
     public static partial void LinkClosedGracefully(ILogger logger, string peerNodeId);
 
+    // The thumbprint names the certificate an operator has to look at; the certificate itself is never logged.
     [LoggerMessage(EventId = 1603, Level = LogLevel.Warning,
-        Message = "Mesh peer certificate refused ({Refusal}, presented as {Role}).")]
-    public static partial void PeerCertificateRefused(ILogger logger, MeshPeerRefusal refusal, MeshPeerRole role);
+        Message = "Mesh TLS: refused the peer's certificate as {Purpose} ({Verdict}, thumbprint {Thumbprint}).")]
+    public static partial void PeerCertificateRefused(ILogger logger, MeshCertificatePurpose purpose, MeshPeerVerdict verdict, string thumbprint);
 
     [LoggerMessage(EventId = 1604, Level = LogLevel.Warning,
         Message = "Mesh handshake with {PeerNodeId} refused: {Reason}.")]

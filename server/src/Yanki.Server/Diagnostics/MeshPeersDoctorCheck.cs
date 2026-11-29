@@ -7,6 +7,7 @@ using Yanki.Core.Configuration;
 using Yanki.Core.Data;
 using Yanki.Core.Diagnostics;
 using Yanki.Core.Hosting;
+using Yanki.Realtime.Cluster;
 using Yanki.Server.Hosting;
 
 namespace Yanki.Server.Diagnostics;
@@ -104,7 +105,7 @@ internal sealed class MeshPeersDoctorCheck(
         using var handler = new SocketsHttpHandler
         {
             ConnectTimeout = timeout,
-            SslOptions = MeshListener.CreateClientOptions(certificate, policy, logger),
+            SslOptions = policy.CreateClientOptions(certificate, logger),
         };
         using var client = new HttpClient(handler)
         {
