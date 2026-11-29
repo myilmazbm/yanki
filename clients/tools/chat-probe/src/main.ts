@@ -232,20 +232,37 @@ async function run(settings: ProbeSettings): Promise<number> {
     let killStarted = 0;
     let killDone: Promise<{ code: number; ms: number }> | undefined;
     let killReport: Record<string, unknown> | undefined;
+    // What was still to do when the killed node had exited: user a's outbox depth and the rounds sent after it.
+    let outboxAtKillExit = 0;
+    let roundsAtKillExit = 0;
     for (let i = 0; i < settings.messages; i++) {
       if (settings.kill && i === killAt) {
         a.armFault();
         killStarted = performance.now();
         note(`killing node ${killNode.toString()} after ${i.toString()} rounds`);
-        killDone = runClusterTool(settings.clusterTool ?? '', cluster.root, 'kill', killNode);
+        killDone = runClusterTool(settings.clusterTool ?? '', cluster.root, 'kill', killNode).then(
+          (result) => {
+            outboxAtKillExit = a.client.outbox.list().length;
+            roundsAtKillExit = rounds;
+            return result;
+          },
+        );
       }
       if (!settings.kill && i === killAt) a.armFault();
       await sendRound();
     }
+    const roundsBeforeRestart = rounds;
 
     if (settings.kill && killDone !== undefined) {
       const killed = await killDone;
       if (killed.code !== 0) throw new InvalidRun('yanki-cluster kill failed');
+      const roundsAfterKillExit = roundsBeforeRestart - roundsAtKillExit;
+      if (outboxAtKillExit === 0 && roundsAfterKillExit === 0) {
+        // The node died after both users had finished sending: resume with pending work was not exercised.
+        throw new InvalidRun(
+          `the kill exited after the last send (${round(killed.ms).toString()} ms): nothing was pending`,
+        );
+      }
       const reconnectMs = await waitFor(
         `user a's reconnect to another node`,
         () => a.welcomes.some((w) => w.at > killStarted) && a.client.ws.state === 'open',
@@ -264,6 +281,8 @@ async function run(settings: ProbeSettings): Promise<number> {
         node: killNode,
         afterRounds: killAt,
         exitedMs: round(killed.ms),
+        outboxAtKillExit,
+        roundsAfterKillExit,
         resumedOnNode: welcome?.node ?? -1,
         welcomeAfterKillMs: welcome === undefined ? null : round(welcome.at - killStarted),
         reconnectObservedMs: round(reconnectMs),

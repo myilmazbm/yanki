@@ -519,7 +519,9 @@ ilk ucu seçer (istemci onu düzgün rastgele seçer; böylece her kullanıcı b
 kümede düğümlerin önünde yük dengeleyici yoktur). Akış: iki tohumlanmış kullanıcı farklı düğümlerde,
 aralarındaki DM ve yeni bir grup; her kullanıcı her konuşmaya N mesaj gönderir; ortasında birinci
 kullanıcının düğümü öldürülür (`yanki-cluster kill`), istemci listesindeki sonraki uca yeniden bağlanır;
-düğüm yeniden başlatılır (`start`), birkaç tur daha gönderilir. Sonra, istemciler kendiliğinden
+düğüm yeniden başlatılır (`start`), birkaç tur daha gönderilir. Düğüm çıktığı anda birinci kullanıcının
+outbox derinliği ve o andan yeniden başlatmaya kadar gönderilen turlar rapora yazılır (`kill.outboxAtKillExit`,
+`kill.roundsAfterKillExit`); ikisi de 0 ise öldürme gönderimler bittikten sonra düşmüştür ve koşu geçersizdir. Sonra, istemciler kendiliğinden
 (uzlaştırma çağrılmadan) durulunca, her kullanıcı ve konuşma için: deposundaki `(seq, id)` başlangıç
 `lastSeq`'inin üstünde sunucunun geçmişine eşit (eksik, fazla, kimlik uyuşmazlığı yok), su işareti
 sunucunun son `seq`'inde ve açık delik yok, outbox boş, her gönderim sunucuda tam bir kez ve gönderim
