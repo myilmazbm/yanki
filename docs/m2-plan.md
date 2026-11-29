@@ -3,7 +3,9 @@
 Durum: taslak, bağımsız inceleme işlendi (2026-11-28: dört okuyucu, 66 bulgu; 49'u koda karşı doğrulandı ve bu metne işlendi; yeniden yazılan metin
 ayrıca denetlendi ve 14 düzeltme daha işlendi). Sahibin
 kararları bekleniyor (§2, K1–K10). Liderin tasarım kararları §3'tedir (T1–T14). Sahip 2026-11-29'da devam kararı verdi: K1 ve K4–K9
-önerildiği gibi kabul edildi (liderin okuması); K2, K3 ve K10 açık. Dalga 0 (protokol, kod içi dikişler, şema ölçümü) yazıldı ve incelendi. Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
+önerildiği gibi kabul edildi (liderin okuması). Aynı gün: K10 kabul (4.000 karakter); K3: kurulum yok, 500M ölçümü laboratuvarın
+SQL Server 2022 Developer sunucusunda koşar (8 vCPU, 16 GB bellek, ~290 GB boş disk; ölçülen sürüm kayda yazılır); K2: VM'ler açık
+kalır, ek bellek gerekmez. Sahibin isteğiyle süreç sadeleşti: paket başına tek inceleme ve tek düzeltme, raporlar kısa. Dalga 0 (protokol, kod içi dikişler, şema ölçümü) yazıldı ve incelendi. Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
 §4.1–§4.2, §6, §7 ve §9 (M2 satırı); bu belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi,
 kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
 
@@ -430,7 +432,8 @@ Dalga 0: `m2-contracts-protocol` ile `m2-schema-spike` birlikte başlar; protoko
 kararını lider verir. Dalga 1: dokuz paket paralel; `m2-client-idb` depolama sözleşmesi commit'inden sonra katılır; `m2-data` göçü ilk
 commit'inde verir, `m2-loadtools`'un tohumlama kısmı onu bekler. Birleştirme sırası: data, chat, hub-delivery, hub-inbound, hosting, mesh
 (hosting'in dinleyicisine oturtulmuş olarak), client-core, client-idb, loadtools; sonra `m2-integration`; en son `m2-e2e`. Her paket:
-yazım → iki bağımsız inceleme (§5; tek okuyuculu olanlar §7'de işaretli) → taze bir ajanla düzeltme → ikinci inceleme → son düzeltme.
+yazım → bir bağımsız inceleme (§5) → taze bir ajanla düzeltme. İkinci tur yalnız yüksek önemde bulgu açık kalırsa yapılır; kalanını
+`m2-integration` toplar. Test yalnız bir gerilemenin başka türlü fark edilmeyeceği yerde yazılır.
 
 ## 5. İncelemecinin bakacağı noktalar
 
