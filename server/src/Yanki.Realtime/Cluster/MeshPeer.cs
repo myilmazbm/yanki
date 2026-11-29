@@ -61,6 +61,12 @@ internal sealed class MeshPeer(string nodeId, bool isDialer)
     /// <summary><see cref="RowStartedAt"/> when the peer departed.</summary>
     public DateTime DepartedRowStartedAt;
 
+    /// <summary>
+    /// The row's <c>last_seen_at</c> at the first refresh after the peer departed (the departed process no longer
+    /// heartbeats); a later value means another process heartbeats under the node id. Null until that refresh.
+    /// </summary>
+    public DateTime? DepartedRowLastSeenAt;
+
     /// <summary>The upper bound (this node's time) of the last catch-up run of a link loss or an unreachable tick.</summary>
     public long? LastRunUpperMs;
 

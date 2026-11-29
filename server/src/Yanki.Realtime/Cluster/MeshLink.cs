@@ -65,6 +65,7 @@ internal sealed class MeshLink
     private int _queued;
     private int _ended;
     private int _closing;
+    private int _refused;
     private ulong _expected;
     private long _watermarkMs = NoWatermark;
     private long _lastReceiveMs;
@@ -140,7 +141,7 @@ internal sealed class MeshLink
     /// </summary>
     public EnqueueResult TryEnqueueNumbered(MeshFrame frame, ref ulong lastLinkSeq, int capacity)
     {
-        if (IsEnded || Volatile.Read(ref _closing) != 0)
+        if (IsEnded || Volatile.Read(ref _closing) != 0 || Volatile.Read(ref _refused) != 0)
         {
             return EnqueueResult.Closed;
         }
@@ -164,7 +165,7 @@ internal sealed class MeshLink
     /// <summary>Queues an unnumbered frame (ephemeral publish, heartbeat, answer) when fewer than <paramref name="limit"/> wait.</summary>
     public bool TryEnqueue(MeshFrame frame, int limit)
     {
-        if (IsEnded || Volatile.Read(ref _closing) != 0)
+        if (IsEnded || Volatile.Read(ref _closing) != 0 || Volatile.Read(ref _refused) != 0)
         {
             return false;
         }
@@ -204,6 +205,12 @@ internal sealed class MeshLink
             _queue.Writer.TryComplete();
         }
     }
+
+    /// <summary>
+    /// Takes no more frames because the link is about to end (overflow), without ending the stream cleanly as
+    /// <see cref="CloseWrites"/> would. Called under <see cref="MeshPeer.Gate"/>. True for the first caller only.
+    /// </summary>
+    public bool Refuse() => Interlocked.Exchange(ref _refused, 1) == 0;
 
     /// <summary>
     /// The catch-up lower bound of a link trigger (docs/protocol.md "Mesh (M2)"): the watermark minus the margin, or,

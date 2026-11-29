@@ -142,6 +142,37 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
     }
 
     [RequiresSqlServerFact]
+    public async Task The_same_process_back_after_dropping_out_of_the_registry_is_restored_from_the_drop()
+    {
+        await using var cluster = NewCluster("a", "b");
+        MeshTestNode a = await cluster.StartAsync("a");
+        MeshTestNode b = await cluster.StartAsync("b");
+        await LinkedAsync(a, b);
+
+        // A host outage longer than the alive window: no link, and b's row out of a's alive list for one refresh.
+        a.Faults.Partition(b.NodeId);
+        b.Faults.Partition(a.NodeId);
+        DateTimeOffset dropAt = DateTimeOffset.UtcNow;
+        a.Mesh.DropLink(b.NodeId);
+        IReadOnlyList<ClusterNodeInfo> alive = await cluster.Registry.ListAliveAsync(TimeSpan.FromMilliseconds(MeshTestCluster.AliveWindowMs), default);
+        a.Mesh.UpdateMembership([.. alive.Where(n => n.NodeId != b.NodeId)]);
+        Assert.True(await MeshTestCluster.EventuallyAsync(() => a.Receiver.Gone.Contains(b.Incarnation), Settle));
+        b.Send();
+        a.Faults.Heal(b.NodeId);
+        b.Faults.Heal(a.NodeId);
+
+        // Back with the same incarnation: Restored from the drop's bound, not Established from the process start.
+        Assert.True(await MeshTestCluster.EventuallyAsync(
+            () => a.Receiver.EventsFrom(b.NodeId).Any(static e => e.Kind == ClusterLinkEventKind.Restored), Settle));
+        await AssertConvergedAsync([a, b]);
+        ClusterLinkEvent[] events = a.Receiver.EventsFrom(b.NodeId);
+        Assert.Single(events, static e => e.Kind == ClusterLinkEventKind.Established);
+        ClusterLinkEvent restored = Assert.Single(events, static e => e.Kind == ClusterLinkEventKind.Restored);
+        DateTime floor = (dropAt - TimeSpan.FromMilliseconds(MeshTestCluster.MarginMs + MeshTestCluster.HeartbeatMs) - Slack).UtcDateTime;
+        Assert.True(restored.CatchUp!.Value.FromUtc >= floor, $"window from {restored.CatchUp.Value.FromUtc:O}, drop at {dropAt:O}");
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_slow_peer_loses_its_link_without_blocking_the_publisher_and_catches_up()
     {
         await using var cluster = NewCluster("a", "b");
@@ -185,7 +216,7 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
         await using var cluster = NewCluster("a", "b", "c");
         MeshTestNode a = await cluster.StartAsync("a");
         MeshTestNode b = await cluster.StartAsync("b", onlineUsers: [userOfB]);
-        MeshTestNode c = await cluster.StartAsync("c", onlineUsers: [userOfC]);
+        MeshTestNode c = await cluster.StartAsync("c", onlineUsers: [userOfC], drain: TimeSpan.FromMilliseconds(1_500));
         await LinkedAsync(a, b);
         await LinkedAsync(a, c);
         await LinkedAsync(b, c);
@@ -196,14 +227,25 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
             () => a.Receiver.PresenceOf(c.Incarnation).Order().SequenceEqual(new[] { userOfC, laterUserOfC }.Order()), Settle));
         Assert.Equal([userOfB], a.Receiver.PresenceOf(b.Incarnation));
 
-        // Controlled leave.
+        // Controlled leave, stopped like a service (ApplicationStopping before the drain): what c's clients still send
+        // during the drain reaches a live.
         for (int i = 0; i < 50; i++)
         {
             c.Send();
         }
 
-        await c.StopAsync();
+        Task stopping = c.StopAsServiceAsync();
+        Assert.True(await MeshTestCluster.EventuallyAsync(() => c.IsDraining, Settle), "c never drained");
+        for (int i = 0; i < 50; i++)
+        {
+            c.Send();
+        }
+
+        await stopping;
         Assert.True(await MeshTestCluster.EventuallyAsync(() => a.Receiver.Gone.Contains(c.Incarnation), TimeSpan.FromSeconds(2)));
+        Assert.All(
+            cluster.Truth.Snapshot().Where(m => m.OriginNodeId == c.NodeId),
+            m => Assert.Equal("live", a.Receiver.Delivered.GetValueOrDefault((m.ConversationId, m.Seq))));
         Assert.Empty(a.Receiver.PresenceOf(c.Incarnation));
 
         // Process death, right after a burst.

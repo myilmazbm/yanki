@@ -87,6 +87,9 @@ internal sealed class MeshNode : IClusterBus, IDisposable
     /// <summary>The process died without leaving (tests): no NodeBye, no registry removal.</summary>
     public bool IsKilled => _killed;
 
+    /// <summary>The leave started (<see cref="LeaveAsync"/>): no new link, no registry heartbeat.</summary>
+    public bool IsStopping => _stopping;
+
     /// <summary>Unnumbered frames (heartbeats, their answers) fit while the queue is not full.</summary>
     public int ControlLimit => _options.PeerQueueCapacity;
 
@@ -243,8 +246,10 @@ internal sealed class MeshNode : IClusterBus, IDisposable
 
     /// <summary>
     /// Applies a membership refresh (<c>cluster_nodes</c>, alive by the database clock): new peers are dialed (when
-    /// this node is the dialer of the pair), peers that left the list and have no link are forgotten and their
-    /// incarnation is reported gone.
+    /// this node is the dialer of the pair); a peer that left the list and has no link is no longer dialed and its
+    /// incarnation is reported gone. A peer whose incarnation is known stays in the table, not alive: if the same
+    /// process comes back (a host outage longer than the alive window), its link is <c>Restored</c> from the bound of
+    /// the drop, not <c>Established</c> from the process start. A peer never linked is forgotten.
     /// </summary>
     public void UpdateMembership(IReadOnlyList<ClusterNodeInfo> nodes)
     {
@@ -267,12 +272,26 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                 MeshPeer peer = GetOrAddPeerLocked(node.NodeId);
                 lock (peer.Gate)
                 {
+                    if (!peer.Alive && peer.FirstSeenMs != 0 && node.StartedAt != peer.RowStartedAt)
+                    {
+                        // A kept peer is back under a new row (a new process): its periodic catch-up starts now, its
+                        // first link brings the window of its start (Established).
+                        peer.FirstSeenMs = now;
+                        peer.LastRunUpperMs = null;
+                    }
+
                     peer.Alive = true;
                     peer.HostName = node.HostName;
                     peer.Port = node.GrpcPort;
-                    if (peer.Departed && node.StartedAt != peer.DepartedRowStartedAt)
+                    if (peer.Departed && peer.DepartedRowLastSeenAt is null && node.StartedAt == peer.DepartedRowStartedAt)
                     {
-                        // A new process registered under the same node id after the old one said NodeBye.
+                        // The first refresh after NodeBye: the departed process heartbeats no more, so its row stands still.
+                        peer.DepartedRowLastSeenAt = node.LastSeenAt;
+                    }
+                    else if (peer.Departed && (node.StartedAt != peer.DepartedRowStartedAt || node.LastSeenAt > peer.DepartedRowLastSeenAt))
+                    {
+                        // A new process registered under the same node id after the old one said NodeBye (a new row, or
+                        // the old row heartbeating again when the old process could not remove it).
                         peer.Departed = false;
                         peer.FirstSeenMs = now;
                         peer.LastRunUpperMs = null;
@@ -315,6 +334,11 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                     }
 
                     StopDialLocked(peer);
+                    if (peer.Incarnation is not null)
+                    {
+                        // Kept for a return of the same process (Restored from the drop's bound, see the summary).
+                        continue;
+                    }
                 }
 
                 _peers.Remove(peer.NodeId);
@@ -453,6 +477,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
             }
         }
 
+        long started = _time.GetTimestamp();
         try
         {
             await Task.WhenAll(links.Select(static l => l.WriteCompletion)).WaitAsync(flushTimeout, _time);
@@ -460,6 +485,22 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         catch (TimeoutException)
         {
             // A slow peer: its link is reset below and it catches up.
+        }
+
+        // A dialed link's call is disposed when the link ends, which resets the stream: wait (within the same timeout)
+        // until the peer has read the end of the stream and answered with its own, so it sees the clean end.
+        Task[] dialed = [.. links.Where(static l => l.Dialer && l.WriteCompletion.IsCompletedSuccessfully).Select(static l => l.Completion)];
+        TimeSpan left = flushTimeout - _time.GetElapsedTime(started);
+        if (dialed.Length > 0 && left > TimeSpan.Zero)
+        {
+            try
+            {
+                await Task.WhenAll(dialed).WaitAsync(left, _time);
+            }
+            catch (TimeoutException)
+            {
+                // The link is ended below.
+            }
         }
 
         foreach (MeshLink link in links)
@@ -624,6 +665,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                     peer.IncarnationSaidBye = true;
                     peer.Departed = true;
                     peer.DepartedRowStartedAt = peer.RowStartedAt;
+                    peer.DepartedRowLastSeenAt = null;
                     peer.LastRunUpperMs = null;
                     peer.RestoreBoundMs = null;
                     if (!peer.GoneRaised)
@@ -723,7 +765,11 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                         }
 
                         kind = ClusterLinkEventKind.Restored;
-                        bound = peer.RestoreBoundMs ?? EstablishedBoundMs(peer, incarnation);
+                        bound = peer.RestoreBoundMs
+                            ?? (peer.LastRunUpperMs is { } lastRun ? lastRun - EffectiveMarginMs(peer) : EstablishedBoundMs(peer, incarnation));
+
+                        // Its presence may have been removed while it was out of cluster_nodes; the snapshot restores it.
+                        peer.GoneRaised = false;
                     }
                     else
                     {
@@ -977,7 +1023,16 @@ internal sealed class MeshNode : IClusterBus, IDisposable
             switch (link.TryEnqueueNumbered(frame, ref peer.LastLinkSeq, _options.PeerQueueCapacity))
             {
                 case MeshLink.EnqueueResult.Full:
-                    overflow = link;
+                    // Nothing more is numbered on this link; it ends off the publisher's thread (below).
+                    if (link.Refuse())
+                    {
+                        overflow = link;
+                    }
+                    else
+                    {
+                        Metrics.FrameDropped(kind);
+                    }
+
                     break;
                 case MeshLink.EnqueueResult.Closed:
                     Metrics.FrameDropped(kind);
@@ -989,7 +1044,10 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         {
             Metrics.FrameDropped(kind);
             MeshLog.QueueOverflow(_logger, peer.NodeId, _options.PeerQueueCapacity);
-            overflow.Terminate(MeshLinkEndReason.Overflow);
+
+            // Terminate aborts the transport and raises the link event into the receiver: never inside the caller's
+            // Publish (the hub may hold its own lock there), and never at the publisher's cost.
+            ThreadPool.UnsafeQueueUserWorkItem(static l => l.Terminate(MeshLinkEndReason.Overflow), overflow, preferLocal: false);
         }
     }
 

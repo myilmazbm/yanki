@@ -26,7 +26,10 @@ bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır.
 - Liste yalnız keşif içindir; adres kimlik değildir. Listede `api` rolü olmayan düğümler atlanır.
 - SQL okuması başarısız olursa önceki liste korunur: okunamayan bir anda hiçbir peer "gitti" sayılmaz.
 - Üyelik döngüsü bakım döngüsünden ayrıdır; yavaş bir SQL gidiş-dönüşü bağlantı heartbeat'lerini geciktirmez.
-- Listeden düşen ve bağlantısı olmayan peer unutulur; enkarnasyonu için `OnPeerGone` çağrılır (presence girdileri silinir).
+- Listeden düşen ve bağlantısı olmayan peer aranmaz; enkarnasyonu için `OnPeerGone` çağrılır (presence girdileri silinir).
+  Enkarnasyonu bilinen peer tabloda canlı değil olarak kalır: aynı süreç geri gelirse (canlılık penceresinden uzun bir
+  host kesintisi) bağlantısı `Established` (süreç başlangıcından) değil `Restored` (kopmanın sınırından) olarak kurulur ve
+  anlık görüntü presence'ı geri getirir. Hiç bağlanılmamış peer unutulur.
   Bağlantısı açık olan peer, satırı ne derse desin canlı sayılır; bağlantı bitince yeniden değerlendirilir.
 
 ## Kimlik (K4)
@@ -112,23 +115,34 @@ süresini kapsar. Yerel sıralayıcı kendi teslim ettiğini ikinci kez teslim e
 ## Presence
 
 - Bağlantı kurulunca her iki taraf da yerel çevrimiçi listesini (`GetLocalOnlineUsers`) numaralı bir anlık görüntü
-  olarak gönderir; görüntü bağlantının açıldığı anla aynı kilit altında okunur, böylece hiçbir geçiş görüntüyle delta
-  arasında kaybolmaz. Sonraki geçişler `PublishPresence` ile numaralı delta olarak gider.
+  olarak gönderir. Alıcı kendi kilidini tutarken yayın yapabildiği için liste mesh kilitlerinin dışında, bağlantı açıldıktan
+  sonra okunur; bu arada bağlantıya bir delta kuyruklanmışsa liste yeniden okunur, böylece görüntü daha yeni bir geçişi
+  geride bırakmaz (görüntüden önce kuyruklanan deltalar taşıdığı listeden eskidir). Yeniden okuma en çok 8 denemeyle
+  sınırlıdır; 8. denemede liste olduğu gibi gönderilir (sürekli geçiş yağmurunda çok kısa süren bir eskilik mümkündür,
+  sonraki delta düzeltir). Sonraki geçişler `PublishPresence` ile numaralı delta olarak gider.
 - `OnPeerGone(enkarnasyon)`: peer `NodeBye` deyip temiz kapandığında, yeni enkarnasyonu eskisinin yerini aldığında, ya da
   bağlantısı yokken `cluster_nodes`'tan düştüğünde (ölen düğüm, `NodeAliveWindowMs` + bir yenileme aralığı içinde).
   Yalnız bölünme (peer canlı ama erişilemiyor) presence'ı silmez; yeniden kurulmadaki anlık görüntü düzeltir.
 
 ## Kontrollü ayrılma
 
-- Drain başlayınca (`IDrainCoordinator.DrainToken`), drain yoksa host durmaya başlayınca, her bağlantının kuyruğuna
-  `NodeBye` konur. Bağlantılar bundan sonra da olay taşır: drain sırasında hâlâ bağlı istemcilerin gönderdikleri
-  peer'lere canlı ulaşır. Bu andan sonra yeni bağlantı kabul edilmez.
-- Host durmaya başladığında (`ApplicationStopping`; web sunucusu açık istekleri beklemeden önce, çünkü mesh akışları da
-  birer istektir) her bağlantı yeni çerçeve almayı bırakır, yazıcı kuyruğu boşaltır ve kendi yönünü temiz kapatır. En
-  çok `min(ConnectTimeoutMs, 5 sn)` içinde boşalamayan bağlantı sıfırlanır; o peer yakalar.
+- Drain başlayınca (`IDrainCoordinator.DrainToken`) her bağlantının kuyruğuna `NodeBye` konur. Bağlantılar bundan sonra
+  da olay taşır: drain sırasında hâlâ bağlı istemcilerin gönderdikleri peer'lere canlı ulaşır. Bu andan sonra yeni
+  bağlantı kabul edilmez.
+- Drain bitince (`MeshLeaveHostedService`'in `StoppingAsync`'i; modüller host'un drain servisinden önce kaydedildiği
+  için host bunu drain'in `StoppingAsync`'inden sonra ve web sunucusu durmadan önce çağırır, çünkü mesh akışları da
+  birer istektir) her bağlantı yeni çerçeve almayı bırakır, yazıcı kuyruğu boşaltır ve kendi yönünü temiz kapatır;
+  arayan taraf, çağrıyı bırakmadan önce peer'in de kendi yönünü kapatmasını bekler (aksi halde çağrının bırakılması
+  akışı sıfırlar ve peer kontrolsüz kopma görür). En çok `min(ConnectTimeoutMs, 5 sn)` içinde boşalamayan bağlantı
+  sıfırlanır; o peer yakalar. `ApplicationStopping` bunun yeri değildir: servis durdurma ve Ctrl+C'de drain'den önce
+  tetiklenir. Yalnız `IDrainCoordinator` kayıtlı değilse `NodeBye` ve kapanış `ApplicationStopping`'de olur.
+- Ayrılan düğüm `cluster_nodes` kalp atışını keser; satırı silinemediyse bile yerinde durur.
 - Peer, `NodeBye`'dan sonra **temiz** biten akışı kontrollü sayar ve yakalama yapmaz; `NodeBye`'dan sonra sıfırlanan
   akış kontrolsüzdür (sonrasında gönderilen çerçeveler kaybolmuş olabilir).
-- Hizmet dururken satır `cluster_nodes`'tan silinir; silme başarısız olursa satır canlılık penceresinden düşer.
+- Hizmet dururken satır `cluster_nodes`'tan silinir; silme başarısız olursa satır canlılık penceresinden düşer. Peer,
+  `NodeBye` diyen düğümü yeni bir süreç gelene dek periyodik yakalamaya almaz: satırın `started_at`'i değişince ya da
+  ayrılmadan sonraki ilk yenilemede görülen `last_seen_at` ilerleyince (aynı düğüm kimliğiyle yeniden başlayan süreç,
+  eskisinin silemediği satırı yeniler) yeni süreç sayılır.
 - Akışlar kapandıktan sonra yayınlanan olay peer'lere canlı ulaşmaz ve yakalama da tetiklemez; istemci uzlaşmasıyla
   (T3 iii) gelir. Drain'den sonra bu pencerede yayın olmaması beklenir.
 

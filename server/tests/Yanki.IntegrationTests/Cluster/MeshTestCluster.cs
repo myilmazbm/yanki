@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Xunit.Abstractions;
 using Yanki.Cluster.V1;
@@ -73,10 +74,11 @@ internal sealed class MeshTestCluster : IAsyncDisposable
         int? port = null,
         Action<Dictionary<string, string?>>? configure = null,
         ClientCertificateMode clientCertificateMode = ClientCertificateMode.RequireCertificate,
-        IEnumerable<Guid>? onlineUsers = null)
+        IEnumerable<Guid>? onlineUsers = null,
+        TimeSpan? drain = null)
     {
         string nodeId = NodeIds[name];
-        var node = await MeshTestNode.StartAsync(this, name, nodeId, port ?? FreePort(), configure, clientCertificateMode, onlineUsers);
+        var node = await MeshTestNode.StartAsync(this, name, nodeId, port ?? FreePort(), configure, clientCertificateMode, onlineUsers, drain);
         _nodes.Add(node);
         return node;
     }
@@ -197,7 +199,8 @@ internal sealed class MeshTestNode : IAsyncDisposable
         int port,
         Action<Dictionary<string, string?>>? configure,
         ClientCertificateMode clientCertificateMode,
-        IEnumerable<Guid>? onlineUsers)
+        IEnumerable<Guid>? onlineUsers,
+        TimeSpan? drain)
     {
         const string S = ClusterOptions.SectionName;
         var settings = new Dictionary<string, string?>
@@ -256,6 +259,12 @@ internal sealed class MeshTestNode : IAsyncDisposable
         builder.Services.AddMetrics();
         builder.Services.AddYankiClusterOptions(builder.Configuration);
         builder.Services.AddRealtimeCluster(builder.Configuration);
+        if (drain is { } grace)
+        {
+            // As the host does it: the coordinator, and the drain in StoppingAsync registered after the modules.
+            builder.Services.AddSingleton<IDrainCoordinator>(sp => new DrainCoordinator(TimeProvider.System, sp.GetRequiredService<ILogger<DrainCoordinator>>()));
+            builder.Services.AddHostedService(sp => new TestDrainService(sp.GetRequiredService<IDrainCoordinator>(), grace));
+        }
 
         WebApplication app = builder.Build();
         app.MapYankiMesh();
@@ -323,6 +332,18 @@ internal sealed class MeshTestNode : IAsyncDisposable
     /// <summary>A controlled leave: NodeBye on every link, then the row is removed.</summary>
     public Task StopAsync() => StopCoreAsync();
 
+    /// <summary>
+    /// A controlled leave the way a service stop or Ctrl+C runs it: the lifetime's stop first (ApplicationStopping
+    /// fires before the drain), then the host's stop.
+    /// </summary>
+    public Task StopAsServiceAsync()
+    {
+        _app.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+        return StopCoreAsync();
+    }
+
+    public bool IsDraining => _app.Services.GetService<IDrainCoordinator>()?.IsDraining == true;
+
     public async ValueTask DisposeAsync()
     {
         await StopCoreAsync();
@@ -346,6 +367,22 @@ internal sealed class MeshTestNode : IAsyncDisposable
     private sealed class FixedCertificateProvider(X509Certificate2 certificate) : IMeshCertificateProvider
     {
         public X509Certificate2 GetCertificate() => certificate;
+    }
+
+    /// <summary>The host's drain service in small: the drain runs in StoppingAsync.</summary>
+    private sealed class TestDrainService(IDrainCoordinator drain, TimeSpan grace) : IHostedLifecycleService
+    {
+        public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StoppingAsync(CancellationToken cancellationToken) => drain.BeginDrainAsync(grace, cancellationToken);
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }
 

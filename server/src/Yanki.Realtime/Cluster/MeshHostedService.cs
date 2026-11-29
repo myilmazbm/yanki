@@ -15,10 +15,11 @@ namespace Yanki.Realtime.Cluster;
 /// unreachable peers). The two loops are separate so a slow SQL round trip never delays a link heartbeat.
 /// </summary>
 /// <remarks>
-/// The controlled leave: <c>NodeBye</c> goes out when the drain starts (<see cref="IDrainCoordinator.DrainToken"/>) or,
-/// without a drain, when the host starts stopping; the links keep carrying events after it. The streams close when the
-/// host starts stopping (<see cref="IHostApplicationLifetime.ApplicationStopping"/>), before the web server waits for
-/// open requests (the mesh streams are requests of the mesh endpoint), and the row is removed when this service stops.
+/// The controlled leave: <c>NodeBye</c> goes out when the drain starts (<see cref="IDrainCoordinator.DrainToken"/>); the
+/// links keep carrying what connections still publish during the drain. The streams close after the drain, in
+/// <see cref="MeshLeaveHostedService"/>'s <c>StoppingAsync</c>, before the web server stops (the mesh streams are
+/// requests of the mesh endpoint). Without a drain coordinator the leave runs when the host starts stopping
+/// (<see cref="IHostApplicationLifetime.ApplicationStopping"/>). The row is removed when this service stops.
 /// </remarks>
 internal sealed class MeshHostedService(
     MeshNode mesh,
@@ -35,7 +36,7 @@ internal sealed class MeshHostedService(
     private Task _maintenance = Task.CompletedTask;
     private Lazy<Task>? _leave;
     private readonly List<CancellationTokenRegistration> _registrations = [];
-    private bool _running;
+    private volatile bool _running;
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -52,14 +53,14 @@ internal sealed class MeshHostedService(
 
         mesh.Start();
         _running = true;
-        _leave = new Lazy<Task>(LeaveAsync);
+        _leave = new Lazy<Task>(LeaveCoreAsync);
 
         if (services.GetService<IDrainCoordinator>() is { } drain)
         {
+            // The leave itself follows the drain (MeshLeaveHostedService).
             _registrations.Add(drain.DrainToken.Register(static state => ((MeshNode)state!).SayBye(), mesh));
         }
-
-        if (services.GetService<IHostApplicationLifetime>() is { } lifetime)
+        else if (services.GetService<IHostApplicationLifetime>() is { } lifetime)
         {
             _registrations.Add(lifetime.ApplicationStopping.Register(static state => _ = ((Lazy<Task>)state!).Value, _leave));
         }
@@ -105,7 +106,10 @@ internal sealed class MeshHostedService(
 
     public void Dispose() => _stop.Dispose();
 
-    private Task LeaveAsync() => mesh.LeaveAsync(TimeSpan.FromMilliseconds(Math.Min(_options.ConnectTimeoutMs, 5_000)));
+    /// <summary>The controlled leave (after the drain); idempotent, and nothing when the mesh does not run or was killed.</summary>
+    public Task LeaveAsync() => _running && !mesh.IsKilled && _leave is { } leave ? leave.Value : Task.CompletedTask;
+
+    private Task LeaveCoreAsync() => mesh.LeaveAsync(TimeSpan.FromMilliseconds(Math.Min(_options.ConnectTimeoutMs, 5_000)));
 
     private async Task MembershipLoopAsync(CancellationToken ct)
     {
@@ -152,6 +156,12 @@ internal sealed class MeshHostedService(
 
     private async Task RefreshAsync(CancellationToken ct)
     {
+        if (mesh.IsStopping)
+        {
+            // Left: the row stops moving, which is how a peer tells a restart under the same node id from this process.
+            return;
+        }
+
         try
         {
             await registry.UpsertHeartbeatAsync(node.NodeId, node.HostName, _options.MeshPort, node.Version, node.Roles, ct);

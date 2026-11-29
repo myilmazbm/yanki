@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Yanki.Core.Configuration;
 using Yanki.Core.Hosting;
 using Yanki.Realtime.Contracts;
@@ -48,6 +49,9 @@ internal static class ClusterRegistration
         services.TryAddSingleton<MeshNode>();
         services.TryAddSingleton<IClusterBus>(static sp => sp.GetRequiredService<MeshNode>());
         services.AddHostedServiceForRole<MeshHostedService>(NodeRole.Api);
+
+        // Before the host's drain service (Modules come first), so its StoppingAsync runs after the drain.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, MeshLeaveHostedService>());
         return services;
     }
 }
