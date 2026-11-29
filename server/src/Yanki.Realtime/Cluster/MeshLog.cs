@@ -90,4 +90,8 @@ internal static partial class MeshLog
     [LoggerMessage(EventId = 1618, Level = LogLevel.Warning,
         Message = "Removing this node from cluster_nodes failed.")]
     public static partial void RemoveFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 1620, Level = LogLevel.Critical,
+        Message = "The mesh {Loop} loop failed; the host stops.")]
+    public static partial void LoopFaulted(ILogger logger, string loop, Exception exception);
 }

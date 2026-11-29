@@ -287,7 +287,9 @@ Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları 
   yükseltmez, yalnız `lastSeq`/`lastRev`'i yükseltir; aradaki değerler normal delik doldurmayla gelir.
   Aynı kural, bağlantının `ReplayComplete`'inden önce gelen ve konuşmayı adlandıran (ya da `full`)
   bir `ResyncRequired` için de geçerlidir: sunucu o konuşmanın çerçevelerini kuyruktan atmıştır,
-  `throughSeq`/`throughRev` uygulanmaz ve istemci kendi su işaretlerinden doldurur.
+  `throughSeq`/`throughRev` uygulanmaz ve istemci kendi su işaretlerinden doldurur. Bağlantı
+  kapandıktan sonra sıradan uygulanan bir `ReplayComplete` de su işareti yükseltmez ve yeni
+  bağlantının oynatmasını bitirmez: imleçleri, kendisini getiren bağlantının `Hello`'suna aittir.
 - **Uzlaşma.** `/sync` soğuk başlangıçta hemen, yeniden bağlanmada `[0, 8 sn]`, `ResyncRequired`'da
   `[0, 1 sn]`, bağlıyken `[9, 11] dk`, kendi üyelik değişikliğinde `[0, 2 sn]` gecikmeyle çağrılır;
   bekleyen çağrılar birleşir, uçuştayken gelen istek bir sonrakine kalır. Yanıtta bilinmeyen

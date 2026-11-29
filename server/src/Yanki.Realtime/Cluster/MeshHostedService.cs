@@ -68,8 +68,8 @@ internal sealed class MeshHostedService(
         // Register before the first dial, so peers that list the cluster see this node at once.
         await RefreshAsync(cancellationToken);
 
-        _membership = Task.Run(() => MembershipLoopAsync(_stop.Token), CancellationToken.None);
-        _maintenance = Task.Run(() => MaintenanceLoopAsync(_stop.Token), CancellationToken.None);
+        _membership = Task.Run(() => GuardAsync("membership", MembershipLoopAsync(_stop.Token)), CancellationToken.None);
+        _maintenance = Task.Run(() => GuardAsync("maintenance", MaintenanceLoopAsync(_stop.Token)), CancellationToken.None);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
@@ -110,6 +110,25 @@ internal sealed class MeshHostedService(
     public Task LeaveAsync() => _running && !mesh.IsKilled && _leave is { } leave ? leave.Value : Task.CompletedTask;
 
     private Task LeaveCoreAsync() => mesh.LeaveAsync(TimeSpan.FromMilliseconds(Math.Min(_options.ConnectTimeoutMs, 5_000)));
+
+    /// <summary>
+    /// A loop that ends with a fault takes heartbeats, link timeouts or periodic catch-up with it: it is logged at
+    /// Critical and stops the host, as a faulted background service does (S5).
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Every fault of a mesh loop is reported and stops the host.")]
+    private async Task GuardAsync(string loop, Task body)
+    {
+        try
+        {
+            await body;
+        }
+        catch (Exception ex) when (!_stop.IsCancellationRequested)
+        {
+            MeshLog.LoopFaulted(logger, loop, ex);
+            services.GetService<IHostApplicationLifetime>()?.StopApplication();
+        }
+    }
 
     private async Task MembershipLoopAsync(CancellationToken ct)
     {

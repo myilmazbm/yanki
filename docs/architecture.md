@@ -103,8 +103,8 @@ arka plan işleri rolüne göre başlar, istemci uçları (`/ws`, kimlik, sohbet
 mesh yalnız `api` düğümünde ve yalnız mesh portunda sunulur. Rol kararı açılışta bir kez verilir. İstemci
 uçlarını açan bir düğüm, başlangıç doğrulamasında gerçek zamanlı yolun dikişlerini (sohbet komutları, teslim,
 veri yazıcıları ve okuyucuları, oturum kapatıcı) çözer; eksik bir kayıt ilk mesajda değil açılışta hata verir.
-Mesh portu açan bir düğümde tek düğümlük bellek içi bus ve gerçek zamanlı modülün kendi kimlik doğrulayıcısı
-reddedilir.
+İstemci uçlarını açan her düğümde gerçek zamanlı modülün kendi kimlik doğrulayıcısı reddedilir; mesh portu açan
+bir düğümde ayrıca tek düğümlük bellek içi bus reddedilir.
 
 `yanki doctor` her düğümde çalışır. Bugünkü kontroller: `config` (seçenek bölümleri), `certificate`, `identity`
 (süreç hesabı), `log-directory`, `os`, `runtime`, `sql` (erişim, `READ_COMMITTED_SNAPSHOT`, şema/göç durumu),
