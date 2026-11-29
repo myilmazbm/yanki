@@ -1,0 +1,297 @@
+import type { FakeChatChaos, FakeChatServer, FakeClock, FakeTruth } from '@yanki/test-utils';
+import { createFakeClock, flush, startFakeChatServer } from '@yanki/test-utils';
+import { createChatClient, MemoryStorage } from '../src/index.js';
+import type {
+  ChatClient,
+  HttpFetch,
+  OutboxEntry,
+  Storage,
+  StoredConversation,
+  StoredMessage,
+  SyncTuning,
+  TimerHost,
+  WebSocketFactory,
+} from '../src/index.js';
+import { seededRandom } from './helpers.js';
+
+/**
+ * A chat client wired to the fake chat server on a virtual clock. The client process can
+ * "crash": every seam of the old instance (timers, sockets, storage, fetch) goes dead at once,
+ * and a new instance starts on the same storage, which holds exactly what was committed.
+ */
+export interface ChatHarness {
+  server: FakeChatServer;
+  clock: FakeClock;
+  storage: MemoryStorage;
+  userId: string;
+  readonly client: ChatClient;
+  /** Start the current client and wait until it is open. */
+  start(): Promise<void>;
+  settle(rounds?: number): Promise<void>;
+  advance(ms: number): Promise<void>;
+  /** Kill the client process abruptly and start a new one on the same storage. */
+  crash(): Promise<void>;
+  /** Faults off, held frames out, then enough virtual time for every recovery path. */
+  quiesce(): Promise<void>;
+  dispose(): void;
+}
+
+export interface ChatHarnessOptions {
+  seed?: number;
+  chaos?: FakeChatChaos;
+  tuning?: Partial<SyncTuning>;
+  /** Users besides the client's own; created on the server. */
+  others?: string[];
+}
+
+class DeadProcess extends Error {}
+
+/** Wrap the seams of one client instance so they can all die together. */
+function killable(
+  clock: FakeClock,
+  storage: Storage,
+  server: FakeChatServer,
+): {
+  timers: TimerHost;
+  storage: Storage;
+  fetch: HttpFetch;
+  webSocketFactory: WebSocketFactory;
+  kill: () => void;
+} {
+  let dead = false;
+  const guard = <T>(run: () => Promise<T>): Promise<T> =>
+    dead ? Promise.reject(new DeadProcess('process is dead')) : run();
+  const never = <T>(): Promise<T> =>
+    new Promise<T>(() => {
+      /* a dead process never sees the answer */
+    });
+  return {
+    timers: {
+      setTimeout: (handler, ms) =>
+        clock.setTimeout(() => {
+          if (!dead) handler();
+        }, ms),
+      clearTimeout: (handle) => {
+        clock.clearTimeout(handle);
+      },
+      now: () => clock.now(),
+    },
+    storage: {
+      kv: {
+        get: (key) => guard(() => storage.kv.get(key)),
+        set: (key, value) => guard(() => storage.kv.set(key, value)),
+        delete: (key) => guard(() => storage.kv.delete(key)),
+        keys: (prefix) => guard(() => storage.kv.keys(prefix)),
+      },
+      open: () => guard(() => storage.open()),
+      close: () => guard(() => storage.close()),
+      clear: () => guard(() => storage.clear()),
+      write: (batch) => guard(() => storage.write(batch)),
+      getConversation: (id) => guard(() => storage.getConversation(id)),
+      listConversations: () => guard(() => storage.listConversations()),
+      getMessages: (ids) => guard(() => storage.getMessages(ids)),
+      listMessages: (id, query) => guard(() => storage.listMessages(id, query)),
+      listOutbox: () => guard(() => storage.listOutbox()),
+    },
+    fetch: (url, init) =>
+      dead ? never() : server.fetch(url, init).then((r) => (dead ? never() : r)),
+    webSocketFactory: (url) => server.webSocketFactory(url),
+    kill: () => {
+      dead = true;
+    },
+  };
+}
+
+export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness {
+  const random = seededRandom(options.seed ?? 0x5eed);
+  const server = startFakeChatServer({ random, chaos: options.chaos ?? {} });
+  const clock = createFakeClock();
+  const storage = new MemoryStorage();
+  const userId = server.addUser('client');
+  let kill: () => void = () => undefined;
+  let client: ChatClient;
+
+  const make = (): ChatClient => {
+    const seams = killable(clock, storage, server);
+    kill = seams.kill;
+    return createChatClient({
+      endpoints: ['ws://n1.corp.example/ws', 'ws://n2.corp.example/ws'],
+      baseUrl: 'https://yanki.corp.example',
+      fetch: seams.fetch,
+      getToken: () => Promise.resolve(server.token(userId)),
+      deviceId: '5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33',
+      client: { platform: 'web', appVersion: '0.1.0', os: 'test', locale: 'tr-TR' },
+      storage: seams.storage,
+      webSocketFactory: seams.webSocketFactory,
+      timers: seams.timers,
+      random,
+      ...(options.tuning === undefined ? {} : { tuning: options.tuning }),
+    });
+  };
+  client = make();
+
+  const settle = async (rounds = 6): Promise<void> => {
+    for (let i = 0; i < rounds; i += 1) await flush();
+  };
+  const advance = async (ms: number): Promise<void> => {
+    await clock.advanceAsync(ms);
+    await settle();
+  };
+  const waitOpen = async (): Promise<void> => {
+    for (let spent = 0; client.ws.state !== 'open'; spent += 250) {
+      if (spent > 120_000) throw new Error(`client never opened (state ${client.ws.state})`);
+      await advance(250);
+    }
+  };
+
+  return {
+    server,
+    clock,
+    storage,
+    userId,
+    get client() {
+      return client;
+    },
+    async start() {
+      await client.start();
+      await settle();
+      await waitOpen();
+    },
+    settle,
+    advance,
+    async crash() {
+      kill();
+      server.dropClients();
+      await settle();
+      client = make();
+      await client.start();
+      await settle();
+    },
+    async quiesce() {
+      server.chaos = {};
+      server.releaseHeld();
+      await settle();
+      // Long enough for the periodic reconciliation (≤ 11 min) and every fill it starts.
+      for (let i = 0; i < 26; i += 1) await advance(30_000);
+      await waitOpen();
+      for (
+        let i = 0;
+        i < 40 && !(client.engine.idle && client.outbox.list().length === 0);
+        i += 1
+      ) {
+        await advance(1_000);
+      }
+    },
+    dispose() {
+      client.stop();
+      kill();
+      clock.clearAll();
+    },
+  };
+}
+
+export interface ClientView {
+  conversations: Map<string, StoredConversation>;
+  messages: Map<string, StoredMessage[]>;
+  outbox: OutboxEntry[];
+}
+
+export async function clientView(storage: Storage): Promise<ClientView> {
+  const conversations = new Map<string, StoredConversation>();
+  const messages = new Map<string, StoredMessage[]>();
+  for (const c of await storage.listConversations()) {
+    conversations.set(c.id, c);
+    messages.set(c.id, await storage.listMessages(c.id, { limit: 1_000_000 }));
+  }
+  return { conversations, messages, outbox: await storage.listOutbox() };
+}
+
+/**
+ * The convergence check: the client's committed state agrees with the server's truth.
+ * Returns the list of disagreements (empty when converged).
+ */
+export function divergence(truth: FakeTruth, view: ClientView): string[] {
+  const problems: string[] = [];
+  const serverIds = new Set(truth.conversations.map((row) => String(row.id)));
+  for (const id of view.conversations.keys()) {
+    if (!serverIds.has(id)) problems.push(`client holds conversation ${id} the user is not in`);
+  }
+  for (const row of truth.conversations) {
+    const id = String(row.id);
+    const c = view.conversations.get(id);
+    if (c === undefined) {
+      problems.push(`conversation ${id} missing on the client`);
+      continue;
+    }
+    if (!c.synced) problems.push(`${id}: still a stub`);
+    const lastSeq = BigInt(String(row.lastSeq));
+    const lastRev = BigInt(String(row.lastRev));
+    if (c.seqWatermark !== lastSeq) {
+      problems.push(`${id}: W ${c.seqWatermark.toString()} != lastSeq ${lastSeq.toString()}`);
+    }
+    if (c.revWatermark !== lastRev) {
+      problems.push(`${id}: Wr ${c.revWatermark.toString()} != lastRev ${lastRev.toString()}`);
+    }
+    if (c.seqApplied.length > 0 || c.revApplied.length > 0) problems.push(`${id}: holes left`);
+    if (c.lastReadSeq !== BigInt(String(row.lastReadSeq))) {
+      problems.push(`${id}: lastReadSeq ${c.lastReadSeq.toString()} != ${String(row.lastReadSeq)}`);
+    }
+    const serverMessages = new Map((truth.messages.get(id) ?? []).map((m) => [m.id, m] as const));
+    const held = view.messages.get(id) ?? [];
+    const heldIds = new Set(held.map((m) => m.id));
+    // Every visible message above the history frontier is held…
+    for (const m of serverMessages.values()) {
+      if (BigInt(m.seq) > c.historyFrontier && !heldIds.has(m.id)) {
+        problems.push(`${id}: seq ${m.seq} (above H ${c.historyFrontier.toString()}) missing`);
+      }
+    }
+    // …and every held message is in its current state.
+    for (const m of held) {
+      const s = serverMessages.get(m.id);
+      if (s === undefined) {
+        problems.push(`${id}: holds message seq ${m.seq.toString()} the server does not show`);
+        continue;
+      }
+      const rev = BigInt(s.rev ?? '0');
+      if (m.seq !== BigInt(s.seq)) problems.push(`${id}: message ${m.id} seq differs`);
+      if (m.rev !== rev)
+        problems.push(`${id}: seq ${s.seq} rev ${m.rev.toString()} != ${rev.toString()}`);
+      if ((m.deletedAt !== undefined) !== (s.deletedAt !== undefined)) {
+        problems.push(`${id}: seq ${s.seq} deleted state differs`);
+      }
+      if (m.body !== (s.body ?? '')) problems.push(`${id}: seq ${s.seq} body differs`);
+    }
+  }
+  if (view.outbox.length > 0) problems.push(`${view.outbox.length.toString()} outbox entries left`);
+  return problems;
+}
+
+/**
+ * What the watermarks claim, checked at any instant (not only after quiescence): every visible
+ * `seq` in `(H, W]` is held, and every held message whose current server rev is `≤ Wr` is in that
+ * state. A watermark that moved past a hole breaks the first; a rev watermark past a missing
+ * change breaks the second.
+ */
+export function watermarkViolations(truth: FakeTruth, view: ClientView): string[] {
+  const problems: string[] = [];
+  for (const [id, c] of view.conversations) {
+    if (!c.synced) continue;
+    const server = truth.messages.get(id);
+    if (server === undefined) continue; // removed meanwhile; the next /sync drops it
+    const held = new Map((view.messages.get(id) ?? []).map((m) => [m.id, m] as const));
+    for (const s of server) {
+      const seq = BigInt(s.seq);
+      const rev = BigInt(s.rev ?? '0');
+      const mine = held.get(s.id);
+      if (seq > c.historyFrontier && seq <= c.seqWatermark && mine === undefined) {
+        problems.push(`${id}: W ${c.seqWatermark.toString()} claims seq ${s.seq}, not held`);
+      }
+      if (mine !== undefined && rev <= c.revWatermark && mine.rev !== rev) {
+        problems.push(
+          `${id}: Wr ${c.revWatermark.toString()} claims rev ${rev.toString()} of seq ${s.seq}, held rev ${mine.rev.toString()}`,
+        );
+      }
+    }
+  }
+  return problems;
+}

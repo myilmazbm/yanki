@@ -125,7 +125,11 @@ describe('reconnect', () => {
       },
       client: {
         random: NO_JITTER,
-        endpoints: ['ws://n1.corp.example/ws', 'ws://n2.corp.example/ws', 'ws://n3.corp.example/ws'],
+        endpoints: [
+          'ws://n1.corp.example/ws',
+          'ws://n2.corp.example/ws',
+          'ws://n3.corp.example/ws',
+        ],
       },
     });
     try {

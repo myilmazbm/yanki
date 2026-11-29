@@ -107,9 +107,29 @@ export function resyncRequiredFrame(
 }
 
 /** The `oneof body` case of a client frame, or `undefined` when none is set. */
-export function clientFrameCase(frame: ClientFrameJson): 'hello' | 'ping' | 'bye' | undefined {
-  if (frame.hello !== undefined) return 'hello';
-  if (frame.ping !== undefined) return 'ping';
-  if (frame.bye !== undefined) return 'bye';
-  return undefined;
+export type ClientFrameCase =
+  | 'hello'
+  | 'ping'
+  | 'bye'
+  | 'sendMessage'
+  | 'deleteMessage'
+  | 'markRead'
+  | 'focus'
+  | 'typing'
+  | 'presenceSubscribe';
+
+const CLIENT_FRAME_CASES: readonly ClientFrameCase[] = [
+  'hello',
+  'ping',
+  'bye',
+  'sendMessage',
+  'deleteMessage',
+  'markRead',
+  'focus',
+  'typing',
+  'presenceSubscribe',
+];
+
+export function clientFrameCase(frame: ClientFrameJson): ClientFrameCase | undefined {
+  return CLIENT_FRAME_CASES.find((key) => frame[key] !== undefined);
 }

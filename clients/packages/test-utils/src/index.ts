@@ -29,6 +29,8 @@ export {
   welcomeFrame,
 } from './frames.js';
 
+export type { ClientFrameCase } from './frames.js';
+
 export { describeMatcher, frameMatches, matchStructural } from './match.js';
 
 export { MockServerCore, MockSession } from './server-core.js';

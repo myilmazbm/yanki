@@ -200,6 +200,14 @@ export class MockSession implements MockConnection {
           message: 'unknown or empty frame body',
         });
         return;
+      case 'sendMessage':
+      case 'deleteMessage':
+      case 'markRead':
+      case 'focus':
+      case 'typing':
+      case 'presenceSubscribe':
+        // M2 requests: answered by scripts (or `autoAck`); the mock keeps no chat state.
+        break;
     }
     this.runScripts(frame);
   }

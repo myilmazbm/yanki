@@ -594,11 +594,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   /** Apply a `/sync` response. `snapshot` is the watermark state when the request left. */
   applySync(result: SyncResult, snapshot: SyncSnapshot = this.snapshot()): Promise<void> {
-    return this.enqueueOp(async (tx) => {
+    return this.enqueueOp((tx) => {
       const listed = new Set<string>();
       for (const row of result.conversations) {
         listed.add(row.id);
-        await this.applySyncRow(tx, row, snapshot.get(row.id));
+        this.applySyncRow(tx, row, snapshot.get(row.id));
       }
       // Removal only for conversations the request already knew: a stub created by an event
       // after the request left is newer than the response.
@@ -901,42 +901,21 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     if (message.createdAt > (c.lastMessageAt ?? 0)) c.lastMessageAt = message.createdAt;
   }
 
-  private async applySyncRow(
+  private applySyncRow(
     tx: Transaction,
     row: SyncConversation,
     snapshot: { seq: bigint; rev: bigint } | undefined,
-  ): Promise<void> {
+  ): void {
     const current = tx.peek(row.id);
     if (current === undefined) {
       tx.put(rowFromSync(row));
       return;
     }
-    if (!current.synced) {
-      // A stub: what it holds may predate changes up to lastRev, so only messages newer than
-      // the snapshot are kept; the rest is history, read again with current state on demand.
-      const newer = await this.storage.listMessages(row.id, {
-        afterSeq: row.lastSeq,
-        limit: Number.MAX_SAFE_INTEGER,
-      });
-      const pending = [...tx.dirtyMessages.values()].filter(
-        (m) => m.conversationId === row.id && m.seq > row.lastSeq,
-      );
-      tx.deleteConversation(row.id);
-      const fresh = tx.put(rowFromSync(row));
-      setSeqCursor(fresh, raiseTo(seqCursor(current), row.lastSeq));
-      setRevCursor(fresh, raiseTo(revCursor(current), row.lastRev));
-      fresh.historyFrontier = row.lastSeq;
-      fresh.lastSeq = maxBig(row.lastSeq, current.lastSeq);
-      fresh.lastRev = maxBig(row.lastRev, current.lastRev);
-      fresh.lastReadSeq = maxBig(row.lastReadSeq, current.lastReadSeq);
-      if (current.lastReceivedAt !== undefined) fresh.lastReceivedAt = current.lastReceivedAt;
-      for (const message of [...newer, ...pending]) tx.putMessage(message);
-      tx.fillNow.add(row.id);
-      return;
-    }
     const regressed =
       snapshot !== undefined && (row.lastSeq < snapshot.seq || row.lastRev < snapshot.rev);
-    if (regressed || row.visibleFromSeq > current.visibleFromSeq) {
+    // A stub's visibility frontier is unknown (default 1), so only a synced row can be raised.
+    const raised = current.synced && row.visibleFromSeq > current.visibleFromSeq;
+    if (regressed || raised) {
       // Rule 5 (the server state went back, e.g. a restored database) or a raised visibility
       // frontier (removed and re-added without history): drop what is held and start over.
       this.logger.info('conversation state reset from /sync', {
@@ -947,8 +926,12 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       if (current.lastReceivedAt !== undefined) fresh.lastReceivedAt = current.lastReceivedAt;
       return;
     }
+    // A stub keeps its cursors (counted from H = 0, so they claim only what it applied) and
+    // becomes a normal row: the fills read whatever lies below its first event, and the rev
+    // fill reads every change since its own Wr, so a held message is never left stale.
     const c = tx.edit(row.id);
     if (c === undefined) return;
+    c.synced = true;
     copyServerFields(c, row);
     c.lastSeq = maxBig(c.lastSeq, row.lastSeq);
     c.lastRev = maxBig(c.lastRev, row.lastRev);
