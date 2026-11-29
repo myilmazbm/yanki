@@ -133,7 +133,7 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
 
             case MessageChangedEvent changed:
                 Metrics.Encoded(DeliveryMetrics.Values.MessageChanged);
-                _bus.Publish(new ClusterEvent(EventKind.MessageChanged, eventId, conversationId, 0, changed.Message.Rev,
+                _bus.Publish(new ClusterEvent(EventKind.MessageChanged, eventId, conversationId, changed.Message.Seq, changed.Message.Rev,
                     changed.MembersRev, [], null, encoded));
                 PostIfAnyTarget(conversationId, new ChangedWork(encoded, changed.Message.Rev, changed.Message.Seq, changed.MembersRev, start));
                 break;
@@ -171,10 +171,8 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
 
     /// <inheritdoc />
     /// <remarks>
-    /// A peer's <c>MESSAGE_CHANGED</c> header carries no message seq (<see cref="ClusterEvent.Seq"/> is 0 for it),
-    /// so the visibility frontier (K7) cannot be checked against the changed message: it goes only to members
-    /// who see the whole history (<c>VisibleFromSeq</c> 1). Later-added members without history get the change
-    /// through reconciliation (T3 iii). Reported to the lead as a contract gap.
+    /// A peer's <c>MESSAGE_CHANGED</c> header carries the changed message's seq (<see cref="ClusterEvent.Seq"/>), so the
+    /// visibility frontier (K7) applies to a peer's change exactly as to a local one.
     /// </remarks>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "Called from the mesh's receive loop, which must never see an exception from the receiver.")]
@@ -193,7 +191,7 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
                     break;
 
                 case EventKind.MessageChanged:
-                    PostIfAnyTarget(conversationId, new ChangedWork(clusterEvent.Frame, clusterEvent.Rev, visibleSeq: 1,
+                    PostIfAnyTarget(conversationId, new ChangedWork(clusterEvent.Frame, clusterEvent.Rev, clusterEvent.Seq,
                         clusterEvent.MembersRev, start));
                     break;
 

@@ -42,7 +42,8 @@ public interface IClusterBus
 /// <param name="Kind">Event kind (<c>yanki.cluster.v1.EventKind</c>).</param>
 /// <param name="EventId">The frame's <c>ServerFrame.id</c> (<c>Publish.event_id</c>), a UUIDv7 from <see cref="Yanki.Core.Ids.UuidV7"/>.</param>
 /// <param name="ConversationId">The conversation (every M2 kind has one; for <c>READ_UPDATED</c> it routes nothing).</param>
-/// <param name="Seq">MESSAGE_APPENDED: the message seq (the receiving sequencer orders on it); else 0.</param>
+/// <param name="Seq">MESSAGE_APPENDED: the message seq (the receiving sequencer orders on it); MESSAGE_CHANGED: the changed
+/// message's seq (the receiving node applies each recipient's visibility frontier, K7, to it); else 0.</param>
 /// <param name="Rev">MESSAGE_CHANGED: the new rev; else 0.</param>
 /// <param name="MembersRev">The <c>members_rev</c> of the event's write (T4); 0 for TYPING and READ_UPDATED.</param>
 /// <param name="UserIds">READ_UPDATED: the only recipient; MEMBERSHIP_CHANGED: removed users (extra recipients); else empty.</param>

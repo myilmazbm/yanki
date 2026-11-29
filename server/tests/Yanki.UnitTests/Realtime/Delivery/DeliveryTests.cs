@@ -1,5 +1,7 @@
+using Yanki.Cluster.V1;
 using Yanki.Core.Conversations;
 using Yanki.Core.Data;
+using Yanki.Core.Domain;
 using Yanki.Core.Ids;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Connections;
@@ -306,6 +308,35 @@ public sealed class DeliveryTests
         Assert.Equal(["online", "offline"], kit.Bus.Presence
             .Where(p => p.Online.Contains(user) || p.Offline.Contains(user))
             .Select(p => p.Online.Contains(user) ? "online" : "offline"));
+    }
+
+    [Fact]
+    public async Task APeerChange_ReachesOnlyTheMembersWhoSeeTheChangedMessage()
+    {
+        await using var kit = new DeliveryTestKit();
+        Guid early = UuidV7.Shared.Next();
+        Guid late = UuidV7.Shared.Next();
+        kit.Conversations.Set(new ConversationMembersSnapshot(Conversation, ConversationType.Group, 1,
+        [
+            new MemberRecord(early, ConversationRole.Member, 1, DateTime.UtcNow),
+            new MemberRecord(late, ConversationRole.Member, 10, DateTime.UtcNow),
+        ]));
+        var earlySocket = new RecordingSocket();
+        var lateSocket = new RecordingSocket();
+        kit.ConnectLive(early, earlySocket);
+        kit.ConnectLive(late, lateSocket);
+
+        // K7 on the mesh path: the header carries the changed message's seq, the frontier decides.
+        foreach (long seq in new long[] { 3, 12 })
+        {
+            ChatMessageRecord changed = DeliveryTestKit.Message(Conversation, seq) with { Rev = seq };
+            ServerFrame frame = ChatFrames.MessageChanged(changed);
+            kit.Delivery.OnPeerEvent("peer-1", new ClusterEvent(EventKind.MessageChanged, Guid.Parse(frame.Id), Conversation,
+                changed.Seq, changed.Rev, 1, [], null, EncodedFrame.Encode(frame)));
+        }
+
+        await DeliveryTestKit.WaitUntilAsync(() => earlySocket.Sent.Count == 2 && lateSocket.Sent.Count == 1, "changes delivered");
+        Assert.Equal(12, FrameCodec.ParseServerFrame(Assert.Single(lateSocket.Sent)).MessageChanged.Message.Seq);
     }
 
     private static SequencedMessage Live(long seq) =>

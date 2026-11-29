@@ -122,6 +122,8 @@ message Publish {
   EventKind kind = 5;
   string conversation_id = 6;
   // MESSAGE_APPENDED: the message seq (the receiving node's sequencer orders on it).
+  // MESSAGE_CHANGED: the changed message's seq (the receiver applies each member's visibility
+  // frontier to it, as for a local change).
   int64 seq = 7;
   // MESSAGE_CHANGED: the new rev.
   int64 rev = 8;
