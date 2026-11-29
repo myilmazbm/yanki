@@ -616,9 +616,15 @@ internal static class ChaosCommand
             }
         }
 
+        // Port exhaustion invalidates; saturation (lag p99, CPU) is reported, not judged: in chaos the generator's stop
+        // is judged instead (lead decision 2 of 2026-11-30, below).
+        var saturation = new List<string>();
         foreach ((string role, string report) in processes)
         {
-            invalid.AddRange(RunSupport.GeneratorInvalidity(report).Select(r => role + ": " + r));
+            foreach (string reason in RunSupport.GeneratorInvalidity(report))
+            {
+                (reason.StartsWith("generator saturated", StringComparison.Ordinal) ? saturation : invalid).Add(role + ": " + reason);
+            }
         }
 
         foreach (EventsFile file in files.Where(static f => f.RehomeFaults > 0))
@@ -640,6 +646,7 @@ internal static class ChaosCommand
 
         // The generator's own checks (lead decision 2), from both client processes' reports.
         var generatorChecks = new List<(string Role, GeneratorReport Report)>();
+        var stops = new List<GeneratorStops>();
         foreach ((string role, string report) in processes)
         {
             if (GeneratorReport.Read(report) is not { } r)
@@ -648,6 +655,11 @@ internal static class ChaosCommand
             }
 
             generatorChecks.Add((role, r));
+            if (files.FirstOrDefault(f => f.Role == (role == "canaries" ? "canary" : role)) is { } events)
+            {
+                stops.Add(new GeneratorStops(events, r.LagMaxMs));
+            }
+
             if (r.RateLimited > 0)
             {
                 invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {r.RateLimited} RATE_LIMITED answers (WebSocket and HTTP)"));
@@ -677,6 +689,27 @@ internal static class ChaosCommand
         if (audit is null)
         {
             invalid.Add(string.Create(CultureInfo.InvariantCulture, $"no audit report (yanki-seed audit exited with {run.AuditExit})"));
+        }
+
+        // Lead decision 2 of 2026-11-30, (c): a bound exceeded inside an interval fails the run, unless the process that
+        // measured it lagged in that interval at least as much as the bound was exceeded by (invalid: it cannot be told
+        // from a generator stop). A count without a size (missing Welcome, ReplayComplete or /sync) is a failure.
+        var exceedances = new List<Exceedance>();
+        void Judge(string interval, string who, string bound, int over, double overshootMs, bool missing, long from, long to, string text)
+        {
+            string role = who == "canaries" ? "canary" : who;
+            if (over > 0 && stops.FirstOrDefault(g => g.Role == role) is { } g)
+            {
+                var e = new Exceedance(interval, who, bound, overshootMs, g.LargestIn(from, to), !g.PerBucket, missing);
+                exceedances.Add(e);
+                if (e.Invalid)
+                {
+                    invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{text}: the {who} process lagged up to {e.LargestLagMs:F0} ms in the interval{(e.LagFromSteadyMaximum ? " (steady maximum; the events file has no per-bucket largest lag)" : string.Empty)}, not less than the {e.OvershootMs:F0} ms the bound was exceeded by"));
+                    return;
+                }
+            }
+
+            failures.Add(text);
         }
 
         using (audit)
@@ -730,19 +763,37 @@ internal static class ChaosCommand
                 }
 
                 // A rehomed client is a reconnecting client (lead decision R6): 5 s and 15 s from its own close.
+                string name = "rehome " + rehome.Number.ToString(CultureInfo.InvariantCulture);
                 foreach ((string who, RehomeClients clients) in new[] { ("generator", generator), ("canaries", canary) })
                 {
                     int slow = clients.Reconnect.Above(ReconnectLimitMs);
                     if (slow + clients.MissingReplay > 0)
                     {
-                        failures.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {rehome.Number} {who}: {slow} reconnects over 5 s, {clients.MissingReplay} without ReplayComplete (max {clients.Reconnect.Max:F0} ms)"));
+                        Judge(name, who, "reconnect 5 s", slow, clients.Reconnect.Max - ReconnectLimitMs, clients.MissingReplay > 0, rehome.Start.Ticks, rehome.WindowEnd(long.MaxValue),
+                            string.Create(CultureInfo.InvariantCulture, $"{name} {who}: {slow} reconnects over 5 s, {clients.MissingReplay} without ReplayComplete (max {clients.Reconnect.Max:F0} ms)"));
                     }
 
                     int slowSync = clients.Sync.Above(SyncLimitMs);
                     if (slowSync + clients.MissingSync > 0)
                     {
-                        failures.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {rehome.Number} {who}: {slowSync} /sync over 15 s, {clients.MissingSync} without a successful /sync (max {clients.Sync.Max:F0} ms)"));
+                        Judge(name, who, "/sync 15 s", slowSync, clients.Sync.Max - SyncLimitMs, clients.MissingSync > 0, rehome.Start.Ticks, rehome.WindowEnd(long.MaxValue),
+                            string.Create(CultureInfo.InvariantCulture, $"{name} {who}: {slowSync} /sync over 15 s, {clients.MissingSync} without a successful /sync (max {clients.Sync.Max:F0} ms)"));
                     }
+                }
+            }
+
+            // Lead decision 2 of 2026-11-30, (b): the generator stopped outside every kill and rehome interval (a steady
+            // second whose largest scheduler lag is 1 s or more) makes the run invalid; each client process on its own.
+            List<(long From, long To)> spans = [.. intervals.Select(static i => (i.From, i.To))];
+            var stopsOutside = new List<(string Role, int Second, double LargestMs)>();
+            foreach (GeneratorStops g in stops)
+            {
+                foreach ((int second, double largest) in g.StopsOutside(spans))
+                {
+                    stopsOutside.Add((g.Role, second, largest));
+                    invalid.Add(second < 0
+                        ? string.Create(CultureInfo.InvariantCulture, $"{g.Role}: steady maximum scheduler lag {largest:F0} ms is 1 s or more and the events file has no per-bucket largest lag: a stop outside the intervals cannot be ruled out")
+                        : string.Create(CultureInfo.InvariantCulture, $"{g.Role} stopped outside the kill and rehome intervals: steady second {second} has a largest scheduler lag of {largest:F0} ms (1 s or more)"));
                 }
             }
 
@@ -829,18 +880,21 @@ internal static class ChaosCommand
             long lateOutsideKills = late;
             foreach ((KillRecord kill, KillClients generator, KillClients canary, JsonElement? killAudit) in perKill)
             {
+                string name = "kill " + kill.Number.ToString(CultureInfo.InvariantCulture);
                 foreach ((string who, KillClients clients) in new[] { ("generator", generator), ("canaries", canary) })
                 {
                     int slow = clients.Reconnect.Above(ReconnectLimitMs);
                     if (slow + clients.MissingWelcome + clients.MissingReplay > 0)
                     {
-                        failures.Add(string.Create(CultureInfo.InvariantCulture, $"kill {kill.Number} {who}: {slow} reconnects over 5 s, {clients.MissingWelcome} without Welcome, {clients.MissingReplay} without ReplayComplete (max {clients.Reconnect.Max:F0} ms)"));
+                        Judge(name, who, "reconnect 5 s", slow, clients.Reconnect.Max - ReconnectLimitMs, clients.MissingWelcome + clients.MissingReplay > 0, kill.Kill.Ticks, kill.WindowEnd(long.MaxValue),
+                            string.Create(CultureInfo.InvariantCulture, $"{name} {who}: {slow} reconnects over 5 s, {clients.MissingWelcome} without Welcome, {clients.MissingReplay} without ReplayComplete (max {clients.Reconnect.Max:F0} ms)"));
                     }
 
                     int slowSync = clients.Sync.Above(SyncLimitMs);
                     if (slowSync + clients.MissingSync > 0)
                     {
-                        failures.Add(string.Create(CultureInfo.InvariantCulture, $"kill {kill.Number} {who}: {slowSync} /sync over 15 s, {clients.MissingSync} without a successful /sync (max {clients.Sync.Max:F0} ms)"));
+                        Judge(name, who, "/sync 15 s", slowSync, clients.Sync.Max - SyncLimitMs, clients.MissingSync > 0, kill.Kill.Ticks, kill.WindowEnd(long.MaxValue),
+                            string.Create(CultureInfo.InvariantCulture, $"{name} {who}: {slowSync} /sync over 15 s, {clients.MissingSync} without a successful /sync (max {clients.Sync.Max:F0} ms)"));
                     }
                 }
 
@@ -1060,12 +1114,71 @@ internal static class ChaosCommand
                 json.WriteEndObject();
                 json.WriteNumber("strayDrops", strayDrops);
                 json.WriteStartObject("schedulerLagByInterval");
-                json.WriteString("note", "reported, not judged: the share of steady-state sends whose scheduler lag was over the saturation limit, in 100 ms buckets touching a kill or rehome interval and in the others (p99 within the limit = share at most 1 %)");
+                json.WriteString("note", "reported, not judged (lead decision 2 of 2026-11-30, (a)): the share of steady-state sends whose scheduler lag was over the saturation limit and the largest lag, in 100 ms buckets touching a kill or rehome interval and in the others (p99 within the limit = share at most 1 %; largestMs null in an events file without the per-bucket largest)");
                 foreach (EventsFile events in files)
                 {
-                    LagSplit.Write(json, events, [.. intervals.Select(static i => (i.From, i.To))]);
+                    LagSplit.Write(json, events, spans);
                 }
 
+                json.WriteEndObject();
+
+                json.WriteStartObject("generatorStops");
+                json.WriteString("rule", "lead decision 2 of 2026-11-30: saturation is reported, not judged; (b) a steady second touching no kill or rehome interval whose largest scheduler lag is >= 1 s makes the run invalid; (c) a bound exceeded inside an interval fails the run, invalid when the measuring process's largest lag in that interval is >= the overshoot; each process on its own lag");
+                json.WriteStartArray("saturationReported");
+                foreach (string reason in saturation)
+                {
+                    json.WriteStringValue(reason);
+                }
+
+                json.WriteEndArray();
+                json.WriteStartObject("processes");
+                foreach (GeneratorStops g in stops)
+                {
+                    GeneratorReport? r = generatorChecks.FirstOrDefault(c => (c.Role == "canaries" ? "canary" : c.Role) == g.Role).Report;
+                    json.WriteStartObject(g.Role);
+                    json.WriteString("source", g.PerBucket ? "events file: largest lag per 100 ms bucket" : "steady maximum of the report (the events file has no per-bucket largest lag)");
+                    json.WriteNumber("steadyMaxMs", Math.Round(g.SteadyMaxMs, 3));
+                    json.WriteNumber("steadyP99Ms", Math.Round(r?.LagP99Ms ?? 0, 3));
+                    json.WriteNumber("cpuPercentOfAllotted", Math.Round(r?.CpuPercent ?? 0, 2));
+                    json.WriteStartArray("intervals");
+                    foreach (Interval i in intervals)
+                    {
+                        json.WriteStartObject();
+                        json.WriteString("interval", i.Name);
+                        json.WriteNumber("largestLagMs", Math.Round(g.LargestIn(i.From, i.To), 3));
+                        json.WriteEndObject();
+                    }
+
+                    json.WriteEndArray();
+                    json.WriteStartArray("stopsOutsideIntervals");
+                    foreach ((string role, int second, double largest) in stopsOutside.Where(x => x.Role == g.Role))
+                    {
+                        json.WriteStartObject();
+                        json.WriteNumber("steadySecond", second);
+                        json.WriteNumber("largestLagMs", Math.Round(largest, 3));
+                        json.WriteEndObject();
+                    }
+
+                    json.WriteEndArray();
+                    json.WriteEndObject();
+                }
+
+                json.WriteEndObject();
+                json.WriteStartArray("exceedancesInIntervals");
+                foreach (Exceedance e in exceedances)
+                {
+                    json.WriteStartObject();
+                    json.WriteString("interval", e.Interval);
+                    json.WriteString("process", e.Process);
+                    json.WriteString("bound", e.Bound);
+                    json.WriteNumber("overshootMs", Math.Round(e.OvershootMs, 1));
+                    json.WriteNumber("largestLagMs", Math.Round(e.LargestLagMs, 3));
+                    json.WriteBoolean("lagFromSteadyMaximum", e.LagFromSteadyMaximum);
+                    json.WriteString("judged", e.Invalid ? "invalid" : "failed");
+                    json.WriteEndObject();
+                }
+
+                json.WriteEndArray();
                 json.WriteEndObject();
 
                 if (auditRoot is { } root)
@@ -1145,6 +1258,13 @@ internal static class ChaosCommand
     /// <summary>What the chaos verdict reads from a client process's wsload report (lead decision 2).</summary>
     private sealed record GeneratorReport(long RateLimited, long FillTruncated, long UnknownPath, List<(string Stream, double Target, double Reached)> Rates)
     {
+        /// <summary>Steady-state scheduler lag: largest, p99 (ms) and the process CPU share of its cores (saturation, reported in chaos).</summary>
+        public double LagMaxMs { get; init; }
+
+        public double LagP99Ms { get; init; }
+
+        public double CpuPercent { get; init; }
+
         public static GeneratorReport? Read(string path)
         {
             if (!File.Exists(path))
@@ -1165,11 +1285,18 @@ internal static class ChaosCommand
                 rates.Add((s.Name, s.Value.GetProperty("targetRate").GetDouble(), reached));
             }
 
+            JsonElement lag = root.GetProperty("generator").GetProperty("schedulerLagMs");
+            static double Number(JsonElement e, string name) => e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
             return new GeneratorReport(
                 errors.GetProperty("wsRateLimited").GetInt64() + errors.GetProperty("httpRateLimited").GetInt64(),
                 delivery.GetProperty("httpFillTruncated").GetInt64(),
                 delivery.GetProperty("firstArrivals").GetProperty("unknown").GetInt64() + delivery.GetProperty("duplicates").GetProperty("unknown").GetInt64(),
-                rates);
+                rates)
+            {
+                LagMaxMs = Number(lag, "max"),
+                LagP99Ms = Number(lag, "p99"),
+                CpuPercent = Number(root.GetProperty("generator"), "cpuPercentOfAllotted"),
+            };
         }
     }
 

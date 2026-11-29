@@ -254,8 +254,11 @@ internal sealed class EventsFile
     /// <summary>Rehome tasks of the process that ended in an exception (a tool fault, lead decision R2).</summary>
     public long RehomeFaults { get; init; }
 
-    /// <summary>Scheduler lag samples and those over the limit per bucket of intended time (null in older files).</summary>
-    public (long Origin, double LimitMs, long[] Samples, long[] Over)? Lag { get; init; }
+    /// <summary>
+    /// Scheduler lag samples, those over the limit and (null in older files) the largest lag in microseconds, per bucket
+    /// of intended time; null in files written before the lag timeline existed.
+    /// </summary>
+    public (long Origin, double LimitMs, long[] Samples, long[] Over, long[]? MaxUs)? Lag { get; init; }
 
     public long BucketTicks => Stopwatch.Frequency * BucketMs / 1000;
 
@@ -314,7 +317,8 @@ internal sealed class EventsFile
             Lag = root.TryGetProperty("schedulerLag", out JsonElement lag)
                 ? (lag.GetProperty("originTicks").GetInt64(), lag.GetProperty("limitMs").GetDouble(),
                     [.. lag.GetProperty("samples").EnumerateArray().Select(static v => v.GetInt64())],
-                    [.. lag.GetProperty("over").EnumerateArray().Select(static v => v.GetInt64())])
+                    [.. lag.GetProperty("over").EnumerateArray().Select(static v => v.GetInt64())],
+                    lag.TryGetProperty("maxUs", out JsonElement max) ? [.. max.EnumerateArray().Select(static v => v.GetInt64())] : null)
                 : null,
         };
     }
@@ -675,8 +679,9 @@ internal sealed class IntervalChecks
 }
 
 /// <summary>
-/// Where a client process's scheduler lag went over the saturation limit: steady-state samples in buckets that touch
-/// a kill or rehome interval and in the others (reported, not judged: the saturation rule is the run's p99).
+/// Where a client process's scheduler lag went over the saturation limit, and how large it got: steady-state samples in
+/// buckets that touch a kill or rehome interval and in the others. Reported, not judged (lead decision 2 of 2026-11-30,
+/// (a)); the generator's stops are judged by <see cref="GeneratorStops"/>.
 /// </summary>
 internal static class LagSplit
 {
@@ -688,7 +693,7 @@ internal static class LagSplit
         }
 
         long bucket = file.BucketTicks;
-        long inSamples = 0, inOver = 0, outSamples = 0, outOver = 0;
+        long inSamples = 0, inOver = 0, outSamples = 0, outOver = 0, inMax = 0, outMax = 0;
         for (int b = 0; b < lag.Samples.Length; b++)
         {
             long start = lag.Origin + (b * bucket);
@@ -698,15 +703,18 @@ internal static class LagSplit
                 continue;
             }
 
+            long max = lag.MaxUs is { } m && b < m.Length ? m[b] : 0;
             if (intervals.Any(w => start < w.To && end > w.From))
             {
                 inSamples += lag.Samples[b];
                 inOver += b < lag.Over.Length ? lag.Over[b] : 0;
+                inMax = Math.Max(inMax, max);
             }
             else
             {
                 outSamples += lag.Samples[b];
                 outOver += b < lag.Over.Length ? lag.Over[b] : 0;
+                outMax = Math.Max(outMax, max);
             }
         }
 
@@ -716,14 +724,138 @@ internal static class LagSplit
         json.WriteNumber("samples", inSamples);
         json.WriteNumber("overLimit", inOver);
         json.WriteNumber("shareOverLimit", inSamples == 0 ? 0 : Math.Round(inOver / (double)inSamples, 6));
+        WriteLargest(json, lag.MaxUs is not null, inMax);
         json.WriteEndObject();
         json.WriteStartObject("outsideIntervals");
         json.WriteNumber("samples", outSamples);
         json.WriteNumber("overLimit", outOver);
         json.WriteNumber("shareOverLimit", outSamples == 0 ? 0 : Math.Round(outOver / (double)outSamples, 6));
+        WriteLargest(json, lag.MaxUs is not null, outMax);
         json.WriteEndObject();
         json.WriteEndObject();
     }
+
+    private static void WriteLargest(Utf8JsonWriter json, bool known, long maxUs)
+    {
+        if (known)
+        {
+            json.WriteNumber("largestMs", Math.Round(maxUs / 1000.0, 3));
+        }
+        else
+        {
+            json.WriteNull("largestMs");
+        }
+    }
+}
+
+/// <summary>
+/// The generator's stops (lead decision 2 of 2026-11-30): in chaos the generator's saturation is not judged, its stop
+/// is. (b) A steady second that touches no kill or rehome interval and whose largest scheduler lag is 1 s or more makes
+/// the run invalid. (c) A bound exceeded inside an interval fails the run, unless the client process that measured it
+/// lagged, somewhere in that interval, at least as much as the bound was exceeded by: then the run is invalid. Each
+/// process is judged on its own lag. A file without the per-bucket largest lag (written before it existed) is judged
+/// on the process's steady-state maximum from its report, an upper bound of every second's largest: the rule holds
+/// when that maximum is below the number it is compared with, and the run is invalid (cannot be told) otherwise.
+/// </summary>
+internal sealed class GeneratorStops
+{
+    public const double StopMs = 1_000;
+
+    private readonly EventsFile _file;
+    private readonly double _steadyMaxMs;
+
+    public GeneratorStops(EventsFile file, double steadyMaxMs)
+    {
+        _file = file;
+        _steadyMaxMs = steadyMaxMs;
+    }
+
+    public string Role => _file.Role;
+
+    /// <summary>The events file has the largest lag per 100 ms bucket; otherwise every answer is the steady maximum.</summary>
+    public bool PerBucket => _file.Lag is { MaxUs: not null };
+
+    public double SteadyMaxMs => _steadyMaxMs;
+
+    /// <summary>The largest lag (ms) of the buckets of intended time that overlap [from, to] in the steady window.</summary>
+    public double LargestIn(long from, long to)
+    {
+        if (_file.Lag is not { MaxUs: { } max } lag)
+        {
+            return _steadyMaxMs;
+        }
+
+        long bucket = _file.BucketTicks;
+        long largest = 0;
+        for (int b = 0; b < max.Length; b++)
+        {
+            long start = lag.Origin + (b * bucket);
+            long end = start + bucket;
+            if (end <= _file.SteadyStart || start >= _file.SteadyEnd || end <= from || start > to)
+            {
+                continue;
+            }
+
+            largest = Math.Max(largest, max[b]);
+        }
+
+        return largest / 1000.0;
+    }
+
+    /// <summary>
+    /// The steady seconds (counted from the steady start) that touch no interval and whose largest lag is at or over
+    /// <see cref="StopMs"/>, with that lag; with no per-bucket file, one entry (second -1) when the steady maximum is.
+    /// </summary>
+    public List<(int Second, double LargestMs)> StopsOutside(IReadOnlyList<(long From, long To)> intervals)
+    {
+        var stops = new List<(int, double)>();
+        if (_file.Lag is not { MaxUs: { } max } lag)
+        {
+            if (_steadyMaxMs >= StopMs)
+            {
+                stops.Add((-1, _steadyMaxMs));
+            }
+
+            return stops;
+        }
+
+        long second = Stopwatch.Frequency;
+        long bucket = _file.BucketTicks;
+        for (long from = _file.SteadyStart; from < _file.SteadyEnd; from += second)
+        {
+            long to = Math.Min(from + second, _file.SteadyEnd);
+            if (intervals.Any(w => from < w.To && to > w.From))
+            {
+                continue;
+            }
+
+            long largest = 0;
+            for (long b = Math.Max(0, (from - lag.Origin) / bucket); b < max.Length && lag.Origin + (b * bucket) < to; b++)
+            {
+                if (lag.Origin + (b * bucket) >= from)
+                {
+                    largest = Math.Max(largest, max[b]);
+                }
+            }
+
+            if (largest / 1000.0 >= StopMs)
+            {
+                stops.Add(((int)((from - _file.SteadyStart) / second), largest / 1000.0));
+            }
+        }
+
+        return stops;
+    }
+}
+
+/// <summary>One bound exceeded inside an interval, with the measuring process's largest lag there (decision 2 (c)).</summary>
+internal sealed record Exceedance(string Interval, string Process, string Bound, double OvershootMs, double LargestLagMs, bool LagFromSteadyMaximum, bool WithMissing)
+{
+    /// <summary>The process lagged at least as much as the bound was exceeded by: the exceedance cannot be told from a generator stop.</summary>
+    public bool LagCovers => LargestLagMs >= OvershootMs;
+
+    /// <summary>A missing Welcome, ReplayComplete or /sync of the same clients fails the run whatever the lag.</summary>
+    public bool Invalid => LagCovers && !WithMissing;
 }
 
 /// <summary>
