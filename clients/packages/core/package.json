@@ -7,7 +7,8 @@
   "sideEffects": false,
   "description": "Platform-agnostic Yanki client core: realtime WebSocket client, storage/platform seams.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./storage-conformance": "./src/storage/conformance.ts"
   },
   "scripts": {
     "gen": "openapi-typescript ../../../api/openapi/yanki.v1.json -o src/api/gen/openapi.ts --empty-objects-unknown && prettier --write --log-level warn src/api/gen/openapi.ts",

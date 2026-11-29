@@ -72,10 +72,27 @@ export interface WsClientEvents extends Record<string, unknown[]> {
   rtt: [rttMs: number];
 }
 
-/** Options for {@link createWsClient}. */
+/**
+ * Resume cursors for one `Hello` (docs/protocol.md "Resume (M2)"): the contiguous `seq` and `rev`
+ * watermarks of each conversation. The union of the keys of both maps holds at most 50
+ * conversations; the client truncates a larger union.
+ */
+export interface ResumeCursors {
+  since?: Record<string, bigint | string>;
+  sinceRev?: Record<string, bigint | string>;
+}
+
+/** Options for {@link createWsClient}. Exactly one of `endpoints` and `url` is required. */
 export interface WsClientOptions {
-  /** Absolute `ws://` / `wss://` endpoint, e.g. `wss://yanki.local/ws`. */
-  url: string;
+  /**
+   * The endpoint list from configuration: one or more absolute `ws://` / `wss://` URLs, e.g.
+   * `wss://node1.corp.example/ws`. The first connection picks one uniformly at random; every
+   * further attempt goes to the next one, wrapping around (docs/protocol.md "Uç listesi ve ilk
+   * deneme").
+   */
+  endpoints?: readonly string[];
+  /** A one-endpoint list. */
+  url?: string;
   /**
    * Resolves the session token for `Hello.token`. Called before **every** connection attempt,
    * so a refreshed token is picked up automatically on reconnect. Cookie-authenticated web
@@ -94,7 +111,12 @@ export interface WsClientOptions {
   /** Uniform random source in `[0, 1)`. Defaults to `Math.random`. */
   random?: () => number;
   /**
-   * Resume cursor: `conversationId → last applied seq`. Called when building each `Hello`.
+   * Resume cursors, read synchronously when building each `Hello`. The sync engine supplies
+   * them. Takes precedence over `getSince`.
+   */
+  getResume?: () => ResumeCursors;
+  /**
+   * `since` only: `conversationId → seq watermark`. Called when building each `Hello`.
    * At most 50 entries are sent (protocol limit); the rest is reconciled over REST.
    */
   getSince?: () => Record<string, bigint | string>;
@@ -136,6 +158,8 @@ export interface WsClient extends EventSubscriber<WsClientEvents> {
   readonly rttMs: number | null;
   /** The `Welcome` of the current session, or `null` while not open. */
   readonly welcome: Welcome | null;
+  /** The endpoint of the current (or last) connection attempt, or `null` before the first. */
+  readonly endpoint: string | null;
 
   /**
    * Start connecting (and re-enable reconnection after a {@link WsClient.close}).
@@ -171,7 +195,7 @@ export interface WsClient extends EventSubscriber<WsClientEvents> {
 
 /** Resolved, non-optional view of {@link WsClientOptions}. */
 export interface ResolvedWsClientOptions {
-  url: string;
+  endpoints: readonly string[];
   getToken: () => Promise<string>;
   deviceId: string;
   client: ClientDescriptor;
@@ -179,7 +203,7 @@ export interface ResolvedWsClientOptions {
   webSocketFactory: WebSocketFactory;
   timers: TimerHost;
   random: () => number;
-  getSince: () => Record<string, bigint | string>;
+  getResume: () => ResumeCursors;
   logger: Logger;
   requestTimeoutMs: number;
   pongTimeoutMs: number;

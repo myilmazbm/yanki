@@ -5,6 +5,8 @@
  * - {@link startMockServer} — the same protocol over real `ws` sockets.
  * - {@link createFakeClock} — virtual `TimerHost`, so hours of backoff pass instantly.
  * - {@link loadWsFixtures} / {@link replayFixture} — the `api/fixtures/ws/*.json` golden runner.
+ * - {@link startFakeChatServer} — the stateful fake chat server (the reference server behind
+ *   in-process sockets and a `fetch`, with live-path faults) for client correctness tests.
  * - {@link loadFlowFixtures} / {@link runFlow} / {@link ReferenceServer} — the v2 flow parser
  *   (`api/fixtures/ws` normalised + `api/fixtures/chat`), the server-side flow runner and the
  *   minimal reference server every M2 flow is executed against once.
@@ -26,6 +28,8 @@ export {
   timestampJson,
   welcomeFrame,
 } from './frames.js';
+
+export type { ClientFrameCase } from './frames.js';
 
 export { describeMatcher, frameMatches, matchStructural } from './match.js';
 
@@ -112,3 +116,14 @@ export type {
   ReferenceOutbound,
   ReferenceSeedIds,
 } from './reference-server.js';
+
+export { FakeChatActor, FakeChatServer, startFakeChatServer } from './fake-chat-server.js';
+export type {
+  FakeChatChaos,
+  FakeChatServerOptions,
+  FakeChatStats,
+  FakeHttpInit,
+  FakeHttpResponse,
+  FakeMessageJson,
+  FakeTruth,
+} from './fake-chat-server.js';
