@@ -44,6 +44,12 @@ internal sealed record LoadOptions
 
     public required Uri HttpBase { get; init; }
 
+    /// <summary>True when <c>--http</c> named one HTTP base for every client; otherwise each client calls the origin of its current endpoint.</summary>
+    public bool HttpFixed { get; init; }
+
+    /// <summary>First endpoint of client <c>o</c> is <c>o mod n</c> (<c>--first-endpoint spread</c>) instead of a random one.</summary>
+    public bool SpreadEndpoints { get; init; }
+
     public int Users { get; init; } = 100;
 
     public long UserOffset { get; init; }
@@ -92,6 +98,12 @@ internal sealed record LoadOptions
 
     public string? LedgerPath { get; init; }
 
+    /// <summary>Per-connection event log and arrival timeline written at the end (<c>yanki-wsload-events/1</c>, chaos driver).</summary>
+    public string? EventsPath { get; init; }
+
+    /// <summary>Live status file rewritten every half second (<c>yanki-wsload-status/1</c>, chaos driver).</summary>
+    public string? StatusPath { get; init; }
+
     public bool Insecure { get; init; }
 
     public string RunId { get; init; } = Yanki.Core.Ids.UuidV7.Shared.Next().ToString("N")[..12];
@@ -115,8 +127,9 @@ internal sealed record LoadOptions
         Sessions come from yanki-seed: set YANKILOAD_RUN_SECRET to the seed's run secret.
 
         Connections
-          --endpoints <url>[,<url>]   WebSocket endpoint list (first attempt random, reconnects go to the next)
-          --http <url>                HTTP base (default: the first endpoint's origin)
+          --endpoints <url>[,<url>]   WebSocket endpoint list (reconnects go to the next)
+          --first-endpoint random|spread (random)   spread: client o starts at endpoint o mod n
+          --http <url>                One HTTP base for every client (default: the origin of the client's current endpoint)
           --users <n> (100)           Virtual clients = seeded users --user-offset .. +n-1, one connection each
           --user-offset <n> (0)
           --ramp <n>/s (200)
@@ -141,6 +154,8 @@ internal sealed record LoadOptions
 
         Output
           --report <file.json>  --ledger <file.json> (for 'yanki-seed audit')  --run-id <id>  --insecure
+          --events <file.json>  per-connection events and the arrival timeline (chaos driver)
+          --status <file.json>  live status, rewritten every 500 ms (chaos driver)
 
         Exit codes: 0 valid and every check passed, 1 a check failed, 3 the run is invalid, 2 usage, 130 interrupted.
         Durations accept ms, s, m or h suffixes.
@@ -220,6 +235,7 @@ internal sealed record LoadOptions
         }
 
         Uri httpBase;
+        bool httpFixed = false;
         if (Get("--http") is { } http)
         {
             if (!Uri.TryCreate(http.EndsWith('/') ? http : http + "/", UriKind.Absolute, out Uri? parsed) || parsed.Scheme is not ("http" or "https"))
@@ -229,6 +245,7 @@ internal sealed record LoadOptions
             }
 
             httpBase = parsed;
+            httpFixed = true;
         }
         else
         {
@@ -254,6 +271,7 @@ internal sealed record LoadOptions
         {
             Endpoints = endpoints,
             HttpBase = httpBase,
+            HttpFixed = httpFixed,
             Users = (int)Number("--users", 100),
             UserOffset = (long)Number("--user-offset", 0),
             RampPerSecond = Math.Max(1, (int)Number("--ramp", 200)),
@@ -276,10 +294,24 @@ internal sealed record LoadOptions
             AllottedCores = Get("--cores") is null ? null : Math.Max(1, (int)Number("--cores", 1)),
             ReportPath = Get("--report"),
             LedgerPath = Get("--ledger"),
+            EventsPath = Get("--events"),
+            StatusPath = Get("--status"),
             Insecure = flags.Contains("--insecure"),
             AllowResync = flags.Contains("--allow-resync"),
             Thresholds = thresholds,
         };
+        switch (Get("--first-endpoint"))
+        {
+            case null or "random":
+                break;
+            case "spread":
+                options = options with { SpreadEndpoints = true };
+                break;
+            case { } other:
+                error.WriteLine($"--first-endpoint must be random or spread, got '{other}'.");
+                return null;
+        }
+
         if (Get("--run-id") is { } runId)
         {
             if (runId.Length is 0 or > 32 || !runId.All(char.IsAsciiLetterOrDigit))

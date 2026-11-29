@@ -117,6 +117,9 @@ internal sealed class MessageRecord(Guid id)
 
     private long _first = long.MaxValue;
     private long _last;
+    private long _lastScoped;
+    private long _lastExempt;
+    private long _exempt;
     private long _maxLiveLatency = -1;
 
     /// <summary>Intended send time when the message is one of this run's (0 otherwise).</summary>
@@ -129,11 +132,30 @@ internal sealed class MessageRecord(Guid id)
 
     public long Last => Interlocked.Read(ref _last);
 
+    /// <summary>The last first arrival at a recipient the 10 s rule binds (0 when none): every arrival but the exempt ones.</summary>
+    public long LastScoped => Interlocked.Read(ref _lastScoped);
+
+    /// <summary>The last first arrival exempt from the 10 s rule (a reconnected client, outside its resume set; 0 when none).</summary>
+    public long LastExempt => Interlocked.Read(ref _lastExempt);
+
+    /// <summary>First arrivals exempt from the 10 s rule.</summary>
+    public long Exempt => Interlocked.Read(ref _exempt);
+
     public long MaxLiveLatency => Interlocked.Read(ref _maxLiveLatency);
 
-    public void FirstArrival(int path, long now)
+    public void FirstArrival(int path, long now, bool exempt = false)
     {
         Interlocked.Increment(ref Paths[path]);
+        if (exempt)
+        {
+            Interlocked.Increment(ref _exempt);
+            Raise(ref _lastExempt, now);
+        }
+        else
+        {
+            Raise(ref _lastScoped, now);
+        }
+
         long seen = Interlocked.Read(ref _first);
         while (now < seen)
         {
@@ -159,12 +181,14 @@ internal sealed class MessageRecord(Guid id)
         }
     }
 
-    public void LiveLatency(long ticks)
+    public void LiveLatency(long ticks) => Raise(ref _maxLiveLatency, ticks);
+
+    private static void Raise(ref long field, long value)
     {
-        long seen = Interlocked.Read(ref _maxLiveLatency);
-        while (ticks > seen)
+        long seen = Interlocked.Read(ref field);
+        while (value > seen)
         {
-            long previous = Interlocked.CompareExchange(ref _maxLiveLatency, ticks, seen);
+            long previous = Interlocked.CompareExchange(ref field, value, seen);
             if (previous == seen)
             {
                 return;

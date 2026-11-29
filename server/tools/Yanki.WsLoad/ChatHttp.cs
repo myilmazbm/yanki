@@ -26,7 +26,7 @@ internal sealed record MessagePage(IReadOnlyList<PageMessage> Messages, long Ran
 /// Latency runs from the moment the caller passes (its intended time for open-loop requests) to the last byte of
 /// the body; parsing happens after the clock stops.
 /// </summary>
-internal sealed class ChatHttp(HttpClient client)
+internal sealed class ChatHttp(HttpClient client, Uri baseAddress)
 {
     public async Task<HttpOutcome<List<SyncRow>>> SyncAsync(string token, long startTicks, CancellationToken cancellationToken)
     {
@@ -55,7 +55,7 @@ internal sealed class ChatHttp(HttpClient client)
 
     private async Task<(HttpStatusCode, long, byte[]?, int)> GetAsync(string path, string token, long startTicks, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseAddress, path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         byte[] body = await response.Content.ReadAsByteArrayAsync(cancellationToken);

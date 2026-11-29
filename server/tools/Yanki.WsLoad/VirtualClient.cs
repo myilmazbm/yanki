@@ -46,8 +46,45 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     private int _serverReconnectDelayMs = -1;
     private bool _evicted;
     private bool _unauthenticated;
+    private int _helloResume;
+    private ConnectionRecord? _current;
+    private readonly List<ConnectionRecord> _connections = [];
+
+    // Scope of the 10 s rule (docs/load-tools.md, §1.3 item 4): after an uncontrolled close, the conversations
+    // outside the reconnecting Hello's resume set are bound by the /sync reconciliation, not by 10 s, until the
+    // recovery /sync (and the fill of what it showed behind) is done for them. Guarded by _gate.
+    private bool _exemptActive;
+    private HashSet<Guid> _exemptExcept = [];
+    private readonly HashSet<Guid> _exemptDone = [];
 
     public long Ordinal { get; } = ordinal;
+
+    /// <summary>Index of the endpoint of the current (or last) connection; -1 before the first attempt.</summary>
+    public int Endpoint => Volatile.Read(ref _endpoint);
+
+    /// <summary>True from an uncontrolled close until the recovery <c>/sync</c> and its fills are done.</summary>
+    public bool Recovering
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _exemptActive;
+            }
+        }
+    }
+
+    /// <summary>Every welcomed connection of the run, in order (events file).</summary>
+    public IReadOnlyList<ConnectionRecord> Connections
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _connections];
+            }
+        }
+    }
 
     public Guid UserId { get; private set; }
 
@@ -262,8 +299,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     private Uri NextEndpoint(bool first)
     {
         IReadOnlyList<Uri> endpoints = context.Options.Endpoints;
-        _endpoint = first ? Random.Shared.Next(endpoints.Count) : (_endpoint + 1) % endpoints.Count;
-        return endpoints[_endpoint];
+        int next = first
+            ? context.Options.SpreadEndpoints ? (int)(Ordinal % endpoints.Count) : Random.Shared.Next(endpoints.Count)
+            : (_endpoint + 1) % endpoints.Count;
+        Volatile.Write(ref _endpoint, next);
+        return endpoints[next];
     }
 
     private List<(Guid, long, long)> ResumeSet()
@@ -302,6 +342,12 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             }
 
             _awaitingReplay = set.Count > 0;
+            if (_exemptActive)
+            {
+                _exemptExcept = [.. taken];
+                _exemptDone.Clear();
+            }
+
             return set;
         }
     }
@@ -336,6 +382,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         var welcome = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var connection = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Task writer = WriteLoopAsync(socket, channel.Reader, connection.Token);
+        Volatile.Write(ref _helloResume, resume.Count);
         channel.Writer.TryWrite(new Outgoing(FrameCodec.Hello(token, $"wsload-{Ordinal.ToString(CultureInfo.InvariantCulture)}", resume), 0, null));
         Task receiver = ReceiveLoopAsync(socket, welcome);
 
@@ -362,6 +409,12 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         }
         else
         {
+            ConnectionRecord record;
+            lock (_gate)
+            {
+                record = _current!;
+            }
+
             _out = channel;
             _welcomed = true;
             long kill = Interlocked.Exchange(ref _kill, 0);
@@ -374,7 +427,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                     Interlocked.Increment(ref metrics.ReconnectsWithResume);
                 }
 
-                _ = ReconcileAfterReconnectAsync(kill, cancellationToken);
+                _ = ReconcileAfterReconnectAsync(kill, record, cancellationToken);
             }
 
             if (!EverWelcomed)
@@ -388,6 +441,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             await receiver;
             _welcomed = false;
             _out = null;
+            long closedAt = Stopwatch.GetTimestamp();
             await connection.CancelAsync();
             await Quietly(ping);
 
@@ -396,10 +450,17 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 : _evicted ? CloseKind.Evicted
                 : _serverReconnectDelayMs >= 0 ? CloseKind.Draining
                 : CloseKind.Uncontrolled;
+            record.Closed(closedAt, (int)kind);
             if (kind == CloseKind.Uncontrolled)
             {
                 Interlocked.Increment(ref metrics.UncontrolledCloses);
-                Interlocked.CompareExchange(ref _kill, Stopwatch.GetTimestamp(), 0);
+                Interlocked.CompareExchange(ref _kill, closedAt, 0);
+                lock (_gate)
+                {
+                    _exemptActive = true;
+                    _exemptExcept = [];
+                    _exemptDone.Clear();
+                }
             }
             else if (kind == CloseKind.Draining)
             {
@@ -476,27 +537,41 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         Synced = true;
     }
 
-    private async Task ReconcileAfterReconnectAsync(long kill, CancellationToken cancellationToken)
+    private async Task ReconcileAfterReconnectAsync(long kill, ConnectionRecord record, CancellationToken cancellationToken)
     {
         try
         {
             await Task.Delay(Random.Shared.Next(0, 8_001), cancellationToken);
-            await ReconcileAsync(null, kill, cancellationToken);
+            await ReconcileAsync(null, kill, cancellationToken, record);
         }
         catch (OperationCanceledException)
         {
             // Run over.
         }
+        finally
+        {
+            lock (_gate)
+            {
+                // Recovered (or failed, which the run counts as a recovery sync failure): the 10 s rule applies again.
+                if (ReferenceEquals(_current, record))
+                {
+                    _exemptActive = false;
+                }
+            }
+        }
     }
 
     /// <summary><c>/sync</c>, then HTTP fill of every listed (null: every) conversation that is behind.</summary>
-    private async Task ReconcileAsync(HashSet<Guid>? only, long kill, CancellationToken cancellationToken)
+    private async Task ReconcileAsync(HashSet<Guid>? only, long kill, CancellationToken cancellationToken, ConnectionRecord? record = null)
     {
         HttpOutcome<List<SyncRow>> result = await SafeSyncAsync(Stopwatch.GetTimestamp(), cancellationToken);
+        long synced = Stopwatch.GetTimestamp();
         if (kill != 0 && result.Ok)
         {
-            context.Metrics.ReconnectSync.RecordTicks(Stopwatch.GetTimestamp() - kill);
+            context.Metrics.ReconnectSync.RecordTicks(synced - kill);
         }
+
+        record?.Synced(synced, (int)result.Status);
 
         if (!result.Ok)
         {
@@ -540,13 +615,26 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 {
                     behind.Add(row.Id);
                 }
+                else if (record is not null)
+                {
+                    _exemptDone.Add(row.Id);
+                }
             }
         }
 
         foreach (Guid conversation in behind)
         {
             await FillAsync(conversation, cancellationToken);
+            if (record is not null)
+            {
+                lock (_gate)
+                {
+                    _exemptDone.Add(conversation);
+                }
+            }
         }
+
+        record?.Recovered(Stopwatch.GetTimestamp());
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
@@ -555,7 +643,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     {
         try
         {
-            HttpOutcome<List<SyncRow>> result = await context.Http.SyncAsync(token, start, cancellationToken);
+            HttpOutcome<List<SyncRow>> result = await context.HttpFor(Endpoint).SyncAsync(token, start, cancellationToken);
             if (result.Status == HttpStatusCode.TooManyRequests)
             {
                 Interlocked.Increment(ref context.Metrics.HttpRateLimited);
@@ -599,7 +687,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 }
 
                 Interlocked.Increment(ref context.Metrics.HttpFillRequests);
-                HttpOutcome<MessagePage> result = await context.Http.MessagesAsync(token, conversation, from, null, 100, Stopwatch.GetTimestamp(), cancellationToken);
+                HttpOutcome<MessagePage> result = await context.HttpFor(Endpoint).MessagesAsync(token, conversation, from, null, 100, Stopwatch.GetTimestamp(), cancellationToken);
                 if (!result.Ok)
                 {
                     Interlocked.Increment(ref result.Status == HttpStatusCode.TooManyRequests ? ref context.Metrics.HttpRateLimited : ref context.Metrics.HttpFillErrors);
@@ -738,6 +826,13 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             case FrameKind.Welcome:
                 // Read here, before any replay frame of this connection is handled (ConnectOnceAsync resumes later).
                 _lastKill = Interlocked.Read(ref _kill);
+                lock (_gate)
+                {
+                    // Created here, in the receive loop, so a replay frame of this connection can never land on the last one.
+                    _current = new ConnectionRecord(Volatile.Read(ref _endpoint), now, Volatile.Read(ref _helloResume));
+                    _connections.Add(_current);
+                }
+
                 UserId = frame.UserId;
                 welcome.TrySetResult(true);
                 break;
@@ -787,8 +882,10 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
         bool first;
         bool serverDuplicate = false;
+        bool exempt;
         lock (_gate)
         {
+            exempt = _exemptActive && !_exemptExcept.Contains(conversation) && !_exemptDone.Contains(conversation);
             if (path == DeliveryPaths.Live && _replaying.Contains(conversation))
             {
                 path = DeliveryPaths.LiveDuringReplay;
@@ -830,7 +927,8 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         }
 
         Interlocked.Increment(ref metrics.FirstArrivals[path]);
-        record.FirstArrival(path, now);
+        metrics.Timeline.Add(path, now);
+        record.FirstArrival(path, now, exempt);
         if (FrameCodec.TryReadMetadata(metadata, out string? run, out long intended) && run == metrics.RunId)
         {
             if (record.Intended == 0)
@@ -988,6 +1086,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             _replaying.Clear();
         }
 
+        lock (_gate)
+        {
+            _current?.ReplayCompleted(now);
+        }
+
         if (_awaitingReplay && _lastKill != 0)
         {
             context.Metrics.ReconnectReplay.RecordTicks(now - _lastKill);
@@ -1010,11 +1113,60 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         }
     }
 
+    /// <summary>
+    /// One welcomed connection (events file, chaos driver): endpoint index, Welcome, close and its kind, the size of
+    /// the Hello's resume set, <c>ReplayComplete</c>, and for a reconnect the recovery <c>/sync</c> (time of its last
+    /// byte, status) and the end of its fills. Stopwatch ticks; 0 = did not happen.
+    /// </summary>
+    internal sealed class ConnectionRecord(int endpoint, long welcome, int resume)
+    {
+        private long _close;
+        private int _closeKind = -1;
+        private long _replay;
+        private long _sync;
+        private int _syncStatus;
+        private long _recovered;
+
+        public int Endpoint { get; } = endpoint;
+
+        public long Welcome { get; } = welcome;
+
+        public int Resume { get; } = resume;
+
+        public long Close => Interlocked.Read(ref _close);
+
+        public int CloseKind => Volatile.Read(ref _closeKind);
+
+        public long Replay => Interlocked.Read(ref _replay);
+
+        public long Sync => Interlocked.Read(ref _sync);
+
+        public int SyncStatus => Volatile.Read(ref _syncStatus);
+
+        public long RecoveredAt => Interlocked.Read(ref _recovered);
+
+        public void Closed(long at, int kind)
+        {
+            Interlocked.Exchange(ref _close, at);
+            Volatile.Write(ref _closeKind, kind);
+        }
+
+        public void ReplayCompleted(long at) => Interlocked.CompareExchange(ref _replay, at, 0);
+
+        public void Synced(long at, int status)
+        {
+            Volatile.Write(ref _syncStatus, status);
+            Interlocked.CompareExchange(ref _sync, at, 0);
+        }
+
+        public void Recovered(long at) => Interlocked.CompareExchange(ref _recovered, at, 0);
+    }
+
     private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation);
 
     private readonly record struct Outgoing(byte[] Payload, long Intended, StreamKind? Stream);
 
-    private enum CloseKind
+    internal enum CloseKind
     {
         Stopped,
         ConnectFailed,

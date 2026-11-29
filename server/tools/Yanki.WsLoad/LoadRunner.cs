@@ -12,11 +12,15 @@ namespace Yanki.WsLoad;
 /// </summary>
 internal sealed class LoadRunner(LoadOptions options, TextWriter output)
 {
-    private readonly RunMetrics _metrics = new(options.RunId);
+    private readonly RunMetrics _metrics = new(options.RunId, TimeSpan.FromMinutes(8) + options.Warmup + options.Duration + options.Settle);
     private readonly Transport _transport = new(options.SourceAddresses);
     private VirtualClient[] _clients = [];
+    private volatile string _phase = "ramp";
 
     public RunMetrics Metrics => _metrics;
+
+    /// <summary>The run's shared context, once <see cref="RunAsync"/> built it.</summary>
+    public RunContext? Context { get; private set; }
 
     public IReadOnlyList<VirtualClient> Clients => _clients;
 
@@ -25,9 +29,17 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
         using SocketsHttpHandler wsHandler = _transport.CreateHandler(options.Insecure, int.MaxValue);
         using var wsInvoker = new HttpMessageInvoker(wsHandler, disposeHandler: false);
         using SocketsHttpHandler httpHandler = _transport.CreateHandler(options.Insecure, options.HttpConnections);
-        using var httpClient = new HttpClient(httpHandler, disposeHandler: false) { BaseAddress = options.HttpBase, Timeout = TimeSpan.FromSeconds(30) };
-        var context = new RunContext(options, _metrics, new ChatHttp(httpClient), wsInvoker);
+        using var httpClient = new HttpClient(httpHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(30) };
+        ChatHttp[] http = options.HttpFixed
+            ? [new ChatHttp(httpClient, options.HttpBase)]
+            : [.. options.Endpoints.Select(e => new ChatHttp(httpClient, HttpOrigin(e)))];
+        var context = new RunContext(options, _metrics, http, wsInvoker);
+        Context = context;
         using var run = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var statusStop = new CancellationTokenSource();
+        Task status = options.StatusPath is { } statusPath
+            ? RunEvents.StatusLoopAsync(statusPath, options, _metrics, context, () => _clients, () => _phase, statusStop.Token)
+            : Task.CompletedTask;
 
         _clients = new VirtualClient[options.Users];
         for (int i = 0; i < options.Users; i++)
@@ -75,14 +87,17 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
             : Task.CompletedTask;
 
         var schedule = new TrafficSchedule(options, context, _clients, trafficStart, steadyEnd);
+        _phase = "traffic";
         bool highResolution = await schedule.RunAsync(cancellationToken);
 
+        _phase = "settle";
         await output.WriteLineAsync("traffic stopped; settling.");
         await wave;
         (TimeSpan cpuTime, double wall) = await cpu;
         await Task.Delay(options.Settle, cancellationToken);
         await ExpireLastSendsAsync(steadyEnd, cancellationToken);
 
+        _phase = "closing";
         await context.Stopping.CancelAsync();
         await Task.WhenAll(_clients.Select(c => c.CloseAsync()));
         await run.CancelAsync();
@@ -90,11 +105,22 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
         await Task.WhenAll(workers.Select(w => w.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None).ContinueWith(static _ => { }, TaskScheduler.Default)));
         await Quiet(sampler);
         await Quiet(sweeper);
+        _phase = "done";
+        await statusStop.CancelAsync();
+        await Quiet(status);
+        if (options.StatusPath is { } finalStatus)
+        {
+            RunEvents.WriteStatus(finalStatus, options, _metrics, context, _clients, _phase);
+        }
 
         int cores = options.AllottedCores ?? AllottedCores();
         double cpuPercent = wall > 0 ? 100.0 * cpuTime.TotalSeconds / (wall * cores) : double.NaN;
         return RunSummary.From(options, _metrics, _transport, _clients, connections, cpuPercent, cores, highResolution, context.FanoutConversation);
     }
+
+    /// <summary>The HTTP origin of a WebSocket endpoint (ws → http, wss → https).</summary>
+    internal static Uri HttpOrigin(Uri endpoint) =>
+        new UriBuilder(endpoint) { Scheme = endpoint.Scheme == "wss" ? "https" : "http", Path = "/", Query = string.Empty }.Uri;
 
     private async Task SampleAsync(ConnectionSampler sampler, long steadyStart, long steadyEnd, CancellationToken cancellationToken)
     {
@@ -257,6 +283,7 @@ internal sealed class TrafficSchedule(LoadOptions options, RunContext context, V
     public Task<bool> RunAsync(CancellationToken cancellationToken)
     {
         _fanoutSenders = [.. context.FanoutMembers.Where(c => c.Welcomed).Take(options.FanoutSenders)];
+        context.FanoutSenders = _fanoutSenders;
         _chatSenders = [.. clients.Where(c => c.Welcomed && c.ChatTargets.Length > 0)];
         if (options.HasHttp && options.HttpDistinct)
         {
@@ -395,7 +422,7 @@ internal sealed class TrafficSchedule(LoadOptions options, RunContext context, V
                 }
 
                 long? before = lastSeq >= 2 && Random.Shared.NextDouble() < options.HttpBeforeShare ? Random.Shared.NextInt64(2, lastSeq + 1) : null;
-                HttpOutcome<MessagePage> result = await context.Http.MessagesAsync(client.Token, conversation, null, before, 50, intended, cancellationToken);
+                HttpOutcome<MessagePage> result = await context.HttpFor(client.Endpoint).MessagesAsync(client.Token, conversation, null, before, 50, intended, cancellationToken);
                 status = result.Status;
                 if (steady && result.Ok)
                 {
@@ -405,7 +432,7 @@ internal sealed class TrafficSchedule(LoadOptions options, RunContext context, V
             else
             {
                 VirtualClient client = clients[Random.Shared.Next(clients.Length)];
-                HttpOutcome<List<SyncRow>> result = await context.Http.SyncAsync(client.Token, intended, cancellationToken);
+                HttpOutcome<List<SyncRow>> result = await context.HttpFor(client.Endpoint).SyncAsync(client.Token, intended, cancellationToken);
                 status = result.Status;
                 if (steady && result.Ok)
                 {

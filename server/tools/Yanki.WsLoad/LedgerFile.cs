@@ -63,6 +63,14 @@ internal static class LedgerFile
             bool delivered = record.First != long.MaxValue;
             json.WriteString("firstUtc", delivered ? metrics.ToUtc(record.First) : DateTime.MinValue);
             json.WriteString("lastUtc", delivered ? metrics.ToUtc(record.Last) : DateTime.MinValue);
+            if (record.Exempt > 0)
+            {
+                // Only when some first arrival was exempt from the 10 s rule (docs/load-tools.md "Kayıp denetimi").
+                json.WriteString("lastScopedUtc", record.LastScoped != 0 ? metrics.ToUtc(record.LastScoped) : DateTime.MinValue);
+                json.WriteString("lastExemptUtc", metrics.ToUtc(record.LastExempt));
+                json.WriteNumber("exempt", record.Exempt);
+            }
+
             json.WriteStartArray("paths");
             foreach (long count in record.Paths)
             {
