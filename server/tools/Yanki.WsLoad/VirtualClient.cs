@@ -1,0 +1,1027 @@
+using System.Buffers;
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Net.WebSockets;
+using System.Threading.Channels;
+
+namespace Yanki.WsLoad;
+
+/// <summary>
+/// One seeded user with one connection at a time, behaving like a client of docs/protocol.md where it matters for
+/// the numbers: the first <c>/sync</c> sets the watermarks, events are counted per conversation by their delivery
+/// path, a hole older than one second is filled over HTTP, <c>ResyncRequired</c> leads to a jittered <c>/sync</c>
+/// and HTTP fill, and an uncontrolled close reconnects to the next endpoint after <c>[0, 2 s]</c> with
+/// <c>since</c> for the 50 most recently active conversations, then <c>/sync</c> after <c>[0, 8 s]</c>.
+/// </summary>
+/// <remarks>
+/// Not done (generator, not client): an outbox (open loop never retries; a send without an ack is counted as a
+/// timeout, a rejected one as an error), the rev watermark (load conversations have no changes; <c>sinceRev</c>
+/// repeats the <c>/sync</c> value), local storage. The token lives only in memory and is never written anywhere.
+/// </remarks>
+internal sealed class VirtualClient(long ordinal, string token, RunContext context)
+{
+    private const int MaxResume = 50;
+    /// <summary>A send without a reply after this long is a timeout (docs/protocol.md: the client times the request out).</summary>
+    internal static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
+
+    private readonly Lock _gate = new();
+    private readonly Dictionary<Guid, (long Seq, long Rev)> _sync = [];
+    private readonly Dictionary<Guid, ConversationLedger> _ledgers = [];
+    private readonly HashSet<Guid> _replaying = [];
+    private readonly HashSet<Guid> _filling = [];
+    private readonly Dictionary<Guid, PendingSend> _pending = [];
+    private readonly HashSet<(Guid Conversation, long Seq)> _httpFirst = [];
+    private readonly ServerFrameView _view = new();
+    private Guid[] _recentBySync = [];
+    private Guid[] _syncIds = [];
+    private Channel<Outgoing>? _out;
+    private ClientWebSocket? _socket;
+    private int _endpoint = -1;
+    private volatile bool _welcomed;
+    private volatile bool _closedForGood;
+    private long _kill;
+    private long _lastKill;
+    private bool _awaitingReplay;
+    private int _serverReconnectDelayMs = -1;
+    private bool _evicted;
+    private bool _unauthenticated;
+
+    public long Ordinal { get; } = ordinal;
+
+    public Guid UserId { get; private set; }
+
+    public bool Welcomed => _welcomed;
+
+    public bool EverWelcomed { get; private set; }
+
+    public bool Synced { get; private set; }
+
+    public int Memberships { get; private set; }
+
+    public Guid[] ChatTargets { get; private set; } = [];
+
+    /// <summary>Set by the hole sweeper's cheap scan; cleared when no hole is left.</summary>
+    public volatile bool MayHaveHoles;
+
+    /// <summary>True while a reconnect measured from <see cref="Abort"/> or a detected close is pending.</summary>
+    public bool ReconnectPending => Interlocked.Read(ref _kill) != 0;
+
+    public string Token => token;
+
+    /// <summary>Connects (and reconnects) until the run stops.</summary>
+    public async Task RunAsync(TaskCompletionSource ready, CancellationToken cancellationToken)
+    {
+        int attempt = 0;
+        bool first = true;
+        TimeSpan delay = TimeSpan.Zero;
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested && !_closedForGood)
+            {
+                if (delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(delay, cancellationToken);
+                }
+
+                Uri endpoint = NextEndpoint(first);
+                CloseKind kind = await ConnectOnceAsync(endpoint, first ? [] : ResumeSet(), ready, cancellationToken);
+                first = false;
+                switch (kind)
+                {
+                    case CloseKind.Stopped:
+                        return;
+                    case CloseKind.Unauthenticated or CloseKind.Evicted:
+                        _closedForGood = true;
+                        return;
+                    case CloseKind.Uncontrolled:
+                        attempt = 0;
+                        delay = TimeSpan.FromMilliseconds(Random.Shared.Next(0, 2_001));
+                        break;
+                    case CloseKind.Draining:
+                        attempt = 0;
+                        delay = TimeSpan.FromMilliseconds(Random.Shared.Next(0, Math.Max(0, _serverReconnectDelayMs) + 1));
+                        break;
+                    default:
+                        attempt++;
+                        double backoff = Math.Min(30_000, 500 * Math.Pow(2, attempt - 1));
+                        delay = TimeSpan.FromMilliseconds(backoff * (0.8 + (0.4 * Random.Shared.NextDouble())));
+                        break;
+                }
+
+                if (context.Stopping.IsCancellationRequested)
+                {
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Run over.
+        }
+        finally
+        {
+            ready.TrySetResult();
+        }
+    }
+
+    /// <summary>Drops the connection without a close handshake (reconnect wave); the reconnect is timed from here.</summary>
+    public void Abort()
+    {
+        Interlocked.CompareExchange(ref _kill, Stopwatch.GetTimestamp(), 0);
+        _socket?.Abort();
+    }
+
+    /// <summary>Queues one open-loop send; false when the client is not connected at its intended time.</summary>
+    public bool TrySend(StreamKind stream, Guid conversation, long intended, long sequence)
+    {
+        Channel<Outgoing>? channel = _out;
+        if (!_welcomed || channel is null)
+        {
+            return false;
+        }
+
+        Guid rid = Yanki.Core.Ids.UuidV7.Shared.Next();
+        string metadata = FrameCodec.Metadata(context.Metrics.RunId, intended, sequence);
+        byte[] payload = FrameCodec.SendMessage(rid, conversation, Yanki.Core.Ids.UuidV7.Shared.Next(), BodyText.Next(), metadata);
+        lock (_gate)
+        {
+            _pending[rid] = new PendingSend(intended, stream, conversation);
+        }
+
+        return channel.Writer.TryWrite(new Outgoing(payload, intended, stream));
+    }
+
+    /// <summary>True while a send is still waiting for its ack or error.</summary>
+    public bool HasPending
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _pending.Count > 0;
+            }
+        }
+    }
+
+    /// <summary>Drops sends that got no reply in 15 s (docs/protocol.md: the client times the request out).</summary>
+    public void ExpirePending(long now)
+    {
+        long limit = (long)(RequestTimeout.TotalSeconds * Stopwatch.Frequency);
+        List<PendingSend>? expired = null;
+        lock (_gate)
+        {
+            foreach ((Guid rid, PendingSend pending) in _pending)
+            {
+                if (now - pending.Intended > limit)
+                {
+                    (expired ??= []).Add(pending);
+                    _pending.Remove(rid);
+                }
+            }
+        }
+
+        foreach (PendingSend pending in expired ?? [])
+        {
+            if (context.Metrics.InSteady(pending.Intended))
+            {
+                Interlocked.Increment(ref context.Metrics.Streams[(int)pending.Stream].Timeouts);
+            }
+        }
+    }
+
+    /// <summary>Fills every hole older than one second over HTTP (docs/protocol.md, watermark rule 4).</summary>
+    public async Task FillOldHolesAsync(long now, CancellationToken cancellationToken)
+    {
+        List<Guid>? due = null;
+        lock (_gate)
+        {
+            bool any = false;
+            foreach ((Guid conversation, ConversationLedger ledger) in _ledgers)
+            {
+                if (!ledger.HasHole)
+                {
+                    continue;
+                }
+
+                any = true;
+                if (now - ledger.HoleSince > Stopwatch.Frequency && !_filling.Contains(conversation))
+                {
+                    (due ??= []).Add(conversation);
+                }
+            }
+
+            MayHaveHoles = any;
+        }
+
+        foreach (Guid conversation in due ?? [])
+        {
+            await FillAsync(conversation, cancellationToken);
+        }
+    }
+
+    /// <summary>A random conversation of the first <c>/sync</c> with its last seq then (HTTP history stream).</summary>
+    public (Guid Id, long LastSeq) RandomConversation()
+    {
+        lock (_gate)
+        {
+            if (_syncIds.Length == 0)
+            {
+                return (Guid.Empty, 0);
+            }
+
+            Guid id = _syncIds[Random.Shared.Next(_syncIds.Length)];
+            return (id, _sync[id].Seq);
+        }
+    }
+
+    /// <summary>The conversation at <paramref name="index"/> of the first <c>/sync</c>, or null past its end.</summary>
+    public (Guid Id, long LastSeq)? ConversationAt(int index)
+    {
+        lock (_gate)
+        {
+            if (index >= _syncIds.Length)
+            {
+                return null;
+            }
+
+            Guid id = _syncIds[index];
+            return (id, _sync[id].Seq);
+        }
+    }
+
+    /// <summary>The received sets for the ledger file.</summary>
+    public List<(Guid Conversation, long W0, long Contig, long[] Above)> Snapshot()
+    {
+        lock (_gate)
+        {
+            return [.. _ledgers.Select(pair => (pair.Key, pair.Value.W0, pair.Value.Contig, pair.Value.Above is { } above ? above.Order().ToArray() : []))];
+        }
+    }
+
+    private Uri NextEndpoint(bool first)
+    {
+        IReadOnlyList<Uri> endpoints = context.Options.Endpoints;
+        _endpoint = first ? Random.Shared.Next(endpoints.Count) : (_endpoint + 1) % endpoints.Count;
+        return endpoints[_endpoint];
+    }
+
+    private List<(Guid, long, long)> ResumeSet()
+    {
+        lock (_gate)
+        {
+            var set = new List<(Guid, long, long)>(MaxResume);
+            var taken = new HashSet<Guid>();
+            foreach ((Guid conversation, ConversationLedger ledger) in _ledgers
+                .OrderByDescending(pair => pair.Value.LastReceipt)
+                .ThenBy(pair => pair.Key.ToString("D"), StringComparer.Ordinal)
+                .Take(MaxResume))
+            {
+                long rev = _sync.TryGetValue(conversation, out (long Seq, long Rev) known) ? known.Rev : 0;
+                set.Add((conversation, ledger.ProtocolWatermark, rev));
+                taken.Add(conversation);
+            }
+
+            foreach (Guid conversation in _recentBySync)
+            {
+                if (set.Count >= MaxResume)
+                {
+                    break;
+                }
+
+                if (taken.Add(conversation) && _sync.TryGetValue(conversation, out (long Seq, long Rev) known))
+                {
+                    set.Add((conversation, known.Seq, known.Rev));
+                }
+            }
+
+            _replaying.Clear();
+            foreach ((Guid conversation, _, _) in set)
+            {
+                _replaying.Add(conversation);
+            }
+
+            _awaitingReplay = set.Count > 0;
+            return set;
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A load generator survives every per-connection failure and counts it.")]
+    private async Task<CloseKind> ConnectOnceAsync(Uri endpoint, List<(Guid, long, long)> resume, TaskCompletionSource ready, CancellationToken cancellationToken)
+    {
+        RunMetrics metrics = context.Metrics;
+        using var socket = new ClientWebSocket();
+        using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        connectTimeout.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            await socket.ConnectAsync(endpoint, context.WsInvoker, connectTimeout.Token);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return CloseKind.Stopped;
+        }
+        catch (Exception)
+        {
+            Interlocked.Increment(ref metrics.ConnectFailures);
+            return CloseKind.ConnectFailed;
+        }
+
+        _socket = socket;
+        _evicted = false;
+        _unauthenticated = false;
+        _serverReconnectDelayMs = -1;
+        var channel = Channel.CreateUnbounded<Outgoing>(new UnboundedChannelOptions { SingleReader = true });
+        var welcome = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var connection = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task writer = WriteLoopAsync(socket, channel.Reader, connection.Token);
+        channel.Writer.TryWrite(new Outgoing(FrameCodec.Hello(token, $"wsload-{Ordinal.ToString(CultureInfo.InvariantCulture)}", resume), 0, null));
+        Task receiver = ReceiveLoopAsync(socket, welcome);
+
+        bool welcomed;
+        try
+        {
+            welcomed = await welcome.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            welcomed = false;
+        }
+        catch (OperationCanceledException)
+        {
+            welcomed = false;
+        }
+
+        CloseKind kind;
+        if (!welcomed)
+        {
+            Interlocked.Increment(ref _unauthenticated ? ref metrics.AuthFailures : ref metrics.HelloFailures);
+            socket.Abort();
+            kind = _unauthenticated ? CloseKind.Unauthenticated : cancellationToken.IsCancellationRequested ? CloseKind.Stopped : CloseKind.HelloFailed;
+        }
+        else
+        {
+            _out = channel;
+            _welcomed = true;
+            long kill = Interlocked.Exchange(ref _kill, 0);
+            if (kill != 0)
+            {
+                metrics.ReconnectWelcome.RecordTicks(Stopwatch.GetTimestamp() - kill);
+                Interlocked.Increment(ref metrics.ReconnectEvents);
+                if (resume.Count > 0)
+                {
+                    Interlocked.Increment(ref metrics.ReconnectsWithResume);
+                }
+
+                _ = ReconcileAfterReconnectAsync(kill, cancellationToken);
+            }
+
+            if (!EverWelcomed)
+            {
+                EverWelcomed = true;
+                await InitialSyncAsync(cancellationToken);
+                ready.TrySetResult();
+            }
+
+            Task ping = PingLoopAsync(channel.Writer, _view.HeartbeatMs > 0 ? _view.HeartbeatMs : 25_000, connection.Token);
+            await receiver;
+            _welcomed = false;
+            _out = null;
+            await connection.CancelAsync();
+            await Quietly(ping);
+
+            kind = cancellationToken.IsCancellationRequested || context.Stopping.IsCancellationRequested ? CloseKind.Stopped
+                : _unauthenticated ? CloseKind.Unauthenticated
+                : _evicted ? CloseKind.Evicted
+                : _serverReconnectDelayMs >= 0 ? CloseKind.Draining
+                : CloseKind.Uncontrolled;
+            if (kind == CloseKind.Uncontrolled)
+            {
+                Interlocked.Increment(ref metrics.UncontrolledCloses);
+                Interlocked.CompareExchange(ref _kill, Stopwatch.GetTimestamp(), 0);
+            }
+            else if (kind == CloseKind.Draining)
+            {
+                Interlocked.Increment(ref metrics.ServerReconnects);
+            }
+        }
+
+        channel.Writer.TryComplete();
+        await connection.CancelAsync();
+        await Quietly(writer);
+        await Quietly(receiver.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None));
+        _socket = null;
+        return kind;
+    }
+
+    /// <summary>Graceful end of the run: <c>Bye</c>, then the close handshake.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A best-effort close must never fail the run.")]
+    public async Task CloseAsync()
+    {
+        ClientWebSocket? socket = _socket;
+        if (socket is null || socket.State != WebSocketState.Open)
+        {
+            return;
+        }
+
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            _out?.Writer.TryWrite(new Outgoing(FrameCodec.Bye(), 0, null));
+            await Task.Delay(50, timeout.Token);
+            await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "client-close", timeout.Token);
+        }
+        catch (Exception)
+        {
+            socket.Abort();
+        }
+    }
+
+    private async Task InitialSyncAsync(CancellationToken cancellationToken)
+    {
+        long start = Stopwatch.GetTimestamp();
+        HttpOutcome<List<SyncRow>> result = await SafeSyncAsync(start, cancellationToken);
+        if (!result.Ok)
+        {
+            context.Metrics.CountError("initialSync:" + ((int)result.Status).ToString(CultureInfo.InvariantCulture));
+            return;
+        }
+
+        context.Metrics.InitialSync.RecordTicks(result.ElapsedTicks);
+        List<SyncRow> rows = result.Body!;
+        lock (_gate)
+        {
+            foreach (SyncRow row in rows)
+            {
+                _sync[row.Id] = (row.LastSeq, row.LastRev);
+            }
+
+            Memberships = rows.Count;
+            _syncIds = [.. rows.Select(r => r.Id)];
+            _recentBySync = [.. rows.OrderByDescending(r => r.LastMessageAt ?? DateTimeOffset.MinValue).Take(MaxResume).Select(r => r.Id)];
+            ChatTargets = [.. rows
+                .Where(r => r.Type is "dm" or "group")
+                .OrderByDescending(r => r.LastMessageAt ?? DateTimeOffset.MinValue)
+                .Take(context.Options.ChatTargets)
+                .Select(r => r.Id)];
+        }
+
+        if (context.Options.FanoutChannel is { } title && rows.FirstOrDefault(r => r.Type == "channel" && r.Title == title) is { Id: var id } && id != Guid.Empty)
+        {
+            context.FoundFanout(id, this);
+        }
+
+        Synced = true;
+    }
+
+    private async Task ReconcileAfterReconnectAsync(long kill, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(Random.Shared.Next(0, 8_001), cancellationToken);
+            await ReconcileAsync(null, kill, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // Run over.
+        }
+    }
+
+    /// <summary><c>/sync</c>, then HTTP fill of every listed (null: every) conversation that is behind.</summary>
+    private async Task ReconcileAsync(HashSet<Guid>? only, long kill, CancellationToken cancellationToken)
+    {
+        HttpOutcome<List<SyncRow>> result = await SafeSyncAsync(Stopwatch.GetTimestamp(), cancellationToken);
+        if (kill != 0 && result.Ok)
+        {
+            context.Metrics.ReconnectSync.RecordTicks(Stopwatch.GetTimestamp() - kill);
+        }
+
+        if (!result.Ok)
+        {
+            // Counted here, or the 15 s criterion would be judged on the clients that succeeded only.
+            Interlocked.Increment(ref context.Metrics.RecoverySyncFailures);
+            context.Metrics.CountError((kill != 0 ? "reconnectSync:" : "resyncSync:") + ((int)result.Status).ToString(CultureInfo.InvariantCulture));
+            return;
+        }
+
+        var behind = new List<Guid>();
+        long now = Stopwatch.GetTimestamp();
+        lock (_gate)
+        {
+            foreach (SyncRow row in result.Body!)
+            {
+                if (only is not null && !only.Contains(row.Id))
+                {
+                    continue;
+                }
+
+                if (!_ledgers.TryGetValue(row.Id, out ConversationLedger? ledger))
+                {
+                    if (!_sync.TryGetValue(row.Id, out (long Seq, long Rev) known))
+                    {
+                        // Unknown at the first /sync (created during the run): its history is history.
+                        _sync[row.Id] = (row.LastSeq, row.LastRev);
+                        continue;
+                    }
+
+                    if (row.LastSeq <= known.Seq)
+                    {
+                        continue;
+                    }
+
+                    ledger = new ConversationLedger(known.Seq);
+                    _ledgers[row.Id] = ledger;
+                }
+
+                ledger.Known(row.LastSeq, now);
+                if (ledger.HasHole)
+                {
+                    behind.Add(row.Id);
+                }
+            }
+        }
+
+        foreach (Guid conversation in behind)
+        {
+            await FillAsync(conversation, cancellationToken);
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "An HTTP failure during recovery is counted, never fatal.")]
+    private async Task<HttpOutcome<List<SyncRow>>> SafeSyncAsync(long start, CancellationToken cancellationToken)
+    {
+        try
+        {
+            HttpOutcome<List<SyncRow>> result = await context.Http.SyncAsync(token, start, cancellationToken);
+            if (result.Status == HttpStatusCode.TooManyRequests)
+            {
+                Interlocked.Increment(ref context.Metrics.HttpRateLimited);
+            }
+
+            return result;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            Interlocked.Increment(ref context.Metrics.HttpFillErrors);
+            return default;
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "An HTTP failure during a fill is counted, never fatal.")]
+    private async Task FillAsync(Guid conversation, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_filling.Add(conversation))
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            for (int page = 0; page < 50; page++)
+            {
+                long from;
+                lock (_gate)
+                {
+                    ConversationLedger ledger = _ledgers[conversation];
+                    if (!ledger.HasHole)
+                    {
+                        return;
+                    }
+
+                    from = ledger.ProtocolWatermark;
+                }
+
+                Interlocked.Increment(ref context.Metrics.HttpFillRequests);
+                HttpOutcome<MessagePage> result = await context.Http.MessagesAsync(token, conversation, from, null, 100, Stopwatch.GetTimestamp(), cancellationToken);
+                if (!result.Ok)
+                {
+                    Interlocked.Increment(ref result.Status == HttpStatusCode.TooManyRequests ? ref context.Metrics.HttpRateLimited : ref context.Metrics.HttpFillErrors);
+                    return;
+                }
+
+                long now = Stopwatch.GetTimestamp();
+                foreach (PageMessage message in result.Body!.Messages)
+                {
+                    Deliver(conversation, message.Seq, message.Id, message.Metadata, DeliveryPaths.Http, now);
+                }
+
+                lock (_gate)
+                {
+                    _ledgers[conversation].Authoritative(result.Body.RangeFrom, result.Body.RangeTo, now);
+                }
+
+                if (!result.Body.HasMore)
+                {
+                    return;
+                }
+            }
+
+            Interlocked.Increment(ref context.Metrics.HttpFillTruncated);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            Interlocked.Increment(ref context.Metrics.HttpFillErrors);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _filling.Remove(conversation);
+            }
+        }
+    }
+
+    private async Task WriteLoopAsync(ClientWebSocket socket, ChannelReader<Outgoing> reader, CancellationToken cancellationToken)
+    {
+        RunMetrics metrics = context.Metrics;
+        try
+        {
+            await foreach (Outgoing item in reader.ReadAllAsync(cancellationToken))
+            {
+                if (item.Intended != 0 && metrics.InSteady(item.Intended))
+                {
+                    metrics.SchedulerLag.RecordTicks(Stopwatch.GetTimestamp() - item.Intended);
+                    Interlocked.Increment(ref metrics.Streams[(int)item.Stream!.Value].Sent);
+                }
+
+                await socket.SendAsync(item.Payload, WebSocketMessageType.Text, endOfMessage: true, cancellationToken);
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or ObjectDisposedException or InvalidOperationException)
+        {
+            // Connection gone; the receive loop reports the close.
+        }
+    }
+
+    private static async Task PingLoopAsync(ChannelWriter<Outgoing> writer, int intervalMs, CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(intervalMs));
+        while (await timer.WaitForNextTickAsync(cancellationToken))
+        {
+            writer.TryWrite(new Outgoing(FrameCodec.Ping(Stopwatch.GetTimestamp()), 0, null));
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "The receive loop ends on any transport fault; the client reconnects or the run counts it.")]
+    private async Task ReceiveLoopAsync(ClientWebSocket socket, TaskCompletionSource<bool> welcome)
+    {
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        try
+        {
+            int total = 0;
+            while (socket.State is WebSocketState.Open or WebSocketState.CloseSent)
+            {
+                if (total == buffer.Length)
+                {
+                    byte[] larger = ArrayPool<byte>.Shared.Rent(buffer.Length * 2);
+                    buffer.AsSpan(0, total).CopyTo(larger);
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    buffer = larger;
+                }
+
+                ValueWebSocketReceiveResult result = await socket.ReceiveAsync(buffer.AsMemory(total), CancellationToken.None);
+                if (result.MessageType == WebSocketMessageType.Close)
+                {
+                    break;
+                }
+
+                total += result.Count;
+                if (!result.EndOfMessage)
+                {
+                    continue;
+                }
+
+                FrameCodec.Decode(buffer.AsSpan(0, total), _view);
+                long now = Stopwatch.GetTimestamp();
+                total = 0;
+                Handle(_view, now, welcome);
+            }
+        }
+        catch (Exception)
+        {
+            // Transport gone (abort, reset, malformed frame).
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+            welcome.TrySetResult(false);
+        }
+    }
+
+    private void Handle(ServerFrameView frame, long now, TaskCompletionSource<bool> welcome)
+    {
+        RunMetrics metrics = context.Metrics;
+        switch (frame.Kind)
+        {
+            case FrameKind.MessageAppended:
+                int path = DeliveryPaths.FromWire(frame.Path);
+                if (path == DeliveryPaths.Unknown)
+                {
+                    metrics.CountError("path:" + frame.Path);
+                }
+
+                Deliver(frame.ConversationId, frame.Seq, frame.MessageId, frame.Metadata, path, now);
+                break;
+
+            case FrameKind.Ack:
+                OnAck(frame, now);
+                break;
+
+            case FrameKind.Welcome:
+                // Read here, before any replay frame of this connection is handled (ConnectOnceAsync resumes later).
+                _lastKill = Interlocked.Read(ref _kill);
+                UserId = frame.UserId;
+                welcome.TrySetResult(true);
+                break;
+
+            case FrameKind.Error:
+                OnError(frame, welcome);
+                break;
+
+            case FrameKind.MessageChanged:
+                Interlocked.Increment(ref metrics.ChangeEvents);
+                break;
+
+            case FrameKind.ResyncRequired:
+                OnResync(frame);
+                break;
+
+            case FrameKind.ReplayComplete:
+                OnReplayComplete(frame, now);
+                break;
+
+            case FrameKind.Reconnect:
+                if (frame.ReconnectReason == "too_many_connections")
+                {
+                    _evicted = true;
+                    Interlocked.Increment(ref metrics.Evicted);
+                }
+                else
+                {
+                    _serverReconnectDelayMs = frame.ReconnectDelayMs;
+                }
+
+                break;
+
+            default:
+                break;
+        }
+    }
+
+    private void Deliver(Guid conversation, long seq, Guid id, string? metadata, int path, long now)
+    {
+        RunMetrics metrics = context.Metrics;
+        MessageRecord record = metrics.Registry.GetOrAdd((conversation, seq), static (_, messageId) => new MessageRecord(messageId), id);
+        if (record.Id != id)
+        {
+            Interlocked.Increment(ref metrics.IdMismatches);
+        }
+
+        bool first;
+        bool serverDuplicate = false;
+        lock (_gate)
+        {
+            if (path == DeliveryPaths.Live && _replaying.Contains(conversation))
+            {
+                path = DeliveryPaths.LiveDuringReplay;
+            }
+
+            if (!_ledgers.TryGetValue(conversation, out ConversationLedger? ledger))
+            {
+                long w0 = _sync.TryGetValue(conversation, out (long Seq, long Rev) known) ? known.Seq : seq - 1;
+                ledger = new ConversationLedger(w0);
+                _ledgers[conversation] = ledger;
+            }
+
+            first = ledger.Arrive(seq, now);
+            if (first && path == DeliveryPaths.Http)
+            {
+                _httpFirst.Add((conversation, seq));
+            }
+            else if (!first && path != DeliveryPaths.Http)
+            {
+                // A WebSocket copy of a seq the client fetched itself is the client's overlap, not the server's.
+                serverDuplicate = !_httpFirst.Contains((conversation, seq));
+            }
+
+            if (ledger.HasHole)
+            {
+                MayHaveHoles = true;
+            }
+        }
+
+        if (!first)
+        {
+            Interlocked.Increment(ref metrics.Duplicates[path]);
+            if (serverDuplicate)
+            {
+                Interlocked.Increment(ref metrics.WsDuplicates[path]);
+            }
+
+            return;
+        }
+
+        Interlocked.Increment(ref metrics.FirstArrivals[path]);
+        record.FirstArrival(path, now);
+        if (FrameCodec.TryReadMetadata(metadata, out string? run, out long intended) && run == metrics.RunId)
+        {
+            if (record.Intended == 0)
+            {
+                record.Intended = intended;
+                record.Steady = metrics.InSteady(intended);
+            }
+
+            if (metrics.InSteady(intended))
+            {
+                long latency = now - intended;
+                metrics.DeliveryByPath[path].RecordTicks(latency);
+                if (path == DeliveryPaths.Live)
+                {
+                    StreamKind stream = conversation == context.FanoutConversation ? StreamKind.Fanout : StreamKind.Chat;
+                    metrics.Streams[(int)stream].LiveDelivery.RecordTicks(latency);
+                    record.LiveLatency(latency);
+                }
+            }
+        }
+    }
+
+    private void OnAck(ServerFrameView frame, long now)
+    {
+        if (frame.Rid is null || !Guid.TryParse(frame.Rid, out Guid rid))
+        {
+            return;
+        }
+
+        PendingSend pending;
+        lock (_gate)
+        {
+            if (!_pending.Remove(rid, out pending))
+            {
+                return;
+            }
+        }
+
+        RunMetrics metrics = context.Metrics;
+        MessageRecord record = metrics.Registry.GetOrAdd((pending.Conversation, frame.AckSeq), static (_, messageId) => new MessageRecord(messageId), frame.AckId);
+        if (record.Id != frame.AckId)
+        {
+            Interlocked.Increment(ref metrics.IdMismatches);
+        }
+
+        if (record.Intended == 0)
+        {
+            record.Intended = pending.Intended;
+            record.Steady = metrics.InSteady(pending.Intended);
+        }
+
+        if (metrics.InSteady(pending.Intended))
+        {
+            StreamMetrics stream = metrics.Streams[(int)pending.Stream];
+            stream.AckLatency.RecordTicks(now - pending.Intended);
+            Interlocked.Increment(ref stream.Acked);
+        }
+    }
+
+    private void OnError(ServerFrameView frame, TaskCompletionSource<bool> welcome)
+    {
+        RunMetrics metrics = context.Metrics;
+        string code = frame.ErrorCode ?? "ERROR_CODE_UNSPECIFIED";
+        if (code == "ERROR_CODE_UNAUTHENTICATED")
+        {
+            _unauthenticated = true;
+        }
+
+        if (!_welcomed)
+        {
+            metrics.CountError("hello:" + code);
+            welcome.TrySetResult(false);
+            return;
+        }
+
+        if (frame.Rid is not null && Guid.TryParse(frame.Rid, out Guid rid))
+        {
+            PendingSend pending;
+            bool found;
+            lock (_gate)
+            {
+                found = _pending.Remove(rid, out pending);
+            }
+
+            if (found && metrics.InSteady(pending.Intended))
+            {
+                StreamMetrics stream = metrics.Streams[(int)pending.Stream];
+                Interlocked.Increment(ref code == "ERROR_CODE_RATE_LIMITED" ? ref stream.RateLimited : ref stream.Errors);
+            }
+        }
+
+        if (code == "ERROR_CODE_RATE_LIMITED")
+        {
+            Interlocked.Increment(ref metrics.WsRateLimited);
+        }
+        else
+        {
+            metrics.CountError(code);
+        }
+    }
+
+    private void OnResync(ServerFrameView frame)
+    {
+        RunMetrics metrics = context.Metrics;
+        HashSet<Guid>? only = null;
+        if (frame.ResyncFull || frame.ConversationIds.Count == 0)
+        {
+            Interlocked.Increment(ref metrics.ResyncFull);
+        }
+        else
+        {
+            Interlocked.Increment(ref metrics.ResyncScoped);
+            Interlocked.Add(ref metrics.ResyncConversations, frame.ConversationIds.Count);
+            only = [.. frame.ConversationIds];
+        }
+
+        lock (_gate)
+        {
+            if (only is null)
+            {
+                _replaying.Clear();
+            }
+            else
+            {
+                _replaying.ExceptWith(only);
+            }
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(Random.Shared.Next(0, 1_001), context.Stopping.Token);
+                await ReconcileAsync(only, 0, context.Stopping.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Run over.
+            }
+        });
+    }
+
+    private void OnReplayComplete(ServerFrameView frame, long now)
+    {
+        lock (_gate)
+        {
+            foreach ((Guid conversation, long? through) in frame.Cursors)
+            {
+                if (through is { } value && _ledgers.TryGetValue(conversation, out ConversationLedger? ledger))
+                {
+                    ledger.Authoritative(ledger.ProtocolWatermark + 1, value, now);
+                }
+            }
+
+            _replaying.Clear();
+        }
+
+        if (_awaitingReplay && _lastKill != 0)
+        {
+            context.Metrics.ReconnectReplay.RecordTicks(now - _lastKill);
+        }
+
+        _awaitingReplay = false;
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Background loops of a closed connection end quietly.")]
+    private static async Task Quietly(Task task)
+    {
+        try
+        {
+            await task;
+        }
+        catch (Exception)
+        {
+            // Already counted where it happened.
+        }
+    }
+
+    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation);
+
+    private readonly record struct Outgoing(byte[] Payload, long Intended, StreamKind? Stream);
+
+    private enum CloseKind
+    {
+        Stopped,
+        ConnectFailed,
+        HelloFailed,
+        Uncontrolled,
+        Draining,
+        Evicted,
+        Unauthenticated,
+    }
+}

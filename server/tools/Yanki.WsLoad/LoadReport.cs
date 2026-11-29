@@ -1,78 +1,379 @@
 using System.Globalization;
+using System.Text.Json;
 
 namespace Yanki.WsLoad;
 
-/// <summary>Aggregated result of one load run.</summary>
-internal sealed class LoadReport
+/// <summary>One judged number: what was measured, the limit, and whether it held.</summary>
+internal sealed record Check(string Name, double Value, double Limit, bool Passed);
+
+/// <summary>The judgement of a run: validity first (docs/load-tools.md "Geçerlilik"), then the checks.</summary>
+internal sealed record Verdict(IReadOnlyList<string> InvalidReasons, IReadOnlyList<Check> Checks)
 {
-    public required int Requested { get; init; }
+    public bool Valid => InvalidReasons.Count == 0;
 
-    public required int Connected { get; init; }
+    public bool Passed => Valid && Checks.All(c => c.Passed);
 
-    public required int ConnectFailures { get; init; }
+    /// <summary>0 valid and passed, 1 a check failed, 3 invalid.</summary>
+    public int ExitCode => !Valid ? 3 : Passed ? 0 : 1;
+}
 
-    public required int HandshakeFailures { get; init; }
-
-    public required TimeSpan Elapsed { get; init; }
-
-    public required long FramesSent { get; init; }
-
-    public required long FramesReceived { get; init; }
-
-    public required double[] HandshakeMs { get; init; }
-
-    public required double[] RoundTripMs { get; init; }
-
-    public required long ClientWorkingSetBytes { get; init; }
-
-    public long? TargetWorkingSetBytes { get; init; }
-
-    /// <summary>Server working set sampled before the first connection was opened.</summary>
-    public long? TargetBaselineWorkingSetBytes { get; init; }
-
-    public double ConnectSuccessPercent =>
-        Requested == 0 ? 0 : 100.0 * HandshakeMs.Length / Requested;
-
-    public double FramesPerSecond =>
-        Elapsed.TotalSeconds <= 0 ? 0 : (FramesSent + FramesReceived) / Elapsed.TotalSeconds;
-
-    public void Write(TextWriter output)
+/// <summary>Judges a <see cref="RunSummary"/> and writes the JSON report.</summary>
+internal static class LoadReport
+{
+    public static Verdict Evaluate(RunSummary s, LoadOptions options)
     {
-        ArgumentNullException.ThrowIfNull(output);
-        CultureInfo culture = CultureInfo.InvariantCulture;
+        Thresholds t = options.Thresholds;
+        var invalid = new List<string>();
+        var checks = new List<Check>();
 
-        output.WriteLine();
-        output.WriteLine("=== yanki-wsload result ===");
-        output.WriteLine($"connections requested : {Requested.ToString(culture)}");
-        output.WriteLine($"transport connected   : {Connected.ToString(culture)} (failed {ConnectFailures.ToString(culture)})");
-        output.WriteLine($"handshakes completed  : {HandshakeMs.Length.ToString(culture)} (failed {HandshakeFailures.ToString(culture)})");
-        output.WriteLine($"connect success       : {ConnectSuccessPercent.ToString("F2", culture)} %");
-        output.WriteLine($"handshake p50 / p99   : {Format(LatencyRecorder.Percentile(HandshakeMs, 50))} / {Format(LatencyRecorder.Percentile(HandshakeMs, 99))} ms");
-        output.WriteLine($"ping RTT  p50 / p99   : {Format(LatencyRecorder.Percentile(RoundTripMs, 50))} / {Format(LatencyRecorder.Percentile(RoundTripMs, 99))} ms  ({RoundTripMs.Length.ToString(culture)} samples)");
-        output.WriteLine($"frames sent/received  : {FramesSent.ToString(culture)} / {FramesReceived.ToString(culture)}");
-        output.WriteLine($"frames per second     : {FramesPerSecond.ToString("F1", culture)}");
-        output.WriteLine($"client process RSS    : {FormatBytes(ClientWorkingSetBytes)}");
-
-        if (TargetWorkingSetBytes is { } target)
+        // Validity: a number from an invalid run is not recorded at all.
+        if (s.PortExhaustionErrors > 0)
         {
-            output.WriteLine($"server process RSS    : {FormatBytes(target)}");
+            invalid.Add($"port exhaustion errors: {s.PortExhaustionErrors.ToString(CultureInfo.InvariantCulture)}");
+        }
 
-            if (TargetBaselineWorkingSetBytes is { } baseline)
+        if (s.SchedulerLag.Count > 0 && s.SchedulerLag.P99 > t.MaxSchedulerLagP99Ms)
+        {
+            invalid.Add(Text($"generator saturated: scheduler lag p99 {s.SchedulerLag.P99:F2} ms > {t.MaxSchedulerLagP99Ms} ms"));
+        }
+
+        if (!double.IsNaN(s.CpuPercentOfAllotted) && s.CpuPercentOfAllotted > t.MaxCpuPercent)
+        {
+            invalid.Add(Text($"generator saturated: CPU {s.CpuPercentOfAllotted:F1} % of {s.AllottedCores} allotted cores > {t.MaxCpuPercent} %"));
+        }
+
+        if (s.SteadySeconds < t.MinSteady.TotalSeconds)
+        {
+            invalid.Add(Text($"steady state {s.SteadySeconds:F0} s < {t.MinSteady.TotalSeconds:F0} s"));
+        }
+
+        foreach (StreamSummary stream in new[] { s.Fanout, s.Chat }.OfType<StreamSummary>())
+        {
+            if (Math.Abs(stream.AchievedRate - stream.TargetRate) > t.RateTolerance * stream.TargetRate)
             {
-                output.WriteLine($"server RSS at idle    : {FormatBytes(baseline)}");
-                if (HandshakeMs.Length > 0 && target > baseline)
-                {
-                    output.WriteLine($"server RSS/connection : {FormatBytes((target - baseline) / HandshakeMs.Length)} (growth over idle, divided by completed handshakes)");
-                }
+                invalid.Add(Text($"{stream.Name}: achieved {stream.AchievedRate:F2}/s is not within {t.RateTolerance:P0} of {stream.TargetRate:F2}/s"));
             }
+        }
+
+        if (s.HasHttp && Math.Abs(s.HttpAchievedRate - s.HttpTargetRate) > t.RateTolerance * s.HttpTargetRate)
+        {
+            invalid.Add(Text($"http: achieved {s.HttpAchievedRate:F2}/s is not within {t.RateTolerance:P0} of {s.HttpTargetRate:F2}/s"));
+        }
+
+        // Checks: the targets of plan §1.3 and the zero conditions of a valid load run.
+        checks.Add(new Check("connections.minSteady", s.ConnectionsMinSteady, s.Users, s.ConnectionsMinSteady >= s.Users || s.HasWave));
+        checks.Add(new Check("connections.synced", s.Synced, s.Users, s.Synced >= s.Users));
+        if (s.Fanout is { } fanout)
+        {
+            checks.Add(new Check("fanout.liveDelivery.p99Ms", fanout.LiveDelivery.P99, t.FanoutP99Ms, fanout.LiveDelivery.Count > 0 && fanout.LiveDelivery.P99 < t.FanoutP99Ms));
+            checks.Add(new Check("fanout.ack.p99Ms", fanout.Ack.P99, t.AckP99Ms, fanout.Ack.Count > 0 && fanout.Ack.P99 < t.AckP99Ms));
+            AddStreamZeros(checks, fanout, s.HasWave);
+        }
+
+        if (s.Chat is { } chat)
+        {
+            checks.Add(new Check("chat.ack.p99Ms", chat.Ack.P99, t.AckP99Ms, chat.Ack.Count > 0 && chat.Ack.P99 < t.AckP99Ms));
+            AddStreamZeros(checks, chat, s.HasWave);
+        }
+
+        if (s.HasHttp)
+        {
+            checks.Add(new Check("http.history.p99Ms", s.HttpHistory.P99, t.HistoryP99Ms, s.HttpHistory.Count == 0 || s.HttpHistory.P99 < t.HistoryP99Ms));
+            checks.Add(new Check("http.sync.p99Ms", s.HttpSync.P99, t.SyncP99Ms, s.HttpSync.Count == 0 || s.HttpSync.P99 < t.SyncP99Ms));
+            checks.Add(new Check("http.errors", s.HttpErrors, 0, s.HttpErrors == 0));
+        }
+
+        if (s.HasWave)
+        {
+            checks.Add(new Check("reconnect.welcome.maxMs", s.ReconnectWelcome.Max, t.ReconnectWelcomeMaxMs, s.ReconnectEvents > 0 && s.ReconnectWelcome.Max <= t.ReconnectWelcomeMaxMs));
+            checks.Add(new Check("reconnect.sync.maxMs", s.ReconnectSync.Max, t.ReconnectSyncMaxMs, s.ReconnectSync.Count > 0 && s.ReconnectSync.Max <= t.ReconnectSyncMaxMs));
+
+            // Every reconnect owes one /sync; one without a sample failed or never ran.
+            long syncMissing = s.ReconnectEvents - s.ReconnectSync.Count;
+            checks.Add(new Check("reconnect.sync.missing", syncMissing, 0, syncMissing == 0));
+
+            // §1.3 item 4: with since/sinceRev in the Hello the 5 s reconnect ends at ReplayComplete, not at Welcome.
+            if (s.ReconnectsWithResume > 0)
+            {
+                checks.Add(new Check("reconnect.replayComplete.maxMs", s.ReconnectReplay.Max, t.ReconnectWelcomeMaxMs, s.ReconnectReplay.Count > 0 && s.ReconnectReplay.Max <= t.ReconnectWelcomeMaxMs));
+            }
+
+            long replayMissing = s.ReconnectsWithResume - s.ReconnectReplay.Count;
+            checks.Add(new Check("reconnect.replayComplete.missing", replayMissing, 0, replayMissing == 0));
+            checks.Add(new Check("reconnect.pendingAtEnd", s.ReconnectPendingAtEnd, 0, s.ReconnectPendingAtEnd == 0));
+        }
+
+        checks.Add(new Check("recovery.syncFailures", s.RecoverySyncFailures, 0, s.RecoverySyncFailures == 0));
+
+        // Loss criterion: duplicates count apart from missing deliveries and must be 0 (WebSocket copies the server sent twice).
+        for (int p = 0; p < DeliveryPaths.Count; p++)
+        {
+            if (p != DeliveryPaths.Http)
+            {
+                checks.Add(new Check("duplicates." + DeliveryPaths.Names[p], s.WsDuplicates[p], 0, s.WsDuplicates[p] == 0));
+            }
+        }
+
+        long unknownPath = s.FirstArrivals[DeliveryPaths.Unknown] + s.Duplicates[DeliveryPaths.Unknown];
+        checks.Add(new Check("delivery.unknownPath", unknownPath, 0, unknownPath == 0));
+
+        if (!s.HasWave && !options.AllowResync)
+        {
+            checks.Add(new Check("resyncRequired", s.ResyncFull + s.ResyncScoped, 0, s.ResyncFull + s.ResyncScoped == 0));
+        }
+
+        checks.Add(new Check("rateLimited", s.WsRateLimited + s.HttpRateLimited, 0, s.WsRateLimited + s.HttpRateLimited == 0));
+        checks.Add(new Check("idMismatches", s.IdMismatches, 0, s.IdMismatches == 0));
+        return new Verdict(invalid, checks);
+    }
+
+    private static void AddStreamZeros(List<Check> checks, StreamSummary stream, bool wave)
+    {
+        checks.Add(new Check($"{stream.Name}.errors", stream.Errors, 0, stream.Errors == 0));
+        checks.Add(new Check($"{stream.Name}.timeouts", stream.Timeouts, 0, stream.Timeouts == 0 || wave));
+        checks.Add(new Check($"{stream.Name}.skippedDisconnected", stream.SkippedDisconnected, 0, stream.SkippedDisconnected == 0 || wave));
+    }
+
+    public static void Write(RunSummary s, LoadOptions options, Verdict verdict, Stream destination)
+    {
+        using var json = new Utf8JsonWriter(destination, new JsonWriterOptions { Indented = true });
+        json.WriteStartObject();
+        json.WriteString("tool", "yanki-wsload");
+        json.WriteString("format", "yanki-wsload-report/1");
+        json.WriteString("runId", s.RunId);
+        json.WriteString("startedUtc", s.StartedUtc);
+        json.WriteString("trafficStartUtc", s.TrafficStartUtc);
+        json.WriteNumber("steadySeconds", Math.Round(s.SteadySeconds, 1));
+
+        json.WriteStartObject("config");
+        json.WriteNumber("endpoints", options.Endpoints.Count);
+        json.WriteString("scheme", options.Endpoints[0].Scheme);
+        json.WriteNumber("users", options.Users);
+        json.WriteNumber("userOffset", options.UserOffset);
+        json.WriteNumber("rampPerSecond", options.RampPerSecond);
+        json.WriteNumber("warmupSeconds", options.Warmup.TotalSeconds);
+        json.WriteNumber("durationSeconds", options.Duration.TotalSeconds);
+        json.WriteNumber("fanoutRate", options.FanoutRate);
+        json.WriteNumber("fanoutSenders", options.FanoutSenders);
+        json.WriteNumber("chatRate", options.ChatRate);
+        json.WriteNumber("httpRate", options.HttpRate);
+        json.WriteBoolean("httpDistinct", options.HttpDistinct);
+        json.WriteNumber("sourceAddresses", options.SourceAddresses.Count);
+        if (options.ReconnectAt is { } at)
+        {
+            json.WriteNumber("reconnectAtSeconds", at.TotalSeconds);
+            json.WriteNumber("reconnectFraction", options.ReconnectFraction);
+        }
+
+        json.WriteEndObject();
+
+        json.WriteStartObject("generator");
+        WriteDist(json, "schedulerLagMs", s.SchedulerLag);
+        WriteNumber(json, "cpuPercentOfAllotted", s.CpuPercentOfAllotted);
+        json.WriteNumber("allottedCores", s.AllottedCores);
+        json.WriteNumber("logicalProcessors", Environment.ProcessorCount);
+        json.WriteBoolean("highResolutionTimer", s.HighResolutionTimer);
+        json.WriteEndObject();
+
+        json.WriteStartObject("connections");
+        json.WriteNumber("target", s.Users);
+        json.WriteNumber("everWelcomed", s.EverWelcomed);
+        json.WriteNumber("synced", s.Synced);
+        json.WriteNumber("minSteady", s.ConnectionsMinSteady);
+        json.WriteNumber("maxSteady", s.ConnectionsMaxSteady);
+        json.WriteNumber("avgSteady", Math.Round(s.ConnectionsAvgSteady, 1));
+        json.WriteNumber("connectFailures", s.ConnectFailures);
+        json.WriteNumber("helloFailures", s.HelloFailures);
+        json.WriteNumber("authFailures", s.AuthFailures);
+        json.WriteNumber("evicted", s.Evicted);
+        json.WriteNumber("uncontrolledCloses", s.UncontrolledCloses);
+        json.WriteNumber("serverReconnects", s.ServerReconnects);
+        WriteDist(json, "initialSyncMs", s.InitialSync);
+        json.WriteEndObject();
+
+        s.Ports?.Write(json);
+
+        json.WriteStartObject("streams");
+        foreach (StreamSummary stream in new[] { s.Fanout, s.Chat }.OfType<StreamSummary>())
+        {
+            json.WriteStartObject(stream.Name);
+            json.WriteNumber("targetRate", stream.TargetRate);
+            json.WriteNumber("achievedRate", Math.Round(stream.AchievedRate, 3));
+            json.WriteNumber("scheduled", stream.Scheduled);
+            json.WriteNumber("sent", stream.Sent);
+            json.WriteNumber("acked", stream.Acked);
+            json.WriteNumber("rateLimited", stream.RateLimited);
+            json.WriteNumber("errors", stream.Errors);
+            json.WriteNumber("timeouts", stream.Timeouts);
+            json.WriteNumber("skippedDisconnected", stream.SkippedDisconnected);
+            WriteDist(json, "ackMs", stream.Ack);
+            WriteDist(json, "liveDeliveryMs", stream.LiveDelivery);
+            if (stream.SlowestRecipient.Count > 0)
+            {
+                WriteDist(json, "slowestRecipientMs", stream.SlowestRecipient);
+            }
+
+            json.WriteEndObject();
+        }
+
+        json.WriteEndObject();
+
+        json.WriteStartObject("delivery");
+        WritePaths(json, "firstArrivals", s.FirstArrivals);
+        WritePaths(json, "duplicates", s.Duplicates);
+        WritePaths(json, "serverDuplicates", s.WsDuplicates);
+        json.WriteStartObject("latencyByPathMs");
+        for (int p = 0; p < DeliveryPaths.Count; p++)
+        {
+            if (s.DeliveryByPath[p].Count > 0)
+            {
+                WriteDist(json, DeliveryPaths.Names[p], s.DeliveryByPath[p]);
+            }
+        }
+
+        json.WriteEndObject();
+        json.WriteNumber("idMismatches", s.IdMismatches);
+        json.WriteNumber("httpFillRequests", s.HttpFillRequests);
+        json.WriteNumber("httpFillErrors", s.HttpFillErrors);
+        json.WriteNumber("httpFillTruncated", s.HttpFillTruncated);
+        json.WriteNumber("recoverySyncFailures", s.RecoverySyncFailures);
+        json.WriteEndObject();
+
+        json.WriteStartObject("resyncRequired");
+        json.WriteNumber("full", s.ResyncFull);
+        json.WriteNumber("scoped", s.ResyncScoped);
+        json.WriteNumber("conversations", s.ResyncConversations);
+        json.WriteEndObject();
+
+        json.WriteStartObject("errors");
+        json.WriteNumber("wsRateLimited", s.WsRateLimited);
+        json.WriteNumber("httpRateLimited", s.HttpRateLimited);
+        foreach ((string code, long count) in s.ErrorCodes.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            json.WriteNumber(code, count);
+        }
+
+        json.WriteEndObject();
+
+        if (s.HasHttp)
+        {
+            json.WriteStartObject("http");
+            json.WriteNumber("targetRate", s.HttpTargetRate);
+            json.WriteNumber("achievedRate", Math.Round(s.HttpAchievedRate, 3));
+            json.WriteNumber("scheduled", s.HttpScheduled);
+            json.WriteNumber("ok", s.HttpOk);
+            json.WriteNumber("errors", s.HttpErrors);
+            WriteDist(json, "historyMs", s.HttpHistory);
+            WriteDist(json, "syncMs", s.HttpSync);
+            WriteDist(json, "syncTopDecileMs", s.HttpSyncTopDecile);
+            json.WriteNumber("syncTopDecileMembershipsFrom", s.HttpSyncTopDecileFrom);
+            json.WriteStartObject("statuses");
+            foreach ((int status, long count) in s.HttpStatuses.OrderBy(p => p.Key))
+            {
+                json.WriteNumber(status == 0 ? "exception" : status.ToString(CultureInfo.InvariantCulture), count);
+            }
+
+            json.WriteEndObject();
+            json.WriteEndObject();
+        }
+
+        if (s.HasWave)
+        {
+            json.WriteStartObject("reconnect");
+            json.WriteNumber("events", s.ReconnectEvents);
+            json.WriteNumber("pendingAtEnd", s.ReconnectPendingAtEnd);
+            json.WriteNumber("withResume", s.ReconnectsWithResume);
+            WriteDist(json, "welcomeMs", s.ReconnectWelcome);
+            WriteDist(json, "replayCompleteMs", s.ReconnectReplay);
+            WriteDist(json, "syncMs", s.ReconnectSync);
+            json.WriteEndObject();
+        }
+
+        json.WriteString("serverQueueOverflow", "not measured by the generator; see the server dump (docs/load-tools.md)");
+
+        json.WriteStartArray("checks");
+        foreach (Check check in verdict.Checks)
+        {
+            json.WriteStartObject();
+            json.WriteString("name", check.Name);
+            WriteNumber(json, "value", check.Value);
+            json.WriteNumber("limit", check.Limit);
+            json.WriteBoolean("passed", check.Passed);
+            json.WriteEndObject();
+        }
+
+        json.WriteEndArray();
+        json.WriteStartArray("invalidReasons");
+        foreach (string reason in verdict.InvalidReasons)
+        {
+            json.WriteStringValue(reason);
+        }
+
+        json.WriteEndArray();
+        json.WriteBoolean("valid", verdict.Valid);
+        json.WriteBoolean("passed", verdict.Passed);
+        json.WriteEndObject();
+    }
+
+    public static void WriteConsole(RunSummary s, Verdict verdict, TextWriter output)
+    {
+        output.WriteLine();
+        output.WriteLine("=== yanki-wsload ===");
+        output.WriteLine(Text($"connections: target {s.Users}, min in steady state {s.ConnectionsMinSteady}, ports exhausted {s.PortExhaustionErrors}"));
+        output.WriteLine(Text($"generator: scheduler lag p99 {s.SchedulerLag.P99:F3} ms, CPU {s.CpuPercentOfAllotted:F1} % of {s.AllottedCores} cores"));
+        foreach (StreamSummary stream in new[] { s.Fanout, s.Chat }.OfType<StreamSummary>())
+        {
+            output.WriteLine(Text(
+                $"{stream.Name}: {stream.AchievedRate:F2}/s of {stream.TargetRate}/s, ack p99 {stream.Ack.P99:F2} ms, live delivery p99 {stream.LiveDelivery.P99:F2} ms ({stream.LiveDelivery.Count} deliveries)"));
+        }
+
+        output.WriteLine(Text($"first arrivals: live {s.FirstArrivals[DeliveryPaths.Live]}, other paths {s.FirstArrivals.Sum() - s.FirstArrivals[DeliveryPaths.Live]}, duplicates {s.Duplicates.Sum()}"));
+        foreach (string reason in verdict.InvalidReasons)
+        {
+            output.WriteLine("INVALID: " + reason);
+        }
+
+        foreach (Check check in verdict.Checks.Where(c => !c.Passed))
+        {
+            output.WriteLine(Text($"FAILED: {check.Name} = {check.Value} (limit {check.Limit})"));
+        }
+
+        output.WriteLine(verdict.Passed ? "PASSED" : verdict.Valid ? "FAILED" : "INVALID");
+    }
+
+    private static void WritePaths(Utf8JsonWriter json, string name, long[] values)
+    {
+        json.WriteStartObject(name);
+        for (int p = 0; p < DeliveryPaths.Count; p++)
+        {
+            json.WriteNumber(DeliveryPaths.Names[p], values[p]);
+        }
+
+        json.WriteEndObject();
+    }
+
+    private static void WriteDist(Utf8JsonWriter json, string name, Dist dist)
+    {
+        json.WriteStartObject(name);
+        json.WriteNumber("count", dist.Count);
+        WriteNumber(json, "p50", dist.P50);
+        WriteNumber(json, "p99", dist.P99);
+        WriteNumber(json, "p999", dist.P999);
+        WriteNumber(json, "max", dist.Max);
+        json.WriteEndObject();
+    }
+
+    private static void WriteNumber(Utf8JsonWriter json, string name, double value)
+    {
+        if (double.IsNaN(value) || double.IsInfinity(value))
+        {
+            json.WriteNull(name);
+        }
+        else
+        {
+            json.WriteNumber(name, Math.Round(value, 3));
         }
     }
 
-    private static string Format(double value) =>
-        double.IsNaN(value) ? "n/a" : value.ToString("F2", CultureInfo.InvariantCulture);
-
-    private static string FormatBytes(long bytes) =>
-        bytes < 1024 * 1024
-            ? $"{(bytes / 1024.0).ToString("F1", CultureInfo.InvariantCulture)} KiB"
-            : $"{(bytes / (1024.0 * 1024.0)).ToString("F1", CultureInfo.InvariantCulture)} MiB";
+    private static string Text(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
 }

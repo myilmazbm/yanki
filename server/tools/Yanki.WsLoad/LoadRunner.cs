@@ -1,270 +1,507 @@
-using System.Buffers;
 using System.Diagnostics;
-using System.Net.WebSockets;
-using System.Text;
-using Yanki.Protocol.V1;
+using System.Globalization;
+using System.Net;
+using System.Numerics;
+using Yanki.Tools.Shared;
 
 namespace Yanki.WsLoad;
 
-/// <summary>Opens N realtime connections, keeps them alive with application pings, and reports.</summary>
+/// <summary>
+/// One run: ramp the virtual clients up (each connects and reads its <c>/sync</c>), start the open-loop streams,
+/// let the warm-up pass, measure the steady state, stop the streams, let deliveries settle, then summarise.
+/// </summary>
 internal sealed class LoadRunner(LoadOptions options, TextWriter output)
 {
-    private readonly LatencyRecorder[] _handshakes = CreateRecorders(options.Connections);
-    private readonly LatencyRecorder[] _roundTrips = CreateRecorders(options.Connections);
+    private readonly RunMetrics _metrics = new(options.RunId);
+    private readonly Transport _transport = new(options.SourceAddresses);
+    private VirtualClient[] _clients = [];
 
-    private int _connectFailures;
-    private int _handshakeFailures;
-    private int _connected;
-    private long _framesSent;
-    private long _framesReceived;
+    public RunMetrics Metrics => _metrics;
 
-    public async Task<LoadReport> RunAsync(CancellationToken cancellationToken)
+    public IReadOnlyList<VirtualClient> Clients => _clients;
+
+    public async Task<RunSummary> RunAsync(byte[] secret, CancellationToken cancellationToken)
     {
-        using var holdWindow = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        long started = Stopwatch.GetTimestamp();
+        using SocketsHttpHandler wsHandler = _transport.CreateHandler(options.Insecure, int.MaxValue);
+        using var wsInvoker = new HttpMessageInvoker(wsHandler, disposeHandler: false);
+        using SocketsHttpHandler httpHandler = _transport.CreateHandler(options.Insecure, options.HttpConnections);
+        using var httpClient = new HttpClient(httpHandler, disposeHandler: false) { BaseAddress = options.HttpBase, Timeout = TimeSpan.FromSeconds(30) };
+        var context = new RunContext(options, _metrics, new ChatHttp(httpClient), wsInvoker);
+        using var run = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
-        // Sampled before the first connection, so the report can subtract the idle footprint.
-        long baselineTargetBytes = SampleTargetWorkingSet();
-
-        var workers = new Task[options.Connections];
-        int perTick = Math.Max(1, options.RampPerSecond);
-        var rampDelay = TimeSpan.FromSeconds(1);
-
-        for (int i = 0; i < options.Connections; i++)
+        _clients = new VirtualClient[options.Users];
+        for (int i = 0; i < options.Users; i++)
         {
-            workers[i] = RunConnectionAsync(i, holdWindow.Token);
+            long ordinal = options.UserOffset + i;
+            _clients[i] = new VirtualClient(ordinal, LoadSessionTokens.DeriveToken(secret, ordinal), context);
+        }
 
-            if ((i + 1) % perTick == 0 && i + 1 < options.Connections)
+        // Ramp: open connections at the requested rate; each client is ready once welcomed and synced (or failed).
+        var readies = new Task[_clients.Length];
+        var workers = new Task[_clients.Length];
+        for (int i = 0; i < _clients.Length; i++)
+        {
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            readies[i] = ready.Task;
+            VirtualClient client = _clients[i];
+            workers[i] = Task.Run(() => client.RunAsync(ready, run.Token), CancellationToken.None);
+            if ((i + 1) % options.RampPerSecond == 0 && i + 1 < _clients.Length)
             {
-                await Task.Delay(rampDelay, cancellationToken);
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
             }
         }
 
-        TimeSpan rampTime = Stopwatch.GetElapsedTime(started);
-        await output.WriteLineAsync($"Ramp complete in {rampTime.TotalSeconds:F1} s; holding for {options.Duration.TotalSeconds:F0} s.");
+        await Task.WhenAny(Task.WhenAll(readies), Task.Delay(TimeSpan.FromMinutes(2), cancellationToken));
+        int welcomed = _clients.Count(c => c.Welcomed);
+        await output.WriteLineAsync(string.Create(
+            CultureInfo.InvariantCulture,
+            $"ramp: {welcomed}/{_clients.Length} welcomed, {_clients.Count(c => c.Synced)} synced in {Stopwatch.GetElapsedTime(_metrics.StartedTicks).TotalSeconds:F1} s"));
 
-        long peakTargetBytes = 0;
-        DateTimeOffset holdUntil = DateTimeOffset.UtcNow + options.Duration;
-        while (DateTimeOffset.UtcNow < holdUntil && !cancellationToken.IsCancellationRequested)
-        {
-            await Task.Delay(TimeSpan.FromMilliseconds(250), CancellationToken.None);
-            peakTargetBytes = Math.Max(peakTargetBytes, SampleTargetWorkingSet());
-        }
+        long freq = Stopwatch.Frequency;
+        long trafficStart = Stopwatch.GetTimestamp() + freq;
+        long steadyStart = trafficStart + (long)(options.Warmup.TotalSeconds * freq);
+        long steadyEnd = steadyStart + (long)(options.Duration.TotalSeconds * freq);
+        _metrics.TrafficStartTicks = trafficStart;
+        _metrics.TrafficStartUtc = _metrics.ToUtc(trafficStart);
+        _metrics.SetSteady(steadyStart, steadyEnd);
 
-        await holdWindow.CancelAsync();
-        await Task.WhenAll(workers);
+        var connections = new ConnectionSampler();
+        using var background = CancellationTokenSource.CreateLinkedTokenSource(run.Token);
+        Task sampler = SampleAsync(connections, steadyStart, steadyEnd, background.Token);
+        Task sweeper = SweepAsync(background.Token);
+        Task<(TimeSpan Cpu, double Wall)> cpu = MeasureCpuAsync(steadyStart, steadyEnd, cancellationToken);
+        Task wave = options.ReconnectAt is { } at
+            ? WaveAsync(steadyStart + (long)(at.TotalSeconds * freq), cancellationToken)
+            : Task.CompletedTask;
 
-        return new LoadReport
-        {
-            Requested = options.Connections,
-            Connected = Volatile.Read(ref _connected),
-            ConnectFailures = Volatile.Read(ref _connectFailures),
-            HandshakeFailures = Volatile.Read(ref _handshakeFailures),
-            Elapsed = Stopwatch.GetElapsedTime(started),
-            FramesSent = Interlocked.Read(ref _framesSent),
-            FramesReceived = Interlocked.Read(ref _framesReceived),
-            HandshakeMs = LatencyRecorder.Merge(_handshakes),
-            RoundTripMs = LatencyRecorder.Merge(_roundTrips),
-            ClientWorkingSetBytes = Environment.WorkingSet,
-            TargetWorkingSetBytes = peakTargetBytes == 0 ? null : peakTargetBytes,
-            TargetBaselineWorkingSetBytes = baselineTargetBytes == 0 ? null : baselineTargetBytes,
-        };
+        var schedule = new TrafficSchedule(options, context, _clients, trafficStart, steadyEnd);
+        bool highResolution = await schedule.RunAsync(cancellationToken);
+
+        await output.WriteLineAsync("traffic stopped; settling.");
+        await wave;
+        (TimeSpan cpuTime, double wall) = await cpu;
+        await Task.Delay(options.Settle, cancellationToken);
+        await ExpireLastSendsAsync(steadyEnd, cancellationToken);
+
+        await context.Stopping.CancelAsync();
+        await Task.WhenAll(_clients.Select(c => c.CloseAsync()));
+        await run.CancelAsync();
+        await background.CancelAsync();
+        await Task.WhenAll(workers.Select(w => w.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None).ContinueWith(static _ => { }, TaskScheduler.Default)));
+        await Quiet(sampler);
+        await Quiet(sweeper);
+
+        int cores = options.AllottedCores ?? AllottedCores();
+        double cpuPercent = wall > 0 ? 100.0 * cpuTime.TotalSeconds / (wall * cores) : double.NaN;
+        return RunSummary.From(options, _metrics, _transport, _clients, connections, cpuPercent, cores, highResolution, context.FanoutConversation);
     }
 
-    private long SampleTargetWorkingSet()
+    private async Task SampleAsync(ConnectionSampler sampler, long steadyStart, long steadyEnd, CancellationToken cancellationToken)
     {
-        if (options.TargetPid is not { } pid)
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        while (await timer.WaitForNextTickAsync(cancellationToken))
         {
-            return 0;
+            long now = Stopwatch.GetTimestamp();
+            int open = 0;
+            foreach (VirtualClient client in _clients)
+            {
+                if (client.Welcomed)
+                {
+                    open++;
+                }
+
+                client.ExpirePending(now);
+            }
+
+            if (now >= steadyStart && now < steadyEnd)
+            {
+                sampler.Add(open);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Every send is judged before the clients close: waits (past <c>--settle</c>) while some send is unanswered,
+    /// at most until its 15 s request timeout has run out for the last send of the window, then counts the rest.
+    /// </summary>
+    private async Task ExpireLastSendsAsync(long steadyEnd, CancellationToken cancellationToken)
+    {
+        long deadline = steadyEnd + (long)((VirtualClient.RequestTimeout.TotalSeconds + 0.5) * Stopwatch.Frequency);
+        while (Stopwatch.GetTimestamp() < deadline && _clients.Any(c => c.HasPending))
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
         }
 
-        try
+        long now = Stopwatch.GetTimestamp();
+        foreach (VirtualClient client in _clients)
         {
-            using Process process = Process.GetProcessById(pid);
-            process.Refresh();
-            return process.WorkingSet64;
+            client.ExpirePending(now < deadline ? now : long.MaxValue);
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+    }
+
+    private async Task SweepAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        while (await timer.WaitForNextTickAsync(cancellationToken))
         {
-            return 0;
+            long now = Stopwatch.GetTimestamp();
+            foreach (VirtualClient client in _clients)
+            {
+                if (client.MayHaveHoles)
+                {
+                    _ = client.FillOldHolesAsync(now, cancellationToken);
+                }
+            }
         }
+    }
+
+    private async Task WaveAsync(long at, CancellationToken cancellationToken)
+    {
+        await DelayUntilAsync(at, cancellationToken);
+        VirtualClient[] connected = [.. _clients.Where(c => c.Welcomed)];
+        Random.Shared.Shuffle(connected);
+        int count = (int)Math.Round(connected.Length * options.ReconnectFraction);
+        for (int i = 0; i < count; i++)
+        {
+            connected[i].Abort();
+        }
+
+        await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"reconnect wave: {count} connections aborted"));
+    }
+
+    private static async Task<(TimeSpan, double)> MeasureCpuAsync(long steadyStart, long steadyEnd, CancellationToken cancellationToken)
+    {
+        await DelayUntilAsync(steadyStart, cancellationToken);
+        using Process self = Process.GetCurrentProcess();
+        TimeSpan first = self.TotalProcessorTime;
+        long t0 = Stopwatch.GetTimestamp();
+        await DelayUntilAsync(steadyEnd, cancellationToken);
+        self.Refresh();
+        return (self.TotalProcessorTime - first, (Stopwatch.GetTimestamp() - t0) / (double)Stopwatch.Frequency);
+    }
+
+    internal static async Task DelayUntilAsync(long ticks, CancellationToken cancellationToken)
+    {
+        long remaining = ticks - Stopwatch.GetTimestamp();
+        if (remaining > 0)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(remaining / (double)Stopwatch.Frequency), cancellationToken);
+        }
+    }
+
+    private static int AllottedCores()
+    {
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+        {
+            using Process self = Process.GetCurrentProcess();
+            return Math.Max(1, BitOperations.PopCount((ulong)self.ProcessorAffinity));
+        }
+
+        return Environment.ProcessorCount;
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "A load generator must survive every per-connection failure and count it instead.")]
-    [SuppressMessage("Security", "CA5359:Do not disable certificate validation",
-        Justification = "Only when the operator passes --insecure, for on-prem deployments with a self-signed certificate.")]
-    private async Task RunConnectionAsync(int index, CancellationToken cancellationToken)
+        Justification = "Background loops end with cancellation; nothing to report.")]
+    private static async Task Quiet(Task task)
     {
-        await Task.Yield();
-
-        using var socket = new ClientWebSocket();
-        if (options.Insecure)
-        {
-            socket.Options.RemoteCertificateValidationCallback = static (_, _, _, _) => true;
-        }
-
-        long handshakeStart = Stopwatch.GetTimestamp();
         try
         {
-            await socket.ConnectAsync(options.Url, cancellationToken);
+            await task;
         }
         catch (Exception)
         {
-            Interlocked.Increment(ref _connectFailures);
+            // Cancelled.
+        }
+    }
+}
+
+/// <summary>Connections that are welcomed and open, sampled every second in the steady state.</summary>
+internal sealed class ConnectionSampler
+{
+    private readonly Lock _gate = new();
+    private long _sum;
+
+    public int Min { get; private set; } = int.MaxValue;
+
+    public int Max { get; private set; }
+
+    public int Samples { get; private set; }
+
+    public double Average => Samples == 0 ? 0 : _sum / (double)Samples;
+
+    public void Add(int value)
+    {
+        lock (_gate)
+        {
+            Min = Math.Min(Min, value);
+            Max = Math.Max(Max, value);
+            _sum += value;
+            Samples++;
+        }
+    }
+}
+
+/// <summary>
+/// The open-loop schedule: every stream has fixed intended times <c>start + k / rate</c>; a dedicated thread waits
+/// for the earliest one with <see cref="Pacer"/> and hands the send to its client's queue without waiting for
+/// anything. A send's scheduler lag (actual socket write − intended time) is recorded by the client's writer.
+/// </summary>
+internal sealed class TrafficSchedule(LoadOptions options, RunContext context, VirtualClient[] clients, long start, long end)
+{
+    private VirtualClient[] _fanoutSenders = [];
+    private VirtualClient[] _chatSenders = [];
+    private (VirtualClient Client, Guid Conversation, long LastSeq)[] _distinct = [];
+    private int _distinctNext = -1;
+    private long _sequence;
+
+    public Task<bool> RunAsync(CancellationToken cancellationToken)
+    {
+        _fanoutSenders = [.. context.FanoutMembers.Where(c => c.Welcomed).Take(options.FanoutSenders)];
+        _chatSenders = [.. clients.Where(c => c.Welcomed && c.ChatTargets.Length > 0)];
+        if (options.HasHttp && options.HttpDistinct)
+        {
+            _distinct = DistinctTargets();
+        }
+
+        var streams = new List<Lane>();
+        if (options.HasFanout && _fanoutSenders.Length > 0 && context.FanoutConversation != Guid.Empty)
+        {
+            streams.Add(new Lane(options.FanoutRate, start, (intended, k) => SendFanout(intended, k)));
+        }
+
+        if (options.HasChat && _chatSenders.Length > 0)
+        {
+            streams.Add(new Lane(options.ChatRate, start, (intended, _) => SendChat(intended)));
+        }
+
+        if (options.HasHttp && clients.Length > 0)
+        {
+            streams.Add(new Lane(options.HttpRate, start, (intended, _) => ThreadPool.UnsafeQueueUserWorkItem(
+                StartHttp,
+                (Self: this, Intended: intended, Token: cancellationToken),
+                preferLocal: false)));
+        }
+
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            using var pacer = new Pacer();
+            try
+            {
+                Loop(pacer, streams, cancellationToken);
+                done.TrySetResult(pacer.HighResolution);
+            }
+            catch (OperationCanceledException)
+            {
+                done.TrySetCanceled(cancellationToken);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "wsload-pacer",
+            Priority = ThreadPriority.AboveNormal,
+        };
+        thread.Start();
+        return done.Task;
+    }
+
+    private void Loop(Pacer pacer, List<Lane> streams, CancellationToken cancellationToken)
+    {
+        if (streams.Count == 0)
+        {
+            pacer.WaitUntil(end);
             return;
         }
 
-        Interlocked.Increment(ref _connected);
-
-        var welcome = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task receiver = ReceiveLoopAsync(socket, index, welcome);
-
-        try
+        while (true)
         {
-            await SendAsync(socket, WsLoadCodec.Hello(options.TokenFor(index), $"wsload-{index}"), cancellationToken);
-            bool authenticated = await welcome.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
-            if (!authenticated)
+            cancellationToken.ThrowIfCancellationRequested();
+            Lane next = streams[0];
+            foreach (Lane stream in streams)
             {
-                Interlocked.Increment(ref _handshakeFailures);
+                if (stream.Next < next.Next)
+                {
+                    next = stream;
+                }
+            }
+
+            if (next.Next >= end)
+            {
+                pacer.WaitUntil(end);
                 return;
             }
 
-            _handshakes[index].Record(Stopwatch.GetElapsedTime(handshakeStart).TotalMilliseconds);
-
-            while (!cancellationToken.IsCancellationRequested)
-            {
-                await Task.Delay(options.PingInterval, cancellationToken);
-
-                // Ping.ts is opaque to the server (it is echoed verbatim), so the tool puts a
-                // Stopwatch timestamp in it and gets sub-millisecond RTT resolution for free.
-                await SendAsync(socket, WsLoadCodec.Ping(Stopwatch.GetTimestamp()), cancellationToken);
-            }
+            pacer.WaitUntil(next.Next);
+            next.Issue(next.Next, next.K);
+            next.Advance();
         }
-        catch (OperationCanceledException)
+    }
+
+    private void SendFanout(long intended, long k)
+    {
+        VirtualClient sender = _fanoutSenders[(int)(k % _fanoutSenders.Length)];
+        Count(StreamKind.Fanout, intended, sender.TrySend(StreamKind.Fanout, context.FanoutConversation, intended, Interlocked.Increment(ref _sequence)));
+    }
+
+    private void SendChat(long intended)
+    {
+        VirtualClient sender = _chatSenders[Random.Shared.Next(_chatSenders.Length)];
+        Guid[] targets = sender.ChatTargets;
+        Guid target = targets[Random.Shared.Next(targets.Length)];
+        Count(StreamKind.Chat, intended, sender.TrySend(StreamKind.Chat, target, intended, Interlocked.Increment(ref _sequence)));
+    }
+
+    private void Count(StreamKind kind, long intended, bool sent)
+    {
+        RunMetrics metrics = context.Metrics;
+        if (!metrics.InSteady(intended))
         {
-            // Hold window is over: fall through to the graceful Bye below.
-        }
-        catch (Exception)
-        {
-            Interlocked.Increment(ref _handshakeFailures);
             return;
         }
-        finally
+
+        StreamMetrics stream = metrics.Streams[(int)kind];
+        Interlocked.Increment(ref stream.Scheduled);
+        if (!sent)
         {
-            await ShutdownAsync(socket);
-            await WaitForReceiverAsync(receiver);
+            Interlocked.Increment(ref stream.SkippedDisconnected);
         }
     }
 
+    private static void StartHttp((TrafficSchedule Self, long Intended, CancellationToken Token) state) =>
+        _ = state.Self.HttpAsync(state.Intended, state.Token);
+
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "A best-effort graceful close must never fail the run.")]
-    private async Task ShutdownAsync(ClientWebSocket socket)
+        Justification = "A failed request is counted, never fatal to the run.")]
+    private async Task HttpAsync(long intended, CancellationToken cancellationToken)
     {
+        RunMetrics metrics = context.Metrics;
+        bool steady = metrics.InSteady(intended);
+        if (steady)
+        {
+            metrics.SchedulerLag.RecordTicks(Stopwatch.GetTimestamp() - intended);
+            Interlocked.Increment(ref metrics.HttpScheduled);
+        }
+
         try
         {
-            if (socket.State == WebSocketState.Open)
+            bool history = Random.Shared.NextDouble() < options.HttpHistoryShare;
+            HttpStatusCode status;
+            if (history)
             {
-                using var closing = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                await SendAsync(socket, WsLoadCodec.Bye(), closing.Token);
-                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "wsload done", closing.Token);
+                (VirtualClient client, Guid conversation, long lastSeq) = HistoryTarget();
+                if (conversation == Guid.Empty)
+                {
+                    return;
+                }
+
+                long? before = lastSeq >= 2 && Random.Shared.NextDouble() < options.HttpBeforeShare ? Random.Shared.NextInt64(2, lastSeq + 1) : null;
+                HttpOutcome<MessagePage> result = await context.Http.MessagesAsync(client.Token, conversation, null, before, 50, intended, cancellationToken);
+                status = result.Status;
+                if (steady && result.Ok)
+                {
+                    metrics.HttpHistory.RecordTicks(result.ElapsedTicks);
+                }
+            }
+            else
+            {
+                VirtualClient client = clients[Random.Shared.Next(clients.Length)];
+                HttpOutcome<List<SyncRow>> result = await context.Http.SyncAsync(client.Token, intended, cancellationToken);
+                status = result.Status;
+                if (steady && result.Ok)
+                {
+                    metrics.HttpSync.RecordTicks(result.ElapsedTicks);
+                    metrics.SyncSamples.Enqueue((result.ElapsedTicks, result.Body!.Count));
+                }
+            }
+
+            metrics.HttpStatuses.AddOrUpdate((int)status, 1, static (_, n) => n + 1);
+            if (status == HttpStatusCode.TooManyRequests)
+            {
+                Interlocked.Increment(ref metrics.HttpRateLimited);
+            }
+            else if (steady && status == HttpStatusCode.OK)
+            {
+                Interlocked.Increment(ref metrics.HttpOk);
+            }
+            else if (steady)
+            {
+                Interlocked.Increment(ref metrics.HttpErrors);
             }
         }
         catch (Exception)
         {
-            // The server may have closed first; nothing to report.
+            if (steady)
+            {
+                Interlocked.Increment(ref metrics.HttpErrors);
+            }
+
+            metrics.HttpStatuses.AddOrUpdate(0, 1, static (_, n) => n + 1);
         }
     }
 
-    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "The receive loop ends on any transport fault; the run continues with the other connections.")]
-    private async Task ReceiveLoopAsync(ClientWebSocket socket, int index, TaskCompletionSource<bool> welcome)
+    private (VirtualClient, Guid, long) HistoryTarget()
     {
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
-        try
+        if (options.HttpDistinct)
         {
-            int total = 0;
-            while (socket.State is WebSocketState.Open or WebSocketState.CloseSent)
+            int index = Interlocked.Increment(ref _distinctNext);
+            return index < _distinct.Length ? _distinct[index] : (clients[0], Guid.Empty, 0);
+        }
+
+        VirtualClient client = clients[Random.Shared.Next(clients.Length)];
+        (Guid id, long lastSeq) = client.RandomConversation();
+        return (client, id, lastSeq);
+    }
+
+    /// <summary>One (client, conversation) per history request of the run, no conversation twice (cold cache).</summary>
+    private (VirtualClient, Guid, long)[] DistinctTargets()
+    {
+        double seconds = (end - start) / (double)Stopwatch.Frequency;
+        int needed = (int)Math.Ceiling(options.HttpRate * options.HttpHistoryShare * seconds * 1.1) + 100;
+        var seen = new HashSet<Guid>();
+        var list = new List<(VirtualClient, Guid, long)>(needed);
+        for (int round = 0; list.Count < needed && round < 100_000; round++)
+        {
+            bool any = false;
+            foreach (VirtualClient client in clients)
             {
-                ValueWebSocketReceiveResult result = await socket.ReceiveAsync(buffer.AsMemory(total), CancellationToken.None);
-                if (result.MessageType == WebSocketMessageType.Close)
+                if (client.ConversationAt(round) is { } target)
                 {
-                    break;
+                    any = true;
+                    if (seen.Add(target.Id))
+                    {
+                        list.Add((client, target.Id, target.LastSeq));
+                        if (list.Count >= needed)
+                        {
+                            break;
+                        }
+                    }
                 }
+            }
 
-                total += result.Count;
-                if (!result.EndOfMessage)
-                {
-                    continue;
-                }
-
-                ServerFrame frame = WsLoadCodec.Parse(Encoding.UTF8.GetString(buffer, 0, total));
-                total = 0;
-                Interlocked.Increment(ref _framesReceived);
-                Observe(frame, index, welcome);
+            if (!any)
+            {
+                break;
             }
         }
-        catch (Exception)
-        {
-            // Transport gone.
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-            welcome.TrySetResult(false);
-        }
+
+        return [.. list];
     }
 
-    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "A stuck peer must not hold the run open; the receive loop is abandoned after the grace period.")]
-    private static async Task WaitForReceiverAsync(Task receiver)
+    private sealed class Lane(double rate, long origin, Action<long, long> issue)
     {
-        try
+        private readonly double _period = Stopwatch.Frequency / rate;
+        private readonly long _origin = origin;
+
+        public long K { get; private set; }
+
+        public long Next { get; private set; } = origin;
+
+        public Action<long, long> Issue { get; } = issue;
+
+        public void Advance()
         {
-            await receiver.WaitAsync(TimeSpan.FromSeconds(5));
+            K++;
+            Next = _origin + (long)(K * _period);
         }
-        catch (Exception)
-        {
-            // The socket is going away regardless.
-        }
-    }
-
-    private void Observe(ServerFrame frame, int index, TaskCompletionSource<bool> welcome)
-    {
-        switch (frame.BodyCase)
-        {
-            case ServerFrame.BodyOneofCase.Welcome:
-                welcome.TrySetResult(true);
-                break;
-
-            case ServerFrame.BodyOneofCase.Pong:
-                _roundTrips[index].Record(Stopwatch.GetElapsedTime(frame.Pong.Ts).TotalMilliseconds);
-                break;
-
-            case ServerFrame.BodyOneofCase.Error:
-                welcome.TrySetResult(false);
-                break;
-
-            default:
-                break;
-        }
-    }
-
-    private async ValueTask SendAsync(ClientWebSocket socket, ClientFrame frame, CancellationToken cancellationToken)
-    {
-        byte[] payload = Encoding.UTF8.GetBytes(WsLoadCodec.ToJson(frame));
-        await socket.SendAsync(payload, WebSocketMessageType.Text, endOfMessage: true, cancellationToken);
-        Interlocked.Increment(ref _framesSent);
-    }
-
-    private static LatencyRecorder[] CreateRecorders(int count)
-    {
-        var recorders = new LatencyRecorder[count];
-        for (int i = 0; i < count; i++)
-        {
-            recorders[i] = new LatencyRecorder();
-        }
-
-        return recorders;
     }
 }

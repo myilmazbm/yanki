@@ -1,0 +1,36 @@
+namespace Yanki.WsLoad;
+
+/// <summary>Runs, judges, writes the report and the ledger; returns the exit code.</summary>
+internal static class WsLoadProgram
+{
+    public static async Task<int> RunAsync(LoadOptions options, byte[] secret, TextWriter output, CancellationToken cancellationToken)
+    {
+        var runner = new LoadRunner(options, output);
+        RunSummary summary;
+        try
+        {
+            summary = await runner.RunAsync(secret, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            await output.WriteLineAsync("Interrupted.");
+            return 130;
+        }
+
+        Verdict verdict = LoadReport.Evaluate(summary, options);
+        if (options.ReportPath is { } reportPath)
+        {
+            await using FileStream file = File.Create(reportPath);
+            LoadReport.Write(summary, options, verdict, file);
+        }
+
+        if (options.LedgerPath is { } ledgerPath)
+        {
+            await using FileStream file = File.Create(ledgerPath);
+            LedgerFile.Write(runner.Metrics, runner.Clients, file);
+        }
+
+        LoadReport.WriteConsole(summary, verdict, output);
+        return verdict.ExitCode;
+    }
+}

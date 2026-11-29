@@ -1,0 +1,202 @@
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Text.Json;
+
+namespace Yanki.WsLoad;
+
+/// <summary>
+/// Every TCP connection of the run (WebSocket and HTTP) goes through here, so the report can say how many local
+/// ports were in use and whether any connect failed because ports ran out (plan T12: such a run is invalid).
+/// </summary>
+/// <remarks>
+/// 15k connections on one host exceed one address's default ephemeral port range, and the tool changes no system
+/// setting. With <c>--source-addresses</c> each socket binds to the next loopback address with
+/// <c>SO_REUSE_UNICASTPORT</c>, so Windows picks the port at connect time per 4-tuple instead of reserving it
+/// across all addresses at bind time.
+/// </remarks>
+internal sealed class Transport
+{
+    private const int SoReuseUnicastPort = 0x3007;
+
+    private readonly IPAddress[] _sources;
+    private readonly long[] _openPerSource;
+    private readonly long[] _peakPerSource;
+    private readonly Lock _endpointsGate = new();
+    private readonly HashSet<IPEndPoint> _localEndpoints = [];
+    private int _next;
+    private long _open;
+    private long _peakOpen;
+    private long _connects;
+    private long _connectFailures;
+    private long _portExhaustion;
+
+    public Transport(IReadOnlyList<IPAddress> sources)
+    {
+        _sources = [.. sources];
+        _openPerSource = new long[Math.Max(1, _sources.Length)];
+        _peakPerSource = new long[Math.Max(1, _sources.Length)];
+    }
+
+    public long PortExhaustionErrors => Interlocked.Read(ref _portExhaustion);
+
+    public long ConnectFailures => Interlocked.Read(ref _connectFailures);
+
+    /// <summary>A handler whose connections all come from this transport.</summary>
+    [SuppressMessage("Security", "CA5359:Do not disable certificate validation",
+        Justification = "Only when the operator passes --insecure, for on-prem deployments with a self-signed certificate.")]
+    public SocketsHttpHandler CreateHandler(bool insecure, int maxConnectionsPerServer)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            ConnectCallback = ConnectAsync,
+            MaxConnectionsPerServer = maxConnectionsPerServer,
+            PooledConnectionLifetime = Timeout.InfiniteTimeSpan,
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(5),
+            ConnectTimeout = TimeSpan.FromSeconds(30),
+            UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.None,
+        };
+        if (insecure)
+        {
+            handler.SslOptions = new SslClientAuthenticationOptions { RemoteCertificateValidationCallback = static (_, _, _, _) => true };
+        }
+
+        return handler;
+    }
+
+    private async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    {
+        IPAddress remote = await ResolveAsync(context.DnsEndPoint, cancellationToken);
+        int slot = _sources.Length == 0 ? 0 : (int)((uint)Interlocked.Increment(ref _next) % (uint)_sources.Length);
+        var socket = new Socket(remote.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            if (_sources.Length > 0)
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    try
+                    {
+                        socket.SetSocketOption(SocketOptionLevel.Socket, (SocketOptionName)SoReuseUnicastPort, true);
+                    }
+                    catch (SocketException)
+                    {
+                        // Older Windows: the bind below reserves the port; the run may then hit exhaustion, which is counted.
+                    }
+                }
+
+                socket.Bind(new IPEndPoint(_sources[slot], 0));
+            }
+
+            await socket.ConnectAsync(new IPEndPoint(remote, context.DnsEndPoint.Port), cancellationToken);
+        }
+        catch (SocketException ex)
+        {
+            socket.Dispose();
+            Interlocked.Increment(ref _connectFailures);
+            if (IsPortExhaustion(ex.SocketErrorCode))
+            {
+                Interlocked.Increment(ref _portExhaustion);
+            }
+
+            throw;
+        }
+        catch
+        {
+            socket.Dispose();
+            Interlocked.Increment(ref _connectFailures);
+            throw;
+        }
+
+        Interlocked.Increment(ref _connects);
+        long open = Interlocked.Increment(ref _open);
+        Max(ref _peakOpen, open);
+        Max(ref _peakPerSource[slot], Interlocked.Increment(ref _openPerSource[slot]));
+        if (socket.LocalEndPoint is IPEndPoint local)
+        {
+            lock (_endpointsGate)
+            {
+                _localEndpoints.Add(local);
+            }
+        }
+
+        return new TrackedStream(socket, this, slot);
+    }
+
+    internal static bool IsPortExhaustion(SocketError error) =>
+        error is SocketError.AddressAlreadyInUse or SocketError.AddressNotAvailable
+            or SocketError.NoBufferSpaceAvailable or SocketError.TooManyOpenSockets;
+
+    private static async ValueTask<IPAddress> ResolveAsync(DnsEndPoint endpoint, CancellationToken cancellationToken)
+    {
+        if (IPAddress.TryParse(endpoint.Host, out IPAddress? literal))
+        {
+            return literal;
+        }
+
+        IPAddress[] addresses = await Dns.GetHostAddressesAsync(endpoint.Host, cancellationToken);
+        return addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork) ?? addresses[0];
+    }
+
+    private void Closed(int slot)
+    {
+        Interlocked.Decrement(ref _open);
+        Interlocked.Decrement(ref _openPerSource[slot]);
+    }
+
+    private static void Max(ref long target, long value)
+    {
+        long seen = Interlocked.Read(ref target);
+        while (value > seen)
+        {
+            long previous = Interlocked.CompareExchange(ref target, value, seen);
+            if (previous == seen)
+            {
+                return;
+            }
+
+            seen = previous;
+        }
+    }
+
+    public void Write(Utf8JsonWriter json)
+    {
+        json.WriteStartObject("ports");
+        json.WriteNumber("connects", Interlocked.Read(ref _connects));
+        json.WriteNumber("connectFailures", ConnectFailures);
+        json.WriteNumber("portExhaustionErrors", PortExhaustionErrors);
+        json.WriteNumber("peakOpenSockets", Interlocked.Read(ref _peakOpen));
+        lock (_endpointsGate)
+        {
+            json.WriteNumber("distinctLocalEndpoints", _localEndpoints.Count);
+        }
+
+        json.WriteStartArray("perSourceAddress");
+        for (int i = 0; i < _sources.Length; i++)
+        {
+            json.WriteStartObject();
+            json.WriteNumber("index", i);
+            json.WriteNumber("peakOpenSockets", Interlocked.Read(ref _peakPerSource[i]));
+            json.WriteEndObject();
+        }
+
+        json.WriteEndArray();
+        json.WriteEndObject();
+    }
+
+    private sealed class TrackedStream(Socket socket, Transport owner, int slot) : NetworkStream(socket, ownsSocket: true)
+    {
+        private int _closed;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (Interlocked.Exchange(ref _closed, 1) == 0)
+            {
+                owner.Closed(slot);
+            }
+
+            base.Dispose(disposing);
+        }
+    }
+}
