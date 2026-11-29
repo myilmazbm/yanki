@@ -227,7 +227,14 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
 
         await AssertConvergedAsync([a, b]);
         Assert.True(slowestPublishMs < 50, $"the slowest Publish took {slowestPublishMs} ms");
-        Assert.Contains(b.Receiver.EventsFrom(a.NodeId), static e => e.Kind == ClusterLinkEventKind.Restored);
+
+        // The link comes back after the catch-up of the loss may already have converged both nodes, and the
+        // acceptor raises Restored only once the dialler's first frame arrives (or the link ends).
+        Assert.True(
+            await MeshTestCluster.EventuallyAsync(
+                () => b.Receiver.EventsFrom(a.NodeId).Any(static e => e.Kind == ClusterLinkEventKind.Restored),
+                Settle),
+            "the link to the slow peer never came back as Restored");
     }
 
     [RequiresSqlServerFact]
