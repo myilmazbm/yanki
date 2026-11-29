@@ -1,5 +1,6 @@
 using Yanki.Core.Chat;
 using Yanki.Core.Configuration;
+using Yanki.Core.Ids;
 using Yanki.Data;
 using Yanki.Identity;
 using Yanki.Realtime;
@@ -27,6 +28,8 @@ public static class Modules
     {
         ArgumentNullException.ThrowIfNull(builder);
 
+        // The process's one monotonic UUIDv7 source, before any module that makes ids.
+        builder.Services.AddYankiIds();
         builder.Services.AddYankiData(builder.Configuration);
         builder.Services.AddYankiRealtime(builder.Configuration);
         builder.Services.AddYankiRealtimeSessionCloser();

@@ -13,4 +13,8 @@
     <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Yanki.UnitTests" />
+  </ItemGroup>
+
 </Project>
