@@ -163,6 +163,25 @@ internal static class SqlSide
         return await command.ExecuteScalarAsync(cancellationToken) is not (null or DBNull);
     }
 
+    /// <summary>
+    /// The users yanki-seed wrote (its own identity source), or -1 when the database carries no seed marker
+    /// (<c>yanki_seed.state</c>) or no schema.
+    /// </summary>
+    public static async Task<long> SeededUsersAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            IF OBJECT_ID(N'yanki_seed.state', N'U') IS NULL OR OBJECT_ID(N'dbo.users', N'U') IS NULL
+                SELECT CAST(-1 AS bigint);
+            ELSE
+                SELECT COUNT_BIG(*) FROM dbo.users;
+            """,
+            connection);
+        return (long)(await command.ExecuteScalarAsync(cancellationToken) ?? -1L);
+    }
+
     /// <summary>Creates the (empty) database, with its files in <paramref name="filesDirectory"/> when given.</summary>
     public static async Task CreateDatabaseAsync(string connectionString, string? filesDirectory, CancellationToken cancellationToken)
     {
