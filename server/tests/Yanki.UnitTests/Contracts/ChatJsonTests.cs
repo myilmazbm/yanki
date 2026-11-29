@@ -9,6 +9,8 @@ namespace Yanki.UnitTests.Contracts;
 /// </summary>
 public sealed class ChatJsonTests
 {
+    private static readonly JsonSerializerOptions TimestampOptions = new() { Converters = { new ChatTimestampConverter() } };
+
     [Theory]
     [InlineData(0L, "2026-11-28T09:00:00Z")]
     [InlineData(1_230_000L, "2026-11-28T09:00:00.123Z")]
@@ -33,6 +35,24 @@ public sealed class ChatJsonTests
         Assert.Contains("\"deletedAt\":\"2026-11-28T09:00:01.123Z\"", json, StringComparison.Ordinal);
         Assert.DoesNotContain("deletedAt", JsonSerializer.Serialize(dto with { DeletedAt = null }, JsonSerializerOptions.Web), StringComparison.Ordinal);
         Assert.Equal(dto, JsonSerializer.Deserialize<ChatMessageDto>(json, JsonSerializerOptions.Web));
+    }
+
+    [Theory]
+    [InlineData("\"2026-11-28T09:00:00Z\"", "2026-11-28T09:00:00Z")]
+    [InlineData("\"2026-11-28T12:00:00.5+03:00\"", "2026-11-28T09:00:00.500Z")]
+    public void A_time_with_z_or_an_offset_is_read(string json, string expected)
+    {
+        Assert.Equal(expected, ChatTimestampConverter.Format(JsonSerializer.Deserialize<DateTimeOffset>(json, TimestampOptions)));
+    }
+
+    [Theory]
+    [InlineData("\"2026-11-28T09:00:00\"")]
+    [InlineData("\"2026-11-28\"")]
+    [InlineData("\"\"")]
+    [InlineData("0")]
+    public void A_time_without_z_or_an_offset_is_refused_not_read_as_local_time(string json)
+    {
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<DateTimeOffset>(json, TimestampOptions));
     }
 
     [Fact]

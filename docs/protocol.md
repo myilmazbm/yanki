@@ -165,7 +165,8 @@ paragrafı değiştirir.
   negatif `MarkRead.seq` `Error{INVALID_FRAME}`, negatif ya da tamsayı olmayan HTTP imleci (`beforeSeq`, `afterSeq`, `sinceRev`)
   `400 bad_request` alır.
 - `int64` alanlar hem WS'te hem HTTP JSON'unda **dizge** olarak yazılır (`"seq": "42"`); okuyan taraf sayı biçimini de kabul
-  eder. Zamanlar RFC 3339 UTC'dir (`Timestamp` JSON'u).
+  eder. Zamanlar RFC 3339 UTC'dir (`Timestamp` JSON'u). HTTP girdisindeki bir zaman `Z` ya da açık bir fark (`+03:00`)
+  taşımalıdır; ikisini de taşımayan dizge `400 bad_request` alır, hiçbir zaman yerel saat olarak okunmaz.
 
 ### Üç sayaç (T1, T4)
 
@@ -467,7 +468,9 @@ düğümdeki bağlantıları ayrı bütçe kullanır; bu bilinçli bir sınırd�
 
 HTTP hata gövdeleri M1'deki gibi RFC 9457'dir (`application/problem+json`): `{"title":…,"status":…,"code":…}`, 429'da ayrıca
 `"retryAfterMs"` ve `Retry-After` başlığı (saniye, yukarı yuvarlanmış). Aynı `code` için gövde bayt bayt aynıdır. `Error.message`
-ve `title` İngilizcedir, tanı içindir, kullanıcı verisi ve kimlik taşımaz; istemci `code`'u çevirir.
+ve `title` İngilizcedir, tanı içindir, kullanıcı verisi ve kimlik taşımaz; istemci `code`'u çevirir. Konuşma uçlarında
+çatının kendi ürettiği hatalar da bu biçimdedir: `405` (yolun sunmadığı yöntem) ve `415` (desteklenmeyen içerik türü)
+`code: bad_request`, `413` (gövde boyut sınırı) `code: limit_exceeded` taşır; hepsi kalıcıdır.
 
 ## Üye olmayana yanıt (T4)
 

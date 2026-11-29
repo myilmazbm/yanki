@@ -85,6 +85,11 @@ public static class ChatEndpointsRegistration
         StatusCodes.Status401Unauthorized => ChatProblems.Codes.Unauthenticated,
         StatusCodes.Status403Forbidden => ChatProblems.Codes.Forbidden,
         StatusCodes.Status404NotFound => ChatProblems.Codes.NotFound,
+        // Framework answers (routing, body binding, Kestrel's body size limit): every chat error body carries
+        // a protocol code (docs/protocol.md "Hata eşlemesi"). Lead decision N1.
+        StatusCodes.Status405MethodNotAllowed => ChatProblems.Codes.BadRequest,
+        StatusCodes.Status413PayloadTooLarge => ChatProblems.Codes.LimitExceeded,
+        StatusCodes.Status415UnsupportedMediaType => ChatProblems.Codes.BadRequest,
         StatusCodes.Status409Conflict => ChatProblems.Codes.Conflict,
         StatusCodes.Status422UnprocessableEntity => ChatProblems.Codes.LimitExceeded,
         StatusCodes.Status429TooManyRequests => ChatProblems.Codes.RateLimited,

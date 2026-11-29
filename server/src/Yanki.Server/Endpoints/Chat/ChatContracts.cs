@@ -198,20 +198,40 @@ public sealed class ChatProblemCodeConverter() : JsonStringEnumConverter<ChatPro
 /// <summary>
 /// A chat API time as the proto3 JSON of <c>google.protobuf.Timestamp</c>, the same text as on the
 /// WebSocket: UTC with <c>Z</c> and 0, 3, 6 or 9 fractional digits (<c>2026-11-28T09:00:00.123Z</c>).
-/// Reads any RFC 3339 form.
+/// Reads any RFC 3339 form with <c>Z</c> or an explicit offset; a time without either is refused (body
+/// binding answers <c>400 bad_request</c>), never read as local time.
 /// </summary>
 public sealed class ChatTimestampConverter : JsonConverter<DateTimeOffset>
 {
     /// <inheritdoc />
     public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
-        if (reader.TokenType != JsonTokenType.String
-            || !DateTimeOffset.TryParse(reader.GetString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out DateTimeOffset value))
+        if (reader.TokenType != JsonTokenType.String || !TryParse(reader.GetString(), out DateTimeOffset value))
         {
-            throw new JsonException("Expected an RFC 3339 time string.");
+            throw new JsonException("Expected an RFC 3339 time string with Z or an offset.");
         }
 
         return value;
+    }
+
+    /// <summary>
+    /// Parses a time that names its offset (<c>Z</c> or <c>±hh:mm</c>). A string without one is refused
+    /// rather than read as local time (lead decision N2).
+    /// </summary>
+    public static bool TryParse(string? text, out DateTimeOffset value)
+    {
+        value = default;
+        System.Globalization.CultureInfo invariant = System.Globalization.CultureInfo.InvariantCulture;
+
+        // RoundtripKind leaves the kind Unspecified exactly when the text carries neither Z nor an offset.
+        if (string.IsNullOrEmpty(text)
+            || !DateTime.TryParse(text, invariant, System.Globalization.DateTimeStyles.RoundtripKind, out DateTime parsed)
+            || parsed.Kind == DateTimeKind.Unspecified)
+        {
+            return false;
+        }
+
+        return DateTimeOffset.TryParse(text, invariant, System.Globalization.DateTimeStyles.None, out value);
     }
 
     /// <inheritdoc />
