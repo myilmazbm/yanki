@@ -40,7 +40,8 @@ public sealed class HostCompositionTests : IDisposable
     {
         // With dev tokens off a production node must build and map /ws, not fail at startup, and its
         // authenticator is the real one of the sessions area (m1-sessions), never the realtime
-        // module's fail-closed or development fallback.
+        // module's fail-closed or development fallback. Start-up validation (ValidateComposition) refuses
+        // those fallbacks and resolves the realtime seams, so a missing registration fails here.
         var arguments = new HostStartupArguments(
             ConfigFile: null,
             Roles: null,
@@ -70,6 +71,12 @@ public sealed class HostCompositionTests : IDisposable
         Modules.MapModules(app);
 
         Assert.IsType<Yanki.Identity.Sessions.SessionAuthenticator>(app.Services.GetRequiredService<ISessionAuthenticator>());
+
+        // ValidateStartup resolved the M2 seams; they are the real implementations, not test doubles or fallbacks.
+        Assert.IsType<Yanki.Realtime.Hub.Delivery.LocalDelivery>(app.Services.GetRequiredService<Yanki.Realtime.Contracts.IHubDelivery>());
+        Assert.IsType<Yanki.Realtime.Hub.Delivery.MemberCache>(app.Services.GetRequiredService<Yanki.Core.Conversations.IConversationMembership>());
+        Assert.IsType<Yanki.Data.Chat.SqlChatMessageWriter>(app.Services.GetRequiredService<Yanki.Core.Data.IChatMessageWriter>());
+        Assert.IsType<Yanki.Data.Chat.SqlDeliveryReader>(app.Services.GetRequiredService<Yanki.Core.Data.IDeliveryReader>());
     }
 
     [RequiresSqlServerFact]

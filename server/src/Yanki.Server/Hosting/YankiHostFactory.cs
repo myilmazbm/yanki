@@ -6,10 +6,16 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
 using Serilog;
+using Yanki.Core.Chat;
 using Yanki.Core.Configuration;
+using Yanki.Core.Conversations;
+using Yanki.Core.Data;
 using Yanki.Core.Diagnostics;
 using Yanki.Core.Hosting;
+using Yanki.Core.Identity;
+using Yanki.Core.Sessions;
 using Yanki.Realtime.Cluster;
+using Yanki.Realtime.Contracts;
 using Yanki.Server.Diagnostics;
 using Yanki.Server.Endpoints;
 using Yanki.Server.Logging;
@@ -310,6 +316,7 @@ internal static class YankiHostFactory
         }
 
         ValidateMesh(app);
+        ValidateComposition(app);
 
         var logging = app.Services.GetRequiredService<IOptions<LoggingOptions>>().Value;
         var logDirectory = YankiLogging.ExpandDirectory(logging.Directory);
@@ -321,6 +328,70 @@ internal static class YankiHostFactory
             app.Logger.LogWarning(
                 "Log directory {LogDirectory} is not usable, so the file log is disabled. Run 'yanki doctor' for the reason.",
                 logDirectory);
+        }
+    }
+
+    /// <summary>
+    /// The composition half of <see cref="ValidateStartup"/>: on a node that serves clients, resolves the seams the
+    /// realtime path otherwise reaches only on a client's first frame (chat commands, delivery, the data writers and
+    /// readers, the session closer), so a missing or broken registration fails here and not on the first message.
+    /// It also refuses the module defaults that exist for hosts without the full composition: the in-memory bus on
+    /// a mesh node, and the realtime module's own authenticator (fail-closed or development) in place of the
+    /// sessions area's.
+    /// </summary>
+    /// <param name="app">The built application.</param>
+    /// <exception cref="YankiStartupException">A seam is missing or is a fallback.</exception>
+    internal static void ValidateComposition(WebApplication app)
+    {
+        var plan = app.Services.GetRequiredService<HostingPlan>();
+        if (!plan.ServesClients)
+        {
+            return;
+        }
+
+        IServiceProvider services = app.Services;
+        Type[] seams =
+        [
+            typeof(IInboundFrameHandler),
+            typeof(IChatCommands),
+            typeof(ConversationCommands),
+            typeof(IHubDelivery),
+            typeof(IChatEventSink),
+            typeof(IClusterReceiver),
+            typeof(IConversationMembership),
+            typeof(IPresenceDirectory),
+            typeof(IAuthz),
+            typeof(IChatMessageWriter),
+            typeof(IConversationReader),
+            typeof(IConversationWriter),
+            typeof(IReadCursorWriter),
+            typeof(IDeliveryReader),
+            typeof(ISessionConnectionCloser),
+        ];
+        foreach (Type seam in seams)
+        {
+            try
+            {
+                _ = services.GetRequiredService(seam);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new YankiStartupException($"The node cannot serve clients: {seam.Name} does not resolve ({ex.Message}).", ex);
+            }
+        }
+
+        if (plan.MeshListener && services.GetRequiredService<IClusterBus>() is InMemoryClusterBus)
+        {
+            throw new YankiStartupException(
+                "The node runs the mesh listener but its cluster bus is the single-node in-memory bus; " +
+                "nothing it commits would reach the other nodes.");
+        }
+
+        if (services.GetRequiredService<ISessionAuthenticator>().GetType().Assembly == typeof(InMemoryClusterBus).Assembly)
+        {
+            throw new YankiStartupException(
+                "The node's session authenticator is the realtime module's default, not the sessions area's; " +
+                "no real session could connect.");
         }
     }
 
