@@ -27,21 +27,27 @@ internal static class CertificateResolver
     /// <summary>OID marking the ASP.NET Core HTTPS development certificate.</summary>
     private const string DevelopmentCertificateOid = "1.3.6.1.4.1.311.84.1.1";
 
+    /// <summary>Configuration path of the HTTPS server certificate.</summary>
+    public const string ServerSection = "Yanki:Server:Certificate";
+
     /// <summary>Resolves the configured certificate.</summary>
-    /// <param name="options">Bound <c>Yanki:Server:Certificate</c> section.</param>
+    /// <param name="options">Bound certificate section.</param>
+    /// <param name="section">Configuration path of <paramref name="options"/>, used in error messages
+    /// (<c>Yanki:Server:Certificate</c>, or <c>Yanki:Cluster:Certificate</c> for the mesh).</param>
     /// <returns>The resolution; the caller owns <see cref="CertificateResolution.Certificate"/>.</returns>
     /// <exception cref="YankiStartupException">The certificate cannot be found or loaded.</exception>
-    public static CertificateResolution Resolve(CertificateOptions options)
+    public static CertificateResolution Resolve(CertificateOptions options, string section = ServerSection)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(section);
 
         return options.Source switch
         {
             CertificateSource.DevCert => ResolveDevelopmentCertificate(),
-            CertificateSource.Store => ResolveFromStore(options),
-            CertificateSource.Pfx => ResolveFromPfx(options),
+            CertificateSource.Store => ResolveFromStore(options, section),
+            CertificateSource.Pfx => ResolveFromPfx(options, section),
             _ => throw new YankiStartupException(
-                $"Yanki:Server:Certificate:Source '{options.Source}' is not supported."),
+                $"{section}:Source '{options.Source}' is not supported."),
         };
     }
 
@@ -67,12 +73,12 @@ internal static class CertificateResolver
         return new CertificateResolution(null, CertificateSource.DevCert, description);
     }
 
-    private static CertificateResolution ResolveFromStore(CertificateOptions options)
+    private static CertificateResolution ResolveFromStore(CertificateOptions options, string section)
     {
         if (!Enum.TryParse<StoreLocation>(options.StoreLocation, ignoreCase: true, out var storeLocation))
         {
             throw new YankiStartupException(
-                $"Yanki:Server:Certificate:StoreLocation '{options.StoreLocation}' is invalid. " +
+                $"{section}:StoreLocation '{options.StoreLocation}' is invalid. " +
                 "Use 'LocalMachine' or 'CurrentUser'.");
         }
 
@@ -131,11 +137,11 @@ internal static class CertificateResolver
             $"{storeLocation}\\{options.StoreName}, {Describe(certificate)}");
     }
 
-    private static CertificateResolution ResolveFromPfx(CertificateOptions options)
+    private static CertificateResolution ResolveFromPfx(CertificateOptions options, string section)
     {
         if (string.IsNullOrWhiteSpace(options.PfxPath))
         {
-            throw new YankiStartupException("Yanki:Server:Certificate:Source is 'Pfx' but PfxPath is not set.");
+            throw new YankiStartupException($"{section}:Source is 'Pfx' but PfxPath is not set.");
         }
 
         var path = Path.GetFullPath(Environment.ExpandEnvironmentVariables(options.PfxPath.Trim()));
@@ -152,7 +158,7 @@ internal static class CertificateResolver
             {
                 throw new YankiStartupException(
                     $"Environment variable '{options.PfxPasswordEnvVar}' named by " +
-                    "Yanki:Server:Certificate:PfxPasswordEnvVar is not set for this process.");
+                    $"{section}:PfxPasswordEnvVar is not set for this process.");
             }
         }
 

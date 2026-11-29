@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Yanki.Core.Diagnostics;
+using Yanki.Core.Hosting;
 using Yanki.Core.Identity;
 using Yanki.Identity.Directory.Ldap;
 
@@ -44,6 +45,6 @@ internal static class DirectoryRegistration
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IIdentitySourceConfigHandler, ActiveDirectoryConfigHandler>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDoctorCheck, ActiveDirectoryDoctorCheck>());
 
-        services.AddHostedService<DirectorySyncWorker>();
+        services.AddHostedServiceForRole<DirectorySyncWorker>(NodeRole.Worker);
     }
 }

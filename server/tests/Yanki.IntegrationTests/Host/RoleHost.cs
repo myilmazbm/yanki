@@ -1,0 +1,94 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.DependencyInjection;
+using Yanki.Server;
+using Yanki.Server.Hosting;
+
+namespace Yanki.IntegrationTests.Host;
+
+/// <summary>
+/// Composes a node the way <c>yanki serve</c> does, with chosen roles and settings, on real Kestrel
+/// endpoints. The database is an address that refuses connections at once: these tests look at what a
+/// node opens, not at what it stores, and the background services only log their failed polls.
+/// </summary>
+internal static class RoleHost
+{
+    /// <summary>Settings every composed node gets; later entries of a test override them.</summary>
+    private static readonly string[] BaseSettings =
+    [
+        "Yanki:Database:ConnectionString=Server=tcp:127.0.0.1,1;Database=yanki_unused;Integrated Security=true;Connect Timeout=1;Encrypt=false",
+        "Yanki:Database:MigrateOnStartup=false",
+        "Yanki:Server:AllowInsecureHttp=true",
+        "Yanki:Server:Certificate:Source=DevCert",
+        "Yanki:Server:DrainSeconds=0",
+        "Yanki:Realtime:AllowDevTokens=false",
+        "Yanki:Logging:Console=false",
+        "Yanki:Logging:EventLog=false",
+        "Yanki:Logging:MinimumLevel=Error",
+    ];
+
+    /// <summary>Builds (does not start) a node with <paramref name="roles"/>, the same sequence as <c>serve</c>.</summary>
+    public static WebApplication Build(string roles, string dataDirectory, params string[] settings)
+    {
+        var arguments = new HostStartupArguments(
+            ConfigFile: null,
+            Roles: roles,
+            Urls: ["http://127.0.0.1:0"],
+            Settings: [.. BaseSettings, $"Yanki:Logging:Directory={Path.Combine(dataDirectory, "logs")}", .. settings],
+            HostSettings: ["--environment", "Production"])
+        {
+            DataDirectory = dataDirectory,
+        };
+
+        var builder = YankiHostFactory.CreateBuilder(arguments);
+        Modules.AddModules(builder);
+        builder.Services.AddHostedService<DrainHostedService>();
+
+        var app = builder.Build();
+        YankiHostFactory.ValidateStartup(app);
+        YankiHostFactory.ConfigureApplication(app);
+        Modules.MapModules(app);
+        return app;
+    }
+
+    /// <summary>The bound plain-HTTP client address of a started node.</summary>
+    public static Uri ClientAddress(WebApplication app)
+    {
+        var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses;
+        return new Uri(addresses.Single(address => address.StartsWith("http://", StringComparison.Ordinal)));
+    }
+
+    /// <summary>A TCP port that was free a moment ago (the mesh port cannot be 0).</summary>
+    public static int FreePort()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        return port;
+    }
+
+    /// <summary>
+    /// A self-signed certificate for TLS client and server authentication, re-imported so its key is a
+    /// persisted one (Schannel refuses ephemeral keys).
+    /// </summary>
+    public static X509Certificate2 CreateNodeCertificate(string subject)
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest(subject, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+            [new Oid(MeshPeerCertificatePolicy.ClientAuthenticationOid), new Oid(MeshPeerCertificatePolicy.ServerAuthenticationOid)],
+            critical: false));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, critical: true));
+
+        var now = DateTimeOffset.UtcNow;
+        using var created = request.CreateSelfSigned(now.AddDays(-1), now.AddDays(7));
+        return X509CertificateLoader.LoadPkcs12(created.Export(X509ContentType.Pfx), password: null, X509KeyStorageFlags.Exportable);
+    }
+}

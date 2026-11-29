@@ -89,8 +89,8 @@ public static class RealtimeServiceCollectionExtensions
         services.TryAddSingleton<IConnectionRegistry>(static sp => sp.GetRequiredService<ConnectionRegistry>());
         services.TryAddSingleton<RealtimeConnectionHandler>();
 
-        services.AddHostedService<RealtimeSweepService>();
-        services.AddHostedService<RealtimeDrainService>();
+        services.AddHostedServiceForRole<RealtimeSweepService>(NodeRole.Api);
+        services.AddHostedServiceForRole<RealtimeDrainService>(NodeRole.Api);
 
         // TryAdd: a real authenticator (Yanki.Identity, registered with a plain AddSingleton) wins
         // regardless of order. Registered before this call, it makes the TryAdd a no-op; registered

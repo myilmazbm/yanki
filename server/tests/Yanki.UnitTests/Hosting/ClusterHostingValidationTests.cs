@@ -1,0 +1,64 @@
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Options;
+using Yanki.Core.Configuration;
+using Yanki.Core.Hosting;
+using Yanki.Data;
+using Yanki.Server.Hosting;
+
+namespace Yanki.UnitTests.Hosting;
+
+/// <summary>
+/// The catch-up margin rests on the SQL timeouts (docs/protocol.md "Mesh (M2)"): the shipped defaults must
+/// satisfy the rule, and a configuration that breaks it must not start.
+/// </summary>
+public sealed class ClusterHostingValidationTests
+{
+    private const string Configured = "Server=sql.corp.example;Database=Yanki;Integrated Security=true";
+
+    private static readonly HostingPlan MeshNode = new(NodeRole.Api, MeshListener: true, ClusterOptions.DefaultMeshPort);
+
+    [Fact]
+    public void Pool_defaults_fill_only_what_the_operator_left_out()
+    {
+        var single = new SqlConnectionStringBuilder(SqlConnectionPoolDefaults.Apply(Configured, meshNode: false));
+        Assert.Equal(SqlConnectionPoolDefaults.DefaultMaxPoolSize, single.MaxPoolSize);
+        Assert.Equal(15, single.ConnectTimeout);
+
+        var mesh = new SqlConnectionStringBuilder(SqlConnectionPoolDefaults.Apply(Configured, meshNode: true));
+        Assert.Equal(SqlConnectionPoolDefaults.MeshConnectTimeoutSeconds, mesh.ConnectTimeout);
+
+        var explicitValues = new SqlConnectionStringBuilder(
+            SqlConnectionPoolDefaults.Apply(Configured + ";Max Pool Size=100;Connection Timeout=15", meshNode: true));
+        Assert.Equal(100, explicitValues.MaxPoolSize);
+        Assert.Equal(15, explicitValues.ConnectTimeout);
+    }
+
+    [Fact]
+    public void The_margin_must_exceed_command_timeout_plus_pool_wait_plus_skew()
+    {
+        // The shipped defaults: 5 s command timeout + 4 s pool wait + 0.5 s skew < 10 s margin.
+        Assert.True(Validate(new ClusterOptions(), SqlConnectionPoolDefaults.Apply(Configured, meshNode: true)).Succeeded);
+
+        // SqlClient's own 15 s pool wait does not fit the default margin...
+        var failed = Validate(new ClusterOptions(), Configured + ";Connect Timeout=15");
+        Assert.True(failed.Failed);
+        Assert.Contains("CatchUpMarginMs", failed.FailureMessage, StringComparison.Ordinal);
+
+        // ...an unbounded one never does, and a margin raised above it does.
+        Assert.True(Validate(new ClusterOptions { CatchUpMarginMs = 60_000 }, Configured + ";Connect Timeout=0").Failed);
+        Assert.True(Validate(new ClusterOptions { CatchUpMarginMs = 21_000 }, Configured + ";Connect Timeout=15").Succeeded);
+
+        // The mesh port must not be a client port.
+        Assert.True(Validate(new ClusterOptions { MeshPort = 8443 }, SqlConnectionPoolDefaults.Apply(Configured, meshNode: true)).Failed);
+    }
+
+    private static ValidateOptionsResult Validate(ClusterOptions cluster, string connectionString)
+    {
+        cluster.Certificate = new CertificateOptions { Source = CertificateSource.Store, Thumbprint = new string('A', 40) };
+        var validator = new ValidateClusterHosting(
+            MeshNode,
+            Options.Create(new DatabaseOptions { ConnectionString = connectionString }),
+            Options.Create(new ServerOptions { Urls = ["https://+:8443"] }));
+        return validator.Validate(Options.DefaultName, cluster);
+    }
+}

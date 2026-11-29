@@ -4,8 +4,10 @@ using Yanki.Core.Ids;
 using Yanki.Data;
 using Yanki.Identity;
 using Yanki.Realtime;
+using Yanki.Realtime.Cluster;
 using Yanki.Realtime.Sessions;
 using Yanki.Server.Endpoints.Chat;
+using Yanki.Server.Hosting;
 
 namespace Yanki.Server;
 
@@ -14,9 +16,14 @@ namespace Yanki.Server;
 /// registration line in <see cref="AddModules"/> and, when it has endpoints, one mapping line in
 /// <see cref="MapModules"/>. Wired: Yanki.Data, Yanki.Realtime, Yanki.Identity and (M2) the chat module
 /// (business rules in Yanki.Core/Chat, HTTP endpoints in Endpoints/Chat); the other module projects are
-/// referenced but have no code yet. After wave 0 of M2 this file is m2-hosting's: role gating of the
-/// lines below and the mesh listener (<c>MapYankiMesh</c> on its own endpoint) are added there.
+/// referenced but have no code yet. Owned by m2-hosting since wave 0 of M2.
 /// </summary>
+/// <remarks>
+/// Role gating (docs/configuration.md "Roller"): every module registers its services on every node (an
+/// unused singleton is never constructed), its hosted services start by role
+/// (<c>AddHostedServiceForRole</c>), and <see cref="MapModules"/> maps client endpoints on api nodes only and
+/// the mesh service on the mesh port only (<see cref="HostingPlan"/>).
+/// </remarks>
 public static class Modules
 {
     /// <summary>
@@ -62,11 +69,23 @@ public static class Modules
     {
         ArgumentNullException.ThrowIfNull(app);
 
-        // WebSocket middleware must precede endpoint execution; WebApplication appends the endpoint
-        // middleware after everything added here, so this is early enough.
-        app.UseWebSockets();
-        app.MapYankiRealtime();
-        app.MapYankiIdentity();
-        app.MapYankiChat();
+        var plan = app.Services.GetRequiredService<HostingPlan>();
+
+        if (plan.ServesClients)
+        {
+            // WebSocket middleware must precede endpoint execution; WebApplication appends the endpoint
+            // middleware after everything added here, so this is early enough.
+            app.UseWebSockets();
+            app.MapYankiRealtime();
+            app.MapYankiIdentity();
+            app.MapYankiChat();
+        }
+
+        if (plan.MeshListener)
+        {
+            // Served on the mesh port only: MeshListener.GatePorts refuses it on every other port, and
+            // refuses everything else on the mesh port.
+            app.MapYankiMesh().WithMetadata(MeshEndpointMetadata.Instance);
+        }
     }
 }

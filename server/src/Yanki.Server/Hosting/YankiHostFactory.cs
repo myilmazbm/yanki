@@ -74,13 +74,20 @@ internal static class YankiHostFactory
 
         builder.Host.UseWindowsService(options => options.ServiceName = WindowsServiceName);
 
-        var urls = ResolveUrls(builder.Configuration, arguments);
-        builder.WebHost.UseUrls(urls);
+        // Roles and the mesh listener are fixed here: Kestrel's bindings are decided before the container.
+        var plan = HostingPlan.From(builder.Configuration);
+        builder.Services.AddSingleton(plan);
 
-        AddOptions(builder, urls);
+        var urls = ResolveUrls(builder.Configuration, arguments);
+        if (!plan.MeshListener)
+        {
+            builder.WebHost.UseUrls(urls);
+        }
+
+        AddOptions(builder, urls, plan);
         AddLogging(builder, isWindowsService);
         AddCoreServices(builder);
-        ConfigureKestrel(builder);
+        ConfigureKestrel(builder, plan);
 
         return builder;
     }
@@ -114,7 +121,7 @@ internal static class YankiHostFactory
     }
 
     /// <summary>Binds and validates every <c>Yanki</c> section, failing fast at startup.</summary>
-    private static void AddOptions(WebApplicationBuilder builder, string[] urls)
+    private static void AddOptions(WebApplicationBuilder builder, string[] urls, HostingPlan plan)
     {
         builder.Services.AddSingleton<IValidateOptions<NodeOptions>, ValidateNodeOptions>();
         builder.Services.AddOptions<NodeOptions>()
@@ -131,6 +138,13 @@ internal static class YankiHostFactory
         builder.Services.AddOptions<LoggingOptions>()
             .Bind(builder.Configuration.GetSection(YankiConfiguration.LoggingSection))
             .ValidateOnStart();
+
+        // M2: the mesh section with the host's cross-section checks, and the SQL pool defaults.
+        builder.Services.AddYankiClusterOptions(builder.Configuration);
+        builder.Services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IValidateOptions<ClusterOptions>, ValidateClusterHosting>());
+        SqlConnectionPoolDefaults.AddServices(builder.Services, plan);
+        MeshListener.AddServices(builder.Services);
 
         // Give the drain enough head room to finish before the host force stops.
         builder.Services.AddOptions<HostOptions>()
@@ -175,6 +189,12 @@ internal static class YankiHostFactory
         builder.Services.AddSingleton<IDoctorCheck, OperatingSystemDoctorCheck>();
         builder.Services.AddSingleton<IDoctorCheck, RuntimeDoctorCheck>();
 
+        // M2: the mesh listener and its peers, and this clock against the SQL Server clock. The latter two
+        // read SQL through Yanki.Data, which Modules.AddModules registers.
+        builder.Services.AddSingleton<IDoctorCheck, MeshDoctorCheck>();
+        builder.Services.AddSingleton<IDoctorCheck, MeshPeersDoctorCheck>();
+        builder.Services.AddSingleton<IDoctorCheck, ClockDoctorCheck>();
+
         if (builder.Environment.IsDevelopment())
         {
             // The call stays argument-free: the XML comment generator intercepts it and adds its own
@@ -209,7 +229,7 @@ internal static class YankiHostFactory
         });
     }
 
-    private static void ConfigureKestrel(WebApplicationBuilder builder) =>
+    private static void ConfigureKestrel(WebApplicationBuilder builder, HostingPlan plan) =>
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.AddServerHeader = false;
@@ -226,6 +246,12 @@ internal static class YankiHostFactory
                     https.ServerCertificate = resolution.Certificate;
                 }
             });
+
+            // A mesh node binds in code (client urls and the mesh port); UseUrls was not called.
+            if (plan.MeshListener)
+            {
+                MeshListener.Bind(kestrel, plan);
+            }
         });
 
     /// <summary>
@@ -282,6 +308,8 @@ internal static class YankiHostFactory
             }
         }
 
+        ValidateMesh(app);
+
         var logging = app.Services.GetRequiredService<IOptions<LoggingOptions>>().Value;
         var logDirectory = YankiLogging.ExpandDirectory(logging.Directory);
         if (YankiLogging.ProbeWritable(logDirectory) is not null)
@@ -292,6 +320,58 @@ internal static class YankiHostFactory
             app.Logger.LogWarning(
                 "Log directory {LogDirectory} is not usable, so the file log is disabled. Run 'yanki doctor' for the reason.",
                 logDirectory);
+        }
+    }
+
+    /// <summary>
+    /// The mesh half of <see cref="ValidateStartup"/>: on a node that runs the mesh listener the mesh
+    /// certificate must load, its private key must be usable by this account, and it must be valid now for
+    /// both TLS client and server authentication (K4: the node is both on every link).
+    /// </summary>
+    private static void ValidateMesh(WebApplication app)
+    {
+        var plan = app.Services.GetRequiredService<HostingPlan>();
+        var cluster = app.Services.GetRequiredService<IOptions<ClusterOptions>>().Value;
+        if (!plan.MeshListener)
+        {
+            if (cluster.Enabled && app.Logger.IsEnabled(LogLevel.Information))
+            {
+                // A shared configuration file may enable the mesh for every node; only api nodes join (T9).
+                app.Logger.LogInformation(
+                    "Yanki:Cluster:Enabled is true but this node has no api role ({Roles}); it opens no mesh port.",
+                    NodeRoles.Format(plan.Roles));
+            }
+
+            return;
+        }
+
+        var mesh = app.Services.GetRequiredService<MeshCertificate>();
+        var certificate = mesh.Certificate;
+        CertificateResolver.EnsurePrivateKeyAccessible(certificate, mesh.Description);
+
+        if (!MeshPeerCertificatePolicy.HasUsage(certificate, MeshCertificatePurpose.Client) ||
+            !MeshPeerCertificatePolicy.HasUsage(certificate, MeshCertificatePurpose.Server))
+        {
+            throw new YankiStartupException(
+                $"The mesh certificate {mesh.Description} must allow both TLS client and server authentication " +
+                "(extended key usage 1.3.6.1.5.5.7.3.2 and 1.3.6.1.5.5.7.3.1), for example from the Computer template.");
+        }
+
+        var now = app.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        if (now < certificate.NotBefore.ToUniversalTime() || now > certificate.NotAfter.ToUniversalTime())
+        {
+            throw new YankiStartupException(
+                $"The mesh certificate {mesh.Description} is outside its validity period; peers would refuse it.");
+        }
+
+        if (app.Logger.IsEnabled(LogLevel.Information))
+        {
+            app.Logger.LogInformation(
+                "Mesh listener on port {MeshPort} with {Certificate}; {Thumbprints} pinned thumbprint(s), {Subjects} allowed subject(s).",
+                plan.MeshPort,
+                mesh.Description,
+                cluster.AllowedPeerThumbprints.Length,
+                cluster.AllowedPeerSubjects.Length);
         }
     }
 
@@ -351,6 +431,13 @@ internal static class YankiHostFactory
         ArgumentNullException.ThrowIfNull(app);
 
         var server = app.Services.GetRequiredService<IOptions<ServerOptions>>().Value;
+
+        // First, so a request on the wrong port never reaches authentication or an endpoint.
+        var plan = app.Services.GetRequiredService<HostingPlan>();
+        if (plan.MeshListener)
+        {
+            MeshListener.GatePorts(app, plan);
+        }
 
         if (server.KnownProxies.Length > 0)
         {

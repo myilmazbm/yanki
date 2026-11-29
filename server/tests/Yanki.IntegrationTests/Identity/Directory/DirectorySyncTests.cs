@@ -390,7 +390,8 @@ public sealed class DirectorySyncTests(YankiDatabaseFixture fixture) : IClassFix
         Assert.Equal(job, await trigger.RequestSyncAsync(source, Ct));
         await Assert.ThrowsAsync<KeyNotFoundException>(async () => await trigger.RequestSyncAsync(Guid.NewGuid(), Ct));
 
-        var worker = (DirectorySyncWorker)harness.Get<IEnumerable<Microsoft.Extensions.Hosting.IHostedService>>().OfType<DirectorySyncWorker>().Single();
+        // Registered by type since the worker is role-gated (AddHostedServiceForRole).
+        var worker = harness.Get<DirectorySyncWorker>();
         while (await worker.RunClaimedAsync(Ct))
         {
             // Drain every queued sync of the test database (other tests may have left some).
