@@ -116,22 +116,42 @@ describe('reconnect', () => {
     }
   });
 
-  it('resets the backoff after a successful Welcome', async () => {
-    const harness = createHarness({ client: { random: NO_JITTER } });
+  it('after an uncontrolled drop tries the next endpoint within 2 s, then backs off', async () => {
+    let refuse = false;
+    const harness = createHarness({
+      server: {
+        authenticate: () =>
+          refuse ? { ok: false, code: 'ERROR_CODE_UNAVAILABLE', closeCode: 1011 } : true,
+      },
+      client: {
+        random: NO_JITTER,
+        endpoints: ['ws://n1.corp.example/ws', 'ws://n2.corp.example/ws', 'ws://n3.corp.example/ws'],
+      },
+    });
     try {
       await harness.open();
+      // random() = 0.5 picks the middle endpoint first.
+      expect(harness.server.sockets.map((s) => s.url)).toEqual(['ws://n2.corp.example/ws']);
 
       harness.server.dropConnection();
       await harness.waitUntil(() => harness.reconnects.length === 1);
-      expect(harness.reconnects[0]?.delayMs).toBe(500);
-
+      // Uniform in [0, 2000]: 0.5 → 1000, instead of the 500 ms backoff base.
+      expect(harness.reconnects[0]).toMatchObject({ delayMs: 1_000, attempt: 1 });
       await harness.waitUntil(() => harness.client.state === 'open' && harness.opens() === 2);
+      expect(harness.client.endpoint).toBe('ws://n3.corp.example/ws');
 
+      // The next one fails during the handshake: the normal backoff takes over (attempt 2 = 1 s).
+      refuse = true;
       harness.server.dropConnection();
-      await harness.waitUntil(() => harness.reconnects.length === 2);
-      // Still 500 ms, not 1000: the completed handshake reset the counter.
-      expect(harness.reconnects[1]?.delayMs).toBe(500);
-      expect(harness.reconnects[1]?.attempt).toBe(1);
+      await harness.waitUntil(() => harness.reconnects.length === 3);
+      expect(harness.reconnects.map((info) => info.delayMs)).toEqual([1_000, 1_000, 1_000]);
+      expect(harness.reconnects.map((info) => info.attempt)).toEqual([1, 1, 2]);
+      // Round robin, wrapping around.
+      expect(harness.server.sockets.map((s) => s.url)).toEqual([
+        'ws://n2.corp.example/ws',
+        'ws://n3.corp.example/ws',
+        'ws://n1.corp.example/ws',
+      ]);
     } finally {
       await harness.dispose();
     }

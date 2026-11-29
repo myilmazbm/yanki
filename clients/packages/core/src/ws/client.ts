@@ -23,6 +23,7 @@ import type {
   ReconnectReason,
   RequestOptions,
   ResolvedWsClientOptions,
+  ResumeCursors,
   WsClient,
   WsClientEvents,
   WsClientOptions,
@@ -31,8 +32,10 @@ import type {
 
 /** Fallback when `Welcome.heartbeatIntervalMs` is absent or zero. */
 const DEFAULT_HEARTBEAT_MS = 25_000;
-/** Protocol cap on `Hello.since`. */
-const MAX_SINCE_ENTRIES = 50;
+/** Protocol cap on the key union of `Hello.since` and `Hello.sinceRev`. */
+const MAX_RESUME_CONVERSATIONS = 50;
+/** First attempt after an uncontrolled drop: uniform in `[0, this]` ms, to the next endpoint. */
+const UNCONTROLLED_DROP_WINDOW_MS = 2_000;
 /** How long to wait for the server's own close after it sent a fatal `Error`. */
 const FATAL_CLOSE_GRACE_MS = 5_000;
 /** How long to wait for `onclose` after *we* asked the socket to close. */
@@ -72,8 +75,16 @@ interface PendingRequest {
 }
 
 function resolveOptions(options: WsClientOptions): ResolvedWsClientOptions {
+  const endpoints = [...(options.endpoints ?? (options.url === undefined ? [] : [options.url]))];
+  if (endpoints.length === 0) {
+    throw new TypeError('WsClientOptions needs a non-empty endpoints list (or url).');
+  }
+  const getSince = options.getSince;
+  const getResume =
+    options.getResume ??
+    ((): ResumeCursors => (getSince === undefined ? {} : { since: getSince() }));
   return {
-    url: options.url,
+    endpoints,
     getToken: options.getToken,
     deviceId: options.deviceId,
     client: options.client,
@@ -81,7 +92,7 @@ function resolveOptions(options: WsClientOptions): ResolvedWsClientOptions {
     webSocketFactory: options.webSocketFactory ?? defaultWebSocketFactory,
     timers: options.timers ?? systemTimerHost,
     random: options.random ?? ((): number => Math.random()),
-    getSince: options.getSince ?? ((): Record<string, bigint | string> => ({})),
+    getResume,
     logger: options.logger ?? noopLogger,
     requestTimeoutMs: options.requestTimeoutMs ?? 15_000,
     pongTimeoutMs: options.pongTimeoutMs ?? 10_000,
@@ -122,6 +133,10 @@ class YankiWsClient implements WsClient {
   private helloLate = false;
   /** Set when the server evicted this connection in favour of a newer one of the same user. */
   private evictionReason: string | null = null;
+  /** Index into the endpoint list of the current attempt; `-1` before the first. */
+  private endpointIndex = -1;
+  /** Whether the current connection completed its handshake (an uncontrolled drop needs one). */
+  private reachedOpen = false;
 
   constructor(options: WsClientOptions) {
     this.options = resolveOptions(options);
@@ -146,6 +161,10 @@ class YankiWsClient implements WsClient {
 
   get welcome(): Welcome | null {
     return this.currentWelcome;
+  }
+
+  get endpoint(): string | null {
+    return this.endpointIndex < 0 ? null : (this.options.endpoints[this.endpointIndex] ?? null);
   }
 
   on: WsClient['on'] = (event, listener) => this.emitter.on(event, listener);
@@ -244,9 +263,17 @@ class YankiWsClient implements WsClient {
     // Leftovers of an earlier connection must never steer how this one ends.
     this.evictionReason = null;
     this.serverReconnectDelayMs = null;
+    this.reachedOpen = false;
     this.setState('connecting');
     this.connectionId += 1;
     const id = this.connectionId;
+    // The first connection picks a random endpoint; every later attempt takes the next one.
+    const count = this.options.endpoints.length;
+    this.endpointIndex =
+      this.endpointIndex < 0
+        ? Math.min(count - 1, Math.floor(this.options.random() * count))
+        : (this.endpointIndex + 1) % count;
+    const url = this.options.endpoints[this.endpointIndex] ?? '';
 
     let token: string;
     try {
@@ -265,7 +292,7 @@ class YankiWsClient implements WsClient {
 
     let socket: WebSocketLike;
     try {
-      socket = this.options.webSocketFactory(this.options.url);
+      socket = this.options.webSocketFactory(url);
     } catch (error) {
       this.emitError(
         new YankiWsError({ reason: 'transport', message: 'could not open a socket', cause: error }),
@@ -295,6 +322,7 @@ class YankiWsClient implements WsClient {
     this.setState('authenticating');
     const rid = this.newId();
     try {
+      const { since, sinceRev } = this.buildResume();
       this.writeFrame(
         clientFrame(
           {
@@ -304,7 +332,8 @@ class YankiWsClient implements WsClient {
               token,
               deviceId: this.options.deviceId,
               client: create(ClientInfoSchema, this.options.client),
-              since: this.buildSince(),
+              since,
+              sinceRev,
             }),
           },
           rid,
@@ -403,8 +432,7 @@ class YankiWsClient implements WsClient {
       case 'reconnect':
         this.handleReconnectFrame(frame.body.value.delayMs, frame.body.value.reason);
         return;
-      // M2 chat events reach the application through the 'frame' event above until the sync
-      // engine (m2-client-core) consumes them here.
+      // M2 chat events reach the sync engine through the 'frame' event above.
       case 'messageAppended':
       case 'messageChanged':
       case 'readUpdated':
@@ -433,6 +461,7 @@ class YankiWsClient implements WsClient {
     // A completed handshake is the only thing that proves the endpoint is healthy, so it is
     // the only thing that resets the backoff.
     this.attempt = 0;
+    this.reachedOpen = true;
     this.setState('open');
     this.emitSafe('welcome', welcome);
     this.emitSafe('open');
@@ -607,7 +636,22 @@ class YankiWsClient implements WsClient {
       this.armReconnect(serverDelay, 'server-reconnect', code);
       return;
     }
-    this.scheduleBackoffReconnect(code === CLOSE_ABNORMAL ? 'transport' : 'close', code);
+    const trigger: ReconnectReason = code === CLOSE_ABNORMAL ? 'transport' : 'close';
+    if (this.reachedOpen) {
+      // docs/protocol.md "Uç listesi ve ilk deneme": an established connection closed without a
+      // Reconnect frame (node died, link lost, pong timeout). The first attempt goes to the next
+      // endpoint after a uniform delay in [0, 2 s], so the clients of a dead node spread out
+      // over the survivors; later attempts follow the normal backoff.
+      this.reachedOpen = false;
+      this.attempt += 1;
+      this.armReconnect(
+        Math.floor(this.options.random() * UNCONTROLLED_DROP_WINDOW_MS),
+        trigger,
+        code,
+      );
+      return;
+    }
+    this.scheduleBackoffReconnect(trigger, code);
   }
 
   private scheduleBackoffReconnect(reason: ReconnectReason, closeCode: number | undefined): void {
@@ -722,25 +766,42 @@ class YankiWsClient implements WsClient {
   // Plumbing
   // ---------------------------------------------------------------------------
 
-  private buildSince(): Record<string, bigint> {
-    const raw = this.options.getSince();
+  /**
+   * The `since` / `sinceRev` maps of the next `Hello`. The key union is capped at 50
+   * conversations (docs/protocol.md "Yeniden bağlanma ve resume"); keys are taken in the order
+   * the supplier lists them, `since` first.
+   */
+  private buildResume(): { since: Record<string, bigint>; sinceRev: Record<string, bigint> } {
+    const raw = this.options.getResume();
     const since: Record<string, bigint> = {};
-    let count = 0;
-    for (const [conversationId, value] of Object.entries(raw)) {
-      if (count >= MAX_SINCE_ENTRIES) {
-        this.options.logger.warn('since cursor truncated to the protocol maximum', {
-          limit: MAX_SINCE_ENTRIES,
-        });
-        break;
+    const sinceRev: Record<string, bigint> = {};
+    const keys = new Set<string>();
+    const overflow = { truncated: false };
+    const take = (
+      source: Record<string, bigint | string> | undefined,
+      target: Record<string, bigint>,
+    ): void => {
+      for (const [conversationId, value] of Object.entries(source ?? {})) {
+        if (!keys.has(conversationId) && keys.size >= MAX_RESUME_CONVERSATIONS) {
+          overflow.truncated = true;
+          continue;
+        }
+        try {
+          target[conversationId] = typeof value === 'bigint' ? value : BigInt(value);
+          keys.add(conversationId);
+        } catch (error) {
+          this.options.logger.warn('dropping an unparsable resume entry', { error });
+        }
       }
-      try {
-        since[conversationId] = typeof value === 'bigint' ? value : BigInt(value);
-        count += 1;
-      } catch (error) {
-        this.options.logger.warn('dropping unparsable since entry', { conversationId, error });
-      }
+    };
+    take(raw.since, since);
+    take(raw.sinceRev, sinceRev);
+    if (overflow.truncated) {
+      this.options.logger.warn('resume cursors truncated to the protocol maximum', {
+        limit: MAX_RESUME_CONVERSATIONS,
+      });
     }
-    return since;
+    return { since, sinceRev };
   }
 
   private writeFrame(frame: Parameters<typeof encodeClientFrame>[0]): void {
