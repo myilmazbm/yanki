@@ -128,7 +128,9 @@ dotnet tools/Yanki.WsLoad/bin/Release/net10.0/yanki-wsload.dll \
   --warmup 2m --duration 20m --report wsload.json --ledger wsload-ledger.json
 ```
 
-Seçeneklerin tamamı `--help`'tedir. Kipler birleştirilebilir: trafik verilmezse **boşta tutma**; `--chat-rate` istemcilerin
+Seçeneklerin tamamı `--help`'tedir. İstemci HTTP isteklerini (geçmiş, `/sync`, doldurma) o an bağlı olduğu ucun kökenine
+gönderir (yük dengeleyici yoktur); `--http` verilirse hepsi tek bir tabana gider. `--first-endpoint spread` ilk bağlantıyı `o mod n`
+ucuna koyar (varsayılan rastgele); kaos sürücüsü bunu kullanır. Kipler birleştirilebilir: trafik verilmezse **boşta tutma**; `--chat-rate` istemcilerin
 DM ve gruplarında **sohbet**; `--fanout-channel/--fanout-rate` büyük kanala **fan-out**; `--reconnect-at` **yeniden bağlanma
 dalgası**; `--http-rate` **HTTP kipi** (geçmiş ve `/sync`, madde 5). Her sanal istemci tohumlanmış bir kullanıcıdır
 (`--user-offset` … `+--users − 1`) ve aynı anda tek bağlantı tutar.
@@ -277,6 +279,19 @@ Geri yüklemeden sonra oturumların süresi dolmuştur: `sessions`.
 konuşma başına mesaj p50 42 / p99 1.446 / en çok 2.000.000, son günlerde 5.557.159 mesaj. Üyelik üst ucu §6'daki "2 bin"e
 `--dm-max` ile yaklaştırılır.
 
+**Kaos sürücüsü için iki dosya.** `--events <dosya>` koşu sonunda `yanki-wsload-events/1` yazar: her istemcinin her `Welcome`
+almış bağlantısı `[uç, Welcome, kapanış, kapanış türü, resume boyu, ReplayComplete, kurtarma /sync'i (son bayt), durum kodu,
+doldurmaların bittiği an]` (Stopwatch tick'i; aynı host'taki süreçler arasında karşılaştırılabilir, frekans ve bir (tick, UTC) çifti
+dosyadadır), sıcak kanalın gönderenleri (sıra no) ve bütün mesajların ilk gelişlerinin yollara göre 100 ms'lik zaman çizelgesi.
+`--status <dosya>` her 500 ms'de `yanki-wsload-status/1`'i yeniden yazar: evre, kararlı pencere, uç başına bağlı istemci ve sıcak
+kanal göndereni, yeniden bağlanmakta ve kurtarmakta (kontrolsüz kopmadan kurtarma `/sync`'i ve doldurmaları bitene kadar) olan istemci
+sayısı. İkisi de yalnız sıra numarası ve uç indeksi taşır.
+
+**10 sn kapsamı.** Kontrolsüz kopan bir istemci, yeniden bağlandığı Hello'nun resume kümesi dışındaki konuşmalarda, kurtarma
+`/sync`'i ve onun gösterdiği doldurmalar bitene kadar aldığı ilk gelişleri "muaf" sayar (§1.3 madde 4: bu konuşmalar 10 sn'ye değil
+`/sync` sınırına tabidir). Ledger'da böyle bir mesaj `exempt` (muaf ilk geliş sayısı), `lastScopedUtc` (kapsamdaki son ilk geliş;
+yoksa `0001-01-01`) ve `lastExemptUtc` taşır; muafı olmayan mesajda bu alanlar yoktur ve biçim `yanki-wsload-ledger/1` kalır.
+
 ### Kayıp denetimi (`yanki-seed audit`)
 
 `yanki-wsload --ledger` koşu sonunda, istemciler kapanmadan hemen önce şunu yazar (`yanki-wsload-ledger/1`): koşu kimliği, trafik
@@ -294,6 +309,144 @@ ilk geliş `created_at + süre`'yi aşan mesajlar sayılır; `--kill <utc>` (tek
 (ör. ölen düğümün son saniyesi). Çıkış 0 yalnız eksik, uyuşmazlık, hayalet ve (verildiyse) geç teslim 0 ise. Sınır: süre
 denetimi her alıcıya ve her konuşmaya uygulanır, yani §1.3 madde 4'ün kapsamından (yeniden bağlananın resume kümesi dışındaki
 konuşmalar `/sync` sınırına tabidir) daha katıdır; o ayrımı kaos sürücüsü (`m2-e2e`) kendi olay kaydıyla yapar.
+
+`m2-e2e-cluster` eklemeleri: `--ledger` tekrarlanabilir (üretecin ve kanaryaların ledger'ları birleştirilir; istemciler ayrıktır,
+aynı mesajın yolları toplanır). Süre denetimi mesajın **kapsamdaki** son ilk gelişine bakar (`lastScopedUtc`, yukarıda); muaf ilk
+gelişler `exemptFromDeadline` altında ayrıca sayılır (mesaj, ilk geliş, oluşturmadan ya da saatini taşıyan öldürmeden en uzun süre).
+Her `--kill` için `kills[]` o öldürmenin saatini taşıdığı geç mesajları, muaf ilk gelişleri ve öldürmeden önceki son saniyede
+(`(t_kill − 1 sn, t_kill]`) oluşturulan mesajların yollara göre ilk gelişlerini verir (ölen düğümün son saniyesi). `--connection`
+verilmezse bağlantı dizesi `YANKILOAD_CONNECTION`'dan okunur (komut satırında durmaması için).
+
+## Yerel küme ve koşu sürücüleri (`yanki-cluster`, `m2-e2e-cluster`)
+
+`server/tools/Yanki.Cluster` (`yanki-cluster`) ürün değildir. Bir komutla bir ila üç gerçek `yanki.exe` sürecini tek küme olarak
+kaldırır ve madde 3–5'in koşularını sürer. `yanki.exe`, `yanki-wsload` ve `yanki-seed`'i aynı derlemenin kendi çıktı klasörlerinden
+çalıştırır (`server/Yanki.slnx` derlenmiş olmalı; ölçüm koşuları `-c Release`). Yalnız Windows.
+
+```powershell
+cd server
+dotnet build Yanki.slnx -c Release -m:1 -p:NodeReuse=false
+$env:YANKILOAD_RUN_SECRET = …          # en az 32 karakter; kümenin ömrü boyunca aynı kalır
+$c = 'tools\Yanki.Cluster\bin\Release\net10.0\yanki-cluster.exe'
+& $c up --nodes 3 --users 20000 --seed:messages 5000000   # LocalDB örneği YankiE2E, veritabanı yanki_e2e
+& $c status
+& $c kill 1        # TerminateProcess
+& $c start 1       # aynı kimlik ve portlar; hazır ve mesh bağlantıları kurulana kadar bekler
+& $c stop 2        # düzgün kapanış: boşaltma, ölçü aleti dökümü, NodeBye
+& $c load  --users 15000 --duration 20m          # madde 3
+& $c chaos --users 15000 --duration 20m --kills 3 # madde 4
+& $c down          # her şeyi kaldırır
+```
+
+**`up`.** SQL örneği varsayılan olarak kullanıcıya ait LocalDB örneği `YankiE2E`'dir (yoksa oluşturulur); `YANKILOAD_CONNECTION`
+başka bir örneği ve veritabanını adlandırır. Veritabanı yoksa oluşturulur (LocalDB'de dosyaları küme klasöründe), sonra
+`yanki-seed run` tohumlar (`--users`, `--seed:<seçenek> <değer>` geçirilir; `--no-seed` atlar). Her düğüme atılacak bir
+kendinden imzalı sertifika (iki amaç: istemci ve sunucu kimlik doğrulaması) üretilir, PFX dosyası düğüm klasörüne yazılır; parolası
+koşu sırrından türetilir ve düğüme yalnız ortam değişkeniyle (`YANKICLUSTER_PFX_PASSWORD`) verilir; her düğüm bütün düğümlerin parmak
+izlerini sabitler, sertifika deposuna hiçbir şey girmez. Bağlantı dizesi de düğüme yalnız ortamla gider
+(`YANKI_Database__ConnectionString`). Düğümler `Production` ortamında, `api` rolünde, `127.0.0.1` üzerinde boş portlarda, düz `ws`
+ile, `DrainSeconds=0`, ölçü aleti dökümü açık (`Yanki:Realtime:InstrumentDumpPath`, her başlatmanın kendi dosyası) ve dosya logu
+Information düzeyinde başlar (mesh bağlantı olayı 1600 oradan okunur). `--set <anahtar=değer>` her düğüme ek ayar verir. `up`,
+her düğüm `/readyz` 200 dönene ve her mesh bağlantısı kurulana kadar bekler.
+
+**İşlemci maskeleri** (§6): fiziksel çekirdek sırasıyla ilk dört çekirdek üretece, sonraki dört SQL'e (LocalDB Express en çok
+dört çekirdek kullanır), kalanlar düğümlere bölünür; `--gen-cores`, `--sql-cores`, `--node-cores a-b/c-d/e-f` (fiziksel çekirdek
+numaraları) ya da `--affinity none`. SQL maskesi yalnız kümenin kendi oluşturduğu LocalDB sürecine (`SERVERPROPERTY('ProcessID')`)
+her koşunun başında uygulanır; paylaşılan bir örneğe dokunulmaz. Maskeler çekirdek ayırmaz: makinedeki başka iş yine orada koşar;
+rapor bunu yazar. Tek düğümlü `load` koşusu düğümlere ayrılan bütün çekirdekleri alır.
+
+**Küme tanımı** (`<klasör>\cluster.json`, `yanki-cluster/1`; klasör `%LOCALAPPDATA%\yanki-e2e\<ad>`, `--name`, `--root`). Sır
+taşımaz; yerel yol taşıdığı için rapor değil çalışma dosyasıdır. İçinde: veritabanı adı, LocalDB örneği ve `up`'ın neyi oluşturduğu
+(yalnız onlar silinir), bağlantı dizesinin ortam değişkeni adı; `secrets` türetme kuralları: kullanıcı `k`'nın oturum belirteci
+`base64url(HMAC-SHA256(sır, "yanki-load-session/v1/" + k))`, düğümün PFX parolası `base64url(HMAC-SHA256(sır, "yanki-cluster-pfx/v1/" +
+düğümKimliği))`; `users`: tohumlanan kullanıcı sayısı (sıra `0 … n−1`), ad kalıbı `load-{k:D6}`, büyük kanalların başlıkları
+(`load-1k-0` …), tohumlama seçenekleri (kullanıcı kimliği `Welcome.userId`'den gelir); `affinity`: maskeler ve çekirdek düzeni;
+`nodes[]`: indeks, düğüm kimliği, durum (`running`, `killed`, `stopped`, `exited`), süreç kimliği, başlama zamanı ve sayısı, `httpUrl`,
+`wsUrl` (istemcinin uç listesi bunların sırasıdır), mesh portu, sertifika parmak izi, PFX, veri ve log klasörü, son dökümün yolu,
+maske, mesh açık mı.
+
+**`down`** her düğümü düzgün durdurur (60 sn'de durmayanı öldürür), `up`'ın oluşturduğu veritabanını düşürür, oluşturduğu LocalDB
+örneğini siler ve klasörü (PFX'ler, loglar, dökümler, koşu dosyaları) kaldırır; var olan bir veritabanı ya da örnek hiçbir zaman
+silinmez. `--keep-database` yalnız tanımı siler.
+
+### `load` (§1.3 madde 3)
+
+Çalışan düğümleri düzgün durdurur, düğüm 0'ı tek başına ve mesh kapalı (tek düğüm) yeni bir dökümle başlatır, madde 3'ün
+trafiğini sürer (varsayılanlar: `--users` = tohumlanan, en çok 15k; `--fanout-channel` ilk büyük kanal, `--fanout-rate 200`,
+`--fanout-senders 50`, `--chat-rate 500`, `--warmup 2m`, `--duration 20m`, `--min-steady 20m`, `--ramp 500`,
+`--source-addresses 127.0.0.1-127.0.0.8`; `--wsload:<seçenek> <değer>` doğrudan geçer), düğümü düzgün durdurup dökümünü okur.
+Karar: `yanki-wsload`'ın geçerliliği ve denetimleri (yukarıda), artı dökümde 0 kuyruk taşması
+(`yanki.realtime.delivery.queue_overflows`) ve 0 atılan çerçeve (`yanki.realtime.frames{direction="dropped"}`); döküm yoksa koşu
+geçersizdir. Rapor (`yanki-e2e-load/1`): karar ve nedenler, koşullar (makine sınıfı, maskeler, SQL sürümü ve baskısı ile tohumlama
+raporunun tablo boyutları), trafik, sunucu toplamları ve üretecin raporunun tamamı. Host, kullanıcı ya da adres adı yoktur. Çıkış: 0
+geçti, 1 bir ölçüt kaldı, 3 geçersiz.
+
+### `chaos` (§1.3 madde 4)
+
+Bütün düğümleri yeni dökümlerle başlatır; üreteç (`--users`) ve kanaryalar (`--canaries 30`, `--canary-chat-rate 2`, kanaryalar
+üretecin kullanıcılarından sonraki sıralardır) ilk bağlantılarını `o mod n` ile düğümlere eşit dağıtır. Kanaryalar şimdilik ikinci
+bir `yanki-wsload` sürecidir (`m2-e2e-probe` gerçek `@yanki/core` istemcisiyle değiştirir; o süreç aynı `--status`, `--events` ve
+`--ledger` biçimlerini yazmalıdır). Kararlı durumda `--kills` (3) öldürme yapılır:
+
+- **An.** Her öldürme, önceki `t_recovered`'dan (ilkinde kararlı durum başından) `--min-gap` (10 sn) sonra, kalan kararlı süreyi
+  kalan öldürmelere bölen bir aralıkta tohumlu rastgele bir andadır (`--seed`, raporda; verilmezse rastgele seçilir ve yazılır).
+  Öldürme başına 40 sn'lik pay kalmadıysa öldürme yapılmaz ve koşu eksik öldürmeyle geçersiz olur.
+- **Düğüm.** Durum dosyalarına göre, bağlı kanaryaların en az üçte birini ve en az bir sıcak kanal göndericisini taşıyan çalışan
+  düğümler arasından tohumlu rastgele seçilir; böyle düğüm yoksa en çok kanaryalı olan öldürülür ve koşu geçersizdir.
+- **Öldürme.** `t_kill` = `TerminateProcess`'ten hemen önceki damga (QPC ve UTC); sürecin çıktığı an da yazılır. Düğüm
+  `--restart-delay` (0) sonra aynı kimlik ve portlarla yeniden başlatılır; hazır (`/readyz`), `cluster_nodes`'ta yeniden başlatmadan
+  sonraki heartbeat'i, bütün mesh bağlantıları kurulmuş (log olayı 1600) anları damgalanır.
+- **`t_recovered`.** Bunlara ek olarak iki istemci sürecinde de yeniden bağlanan ve kurtaran istemci kalmamış ve `t_kill + 11 sn`
+  geçmiş olduğu ilk an (10 sn teslim sınırı o an karara bağlanmıştır). `--recover-timeout` (120 sn) içinde gelmezse koşu durur ve
+  kalır.
+
+Koşu bitince düğümler düzgün durdurulur (dökümler), `yanki-seed audit` iki ledger'la, `--deadline-seconds 10` ve her `--kill` ile
+koşar. Değerlendirme, her öldürme için ayrı:
+
+- **Etkilenen istemci**: olay dosyasında `t_kill` anında öldürülen düğümde açık bağlantısı olan her istemci. Yeniden bağlanma =
+  `t_kill` → sonraki bağlantının `Welcome`'ı, Hello resume kümesi taşıdıysa `ReplayComplete`'i; ≤ 5 sn, her etkilenen istemci;
+  eksik `Welcome` ya da `ReplayComplete` kalır. `/sync` = `t_kill` → yeniden bağlanmadan sonraki ilk `/sync`'in son baytı, 200 ile;
+  ≤ 15 sn, ayrı raporlanır. Üreteç ve kanaryalar ayrı dağılımlarla (adet, p50, p99, en büyük).
+- **10 sn teslim**: denetimin `kills[k].deadlineViolations`'ı 0 (kapsam: hayatta kalan düğümlerdeki alıcılar bütün konuşmalarında,
+  yeniden bağlananlar yalnız resume kümelerinde; küme dışı teslimler `exemptFromDeadline` ve öldürme başına `exemptFirstArrivals`
+  ile ayrı); hiçbir öldürmenin saatini taşımadığı mesajlarda da geç teslim 0. Ölen düğümün son saniyesinde oluşturulan mesajların
+  yolları `kills[k].delivery.lastSecondFirstArrivalsByPath`'tedir.
+- **Pencere dışı canlılık**: iki sürecin zaman çizelgesi toplanır; trafik başından kararlı durum sonu + `--settle`'a kadar, hiçbir
+  `[t_kill, t_recovered]` penceresine dokunmayan 100 ms'lik dilimlerde yakalama 0, HTTP doldurma 0, boşluk doldurma payı ≤ %0,01.
+  Öldürülmemiş bir düğümde kendiliğinden kopan bağlantı (`strayDrops`) da kalır.
+- **Kayıp**: denetimin eksik, kimlik uyuşmazlığı ve hayalet sayıları 0. "Çift", alıcı durumu `(cid, seq)` ile tekilleştirildiği için
+  aynı `seq`'te farklı `id`'dir (kimlik uyuşmazlığı); sunucunun aynı `seq`'i iki kez yollaması (`serverDuplicates`) bilgi olarak
+  üretecin raporundadır, kaosta ölçüt değildir.
+- **Geçerlilik**: en az `--required-kills` (3) öldürme; her öldürmede yerleşim şartı; üreteç doymamış ve port tükenmesi 0 (iki
+  süreç). Ulaşılan hız ve `--min-steady` kaosta geçerlilik değildir: ölen düğümdeki göndericilerin atlanan gönderimleri hızı
+  düşürür (rapordadır).
+
+Rapor (`yanki-e2e-chaos/1`): karar, nedenler, tohum, koşullar, trafik, öldürme başına zamanlar (`t_kill`'den saniye), yerleşim,
+istemci dağılımları ve teslim; pencere dışı canlılık; kayıp denetiminin tamamı; düğüm başına son başlatmanın döküm toplamları;
+iki üretecin raporları.
+
+### `data` (§1.3 madde 5)
+
+Yalnız bir düğüm adresi ve koşu sırrı ister; düğüm ve veritabanı başka makinede olabilir (500M koşusu: yalnız düğüm SQL'e ulaşır,
+üreteç burada). Komut başına bir evre: `history-warm` (500 istek/sn, yalnız geçmiş), `history-cold` (aynısı `--http-distinct` ile),
+`sync-periodic` (bağlantı sayısı / 600 sn) ve `sync-wave` (bağlantıların üçte biri / 8 sn); `--rate` ezer.
+
+```powershell
+& $c data --node http://node.corp.example:8080 --users 20000 --phase history-warm --duration 5m
+& $c cold-cache --database yanki_load      # SQL tarafındaki adımı yazar, çalıştırmaz
+& $c data --node http://node.corp.example:8080 --users 20000 --phase history-cold --duration 5m
+& $c data --node http://node.corp.example:8080 --users 20000 --phase sync-periodic --duration 10m
+& $c data --node http://node.corp.example:8080 --users 20000 --phase sync-wave --duration 5m
+```
+
+**Soğuk önbellek adımı** yük aracının parçası değildir: SQL'e ulaşan makinede, soğuk koşudan hemen önce
+`deploy/lab/Clear-YankiSqlCache.ps1 -Server <örnek> -Database <ad>` çalıştırılır (yalnız Windows kimlik doğrulaması). Betik ne
+çalıştıracağını yazar (`USE`, okuma sayacı, `CHECKPOINT`, `DBCC DROPCLEANBUFFERS`), onay ister (`-WhatIf` hiçbirini çalıştırmaz) ve
+çalıştırır; `DBCC DROPCLEANBUFFERS` örneğin bütün arabelleğini boşaltır ve sysadmin ister. Koşudan sonra `-ReadsOnly` sayacı yeniden
+yazar: farkın geçmiş isteği sayısına bölümü istek başına fiziksel okumadır. Veri boyutu, sayfa doluluğu ve indeks derinliği
+`yanki-seed report` ile her koşuyla kaydedilir. 16 binden çok WS bağlantısı tek bir yerel adresten tek bir uzak uca açılamaz:
+uzak düğümde `--source-addresses` makinenin kendi adresleriyle verilir ya da `--users` düşürülür (HTTP isteği rastgele bir istemcinin
+belirteciyle gider; `/sync` dilimi üyelik dağılımından gelir).
 
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 
