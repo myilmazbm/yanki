@@ -50,6 +50,19 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     private ConnectionRecord? _current;
     private readonly List<ConnectionRecord> _connections = [];
 
+    // Rehome (chaos driver, docs/load-tools.md "yuvaya dönüş"): the first endpoint is the client's home; a rehome
+    // closes the connection gracefully once nothing it sent is unanswered and reconnects to the home with resume.
+    private int _home = -1;
+    private int _generation;
+    private volatile bool _rehoming;
+    private volatile bool _rehomeClosing;
+    private bool _rehomeNext;
+
+    // What the chaos verdict classifies by time (events file): every send that ended in an error, a rate limit or a
+    // timeout, and every recovery /sync that did not return 200. Guarded by _gate.
+    private readonly List<(long Intended, long Resolved, int Endpoint, int Kind)> _sendFailures = [];
+    private readonly List<(long At, int Status, int Kind)> _syncFailures = [];
+
     // Scope of the 10 s rule (docs/load-tools.md, §1.3 item 4): after an uncontrolled close, the conversations
     // outside the reconnecting Hello's resume set are bound by the /sync reconciliation, not by 10 s, until the
     // recovery /sync (and the fill of what it showed behind) is done for them. Guarded by _gate.
@@ -104,6 +117,36 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     /// <summary>True while a reconnect measured from <see cref="Abort"/> or a detected close is pending.</summary>
     public bool ReconnectPending => Interlocked.Read(ref _kill) != 0;
 
+    /// <summary>True from a scheduled rehome until the next connection is welcomed.</summary>
+    public bool Rehoming => _rehoming;
+
+    /// <summary>Index of the first endpoint (the client's home); -1 before the first attempt.</summary>
+    public int Home => Volatile.Read(ref _home);
+
+    /// <summary>Failed sends: intended and resolution ticks, endpoint of the connection it was sent on, kind (0 error, 1 timeout, 2 rate limited).</summary>
+    public List<(long Intended, long Resolved, int Endpoint, int Kind)> SendFailures
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _sendFailures];
+            }
+        }
+    }
+
+    /// <summary>Recovery <c>/sync</c> calls that did not return 200: tick, status (0: no response), kind (0 after a reconnect, 1 after ResyncRequired).</summary>
+    public List<(long At, int Status, int Kind)> SyncFailures
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _syncFailures];
+            }
+        }
+    }
+
     public string Token => token;
 
     /// <summary>Connects (and reconnects) until the run stops.</summary>
@@ -134,6 +177,13 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                     case CloseKind.Uncontrolled:
                         attempt = 0;
                         delay = TimeSpan.FromMilliseconds(Random.Shared.Next(0, 2_001));
+                        break;
+                    case CloseKind.Rehome:
+                        // The driver spread the rehomes over its interval; the reconnect itself goes at once, home.
+                        attempt = 0;
+                        delay = TimeSpan.Zero;
+                        _rehomeNext = true;
+                        _rehomeClosing = false;
                         break;
                     case CloseKind.Draining:
                         attempt = 0;
@@ -169,11 +219,97 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         _socket?.Abort();
     }
 
+    /// <summary>
+    /// Schedules a rehome after <paramref name="delay"/> when the client is connected away from its home; false when
+    /// there is nothing to do.
+    /// </summary>
+    public bool ScheduleRehome(TimeSpan delay)
+    {
+        if (!_welcomed || Endpoint == Home || _rehoming || context.Stopping.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        _rehoming = true;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay, context.Stopping.Token);
+                await RehomeAsync();
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or InvalidOperationException or WebSocketException)
+            {
+                _rehoming = false;
+            }
+        });
+        return true;
+    }
+
+    /// <summary>
+    /// The graceful half of a rehome: no new send from here on (counted as skipped: the sender is not connected), the
+    /// sends of this connection answered or timed out (none lost or hidden), then <c>Bye</c> and the close handshake.
+    /// The connect loop sees <see cref="CloseKind.Rehome"/> and reconnects to the home with resume.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A close that fails ends the connection anyway; the connect loop reports it.")]
+    private async Task RehomeAsync()
+    {
+        ClientWebSocket? socket = _socket;
+        Channel<Outgoing>? channel = _out;
+        if (!_welcomed || socket is null || channel is null || Endpoint == Home || context.Stopping.IsCancellationRequested)
+        {
+            _rehoming = false;
+            return;
+        }
+
+        _rehomeClosing = true;
+
+        // A send that passed TrySend's check just before the flag was set registers its pending entry before it
+        // queues the frame: one short beat later it is visible to the wait below, which waits for every send of this
+        // connection to be answered (the writer has put it on the wire by then, or the answer could not have come).
+        await Task.Delay(20, context.Stopping.Token);
+        int generation = Volatile.Read(ref _generation);
+        long limit = Stopwatch.GetTimestamp() + (long)((RequestTimeout.TotalSeconds + 1) * Stopwatch.Frequency);
+        while (Stopwatch.GetTimestamp() < limit && HasPendingOn(generation))
+        {
+            await Task.Delay(10, context.Stopping.Token);
+        }
+
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            channel.Writer.TryWrite(new Outgoing(FrameCodec.Bye(), 0, null));
+            await Task.Delay(50, timeout.Token);
+            await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "client-rehome", timeout.Token);
+        }
+        catch (Exception)
+        {
+            socket.Abort();
+        }
+    }
+
+    private bool HasPendingOn(int generation)
+    {
+        lock (_gate)
+        {
+            foreach (PendingSend pending in _pending.Values)
+            {
+                if (pending.Generation == generation)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     /// <summary>Queues one open-loop send; false when the client is not connected at its intended time.</summary>
     public bool TrySend(StreamKind stream, Guid conversation, long intended, long sequence)
     {
         Channel<Outgoing>? channel = _out;
-        if (!_welcomed || channel is null)
+        if (!_welcomed || _rehomeClosing || channel is null)
         {
             return false;
         }
@@ -183,7 +319,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         byte[] payload = FrameCodec.SendMessage(rid, conversation, Yanki.Core.Ids.UuidV7.Shared.Next(), BodyText.Next(), metadata);
         lock (_gate)
         {
-            _pending[rid] = new PendingSend(intended, stream, conversation);
+            _pending[rid] = new PendingSend(intended, stream, conversation, Endpoint, Volatile.Read(ref _generation));
         }
 
         return channel.Writer.TryWrite(new Outgoing(payload, intended, stream));
@@ -201,8 +337,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         }
     }
 
-    /// <summary>Drops sends that got no reply in 15 s (docs/protocol.md: the client times the request out).</summary>
-    public void ExpirePending(long now)
+    /// <summary>
+    /// Drops sends that got no reply in 15 s (docs/protocol.md: the client times the request out); with
+    /// <paramref name="all"/>, every send still unanswered (the end of the run).
+    /// </summary>
+    public void ExpirePending(long now, bool all = false)
     {
         long limit = (long)(RequestTimeout.TotalSeconds * Stopwatch.Frequency);
         List<PendingSend>? expired = null;
@@ -210,10 +349,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         {
             foreach ((Guid rid, PendingSend pending) in _pending)
             {
-                if (now - pending.Intended > limit)
+                if (all || now - pending.Intended > limit)
                 {
                     (expired ??= []).Add(pending);
                     _pending.Remove(rid);
+                    _sendFailures.Add((pending.Intended, now, pending.Endpoint, 1));
                 }
             }
         }
@@ -301,7 +441,14 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         IReadOnlyList<Uri> endpoints = context.Options.Endpoints;
         int next = first
             ? context.Options.SpreadEndpoints ? (int)(Ordinal % endpoints.Count) : Random.Shared.Next(endpoints.Count)
+            : _rehomeNext ? _home
             : (_endpoint + 1) % endpoints.Count;
+        _rehomeNext = false;
+        if (first)
+        {
+            Volatile.Write(ref _home, next);
+        }
+
         Volatile.Write(ref _endpoint, next);
         return endpoints[next];
     }
@@ -415,8 +562,10 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 record = _current!;
             }
 
+            Interlocked.Increment(ref _generation);
             _out = channel;
             _welcomed = true;
+            _rehoming = false;
             long kill = Interlocked.Exchange(ref _kill, 0);
             if (kill != 0)
             {
@@ -446,14 +595,16 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             await Quietly(ping);
 
             kind = cancellationToken.IsCancellationRequested || context.Stopping.IsCancellationRequested ? CloseKind.Stopped
+                : _rehomeClosing ? CloseKind.Rehome
                 : _unauthenticated ? CloseKind.Unauthenticated
                 : _evicted ? CloseKind.Evicted
                 : _serverReconnectDelayMs >= 0 ? CloseKind.Draining
                 : CloseKind.Uncontrolled;
             record.Closed(closedAt, (int)kind);
-            if (kind == CloseKind.Uncontrolled)
+            if (kind is CloseKind.Uncontrolled or CloseKind.Rehome)
             {
-                Interlocked.Increment(ref metrics.UncontrolledCloses);
+                // A rehoming client counts like a reconnecting one (§1.3 item 4): resume set, /sync, fills.
+                Interlocked.Increment(ref kind == CloseKind.Rehome ? ref metrics.Rehomes : ref metrics.UncontrolledCloses);
                 Interlocked.CompareExchange(ref _kill, closedAt, 0);
                 lock (_gate)
                 {
@@ -576,6 +727,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         if (!result.Ok)
         {
             // Counted here, or the 15 s criterion would be judged on the clients that succeeded only.
+            lock (_gate)
+            {
+                _syncFailures.Add((synced, (int)result.Status, kill != 0 ? 0 : 1));
+            }
+
             Interlocked.Increment(ref context.Metrics.RecoverySyncFailures);
             context.Metrics.CountError((kill != 0 ? "reconnectSync:" : "resyncSync:") + ((int)result.Status).ToString(CultureInfo.InvariantCulture));
             return;
@@ -921,6 +1077,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             if (serverDuplicate)
             {
                 Interlocked.Increment(ref metrics.WsDuplicates[path]);
+                metrics.WireDuplicates.Add(path, now);
             }
 
             return;
@@ -1011,6 +1168,14 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             lock (_gate)
             {
                 found = _pending.Remove(rid, out pending);
+            }
+
+            if (found)
+            {
+                lock (_gate)
+                {
+                    _sendFailures.Add((pending.Intended, Stopwatch.GetTimestamp(), pending.Endpoint, code == "ERROR_CODE_RATE_LIMITED" ? 2 : 0));
+                }
             }
 
             if (found && metrics.InSteady(pending.Intended))
@@ -1162,7 +1327,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         public void Recovered(long at) => Interlocked.CompareExchange(ref _recovered, at, 0);
     }
 
-    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation);
+    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation);
 
     private readonly record struct Outgoing(byte[] Payload, long Intended, StreamKind? Stream);
 
@@ -1175,5 +1340,8 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         Draining,
         Evicted,
         Unauthenticated,
+
+        /// <summary>Closed gracefully by a rehome (the chaos driver); reconnects to the home endpoint at once.</summary>
+        Rehome,
     }
 }

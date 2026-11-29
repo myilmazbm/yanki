@@ -45,10 +45,17 @@ internal sealed class RunMetrics
         StartedUtc = DateTime.UtcNow;
         StartedTicks = Stopwatch.GetTimestamp();
         Timeline = new ArrivalTimeline(StartedTicks, span ?? TimeSpan.FromHours(1));
+        WireDuplicates = new ArrivalTimeline(StartedTicks, span ?? TimeSpan.FromHours(1));
     }
 
     /// <summary>First arrivals by path per 100 ms since the start (events file: liveness outside the kill windows).</summary>
     public ArrivalTimeline Timeline { get; }
+
+    /// <summary>
+    /// The <see cref="WsDuplicates"/> (wire duplicates: the server sent a seq twice) by path per 100 ms since the
+    /// start, by arrival time (events file: the chaos verdict counts them per kill and rehome interval).
+    /// </summary>
+    public ArrivalTimeline WireDuplicates { get; }
 
     public string RunId { get; }
 
@@ -94,6 +101,12 @@ internal sealed class RunMetrics
     public long AuthFailures;
     public long Evicted;
     public long UncontrolledCloses;
+
+    /// <summary>Graceful closes of a rehome (chaos driver).</summary>
+    public long Rehomes;
+
+    /// <summary>The last rehome request of the control file this process applied (status file); 0 before any.</summary>
+    public int RehomeSeq;
     public long ServerReconnects;
     public long HttpFillRequests;
     public long HttpFillErrors;

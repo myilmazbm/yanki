@@ -104,6 +104,9 @@ internal sealed record LoadOptions
     /// <summary>Live status file rewritten every half second (<c>yanki-wsload-status/1</c>, chaos driver).</summary>
     public string? StatusPath { get; init; }
 
+    /// <summary>Control file the chaos driver writes (<c>yanki-wsload-control/1</c>: rehome requests), read every 250 ms.</summary>
+    public string? ControlPath { get; init; }
+
     public bool Insecure { get; init; }
 
     public string RunId { get; init; } = Yanki.Core.Ids.UuidV7.Shared.Next().ToString("N")[..12];
@@ -156,6 +159,7 @@ internal sealed record LoadOptions
           --report <file.json>  --ledger <file.json> (for 'yanki-seed audit')  --run-id <id>  --insecure
           --events <file.json>  per-connection events and the arrival timeline (chaos driver)
           --status <file.json>  live status, rewritten every 500 ms (chaos driver)
+          --control <file.json> rehome requests of the chaos driver, read every 250 ms
 
         Exit codes: 0 valid and every check passed, 1 a check failed, 3 the run is invalid, 2 usage, 130 interrupted.
         Durations accept ms, s, m or h suffixes.
@@ -296,6 +300,7 @@ internal sealed record LoadOptions
             LedgerPath = Get("--ledger"),
             EventsPath = Get("--events"),
             StatusPath = Get("--status"),
+            ControlPath = Get("--control"),
             Insecure = flags.Contains("--insecure"),
             AllowResync = flags.Contains("--allow-resync"),
             Thresholds = thresholds,

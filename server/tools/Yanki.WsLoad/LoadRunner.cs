@@ -85,6 +85,7 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
         Task wave = options.ReconnectAt is { } at
             ? WaveAsync(steadyStart + (long)(at.TotalSeconds * freq), cancellationToken)
             : Task.CompletedTask;
+        Task control = options.ControlPath is { } controlPath ? ControlAsync(controlPath, background.Token) : Task.CompletedTask;
 
         var schedule = new TrafficSchedule(options, context, _clients, trafficStart, steadyEnd);
         _phase = "traffic";
@@ -105,6 +106,7 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
         await Task.WhenAll(workers.Select(w => w.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None).ContinueWith(static _ => { }, TaskScheduler.Default)));
         await Quiet(sampler);
         await Quiet(sweeper);
+        await Quiet(control);
         _phase = "done";
         await statusStop.CancelAsync();
         await Quiet(status);
@@ -161,7 +163,7 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
         long now = Stopwatch.GetTimestamp();
         foreach (VirtualClient client in _clients)
         {
-            client.ExpirePending(now < deadline ? now : long.MaxValue);
+            client.ExpirePending(now, all: now >= deadline);
         }
     }
 
@@ -178,6 +180,35 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
                     _ = client.FillOldHolesAsync(now, cancellationToken);
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Reads the chaos driver's control file (<c>yanki-wsload-control/1</c>) every 250 ms. A new <c>rehome</c> number
+    /// spreads a rehome of every client connected away from its first endpoint uniformly over <c>spreadMs</c>
+    /// (docs/load-tools.md, "yuvaya dönüş"); the status file reports the number once applied.
+    /// </summary>
+    private async Task ControlAsync(string path, CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        while (await timer.WaitForNextTickAsync(cancellationToken))
+        {
+            if (RunEvents.ReadControl(path) is not { } request || request.Rehome <= Volatile.Read(ref _metrics.RehomeSeq))
+            {
+                continue;
+            }
+
+            int scheduled = 0;
+            foreach (VirtualClient client in _clients)
+            {
+                if (client.ScheduleRehome(TimeSpan.FromMilliseconds(Random.Shared.NextDouble() * request.SpreadMs)))
+                {
+                    scheduled++;
+                }
+            }
+
+            Volatile.Write(ref _metrics.RehomeSeq, request.Rehome);
+            await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"rehome {request.Rehome}: {scheduled} clients over {request.SpreadMs / 1000.0:F1} s"));
         }
     }
 
