@@ -44,7 +44,10 @@ export interface IdbStorageOptions {
   durability?: IdbDurability;
 }
 
-/** Schema version 1. A new version is a new `db.version(n)` line with its upgrade, never an edit. */
+/**
+ * Schema version 1. A new version is a new `db.version(n)` line with its upgrade, never an edit,
+ * and raises {@link SCHEMA_VERSION}.
+ */
 const SCHEMA_V1 = {
   kv: 'key',
   conversations: 'id',
@@ -54,6 +57,9 @@ const SCHEMA_V1 = {
   messages: 'id, &[conversationId+seqKey]',
   outbox: 'clientMsgId, order',
 } as const;
+
+/** The newest schema this code declares; Dexie stores it as native version `SCHEMA_VERSION * 10`. */
+const SCHEMA_VERSION = 1;
 
 const SEQ_INDEX = '[conversationId+seqKey]';
 
@@ -137,7 +143,7 @@ export class IdbStorage implements Storage {
         ? { chromeTransactionDurability: options.durability }
         : {}),
     });
-    this.db.version(1).stores(SCHEMA_V1);
+    this.db.version(SCHEMA_VERSION).stores(SCHEMA_V1);
     this.kvTable = this.db.table('kv');
     this.conversations = this.db.table('conversations');
     this.messages = this.db.table('messages');
@@ -157,7 +163,15 @@ export class IdbStorage implements Storage {
   };
 
   async open(): Promise<void> {
-    if (!this.db.isOpen()) await this.db.open();
+    if (this.db.isOpen()) return;
+    await this.db.open();
+    // Dexie 4 opens a database that a newer schema already upgraded at the installed version,
+    // without an error. This code would then read new-shape rows with the v1 converters and
+    // write v1-shape rows into the new schema, so it refuses instead (a rolled-back client).
+    if (this.db.backendDB().version > SCHEMA_VERSION * 10) {
+      this.db.close();
+      throw new Error('storage open rejected: the local schema is newer than this client');
+    }
   }
 
   close(): Promise<void> {

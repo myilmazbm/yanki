@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { Dexie } from 'dexie';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import type { Storage } from '@yanki/core';
 import {
@@ -48,5 +49,17 @@ describe('IdbStorage transaction traps', () => {
     expect((await storage.getConversation('c1'))?.seqWatermark).toBe(1n);
     expect(await storage.getMessages(['m1'])).toEqual([undefined]);
     await storage.close();
+  });
+
+  // Dexie 4 would silently open the newer database; only the adapter's own check refuses it.
+  it('refuses a database that a newer schema version already upgraded', async () => {
+    const indexedDB = new IDBFactory();
+    const newer = new Dexie('yanki-test', { indexedDB, IDBKeyRange });
+    newer.version(2).stores({ kv: 'key', conversations: 'id', messages: 'id', outbox: 'id' });
+    await newer.open();
+    newer.close();
+    const storage = storageOn(indexedDB);
+    await expect(storage.open()).rejects.toThrow(/newer than this client/);
+    await expect(storage.listConversations()).rejects.toThrow();
   });
 });
