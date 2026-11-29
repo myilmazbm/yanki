@@ -212,44 +212,24 @@ eşleyiciler, `unordered` ve `messages` adımları, `barrier`, `drop`, `http` ve
 sunucu eylemleri. `RealtimeFlowHost` yalnız gerçek zamanlı modülle v1 akışlarını koşar.
 `ServerFlowHostBuilder` `yanki.exe`'nin gerçek kompozisyon kökünü, açılışta göç edilen bir veritabanı,
 akışın sınırları ve duraklatma noktalarıyla kurar; tohumu bir `IFlowSeeder` yazar, her aktöre gerçek bir
-oturum açılır. M2 akışlarının SQL'li host'ta koşması `m2-integration`'dadır. `userSendPerSecond`
-düğmesi seçeneğin alt sınırına (0,01/sn) yükseltilir: akışlar küçük değeri yalnız "akış boyunca dolmaz"
-anlamında kullanır.
+oturum açılır. M2 akışlarının hepsi dosyalar değişmeden bu host'ta, LocalDB'ye karşı koşar
+(`M2FlowTests`; tohumu M2 şemasına `SqlFlowSeeder` yazar, her akış taze kullanıcılarla). Fixture düğmeleri seçeneklere
+olduğu gibi uygulanır (`rate_limited` akışının `userSendPerSecond` değeri seçeneğin alt sınırı 0,01/sn'dir).
 
 ## Yük aracı: `yanki-wsload`
 
-```bash
-cd server
-dotnet build tools/Yanki.WsLoad/Yanki.WsLoad.csproj -c Release
-
-dotnet tools/Yanki.WsLoad/bin/Release/net10.0/yanki-wsload.dll \
-  --url wss://yanki.local/ws \
-  --connections 1000 --ramp 100/s --duration 30s \
-  --token "dev:u{i}" --ping-interval 1s [--insecure] [--target-pid <sunucu-pid>]
-```
-
-- `--token` içindeki `{i}` bağlantı sırası ile değiştirilir. Bu **önemlidir**: `{i}` içermeyen bir
-  jetonla 1000 bağlantı açarsanız hepsi tek kullanıcıya düşer ve `MaxConnectionsPerUser` en
-  eskileri tahliye eder. Araç bu durumda uyarır.
-- `--ping-interval` gerçek istemcilerden hızlıdır (varsayılan 1 sn), amacı kullanılabilir bir RTT
-  dağılımı toplamaktır. Boşta bellek ölçmek için uzun bir değer verin (örn. `300s`).
-- `--target-pid` verilirse aracın kendi RSS'inin yanında sunucu sürecinin çalışma kümesi de
-  örneklenir; rapor ilk bağlantıdan **önceki** taban değeri çıkararak bağlantı başına bellek verir.
-- Çıkış kodu: bağlantı başarısı %99'un altındaysa 1.
-- Kapanış her zaman `Bye` + kapatma el sıkışmasıyladır.
+Yük üreteci v1 (`server/tools/Yanki.WsLoad`) ve tohumlama aracı `yanki-seed` `docs/load-tools.md`'de anlatılır: tohumlanmış
+kullanıcılar ve gerçek oturumlar, uç listesi (`--endpoints`; `--url` tek uçlu takma ad olarak kalır), boşta tutma, sohbet,
+büyük kanala fan-out, yeniden bağlanma dalgası ve HTTP kipi, açık döngü, yoluna göre teslim sayan seq denetimi, JSON rapor ve
+eşik denetimleri. M0'ın `--connections`, `--token "dev:u{i}"`, `--ping-interval` ve `--target-pid` seçenekleri v1'de yoktur;
+aşağıdaki M0 ölçümleri o sürümle alınmıştır ve v1 ile birebir yeniden üretilmez.
 
 ### Ölçülen değerler (M0, geliştirme makinesi, Windows 11, loopback)
 
 Bu sayılar depoya **commit'lenmemiş** bir tezgâh ana hattı (`RealtimeBench`: yalnız `Yanki.Realtime` +
-Kestrel, Release) karşısında ölçüldü; depodan birebir yeniden üretilemez. Yeniden ölçmek için
-`yanki.exe`'yi `Development` ortamında (geliştirme jetonları açık) başlatıp `yanki-wsload`'ı ona
-yöneltin, örneğin:
-
-```bash
-cd server
-dotnet run --project src/Yanki.Server -c Release -- serve --environment Development --urls https://localhost:18444
-dotnet tools/Yanki.WsLoad/bin/Release/net10.0/yanki-wsload.dll --url wss://localhost:18444/ws   --connections 1000 --ramp 100/s --duration 30s --token "dev:u{i}" --insecure --target-pid <yanki-pid>
-```
+Kestrel, Release) karşısında, M0'ın `yanki-wsload` v0'ıyla (geliştirme jetonları, yalnız el sıkışma ve ping) ölçüldü; depodan
+birebir yeniden üretilemez. Bugün boşta bağlantı belleği `yanki-wsload` v1'in boşta tutma kipiyle, tohumlanmış bir
+veritabanına karşı ölçülür (`docs/load-tools.md`).
 
 Tezgâh sonuçları:
 

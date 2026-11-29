@@ -1,9 +1,12 @@
 # Yankı mimarisi
 
-> **Durum (2026-11-24):** Bu belge **hedef v1 mimarisini** anlatır; çoğu bölüm henüz kodda yoktur. M0'da
-> gerçekten çalışan: `yanki.exe` host'u ve CLI (`serve`, `migrate`, `doctor`, `config validate`, `version`),
-> `/healthz`, `/readyz`, `/api/v1/ping`, SQL şeması v0 (`yanki migrate`), `/ws` el sıkışması (`Hello`/`Welcome`,
-> `Ping`/`Pong`, drain, bağlantı bütçesi), MSI ve kurulum betikleri. Mesh, arama, dosyalar, medya, push, kimlik ve
+> **Durum (2026-11-29):** Bu belge **hedef v1 mimarisini** anlatır; bölümlerin bir kısmı henüz kodda yoktur. Bugün
+> çalışan: `yanki.exe` host'u ve CLI (`serve`, `migrate`, `doctor`, `config validate`, `version`, yönetim komutları),
+> `/healthz`, `/readyz`, `/api/v1/ping`, MSI ve kurulum betikleri (M0); kimlik, oturumlar ve AD eşitlemesi (M1,
+> `docs/identity.md`); gerçek zamanlı çekirdek (M2): gönderim, ack ve idempotency, düğüm içi teslim, resume ve
+> oynatma, okundu, typing ve presence, sohbet HTTP API'si (`docs/chat-api.md`), rol kapılama, düğümler arası gRPC
+> mesh (`docs/cluster.md`), istemci çekirdeği ve IndexedDB deposu (`docs/client-core.md`), yük ve tohumlama araçları
+> (`docs/load-tools.md`). M2'nin ölçüm ve kaos koşuları `m2-e2e`'dedir. Arama, dosyalar, medya, push, federasyon ve
 > yönetim paneli `docs/plan-v1.md` §9 kilometre taşlarıyla gelir. Çelişki olursa **`docs/plan-v1.md` esastır**.
 
 Kurumsal, tamamen on-prem, Teams/Skype for Business tarzı iletişim platformu: mesajlaşma,
@@ -95,35 +98,43 @@ Rol yalnızca hangi hosted service'lerin başlatıldığını belirler; kod taba
 müşteri tek sunucuda `--role all` ile başlar, büyüdüğünde aynı binary'yi farklı rollerle
 dağıtır. Yeni ürün yok, yeni yapılandırma biçimi yok.
 
-**M2'ye kadar roller bilgi amaçlıdır:** ayrıştırılır, doğrulanır ve raporlanır (`/api/v1/ping`, `yanki doctor`,
-`yanki config validate`) ama hiçbir şeyi kapılamaz; her düğüm bağlanmış tüm modülleri (bugün Data ve Realtime,
-`/ws` dahil) çalıştırır. Her modül geldiğinde kendi rol koşulunu ekler.
+**M2'den beri roller kapılar** (`docs/configuration.md` "Roller"): her modül hizmetlerini her düğümde kaydeder,
+arka plan işleri rolüne göre başlar, istemci uçları (`/ws`, kimlik, sohbet API'si) yalnız `api` düğümünde eşlenir,
+mesh yalnız `api` düğümünde ve yalnız mesh portunda sunulur. Rol kararı açılışta bir kez verilir. İstemci
+uçlarını açan bir düğüm, başlangıç doğrulamasında gerçek zamanlı yolun dikişlerini (sohbet komutları, teslim,
+veri yazıcıları ve okuyucuları, oturum kapatıcı) çözer; eksik bir kayıt ilk mesajda değil açılışta hata verir.
+Mesh portu açan bir düğümde tek düğümlük bellek içi bus ve gerçek zamanlı modülün kendi kimlik doğrulayıcısı
+reddedilir.
 
-`yanki doctor` her düğümde çalışır. Bugünkü yedi kontrol: `config` (seçenek bölümleri), `certificate`, `identity`
-(süreç hesabı), `log-directory`, `os`, `runtime` ve `sql` (erişim, `READ_COMMITTED_SNAPSHOT`, şema/göç durumu).
-AD, dosya payı, LiveKit ve mesh kontrolleri ilgili modüllerle gelir; disk, saat senkronu ve pay erişimi kurulum
-öncesinde `Test-YankiPrerequisites.ps1` ile denetlenir.
+`yanki doctor` her düğümde çalışır. Bugünkü kontroller: `config` (seçenek bölümleri), `certificate`, `identity`
+(süreç hesabı), `log-directory`, `os`, `runtime`, `sql` (erişim, `READ_COMMITTED_SNAPSHOT`, şema/göç durumu),
+`keyring`, `ad`, `oidc` (M1), `mesh` (mesh portu ve sertifikası), `mesh-peers` (canlı peer'lere erişim) ve `clock`
+(SQL Server saatine göre kayma) (M2). Dosya payı ve LiveKit kontrolleri ilgili modüllerle gelir; disk, saat senkronu
+ve pay erişimi kurulum öncesinde `Test-YankiPrerequisites.ps1` ile denetlenir.
 
 ## 3. Küme: gRPC full-mesh bus
 
-Her `api` düğümü diğer her `api` düğümüne 9443 üzerinden kalıcı, çift yönlü bir gRPC akışı
-açar (`api/proto/yanki/cluster/v1/mesh.proto`). N düğüm için N·(N−1)/2 bağlantı; 6 düğümde
-15 bağlantı. Bu ölçekte broker'a gerek yoktur.
+Her `api` düğüm çifti arasında mesh portu (varsayılan 9443) üzerinden kalıcı, çift yönlü tek bir gRPC akışı vardır
+(`api/proto/yanki/cluster/v1/mesh.proto`); kimin arayacağı düğüm kimliklerinden belirlenir. N düğüm için
+N·(N−1)/2 bağlantı; 6 düğümde 15 bağlantı. Bu ölçekte broker'a gerek yoktur. Bağlantı karşılıklı TLS'tir (K4):
+peer, yerel yapılandırmadaki parmak izi ya da konu adı listesiyle tanınır, iki yön de aynı politikayla denetlenir;
+ayrıntı `docs/cluster.md`.
 
 Bus'ın taşıdığı tek şey **ipuçlarıdır**: "şu konuşmada `seq` şuraya ilerledi", "şu kullanıcı
 şu düğümde çevrimiçi", "şu oturumu boşalt". Bus'ın kaybettiği bir çerçeve veri kaybına yol
 açmaz:
 
 1. Yazan düğüm mesajı SQL'e yazar ve `(conversation_id, seq)` alır — **burada işlem biter**.
-2. Bus, mesajı diğer düğümlerdeki açık WebSocket'lere iter (hızlı yol).
-3. Bir düğüm ipucunu kaçırırsa, istemci `Ping`/yeniden bağlanma sırasında `since`
-   haritasıyla boşluğu fark eder ve sunucu eksik `seq` aralığını SQL'den doldurur;
-   dolduramazsa `ResyncRequired` gönderir ve istemci `GET /api/v1/sync` çağırır.
+2. Bus, olayı diğer düğümlere iter; her düğüm kendi açık WebSocket'lerine dağıtır (hızlı yol).
+3. Kaybı üç katman kapatır: alan düğümün konuşma başına sıralayıcısı `seq` deliğini SQL'den doldurur; bağlantı
+   kopması, çerçeve kaybı (`link_seq`, heartbeat) ya da ulaşılamayan peer, bir zaman penceresinin SQL'den
+   okunduğu sunucu tarafı yakalamayı tetikler; istemci yeniden bağlanırken `since` haritasıyla oynatma ister,
+   sunucu dolduramazsa `ResyncRequired` gönderir ve istemci `GET /api/v1/sync` ile uzlaşır.
 
 Yani bus **en iyi çaba**dır ve bilinçli olarak öyle tasarlanmıştır. Bir düğüm düşerse
 diğerleri bağlantıyı yeniden kurar. Düğüm keşfi SQL'deki `cluster_nodes` kaydıyla yapılır
 (`docs/plan-v1.md` §3.2): her düğüm periyodik heartbeat yazar, canlı eşleri oradan okur; yapılandırmada
-statik bir eş listesi yoktur. Mesh M2'de gelir; bugün tablo ve `IClusterNodeRegistry` vardır, çağıran kod yoktur.
+statik bir eş listesi yoktur; keşif yalnız adrestir, kimlik sertifikadır.
 
 ## 4. Gerçek zamanlı protokol (özet)
 
@@ -148,7 +159,7 @@ belirleyen kararlar özetlenir.
 - **Sıralamanın tek kaynağı**: her konuşmanın kendi `seq` sayacı vardır ve mesajlar
   `(conversation_id, seq)` ile benzersizdir. Global bir sayaç yoktur — konuşma başına sayaç,
   fan-out ve resync'i düğümden bağımsız kılar.
-- Tablolar ve indeksler: `docs/data-model.md` (şema v0'ın tek açıklaması). Okundu durumu ayrı bir tabloda değil,
+- Tablolar ve indeksler: `docs/data-model.md` (şemanın tek açıklaması). Okundu durumu ayrı bir tabloda değil,
   `conversation_members.last_read_seq` içindedir.
 - **`jobs`**: kuyruk ürünü yerine SQL tablosu. `worker` rolü satırları `UPDATE … OUTPUT` ile
   kilitleyip işler; yeniden deneme sayacı ve görünürlük zaman damgası satırdadır. İş türleri:

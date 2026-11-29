@@ -255,7 +255,7 @@ Bağlantı dizesinde yazılı olmayan üç anahtarı host doldurur; dizede yazı
 
 | Anahtar | Host varsayılanı | Neden |
 |---|---|---|
-| `Max Pool Size` | `400` (SqlClient'ınki 100) | Yeniden bağlanma dalgasında düğümün eşzamanlı SQL kullanıcıları: Hello sınırı (`Yanki:Realtime:HelloMaxConcurrent`, 256) + oynatma okuma sınırı (`ReplayMaxConcurrentReads`, 32) + gönderim, HTTP ve arka plan payı. Geçici değerdir; `m2-integration` yeniden bağlanma dalgası ölçümünden türetilen değerle değiştirir. Boşta bir bağlantı sunucuda bir oturum tutar, iş parçacığı tutmaz. |
+| `Max Pool Size` | `400` (SqlClient'ınki 100) | Yeniden bağlanma dalgasında düğümün eşzamanlı SQL kullanıcıları: Hello sınırı (`Yanki:Realtime:HelloMaxConcurrent`, 256) + oynatma okuma sınırı (`ReplayMaxConcurrentReads`, 32) + gönderim, HTTP ve arka plan payı. Yeniden bağlanma dalgası ölçümü (`docs/realtime.md`) oynatma payını doğruladı (en çok `ReplayMaxConcurrentReads` bağlantı); Hello'nun oturum araması o ölçümde yoktu, bu pay laboratuvar koşusuna (`m2-e2e`) kadar üst sınırdır. Boşta bir bağlantı sunucuda bir oturum tutar, iş parçacığı tutmaz. |
 | `Connect Timeout` | yalnız mesh düğümünde `4` sn (SqlClient'ınki 15) | SqlClient'ta havuzdan bağlantı bekleme süresini de sınırlar; yakalama payı buna dayanır (yukarıdaki kural). Tek düğüm yakalama yapmaz, 15 sn kalır. |
 | `Connect Retry Count` | yalnız mesh düğümünde `0` (SqlClient'ınki 1, `Connect Retry Interval` 10 sn ile) | Boşta kopmuş bir bağlantının yeniden kurulması bir yazmaya `Connect Retry Interval` + `Connect Timeout` ekler; mesh düğümünde varsayılan olarak kapalıdır. Dizede yazılıysa korunur ve açılış doğrulaması onu yakalama penceresine katar. Tek düğüm SqlClient'ınkini kullanır. |
 

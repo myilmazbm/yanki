@@ -12,9 +12,10 @@ namespace Yanki.Server.Hosting;
 /// <para><c>Max Pool Size</c> = <see cref="DefaultMaxPoolSize"/> on every node (SqlClient's own default is
 /// 100). The size covers the node's concurrent SQL users at a reconnect wave (plan T8): the Hello limit
 /// (<c>Yanki:Realtime:HelloMaxConcurrent</c>, 256) plus the replay read limit
-/// (<c>ReplayMaxConcurrentReads</c>, 32) plus room for sends, HTTP and background work. It is a provisional
-/// value: m2-integration replaces it with one derived from the reconnect-wave measurement of
-/// m2-hub-inbound. An idle pooled connection costs the server a session, not a worker.</para>
+/// (<c>ReplayMaxConcurrentReads</c>, 32) plus room for sends, HTTP and background work. The reconnect-wave
+/// measurement (docs/realtime.md) confirmed the replay part: its peak SQL connections equal the replay read
+/// limit. It did not simulate the Hello's session lookup, so the Hello part stays a bound until the lab run
+/// (m2-e2e) measures it. An idle pooled connection costs the server a session, not a worker.</para>
 /// <para><c>Connect Timeout</c> = <see cref="MeshConnectTimeoutSeconds"/> and <c>Connect Retry Count</c> = 0 on a
 /// mesh node only. In SqlClient the connect timeout also bounds the wait for a free pooled connection, and the idle
 /// connection resiliency (SqlClient's default: one retry after <c>Connect Retry Interval</c>, 10 s) would add a

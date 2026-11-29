@@ -56,7 +56,8 @@ fail-closed ve dev doğrulayıcısı kullanılmaz (`HostCompositionTests`).
 
 ## Oturum sonu yoklaması (K4, `SessionEndPoller`)
 
-Her düğüm `EndPollIntervalMs` (250 ms; 50–500) aralıkla **tek ifade, tek gidiş-dönüş** çalıştırır:
+Her `api` düğümü (M2'den beri rol kapılı; istemci uçları ve doğrulayıcı yalnız orada çalışır) `EndPollIntervalMs` (250 ms;
+50–500) aralıkla **tek ifade, tek gidiş-dönüş** çalıştırır:
 
 ```sql
 -- IX_sessions_revoked_at (filtreli) üzerinde aralık araması
@@ -141,7 +142,8 @@ kaydına bakar; kapatıcı kaydeder, tam bariyer, sonra indekse bakar. Çerçeve
 ## Süpürme
 
 `SessionSweeper` her `SweepIntervalMinutes` (60) dakikada, `EndedSessionRetentionDays` (7) günden önce süresi dolmuş veya
-iptal edilmiş oturumları 1000'lik gruplarla siler (süre ve iptal indeksleri). İdempotenttir; her düğüm çalıştırabilir.
+iptal edilmiş oturumları 1000'lik gruplarla siler (süre ve iptal indeksleri). M2'den beri yalnız `worker` rolündeki düğümde
+başlar (`docs/configuration.md` "Roller"); idempotenttir, birden çok `worker` aynı anda çalıştırabilir.
 
 ## Yapılandırma (`Yanki:Identity:Sessions`)
 

@@ -197,5 +197,13 @@ süren bölünme (üç düğüm), yavaş peer, `NodeBye` ile ayrılma ↔ süre�
 listesinde olmayan peer. Her birinde her düğüm öbürlerinin yazdığı her mesajı almıştır; pencerelerin alt sınırları
 filigrana ya da önceki koşuya bağlıdır ve kesinti süresiyle büyümez.
 
+Gerçek bileşenlerle (`server/tests/Yanki.IntegrationTests/Integration/`): `MultiNodeSeamTests` üç üretim kompozisyon
+kökünü (her modül gerçek, ortak LocalDB) mesh ile bağlar: bir mesaj düğümler arasında canlı geçer, üçüncü bir düğümde
+çıkarılan üye başka bir düğümde hiçbir şey almaz, üç düğüme dağılmış 100 eşzamanlı gönderen boşluksuz bir `seq` bırakır ve
+her düğüm onu sırayla teslim eder; aranan peer'i sabitlemeyen arayan bağlantıyı reddeder (mesaj yalnız ulaşılamayan peer
+yakalamasıyla gelir). `TwoProcessSmokeTests` iki gerçek `yanki.exe` sürecini PFX dosyalarıyla (sertifika deposu yok)
+bağlar, birini öldürür; hayatta kalan hizmet vermeyi sürdürür ve ölenin istemcisi `since` ile ona bağlanıp kaçırdığını
+oynatmayla alır.
+
 Ölçüm (`MeshPublishMeasurement`, yalnız `YANKI_MESH_MEASURE=1` ile koşar): iki bağlı peer'e `Publish`'in çağıran
 iş parçacığındaki maliyeti ve geri döngü üzerinden karşılıklı TLS ile peer alıcısına kadar geçen süre.
