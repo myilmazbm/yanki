@@ -33,6 +33,7 @@ internal sealed class InboundHarness : IDisposable
             .AddSingleton<IDeliveryReader>(Reader)
             .AddSingleton<IAuthz>(Authz)
             .AddSingleton<IPresenceDirectory>(Presence)
+            .AddSingleton<IReplayPausePoints>(new PausePoints(this))
             .BuildServiceProvider();
         Handler = new InboundFrameHandler(
             Microsoft.Extensions.Options.Options.Create(Options),
@@ -63,6 +64,9 @@ internal sealed class InboundHarness : IDisposable
 
     public InboundFrameHandler Handler { get; }
 
+    /// <summary>Runs where a replay can be held (<see cref="IReplayPause.BeforeFirstReadAsync"/>); null runs straight through.</summary>
+    public Func<IRealtimeConnection, Func<ValueTask>?>? BeforeFirstReplayRead { get; set; }
+
     /// <summary>Connects, answers the Hello and returns the connection (Welcome is its first frame).</summary>
     public async Task<FakeConnection> ConnectAsync(Guid userId, Hello? hello = null)
     {
@@ -83,6 +87,19 @@ internal sealed class InboundHarness : IDisposable
         Handler.Dispose();
         _services.Dispose();
         _meters.Dispose();
+    }
+
+    private sealed class PausePoints(InboundHarness harness) : IReplayPausePoints
+    {
+        public IReplayPause? OnReplayStarting(IRealtimeConnection connection) =>
+            harness.BeforeFirstReplayRead?.Invoke(connection) is { } before ? new Pause(before) : null;
+
+        private sealed class Pause(Func<ValueTask> before) : IReplayPause
+        {
+            public ValueTask BeforeFirstReadAsync(CancellationToken cancellationToken) => before();
+
+            public ValueTask AfterFirstBoundsAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+        }
     }
 
     private sealed class FakeNode : INodeInfo
