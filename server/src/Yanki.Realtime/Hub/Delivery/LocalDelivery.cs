@@ -67,6 +67,9 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
 
     internal RealtimeOptions Options { get; }
 
+    /// <summary>The bus (the catch-up runner reports its run starts to it).</summary>
+    internal IClusterBus Bus => _bus;
+
     internal IConversationMembership Membership { get; }
 
     internal LocalTargets Targets { get; }

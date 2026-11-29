@@ -658,8 +658,8 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   ve aynı enkarnasyonun yeniden kurulan bağlantılarında sürer; efemer çerçeveler numara tüketmez. Numara yalnız bağlantı **açıkken**
   kuyruğa konan çerçeveye verilir: bağlantı kapalıyken o peer için hiçbir şey kuyruğa konmaz ve numaralanmaz, bağlantı düşünce
   kuyruğunda kalan çerçeveler atılır (yeniden kurulmada tekrar gönderilmez). Boşluk, kontrolsüz kopma, yeniden kurulma ve
-  "`cluster_nodes`'ta canlı ama erişilemeyen peer" sunucu tarafı yakalamayı (T3 i) tetikler. `NodeBye` ile biten bağlantı
-  tetiklemez. Kontrolsüz kopmadan sonra yeniden kurulma, `NodeHello.lastLinkSeq` ne olursa olsun **her zaman** yakalamayı
+  "`cluster_nodes`'ta canlı ama erişilemeyen peer" sunucu tarafı yakalamayı (T3 i) tetikler. `NodeBye`'dan sonra temiz
+  biten bağlantı tetiklemez (`NodeBye`'dan sonra sıfırlanan bağlantı kontrolsüz kopmadır). Kontrolsüz kopmadan sonra yeniden kurulma, `NodeHello.lastLinkSeq` ne olursa olsun **her zaman** yakalamayı
   tetikler; `lastLinkSeq` yalnız tanı içindir (loglanır), kayıp kararı ona dayanmaz.
 - **Bir enkarnasyonla ilk bağlantı da yakalamayı tetikler** (peer'in yeni enkarnasyonu ya da alıcının kendisi yeniden
   başlamış olsun): bağlantı kapalıyken peer için hiçbir şey kuyruğa konmadığından, peer'in istemcilere hizmete başlamasıyla
@@ -707,11 +707,16 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   da payı veritabanı ayarlarına karşı denetler.
 - **Pencerenin üst sınırı yoktur**: okuma sona kadar gider (okuma sırasında commit edilmiş en yeni mesaja kadar).
 - **Periyodik yakalama** (`cluster_nodes`'ta canlı ama erişilemeyen peer, T3 i): her koşu, bir önceki koşunun üst sınırı eksi
-  paydan başlar. Bir koşunun üst sınırı, alıcının o koşuyu tetiklediği andır (alıcının saati; okuma o andan sonra başlar ve sona
+  paydan başlar. Bir koşunun üst sınırı, alıcının o koşuyu okumaya başladığı andır (alıcının saati; okuma o andan sonra başlar ve sona
   kadar gider). İlk periyodik koşunun "önceki koşusu", bağlantının kopmasıyla tetiklenen koşudur; peer'e hiç ulaşılamadıysa
   ilk koşu, alıcının ona ilk kez ulaşmayı denediği an eksi paydan başlar.
 - Peer başına gönderim kuyruğu sınırlıdır: yavaş peer göndereni bekletmez; kuyruk taşarsa bağlantı düşürülür (T3 i işler). Efemer
   çerçeveler dolulukta önce düşer.
+- `Heartbeat` gönderenin o bağlantıda o ana kadar verdiği son `link_seq`'i de taşır; alan, aldığı son `link_seq`'ten büyük
+  bir değer görürse bunu `link_seq` boşluğu sayar (ardından trafik gelmese de kayıp bir çerçeve bir Heartbeat aralığında
+  görülür). Kabul eden taraf bağlantı olayını (`Established`/`Restored`) arayanın bu bağlantıdaki ilk çerçevesi gelene kadar
+  bekletir: arayan bağlantısını kabul edenin `NodeHello`'sundan sonra açar, kurulma anında yayınlanan bir olay böylece ya
+  bağlantıdan ya o olayın yakalamasından gelir (`docs/cluster.md` "El sıkışma").
 - `Heartbeat` (yukarıdaki filigran) ve `HeartbeatAck` saat kaymasını da ölçer. `Heartbeat.ts` kuyruğa konma anı olduğundan
   kuyrukta bekleme gidiş-dönüş süresine girer; kayma tahmininin hatası gidiş-dönüşün yarısıyla sınırlıdır. Ölçülen kayma izin verilen kaymayı aşarsa alıcının saatine dayanan
   sınırlarda (bağlantı kuruluş anı, alıcının süreç başlangıcı, periyodik koşu) kullanılan pay ölçülen kayma kadar büyütülür ve

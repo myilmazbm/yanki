@@ -62,7 +62,17 @@ bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır.
 - Enkarnasyon, `MeshNode` kurulurken süreç başına tek monoton kaynaktan (`UuidV7.Shared`) alınır; süreç ondan sonra
   ürettiği her kimlikten öncedir.
 - Bağlantı ancak iki `NodeHello` değişildikten sonra açılır. Kabul eden taraf kendi `NodeHello`'sunu kuyruğun ilk
-  çerçevesi olarak koyar. Her `NodeHello` değişiminin ardından presence anlık görüntüsü numaralı ilk çerçevedir.
+  çerçevesi olarak, bağlantısını açtığı adımda koyar. Her `NodeHello` değişiminin ardından presence anlık görüntüsü numaralı
+  ilk çerçevedir.
+- **Kurulma anında yayınlanan olay** (iki yön). Bir düğüm bağlantısı kapalıyken peer için hiçbir şey kuyruğa koymaz; o
+  sırada yayınladığını peer'in bağlantı olayının (`Established`/`Restored`) yakalaması getirir, bunun için yakalama okuması
+  yayından sonra olmalıdır. Arayan taraf olayını, kabul edenin `NodeHello`'sunu okuduktan sonra yükseltir: kabul eden
+  bağlantısını o `NodeHello`'yu kuyruğa koyduğu adımda açmıştır, öncesinde yayınladığı her şey commit edilmiştir, sonrası
+  bağlantıdadır. Kabul eden taraf ise olayını arayanın bu bağlantıdaki **ilk çerçevesi** gelene kadar bekletir (bağlantı o
+  çerçeveden önce biterse sonun olayından önce yükseltir): arayan kendi bağlantısını kabul edenin `NodeHello`'sunu okuduktan
+  sonra açar ve ilk çerçevesini (presence anlık görüntüsü) ancak ondan sonra gönderir; öncesinde yayınladığı her şey
+  commit edilmiştir, sonrası bağlantıdadır. Böylece hangi anda yayınlanmış olursa olsun her olay, sonraki bir trafiğe
+  dayanmadan peer'in sıralayıcısına ulaşır: bağlantıdan, ya da bağlantı olayının yakalamasından.
 - Alıcı, yeni bağlantıda beklenen `link_seq`'i peer'in `NodeHello.last_link_seq + 1`'i olarak alır. Bu yalnız o
   bağlantıdaki boşluğu görmek içindir; kayıp kararı ona dayanmaz (kopmadan sonraki yeniden kurulma her zaman yakalama
   tetikler).
@@ -79,8 +89,10 @@ bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır.
 - **Doluluk.** Efemer çerçeve, kuyruğun dörtte üçü doluyken düşer (kalıcılara yer kalır). Kalıcı çerçeve sığmazsa
   bağlantı düşürülür; yayıncı hiçbir zaman beklemez. Düşen bağlantı iki tarafta da kontrolsüz kopmadır ve yakalama
   tetikler. Heartbeat ve yanıtı kuyruk tamamen doluyken atlanır (filigran yalnız ilerlemez).
-- **Heartbeat.** `HeartbeatIntervalMs`'de bir, gönderenin kuyruğa koyma anındaki saatiyle. Alan, filigranı
-  ilerletir ve hemen `HeartbeatAck` ile yanıtlar. Ack'ten gidiş-dönüş ve kayma ölçülür
+- **Heartbeat.** `HeartbeatIntervalMs`'de bir, gönderenin kuyruğa koyma anındaki saatiyle ve o bağlantıda o ana kadar
+  verdiği son `link_seq` ile (numara ile kuyruğa koyma aynı kilit altında tek adımdır). Alan, aldığı son `link_seq`'ten
+  büyük bir değer görürse bunu boşluk sayar (aşağıda); böylece ardından hiçbir şey gelmeyen kayıp bir çerçeve de bir
+  Heartbeat aralığında görülür. Aksi halde filigranı ilerletir ve hemen `HeartbeatAck` ile yanıtlar. Ack'ten gidiş-dönüş ve kayma ölçülür
   (`kayma = peer_ts − (ts + şimdi)/2`); ölçülen mutlak kayma `MaxClockSkewMs`'yi aşarsa, bu düğümün saatine dayanan
   sınırlarda pay ölçülen kayma kadar büyür ve geçiş hata olarak loglanır.
 - **Zaman aşımı.** `LinkTimeoutMs` boyunca hiçbir çerçeve gelmeyen bağlantı kontrolsüz kopmuş sayılır (yarı açık akış,
@@ -110,6 +122,13 @@ büyüğü. Olay önce teslim edilir, filigran sonra ilerler; eşzamanlı hesapl
 asla kapsamış sayılmaz. Hiç ulaşılamamış bir peer için ilk periyodik koşu, bir bağlanma denemesi süresi
 (`ConnectTimeoutMs`) dolmadan yapılmaz; küme açılırken her peer için gereksiz bir okuma böyle önlenir. Bilinmeyen
 enkarnasyon için olaydaki `PeerIncarnation` boş dizgedir.
+
+Bir koşunun üst sınırı koşunun okumaya **başladığı** andır (yakalama koşucusu bunu mesh'e bildirir; koşu başlayana kadar
+olayın yükseldiği an geçerlidir). Sayfalar okunurken commit olup bir sayfa sınırının arkasında kalan satır ek bir okuma
+olmadan yine gelir: yayını commit'inden sonradır, ya bağlantıdan, ya `Restored` koşusundan (kopan bağlantının sınırından),
+ya da sonraki periyodik koşudan (önceki başlangıç eksi pay; satırın kimlik zamanı bunun üstündedir).
+
+Bir düğümün saatinin bir kimliği üretmesiyle onu yayınlaması arasında ileri adım atması payla karşılanır.
 
 Pencerenin genişliği kesintinin süresiyle büyümez: periyodik koşuların her biri yalnız son aralık artı payı okur.
 `Restored`, protokolün istediği gibi kopan bağlantının sınırından okur; uzun bir bölünmeden sonra bu tek okuma bölünme

@@ -139,7 +139,7 @@ public sealed class ClusterOptions
 
     /// <summary>
     /// Period of the catch-up that runs while a peer is alive in <c>cluster_nodes</c> but its link is down.
-    /// Each run reads from the previous run's upper bound (this node's time when that run was raised; the
+    /// Each run reads from the previous run's upper bound (this node's time when that run started reading; the
     /// run itself reads to the end) minus <see cref="CatchUpMarginMs"/>.
     /// </summary>
     [Range(500, 600_000)]

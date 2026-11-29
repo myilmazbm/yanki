@@ -203,6 +203,10 @@ internal sealed class RecordingBus : IClusterBus
 
     public void Publish(ClusterEvent clusterEvent) => Published.Enqueue(clusterEvent);
 
+    public void CatchUpRunStarted(ClusterLinkEvent linkEvent, DateTime startedUtc)
+    {
+    }
+
     public void PublishPresence(IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds) =>
         Presence.Enqueue(([.. onlineUserIds], [.. offlineUserIds]));
 

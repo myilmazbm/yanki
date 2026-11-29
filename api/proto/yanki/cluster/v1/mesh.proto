@@ -81,7 +81,9 @@ message NodeHello {
 }
 
 // Sent before a graceful shutdown so peers do not treat the disconnect as a partition.
-// A link that ends after NodeBye triggers no catch-up; its presence entries are removed.
+// A link that ends cleanly after NodeBye (the stream completes, no reset) triggers no
+// catch-up; its presence entries are removed. A link reset after NodeBye is an uncontrolled
+// drop like any other: frames sent after NodeBye may have been lost.
 message NodeBye {
   string node_id = 1;
 }
@@ -149,6 +151,11 @@ message Heartbeat {
   // Sender wall clock, Unix milliseconds, when the Heartbeat was put into the peer queue (queue
   // wait therefore counts in the round trip of the skew probe).
   int64 ts = 1;
+  // M2. The last link_seq the sender assigned on this link when it queued this Heartbeat
+  // (numbering and queueing are one step, so every frame with a number up to this one was
+  // queued before it). A receiver whose last received link_seq is lower treats it as a gap:
+  // a lost numbered frame shows within one heartbeat interval even when nothing follows it.
+  uint64 last_link_seq = 2;
 }
 
 // M2. Immediate answer to a Heartbeat. With t0 = ts, t1 = peer_ts and t2 = local receive time,

@@ -60,6 +60,12 @@ public sealed class InMemoryClusterBus : IClusterBus
     }
 
     /// <inheritdoc />
+    /// <remarks>The in-process bus raises no link events, so there is no run to record.</remarks>
+    public void CatchUpRunStarted(ClusterLinkEvent linkEvent, DateTime startedUtc)
+    {
+    }
+
+    /// <inheritdoc />
     public void PublishPresence(IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds)
     {
         ArgumentNullException.ThrowIfNull(onlineUserIds);

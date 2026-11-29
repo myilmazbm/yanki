@@ -17,6 +17,9 @@ internal sealed class MeshFaults
     /// <summary>Awaited by the reader before each frame from that peer (a paused reader is a slow peer).</summary>
     public Func<string, CancellationToken, Task>? BeforeReceive { get; set; }
 
+    /// <summary>Awaited by the dialler after it read the peer's NodeHello and before it attaches its link.</summary>
+    public Func<string, CancellationToken, Task>? BeforeAttach { get; set; }
+
     /// <summary>Whether links with the peer are refused and dropped.</summary>
     public bool IsPartitioned(string peerNodeId)
     {

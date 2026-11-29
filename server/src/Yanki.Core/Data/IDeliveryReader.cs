@@ -32,6 +32,14 @@ public interface IDeliveryReader
     /// the same statement. Paged by <paramref name="afterId"/> (exclusive; null for the first page). Uses
     /// the time-ordered unique index on the id; never scans <c>messages</c>.
     /// </summary>
+    /// <remarks>
+    /// Rule for runs (decision S9; no extra read): the upper bound a catch-up run records is the moment the
+    /// run started (its first page). A row that commits while the run is paging and falls behind a page
+    /// boundary is not missed: its publish follows its commit, so it reaches the node through the link,
+    /// through the <c>Restored</c> run (which starts from the dropped link's bound), or through the next
+    /// periodic run (which starts from the previous run's start minus the margin, and the margin exceeds the
+    /// time between making the row's id and committing it).
+    /// </remarks>
     Task<RecentPage> ReadRecentAsync(DateTime fromUtc, Guid? afterId, int limit, CancellationToken cancellationToken);
 
     /// <summary>

@@ -66,26 +66,49 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
         MeshTestNode b = await cluster.StartAsync("b");
         await LinkedAsync(a, b);
 
-        // Lose exactly one numbered Publish on the wire from a to b.
+        // Lose exactly one numbered Publish on the wire from a to b, and send nothing after it: the next Heartbeat
+        // carries a's last link_seq and reveals the gap without relying on later traffic.
         int dropped = 0;
         a.Faults.DropOutgoing = (peer, frame) =>
             peer == b.NodeId && frame.BodyCase == MeshFrame.BodyOneofCase.Publish && frame.LinkSeq > 0 &&
             Interlocked.CompareExchange(ref dropped, 1, 0) == 0;
 
         TruthMessage lostMessage = a.Send();
-        for (int i = 0; i < 20; i++)
-        {
-            a.Send();
-            await Task.Delay(5);
-        }
 
         await AssertConvergedAsync([a, b]);
         Assert.Equal(1, Volatile.Read(ref dropped));
         Assert.Equal("catch_up", b.Receiver.Delivered[(lostMessage.ConversationId, lostMessage.Seq)]);
+
+        // b accepts a's new link and raises Restored once a's first frame on it arrived.
+        Assert.True(await MeshTestCluster.EventuallyAsync(
+            () => b.Receiver.EventsFrom(a.NodeId).Any(static e => e.Kind == ClusterLinkEventKind.Restored), Settle));
         ClusterLinkEvent[] events = b.Receiver.EventsFrom(a.NodeId);
         Assert.Single(events, static e => e.Kind == ClusterLinkEventKind.Gap);
         Assert.Single(events, static e => e.Kind == ClusterLinkEventKind.Restored);
         Assert.DoesNotContain(events, static e => e.Kind == ClusterLinkEventKind.LostUncontrolled);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task What_the_dialler_publishes_between_the_two_attaches_reaches_the_acceptor_without_later_traffic()
+    {
+        await using var cluster = NewCluster("a", "b");
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        MeshTestNode a = await cluster.StartAsync("a");
+        a.Faults.BeforeAttach = async (_, ct) =>
+        {
+            reached.TrySetResult();
+            await release.Task.WaitAsync(ct);
+        };
+        MeshTestNode b = await cluster.StartAsync("b");
+
+        // a read b's NodeHello, so b's link is up; a's is not, so nothing a publishes now is queued for b.
+        await reached.Task.WaitAsync(Settle);
+        TruthMessage between = a.Send();
+        release.TrySetResult();
+
+        await AssertConvergedAsync([b], [a.NodeId]);
+        Assert.Equal("catch_up", b.Receiver.Delivered[(between.ConversationId, between.Seq)]);
     }
 
     [RequiresSqlServerFact]
