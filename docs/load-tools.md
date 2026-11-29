@@ -367,7 +367,7 @@ maske, mesh açık mı.
 
 **`down`** her düğümü düzgün durdurur (60 sn'de durmayanı öldürür), `up`'ın oluşturduğu veritabanını düşürür, oluşturduğu LocalDB
 örneğini siler ve klasörü (PFX'ler, loglar, dökümler, koşu dosyaları) kaldırır; var olan bir veritabanı ya da örnek hiçbir zaman
-silinmez. `--keep-database` yalnız tanımı siler.
+silinmez. `--keep-database` yalnız tanımı siler; `--keep-runs <klasör>` koşu klasörlerini önce oraya taşır.
 
 ### `load` (§1.3 madde 3)
 
@@ -384,7 +384,10 @@ geçti, 1 bir ölçüt kaldı, 3 geçersiz.
 ### `chaos` (§1.3 madde 4)
 
 Bütün düğümleri yeni dökümlerle başlatır; üreteç (`--users`) ve kanaryalar (`--canaries 30`, `--canary-chat-rate 2`, kanaryalar
-üretecin kullanıcılarından sonraki sıralardır) ilk bağlantılarını `o mod n` ile düğümlere eşit dağıtır. Kanaryalar şimdilik ikinci
+üretecin kullanıcılarından sonraki sıralardır) ilk bağlantılarını `o mod n` ile düğümlere eşit dağıtır. Kanarya süreci üretecin
+rampası bitince başlar: bir kanaryanın, bir üreteç istemcisinin ilk `/sync`'inden önce oluşturduğu mesaj o istemci için tarihçedir,
+ledger ise yalnız istemcinin bir şey aldığı konuşmaları listeler (birleştirilen ledger'larda denetim penceresi bu yüzden en geç
+trafik başlangıcından açılır). Kanaryalar şimdilik ikinci
 bir `yanki-wsload` sürecidir (`m2-e2e-probe` gerçek `@yanki/core` istemcisiyle değiştirir; o süreç aynı `--status`, `--events` ve
 `--ledger` biçimlerini yazmalıdır). Kararlı durumda `--kills` (3) öldürme yapılır:
 
@@ -458,3 +461,14 @@ belirteciyle gider; `/sync` dilimi üyelik dağılımından gelir).
   (`m2-chat` birleşmedi) `connections.synced` denetimi kaldı ve çıkış 1 oldu: araç bunu doğru raporladı. Sohbet ve fan-out
   gerçek sunucuda `m2-hub-inbound` ve `m2-chat` birleşince koşar; o zamana kadar süreç içi sahte sunucuyla sınanır
   (`server/tools/Yanki.LoadTools.Tests`).
+- `yanki-cluster` (`m2-e2e-cluster`, aynı gün, aynı makine; tanı içindir, kayda geçmez): üç düğüm, 3.000 tohumlanmış kullanıcı (1M
+  mesaj), 2.000 üreteç istemcisi + 30 kanarya, `load-1k-0`'a 200 msg/s + 100 msg/s sohbet, ısınma 20 sn, kararlı 3 dk, iki öldürme
+  (tohum 7; 666 ve 1.333 istemci, 10/30 ve 20/30 kanarya düğümdeydi): **geçti**. Yeniden bağlanma en geç 2,1 sn (istemcinin [0, 2 sn]
+  gecikmesi), `/sync` en geç 10,0 sn ([0, 8 sn] jitter), `t_recovered` 11,4 sn, pencere dışında yakalama/HTTP/boşluk doldurma 0,
+  27,3M beklenen teslimde eksik, uyuşmazlık, hayalet ve geç teslim 0; düğümlerde kuyruk taşması 0. Bilerek bozulmuş koşu (aynı küme,
+  bir öldürme, `--wsload:reconnect-at 15s --wsload:reconnect-fraction 0.05`: öldürme olmadan 100 bağlantı düşürüldü) **kaldı**:
+  "100 connections dropped without a kill of their node". `load` (tek düğüm, 2.000 istemci, 1 dk) geçti.
+- Küçük ölçekte bulunanlar: tohumlamadan hemen sonra başlayan düğüm, ilk mesh bağlantısının yakalamasında tohumun son saniyelerini
+  (kimlik zamanı tohumlama anıdır) yeni sanıp rampa sırasında istemcilere itiyordu (bir düğümde 8 kuyruk taşması); sürücü artık
+  tohum raporundan 15 sn geçmeden düğüm başlatmaz. Kanaryalar üreteçten önce trafiğe başlayınca denetim, üreteç istemcisinin ilk
+  `/sync`'inden önceki bir mesajı eksik sayıyordu; kanaryalar artık rampadan sonra başlar.

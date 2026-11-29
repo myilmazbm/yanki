@@ -67,6 +67,14 @@ internal static class SqlSide
         {
             throw new InvalidOperationException($"sqllocaldb delete {instance} failed: {output.Trim()}");
         }
+
+        // sqllocaldb delete leaves the instance's folder (error logs, traces) behind; the instance was ours.
+        string folder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Microsoft SQL Server Local DB", "Instances", instance);
+        if (Directory.Exists(folder))
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     public static async Task<bool> DatabaseExistsAsync(string connectionString, CancellationToken cancellationToken)
