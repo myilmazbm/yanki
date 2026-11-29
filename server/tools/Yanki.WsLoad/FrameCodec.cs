@@ -30,9 +30,12 @@ internal static class DeliveryPaths
     public const int Replay = 4;
     public const int Rebroadcast = 5;
     public const int Http = 6;
-    public const int Count = 7;
 
-    public static readonly string[] Names = ["live", "liveDuringReplay", "gapFill", "catchUp", "replay", "rebroadcast", "http"];
+    /// <summary>A path value the tool does not know: never live, and a failed check.</summary>
+    public const int Unknown = 7;
+    public const int Count = 8;
+
+    public static readonly string[] Names = ["live", "liveDuringReplay", "gapFill", "catchUp", "replay", "rebroadcast", "http", "unknown"];
 
     /// <summary>The ledger path of a wire <c>DeliveryPath</c> name (absent on the live path).</summary>
     public static int FromWire(string? name) => name switch
@@ -42,7 +45,7 @@ internal static class DeliveryPaths
         "DELIVERY_PATH_CATCH_UP" => CatchUp,
         "DELIVERY_PATH_REPLAY" => Replay,
         "DELIVERY_PATH_REBROADCAST" => Rebroadcast,
-        _ => Live,
+        _ => Unknown,
     };
 }
 
@@ -404,7 +407,8 @@ internal static class FrameCodec
         2 => "DELIVERY_PATH_CATCH_UP",
         3 => "DELIVERY_PATH_REPLAY",
         4 => "DELIVERY_PATH_REBROADCAST",
-        _ => "DELIVERY_PATH_UNSPECIFIED",
+        0 => "DELIVERY_PATH_UNSPECIFIED",
+        _ => value.ToString(CultureInfo.InvariantCulture),
     };
 
     /// <summary>Moves to the next property name of the current object; false at its end.</summary>

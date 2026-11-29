@@ -86,6 +86,12 @@ public sealed class WsLoadRunTests
             File.Delete(path);
         }
 
+        // The zero checks hold on a clean run (timing checks are not asserted on a shared machine).
+        Verdict verdict = LoadReport.Evaluate(summary, options);
+        Assert.All(
+            verdict.Checks.Where(c => c.Name.StartsWith("duplicates.", StringComparison.Ordinal) || c.Name is "delivery.unknownPath" or "recovery.syncFailures" or "fanout.timeouts"),
+            c => Assert.True(c.Passed, c.Name));
+
         // An impossible threshold fails the run with a non-zero exit code.
         Verdict strict = LoadReport.Evaluate(summary, options with { Thresholds = options.Thresholds with { FanoutP99Ms = 0.000_001 } });
         Assert.NotEqual(0, strict.ExitCode);

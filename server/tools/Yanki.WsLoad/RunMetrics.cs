@@ -72,6 +72,12 @@ internal sealed class RunMetrics
 
     public long[] Duplicates { get; } = new long[DeliveryPaths.Count];
 
+    /// <summary>
+    /// Duplicates by path that arrived over the WebSocket for a seq whose first arrival was not the client's own HTTP
+    /// fill: the server sent the seq twice (for example replay overlapping live). Must be 0.
+    /// </summary>
+    public long[] WsDuplicates { get; } = new long[DeliveryPaths.Count];
+
     public long IdMismatches;
     public long ResyncFull;
     public long ResyncScoped;
@@ -101,6 +107,12 @@ internal sealed class RunMetrics
 
     public long ReconnectEvents;
     public long ReconnectFailures;
+
+    /// <summary>Reconnects whose Hello carried a resume set (each owes one <c>ReplayComplete</c>).</summary>
+    public long ReconnectsWithResume;
+
+    /// <summary>Recovery <c>/sync</c> calls (after a reconnect or <c>ResyncRequired</c>) that did not return 200.</summary>
+    public long RecoverySyncFailures;
 
     public Histogram InitialSync { get; } = new();
 

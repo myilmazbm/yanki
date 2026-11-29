@@ -87,8 +87,35 @@ internal static class LoadReport
         {
             checks.Add(new Check("reconnect.welcome.maxMs", s.ReconnectWelcome.Max, t.ReconnectWelcomeMaxMs, s.ReconnectEvents > 0 && s.ReconnectWelcome.Max <= t.ReconnectWelcomeMaxMs));
             checks.Add(new Check("reconnect.sync.maxMs", s.ReconnectSync.Max, t.ReconnectSyncMaxMs, s.ReconnectSync.Count > 0 && s.ReconnectSync.Max <= t.ReconnectSyncMaxMs));
+
+            // Every reconnect owes one /sync; one without a sample failed or never ran.
+            long syncMissing = s.ReconnectEvents - s.ReconnectSync.Count;
+            checks.Add(new Check("reconnect.sync.missing", syncMissing, 0, syncMissing == 0));
+
+            // §1.3 item 4: with since/sinceRev in the Hello the 5 s reconnect ends at ReplayComplete, not at Welcome.
+            if (s.ReconnectsWithResume > 0)
+            {
+                checks.Add(new Check("reconnect.replayComplete.maxMs", s.ReconnectReplay.Max, t.ReconnectWelcomeMaxMs, s.ReconnectReplay.Count > 0 && s.ReconnectReplay.Max <= t.ReconnectWelcomeMaxMs));
+            }
+
+            long replayMissing = s.ReconnectsWithResume - s.ReconnectReplay.Count;
+            checks.Add(new Check("reconnect.replayComplete.missing", replayMissing, 0, replayMissing == 0));
             checks.Add(new Check("reconnect.pendingAtEnd", s.ReconnectPendingAtEnd, 0, s.ReconnectPendingAtEnd == 0));
         }
+
+        checks.Add(new Check("recovery.syncFailures", s.RecoverySyncFailures, 0, s.RecoverySyncFailures == 0));
+
+        // Loss criterion: duplicates count apart from missing deliveries and must be 0 (WebSocket copies the server sent twice).
+        for (int p = 0; p < DeliveryPaths.Count; p++)
+        {
+            if (p != DeliveryPaths.Http)
+            {
+                checks.Add(new Check("duplicates." + DeliveryPaths.Names[p], s.WsDuplicates[p], 0, s.WsDuplicates[p] == 0));
+            }
+        }
+
+        long unknownPath = s.FirstArrivals[DeliveryPaths.Unknown] + s.Duplicates[DeliveryPaths.Unknown];
+        checks.Add(new Check("delivery.unknownPath", unknownPath, 0, unknownPath == 0));
 
         if (!s.HasWave && !options.AllowResync)
         {
@@ -194,6 +221,7 @@ internal static class LoadReport
         json.WriteStartObject("delivery");
         WritePaths(json, "firstArrivals", s.FirstArrivals);
         WritePaths(json, "duplicates", s.Duplicates);
+        WritePaths(json, "serverDuplicates", s.WsDuplicates);
         json.WriteStartObject("latencyByPathMs");
         for (int p = 0; p < DeliveryPaths.Count; p++)
         {
@@ -208,6 +236,7 @@ internal static class LoadReport
         json.WriteNumber("httpFillRequests", s.HttpFillRequests);
         json.WriteNumber("httpFillErrors", s.HttpFillErrors);
         json.WriteNumber("httpFillTruncated", s.HttpFillTruncated);
+        json.WriteNumber("recoverySyncFailures", s.RecoverySyncFailures);
         json.WriteEndObject();
 
         json.WriteStartObject("resyncRequired");
@@ -253,6 +282,7 @@ internal static class LoadReport
             json.WriteStartObject("reconnect");
             json.WriteNumber("events", s.ReconnectEvents);
             json.WriteNumber("pendingAtEnd", s.ReconnectPendingAtEnd);
+            json.WriteNumber("withResume", s.ReconnectsWithResume);
             WriteDist(json, "welcomeMs", s.ReconnectWelcome);
             WriteDist(json, "replayCompleteMs", s.ReconnectReplay);
             WriteDist(json, "syncMs", s.ReconnectSync);

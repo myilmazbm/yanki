@@ -81,6 +81,7 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
         await wave;
         (TimeSpan cpuTime, double wall) = await cpu;
         await Task.Delay(options.Settle, cancellationToken);
+        await ExpireLastSendsAsync(steadyEnd, cancellationToken);
 
         await context.Stopping.CancelAsync();
         await Task.WhenAll(_clients.Select(c => c.CloseAsync()));
@@ -116,6 +117,25 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
             {
                 sampler.Add(open);
             }
+        }
+    }
+
+    /// <summary>
+    /// Every send is judged before the clients close: waits (past <c>--settle</c>) while some send is unanswered,
+    /// at most until its 15 s request timeout has run out for the last send of the window, then counts the rest.
+    /// </summary>
+    private async Task ExpireLastSendsAsync(long steadyEnd, CancellationToken cancellationToken)
+    {
+        long deadline = steadyEnd + (long)((VirtualClient.RequestTimeout.TotalSeconds + 0.5) * Stopwatch.Frequency);
+        while (Stopwatch.GetTimestamp() < deadline && _clients.Any(c => c.HasPending))
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
+        }
+
+        long now = Stopwatch.GetTimestamp();
+        foreach (VirtualClient client in _clients)
+        {
+            client.ExpirePending(now < deadline ? now : long.MaxValue);
         }
     }
 

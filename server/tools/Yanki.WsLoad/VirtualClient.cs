@@ -22,7 +22,8 @@ namespace Yanki.WsLoad;
 internal sealed class VirtualClient(long ordinal, string token, RunContext context)
 {
     private const int MaxResume = 50;
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
+    /// <summary>A send without a reply after this long is a timeout (docs/protocol.md: the client times the request out).</summary>
+    internal static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
 
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, (long Seq, long Rev)> _sync = [];
@@ -30,6 +31,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     private readonly HashSet<Guid> _replaying = [];
     private readonly HashSet<Guid> _filling = [];
     private readonly Dictionary<Guid, PendingSend> _pending = [];
+    private readonly HashSet<(Guid Conversation, long Seq)> _httpFirst = [];
     private readonly ServerFrameView _view = new();
     private Guid[] _recentBySync = [];
     private Guid[] _syncIds = [];
@@ -148,6 +150,18 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         }
 
         return channel.Writer.TryWrite(new Outgoing(payload, intended, stream));
+    }
+
+    /// <summary>True while a send is still waiting for its ack or error.</summary>
+    public bool HasPending
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _pending.Count > 0;
+            }
+        }
     }
 
     /// <summary>Drops sends that got no reply in 15 s (docs/protocol.md: the client times the request out).</summary>
@@ -351,11 +365,15 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             _out = channel;
             _welcomed = true;
             long kill = Interlocked.Exchange(ref _kill, 0);
-            _lastKill = kill;
             if (kill != 0)
             {
                 metrics.ReconnectWelcome.RecordTicks(Stopwatch.GetTimestamp() - kill);
                 Interlocked.Increment(ref metrics.ReconnectEvents);
+                if (resume.Count > 0)
+                {
+                    Interlocked.Increment(ref metrics.ReconnectsWithResume);
+                }
+
                 _ = ReconcileAfterReconnectAsync(kill, cancellationToken);
             }
 
@@ -482,6 +500,9 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
         if (!result.Ok)
         {
+            // Counted here, or the 15 s criterion would be judged on the clients that succeeded only.
+            Interlocked.Increment(ref context.Metrics.RecoverySyncFailures);
+            context.Metrics.CountError((kill != 0 ? "reconnectSync:" : "resyncSync:") + ((int)result.Status).ToString(CultureInfo.InvariantCulture));
             return;
         }
 
@@ -701,7 +722,13 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         switch (frame.Kind)
         {
             case FrameKind.MessageAppended:
-                Deliver(frame.ConversationId, frame.Seq, frame.MessageId, frame.Metadata, DeliveryPaths.FromWire(frame.Path), now);
+                int path = DeliveryPaths.FromWire(frame.Path);
+                if (path == DeliveryPaths.Unknown)
+                {
+                    metrics.CountError("path:" + frame.Path);
+                }
+
+                Deliver(frame.ConversationId, frame.Seq, frame.MessageId, frame.Metadata, path, now);
                 break;
 
             case FrameKind.Ack:
@@ -709,6 +736,8 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 break;
 
             case FrameKind.Welcome:
+                // Read here, before any replay frame of this connection is handled (ConnectOnceAsync resumes later).
+                _lastKill = Interlocked.Read(ref _kill);
                 UserId = frame.UserId;
                 welcome.TrySetResult(true);
                 break;
@@ -757,6 +786,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         }
 
         bool first;
+        bool serverDuplicate = false;
         lock (_gate)
         {
             if (path == DeliveryPaths.Live && _replaying.Contains(conversation))
@@ -772,6 +802,16 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             }
 
             first = ledger.Arrive(seq, now);
+            if (first && path == DeliveryPaths.Http)
+            {
+                _httpFirst.Add((conversation, seq));
+            }
+            else if (!first && path != DeliveryPaths.Http)
+            {
+                // A WebSocket copy of a seq the client fetched itself is the client's overlap, not the server's.
+                serverDuplicate = !_httpFirst.Contains((conversation, seq));
+            }
+
             if (ledger.HasHole)
             {
                 MayHaveHoles = true;
@@ -781,6 +821,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         if (!first)
         {
             Interlocked.Increment(ref metrics.Duplicates[path]);
+            if (serverDuplicate)
+            {
+                Interlocked.Increment(ref metrics.WsDuplicates[path]);
+            }
+
             return;
         }
 

@@ -97,6 +97,8 @@ internal sealed record RunSummary
 
     public long[] Duplicates { get; init; } = new long[DeliveryPaths.Count];
 
+    public long[] WsDuplicates { get; init; } = new long[DeliveryPaths.Count];
+
     public Dist[] DeliveryByPath { get; init; } = [.. Enumerable.Repeat(Dist.Empty, DeliveryPaths.Count)];
 
     public long IdMismatches { get; init; }
@@ -149,6 +151,10 @@ internal sealed record RunSummary
 
     public long ReconnectPendingAtEnd { get; init; }
 
+    public long ReconnectsWithResume { get; init; }
+
+    public long RecoverySyncFailures { get; init; }
+
     public Dist ReconnectWelcome { get; init; } = Dist.Empty;
 
     public Dist ReconnectReplay { get; init; } = Dist.Empty;
@@ -197,6 +203,7 @@ internal sealed record RunSummary
             Chat = options.HasChat ? Stream(metrics, StreamKind.Chat, "chat", options.ChatRate, steady, [], isFanout: false) : null,
             FirstArrivals = [.. metrics.FirstArrivals],
             Duplicates = [.. metrics.Duplicates],
+            WsDuplicates = [.. metrics.WsDuplicates],
             DeliveryByPath = [.. metrics.DeliveryByPath.Select(Dist.Of)],
             IdMismatches = Interlocked.Read(ref metrics.IdMismatches),
             ResyncFull = Interlocked.Read(ref metrics.ResyncFull),
@@ -223,6 +230,8 @@ internal sealed record RunSummary
             HasWave = options.HasWave,
             ReconnectEvents = Interlocked.Read(ref metrics.ReconnectEvents),
             ReconnectPendingAtEnd = clients.Count(c => c.ReconnectPending),
+            ReconnectsWithResume = Interlocked.Read(ref metrics.ReconnectsWithResume),
+            RecoverySyncFailures = Interlocked.Read(ref metrics.RecoverySyncFailures),
             ReconnectWelcome = Dist.Of(metrics.ReconnectWelcome),
             ReconnectReplay = Dist.Of(metrics.ReconnectReplay),
             ReconnectSync = Dist.Of(metrics.ReconnectSync),

@@ -135,7 +135,8 @@ dalgası**; `--http-rate` **HTTP kipi** (geçmiş ve `/sync`, madde 5). Her sana
 **Zaman çizelgesi.** Rampa: istemciler `--ramp`/sn hızla bağlanır; her biri `Welcome`'dan sonra soğuk başlangıç `/sync`'ini
 okur (konuşma listesi, su işaretleri `W0 = lastSeq`, sohbet hedefleri olarak en son etkin `--chat-targets` DM ve grup, fan-out
 kanalı başlığıyla). Rampa bitince (en çok 2 dk) trafik 1 sn sonra başlar; ısınma `--warmup`, kararlı durum `--duration`; sonra
-akışlar durur, `--settle` kadar teslimler beklenir, istemciler `Bye` ile kapanır. Bir mesajın hangi pencereye ait olduğuna
+akışlar durur, `--settle` kadar teslimler beklenir; yanıtı gelmemiş gönderim kalırsa pencerenin son gönderiminin 15 sn'si
+dolana kadar daha beklenir ve kalanlar `timeouts`'a sayılır; sonra istemciler `Bye` ile kapanır. Bir mesajın hangi pencereye ait olduğuna
 amaçlanan anı karar verir: kararlı durumda amaçlanmış bir mesajın geç teslimi de sayılır.
 
 **Açık döngü.** Her akışın amaçlanan anları `başlangıç + k / hız`'dır; ayrı bir iş parçacığı en yakın anı yüksek çözünürlüklü
@@ -164,7 +165,10 @@ seq)` istemciye **ilk** geldiği yolda sayılır, sonrakiler o yolun `duplicates
 tanımlar; bu olaylar ayrı sayılır). Gecikme yalnız bu koşunun mesajlarında ve ilk gelişte ölçülür: amaçlanan an → çerçevenin
 çözümlemesinin bittiği an. Fan-out p99 canlı yoldaki bütün teslimlerden; ayrıca mesaj başına en yavaş canlı alıcının
 dağılımı (`slowestRecipientMs`, yalnız bu süreçteki alıcılar). Diğer yollar `latencyByPathMs` altında ayrı. Aynı
-`(conversationId, seq)` için farklı `id` görülürse `idMismatches`.
+`(conversationId, seq)` için farklı `id` görülürse `idMismatches`. Çiftlerden ilk gelişi istemcinin kendi HTTP doldurması
+olmayan WS kopyaları ayrıca `serverDuplicates`'ta sayılır (sunucu aynı `seq`'i iki kez yolladı, ör. oynatma ile canlının
+örtüşmesi); `http` yolunun ve HTTP ile alınmış bir `seq`'in WS kopyası istemcinin kendi örtüşmesidir. Üretecin tanımadığı bir
+`path` değeri canlı sayılmaz: `unknown` yoluna ve `path:<değer>` hata koduna yazılır.
 
 **İstemci davranışı** (protokolün ölçümü etkileyen kuralları): bitişik su işareti ayrı tutulur (yetkili okumalar onu alınmamış
 `seq`'lerin üstünden de ilerletir; alınan küme ise yalnız gerçekten gelendir, denetim onu karşılaştırır); 1 sn'den eski delik
@@ -177,7 +181,10 @@ değişiklik uygulamaz; tohumlanan konuşmalarda değişiklik yoktur).
 **Yeniden bağlanma dalgası.** `--reconnect-at t` kararlı durumun `t`'nci anında bağlı istemcilerin `--reconnect-fraction`'ını
 kapatma el sıkışması olmadan düşürür (`t_kill` = düşürme anı; kaos sürücüsünde süreç öldürme anı kendi kaydıdır). Her yeniden
 bağlanma için `t_kill` → `Welcome`, → `ReplayComplete` ve → ilk `/sync` yanıtının son baytı ölçülür; kendiliğinden kopan
-bağlantılarda `t_kill` kopmanın fark edildiği andır.
+bağlantılarda `t_kill` kopmanın fark edildiği andır. Hello'su `since` taşıyan her yeniden bağlanma bir `ReplayComplete`, her
+yeniden bağlanma bir başarılı `/sync` borçludur; gelmeyenler `missing` olarak sayılır. 200 dönmeyen kurtarma `/sync`'i
+(yeniden bağlanma ya da `ResyncRequired` sonrası) `recoverySyncFailures`'a ve `reconnectSync:`/`resyncSync:<durum>` hata koduna
+yazılır.
 
 **HTTP kipi.** `--http-rate` açık döngü, istek başına rastgele istemci; `--http-history-share` geçmiş, kalanı `/sync`. Geçmiş
 isteği imleçsiz son sayfa ya da (`--http-before-share`) rastgele `beforeSeq`'li sayfadır (limit 50). `--http-distinct` her
@@ -190,7 +197,8 @@ yollara göre teslim, `ResyncRequired`, hata kodları, HTTP ve yeniden bağlanma
 port tükenmesi, doygunluk, kararlı durum `--min-steady`'den (20 dk) kısa, akışlardan birinin ulaşılan hızı hedefin
 `--rate-tolerance` (%1) dışında. Denetimler: kararlı durumda bağlı en az bağlantı = hedef, her istemci `/sync`'ini okumuş,
 fan-out canlı teslim p99 < 150 ms, ack p99 < 30 ms (her akış), geçmiş p99 < 50 ms, `/sync` p99 < 100 ms, dalgada en geç
-`Welcome` ≤ 5 sn ve en geç `/sync` ≤ 15 sn ve dönmeyen istemci yok, dalga ya da `--allow-resync` yoksa 0 `ResyncRequired`,
+`Welcome` ≤ 5 sn, `since` taşıyan bağlanmalarda en geç `ReplayComplete` ≤ 5 sn, en geç `/sync` ≤ 15 sn, eksik `ReplayComplete`
+ve eksik `/sync` yok ve dönmeyen istemci yok, 0 `recoverySyncFailures`, yol başına 0 `serverDuplicates`, 0 `unknown` yol, dalga ya da `--allow-resync` yoksa 0 `ResyncRequired`,
 0 `RATE_LIMITED` (WS ve HTTP), 0 `idMismatches`, akış başına 0 hata, 0 zaman aşımı, 0 atlanmış gönderim. Çıkış kodu: 0 geçerli
 ve hepsi geçti, 1 bir denetim kaldı, 3 geçersiz, 2 kullanım hatası. Sunucudaki kuyruk taşması sayacı üretecin ölçtüğü bir şey
 değildir; sunucunun koşu sonu dökümünden gelir (§6).

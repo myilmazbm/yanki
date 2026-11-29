@@ -70,14 +70,14 @@ internal sealed class AuditResult
 /// The loss criterion of plan §1.3: after the run settled, the set of <c>(conversation_id, seq, id)</c> SQL holds
 /// for the run's window is compared with what every recipient received. Recipients are the ledger's welcomed
 /// clients that are members of the conversation with <c>visible_from_seq ≤ seq</c>; a seq at or below the client's
-/// first watermark is history. Missing and duplicate deliveries are counted apart (duplicates come from the
-/// generator's own count); both must be 0.
+/// first watermark is history. Missing and duplicate deliveries are counted apart: missing ones here,
+/// duplicates by the generator, whose verdict fails on a WebSocket duplicate; both must be 0.
 /// </summary>
 internal static class LedgerAudit
 {
     public const string Format = "yanki-wsload-ledger/1";
 
-    public static readonly string[] PathNames = ["live", "liveDuringReplay", "gapFill", "catchUp", "replay", "rebroadcast", "http"];
+    public static readonly string[] PathNames = ["live", "liveDuringReplay", "gapFill", "catchUp", "replay", "rebroadcast", "http", "unknown"];
 
     public static async Task<Ledger> ReadAsync(string path, CancellationToken cancellationToken)
     {
