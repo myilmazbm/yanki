@@ -1,0 +1,119 @@
+{
+  "tool": "yanki-cluster chaos-verdict",
+  "format": "yanki-e2e-chaos-rejudged/1",
+  "note": "chaos-4 judged again from its recorded run folder under the settled rules (docs/m2-plan.md section 4, decisions of 2026-11-30, 2; docs/load-tools.md \"Üretecin duruşu\"); extract of the full report: verdict, reasons, the generator-stop rule and the lag split",
+  "runId": "chaos20261129214028",
+  "generatedUtc": "2026-11-29T23:17:40.3366357Z",
+  "verdict": "passed",
+  "invalidReasons": [],
+  "failures": [],
+  "generatorStops": {
+    "rule": "lead decision 2 of 2026-11-30: saturation is reported, not judged; (b) a steady second touching no kill or rehome interval whose largest scheduler lag is >= 1 s makes the run invalid; (c) a bound exceeded inside an interval fails the run, invalid when the measuring process's largest lag in that interval is >= the overshoot; each process on its own lag",
+    "saturationReported": [
+      "generator: generator saturated: scheduler lag p99 6.21 ms > 5 ms"
+    ],
+    "processes": {
+      "generator": {
+        "source": "steady maximum of the report (the events file has no per-bucket largest lag)",
+        "steadyMaxMs": 559.884,
+        "steadyP99Ms": 6.215,
+        "cpuPercentOfAllotted": 42.84,
+        "intervals": [
+          {
+            "interval": "kill 1",
+            "largestLagMs": 559.884
+          },
+          {
+            "interval": "kill 2",
+            "largestLagMs": 559.884
+          },
+          {
+            "interval": "kill 3",
+            "largestLagMs": 559.884
+          },
+          {
+            "interval": "rehome 1",
+            "largestLagMs": 559.884
+          },
+          {
+            "interval": "rehome 2",
+            "largestLagMs": 559.884
+          },
+          {
+            "interval": "rehome 3",
+            "largestLagMs": 559.884
+          }
+        ],
+        "stopsOutsideIntervals": []
+      },
+      "canary": {
+        "source": "steady maximum of the report (the events file has no per-bucket largest lag)",
+        "steadyMaxMs": 9.673,
+        "steadyP99Ms": 0.742,
+        "cpuPercentOfAllotted": 0.39,
+        "intervals": [
+          {
+            "interval": "kill 1",
+            "largestLagMs": 9.673
+          },
+          {
+            "interval": "kill 2",
+            "largestLagMs": 9.673
+          },
+          {
+            "interval": "kill 3",
+            "largestLagMs": 9.673
+          },
+          {
+            "interval": "rehome 1",
+            "largestLagMs": 9.673
+          },
+          {
+            "interval": "rehome 2",
+            "largestLagMs": 9.673
+          },
+          {
+            "interval": "rehome 3",
+            "largestLagMs": 9.673
+          }
+        ],
+        "stopsOutsideIntervals": []
+      }
+    },
+    "exceedancesInIntervals": []
+  },
+  "schedulerLagByInterval": {
+    "note": "reported, not judged (lead decision 2 of 2026-11-30, (a)): the share of steady-state sends whose scheduler lag was over the saturation limit and the largest lag, in 100 ms buckets touching a kill or rehome interval and in the others (p99 within the limit = share at most 1 %; largestMs null in an events file without the per-bucket largest)",
+    "generator": {
+      "limitMs": 5,
+      "insideIntervals": {
+        "samples": 166588,
+        "overLimit": 2900,
+        "shareOverLimit": 0.017408,
+        "largestMs": null
+      },
+      "outsideIntervals": {
+        "samples": 672420,
+        "overLimit": 6292,
+        "shareOverLimit": 0.009357,
+        "largestMs": null
+      }
+    },
+    "canary": {
+      "limitMs": 5,
+      "insideIntervals": {
+        "samples": 476,
+        "overLimit": 2,
+        "shareOverLimit": 0.004202,
+        "largestMs": null
+      },
+      "outsideIntervals": {
+        "samples": 1922,
+        "overLimit": 2,
+        "shareOverLimit": 0.001041,
+        "largestMs": null
+      }
+    }
+  },
+  "killsCounted": 3
+}
