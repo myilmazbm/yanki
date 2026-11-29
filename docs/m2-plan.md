@@ -8,7 +8,8 @@ SQL Server 2022 Developer sunucusunda koşar (8 vCPU, 16 GB bellek, ~290 GB boş
 kalır, ek bellek gerekmez. Sahibin isteğiyle süreç sadeleşti: paket başına tek inceleme ve tek düzeltme, raporlar kısa. Dalga 0 (protokol, kod içi dikişler, şema ölçümü) yazıldı ve incelendi. Dalga 1'in dokuz
 paketi yazıldı, incelendi ve 2026-11-29'da `main`'e birleştirildi; paketlerin lidere bıraktığı noktaların kararları §4'ün sonundadır
 ("Dalga 1'den çıkan lider kararları") ve `m2-integration` ile uygulandı: o paket de yazıldı, incelendi ve aynı gün birleştirildi
-(M2 akışları SQL'li host'ta, dikiş testleri gerçek mesh ile, iki gerçek süreçle duman). Kalan tek paket `m2-e2e`'dir (iki parça, §4).
+(M2 akışları SQL'li host'ta, dikiş testleri gerçek mesh ile, iki gerçek süreçle duman). Kalan tek paket `m2-e2e`'dir (iki parça, §4):
+ilk parçası (araçlar ve 500M tohumlama) aynı gün yazıldı, incelendi ve birleştirildi; ikinci parçası (kayda geçen koşular) kaldı.
 Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
 §4.1–§4.2, §6, §7 ve §9 (M2 satırı); bu belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi,
 kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
@@ -261,7 +262,8 @@ koşar: belirteç, ortam değişkeninden gelen ve varsayılanı olmayan bir koş
 türetmeyi yapar, belirteç dosyaya, loga ya da rapora yazılmaz. Tohumlanan oturumlar kısa mutlak ömürlüdür ve tanınır bir kaynak etiketi
 taşır. Tohumlama aracı yalnız, boşken kendi işaretini yazdığı veritabanına yazar ve gerçek bir kimlik kaynağı ya da dizinden gelmiş
 kullanıcı görürse durur. 15k yerel bağlantı için araç birden çok geri döngü kaynak adresi kullanır; sistem ayarı değiştirmez. Kaos
-koşusunda gerçek `@yanki/core` ile 20–50 kanarya istemci çalışır.
+koşusunda zamanlama kanaryaları `yanki-wsload`'dır; gerçek `@yanki/core` 20 istemciyle yolcu olarak koşar ve durumu sunucuyla
+karşılaştırılır (§4, "Araçlar parçasından çıkan lider kararları").
 
 **T13. Mesaj kimliği zaman sıralı saklanır** (`docs/data-model.md`'deki erteleme kapanır). `messages.id` SQL Server'ın sıralamasında zaman
 sıralı olacak biçimde saklanır; tel üzerindeki kimlik UUIDv7 olarak kalır. Gerekçe çözümlemeye dayanır: rastgele anahtarlı tekil indeks
@@ -503,6 +505,54 @@ host'taki akışları yazar; hepsi tek incelemeden ve tek düzeltmeden geçer.
 3. **Saatin ileri adımı.** `docs/cluster.md`'deki cümle sınırını da söyler: adım ile yazma süresinin toplamı payın altında kaldıkça.
 4. **Sağlık uçlarının testleri** kendilerinden önce koşan testlere dayanmaz (soğuk LocalDB'de tek başına koşunca kırılıyordu);
    üretimdeki sağlık denetimi ve zaman aşımı değişmez.
+
+### Araçlar parçasından çıkan lider kararları (2026-11-29)
+`m2-e2e`'nin ilk parçası yazıldı, incelendi, düzeltildi ve birleştirildi; 500M satır laboratuvarın SQL Server'ına tohumlandı (115 dk,
+tek deneme; veritabanı yedeklendi). İnceleme ölçüm tanımlarına ve protokole dokunan şu noktaları lidere bıraktı:
+
+1. **Her öldürme dengeli dağılımda yapılır.** §1.3 madde 4'teki "üç düğüme dönmek" dağılımı da kapsar. Üründe, yeniden başlayan
+   düğüme istemcileri geri taşıyan bir düzen yoktur (istemci bağlandığı düğümde kalır); sürücü bunu yük dengeleyicinin ve doğal
+   yeniden bağlanmaların yerine kendisi yapar: `t_recovered`'dan sonra ilk ucunda olmayan istemciler bağlantılarını düzgün kapatır ve
+   bir süreye yayılarak ilk uçlarına döner ("yuvaya dönüş"). Bu aralık, öldürme penceresi gibi, pencere dışı canlılık denetiminin
+   dışındadır; kayıp ölçütü aralıkta da geçerlidir ve yuvaya dönen istemci 10 sn kuralında yeniden bağlanan istemci gibi sayılır.
+   Öldürme anında çalışan her düğüm istemcilerin 1/n'inin %80–%120'sini taşımıyorsa o öldürme sayılmaz. Ürünün kendisinin yeniden
+   dengelememesi bilinen bir sınırdır: sırayla yeniden başlatmada istemciler son düğümde birikir; M7'nin işletme başlığına yazılır.
+2. **Kaos kararı üretecin denetimlerini de kullanır.** Öldürme ve yuvaya dönüş aralıkları dışında gönderim hatası ya da zaman aşımı
+   varsa, bilinmeyen yoldan teslim varsa ya da etkilenen kümelerin dışında `/sync` hatası varsa koşu kalır. Koşunun herhangi bir
+   yerinde `RATE_LIMITED` ya da kırpılmış HTTP doldurma varsa koşu geçersizdir. Hız: ulaşılan gönderimler ile gönderenin bağlantısı
+   kopuk olduğu için atlananların toplamı hedefin %1'i içinde değilse koşu geçersizdir. Aralıkların içindeki hatalar öldürme başına
+   raporlanır.
+3. **Çift.** Kayıp ölçütündeki "çift", alıcı durumunda aynı `seq`'te ikinci bir `id`'dir (durum `(konuşma, seq)` ile tekildir);
+   eksik, kimlik uyuşmazlığı ve hayalet 0 olmalıdır. Sunucunun aynı çerçeveyi telde iki kez yollaması protokolde serbesttir (T2:
+   emin değilsen gönder, istemci tekilleştirir) ve öldürmeden sonra beklenir: yeniden bağlanma dalgasında, oynatması bitmiş bir
+   konuşmanın gecikmiş canlı ya da boşluk doldurma kopyası yeniden gelir (tanı ölçümü: 5.000 istemcilik dalgada 3–21 bin çerçeve;
+   dalga yokken 0). Tel çiftleri öldürme ve yuvaya dönüş aralıklarında sayılır ve raporlanır, ölçüt değildir; bu aralıkların dışında
+   madde 3'teki gibi 0 olmalıdır. Ürüne bağlantı başına taban eklenmez: her teslime bir arama ekler, kazancı dalga başına istemci
+   başına birkaç çerçevedir.
+4. **Resume kümesi dışındaki konuşmalar.** 15 sn sınırı `/sync` yanıtınındır. Küme dışındaki konuşmaların mesajlarını istemci
+   `/sync`'ten öğrendikten sonra kendisi çeker (gerçek istemci, konuşma açılınca); protokol bunlar için süre vermez. Araçta bu
+   doldurmalar `t_recovered`'dan önce biter (bitmezse öldürme `--recover-timeout` ile kalır); en geç ilk geliş öldürme başına
+   raporlanır, ölçüt değildir.
+5. **Gerçek çekirdek kaos koşusunda yolcudur (T12 buna göre değişti).** Zamanlama kanaryaları `yanki-wsload` kalır (ledger ve aynı
+   saat gerekir). Gerçek `@yanki/core`, `chat-probe`'un yolcu kipiyle koşunun içindedir: 20 istemci (10 çift) kendi aralarında
+   yazışır, kimseyi öldürmez, sürücünün öldürmelerini yaşar; koşu sonunda her birinin deposu sunucunun tarihçesiyle karşılaştırılır.
+   Yakınsamayan yolcu koşuyu bırakır; hiçbir öldürmede öldürülen düğümde yolcu yoksa koşu geçersizdir.
+6. **Güncel konuşmanın oynatması planla biter.** `since`'i konuşmanın son `seq`'ine eşit olan konuşmada plan okuması aynı zamanda üst
+   sınır okumasıdır; ikinci ifade yapılmaz. Plan okuması canlı teslim başladıktan sonra yapıldığı için o sınırın üstündeki her `seq`
+   kapıdan canlı gelir. `docs/protocol.md` "Resume (M2)" adım 3 ve `pause-replay` tanımı bunu söyler.
+7. **Port çakışması yeniden denenir.** `AddressAlreadyInUse` ile biten bağlanma en çok üç kez denenir (port bağlanma anında seçilir;
+   tek çakışma tükenme değil rastlantıdır); denemelerin hepsi başarısızsa port tükenmesi sayılır. Yeniden deneme sayısı raporlanır ve
+   süresi istemcinin ölçülen yeniden bağlanma süresinin içindedir (sonucu ancak kötüleştirir). Kayda geçen koşular 16 kaynak
+   adresiyle yapılır.
+8. **Paylaşılan sunucuda soğuk önbellek veritabanı kapsamlıdır.** `DBCC DROPCLEANBUFFERS` örnekteki bütün veritabanlarının
+   önbelleğini boşaltır; başka projelerle paylaşılan sunucuda kullanılmaz. Orada soğuk adım, yük veritabanını çevrimdışı ve yeniden
+   çevrimiçi yapmaktır (yalnız o veritabanının sayfaları düşer); koşudan önce veritabanının bellekteki sayfa sayısı okunur ve kayda
+   yazılır. Betiğin varsayılanı budur; örneğin tamamını boşaltmak ayrı bir anahtarla ve yalnız adanmış sunucu içindir.
+9. **Küçükler.** Göç koşucusuna eklenen havuz temizliği geri alınır: kusur gerçek düğümde üç yapılandırmada da üretilemedi (2,2 sn'de
+   hazır, 503 yok); kanıtı olmayan kod durmaz. `up --no-seed` boş veritabanında ya çalışır ya da nedenini söyleyip reddeder. 500M
+   veritabanı uyumluluk düzeyi 160 ve Query Store açık olarak ölçülür (ikisi de kayda yazılır).
+
+Bu kararları ikinci parçanın ilk adımı uygular; kayda geçen koşular ondan sonradır.
 
 ## 5. İncelemecinin bakacağı noktalar
 
