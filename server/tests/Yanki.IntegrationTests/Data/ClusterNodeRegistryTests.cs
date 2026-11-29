@@ -1,10 +1,12 @@
+using Microsoft.Data.SqlClient;
 using Yanki.Core.Data;
 using Yanki.Core.Hosting;
 
 namespace Yanki.IntegrationTests.Data;
 
 /// <summary>
-/// Heartbeat upsert and liveness window of the SQL cluster registry.
+/// Heartbeat upsert and liveness window of the SQL cluster registry. Liveness is judged by the database
+/// clock, so the tests age a row by moving its <c>last_seen_at</c> back in SQL instead of moving a fake clock.
 /// </summary>
 public sealed class ClusterNodeRegistryTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
 {
@@ -23,7 +25,7 @@ public sealed class ClusterNodeRegistryTests(YankiDatabaseFixture fixture) : ICl
         Assert.Equal(NodeRole.All, node.Roles);
         Assert.Equal(node.StartedAt, node.LastSeenAt);
 
-        fixture.Clock.Advance(TimeSpan.FromSeconds(5));
+        await AgeAsync(nodeId, TimeSpan.FromSeconds(5));
 
         // A rolling upgrade changes the version and the port but keeps started_at.
         await registry.UpsertHeartbeatAsync(
@@ -34,7 +36,7 @@ public sealed class ClusterNodeRegistryTests(YankiDatabaseFixture fixture) : ICl
         Assert.Equal(7444, updated.GrpcPort);
         Assert.Equal("0.2.0", updated.Version);
         Assert.Equal(NodeRole.Api | NodeRole.Worker, updated.Roles);
-        Assert.Equal(node.StartedAt, updated.StartedAt);
+        Assert.Equal(node.StartedAt - TimeSpan.FromSeconds(5), updated.StartedAt);
         Assert.True(updated.LastSeenAt > updated.StartedAt);
     }
 
@@ -48,7 +50,7 @@ public sealed class ClusterNodeRegistryTests(YankiDatabaseFixture fixture) : ICl
         Assert.Single(await Alive(registry, nodeId));
 
         // Default window is 15 s.
-        fixture.Clock.Advance(TimeSpan.FromSeconds(20));
+        await AgeAsync(nodeId, TimeSpan.FromSeconds(20));
         Assert.Empty(await Alive(registry, nodeId));
 
         // ...but the row is still there, and a wider window still sees it.
@@ -84,6 +86,22 @@ public sealed class ClusterNodeRegistryTests(YankiDatabaseFixture fixture) : ICl
                 nodeId, "app-04", 7443 + i, "0.1.0", NodeRole.Api, CancellationToken.None))));
 
         Assert.Single(await Alive(registry, nodeId));
+    }
+
+    /// <summary>Moves both timestamps of the row back by <paramref name="age"/> (the database clock keeps running).</summary>
+    private async Task AgeAsync(string nodeId, TimeSpan age)
+    {
+        int affected = await fixture.ScalarAsync<int>(
+            """
+            UPDATE dbo.cluster_nodes
+               SET started_at = DATEADD(millisecond, -@ms, started_at), last_seen_at = DATEADD(millisecond, -@ms, last_seen_at)
+             WHERE node_id = @node_id;
+            SELECT @@ROWCOUNT;
+            """,
+            CancellationToken.None,
+            new SqlParameter("@ms", (int)age.TotalMilliseconds),
+            new SqlParameter("@node_id", nodeId));
+        Assert.Equal(1, affected);
     }
 
     private static string NewNodeId() => "node-" + Guid.NewGuid().ToString("N")[..8];

@@ -1,0 +1,178 @@
+# Yankı kümesi: düğümler arası mesh (M2)
+
+Bu belge `server/src/Yanki.Realtime/Cluster/**` altındaki uygulamayı anlatır. Normatif kurallar `docs/protocol.md`
+"Mesh (M2)" bölümünde ve `api/proto/yanki/cluster/v1/mesh.proto`'dadır; burada onların nasıl uygulandığı, uygulamanın
+bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır. Doğruluk mesh'e dayanmaz: yayınlanan her olay
+önce SQL'e yazılmıştır, kaybolan çerçeveyi sunucu tarafı yakalama (T3 i) ve istemci uzlaşması (T3 iii) onarır.
+
+## Parçalar
+
+| Parça | Görev |
+|---|---|
+| `MeshNode` | `IClusterBus` uygulaması: peer tablosu, bağlantı kurma ve kabul, numaralama, bağlantı olayları ve pencereler, presence. |
+| `MeshLink` | Bir peer enkarnasyonuyla tek akış: sınırlı ve sıralı gönderim kuyruğu, tek yazıcı, `link_seq` denetimi, filigran. |
+| `MeshPeer` | Bir peer düğümü hakkında bilinenler: kayıt satırı, enkarnasyon, gönderim sayacı, yakalama defteri, saat kayması. |
+| `MeshHostedService` | `api` rolünde ve `Yanki:Cluster:Enabled` iken çalışır: üyelik döngüsü (SQL) ve bakım döngüsü (bellek içi). |
+| `MeshPeerVerifier` | K4 kimlik kuralı; hem kabul edilen akışlarda hem aranan peer'de uygulanır. |
+| `MeshStreamService` | `yanki.cluster.v1.MeshService`; her akışı `MeshNode.AcceptAsync`'e verir. |
+| `IMeshCertificateProvider` | Düğümün peer ararken sunduğu sertifika; host kaydeder (aşağıda "Kimlik"). |
+
+## Üyelik (`cluster_nodes`)
+
+- Her düğüm `NodeHeartbeatIntervalMs`'de (varsayılan 5 sn) kendi satırını yazar; `last_seen_at` ve ilk kayıtta
+  `started_at` **veritabanının saatiyle** (`SYSUTCDATETIME()`) yazılır. Canlılık sınırı da aynı ifadede veritabanı
+  saatinden hesaplanır (`NodeAliveWindowMs`, varsayılan 15 sn). Böylece uygulama düğümleri arasındaki saat kayması canlı
+  bir düğümü ölü ya da ölü bir düğümü canlı göstermez.
+- Liste yalnız keşif içindir; adres kimlik değildir. Listede `api` rolü olmayan düğümler atlanır.
+- SQL okuması başarısız olursa önceki liste korunur: okunamayan bir anda hiçbir peer "gitti" sayılmaz.
+- Üyelik döngüsü bakım döngüsünden ayrıdır; yavaş bir SQL gidiş-dönüşü bağlantı heartbeat'lerini geciktirmez.
+- Listeden düşen ve bağlantısı olmayan peer aranmaz; enkarnasyonu için `OnPeerGone` çağrılır (presence girdileri silinir).
+  Enkarnasyonu bilinen peer tabloda canlı değil olarak kalır: aynı süreç geri gelirse (canlılık penceresinden uzun bir
+  host kesintisi) bağlantısı `Established` (süreç başlangıcından) değil `Restored` (kopmanın sınırından) olarak kurulur ve
+  anlık görüntü presence'ı geri getirir. Hiç bağlanılmamış peer unutulur.
+  Bağlantısı açık olan peer, satırı ne derse desin canlı sayılır; bağlantı bitince yeniden değerlendirilir.
+
+## Kimlik (K4)
+
+- Kimlik yalnız taşıma katmanındandır: karşılıklı TLS. Bir peer şu durumda kabul edilir: sertifika geçerlilik süresi
+  içindedir; genişletilmiş anahtar kullanımı (varsa) sunulduğu tarafa izin verir (arayan için istemci, aranan için sunucu
+  kimlik doğrulaması); ve ya SHA-1 parmak izi `AllowedPeerThumbprints`'tedir (sabitleme: zincir aranmaz) ya da tam öznesi
+  `AllowedPeerSubjects`'tedir ve zinciri o kullanım için, iptal denetimi dahil, doğrulanır. Listeler yalnız yerel
+  yapılandırmadan gelir.
+- Kabul eden taraf, istemci sertifikasını **ilk çerçeveyi okumadan önce** denetler; reddedilen akış
+  `UNAUTHENTICATED` ile biter ve gönderdiği hiçbir şey okunmaz. Arayan taraf, aradığı peer'in sertifikasını TLS el
+  sıkışmasında aynı kuralla denetler; ad uyuşmazlığı tek başına ret değildir (kimlik izin listesidir, adres değil).
+- Hiçbir çerçeve, `NodeHello` dahil, kimlik kanıtı değildir. Sertifika, parmak izi ya da özne loglanmaz; ret nedeni
+  kapalı bir kümeden loglanır.
+- Mesh dinleyicisi (`m2-hosting`) istemci sertifikası istemeli ve TLS katmanında varsayılan zincir politikasını
+  uygulamamalıdır; yoksa parmak iziyle sabitlenmiş kendinden imzalı sertifikalar bu denetime hiç ulaşmaz. Dinleyici
+  isterse `MeshPeerVerifier`'ı kendi `ClientCertificateValidation` geri çağrısında da çağırabilir (DI'da kayıtlıdır).
+
+## El sıkışma
+
+- Çift başına tek akış: düğüm kimliği sıralamada (ordinal) önde olan arar, öbürü kabul eder. Yanlış yönden gelen akış
+  reddedilir.
+- Arayan `NodeHello`'yu gönderir, kabul eden kendi `NodeHello`'suyla yanıtlar. Denetimler: `mesh_version` = 1,
+  `cluster_id` eşit, düğüm kimliği boş değil, 128 karakteri aşmıyor ve kendisi değil, arayan için yanıtlayan düğüm
+  aranan düğüm, rol `api` ya da `all`, sürümde ana sürüm eşit ve ara sürüm farkı en çok 1, enkarnasyon bir UUIDv7.
+- Enkarnasyon, `MeshNode` kurulurken süreç başına tek monoton kaynaktan (`UuidV7.Shared`) alınır; süreç ondan sonra
+  ürettiği her kimlikten öncedir.
+- Bağlantı ancak iki `NodeHello` değişildikten sonra açılır. Kabul eden taraf kendi `NodeHello`'sunu kuyruğun ilk
+  çerçevesi olarak koyar. Her `NodeHello` değişiminin ardından presence anlık görüntüsü numaralı ilk çerçevedir.
+- Alıcı, yeni bağlantıda beklenen `link_seq`'i peer'in `NodeHello.last_link_seq + 1`'i olarak alır. Bu yalnız o
+  bağlantıdaki boşluğu görmek içindir; kayıp kararı ona dayanmaz (kopmadan sonraki yeniden kurulma her zaman yakalama
+  tetikler).
+- Düğüm bir alıcı (`IClusterReceiver`) abone olmadan bağlantı kurmaz ve kabul etmez: abone olmadan gelen çerçeve
+  sessizce kaybolurdu.
+
+## Bağlantı
+
+- **Kuyruk.** Peer başına sınırlı (`PeerQueueCapacity`) ve sıralı tek kuyruk; tek yazıcı boşaltır. Kalıcı `Publish`,
+  `NodePresence`, efemer `Publish`, `Heartbeat`, `HeartbeatAck` ve `NodeBye` hep bu yoldan gider; `Heartbeat` hiçbir
+  çerçevenin önüne geçmez. Yazıcı kuyrukta çerçeve varken tampon ipucuyla yazar, kuyruk boşalınca boşaltır.
+- **Numara.** `link_seq` peer kilidi altında, kuyruğa konma anında verilir; bağlantı kapalıyken hiçbir şey kuyruğa
+  konmaz ve numaralanmaz. Sayaç aynı enkarnasyonun yeniden kurulan bağlantılarında sürer.
+- **Doluluk.** Efemer çerçeve, kuyruğun dörtte üçü doluyken düşer (kalıcılara yer kalır). Kalıcı çerçeve sığmazsa
+  bağlantı düşürülür; yayıncı hiçbir zaman beklemez. Düşen bağlantı iki tarafta da kontrolsüz kopmadır ve yakalama
+  tetikler. Heartbeat ve yanıtı kuyruk tamamen doluyken atlanır (filigran yalnız ilerlemez).
+- **Heartbeat.** `HeartbeatIntervalMs`'de bir, gönderenin kuyruğa koyma anındaki saatiyle. Alan, filigranı
+  ilerletir ve hemen `HeartbeatAck` ile yanıtlar. Ack'ten gidiş-dönüş ve kayma ölçülür
+  (`kayma = peer_ts − (ts + şimdi)/2`); ölçülen mutlak kayma `MaxClockSkewMs`'yi aşarsa, bu düğümün saatine dayanan
+  sınırlarda pay ölçülen kayma kadar büyür ve geçiş hata olarak loglanır.
+- **Zaman aşımı.** `LinkTimeoutMs` boyunca hiçbir çerçeve gelmeyen bağlantı kontrolsüz kopmuş sayılır (yarı açık akış,
+  host kaybı).
+- **Boşluk.** Numaralı çerçeve beklenenden farklıysa bağlantı `Gap` olayıyla biter: pencere, boşluğu açığa çıkaran
+  çerçeveden önce alınanların filigranından hesaplanır; o çerçeve teslim edilmez (yakalama onu da kapsar). Ardından
+  yeniden kurulan bağlantı `Restored` ile aynı sınırdan bir kez daha yakalar ve yeni bir presence anlık görüntüsü getirir
+  (kaybolan presence deltası böyle onarılır). `Gap` ile biten bağlantı için ayrıca `LostUncontrolled` yükselmez.
+- **Kontrolsüz son.** `NodeBye` olmadan biten, ya da `NodeBye`'dan sonra temiz bitmeyen her bağlantı.
+
+## Bağlantı olayları ve yakalama pencereleri
+
+Pencerenin üst sınırı yoktur; okuma sona kadar gider. "Pay" `CatchUpMarginMs`, "kayma" `MaxClockSkewMs`, "geçerli pay"
+ölçülen kayma izin verileni aşınca büyütülmüş paydır.
+
+| Olay | Ne zaman | Pencerenin alt sınırı |
+|---|---|---|
+| `Established` | Bir peer enkarnasyonuyla ilk bağlantı (bu düğüm yeni başlamışsa her peer için) | büyüğü(peer enkarnasyonundaki zaman − pay, bu sürecin başlangıcı − (geçerli pay + kayma)) |
+| `LostUncontrolled` | Kontrolsüz kopma; yeni enkarnasyon eski bağlantıyı yerinden ettiğinde de | bağlantının filigranı − pay; filigran yoksa kuruluş anı − (geçerli pay + kayma) |
+| `Gap` | `link_seq` boşluğu | aynı (boşluktan önceki filigran) |
+| `Restored` | Kopmadan sonra aynı enkarnasyonla yeniden kurulma | kopan bağlantının sınırı |
+| `Unreachable` | Peer `cluster_nodes`'ta canlı, bağlantı kapalı; `UnreachableCatchUpIntervalMs`'de bir | önceki koşunun üst sınırı − geçerli pay; hiç ulaşılamamışsa ilk görülme anı − geçerli pay |
+| `ClosedGracefully` | `NodeBye`'dan sonra temiz biten bağlantı | yok (yakalama yok) |
+
+Filigran: o bağlantıda sırası bozulmadan alınan son `Publish`'in `event_id` zamanı ile son `Heartbeat`'in `ts`'inin
+büyüğü. Olay önce teslim edilir, filigran sonra ilerler; eşzamanlı hesaplanan bir sınır teslim edilmemiş bir olayı
+asla kapsamış sayılmaz. Hiç ulaşılamamış bir peer için ilk periyodik koşu, bir bağlanma denemesi süresi
+(`ConnectTimeoutMs`) dolmadan yapılmaz; küme açılırken her peer için gereksiz bir okuma böyle önlenir. Bilinmeyen
+enkarnasyon için olaydaki `PeerIncarnation` boş dizgedir.
+
+Pencerenin genişliği kesintinin süresiyle büyümez: periyodik koşuların her biri yalnız son aralık artı payı okur.
+`Restored`, protokolün istediği gibi kopan bağlantının sınırından okur; uzun bir bölünmeden sonra bu tek okuma bölünme
+süresini kapsar. Yerel sıralayıcı kendi teslim ettiğini ikinci kez teslim etmediği için istemciye giden yinelenen
+çerçeve sayısı bununla büyümez; maliyet SQL okumasıdır.
+
+## Presence
+
+- Bağlantı kurulunca her iki taraf da yerel çevrimiçi listesini (`GetLocalOnlineUsers`) numaralı bir anlık görüntü
+  olarak gönderir. Alıcı kendi kilidini tutarken yayın yapabildiği için liste mesh kilitlerinin dışında, bağlantı açıldıktan
+  sonra okunur; bu arada bağlantıya bir delta kuyruklanmışsa liste yeniden okunur, böylece görüntü daha yeni bir geçişi
+  geride bırakmaz (görüntüden önce kuyruklanan deltalar taşıdığı listeden eskidir). Yeniden okuma en çok 8 denemeyle
+  sınırlıdır; 8. denemede liste olduğu gibi gönderilir (sürekli geçiş yağmurunda çok kısa süren bir eskilik mümkündür,
+  sonraki delta düzeltir). Sonraki geçişler `PublishPresence` ile numaralı delta olarak gider.
+- `OnPeerGone(enkarnasyon)`: peer `NodeBye` deyip temiz kapandığında, yeni enkarnasyonu eskisinin yerini aldığında, ya da
+  bağlantısı yokken `cluster_nodes`'tan düştüğünde (ölen düğüm, `NodeAliveWindowMs` + bir yenileme aralığı içinde).
+  Yalnız bölünme (peer canlı ama erişilemiyor) presence'ı silmez; yeniden kurulmadaki anlık görüntü düzeltir.
+
+## Kontrollü ayrılma
+
+- Drain başlayınca (`IDrainCoordinator.DrainToken`) her bağlantının kuyruğuna `NodeBye` konur. Bağlantılar bundan sonra
+  da olay taşır: drain sırasında hâlâ bağlı istemcilerin gönderdikleri peer'lere canlı ulaşır. Bu andan sonra yeni
+  bağlantı kabul edilmez.
+- Drain bitince (`MeshLeaveHostedService`'in `StoppingAsync`'i; modüller host'un drain servisinden önce kaydedildiği
+  için host bunu drain'in `StoppingAsync`'inden sonra ve web sunucusu durmadan önce çağırır, çünkü mesh akışları da
+  birer istektir) her bağlantı yeni çerçeve almayı bırakır, yazıcı kuyruğu boşaltır ve kendi yönünü temiz kapatır;
+  arayan taraf, çağrıyı bırakmadan önce peer'in de kendi yönünü kapatmasını bekler (aksi halde çağrının bırakılması
+  akışı sıfırlar ve peer kontrolsüz kopma görür). En çok `min(ConnectTimeoutMs, 5 sn)` içinde boşalamayan bağlantı
+  sıfırlanır; o peer yakalar. `ApplicationStopping` bunun yeri değildir: servis durdurma ve Ctrl+C'de drain'den önce
+  tetiklenir. Yalnız `IDrainCoordinator` kayıtlı değilse `NodeBye` ve kapanış `ApplicationStopping`'de olur.
+- Ayrılan düğüm `cluster_nodes` kalp atışını keser; satırı silinemediyse bile yerinde durur.
+- Peer, `NodeBye`'dan sonra **temiz** biten akışı kontrollü sayar ve yakalama yapmaz; `NodeBye`'dan sonra sıfırlanan
+  akış kontrolsüzdür (sonrasında gönderilen çerçeveler kaybolmuş olabilir).
+- Hizmet dururken satır `cluster_nodes`'tan silinir; silme başarısız olursa satır canlılık penceresinden düşer. Peer,
+  `NodeBye` diyen düğümü yeni bir süreç gelene dek periyodik yakalamaya almaz: satırın `started_at`'i değişince ya da
+  ayrılmadan sonraki ilk yenilemede görülen `last_seen_at` ilerleyince (aynı düğüm kimliğiyle yeniden başlayan süreç,
+  eskisinin silemediği satırı yeniler) yeni süreç sayılır.
+- Akışlar kapandıktan sonra yayınlanan olay peer'lere canlı ulaşmaz ve yakalama da tetiklemez; istemci uzlaşmasıyla
+  (T3 iii) gelir. Drain'den sonra bu pencerede yayın olmaması beklenir.
+
+## Beklenen sınırlar
+
+- **Süreç ölümü.** İşletim sistemi soketleri kapatır; peer'ler hemen `LostUncontrolled` görür ve ölen düğümün son
+  commit ettiği mesajları filigrandan geriye pay kadar okuyarak yakalar. Ölen düğüm `NodeAliveWindowMs` dolana kadar
+  canlı göründüğünden bu sürede periyodik koşular da çalışır; sonra `OnPeerGone` gelir. Ölen düğümün yayınlayamadığı
+  `rev` değişiklikleri ve mesaj dışı olaylar yalnız istemci uzlaşmasıyla gelir (`docs/protocol.md`).
+- **Host kaybı.** Soketler kapanmaz; bağlantı `LinkTimeoutMs` (varsayılan 6 sn) sonra kontrolsüz kopmuş sayılır. Bu
+  sürede kaybolanları yine filigrana dayanan pencere kapsar; gecikme bu zaman aşımıyla sınırlıdır (M7'nin istisnası).
+- **Bölünme.** İki düğüm de SQL'e yazmaya devam eder ama birbirine ulaşamaz. Her iki taraf `Unreachable` koşularıyla
+  diğerinin yazdıklarını en geç bir aralık artı SQL okuma süresi içinde alır; bölünme bitince `Restored` bir kez daha
+  okur. SQL'e ulaşamayan düğüm zaten gönderim kabul edemez (yazma SQL'dedir).
+- **Saat kayması.** `event_id`'ye, `Heartbeat.ts`'e ve enkarnasyona dayanan sınırlar iki düğüm arasındaki kaymadan
+  etkilenmez; bu düğümün saatine dayananlar (kuruluş anı, süreç başlangıcı, periyodik koşu) ölçülen kayma izin verileni
+  aşınca büyütülür. Ölçümün hatası gidiş-dönüşün yarısıyla sınırlıdır.
+- **Yavaş peer.** Kuyruğu dolan peer'in bağlantısı düşürülür ve peer yakalar; yayıncı beklemez. Peer yavaş kaldıkça bu
+  tekrarlayabilir; her seferinde bir SQL okumasıdır.
+
+## Doğrulama
+
+`server/tests/Yanki.IntegrationTests/Cluster/MeshFailureTests.cs`: tek test sürecinde iki ya da üç düğüm, gerçek Kestrel
+dinleyicisi ve karşılıklı TLS (parmak iziyle sabitlenmiş, test anında üretilen sertifikalar), sınıfın LocalDB
+veritabanındaki gerçek `cluster_nodes`. Düğümlerin "commit ettikleri" ortak bir doğruluk günlüğüne yazılır; her
+düğümün alıcısı canlı gelenleri kaydeder ve pencereli her bağlantı olayında günlüğü `ReadRecentAsync` gibi, olabilecek en
+erken anda okur (en katı durum). Senaryolar: bağlantı kopması ve yeniden kurulma, `link_seq` boşluğu (tek çerçeve kaybı),
+süren bölünme (üç düğüm), yavaş peer, `NodeBye` ile ayrılma ↔ süreç ölümü (presence dahil), yeni enkarnasyon ve izin
+listesinde olmayan peer. Her birinde her düğüm öbürlerinin yazdığı her mesajı almıştır; pencerelerin alt sınırları
+filigrana ya da önceki koşuya bağlıdır ve kesinti süresiyle büyümez.
+
+Ölçüm (`MeshPublishMeasurement`, yalnız `YANKI_MESH_MEASURE=1` ile koşar): iki bağlı peer'e `Publish`'in çağıran
+iş parçacığındaki maliyeti ve geri döngü üzerinden karşılıklı TLS ile peer alıcısına kadar geçen süre.
