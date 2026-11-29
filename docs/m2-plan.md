@@ -5,7 +5,9 @@ ayrıca denetlendi ve 14 düzeltme daha işlendi). Sahibin
 kararları bekleniyor (§2, K1–K10). Liderin tasarım kararları §3'tedir (T1–T14). Sahip 2026-11-29'da devam kararı verdi: K1 ve K4–K9
 önerildiği gibi kabul edildi (liderin okuması). Aynı gün: K10 kabul (4.000 karakter); K3: kurulum yok, 500M ölçümü laboratuvarın
 SQL Server 2022 Developer sunucusunda koşar (8 vCPU, 16 GB bellek, ~290 GB boş disk; ölçülen sürüm kayda yazılır); K2: VM'ler açık
-kalır, ek bellek gerekmez. Sahibin isteğiyle süreç sadeleşti: paket başına tek inceleme ve tek düzeltme, raporlar kısa. Dalga 0 (protokol, kod içi dikişler, şema ölçümü) yazıldı ve incelendi. Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
+kalır, ek bellek gerekmez. Sahibin isteğiyle süreç sadeleşti: paket başına tek inceleme ve tek düzeltme, raporlar kısa. Dalga 0 (protokol, kod içi dikişler, şema ölçümü) yazıldı ve incelendi. Dalga 1'in dokuz
+paketi yazıldı, incelendi ve 2026-11-29'da `main`'e birleştirildi; paketlerin lidere bıraktığı noktaların kararları §4'ün sonundadır
+("Dalga 1'den çıkan lider kararları") ve `m2-integration` ile uygulanır. Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
 §4.1–§4.2, §6, §7 ve §9 (M2 satırı); bu belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi,
 kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
 
@@ -52,7 +54,9 @@ kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
    sunucunun durumuna yakınsar.
 3. **Yük** (tek düğüm; §6'daki işlemci ayrımıyla): 15k bağlantı, ısınma hariç en az 20 dk kararlı durum, tohumlanmış veritabanına karşı
    (boyutu kayıtlı); 1k üyeli kanala 200 msg/s ve arka planda sohbet trafiği; fan-out p99 < 150 ms; send→ack p99 < 30 ms. Koşu ancak
-   şunlarla geçerlidir: 0 `ResyncRequired`, 0 kuyruk taşması, 0 `RATE_LIMITED`, ulaşılan hız hedefin %1'i içinde, üreteç doymamış.
+   şunlarla geçerlidir: 0 `ResyncRequired`, 0 kuyruk taşması, 0 `RATE_LIMITED`, ulaşılan hız hedefin %1'i içinde, üreteç doymamış,
+   kararlı pencerede canlı yol dışından (boşluk doldurma, HTTP, yakalama, oynatma) ilk kez ulaşan teslimler on binde biri aşmamış
+   (gecikme yalnız canlı yoldan ölçüldüğü için, kayıplı bir canlı yol başka türlü iyi bir p99 ile geçerdi).
 4. **Kaos** (süreç öldürme): üç düğüm süreci, 15k bağlantı üçe dağılmış, madde 3'ün trafiği sürerken rastgele anlarda en az üç öldürme.
    İşletim sistemi soketleri kapatır; istemcide uç listesi vardır, yük dengeleyici yoktur. Her öldürmede: istemcilerin tümü ≤ 5 sn'de
    Welcome almış ve `since` oynatması bitmiştir; `/sync` uzlaşması ≤ 15 sn'dir (ayrı raporlanır); öldürmeden sonraki 10 sn içinde her
@@ -172,11 +176,15 @@ oturumlarına `resync_required`" kuralı kaldırılır: bir düğüm ölünce ka
 fırtınasıdır. Yerine:
 (i) **Sunucu tarafı yakalama.** Düğüm, son pencerede yazılmış mesajları SQL'den okuyup kendi sıralayıcılarından geçirir. Tetikler: peer
 bağlantısının kontrolsüz kopması; bağlantı sayacında boşluk (T9); kopmuş bağlantının yeniden kurulması; `cluster_nodes`'ta canlı görünen
-ama erişilemeyen bir peer varken periyodik olarak. Bağlantı tetiklerinde pencerenin alt sınırı, o peer'den
-sırayla alınan son yayının olay kimliğindeki zamandır (gönderenin saati) − pay; böylece sınır iki düğümün saat farkından ve kuyrukta
-bekleme süresinden bağımsızdır. Bağlantıda hiç yayın alınmadıysa alt sınır bağlantının kurulduğu an − (pay + izin verilen saat
-kayması)'dır. Üst sınır yoktur. Periyodik
-yakalamanın alt sınırı bir önceki yakalamanın üst sınırı − pay'dır (maliyet bölünmenin süresiyle büyümez). Kaynağı zaman sıralı mesaj
+ama erişilemeyen bir peer varken periyodik olarak; yeni bir kimlikle (incarnation) gelen peer'le ilk bağlantı. Bağlantı tetiklerinde
+pencerenin alt sınırı, o peer'den sırayla alınan son yayının olay kimliğindeki zaman ile sırayla alınan son Heartbeat'in taşıdığı
+zamandan (ikisi de gönderenin saati) geç olanı − pay'dır; böylece sınır iki düğümün saat farkından ve kuyrukta bekleme süresinden
+bağımsızdır, sessiz bir peer'de de büyümez. Heartbeat yayınlarla aynı sıralı kuyruktan geçer ve gönderenin o ana kadar verdiği son
+bağlantı sayacını da taşır: sessiz bağlantıdaki boşluk bir Heartbeat aralığında görülür. Bağlantıda hiçbir şey alınmadıysa alt sınır
+bağlantının kurulduğu an − (pay + izin verilen saat kayması)'dır. Üst sınır yoktur. Periyodik
+yakalamanın alt sınırı bir önceki yakalamanın üst sınırı − pay'dır (maliyet bölünmenin süresiyle büyümez); bir yakalamanın kaydettiği
+üst sınır, o yakalamanın **başladığı** andır (sayfalar okunurken commit olan bir satır ya bağlantıdan, ya yeniden kurulma
+yakalamasından, ya da bir sonraki periyodik yakalamadan gelir; ek okuma gerekmez). Kaynağı zaman sıralı mesaj
 kimliğidir (T13). Pay, bir kimliğin üretilmesiyle olayının yayınlanması arasındaki en uzun süreden (yazma işlemi,
 kilit ve havuz beklemesi) büyük seçilir; mesh düğümler arası saat kaymasını ölçer; sınır
 aşılırsa pay ölçülen kayma kadar büyütülür ve hata olarak kaydedilir.
@@ -434,6 +442,41 @@ commit'inde verir, `m2-loadtools`'un tohumlama kısmı onu bekler. Birleştirme 
 (hosting'in dinleyicisine oturtulmuş olarak), client-core, client-idb, loadtools; sonra `m2-integration`; en son `m2-e2e`. Her paket:
 yazım → bir bağımsız inceleme (§5) → taze bir ajanla düzeltme. İkinci tur yalnız yüksek önemde bulgu açık kalırsa yapılır; kalanını
 `m2-integration` toplar. Test yalnız bir gerilemenin başka türlü fark edilmeyeceği yerde yazılır.
+
+### Dalga 1'den çıkan lider kararları (2026-11-29)
+Paketlerin yazarları ve incelemecileri dondurulmuş sözleşmeye ya da plana dokunan noktaları lidere bıraktı. Kararlar:
+
+1. **Üyelik önbelleği, gönderim yolu.** `IConversationMembership`'e yükleme yapmayan bir okuma eklenir. Konuşma başına bütçe önbellekteki
+   üye sayısını kullanır; önbellekte yoksa o gönderimde bütçe atlanır (üyeliği yazma ifadesi zaten denetler). Gönderim, ack'ten önce
+   üye listesi için SQL'e gitmez.
+2. **Değişiklik olaylarında `seq`.** Düğümler arası olay, `MessageChanged` için de değişen mesajın `seq`'ini taşır; alan düğüm görünürlük
+   sınırını (K7) değişikliklere de uygular.
+3. **Tek kimlik kaynağı.** Çerçeve, olay, bağlantı ve düğüm kimliklerinin hepsi Core'daki monoton kaynaktan gelir.
+4. **Oynatma imleci ve taşma.** Atılan C çerçevelerinin yerine konan `ResyncRequired{C}`, atılan ilk çerçevenin yerinde durur. İstemci,
+   bu bağlantıda `ReplayComplete`'ten önce C'yi (ya da `full`) adlandıran bir `ResyncRequired` aldıysa o `ReplayComplete`'teki C
+   imleçlerini (ya da hepsini) uygulamaz.
+5. **Rol kapılı arka plan servisleri.** Sarmalayıcı, içteki servisin görevini izler; görev hatayla biterse kritik düzeyde kaydeder ve
+   host'u durdurur (M1'deki davranış).
+6. **Pay ve veritabanı yeniden denemeleri.** Mesh düğümlerinde bağlantı dizgesi belirtmiyorsa `ConnectRetryCount=0`; belirtiyorsa
+   doğrulama onu pencereye katar. Kimlik üreten yazmalar sunucuda aynı kimlikle yeniden denenmez.
+7. **Mesh sertifika politikası tektir.** İki yön aynı sınıfı kullanır (`Yanki.Realtime/Cluster`); düğümün sertifikasını host verir.
+   Parmak izi sabitlemesi yalnız güvenilmeyen kökü, eksik zinciri ve bilinmeyen iptal durumunu bağışlar; süre, kullanım amacı ve
+   iptal edilmiş sertifika her zaman reddedilir. Ad eşleşmesi hatasız zincir ister.
+8. **Mesh ayrıntıları.** Heartbeat gönderenin son bağlantı sayacını taşır (T3). `NodeBye`'dan sonra yalnız **temiz** biten bağlantı
+   yakalama tetiklemez.
+9. **Yük araçları.** `yanki-seed` kültür bağımsız modda derlenmez (SqlClient bağlanamıyordu). Kararlı koşuda canlı yol dışı teslim
+   payı denetlenir (§1.3 madde 3).
+10. **İstemci deposu.** `clear()` konuşmaları, mesajları ve giden kutusunu siler; anahtar-değer alanına dokunmaz (oturum ve cihaz
+    kimliği oradadır). Motor başka kullanıcı görünce önce siler, sonra yeni sahibi yazar.
+11. **IndexedDB dayanıklılığı.** Tarayıcının varsayılanı kalır (her yazmada diske boşaltma yok). Güvence sekme ve tarayıcı süreci
+    çökmesini kapsar; işletim sistemi çökmesinde son yazmalar bütün olarak kaybolabilir (sunucudan yeniden gelir; yalnız son anda
+    yazılıp gönderilmemiş mesaj kaybolabilir). Gerçek tarayıcı motorunda koşu `m2-e2e`'dedir.
+12. **Küçükler.** M0'dan kalan `IMessageAppender` silinir; `rate_limited` akışındaki hız 0,01 olur; tutulmayan tarihçe mesajının
+    `MessageAppended` durumu saklanmaz (protokole bir cümle); istemci boyut bütçesi sohbet girişi için 25 kB gzip; sohbet servisleri
+    yeniden tür kaydıyla kaydedilir (başlangıçta doğrulama).
+
+Bu kararları `m2-integration` iki ön adımla uygular (sunucu ve istemci, ayrı dallarda paralel), sonra dikiş testlerini ve SQL'li
+host'taki akışları yazar; hepsi tek incelemeden ve tek düzeltmeden geçer.
 
 ## 5. İncelemecinin bakacağı noktalar
 

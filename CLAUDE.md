@@ -32,7 +32,7 @@ cd clients && pnpm install && pnpm format:check && pnpm gen && pnpm typecheck &&
 - SQL: `(localdb)\MSSQLLocalDB` (SQL Server 2025 Express LocalDB); `sqllocaldb start MSSQLLocalDB`.
 - Proto değişince: `pnpm gen` (TS, commit'lenir) + .NET build (C#, build sırasında üretilir). `buf lint` temiz olmalı.
 - HTTP API değişince: `api/openapi/yanki.v1.json` yeniden üretilir (`OpenApiDocumentTests`, `YANKI_UPDATE_OPENAPI=1` ile), sonra
-  `pnpm gen` istemci tiplerini günceller (`clients/packages/core/src/auth/gen`, commit'lenir). CI üretilen kodda fark kabul etmez.
+  `pnpm gen` istemci tiplerini günceller (`clients/packages/core/src/api/gen`, commit'lenir). CI üretilen kodda fark kabul etmez.
 
 ## Paralel çalışma (ekip lideri modeli)
 - Bağımsız iş paketleri Opus ajanlarına, her biri **kendi git worktree'sinde** (`../YANKI-wt/<paket>`, dal `wp/<paket>`) verilir;
