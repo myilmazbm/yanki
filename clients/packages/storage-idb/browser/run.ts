@@ -1,5 +1,5 @@
 // Runs the storage conformance suite and a crash-durability check of the IndexedDB adapter on an
-// installed Edge or Chrome (docs/client-core.md "Depolama sözleşmesi v1"). Nothing is downloaded:
+// installed Edge or Chrome (docs/client-core.md, storage contract v1). Nothing is downloaded:
 // the page is bundled with esbuild, served from 127.0.0.1 and opened in a headless browser with a
 // throw-away profile. Usage: pnpm --filter @yanki/storage-idb test:browser [--browser edge|chrome|<exe>]
 // [--crash-rounds 3] [--crash-after 300] [--tamper]. Exit code: 0 passed, 1 failed, 3 no browser, 4 error.

@@ -100,7 +100,7 @@ const CRASH_DB = 'yanki-crash';
 const PROGRESS_KEY = 'crash.progress';
 
 /**
- * Call `2k − 1` is `write` of message `k` (and the conversation's watermark `k` in the same batch),
+ * Call `2k - 1` is `write` of message `k` (and the conversation's watermark `k` in the same batch),
  * call `2k` is `kv.set(progress, k)`; each awaited before the next. A crash loses a suffix of this
  * sequence and nothing a resolved call wrote before it.
  */
