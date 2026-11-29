@@ -234,10 +234,13 @@ Sertifika açılışta bir kez yüklenir; yenilenen sertifika servis yeniden ba�
 validate` de aynısını söyler): izin listelerinden en az biri dolu; sertifika yükleniyor, özel anahtarı
 bu hesapla imza atabiliyor, şu an geçerli ve iki amaca uygun; `MeshPort` bir istemci portu değil;
 `CatchUpMarginMs` > `Yanki:Database:CommandTimeoutSeconds` + bağlantı dizesinin `Connect Timeout`'u
-(havuz beklemesi) + `MaxClockSkewMs`. Son kural `docs/protocol.md` "Mesh (M2)"deki payın gereğidir: bir
-kimliğin üretilmesiyle olayının yayınlanması arasındaki en uzun süre bu ikisinin toplamıdır.
-Varsayılanlarla 5 sn + 4 sn + 0,5 sn < 10 sn. `Connect Timeout=0` (sınırsız bekleme) mesh düğümünde
-reddedilir.
+(havuz beklemesi) + `Connect Retry Count` × (`Connect Retry Interval` + `Connect Timeout`) + `MaxClockSkewMs`.
+Son kural `docs/protocol.md` "Mesh (M2)"deki payın gereğidir: bir kimliğin üretilmesiyle olayının
+yayınlanması arasındaki en uzun süre komut zaman aşımı, havuz beklemesi ve bağlantı yeniden denemelerinin
+toplamıdır. Kimlik üreten bir yazma sunucuda aynı kimlikle hiçbir zaman yeniden denenmez (yazması başarısız
+olan gönderim `UNAVAILABLE` alır; istemcinin yeniden denemesi yeni kimlikli yeni bir yazmadır), bu yüzden
+pencereye başka bir şey eklenmez. Varsayılanlarla 5 sn + 4 sn + 0 + 0,5 sn < 10 sn: pay, host'un bu
+değerlerdeki varsayılanlarına dayanır. `Connect Timeout=0` (sınırsız bekleme) mesh düğümünde reddedilir.
 
 **`doctor`.** `mesh`: düğüm mesh'e katılıyor mu, sertifika iki yöne uygun mu, port boş mu (servis
 çalışırken dolu olması beklenir), havuz ayarı. `mesh-peers`: `cluster_nodes`'ta canlı görünen her
@@ -248,12 +251,13 @@ içindedir). Kurulumdan önce aynı denetimler `Test-YankiPrerequisites.ps1 -Ena
 
 ### `Yanki:Database` bağlantı havuzu (host varsayılanları)
 
-Bağlantı dizesinde yazılı olmayan iki anahtarı host doldurur; dizede yazılı olan her zaman kazanır:
+Bağlantı dizesinde yazılı olmayan üç anahtarı host doldurur; dizede yazılı olan her zaman kazanır:
 
 | Anahtar | Host varsayılanı | Neden |
 |---|---|---|
-| `Max Pool Size` | `400` (SqlClient'ınki 100) | Yeniden bağlanma dalgasında düğümün eşzamanlı SQL kullanıcıları: Hello sınırı (`Yanki:Realtime:HelloMaxConcurrent`, 256) + oynatma okuma sınırı (`ReplayMaxConcurrentReads`, 32) + gönderim, HTTP ve arka plan payı. Geçici değerdir; `m2-integration` yeniden bağlanma dalgası ölçümünden türetilen değerle değiştirir. Boşta bir bağlantı sunucuda bir oturum tutar, iş parçacığı tutmaz. |
+| `Max Pool Size` | `400` (SqlClient'ınki 100) | Yeniden bağlanma dalgasında düğümün eşzamanlı SQL kullanıcıları: Hello sınırı (`Yanki:Realtime:HelloMaxConcurrent`, 256) + oynatma okuma sınırı (`ReplayMaxConcurrentReads`, 32) + gönderim, HTTP ve arka plan payı. Yeniden bağlanma dalgası ölçümü (`docs/realtime.md`) oynatma payını doğruladı (en çok `ReplayMaxConcurrentReads` bağlantı); Hello'nun oturum araması o ölçümde yoktu, bu pay laboratuvar koşusuna (`m2-e2e`) kadar üst sınırdır. Boşta bir bağlantı sunucuda bir oturum tutar, iş parçacığı tutmaz. |
 | `Connect Timeout` | yalnız mesh düğümünde `4` sn (SqlClient'ınki 15) | SqlClient'ta havuzdan bağlantı bekleme süresini de sınırlar; yakalama payı buna dayanır (yukarıdaki kural). Tek düğüm yakalama yapmaz, 15 sn kalır. |
+| `Connect Retry Count` | yalnız mesh düğümünde `0` (SqlClient'ınki 1, `Connect Retry Interval` 10 sn ile) | Boşta kopmuş bir bağlantının yeniden kurulması bir yazmaya `Connect Retry Interval` + `Connect Timeout` ekler; mesh düğümünde varsayılan olarak kapalıdır. Dizede yazılıysa korunur ve açılış doğrulaması onu yakalama penceresine katar. Tek düğüm SqlClient'ınkini kullanır. |
 
 ---
 
@@ -409,7 +413,7 @@ başarısızlık eşiği) belirgin biçimde büyük olmalıdır — yukarıdaki 
 | `No certificate with thumbprint … was found` | `yanki doctor` çıktısındaki `certificate` satırı; deponun konumu ve hesabın okuma izni. |
 | Log dosyası oluşmuyor | `yanki doctor` → `log-directory`. gMSA'nın dizine yazma izni olmalı. |
 | Yükseltmede bağlantı kopmaları | `DrainSeconds` yük dengeleyici çıkarma süresinden büyük mü; `/readyz` gerçekten yoklanıyor mu. |
-| `Yanki:Cluster:CatchUpMarginMs (…) must be larger than …` | Bağlantı dizesindeki `Connect Timeout` ya da `CommandTimeoutSeconds` payı aşıyor: dizeden `Connect Timeout`'u kaldırın (mesh düğümünde 4 sn olur) ya da payı büyütün. |
+| `Yanki:Cluster:CatchUpMarginMs (…) must be larger than …` | Bağlantı dizesindeki `Connect Timeout`, `Connect Retry Count`/`Connect Retry Interval` ya da `CommandTimeoutSeconds` payı aşıyor: dizeden bu anahtarları kaldırın (mesh düğümünde 4 sn ve 0 yeniden deneme olur) ya da payı büyütün. |
 | `The mesh certificate … must allow both TLS client and server authentication` | Mesh için HTTPS sertifikası verilmiş; "Computer" şablonundan ya da istemci kimlik doğrulamasını da içeren bir şablondan sertifika kullanın. |
 | `mesh-peers` satırında "TLS handshake failed" ya da "closed the connection" | Peer'in sertifikası bu düğümün listesinde değil ya da bu düğümünki peer'inkinde değil; özne eşleşmesinde zincir (kök, iptal listesi) doğrulanmıyor. Her iki düğümün Warning logundaki parmak izine bakın. |
 | Worker düğümünde `/ws` 404 | Beklenen davranış: istemci uçları yalnız `api` rolündedir. |

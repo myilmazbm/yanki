@@ -36,6 +36,7 @@ const chat = createChatClient({
   fetch: globalThis.fetch,
   getToken: () => auth.getToken(),
   deviceId,
+  userId: session.userId, // zorunlu: başka kullanıcının deposu yüklenmeden temizlenir
   client: { platform: 'web', appVersion: '0.1.0', os: 'Windows 11', locale: 'tr-TR' },
   storage, // MemoryStorage ya da @yanki/storage-idb
 });
@@ -285,6 +286,11 @@ Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları 
   `ReplayComplete` imleçleri, `Hello`'daki değer hâlâ su işaretinin altındaysa uygulanır. Bu
   bağlantıda çerçeve yazımı başarısız olan ya da sıfırlanan/silinen konuşmanın imleci su işaretini
   yükseltmez, yalnız `lastSeq`/`lastRev`'i yükseltir; aradaki değerler normal delik doldurmayla gelir.
+  Aynı kural, bağlantının `ReplayComplete`'inden önce gelen ve konuşmayı adlandıran (ya da `full`)
+  bir `ResyncRequired` için de geçerlidir: sunucu o konuşmanın çerçevelerini kuyruktan atmıştır,
+  `throughSeq`/`throughRev` uygulanmaz ve istemci kendi su işaretlerinden doldurur. Bağlantı
+  kapandıktan sonra sıradan uygulanan bir `ReplayComplete` de su işareti yükseltmez ve yeni
+  bağlantının oynatmasını bitirmez: imleçleri, kendisini getiren bağlantının `Hello`'suna aittir.
 - **Uzlaşma.** `/sync` soğuk başlangıçta hemen, yeniden bağlanmada `[0, 8 sn]`, `ResyncRequired`'da
   `[0, 1 sn]`, bağlıyken `[9, 11] dk`, kendi üyelik değişikliğinde `[0, 2 sn]` gecikmeyle çağrılır;
   bekleyen çağrılar birleşir, uçuştayken gelen istek bir sonrakine kalır. Yanıtta bilinmeyen
@@ -296,9 +302,16 @@ Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları 
 - **Taslak konuşma.** `/sync`'in henüz bilmediği bir konuşmanın olayı bir taslak (`synced: false`)
   yaratır ve `/sync` ister; taslak imleçlerini `H = 0`'dan sayar, `/sync` onu listeleyince normal
   satıra döner ve delikleri doldurulur.
-- **Sahiplik.** Depo başka bir kullanıcıya aitse temizlenir. `createChatClient`'a `userId`
-  (oturumun `userId`'si) verilirse kontrol `start()`'ta, depo yüklenmeden önce yapılır; `Welcome`
-  kontrolü yedek olarak kalır. Outbox bu kontrol bitmeden gönderim yapmaz.
+- **Sahiplik.** Depo başka bir kullanıcıya aitse temizlenir: motor önce `clear()` çağırır, yeni
+  sahibi (`kv`'deki kendi anahtarı) ancak sonra yazar. Arada bir çökme eski sahibi kayıtlı bırakır ve
+  bir sonraki açılış temizliği yineler; yeni sahibin kaydı hiçbir an eski kullanıcının satırlarının
+  üstünde durmaz. Bu, işletim sistemi çökmesinde de geçerlidir: depolama sözleşmesinin
+  dayanıklılığı `kv` dahil önek-kapalıdır (aşağıda), yani temizliği kaybeden bir çökme ondan sonra
+  çözülen sahip kaydını da kaybeder. `clear()` `kv` alanına dokunmadığı için oturum ve cihaz kimliği
+  silinmez. `createChatClient`'ın `userId`'si (oturumun `userId`'si; `SyncEngine.open`'ın
+  parametresi gibi) zorunludur: kontrol `start()`'ta, depodan aynaya ya da outbox'a bir şey
+  yüklenmeden önce yapılır; her `Welcome`'daki kontrol yedek olarak kalır. Outbox bu kontrol
+  bitmeden gönderim yapmaz.
 
 ## Outbox
 
@@ -357,7 +370,25 @@ delikleri güncelle, outbox kaydını sil — hepsi ya kalıcıdır ya hiçbiri.
   uygulanır: `deleteConversations` (mesajlarıyla birlikte), `putConversations`, `putMessages`,
   `deleteOutbox`, `putOutbox`.
 - `(conversationId, seq)` tekildir; aynı yere başka kimlikli mesaj koyan parti bütünüyle reddedilir.
-- Yazımlar çağrı sırasıyla etkili olur (araya `await` girmese de); çözülmüş bir yazımı sonraki okuma görür.
+- `write` ve `clear` çağrı sırasıyla etkili olur (araya `await` girmese de); çözülmüş bir yazımı
+  sonraki okuma görür. Bunlarla aynı anda uçuşta olan bir `kv` çağrısı (çağıran birini beklemeden
+  ötekini yapmışsa) arasında sıra tanımlı değildir; sıra isteyen bekler.
+- **Dayanıklılık.** Çözülmüş bir parti sekme ya da tarayıcı/uygulama süreci çökmesine karşı
+  kalıcıdır. İşletim sistemi çökmesi ya da elektrik kesintisinden sonra en son partiler eksik
+  olabilir, her biri bütün olarak (bağdaştırıcı her partide diske boşaltmak zorunda değildir;
+  IndexedDB bağdaştırıcısı tarayıcının varsayılanını kullanır). İmleçler satırlarıyla aynı partide
+  gittiği için bu kayıp yalnız motorun yeniden çekmesine yol açar; sunucudan geri gelemeyen tek şey
+  son anlarda yazılıp henüz gönderilmemiş bir outbox kaydıdır. Dayanıklılık bütün depoda, `kv`
+  dahil, önek-kapalıdır: bir çökmenin kaybettiği, çözülmüş çağrıların (`write`, `clear`, `kv.set`,
+  `kv.delete`) bir sonekidir; çözülmüş bir çağrı kalıcıysa ondan önce çözülen her çağrı da
+  kalıcıdır. Sahiplik kuralı buna dayanır. Bu yüzden bağdaştırıcı `kv`'yi satırlarla aynı kalıcı
+  depoda (tek veritabanı, tek günlük) tutar ya da aynı güvenceyi başka yoldan verir; IndexedDB
+  bağdaştırıcısında `kv` aynı veritabanının bir tablosudur. Bu güvence gerçek bir tarayıcı
+  motorunda doğrulanmadı (yalnız fake-indexeddb); o koşu `m2-e2e`'dedir.
+- `clear()` konuşmaları, mesajları ve outbox'ı tek adımda siler; `kv` alanına dokunmaz (oturum ve
+  cihaz kimliği oradadır; her yazan kendi anahtarlarının sahibidir).
+- Bir depoyu tek motor kullanır; aynı veritabanına iki motor (iki sekme) sözleşmenin dışındadır.
+  Web uygulaması M3'e kadar ikinci sekmenin depoyu açmasını engeller.
 - Değerler kopyalanarak girer ve çıkar; `bigint` değerler `int64` aralığının tamamında tam döner,
   olmayan isteğe bağlı alanlar olmayan kalır.
 
@@ -441,7 +472,11 @@ kaybı/tekrarı/sıra bozulması, kopmalar, HTTP hataları ve aynı depoda süre
 sürülür. Her adımdan sonra hiçbir su işareti tutulmayan bir `seq`'i ya da uygulanmamış bir `rev`'i
 iddia etmez; hatalar durduktan 30 sn sonra görünen her delik doldurulmuştur; durulunca depo sunucuya
 eşittir ve her kendi mesaj sunucuda tam bir kez, gönderim sırasıyla vardır. `YANKI_PROPERTY_RUNS`
-koşu sayısını değiştirir (varsayılan 100).
+koşu sayısını değiştirir (varsayılan 100). Aynı özellik `@yanki/storage-idb`'de IndexedDB
+bağdaştırıcısıyla da koşar (fake-indexeddb; her süreç aynı veritabanında kendi `IdbStorage`'ını
+açar; `@yanki/core/testing/convergence`). Koşum sanal saati depolama çağrıları bitmeden
+ilerletmez: eşzamansız bir depo yazımı bitirmeden saat saniyelerce atlasaydı gerçekte olmayan bir
+yarış sınanırdı.
 
 Klasör bulunamazsa ya da boşsa `packages/core/test/fixtures.test.ts` **başarısız olur**; boş geçiş
 yoktur. `api/fixtures/**` turbo `test` görevinin girdisidir, yani bir fixture değişince önbellekteki
@@ -473,16 +508,19 @@ pnpm --filter @yanki/protocol run breaking:proto  # buf breaking, main dalına k
 
 `pnpm size` çıktısı (esbuild, esm/es2022, minify):
 
-| Giriş | ham | gzip | brotli |
-| --- | --- | --- | --- |
-| tüm genel API, yalnızca çekirdek | 60,79 kB | **18,80 kB** | 16,58 kB |
-| tüm genel API, bağımlılıklar dahil | 164,24 kB | 47,90 kB | 41,46 kB |
-| yalnızca `createWsClient` | 15,34 kB | 5,11 kB | 4,58 kB |
+| Giriş | ham | gzip | brotli | bütçe (gzip) |
+| --- | --- | --- | --- | --- |
+| yalnızca `createChatClient`, yalnızca çekirdek | 54,91 kB | **16,68 kB** | 15,09 kB | 25 kB |
+| yalnızca `createWsClient`, yalnızca çekirdek | 15,34 kB | 5,11 kB | 4,58 kB | 15 kB |
+| tüm genel API, yalnızca çekirdek | 62,88 kB | 19,36 kB | 17,06 kB | — |
+| tüm genel API, bağımlılıklar dahil | 166,33 kB | 48,46 kB | 41,90 kB | — |
 
-Bütçe "yalnızca çekirdek" için 15 kB gzip'tir ve M0'ın yalnız WebSocket istemcisi için konmuştu;
-sync motoru, outbox, store ve API modülüyle aşılır (18,80 kB). Bütçenin yeniden belirlenmesi
-liderin kararındadır. `pnpm size` aşıldığında sıfırdan farklı kodla çıkar. "Bağımlılıklar dahil" satırındaki fark protobuf-es çalışma zamanıdır ve uygulamada
-`@yanki/protocol` ile paylaşılır.
+Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
+WebSocket istemcisi) için 25 kB gzip'tir. Yalnız WebSocket girişi aynı koşuda ek maliyetsiz
+ölçüldüğü için M0'daki 15 kB bütçesini korur; ağaç sallamayı da denetler (yalnız `createWsClient`
+alan uygulamaya sync motoru girmez). Tüm genel API satırları bilgi içindir. `pnpm size` bir bütçe
+aşıldığında sıfırdan farklı kodla çıkar. "Bağımlılıklar dahil" satırındaki fark protobuf-es çalışma
+zamanıdır ve uygulamada `@yanki/protocol` ile paylaşılır.
 
 ## Sonra
 

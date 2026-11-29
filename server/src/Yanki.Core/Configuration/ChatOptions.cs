@@ -19,8 +19,8 @@ public sealed class ChatOptions
 
     /// <summary>
     /// Largest <c>SendMessage.body</c> in UTF-16 code units (<c>string.Length</c>), announced as
-    /// <c>Welcome.limits.maxBodyLength</c>; longer bodies get <c>LIMIT_EXCEEDED</c>. Owner decision
-    /// pending: K10 (provisional answer 4,000). The storage column is <c>nvarchar(4000)</c>, so the upper
+    /// <c>Welcome.limits.maxBodyLength</c>; longer bodies get <c>LIMIT_EXCEEDED</c>. Owner decision K10:
+    /// 4,000. The storage column is <c>nvarchar(4000)</c>, so the upper
     /// bound of the range is the column size; a larger limit needs a migration first.
     /// </summary>
     [Range(1, 4_000)]

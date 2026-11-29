@@ -33,6 +33,14 @@ public interface IClusterBus
     /// after every link handshake is the mesh's, from <see cref="IClusterReceiver.GetLocalOnlineUsers"/>.
     /// </summary>
     void PublishPresence(IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds);
+
+    /// <summary>
+    /// The catch-up runner started reading the window of <paramref name="linkEvent"/> (an event this bus raised) at
+    /// <paramref name="startedUtc"/> (decision S9). The bus records that moment as the run's upper bound, the base of
+    /// the next periodic run's lower bound (<see cref="CatchUpWindow"/>). Never blocks, never throws; an event the bus
+    /// no longer tracks is ignored.
+    /// </summary>
+    void CatchUpRunStarted(ClusterLinkEvent linkEvent, DateTime startedUtc);
 }
 
 /// <summary>
@@ -42,7 +50,8 @@ public interface IClusterBus
 /// <param name="Kind">Event kind (<c>yanki.cluster.v1.EventKind</c>).</param>
 /// <param name="EventId">The frame's <c>ServerFrame.id</c> (<c>Publish.event_id</c>), a UUIDv7 from <see cref="Yanki.Core.Ids.UuidV7"/>.</param>
 /// <param name="ConversationId">The conversation (every M2 kind has one; for <c>READ_UPDATED</c> it routes nothing).</param>
-/// <param name="Seq">MESSAGE_APPENDED: the message seq (the receiving sequencer orders on it); else 0.</param>
+/// <param name="Seq">MESSAGE_APPENDED: the message seq (the receiving sequencer orders on it); MESSAGE_CHANGED: the changed
+/// message's seq (the receiving node applies each recipient's visibility frontier, K7, to it); else 0.</param>
 /// <param name="Rev">MESSAGE_CHANGED: the new rev; else 0.</param>
 /// <param name="MembersRev">The <c>members_rev</c> of the event's write (T4); 0 for TYPING and READ_UPDATED.</param>
 /// <param name="UserIds">READ_UPDATED: the only recipient; MEMBERSHIP_CHANGED: removed users (extra recipients); else empty.</param>
@@ -149,9 +158,13 @@ public sealed record ClusterLinkEvent(string PeerNodeId, string PeerIncarnation,
 /// <c>NodeHello.incarnation</c> (UUIDv7 from the peer's <see cref="Yanki.Core.Ids.UuidV7"/>, its clock at process start) minus the margin, and this node's
 /// own process start minus (the margin in effect plus <c>ClusterOptions.MaxClockSkewMs</c>).</item>
 /// <item><see cref="ClusterLinkEventKind.Unreachable"/> ticks: the previous run's upper bound minus the margin in
-/// effect (enlarged by measured skew above the allowed one). A run's upper bound is this node's time when its event
-/// was raised; the first tick follows the run of the link loss, and when the peer was never reached it starts at the
-/// time this node first tried to reach it minus the margin. The mesh keeps these upper bounds itself.</item>
+/// effect (enlarged by measured skew above the allowed one). A run's upper bound is this node's time when the run
+/// started reading (<see cref="IClusterBus.CatchUpRunStarted"/>; until it starts, when its event was raised); the first
+/// tick follows the run of the link loss, and when the peer was never reached it starts at the time this node first
+/// tried to reach it minus the margin. The mesh keeps these upper bounds itself. A row that commits while a run is
+/// paging and falls behind a page boundary is not lost: its publish follows its commit, so it reaches this node
+/// through the link, through the <see cref="ClusterLinkEventKind.Restored"/> run (from the dropped link's bound), or
+/// through the next periodic run (from the previous start minus the margin, which its id time is above).</item>
 /// </list>
 /// The bounds taken from a peer's ids assume that peer's id clock never goes back (one monotonic UUIDv7 source per
 /// process, <see cref="Yanki.Core.Ids.UuidV7"/>, docs/protocol.md "Mesh (M2)"). Scope: catch-up re-delivers messages whose id time is in the window, in

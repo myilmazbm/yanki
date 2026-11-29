@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Yanki.Core.Ids;
 using Yanki.Core.Sessions;
 
 namespace Yanki.Realtime.Sessions;
@@ -49,7 +50,7 @@ public sealed class DevTokenSessionAuthenticator : ISessionAuthenticator
         Guid userId = Guid.TryParse(name, out Guid parsed) ? parsed : DeriveUserId(name);
 
         var principal = new SessionPrincipal(
-            SessionId: Guid.CreateVersion7(),
+            SessionId: UuidV7.Shared.Next(),
             UserId: userId,
             HomeDomain: DevelopmentDomain,
             DeviceId: null,

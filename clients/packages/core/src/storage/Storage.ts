@@ -17,7 +17,10 @@
  * `bigint`, so no value ever loses precision. Times are epoch milliseconds.
  */
 
-/** Simple string key/value area (session, device id, flags). Each call is atomic on its own. */
+/**
+ * Simple string key/value area (session, device id, flags). Each call is atomic on its own.
+ * Every writer owns its keys; {@link Storage.clear} never touches this area.
+ */
 export interface KvStore {
   get(key: string): Promise<string | undefined>;
   set(key: string, value: string): Promise<void>;
@@ -175,20 +178,40 @@ export interface MessageQuery {
  * Everything a Yanki client persists locally.
  *
  * Guarantees every adapter gives (checked by the conformance suite):
- * - {@link Storage.write} is atomic and durable once its promise resolves; a rejected write
- *   changed nothing.
- * - Writes take effect in call order, also when the caller does not await between them.
+ * - {@link Storage.write} is atomic; a rejected write changed nothing.
+ * - A resolved write is durable against a crash of the tab or of the app/browser process. After
+ *   an operating-system crash or a power loss the most recent writes may be missing, each one as
+ *   a whole (an adapter need not flush every batch to disk). Cursors travel in the same batch as
+ *   their rows, so such a loss only makes the engine fetch again; what cannot come back from the
+ *   server is an outbox entry written in the last moments and not yet sent.
+ * - Durability is prefix-closed across the whole store, {@link KvStore} included: what a crash
+ *   loses is a suffix of the resolved calls (`write()`, `clear()`, `kv.set()`, `kv.delete()`).
+ *   If a call that had resolved survives, every call that resolved before it survives too. The
+ *   engine relies on it: it awaits `clear()` and only then records the store's owner in `kv`,
+ *   so the owner never survives without the clear. An adapter therefore keeps `kv` in the same
+ *   durable store as the rows (one database, one log) or gives the same guarantee another way.
+ * - `write()` and `clear()` take effect in call order, also when the caller does not await
+ *   between them. No order is defined between them and a {@link KvStore} call that is in flight
+ *   at the same time (the caller did not await one before making the other): a caller that
+ *   needs one awaits.
  * - A read issued after a write resolved sees it.
  * - Values are copied in and out: mutating an argument or a result never changes the store.
  * - `bigint` values round-trip exactly (the full `int64` range); absent optional fields stay
  *   absent.
+ *
+ * One engine per store: two engines writing the same underlying database (two tabs on one
+ * IndexedDB database) are outside this contract; the web app keeps a second tab from opening
+ * the store until M3.
  */
 export interface Storage {
   readonly kv: KvStore;
   /** Open or migrate the underlying store. Safe to call more than once. */
   open(): Promise<void>;
   close(): Promise<void>;
-  /** Drop every local row, the key/value area included (sign-out, another user). */
+  /**
+   * Drop every conversation, message and outbox entry, atomically (another user signed in).
+   * The {@link KvStore} area is left alone: the signed-in session and the device id live there.
+   */
   clear(): Promise<void>;
 
   /** Apply one batch atomically. */

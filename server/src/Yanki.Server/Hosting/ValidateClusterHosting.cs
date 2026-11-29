@@ -12,8 +12,10 @@ namespace Yanki.Server.Hosting;
 /// <c>yanki config validate</c> / <c>doctor</c>, on a node that runs the mesh listener only:
 /// <list type="bullet">
 /// <item>the catch-up margin exceeds the longest time from making an id to publishing its event, the
-/// database command timeout plus the pool wait (SqlClient's <c>Connect Timeout</c>), plus the allowed skew
-/// for the periodic runs (docs/protocol.md "Mesh (M2)", <see cref="ClusterOptions.CatchUpMarginMs"/>);</item>
+/// database command timeout plus the pool wait (SqlClient's <c>Connect Timeout</c>) plus the connect retries
+/// (<c>Connect Retry Count</c> × (<c>Connect Retry Interval</c> + <c>Connect Timeout</c>); 0 by the mesh node's
+/// default, <see cref="SqlConnectionPoolDefaults"/>), plus the allowed skew for the periodic runs
+/// (docs/protocol.md "Mesh (M2)", <see cref="ClusterOptions.CatchUpMarginMs"/>);</item>
 /// <item>the mesh port is not one of the client ports;</item>
 /// <item>the mesh certificate section names one certificate.</item>
 /// </list>
@@ -49,10 +51,13 @@ internal sealed class ValidateClusterHosting(
     {
         ArgumentNullException.ThrowIfNull(database);
 
-        var connectTimeout = SqlConnectionPoolDefaults.ConnectTimeoutSeconds(database.ConnectionString);
-        return connectTimeout is null or 0
-            ? null
-            : (database.CommandTimeoutSeconds + (long)connectTimeout.Value) * 1_000;
+        if (SqlConnectionPoolDefaults.Connect(database.ConnectionString) is not { } connect || connect.TimeoutSeconds == 0)
+        {
+            return null;
+        }
+
+        long retries = (long)connect.RetryCount * (connect.RetryIntervalSeconds + connect.TimeoutSeconds);
+        return (database.CommandTimeoutSeconds + (long)connect.TimeoutSeconds + retries) * 1_000;
     }
 
     private void ValidateMargin(ClusterOptions options, List<string> failures)
@@ -88,7 +93,7 @@ internal sealed class ValidateClusterHosting(
         {
             failures.Add(string.Create(
                 CultureInfo.InvariantCulture,
-                $"Yanki:Cluster:CatchUpMarginMs ({options.CatchUpMarginMs}) must be larger than Yanki:Database:CommandTimeoutSeconds plus the connection string's Connect Timeout (the pool wait) plus Yanki:Cluster:MaxClockSkewMs: {required} ms. Raise the margin or lower the timeouts."));
+                $"Yanki:Cluster:CatchUpMarginMs ({options.CatchUpMarginMs}) must be larger than Yanki:Database:CommandTimeoutSeconds plus the connection string's Connect Timeout (the pool wait) plus Connect Retry Count x (Connect Retry Interval + Connect Timeout) plus Yanki:Cluster:MaxClockSkewMs: {required} ms. Raise the margin or lower the timeouts and retries."));
         }
     }
 

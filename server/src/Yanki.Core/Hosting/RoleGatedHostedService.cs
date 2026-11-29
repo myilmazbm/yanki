@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Yanki.Core.Hosting;
 
@@ -43,11 +45,17 @@ public static class RoleGatedHostedServiceExtensions
 
 /// <summary>Starts and stops <typeparamref name="THostedService"/> only on a node that runs the role.</summary>
 /// <typeparam name="THostedService">The gated service.</typeparam>
-public sealed class RoleGatedHostedService<THostedService> : IHostedService
+/// <remarks>
+/// When the inner service is a <see cref="BackgroundService"/>, the gate watches its execute task as the generic host
+/// does for a directly registered one (decision S5): a fault is logged at Critical and stops the host
+/// (<see cref="IHostApplicationLifetime.StopApplication"/>). A cancellation once the stop began is not a fault.
+/// </remarks>
+public sealed partial class RoleGatedHostedService<THostedService> : IHostedService
     where THostedService : class, IHostedService
 {
     private readonly IServiceProvider _services;
     private THostedService? _inner;
+    private volatile bool _stopping;
 
     /// <summary>Creates the gate; the inner service is resolved only when the role is present.</summary>
     public RoleGatedHostedService(IServiceProvider services, NodeRole role)
@@ -63,6 +71,9 @@ public sealed class RoleGatedHostedService<THostedService> : IHostedService
     /// <summary>Whether the inner service was started.</summary>
     public bool IsActive => _inner is not null;
 
+    /// <summary>The watch of a background service's execute task (completed when there is none).</summary>
+    internal Task Watch { get; private set; } = Task.CompletedTask;
+
     /// <inheritdoc />
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -72,10 +83,67 @@ public sealed class RoleGatedHostedService<THostedService> : IHostedService
         }
 
         _inner = _services.GetRequiredService<THostedService>();
-        return _inner.StartAsync(cancellationToken);
+        Task started = _inner.StartAsync(cancellationToken);
+        if (_inner is not BackgroundService background)
+        {
+            return started;
+        }
+
+        if (started.IsCompletedSuccessfully)
+        {
+            StartWatch(background);
+            return Task.CompletedTask;
+        }
+
+        return StartThenWatchAsync(started, background);
     }
 
     /// <inheritdoc />
-    public Task StopAsync(CancellationToken cancellationToken) =>
-        _inner?.StopAsync(cancellationToken) ?? Task.CompletedTask;
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        _stopping = true;
+        return _inner?.StopAsync(cancellationToken) ?? Task.CompletedTask;
+    }
+
+    private async Task StartThenWatchAsync(Task started, BackgroundService background)
+    {
+        await started.ConfigureAwait(false);
+        StartWatch(background);
+    }
+
+    private void StartWatch(BackgroundService background)
+    {
+        if (background.ExecuteTask is { } execute)
+        {
+            Watch = WatchAsync(execute);
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Every fault of the inner service is reported and stops the host, like the generic host does.")]
+    private async Task WatchAsync(Task execute)
+    {
+        try
+        {
+            await execute.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_stopping || HostStopping())
+        {
+            // The stop cancelled it.
+        }
+        catch (Exception ex)
+        {
+            ILogger logger = (_services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance)
+                .CreateLogger("Yanki.Core.Hosting.RoleGatedHostedService");
+            LogFaulted(logger, typeof(THostedService).FullName ?? typeof(THostedService).Name, ex);
+            _services.GetService<IHostApplicationLifetime>()?.StopApplication();
+        }
+    }
+
+    private bool HostStopping() =>
+        _services.GetService<IHostApplicationLifetime>()?.ApplicationStopping.IsCancellationRequested == true;
+
+    [LoggerMessage(EventId = 1090, Level = LogLevel.Critical,
+        Message = "The background service {Service} failed; the host stops, as for a directly registered background service.")]
+    private static partial void LogFaulted(ILogger logger, string service, Exception exception);
 }

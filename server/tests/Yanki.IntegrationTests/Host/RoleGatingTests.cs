@@ -21,6 +21,7 @@ public sealed class RoleGatingTests : IDisposable
         "MigrateOnStartupHostedService", // no-op unless Yanki:Database:MigrateOnStartup
         "KeyRingStartupLog",           // one startup line
         "OidcStartupLog",              // one startup line
+        "InstrumentDumpService",       // no-op unless Yanki:Realtime:InstrumentDumpPath (every role)
     ];
 
     private static readonly Dictionary<string, NodeRole> GatedRoles = new(StringComparer.Ordinal)

@@ -42,6 +42,14 @@ public sealed class RealtimeOptions
     public bool AllowDevTokens { get; set; }
 
     /// <summary>
+    /// Turns on the instrument dump for load and chaos runs (docs/m2-plan.md section 6): when set, the node listens to
+    /// every Yanki instrument from start (<see cref="Diagnostics.YankiInstrumentDump"/>) and writes the totals as JSON to
+    /// this fully qualified file when it stops. Unset (the default): no listener. Diagnostic only; the dump carries no
+    /// ids (tag values come from closed sets).
+    /// </summary>
+    public string? InstrumentDumpPath { get; set; }
+
+    /// <summary>
     /// Maximum simultaneous authenticated connections per user. When exceeded, the oldest
     /// connection of that user is closed after receiving <c>Reconnect{reason:"too_many_connections"}</c>.
     /// </summary>

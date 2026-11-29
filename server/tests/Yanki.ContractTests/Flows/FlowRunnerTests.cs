@@ -5,8 +5,8 @@ namespace Yanki.ContractTests.Flows;
 
 /// <summary>
 /// The server runner on the hosts this project can run by itself: every v1 flow on the realtime-only host,
-/// a few on the SQL-backed composition root (the host m2-integration runs the M2 flows on), and the
-/// matcher rules a runner bug would otherwise hide.
+/// the session flows on the SQL-backed composition root without a seed (the M2 flows run there in
+/// <see cref="M2FlowTests"/>), and the matcher rules a runner bug would otherwise hide.
 /// </summary>
 public sealed class FlowRunnerTests
 {

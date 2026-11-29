@@ -8,7 +8,7 @@ namespace Yanki.IntegrationTests.Chat;
 
 /// <summary>
 /// The data layer and the hub seams of the chat module as one in-memory model, written from the frozen
-/// contracts (m2-data and m2-hub-delivery provide the real ones; they meet in m2-integration). One lock;
+/// contracts (the real ones are Yanki.Data and the hub; they meet in the M2 flows and Integration/ tests). One lock;
 /// every read applies membership and visibility the way the contracts say the statements do. Published
 /// events are recorded.
 /// </summary>
@@ -434,6 +434,16 @@ internal sealed class InMemoryChatStore :
 
     public ValueTask<ConversationMembership?> GetAtLeastAsync(Guid conversationId, long minMembersRev, CancellationToken cancellationToken) =>
         GetAsync(conversationId, cancellationToken);
+
+    public ConversationMembership? TryGetCached(Guid conversationId)
+    {
+        lock (_lock)
+        {
+            return _conversations.TryGetValue(conversationId, out Conversation? c)
+                ? new ConversationMembership(Snapshot(c), DateTimeOffset.UtcNow)
+                : null;
+        }
+    }
 
     public void Invalidate(Guid conversationId, long membersRev) => Invalidations.Enqueue((conversationId, membersRev));
 

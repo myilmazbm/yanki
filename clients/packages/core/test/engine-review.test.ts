@@ -75,7 +75,10 @@ function replayComplete(throughSeq: bigint): ServerFrame {
 /** A storage whose next writes can be made to fail. */
 class FlakyStorage extends MemoryStorage {
   failWrites = 0;
-  override write(batch: WriteBatch): Promise<void> {
+  /** While set, writes wait for it (a slow store). */
+  hold: Promise<void> | null = null;
+  override async write(batch: WriteBatch): Promise<void> {
+    if (this.hold !== null) await this.hold;
     if (this.failWrites > 0) {
       this.failWrites -= 1;
       return Promise.reject(new Error('disk full'));
@@ -152,6 +155,50 @@ describe('sync engine (review fixes)', () => {
     t.engine.dispose();
   });
 
+  it('does not let ReplayComplete claim frames a ResyncRequired before it replaced', async () => {
+    const t = setup(20n);
+    await t.engine.open(USER);
+    await t.engine.applySync({ conversations: [row(10n)], serverTime: 0 }, new Map());
+    await t.connect();
+    // The server dropped the replay frames 11..20 from this connection's queue (overflow).
+    t.engine.handleFrame(
+      create(ServerFrameSchema, {
+        body: { case: 'resyncRequired', value: { conversationIds: [CONV] } },
+      }),
+    );
+    t.engine.handleFrame(replayComplete(20n));
+    await t.settle(10_000);
+    expect(t.engine.conversation(CONV)?.seqWatermark).toBe(20n);
+    expect(await t.seqs()).toEqual(Array.from({ length: 10 }, (_, i) => BigInt(i + 11)));
+
+    // The same while the store is slow and the socket drops before the ReplayComplete is
+    // applied: the next connection's Hello carries since 20 again, and the queued
+    // ReplayComplete of the closed connection must not claim 21..24, which were dropped.
+    t.server.lastSeq = 30n;
+    let release = (): void => undefined;
+    t.storage.hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    t.engine.handleFrame(
+      create(ServerFrameSchema, {
+        body: { case: 'resyncRequired', value: { conversationIds: [CONV] } },
+      }),
+    );
+    t.engine.handleFrame(appended(25n));
+    t.engine.handleFrame(replayComplete(30n));
+    t.engine.handleDisconnect();
+    t.engine.resume();
+    const opened = t.engine.handleOpen(create(WelcomeSchema, { userId: USER }));
+    t.storage.hold = null;
+    release();
+    await opened;
+    // The new connection's replay of C never completes here: the fill waits for its gate.
+    await t.settle(31_000);
+    expect(t.engine.conversation(CONV)?.seqWatermark).toBe(30n);
+    expect(await t.seqs()).toEqual(Array.from({ length: 20 }, (_, i) => BigInt(i + 11)));
+    t.engine.dispose();
+  });
+
   it('resets a conversation the server restored below an applied span (rule 5)', async () => {
     const t = setup(12n);
     await t.engine.open(USER);
@@ -167,7 +214,7 @@ describe('sync engine (review fixes)', () => {
     t.engine.dispose();
   });
 
-  it("clears another user's store before loading it when the user is known", async () => {
+  it("clears another user's store in open, before loading any of it", async () => {
     const storage = new FlakyStorage();
     const first = setup(10n, storage);
     await first.engine.open(PEER);
@@ -187,11 +234,21 @@ describe('sync engine (review fixes)', () => {
     });
     first.engine.dispose();
 
+    // Another writer's key (the signed-in session) survives the clear.
+    await storage.kv.set('session', 'kept');
+    // A crash after the clear, before the new owner is recorded: the old rows are already gone.
+    const setOwner = storage.kv.set.bind(storage.kv);
+    storage.kv.set = () => Promise.reject(new Error('process died'));
+    await expect(setup(10n, storage).engine.open(USER)).rejects.toThrow('process died');
+    storage.kv.set = setOwner;
+    expect(await storage.listConversations()).toEqual([]);
+
     const second = setup(10n, storage);
     const outbox = await second.engine.open(USER);
     expect(second.engine.conversations()).toEqual([]);
     expect(outbox).toEqual([]);
     expect(second.engine.resume()).toEqual({ since: {}, sinceRev: {} });
+    expect(await storage.kv.get('session')).toBe('kept');
     second.engine.dispose();
   });
 });

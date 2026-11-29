@@ -22,14 +22,23 @@ internal sealed class DeliveryHostedService(
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan CacheSweepInterval = TimeSpan.FromSeconds(10);
 
-    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "A failing sweep must not stop delivery; it is logged and the next tick runs.")]
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Synchronous part of StartAsync: nothing arrives from the bus before this subscription.
         using IDisposable subscription = bus.Subscribe(receiver);
         Task catchUpLoop = catchUp.RunAsync(stoppingToken);
+        Task sweepLoop = SweepLoopAsync(stoppingToken);
 
+        // A fault of either loop faults the execute task, so the role gate's watch logs it and stops the host (S5);
+        // both loops end on their own only when the host stops.
+        await await Task.WhenAny(catchUpLoop, sweepLoop);
+        await Task.WhenAll(catchUpLoop, sweepLoop);
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A failing sweep must not stop delivery; it is logged and the next tick runs.")]
+    private async Task SweepLoopAsync(CancellationToken stoppingToken)
+    {
         using var timer = new PeriodicTimer(SweepInterval, timeProvider);
         DateTimeOffset nextCacheSweep = timeProvider.GetUtcNow() + CacheSweepInterval;
         try
@@ -53,11 +62,9 @@ internal sealed class DeliveryHostedService(
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             // Host is shutting down.
         }
-
-        await catchUpLoop;
     }
 }

@@ -20,7 +20,7 @@ export interface ReferenceLimits {
   userSendBurst: number;
   userSendPerSecond: number;
   replayLiveBufferCapacity: number;
-  /** UTF-16 code units; 0 = not enforced. Owner decision pending: K10. */
+  /** UTF-16 code units (K10: 4,000); 0 = not enforced. */
   maxBodyLength: number;
   maxMetadataBytes: number;
   maxFocus: number;

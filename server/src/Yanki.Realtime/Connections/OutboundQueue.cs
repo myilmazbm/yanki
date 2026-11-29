@@ -61,8 +61,8 @@ internal enum OverflowOutcome
 /// The bounded outbound queue of one connection: many producers, one writer loop. Producers never block. A
 /// durable frame that does not fit triggers the overflow policy of docs/protocol.md "Sinirlar ve hiz" (limits): when the
 /// frame has a conversation C and the queue holds frames of C (or a pending overflow resync of C), those frames
-/// are dropped and replaced by one <c>ResyncRequired{conversationIds:[C]}</c>; otherwise the queue is emptied and
-/// replaced by one <c>ResyncRequired{full:true}</c>.
+/// are dropped and replaced by one <c>ResyncRequired{conversationIds:[C]}</c> at the position of the first dropped
+/// frame; otherwise the queue is emptied and replaced by one <c>ResyncRequired{full:true}</c>.
 /// </summary>
 /// <remarks>
 /// One short lock per operation. The writer waits on a reusable value-task source, so a steady stream of
@@ -312,23 +312,28 @@ internal sealed class OutboundQueue
 
             if (ofConversation > 0)
             {
+                // The resync takes the place of the first dropped frame (finding HI-1): it precedes every frame queued
+                // after that one, ReplayComplete included, so a client never applies a replay cursor of C that the
+                // dropped frames would have backed. A pending resync of C already stands before every C frame queued
+                // after it.
                 var kept = new Queue<OutboundItem>(_items.Count);
+                bool placed = resyncPending;
                 foreach (OutboundItem queued in _items)
                 {
                     if (queued.ConversationId != conversationId)
                     {
                         kept.Enqueue(queued);
                     }
+                    else if (!placed)
+                    {
+                        kept.Enqueue(OutboundItem.ForOverflowResync(conversationResync(conversationId), conversationId));
+                        _pendingResync.Add(conversationId);
+                        placed = true;
+                    }
                 }
 
                 _items = kept;
                 dropped = ofConversation;
-                if (!resyncPending)
-                {
-                    _items.Enqueue(OutboundItem.ForOverflowResync(conversationResync(conversationId), conversationId));
-                    _pendingResync.Add(conversationId);
-                }
-
                 return OverflowOutcome.Conversation;
             }
 

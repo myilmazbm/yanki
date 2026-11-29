@@ -15,6 +15,12 @@ admin iptali → diğer düğümde WS < 1 sn; sync'in devre dışı bıraktığ�
 elle sync; CLI yetkisi ile sync'in birbirini ezmemesi). Gerçek bir etki alanı gerektirenler aşağıdaki "Laboratuvar
 doğrulama listesi"ndedir.
 
+M2 bu modülde üç şeyi değiştirdi. Arka plan işleri rol kapılıdır (`docs/configuration.md` "Roller"): oturum sonu
+yoklaması ve etkinlik yazıcısı `api` düğümünde, dizin eşitlemesi, oturum süpürücüsü ve OIDC devir temizliği `worker`
+düğümünde başlar; kimlik ve yönetim uçları yalnız `api` düğümünde eşlenir. `IAuthz` kaynağa bağlı kararlar da verir
+(`conv_member`, `conv_owner`; üyeliği teslimin kullandığı önbellekten okur, `docs/chat-api.md`). İstemci uçlarını açan
+bir düğüm, gerçek zamanlı modülün fail-closed ya da geliştirme doğrulayıcısıyla başlamaz (başlangıç doğrulaması).
+
 ## Kayıt noktaları
 
 Her alan tek bir kayıt sınıfına ve kendi klasörüne sahiptir; başka paketin dosyasına, göçe, `Directory.Packages.props`'a,
@@ -53,7 +59,7 @@ Not: `Yanki.Identity.Directory` bir ad alanıdır; modül içinde `System.IO.Dir
 | `Core.Identity.IDirectorySyncTrigger` | Kaynak için tekilleştirilmiş elle sync işi | m1-directory | Admin API |
 | `Core.Identity.IIdentitySourceConfigHandler` | Kaynak türü başına `config` JSON şeması: doğrula + sırları koru (async), okurken sırları çıkar | m1-directory (AD), m1-oidc (OIDC) | Admin API |
 | `Core.Identity.ISecretProtector` | Kaynak sırlarını anahtar halkasıyla korur/çözer (async, K6) | m1-foundation (`Secrets/`) | Config işleyicileri, dizin, OIDC |
-| `Core.Identity.IAuthz` | Tek yetki karar noktası, varsayılan ret | m1-admin | Admin API ve sonraki her rol isteyen uç |
+| `Core.Identity.IAuthz` | Tek yetki karar noktası, varsayılan ret; M2'de kaynağa bağlı (`conv_member`, `conv_owner`) | m1-admin, m2-chat | Admin API, sohbet uçları ve WS işleyicileri |
 | `Identity.ISignInCompleter` | Başarılı her girişi aynı bitirir: oturumu verir, token'ı tarayıcıya çerezle, Bearer istemciye gövdede döner | m1-sessions | Negotiate, LDAP, OIDC uçları |
 | `Identity.Handoff.ISignInHandoffStore` | Tek kullanımlık, kısa ömürlü, istemciye bağlı giriş devri kodu (K3) | m1-foundation (`SqlSignInHandoffStore`) | OIDC girişi |
 | `Identity.RequireSession()` | Bir ucun veya grubun oturum istemesi (politika `YankiSession`) | m1-foundation | Admin API ve sonraki her oturumlu uç |
@@ -102,16 +108,17 @@ Politika `YankiSession` şemasıyla yalnız o uç için kimlik doğrular ve kiml
 
 ## Oturumun sona ermesi (K4)
 
-`ISessionRevoker` `sessions.revoked_at`'i yazar. Her düğüm (çağıran dahil) iptalleri 250–500 ms aralıkla
+`ISessionRevoker` `sessions.revoked_at`'i yazar. Her `api` düğümü (çağıran dahil) iptalleri 250–500 ms aralıkla
 `IX_sessions_revoked_at` üzerinden yoklar, önce yerel önbelleğinden düşürür, sonra `ISessionConnectionCloser.CloseSessions`
-ile tek çağrıda kapatır. Çağıran, **sona eren her oturumu, her düğümde, o düğümde bağlantısı olsun olmasın** verir: çağrı
+ile tek çağrıda kapatır (M2'den beri rol kapılı; WS bağlantısı yalnız `api` düğümünde olur). Çağıran,
+**sona eren her oturumu, her düğümde, o düğümde bağlantısı olsun olmasın** verir: çağrı
 oturumları el sıkışması süren bağlantılar için de kaydeder ve yarışı kapatan bu kayıttır. Süresi dolan oturumların açık bağlantıları aynı yoldan `SessionEndReason.Expired` ile kapanır.
 
 El sıkışma yarışı: doğrulayıcı oturumu henüz döndürmemişken yoklama çalışırsa bağlantının ilkesi yoktur ve tarama onu
 göremez; yoklama aynı iptali bir daha bildirmez. Bu yüzden kapatıcı sona eren oturumları 2 dk hatırlar (önce kaydeder, sonra
 tarar) ve el sıkışma ilkeyi bağladıktan sonra bu kayda bakar (önce bağlar, sonra bakar); iki tarafta tam bellek bariyeri
 vardır, böylece her sıralamada biri diğerini görür (`SessionCloserTests`). Sözleşme: iptal çağrısından sonra 1 sn içinde hiçbir
-düğümde o oturumun canlı bağlantısı kalmaz. M2'de mesh yalnız hızlandırıcıdır.
+düğümde o oturumun canlı bağlantısı kalmaz. Oturum sonu mesh'ten geçmez: M2'de de tek yol SQL yoklamasıdır.
 
 ## Sırlar ve anahtar halkası (K6)
 
@@ -189,7 +196,8 @@ oturum kimliği (GUID) loglanır.
 
 ## Uçlar
 
-Düğümün eşlediği her HTTP ucu (M1 sonu). "Oturum": `RequireSession()` (politika `YankiSession`); "Authz": ayrıca
+Host'un ve kimlik modülünün eşlediği HTTP uçları; sohbet uçları (M2) `docs/chat-api.md`'dedir. Host uçları her düğümde,
+diğerleri yalnız `api` düğümünde eşlenir. "Oturum": `RequireSession()` (politika `YankiSession`); "Authz": ayrıca
 `RequireAuthz(<eylem>)` ile `IAuthz` (org_admin). Hız sınırı sütunu ucun kendi sınırıdır. Belge: `api/openapi/yanki.v1.json`
 (`/openapi/v1.json` yalnız Development'ta).
 

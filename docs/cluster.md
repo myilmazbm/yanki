@@ -13,7 +13,7 @@ bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır.
 | `MeshLink` | Bir peer enkarnasyonuyla tek akış: sınırlı ve sıralı gönderim kuyruğu, tek yazıcı, `link_seq` denetimi, filigran. |
 | `MeshPeer` | Bir peer düğümü hakkında bilinenler: kayıt satırı, enkarnasyon, gönderim sayacı, yakalama defteri, saat kayması. |
 | `MeshHostedService` | `api` rolünde ve `Yanki:Cluster:Enabled` iken çalışır: üyelik döngüsü (SQL) ve bakım döngüsü (bellek içi). |
-| `MeshPeerVerifier` | K4 kimlik kuralı; hem kabul edilen akışlarda hem aranan peer'de uygulanır. |
+| `MeshPeerCertificatePolicy` | K4 kimlik kuralı, iki yön için tek sınıf: dinleyicinin TLS geri çağrısı, kabul edilen her akış ve aranan peer. |
 | `MeshStreamService` | `yanki.cluster.v1.MeshService`; her akışı `MeshNode.AcceptAsync`'e verir. |
 | `IMeshCertificateProvider` | Düğümün peer ararken sunduğu sertifika; host kaydeder (aşağıda "Kimlik"). |
 
@@ -34,19 +34,23 @@ bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır.
 
 ## Kimlik (K4)
 
-- Kimlik yalnız taşıma katmanındandır: karşılıklı TLS. Bir peer şu durumda kabul edilir: sertifika geçerlilik süresi
-  içindedir; genişletilmiş anahtar kullanımı (varsa) sunulduğu tarafa izin verir (arayan için istemci, aranan için sunucu
-  kimlik doğrulaması); ve ya SHA-1 parmak izi `AllowedPeerThumbprints`'tedir (sabitleme: zincir aranmaz) ya da tam öznesi
-  `AllowedPeerSubjects`'tedir ve zinciri o kullanım için, iptal denetimi dahil, doğrulanır. Listeler yalnız yerel
-  yapılandırmadan gelir.
-- Kabul eden taraf, istemci sertifikasını **ilk çerçeveyi okumadan önce** denetler; reddedilen akış
-  `UNAUTHENTICATED` ile biter ve gönderdiği hiçbir şey okunmaz. Arayan taraf, aradığı peer'in sertifikasını TLS el
-  sıkışmasında aynı kuralla denetler; ad uyuşmazlığı tek başına ret değildir (kimlik izin listesidir, adres değil).
-- Hiçbir çerçeve, `NodeHello` dahil, kimlik kanıtı değildir. Sertifika, parmak izi ya da özne loglanmaz; ret nedeni
-  kapalı bir kümeden loglanır.
-- Mesh dinleyicisi (`m2-hosting`) istemci sertifikası istemeli ve TLS katmanında varsayılan zincir politikasını
-  uygulamamalıdır; yoksa parmak iziyle sabitlenmiş kendinden imzalı sertifikalar bu denetime hiç ulaşmaz. Dinleyici
-  isterse `MeshPeerVerifier`'ı kendi `ClientCertificateValidation` geri çağrısında da çağırabilir (DI'da kayıtlıdır).
+- Kimlik yalnız taşıma katmanındandır: karşılıklı TLS. İki yön tek politikayı kullanır
+  (`Yanki.Realtime.Cluster.MeshPeerCertificatePolicy`; kurallar `docs/configuration.md` "Karşılıklı TLS (K4)"): sertifika
+  geçerlilik süresi içindedir; genişletilmiş anahtar kullanımı sunulduğu tarafı adlandırır (arayan için istemci, aranan için
+  sunucu kimlik doğrulaması; EKU'su olmayan sertifika reddedilir); ve ya SHA-1 parmak izi `AllowedPeerThumbprints`'tedir ya da
+  tam öznesi `AllowedPeerSubjects`'tedir. Parmak izi sabitlemesi yalnız güvenilmeyen kökü, eksik zinciri ve bilinmeyen ya da
+  çevrimdışı iptal durumunu bağışlar; süre, kullanım amacı ve iptal edilmiş sertifika her zaman reddedilir. Özne eşleşmesi
+  hiç hatası olmayan bir zincir ister (iptal denetimi dahil). Listeler yalnız yerel yapılandırmadan gelir.
+- Kabul eden taraf, istemci sertifikasını hem dinleyicinin TLS geri çağrısında hem de akışın **ilk çerçevesini okumadan
+  önce** aynı politikayla denetler; reddedilen akış `UNAUTHENTICATED` ile biter ve gönderdiği hiçbir şey okunmaz. Arayan
+  taraf, aradığı peer'in sertifikasını TLS el sıkışmasında aynı politikayla denetler; ad uyuşmazlığı tek başına ret değildir
+  (kimlik izin listesidir, adres değil).
+- Hiçbir çerçeve, `NodeHello` dahil, kimlik kanıtı değildir. Sertifika ve özne loglanmaz; ret bir Warning satırına kapalı
+  kümeden bir nedenle ve sertifikanın parmak iziyle yazılır.
+- Düğümün sertifikası host'tan gelir: dinleyicinin sunduğu sertifikayı çözen aynı çözümleme onu mesh'e
+  `IMeshCertificateProvider` olarak verir; iki yön aynı sertifikayı sunar. Dinleyici istemci sertifikası ister ve TLS
+  katmanında varsayılan zincir politikasını değil bu politikayı uygular; yoksa parmak iziyle sabitlenmiş kendinden imzalı
+  sertifikalar bu denetime hiç ulaşmaz.
 
 ## El sıkışma
 
@@ -58,7 +62,17 @@ bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır.
 - Enkarnasyon, `MeshNode` kurulurken süreç başına tek monoton kaynaktan (`UuidV7.Shared`) alınır; süreç ondan sonra
   ürettiği her kimlikten öncedir.
 - Bağlantı ancak iki `NodeHello` değişildikten sonra açılır. Kabul eden taraf kendi `NodeHello`'sunu kuyruğun ilk
-  çerçevesi olarak koyar. Her `NodeHello` değişiminin ardından presence anlık görüntüsü numaralı ilk çerçevedir.
+  çerçevesi olarak, bağlantısını açtığı adımda koyar. Her `NodeHello` değişiminin ardından presence anlık görüntüsü numaralı
+  ilk çerçevedir.
+- **Kurulma anında yayınlanan olay** (iki yön). Bir düğüm bağlantısı kapalıyken peer için hiçbir şey kuyruğa koymaz; o
+  sırada yayınladığını peer'in bağlantı olayının (`Established`/`Restored`) yakalaması getirir, bunun için yakalama okuması
+  yayından sonra olmalıdır. Arayan taraf olayını, kabul edenin `NodeHello`'sunu okuduktan sonra yükseltir: kabul eden
+  bağlantısını o `NodeHello`'yu kuyruğa koyduğu adımda açmıştır, öncesinde yayınladığı her şey commit edilmiştir, sonrası
+  bağlantıdadır. Kabul eden taraf ise olayını arayanın bu bağlantıdaki **ilk çerçevesi** gelene kadar bekletir (bağlantı o
+  çerçeveden önce biterse sonun olayından önce yükseltir): arayan kendi bağlantısını kabul edenin `NodeHello`'sunu okuduktan
+  sonra açar ve ilk çerçevesini (presence anlık görüntüsü) ancak ondan sonra gönderir; öncesinde yayınladığı her şey
+  commit edilmiştir, sonrası bağlantıdadır. Böylece hangi anda yayınlanmış olursa olsun her olay, sonraki bir trafiğe
+  dayanmadan peer'in sıralayıcısına ulaşır: bağlantıdan, ya da bağlantı olayının yakalamasından.
 - Alıcı, yeni bağlantıda beklenen `link_seq`'i peer'in `NodeHello.last_link_seq + 1`'i olarak alır. Bu yalnız o
   bağlantıdaki boşluğu görmek içindir; kayıp kararı ona dayanmaz (kopmadan sonraki yeniden kurulma her zaman yakalama
   tetikler).
@@ -75,8 +89,10 @@ bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır.
 - **Doluluk.** Efemer çerçeve, kuyruğun dörtte üçü doluyken düşer (kalıcılara yer kalır). Kalıcı çerçeve sığmazsa
   bağlantı düşürülür; yayıncı hiçbir zaman beklemez. Düşen bağlantı iki tarafta da kontrolsüz kopmadır ve yakalama
   tetikler. Heartbeat ve yanıtı kuyruk tamamen doluyken atlanır (filigran yalnız ilerlemez).
-- **Heartbeat.** `HeartbeatIntervalMs`'de bir, gönderenin kuyruğa koyma anındaki saatiyle. Alan, filigranı
-  ilerletir ve hemen `HeartbeatAck` ile yanıtlar. Ack'ten gidiş-dönüş ve kayma ölçülür
+- **Heartbeat.** `HeartbeatIntervalMs`'de bir, gönderenin kuyruğa koyma anındaki saatiyle ve o bağlantıda o ana kadar
+  verdiği son `link_seq` ile (numara ile kuyruğa koyma aynı kilit altında tek adımdır). Alan, aldığı son `link_seq`'ten
+  büyük bir değer görürse bunu boşluk sayar (aşağıda); böylece ardından hiçbir şey gelmeyen kayıp bir çerçeve de bir
+  Heartbeat aralığında görülür. Aksi halde filigranı ilerletir ve hemen `HeartbeatAck` ile yanıtlar. Ack'ten gidiş-dönüş ve kayma ölçülür
   (`kayma = peer_ts − (ts + şimdi)/2`); ölçülen mutlak kayma `MaxClockSkewMs`'yi aşarsa, bu düğümün saatine dayanan
   sınırlarda pay ölçülen kayma kadar büyür ve geçiş hata olarak loglanır.
 - **Zaman aşımı.** `LinkTimeoutMs` boyunca hiçbir çerçeve gelmeyen bağlantı kontrolsüz kopmuş sayılır (yarı açık akış,
@@ -106,6 +122,15 @@ büyüğü. Olay önce teslim edilir, filigran sonra ilerler; eşzamanlı hesapl
 asla kapsamış sayılmaz. Hiç ulaşılamamış bir peer için ilk periyodik koşu, bir bağlanma denemesi süresi
 (`ConnectTimeoutMs`) dolmadan yapılmaz; küme açılırken her peer için gereksiz bir okuma böyle önlenir. Bilinmeyen
 enkarnasyon için olaydaki `PeerIncarnation` boş dizgedir.
+
+Bir koşunun üst sınırı koşunun okumaya **başladığı** andır (yakalama koşucusu bunu mesh'e bildirir; koşu başlayana kadar
+olayın yükseldiği an geçerlidir). Sayfalar okunurken commit olup bir sayfa sınırının arkasında kalan satır ek bir okuma
+olmadan yine gelir: yayını commit'inden sonradır, ya bağlantıdan, ya `Restored` koşusundan (kopan bağlantının sınırından),
+ya da sonraki periyodik koşudan (önceki başlangıç eksi pay; satırın kimlik zamanı bunun üstündedir).
+
+Bir düğümün saatinin bir kimliği üretmesiyle onu yayınlaması arasında ileri adım atması payla karşılanır; bu, adımla
+yazım süresinin (kilit ve havuz beklemeleri dahil yazım işlemi) toplamı payın (`CatchUpMarginMs`) altında kaldıkça
+geçerlidir, daha büyük bir adım o olayı pencerenin dışında bırakabilir.
 
 Pencerenin genişliği kesintinin süresiyle büyümez: periyodik koşuların her biri yalnız son aralık artı payı okur.
 `Restored`, protokolün istediği gibi kopan bağlantının sınırından okur; uzun bir bölünmeden sonra bu tek okuma bölünme
@@ -173,6 +198,14 @@ erken anda okur (en katı durum). Senaryolar: bağlantı kopması ve yeniden kur
 süren bölünme (üç düğüm), yavaş peer, `NodeBye` ile ayrılma ↔ süreç ölümü (presence dahil), yeni enkarnasyon ve izin
 listesinde olmayan peer. Her birinde her düğüm öbürlerinin yazdığı her mesajı almıştır; pencerelerin alt sınırları
 filigrana ya da önceki koşuya bağlıdır ve kesinti süresiyle büyümez.
+
+Gerçek bileşenlerle (`server/tests/Yanki.IntegrationTests/Integration/`): `MultiNodeSeamTests` üç üretim kompozisyon
+kökünü (her modül gerçek, ortak LocalDB) mesh ile bağlar: bir mesaj düğümler arasında canlı geçer, üçüncü bir düğümde
+çıkarılan üye başka bir düğümde hiçbir şey almaz, üç düğüme dağılmış 100 eşzamanlı gönderen boşluksuz bir `seq` bırakır ve
+her düğüm onu sırayla teslim eder; aranan peer'i sabitlemeyen arayan bağlantıyı reddeder (mesaj yalnız ulaşılamayan peer
+yakalamasıyla gelir). `TwoProcessSmokeTests` iki gerçek `yanki.exe` sürecini PFX dosyalarıyla (sertifika deposu yok)
+bağlar, birini öldürür; hayatta kalan hizmet vermeyi sürdürür ve ölenin istemcisi `since` ile ona bağlanıp kaçırdığını
+oynatmayla alır.
 
 Ölçüm (`MeshPublishMeasurement`, yalnız `YANKI_MESH_MEASURE=1` ile koşar): iki bağlı peer'e `Publish`'in çağıran
 iş parçacığındaki maliyeti ve geri döngü üzerinden karşılıklı TLS ile peer alıcısına kadar geçen süre.

@@ -25,12 +25,11 @@ public static class ChatServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ChatBudgets>();
 
-        // Factories, not type registrations: the data interfaces and the hub seams these depend on are
-        // registered by other modules (m2-data, m2-hub-delivery). A host without them must still start
-        // (ValidateOnBuild in Development cannot see through a factory) and fails only when a chat request
-        // resolves them, as before the chat module was filled.
-        services.TryAddSingleton<IChatCommands>(static sp => ActivatorUtilities.CreateInstance<ChatCommands>(sp));
-        services.TryAddSingleton(static sp => ActivatorUtilities.CreateInstance<ConversationCommands>(sp));
+        // Type registrations, so start-up validation (ValidateOnBuild in Development) sees every dependency:
+        // the data interfaces (AddYankiData) and the hub seams (AddYankiRealtime) are registered by every host
+        // that adds this module.
+        services.TryAddSingleton<IChatCommands, ChatCommands>();
+        services.TryAddSingleton<ConversationCommands>();
         return services;
     }
 }

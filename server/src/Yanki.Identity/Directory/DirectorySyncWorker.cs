@@ -9,8 +9,9 @@ using Yanki.Core.Hosting;
 namespace Yanki.Identity.Directory;
 
 /// <summary>
-/// Runs on every node: the scheduler enqueues the sync job of each enabled Active Directory source
-/// whose interval has passed since its last report, and the worker claims and runs <c>ad-sync</c> jobs.
+/// Runs on every worker node (role gated since M2): the scheduler enqueues the sync job of each enabled
+/// Active Directory source whose interval has passed since its last report, and the worker claims and runs
+/// <c>ad-sync</c> jobs.
 /// The job queue's dedupe key keeps one live job per source; the syncer's leader lock keeps one run.
 /// </summary>
 /// <remarks>Every failure is logged and retried on the next tick; the loop never stops the host.</remarks>

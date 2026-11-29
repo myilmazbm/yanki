@@ -1,4 +1,3 @@
-using Yanki.Core.Ids;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Connections;
 using Yanki.Realtime.Contracts;
@@ -264,11 +263,7 @@ internal sealed class ReplayGate : IReplayGate, IOutboundResyncObserver
 
     private readonly record struct Buffered(Guid ConversationId, GatedKind Kind, long Seq, long Rev, EncodedFrame Frame);
 
-    /// <summary><c>ResyncRequired{conversationIds:[C]}</c> with its id from the process's single UUIDv7 source.</summary>
-    private static ServerFrame ConversationResync(Guid conversationId)
-    {
-        ServerFrame frame = ServerFrames.ResyncRequired(full: false, [conversationId.ToString("D")]);
-        frame.Id = UuidV7.Shared.Next().ToString("D");
-        return frame;
-    }
+    /// <summary><c>ResyncRequired{conversationIds:[C]}</c> (its id from <see cref="ServerFrames"/>, the process's single UUIDv7 source).</summary>
+    private static ServerFrame ConversationResync(Guid conversationId) =>
+        ServerFrames.ResyncRequired(full: false, [conversationId.ToString("D")]);
 }

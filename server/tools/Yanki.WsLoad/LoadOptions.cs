@@ -24,6 +24,12 @@ internal sealed record Thresholds
     /// <summary>Generator saturation: average CPU above this share of the allotted cores invalidates the run.</summary>
     public double MaxCpuPercent { get; init; } = 80;
 
+    /// <summary>
+    /// Steady load run (no reconnect wave, no <c>--allow-resync</c>): the largest share of the steady window's first
+    /// arrivals that may come off the live path (plan §1.3 item 3: one in ten thousand).
+    /// </summary>
+    public double MaxOffLiveShare { get; init; } = 0.0001;
+
     /// <summary>Shortest steady state of a valid run.</summary>
     public TimeSpan MinSteady { get; init; } = TimeSpan.FromMinutes(20);
 

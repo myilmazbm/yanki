@@ -5,6 +5,7 @@ using Yanki.Core.Configuration;
 using Yanki.Core.Diagnostics;
 using Yanki.Core.Hosting;
 using Yanki.Data;
+using Yanki.Realtime.Cluster;
 using Yanki.Server.Hosting;
 
 namespace Yanki.Server.Diagnostics;

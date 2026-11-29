@@ -13,8 +13,10 @@ namespace Yanki.Core.Chat;
 /// <para>The per-conversation budget follows the rule of <see cref="IChatMessageWriter"/>: a token is taken
 /// before the write and given back when the write shows the request did not pass membership; without a
 /// token nothing is written and the request is classified instead, so a non-member never sees
-/// <c>RATE_LIMITED</c> and never spends a seq. The member count comes from the node's member cache; the
-/// membership decision itself is always the write batch's.</para>
+/// <c>RATE_LIMITED</c> and never spends a seq. The member count comes from the node's member cache without
+/// loading it (<see cref="IConversationMembership.TryGetCached"/>): with no live entry the budget is skipped for
+/// that request, and nothing goes to SQL for the member list before the write. The membership decision itself
+/// is always the write batch's.</para>
 /// <para>Events are published after the write returned (the transaction committed) with
 /// <see cref="CancellationToken.None"/>: a request cancelled after its commit still announces what it
 /// wrote.</para>
@@ -35,7 +37,7 @@ internal sealed class ChatCommands(
         ArgumentNullException.ThrowIfNull(command);
         var request = new ChatAppendRequest(command.ConversationId, command.SenderId, command.ClientMsgId, command.Body, command.Metadata);
 
-        int budgetMembers = await BudgetMemberCountAsync(command.ConversationId, cancellationToken);
+        int budgetMembers = BudgetMemberCount(command.ConversationId);
         AppendResult result;
         if (budgetMembers > 0)
         {
@@ -91,7 +93,7 @@ internal sealed class ChatCommands(
             return new DeleteOutcome(ChatCommandStatus.Forbidden, DeletionDisabled: true);
         }
 
-        int budgetMembers = await BudgetMemberCountAsync(command.ConversationId, cancellationToken);
+        int budgetMembers = BudgetMemberCount(command.ConversationId);
         if (budgetMembers > 0 && !budgets.TryTakeConversation(command.ConversationId, budgetMembers, out TimeSpan retryAfter))
         {
             // Membership comes before the budget: a non-member learns nothing and spends nothing.
@@ -153,12 +155,13 @@ internal sealed class ChatCommands(
     }
 
     /// <summary>
-    /// The member count the per-conversation budget divides by, or 0 when the conversation has no budget (too
-    /// few members, or the cache does not know the conversation; then the write answers for it).
+    /// The member count the per-conversation budget divides by, or 0 when the request has no budget: too few
+    /// members, or no live cache entry (decision S1: the budget is skipped for this request and the write
+    /// decides membership anyway; delivery loads the entry for the fan-out of the first event).
     /// </summary>
-    private async ValueTask<int> BudgetMemberCountAsync(Guid conversationId, CancellationToken cancellationToken)
+    private int BudgetMemberCount(Guid conversationId)
     {
-        ConversationMembership? membership = await memberships.GetAsync(conversationId, cancellationToken);
+        ConversationMembership? membership = memberships.TryGetCached(conversationId);
         return membership is not null && budgets.HasConversationBudget(membership.Count) ? membership.Count : 0;
     }
 

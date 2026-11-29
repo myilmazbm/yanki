@@ -20,7 +20,7 @@ namespace Yanki.Realtime.Cluster;
 /// <c>link_seq</c>, sends through a bounded per-peer queue that never blocks the publisher, measures clock skew,
 /// carries presence, and turns every link incident into a <see cref="ClusterLinkEvent"/> with the catch-up window
 /// the protocol defines. Peers come from <c>cluster_nodes</c> (<see cref="UpdateMembership"/>); identity comes from
-/// mutual TLS only (<see cref="MeshPeerVerifier"/>).
+/// mutual TLS only (<see cref="MeshPeerCertificatePolicy"/>, both directions).
 /// </summary>
 /// <remarks>
 /// Concurrency: <see cref="Publish"/> reads a copy-on-write peer array and takes each peer's lock for the
@@ -35,7 +35,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
     private readonly ClusterOptions _options;
     private readonly INodeInfo _node;
     private readonly TimeProvider _time;
-    private readonly MeshPeerVerifier _verifier;
+    private readonly MeshPeerCertificatePolicy _policy;
     private readonly ILogger<MeshNode> _logger;
     private readonly IServiceProvider _services;
     private readonly Lock _peersGate = new();
@@ -55,7 +55,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         IOptions<ClusterOptions> options,
         INodeInfo node,
         TimeProvider timeProvider,
-        MeshPeerVerifier verifier,
+        MeshPeerCertificatePolicy policy,
         MeshMetrics metrics,
         ILogger<MeshNode> logger,
         IServiceProvider services)
@@ -64,7 +64,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         _options = options.Value;
         _node = node;
         _time = timeProvider;
-        _verifier = verifier;
+        _policy = policy;
         Metrics = metrics;
         _logger = logger;
         _services = services;
@@ -135,6 +135,36 @@ internal sealed class MeshNode : IClusterBus, IDisposable
     }
 
     /// <inheritdoc />
+    public void CatchUpRunStarted(ClusterLinkEvent linkEvent, DateTime startedUtc)
+    {
+        ArgumentNullException.ThrowIfNull(linkEvent);
+        MeshPeer? peer;
+        lock (_peersGate)
+        {
+            _peers.TryGetValue(linkEvent.PeerNodeId, out peer);
+        }
+
+        if (peer is null)
+        {
+            return;
+        }
+
+        long startedMs = new DateTimeOffset(DateTime.SpecifyKind(startedUtc, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+        lock (peer.Gate)
+        {
+            // Only the run whose bound is still the next periodic run's base; a later event replaced an older one.
+            if (ReferenceEquals(peer.RunAwaitingStart, linkEvent))
+            {
+                peer.RunAwaitingStart = null;
+                if (peer.LastRunUpperMs is { } upper && startedMs > upper)
+                {
+                    peer.LastRunUpperMs = startedMs;
+                }
+            }
+        }
+    }
+
+    /// <inheritdoc />
     public void PublishPresence(IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds)
     {
         if (onlineUserIds is null || offlineUserIds is null || (onlineUserIds.Count == 0 && offlineUserIds.Count == 0))
@@ -179,10 +209,9 @@ internal sealed class MeshNode : IClusterBus, IDisposable
     public async Task AcceptAsync(IAsyncStreamReader<MeshFrame> requestStream, IServerStreamWriter<MeshFrame> responseStream, ServerCallContext context)
     {
         HttpContext http = context.GetHttpContext();
-        MeshPeerRefusal refusal = _verifier.Check(http.Connection.ClientCertificate, MeshPeerRole.Client);
-        if (refusal != MeshPeerRefusal.None)
+        // The listener's TLS callback applies the same policy; this check makes the stream itself never depend on it.
+        if (!_policy.Accept(http.Connection.ClientCertificate, chain: null, SslPolicyErrors.None, MeshCertificatePurpose.Client, _logger))
         {
-            MeshLog.PeerCertificateRefused(_logger, refusal, MeshPeerRole.Client);
             throw new RpcException(new Status(StatusCode.Unauthenticated, "The peer is not authenticated."));
         }
 
@@ -278,6 +307,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                         // first link brings the window of its start (Established).
                         peer.FirstSeenMs = now;
                         peer.LastRunUpperMs = null;
+                        peer.RunAwaitingStart = null;
                     }
 
                     peer.Alive = true;
@@ -295,6 +325,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                         peer.Departed = false;
                         peer.FirstSeenMs = now;
                         peer.LastRunUpperMs = null;
+                        peer.RunAwaitingStart = null;
                     }
 
                     peer.RowStartedAt = node.StartedAt;
@@ -377,8 +408,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         {
             MeshLink? timedOut = null;
             MeshLink? partitioned = null;
-            long? tickFrom = null;
-            string tickIncarnation = string.Empty;
+            ClusterLinkEvent? tick = null;
             lock (peer.Gate)
             {
                 MeshLink? link = peer.Link;
@@ -394,7 +424,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                     }
                     else if (now - link.LastHeartbeatSentMs >= _options.HeartbeatIntervalMs)
                     {
-                        link.SendHeartbeat(now, ControlLimit);
+                        link.SendHeartbeat(now, peer.LastLinkSeq, ControlLimit);
                     }
                 }
                 else if (subscribed && peer.Alive && !peer.Departed)
@@ -407,20 +437,22 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                         : _options.UnreachableCatchUpIntervalMs;
                     if (since > 0 && now - since >= due)
                     {
-                        tickFrom = since - EffectiveMarginMs(peer);
-                        tickIncarnation = peer.Incarnation ?? string.Empty;
+                        tick = new ClusterLinkEvent(peer.NodeId, peer.Incarnation ?? string.Empty, ClusterLinkEventKind.Unreachable,
+                            new CatchUpWindow(ToUtc(since - EffectiveMarginMs(peer))));
+
+                        // Provisional: the run records its start as its upper bound (CatchUpRunStarted).
                         peer.LastRunUpperMs = now;
+                        peer.RunAwaitingStart = tick;
                     }
                 }
             }
 
             partitioned?.Terminate(MeshLinkEndReason.Transport);
             timedOut?.Terminate(MeshLinkEndReason.Timeout);
-            if (tickFrom is { } from)
+            if (tick is not null)
             {
-                DateTime fromUtc = ToUtc(from);
-                MeshLog.Unreachable(_logger, peer.NodeId, fromUtc);
-                RaiseLinkEvent(peer.NodeId, tickIncarnation, ClusterLinkEventKind.Unreachable, from);
+                MeshLog.Unreachable(_logger, peer.NodeId, tick.CatchUp!.Value.FromUtc);
+                RaiseLinkEvent(tick);
             }
         }
     }
@@ -600,6 +632,20 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         }
     }
 
+    /// <summary>
+    /// Raises the accepting side's deferred <c>Established</c>/<c>Restored</c> event of <paramref name="link"/> (its
+    /// first frame after the handshake arrived, or it ended); nothing when none is pending or this node leaves.
+    /// </summary>
+    internal void RaiseDeferredLinkEvent(MeshLink link)
+    {
+        if (link.TakeDeferredLinkEvent() is not { } deferred || _killed || _stopping)
+        {
+            return;
+        }
+
+        RaiseLinkEvent(link.Peer.NodeId, link.PeerIncarnation, deferred.Kind, deferred.BoundMs);
+    }
+
     internal void LinkFailed(MeshLink link, string loop, Exception exception) =>
         MeshLog.LinkFailed(_logger, link.Peer.NodeId, loop, exception);
 
@@ -642,6 +688,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         long now = NowMs();
         ClusterLinkEventKind? kind = null;
         long? bound = null;
+        ClusterLinkEvent? linkEvent = null;
         bool gone = false;
         bool local = reason is MeshLinkEndReason.Leave or MeshLinkEndReason.Kill || _killed || _stopping;
 
@@ -667,6 +714,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                     peer.DepartedRowStartedAt = peer.RowStartedAt;
                     peer.DepartedRowLastSeenAt = null;
                     peer.LastRunUpperMs = null;
+                    peer.RunAwaitingStart = null;
                     peer.RestoreBoundMs = null;
                     if (!peer.GoneRaised)
                     {
@@ -679,10 +727,14 @@ internal sealed class MeshNode : IClusterBus, IDisposable
             {
                 bound = link.ComputeBoundMs(_options.CatchUpMarginMs, EffectiveMarginMs(peer), _options.MaxClockSkewMs);
                 kind = reason == MeshLinkEndReason.Gap ? ClusterLinkEventKind.Gap : ClusterLinkEventKind.LostUncontrolled;
+                linkEvent = new ClusterLinkEvent(peer.NodeId, link.PeerIncarnation, kind.Value, new CatchUpWindow(ToUtc(bound.Value)));
                 if (current)
                 {
                     peer.RestoreBoundMs = peer.RestoreBoundMs is { } earlier ? Math.Min(earlier, bound.Value) : bound;
+
+                    // Provisional: the run records its start as its upper bound (CatchUpRunStarted).
                     peer.LastRunUpperMs = now;
+                    peer.RunAwaitingStart = linkEvent;
                 }
             }
         }
@@ -701,7 +753,11 @@ internal sealed class MeshNode : IClusterBus, IDisposable
             MeshLog.LinkLost(_logger, peer.NodeId, reason, ToUtc(bound!.Value));
         }
 
-        if (kind is { } k)
+        if (linkEvent is not null)
+        {
+            RaiseLinkEvent(linkEvent);
+        }
+        else if (kind is { } k)
         {
             RaiseLinkEvent(peer.NodeId, link.PeerIncarnation, k, bound);
         }
@@ -787,6 +843,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
 
                     peer.RestoreBoundMs = null;
                     peer.LastRunUpperMs = null;
+                    peer.RunAwaitingStart = null;
                     peer.Departed = false;
 
                     link = new MeshLink(
@@ -794,8 +851,10 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                     ownLast = peer.LastLinkSeq;
                     if (!dialer)
                     {
-                        // The accepting side answers with its NodeHello as the first frame of the queue.
+                        // The accepting side answers with its NodeHello as the first frame of the queue, and raises its
+                        // catch-up only once the dialler's link is up too (the dialler's first frame, MeshLink.DeferLinkEvent).
                         link.TryEnqueue(MeshHandshake.Hello(_node, _options.ClusterId, Incarnation, peer.LastLinkSeq), int.MaxValue);
+                        link.DeferLinkEvent(kind, bound);
                     }
 
                     Volatile.Write(ref peer.Link, link);
@@ -813,7 +872,13 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                 RaisePeerGone(goneIncarnation);
             }
 
-            RaiseLinkEvent(peer.NodeId, hello.Incarnation, kind, bound);
+            if (dialer)
+            {
+                // The accepting peer queued its NodeHello together with attaching its link: everything it published
+                // before is committed by now, everything after is on the link.
+                RaiseLinkEvent(peer.NodeId, hello.Incarnation, kind, bound);
+            }
+
             link.Start();
             return link;
         }
@@ -890,11 +955,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
             ConnectTimeout = TimeSpan.FromMilliseconds(_options.ConnectTimeoutMs),
             EnableMultipleHttp2Connections = false,
             PooledConnectionIdleTimeout = Timeout.InfiniteTimeSpan,
-            SslOptions = new SslClientAuthenticationOptions
-            {
-                ClientCertificates = [certificate],
-                RemoteCertificateValidationCallback = ValidateServerCertificate,
-            },
+            SslOptions = _policy.CreateClientOptions(certificate, _logger),
         };
         var channel = GrpcChannel.ForAddress(new UriBuilder(Uri.UriSchemeHttps, host, port).Uri, new GrpcChannelOptions
         {
@@ -938,6 +999,11 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                 return null;
             }
 
+            if (Faults?.BeforeAttach is { } beforeAttach)
+            {
+                await beforeAttach(peer.NodeId, ct);
+            }
+
             AsyncDuplexStreamingCall<MeshFrame, MeshFrame> attached = call;
             MeshLink? link = await AttachAsync(
                 peer,
@@ -976,21 +1042,6 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                 channel.Dispose();
             }
         }
-    }
-
-    private bool ValidateServerCertificate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
-    {
-        // Identity is the allow-list (K4), not the address the registry gave: a name mismatch alone is not a refusal,
-        // and a pinned thumbprint needs no chain. MeshPeerVerifier applies the chain rule to the subject list itself.
-        X509Certificate2? peerCertificate = certificate as X509Certificate2;
-        MeshPeerRefusal refusal = _verifier.Check(peerCertificate, MeshPeerRole.Server);
-        if (refusal != MeshPeerRefusal.None)
-        {
-            MeshLog.PeerCertificateRefused(_logger, refusal, MeshPeerRole.Server);
-            return false;
-        }
-
-        return true;
     }
 
     private void Enqueue(MeshPeer peer, MeshFrame frame, bool ephemeral, string kind, bool presenceDelta = false)
@@ -1073,19 +1124,22 @@ internal sealed class MeshNode : IClusterBus, IDisposable
     // ---- receiver ----
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Called from the mesh loops; a failure of the receiver must not end a link or the loop, so it is logged.")]
-    private void RaiseLinkEvent(string peerNodeId, string incarnation, ClusterLinkEventKind kind, long? fromMs)
+    private void RaiseLinkEvent(string peerNodeId, string incarnation, ClusterLinkEventKind kind, long? fromMs) =>
+        RaiseLinkEvent(new ClusterLinkEvent(peerNodeId, incarnation, kind, fromMs is { } ms ? new CatchUpWindow(ToUtc(ms)) : null));
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Called from the mesh loops; a failure of the receiver must not end a link or the loop, so it is logged.")]
+    private void RaiseLinkEvent(ClusterLinkEvent linkEvent)
     {
-        Metrics.LinkEvent(kind);
+        Metrics.LinkEvent(linkEvent.Kind);
         IClusterReceiver? handler = Volatile.Read(ref _handler);
         if (handler is null)
         {
             return;
         }
 
-        CatchUpWindow? window = fromMs is { } ms ? new CatchUpWindow(ToUtc(ms)) : null;
         try
         {
-            handler.OnLinkEvent(new ClusterLinkEvent(peerNodeId, incarnation, kind, window));
+            handler.OnLinkEvent(linkEvent);
         }
         catch (Exception ex)
         {

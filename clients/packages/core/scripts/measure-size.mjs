@@ -2,13 +2,15 @@
 //
 //   pnpm --filter @yanki/core run size
 //
-// Two numbers matter:
-//   * "core only"  — what @yanki/core itself adds to an app that already ships protobuf-es.
-//                    This is the number the < 15 KB gz budget applies to.
-//   * "with deps"  — the whole subtree, for an app that has no other protobuf-es user.
+// "core only" is what @yanki/core itself adds to an app that already ships protobuf-es; "with
+// deps" is the whole subtree, for an app that has no other protobuf-es user.
 //
-// A third number checks tree-shaking: an app that only imports `createWsClient` must not drag
-// in `MemoryStorage`, which it never calls.
+// Budgets (gzip, core only):
+//   * the chat client entry (`createChatClient`): 25 kB;
+//   * the WebSocket-only entry (`createWsClient`): 15 kB, the M0 budget it was set for. It is
+//     measured in the same run at no extra cost and also checks tree-shaking: an app that only
+//     imports `createWsClient` must not drag in the sync engine or `MemoryStorage`.
+// The full public API rows are reported, not budgeted. Over a budget, the script exits non-zero.
 
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -54,35 +56,47 @@ const kb = (bytes) => `${(bytes / 1024).toFixed(2)} kB`;
 
 const scratch = mkdtempSync(join(tmpdir(), 'yanki-core-size-'));
 try {
-  const clientOnlyEntry = join(scratch, 'client-only.ts');
-  writeFileSync(
-    clientOnlyEntry,
-    `export { createWsClient } from ${JSON.stringify(join(packageRoot, 'src/ws/client.ts').replace(/\\/g, '/'))};\n`,
-    'utf8',
-  );
+  /** An entry file that re-exports one name, as an app importing only that name would. */
+  const entryFor = (name, exported, source) => {
+    const path = join(scratch, `${name}.ts`);
+    const target = JSON.stringify(join(packageRoot, source).replace(/\\/g, '/'));
+    writeFileSync(path, `export { ${exported} } from ${target};\n`, 'utf8');
+    return path;
+  };
 
   const rows = [
-    [
-      'full public API, core only',
-      await measure({ entry: join(packageRoot, 'src/index.ts'), external: EXTERNALS }),
-    ],
-    [
-      'full public API, with deps',
-      await measure({ entry: join(packageRoot, 'src/index.ts'), external: [] }),
-    ],
-    [
-      'createWsClient only, core only',
-      await measure({ entry: clientOnlyEntry, external: EXTERNALS }),
-    ],
+    {
+      label: 'createChatClient, core only',
+      budget: 25 * 1024,
+      size: await measure({
+        entry: entryFor('chat-client', 'createChatClient', 'src/sync/chat.ts'),
+        external: EXTERNALS,
+      }),
+    },
+    {
+      label: 'createWsClient only, core only',
+      budget: 15 * 1024,
+      size: await measure({
+        entry: entryFor('ws-client', 'createWsClient', 'src/ws/client.ts'),
+        external: EXTERNALS,
+      }),
+    },
+    {
+      label: 'full public API, core only',
+      size: await measure({ entry: join(packageRoot, 'src/index.ts'), external: EXTERNALS }),
+    },
+    {
+      label: 'full public API, with deps',
+      size: await measure({ entry: join(packageRoot, 'src/index.ts'), external: [] }),
+    },
   ];
 
-  const budgetGzip = 15 * 1024;
   console.info('\n@yanki/core bundle size (esbuild --bundle --minify, esm/es2022)\n');
   console.info(
     ['entry'.padEnd(32), 'raw'.padStart(11), 'gzip'.padStart(11), 'brotli'.padStart(11)].join(''),
   );
   console.info('-'.repeat(65));
-  for (const [label, size] of rows) {
+  for (const { label, size } of rows) {
     console.info(
       [
         label.padEnd(32),
@@ -92,13 +106,14 @@ try {
       ].join(''),
     );
   }
-
-  const headline = rows[0][1];
-  const verdict = headline.gzip <= budgetGzip ? 'within' : 'OVER';
-  console.info(
-    `\nBudget: ${kb(budgetGzip)} gzip for "core only" — ${verdict} budget (${kb(headline.gzip)}).\n`,
-  );
-  if (headline.gzip > budgetGzip) process.exitCode = 1;
+  console.info('');
+  for (const { label, budget, size } of rows) {
+    if (budget === undefined) continue;
+    const verdict = size.gzip <= budget ? 'within' : 'OVER';
+    console.info(`Budget ${kb(budget)} gzip for "${label}": ${verdict} (${kb(size.gzip)}).`);
+    if (size.gzip > budget) process.exitCode = 1;
+  }
+  console.info('');
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

@@ -11,7 +11,8 @@ namespace Yanki.Realtime.Hub.Delivery;
 /// since <see cref="CatchUpWindow.FromUtc"/> to the end (<see cref="IDeliveryReader.ReadRecentAsync"/>) and
 /// passes each through its conversation's sequencer, which drops what this node already delivered and
 /// applies membership with the row's <c>members_rev</c> (so a member removed while a link was down gets
-/// nothing). Runs the windows exactly as the mesh computed them, one run at a time.
+/// nothing). Runs the windows exactly as the mesh computed them, one run at a time, and reports the moment each run
+/// starts reading to the bus, which records it as that run's upper bound (the next periodic run's base).
 /// </summary>
 internal sealed class CatchUpRunner
 {
@@ -49,6 +50,8 @@ internal sealed class CatchUpRunner
             {
                 if (linkEvent.CatchUp is { } window)
                 {
+                    // The run's upper bound is the moment it starts reading (IDeliveryReader.ReadRecentAsync, S9).
+                    _delivery.Bus.CatchUpRunStarted(linkEvent, _timeProvider.GetUtcNow().UtcDateTime);
                     await RunOnceAsync(linkEvent.Kind, window, cancellationToken);
                 }
             }

@@ -1,10 +1,10 @@
 using System.Net;
-using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
+using Yanki.Realtime.Cluster;
 
 namespace Yanki.Server.Hosting;
 
@@ -21,10 +21,11 @@ internal sealed class MeshEndpointMetadata
 
 /// <summary>
 /// This node's mesh certificate (<c>Yanki:Cluster:Certificate</c>), loaded once on first use: by the
-/// startup validation, by Kestrel when it binds the mesh port, and by the dialler's TLS options. A renewed
-/// certificate is picked up on restart.
+/// startup validation, by Kestrel when it binds the mesh port, and by the mesh's dialler through
+/// <see cref="IMeshCertificateProvider"/>, so both directions present the one certificate this resolution
+/// loaded. A renewed certificate is picked up on restart.
 /// </summary>
-internal sealed class MeshCertificate : IDisposable
+internal sealed class MeshCertificate : IMeshCertificateProvider, IDisposable
 {
     /// <summary>Configuration path of the mesh certificate, used in messages.</summary>
     public const string Section = ClusterOptions.SectionName + ":Certificate";
@@ -47,6 +48,9 @@ internal sealed class MeshCertificate : IDisposable
     /// <summary>Safe one-line description (subject, thumbprint, expiry).</summary>
     public string Description => _resolution.Value.Description;
 
+    /// <inheritdoc />
+    public X509Certificate2 GetCertificate() => Certificate;
+
     public void Dispose()
     {
         if (_resolution.IsValueCreated)
@@ -58,54 +62,22 @@ internal sealed class MeshCertificate : IDisposable
 
 /// <summary>
 /// The mesh port (decision K4, plan T9): a Kestrel endpoint separate from the client port, HTTP/2 over TLS
-/// only, a client certificate required and judged by <see cref="MeshPeerCertificatePolicy"/>. The gRPC
-/// service is served on this endpoint only, and this endpoint serves nothing else (<see cref="GatePorts"/>).
+/// only, a client certificate required and judged by <see cref="MeshPeerCertificatePolicy"/>, the same
+/// policy the mesh applies to the peers it dials. The gRPC service is served on this endpoint only, and this
+/// endpoint serves nothing else (<see cref="GatePorts"/>).
 /// </summary>
-internal static partial class MeshListener
+internal static class MeshListener
 {
     /// <summary>
-    /// DI key of a <c>Func&lt;SslClientAuthenticationOptions&gt;</c> for the mesh dialler: this node's
-    /// certificate as client certificate, HTTP/2 by ALPN, and the listening peer judged by the same allow-list
-    /// as <see cref="MeshCertificatePurpose.Server"/>. Each call returns a new instance.
+    /// Registers the mesh certificate and hands it to the mesh as its <see cref="IMeshCertificateProvider"/>
+    /// (the peer policy itself is the realtime module's registration).
     /// </summary>
-    public const string ClientTlsKey = "Yanki.Mesh";
-
-    /// <summary>Registers the mesh certificate, the peer policy and the dialler's TLS options.</summary>
     public static void AddServices(IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddSingleton<MeshCertificate>();
-        services.AddSingleton(static sp => new MeshPeerCertificatePolicy(
-            sp.GetRequiredService<IOptions<ClusterOptions>>().Value,
-            sp.GetRequiredService<TimeProvider>()));
-        services.AddKeyedSingleton<Func<SslClientAuthenticationOptions>>(ClientTlsKey, static (sp, _) =>
-        {
-            var certificate = sp.GetRequiredService<MeshCertificate>();
-            var policy = sp.GetRequiredService<MeshPeerCertificatePolicy>();
-            var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(MeshListener).FullName!);
-            return () => CreateClientOptions(certificate.Certificate, policy, logger);
-        });
-    }
-
-    /// <summary>TLS options for dialling a peer's mesh port.</summary>
-    public static SslClientAuthenticationOptions CreateClientOptions(
-        X509Certificate2 certificate,
-        MeshPeerCertificatePolicy policy,
-        ILogger logger)
-    {
-        ArgumentNullException.ThrowIfNull(certificate);
-        ArgumentNullException.ThrowIfNull(policy);
-        ArgumentNullException.ThrowIfNull(logger);
-
-        return new SslClientAuthenticationOptions
-        {
-            ClientCertificates = [certificate],
-            ApplicationProtocols = [SslApplicationProtocol.Http2],
-            CertificateRevocationCheckMode = X509RevocationMode.Online,
-            RemoteCertificateValidationCallback = (_, peer, chain, errors) =>
-                Judge(policy, logger, peer as X509Certificate2, chain, errors, MeshCertificatePurpose.Server),
-        };
+        services.AddSingleton<IMeshCertificateProvider>(static sp => sp.GetRequiredService<MeshCertificate>());
     }
 
     /// <summary>
@@ -137,7 +109,7 @@ internal static partial class MeshListener
                 ClientCertificateMode = ClientCertificateMode.RequireCertificate,
                 CheckCertificateRevocation = true,
                 ClientCertificateValidation = (peer, chain, errors) =>
-                    Judge(policy, logger, peer, chain, errors, MeshCertificatePurpose.Client),
+                    policy.Accept(peer, chain, errors, MeshCertificatePurpose.Client, logger),
             });
         });
     }
@@ -201,28 +173,4 @@ internal static partial class MeshListener
             kestrel.ListenAnyIP(address.Port, Configure);
         }
     }
-
-    private static bool Judge(
-        MeshPeerCertificatePolicy policy,
-        ILogger logger,
-        X509Certificate2? peer,
-        X509Chain? chain,
-        SslPolicyErrors errors,
-        MeshCertificatePurpose purpose)
-    {
-        var verdict = policy.Evaluate(peer, chain, errors, purpose);
-        if (MeshPeerCertificatePolicy.IsAccepted(verdict))
-        {
-            return true;
-        }
-
-        // The thumbprint identifies the certificate an operator has to look at; the certificate itself is
-        // never logged.
-        LogPeerRefused(logger, purpose, verdict, peer?.Thumbprint ?? "-");
-        return false;
-    }
-
-    [LoggerMessage(EventId = 2101, Level = LogLevel.Warning,
-        Message = "Mesh TLS: refused the peer's certificate as {Purpose} ({Verdict}, thumbprint {Thumbprint}).")]
-    private static partial void LogPeerRefused(ILogger logger, MeshCertificatePurpose purpose, MeshPeerVerdict verdict, string thumbprint);
 }

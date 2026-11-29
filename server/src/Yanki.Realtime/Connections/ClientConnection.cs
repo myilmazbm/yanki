@@ -1,6 +1,5 @@
 using System.Net.WebSockets;
 using Microsoft.Extensions.Logging;
-using Yanki.Core.Ids;
 using Yanki.Core.Sessions;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Configuration;
@@ -42,9 +41,9 @@ public sealed class ClientConnection : IRealtimeConnection
     private const string OverflowTypeTag = "overflow";
 
     private static readonly Func<Guid, ServerFrame> ConversationResyncFrame = static conversationId =>
-        WithSharedId(ServerFrames.ResyncRequired(full: false, [conversationId.ToString("D")]));
+        ServerFrames.ResyncRequired(full: false, [conversationId.ToString("D")]);
 
-    private static readonly Func<ServerFrame> FullResyncFrame = static () => WithSharedId(ServerFrames.ResyncRequired(full: true));
+    private static readonly Func<ServerFrame> FullResyncFrame = static () => ServerFrames.ResyncRequired(full: true);
 
     private readonly WebSocket _socket;
     private readonly OutboundQueue _outbound;
@@ -393,11 +392,4 @@ public sealed class ClientConnection : IRealtimeConnection
     internal WebSocketCloseStatus CloseStatus => _closeStatus;
 
     internal string CloseDescription => _closeDescription;
-
-    /// <summary>Gives an overflow resync its id from the process's single UUIDv7 source.</summary>
-    private static ServerFrame WithSharedId(ServerFrame frame)
-    {
-        frame.Id = UuidV7.Shared.Next().ToString("D");
-        return frame;
-    }
 }

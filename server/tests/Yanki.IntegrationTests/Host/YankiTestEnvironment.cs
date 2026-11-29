@@ -34,8 +34,8 @@ internal static class YankiTestEnvironment
 
         // The host wires Yanki.Data, so readiness depends on a reachable, migrated database. Reuse
         // the Data tests' server selection (YANKI_TEST_DB_SERVER, LocalDB by default) with a
-        // database of this run that the host creates and migrates on startup, and that is dropped
-        // the same way YankiDatabaseFixture drops its databases once the test process exits.
+        // database of this run that the host migrates on startup, and that is dropped the same way
+        // YankiDatabaseFixture drops its databases once the test process exits.
         var server = Environment.GetEnvironmentVariable(Data.YankiDatabaseFixture.ServerVariable);
         var connection = new SqlConnectionStringBuilder
         {
@@ -51,6 +51,7 @@ internal static class YankiTestEnvironment
         connection.InitialCatalog = "master";
         var master = connection.ConnectionString;
         AppDomain.CurrentDomain.ProcessExit += (_, _) => DropDatabase(master);
+        CreateDatabase(master);
 
         // Realtime handshake tests authenticate with dev:<user> tokens.
         Environment.SetEnvironmentVariable("YANKI_Realtime__AllowDevTokens", "true");
@@ -96,6 +97,29 @@ internal static class YankiTestEnvironment
         {
             // Best effort; a leftover yanki_hosttest_* database is harmless and easy to spot.
         }
+    }
+
+    /// <summary>
+    /// Creates the run's (empty) database before any host starts. Left to the first host, its
+    /// migration runner would probe the database before creating it; that failed open (4060,
+    /// "cannot open database") puts the process-wide SqlClient pool of the connection string into
+    /// its blocking period, and every host of the run that probes <c>/readyz</c> within the next
+    /// seconds gets the cached error (retried at open, beyond the probe's 2 s budget). Whether a
+    /// test saw that depended on how soon after the first host it ran.
+    /// </summary>
+    private static void CreateDatabase(string masterConnectionString)
+    {
+        using var connection = new SqlConnection(masterConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+
+        // The name is generated hex; QUOTENAME escapes it anyway.
+        command.CommandText = """
+            DECLARE @sql nvarchar(max) = N'CREATE DATABASE ' + QUOTENAME(@name) + N';';
+            IF DB_ID(@name) IS NULL EXEC sp_executesql @sql;
+            """;
+        command.Parameters.AddWithValue("@name", DatabaseName);
+        command.ExecuteNonQuery();
     }
 
     /// <summary>Forces the static initializer to run before a host is built.</summary>

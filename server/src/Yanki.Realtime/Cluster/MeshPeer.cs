@@ -67,8 +67,14 @@ internal sealed class MeshPeer(string nodeId, bool isDialer)
     /// </summary>
     public DateTime? DepartedRowLastSeenAt;
 
-    /// <summary>The upper bound (this node's time) of the last catch-up run of a link loss or an unreachable tick.</summary>
+    /// <summary>
+    /// The upper bound (this node's time) of the last catch-up run of a link loss or an unreachable tick: the moment the
+    /// run started reading (<see cref="MeshNode.CatchUpRunStarted"/>); until then, the moment its event was raised.
+    /// </summary>
     public long? LastRunUpperMs;
+
+    /// <summary>The event of that run while it has not started yet (its start replaces the provisional bound).</summary>
+    public Contracts.ClusterLinkEvent? RunAwaitingStart;
 
     /// <summary>The last measured clock skew to the peer, absolute, in milliseconds.</summary>
     public long AbsSkewMs;

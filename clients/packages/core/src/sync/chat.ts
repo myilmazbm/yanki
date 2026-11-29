@@ -39,11 +39,11 @@ export interface ChatClientOptions {
   getToken: () => Promise<string>;
   deviceId: string;
   /**
-   * The signed-in user (`SignedInSession.userId`). Pass it whenever it is known: a store left
-   * by another user is then cleared before anything of it is loaded, shown or sent. Without it
-   * the check waits for the first `Welcome`.
+   * The signed-in user (`SignedInSession.userId`). A store left by another user is cleared in
+   * `start()`, before anything of it is loaded into the mirror or the outbox, shown or sent; the
+   * check after every `Welcome` stays as a backstop.
    */
-  userId?: string;
+  userId: string;
   client: ClientDescriptor;
   storage: Storage;
   webSocketFactory?: WebSocketFactory;

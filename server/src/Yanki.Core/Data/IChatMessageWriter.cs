@@ -4,7 +4,7 @@ namespace Yanki.Core.Data;
 
 /// <summary>
 /// The message write hot path of M2 (plan T4, T13; docs/protocol.md "Gönderim", "Silme"). Implemented by
-/// m2-data; singleton, thread-safe, callable without a DI scope. Supersedes the M0 <see cref="IMessageAppender"/>.
+/// m2-data; singleton, thread-safe, callable without a DI scope. Supersedes the M0 message appender (removed in M2).
 /// </summary>
 /// <remarks>
 /// <para><b>Append</b> is one round trip and one transaction: <c>UPDATE conversations SET last_seq =

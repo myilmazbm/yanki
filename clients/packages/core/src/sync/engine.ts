@@ -121,8 +121,21 @@ interface SyncSnapshotRow {
 
 type SyncSnapshot = ReadonlyMap<string, SyncSnapshotRow>;
 
+/** A connection's resume cursors (the Hello's `since`/`sinceRev`), trimmed by what voids them. */
+interface ConnectionResume {
+  since: Map<string, bigint>;
+  sinceRev: Map<string, bigint>;
+}
+
+/** A received frame; `resume` is the cursors of the connection that delivered it. */
+interface FrameTask {
+  frame: ServerFrame;
+  at: number;
+  resume: ConnectionResume;
+}
+
 type Task =
-  | { kind: 'frame'; frame: ServerFrame; at: number }
+  | ({ kind: 'frame' } & FrameTask)
   | {
       kind: 'op';
       run: (tx: Transaction) => Promise<void> | void;
@@ -271,12 +284,15 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private draining = false;
 
   // Resume
-  private lastResume: { since: Map<string, bigint>; sinceRev: Map<string, bigint> } | null = null;
-  private connectionResume: { since: Map<string, bigint>; sinceRev: Map<string, bigint> } = {
+  private lastResume: ConnectionResume | null = null;
+  /** Replaced, never reused, on every Welcome: a queued frame keeps its own connection's object. */
+  private connectionResume: ConnectionResume = {
     since: new Map(),
     sinceRev: new Map(),
   };
   private readonly replaying = new Set<string>();
+  /** This connection's `ReplayComplete` has been received (queued, maybe not yet applied). */
+  private replayCompleteSeen = false;
   private readonly replayGateTimer: OneShotTimer;
   private connected = false;
   private opens = 0;
@@ -325,17 +341,15 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   /**
    * Load the committed state. Returns the outbox, for the outbox to resume from.
    *
-   * `userId` is the signed-in user when it is known before connecting (the session's
-   * `userId`): a store that belongs to another user is then cleared here, before anything of it
-   * is loaded, shown or sent. The check after `Welcome` remains as a backstop.
+   * `userId` is the signed-in user (the session's `userId`): a store that belongs to another
+   * user is cleared here, before anything of it is loaded into the mirror or the outbox, shown or
+   * sent. The check after `Welcome` remains as a backstop.
    */
-  async open(userId?: string): Promise<OutboxEntry[]> {
+  async open(userId: string): Promise<OutboxEntry[]> {
     await this.storage.open();
-    if (userId !== undefined) {
-      const id = userId.toLowerCase();
-      await this.claimStore(id);
-      this.userId = id;
-    }
+    const id = userId.toLowerCase();
+    await this.claimStore(id);
+    this.userId = id;
     const [conversations, outbox] = await Promise.all([
       this.storage.listConversations(),
       this.storage.listOutbox(),
@@ -361,7 +375,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     for (const waiter of this.syncWaiters.splice(0)) waiter();
   }
 
-  /** The signed-in user, once a `Welcome` arrived. */
+  /** The signed-in user, once the store is open (`open`), as confirmed by every `Welcome`. */
   get currentUserId(): string | null {
     return this.userId;
   }
@@ -428,6 +442,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     this.opens += 1;
     this.connectionResume = this.lastResume ?? { since: new Map(), sinceRev: new Map() };
     this.lastResume = null;
+    this.replayCompleteSeen = false;
     this.replaying.clear();
     for (const id of this.connectionResume.since.keys()) this.replaying.add(id);
     for (const id of this.connectionResume.sinceRev.keys()) this.replaying.add(id);
@@ -454,6 +469,12 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   /**
    * Make the store this user's. Returns true when it held another user's rows and was cleared.
+   *
+   * Clear first, record the new owner afterwards: a crash in between leaves the old owner
+   * recorded, so the next start clears again, and no instant exists at which the new owner is
+   * recorded over the old user's rows. That holds across an operating-system crash too, because
+   * the storage contract's durability is prefix-closed with `kv` included. `clear()` leaves the
+   * key/value area (the session, the device id, this owner key) alone.
    */
   private async claimStore(userId: string): Promise<boolean> {
     const owner = await this.storage.kv.get(OWNER_KEY);
@@ -495,12 +516,34 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       case 'readUpdated':
       case 'membershipChanged':
       case 'replayComplete':
-        this.tasks.push({ kind: 'frame', frame, at: this.timers.now() });
+        if (body.case === 'replayComplete') this.replayCompleteSeen = true;
+        this.tasks.push({
+          kind: 'frame',
+          frame,
+          at: this.timers.now(),
+          resume: this.connectionResume,
+        });
         this.kick();
         return;
       case 'resyncRequired': {
         const ids = body.value.conversationIds.map((id) => id.toLowerCase());
         const full = body.value.full || ids.length === 0;
+        // docs/protocol.md "İstemcinin imleçleri": the server dropped frames of these
+        // conversations from this connection's queue, so the coming `ReplayComplete` does not
+        // cover what reached the client. Its cursors for them must not raise the watermarks; the
+        // client fills from its own watermarks. Frames arrive in order, so the `ReplayComplete`
+        // is still ahead in the task queue whenever this one precedes it on the wire.
+        if (!this.replayCompleteSeen) {
+          if (full) {
+            this.connectionResume.since.clear();
+            this.connectionResume.sinceRev.clear();
+          } else {
+            for (const id of ids) {
+              this.connectionResume.since.delete(id);
+              this.connectionResume.sinceRev.delete(id);
+            }
+          }
+        }
         if (full) this.endReplay();
         else for (const id of ids) this.replaying.delete(id);
         this.requestSync(this.random() * this.tuning.resyncJitterMs, full ? 'full' : ids);
@@ -770,7 +813,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
           }
           continue;
         }
-        const frames: { frame: ServerFrame; at: number }[] = [];
+        const frames: FrameTask[] = [];
         while (frames.length < this.tuning.maxFramesPerWrite) {
           const next = this.tasks[0];
           if (next?.kind !== 'frame') break;
@@ -835,10 +878,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   // Frame application
   // ---------------------------------------------------------------------------------------
 
-  private async applyFrames(
-    tx: Transaction,
-    frames: readonly { frame: ServerFrame; at: number }[],
-  ): Promise<void> {
+  private async applyFrames(tx: Transaction, frames: readonly FrameTask[]): Promise<void> {
     const ids: string[] = [];
     for (const { frame } of frames) {
       const body = frame.body;
@@ -850,7 +890,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       }
     }
     await tx.load(ids);
-    for (const { frame, at } of frames) {
+    for (const { frame, at, resume } of frames) {
       const body = frame.body;
       switch (body.case) {
         case 'messageAppended':
@@ -892,6 +932,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
           break;
         }
         case 'replayComplete': {
+          // A `ReplayComplete` of a connection that has since closed covers a replay that was
+          // voided with it (a ResyncRequired or a failed write may have trimmed that connection's
+          // cursors, not this one's): it tells what exists, but raises no watermark and does not
+          // end the current connection's replay.
+          const live = resume === this.connectionResume;
           for (const cursor of body.value.cursors) {
             const id = cursor.conversationId.toLowerCase();
             const c = tx.edit(id);
@@ -900,14 +945,14 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
             // at or above the Hello's value (a reset in between lowered it).
             // A distrusted replay (see distrustReplay) still tells what exists: the values
             // become known, so the normal hole fill reads what the client does not hold.
-            const since = this.connectionResume.since.get(id);
+            const since = live ? resume.since.get(id) : undefined;
             if (cursor.throughSeq !== undefined) {
               c.lastSeq = maxBig(c.lastSeq, cursor.throughSeq);
               if (since !== undefined && since <= c.seqWatermark) {
                 setSeqCursor(c, raiseTo(seqCursor(c), cursor.throughSeq));
               }
             }
-            const sinceRev = this.connectionResume.sinceRev.get(id);
+            const sinceRev = live ? resume.sinceRev.get(id) : undefined;
             if (cursor.throughRev !== undefined) {
               c.lastRev = maxBig(c.lastRev, cursor.throughRev);
               if (sinceRev !== undefined && sinceRev <= c.revWatermark) {
@@ -915,7 +960,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
               }
             }
           }
-          this.endReplay();
+          if (live) this.endReplay();
           break;
         }
         case 'welcome':

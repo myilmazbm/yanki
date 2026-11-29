@@ -1,3 +1,5 @@
+using Yanki.Core.Ids;
+
 namespace Yanki.Realtime.Contracts;
 
 /// <summary>
@@ -23,7 +25,7 @@ public sealed class InMemoryClusterBus : IClusterBus
         ArgumentException.ThrowIfNullOrEmpty(nodeId);
         _network = network;
         NodeId = nodeId;
-        Incarnation = Guid.CreateVersion7().ToString("D");
+        Incarnation = UuidV7.Shared.Next().ToString("D");
     }
 
     /// <summary>The node this bus belongs to.</summary>
@@ -55,6 +57,12 @@ public sealed class InMemoryClusterBus : IClusterBus
         {
             peer.Handler?.OnPeerEvent(NodeId, clusterEvent);
         }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>The in-process bus raises no link events, so there is no run to record.</remarks>
+    public void CatchUpRunStarted(ClusterLinkEvent linkEvent, DateTime startedUtc)
+    {
     }
 
     /// <inheritdoc />

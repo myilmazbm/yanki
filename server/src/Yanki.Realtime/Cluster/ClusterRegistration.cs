@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Hosting;
 using Yanki.Realtime.Contracts;
@@ -19,9 +20,9 @@ namespace Yanki.Realtime.Cluster;
 /// <para><c>AddGrpc</c> registers the gRPC server services only; nothing is reachable until m2-hosting maps
 /// <see cref="ClusterEndpointRouteBuilderExtensions.MapYankiMesh"/> on the mesh endpoint (never on the
 /// client port).</para>
-/// <para>The host also registers an <see cref="IMeshCertificateProvider"/> (the certificate the mesh dials with, the
-/// same one the mesh listener presents); <see cref="MeshPeerVerifier"/> is registered here for the listener's TLS
-/// callback as well.</para>
+/// <para>The host registers an <see cref="IMeshCertificateProvider"/> (the certificate the mesh dials with, from the
+/// same resolution the mesh listener presents); <see cref="MeshPeerCertificatePolicy"/> is registered here, and the
+/// host's listener uses the same instance in its client-certificate callback (one policy, both directions).</para>
 /// </remarks>
 internal static class ClusterRegistration
 {
@@ -36,7 +37,9 @@ internal static class ClusterRegistration
             o.MaxSendMessageSize = MeshNode.MaxMessageBytes;
         });
         services.TryAddSingleton<MeshStreamService>();
-        services.TryAddSingleton<MeshPeerVerifier>();
+        services.TryAddSingleton(static sp => new MeshPeerCertificatePolicy(
+            sp.GetRequiredService<IOptions<ClusterOptions>>().Value,
+            sp.GetRequiredService<TimeProvider>()));
 
         var probe = new ClusterOptions();
         configuration.GetSection(ClusterOptions.SectionName).Bind(probe);

@@ -51,12 +51,17 @@ public sealed class ClusterOptions
 
     /// <summary>
     /// SHA-1 thumbprints of peer certificates this node accepts (K4). From local configuration only,
-    /// never from SQL. A peer is accepted when its chain and key usage validate and its thumbprint or its
-    /// subject is on a list.
+    /// never from SQL. Every peer certificate must be within its validity period and carry an extended key
+    /// usage naming the side it is presented on; a pin never waives that. A pinned thumbprint excuses only an
+    /// untrusted root, a partial chain and an unknown or offline revocation status: a revoked certificate or
+    /// any other chain error is refused even when pinned (docs/configuration.md "Karşılıklı TLS (K4)").
     /// </summary>
     public string[] AllowedPeerThumbprints { get; set; } = [];
 
-    /// <summary>Exact subject names (<c>CN=node1.corp.example</c>) of accepted peer certificates (K4).</summary>
+    /// <summary>
+    /// Exact subject names (<c>CN=node1.corp.example</c>) of accepted peer certificates (K4). A subject match
+    /// counts only with a chain that validates without any error (trusted root, revocation known and good).
+    /// </summary>
     public string[] AllowedPeerSubjects { get; set; } = [];
 
     /// <summary>
@@ -107,11 +112,15 @@ public sealed class ClusterOptions
     /// publishing its event on the writing node, that is the write transaction including lock and pool
     /// waits, so that an event whose id is older but which was published later is still covered. Periodic
     /// runs rest on this node's clock, so there it must exceed that time plus <see cref="MaxClockSkewMs"/>.
-    /// The default, 10 000 ms, is above the longest such time the code allows: the database command timeout
-    /// plus the connection pool wait. <see cref="ValidateClusterOptions"/> checks that the margin is larger
-    /// than <see cref="MaxClockSkewMs"/>; the host also validates it against the database timeouts at startup
-    /// (that check belongs to the hosting package of M2 wave 1, since this assembly does not see
-    /// <c>Yanki:Database</c>). When the measured skew exceeds <see cref="MaxClockSkewMs"/>, the margin used by
+    /// The longest such time the code allows is the database command timeout plus the connection pool wait
+    /// (<c>Connect Timeout</c>) plus the connect retries (<c>Connect Retry Count</c> × (<c>Connect Retry
+    /// Interval</c> + <c>Connect Timeout</c>)); the server never retries a write that made an id with the same id.
+    /// The default, 10 000 ms, rests on the host's defaults for these values: on a mesh node the host sets
+    /// <c>Connect Timeout</c> 4 s and <c>Connect Retry Count</c> 0 when the connection string does not set them,
+    /// which with the default 5 s command timeout gives 9 s, plus 0.5 s of allowed skew. A connection string or a
+    /// command timeout that lengthens the window needs a larger margin: <see cref="ValidateClusterOptions"/> checks
+    /// that the margin is larger than <see cref="MaxClockSkewMs"/>, and the host validates it against the database
+    /// settings at startup (this assembly does not see <c>Yanki:Database</c>). When the measured skew exceeds <see cref="MaxClockSkewMs"/>, the margin used by
     /// the bounds that rest on this node's clock grows by the measured skew and the event is logged as an
     /// error; the bounds taken from an <c>event_id</c> or an incarnation do not depend on skew between nodes.
     /// They do assume that the writing node's id clock never goes back: every UUIDv7 a process makes comes
@@ -130,7 +139,7 @@ public sealed class ClusterOptions
 
     /// <summary>
     /// Period of the catch-up that runs while a peer is alive in <c>cluster_nodes</c> but its link is down.
-    /// Each run reads from the previous run's upper bound (this node's time when that run was raised; the
+    /// Each run reads from the previous run's upper bound (this node's time when that run started reading; the
     /// run itself reads to the end) minus <see cref="CatchUpMarginMs"/>.
     /// </summary>
     [Range(500, 600_000)]

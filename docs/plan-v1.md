@@ -68,21 +68,21 @@ Bileşen bazında "ne yerine ne":
 - Zamanlanmış işler (AD sync, retention, temizlik) için SQL `sp_getapplock` ile lider kilidi → tek node çalıştırır.
 
 ### 3.2 Küme bus'ı (NATS yerine)
-- `cluster_nodes(node_id, host, grpc_port, version, heartbeat_at)`; 5 sn heartbeat, 15 sn sonra ölü sayılır.
-- Her API node diğer tüm canlı node'lara **gRPC bidirectional stream** açar (N≤6 → tam mesh). Yayın: `Envelope{subject, payload}`; alıcı node yerel `conv_id → sessions` indeksine göre dağıtır.
-- **Doğruluk bus'a dayanmaz**: her olay önce SQL'e commit edilir (`seq` atanır), bus yalnızca "hemen ilet" içindir. Bir peer bağlantısı >2 sn koparsa node kendi oturumlarına `resync_required` gönderir; istemci `/sync` + gap-fill ile toparlar. Kontrollü kapanışta node önce "ayrılıyorum" der (drain), resync tetiklenmez.
+- `cluster_nodes(node_id, host_name, grpc_port, version, roles, started_at, last_seen_at)`; 5 sn heartbeat, 15 sn görülmeyen ölü sayılır (SQL saatiyle). Keşif yalnız adrestir, kimlik değildir.
+- Her `api` node çifti arasında tek bir **gRPC bidirectional stream** vardır; kimin arayacağı node kimliklerinden belirlenir (N≤6 → tam mesh). Bağlantı karşılıklı TLS'tir (K4): peer, yerel yapılandırmadaki parmak izi ya da konu adı listesiyle tanınır, iki yön aynı politikayı uygular. Yayın: numaralı `Publish{event_id, link_seq, ClusterEvent}` (`api/proto/yanki/cluster/v1/mesh.proto`); alıcı node kendi konuşma indeksine (üye önbelleği) göre dağıtır.
+- **Doğruluk bus'a dayanmaz**: her olay önce SQL'e commit edilir (`seq` atanır), bus yalnızca "hemen ilet" içindir. Kayıp üç katmanda kapanır: alıcı node'un konuşma başına sıralayıcısı `seq` deliğini SQL'den doldurur; `link_seq` deliği (Heartbeat son `link_seq`'i de taşır), kopma, kuyruk taşması ya da ulaşılamayan peer, bir zaman penceresinin SQL'den okunduğu sunucu tarafı yakalamayı tetikler (`docs/m2-plan.md` T2, T3; `docs/cluster.md`); istemcinin resume'u ve `/sync` uzlaşması son katmandır. Kontrollü kapanışta node `NodeBye` gönderir (drain); temiz biten bağlantı yakalama tetiklemez.
 - Efemer olaylar (typing, presence) best-effort; kuyruk dolarsa önce onlar düşer.
-- Presence: her node tam presence haritasını tutar (50k giriş ≈ birkaç MB), yalnızca geçişlerde yayınlanır; yeni node katılınca snapshot alır.
+- Presence: her node tam presence haritasını tutar (50k giriş ≈ birkaç MB), yalnızca geçişlerde yayınlanır; yeni bağlantıda anlık görüntü alınır, ölen node'un girdileri silinir.
 
 ### 3.3 Gerçek zamanlı protokol (WebSocket)
-- Endpoint `wss://yanki.corp/ws?v=1`; kimlik ilk `hello` çerçevesinde (query string'de asla).
+- Endpoint `wss://yanki.corp/ws`; protokol sürümü `hello.protoVersion`'da, kimlik ilk `hello` çerçevesinde (query string'de asla).
 - Zarf **JSON** (proto3 JSON kodlaması; ileride binary'ye geçiş bayrak değişimi). Sözleşme tek kaynak: `api/proto/yanki/v1/*.proto` → C# (`Google.Protobuf`) ve TS (`buf` + `@bufbuild/protobuf`) üretimi; CI drift'te kırılır.
 - **Sıralama**: konuşma başına `seq bigint`, insert transaction'ında `UPDATE conversations SET last_seq += 1 OUTPUT` ile atanır (satır kilidi = toplam sıra, koordinatör yok).
 - **İdempotency**: istemci `client_msg_id` (UUIDv7) üretir; unique index `(sender_id, client_msg_id)`; tekrar gönderim orijinal ack'i döner.
 - **Teslimat**: sunucu→istemci at-least-once; istemci `(conv_id, seq)` ile dedupe. Sunucu ack beklemez, resume'a güvenir.
-- **Resume**: yeniden bağlanan istemci açık konuşmalar için `hello{since:{cid:seq}}` gönderir, geri kalan için `GET /sync` (konuşma listesi + `last_seq`, `last_read_seq`). >500 eksik → `resync_required`, HTTP ile sayfalama. Kullanıcı başına olay günlüğü **yok** (5k üyeli kanalda yazma çoğalmasını önler).
-- **Backpressure**: bağlantı başına sınırlı `Channel<T>` (256); dolarsa `resync_required` gönderilip kuyruk boşaltılır, hub bloklanmaz. Yazıcı 10 ms'de bir olayları tek çerçevede birleştirir.
-- **Heartbeat**: sunucu 25 sn ping, 60 sn pong yoksa kapat; tek timer-wheel (bağlantı başına timer yok). İstemci üstel backoff + jitter (0.5–30 sn).
+- **Resume**: yeniden bağlanan istemci en çok 50 konuşma için `hello{since:{cid:seq}, sinceRev:{cid:rev}}` gönderir, geri kalan için `GET /sync` (konuşma listesi + `last_seq`, `last_rev`, `last_read_seq`). Sunucu önce canlı dağıtıma alır, sonra oynatır; konuşma başına 500, toplamda 2.000 çerçeveyi aşan konuşma `resync_required` alır ve HTTP ile sayfalanır; oynatma `ReplayComplete` ile biter (`docs/protocol.md` "Resume (M2)"). Kullanıcı başına olay günlüğü **yok** (5k üyeli kanalda yazma çoğalmasını önler).
+- **Backpressure**: bağlantı başına sınırlı çıkış kuyruğu (256 çerçeve); olay bir kez kodlanır ve bütün alıcılar aynı çerçeveyi paylaşır. Taşma konuşma kapsamlıdır: o konuşmanın kuyruktaki çerçeveleri atılır, yerlerine `ResyncRequired{C}` konur; atılacak çerçeve yoksa kuyruk boşaltılır ve `ResyncRequired{full}` gider. Hub hiçbir zaman bloklanmaz; efemer çerçeveler %75 dolulukta önce düşer.
+- **Heartbeat**: sunucu 25 sn'de WebSocket protokol ping'i atar, 50 sn (2×) pong gelmezse kapatır; istemci aynı aralıkla uygulama `Ping`'i gönderir. İstemci üstel backoff + jitter (0.5–30 sn).
 - Kütüphaneler: `Microsoft.AspNetCore.WebSockets` (raw), `System.Threading.Channels`, `System.Text.Json` source-generated. SignalR yakın alternatif; seq/resume kontrolü için raw WS seçildi.
 
 ### 3.4 HTTP API
@@ -92,7 +92,7 @@ Bileşen bazında "ne yerine ne":
 - Sürümleme: path `v1`, yalnızca ekleme; `hello.proto=1`.
 
 ### 3.5 Veri modeli (SQL Server 2025)
-- **ID'ler UUIDv7** (`Guid.CreateVersion7()`), mesajlar ayrıca `(conversation_id, seq)`.
+- **ID'ler UUIDv7** (süreç başına tek monoton kaynak `UuidV7.Shared`; `docs/protocol.md` "Mesh (M2)"), mesajlar ayrıca `(conversation_id, seq)`.
 - Tablolar (özet): `identity_sources`, `users` (`source_id`, `object_guid`, `sid`, `upn`, `home_domain`, …), `teams`, `team_members`, `conversations` (`type dm|group|channel`, `last_seq`, `home_domain`), `dm_pairs`, `conversation_members` (`last_read_seq`, `mention_count`, `muted`, `notify_level`), **`messages`** (clustered PK `(conversation_id, seq)`, unique `(sender_id, client_msg_id)`, `parent_id` thread kökü, `body`, `metadata json`, `deleted_at`), `thread_meta`, `reactions`, `attachments`, `calls`, `call_participants`, `devices`, `sessions`, `jobs`, `cluster_nodes`, `metrics_1m`, `client_errors`, `audit_log`, `federation_peers` (v1.1 için şema yeri).
 - Sıcak sorgular: geçmiş = PK aralık taraması; **okunmamış = `last_seq − last_read_seq`** (sayım yok); konuşma listesi = `conversation_members(user_id)` join.
 - Hacim (50k kullanıcı × ~50 mesaj/gün ≈ 900M satır/yıl): page compression; bölümleme v1'de yok (bölümleme `created_at`'i anahtara sokar ve sıcak sorguyu 24 bölüme yayar). Retention silme clustered anahtar boyunca `DELETE TOP(5000) WHERE conversation_id=@c AND seq<@keep` partileriyle, mesai dışı.
@@ -158,8 +158,9 @@ Bileşen bazında "ne yerine ne":
 
 ### 4.1 Monorepo
 - `/server` (.NET sln) ve `/clients` (pnpm workspace + Turborepo) tek repoda: proto/OpenAPI, C# ve TS aynı PR'da değişir.
-- `clients/packages/protocol` (yalnız üretilmiş tipler, commit'li, drift'te CI kırılır), `core` (DOM/RN import'suz: `ws/` resume, `api/`, `store/` Zustand vanilla, `sync/` olay reducer + gap + backfill, `outbox/`, `storage/` arayüz, `auth/`, `platform/` arayüz), `hooks`, `tokens`, `i18n` (tr kaynak, en takip), `config`, `test-utils` (fixture oynatan sahte WS sunucusu).
-- `apps/web` (Vite), `apps/desktop` (`src-tauri/` — frontend `apps/web`'in `PLATFORM=desktop` build'i), `apps/mobile` (Expo).
+- `clients/packages/protocol` (yalnız üretilmiş tipler, commit'li, drift'te CI kırılır), `core` (DOM/RN import'suz: `ws/` resume, `api/`, `store/` Zustand vanilla, `sync/` olay reducer + gap + backfill, `outbox/`, `storage/` arayüz ve bellek uygulaması, `auth/`, `platform/` arayüz), `storage-idb` (IndexedDB deposu, M2), `config`, `test-utils` (fixture oynatan sahte WS sunucusu, durum tutan sahte sohbet sunucusu, asgari başvuru sunucusu); `hooks`, `tokens`, `i18n` (tr kaynak, en takip) arayüzle (M3) gelir.
+- `clients/tools/`: düğüme karşı çalışan uçtan uca araçlar (`signin-probe` M1, `chat-probe` M2).
+- `apps/web` (Vite), `apps/desktop` (`src-tauri/` — frontend `apps/web`'in `PLATFORM=desktop` build'i), `apps/mobile` (Expo) M3 ve sonrasında gelir; bugün yalnız `apps/spike-message-list` (M0 spike'ı) vardır.
 - **Paylaşım stratejisi**: yalnız mantık paylaşılır (core+hooks+tokens+i18n); UI web/masaüstü %100 ortak, mobil ayrı. Evrensel UI (Tamagui/RNW) liste performansı ve build kırılganlığı nedeniyle reddedildi.
 
 ### 4.2 Web
@@ -219,7 +220,7 @@ Bileşen bazında "ne yerine ne":
 
 ## 7. Kalite ve Test Stratejisi ("hatasız")
 - **Sunucu**: xUnit birim (servis katmanı, Authz, WS hub); entegrasyon SQL Server Developer/LocalDB üzerinde (her sıcak sorgu için test, migration up/down); **sözleşme testleri** `api/fixtures/*.json` (connect, resume, gap, dup, reorder, revoke) hem .NET hem Vitest tarafından çalıştırılır; property-based (`FsCheck`): 100 eşzamanlı gönderende `seq` monoton ve boşluksuz, resume tam boşluğu oynatır.
-- **Yük** (gecelik): `tools/wsload` (.NET) 15k bağlantı, 1k üyeli kanala 200 msg/s → p99 <150 ms, 0 kayıp; k6: geçmiş 500 rps p99 <50 ms; `lk load-test` 30 paralel oda.
+- **Yük** (gecelik): `yanki-wsload` (`server/tools/Yanki.WsLoad`) 15k bağlantı, 1k üyeli kanala 200 msg/s → p99 <150 ms, 0 kayıp; aynı aracın HTTP kipiyle geçmiş 500 rps p99 <50 ms; `lk load-test` 30 paralel oda.
 - **Kaos** (gecelik): API node kill → ≤5 sn'de tüm istemciler geri, seq denetimiyle 0 eksik; SQL AG failover → ≤10 sn; LiveKit node kill → ≤10 sn yeniden katılım; 24 saat soak (heap/handle sızıntı assert'i).
 - **İstemci**: TS `strict` + `noUncheckedIndexedAccess`; ESLint strict-type-checked + import sınırları (core'da react-dom/RN yasak); Vitest + fast-check (rastgele sıra/boşluk/dup → değişmezler); Testing Library; Playwright (web + Tauri `tauri-driver`, sahte medya cihazlarıyla arama E2E: `framesDecoded>0` ≤5 s); Maestro (mobil); Lighthouse CI + 100k sentetik kanal perf testi (%10 gerileme → fail); `size-limit`.
 - **Ağ bozulma matrisi**: `%2/5/10/20` kayıp, 80 ms gecikme, UDP kapalı (TURN/TLS), 10 sn WS kesintisi, Wi-Fi→LTE, uyku/uyanma.
@@ -234,41 +235,49 @@ Bileşen bazında "ne yerine ne":
 ```
 yanki/
   server/
-    Yanki.sln
-    src/Yanki.Server/        host: Kestrel, roller, Windows servisi, YARP rotaları
+    Yanki.slnx
+    src/Yanki.Server/        host: Kestrel, roller, Windows servisi, CLI, mesh dinleyicisi, YARP rotaları
     src/Yanki.Core/          domain, servisler, Authz, olaylar
     src/Yanki.Data/          EF Core model, migrations, sıcak SQL
-    src/Yanki.Realtime/      WS hub, protokol, küme bus'ı (gRPC), presence
+    src/Yanki.Protocol/      proto'dan üretilen C# tipleri
+    src/Yanki.Realtime/      WS hub (Hub/Inbound, Hub/Delivery), protokol, küme bus'ı (Cluster, gRPC), presence
     src/Yanki.Identity/      AD sync, Negotiate, OIDC, LDAP bind, oturumlar
     src/Yanki.Media/         LiveKit istemcisi, arama durum makinesi, webhook
     src/Yanki.Files/         IBlobStore, chunk upload, AMSI, önizleme
     src/Yanki.Search/        Lucene.NET indexer + sorgu, Türkçe analizör, rebuild
     src/Yanki.Push/          APNs/FCM/WebPush, push-relay rolü
     src/Yanki.Federation/    v1'de yalnız arayüzler + home_domain; v1.1 implementasyon
-    tests/{Unit,Integration,Contract}   tools/wsload
+    tests/Yanki.{UnitTests,IntegrationTests,ContractTests}
+    tools/Yanki.WsLoad/      yanki-wsload: yük üreteci (docs/load-tools.md)
+    tools/Yanki.Seed/        yanki-seed: tohumlama aracı
+    tools/Yanki.LoadTools.Tests/, tools/Shared/
   api/
-    proto/yanki/v1/*.proto   WS olay sözleşmesi (tek kaynak)
-    openapi/yanki.v1.json    build'de sunucudan üretilir
-    fixtures/*.json          altın olay akışları
+    proto/yanki/v1/frames.proto          WS çerçeve sözleşmesi (tek kaynak)
+    proto/yanki/cluster/v1/mesh.proto    düğümler arası mesh
+    openapi/yanki.v1.json                testte sunucudan üretilir
+    fixtures/ws/*.json, fixtures/chat/*.json   altın akışlar (v1, v2)
   clients/
-    packages/{protocol,core,hooks,tokens,i18n,config,test-utils}
-    apps/{web,desktop,mobile}
+    packages/{protocol,core,storage-idb,config,test-utils}   (hooks, tokens, i18n: M3)
+    apps/{web,desktop,mobile}                                (M3+; bugün spike-message-list)
+    tools/{signin-probe,chat-probe}
   deploy/
-    windows/  Yanki.Server.msi (WiX), Install-Yanki.ps1, WinSW/livekit.xml, firewall.ps1
-    livekit/  livekit.yaml (node_ip, 7881/7882, gömülü TURN, webhook)
+    windows/  msi/ (WiX, Yanki.Server.wxs), Install-Yanki.ps1, Set-YankiFirewall.ps1, Test-Yanki*.ps1
+    livekit/  livekit.yaml (node_ip, 7881/7882, gömülü TURN, webhook), livekit.xml (WinSW), kurulum betikleri
+    lab/      laboratuvar doğrulama betikleri
     hyperv/   (yedek) Ubuntu medya appliance cloud-init
   docs/       mimari, kurulum, runbook, admin kılavuzu
 ```
 
-Kritik dosyalar (ilk yazılacaklar):
-- `server/src/Yanki.Realtime/Hub/ConnectionHub.cs` — oturum kayıt, yerel conv indeksi, fan-out, backpressure, resume
-- `server/src/Yanki.Realtime/Cluster/MeshBus.cs` — gRPC tam-mesh, node keşfi, resync sinyali
-- `server/src/Yanki.Core/Chat/SendMessageHandler.cs` — seq atama transaction'ı, idempotency, olay yayını
-- `server/src/Yanki.Identity/Ad/ForestSyncJob.cs` — çok-forest sync, GC, nested group
-- `server/src/Yanki.Data/Migrations/00001_Init.cs` — şema ve indeksler
-- `api/proto/yanki/v1/events.proto` + `api/fixtures/*.json` — istemci sözleşmesi
+Kritik dosyalar:
+- `server/src/Yanki.Realtime/Hub/Delivery/LocalDelivery.cs`, `Sequencer.cs`, `MemberCache.cs` — yerel conv indeksi, sıralayıcı, fan-out, backpressure
+- `server/src/Yanki.Realtime/Hub/Inbound/InboundFrameHandler.cs`, `ResumeReplayer.cs` — gelen çerçeveler, sınırlar, resume ve oynatma
+- `server/src/Yanki.Realtime/Cluster/MeshNode.cs` — gRPC tam-mesh, node keşfi, bağlantı olayları ve yakalama pencereleri
+- `server/src/Yanki.Core/Chat/ChatCommands.cs`, `server/src/Yanki.Data/Chat/SqlChatMessageWriter.cs` — iş kuralları, seq atama transaction'ı, idempotency
+- `server/src/Yanki.Identity/Directory/DirectorySyncer.cs` — çok-forest sync, GC, nested group
+- `server/src/Yanki.Data/Migrations/` — şema ve indeksler (`docs/data-model.md`)
+- `api/proto/yanki/v1/frames.proto` + `api/fixtures/**` — istemci sözleşmesi
 - `clients/packages/core/src/sync/engine.ts`, `ws/client.ts`, `outbox/outbox.ts`
-- `clients/apps/web/src/features/timeline/MessageList.tsx`
+- `clients/apps/web/src/features/timeline/MessageList.tsx` (M3; ölçümü `apps/spike-message-list`'te)
 - `deploy/windows/Install-Yanki.ps1`, `deploy/livekit/livekit.yaml`
 
 ---
@@ -405,7 +414,7 @@ her PASS 2026-11-26'daki son tam koşudandır (son sürücü ve son probe, boş 
 1. **Geliştirici makinesi (Windows 11)**: SQL Server Developer + `yanki.exe --role all` + `livekit-server.exe --dev` + `pnpm dev`; `yanki doctor` yeşil.
 2. **Sözleşme**: `dotnet test` (Contract) ve `pnpm test` aynı `api/fixtures` ile geçer; `buf generate` + OpenAPI üretimi sonrası `git diff` boş.
 3. **Fonksiyonel E2E**: Playwright ile iki tarayıcı bağlamı: giriş (Negotiate mock / LDAP), DM gönder-al, ağ kes-bağlan (0 kayıp, dup yok), 1:1 arama `framesDecoded>0`, ekran paylaşımı, dosya yükle-önizle.
-4. **Yük/Kaos**: `tools/wsload` 15k bağlantı + node kill; `lk load-test`; `tools/seed` ile 500M sentetik mesaj → geçmiş/sync/arama p99 ölçümü; search node kill → diğer node cevaplar; sonuçlar admin panelinde ve CI artefaktında.
+4. **Yük/Kaos**: `yanki-wsload` 15k bağlantı + node kill; `lk load-test`; `yanki-seed` (`server/tools/Yanki.Seed`) ile 500M sentetik mesaj → geçmiş/sync/arama p99 ölçümü; search node kill → diğer node cevaplar; sonuçlar admin panelinde ve CI artefaktında.
 5. **AD lab**: 2 forest + trust + trust'sız forest; sync raporu, Kerberos girişi (Edge ve Tauri), LDAP formu, ADFS OIDC.
 6. **Kurulum tatbikatı**: temiz Windows Server 2025'e `Install-Yanki.ps1` + MSI; ikinci node ekle → mesh'e katıldığı admin panelinde görünür; rolling upgrade sırasında istemcide kesinti ≤5 sn.
 7. **Mobil**: Maestro akışları; killed-app VoIP push; arka plandan dönüşte resume.

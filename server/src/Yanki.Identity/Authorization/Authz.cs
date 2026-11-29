@@ -22,10 +22,9 @@ namespace Yanki.Identity.Authorization;
 /// <para>Conversation roles (M2, plan T4, K9) come from the node's member cache
 /// (<see cref="IConversationMembership"/>), the source delivery uses too: <c>conv_member</c> is any member
 /// (role member or admin), <c>conv_owner</c> the member with role owner. The table is
-/// <see cref="IsGranted"/>. A host without a member cache (no realtime delivery registered) refuses every
-/// conversation action.</para>
+/// <see cref="IsGranted"/>.</para>
 /// </remarks>
-internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership? memberships = null) : IAuthz
+internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership memberships) : IAuthz
 {
     /// <summary>Everything org_admin may do in M1.</summary>
     internal static readonly FrozenSet<AuthzAction> OrgAdminActions = new[]
@@ -54,7 +53,7 @@ internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership? 
         Guid conversationId,
         CancellationToken cancellationToken)
     {
-        if (principal is null || memberships is null)
+        if (principal is null)
         {
             return false;
         }

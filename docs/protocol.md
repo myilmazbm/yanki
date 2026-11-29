@@ -151,8 +151,7 @@ sonra **1 sn** içinde o oturumun hiçbir düğümde açık bağlantısı kalmaz
 
 Bu bölümden "Mesh (M2)" bölümünün sonuna kadarki kurallar M2'nin gerçek zamanlı çekirdeğidir (`docs/m2-plan.md` T1–T13).
 Çerçeveler `frames.proto`'ya eklemeli olarak girdi; `protoVersion` 1 kalır. Sahip K1 ve K4–K9'u 2026-11-29'da yanıtladı;
-bu kurallar `(Kn)` ile anılır. Henüz yanıtlanmamış karara (K10) bağlı kural yerinde "Sahip kararı bekliyor: K10" notuyla
-işaretlidir; geçici yanıtla yazılmıştır ve başka bir yanıt yalnız o paragrafı değiştirir.
+bu kurallar `(Kn)` ile anılır. K10 (gövde sınırı 4.000 UTF-16 birimi) aynı gün yanıtlandı.
 
 ### Kimlikler ve sayılar
 
@@ -201,7 +200,10 @@ Kurallar (istemci):
    Aralık yalnız görünürlük sınırı yüzünden `W + 1`'in üstünden başlıyorsa (HTTP'de `rangeFrom = visibleFromSeq`) da uygulanır
    ve önce kural 3 işler (`V = rangeFrom`). `ReplayComplete.throughSeq` her zaman uygulanır (`W := max(W, throughSeq)`):
    oynatma `max(since, V − 1)`'den başlar; `W`'nin üstünden başladıysa bunun tek nedeni görünürlük sınırıdır, aradaki `seq`'ler
-   görünmezdir ve delik değildir. Her yetkili okuma kapsadığı aralığı bildirir: HTTP sayfaları iki ucunu da
+   görünmezdir ve delik değildir. Tek istisna: aynı bağlantıda o `ReplayComplete`'ten **önce** C'yi adlandıran (ya da `full`
+   taşıyan) bir `ResyncRequired` alındıysa, o `ReplayComplete`'teki C imleçleri (`full` için bütün imleçler) iptaldir: istemci
+   onların `throughSeq`/`throughRev`'ini uygulamaz, C'yi kendi su işaretlerinden doldurur (C'nin oynatma çerçevelerinin bir kısmı
+   çıkış kuyruğu taşmasında atılmış olabilir; aşağıda "Sınırlar ve hız"). Her yetkili okuma kapsadığı aralığı bildirir: HTTP sayfaları iki ucunu da
    (`rangeFrom`/`rangeTo`, `rangeFromRev`/`rangeToRev`), `ReplayComplete` yalnız üst ucunu; oynatmanın alt ucu istemcinin kendi
    Hello değeridir (`since[C]`, `sinceRev[C]`).
 3. `/sync`'teki `visibleFromSeq` (görünürlük sınırı) altındaki `seq`'ler hiçbir zaman delik değildir: `H := max(H, visibleFromSeq − 1)`
@@ -303,6 +305,7 @@ mesaj zaten silinmiş: `Ack{id, rev}` mevcut `rev` ile, yeni `rev` ve olay **yok
   yok sayılır (`seq` su işareti yine işlenir). Böylece eski bir anlık görüntüden okunmuş bir sayfa, yeniden yayın ya da yakalama
   çerçevesi daha yeni bir değişikliği (ör. silmeyi) geri alamaz; tekrar ve sıra bozulması zararsızdır.
 - `MessageAppended`'ın taşıdığı `rev` `Wr`'yi ilerletmez; `MessageChanged`'ın taşıdığı `seq` `W`'yi ilerletmez.
+- Tutulmayan bir tarihçe mesajının (`seq ≤ H`) `MessageAppended` durumu saklanmaz; güncel hâli geçmiş sayfasıyla gelir.
 
 ## Resume (M2)
 
@@ -336,7 +339,8 @@ değerler bu adımda 0'a kırpılır.
    gönderilir (fixture'lar bu çerçeveleri bekler; istemci için tekrar zararsızdır).
 4. `ReplayComplete{cursors}`: oynatılan her C için, plan sırasıyla, `{conversationId, throughSeq?, throughRev?}` (`throughSeq` yalnız
    C `since`'teyse, `throughRev` yalnız `sinceRev`'deyse vardır). Bu yetkili bir okumadır: istemci `W := max(W, throughSeq)`,
-   `Wr := max(Wr, throughRev)` yapar.
+   `Wr := max(Wr, throughRev)` yapar; bu bağlantıda `ReplayComplete`'ten önce C'yi ya da `full`'u adlandıran bir `ResyncRequired`
+   geldiyse C'nin imleci uygulanmaz ("İstemcinin imleçleri", kural 2).
 
 `since` ve `sinceRev` boş ya da yoksa oynatma ve `ReplayComplete` **yoktur** (v1 akışları değişmez).
 
@@ -425,7 +429,7 @@ bağlantıyı değil isteği reddeder; bağlantı hiçbir sınır yüzünden kap
 
 | Ad | Varsayılan | Kapsam |
 |---|---|---|
-| `maxBodyLength` | 4.000 UTF-16 kod birimi (Sahip kararı bekliyor: K10; saklama `nvarchar(4000)`, `docs/m2-measurements.md`) | `SendMessage.body` |
+| `maxBodyLength` | 4.000 UTF-16 kod birimi (K10; saklama `nvarchar(4000)`, `docs/m2-measurements.md`) | `SendMessage.body` |
 | `maxMetadataBytes` | 4.096 | `SendMessage.metadata`, UTF-8 bayt |
 | `maxFocus` | 5 | `Focus.conversationIds` |
 | `maxPresenceSubscriptions` | 200 (kullanıcı başına düğümde toplam 1.000) | `PresenceSubscribe.userIds` |
@@ -439,7 +443,7 @@ düğümdeki bağlantıları ayrı bütçe kullanır; bu bilinçli bir sınırd�
 | Bütçe | Neye uygulanır |
 |---|---|
 | Kullanıcı başına gönderim | `SendMessage`, `DeleteMessage` (jeton kovası; ör. 10/sn, anlık 30) |
-| Konuşma başına gönderim | Yalnız üyelik denetimi geçtikten sonra denetlenir ve harcanır (gönderim adım 5, silme, tekrarın yeniden yayını). Büyük konuşmalarda (ör. ≥ 100 üye) konuşmaya giden gönderimlerin toplamı; üye sayısıyla ters orantılı (ör. `250.000 / üye sayısı` mesaj/sn). Tek bir izinli gönderen binlerce alıcının kuyruğunu dolduramaz. §1.3'ün 1k üyeli kanalda 200 msg/s'si bu bütçenin altında kalmalıdır. |
+| Konuşma başına gönderim | Yalnız üyelik denetimi geçtikten sonra denetlenir ve harcanır (gönderim adım 5, silme, tekrarın yeniden yayını). Büyük konuşmalarda (ör. ≥ 100 üye) konuşmaya giden gönderimlerin toplamı; üye sayısıyla ters orantılı (ör. `250.000 / üye sayısı` mesaj/sn). Üye sayısı düğümün üye önbelleğinden yükleme yapılmadan okunur; önbellekte yoksa o istekte bütçe uygulanmaz (gönderim yazmadan önce SQL'e üye listesi için gitmez). Tek bir izinli gönderen binlerce alıcının kuyruğunu dolduramaz. §1.3'ün 1k üyeli kanalda 200 msg/s'si bu bütçenin altında kalmalıdır. |
 | Bağlantı başına istek kuyruğu | Sıradaki yanıt bekleyen istekler (ör. 8) |
 | Kullanıcı başına `MarkRead`, `Focus`, `PresenceSubscribe` | Her biri için ayrı kova |
 | Kullanıcı başına konuşma oluşturma ve üye ekleme (HTTP) | K9: ör. dakikada 10 oluşturma, 60 ekleme. Oluşturma kovası **yeni** grup ve **yeni** DM oluşturmayı (`201`) kapsar; var olan DM'yi ya da aynı `requestId`'nin grubunu döndüren `200` kovadan düşmez |
@@ -447,7 +451,9 @@ düğümdeki bağlantıları ayrı bütçe kullanır; bu bilinçli bir sınırd�
 
 **Çıkış kuyruğu taşması** mümkün olan yerde konuşma kapsamlıdır: kalıcı bir C olayı kuyruğa sığmazsa sunucu kuyruktaki C
 çerçevelerini atar ve yerlerine `ResyncRequired{conversationIds:[C]}` koyar; atılacak C çerçevesi yoksa bugünkü kural geçerlidir
-(kuyruk boşaltılır, `ResyncRequired{full: true}`). Efemer çerçeveler %75 dolulukta önce düşer (`docs/realtime.md`).
+(kuyruk boşaltılır, `ResyncRequired{full: true}`). `ResyncRequired{C}` atılan **ilk** C çerçevesinin yerinde durur: ondan sonra
+kuyruğa konmuş her çerçeveden, `ReplayComplete` dahil, önce gelir. Böylece istemci, atılan oynatma çerçevelerinin arkasındaki C
+imlecini `ReplayComplete`'ten uygulamadan önce `ResyncRequired`'ı görür ("İstemcinin imleçleri", kural 2). Efemer çerçeveler %75 dolulukta önce düşer (`docs/realtime.md`).
 
 ## Hata eşlemesi
 
@@ -646,13 +652,14 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
 
 - Mesh'e M2'de yalnız `api` rolündeki düğümler katılır. Çift başına tek akış; her olay her peer'e yayınlanır, alıcı süzer.
 - Yük, istemciye gidecek **kodlanmış `ServerFrame`** ile bir yönlendirme başlığıdır (`kind`, `conversationId`, `seq`/`rev`,
-  `membersRev`, `ephemeral`, `userIds`, `senderUserId`). Alıcı düğüm çerçeveyi yeniden kodlamaz.
+  `membersRev`, `ephemeral`, `userIds`, `senderUserId`). Alıcı düğüm çerçeveyi yeniden kodlamaz. `MESSAGE_CHANGED` de değişen
+  mesajın `seq`'ini taşır; alan düğüm görünürlük sınırını (K7) peer'den gelen değişikliğe yereldekiyle aynı biçimde uygular.
 - `link_seq`: kalıcı her `Publish` ve `NodePresence` için, (gönderen enkarnasyonu, alıcı peer) başına 1'den başlayıp birer artar
   ve aynı enkarnasyonun yeniden kurulan bağlantılarında sürer; efemer çerçeveler numara tüketmez. Numara yalnız bağlantı **açıkken**
   kuyruğa konan çerçeveye verilir: bağlantı kapalıyken o peer için hiçbir şey kuyruğa konmaz ve numaralanmaz, bağlantı düşünce
   kuyruğunda kalan çerçeveler atılır (yeniden kurulmada tekrar gönderilmez). Boşluk, kontrolsüz kopma, yeniden kurulma ve
-  "`cluster_nodes`'ta canlı ama erişilemeyen peer" sunucu tarafı yakalamayı (T3 i) tetikler. `NodeBye` ile biten bağlantı
-  tetiklemez. Kontrolsüz kopmadan sonra yeniden kurulma, `NodeHello.lastLinkSeq` ne olursa olsun **her zaman** yakalamayı
+  "`cluster_nodes`'ta canlı ama erişilemeyen peer" sunucu tarafı yakalamayı (T3 i) tetikler. `NodeBye`'dan sonra temiz
+  biten bağlantı tetiklemez (`NodeBye`'dan sonra sıfırlanan bağlantı kontrolsüz kopmadır). Kontrolsüz kopmadan sonra yeniden kurulma, `NodeHello.lastLinkSeq` ne olursa olsun **her zaman** yakalamayı
   tetikler; `lastLinkSeq` yalnız tanı içindir (loglanır), kayıp kararı ona dayanmaz.
 - **Bir enkarnasyonla ilk bağlantı da yakalamayı tetikler** (peer'in yeni enkarnasyonu ya da alıcının kendisi yeniden
   başlamış olsun): bağlantı kapalıyken peer için hiçbir şey kuyruğa konmadığından, peer'in istemcilere hizmete başlamasıyla
@@ -694,15 +701,22 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   yayınlanan bir mesaj da böylece pencerede kalır (kapsam aşağıda). Aşağıdaki periyodik koşunun sınırı alıcının saatine dayandığından pay, bu süre
   ile izin verilen saat kaymasının (`Yanki:Cluster:MaxClockSkewMs`) toplamından da büyük olmalıdır. Varsayılan 10.000 ms'dir. Kodun
   bir kimliğin üretilmesiyle olayının yayınlanması arasında izin verdiği en uzun süre veritabanı komut zaman aşımı artı havuz
-  beklemesidir; başlangıçta seçenek doğrulaması payın izin verilen kaymadan büyük olduğunu, sunucu barındırması (`m2-hosting`)
-  da payı veritabanı zaman aşımlarına karşı denetler.
+  beklemesi artı bağlantı yeniden denemeleridir (mesh düğümünde varsayılan olarak yeniden deneme yoktur); kimlik üreten bir yazma
+  sunucuda aynı kimlikle yeniden denenmez. Varsayılan pay host'un bu değerlerdeki varsayılanlarına dayanır
+  (`docs/configuration.md`); başlangıçta seçenek doğrulaması payın izin verilen kaymadan büyük olduğunu, sunucu barındırması
+  da payı veritabanı ayarlarına karşı denetler.
 - **Pencerenin üst sınırı yoktur**: okuma sona kadar gider (okuma sırasında commit edilmiş en yeni mesaja kadar).
 - **Periyodik yakalama** (`cluster_nodes`'ta canlı ama erişilemeyen peer, T3 i): her koşu, bir önceki koşunun üst sınırı eksi
-  paydan başlar. Bir koşunun üst sınırı, alıcının o koşuyu tetiklediği andır (alıcının saati; okuma o andan sonra başlar ve sona
+  paydan başlar. Bir koşunun üst sınırı, alıcının o koşuyu okumaya başladığı andır (alıcının saati; okuma o andan sonra başlar ve sona
   kadar gider). İlk periyodik koşunun "önceki koşusu", bağlantının kopmasıyla tetiklenen koşudur; peer'e hiç ulaşılamadıysa
   ilk koşu, alıcının ona ilk kez ulaşmayı denediği an eksi paydan başlar.
 - Peer başına gönderim kuyruğu sınırlıdır: yavaş peer göndereni bekletmez; kuyruk taşarsa bağlantı düşürülür (T3 i işler). Efemer
   çerçeveler dolulukta önce düşer.
+- `Heartbeat` gönderenin o bağlantıda o ana kadar verdiği son `link_seq`'i de taşır; alan, aldığı son `link_seq`'ten büyük
+  bir değer görürse bunu `link_seq` boşluğu sayar (ardından trafik gelmese de kayıp bir çerçeve bir Heartbeat aralığında
+  görülür). Kabul eden taraf bağlantı olayını (`Established`/`Restored`) arayanın bu bağlantıdaki ilk çerçevesi gelene kadar
+  bekletir: arayan bağlantısını kabul edenin `NodeHello`'sundan sonra açar, kurulma anında yayınlanan bir olay böylece ya
+  bağlantıdan ya o olayın yakalamasından gelir (`docs/cluster.md` "El sıkışma").
 - `Heartbeat` (yukarıdaki filigran) ve `HeartbeatAck` saat kaymasını da ölçer. `Heartbeat.ts` kuyruğa konma anı olduğundan
   kuyrukta bekleme gidiş-dönüş süresine girer; kayma tahmininin hatası gidiş-dönüşün yarısıyla sınırlıdır. Ölçülen kayma izin verilen kaymayı aşarsa alıcının saatine dayanan
   sınırlarda (bağlantı kuruluş anı, alıcının süreç başlangıcı, periyodik koşu) kullanılan pay ölçülen kayma kadar büyütülür ve

@@ -89,7 +89,7 @@ public sealed class WsLoadRunTests
         // The zero checks hold on a clean run (timing checks are not asserted on a shared machine).
         Verdict verdict = LoadReport.Evaluate(summary, options);
         Assert.All(
-            verdict.Checks.Where(c => c.Name.StartsWith("duplicates.", StringComparison.Ordinal) || c.Name is "delivery.unknownPath" or "recovery.syncFailures" or "fanout.timeouts"),
+            verdict.Checks.Where(c => c.Name.StartsWith("duplicates.", StringComparison.Ordinal) || c.Name is "delivery.unknownPath" or "recovery.syncFailures" or "fanout.timeouts" or "delivery.steadyOffLiveShare"),
             c => Assert.True(c.Passed, c.Name));
 
         // An impossible threshold fails the run with a non-zero exit code.
@@ -116,5 +116,13 @@ public sealed class WsLoadRunTests
         Assert.True(LoadReport.Evaluate(fine, options).Valid);
         Assert.Equal(3, LoadReport.Evaluate(fine with { PortExhaustionErrors = 1 }, options).ExitCode);
         Assert.Equal(3, LoadReport.Evaluate(fine with { Fanout = fine.Fanout with { AchievedRate = 190 } }, options).ExitCode);
+
+        // Plan §1.3 item 3: one off-live first arrival in ten thousand passes, two fail.
+        long[] Arrivals(long offLive) => [10_000 - offLive, 0, 0, offLive, 0, 0, 0, 0];
+        Assert.True(OffLiveCheck(fine with { SteadyFirstArrivals = Arrivals(1) }).Passed);
+        Assert.False(OffLiveCheck(fine with { SteadyFirstArrivals = Arrivals(2) }).Passed);
+
+        Check OffLiveCheck(RunSummary summary) =>
+            LoadReport.Evaluate(summary, options).Checks.Single(c => c.Name == "delivery.steadyOffLiveShare");
     }
 }

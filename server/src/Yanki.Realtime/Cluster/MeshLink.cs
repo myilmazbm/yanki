@@ -71,6 +71,9 @@ internal sealed class MeshLink
     private long _lastReceiveMs;
     private long _lastHeartbeatSentMs;
     private volatile bool _peerSaidBye;
+    private int _deferredState;
+    private ClusterLinkEventKind _deferredKind;
+    private long _deferredBoundMs;
 
     public MeshLink(
         MeshNode node,
@@ -179,12 +182,34 @@ internal sealed class MeshLink
         return true;
     }
 
-    /// <summary>Queues a <c>Heartbeat</c> carrying this node's time at enqueue (the watermark of the peer's catch-up bound).</summary>
-    public void SendHeartbeat(long nowMs, int limit)
+    /// <summary>
+    /// Queues a <c>Heartbeat</c> carrying this node's time at enqueue (the watermark of the peer's catch-up bound) and
+    /// the last <c>link_seq</c> assigned on this link (the peer's gap check). Called under <see cref="MeshPeer.Gate"/>,
+    /// so no number is assigned between reading <paramref name="lastLinkSeq"/> and queueing the frame.
+    /// </summary>
+    public void SendHeartbeat(long nowMs, ulong lastLinkSeq, int limit)
     {
         Volatile.Write(ref _lastHeartbeatSentMs, nowMs);
-        TryEnqueue(new MeshFrame { Heartbeat = new Heartbeat { Ts = nowMs } }, limit);
+        TryEnqueue(new MeshFrame { Heartbeat = new Heartbeat { Ts = nowMs, LastLinkSeq = lastLinkSeq } }, limit);
     }
+
+    /// <summary>
+    /// Holds this link's <c>Established</c> or <c>Restored</c> event until the first frame the peer sends after its
+    /// <c>NodeHello</c> (accepting side only, decision S8): the dialling peer attaches its own link only after it read
+    /// this node's <c>NodeHello</c>, and everything it published before that was committed before the frame it sends
+    /// first on the link, so a catch-up raised on that frame reads it; what it publishes after is on the link. Raised
+    /// at the latest when the link ends, before the end's own event.
+    /// </summary>
+    public void DeferLinkEvent(ClusterLinkEventKind kind, long boundMs)
+    {
+        _deferredKind = kind;
+        _deferredBoundMs = boundMs;
+        Volatile.Write(ref _deferredState, 1);
+    }
+
+    /// <summary>Takes the deferred link event once (null when none is pending).</summary>
+    public (ClusterLinkEventKind Kind, long BoundMs)? TakeDeferredLinkEvent() =>
+        Interlocked.CompareExchange(ref _deferredState, 2, 1) == 1 ? (_deferredKind, _deferredBoundMs) : null;
 
     /// <summary>
     /// Queues <c>NodeBye</c> (behind everything already queued). The link keeps carrying frames after it, numbered as
@@ -234,6 +259,7 @@ internal sealed class MeshLink
         }
 
         _queue.Writer.TryComplete();
+        _node.RaiseDeferredLinkEvent(this);
 
         // Controlled: the peer said NodeBye and then ended the stream cleanly, so every frame it sent arrived (ordered
         // stream). A reset after NodeBye may have lost frames sent after it, so it counts as uncontrolled.
@@ -357,6 +383,10 @@ internal sealed class MeshLink
         long nowMs = _node.NowMs();
         Volatile.Write(ref _lastReceiveMs, nowMs);
         _node.Metrics.FrameReceived(MeshMetrics.KindTag(frame));
+        if (Volatile.Read(ref _deferredState) == 1)
+        {
+            _node.RaiseDeferredLinkEvent(this);
+        }
 
         switch (frame.BodyCase)
         {
@@ -377,6 +407,13 @@ internal sealed class MeshLink
                 break;
 
             case MeshFrame.BodyOneofCase.Heartbeat:
+                // The sender had numbered more than arrived: a numbered frame was lost even if nothing follows it.
+                if (frame.Heartbeat.LastLinkSeq >= _expected)
+                {
+                    Terminate(MeshLinkEndReason.Gap);
+                    break;
+                }
+
                 // In order by construction: a gap ends the link before anything after it is read.
                 AdvanceWatermark(frame.Heartbeat.Ts);
                 TryEnqueue(
