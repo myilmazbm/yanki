@@ -75,7 +75,10 @@ function replayComplete(throughSeq: bigint): ServerFrame {
 /** A storage whose next writes can be made to fail. */
 class FlakyStorage extends MemoryStorage {
   failWrites = 0;
-  override write(batch: WriteBatch): Promise<void> {
+  /** While set, writes wait for it (a slow store). */
+  hold: Promise<void> | null = null;
+  override async write(batch: WriteBatch): Promise<void> {
+    if (this.hold !== null) await this.hold;
     if (this.failWrites > 0) {
       this.failWrites -= 1;
       return Promise.reject(new Error('disk full'));
@@ -167,6 +170,32 @@ describe('sync engine (review fixes)', () => {
     await t.settle(10_000);
     expect(t.engine.conversation(CONV)?.seqWatermark).toBe(20n);
     expect(await t.seqs()).toEqual(Array.from({ length: 10 }, (_, i) => BigInt(i + 11)));
+
+    // The same while the store is slow and the socket drops before the ReplayComplete is
+    // applied: the next connection's Hello carries since 20 again, and the queued
+    // ReplayComplete of the closed connection must not claim 21..24, which were dropped.
+    t.server.lastSeq = 30n;
+    let release = (): void => undefined;
+    t.storage.hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    t.engine.handleFrame(
+      create(ServerFrameSchema, {
+        body: { case: 'resyncRequired', value: { conversationIds: [CONV] } },
+      }),
+    );
+    t.engine.handleFrame(appended(25n));
+    t.engine.handleFrame(replayComplete(30n));
+    t.engine.handleDisconnect();
+    t.engine.resume();
+    const opened = t.engine.handleOpen(create(WelcomeSchema, { userId: USER }));
+    t.storage.hold = null;
+    release();
+    await opened;
+    // The new connection's replay of C never completes here: the fill waits for its gate.
+    await t.settle(31_000);
+    expect(t.engine.conversation(CONV)?.seqWatermark).toBe(30n);
+    expect(await t.seqs()).toEqual(Array.from({ length: 20 }, (_, i) => BigInt(i + 11)));
     t.engine.dispose();
   });
 

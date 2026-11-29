@@ -121,8 +121,21 @@ interface SyncSnapshotRow {
 
 type SyncSnapshot = ReadonlyMap<string, SyncSnapshotRow>;
 
+/** A connection's resume cursors (the Hello's `since`/`sinceRev`), trimmed by what voids them. */
+interface ConnectionResume {
+  since: Map<string, bigint>;
+  sinceRev: Map<string, bigint>;
+}
+
+/** A received frame; `resume` is the cursors of the connection that delivered it. */
+interface FrameTask {
+  frame: ServerFrame;
+  at: number;
+  resume: ConnectionResume;
+}
+
 type Task =
-  | { kind: 'frame'; frame: ServerFrame; at: number }
+  | ({ kind: 'frame' } & FrameTask)
   | {
       kind: 'op';
       run: (tx: Transaction) => Promise<void> | void;
@@ -271,8 +284,9 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private draining = false;
 
   // Resume
-  private lastResume: { since: Map<string, bigint>; sinceRev: Map<string, bigint> } | null = null;
-  private connectionResume: { since: Map<string, bigint>; sinceRev: Map<string, bigint> } = {
+  private lastResume: ConnectionResume | null = null;
+  /** Replaced, never reused, on every Welcome: a queued frame keeps its own connection's object. */
+  private connectionResume: ConnectionResume = {
     since: new Map(),
     sinceRev: new Map(),
   };
@@ -504,7 +518,12 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       case 'membershipChanged':
       case 'replayComplete':
         if (body.case === 'replayComplete') this.replayCompleteSeen = true;
-        this.tasks.push({ kind: 'frame', frame, at: this.timers.now() });
+        this.tasks.push({
+          kind: 'frame',
+          frame,
+          at: this.timers.now(),
+          resume: this.connectionResume,
+        });
         this.kick();
         return;
       case 'resyncRequired': {
@@ -795,7 +814,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
           }
           continue;
         }
-        const frames: { frame: ServerFrame; at: number }[] = [];
+        const frames: FrameTask[] = [];
         while (frames.length < this.tuning.maxFramesPerWrite) {
           const next = this.tasks[0];
           if (next?.kind !== 'frame') break;
@@ -860,10 +879,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   // Frame application
   // ---------------------------------------------------------------------------------------
 
-  private async applyFrames(
-    tx: Transaction,
-    frames: readonly { frame: ServerFrame; at: number }[],
-  ): Promise<void> {
+  private async applyFrames(tx: Transaction, frames: readonly FrameTask[]): Promise<void> {
     const ids: string[] = [];
     for (const { frame } of frames) {
       const body = frame.body;
@@ -875,7 +891,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       }
     }
     await tx.load(ids);
-    for (const { frame, at } of frames) {
+    for (const { frame, at, resume } of frames) {
       const body = frame.body;
       switch (body.case) {
         case 'messageAppended':
@@ -917,6 +933,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
           break;
         }
         case 'replayComplete': {
+          // A `ReplayComplete` of a connection that has since closed covers a replay that was
+          // voided with it (a ResyncRequired or a failed write may have trimmed that connection's
+          // cursors, not this one's): it tells what exists, but raises no watermark and does not
+          // end the current connection's replay.
+          const live = resume === this.connectionResume;
           for (const cursor of body.value.cursors) {
             const id = cursor.conversationId.toLowerCase();
             const c = tx.edit(id);
@@ -925,14 +946,14 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
             // at or above the Hello's value (a reset in between lowered it).
             // A distrusted replay (see distrustReplay) still tells what exists: the values
             // become known, so the normal hole fill reads what the client does not hold.
-            const since = this.connectionResume.since.get(id);
+            const since = live ? resume.since.get(id) : undefined;
             if (cursor.throughSeq !== undefined) {
               c.lastSeq = maxBig(c.lastSeq, cursor.throughSeq);
               if (since !== undefined && since <= c.seqWatermark) {
                 setSeqCursor(c, raiseTo(seqCursor(c), cursor.throughSeq));
               }
             }
-            const sinceRev = this.connectionResume.sinceRev.get(id);
+            const sinceRev = live ? resume.sinceRev.get(id) : undefined;
             if (cursor.throughRev !== undefined) {
               c.lastRev = maxBig(c.lastRev, cursor.throughRev);
               if (sinceRev !== undefined && sinceRev <= c.revWatermark) {
@@ -940,7 +961,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
               }
             }
           }
-          this.endReplay();
+          if (live) this.endReplay();
           break;
         }
         case 'welcome':
