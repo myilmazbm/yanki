@@ -512,7 +512,27 @@ internal static class ChaosCommand
 
                 if (Stopwatch.GetTimestamp() > timeout)
                 {
-                    run.LoopFailures.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {k}: clients still rehoming or recovering {(rehomeSpread + recoverTimeout).TotalSeconds:F0} s after it began"));
+                    // Who is stuck decides (lead decision R2): a client the generator never closed is the tool's
+                    // (invalid); a client that closed and is still reconnecting or recovering is the product's (failed).
+                    double after = (rehomeSpread + recoverTimeout).TotalSeconds;
+                    int unclosed = (m?.RehomeUnclosed ?? 0) + (c?.RehomeUnclosed ?? 0);
+                    int moving = (m is null ? 0 : m.Reconnecting + m.Recovering) + (c is null ? 0 : c.Reconnecting + c.Recovering);
+                    rehome.UnclosedAtTimeout = unclosed;
+                    rehome.MovingAtTimeout = moving;
+                    if (unclosed > 0 || m is null || (canaryStatus is not null && c is null))
+                    {
+                        run.Notes.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {k}: {unclosed} clients the generator never closed {after:F0} s after it began (a tool fault){(m is null || (canaryStatus is not null && c is null) ? "; a status file was missing" : string.Empty)}"));
+                    }
+
+                    if (moving > 0)
+                    {
+                        run.LoopFailures.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {k}: {moving} clients closed and still reconnecting or recovering {after:F0} s after it began"));
+                    }
+                    else if (unclosed == 0 && m is not null)
+                    {
+                        run.Notes.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {k}: not reported done {after:F0} s after it began, with no client stuck (request applied: generator {m.RehomeSeq}, canaries {c?.RehomeSeq.ToString(CultureInfo.InvariantCulture) ?? "-"})"));
+                    }
+
                     return rehome;
                 }
 
@@ -581,6 +601,11 @@ internal static class ChaosCommand
         foreach ((string role, string report) in processes)
         {
             invalid.AddRange(RunSupport.GeneratorInvalidity(report).Select(r => role + ": " + r));
+        }
+
+        foreach (EventsFile file in files.Where(static f => f.RehomeFaults > 0))
+        {
+            invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{file.Role}: {file.RehomeFaults} rehome tasks ended in an exception (a tool fault)"));
         }
 
         // A kill the product did not recover from decides the run (failed); the kills it prevented do not make it invalid.
@@ -684,13 +709,34 @@ internal static class ChaosCommand
                 {
                     failures.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {rehome.Number}: {generator.NotBack + canary.NotBack} clients closed and did not come back"));
                 }
+
+                // A rehomed client is a reconnecting client (lead decision R6): 5 s and 15 s from its own close.
+                foreach ((string who, RehomeClients clients) in new[] { ("generator", generator), ("canaries", canary) })
+                {
+                    int slow = clients.Reconnect.Above(ReconnectLimitMs);
+                    if (slow + clients.MissingReplay > 0)
+                    {
+                        failures.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {rehome.Number} {who}: {slow} reconnects over 5 s, {clients.MissingReplay} without ReplayComplete (max {clients.Reconnect.Max:F0} ms)"));
+                    }
+
+                    int slowSync = clients.Sync.Above(SyncLimitMs);
+                    if (slowSync + clients.MissingSync > 0)
+                    {
+                        failures.Add(string.Create(CultureInfo.InvariantCulture, $"rehome {rehome.Number} {who}: {slowSync} /sync over 15 s, {clients.MissingSync} without a successful /sync (max {clients.Sync.Max:F0} ms)"));
+                    }
+                }
             }
 
             long settle = (long)(traffic.Settle.TotalSeconds * Stopwatch.Frequency);
             IntervalChecks checks = IntervalChecks.Evaluate(files, intervals, settle);
             if (checks.ErrorsOutside + checks.TimeoutsOutside > 0)
             {
-                failures.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill and rehome intervals: {checks.ErrorsOutside} send errors, {checks.TimeoutsOutside} send timeouts (must be 0)"));
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill intervals and the moved clients of the rehome intervals: {checks.ErrorsOutside} send errors, {checks.TimeoutsOutside} send timeouts (must be 0)"));
+            }
+
+            if (checks.SyncFailuresRehomed > 0)
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{checks.SyncFailuresRehomed} recovery /sync failures of rehomed clients (nothing was killed)"));
             }
 
             if (checks.RateLimitedSends > 0 && !invalid.Any(r => r.Contains("RATE_LIMITED", StringComparison.Ordinal)))
@@ -730,20 +776,25 @@ internal static class ChaosCommand
                 failures.Add(string.Create(CultureInfo.InvariantCulture, $"{strayDrops} connections dropped without a kill of their node"));
             }
 
-            Liveness liveness = Liveness.Outside(files, [.. intervals.Select(static i => (i.From, i.To))], settle);
+            Liveness liveness = Liveness.Outside(
+                files,
+                [.. intervals.Where(static i => i.Kind == "kill").Select(static i => (i.From, i.To))],
+                [.. intervals.Where(static i => i.Kind == "rehome").Select(static i => (i.From, i.To))],
+                settle);
+            const string LivenessScope = "outside the kill intervals (in rehome intervals: clients not moved)";
             if (liveness.CatchUp > 0)
             {
-                failures.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill and rehome intervals: {liveness.CatchUp} catch-up deliveries (must be 0)"));
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{LivenessScope}: {liveness.CatchUp} catch-up deliveries, {liveness.RehomeCatchUp} of them in rehome intervals (must be 0)"));
             }
 
             if (liveness.Http > 0)
             {
-                failures.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill and rehome intervals: {liveness.Http} HTTP fill deliveries (must be 0)"));
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{LivenessScope}: {liveness.Http} HTTP fill deliveries, {liveness.RehomeHttp} of them in rehome intervals (must be 0)"));
             }
 
             if (liveness.GapFillShare > 0.0001)
             {
-                failures.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill and rehome intervals: gap fill share {liveness.GapFillShare:P4} > 0.01 %"));
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{LivenessScope}: gap fill share {liveness.GapFillShare:P4} > 0.01 %"));
             }
 
             long Number(string name) => auditRoot is { } r && r.TryGetProperty(name, out JsonElement v) ? v.GetInt64() : 0;
@@ -908,6 +959,12 @@ internal static class ChaosCommand
                     }
 
                     WriteOffset(json, "durationSeconds", rehome.End, rehome.Start);
+                    if (!rehome.Finished)
+                    {
+                        json.WriteNumber("unclosedAtTimeout", rehome.UnclosedAtTimeout);
+                        json.WriteNumber("movingAtTimeout", rehome.MovingAtTimeout);
+                    }
+
                     json.WriteStartObject("spread");
                     WriteInts(json, "generatorBefore", rehome.GeneratorBefore);
                     WriteInts(json, "generatorAfter", rehome.GeneratorAfter);
@@ -932,7 +989,9 @@ internal static class ChaosCommand
                 json.WriteNumber("sendErrors", checks.ErrorsOutside);
                 json.WriteNumber("sendTimeouts", checks.TimeoutsOutside);
                 json.WriteNumber("recoverySyncFailures", checks.SyncFailuresOutside);
+                json.WriteNumber("recoverySyncFailuresOfRehomedClients", checks.SyncFailuresRehomed);
                 json.WriteNumber("wireDuplicates", checks.WireDuplicatesOutside);
+                json.WriteString("scope", "send errors and timeouts: outside kill intervals and, inside rehome intervals, of clients not moved; wire duplicates: outside every interval");
                 json.WriteEndObject();
 
                 json.WriteStartObject("generatorChecks");
@@ -964,6 +1023,14 @@ internal static class ChaosCommand
                 json.WriteNumber("httpFill", liveness.Http);
                 json.WriteNumber("gapFill", liveness.GapFill);
                 json.WriteNumber("gapFillShare", liveness.GapFillShare);
+                json.WriteStartObject("ofWhichInRehomeIntervals");
+                json.WriteString("scope", "first arrivals at clients the rehome was not moving");
+                json.WriteNumber("seconds", Math.Round(liveness.RehomeSeconds, 1));
+                json.WriteNumber("firstArrivals", liveness.RehomeTotal);
+                json.WriteNumber("catchUp", liveness.RehomeCatchUp);
+                json.WriteNumber("httpFill", liveness.RehomeHttp);
+                json.WriteNumber("gapFill", liveness.RehomeGapFill);
+                json.WriteEndObject();
                 json.WriteEndObject();
                 json.WriteNumber("strayDrops", strayDrops);
 

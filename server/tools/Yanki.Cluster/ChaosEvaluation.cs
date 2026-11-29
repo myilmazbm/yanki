@@ -110,6 +110,12 @@ internal sealed class RehomeRecord
 
     public int[] CanariesAfter { get; set; } = [];
 
+    /// <summary>When the rehome did not end in time: clients never closed by the generator (a tool fault).</summary>
+    public int UnclosedAtTimeout { get; set; }
+
+    /// <summary>When the rehome did not end in time: clients closed and still reconnecting or recovering (the product's).</summary>
+    public int MovingAtTimeout { get; set; }
+
     public long WindowEnd(long fallback) => End.Ticks != 0 ? End.Ticks : fallback;
 }
 
@@ -225,6 +231,15 @@ internal sealed class EventsFile
     /// <summary>Per path name, wire duplicates (the server sent a seq twice) per bucket, same buckets.</summary>
     public required Dictionary<string, long[]> WireDuplicates { get; init; }
 
+    /// <summary>
+    /// Per path name, the first arrivals at clients a rehome was not moving, same buckets (lead decision R3); null in
+    /// a file written before it existed.
+    /// </summary>
+    public Dictionary<string, long[]>? UnmovedTimeline { get; init; }
+
+    /// <summary>Rehome tasks of the process that ended in an exception (a tool fault, lead decision R2).</summary>
+    public long RehomeFaults { get; init; }
+
     public long BucketTicks => Stopwatch.Frequency * BucketMs / 1000;
 
     public static EventsFile Read(string path, string role)
@@ -277,6 +292,8 @@ internal sealed class EventsFile
             BucketMs = timeline.GetProperty("bucketMs").GetInt32(),
             Timeline = Series(timeline),
             WireDuplicates = Series(root.GetProperty("wireDuplicates")),
+            UnmovedTimeline = root.TryGetProperty("unmovedTimeline", out JsonElement unmoved) ? Series(unmoved) : null,
+            RehomeFaults = root.TryGetProperty("rehomeFaults", out JsonElement faults) ? faults.GetInt64() : 0,
         };
     }
 
@@ -443,6 +460,12 @@ internal sealed class RehomeClients
 
     public int NotBack { get; set; }
 
+    /// <summary>Rehomed clients whose next connection carried a resume set and never got <c>ReplayComplete</c>.</summary>
+    public int MissingReplay { get; set; }
+
+    /// <summary>Rehomed clients whose next connection has no successful <c>/sync</c>.</summary>
+    public int MissingSync { get; set; }
+
     public void Collect(EventsFile events, long from, long to)
     {
         double ms = 1000.0 / Stopwatch.Frequency;
@@ -464,11 +487,24 @@ internal sealed class RehomeClients
                     continue;
                 }
 
+                // A rehomed client is a reconnecting client (lead decision R6): measured from its own close.
                 Connection again = connections[i + 1];
-                Reconnect.Add(((again.Resume > 0 && again.Replay != 0 ? again.Replay : again.Welcome) - c.Close) * ms);
+                if (again.Resume > 0 && again.Replay == 0)
+                {
+                    MissingReplay++;
+                }
+                else
+                {
+                    Reconnect.Add(((again.Resume > 0 ? again.Replay : again.Welcome) - c.Close) * ms);
+                }
+
                 if (again.Sync != 0 && again.SyncStatus == 200)
                 {
                     Sync.Add((again.Sync - c.Close) * ms);
+                }
+                else
+                {
+                    MissingSync++;
                 }
             }
         }
@@ -481,6 +517,8 @@ internal sealed class RehomeClients
         json.WriteNumber("notBack", NotBack);
         Reconnect.Write(json, "reconnectMs");
         Sync.Write(json, "syncMs");
+        json.WriteNumber("missingReplayComplete", MissingReplay);
+        json.WriteNumber("missingSync", MissingSync);
         json.WriteEndObject();
     }
 }
@@ -513,12 +551,17 @@ internal sealed class IntervalChecks
 
     public long SyncFailuresOutside { get; private set; }
 
+    /// <summary>Recovery <c>/sync</c> failures of rehomed clients inside their rehome interval: nothing was killed (lead decision R6).</summary>
+    public long SyncFailuresRehomed { get; private set; }
+
     /// <summary>
-    /// The interval a failed send belongs to: its intended time is inside one, or it was unanswered when one began and
-    /// was sent on the killed node (kill) or by a client of the interval (rehome).
+    /// The interval a failed send belongs to. A kill interval: its intended time is inside it, or it was unanswered
+    /// when the kill came and was sent on the killed node (a kill touches every node: time scope). A rehome interval
+    /// excuses only its own clients, the ones it moved (lead decision R3): intended inside it, or unanswered when it
+    /// began, and sent by one of them.
     /// </summary>
     public static Interval? Of(IReadOnlyList<Interval> intervals, string role, long ordinal, SendFailure failure) =>
-        intervals.FirstOrDefault(i => i.Contains(failure.Intended))
+        intervals.FirstOrDefault(i => i.Contains(failure.Intended) && (i.Kind == "kill" || i.Affected.Contains((role, ordinal))))
         ?? intervals.FirstOrDefault(i => failure.Intended < i.From && failure.Resolved >= i.From
             && (i.Kind == "kill" ? failure.Endpoint == i.Node : i.Affected.Contains((role, ordinal))));
 
@@ -562,12 +605,17 @@ internal sealed class IntervalChecks
                     }
                 }
 
-                // A recovery /sync failure is excused only for a client of the interval it happened in.
+                // A recovery /sync failure is excused only for a client of the kill interval it happened in; a
+                // rehomed client's is reported with its rehome and fails the run (nothing was killed, decision R6).
                 foreach (SyncFailure failure in client.SyncFailures)
                 {
                     if (intervals.FirstOrDefault(i => i.Contains(failure.At) && i.Affected.Contains((file.Role, client.Ordinal))) is { } interval)
                     {
                         AddInside(interval, syncs: 1);
+                        if (interval.Kind == "rehome")
+                        {
+                            result.SyncFailuresRehomed++;
+                        }
                     }
                     else
                     {
@@ -604,7 +652,11 @@ internal sealed class IntervalChecks
     }
 }
 
-/// <summary>Liveness outside the kill and rehome windows (§1.3 item 4): the first-arrival timelines summed over the client processes.</summary>
+/// <summary>
+/// Liveness outside the kill windows (§1.3 item 4): the first-arrival timelines summed over the client processes.
+/// Inside a rehome interval only the moved clients are excused (lead decision R3): there the timeline of the clients
+/// the rehome was not moving counts.
+/// </summary>
 internal sealed class Liveness
 {
     public long Total { get; private set; }
@@ -617,13 +669,26 @@ internal sealed class Liveness
 
     public double Seconds { get; private set; }
 
+    /// <summary>Of <see cref="Seconds"/>, the part inside rehome intervals (judged on the unmoved clients).</summary>
+    public double RehomeSeconds { get; private set; }
+
+    /// <summary>Of the counts, the part inside rehome intervals.</summary>
+    public long RehomeTotal { get; private set; }
+
+    public long RehomeCatchUp { get; private set; }
+
+    public long RehomeHttp { get; private set; }
+
+    public long RehomeGapFill { get; private set; }
+
     public double GapFillShare => Total == 0 ? 0 : GapFill / (double)Total;
 
     /// <summary>
     /// Counts, per client process, the buckets of its steady state (plus <paramref name="settle"/>: a steady message may
-    /// arrive after the window) that touch no window. Warm-up is outside, as for every number.
+    /// arrive after the window) that touch no kill window; a bucket that touches a rehome window counts the unmoved
+    /// clients' arrivals only (skipped when the file has no such timeline). Warm-up is outside, as for every number.
     /// </summary>
-    public static Liveness Outside(IReadOnlyList<EventsFile> files, IReadOnlyList<(long From, long To)> windows, long settle)
+    public static Liveness Outside(IReadOnlyList<EventsFile> files, IReadOnlyList<(long From, long To)> kills, IReadOnlyList<(long From, long To)> rehomes, long settle)
     {
         var result = new Liveness();
         foreach (EventsFile file in files)
@@ -633,17 +698,30 @@ internal sealed class Liveness
             long bucket = file.BucketTicks;
             int buckets = file.Timeline.Values.Select(static v => v.Length).DefaultIfEmpty(0).Max();
             double seconds = 0;
+            double rehomeSeconds = 0;
             for (int b = 0; b < buckets; b++)
             {
                 long start = file.TimelineOrigin + (b * bucket);
                 long end = start + bucket;
-                if (start < from || end > to || windows.Any(w => start < w.To && end > w.From))
+                if (start < from || end > to || kills.Any(w => start < w.To && end > w.From))
+                {
+                    continue;
+                }
+
+                bool inRehome = rehomes.Any(w => start < w.To && end > w.From);
+                Dictionary<string, long[]>? series = inRehome ? file.UnmovedTimeline : file.Timeline;
+                if (series is null)
                 {
                     continue;
                 }
 
                 seconds += file.BucketMs / 1000.0;
-                foreach ((string path, long[] counts) in file.Timeline)
+                if (inRehome)
+                {
+                    rehomeSeconds += file.BucketMs / 1000.0;
+                }
+
+                foreach ((string path, long[] counts) in series)
                 {
                     if (b >= counts.Length)
                     {
@@ -652,16 +730,20 @@ internal sealed class Liveness
 
                     long n = counts[b];
                     result.Total += n;
+                    result.RehomeTotal += inRehome ? n : 0;
                     switch (path)
                     {
                         case "catchUp":
                             result.CatchUp += n;
+                            result.RehomeCatchUp += inRehome ? n : 0;
                             break;
                         case "http":
                             result.Http += n;
+                            result.RehomeHttp += inRehome ? n : 0;
                             break;
                         case "gapFill":
                             result.GapFill += n;
+                            result.RehomeGapFill += inRehome ? n : 0;
                             break;
                         default:
                             break;
@@ -670,6 +752,7 @@ internal sealed class Liveness
             }
 
             result.Seconds = Math.Max(result.Seconds, seconds);
+            result.RehomeSeconds = Math.Max(result.RehomeSeconds, rehomeSeconds);
         }
 
         return result;

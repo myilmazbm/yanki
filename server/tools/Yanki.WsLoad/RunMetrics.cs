@@ -46,6 +46,7 @@ internal sealed class RunMetrics
         StartedTicks = Stopwatch.GetTimestamp();
         Timeline = new ArrivalTimeline(StartedTicks, span ?? TimeSpan.FromHours(1));
         WireDuplicates = new ArrivalTimeline(StartedTicks, span ?? TimeSpan.FromHours(1));
+        UnmovedTimeline = new ArrivalTimeline(StartedTicks, span ?? TimeSpan.FromHours(1));
     }
 
     /// <summary>First arrivals by path per 100 ms since the start (events file: liveness outside the kill windows).</summary>
@@ -56,6 +57,12 @@ internal sealed class RunMetrics
     /// start, by arrival time (events file: the chaos verdict counts them per kill and rehome interval).
     /// </summary>
     public ArrivalTimeline WireDuplicates { get; }
+
+    /// <summary>
+    /// The <see cref="Timeline"/> without the clients that a rehome is moving (from its schedule until the recovery
+    /// after the move): inside a rehome interval the liveness rule excuses only the moved clients (lead decision R3).
+    /// </summary>
+    public ArrivalTimeline UnmovedTimeline { get; }
 
     public string RunId { get; }
 
@@ -107,6 +114,9 @@ internal sealed class RunMetrics
 
     /// <summary>The last rehome request of the control file this process applied (status file); 0 before any.</summary>
     public int RehomeSeq;
+
+    /// <summary>Rehome tasks that ended in an exception (a tool fault; the chaos run is invalid, lead decision R2).</summary>
+    public long RehomeFaults;
     public long ServerReconnects;
     public long HttpFillRequests;
     public long HttpFillErrors;

@@ -134,6 +134,8 @@ internal static class RunEvents
         json.WriteEndArray();
         WriteTimeline(json, "timeline", metrics.Timeline);
         WriteTimeline(json, "wireDuplicates", metrics.WireDuplicates);
+        WriteTimeline(json, "unmovedTimeline", metrics.UnmovedTimeline);
+        json.WriteNumber("rehomeFaults", Interlocked.Read(ref metrics.RehomeFaults));
         json.WriteEndObject();
     }
 
@@ -210,11 +212,17 @@ internal static class RunEvents
         int reconnecting = 0;
         int recovering = 0;
         int rehoming = 0;
+        int rehomeUnclosed = 0;
         foreach (VirtualClient client in clients)
         {
             if (client.Rehoming)
             {
                 rehoming++;
+            }
+
+            if (client.RehomeUnclosed)
+            {
+                rehomeUnclosed++;
             }
 
             if (client.Welcomed)
@@ -259,6 +267,8 @@ internal static class RunEvents
             json.WriteNumber("recovering", recovering);
             json.WriteNumber("rehoming", rehoming);
             json.WriteNumber("rehomeSeq", rehomeSeq);
+            json.WriteNumber("rehomeUnclosed", rehomeUnclosed);
+            json.WriteNumber("rehomeFaults", Interlocked.Read(ref metrics.RehomeFaults));
             WriteArray(json, "connectedByEndpoint", connected);
             WriteArray(json, "fanoutSendersByEndpoint", senders);
             json.WriteEndObject();

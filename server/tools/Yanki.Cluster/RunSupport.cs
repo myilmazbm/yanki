@@ -141,7 +141,7 @@ internal static class RunSupport
     }
 
     /// <summary>A client process's live status (<c>yanki-wsload-status/1</c>), or null while it is not there yet.</summary>
-    public sealed record Status(string Phase, long Ticks, long SteadyStart, long SteadyEnd, int Users, int Welcomed, int Reconnecting, int Recovering, int[] Connected, int[] HotSenders, int Rehoming, int RehomeSeq);
+    public sealed record Status(string Phase, long Ticks, long SteadyStart, long SteadyEnd, int Users, int Welcomed, int Reconnecting, int Recovering, int[] Connected, int[] HotSenders, int Rehoming, int RehomeSeq, int RehomeUnclosed, long RehomeFaults);
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A status file that is being replaced or half written is read again on the next poll.")]
@@ -164,7 +164,9 @@ internal static class RunSupport
                 [.. r.GetProperty("connectedByEndpoint").EnumerateArray().Select(static v => v.GetInt32())],
                 [.. r.GetProperty("fanoutSendersByEndpoint").EnumerateArray().Select(static v => v.GetInt32())],
                 r.TryGetProperty("rehoming", out JsonElement rehoming) ? rehoming.GetInt32() : 0,
-                r.TryGetProperty("rehomeSeq", out JsonElement rehomeSeq) ? rehomeSeq.GetInt32() : 0);
+                r.TryGetProperty("rehomeSeq", out JsonElement rehomeSeq) ? rehomeSeq.GetInt32() : 0,
+                r.TryGetProperty("rehomeUnclosed", out JsonElement unclosed) ? unclosed.GetInt32() : 0,
+                r.TryGetProperty("rehomeFaults", out JsonElement faults) ? faults.GetInt64() : 0);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException)
         {
