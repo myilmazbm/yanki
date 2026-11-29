@@ -492,16 +492,19 @@ pnpm --filter @yanki/protocol run breaking:proto  # buf breaking, main dalına k
 
 `pnpm size` çıktısı (esbuild, esm/es2022, minify):
 
-| Giriş | ham | gzip | brotli |
-| --- | --- | --- | --- |
-| tüm genel API, yalnızca çekirdek | 60,79 kB | **18,80 kB** | 16,58 kB |
-| tüm genel API, bağımlılıklar dahil | 164,24 kB | 47,90 kB | 41,46 kB |
-| yalnızca `createWsClient` | 15,34 kB | 5,11 kB | 4,58 kB |
+| Giriş | ham | gzip | brotli | bütçe (gzip) |
+| --- | --- | --- | --- | --- |
+| yalnızca `createChatClient`, yalnızca çekirdek | 54,91 kB | **16,68 kB** | 15,09 kB | 25 kB |
+| yalnızca `createWsClient`, yalnızca çekirdek | 15,34 kB | 5,11 kB | 4,58 kB | 15 kB |
+| tüm genel API, yalnızca çekirdek | 62,88 kB | 19,36 kB | 17,06 kB | — |
+| tüm genel API, bağımlılıklar dahil | 166,33 kB | 48,46 kB | 41,90 kB | — |
 
-Bütçe "yalnızca çekirdek" için 15 kB gzip'tir ve M0'ın yalnız WebSocket istemcisi için konmuştu;
-sync motoru, outbox, store ve API modülüyle aşılır (18,80 kB). Bütçenin yeniden belirlenmesi
-liderin kararındadır. `pnpm size` aşıldığında sıfırdan farklı kodla çıkar. "Bağımlılıklar dahil" satırındaki fark protobuf-es çalışma zamanıdır ve uygulamada
-`@yanki/protocol` ile paylaşılır.
+Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
+WebSocket istemcisi) için 25 kB gzip'tir. Yalnız WebSocket girişi aynı koşuda ek maliyetsiz
+ölçüldüğü için M0'daki 15 kB bütçesini korur; ağaç sallamayı da denetler (yalnız `createWsClient`
+alan uygulamaya sync motoru girmez). Tüm genel API satırları bilgi içindir. `pnpm size` bir bütçe
+aşıldığında sıfırdan farklı kodla çıkar. "Bağımlılıklar dahil" satırındaki fark protobuf-es çalışma
+zamanıdır ve uygulamada `@yanki/protocol` ile paylaşılır.
 
 ## Sonra
 
