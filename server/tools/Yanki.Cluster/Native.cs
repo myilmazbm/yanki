@@ -6,7 +6,10 @@ using System.Runtime.Versioning;
 
 namespace Yanki.Cluster;
 
-/// <summary>The few Windows calls the driver needs: a console interrupt for a graceful stop, and the core layout.</summary>
+/// <summary>
+/// The few Windows calls the driver needs: a console interrupt for a graceful stop, the core layout, and a kill-on-close
+/// job for the tools it runs.
+/// </summary>
 [SupportedOSPlatform("windows")]
 internal static partial class Native
 {
@@ -51,6 +54,49 @@ internal static partial class Native
     }
 
     private const uint HandleFlagInherit = 1;
+    private const int JobObjectExtendedLimitInformation = 9;
+    private const uint JobObjectLimitKillOnJobClose = 0x2000;
+
+    private static readonly Lazy<IntPtr> ToolJob = new(CreateKillOnCloseJob);
+
+    /// <summary>
+    /// Puts a tool process (<c>yanki-wsload</c>, <c>yanki-seed</c>) into this process's kill-on-close job: when the driver
+    /// ends in any way, killed included, the system closes the job's handle and ends the tools with it. Nodes are not put
+    /// in it: they outlive the command that starts them.
+    /// </summary>
+    public static void JoinToolJob(System.Diagnostics.Process process)
+    {
+        IntPtr job = ToolJob.Value;
+        if (job == IntPtr.Zero || !AssignProcessToJobObject(job, process.Handle))
+        {
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"The tool could not be put in the driver's job (error {Marshal.GetLastPInvokeError()})."));
+        }
+    }
+
+    private static IntPtr CreateKillOnCloseJob()
+    {
+        IntPtr job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);
+        if (job == IntPtr.Zero)
+        {
+            return IntPtr.Zero;
+        }
+
+        // JOBOBJECT_EXTENDED_LIMIT_INFORMATION on x64 is 144 bytes; BasicLimitInformation.LimitFlags is at offset 16.
+        byte[] information = new byte[144];
+        BinaryPrimitives.WriteUInt32LittleEndian(information.AsSpan(16), JobObjectLimitKillOnJobClose);
+        return SetInformationJobObject(job, JobObjectExtendedLimitInformation, information, (uint)information.Length) ? job : IntPtr.Zero;
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial IntPtr CreateJobObjectW(IntPtr attributes, IntPtr name);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetInformationJobObject(IntPtr job, int informationClass, byte[] information, uint length);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial IntPtr GetStdHandle(int which);

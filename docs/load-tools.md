@@ -404,13 +404,17 @@ bir `yanki-wsload` sürecidir (`m2-e2e-probe` gerçek `@yanki/core` istemcisiyle
   kalan öldürmelere bölen bir aralıkta tohumlu rastgele bir andadır (`--seed`, raporda; verilmezse rastgele seçilir ve yazılır).
   Öldürme başına 40 sn'lik pay kalmadıysa öldürme yapılmaz ve koşu eksik öldürmeyle geçersiz olur.
 - **Düğüm.** Durum dosyalarına göre, bağlı kanaryaların en az üçte birini ve en az bir sıcak kanal göndericisini taşıyan çalışan
-  düğümler arasından tohumlu rastgele seçilir; böyle düğüm yoksa en çok kanaryalı olan öldürülür ve koşu geçersizdir.
+  düğümler arasından tohumlu rastgele seçilir; böyle düğüm yoksa en çok kanaryalı olan öldürülür ve koşu geçersizdir. Seçim iki
+  sürecin de en çok 1 sn eski durumuyla yapılır (5 sn'ye kadar yeniden okunur); kanarya süreci varken kanarya durumu yoksa ya da hiç
+  kanarya bağlı değilse yerleşim şartı sağlanmamıştır.
 - **Öldürme.** `t_kill` = `TerminateProcess`'ten hemen önceki damga (QPC ve UTC); sürecin çıktığı an da yazılır. Düğüm
   `--restart-delay` (0) sonra aynı kimlik ve portlarla yeniden başlatılır; hazır (`/readyz`), `cluster_nodes`'ta yeniden başlatmadan
   sonraki heartbeat'i, bütün mesh bağlantıları kurulmuş (log olayı 1600) anları damgalanır.
 - **`t_recovered`.** Bunlara ek olarak iki istemci sürecinde de yeniden bağlanan ve kurtaran istemci kalmamış ve `t_kill + 11 sn`
-  geçmiş olduğu ilk an (10 sn teslim sınırı o an karara bağlanmıştır). `--recover-timeout` (120 sn) içinde gelmezse koşu durur ve
-  kalır.
+  geçmiş olduğu ilk an (10 sn teslim sınırı o an karara bağlanmıştır). Yeniden başlatılan düğüm hazır olmazsa, başlarken çıkarsa,
+  `cluster_nodes`'ta `t_kill + --recover-timeout` (120 sn) içinde görünmezse, mesh bağlantıları kurulmazsa ya da `t_recovered` o
+  süre içinde gelmezse öldürme kalır: öldürme döngüsü durur, koşu değerlendirmeye geçer ve kalır (eksik kalan öldürmeler koşuyu
+  geçersiz yapmaz).
 
 Koşu bitince düğümler düzgün durdurulur (dökümler), `yanki-seed audit` iki ledger'la, `--deadline-seconds 10` ve her `--kill` ile
 koşar. Değerlendirme, her öldürme için ayrı:

@@ -38,8 +38,13 @@ internal sealed class KillRecord
 
     public int GeneratorClientsOnNode { get; init; }
 
+    /// <summary>The run has a canary process: no canary connected at the kill (or no status) is then placement not met.</summary>
+    public bool CanariesInRun { get; init; }
+
     /// <summary>At least a third of the connected canaries and at least one hot-channel sender were on the node (§1.3 item 4).</summary>
-    public bool PlacementMet => CanariesConnected == 0 ? HotSendersOnNode > 0 : CanariesOnNode * 3 >= CanariesConnected && HotSendersOnNode > 0;
+    public bool PlacementMet => CanariesConnected == 0
+        ? !CanariesInRun && HotSendersOnNode > 0
+        : CanariesOnNode * 3 >= CanariesConnected && HotSendersOnNode > 0;
 
     public long WindowEnd(long fallback) => Recovered.Ticks != 0 ? Recovered.Ticks : fallback;
 }

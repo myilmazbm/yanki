@@ -76,6 +76,7 @@ internal static class ChaosCommand
 
         var records = new List<KillRecord>();
         var notes = new List<string>();
+        var loopFailures = new List<string>();
         int mainExit;
         int canaryExit = -1;
         using (ToolProcess main = ToolProcess.Start("yanki-wsload", mainArguments, Files("main", "wsload.log"), generatorMask))
@@ -88,7 +89,7 @@ internal static class ChaosCommand
             }
 
             using ToolProcess? canary = canaries > 0 ? ToolProcess.Start("yanki-wsload", canaryArguments, Files("canary", "wsload.log"), generatorMask, echo: false) : null;
-            await KillLoopAsync(cluster, secret, records, notes, random, kills, minGap, restartDelay, recoverTimeout, Files("main", "status.json"), canary is null ? null : Files("canary", "status.json"), main, cancellationToken);
+            await KillLoopAsync(cluster, secret, records, notes, loopFailures, random, kills, minGap, restartDelay, recoverTimeout, Files("main", "status.json"), canary is null ? null : Files("canary", "status.json"), main, cancellationToken);
             mainExit = await main.WaitAsync(cancellationToken);
             if (canary is not null)
             {
@@ -114,7 +115,7 @@ internal static class ChaosCommand
 
         int auditExit = await ToolProcess.RunAsync("yanki-seed", auditArguments, Path.Combine(folder, "audit.log"), null, RunSupport.ToolEnvironment(cluster), cancellationToken);
 
-        return Evaluate(cluster, runId, seed, traffic, canaries, requiredKills, records, notes, folder, reportPath, sqlMask, mainExit, canaryExit, auditExit, auditPath);
+        return Evaluate(cluster, runId, seed, traffic, canaries, requiredKills, records, notes, loopFailures, folder, reportPath, sqlMask, mainExit, canaryExit, auditExit, auditPath);
     }
 
     private static async Task KillLoopAsync(
@@ -122,6 +123,7 @@ internal static class ChaosCommand
         byte[] secret,
         List<KillRecord> records,
         List<string> notes,
+        List<string> failures,
         Random random,
         int kills,
         TimeSpan minGap,
@@ -172,8 +174,21 @@ internal static class ChaosCommand
                 await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(250, Math.Max(1, (at - Stopwatch.GetTimestamp()) * 1000.0 / frequency))), cancellationToken);
             }
 
-            RunSupport.Status? mainNow = RunSupport.ReadStatus(mainStatus);
-            RunSupport.Status? canaryNow = canaryStatus is null ? null : RunSupport.ReadStatus(canaryStatus);
+            // Victim and placement rest on a fresh status of both processes (each rewrites its file every 500 ms).
+            RunSupport.Status? mainNow = null;
+            RunSupport.Status? canaryNow = null;
+            for (int attempt = 0; attempt < 50; attempt++)
+            {
+                mainNow = Fresh(RunSupport.ReadStatus(mainStatus));
+                canaryNow = canaryStatus is null ? null : Fresh(RunSupport.ReadStatus(canaryStatus));
+                if (mainNow is not null && (canaryStatus is null || canaryNow is not null))
+                {
+                    break;
+                }
+
+                await Task.Delay(100, cancellationToken);
+            }
+
             int n = cluster.Nodes.Count;
             int[] canaryOn = canaryNow?.Connected ?? new int[n];
             int canaryTotal = canaryOn.Sum();
@@ -198,6 +213,7 @@ internal static class ChaosCommand
                 NodeId = node.NodeId,
                 CanariesOnNode = canaryOn[victim],
                 CanariesConnected = canaryTotal,
+                CanariesInRun = canaryStatus is not null,
                 HotSendersOnNode = senders[victim],
                 HotSendersConnected = senders.Sum(),
                 GeneratorClientsOnNode = mainNow?.Connected[victim] ?? 0,
@@ -216,51 +232,85 @@ internal static class ChaosCommand
                 await Task.Delay(restartDelay, cancellationToken);
             }
 
+            // Restart, ready, alive in cluster_nodes, mesh links up: a step that does not come is a failed kill (the
+            // product did not recover), recorded, and the run goes on to its evaluation.
             Dictionary<string, long> marks = NodeHost.LogMarks(node);
             record.Restarted = Stamp.Now();
-            using (Process restarted = NodeHost.Start(cluster, node, secret, mesh: true, "after-kill" + k.ToString(CultureInfo.InvariantCulture)))
+            long timeoutTicks = (long)(recoverTimeout.TotalSeconds * frequency);
+            string? failure = null;
+            try
             {
-                cluster.Write();
-                await NodeHost.WaitReadyAsync(node, restarted, TimeSpan.FromSeconds(120), cancellationToken);
-            }
-
-            record.Ready = Stamp.Now();
-            string connection = SqlSide.ConnectionString(cluster.Database);
-            var clock = Stopwatch.StartNew();
-            while (await SqlSide.LastSeenAsync(connection, node.NodeId, cancellationToken) is not { } seen || seen < record.Restarted.Utc.AddMilliseconds(-50))
-            {
-                if (clock.Elapsed > recoverTimeout)
+                using (Process restarted = NodeHost.Start(cluster, node, secret, mesh: true, "after-kill" + k.ToString(CultureInfo.InvariantCulture)))
                 {
-                    break;
+                    cluster.Write();
+                    await NodeHost.WaitReadyAsync(node, restarted, TimeSpan.FromSeconds(120), cancellationToken);
                 }
 
-                await Task.Delay(100, cancellationToken);
+                record.Ready = Stamp.Now();
+                string connection = SqlSide.ConnectionString(cluster.Database);
+                bool alive = false;
+                while (Stopwatch.GetTimestamp() - killed.Ticks <= timeoutTicks)
+                {
+                    if (await SqlSide.LastSeenAsync(connection, node.NodeId, cancellationToken) is { } seen && seen >= record.Restarted.Utc.AddMilliseconds(-50))
+                    {
+                        alive = true;
+                        break;
+                    }
+
+                    await Task.Delay(100, cancellationToken);
+                }
+
+                if (!alive)
+                {
+                    failure = string.Create(CultureInfo.InvariantCulture, $"kill {k}: {node.NodeId} not alive in cluster_nodes within {recoverTimeout.TotalSeconds:F0} s of t_kill");
+                }
+                else
+                {
+                    record.Alive = Stamp.Now();
+                    await NodeHost.WaitLinksAsync(node, cluster.Nodes, marks, recoverTimeout, cancellationToken);
+                    record.LinksUp = Stamp.Now();
+                }
+            }
+            catch (Exception ex) when (ex is TimeoutException or InvalidOperationException)
+            {
+                // Not ready in time, exited at start, or mesh links not up (NodeHost's messages name the node).
+                failure = $"kill {k}: {ex.Message}";
             }
 
-            record.Alive = Stamp.Now();
-            await NodeHost.WaitLinksAsync(node, cluster.Nodes, marks, recoverTimeout, cancellationToken);
-            record.LinksUp = Stamp.Now();
+            if (failure is not null)
+            {
+                failures.Add(failure);
+                Console.WriteLine(failure);
+                break;
+            }
 
             // t_recovered: restarted, alive, linked, and the three criteria decided: every affected client reconnected
-            // and reconciled (no client reconnecting or recovering), and the 10 s delivery window over.
+            // and reconciled (no client reconnecting or recovering), and the 10 s delivery window over; all within
+            // --recover-timeout of t_kill (tested first: a late recovery is no recovery).
             long decided = killed.Ticks + (long)((DeliveryDeadline.TotalSeconds + 1) * frequency);
             while (true)
             {
                 RunSupport.Status? m = RunSupport.ReadStatus(mainStatus);
                 RunSupport.Status? c = canaryStatus is null ? null : RunSupport.ReadStatus(canaryStatus);
                 long now = Stopwatch.GetTimestamp();
+                if (main.Process.HasExited)
+                {
+                    notes.Add(string.Create(CultureInfo.InvariantCulture, $"kill {k}: the generator exited before t_recovered"));
+                    break;
+                }
+
+                if (now - killed.Ticks > timeoutTicks)
+                {
+                    failures.Add(string.Create(CultureInfo.InvariantCulture, $"kill {k}: not recovered within {recoverTimeout.TotalSeconds:F0} s"));
+                    break;
+                }
+
                 bool clientsDone = m is { Reconnecting: 0, Recovering: 0 } && m.Ticks > decided
                     && (canaryStatus is null || (c is { Reconnecting: 0, Recovering: 0 } && c.Ticks > decided));
                 if (now >= decided && clientsDone)
                 {
                     record.Recovered = Stamp.Now();
                     record.RecoveredInTime = true;
-                    break;
-                }
-
-                if (now - killed.Ticks > (long)(recoverTimeout.TotalSeconds * frequency) || main.Process.HasExited)
-                {
-                    notes.Add(string.Create(CultureInfo.InvariantCulture, $"kill {k}: not recovered within {recoverTimeout.TotalSeconds:F0} s"));
                     break;
                 }
 
@@ -279,6 +329,9 @@ internal static class ChaosCommand
         }
     }
 
+    private static RunSupport.Status? Fresh(RunSupport.Status? status) =>
+        status is not null && Stopwatch.GetTimestamp() - status.Ticks <= Stopwatch.Frequency ? status : null;
+
     private static double Seconds(Stamp at, Stamp from) => (at.Ticks - from.Ticks) / (double)Stopwatch.Frequency;
 
     private static int Evaluate(
@@ -290,6 +343,7 @@ internal static class ChaosCommand
         int requiredKills,
         List<KillRecord> records,
         List<string> notes,
+        List<string> loopFailures,
         string folder,
         string reportPath,
         string sqlMask,
@@ -300,7 +354,7 @@ internal static class ChaosCommand
     {
         string Files(string role, string kind) => Path.Combine(folder, $"{role}-{kind}");
         var invalid = new List<string>(notes);
-        var failures = new List<string>();
+        var failures = new List<string>(loopFailures);
         var files = new List<EventsFile>();
         if (File.Exists(Files("main", "events.json")))
         {
@@ -329,7 +383,8 @@ internal static class ChaosCommand
             invalid.AddRange(RunSupport.GeneratorInvalidity(Files("canary", "report.json")).Select(r => "canaries: " + r));
         }
 
-        if (records.Count < requiredKills)
+        // A kill the product did not recover from decides the run (failed); the kills it prevented do not make it invalid.
+        if (records.Count < requiredKills && loopFailures.Count == 0)
         {
             invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{records.Count} kills, the criterion needs at least {requiredKills}"));
         }

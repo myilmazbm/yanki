@@ -7,7 +7,8 @@ namespace Yanki.Cluster;
 /// <summary>
 /// Runs one of the sibling tools (<c>yanki-wsload</c>, <c>yanki-seed</c>) with an optional processor mask; its output
 /// goes to a log file in the run folder and, prefixed, to the console. The run secret and the connection string reach
-/// it through the environment only.
+/// it through the environment only. It runs in the driver's kill-on-close job (<see cref="Native.JoinToolJob"/>), so a
+/// driver that is killed leaves no load generator behind.
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed class ToolProcess : IDisposable
@@ -48,6 +49,17 @@ internal sealed class ToolProcess : IDisposable
         }
 
         Process process = Process.Start(start) ?? throw new InvalidOperationException($"{tool} did not start.");
+        try
+        {
+            Native.JoinToolJob(process);
+        }
+        catch (InvalidOperationException)
+        {
+            process.Kill();
+            process.Dispose();
+            throw;
+        }
+
         if (affinity is { } mask)
         {
             process.ProcessorAffinity = checked((IntPtr)(long)mask);
