@@ -23,8 +23,9 @@ namespace Yanki.Core.Conversations;
 /// failures); the previous entry, if any, stays cached and is not served past its lifetime.</item>
 /// </list>
 /// <para>The send path does not use this cache for its check: membership of a send is decided inside the
-/// write batch (<c>IChatMessageWriter.AppendAsync</c>). The cache may still be read there for the member
-/// count of the per-conversation budget.</para>
+/// write batch (<c>IChatMessageWriter.AppendAsync</c>). It reads the member count of the per-conversation
+/// budget with <see cref="TryGetCached"/>, which never loads, so a send or a delete never goes to SQL for
+/// the member list before its write.</para>
 /// </remarks>
 public interface IConversationMembership
 {
@@ -42,6 +43,13 @@ public interface IConversationMembership
     /// (null when the conversation does not exist).
     /// </summary>
     ValueTask<ConversationMembership?> GetAtLeastAsync(Guid conversationId, long minMembersRev, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The live cached entry of <paramref name="conversationId"/> (loaded and within its lifetime; a pending hint
+    /// does not hide it), or null; never loads, never blocks on a load, never throws. For estimates only: the
+    /// member count of the per-conversation send budget. Never an authorization decision.
+    /// </summary>
+    ConversationMembership? TryGetCached(Guid conversationId);
 
     /// <summary>
     /// A membership hint (<c>MembershipChanged</c>, local or from the mesh): when

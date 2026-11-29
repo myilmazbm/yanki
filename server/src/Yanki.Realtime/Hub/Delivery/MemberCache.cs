@@ -89,6 +89,22 @@ internal sealed class MemberCache : IConversationMembership
         }
     }
 
+    /// <inheritdoc />
+    public ConversationMembership? TryGetCached(Guid conversationId)
+    {
+        if (!_entries.TryGetValue(conversationId, out Entry? entry))
+        {
+            return null;
+        }
+
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        lock (entry.Gate)
+        {
+            // Not a use: an entry only the send path reads still ages out and is swept.
+            return entry.Value is { } value && now - value.LoadedAt < _lifetime ? value : null;
+        }
+    }
+
     /// <summary>The cached snapshot whatever its age (the last resort when a load fails); null when none.</summary>
     public ConversationMembership? Peek(Guid conversationId)
     {

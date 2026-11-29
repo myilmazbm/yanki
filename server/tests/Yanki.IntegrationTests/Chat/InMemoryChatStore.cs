@@ -435,6 +435,16 @@ internal sealed class InMemoryChatStore :
     public ValueTask<ConversationMembership?> GetAtLeastAsync(Guid conversationId, long minMembersRev, CancellationToken cancellationToken) =>
         GetAsync(conversationId, cancellationToken);
 
+    public ConversationMembership? TryGetCached(Guid conversationId)
+    {
+        lock (_lock)
+        {
+            return _conversations.TryGetValue(conversationId, out Conversation? c)
+                ? new ConversationMembership(Snapshot(c), DateTimeOffset.UtcNow)
+                : null;
+        }
+    }
+
     public void Invalidate(Guid conversationId, long membersRev) => Invalidations.Enqueue((conversationId, membersRev));
 
     // ---- IChatEventSink ----
