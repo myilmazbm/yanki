@@ -81,8 +81,8 @@ elseif ($WholeInstance) {
 else {
     Add-Step 'CHECKPOINT;' 'Run'
     Add-Step 'USE [master];' 'Run'
-    Add-Step "ALTER DATABASE [$Database] SET OFFLINE WITH ROLLBACK IMMEDIATE;" 'Run'
-    Add-Step "ALTER DATABASE [$Database] SET ONLINE;" 'Run'
+    Add-Step "ALTER DATABASE [$Database] SET OFFLINE WITH ROLLBACK IMMEDIATE;" 'Offline'
+    Add-Step "ALTER DATABASE [$Database] SET ONLINE;" 'Online'
     Add-Step $pages 'Pages'
     Add-Step $reads 'Reads'
 }
@@ -106,6 +106,9 @@ $builder['Connect Timeout'] = 15
 $builder['Pooling'] = $false
 $connection = New-Object System.Data.SqlClient.SqlConnection $builder.ConnectionString
 $pagesSeen = 0
+# Set once OFFLINE succeeded and cleared once ONLINE did: a failure in between must not leave the load database
+# offline on a shared server (the finally block below tries again on a new connection).
+$offline = $false
 try {
     $connection.Open()
     foreach ($step in $steps) {
@@ -139,6 +142,8 @@ try {
             }
             default {
                 [void] $command.ExecuteNonQuery()
+                if ($step.Kind -eq 'Offline') { $offline = $true }
+                if ($step.Kind -eq 'Online') { $offline = $false }
                 Write-Output "Done: $($step.Sql)"
             }
         }
@@ -148,4 +153,29 @@ try {
 }
 finally {
     $connection.Dispose()
+    if ($offline) {
+        # ONLINE did not run or failed (timeout, transient error, lost connection): one more try on a new connection.
+        $state = 'unknown'
+        $retry = New-Object System.Data.SqlClient.SqlConnection $builder.ConnectionString
+        try {
+            $retry.Open()
+            $command = $retry.CreateCommand()
+            $command.CommandTimeout = 600
+            $command.CommandText = "ALTER DATABASE [$Database] SET ONLINE;"
+            [void] $command.ExecuteNonQuery()
+            $command.CommandText = "SELECT state_desc FROM sys.databases WHERE name = N'$Database';"
+            $state = [string] $command.ExecuteScalar()
+            Write-Output "Retried: ALTER DATABASE [$Database] SET ONLINE; state now $state"
+        }
+        catch {
+            Write-Warning "Retrying SET ONLINE failed: $($_.Exception.Message)"
+        }
+        finally {
+            $retry.Dispose()
+        }
+
+        if ($state -ne 'ONLINE') {
+            Write-Warning "DATABASE $Database ON $Server MAY STILL BE OFFLINE (state: $state). Bring it back with: ALTER DATABASE [$Database] SET ONLINE;"
+        }
+    }
 }
