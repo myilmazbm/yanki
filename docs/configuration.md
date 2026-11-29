@@ -97,7 +97,7 @@ aynı yoldan raporlanır.
 
 `yanki doctor` şu yerleşik kontrolleri çalıştırır (modüller kendi `IDoctorCheck`'lerini ekler;
 bugün Yanki.Data `sql` kontrolünü ekler): `config`, `certificate`, `identity`, `log-directory`,
-`os`, `runtime`. Her kontrol paralel çalışır ve 10 saniye ile sınırlıdır. `doctor` onu çalıştıran
+`os`, `runtime`, `mesh`, `mesh-peers`, `clock` (son üçü §4 "`Yanki:Cluster`"). Her kontrol paralel çalışır ve 10 saniye ile sınırlıdır. `doctor` onu çalıştıran
 hesapla çalışır: `identity` satırı yalnızca hangi hesapla denetlendiğini bildirir, servis hesabının
 izinleri (log dizini, özel anahtar) ancak servisin kendisi başlarken sınanır; servis, log dizinine
 yazamıyorsa başlangıçta bir uyarı loglar. `config` satırı `serve`'ün uyguladığı geliştirme token'ı
@@ -113,10 +113,26 @@ hiçbir satır yazılmadan çıkış kodu 3 ile bitirir.
 | `Yanki:Node:Id` | string? | *(üretilir)* | `YANKI_Node__Id` | Düğüm kimliği. Boşsa `{MakineAdı}-{4 rastgele base32}` üretilir, yani aynı makinedeki iki süreç çakışmaz. 1–64 karakter: harf, rakam, `.`, `_`, `-`. |
 | `Yanki:Node:Roles` | string | `all` | `YANKI_Node__Roles` | Virgülle ayrılmış rol listesi. Geçerli değerler: `api`, `worker`, `search`, `push-relay`, `all`. Büyük/küçük harf duyarsız; `pushrelay` ve `push_relay` de kabul edilir. |
 
-Roller M2'ye kadar yalnızca kaydedilir ve raporlanır (`/api/v1/ping`, `yanki doctor`), hiçbir
-davranışı açıp kapatmaz. Servis komut satırı yalnızca `--data-dir` içerir (MSI ve `Install-Yanki.ps1`
-`--role` geçmez); roller yapılandırma dosyasından (`Install-Yanki.ps1 -Roles` yazar) veya onu ezen
-`YANKI_Node__Roles` ortam değişkeninden gelir.
+### Roller (M2)
+
+Rol, düğümün hangi uçları açtığını ve hangi arka plan işlerini başlattığını belirler. Her modül
+hizmetlerini her düğümde kaydeder (kullanılmayan bir singleton hiç oluşturulmaz); arka plan işleri
+rolüne göre başlar (`AddHostedServiceForRole`), uçlar rolüne göre eşlenir. `all` M0 ve M1'in
+çalıştırdığı her şeyi çalıştırır.
+
+| Rol | Uçlar | Arka plan işleri |
+|---|---|---|
+| her düğüm | `/healthz`, `/readyz`, `/api/v1/ping` (istemci portunda) | drain, `MigrateOnStartup` (açıksa), başlangıç logları |
+| `api` | `/ws`, `/api/v1/auth/**`, `/api/v1/admin/**`, sohbet API'si (`/api/v1/sync`, konuşmalar); `Yanki:Cluster:Enabled` ise mesh portu | realtime süpürme ve drain, oturum bitişi yoklaması, oturum etkinliği yazıcısı; M2 teslim ve mesh işleri |
+| `worker` | — | dizin (AD) eşitlemesi ve `jobs` tüketimi, biten oturumların silinmesi, OIDC devir kodlarının temizliği |
+| `search`, `push-relay` | — | M3 ve M5'te gelir |
+
+Bir kurulumda en az bir `api` ve en az bir `worker` düğümü olmalıdır (ya da `all`); `worker`
+olmayan kurulumda AD eşitlemesi ve temizlik işleri hiç çalışmaz. Rol kararı açılışta bir kez verilir.
+
+Servis komut satırı yalnızca `--data-dir` içerir (MSI ve `Install-Yanki.ps1` `--role` geçmez); roller
+yapılandırma dosyasından (`Install-Yanki.ps1 -Roles` yazar) veya onu ezen `YANKI_Node__Roles` ortam
+değişkeninden gelir.
 
 Kimliği yalnızca dış bir sistem sabit ad bekliyorsa sabitleyin; sabitlenmiş kimlik aynı makinede
 ikinci bir süreç çalıştırmayı imkânsız kılar.
@@ -174,6 +190,71 @@ koruma yoktur, sır kullanan her işlem ayarı adlandıran bir yapılandırma ha
 Error gösterir. Düğüm her durumda açılır. Etki alanı önkoşulları ve şifresiz anahtar kuralı: `docs/identity.md` "Sırlar ve
 anahtar halkası".
 
+### `Yanki:Cluster` (mesh, M2)
+
+Çok düğümlü kurulumda `api` düğümleri birbirine ayrı bir portta gRPC ile bağlanır (`docs/protocol.md`
+"Mesh (M2)"). Tek düğümlü kurulum bu bölüme dokunmaz: `Enabled=false` iken mesh portu açılmaz,
+kimse aranmaz. Paylaşılan bir dosyada `Enabled=true` olsa da yalnız `api` rolündeki düğümler mesh'e
+katılır; ötekiler açılışta bunu bir Information satırıyla söyler.
+
+| Anahtar | Tür | Varsayılan | Açıklama |
+|---|---|---|---|
+| `Enabled` | bool | `false` | Mesh'e katılır. |
+| `ClusterId` | string | `yanki` | Kurulumun adı; farklı adlı iki düğüm bağlantıyı kapatır. Kimlik doğrulaması değildir. |
+| `MeshPort` | int | `9443` | Mesh'in Kestrel ucu. İstemci portlarından biri olamaz. |
+| `Certificate` | nesne | `DevCert` | Düğümün mesh'te sunduğu sertifika (`Source`, `StoreName`, `StoreLocation`, `Thumbprint`, `Subject`, `PfxPath`, `PfxPasswordEnvVar`; anlamları `Yanki:Server:Certificate` ile aynı). `Store` ya da `Pfx` olmalıdır. |
+| `AllowedPeerThumbprints` | string[] | `[]` | Kabul edilen peer sertifikalarının SHA-1 parmak izleri. |
+| `AllowedPeerSubjects` | string[] | `[]` | Kabul edilen peer sertifikalarının tam özneleri, örn. `CN=api-02.corp.example`. |
+| `CatchUpMarginMs` | int | `10000` | Yakalama payı (aşağıdaki kural). |
+| `MaxClockSkewMs` | int | `500` | Payı büyütmeden kabul edilen düğümler arası saat farkı. |
+| `HeartbeatIntervalMs`, `LinkTimeoutMs`, `NodeHeartbeatIntervalMs`, `NodeAliveWindowMs`, `PeerQueueCapacity`, `UnreachableCatchUpIntervalMs`, `ConnectTimeoutMs`, `ReconnectDelayMaxMs` | int | 2000, 6000, 5000, 15000, 16384, 5000, 5000, 5000 | Mesh'in zamanlamaları; anlamları `docs/cluster.md`'de. |
+
+**Karşılıklı TLS (K4).** Mesh portu yalnız HTTP/2 over TLS konuşur ve istemci sertifikası ister. İki
+yön de doğrular: dinleyen düğüm arayanın sertifikasını, arayan düğüm dinleyeninkini aynı kurallarla
+yargılar:
+
+- Sertifika geçerlilik süresi içindedir ve genişletilmiş anahtar kullanımı amacı adlandırır (arayan için
+  istemci kimlik doğrulaması `1.3.6.1.5.5.7.3.2`, dinleyen için sunucu kimlik doğrulaması
+  `1.3.6.1.5.5.7.3.1`); EKU'su olmayan sertifika reddedilir. Düğümün kendi sertifikası iki amacı da
+  taşımalıdır: ayrı bir şablon ya da düğüm hesaplarına otomatik dağıtılan "Computer" şablonu. Kurumun
+  "Web Server" şablonu genişletilmez; HTTPS sertifikası bu yüzden çoğunlukla mesh'e uymaz.
+- Parmak izi listesindeki sertifika sabitlenmiştir: güvenilen bir kök gerekmez (CA'sız laboratuvar),
+  yalnız güvenilmeyen ya da eksik zincir ve bilinemeyen iptal durumu hoş görülür; iptal edilmiş, imzası
+  bozuk ya da kullanım için geçersiz zincir yine reddedilir.
+- Özne listesi bir addır: yalnız hatasız doğrulanan bir zincirle (güvenilen kök, iptal durumu bilinen ve
+  temiz) birlikte sayılır. Ana bilgisayar adı denetlenmez; `cluster_nodes`'taki adres kimlik değildir.
+- Listeler yalnız yerel yapılandırmadan gelir, SQL'den hiçbir zaman. Reddedilen sertifika bir Warning
+  satırına neden ve parmak iziyle yazılır; sertifikanın kendisi loglanmaz.
+
+Mesh portu mesh hizmetinden başka hiçbir şey sunmaz (`/healthz` dahil 404), mesh hizmeti de istemci
+portunda yoktur (404). Karar bağlantının yerel portuna göre verilir, `Host` başlığına göre değil.
+Sertifika açılışta bir kez yüklenir; yenilenen sertifika servis yeniden başlatılınca geçerli olur.
+
+**Açılış doğrulaması.** Mesh düğümü şunlardan biri tutmazsa açılmaz (çıkış kodu 3; `yanki config
+validate` de aynısını söyler): izin listelerinden en az biri dolu; sertifika yükleniyor, özel anahtarı
+bu hesapla imza atabiliyor, şu an geçerli ve iki amaca uygun; `MeshPort` bir istemci portu değil;
+`CatchUpMarginMs` > `Yanki:Database:CommandTimeoutSeconds` + bağlantı dizesinin `Connect Timeout`'u
+(havuz beklemesi) + `MaxClockSkewMs`. Son kural `docs/protocol.md` "Mesh (M2)"deki payın gereğidir: bir
+kimliğin üretilmesiyle olayının yayınlanması arasındaki en uzun süre bu ikisinin toplamıdır.
+Varsayılanlarla 5 sn + 4 sn + 0,5 sn < 10 sn. `Connect Timeout=0` (sınırsız bekleme) mesh düğümünde
+reddedilir.
+
+**`doctor`.** `mesh`: düğüm mesh'e katılıyor mu, sertifika iki yöne uygun mu, port boş mu (servis
+çalışırken dolu olması beklenir), havuz ayarı. `mesh-peers`: `cluster_nodes`'ta canlı görünen her
+öteki `api` düğümünün mesh portuna bu düğümün sertifikasıyla bağlanır ve karşılıklı TLS'i tamamlar.
+`clock`: bu makinenin saatinin SQL Server saatinden farkı; mesh düğümünde `MaxClockSkewMs`'nin yarısını
+aşmak Warning, tamamını aşmak Error'dır (her biri SQL'e yarı pay içinde olan iki düğüm birbirine tam pay
+içindedir). Kurulumdan önce aynı denetimler `Test-YankiPrerequisites.ps1 -EnableMesh` ile yapılır.
+
+### `Yanki:Database` bağlantı havuzu (host varsayılanları)
+
+Bağlantı dizesinde yazılı olmayan iki anahtarı host doldurur; dizede yazılı olan her zaman kazanır:
+
+| Anahtar | Host varsayılanı | Neden |
+|---|---|---|
+| `Max Pool Size` | `400` (SqlClient'ınki 100) | Yeniden bağlanma dalgasında düğümün eşzamanlı SQL kullanıcıları: Hello sınırı (`Yanki:Realtime:HelloMaxConcurrent`, 256) + oynatma okuma sınırı (`ReplayMaxConcurrentReads`, 32) + gönderim, HTTP ve arka plan payı. Geçici değerdir; `m2-integration` yeniden bağlanma dalgası ölçümünden türetilen değerle değiştirir. Boşta bir bağlantı sunucuda bir oturum tutar, iş parçacığı tutmaz. |
+| `Connect Timeout` | yalnız mesh düğümünde `4` sn (SqlClient'ınki 15) | SqlClient'ta havuzdan bağlantı bekleme süresini de sınırlar; yakalama payı buna dayanır (yukarıdaki kural). Tek düğüm yakalama yapmaz, 15 sn kalır. |
+
 ---
 
 ## 5. `Yanki:Logging`
@@ -211,7 +292,8 @@ süreç bu yüzden başlamayı reddetmez.
 | `GET /openapi/v1.json` | Yalnızca Development. |
 
 Bir modülün hazır olma durumuna katılması için sağlık kontrolünü `ready` etiketiyle kaydetmesi
-yeterlidir.
+yeterlidir. Bu üç uç her rolde istemci portunda açıktır; modüllerin uçları rolüne göre açılır (§3
+"Roller").
 
 ---
 
@@ -260,28 +342,39 @@ Ortak `%ProgramData%\Yanki\appsettings.json` (üç makinede de aynı):
 {
   "Yanki": {
     "Database": {
-      "ConnectionString": "Server=yanki-ag.corp.local;Database=Yanki;Integrated Security=true;Encrypt=true;MultiSubnetFailover=true"
+      "ConnectionString": "Server=yanki-ag.corp.example;Database=Yanki;Integrated Security=true;Encrypt=true;MultiSubnetFailover=true"
     },
     "Server": {
       "Urls": [ "https://+:8443" ],
-      "PublicUrl": "https://yanki.corp.local",
+      "PublicUrl": "https://yanki.corp.example",
       "DrainSeconds": 45,
       "KnownProxies": [ "10.20.0.11", "10.20.0.12" ],
       "Certificate": {
         "Source": "Store",
         "StoreLocation": "LocalMachine",
         "StoreName": "My",
-        "Subject": "yanki.corp.local"
+        "Subject": "yanki.corp.example"
       }
+    },
+    "Cluster": {
+      "Enabled": true,
+      "Certificate": { "Source": "Store", "StoreLocation": "LocalMachine", "StoreName": "My" },
+      "AllowedPeerSubjects": [ "CN=api-01.corp.example", "CN=api-02.corp.example", "CN=api-03.corp.example" ]
     },
     "Logging": { "Directory": "D:\\Yanki\\logs", "RetainedFileCount": 60, "EventLog": true }
   }
 }
 ```
 
-Roller makine başına ayrılır (M2'ye kadar yalnızca bilgi amaçlıdır, bkz. §3). Ortak dosyayı
-değiştirmeden makine ortam değişkeniyle ezilebilir; servis komut satırında `--role` olmadığı için
-bu değer geçerli olur:
+Mesh sertifikası kurumsal CA'nın "Computer" şablonundan gelir; özne listesi zincirle birlikte sayıldığı
+için düğümler birbirini adıyla tanır. Her makinenin kendi mesh sertifikası makineye özgüdür: parmak izini
+o makinenin `appsettings.Local.json`'una (`Yanki:Cluster:Certificate:Thumbprint`) ya da
+`YANKI_Cluster__Certificate__Thumbprint` makine ortam değişkenine yazın; ortak dosyada ne parmak izi ne
+özne vardır. Güvenlik duvarında 9443 yalnız öteki düğümlere açılır
+(`Set-YankiFirewall.ps1 -EnableMesh -MeshRemoteAddress …`).
+
+Roller makine başına ayrılır (bkz. §3 "Roller"). Ortak dosyayı değiştirmeden makine ortam değişkeniyle
+ezilebilir; servis komut satırında `--role` olmadığı için bu değer geçerli olur:
 
 ```powershell
 # api-01, api-02, api-03
@@ -316,3 +409,7 @@ başarısızlık eşiği) belirgin biçimde büyük olmalıdır — yukarıdaki 
 | `No certificate with thumbprint … was found` | `yanki doctor` çıktısındaki `certificate` satırı; deponun konumu ve hesabın okuma izni. |
 | Log dosyası oluşmuyor | `yanki doctor` → `log-directory`. gMSA'nın dizine yazma izni olmalı. |
 | Yükseltmede bağlantı kopmaları | `DrainSeconds` yük dengeleyici çıkarma süresinden büyük mü; `/readyz` gerçekten yoklanıyor mu. |
+| `Yanki:Cluster:CatchUpMarginMs (…) must be larger than …` | Bağlantı dizesindeki `Connect Timeout` ya da `CommandTimeoutSeconds` payı aşıyor: dizeden `Connect Timeout`'u kaldırın (mesh düğümünde 4 sn olur) ya da payı büyütün. |
+| `The mesh certificate … must allow both TLS client and server authentication` | Mesh için HTTPS sertifikası verilmiş; "Computer" şablonundan ya da istemci kimlik doğrulamasını da içeren bir şablondan sertifika kullanın. |
+| `mesh-peers` satırında "TLS handshake failed" ya da "closed the connection" | Peer'in sertifikası bu düğümün listesinde değil ya da bu düğümünki peer'inkinde değil; özne eşleşmesinde zincir (kök, iptal listesi) doğrulanmıyor. Her iki düğümün Warning logundaki parmak izine bakın. |
+| Worker düğümünde `/ws` 404 | Beklenen davranış: istemci uçları yalnız `api` rolündedir. |

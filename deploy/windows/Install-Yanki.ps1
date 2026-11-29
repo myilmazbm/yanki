@@ -78,6 +78,33 @@
 .PARAMETER EnableHttp
     Also open TCP 8080 in the firewall.
 
+.PARAMETER EnableMesh
+    Join the node-to-node mesh of a multi-node deployment (Yanki:Cluster:Enabled). Only
+    nodes with the api role (or all) join; needs -MeshCertificateThumbprint and at least
+    one -MeshPeerThumbprints or -MeshPeerSubjects entry. Also opens the mesh port in the
+    firewall to -MeshRemoteAddress.
+
+.PARAMETER ClusterId
+    Deployment identifier every mesh node shares (Yanki:Cluster:ClusterId). Default yanki.
+
+.PARAMETER MeshPort
+    Mesh port (Yanki:Cluster:MeshPort). Default 9443.
+
+.PARAMETER MeshCertificateThumbprint
+    Thumbprint of this node's mesh certificate in LocalMachine\My. It must allow both TLS
+    client and server authentication (for example the auto-enrolled Computer template);
+    the HTTPS certificate of -CertificateThumbprint usually does not.
+
+.PARAMETER MeshPeerThumbprints
+    Thumbprints of the peer certificates this node accepts (pinning; works without a CA).
+
+.PARAMETER MeshPeerSubjects
+    Exact subjects of the peer certificates this node accepts, e.g. 'CN=node2.corp.example'.
+    Counts only with a chain that validates on this node.
+
+.PARAMETER MeshRemoteAddress
+    Addresses allowed through the firewall to the mesh port. Default LocalSubnet.
+
 .PARAMETER SkipFirewall
     Do not touch the firewall.
 
@@ -114,6 +141,14 @@
         -FileShare \\corp\dfs\yanki\files
 
 .EXAMPLE
+    .\Install-Yanki.ps1 -ServiceAccount 'CORP\yanki$' -Roles api `
+        -SqlConnectionString 'Server=sql-ag.corp.example;Database=Yanki;Integrated Security=true;Encrypt=true' `
+        -CertificateThumbprint 9A1B2C... -EnableMesh -MeshCertificateThumbprint 4D5E6F... `
+        -MeshPeerSubjects 'CN=api-02.corp.example', 'CN=api-03.corp.example' `
+        -MeshRemoteAddress 10.20.0.22, 10.20.0.23
+    One api node of a three-node deployment.
+
+.EXAMPLE
     .\Install-Yanki.ps1 -AclOnly -ServiceAccount 'CORP\yanki$'
     Apply the ACLs and the event log source after an MSI install.
 
@@ -129,6 +164,8 @@
     Justification = 'Read from the script scope by Write-YankiConfig.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'FileShare',
     Justification = 'Read from the script scope by Write-YankiConfig.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ClusterId',
+    Justification = 'Read from the script scope by Write-YankiConfig.')]
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [string] $InstallDir = (Join-Path $env:ProgramFiles 'Yanki'),
@@ -142,6 +179,13 @@ param(
     [string] $NodeId = $env:COMPUTERNAME.ToLowerInvariant(),
     [string] $FileShare = '',
     [switch] $EnableHttp,
+    [switch] $EnableMesh,
+    [ValidatePattern('^[A-Za-z0-9._-]{1,64}$')][string] $ClusterId = 'yanki',
+    [ValidateRange(1, 65535)][int] $MeshPort = 9443,
+    [string] $MeshCertificateThumbprint = '',
+    [string[]] $MeshPeerThumbprints = @(),
+    [string[]] $MeshPeerSubjects = @(),
+    [string[]] $MeshRemoteAddress = @('LocalSubnet'),
     [switch] $SkipFirewall,
     [switch] $SkipMigrate,
     [switch] $SkipDoctor,
@@ -306,6 +350,12 @@ function ConvertTo-JsonScalar {
     return $Value.Replace('\', '\\').Replace('"', '\"')
 }
 
+function ConvertTo-JsonArrayList {
+    <# Renders values as the comma separated items of a JSON array (empty for none). #>
+    param([AllowEmptyCollection()][string[]] $Values)
+    return (@($Values | Where-Object { $_ }) | ForEach-Object { '"' + (ConvertTo-JsonScalar $_) + '"' }) -join ', '
+}
+
 function Write-YankiConfig {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
@@ -327,6 +377,16 @@ function Write-YankiConfig {
     $rendered = $rendered.Replace('__ROLES__', (ConvertTo-JsonScalar ($Roles -join ',')))
     $rendered = $rendered.Replace('__DATA_DIR__', (ConvertTo-JsonScalar $DataDir))
     $rendered = $rendered.Replace('__NODE_ID__', (ConvertTo-JsonScalar $NodeId))
+
+    # Yanki:Cluster. Without -EnableMesh the section is rendered switched off; its certificate is then
+    # never read (DevCert is refused only when the mesh is on).
+    $rendered = $rendered.Replace('__CLUSTER_ENABLED__', $(if ($EnableMesh) { 'true' } else { 'false' }))
+    $rendered = $rendered.Replace('__CLUSTER_ID__', (ConvertTo-JsonScalar $ClusterId))
+    $rendered = $rendered.Replace('__MESH_PORT__', [string]$MeshPort)
+    $rendered = $rendered.Replace('__MESH_CERT_SOURCE__', $(if ($EnableMesh) { 'Store' } else { 'DevCert' }))
+    $rendered = $rendered.Replace('__MESH_CERT_THUMBPRINT__', (ConvertTo-JsonScalar $MeshCertificateThumbprint))
+    $rendered = $rendered.Replace('__MESH_PEER_THUMBPRINTS__', (ConvertTo-JsonArrayList $MeshPeerThumbprints))
+    $rendered = $rendered.Replace('__MESH_PEER_SUBJECTS__', (ConvertTo-JsonArrayList $MeshPeerSubjects))
     if ($FileShare) {
         $rendered = $rendered -replace '"ShareUnc":\s*""', ('"ShareUnc": "' + (ConvertTo-JsonScalar $FileShare) + '"')
     }
@@ -406,6 +466,26 @@ if ($Roles.Count -eq 0) { throw 'At least one role is required.' }
 if ($Roles -contains 'all' -and $Roles.Count -gt 1) {
     throw "Role 'all' cannot be combined with other roles."
 }
+# Thumbprints are hex: any separator splits them. A subject contains commas itself, so only ';' does.
+$MeshPeerThumbprints = @(Split-List -Value $MeshPeerThumbprints -Separators ',;' |
+    ForEach-Object { ($_ -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() })
+$MeshPeerSubjects = @(Split-List -Value $MeshPeerSubjects -Separators ';')
+$MeshCertificateThumbprint = ($MeshCertificateThumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+$MeshRemoteAddress = @(Split-List -Value $MeshRemoteAddress -Separators ',;')
+
+if ($EnableMesh) {
+    # The mesh joins api nodes only (Yanki:Cluster); the same checks yanki.exe makes at start, made
+    # before anything is written.
+    if (-not ($Roles -contains 'all' -or $Roles -contains 'api')) {
+        throw "-EnableMesh needs the api role (or all): only api nodes join the mesh. Roles: $($Roles -join ',')."
+    }
+    foreach ($url in $Urls) {
+        if ($url -match ':(\d+)/?$' -and [int]$Matches[1] -eq $MeshPort) {
+            throw "-MeshPort $MeshPort is also a client port (-Urls $url); the mesh needs a port of its own."
+        }
+    }
+}
+
 if ($ServiceAccount -ne 'LocalSystem' -and $ServiceAccount -notmatch '\\') {
     throw "ServiceAccount must be 'LocalSystem' or a domain account such as 'CORP\yanki$'."
 }
@@ -431,6 +511,17 @@ if ($renderConfig) {
             "http-only lab node; for a TLS-terminating load balancer set Urls, AllowInsecureHttp and " +
             "KnownProxies in appsettings.json by hand (docs/operations.md).")
     }
+    if ($EnableMesh) {
+        if ($MeshCertificateThumbprint.Length -ne 40) {
+            throw '-EnableMesh needs -MeshCertificateThumbprint (40 hex digits): a LocalMachine\My certificate for TLS client and server authentication.'
+        }
+        if ($MeshPeerThumbprints.Count -eq 0 -and $MeshPeerSubjects.Count -eq 0) {
+            throw '-EnableMesh needs -MeshPeerThumbprints or -MeshPeerSubjects: the peers this node accepts.'
+        }
+        foreach ($thumb in $MeshPeerThumbprints) {
+            if ($thumb.Length -ne 40) { throw "-MeshPeerThumbprints entry '$thumb' is not a 40-hex-digit SHA-1 thumbprint." }
+        }
+    }
 }
 
 Write-Host "Yanki install"
@@ -442,6 +533,9 @@ if ($renderConfig) {
     Write-Host "  Roles           $($Roles -join ',')"
     Write-Host "  Urls            $($Urls -join ';')"
     Write-Host "  NodeId          $NodeId"
+    if ($EnableMesh) {
+        Write-Host "  Mesh            port $MeshPort, cluster $ClusterId, $($MeshPeerThumbprints.Count) pinned peer(s), $($MeshPeerSubjects.Count) peer subject(s)"
+    }
 }
 Write-Host ''
 
@@ -526,7 +620,8 @@ else {
     Write-Host "config   kept existing $ConfigPath (re-render with -ConfigOnly or -Force)"
     # Captured first: inside the Where-Object script block $PSBoundParameters is its own.
     $bound = $PSBoundParameters
-    $notApplied = @('Urls', 'SqlConnectionString', 'CertificateThumbprint', 'Roles', 'NodeId', 'FileShare' |
+    $notApplied = @('Urls', 'SqlConnectionString', 'CertificateThumbprint', 'Roles', 'NodeId', 'FileShare',
+        'EnableMesh', 'ClusterId', 'MeshPort', 'MeshCertificateThumbprint', 'MeshPeerThumbprints', 'MeshPeerSubjects' |
         Where-Object { $bound.ContainsKey($_) })
     if ($notApplied.Count -gt 0) {
         Write-Warning ("Not applied, because the existing $ConfigPath was kept: " +
@@ -601,6 +696,11 @@ elseif (-not (Test-Path -LiteralPath $FirewallScript)) {
 else {
     $firewallArgs = @{}
     if ($EnableHttp) { $firewallArgs['EnableHttp'] = $true }
+    if ($EnableMesh) {
+        $firewallArgs['EnableMesh'] = $true
+        $firewallArgs['MeshPort'] = $MeshPort
+        $firewallArgs['MeshRemoteAddress'] = $MeshRemoteAddress
+    }
     if ($WhatIfPreference) { $firewallArgs['WhatIf'] = $true }
     & $FirewallScript @firewallArgs
     # The firewall step opens 8443 (and 8080 with -EnableHttp); it does not read -Urls.
