@@ -1,216 +1,360 @@
 using System.Globalization;
+using System.Net;
 
 namespace Yanki.WsLoad;
 
-/// <summary>Command line configuration for the realtime load generator.</summary>
-internal sealed class LoadOptions
+/// <summary>Limits a run is judged against; defaults are the targets of plan §1.3.</summary>
+internal sealed record Thresholds
 {
-    /// <summary>Placeholder replaced by the zero-based connection index inside <see cref="TokenTemplate"/>.</summary>
-    public const string IndexPlaceholder = "{i}";
+    public double FanoutP99Ms { get; init; } = 150;
 
-    public required Uri Url { get; init; }
+    public double AckP99Ms { get; init; } = 30;
 
-    public int Connections { get; init; } = 100;
+    public double HistoryP99Ms { get; init; } = 50;
 
-    /// <summary>New connections opened per second.</summary>
-    public int RampPerSecond { get; init; } = 100;
+    public double SyncP99Ms { get; init; } = 100;
 
-    public TimeSpan Duration { get; init; } = TimeSpan.FromSeconds(30);
+    public double ReconnectWelcomeMaxMs { get; init; } = 5_000;
 
-    /// <summary>Token, with <c>{i}</c> replaced by the connection index when present.</summary>
-    public string TokenTemplate { get; init; } = "dev:load-{i}";
+    public double ReconnectSyncMaxMs { get; init; } = 15_000;
 
-    /// <summary>Skip TLS certificate validation (self-signed on-prem certificates).</summary>
+    /// <summary>Generator saturation: scheduler lag p99 above this (ms) invalidates the run.</summary>
+    public double MaxSchedulerLagP99Ms { get; init; } = 5;
+
+    /// <summary>Generator saturation: average CPU above this share of the allotted cores invalidates the run.</summary>
+    public double MaxCpuPercent { get; init; } = 80;
+
+    /// <summary>Shortest steady state of a valid run.</summary>
+    public TimeSpan MinSteady { get; init; } = TimeSpan.FromMinutes(20);
+
+    /// <summary>Allowed deviation of an achieved rate from its target (fraction).</summary>
+    public double RateTolerance { get; init; } = 0.01;
+}
+
+/// <summary>Command line configuration of the load generator (docs/load-tools.md, "yanki-wsload").</summary>
+internal sealed record LoadOptions
+{
+    public required IReadOnlyList<Uri> Endpoints { get; init; }
+
+    public required Uri HttpBase { get; init; }
+
+    public int Users { get; init; } = 100;
+
+    public long UserOffset { get; init; }
+
+    public int RampPerSecond { get; init; } = 200;
+
+    public TimeSpan Warmup { get; init; } = TimeSpan.FromMinutes(2);
+
+    public TimeSpan Duration { get; init; } = TimeSpan.FromMinutes(20);
+
+    public TimeSpan Settle { get; init; } = TimeSpan.FromSeconds(10);
+
+    public string? FanoutChannel { get; init; }
+
+    public double FanoutRate { get; init; }
+
+    public int FanoutSenders { get; init; } = 50;
+
+    public double ChatRate { get; init; }
+
+    /// <summary>Per client, how many of its most recently active DMs and groups the chat stream sends in.</summary>
+    public int ChatTargets { get; init; } = 10;
+
+    public TimeSpan? ReconnectAt { get; init; }
+
+    public double ReconnectFraction { get; init; } = 1.0 / 3;
+
+    public double HttpRate { get; init; }
+
+    /// <summary>Share of history requests in the HTTP stream; the rest are <c>/sync</c>.</summary>
+    public double HttpHistoryShare { get; init; } = 0.5;
+
+    /// <summary>Share of history requests with a <c>beforeSeq</c> cursor; the rest read the last page.</summary>
+    public double HttpBeforeShare { get; init; } = 0.5;
+
+    /// <summary>Every history request goes to a conversation no earlier request touched (cold cache, §6).</summary>
+    public bool HttpDistinct { get; init; }
+
+    public int HttpConnections { get; init; } = 256;
+
+    public IReadOnlyList<IPAddress> SourceAddresses { get; init; } = [];
+
+    public int? AllottedCores { get; init; }
+
+    public string? ReportPath { get; init; }
+
+    public string? LedgerPath { get; init; }
+
     public bool Insecure { get; init; }
 
-    /// <summary>How often each connection sends an application <c>Ping</c>.</summary>
-    public TimeSpan PingInterval { get; init; } = TimeSpan.FromSeconds(1);
+    public string RunId { get; init; } = Yanki.Core.Ids.UuidV7.Shared.Next().ToString("N")[..12];
 
-    /// <summary>Optional server process id; its working set is sampled for a per-connection figure.</summary>
-    public int? TargetPid { get; init; }
+    public bool AllowResync { get; init; }
 
-    public string TokenFor(int index) =>
-        TokenTemplate.Contains(IndexPlaceholder, StringComparison.Ordinal)
-            ? TokenTemplate.Replace(IndexPlaceholder, index.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-            : TokenTemplate;
+    public Thresholds Thresholds { get; init; } = new();
 
-    public bool SharesOneUser => !TokenTemplate.Contains(IndexPlaceholder, StringComparison.Ordinal);
+    public bool HasFanout => FanoutRate > 0 && FanoutChannel is not null;
+
+    public bool HasChat => ChatRate > 0;
+
+    public bool HasHttp => HttpRate > 0;
+
+    public bool HasWave => ReconnectAt is not null;
 
     public const string Usage = """
-        yanki-wsload - Yanki realtime WebSocket load generator (v0)
+        yanki-wsload - Yanki realtime load generator v1 (docs/load-tools.md)
 
-        Usage:
-          yanki-wsload --url wss://host/ws [options]
+        Usage: yanki-wsload --endpoints ws://host:port/ws[,ws://...] [options]
+        Sessions come from yanki-seed: set YANKILOAD_RUN_SECRET to the seed's run secret.
 
-        Options:
-          --url <uri>            Realtime endpoint, ws:// or wss://            (required)
-          --connections <n>      Connections to open                          (default 100)
-          --ramp <n>/s           Connections opened per second                 (default 100/s)
-          --duration <t>         How long to hold the connections, e.g. 30s    (default 30s)
-          --token <template>     Session token; '{i}' becomes the connection
-                                 index, which spreads the load over separate
-                                 users so MaxConnectionsPerUser does not evict
-                                 them                                          (default dev:load-{i})
-          --ping-interval <t>    Application Ping period                       (default 1s)
-          --insecure             Do not validate the server TLS certificate
-          --target-pid <pid>     Also sample this process' working set, to get
-                                 a memory-per-connection figure for the server
-          --help                 Show this help
+        Connections
+          --endpoints <url>[,<url>]   WebSocket endpoint list (first attempt random, reconnects go to the next)
+          --http <url>                HTTP base (default: the first endpoint's origin)
+          --users <n> (100)           Virtual clients = seeded users --user-offset .. +n-1, one connection each
+          --user-offset <n> (0)
+          --ramp <n>/s (200)
+          --source-addresses <a>[,<a>] or <a>-<b>   Loopback source addresses (127.0.0.x) for >16k local sockets
+          --http-connections <n> (256)
 
-        Durations accept ms, s or m suffixes (500ms, 30s, 2m); a bare number means seconds.
+        Timeline
+          --warmup <t> (2m)   after all clients are connected and synced and the traffic started
+          --duration <t> (20m) steady state; every number comes from it
+          --settle <t> (10s)  after the traffic stops, before the ledger is taken
+
+        Traffic (open loop; any combination; none = hold idle connections)
+          --fanout-channel <title> --fanout-rate <msg/s> [--fanout-senders <n> (50)]
+          --chat-rate <msg/s> [--chat-targets <n> (10)]       DMs and groups of the clients
+          --http-rate <req/s> [--http-history-share <x> (0.5)] [--http-before-share <x> (0.5)] [--http-distinct]
+          --reconnect-at <t> [--reconnect-fraction <x> (0.333)]  abort that share of connections at steady + t
+
+        Judgement (defaults: plan §1.3)
+          --fanout-p99-ms 150  --ack-p99-ms 30  --history-p99-ms 50  --sync-p99-ms 100
+          --reconnect-max-ms 5000  --reconnect-sync-max-ms 15000  --max-sched-lag-ms 5  --max-cpu-percent 80
+          --min-steady <t> (20m)  --rate-tolerance <x> (0.01)  --allow-resync  --cores <n> (process affinity)
+
+        Output
+          --report <file.json>  --ledger <file.json> (for 'yanki-seed audit')  --run-id <id>  --insecure
+
+        Exit codes: 0 valid and every check passed, 1 a check failed, 3 the run is invalid, 2 usage, 130 interrupted.
+        Durations accept ms, s, m or h suffixes.
         """;
 
-    /// <summary>Parses the command line. Returns null and prints the reason when the input is invalid.</summary>
+    /// <summary>Parses the command line; null and the reason on <paramref name="error"/> when it is invalid.</summary>
     public static LoadOptions? Parse(string[] args, TextWriter error)
     {
-        Uri? url = null;
-        int connections = 100;
-        int ramp = 100;
-        TimeSpan duration = TimeSpan.FromSeconds(30);
-        TimeSpan pingInterval = TimeSpan.FromSeconds(1);
-        string token = "dev:load-{i}";
-        bool insecure = false;
-        int? targetPid = null;
-
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        var flags = new HashSet<string>(StringComparer.Ordinal);
+        string[] flagNames = ["--insecure", "--http-distinct", "--allow-resync"];
         for (int i = 0; i < args.Length; i++)
         {
-            string argument = args[i];
-            switch (argument)
+            string name = args[i];
+            if (flagNames.Contains(name))
             {
-                case "--insecure":
-                    insecure = true;
-                    continue;
-                case "--help" or "-h" or "-?":
-                    return null;
+                flags.Add(name);
+                continue;
             }
 
-            if (i + 1 >= args.Length)
+            if (!name.StartsWith("--", StringComparison.Ordinal) || i + 1 >= args.Length)
             {
-                error.WriteLine($"Missing value for {argument}.");
+                error.WriteLine($"Unexpected or incomplete argument '{name}'.");
                 return null;
             }
 
-            string value = args[++i];
-            switch (argument)
+            values[name] = args[++i];
+        }
+
+        try
+        {
+            return Build(values, flags, error);
+        }
+        catch (FormatException ex)
+        {
+            error.WriteLine(ex.Message);
+            return null;
+        }
+    }
+
+    private static LoadOptions? Build(Dictionary<string, string> v, HashSet<string> flags, TextWriter error)
+    {
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        string? Get(string name)
+        {
+            used.Add(name);
+            return v.TryGetValue(name, out string? value) ? value : null;
+        }
+
+        double Number(string name, double fallback) => Get(name) is { } text
+            ? double.TryParse(text.TrimEnd('/', 's'), NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && value >= 0
+                ? value
+                : throw new FormatException($"{name} must be a non-negative number, got '{text}'.")
+            : fallback;
+
+        TimeSpan Duration(string name, TimeSpan fallback) => Get(name) is { } text
+            ? TryParseDuration(text, out TimeSpan value) ? value : throw new FormatException($"{name} must look like 30s or 20m, got '{text}'.")
+            : fallback;
+
+        string? endpointList = Get("--endpoints") ?? Get("--url");
+        if (endpointList is null)
+        {
+            error.WriteLine("--endpoints is required.");
+            return null;
+        }
+
+        var endpoints = new List<Uri>();
+        foreach (string part in endpointList.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!Uri.TryCreate(part, UriKind.Absolute, out Uri? uri) || uri.Scheme is not ("ws" or "wss"))
             {
-                case "--url":
-                    if (!Uri.TryCreate(value, UriKind.Absolute, out url))
-                    {
-                        error.WriteLine($"'{value}' is not an absolute URL.");
-                        return null;
-                    }
+                error.WriteLine($"'{part}' is not a ws:// or wss:// URL.");
+                return null;
+            }
 
-                    break;
+            endpoints.Add(uri);
+        }
 
-                case "--connections":
-                    if (!TryParseCount(value, out connections))
-                    {
-                        error.WriteLine($"--connections must be a positive integer, got '{value}'.");
-                        return null;
-                    }
+        Uri httpBase;
+        if (Get("--http") is { } http)
+        {
+            if (!Uri.TryCreate(http.EndsWith('/') ? http : http + "/", UriKind.Absolute, out Uri? parsed) || parsed.Scheme is not ("http" or "https"))
+            {
+                error.WriteLine($"--http must be an http(s) URL, got '{http}'.");
+                return null;
+            }
 
-                    break;
+            httpBase = parsed;
+        }
+        else
+        {
+            var builder = new UriBuilder(endpoints[0]) { Scheme = endpoints[0].Scheme == "wss" ? "https" : "http", Path = "/", Query = string.Empty };
+            httpBase = builder.Uri;
+        }
 
-                case "--ramp":
-                    if (!TryParseCount(value.EndsWith("/s", StringComparison.Ordinal) ? value[..^2] : value, out ramp))
-                    {
-                        error.WriteLine($"--ramp must look like 100/s, got '{value}'.");
-                        return null;
-                    }
+        var thresholds = new Thresholds
+        {
+            FanoutP99Ms = Number("--fanout-p99-ms", 150),
+            AckP99Ms = Number("--ack-p99-ms", 30),
+            HistoryP99Ms = Number("--history-p99-ms", 50),
+            SyncP99Ms = Number("--sync-p99-ms", 100),
+            ReconnectWelcomeMaxMs = Number("--reconnect-max-ms", 5_000),
+            ReconnectSyncMaxMs = Number("--reconnect-sync-max-ms", 15_000),
+            MaxSchedulerLagP99Ms = Number("--max-sched-lag-ms", 5),
+            MaxCpuPercent = Number("--max-cpu-percent", 80),
+            MinSteady = Duration("--min-steady", TimeSpan.FromMinutes(20)),
+            RateTolerance = Number("--rate-tolerance", 0.01),
+        };
 
-                    break;
+        var options = new LoadOptions
+        {
+            Endpoints = endpoints,
+            HttpBase = httpBase,
+            Users = (int)Number("--users", 100),
+            UserOffset = (long)Number("--user-offset", 0),
+            RampPerSecond = Math.Max(1, (int)Number("--ramp", 200)),
+            Warmup = Duration("--warmup", TimeSpan.FromMinutes(2)),
+            Duration = Duration("--duration", TimeSpan.FromMinutes(20)),
+            Settle = Duration("--settle", TimeSpan.FromSeconds(10)),
+            FanoutChannel = Get("--fanout-channel"),
+            FanoutRate = Number("--fanout-rate", 0),
+            FanoutSenders = Math.Max(1, (int)Number("--fanout-senders", 50)),
+            ChatRate = Number("--chat-rate", 0),
+            ChatTargets = Math.Max(1, (int)Number("--chat-targets", 10)),
+            ReconnectAt = Get("--reconnect-at") is null ? null : Duration("--reconnect-at", TimeSpan.Zero),
+            ReconnectFraction = Math.Clamp(Number("--reconnect-fraction", 1.0 / 3), 0, 1),
+            HttpRate = Number("--http-rate", 0),
+            HttpHistoryShare = Math.Clamp(Number("--http-history-share", 0.5), 0, 1),
+            HttpBeforeShare = Math.Clamp(Number("--http-before-share", 0.5), 0, 1),
+            HttpDistinct = flags.Contains("--http-distinct"),
+            HttpConnections = Math.Max(1, (int)Number("--http-connections", 256)),
+            SourceAddresses = ParseSources(Get("--source-addresses")),
+            AllottedCores = Get("--cores") is null ? null : Math.Max(1, (int)Number("--cores", 1)),
+            ReportPath = Get("--report"),
+            LedgerPath = Get("--ledger"),
+            Insecure = flags.Contains("--insecure"),
+            AllowResync = flags.Contains("--allow-resync"),
+            Thresholds = thresholds,
+        };
+        if (Get("--run-id") is { } runId)
+        {
+            if (runId.Length is 0 or > 32 || !runId.All(char.IsAsciiLetterOrDigit))
+            {
+                error.WriteLine("--run-id must be 1-32 ASCII letters or digits.");
+                return null;
+            }
 
-                case "--duration":
-                    if (!TryParseDuration(value, out duration))
-                    {
-                        error.WriteLine($"--duration must look like 30s, got '{value}'.");
-                        return null;
-                    }
+            options = options with { RunId = runId };
+        }
 
-                    break;
+        if (options.FanoutRate > 0 && options.FanoutChannel is null)
+        {
+            error.WriteLine("--fanout-rate needs --fanout-channel <title>.");
+            return null;
+        }
 
-                case "--ping-interval":
-                    if (!TryParseDuration(value, out pingInterval))
-                    {
-                        error.WriteLine($"--ping-interval must look like 1s, got '{value}'.");
-                        return null;
-                    }
+        if (options.Users < 1 && (options.HasFanout || options.HasChat || options.HasWave || options.HasHttp))
+        {
+            error.WriteLine("--users must be at least 1 when traffic is configured.");
+            return null;
+        }
 
-                    break;
+        List<string> unknown = [.. v.Keys.Where(key => !used.Contains(key))];
+        if (unknown.Count > 0)
+        {
+            error.WriteLine($"Unknown option(s): {string.Join(", ", unknown)}.");
+            return null;
+        }
 
-                case "--token":
-                    token = value;
-                    break;
+        return options;
+    }
 
-                case "--target-pid":
-                    if (!int.TryParse(value, CultureInfo.InvariantCulture, out int pid))
-                    {
-                        error.WriteLine($"--target-pid must be an integer, got '{value}'.");
-                        return null;
-                    }
+    internal static IReadOnlyList<IPAddress> ParseSources(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return [];
+        }
 
-                    targetPid = pid;
-                    break;
-
-                default:
-                    error.WriteLine($"Unknown option '{argument}'.");
-                    return null;
+        var list = new List<IPAddress>();
+        foreach (string part in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string[] range = part.Split('-');
+            if (range.Length == 2 && IPAddress.TryParse(range[0], out IPAddress? first) && IPAddress.TryParse(range[1], out IPAddress? last)
+                && first.GetAddressBytes() is { Length: 4 } a && last.GetAddressBytes() is { Length: 4 } b && a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] <= b[3])
+            {
+                for (int x = a[3]; x <= b[3]; x++)
+                {
+                    list.Add(new IPAddress(new[] { a[0], a[1], a[2], (byte)x }));
+                }
+            }
+            else if (IPAddress.TryParse(part, out IPAddress? single))
+            {
+                list.Add(single);
+            }
+            else
+            {
+                throw new FormatException($"--source-addresses: '{part}' is neither an address nor a range a.b.c.x-a.b.c.y.");
             }
         }
 
-        if (url is null)
-        {
-            error.WriteLine("--url is required.");
-            return null;
-        }
-
-        if (url.Scheme is not ("ws" or "wss" or "http" or "https"))
-        {
-            error.WriteLine($"--url must use ws, wss, http or https, got '{url.Scheme}'.");
-            return null;
-        }
-
-        // ClientWebSocket only accepts the ws/wss schemes; http(s) is accepted for convenience.
-        url = url.Scheme switch
-        {
-            "http" => new UriBuilder(url) { Scheme = "ws", Port = url.Port }.Uri,
-            "https" => new UriBuilder(url) { Scheme = "wss", Port = url.Port }.Uri,
-            _ => url,
-        };
-
-        return new LoadOptions
-        {
-            Url = url,
-            Connections = connections,
-            RampPerSecond = ramp,
-            Duration = duration,
-            PingInterval = pingInterval,
-            TokenTemplate = token,
-            Insecure = insecure,
-            TargetPid = targetPid,
-        };
+        return list;
     }
-
-    private static bool TryParseCount(string value, out int result) =>
-        int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out result) && result > 0;
 
     internal static bool TryParseDuration(string value, out TimeSpan result)
     {
         result = default;
-        (string suffix, double factor)[] units = [("ms", 1), ("s", 1_000), ("m", 60_000)];
-
+        (string suffix, double factor)[] units = [("ms", 1), ("s", 1_000), ("m", 60_000), ("h", 3_600_000)];
         foreach ((string suffix, double factor) in units)
         {
             if (value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
                 && double.TryParse(value[..^suffix.Length], NumberStyles.Float, CultureInfo.InvariantCulture, out double scaled)
-                && scaled > 0)
+                && scaled >= 0)
             {
                 result = TimeSpan.FromMilliseconds(scaled * factor);
                 return true;
             }
         }
 
-        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) && seconds > 0)
+        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) && seconds >= 0)
         {
             result = TimeSpan.FromSeconds(seconds);
             return true;

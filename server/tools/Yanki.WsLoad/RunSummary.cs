@@ -1,0 +1,302 @@
+using System.Diagnostics;
+
+namespace Yanki.WsLoad;
+
+/// <summary>A latency distribution in milliseconds (NaN when empty).</summary>
+internal sealed record Dist(long Count, double P50, double P99, double P999, double Max)
+{
+    public static readonly Dist Empty = new(0, double.NaN, double.NaN, double.NaN, double.NaN);
+
+    public static Dist Of(Histogram histogram) =>
+        new(histogram.Count, histogram.PercentileMs(50), histogram.PercentileMs(99), histogram.PercentileMs(99.9), histogram.MaxMs);
+}
+
+/// <summary>One send stream's numbers over the steady state.</summary>
+internal sealed record StreamSummary
+{
+    public required string Name { get; init; }
+
+    public double TargetRate { get; init; }
+
+    public double AchievedRate { get; init; }
+
+    public long Scheduled { get; init; }
+
+    public long Sent { get; init; }
+
+    public long Acked { get; init; }
+
+    public long RateLimited { get; init; }
+
+    public long Errors { get; init; }
+
+    public long Timeouts { get; init; }
+
+    public long SkippedDisconnected { get; init; }
+
+    public Dist Ack { get; init; } = Dist.Empty;
+
+    public Dist LiveDelivery { get; init; } = Dist.Empty;
+
+    public Dist SlowestRecipient { get; init; } = Dist.Empty;
+}
+
+/// <summary>
+/// Every number of a run, taken once at its end: what the report writes and what <see cref="LoadReport.Evaluate"/>
+/// judges. Plain values only, so the judgement is testable without a run.
+/// </summary>
+internal sealed record RunSummary
+{
+    public string RunId { get; init; } = string.Empty;
+
+    public DateTime StartedUtc { get; init; }
+
+    public DateTime TrafficStartUtc { get; init; }
+
+    public double SteadySeconds { get; init; }
+
+    public int Users { get; init; }
+
+    public int EverWelcomed { get; init; }
+
+    public int Synced { get; init; }
+
+    public int ConnectionsMinSteady { get; init; }
+
+    public int ConnectionsMaxSteady { get; init; }
+
+    public double ConnectionsAvgSteady { get; init; }
+
+    public long ConnectFailures { get; init; }
+
+    public long HelloFailures { get; init; }
+
+    public long AuthFailures { get; init; }
+
+    public long Evicted { get; init; }
+
+    public long UncontrolledCloses { get; init; }
+
+    public long ServerReconnects { get; init; }
+
+    public long PortExhaustionErrors { get; init; }
+
+    public Dist SchedulerLag { get; init; } = Dist.Empty;
+
+    public double CpuPercentOfAllotted { get; init; }
+
+    public int AllottedCores { get; init; }
+
+    public bool HighResolutionTimer { get; init; }
+
+    public StreamSummary? Fanout { get; init; }
+
+    public StreamSummary? Chat { get; init; }
+
+    public long[] FirstArrivals { get; init; } = new long[DeliveryPaths.Count];
+
+    public long[] Duplicates { get; init; } = new long[DeliveryPaths.Count];
+
+    public Dist[] DeliveryByPath { get; init; } = [.. Enumerable.Repeat(Dist.Empty, DeliveryPaths.Count)];
+
+    public long IdMismatches { get; init; }
+
+    public long ResyncFull { get; init; }
+
+    public long ResyncScoped { get; init; }
+
+    public long ResyncConversations { get; init; }
+
+    public long WsRateLimited { get; init; }
+
+    public long HttpRateLimited { get; init; }
+
+    public IReadOnlyDictionary<string, long> ErrorCodes { get; init; } = new Dictionary<string, long>();
+
+    public long HttpFillRequests { get; init; }
+
+    public long HttpFillErrors { get; init; }
+
+    public long HttpFillTruncated { get; init; }
+
+    public Dist InitialSync { get; init; } = Dist.Empty;
+
+    public bool HasHttp { get; init; }
+
+    public double HttpTargetRate { get; init; }
+
+    public double HttpAchievedRate { get; init; }
+
+    public long HttpScheduled { get; init; }
+
+    public long HttpOk { get; init; }
+
+    public long HttpErrors { get; init; }
+
+    public IReadOnlyDictionary<int, long> HttpStatuses { get; init; } = new Dictionary<int, long>();
+
+    public Dist HttpHistory { get; init; } = Dist.Empty;
+
+    public Dist HttpSync { get; init; } = Dist.Empty;
+
+    public Dist HttpSyncTopDecile { get; init; } = Dist.Empty;
+
+    public int HttpSyncTopDecileFrom { get; init; }
+
+    public bool HasWave { get; init; }
+
+    public long ReconnectEvents { get; init; }
+
+    public long ReconnectPendingAtEnd { get; init; }
+
+    public Dist ReconnectWelcome { get; init; } = Dist.Empty;
+
+    public Dist ReconnectReplay { get; init; } = Dist.Empty;
+
+    public Dist ReconnectSync { get; init; } = Dist.Empty;
+
+    public Transport? Ports { get; init; }
+
+    public static RunSummary From(
+        LoadOptions options,
+        RunMetrics metrics,
+        Transport transport,
+        IReadOnlyList<VirtualClient> clients,
+        ConnectionSampler connections,
+        double cpuPercent,
+        int cores,
+        bool highResolution,
+        Guid fanoutConversation)
+    {
+        double steady = Math.Max(0, (metrics.SteadyEnd - metrics.SteadyStart) / (double)Stopwatch.Frequency);
+        (Dist topDecile, int topFrom) = TopDecile(metrics, clients);
+        return new RunSummary
+        {
+            RunId = metrics.RunId,
+            StartedUtc = metrics.StartedUtc,
+            TrafficStartUtc = metrics.TrafficStartUtc,
+            SteadySeconds = steady,
+            Users = clients.Count,
+            EverWelcomed = clients.Count(c => c.EverWelcomed),
+            Synced = clients.Count(c => c.Synced),
+            ConnectionsMinSteady = connections.Samples == 0 ? 0 : connections.Min,
+            ConnectionsMaxSteady = connections.Max,
+            ConnectionsAvgSteady = connections.Average,
+            ConnectFailures = Interlocked.Read(ref metrics.ConnectFailures),
+            HelloFailures = Interlocked.Read(ref metrics.HelloFailures),
+            AuthFailures = Interlocked.Read(ref metrics.AuthFailures),
+            Evicted = Interlocked.Read(ref metrics.Evicted),
+            UncontrolledCloses = Interlocked.Read(ref metrics.UncontrolledCloses),
+            ServerReconnects = Interlocked.Read(ref metrics.ServerReconnects),
+            PortExhaustionErrors = transport.PortExhaustionErrors,
+            SchedulerLag = Dist.Of(metrics.SchedulerLag),
+            CpuPercentOfAllotted = cpuPercent,
+            AllottedCores = cores,
+            HighResolutionTimer = highResolution,
+            Fanout = options.HasFanout ? Stream(metrics, StreamKind.Fanout, "fanout", options.FanoutRate, steady, metrics.Registry.Where(p => p.Key.Conversation == fanoutConversation).Select(p => p.Value), isFanout: true) : null,
+            Chat = options.HasChat ? Stream(metrics, StreamKind.Chat, "chat", options.ChatRate, steady, [], isFanout: false) : null,
+            FirstArrivals = [.. metrics.FirstArrivals],
+            Duplicates = [.. metrics.Duplicates],
+            DeliveryByPath = [.. metrics.DeliveryByPath.Select(Dist.Of)],
+            IdMismatches = Interlocked.Read(ref metrics.IdMismatches),
+            ResyncFull = Interlocked.Read(ref metrics.ResyncFull),
+            ResyncScoped = Interlocked.Read(ref metrics.ResyncScoped),
+            ResyncConversations = Interlocked.Read(ref metrics.ResyncConversations),
+            WsRateLimited = Interlocked.Read(ref metrics.WsRateLimited),
+            HttpRateLimited = Interlocked.Read(ref metrics.HttpRateLimited),
+            ErrorCodes = new Dictionary<string, long>(metrics.ErrorCodes),
+            HttpFillRequests = Interlocked.Read(ref metrics.HttpFillRequests),
+            HttpFillErrors = Interlocked.Read(ref metrics.HttpFillErrors),
+            HttpFillTruncated = Interlocked.Read(ref metrics.HttpFillTruncated),
+            InitialSync = Dist.Of(metrics.InitialSync),
+            HasHttp = options.HasHttp,
+            HttpTargetRate = options.HttpRate,
+            HttpAchievedRate = steady > 0 ? Interlocked.Read(ref metrics.HttpOk) / steady : 0,
+            HttpScheduled = Interlocked.Read(ref metrics.HttpScheduled),
+            HttpOk = Interlocked.Read(ref metrics.HttpOk),
+            HttpErrors = Interlocked.Read(ref metrics.HttpErrors),
+            HttpStatuses = new Dictionary<int, long>(metrics.HttpStatuses),
+            HttpHistory = Dist.Of(metrics.HttpHistory),
+            HttpSync = Dist.Of(metrics.HttpSync),
+            HttpSyncTopDecile = topDecile,
+            HttpSyncTopDecileFrom = topFrom,
+            HasWave = options.HasWave,
+            ReconnectEvents = Interlocked.Read(ref metrics.ReconnectEvents),
+            ReconnectPendingAtEnd = clients.Count(c => c.ReconnectPending),
+            ReconnectWelcome = Dist.Of(metrics.ReconnectWelcome),
+            ReconnectReplay = Dist.Of(metrics.ReconnectReplay),
+            ReconnectSync = Dist.Of(metrics.ReconnectSync),
+            Ports = transport,
+        };
+    }
+
+    private static StreamSummary Stream(
+        RunMetrics metrics,
+        StreamKind kind,
+        string name,
+        double target,
+        double steadySeconds,
+        IEnumerable<MessageRecord> records,
+        bool isFanout)
+    {
+        StreamMetrics s = metrics.Streams[(int)kind];
+        var slowest = new Histogram();
+        if (isFanout)
+        {
+            // Per message, the slowest live recipient: fan-out is only as fast as its last recipient.
+            foreach (MessageRecord record in records)
+            {
+                if (record.Steady && record.MaxLiveLatency >= 0)
+                {
+                    slowest.RecordTicks(record.MaxLiveLatency);
+                }
+            }
+        }
+
+        long acked = Interlocked.Read(ref s.Acked);
+        return new StreamSummary
+        {
+            Name = name,
+            TargetRate = target,
+            AchievedRate = steadySeconds > 0 ? acked / steadySeconds : 0,
+            Scheduled = Interlocked.Read(ref s.Scheduled),
+            Sent = Interlocked.Read(ref s.Sent),
+            Acked = acked,
+            RateLimited = Interlocked.Read(ref s.RateLimited),
+            Errors = Interlocked.Read(ref s.Errors),
+            Timeouts = Interlocked.Read(ref s.Timeouts),
+            SkippedDisconnected = Interlocked.Read(ref s.SkippedDisconnected),
+            Ack = Dist.Of(s.AckLatency),
+            LiveDelivery = Dist.Of(s.LiveDelivery),
+            SlowestRecipient = isFanout ? Dist.Of(slowest) : Dist.Empty,
+        };
+    }
+
+    /// <summary><c>/sync</c> latency of the users whose membership count is in the top decile (plan §1.3 item 5).</summary>
+    private static (Dist, int) TopDecile(RunMetrics metrics, IReadOnlyList<VirtualClient> clients)
+    {
+        (long Ticks, int Memberships)[] samples = [.. metrics.SyncSamples];
+        if (samples.Length == 0)
+        {
+            return (Dist.Empty, 0);
+        }
+
+        int[] counts = [.. clients.Where(c => c.Synced).Select(c => c.Memberships).Order()];
+        if (counts.Length == 0)
+        {
+            return (Dist.Empty, 0);
+        }
+
+        int from = counts[(int)((counts.Length - 1) * 0.9)];
+        var histogram = new Histogram();
+        foreach ((long ticks, int memberships) in samples)
+        {
+            if (memberships >= from)
+            {
+                histogram.RecordTicks(ticks);
+            }
+        }
+
+        return (Dist.Of(histogram), from);
+    }
+}
