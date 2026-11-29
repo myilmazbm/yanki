@@ -26,6 +26,8 @@ public sealed class ClusterHostingValidationTests
 
         var mesh = new SqlConnectionStringBuilder(SqlConnectionPoolDefaults.Apply(Configured, meshNode: true));
         Assert.Equal(SqlConnectionPoolDefaults.MeshConnectTimeoutSeconds, mesh.ConnectTimeout);
+        Assert.Equal(0, mesh.ConnectRetryCount);
+        Assert.Equal(1, single.ConnectRetryCount);
 
         var explicitValues = new SqlConnectionStringBuilder(
             SqlConnectionPoolDefaults.Apply(Configured + ";Max Pool Size=100;Connection Timeout=15", meshNode: true));
@@ -40,13 +42,19 @@ public sealed class ClusterHostingValidationTests
         Assert.True(Validate(new ClusterOptions(), SqlConnectionPoolDefaults.Apply(Configured, meshNode: true)).Succeeded);
 
         // SqlClient's own 15 s pool wait does not fit the default margin...
-        var failed = Validate(new ClusterOptions(), Configured + ";Connect Timeout=15");
+        string slowPool = SqlConnectionPoolDefaults.Apply(Configured + ";Connect Timeout=15", meshNode: true);
+        var failed = Validate(new ClusterOptions(), slowPool);
         Assert.True(failed.Failed);
         Assert.Contains("CatchUpMarginMs", failed.FailureMessage, StringComparison.Ordinal);
 
         // ...an unbounded one never does, and a margin raised above it does.
         Assert.True(Validate(new ClusterOptions { CatchUpMarginMs = 60_000 }, Configured + ";Connect Timeout=0").Failed);
-        Assert.True(Validate(new ClusterOptions { CatchUpMarginMs = 21_000 }, Configured + ";Connect Timeout=15").Succeeded);
+        Assert.True(Validate(new ClusterOptions { CatchUpMarginMs = 21_000 }, slowPool).Succeeded);
+
+        // Connect retries the operator sets join the window: 5 + 4 + 2 x (3 + 4) = 23 s, plus 0.5 s skew.
+        string retrying = SqlConnectionPoolDefaults.Apply(Configured + ";Connect Retry Count=2;Connect Retry Interval=3", meshNode: true);
+        Assert.True(Validate(new ClusterOptions { CatchUpMarginMs = 23_500 }, retrying).Failed);
+        Assert.True(Validate(new ClusterOptions { CatchUpMarginMs = 23_501 }, retrying).Succeeded);
 
         // The mesh port must not be a client port.
         Assert.True(Validate(new ClusterOptions { MeshPort = 8443 }, SqlConnectionPoolDefaults.Apply(Configured, meshNode: true)).Failed);

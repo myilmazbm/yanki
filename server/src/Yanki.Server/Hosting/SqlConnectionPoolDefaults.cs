@@ -15,11 +15,17 @@ namespace Yanki.Server.Hosting;
 /// (<c>ReplayMaxConcurrentReads</c>, 32) plus room for sends, HTTP and background work. It is a provisional
 /// value: m2-integration replaces it with one derived from the reconnect-wave measurement of
 /// m2-hub-inbound. An idle pooled connection costs the server a session, not a worker.</para>
-/// <para><c>Connect Timeout</c> = <see cref="MeshConnectTimeoutSeconds"/> on a mesh node only. In SqlClient
-/// it also bounds the wait for a free pooled connection, so the longest time between making a message id
-/// and publishing its event is at most <c>CommandTimeoutSeconds</c> + this; the catch-up margin must exceed
-/// it (<see cref="ValidateClusterHosting"/>). With the defaults: 5 s + 4 s + 0.5 s allowed skew &lt; 10 s.
-/// A single node keeps SqlClient's 15 s: it runs no catch-up, and M1 behaves as before.</para>
+/// <para><c>Connect Timeout</c> = <see cref="MeshConnectTimeoutSeconds"/> and <c>Connect Retry Count</c> = 0 on a
+/// mesh node only. In SqlClient the connect timeout also bounds the wait for a free pooled connection, and the idle
+/// connection resiliency (SqlClient's default: one retry after <c>Connect Retry Interval</c>, 10 s) would add a
+/// reconnect to a write; so the longest time between making a message id and publishing its event is at most
+/// <c>CommandTimeoutSeconds</c> + <c>Connect Timeout</c> + <c>Connect Retry Count</c> × (<c>Connect Retry
+/// Interval</c> + <c>Connect Timeout</c>), and the catch-up margin must exceed it plus the allowed skew
+/// (<see cref="ValidateClusterHosting"/>). With the defaults: 5 s + 4 s + 0 + 0.5 s allowed skew &lt; 10 s. A
+/// connection string that sets the retry keywords keeps them, and the window grows by them. The server never
+/// retries a write that made an id with the same id (a send whose write failed is answered UNAVAILABLE; the
+/// client's retry is a new write with a new id). A single node keeps SqlClient's defaults: it runs no catch-up,
+/// and M1 behaves as before.</para>
 /// </remarks>
 internal static class SqlConnectionPoolDefaults
 {
@@ -28,6 +34,9 @@ internal static class SqlConnectionPoolDefaults
 
     /// <summary>Default <c>Connect Timeout</c> of a mesh node, in seconds.</summary>
     public const int MeshConnectTimeoutSeconds = 4;
+
+    /// <summary>Default <c>Connect Retry Count</c> of a mesh node (SqlClient's own default is 1).</summary>
+    public const int MeshConnectRetryCount = 0;
 
     /// <summary>Returns <paramref name="connectionString"/> with the defaults filled in, or unchanged when it does not parse.</summary>
     /// <param name="connectionString">The configured connection string.</param>
@@ -64,15 +73,29 @@ internal static class SqlConnectionPoolDefaults
             changed = true;
         }
 
+        if (meshNode && !builder.ShouldSerialize("Connect Retry Count"))
+        {
+            builder.ConnectRetryCount = MeshConnectRetryCount;
+            changed = true;
+        }
+
         return changed ? builder.ConnectionString : connectionString;
     }
 
     /// <summary>The <c>Connect Timeout</c> of <paramref name="connectionString"/> in seconds (0 = unbounded), or null when it does not parse.</summary>
-    public static int? ConnectTimeoutSeconds(string connectionString)
+    public static int? ConnectTimeoutSeconds(string connectionString) =>
+        Connect(connectionString)?.TimeoutSeconds;
+
+    /// <summary>
+    /// The connect settings of <paramref name="connectionString"/>: <c>Connect Timeout</c> (0 = unbounded),
+    /// <c>Connect Retry Count</c> and <c>Connect Retry Interval</c> in seconds, or null when it does not parse.
+    /// </summary>
+    public static (int TimeoutSeconds, int RetryCount, int RetryIntervalSeconds)? Connect(string connectionString)
     {
         try
         {
-            return new SqlConnectionStringBuilder(connectionString).ConnectTimeout;
+            var builder = new SqlConnectionStringBuilder(connectionString);
+            return (builder.ConnectTimeout, builder.ConnectRetryCount, builder.ConnectRetryInterval);
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException)
         {
@@ -98,7 +121,7 @@ internal static class SqlConnectionPoolDefaults
             var builder = new SqlConnectionStringBuilder(connectionString);
             return string.Create(
                 CultureInfo.InvariantCulture,
-                $"Max Pool Size {builder.MaxPoolSize}, Connect Timeout {builder.ConnectTimeout} s");
+                $"Max Pool Size {builder.MaxPoolSize}, Connect Timeout {builder.ConnectTimeout} s, Connect Retry Count {builder.ConnectRetryCount}");
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException)
         {

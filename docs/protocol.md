@@ -701,8 +701,10 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   yayınlanan bir mesaj da böylece pencerede kalır (kapsam aşağıda). Aşağıdaki periyodik koşunun sınırı alıcının saatine dayandığından pay, bu süre
   ile izin verilen saat kaymasının (`Yanki:Cluster:MaxClockSkewMs`) toplamından da büyük olmalıdır. Varsayılan 10.000 ms'dir. Kodun
   bir kimliğin üretilmesiyle olayının yayınlanması arasında izin verdiği en uzun süre veritabanı komut zaman aşımı artı havuz
-  beklemesidir; başlangıçta seçenek doğrulaması payın izin verilen kaymadan büyük olduğunu, sunucu barındırması (`m2-hosting`)
-  da payı veritabanı zaman aşımlarına karşı denetler.
+  beklemesi artı bağlantı yeniden denemeleridir (mesh düğümünde varsayılan olarak yeniden deneme yoktur); kimlik üreten bir yazma
+  sunucuda aynı kimlikle yeniden denenmez. Varsayılan pay host'un bu değerlerdeki varsayılanlarına dayanır
+  (`docs/configuration.md`); başlangıçta seçenek doğrulaması payın izin verilen kaymadan büyük olduğunu, sunucu barındırması
+  da payı veritabanı ayarlarına karşı denetler.
 - **Pencerenin üst sınırı yoktur**: okuma sona kadar gider (okuma sırasında commit edilmiş en yeni mesaja kadar).
 - **Periyodik yakalama** (`cluster_nodes`'ta canlı ama erişilemeyen peer, T3 i): her koşu, bir önceki koşunun üst sınırı eksi
   paydan başlar. Bir koşunun üst sınırı, alıcının o koşuyu tetiklediği andır (alıcının saati; okuma o andan sonra başlar ve sona
