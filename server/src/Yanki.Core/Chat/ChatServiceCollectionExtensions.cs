@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Yanki.Core.Configuration;
+using Yanki.Core.Conversations;
 
 namespace Yanki.Core.Chat;
 
@@ -20,6 +22,15 @@ public static class ChatServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configuration);
 
         services.AddYankiChatOptions(configuration);
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<ChatBudgets>();
+
+        // Factories, not type registrations: the data interfaces and the hub seams these depend on are
+        // registered by other modules (m2-data, m2-hub-delivery). A host without them must still start
+        // (ValidateOnBuild in Development cannot see through a factory) and fails only when a chat request
+        // resolves them, as before the chat module was filled.
+        services.TryAddSingleton<IChatCommands>(static sp => ActivatorUtilities.CreateInstance<ChatCommands>(sp));
+        services.TryAddSingleton(static sp => ActivatorUtilities.CreateInstance<ConversationCommands>(sp));
         return services;
     }
 }

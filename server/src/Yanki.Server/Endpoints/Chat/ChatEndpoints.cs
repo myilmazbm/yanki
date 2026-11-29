@@ -1,5 +1,10 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
+using Yanki.Core.Chat;
+using Yanki.Core.Configuration;
+using Yanki.Core.Conversations;
+using Yanki.Core.Data;
 using Yanki.Identity;
 
 namespace Yanki.Server.Endpoints.Chat;
@@ -17,8 +22,9 @@ namespace Yanki.Server.Endpoints.Chat;
 /// or a malformed id is <c>400 bad_request</c> with the chat problem body, not the framework's. The
 /// <c>Accepts</c> metadata documents the body shapes.</para>
 /// <para>Every error is <see cref="ProblemHttpResult"/> with the chat problem body
-/// (<see cref="ChatProblems"/>); 429 carries <c>Retry-After</c>. Until m2-chat fills them, the bodies answer
-/// <c>501 not_implemented</c>.</para>
+/// (<see cref="ChatProblems"/>); 429 carries <c>Retry-After</c>. A transient backend failure
+/// (<see cref="DataUnavailableException"/>) is <c>503 unavailable</c>; any other exception reaches the host's
+/// exception handler (<c>500 internal</c>).</para>
 /// <para>Dependencies of the bodies come through <see cref="ChatEndpointServices"/> (m2-chat owns its
 /// contents), so adding one never changes a signature.</para>
 /// </remarks>
@@ -99,20 +105,38 @@ public static class ChatEndpoints
     }
 
     /// <summary>Every current membership of the caller with its counters (unpaged).</summary>
-    internal static Task<Results<Ok<SyncResponse>, ProblemHttpResult>> GetSyncAsync(
+    internal static async Task<Results<Ok<SyncResponse>, ProblemHttpResult>> GetSyncAsync(
         HttpContext context,
         [FromServices] ChatEndpointServices services,
         CancellationToken cancellationToken)
     {
-        _ = (context, services, cancellationToken);
-        return Task.FromResult<Results<Ok<SyncResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        try
+        {
+            IReadOnlyList<SyncConversationRecord> rows = await services.Reader.ReadSyncAsync(principal.UserId, cancellationToken);
+            var conversations = new List<SyncConversationDto>(rows.Count);
+            foreach (SyncConversationRecord row in rows)
+            {
+                conversations.Add(ChatHttp.ToDto(row));
+            }
+
+            return TypedResults.Ok(new SyncResponse(conversations, services.Time.GetUtcNow()));
+        }
+        catch (DataUnavailableException)
+        {
+            return ChatProblems.Unavailable();
+        }
     }
 
     /// <summary>
     /// A history page with its authoritative seq range. Query: <c>beforeSeq</c> or <c>afterSeq</c> (at
     /// most one, int64 ≥ 0) and <c>limit</c> (1–100, default 50).
     /// </summary>
-    internal static Task<Results<Ok<MessagePageResponse>, ProblemHttpResult>> GetMessagesAsync(
+    internal static async Task<Results<Ok<MessagePageResponse>, ProblemHttpResult>> GetMessagesAsync(
         string id,
         string? beforeSeq,
         string? afterSeq,
@@ -121,15 +145,60 @@ public static class ChatEndpoints
         [FromServices] ChatEndpointServices services,
         CancellationToken cancellationToken)
     {
-        _ = (id, beforeSeq, afterSeq, limit, context, services, cancellationToken);
-        return Task.FromResult<Results<Ok<MessagePageResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        // The query is checked before the conversation, so its answer is the same for any path id.
+        HistoryDirection direction = HistoryDirection.Latest;
+        long cursor = 0;
+        if (beforeSeq is not null && afterSeq is not null)
+        {
+            return ChatProblems.BadRequest();
+        }
+
+        if (beforeSeq is not null || afterSeq is not null)
+        {
+            direction = beforeSeq is not null ? HistoryDirection.Before : HistoryDirection.After;
+            if (!ChatHttp.TryParseCursor(beforeSeq ?? afterSeq, out cursor))
+            {
+                return ChatProblems.BadRequest();
+            }
+        }
+
+        if (!ChatHttp.TryParseLimit(limit, services.Options.HistoryDefaultLimit, ChatOptions.MaxPageLimit, out int pageSize))
+        {
+            return ChatProblems.BadRequest();
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid conversationId))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        try
+        {
+            HistoryPage? page = await services.Reader.ReadHistoryAsync(
+                conversationId,
+                principal.UserId,
+                new HistoryQuery(direction, cursor, pageSize),
+                cancellationToken);
+            return page is null
+                ? ChatProblems.NotFound()
+                : TypedResults.Ok(new MessagePageResponse(ChatHttp.ToDtos(page.Messages), page.RangeFrom, page.RangeTo, page.HasMore));
+        }
+        catch (DataUnavailableException)
+        {
+            return ChatProblems.Unavailable();
+        }
     }
 
     /// <summary>
     /// Messages changed after a rev, with the authoritative rev range. Query: <c>sinceRev</c> (required,
     /// int64 ≥ 0) and <c>limit</c> (1–100, default 100).
     /// </summary>
-    internal static Task<Results<Ok<ChangesPageResponse>, ProblemHttpResult>> GetChangesAsync(
+    internal static async Task<Results<Ok<ChangesPageResponse>, ProblemHttpResult>> GetChangesAsync(
         string id,
         string? sinceRev,
         string? limit,
@@ -137,63 +206,275 @@ public static class ChatEndpoints
         [FromServices] ChatEndpointServices services,
         CancellationToken cancellationToken)
     {
-        _ = (id, sinceRev, limit, context, services, cancellationToken);
-        return Task.FromResult<Results<Ok<ChangesPageResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        if (!ChatHttp.TryParseCursor(sinceRev, out long since)
+            || !ChatHttp.TryParseLimit(limit, services.Options.ChangesDefaultLimit, ChatOptions.MaxPageLimit, out int pageSize))
+        {
+            return ChatProblems.BadRequest();
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid conversationId))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        try
+        {
+            ChangesPage? page = await services.Reader.ReadChangesAsync(conversationId, principal.UserId, since, pageSize, cancellationToken);
+            return page is null
+                ? ChatProblems.NotFound()
+                : TypedResults.Ok(new ChangesPageResponse(ChatHttp.ToDtos(page.Changes), page.RangeFromRev, page.RangeToRev, page.HasMore));
+        }
+        catch (DataUnavailableException)
+        {
+            return ChatProblems.Unavailable();
+        }
     }
 
     /// <summary>The member list and its version, from one statement.</summary>
-    internal static Task<Results<Ok<MembersResponse>, ProblemHttpResult>> GetMembersAsync(
+    internal static async Task<Results<Ok<MembersResponse>, ProblemHttpResult>> GetMembersAsync(
         string id,
         HttpContext context,
         [FromServices] ChatEndpointServices services,
         CancellationToken cancellationToken)
     {
-        _ = (id, context, services, cancellationToken);
-        return Task.FromResult<Results<Ok<MembersResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid conversationId))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        try
+        {
+            // The caller's membership is decided on the list this statement returned (T4).
+            ConversationMembersSnapshot? snapshot = await services.Reader.ReadMembersAsync(conversationId, cancellationToken);
+            if (snapshot is null || !snapshot.Members.Any(m => m.UserId == principal.UserId))
+            {
+                return ChatProblems.NotFound();
+            }
+
+            var members = new List<MemberDto>(snapshot.Members.Count);
+            foreach (MemberRecord member in snapshot.Members)
+            {
+                members.Add(new MemberDto(member.UserId, member.Role));
+            }
+
+            return TypedResults.Ok(new MembersResponse(snapshot.MembersRev, members));
+        }
+        catch (DataUnavailableException)
+        {
+            return ChatProblems.Unavailable();
+        }
     }
 
     /// <summary>Creates the DM with a user (<c>201</c>), or returns the existing one (<c>200</c>).</summary>
-    internal static Task<Results<Created<ConversationResponse>, Ok<ConversationResponse>, ProblemHttpResult>> CreateDmAsync(
+    internal static async Task<Results<Created<ConversationResponse>, Ok<ConversationResponse>, ProblemHttpResult>> CreateDmAsync(
         HttpContext context,
         [FromServices] ChatEndpointServices services,
         CancellationToken cancellationToken)
     {
-        _ = (context, services, cancellationToken);
-        return Task.FromResult<Results<Created<ConversationResponse>, Ok<ConversationResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        Guid peerId;
+        ChatHttp.RequestBody request = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken);
+        if (request.TooLarge)
+        {
+            return ChatProblems.BodyTooLarge();
+        }
+
+        using (JsonDocument? body = request.Document)
+        {
+            if (body is null || !ChatHttp.TryGetId(body.RootElement, "userId", out peerId))
+            {
+                return ChatProblems.BadRequest();
+            }
+        }
+
+        try
+        {
+            CreateConversationOutcome outcome = await services.Commands.CreateDmAsync(principal.UserId, peerId, cancellationToken);
+            return MapCreation(context, outcome);
+        }
+        catch (DataUnavailableException)
+        {
+            return ChatProblems.Unavailable();
+        }
     }
 
     /// <summary>Creates a group (<c>201</c>), idempotent per (creator, requestId) (<c>200</c>).</summary>
-    internal static Task<Results<Created<ConversationResponse>, Ok<ConversationResponse>, ProblemHttpResult>> CreateGroupAsync(
+    internal static async Task<Results<Created<ConversationResponse>, Ok<ConversationResponse>, ProblemHttpResult>> CreateGroupAsync(
         HttpContext context,
         [FromServices] ChatEndpointServices services,
         CancellationToken cancellationToken)
     {
-        _ = (context, services, cancellationToken);
-        return Task.FromResult<Results<Created<ConversationResponse>, Ok<ConversationResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        Guid requestId;
+        List<Guid> memberUserIds;
+        string? title = null;
+        ChatHttp.RequestBody request = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken);
+        if (request.TooLarge)
+        {
+            return ChatProblems.BodyTooLarge();
+        }
+
+        using (JsonDocument? body = request.Document)
+        {
+            if (body is null
+                || !ChatHttp.TryGetId(body.RootElement, "requestId", out requestId)
+                || !ChatHttp.TryGetIdList(body.RootElement, "memberUserIds", out memberUserIds))
+            {
+                return ChatProblems.BadRequest();
+            }
+
+            // title: optional; null means absent; otherwise a non-empty string.
+            if (body.RootElement.TryGetProperty("title", out JsonElement titleElement) && titleElement.ValueKind != JsonValueKind.Null)
+            {
+                if (titleElement.ValueKind != JsonValueKind.String || titleElement.GetString() is not { Length: > 0 } text)
+                {
+                    return ChatProblems.BadRequest();
+                }
+
+                title = text;
+            }
+        }
+
+        try
+        {
+            CreateConversationOutcome outcome = await services.Commands.CreateGroupAsync(principal.UserId, requestId, memberUserIds, title, cancellationToken);
+            return MapCreation(context, outcome);
+        }
+        catch (DataUnavailableException)
+        {
+            return ChatProblems.Unavailable();
+        }
     }
 
     /// <summary>Adds users to a group (K9).</summary>
-    internal static Task<Results<Ok<AddMembersResponse>, ProblemHttpResult>> AddMembersAsync(
+    internal static async Task<Results<Ok<AddMembersResponse>, ProblemHttpResult>> AddMembersAsync(
         string id,
         HttpContext context,
         [FromServices] ChatEndpointServices services,
         CancellationToken cancellationToken)
     {
-        _ = (id, context, services, cancellationToken);
-        return Task.FromResult<Results<Ok<AddMembersResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid conversationId))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        // A malformed or oversized body is answered only after membership and type (docs/protocol.md order),
+        // so it is passed on as "no list" / "too large" rather than refused here.
+        List<Guid>? userIds = null;
+        bool includeHistory = false;
+        ChatHttp.RequestBody request = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken);
+        using (JsonDocument? body = request.Document)
+        {
+            if (body is not null && ChatHttp.TryGetIdList(body.RootElement, "userIds", out List<Guid> listed))
+            {
+                userIds = listed;
+                if (body.RootElement.TryGetProperty("includeHistory", out JsonElement history))
+                {
+                    switch (history.ValueKind)
+                    {
+                        case JsonValueKind.True:
+                            includeHistory = true;
+                            break;
+                        case JsonValueKind.False:
+                            break;
+                        default:
+                            userIds = null;
+                            break;
+                    }
+                }
+            }
+        }
+
+        try
+        {
+            MemberChangeOutcome outcome = await services.Commands.AddMembersAsync(conversationId, principal.UserId, userIds, includeHistory, request.TooLarge, cancellationToken);
+            return outcome.Status == ConversationOutcomeStatus.Ok
+                ? TypedResults.Ok(new AddMembersResponse(outcome.MembersRev, outcome.AddedUserIds))
+                : Problem(context, outcome.Status, outcome.RetryAfter);
+        }
+        catch (DataUnavailableException)
+        {
+            return ChatProblems.Unavailable();
+        }
     }
 
     /// <summary>Removes a member (owner only, K9), or leaves when the target is the caller.</summary>
-    internal static Task<Results<Ok<RemoveMemberResponse>, ProblemHttpResult>> RemoveMemberAsync(
+    internal static async Task<Results<Ok<RemoveMemberResponse>, ProblemHttpResult>> RemoveMemberAsync(
         string id,
         string userId,
         HttpContext context,
         [FromServices] ChatEndpointServices services,
         CancellationToken cancellationToken)
     {
-        _ = (id, userId, context, services, cancellationToken);
-        return Task.FromResult<Results<Ok<RemoveMemberResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid conversationId))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        // A malformed target is a user that does not exist (docs/protocol.md "Kimlikler ve sayılar").
+        Guid targetUserId = ChatHttp.TryParseId(userId, out Guid parsed) ? parsed : Guid.Empty;
+
+        try
+        {
+            MemberChangeOutcome outcome = await services.Commands.RemoveMemberAsync(conversationId, principal.UserId, targetUserId, cancellationToken);
+            return outcome.Status == ConversationOutcomeStatus.Ok
+                ? TypedResults.Ok(new RemoveMemberResponse(outcome.MembersRev))
+                : Problem(context, outcome.Status, outcome.RetryAfter);
+        }
+        catch (DataUnavailableException)
+        {
+            return ChatProblems.Unavailable();
+        }
     }
+
+    private static Results<Created<ConversationResponse>, Ok<ConversationResponse>, ProblemHttpResult> MapCreation(
+        HttpContext context,
+        CreateConversationOutcome outcome) => outcome.Status switch
+        {
+            ConversationOutcomeStatus.Created => TypedResults.Created((string?)null, new ConversationResponse(ChatHttp.ToDto(outcome.Conversation!))),
+            ConversationOutcomeStatus.Existing => TypedResults.Ok(new ConversationResponse(ChatHttp.ToDto(outcome.Conversation!))),
+            _ => Problem(context, outcome.Status, outcome.RetryAfter),
+        };
+
+    /// <summary>The problem answer of a failed use case.</summary>
+    private static ProblemHttpResult Problem(HttpContext context, ConversationOutcomeStatus status, TimeSpan retryAfter) => status switch
+    {
+        ConversationOutcomeStatus.BadRequest => ChatProblems.BadRequest(),
+        ConversationOutcomeStatus.Forbidden => ChatProblems.Forbidden(),
+        ConversationOutcomeStatus.NotFound => ChatProblems.NotFound(),
+        ConversationOutcomeStatus.LimitExceeded => ChatProblems.LimitExceeded(),
+        ConversationOutcomeStatus.RateLimited => ChatProblems.RateLimited(context, retryAfter),
+        ConversationOutcomeStatus.BodyTooLarge => ChatProblems.BodyTooLarge(),
+        _ => throw new InvalidOperationException($"No problem answer for {status}."),
+    };
 
     /// <summary>
     /// Documents 401 and 503 (every endpoint) and <paramref name="statusCodes"/> as chat problem responses
