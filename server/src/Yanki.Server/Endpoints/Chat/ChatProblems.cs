@@ -50,6 +50,58 @@ public static class ChatProblems
         return TypedResults.Problem(title: title, statusCode: statusCode, extensions: extensions);
     }
 
+    /// <summary>The fixed titles, one per code (the same code gives a byte-identical body).</summary>
+    internal static class Titles
+    {
+        public const string Unauthenticated = "Unauthorized";
+        public const string BadRequest = "Bad Request";
+        public const string Forbidden = "Forbidden";
+        public const string NotFound = "Not Found";
+        public const string LimitExceeded = "Limit Exceeded";
+        public const string RateLimited = "Too Many Requests";
+        public const string Unavailable = "Service Unavailable";
+    }
+
+    /// <summary><c>401 unauthenticated</c>, the same body as the session challenge's.</summary>
+    public static ProblemHttpResult Unauthenticated() =>
+        Create(StatusCodes.Status401Unauthorized, Codes.Unauthenticated, Titles.Unauthenticated);
+
+    /// <summary><c>400 bad_request</c>.</summary>
+    public static ProblemHttpResult BadRequest() =>
+        Create(StatusCodes.Status400BadRequest, Codes.BadRequest, Titles.BadRequest);
+
+    /// <summary><c>403 forbidden</c>.</summary>
+    public static ProblemHttpResult Forbidden() =>
+        Create(StatusCodes.Status403Forbidden, Codes.Forbidden, Titles.Forbidden);
+
+    /// <summary>
+    /// <c>404 not_found</c>: the one answer for no such conversation, not a member, a malformed path id and an
+    /// unknown user alike (docs/protocol.md "Üye olmayana yanıt").
+    /// </summary>
+    public static ProblemHttpResult NotFound() =>
+        Create(StatusCodes.Status404NotFound, Codes.NotFound, Titles.NotFound);
+
+    /// <summary><c>422 limit_exceeded</c>.</summary>
+    public static ProblemHttpResult LimitExceeded() =>
+        Create(StatusCodes.Status422UnprocessableEntity, Codes.LimitExceeded, Titles.LimitExceeded);
+
+    /// <summary>
+    /// <c>429 rate_limited</c> with <c>retryAfterMs</c> (milliseconds, rounded up, at least 1) and the
+    /// <c>Retry-After</c> header (whole seconds, rounded up, at least 1) set on <paramref name="context"/>.
+    /// </summary>
+    public static ProblemHttpResult RateLimited(HttpContext context, TimeSpan retryAfter)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        TimeSpan delay = retryAfter < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : retryAfter;
+        long seconds = Math.Max(1L, (long)Math.Ceiling(delay.TotalSeconds));
+        context.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Create(StatusCodes.Status429TooManyRequests, Codes.RateLimited, Titles.RateLimited, delay);
+    }
+
+    /// <summary><c>503 unavailable</c>: a transient backend failure; the client retries with back-off.</summary>
+    public static ProblemHttpResult Unavailable() =>
+        Create(StatusCodes.Status503ServiceUnavailable, Codes.Unavailable, Titles.Unavailable);
+
     /// <summary>The placeholder answer of every chat endpoint until m2-chat fills it.</summary>
     public static ProblemHttpResult NotImplemented() =>
         Create(StatusCodes.Status501NotImplemented, NotImplementedCode, "Not implemented.");
