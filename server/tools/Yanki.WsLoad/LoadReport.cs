@@ -120,11 +120,24 @@ internal static class LoadReport
         if (!s.HasWave && !options.AllowResync)
         {
             checks.Add(new Check("resyncRequired", s.ResyncFull + s.ResyncScoped, 0, s.ResyncFull + s.ResyncScoped == 0));
+
+            // Plan §1.3 item 3: latency is measured on the live path only, so a lossy live path would otherwise pass with a
+            // good p99. In a steady run at most one in ten thousand first arrivals may come another way.
+            double share = OffLiveShare(s.SteadyFirstArrivals);
+            checks.Add(new Check("delivery.steadyOffLiveShare", share, t.MaxOffLiveShare, share <= t.MaxOffLiveShare));
         }
 
         checks.Add(new Check("rateLimited", s.WsRateLimited + s.HttpRateLimited, 0, s.WsRateLimited + s.HttpRateLimited == 0));
         checks.Add(new Check("idMismatches", s.IdMismatches, 0, s.IdMismatches == 0));
         return new Verdict(invalid, checks);
+    }
+
+    /// <summary>The share of first arrivals that came neither live nor live during a replay window (0 when none arrived).</summary>
+    internal static double OffLiveShare(long[] firstArrivals)
+    {
+        long total = firstArrivals.Sum();
+        long live = firstArrivals[DeliveryPaths.Live] + firstArrivals[DeliveryPaths.LiveDuringReplay];
+        return total == 0 ? 0 : (total - live) / (double)total;
     }
 
     private static void AddStreamZeros(List<Check> checks, StreamSummary stream, bool wave)
@@ -220,6 +233,7 @@ internal static class LoadReport
 
         json.WriteStartObject("delivery");
         WritePaths(json, "firstArrivals", s.FirstArrivals);
+        WritePaths(json, "steadyFirstArrivals", s.SteadyFirstArrivals);
         WritePaths(json, "duplicates", s.Duplicates);
         WritePaths(json, "serverDuplicates", s.WsDuplicates);
         json.WriteStartObject("latencyByPathMs");

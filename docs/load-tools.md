@@ -52,6 +52,7 @@ Aynı `(conversationId, seq)` birden çok yoldan gelirse **ilk** geliş sayılı
 | 0 kuyruk taşması | sunucu | — | — | `yanki.realtime.frames{direction="dropped"}` ve taşma sayacı; koşu sonunda süreç içi dinleyiciyle rapora dökülür (§6) |
 | 0 `RATE_LIMITED` | üreteç | — | — | WS `Error{RATE_LIMITED}` ve HTTP 429 |
 | Ulaşılan hız (±%1) | üreteç | kararlı durum başı | kararlı durum sonu | `Ack` almış gönderim sayısı / pencere süresi; hedef 1k üyeli kanala 200 msg/s + arka plan sohbet hızı ayrı ayrı |
+| Canlı yol dışı ilk geliş (≤ %0,01) | üreteç | kararlı durum başı | kararlı durum sonu | amaçlanan gönderim anı kararlı pencerede olan mesajların alıcı başına ilk gelişleri; canlı yol (oynatma penceresinde canlı gelen dahil) dışından gelenlerin payı on binde biri aşarsa koşu başarısızdır (`delivery.steadyOffLiveShare`). Yalnız dalgasız ve `--allow-resync`'siz (kaossuz) koşuda denetlenir: gecikme yalnız canlı yoldan ölçüldüğü için kayıplı bir canlı yol başka türlü iyi bir p99 ile geçerdi |
 
 ## §1.3 madde 4: kaos (süreç öldürme)
 
@@ -198,7 +199,7 @@ port tükenmesi, doygunluk, kararlı durum `--min-steady`'den (20 dk) kısa, ak�
 `--rate-tolerance` (%1) dışında. Denetimler: kararlı durumda bağlı en az bağlantı = hedef, her istemci `/sync`'ini okumuş,
 fan-out canlı teslim p99 < 150 ms, ack p99 < 30 ms (her akış), geçmiş p99 < 50 ms, `/sync` p99 < 100 ms, dalgada en geç
 `Welcome` ≤ 5 sn, `since` taşıyan bağlanmalarda en geç `ReplayComplete` ≤ 5 sn, en geç `/sync` ≤ 15 sn, eksik `ReplayComplete`
-ve eksik `/sync` yok ve dönmeyen istemci yok, 0 `recoverySyncFailures`, yol başına 0 `serverDuplicates`, 0 `unknown` yol, dalga ya da `--allow-resync` yoksa 0 `ResyncRequired`,
+ve eksik `/sync` yok ve dönmeyen istemci yok, 0 `recoverySyncFailures`, yol başına 0 `serverDuplicates`, 0 `unknown` yol, dalga ya da `--allow-resync` yoksa 0 `ResyncRequired` ve kararlı pencerede canlı yol dışı ilk gelişler ≤ %0,01 (`delivery.steadyOffLiveShare`; raporda `delivery.steadyFirstArrivals`),
 0 `RATE_LIMITED` (WS ve HTTP), 0 `idMismatches`, akış başına 0 hata, 0 zaman aşımı, 0 atlanmış gönderim. Çıkış kodu: 0 geçerli
 ve hepsi geçti, 1 bir denetim kaldı, 3 geçersiz, 2 kullanım hatası. Sunucudaki kuyruk taşması sayacı üretecin ölçtüğü bir şey
 değildir; sunucunun koşu sonu dökümünden gelir (§6).

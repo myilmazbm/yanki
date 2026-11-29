@@ -95,6 +95,9 @@ internal sealed record RunSummary
 
     public long[] FirstArrivals { get; init; } = new long[DeliveryPaths.Count];
 
+    /// <summary>First arrivals by path of the messages intended in the steady window (summed over recipients).</summary>
+    public long[] SteadyFirstArrivals { get; init; } = new long[DeliveryPaths.Count];
+
     public long[] Duplicates { get; init; } = new long[DeliveryPaths.Count];
 
     public long[] WsDuplicates { get; init; } = new long[DeliveryPaths.Count];
@@ -202,6 +205,7 @@ internal sealed record RunSummary
             Fanout = options.HasFanout ? Stream(metrics, StreamKind.Fanout, "fanout", options.FanoutRate, steady, metrics.Registry.Where(p => p.Key.Conversation == fanoutConversation).Select(p => p.Value), isFanout: true) : null,
             Chat = options.HasChat ? Stream(metrics, StreamKind.Chat, "chat", options.ChatRate, steady, [], isFanout: false) : null,
             FirstArrivals = [.. metrics.FirstArrivals],
+            SteadyFirstArrivals = SteadyPaths(metrics),
             Duplicates = [.. metrics.Duplicates],
             WsDuplicates = [.. metrics.WsDuplicates],
             DeliveryByPath = [.. metrics.DeliveryByPath.Select(Dist.Of)],
@@ -279,6 +283,25 @@ internal sealed record RunSummary
             LiveDelivery = Dist.Of(s.LiveDelivery),
             SlowestRecipient = isFanout ? Dist.Of(slowest) : Dist.Empty,
         };
+    }
+
+    private static long[] SteadyPaths(RunMetrics metrics)
+    {
+        var paths = new long[DeliveryPaths.Count];
+        foreach (MessageRecord record in metrics.Registry.Values)
+        {
+            if (!record.Steady)
+            {
+                continue;
+            }
+
+            for (int p = 0; p < DeliveryPaths.Count; p++)
+            {
+                paths[p] += Interlocked.Read(ref record.Paths[p]);
+            }
+        }
+
+        return paths;
     }
 
     /// <summary><c>/sync</c> latency of the users whose membership count is in the top decile (plan §1.3 item 5).</summary>
