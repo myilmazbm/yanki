@@ -1,0 +1,247 @@
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Net.WebSockets;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
+using Yanki.Core.Domain;
+using Yanki.Core.Sessions;
+using Yanki.IntegrationTests.Host;
+using Yanki.Protocol.V1;
+using Yanki.Testing.Realtime;
+
+namespace Yanki.IntegrationTests.Integration;
+
+/// <summary>
+/// Two or three production composition roots of <c>yanki.exe</c> in one test process (<see cref="RoleHost"/>, the
+/// same sequence as <c>serve</c>, start-up validation included): each on its own real Kestrel client port and mesh
+/// port, mutual TLS with self-signed certificates loaded from PFX files and pinned by thumbprint (nothing goes into a
+/// certificate store), every module real, one shared SQL database. Clients connect over real WebSockets and HTTP.
+/// </summary>
+internal sealed class SeamCluster : IAsyncDisposable
+{
+    private readonly List<WebApplication> _nodes = [];
+    private readonly List<string> _passwordVariables = [];
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "yanki-tests", "seam-" + Guid.NewGuid().ToString("N"));
+
+    private SeamCluster()
+    {
+    }
+
+    public WebApplication this[int node] => _nodes[node];
+
+    public int Count => _nodes.Count;
+
+    /// <summary>Starts <paramref name="count"/> api nodes on the (already migrated) database of <paramref name="connectionString"/>.</summary>
+    public static async Task<SeamCluster> StartAsync(string connectionString, int count)
+    {
+        var cluster = new SeamCluster();
+        try
+        {
+            await cluster.StartNodesAsync(connectionString, count);
+            return cluster;
+        }
+        catch
+        {
+            await cluster.DisposeAsync();
+            throw;
+        }
+    }
+
+    private async Task StartNodesAsync(string connectionString, int count)
+    {
+        Directory.CreateDirectory(_directory);
+
+        // The write window of a mesh node must stay below the catch-up margin: bounded connect, no retry.
+        var database = new SqlConnectionStringBuilder(connectionString) { ConnectTimeout = 3, ConnectRetryCount = 0 };
+        string suffix = Guid.NewGuid().ToString("N")[..6];
+        var certificates = new X509Certificate2[count];
+        var settings = new List<string>[count];
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                certificates[i] = RoleHost.CreateNodeCertificate($"CN=node{i.ToString(CultureInfo.InvariantCulture)}.corp.example");
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                string password = Guid.NewGuid().ToString("N");
+                string pfx = Path.Combine(_directory, $"mesh{i.ToString(CultureInfo.InvariantCulture)}.pfx");
+                await File.WriteAllBytesAsync(pfx, certificates[i].Export(X509ContentType.Pfx, password));
+                string variable = "YANKI_TEST_SEAM_PFX_" + Guid.NewGuid().ToString("N");
+                Environment.SetEnvironmentVariable(variable, password);
+                _passwordVariables.Add(variable);
+
+                settings[i] =
+                [
+                    $"Yanki:Database:ConnectionString={database.ConnectionString}",
+                    "Yanki:Database:CommandTimeoutSeconds=5",
+                    $"Yanki:Node:Id=seam{i.ToString(CultureInfo.InvariantCulture)}-{suffix}",
+                    "Yanki:Cluster:Enabled=true",
+                    $"Yanki:Cluster:MeshPort={RoleHost.FreePort().ToString(CultureInfo.InvariantCulture)}",
+                    "Yanki:Cluster:Certificate:Source=Pfx",
+                    $"Yanki:Cluster:Certificate:PfxPath={pfx}",
+                    $"Yanki:Cluster:Certificate:PfxPasswordEnvVar={variable}",
+                    "Yanki:Cluster:HeartbeatIntervalMs=500",
+                    "Yanki:Cluster:LinkTimeoutMs=3000",
+                    "Yanki:Cluster:NodeHeartbeatIntervalMs=1000",
+                    "Yanki:Cluster:NodeAliveWindowMs=3000",
+                    "Yanki:Cluster:ReconnectDelayMaxMs=500",
+                    "Yanki:Logging:MinimumLevel=Warning",
+                ];
+                for (int peer = 0; peer < count; peer++)
+                {
+                    settings[i].Add($"Yanki:Cluster:AllowedPeerThumbprints:{peer.ToString(CultureInfo.InvariantCulture)}={certificates[peer].Thumbprint}");
+                }
+            }
+        }
+        finally
+        {
+            foreach (X509Certificate2? certificate in certificates)
+            {
+                certificate?.Dispose();
+            }
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            string data = Path.Combine(_directory, "node" + i.ToString(CultureInfo.InvariantCulture));
+            Directory.CreateDirectory(data);
+            WebApplication app = RoleHost.Build("api", data, [.. settings[i]]);
+            _nodes.Add(app);
+            await app.StartAsync();
+        }
+    }
+
+    /// <summary>A real session for <paramref name="userId"/> (any node issues it: the session store is SQL).</summary>
+    public async Task<string> IssueTokenAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        IssuedSession session = await _nodes[0].Services.GetRequiredService<ISessionIssuer>().IssueAsync(
+            new SessionIssueRequest(userId, SessionAuthMethod.LdapBind, DeviceId: null, RemoteAddress: null, UserAgent: null),
+            cancellationToken);
+        return session.Token;
+    }
+
+    /// <summary>Opens a WebSocket to <paramref name="node"/> and completes the handshake.</summary>
+    public async Task<RealtimeTestClient> ConnectAsync(int node, string token, CancellationToken cancellationToken)
+    {
+        Uri address = RoleHost.ClientAddress(_nodes[node]);
+        var socket = new ClientWebSocket();
+        await socket.ConnectAsync(new UriBuilder(address) { Scheme = "ws", Path = "/ws" }.Uri, cancellationToken);
+        var client = new RealtimeTestClient(socket);
+        await client.HandshakeAsync(token, cancellationToken);
+        return client;
+    }
+
+    /// <summary>An HTTP client for <paramref name="node"/> carrying <paramref name="token"/>.</summary>
+    public HttpClient Http(int node, string token)
+    {
+        var client = new HttpClient { BaseAddress = RoleHost.ClientAddress(_nodes[node]), Timeout = TimeSpan.FromSeconds(30) };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    /// <summary>Creates a group through <c>POST /api/v1/conversations/group</c> on <paramref name="node"/>.</summary>
+    public async Task<Guid> CreateGroupAsync(int node, string ownerToken, IEnumerable<Guid> members, CancellationToken cancellationToken)
+    {
+        using HttpClient http = Http(node, ownerToken);
+        using HttpResponseMessage response = await http.PostAsJsonAsync(
+            new Uri("/api/v1/conversations/group", UriKind.Relative),
+            new { requestId = Guid.NewGuid(), memberUserIds = members.ToArray(), title = "seam" },
+            cancellationToken);
+        string text = await response.Content.ReadAsStringAsync(cancellationToken);
+        Assert.True(response.IsSuccessStatusCode, $"create group: {(int)response.StatusCode} {text}");
+        using JsonDocument body = JsonDocument.Parse(text);
+        return body.RootElement.GetProperty("conversation").GetProperty("id").GetGuid();
+    }
+
+    /// <summary>Sends a message and returns its <c>Ack</c>, skipping every other frame on the way.</summary>
+    public static async Task<Ack> SendAsync(RealtimeTestClient client, Guid conversationId, string body, CancellationToken cancellationToken)
+    {
+        string rid = Guid.NewGuid().ToString("D");
+        await client.SendAsync(
+            new ClientFrame
+            {
+                Rid = rid,
+                SendMessage = new SendMessage { ConversationId = conversationId.ToString("D"), ClientMsgId = Guid.NewGuid().ToString("D"), Body = body },
+            },
+            cancellationToken);
+        while (true)
+        {
+            ServerFrame frame = await client.ExpectFrameAsync(cancellationToken);
+            if (frame.BodyCase == ServerFrame.BodyOneofCase.Ack && frame.Ack.Rid == rid)
+            {
+                return frame.Ack;
+            }
+
+            Assert.False(frame.BodyCase == ServerFrame.BodyOneofCase.Error && frame.Error.Rid == rid, $"send failed: {frame.Error}");
+        }
+    }
+
+    /// <summary>The next <c>MessageAppended</c> of <paramref name="conversationId"/>, skipping every other frame.</summary>
+    public static async Task<MessageAppended> NextAppendedAsync(RealtimeTestClient client, Guid conversationId, CancellationToken cancellationToken)
+    {
+        string id = conversationId.ToString("D");
+        while (true)
+        {
+            ServerFrame frame = await client.ExpectFrameAsync(cancellationToken);
+            Assert.NotEqual(ServerFrame.BodyOneofCase.ResyncRequired, frame.BodyCase);
+            if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageAppended && frame.MessageAppended.Message.ConversationId == id)
+            {
+                return frame.MessageAppended;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sends a Ping and returns every frame that arrived before its Pong: what the server had queued for this
+    /// connection up to now.
+    /// </summary>
+    public static async Task<List<ServerFrame>> BarrierAsync(RealtimeTestClient client, CancellationToken cancellationToken)
+    {
+        long ts = Random.Shared.NextInt64(1, long.MaxValue);
+        await client.SendAsync(new ClientFrame { Ping = new Ping { Ts = ts } }, cancellationToken);
+        var before = new List<ServerFrame>();
+        while (true)
+        {
+            ServerFrame frame = await client.ExpectFrameAsync(cancellationToken);
+            if (frame.BodyCase == ServerFrame.BodyOneofCase.Pong && frame.Pong.Ts == ts)
+            {
+                return before;
+            }
+
+            before.Add(frame);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        for (int i = _nodes.Count - 1; i >= 0; i--)
+        {
+            await _nodes[i].StopAsync(CancellationToken.None);
+            await _nodes[i].DisposeAsync();
+        }
+
+        foreach (string variable in _passwordVariables)
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+
+        try
+        {
+            Directory.Delete(_directory, recursive: true);
+        }
+        catch (IOException)
+        {
+            // Best effort: log files may still be open for a moment.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Best effort.
+        }
+    }
+}
