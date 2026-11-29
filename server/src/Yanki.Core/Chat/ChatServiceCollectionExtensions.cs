@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Yanki.Core.Configuration;
+using Yanki.Core.Conversations;
 
 namespace Yanki.Core.Chat;
 
@@ -20,6 +22,10 @@ public static class ChatServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configuration);
 
         services.AddYankiChatOptions(configuration);
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<ChatBudgets>();
+        services.TryAddSingleton<IChatCommands, ChatCommands>();
+        services.TryAddSingleton<ConversationCommands>();
         return services;
     }
 }

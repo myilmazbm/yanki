@@ -1,4 +1,6 @@
 using System.Collections.Frozen;
+using Yanki.Core.Conversations;
+using Yanki.Core.Domain;
 using Yanki.Core.Identity;
 using Yanki.Core.Sessions;
 
@@ -16,10 +18,14 @@ namespace Yanki.Identity.Authorization;
 /// when the session was authenticated) and the user's current row (<see cref="IOrgAdminLookup"/>):
 /// a directory sync that drops the admin group, a removed emergency grant or a disabled user takes
 /// effect on the next admin request, not when a cached principal expires. Admin requests are rare,
-/// so the extra indexed read is cheap. Team and conversation roles (M2/M3) will add resource-scoped
-/// checks next to this one, with their own lookups.</para>
+/// so the extra indexed read is cheap.</para>
+/// <para>Conversation roles (M2, plan T4, K9) come from the node's member cache
+/// (<see cref="IConversationMembership"/>), the source delivery uses too: <c>conv_member</c> is any member
+/// (role member or admin), <c>conv_owner</c> the member with role owner. The table is
+/// <see cref="IsGranted"/>. A host without a member cache (no realtime delivery registered) refuses every
+/// conversation action.</para>
 /// </remarks>
-internal sealed class Authz(IOrgAdminLookup orgAdmins) : IAuthz
+internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership? memberships = null) : IAuthz
 {
     /// <summary>Everything org_admin may do in M1.</summary>
     internal static readonly FrozenSet<AuthzAction> OrgAdminActions = new[]
@@ -41,4 +47,34 @@ internal sealed class Authz(IOrgAdminLookup orgAdmins) : IAuthz
 
         return await orgAdmins.IsEffectiveOrgAdminAsync(principal.UserId, cancellationToken);
     }
+
+    public async ValueTask<bool> IsAllowedAsync(
+        SessionPrincipal principal,
+        ConversationAction action,
+        Guid conversationId,
+        CancellationToken cancellationToken)
+    {
+        if (principal is null || memberships is null)
+        {
+            return false;
+        }
+
+        ConversationMembership? membership = await memberships.GetAsync(conversationId, cancellationToken);
+        return membership is not null
+            && membership.TryGetMember(principal.UserId, out MemberRecord? member)
+            && IsGranted(action, membership.Type, member.Role);
+    }
+
+    /// <summary>
+    /// The conversation role table (K9). Every member reads; in a group every member adds members and may
+    /// leave, and the owner also removes others. DMs and channels have no membership changes in M2 (channel
+    /// management is M3), and an action appended later is refused until it is given here.
+    /// </summary>
+    internal static bool IsGranted(ConversationAction action, ConversationType type, ConversationRole role) => action switch
+    {
+        ConversationAction.Read => true,
+        ConversationAction.AddMembers or ConversationAction.Leave => type == ConversationType.Group,
+        ConversationAction.RemoveOthers => type == ConversationType.Group && role == ConversationRole.Owner,
+        _ => false,
+    };
 }
