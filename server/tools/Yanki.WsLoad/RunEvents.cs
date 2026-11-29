@@ -199,6 +199,10 @@ internal static class RunEvents
 
     public static void WriteStatus(string path, LoadOptions options, RunMetrics metrics, RunContext context, VirtualClient[] clients, string phase)
     {
+        // The request number first: ControlAsync publishes it only after every client of that request is marked
+        // rehoming, so the counts below are complete for it (read the other way round, a pass running ahead of the
+        // control loop could show request k with none of its clients rehoming yet).
+        int rehomeSeq = Volatile.Read(ref metrics.RehomeSeq);
         int endpoints = options.Endpoints.Count;
         var connected = new int[endpoints];
         var senders = new int[endpoints];
@@ -254,7 +258,7 @@ internal static class RunEvents
             json.WriteNumber("reconnecting", reconnecting);
             json.WriteNumber("recovering", recovering);
             json.WriteNumber("rehoming", rehoming);
-            json.WriteNumber("rehomeSeq", Volatile.Read(ref metrics.RehomeSeq));
+            json.WriteNumber("rehomeSeq", rehomeSeq);
             WriteArray(json, "connectedByEndpoint", connected);
             WriteArray(json, "fanoutSendersByEndpoint", senders);
             json.WriteEndObject();
