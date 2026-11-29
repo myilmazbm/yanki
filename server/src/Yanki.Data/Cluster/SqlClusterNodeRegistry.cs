@@ -10,15 +10,19 @@ namespace Yanki.Data.Cluster;
 /// </summary>
 /// <remarks>
 /// Discovery only: nothing about message correctness depends on this table, so a stale or empty
-/// result is never fatal. The upsert is <c>UPDATE</c> then, only if nothing was updated,
+/// result is never fatal. Liveness is judged by the database clock alone: <c>last_seen_at</c> and
+/// <c>started_at</c> are written with <c>SYSUTCDATETIME()</c> and the alive cutoff is computed from it in
+/// the same statement, so clock skew between application nodes cannot make a live node look dead or a
+/// dead one alive (docs/cluster.md). The upsert is <c>UPDATE</c> then, only if nothing was updated,
 /// <c>INSERT</c> guarded by a catch on the primary key violation - deliberately not <c>MERGE</c>,
 /// whose concurrency behaviour on a hot single-row upsert is famously delicate.
 /// </remarks>
-public sealed class SqlClusterNodeRegistry(SqlConnectionSource connections, TimeProvider timeProvider)
+public sealed class SqlClusterNodeRegistry(SqlConnectionSource connections)
     : IClusterNodeRegistry
 {
     private const string HeartbeatSql = """
         SET NOCOUNT ON;
+        DECLARE @now datetime2(3) = SYSUTCDATETIME();
 
         UPDATE dbo.cluster_nodes
            SET host_name = @host_name, grpc_port = @grpc_port, version = @version,
@@ -52,7 +56,7 @@ public sealed class SqlClusterNodeRegistry(SqlConnectionSource connections, Time
     private const string ListAliveSql = """
         SELECT n.node_id, n.host_name, n.grpc_port, n.version, n.roles, n.started_at, n.last_seen_at
         FROM dbo.cluster_nodes AS n
-        WHERE n.last_seen_at >= @cutoff
+        WHERE n.last_seen_at >= DATEADD(millisecond, -@max_age_ms, CAST(SYSUTCDATETIME() AS datetime2(3)))
         ORDER BY n.node_id;
         """;
 
@@ -83,8 +87,6 @@ public sealed class SqlClusterNodeRegistry(SqlConnectionSource connections, Time
         command.Parameters.Add("@grpc_port", SqlDbType.Int).Value = grpcPort;
         command.Parameters.Add("@version", SqlDbType.NVarChar, 64).Value = version;
         command.Parameters.Add("@roles", SqlDbType.Int).Value = (int)roles;
-        SqlTime.AddTimestamp(command, "@now", SqlTime.UtcNow(timeProvider));
-
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -98,7 +100,7 @@ public sealed class SqlClusterNodeRegistry(SqlConnectionSource connections, Time
 
         await using var connection = await connections.OpenAsync(cancellationToken);
         await using var command = connections.NewCommand(ListAliveSql, connection);
-        SqlTime.AddTimestamp(command, "@cutoff", SqlTime.UtcNow(timeProvider) - age);
+        command.Parameters.Add("@max_age_ms", SqlDbType.Int).Value = (int)Math.Min(age.TotalMilliseconds, int.MaxValue);
 
         var nodes = new List<ClusterNodeInfo>();
         await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken);
