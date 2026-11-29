@@ -1,3 +1,4 @@
+using Yanki.Core.Data;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Contracts;
 
@@ -10,7 +11,7 @@ public sealed class ResumeReplayTests
     private static readonly Guid Alice = Guid.CreateVersion7();
 
     [Fact]
-    public async Task ReplayRunsInPlanOrderThroughTheGateInTwoReads()
+    public async Task ReplayRunsInPlanOrderThroughTheGateInAtMostTwoReads()
     {
         using var harness = new InboundHarness();
         Guid small = harness.Reader.AddConversation([Bob, Alice], messages: 2);
@@ -48,6 +49,36 @@ public sealed class ResumeReplayTests
         await WaitUntilAsync(() => gate.Disposed);
         Assert.Contains((foreign, (long?)null, (long?)null), gate.Completed);
         Assert.Equal(2, harness.Reader.Calls);
+
+        // Up to date everywhere (n = 0): the plan read fixes the cursors, no page read; a conversation that is
+        // behind makes the page read for itself only.
+        var current = new Hello { ProtoVersion = 1 };
+        current.Since.Add(small.ToString(), 2);
+        current.Since.Add(large.ToString(), 5);
+        current.SinceRev.Add(large.ToString(), 1);
+        FakeConnection again = await harness.ConnectAsync(Bob, current);
+        frames = await again.UntilAsync(f => f.BodyCase == ServerFrame.BodyOneofCase.ReplayComplete);
+        Assert.Equal(2, frames.Count);
+        Assert.Equal(
+            new[] { (small.ToString(), 2L, false, 0L), (large.ToString(), 5L, true, 1L) }.OrderBy(x => x.Item1, StringComparer.Ordinal),
+            frames[1].ReplayComplete.Cursors.Select(x => (x.ConversationId, x.ThroughSeq, x.HasThroughRev, x.ThroughRev)));
+        Assert.Equal(3, harness.Reader.Calls);
+
+        var mixed = new Hello { ProtoVersion = 1 };
+        mixed.Since.Add(small.ToString(), 2);
+        mixed.Since.Add(large.ToString(), 3);
+        List<IReadOnlyList<ReplayRead>> reads = [];
+        harness.Reader.BeforeRead = r =>
+        {
+            reads.Add(r);
+            return Task.CompletedTask;
+        };
+        FakeConnection behind = await harness.ConnectAsync(Bob, mixed);
+        frames = await behind.UntilAsync(f => f.BodyCase == ServerFrame.BodyOneofCase.ReplayComplete);
+        Assert.Equal([$"A {large} 4", $"A {large} 5"], frames.Skip(1).SkipLast(1).Select(Describe));
+        Assert.Equal([(small.ToString(), 2L), (large.ToString(), 5L)], frames[^1].ReplayComplete.Cursors.Select(x => (x.ConversationId, x.ThroughSeq)));
+        Assert.Equal(2, reads.Count);
+        Assert.Equal([large], reads[1].Select(r => r.ConversationId));
     }
 
     [Fact]
@@ -159,23 +190,36 @@ public sealed class ResumeReplayTests
             using var harness = new InboundHarness();
             harness.Delivery.BufferCapacity = 1_000_000;
             Guid c = harness.Reader.AddConversation([Bob, Alice], messages: 20);
+
+            // Odd rounds resume up to date (since = lastSeq): the plan read alone fixes the bound.
+            long since = round % 2 == 0 ? 5 : 20;
             var hello = new Hello { ProtoVersion = 1 };
-            hello.Since.Add(c.ToString(), 5);
+            hello.Since.Add(c.ToString(), since);
             var connection = new FakeConnection(Bob, harness.Options.OutboundQueueCapacity);
             using var stop = new CancellationTokenSource();
 
             // Commit, then publish: a live event exists for every committed message from activation on.
-            Task writer = Task.Run(async () =>
+            // At most 400 messages, so the replay never exceeds its per-conversation cap of 500.
+            async Task WriteAsync()
             {
-                // At most 400 messages, so the replay never exceeds its per-conversation cap of 500.
                 for (int i = 0; i < 400 && !stop.IsCancellationRequested; i++)
                 {
                     harness.Reader.Append(c, Alice, m => harness.Delivery.Deliver(connection, ChatFrames.MessageAppended(m)));
                     Thread.SpinWait(1_000);
                     await Task.Yield();
                 }
-            });
+            }
 
+            // Even rounds write from before the Hello. Odd ones resume up to date and start writing after the plan
+            // read, before the replay completes: what is committed then waits in the gate and must follow the plan's
+            // bound.
+            Task? writer = round % 2 == 0 ? Task.Run(WriteAsync) : null;
+            harness.BeforeFirstReplayRead = round % 2 == 0 ? null : _ => () =>
+            {
+                harness.Reader.Append(c, Alice, m => harness.Delivery.Deliver(connection, ChatFrames.MessageAppended(m)));
+                writer = Task.Run(WriteAsync);
+                return ValueTask.CompletedTask;
+            };
             await Task.Delay(round % 3);
             using (await harness.Handler.EnterHandshakeAsync(CancellationToken.None))
             {
@@ -185,11 +229,11 @@ public sealed class ResumeReplayTests
             await connection.UntilAsync(f => f.BodyCase == ServerFrame.BodyOneofCase.ReplayComplete);
             await Task.Delay(2);
             await stop.CancelAsync();
-            await writer;
+            await writer!;
 
             long[] seqs = [.. connection.Frames.Where(f => f.BodyCase == ServerFrame.BodyOneofCase.MessageAppended).Select(f => f.MessageAppended.Message.Seq)];
             Assert.Equal(seqs.Length, seqs.Distinct().Count());
-            Assert.Equal(Enumerable.Range(6, seqs.Length).Select(i => (long)i), seqs.Order());
+            Assert.Equal(Enumerable.Range((int)since + 1, seqs.Length).Select(i => (long)i), seqs.Order());
             Assert.DoesNotContain(connection.Frames, f => f.BodyCase == ServerFrame.BodyOneofCase.ResyncRequired);
         }
     }

@@ -30,6 +30,7 @@ internal sealed class Transport
     private long _connects;
     private long _connectFailures;
     private long _portExhaustion;
+    private long _addressInUseRetries;
 
     public Transport(IReadOnlyList<IPAddress> sources)
     {
@@ -69,44 +70,57 @@ internal sealed class Transport
     {
         IPAddress remote = await ResolveAsync(context.DnsEndPoint, cancellationToken);
         int slot = _sources.Length == 0 ? 0 : (int)((uint)Interlocked.Increment(ref _next) % (uint)_sources.Length);
-        var socket = new Socket(remote.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        try
+        Socket socket;
+        for (int attempt = 1; ; attempt++)
         {
-            if (_sources.Length > 0)
+            socket = new Socket(remote.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
             {
-                if (OperatingSystem.IsWindows())
+                if (_sources.Length > 0)
                 {
-                    try
+                    if (OperatingSystem.IsWindows())
                     {
-                        socket.SetSocketOption(SocketOptionLevel.Socket, (SocketOptionName)SoReuseUnicastPort, true);
+                        try
+                        {
+                            socket.SetSocketOption(SocketOptionLevel.Socket, (SocketOptionName)SoReuseUnicastPort, true);
+                        }
+                        catch (SocketException)
+                        {
+                            // Older Windows: the bind below reserves the port; the run may then hit exhaustion, which is counted.
+                        }
                     }
-                    catch (SocketException)
-                    {
-                        // Older Windows: the bind below reserves the port; the run may then hit exhaustion, which is counted.
-                    }
+
+                    socket.Bind(new IPEndPoint(_sources[slot], 0));
                 }
 
-                socket.Bind(new IPEndPoint(_sources[slot], 0));
+                await socket.ConnectAsync(new IPEndPoint(remote, context.DnsEndPoint.Port), cancellationToken);
+                break;
             }
-
-            await socket.ConnectAsync(new IPEndPoint(remote, context.DnsEndPoint.Port), cancellationToken);
-        }
-        catch (SocketException ex)
-        {
-            socket.Dispose();
-            Interlocked.Increment(ref _connectFailures);
-            if (IsPortExhaustion(ex.SocketErrorCode))
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse && attempt < 3)
             {
-                Interlocked.Increment(ref _portExhaustion);
+                // With SO_REUSE_UNICASTPORT the port is picked at connect time; once in a few thousand connects (seen
+                // right after a node was killed) the pick collides with a 4-tuple still in use. A new socket picks
+                // again; only a connect that still ends in the error counts as port exhaustion.
+                socket.Dispose();
+                Interlocked.Increment(ref _addressInUseRetries);
             }
+            catch (SocketException ex)
+            {
+                socket.Dispose();
+                Interlocked.Increment(ref _connectFailures);
+                if (IsPortExhaustion(ex.SocketErrorCode))
+                {
+                    Interlocked.Increment(ref _portExhaustion);
+                }
 
-            throw;
-        }
-        catch
-        {
-            socket.Dispose();
-            Interlocked.Increment(ref _connectFailures);
-            throw;
+                throw;
+            }
+            catch
+            {
+                socket.Dispose();
+                Interlocked.Increment(ref _connectFailures);
+                throw;
+            }
         }
 
         Interlocked.Increment(ref _connects);
@@ -165,6 +179,7 @@ internal sealed class Transport
         json.WriteStartObject("ports");
         json.WriteNumber("connects", Interlocked.Read(ref _connects));
         json.WriteNumber("connectFailures", ConnectFailures);
+        json.WriteNumber("addressInUseRetries", Interlocked.Read(ref _addressInUseRetries));
         json.WriteNumber("portExhaustionErrors", PortExhaustionErrors);
         json.WriteNumber("peakOpenSockets", Interlocked.Read(ref _peakOpen));
         lock (_endpointsGate)

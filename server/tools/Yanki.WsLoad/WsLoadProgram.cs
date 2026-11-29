@@ -30,6 +30,12 @@ internal static class WsLoadProgram
             LedgerFile.Write(runner.Metrics, runner.Clients, file);
         }
 
+        if (options.EventsPath is { } eventsPath && runner.Context is { } context)
+        {
+            await using FileStream file = File.Create(eventsPath);
+            RunEvents.WriteEvents(options, runner.Metrics, context, runner.Clients, file);
+        }
+
         LoadReport.WriteConsole(summary, verdict, output);
         return verdict.ExitCode;
     }

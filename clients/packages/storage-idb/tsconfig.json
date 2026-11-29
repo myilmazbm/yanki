@@ -1,9 +1,10 @@
 {
   // The adapter runs where IndexedDB exists (browser, desktop webview): DOM lib, no Node in src.
-  // Tests run under Node with fake-indexeddb, so test files may use Node types.
+  // Tests run under Node with fake-indexeddb, so test files may use Node types; browser/ holds the
+  // page and the driver of the run on an installed browser (test:browser).
   "extends": "@yanki/config/tsconfig/base.json",
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "browser/**/*.ts", "*.ts"]
 }

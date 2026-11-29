@@ -39,12 +39,16 @@ internal sealed class RunMetrics
     private long _steadyStart = long.MaxValue;
     private long _steadyEnd = long.MaxValue;
 
-    public RunMetrics(string runId)
+    public RunMetrics(string runId, TimeSpan? span = null)
     {
         RunId = runId;
         StartedUtc = DateTime.UtcNow;
         StartedTicks = Stopwatch.GetTimestamp();
+        Timeline = new ArrivalTimeline(StartedTicks, span ?? TimeSpan.FromHours(1));
     }
+
+    /// <summary>First arrivals by path per 100 ms since the start (events file: liveness outside the kill windows).</summary>
+    public ArrivalTimeline Timeline { get; }
 
     public string RunId { get; }
 
@@ -141,4 +145,35 @@ internal sealed class RunMetrics
         StartedUtc + TimeSpan.FromSeconds((ticks - StartedTicks) / (double)Stopwatch.Frequency);
 
     public void CountError(string code) => ErrorCodes.AddOrUpdate(code, 1, static (_, n) => n + 1);
+}
+
+/// <summary>
+/// First arrivals of every message (this run's and others) by delivery path in 100 ms buckets from the run's start;
+/// arrivals past the planned span land in the last bucket. Lock-free.
+/// </summary>
+internal sealed class ArrivalTimeline
+{
+    public const int BucketMs = 100;
+
+    private readonly long _bucketTicks = Stopwatch.Frequency * BucketMs / 1000;
+
+    public ArrivalTimeline(long origin, TimeSpan span)
+    {
+        Origin = origin;
+        int buckets = Math.Max(1, (int)Math.Ceiling(span.TotalMilliseconds / BucketMs));
+        Counts = [.. Enumerable.Range(0, DeliveryPaths.Count).Select(_ => new long[buckets])];
+    }
+
+    /// <summary>Stopwatch ticks of bucket 0's start.</summary>
+    public long Origin { get; }
+
+    /// <summary>Per path, the first arrivals per bucket.</summary>
+    public long[][] Counts { get; }
+
+    public void Add(int path, long now)
+    {
+        long[] counts = Counts[path];
+        long index = (now - Origin) / _bucketTicks;
+        Interlocked.Increment(ref counts[Math.Clamp(index, 0, counts.Length - 1)]);
+    }
 }

@@ -29,8 +29,24 @@ internal sealed record LedgerConversation(Guid Id, long W0, long Contig, IReadOn
 /// One message as the generator saw it: the id (the same for every recipient, or the run is broken), the first
 /// arrivals per delivery path summed over recipients, and the time of the first and of the last first arrival.
 /// Path order: live, live while replaying, gap fill, catch-up, replay, re-broadcast, HTTP fill.
+/// When some first arrivals were exempt from the 10 s rule (a reconnected client, outside its Hello's resume set:
+/// §1.3 item 4), <paramref name="Exempt"/> counts them, <paramref name="LastScopedUtc"/> is the last first arrival
+/// the rule binds (<see cref="DateTime.MinValue"/>: none) and <paramref name="LastExemptUtc"/> the last exempt one.
 /// </summary>
-internal sealed record LedgerMessage(Guid C, long S, Guid Id, DateTime FirstUtc, DateTime LastUtc, IReadOnlyList<long> Paths);
+internal sealed record LedgerMessage(
+    Guid C,
+    long S,
+    Guid Id,
+    DateTime FirstUtc,
+    DateTime LastUtc,
+    IReadOnlyList<long> Paths,
+    DateTime? LastScopedUtc = null,
+    DateTime? LastExemptUtc = null,
+    long Exempt = 0)
+{
+    /// <summary>The last first arrival the deadline applies to.</summary>
+    public DateTime DeadlineArrival => Exempt > 0 ? LastScopedUtc ?? DateTime.MinValue : LastUtc;
+}
 
 /// <summary>Audit options.</summary>
 /// <param name="Margin">How far before the traffic start the SQL window opens.</param>
@@ -63,7 +79,32 @@ internal sealed class AuditResult
 
     public List<string> MissingSamples { get; } = [];
 
+    /// <summary>Messages with first arrivals exempt from the deadline, and those arrivals.</summary>
+    public long ExemptMessages { get; set; }
+
+    public long ExemptArrivals { get; set; }
+
+    /// <summary>Longest time from creation (or the kill that restarted its clock) to the last exempt first arrival.</summary>
+    public double ExemptMaxSeconds { get; set; }
+
+    /// <summary>Per <c>--kill</c>, in order: what the deadline and the last second before the kill show.</summary>
+    public List<KillAudit> Kills { get; } = [];
+
     public bool Passed => Missing == 0 && IdMismatches == 0 && Phantoms == 0 && DeadlineViolations == 0;
+}
+
+/// <summary>One kill of the audit: deadline violations whose clock this kill set, and the messages created in its last second.</summary>
+internal sealed class KillAudit(DateTime killUtc)
+{
+    public DateTime KillUtc { get; } = killUtc;
+
+    public long DeadlineViolations { get; set; }
+
+    public long ExemptArrivals { get; set; }
+
+    public long LastSecondMessages { get; set; }
+
+    public long[] LastSecondPaths { get; } = new long[LedgerAudit.PathNames.Length];
 }
 
 /// <summary>
@@ -78,6 +119,64 @@ internal static class LedgerAudit
     public const string Format = "yanki-wsload-ledger/1";
 
     public static readonly string[] PathNames = ["live", "liveDuringReplay", "gapFill", "catchUp", "replay", "rebroadcast", "http", "unknown"];
+
+    /// <summary>Reads and merges several ledgers of one run (the generator's and the canaries'): clients are disjoint, messages are combined.</summary>
+    public static async Task<Ledger> ReadAllAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
+    {
+        var ledgers = new List<Ledger>();
+        foreach (string path in paths)
+        {
+            ledgers.Add(await ReadAsync(path, cancellationToken));
+        }
+
+        return Merge(ledgers);
+    }
+
+    internal static Ledger Merge(IReadOnlyList<Ledger> ledgers)
+    {
+        if (ledgers.Count == 1)
+        {
+            return ledgers[0];
+        }
+
+        var messages = new Dictionary<(Guid, long), LedgerMessage>();
+        foreach (LedgerMessage message in ledgers.SelectMany(l => l.Messages))
+        {
+            if (!messages.TryGetValue((message.C, message.S), out LedgerMessage? known))
+            {
+                messages[(message.C, message.S)] = message;
+                continue;
+            }
+
+            // A differing id stays visible: the first one is kept and the audit compares both with SQL.
+            bool delivered = message.FirstUtc != DateTime.MinValue;
+            bool knownDelivered = known.FirstUtc != DateTime.MinValue;
+            DateTime Scoped(LedgerMessage m) => m.FirstUtc == DateTime.MinValue ? DateTime.MinValue : m.DeadlineArrival;
+            messages[(message.C, message.S)] = known with
+            {
+                FirstUtc = !delivered ? known.FirstUtc : !knownDelivered ? message.FirstUtc : Min(known.FirstUtc, message.FirstUtc),
+                LastUtc = Max(known.LastUtc, message.LastUtc),
+                Paths = [.. known.Paths.Zip(message.Paths, static (a, b) => a + b)],
+                LastScopedUtc = known.Exempt + message.Exempt > 0 ? Max(Scoped(known), Scoped(message)) : null,
+                LastExemptUtc = Max(known.LastExemptUtc ?? DateTime.MinValue, message.LastExemptUtc ?? DateTime.MinValue) is var e && e != DateTime.MinValue ? e : null,
+                Exempt = known.Exempt + message.Exempt,
+            };
+        }
+
+        Ledger first = ledgers[0];
+        return first with
+        {
+            // The latest start: before it, some process's clients may still be in their ramp, and a message created
+            // before a client's first /sync is history for it (the ledger lists only conversations it received in).
+            TrafficStartUtc = ledgers.Max(l => l.TrafficStartUtc),
+            EndUtc = ledgers.Max(l => l.EndUtc),
+            Clients = [.. ledgers.SelectMany(l => l.Clients)],
+            Messages = [.. messages.Values],
+        };
+
+        static DateTime Min(DateTime a, DateTime b) => a < b ? a : b;
+        static DateTime Max(DateTime a, DateTime b) => a > b ? a : b;
+    }
 
     public static async Task<Ledger> ReadAsync(string path, CancellationToken cancellationToken)
     {
@@ -125,6 +224,12 @@ internal static class LedgerAudit
         DateTime windowStart)
     {
         var result = new AuditResult { SqlMessages = messages.Count };
+        List<DateTime> kills = [.. options.Kills.Order()];
+        foreach (DateTime kill in kills)
+        {
+            result.Kills.Add(new KillAudit(kill));
+        }
+
         var clients = ledger.Clients.Where(c => c.Welcomed).ToDictionary(c => c.UserId);
         var received = new Dictionary<(Guid User, Guid Conversation), LedgerConversation>();
         var above = new Dictionary<(Guid User, Guid Conversation), HashSet<long>>();
@@ -174,6 +279,19 @@ internal static class LedgerAudit
                 result.WindowMessages++;
             }
 
+            // The last second before each kill: the dying node may have committed these without publishing them.
+            foreach (KillAudit kill in result.Kills)
+            {
+                if (message.CreatedAt > kill.KillUtc - TimeSpan.FromSeconds(1) && message.CreatedAt <= kill.KillUtc)
+                {
+                    kill.LastSecondMessages++;
+                    for (int p = 0; observed is not null && p < kill.LastSecondPaths.Length && p < observed.Paths.Count; p++)
+                    {
+                        kill.LastSecondPaths[p] += observed.Paths[p];
+                    }
+                }
+            }
+
             if (!members.TryGetValue(message.Conversation, out List<(Guid User, long VisibleFrom)>? list))
             {
                 continue;
@@ -210,9 +328,32 @@ internal static class LedgerAudit
                 }
             }
 
-            if (anyExpected && options.Deadline is { } deadline && observed is not null && observed.LastUtc > DeadlineOf(message.CreatedAt, deadline, options.Kills))
+            if (anyExpected && options.Deadline is { } deadline && observed is not null)
             {
-                result.DeadlineViolations++;
+                (DateTime due, int killIndex) = DueOf(message.CreatedAt, deadline, kills);
+                if (observed.DeadlineArrival > due)
+                {
+                    result.DeadlineViolations++;
+                    if (killIndex >= 0)
+                    {
+                        result.Kills[killIndex].DeadlineViolations++;
+                    }
+                }
+
+                if (observed.Exempt > 0)
+                {
+                    result.ExemptMessages++;
+                    result.ExemptArrivals += observed.Exempt;
+                    if (killIndex >= 0)
+                    {
+                        result.Kills[killIndex].ExemptArrivals += observed.Exempt;
+                    }
+
+                    if (observed.LastExemptUtc is { } exempt)
+                    {
+                        result.ExemptMaxSeconds = Math.Max(result.ExemptMaxSeconds, (exempt - (due - deadline)).TotalSeconds);
+                    }
+                }
             }
         }
 
@@ -232,18 +373,25 @@ internal static class LedgerAudit
     /// <c>created + deadline</c>; a kill between the creation and that moment restarts the clock at the kill
     /// (docs/load-tools.md: messages created before <c>t_kill</c> are due by <c>t_kill + 10 s</c>).
     /// </summary>
-    internal static DateTime DeadlineOf(DateTime created, TimeSpan deadline, IReadOnlyList<DateTime> kills)
+    internal static DateTime DeadlineOf(DateTime created, TimeSpan deadline, IReadOnlyList<DateTime> kills) =>
+        DueOf(created, deadline, [.. kills.Order()]).Due;
+
+    /// <summary><see cref="DeadlineOf"/> and the index (in <paramref name="orderedKills"/>) of the kill that set it, or -1.</summary>
+    private static (DateTime Due, int Kill) DueOf(DateTime created, TimeSpan deadline, List<DateTime> orderedKills)
     {
         DateTime due = created + deadline;
-        foreach (DateTime kill in kills.Order())
+        int index = -1;
+        for (int i = 0; i < orderedKills.Count; i++)
         {
+            DateTime kill = orderedKills[i];
             if (kill >= created && kill <= due)
             {
                 due = kill + deadline;
+                index = i;
             }
         }
 
-        return due;
+        return (due, index);
     }
 
     public static void Write(AuditResult result, Ledger ledger, AuditOptions options, Stream destination)
@@ -264,7 +412,30 @@ internal static class LedgerAudit
         {
             json.WriteNumber("deadlineSeconds", deadline.TotalSeconds);
             json.WriteNumber("deadlineViolations", result.DeadlineViolations);
+            json.WriteStartObject("exemptFromDeadline");
+            json.WriteNumber("messages", result.ExemptMessages);
+            json.WriteNumber("firstArrivals", result.ExemptArrivals);
+            json.WriteNumber("maxSeconds", Math.Round(result.ExemptMaxSeconds, 3));
+            json.WriteEndObject();
         }
+
+        json.WriteStartArray("kills");
+        foreach (KillAudit kill in result.Kills)
+        {
+            json.WriteStartObject();
+            json.WriteString("killUtc", kill.KillUtc);
+            if (options.Deadline is not null)
+            {
+                json.WriteNumber("deadlineViolations", kill.DeadlineViolations);
+                json.WriteNumber("exemptFirstArrivals", kill.ExemptArrivals);
+            }
+
+            json.WriteNumber("lastSecondMessages", kill.LastSecondMessages);
+            WritePaths(json, "lastSecondFirstArrivalsByPath", kill.LastSecondPaths);
+            json.WriteEndObject();
+        }
+
+        json.WriteEndArray();
 
         WritePaths(json, "firstArrivalsByPath", result.Paths);
         if (options.WindowFrom is { } wf && options.WindowTo is { } wt)

@@ -383,8 +383,9 @@ delikleri güncelle, outbox kaydını sil — hepsi ya kalıcıdır ya hiçbiri.
   `kv.delete`) bir sonekidir; çözülmüş bir çağrı kalıcıysa ondan önce çözülen her çağrı da
   kalıcıdır. Sahiplik kuralı buna dayanır. Bu yüzden bağdaştırıcı `kv`'yi satırlarla aynı kalıcı
   depoda (tek veritabanı, tek günlük) tutar ya da aynı güvenceyi başka yoldan verir; IndexedDB
-  bağdaştırıcısında `kv` aynı veritabanının bir tablosudur. Bu güvence gerçek bir tarayıcı
-  motorunda doğrulanmadı (yalnız fake-indexeddb); o koşu `m2-e2e`'dedir.
+  bağdaştırıcısında `kv` aynı veritabanının bir tablosudur. Gerçek bir tarayıcı motorunda neyin
+  koşulduğu ve neyi gösterdiği aşağıda, "Gerçek motor ve gerçek sunucu"dadır: tarayıcı süreci
+  çökmesine karşı gösterildi, işletim sistemi çökmesine karşı gösterilmedi.
 - `clear()` konuşmaları, mesajları ve outbox'ı tek adımda siler; `kv` alanına dokunmaz (oturum ve
   cihaz kimliği oradadır; her yazan kendi anahtarlarının sahibidir).
 - Bir depoyu tek motor kullanır; aynı veritabanına iki motor (iki sekme) sözleşmenin dışındadır.
@@ -483,6 +484,64 @@ yoktur. `api/fixtures/**` turbo `test` görevinin girdisidir, yani bir fixture d
 test sonucu geçersiz olur. Mekanizmanın kendisi
 `packages/core/test/fixture-replayer.test.ts` içinde kendi ürettiği fixture'larla test edilir.
 
+### Gerçek motor ve gerçek sunucu (`m2-e2e`)
+
+Yukarıdakilerin hepsi süreç içidir. İkisi normal test koşusunun dışında, açık komutlarla gerçek
+parçalara karşı koşar; CI'da `e2e smoke (windows)` işi ikisini de koşar (zaman iddiası yoktur).
+
+**IndexedDB, kurulu tarayıcıda** (`pnpm --filter @yanki/storage-idb test:browser [--browser
+edge|chrome|<exe>]`). Hiçbir şey indirilmez: sayfa (`packages/storage-idb/browser/page.ts`) esbuild
+ile paketlenir, `127.0.0.1`'den sunulur ve kurulu Edge ya da Chrome'da başsız, atılacak bir profille
+açılır. İki bölüm:
+
+- Uygunluk paketinin tamamı (13 test) tarayıcının kendi IndexedDB'sinde, Dexie üzerinden.
+- Çökme: sayfa `write(k)` (mesaj `k` ve su işareti `k` tek partide), sonra `kv.set(k)` sırasını
+  bekleyerek yazar ve her onuncu çözülmüş çağrıyı bildirir; sürücü 300 bildirildikten sonra tarayıcının
+  bütün süreç ağacını öldürür (Windows'ta `taskkill /F /T`, yani `TerminateProcess`), aynı profille
+  yeni bir tarayıcı açar ve kalanı okur. Ölçüt: kalan, çağrı sırasının bir önekidir (mesajlar `1…M`
+  bitişik, su işareti `M`, `kv` `M` ya da `M−1`) ve bildirilen her çözülmüş çağrıyı kapsar. Üç tur.
+  `--tamper` denetimden önce bir satırı bağdaştırıcının arkasından siler: denetim kalmalıdır (kaldı).
+
+2026-11-29, geliştirme makinesi: Microsoft Edge 158.0.4370.45 (Chromium 158.0.8127.89) ve Google
+Chrome 158.0.8127.37'de uygunluk 13/13 geçti; çökme turlarında 300 bildirilmişken 410–464 yazım kaldı,
+her turda önek ve kapsama tuttu. Bu şunu gösterir: Chromium'un IndexedDB'sinde çözülmüş bir parti
+tarayıcı süreci çökmesinden sağ çıkar ve kayıp, `kv` dahil, bir sonektir (bu koşuda hiç kayıp
+olmadı: süreç ölünce işletim sisteminin önbelleğindeki yazımlar kalır). Göstermediği: işletim sistemi
+çökmesi ya da elektrik kesintisi (motor her partide diske boşaltmaz; o durumda son partilerin
+kaybolabileceğini sözleşme zaten söyler ve bu koşu onu sınamaz), Firefox ve WebKit (Tauri'nin
+Windows dışı webview'ları), iki sekmenin aynı veritabanı.
+
+**Gerçek sunucuya karşı: `chat-probe`** (`clients/tools/chat-probe`). Gerçek `createChatClient`'ı,
+yalnız genel seçenekleriyle ve bellek içi depoyla, `yanki-cluster up` ile kaldırılmış gerçek düğümlere
+karşı sürer (`docs/load-tools.md` "Yerel küme"). İki seam probun politikasıdır: `random`'ın ilk değeri
+ilk ucu seçer (istemci onu düzgün rastgele seçer; böylece her kullanıcı bilinen bir düğümde başlar,
+`Welcome.nodeId` ile denetlenir) ve `fetch` her HTTP çağrısını o anki bağlantının düğümüne yollar (yerel
+kümede düğümlerin önünde yük dengeleyici yoktur). Akış: iki tohumlanmış kullanıcı farklı düğümlerde,
+aralarındaki DM ve yeni bir grup; her kullanıcı her konuşmaya N mesaj gönderir; ortasında birinci
+kullanıcının düğümü öldürülür (`yanki-cluster kill`), istemci listesindeki sonraki uca yeniden bağlanır;
+düğüm yeniden başlatılır (`start`), birkaç tur daha gönderilir. Düğüm çıktığı anda birinci kullanıcının
+outbox derinliği ve o andan yeniden başlatmaya kadar gönderilen turlar rapora yazılır (`kill.outboxAtKillExit`,
+`kill.roundsAfterKillExit`); ikisi de 0 ise öldürme gönderimler bittikten sonra düşmüştür ve koşu geçersizdir. Sonra, istemciler kendiliğinden
+(uzlaştırma çağrılmadan) durulunca, her kullanıcı ve konuşma için: deposundaki `(seq, id)` başlangıç
+`lastSeq`'inin üstünde sunucunun geçmişine eşit (eksik, fazla, kimlik uyuşmazlığı yok), su işareti
+sunucunun son `seq`'inde ve açık delik yok, outbox boş, her gönderim sunucuda tam bir kez ve gönderim
+sırasıyla, istemcide tam bir kez çözülmüş; sunucuda probun göndermediği mesaj yok. Tek JSON raporu
+(`yanki-chat-probe/1`; sır, ad, adres, yol yok) ve tek çıkış kodu (0 geçti, 1 bir denetim kaldı, 3
+geçersiz koşu, 4 hata). `--fault drop-peer-message` istemcinin deposunu bilerek bozar (bir alınan
+mesaj sessizce düşer): koşu kalmalıdır (kaldı: `a/group: 1 message(s) missing`).
+
+```powershell
+cd server; dotnet build Yanki.slnx -m:1 -p:NodeReuse=false; cd ..
+cd clients; pnpm install; pnpm --filter @yanki/chat-probe build; cd ..
+./clients/tools/chat-probe/run-cluster.ps1 -Report probe.json     # up, probe, down
+```
+
+`run-cluster.ps1` koşuya özel bir sır üretir (yalnız süreç ortamında), küçük bir planla 20 kullanıcı
+tohumlar, üç düğüm kaldırır, probu koşar ve kümeyi her durumda kaldırır. Sunucunun kullanıcı başına
+gönderim bütçesi burada etkilidir: varsayılan 40 + 10 tur 25 ms arayla gönderildiğinde outbox birkaç
+saniyede, 200 tur 5 ms arayla gönderildiğinde ~40 sn'de boşalır (`RATE_LIMITED` + `retryAfterMs`,
+outbox bekler); rapor kullanıcı başına `rateLimited` sayısını ve `convergencePhasesMs`'i yazar (varsayılan koşuda 67 ve 130 `RATE_LIMITED`).
+
 ## Komutlar
 
 `clients/` dizininden:
@@ -510,10 +569,10 @@ pnpm --filter @yanki/protocol run breaking:proto  # buf breaking, main dalına k
 
 | Giriş | ham | gzip | brotli | bütçe (gzip) |
 | --- | --- | --- | --- | --- |
-| yalnızca `createChatClient`, yalnızca çekirdek | 54,91 kB | **16,68 kB** | 15,09 kB | 25 kB |
+| yalnızca `createChatClient`, yalnızca çekirdek | 54,98 kB | **16,72 kB** | 15,12 kB | 25 kB |
 | yalnızca `createWsClient`, yalnızca çekirdek | 15,34 kB | 5,11 kB | 4,58 kB | 15 kB |
-| tüm genel API, yalnızca çekirdek | 62,88 kB | 19,36 kB | 17,06 kB | — |
-| tüm genel API, bağımlılıklar dahil | 166,33 kB | 48,46 kB | 41,90 kB | — |
+| tüm genel API, yalnızca çekirdek | 62,94 kB | 19,41 kB | 17,13 kB | — |
+| tüm genel API, bağımlılıklar dahil | 166,39 kB | 48,50 kB | 41,97 kB | — |
 
 Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
 WebSocket istemcisi) için 25 kB gzip'tir. Yalnız WebSocket girişi aynı koşuda ek maliyetsiz

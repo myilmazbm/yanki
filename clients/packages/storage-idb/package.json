@@ -12,7 +12,8 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:browser": "esbuild browser/run.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outfile=dist/browser-run.mjs --log-level=warning && node dist/browser-run.mjs"
   },
   "dependencies": {
     "@yanki/core": "workspace:*",
@@ -21,6 +22,7 @@
   "devDependencies": {
     "@types/node": "^24.13.3",
     "@yanki/config": "workspace:*",
+    "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "fake-indexeddb": "^6.2.8",
     "fast-check": "^4.11.0",

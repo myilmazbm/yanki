@@ -1,0 +1,92 @@
+using System.Globalization;
+using Yanki.Cluster;
+
+if (!OperatingSystem.IsWindows())
+{
+    await Console.Error.WriteLineAsync("yanki-cluster runs on Windows only (production is Windows Server).");
+    return 2;
+}
+
+const string Usage = """
+    yanki-cluster - local end-to-end cluster and the drivers of the M2 exit criterion (docs/load-tools.md). Not a product.
+    Needs YANKILOAD_RUN_SECRET (>= 32 characters). SQL: LocalDB instance YankiE2E-<name> by default, or YANKILOAD_CONNECTION.
+
+    Cluster (default --name e2e; folder %LOCALAPPDATA%\yanki-e2e\<name>, or --root <dir>):
+      up      [--nodes 3] [--users 3000] [--database yanki_<name>] [--seed:<opt> <v>]... [--no-seed]
+              [--set <key=value>]... [--affinity none | --gen-cores 0-3 --sql-cores 4-7 --node-cores 8-10/11-13/14-15]
+      status
+      kill <i>     TerminateProcess, as the chaos run does
+      start <i>    starts node i again (same ports, same id) and waits for ready and mesh links
+      stop <i>     graceful stop (Ctrl+C): drain, instrument dump, NodeBye
+      down    [--keep-database] [--keep-runs <dir>]   stops every node, drops what up created (only while it is
+              still that database), removes the folder
+              (--keep-runs moves the run folders out first; Directory.Move: same volume)
+
+    Runs (on a cluster that is up; report JSON in <folder>\runs\<run id>\ or --report <file>):
+      load    §1.3 item 3: node 0 alone. [--users] [--fanout-rate 200] [--chat-rate 500] [--warmup 2m] [--duration 20m]
+              [--min-steady 20m] [--ramp 500] [--source-addresses 127.0.0.1-127.0.0.8] [--wsload:<opt> <v>]...
+      chaos   §1.3 item 4: every node. Same traffic options, and [--kills 3] [--required-kills 3] [--seed <n>]
+              [--canaries 30] [--canary-chat-rate 2] [--min-gap 10s] [--restart-delay 0s] [--recover-timeout 120s]
+      data    §1.3 item 5 against any node: --node <http url> --users <n> --phase history-warm|history-cold|sync-periodic|sync-wave
+              [--rate <req/s>] [--warmup 1m] [--duration 5m] [--source-addresses ..] [--insecure] [--out <dir>]
+      cold-cache [--database yanki_load]   prints the SQL-side cold-cache step (it never runs it)
+
+    Exit codes: 0 done / passed, 1 a criterion failed, 2 usage, 3 invalid run, 4 failed.
+    """;
+
+if (args.Length >= 2 && args[0] == "__interrupt")
+{
+    return Native.Interrupt(int.Parse(args[1], CultureInfo.InvariantCulture)) ? 0 : 1;
+}
+
+ClusterArguments? arguments = ClusterArguments.Parse(args, Console.Error);
+if (arguments is null || arguments.Command is "--help" or "-h" or "help")
+{
+    await Console.Out.WriteLineAsync(Usage);
+    return arguments is null && args.Length > 0 ? 2 : 0;
+}
+
+using var cancellation = new CancellationTokenSource();
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = true;
+    cancellation.Cancel();
+};
+
+try
+{
+    return arguments.Command switch
+    {
+        "up" => await ClusterCommands.UpAsync(arguments, cancellation.Token),
+        "status" => await ClusterCommands.StatusAsync(arguments),
+        "kill" => await ClusterCommands.KillAsync(arguments),
+        "start" => await ClusterCommands.StartAsync(arguments, cancellation.Token),
+        "stop" => await ClusterCommands.StopAsync(arguments, cancellation.Token),
+        "down" => await ClusterCommands.DownAsync(arguments, cancellation.Token),
+        "load" => await LoadCommand.RunAsync(arguments, cancellation.Token),
+        "chaos" => await ChaosCommand.RunAsync(arguments, cancellation.Token),
+        "data" => await DataCommand.RunAsync(arguments, cancellation.Token),
+        "cold-cache" => DataCommand.PrintColdCache(arguments),
+        _ => throw new UsageException($"Unknown command '{arguments.Command}'. Run with --help."),
+    };
+}
+catch (UsageException ex)
+{
+    await Console.Error.WriteLineAsync(ex.Message);
+    return 2;
+}
+catch (FormatException ex)
+{
+    await Console.Error.WriteLineAsync(ex.Message);
+    return 2;
+}
+catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or IOException or Microsoft.Data.SqlClient.SqlException or System.ComponentModel.Win32Exception)
+{
+    await Console.Error.WriteLineAsync($"Failed: {ex.Message}");
+    return 4;
+}
+catch (OperationCanceledException)
+{
+    await Console.Error.WriteLineAsync("Interrupted.");
+    return 130;
+}

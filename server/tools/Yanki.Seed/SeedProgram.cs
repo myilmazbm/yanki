@@ -8,6 +8,9 @@ namespace Yanki.Seed;
 /// <summary>The commands of <c>yanki-seed</c>.</summary>
 internal static class SeedProgram
 {
+    /// <summary>Environment variable read when <c>--connection</c> is not given.</summary>
+    public const string ConnectionVariable = "YANKILOAD_CONNECTION";
+
     public static async Task<int> RunAsync(SeedArguments arguments, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         if (arguments.Command == "plan")
@@ -15,10 +18,11 @@ internal static class SeedProgram
             return await PlanAsync(arguments, output, error, cancellationToken);
         }
 
-        string? connectionString = arguments.String("--connection");
-        if (connectionString is null)
+        // The environment variable keeps the connection string off a command line a driver would otherwise carry.
+        string? connectionString = arguments.String("--connection") ?? Environment.GetEnvironmentVariable(ConnectionVariable);
+        if (string.IsNullOrWhiteSpace(connectionString))
         {
-            await error.WriteLineAsync("--connection is required.");
+            await error.WriteLineAsync($"--connection (or {ConnectionVariable}) is required.");
             return 2;
         }
 
@@ -226,7 +230,7 @@ internal static class SeedProgram
 
     private static async Task<int> AuditAsync(SeedDatabase database, SeedArguments arguments, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        string? ledgerPath = arguments.String("--ledger");
+        IReadOnlyList<string> ledgerPaths = arguments.All("--ledger");
         string? reportPath = arguments.String("--report");
         double? deadline = arguments.String("--deadline-seconds") is null ? null : arguments.Double("--deadline-seconds", 10);
         var options = new AuditOptions(
@@ -235,13 +239,13 @@ internal static class SeedProgram
             arguments.All("--kill").Select(text => SeedArguments.ParseUtc("--kill", text)).ToList(),
             arguments.Utc("--window-from"),
             arguments.Utc("--window-to"));
-        if (Unused(arguments, error) || ledgerPath is null && Fail(error, "--ledger is required."))
+        if (Unused(arguments, error) || ledgerPaths.Count == 0 && Fail(error, "--ledger is required."))
         {
             return 2;
         }
 
         await database.RequireMarkedAsync(cancellationToken);
-        Ledger ledger = await LedgerAudit.ReadAsync(ledgerPath!, cancellationToken);
+        Ledger ledger = await LedgerAudit.ReadAllAsync(ledgerPaths, cancellationToken);
         AuditResult result = await LedgerAudit.RunAsync(database, ledger, options, cancellationToken);
         await using (Stream destination = reportPath is null ? Console.OpenStandardOutput() : File.Create(reportPath))
         {

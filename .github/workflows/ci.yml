@@ -165,6 +165,70 @@ jobs:
       - name: Test
         run: pnpm test
 
+  # Correctness smoke of the real client against the real server (docs/client-core.md, real
+  # engine and real server): a three-node local cluster on the runner's LocalDB, the probe with
+  # a node kill, and the IndexedDB adapter on the runner's own Edge. No timing is asserted (plan
+  # section 6); the run secret is generated inside run-cluster.ps1 for this run, never printed.
+  e2e:
+    name: e2e smoke (windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # Same job-private SDK directory as the server job.
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build the server
+        run: dotnet build server/Yanki.slnx -warnaserror -m:1 -p:NodeReuse=false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: clients/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: clients/pnpm-lock.yaml
+
+      - name: Install the clients
+        working-directory: clients
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the probe
+        working-directory: clients
+        run: pnpm --filter @yanki/chat-probe build
+
+      # yanki-cluster creates its own LocalDB instance (YankiE2E-<name>) and removes it at the end.
+      - name: Show LocalDB
+        shell: pwsh
+        run: sqllocaldb versions
+
+      - name: Chat probe on a local cluster (node kill)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          ./clients/tools/chat-probe/run-cluster.ps1 -Report artifacts/chat-probe.json
+
+      - name: IndexedDB adapter on the runner's browser
+        working-directory: clients
+        run: pnpm --filter @yanki/storage-idb test:browser
+
+      # The report carries no secret, no name, no address and no path.
+      - name: Upload the probe report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: chat-probe-report
+          path: artifacts/chat-probe.json
+          if-no-files-found: warn
+
   msi:
     name: msi (windows, tags and manual runs)
     runs-on: windows-latest

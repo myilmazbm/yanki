@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>yanki-cluster</AssemblyName>
+    <Description>Local end-to-end cluster for the M2 exit criterion (docs/load-tools.md): one to three real yanki.exe processes on a seeded database, mesh over mutual TLS with throw-away PFX files; kill, start, stop, down; and the drivers of the load, chaos and data runs. Not a product.</Description>
+    <!-- Not culture-invariant: SqlClient cannot connect in that mode (docs/m2-plan.md, wave 1 decision 9). -->
+    <!-- LibraryImport (console interrupt, core layout). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <!-- Built with it, run from their own output folders (one shared folder breaks their dependency sets):
+       yanki.exe, yanki-wsload and yanki-seed of the same configuration. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Yanki.Server\Yanki.Server.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Yanki.WsLoad\Yanki.WsLoad.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Yanki.Seed\Yanki.Seed.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!-- Yanki.Data for the one SqlClient (and its dependency versions) the product uses. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Yanki.Data\Yanki.Data.csproj" />
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+  </ItemGroup>
+
+  <!-- The run secret, read the same way as the other load tools (plan T12). -->
+  <ItemGroup>
+    <Compile Include="..\Shared\LoadSessionTokens.cs" Link="Shared\LoadSessionTokens.cs" />
+  </ItemGroup>
+
+</Project>

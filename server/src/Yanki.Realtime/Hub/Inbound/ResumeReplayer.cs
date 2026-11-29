@@ -95,14 +95,35 @@ internal sealed class ResumeReplayer(
                 await pause.BeforeFirstReadAsync(cancellationToken);
             }
 
-            if (plan.Replays.Count > 0)
+            // Conversations with nothing to replay (n = 0) come first in plan order. The plan read was their bounds
+            // read: one statement, after live delivery started, so every seq or rev above its bounds reaches the gate
+            // live. They complete with those bounds and cost no page read; a reconnect whose conversations are all up
+            // to date (the common case in a reconnect wave) makes one replay round trip instead of two.
+            int upToDate = 0;
+            if (plan.Replays.Count > 0 && plan.Replays[0].EstimatedFrames == 0)
+            {
+                if (pause is not null)
+                {
+                    await pause.AfterFirstBoundsAsync(cancellationToken);
+                }
+
+                var boundsById = bounds.ToDictionary(static r => r.ConversationId);
+                for (; upToDate < plan.Replays.Count && plan.Replays[upToDate].EstimatedFrames == 0; upToDate++)
+                {
+                    PlannedReplay planned = plan.Replays[upToDate];
+                    ReplayReadResult r = boundsById[planned.ConversationId];
+                    Complete(gate, planned, r.ThroughSeq, r.ThroughRev, cursors);
+                }
+            }
+
+            if (upToDate < plan.Replays.Count)
             {
                 IReadOnlyList<ReplayReadResult> pages;
                 try
                 {
                     pages = await ReadAsync(
                         userId,
-                        [.. plan.Replays.Select(p => new ReplayRead(p.ConversationId, p.AfterSeq, null, p.AfterRev, null, options.ReplayPageSize))],
+                        [.. plan.Replays.Skip(upToDate).Select(p => new ReplayRead(p.ConversationId, p.AfterSeq, null, p.AfterRev, null, options.ReplayPageSize))],
                         cancellationToken);
                     roundTrips++;
                 }
@@ -111,18 +132,18 @@ internal sealed class ResumeReplayer(
                     InboundLog.ReplayReadFailed(logger, connection.ConnectionId, ex);
                     gateDisposed = true;
                     gate.Dispose();
-                    connection.Enqueue(ServerFrames.ReplayComplete([]));
+                    connection.Enqueue(ServerFrames.ReplayComplete(cursors));
                     return;
                 }
 
-                if (pause is not null)
+                if (pause is not null && upToDate == 0)
                 {
                     await pause.AfterFirstBoundsAsync(cancellationToken);
                 }
 
                 var byId = pages.ToDictionary(static r => r.ConversationId);
                 long sent = 0;
-                foreach (PlannedReplay planned in plan.Replays)
+                foreach (PlannedReplay planned in plan.Replays.Skip(upToDate))
                 {
                     Guid c = planned.ConversationId;
                     if (!byId.TryGetValue(c, out ReplayReadResult? page))
@@ -151,22 +172,9 @@ internal sealed class ResumeReplayer(
                     sent += frames;
                     metrics.ReplayFrames("message_appended", appended.Count);
                     metrics.ReplayFrames("message_changed", changed.Count);
-                    long? throughSeq = planned.AfterSeq is null ? null : page.ThroughSeq;
-                    long? throughRev = planned.AfterRev is null ? null : page.ThroughRev;
-                    if (outcome == ConversationOutcome.Streamed && gate.Complete(c, throughSeq, throughRev))
+                    if (outcome == ConversationOutcome.Streamed)
                     {
-                        var cursor = new ReplayCursor { ConversationId = c.ToString("D") };
-                        if (throughSeq is { } s)
-                        {
-                            cursor.ThroughSeq = s;
-                        }
-
-                        if (throughRev is { } r)
-                        {
-                            cursor.ThroughRev = r;
-                        }
-
-                        cursors.Add(cursor);
+                        Complete(gate, planned, page.ThroughSeq, page.ThroughRev, cursors);
                     }
                 }
             }
@@ -242,6 +250,30 @@ internal sealed class ResumeReplayer(
         }
 
         connection.Enqueue(ServerFrames.ReplayComplete([]));
+    }
+
+    /// <summary>Ends the replay of <paramref name="planned"/> at the bounds it was read with and records its cursor.</summary>
+    private static void Complete(IReplayGate gate, PlannedReplay planned, long throughSeq, long throughRev, List<ReplayCursor> cursors)
+    {
+        long? seq = planned.AfterSeq is null ? null : throughSeq;
+        long? rev = planned.AfterRev is null ? null : throughRev;
+        if (!gate.Complete(planned.ConversationId, seq, rev))
+        {
+            return;
+        }
+
+        var cursor = new ReplayCursor { ConversationId = planned.ConversationId.ToString("D") };
+        if (seq is { } s)
+        {
+            cursor.ThroughSeq = s;
+        }
+
+        if (rev is { } r)
+        {
+            cursor.ThroughRev = r;
+        }
+
+        cursors.Add(cursor);
     }
 
     private static ReplayRead BoundsRead(ResumeRequest request, Guid c) =>
