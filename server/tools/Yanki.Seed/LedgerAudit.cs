@@ -166,7 +166,9 @@ internal static class LedgerAudit
         Ledger first = ledgers[0];
         return first with
         {
-            TrafficStartUtc = ledgers.Min(l => l.TrafficStartUtc),
+            // The latest start: before it, some process's clients may still be in their ramp, and a message created
+            // before a client's first /sync is history for it (the ledger lists only conversations it received in).
+            TrafficStartUtc = ledgers.Max(l => l.TrafficStartUtc),
             EndUtc = ledgers.Max(l => l.EndUtc),
             Clients = [.. ledgers.SelectMany(l => l.Clients)],
             Messages = [.. messages.Values],

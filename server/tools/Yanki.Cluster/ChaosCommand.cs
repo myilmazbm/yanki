@@ -79,8 +79,15 @@ internal static class ChaosCommand
         int mainExit;
         int canaryExit = -1;
         using (ToolProcess main = ToolProcess.Start("yanki-wsload", mainArguments, Files("main", "wsload.log"), generatorMask))
-        using (ToolProcess? canary = canaries > 0 ? ToolProcess.Start("yanki-wsload", canaryArguments, Files("canary", "wsload.log"), generatorMask, echo: false) : null)
         {
+            // The canaries start once every generator client is welcomed and synced (its traffic began): a canary's
+            // message from before a generator client's first /sync would be history for that client.
+            while (RunSupport.ReadStatus(Files("main", "status.json")) is not { Phase: not "ramp" } && !main.Process.HasExited)
+            {
+                await Task.Delay(250, cancellationToken);
+            }
+
+            using ToolProcess? canary = canaries > 0 ? ToolProcess.Start("yanki-wsload", canaryArguments, Files("canary", "wsload.log"), generatorMask, echo: false) : null;
             await KillLoopAsync(cluster, secret, records, notes, random, kills, minGap, restartDelay, recoverTimeout, Files("main", "status.json"), canary is null ? null : Files("canary", "status.json"), main, cancellationToken);
             mainExit = await main.WaitAsync(cancellationToken);
             if (canary is not null)
