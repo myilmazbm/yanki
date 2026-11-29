@@ -202,6 +202,16 @@ ikisini de yok sayabilir:
 M0 akışları: `handshake_ok`, `ping_pong`, `bad_version`, `unauthenticated`, `hello_required`,
 `already_authenticated`, `bye`, `reconnect_on_drain`.
 
+**Sunucu koşucusu (M2).** `Yanki.ContractTests` `Flows/Runner`: `FlowRunner` biçim v2 akışlarını (ve v1
+dosyalarını tek aktörlü akış olarak) bir `IFlowHost` üzerinde koşar: tohum, `limits`, yer tutucular ve
+eşleyiciler, `unordered` ve `messages` adımları, `barrier`, `drop`, `http` ve oynatma duraklatmaları dahil
+sunucu eylemleri. `RealtimeFlowHost` yalnız gerçek zamanlı modülle v1 akışlarını koşar.
+`ServerFlowHostBuilder` `yanki.exe`'nin gerçek kompozisyon kökünü, açılışta göç edilen bir veritabanı,
+akışın sınırları ve duraklatma noktalarıyla kurar; tohumu bir `IFlowSeeder` yazar, her aktöre gerçek bir
+oturum açılır. M2 akışlarının SQL'li host'ta koşması `m2-integration`'dadır. `userSendPerSecond`
+düğmesi seçeneğin alt sınırına (0,01/sn) yükseltilir: akışlar küçük değeri yalnız "akış boyunca dolmaz"
+anlamında kullanır.
+
 ## Yük aracı: `yanki-wsload`
 
 ```bash
@@ -248,6 +258,77 @@ Tezgâh sonuçları:
 Hedef bağlantı başına ~40 KB idi; ölçülen ~27–31 KB. Not: 2000/s gibi agresif bir ramp'te loopback
 üzerinde istemci tarafı bağlantı hataları görülür (geçici port/backlog), 500–1000/s'te %100.
 
+## M2: gelen çerçeve hattı ve resume (`Hub/Inbound`)
+
+Okuma döngüsü (`RealtimeConnectionHandler`) aktarımı, el sıkışmayı, `Ping`/`Bye`'ı ve bilinmeyen gövde
+yanıtını tutar; geri kalan her şey `IInboundFrameHandler`'dır (`InboundFrameHandler`). Kurallar
+`docs/protocol.md` "Sınırlar ve hız" ve "Resume (M2)" bölümlerindedir; burada nasıl uygulandıkları var.
+
+**İstek kuyruğu.** Yanıt bekleyen istekler (`SendMessage`, `DeleteMessage`, `MarkRead`, `Focus`,
+`PresenceSubscribe`) bağlantı başına `RequestQueueCapacity` (8) büyüklüğünde sınırlı bir kanala girer ve
+bağlantının **tek** işçisi onları geliş sırasıyla yanıtlar; yanıtlar da bu sıradadır. Okuma döngüsü hiçbir
+zaman SQL beklemez: kanala yazamazsa isteği hemen `RATE_LIMITED` (`retryAfterMs` 100) ile yanıtlar, `rid`'siz
+isteğe `rid`'siz `INVALID_FRAME` verir; bu iki yanıt sıranın dışındadır. İşçi ilk istekle başlar (boşta
+bekleyen bağlantının işçisi yoktur). Her istek protokolün sırasını izler: çerçeve (`INVALID_FRAME`) → boyut
+(`LIMIT_EXCEEDED`) → kullanıcı başına kova (`RATE_LIMITED`) → kullanım durumu (`IChatCommands`, `IAuthz`,
+`IPresenceDirectory`). Olayın kodlanmış hâlinin `MaxFrameBytes`'a sığması önce ucuz bir üst sınırla
+denetlenir; yalnız sınıra yakın gövde ve metadata bir kez kodlanıp ölçülür. `DataUnavailableException`
+`UNAVAILABLE`, beklenmeyen hata `INTERNAL` olur; bağlantı açık kalır.
+
+**Kovalar.** Kullanıcı başına gönderim (gönderim ve silme), `MarkRead`, `Focus`, `PresenceSubscribe` ve
+oynatmalı Hello kovaları düğüm başınadır ve kullanıcının bu düğümdeki bağlantıları arasında paylaşılır.
+Bağlantısı kalmamış ve bütün kovaları dolmuş kullanıcının girdisi dakikada en çok bir kez süpürülür;
+bağlantıyı kapatıp açmak bir kovayı erken doldurmaz.
+
+**Typing** okuma döngüsünde işlenir: konuşma bağlantının yetkili odak kümesinde değilse ya da son kabul
+edilen `Typing`'den bu yana `TypingMinIntervalMs` geçmediyse sessizce atılır, değilse
+`IHubDelivery.PublishTyping`'e gider.
+
+**Resume.** `Welcome` (ve `Welcome.limits`) kuyruğa konur, hemen ardından `IHubDelivery.ActivateLive`
+planlanacak konuşmaların kanonik anahtarlarıyla çağrılır (kapı kapanır); SQL kısmı okuma döngüsünden ayrı
+bir görevde koşar:
+
+1. **Plan okuması**: bütün konuşmaların sınırları tek `ReadReplayAsync` çağrısında (`Limit = 0`).
+   Üye olmayan ya da var olmayan konuşma sessizce atlanır, sınır aşımları tek `ResyncRequired`'da
+   listelenir, kalanlar `(n, kanonik kimlik)` sırasıyla planlanır.
+2. **Sayfa okuması**: planlanan bütün konuşmalar tek çağrıda (`Limit = ReplayPageSize`). Her konuşmanın
+   üst sınırı burada, oynatması başlarken okunur; `ReplayComplete` imleçleri bu sınırlardır. Plandan sonra
+   yazılmış mesajlar yüzünden bir sınırı aşan konuşma, hiçbir çerçevesi gönderilmeden bırakılır
+   (`Abandon`, `ResyncRequired{[C]}`).
+3. **Akış**: her çerçeve `IReplayGate.WaitForRoomAsync`'i bekler (çıkış kuyruğunun yarısı); oynatma
+   "dolunca hepsini at" yoluna girmez. Düğümün okuma sınırından (`ReplayMaxConcurrentReads`) alınan yer
+   yalnız bir okuma süresince tutulur: okumayan bir istemci başkalarının resume'unu bekletmez.
+
+Varsayılan seçeneklerle yeniden bağlanma başına oynatma **iki** SQL gidiş-dönüşüdür (konuşma sayısından
+bağımsız); Hello kimlik doğrulamasıyla birlikte T8'in üç gidiş-dönüş bütçesi içinde kalır. Plan okuması
+başarısız olursa (üyelik bilinmediği için hiçbir konuşma adı verilmez) `ResyncRequired{full}` ve boş
+`ReplayComplete` gider; sayfa okuması başarısız olursa kalan konuşmalar `ResyncRequired{[C]}` alır.
+Oynatma bütçesi boş olan Hello'da kapı kapanmaz; tek bir sınır okuması çağıranın konuşmalarını
+`ResyncRequired`'da listeler. Hello'ların eşzamanlılığı `HelloMaxConcurrent` ile sınırlıdır (fazlası yalnız
+bekler).
+
+**Yeniden bağlanma dalgası (ölçüm, 2026-11-29).** `Yanki.IntegrationTests` `Realtime/Inbound/ReconnectWaveTests`:
+N bağlantı aynı anda, gerçek hat üzerinden, tek LocalDB'ye karşı resume eder (bağlantı başına 20 konuşma,
+her biri 10 mesaj geride, 200 oynatma çerçevesi; okuyucu, m2-data'nın sözleşmesindeki tek gidiş-dönüşlü
+okumanın test ikizidir). Geliştirme makinesi (16 fiziksel çekirdek, 128 GB bellek, NVMe SSD; SQL Server 2025 Express LocalDB,
+işlemci maskesi yok; başka paketler aynı anda derleyip test koşarken; istemci tarafı ve soket yazımı
+ölçüme dahil değil):
+
+| Bağlantı | Okuma sınırı | Dalga süresi | Welcome→ReplayComplete p50 / p99 | Gidiş-dönüş / bağlantı | En çok SQL bağlantısı |
+|---|---|---|---|---|---|
+| 500 | 32 | 1,0 sn | 0,7 / 1,0 sn | 2,00 | 32 |
+| 2.500 | 32 | 5,4 / 6,8 / 7,0 sn (üç koşu) | 5,2 / 6,8 sn (en kötü koşu) | 2,00 | 32 |
+| 5.000 | 16 | 12,9 sn | 10,0 / 12,7 sn | 2,00 | 16 |
+| 5.000 | 32 | 12,1 sn | 8,2 / 11,9 sn | 2,00 | 32 |
+| 5.000 | 64 | 11,2 sn | 7,8 / 10,9 sn | 2,00 | 64 |
+
+Okuma sınırını 16'dan 64'e çıkarmak süreyi yalnız %13 kısaltıyor: bu makinede darboğaz LocalDB'dir, havuz
+değil. Oynatmanın tuttuğu SQL bağlantısı hiçbir zaman `ReplayMaxConcurrentReads`'i aşmaz; havuz boyutu bu
+değer artı gönderim ve HTTP eşzamanlılığından türetilir (`m2-hosting`). Bütün dalga aynı milisaniyede
+başlatıldı; istemcinin `[0, 2 sn]` ilk deneme jitter'ı yükü yayar. T8'in "düğüm başına 2.500 yeniden bağlanma
+~2–3 sn'ye yayılır" hedefi bu makinede ölçülemedi (LocalDB'de ~7 sn); sayı laboratuvarın SQL Server'ında
+`m2-e2e`'nin işidir.
+
 ## M2'de ne değişecek
 
 M0 yalnızca oturum katmanıdır; taşınan tek uygulama trafiği `Ping`/`Pong`'dur. M2'de eklenecekler:
@@ -256,15 +337,12 @@ M0 yalnızca oturum katmanıdır; taşınan tek uygulama trafiği `Ping`/`Pong`'
   `BroadcastAsync` bunun için hazır; sıcak yol `Snapshot()` yerine kullanıcıya göre indeks
   kullanacak; çerçeve **bir kez kodlanacak ve kodlanmış baytlar** tüm alıcılarda paylaşılacak
   (bugün her yazıcı döngüsü çerçeveyi kendisi kodlar).
-- **`seq` ve resume.** `Hello.since` haritası bugün okunur ama kullanılmaz. M2'de bağlantı,
-  konuşma başına son `seq`'i tutacak; boşluk kapatılabiliyorsa SQL'den tekrar oynatılacak,
-  kapatılamıyorsa bugünkü `ResyncRequired` yolu kullanılacak.
+- **`seq` ve resume.** Yapıldı: yukarıdaki "M2: gelen çerçeve hattı ve resume".
 - **Geçici çerçeveler.** `Enqueue(..., ephemeral: true)` yazıyor/çevrimiçi göstergeleri için
   kullanılacak; politika (%75 eşiği) bugünden yerinde.
 - **Küme.** Başka bir düğümdeki alıcılar `yanki.cluster.v1` mesh'i üzerinden bulunacak; doğruluk
   yine bus'a değil SQL'deki `seq`'e ve istemci resync'ine dayanacak.
-- **Hız sınırlama.** `Error{RATE_LIMITED, retryAfterMs}` bugün üretilmiyor; kullanıcı/bağlantı
-  başına kota M2 ile gelecek.
+- **Hız sınırlama.** Yapıldı: istek kuyruğu ve kullanıcı başına kovalar (yukarıda).
 
 Kablo biçiminde kırıcı değişiklik beklenmiyor: `ClientFrame`/`ServerFrame` `oneof` gövdeleri yalnız
 eklemeli büyür ve bilinmeyen alanlar bugün de yok sayılır. Daha yeni bir istemcinin eski bir düğüme
