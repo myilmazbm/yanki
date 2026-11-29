@@ -7,7 +7,9 @@ kararları bekleniyor (§2, K1–K10). Liderin tasarım kararları §3'tedir (T1
 SQL Server 2022 Developer sunucusunda koşar (8 vCPU, 16 GB bellek, ~290 GB boş disk; ölçülen sürüm kayda yazılır); K2: VM'ler açık
 kalır, ek bellek gerekmez. Sahibin isteğiyle süreç sadeleşti: paket başına tek inceleme ve tek düzeltme, raporlar kısa. Dalga 0 (protokol, kod içi dikişler, şema ölçümü) yazıldı ve incelendi. Dalga 1'in dokuz
 paketi yazıldı, incelendi ve 2026-11-29'da `main`'e birleştirildi; paketlerin lidere bıraktığı noktaların kararları §4'ün sonundadır
-("Dalga 1'den çıkan lider kararları") ve `m2-integration` ile uygulanır. Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
+("Dalga 1'den çıkan lider kararları") ve `m2-integration` ile uygulandı: o paket de yazıldı, incelendi ve aynı gün birleştirildi
+(M2 akışları SQL'li host'ta, dikiş testleri gerçek mesh ile, iki gerçek süreçle duman). Kalan tek paket `m2-e2e`'dir (iki parça, §4).
+Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
 §4.1–§4.2, §6, §7 ve §9 (M2 satırı); bu belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi,
 kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
 
@@ -434,6 +436,17 @@ mesaj başına satır yoktur; `(kullanıcı, konuşma)` çifti loglanmaz; ölç�
   `docs/m2-measurements.md`; `docs/plan-v1.md` §9 M2 durumu; CI doğruluk dumanı.
 - **Dosyalar**: `clients/tools/chat-probe/**`, `deploy/lab/**`, `docs/m2-measurements.md`, `docs/plan-v1.md` (§9), `.github/workflows/ci.yml`.
 - **Bağımlılık**: K2, K3.
+- **İki parça** (2026-11-29). Ölçen araç, ölçümden önce incelenir; kayda geçen koşular makine sakinken yapılır:
+  1. *Araçlar*: yerel küme komutu ve madde 3–5'in sürücüleri (`m2-e2e-cluster`), ardından gerçek çekirdekle `chat-probe`, depolama
+     uygunluk paketinin kurulu tarayıcı motorunda koşusu ve CI dumanı (`m2-e2e-probe`); paralelde yeniden bağlanma dalgasının
+     incelenmesi (`m2-e2e-wave`: süreç içi ölçüm 5.000 bağlantıda 11–13 sn verdi, ölçüt 5 sn) ve 500M satırın tohumlanması
+     (`m2-e2e-seed`). Küçük ölçekte kanıtlanır; bu parçadan kayda sayı geçmez. Tek inceleme, tek düzeltme.
+  2. *Kayıt*: madde 3, 4 ve 5'in koşuları, `docs/m2-measurements.md`, `docs/plan-v1.md` §9. Tek inceleme, tek düzeltme; sonra
+     laboratuvar temizliği.
+- **500M'in yeri.** Laboratuvarın SQL Server'ı yalnız Windows kimlik doğrulaması kabul eder ve geliştirme makinesi etki alanında
+  değildir; sunucu ayarı değiştirilmez. Bu yüzden madde 5'te düğüm ve tohumlama istemcisi laboratuvardaki test düğümünde (2 vCPU,
+  4 GB) çalışır, HTTP üreteci geliştirme makinesindedir; düğümün işlemcisi kayda yazılır ve doyarsa sayı düğümle sınırlı sayılır.
+  Madde 3 ve 4 geliştirme makinesinde LocalDB'ye karşı koşar (örnek başına 4 çekirdek ve ~1,4 GB arabellek sınırı kayda yazılır).
 
 ### Sıra ve paralellik
 Dalga 0: `m2-contracts-protocol` ile `m2-schema-spike` birlikte başlar; protokol incelemeden geçince `m2-contracts-seams` gelir; spike'ın
@@ -477,6 +490,19 @@ Paketlerin yazarları ve incelemecileri dondurulmuş sözleşmeye ya da plana do
 
 Bu kararları `m2-integration` iki ön adımla uygular (sunucu ve istemci, ayrı dallarda paralel), sonra dikiş testlerini ve SQL'li
 host'taki akışları yazar; hepsi tek incelemeden ve tek düzeltmeden geçer.
+
+### Bütünleştirmeden çıkan lider kararları (2026-11-29)
+`m2-integration`'ın incelemesi dört noktayı lidere bıraktı:
+
+1. **Depo dayanıklılığı önek kapalıdır.** Bir çökmenin kaybettiği, deponun tamamında (anahtar-değer alanı dahil) sonuçlanmış
+   çağrıların bir sonekidir: sonuçlanmış bir çağrı çökmeden sağ çıktıysa ondan önce sonuçlananların hepsi de çıkmıştır. Bağdaştırıcı
+   anahtar-değer alanını satırlarla aynı kalıcı depoda tutar. Sahiplik kuralı (önce sil, sonra yeni sahibi yaz) buna dayanır.
+   "Aralarında sıra tanımlı değil" cümlesi yalnız aynı anda uçan (beklenmeden yapılan) çağrılar içindir.
+2. **Sohbet istemcisi kullanıcısını her zaman bilir.** `createChatClient` ve motorun `open`'ı kullanıcı kimliğini zorunlu alır; başka
+   kullanıcıdan kalan depo, ondan hiçbir şey belleğe yüklenmeden temizlenir. `Welcome` denetimi yedek olarak kalır.
+3. **Saatin ileri adımı.** `docs/cluster.md`'deki cümle sınırını da söyler: adım ile yazma süresinin toplamı payın altında kaldıkça.
+4. **Sağlık uçlarının testleri** kendilerinden önce koşan testlere dayanmaz (soğuk LocalDB'de tek başına koşunca kırılıyordu);
+   üretimdeki sağlık denetimi ve zaman aşımı değişmez.
 
 ## 5. İncelemecinin bakacağı noktalar
 
