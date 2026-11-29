@@ -128,7 +128,9 @@ olayın yükseldiği an geçerlidir). Sayfalar okunurken commit olup bir sayfa s
 olmadan yine gelir: yayını commit'inden sonradır, ya bağlantıdan, ya `Restored` koşusundan (kopan bağlantının sınırından),
 ya da sonraki periyodik koşudan (önceki başlangıç eksi pay; satırın kimlik zamanı bunun üstündedir).
 
-Bir düğümün saatinin bir kimliği üretmesiyle onu yayınlaması arasında ileri adım atması payla karşılanır.
+Bir düğümün saatinin bir kimliği üretmesiyle onu yayınlaması arasında ileri adım atması payla karşılanır; bu, adımla
+yazım süresinin (kilit ve havuz beklemeleri dahil yazım işlemi) toplamı payın (`CatchUpMarginMs`) altında kaldıkça
+geçerlidir, daha büyük bir adım o olayı pencerenin dışında bırakabilir.
 
 Pencerenin genişliği kesintinin süresiyle büyümez: periyodik koşuların her biri yalnız son aralık artı payı okur.
 `Restored`, protokolün istediği gibi kopan bağlantının sınırından okur; uzun bir bölünmeden sonra bu tek okuma bölünme
