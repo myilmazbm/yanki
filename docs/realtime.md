@@ -321,7 +321,10 @@ LocalDB'nin sınırına varmaz. Hello'nun oturum araması ölçüldü: 0,03 ms C
 kaçağında tek gidiş-dönüş). Dalgaya en çok düşen SQL işi, `Welcome`'dan `[0, 8 sn]` sonraki `/sync`'tir
 (0,7 ms CPU, ~750 mantıksal okuma; dalganın kendisinden pahalı). Port tükenmesi olan birkaç koşuda `Welcome`
 4,5–5,5 sn'ye çıktı: üretecin ardışık koşulardan kalan TIME_WAIT portları, sunucu değil (16 kaynak adresle
-kayboldu).
+kayboldu). "Boşta, sonra" satırı dört koşudan ikisidir (3. ve 4.): 1. ve 2. koşu üreteçte 154 ve 136 port
+tükenmesiyle dışarıda bırakıldı; onlarda en geç `ReplayComplete` 5,45 ve 4,46 sn'dir (ilki madde 4'ün 5 sn'sinin
+üstünde) ve en geç `Welcome` bunlarla 2 ms içindedir, yani gecikme `Welcome`'dan öncedir. 4. koşuda da 93 port
+tükenmesi vardı (süreleri aralıktadır); port tükenmesi geçerlilik kuralına göre dört koşudan yalnız 3. geçerlidir.
 
 *Süreç içi.* `Yanki.IntegrationTests` `Realtime/Inbound/ReconnectWaveTests`: 5.000 bağlantı **aynı anda**
 (jitter yok), gerçek hat, ürünün okuyucusu (`SqlDeliveryReader`) ve ürün şeması; istemci tarafı ve soket yazımı
