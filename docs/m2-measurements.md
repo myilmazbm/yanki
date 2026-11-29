@@ -334,7 +334,7 @@ taşması, 0 `RATE_LIMITED`, ulaşılan hız hedefin %1'i içinde, üreteç doym
 | Düğüm | Tek `yanki.exe` (Release), `Production`, `api` rolü, mesh kapalı, `ws` (geri döngü, TLS yok), `DrainSeconds=0`, ölçü aleti dökümü açık; işlemci maskesi fiziksel çekirdek 8–15 (16 mantıksal) |
 | Üreteç | `yanki-wsload` (Release, sunucu GC), fiziksel çekirdek 0–5 (12 mantıksal); 15.000 istemci, rampa 500/sn, 16 kaynak adresi, adres başına açık port seçimi (`20000-44999`, aşağıda) |
 | SQL | SQL Server 2025 Express LocalDB 17.0.4025.3, kümenin kendi örneği; uyumluluk 170, RCSI açık, `SIMPLE`; `max server memory` değiştirilmedi (Express sınırı: ~1,4 GB arabellek havuzu, en çok 4 çekirdek); işlemci maskesi fiziksel çekirdek 6–7 (4 mantıksal); veri ve günlük dosyaları 64 MB'lık otomatik büyümeyle (koşu boyunca birkaç dakikada bir 7–13 ms'lik büyüme olayı, varsayılan iz) |
-| Maskelerin dağılımı | Aracın varsayılanı üreteç 0–3 / SQL 4–7'dir. Provalarda üreteç zamanlayıcı gecikmesiyle doyunca (nedeni sonradan iş istasyonu GC'si çıktı, aşağıda) ve SQL bir düğümlü koşuda tek çekirdeğin altında kaldığı için (ortalama %62, en çok %101 mantıksal çekirdek) kayıtlı koşulardan önce üretece 6, SQL'e 2 çekirdek verildi; düğümün 8 çekirdeği değişmedi. Madde 4'te SQL'in 2 çekirdeği yetmedi ve varsayılana dönüldü ("Madde 4"). Maskeler çekirdek ayırmaz; makinedeki başka iş de orada koşabilir |
+| Maskelerin dağılımı | Aracın varsayılanı üreteç 0–3 / SQL 4–7'dir. Provalarda üreteç zamanlayıcı gecikmesiyle doyunca (nedeni sonradan iş istasyonu GC'si çıktı, aşağıda) ve SQL bir düğümlü koşuda tek çekirdeğin altında kaldığı için (ortalama %62, en çok %101 mantıksal çekirdek) kayıtlı koşulardan önce üretece 6, SQL'e 2 çekirdek verildi; düğümün 8 çekirdeği değişmedi. Madde 4'te chaos-2'den sonra varsayılana dönüldü; bu kayıtlı koşular arasında bir koşul değişikliğidir, chaos-2'nin aşımının nedeni olduğu gösterilmedi ("Madde 4"). Maskeler çekirdek ayırmaz; makinedeki başka iş de orada koşabilir |
 | Veri | 15.050 kullanıcı, 2.194.962 konuşma (2.179.759 DM, 15.000 grup, 203 kanal), 4.492.963 üyelik (kullanıcı başına en az 169 / p50 245 / p90 462 / p99 946 / en çok 1.138), **50.000.000 mesaj** (konuşma başına p50 5 / p99 204 / en çok 200.000; 180 gün, son iki günün 555.124 mesajı araya karışık). `messages` 12.976 MB kullanılan (`PK_messages` derinlik 4, %84,0 dolu, %31,3 parçalanma; gönderici indeksi %52,7 dolu); veritabanı ~14,9 GB, veri:arabellek ~10:1. Tohumlama 11,0 dk (`yanki-seed`, tohum 1). Boyut, LocalDB'nin 50 GB sınırının ve madde 4'ün aynı veritabanını kullanmasının içinde, ama boş bir tablonun sonucu olmayacak kadar büyüktür |
 | Trafik | `load-1k-0` (1.000 üye, hepsi üreteç istemcisi: mesaj başına 999 canlı alıcı) 200 msg/s, 50 gönderen sırayla; sohbet 500 msg/s (istemcilerin en son etkin DM ve gruplarına, rastgele); ısınma 2 dk, kararlı durum 20 dk, `--settle` 10 sn |
 | Önbellek | Sıcak: önceki koşulardan sonra soğutma yapılmadı (madde 3'te SQL'den okuma yalnız rampa `/sync`'leri ve gönderim yoludur) |
@@ -343,7 +343,9 @@ taşması, 0 `RATE_LIMITED`, ulaşılan hız hedefin %1'i içinde, üreteç doym
 ### Sonuçlar (geçerli koşular)
 
 Süreler ms. "Fan-out" canlı yoldaki bütün teslimlerdir (koşu başına ~240M); "en yavaş alıcı" mesaj başına en yavaş canlı alıcının
-dağılımıdır. İşlemci, 5 sn'lik örneklerin ortalaması / p95'idir (bir mantıksal çekirdeğin yüzdesi).
+dağılımıdır. Düğüm ve SQL işlemcisi, ayrı bir örnekleyicinin 5 sn'lik örneklerinin ortalaması / p95'idir (bir mantıksal çekirdeğin
+yüzdesi; rampadan kapanışa bütün pencere); koşu başına özeti, koşudan önceki dakikanın makine yüküyle birlikte
+`docs/m2-runs/item3/load-N.cpu.json`'dadır (mantıksal çekirdek biriminde).
 
 | Koşu | Bağlantı (en az) | Fan-out p50 / p99 / p99,9 / en çok | En yavaş alıcı p99 | Ack p99 fan-out / sohbet | Sohbet teslim p99 | Hız fan-out / sohbet | Canlı dışı ilk geliş | Üreteç gecikme p99 / işlemci | Düğüm işlemci | SQL işlemci |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -381,11 +383,14 @@ kuyruk taşması, 0 atılan çerçeve, 0 `ResyncRequired`; `yanki-wsload` ve `ya
 - **Düğüm ve SQL doymadı.** Düğüm 16 mantıksal çekirdeğin ortalama ~5,2'sini (p95 ~5,7) kullandı; SQL (LocalDB) 4 mantıksal
   çekirdeğin ortalama ~0,6'sını, en çok 1'ini. LocalDB'nin 4 çekirdek ve ~1,4 GB arabellek sınırı bu yükte bağlamadı: madde 3'ün SQL
   işi gönderim yazımı (700 satır/sn) ve rampanın `/sync`'leridir, yazım yolu tablonun boyutundan çok az etkilenir.
-- **load-1'in uç değeri.** load-1'de bir kez ~1,7 sn'lik bir duraklama oldu: canlı teslimin en çoğu 1.699 ms, p99,9'u 536 ms, düğüm
-  bir kez boşluk doldurdu (8 `seq`, 999 alıcı; doldurulanların gecikmesi ~1,7 sn) ve iki sonraki koşuda en çok 106 ms'dir. Duraklamanın
-  yeri (düğüm, SQL, makine) bu koşunun kayıtlarından belirlenemedi: düğüm logunda uyarı yok, SQL'in varsayılan izinde o aralıkta yalnız
-  7–13 ms'lik dosya büyümeleri var, 5 sn'lik işlemci örneklerinde sıçrama yok. p99 ölçütü bunu taşır (21,9 ms); üç koşunun ikisinde
-  görülmediği için ürün kusuru olarak sayılmadı, açık nokta olarak bırakıldı.
+- **load-1'in uç değeri ve load-3'ün boşluk doldurması.** load-1'de kararlı pencerede bir kez ~1,7 sn'lik bir duraklama oldu: canlı
+  teslimin en çoğu 1.699 ms, p99,9'u 536 ms, düğüm bir kez boşluk doldurdu (`server.gapFills` 1; 7.992 ilk geliş = 8 `seq` × 999 alıcı;
+  doldurulanların gecikmesi ~1,7 sn). load-3'te de düğüm bir kez boşluk doldurdu (`server.gapFills` 1; 6.993 ilk geliş = 7 `seq` × 999
+  alıcı), ama bu kararlı pencerenin dışına düştü (`steadyFirstArrivals.gapFill` 0; kararlı pencerede canlı teslimin en çoğu 106 ms).
+  Yalnız load-2'de boşluk doldurma yoktur. Duraklamanın yeri (düğüm, SQL, makine) bu kayıtlardan belirlenemedi: düğüm logunda uyarı
+  yok, SQL'in varsayılan izinde o aralıkta yalnız 7–13 ms'lik dosya büyümeleri var, 5 sn'lik işlemci örneklerinde sıçrama yok. p99
+  ölçütü bunu taşır (21,9 ms); ama imza üç koşunun ikisinde vardır ve madde 4'te aynı ~1,7 sn'lik duraklama yeniden görülür (prova,
+  chaos-5). **Açık ürün bulgusudur** (madde 4, "Düğüm duraklaması"); nedeni doğrulanmadı.
 - **Yol.** Üreteç ve düğüm aynı makinede, geri döngü üzerinden `ws`'dir: ağ gecikmesi ve TLS maliyeti sayılarda yoktur (M7'nin sunucu
   donanımı istisnası, K2).
 
@@ -405,20 +410,23 @@ kuralı) `docs/load-tools.md` "§1.3 madde 4" ve "`chaos`"tadır; sürücü `yan
 | Düğümler | Üç `yanki.exe` (Release), `Production`, `api`, mesh açık (mTLS, parmak izi sabitleme), `ws`, `DrainSeconds=0`, ölçü aleti dökümü açık; işlemci maskeleri fiziksel çekirdek 8–10 / 11–13 / 14–15 (3 / 3 / 2 çekirdek) |
 | Üreteç ve kanaryalar | `yanki-wsload` (sunucu GC): 15.000 üreteç istemcisi (ilk uç `sıra mod 3`), 30 kanarya (ayrı süreç, 2 msg/s sohbet), 16 kaynak adresi, açık port seçimi (üreteç `20000-44999`, kanaryalar `45000-46999`) |
 | Yolcular | `chat-probe` yolcu kipi, 20 gerçek `@yanki/core` istemcisi (10 çift, çift başına 1 msg/s), Node.js, üretecin maskesinde |
-| Maskeler (üreteç / SQL) | chaos-1 ve chaos-2: fiziksel 0–5 / 6–7 (madde 3'ün dağılımı); chaos-3, -4, -5 ve prova: aracın varsayılanı 0–3 / 4–7. Değişikliğin nedeni aşağıda ("chaos-2") |
+| Maskeler (üreteç / SQL) | chaos-1 ve chaos-2: fiziksel 0–5 / 6–7 (madde 3'ün dağılımı); chaos-3, -4, -5 ve prova: aracın varsayılanı 0–3 / 4–7. Bu, kayıtlı koşular arasında bir koşul değişikliğidir; neden yapıldığı ve neyi göstermediği aşağıda ("chaos-2") |
+| İşlemci örnekleri | Ayrı bir örnekleyici, 5 sn'de bir süreç başına işlemci; koşu başına özet (SQL, üreteç, kanaryalar, düğüm yuvası başına; her öldürmeden sonraki 30 sn'de SQL'in en çoğu; koşudan önceki dakikanın makine yükü) `docs/m2-runs/item4/chaos-N.cpu.json`'dadır |
 | Trafik | Madde 3'ünki: `load-1k-0`'a 200 msg/s (50 gönderen), sohbet 500 msg/s; ısınma 2 dk, kararlı durum 20 dk, `--settle` 10 sn |
 | Öldürmeler | `--kills 3`, `--min-gap 10s`, `--restart-delay 0`, `--recover-timeout 120s`, `--rehome-spread 60s`; tohum koşu başına rastgele seçildi ve raporda |
 | Koşu süresi | Koşu başına ~25 dk; denetim (`yanki-seed audit`) koşu başına ~265,7M beklenen teslim |
 
 ### Sonuçlar
 
-**Geçerli koşu yoktur.** Kayda geçen beş koşunun beşi de geçersizdir; geçersiz koşuların sayıları kural gereği sonuç olarak
-kaydedilmez (`docs/load-tools.md` "Geçerlilik"), raporları `docs/m2-runs/item4/`'tedir.
+**Geçerli koşu yoktur.** Kayda geçen beş koşunun beşi de araçların kuralıyla geçersizdir (`docs/load-tools.md` "Geçerlilik"),
+raporları `docs/m2-runs/item4/`'tedir. K1'e göre ise doğruluk (kayıp ölçütü) ve yeniden bağlanma süresi M2'yi "her koşulda" bağlar;
+bu yüzden bu iki satırın sayıları geçersiz koşulardan da aşağıdaki Karar tablosuna yazılmıştır. Gecikme sayıları ve öteki satırlar
+geçersiz koşulardan sonuç olarak alınmaz.
 
 | Koşu | Maske üreteç / SQL | Neden geçersiz | Ayrıca kalan ölçüt |
 |---|---|---|---|
 | chaos-1 (`chaos20261129202226`) | 0–5 / 6–7 | Üreteç doymuş: zamanlayıcı gecikmesi p99 10,18 ms (> 5 ms), işlemci %32 / 12 | — |
-| chaos-2 (`chaos20261129204901`) | 0–5 / 6–7 | Üreteç doymuş (p99 7,34 ms); 216 WS `RATE_LIMITED` (öldürme 1'den sonra sıcak kanal göndericilerinde) | öldürme 1: 1.574 üreteç ve 6 kanarya yeniden bağlanması 5 sn'yi aştı; 181 kurtarma `/sync`'i 503 döndü |
+| chaos-2 (`chaos20261129204901`) | 0–5 / 6–7 | Üreteç doymuş (p99 7,34 ms); 216 WS `RATE_LIMITED` (öldürme 1'den sonra sıcak kanal göndericilerinde; HTTP 0) | öldürme 1: 1.574 üreteç ve 6 kanarya yeniden bağlanması 5 sn'yi aştı (en çok 7.041 ve 6.814 ms); 181 üreteç istemcisinin kurtarma `/sync`'i başarılı olmadı (`reconnectSync:503` 181) |
 | chaos-3 (`chaos20261129211531`) | 0–3 / 4–7 | Üreteç doymuş (p99 5,84 ms), işlemci %44 / 8 | — |
 | chaos-4 (`chaos20261129214028`) | 0–3 / 4–7 | Üreteç doymuş (p99 6,21 ms) | — |
 | chaos-5 (`chaos20261129220451`) | 0–3 / 4–7 | Üreteç doymuş (p99 9,40 ms) | pencere dışında 257 HTTP doldurma (bir bağlantının kuyruk taşması, aşağıda) |
@@ -429,68 +437,95 @@ taşıdı (dağılım her öldürmede 5.000/5.000/5.000, her yuvaya dönüş ~68
 boşluk doldurma payı %0,032 idi (> %0,01). Provadan sonra üretecin port seçimi ve kanaryaların aralığı düzeltildi; ölçüt tanımlarına
 dokunulmadı.
 
-**Tanı gözlemleri (sonuç değildir; geçersiz koşulardandır, karar için değil nedeni anlamak için yazılır).** Beş koşunun hepsinde kayıp
-denetimi ~265,5–265,8M beklenen teslimde 0 eksik, 0 kimlik uyuşmazlığı, 0 hayalet ve 0 geç teslim verdi; her öldürme dengeli dağılımda
-sayıldı (15 sayılan öldürme), yerleşim şartı her öldürmede sağlandı (10/30 kanarya, 15–17 sıcak gönderen; öldürülen düğümde yolcu
-0–14), yolcuların hepsi yakınsadı; `t_recovered` 11,2–13,1 sn, yuvaya dönüşler 67,5–68,5 sn. chaos-2 dışındaki dört koşuda en geç
-yeniden bağlanma 3,6–4,4 sn ve en geç `/sync` 10,6–11,1 sn idi; pencere dışı boşluk doldurma payı %0,0009–0,0074.
+**Tanı gözlemleri (K1'in "her koşulda" bağladığı iki satır dışında sonuç değildir; geçersiz koşulardandır).** Beş koşunun hepsinde
+kayıp denetimi ~265,5–265,8M beklenen teslimde 0 eksik, 0 kimlik uyuşmazlığı, 0 hayalet ve 0 geç teslim verdi; her öldürme dengeli
+dağılımda sayıldı (15 sayılan öldürme), yerleşim şartı her öldürmede sağlandı (10/30 kanarya, 15–18 sıcak gönderen; öldürülen düğümde
+yolcu 0–14), yolcuların hepsi yakınsadı; `t_recovered` 11,2–13,1 sn, yuvaya dönüşler 67,5–68,5 sn. chaos-2 dışındaki dört koşuda en
+geç yeniden bağlanma 3,6–4,4 sn ve en geç `/sync` 10,6–11,1 sn idi; pencere dışı boşluk doldurma payı %0,0018–0,0074 (chaos-2'de
+%0,0009).
 
 ### Karar
 
 | Ölçüt satırı | Karar | En kötü geçerli koşu | Geçerli / geçersiz |
 |---|---|---|---|
 | Üç düğüm, 15k bağlantı üçe dağılmış, madde 3'ün trafiği, ≥ 3 sayılan öldürme, kanarya ve sıcak gönderen yerleşimi | **geçersiz** | — | 0 / 5 |
-| Her öldürmede yeniden bağlanma (`Welcome` + oynatma) ≤ 5 sn | **geçersiz** | — | 0 / 5 |
-| `/sync` uzlaşması ≤ 15 sn | **geçersiz** | — | 0 / 5 |
-| 10 sn teslim (hayatta kalanlar ve resume kümesi) | **geçersiz** | — | 0 / 5 |
-| Kayıp ölçütü (eksik, uyuşmazlık, hayalet, çift 0) | **geçersiz** | — | 0 / 5 |
-| Pencere dışı canlılık (yakalama 0, HTTP 0, boşluk doldurma ≤ %0,01) | **geçersiz** | — | 0 / 5 |
+| Her öldürmede yeniden bağlanma (`Welcome` + oynatma) ≤ 5 sn | **sağlanmadı** (K1: her koşulda bağlar) | chaos-2 öldürme 1: 7,04 sn; 1.574 üreteç ve 6 kanarya istemcisi 5 sn'yi aştı (kanarya en çok 6,81 sn). Koşu doygunluk ve 216 `RATE_LIMITED` ile geçersizdir; kalan 14 öldürmede en çok 4,44 sn (chaos-1) | 0 / 5 (aşım 15 öldürmenin 1'inde) |
+| `/sync` uzlaşması ≤ 15 sn | **sağlanmadı** (K1'in "yeniden bağlanma süresi"ne `/sync`'i de sayarak; okuma lidere) | chaos-2 öldürme 1: 181 üreteç istemcisinin kurtarma `/sync`'i başarılı olmadı (503); başarılı olanların en geç 12,96 sn. Kalan 14 öldürmede en geç 12,15 sn, başarısız 0 | 0 / 5 |
+| 10 sn teslim (hayatta kalanlar ve resume kümesi) | **geçersiz** | — (gözlem: beş koşuda 0 geç teslim) | 0 / 5 |
+| Kayıp ölçütü (eksik, uyuşmazlık, hayalet, çift 0) | **sağlandı** (K1: her koşulda bağlar) | beş koşunun hepsinde 0 eksik, 0 kimlik uyuşmazlığı (çift), 0 hayalet, ~265,5–265,8M beklenen teslim; en az beklenen teslim chaos-2: 265.543.937 | 0 / 5 (beş koşu sayıldı) |
+| Pencere dışı canlılık (yakalama 0, HTTP 0, boşluk doldurma ≤ %0,01) | **geçersiz** | — (gözlem: chaos-5'te pencere dışında 257 HTTP doldurma) | 0 / 5 |
 
-Onarım döngüleri: (1) chaos-2'nin yeniden bağlanma aşımının nedeni bulundu ve ölçüm koşulu düzeltildi (SQL'e dört çekirdek, aşağıda);
-ürün kodunda değişiklik yapılmadı. (2) Üreteç doygunluğu ve düğüm duraklamaları için ürün tarafında küçük ve açık bir düzeltme
-bulunamadı; bulgu lidere bırakıldı (aşağıda). İki döngüden sonra satırlar geçersiz olarak kaydedildi.
+K1'in "her koşulda"sı ile araçların geçerlilik kuralının (doygunluk; lider kararıyla `RATE_LIMITED`) nasıl birleştiği yazılı değildir.
+Bu kayıt K1'i, geçersiz bir koşunun doğruluk ve yeniden bağlanma sayısını da bağlayıcı sayarak okur; yeniden bağlanma satırının durumu
+bu okumaya dayanır ve lider kararını bekler ("Kurallardan sapma ve açık noktalar").
+
+Onarım döngüleri: (1) chaos-2'den sonra SQL'in maskesi 2 fiziksel çekirdekten aracın varsayılanı olan 4'e döndürüldü. Bu, kayıtlı
+koşular arasında bir **koşul değişikliğidir**, aşımın nedeninin düzeltilmesi değildir: aynı maskeyle koşan altı öldürmenin beşi 5 sn'nin
+altında kaldı ve maskenin neden olduğu gösterilemedi (aşağıda). Ürün kodunda değişiklik yapılmadı; chaos-2'nin aşımı ürün sonucu olarak
+kayıtlıdır. (2) Üreteç doygunluğu ve düğüm duraklamaları için ürün tarafında küçük ve açık bir düzeltme bulunamadı; bulgu lidere
+bırakıldı (aşağıda).
 
 ### Sayıyı ürün dışında ne sınırlıyor, ne sınırlamıyor
 
-- **Üreteç "doygunluğu" üretecin işlemcisinden değil.** Üreteç kendisine ayrılan çekirdeklerin %32–44'ünü kullandı (5 sn'lik örneklerde
-  en çok 8 mantıksal çekirdeğin ~4,8'i); madde 3'te aynı trafikte gecikme p99 0,80–0,92 ms'dir. Kaosta gecikmenin 5 ms'yi aşan payı
-  (yeni zaman çizelgesinden, `schedulerLagByInterval`): öldürme ve yuvaya dönüş aralıklarına dokunan dilimlerde %1,74–2,13, diğerlerinde
-  %0,85–1,20 (p99 sınırı %1'e denk gelir). Pay koşu boyunca büyür ve bir düğüm öldürülüp yeniden başlayınca düşer (chaos-2: 30 sn'lik
-  pencerelerde %0,3'ten %1,6–2,1'e, öldürme 3'ten sonra %0,2). Aşımların büyük kısmı, bir düğümün duraklayıp biriktirdiği teslimleri
-  bir anda yolladığı dilimlerdedir (chaos-5, kararlı durumun 1.184–1.186. saniyesi: bir düğümün 5.000 istemcisine teslim ~1,7 sn durdu,
-  sonra 100 ms'de 117.785 teslim geldi ve gecikme aşımları o dilimde toplandı).
-- **Düğüm duraklamaları.** Üç ayrı yerde ~1,7 sn'lik duraklama görüldü: madde 3'ün load-1'inde (canlı teslimin en çoğu 1.699 ms),
+- **Üreteç doygunluğunun kaynağı: varsayım, bulgu değil.** Varsayım, gecikme aşımlarının üretecin işlemcisinden değil ürünün dalgaları
+  ve duraklamalarından geldiğidir. Lehine olanlar: üreteç kendisine ayrılan çekirdeklerin %32–44'ünü kullandı (5 sn'lik örneklerde en
+  çok 12 mantıksal çekirdeğin 5,07'si, chaos-1; 8'in 5,03'ü, chaos-5; `chaos-N.cpu.json`); madde 3'te aynı trafikte gecikme p99
+  0,80–0,92 ms'dir; gecikmenin 5 ms'yi aşan payı (`schedulerLagByInterval`, chaos-2–5) öldürme ve yuvaya dönüş aralıklarına dokunan
+  dilimlerde %1,74–2,13'tür. Aleyhine olanlar: aralıkların dışında da pay %0,85 (chaos-3), %0,94 (chaos-4), %1,01 (chaos-2) ve %1,20
+  (chaos-5)'tir; p99 sınırı %1'e denk geldiği için **chaos-2 ve chaos-5 dalgalardan uzakta da sınırın üstündedir**. chaos-1'in
+  raporunda bu ayrım yoktur (alan sonradan eklendi). Pay koşu boyunca büyür ve bir düğüm öldürülüp yeniden başlayınca düşer (chaos-2,
+  ham olay dosyasından: 30 sn'lik pencerelerde %0,3'ten %1,6–2,1'e, öldürme 3'ten sonra %0,2). Bir düğüm duraklamasına bağlanabilen
+  tek patlama chaos-5'tedir (kararlı durumun 1.184–1.186. saniyesi: bir düğümün 5.000 istemcisine teslim ~1,7 sn durdu, sonra 100 ms'de
+  117.785 teslim geldi ve gecikme aşımları o dilimde toplandı); öteki aşımların hangi düğüm olayına denk geldiği gösterilmedi. Eksik
+  kanıt: üretecin raporunda çalışma zamanı ölçüleri (GC duraklama süresi ve sayısı, iş parçacığı havuzu kuyruğu ve iş parçacığı sayısı)
+  yoktur; madde 3'te aynı belirtinin nedeni üretecin kendi (iş istasyonu) GC'si çıkmıştı. Bu ölçüler olmadan üretecin kendi
+  duraklamaları dışlanamaz.
+- **Düğüm duraklamaları.** Üç ayrı yerde ~1,7 sn'lik duraklama görüldü (madde 3'ün load-3'ünde de kararlı pencere dışında bir boşluk
+  doldurma vardır; süresi raporda yoktur): madde 3'ün load-1'inde (canlı teslimin en çoğu 1.699 ms),
   provada (boşluk doldurma patlamaları, mesh ping gidiş-dönüşü en çok 385–528 ms) ve chaos-5'te (2 çekirdekli düğüm n2: teslimler
   ~1,7 sn durdu; aynı anda bir bağlantının konuşma kuyruğu taştı, düğüm 257 çerçeve attı ve konuşma resync'i istedi; istemci bunu HTTP
   ile doldurdu, pencere dışı HTTP ölçütü bu yüzden kaldı). O düğüm koşu boyunca yeniden başlamadı ve çalışma kümesi 261 MB'tan 1,1 GB'a
   büyüdü (yeniden başlayanlar 15 dk'da ~590 MB); duraklamada işlemcisi düştü (5 sn'lik örnekte %200'den %137'ye). Bu bir çöp toplama
   duraklamasına benziyor ama düğümün dökümünde .NET çalışma zamanı ölçüleri olmadığı için **doğrulanamadı**; kaynağı (düğümün kendi
   belleği, 2–3 çekirdekli maske, makinedeki VM'ler) bu kayıtlardan ayrılamaz.
-- **chaos-2'nin yeniden bağlanma aşımı SQL'in çekirdek sınırındandır.** chaos-1/2'de SQL'e 2 fiziksel çekirdek (4 mantıksal) verilmişti
-  (madde 3'te SQL tek çekirdeğin altında kaldığı için). chaos-2'nin öldürme 1'inde 5.000 istemcinin dalgasıyla SQL 4 mantıksal
-  çekirdeğin 3,98'ine çıktı; hayatta kalan düğümde oturum araması SQL bağlantısını 2.000 ms'de açamadı ("The session lookup did not
-  complete within 2000 ms", 204 bağlantı ve 189 `/sync` 503 ile yanıtlandı); bağlantıları reddedilen istemciler sıradaki uca geçti
-  ve yeniden bağlanma 7,0 sn'ye çıktı; göndericilerin birikmiş gönderimleri de `RATE_LIMITED` aldı. SQL'e LocalDB'nin kendi sınırı olan
-  4 çekirdek geri verilince (chaos-3–5) SQL'in en çoğu 8 mantıksal çekirdeğin ~3,1–3,3'ü oldu ve yeniden bağlanma her öldürmede ≤ 3,8 sn
-  kaldı. Ürün tarafında bu, dalganın SQL'i doyurduğu bir kurulumda 2 sn'lik oturum arama süresinin yeniden bağlanma ölçütünü bozabildiği
-  anlamına gelir (lidere bulgu; varsayılan değiştirilmedi).
-- **LocalDB'nin sınırları.** 4 çekirdek ve ~1,4 GB arabellek: dalga anlarında SQL'in işlemcisi tavana yaklaştı (yukarıda); geri kalan
-  zamanda ortalama ~0,8 mantıksal çekirdek. Üç düğüm, SQL, üreteç ve kanaryalar tek makinededir; düğümlerin 3/3/2 çekirdeği sunucu
+- **chaos-2'nin yeniden bağlanma aşımı: ürün sonucu; SQL maskesinin nedeni olduğu gösterilmedi.** chaos-1/2'de SQL'e 2 fiziksel
+  çekirdek (4 mantıksal) verilmişti (madde 3'te SQL tek çekirdeğin altında kaldığı için). chaos-2'nin öldürme 1'inde 5.000 istemcinin
+  dalgasında hayatta kalan düğümde oturum araması 2.000 ms'de bitmedi (düğüm logu: "The session lookup did not complete within 2000
+  ms"; log depoda değildir); bağlantıları reddedilen istemciler sıradaki uca geçti ve yeniden bağlanma 7,04 sn'ye çıktı, 181 istemcinin
+  kurtarma `/sync`'i 503 aldı (rapor: `reconnectSync:503` 181), göndericilerin birikmiş gönderimleri de `RATE_LIMITED` aldı. O
+  öldürmeden sonraki 30 sn'de SQL 4 mantıksal çekirdeğin 3,98'ine çıktı, yani maskenin tavanına değdi. Ama bu tek bir olaydır ve
+  maskenin neden olduğunu göstermez: aynı maskeyle chaos-1'de SQL öldürme 1'den sonra 3,35'e çıktı ve üç öldürmenin hepsi geçti (en
+  çok 4,44 sn); chaos-2'nin öldürme 2 ve 3'ü de geçti (4,11 ve 4,40 sn; SQL 3,22 ve 3,05). Altı öldürmenin beşi bu maskeyle 5 sn'nin
+  altındadır. Varsayılan maskeyle (chaos-3–5, SQL'e 8 mantıksal) SQL'in en çoğu 3,08–3,30'du, yani 2 çekirdeklik maskenin izin
+  verdiğinin de altında kaldı; yeniden bağlanma her öldürmede ≤ 3,8 sn. Maske değişikliği bu yüzden bir koşul değişikliğidir. Lidere
+  bulgu: 5.000 istemcilik bir dalgada 2 sn'lik oturum arama süresi aşılabiliyor ve aşılınca istemcinin uç değiştirmesi yeniden bağlanmayı
+  5 sn'nin üstüne taşıyor; nedeni (SQL'in o anki yükü, bağlantı havuzu, düğümün kendisi) bu kayıtlardan ayrılamaz. Varsayılan
+  değiştirilmedi.
+- **LocalDB'nin sınırları.** 4 çekirdek ve ~1,4 GB arabellek: dalga anlarında SQL'in işlemcisi 5 sn'lik örneklerde en çok 3,08–3,98
+  mantıksal çekirdeğe çıktı (yukarıda); bütün pencerede ortalama 0,78–0,82 mantıksal çekirdek. Üç düğüm, SQL, üreteç ve kanaryalar tek makinededir; düğümlerin 3/3/2 çekirdeği sunucu
   donanımı değildir (M7 istisnası, K2).
 
 ### Kurallardan sapma ve açık noktalar (lidere)
 
-- **Üretecin doygunluk kuralı kaosta ürünün duraklamalarını üretece yazıyor.** §6'nın kuralı (gecikme p99 > 5 ms ⇒ geçersiz) madde 3
-  için doğrudur; kaosta gecikme aşımları dalga ve yuvaya dönüş aralıklarında ve düğüm duraklamalarının arkasından gelen patlamalardadır,
-  üretecin işlemcisi boştadır. Kural değiştirilmedi. Önerilen en küçük değişiklik: kaosta doygunluk, öldürme ve yuvaya dönüş aralıkları
-  dışındaki dilimlerde ölçülsün (rapor bunu artık `schedulerLagByInterval` ile veriyor; chaos-3'te aralık dışı pay %0,85, yani p99
-  < 5 ms olurdu, chaos-2/4/5'te %0,94–1,20) ve düğüm duraklamasının arkasındaki patlama ayrıca tanınsın; ya da önce düğüm duraklamaları
-  giderilsin. Hangisi olacağına lider karar verir.
+- **K1'in "her koşulda"sı ile geçerlilik kuralı.** K1 doğruluğu ve yeniden bağlanma süresini her koşulda bağlayıcı sayar; araçlar
+  doygun üreteçli ve (lider kararıyla) `RATE_LIMITED` alan koşuyu geçersiz sayar. Bu kayıt ikisini, geçersiz koşunun kayıp ve yeniden
+  bağlanma sayılarını da bağlayıcı sayarak birleştirdi: yeniden bağlanma ve `/sync` satırı chaos-2 yüzünden **sağlanmadı**, kayıp satırı
+  beş koşuyla **sağlandı**. Lider bu okumayı onaylar ya da düzeltir; `/sync` uzlaşmasının K1'in "yeniden bağlanma süresi"ne girip
+  girmediği de aynı karardadır.
+- **Üretecin doygunluk kuralı kaosta ürünün duraklamalarını üretece yazıyor olabilir (varsayım).** §6'nın kuralı (gecikme p99 > 5 ms
+  ⇒ geçersiz) madde 3 için doğrudur; kaosta gecikme aşımlarının çoğu dalga ve yuvaya dönüş aralıklarındadır. Kural değiştirilmedi.
+  Önerilebilecek en küçük değişiklik (kaosta doygunluğu öldürme ve yuvaya dönüş aralıkları dışındaki dilimlerde ölçmek) **tek başına
+  yetmez**: aralık dışı pay chaos-3'te %0,85 ve chaos-4'te %0,94 ile sınırın altında, chaos-2'de %1,01 ve chaos-5'te %1,20 ile
+  üstündedir; chaos-1'de bu ayrım yoktur. Kuralı değiştirmeden önce üretecin kendi duraklamalarını dışlamak için üretecin raporuna
+  çalışma zamanı ölçüleri (GC duraklamaları, iş parçacığı havuzu) gerekir; ya da önce düğüm duraklamaları giderilsin. Hangisi olacağına
+  lider karar verir.
 - **Düğüm duraklaması (~1,7 sn) ve konuşma kuyruğu taşması.** Ürün bulgusudur, düzeltilmedi: nedeni doğrulanmadı. Önerilen sonraki adım:
   düğümün ölçü aleti dökümüne çalışma zamanı ölçülerini (GC duraklama süresi ve sayısı, iş parçacığı havuzu kuyruğu) eklemek ve
   duraklamanın zamanını loga yazmak; sonra aynı koşuyu tekrarlamak.
-- **Maskeler.** Madde 3 ve chaos-1/2 üretece 6, SQL'e 2 çekirdek verdi (aracın varsayılanı 4/4); chaos-3–5 varsayılandır. Düğümlerin
-  çekirdekleri hiçbir koşuda değişmedi.
+- **Oturum araması süresi (2 sn) ve dalga.** chaos-2'nin öldürme 1'indeki aşım ürün sonucudur (yukarıda); nedeni doğrulanmadı.
+  Önerilen sonraki adım: oturum aramasının süresini ve aşımlarını düğümün dökümüne eklemek; sonra aynı koşulda tekrarlamak.
+- **Maskeler.** Madde 3 ve chaos-1/2 üretece 6, SQL'e 2 çekirdek verdi (aracın varsayılanı 4/4); chaos-3–5 varsayılandır. Bu kayıtlı
+  koşular arasında bir koşul değişikliğidir. Düğümlerin çekirdekleri hiçbir koşuda değişmedi.
 
 ## 500M tohumlama (2026-11-29, laboratuvar)
 
@@ -540,6 +575,8 @@ kullanıcı dilimi ayrıca. Tanımlar `docs/load-tools.md` "§1.3 madde 5"tedir;
 | Düğüm | Tek `yanki.exe` (Release, kendi içinde çalışan tek dosya), `Production`, `api` rolü, mesh kapalı, laboratuvarın test düğümü VM'inde: **2 vCPU, 4 GB**, Windows Server 2025, VM içinde güç planı "Dengeli"; makine hesabıyla (SYSTEM olarak zamanlanmış görev, normal öncelik) Windows kimlik doğrulamasıyla SQL'e bağlanır; düğümün işlemcisi VM içinde saniyede bir örneklendi. İşlemci maskesi verilemez (VM) |
 | SQL | SQL Server 2022 Developer 16.0.1000.6 (RTM, CU yok), 8 vCPU / 16 GB VM, `max server memory` 12.288 MB; veritabanı uyumluluk düzeyi **160**, Query Store açık (`READ_WRITE`), RCSI açık, `MAXDOP = 4` (veritabanı kapsamlı), `SIMPLE`. **Ürün SQL Server 2025'i hedefler** (uyumluluk 170); bu sürüm ve düzey burada ölçülmedi |
 | SQL örneğinin başka işi | Örnek başka projelerin sekiz veritabanını taşır. Koşular boyunca: başka veritabanlarında 6–16 kullanıcı oturumu (çoğu boşta), başka veritabanlarının dosya okuması koşu başına 0–103; SQL Server'ın işlemcisi (zamanlayıcı halka arabelleği, dakikalık) en çok %3 (geçmiş, periyodik) ve %10 (dalga), sistem boşta en az %88 |
+| İşlemci maskeleri (§6) | Üreteç: **verilmedi**; laboratuvar koşularında üretece maske verilmedi ve üreteç 32 mantıksal çekirdeğin hepsini gördü (raporda `allottedCores` 32); işlemcisi tek çekirdeğin altında kaldı (yukarıda). Düğüm: **yapılamadı** (VM içinde koşar; maske VM'in 2 vCPU'suna ancak verilebilir, fiziksel çekirdeğe hizalanamaz). SQL: **yapılamadı** (VM içinde; ayrıca örnek paylaşımlıdır ve örnek düzeyinde işlemci benzeşimi başka projeleri etkileyen bir sunucu ayarıdır). VM'lerin sanal işlemcilerinin host'un fiziksel çekirdeklerine sabitlenip sabitlenmediği kaydedilmedi |
+| Disk sınıfı (§6) | Host: NVMe. VM'lerin sanal disklerinin hangi host diskinde ve hangi türde (sabit, genişleyen) olduğu **yapılamadı**: koşular sırasında kaydedilmedi; bu kaydın düzeltme turu laboratuvara erişmez (lidere açık nokta) |
 | Yol | Üreteç → düğüm: aynı Hyper-V host'unda NAT'lı bir sanal anahtar, **`http` / `ws`** (TLS yok); tek kaynak adresi. Düğüm → SQL: aynı sanal anahtar, TDS şifreli |
 | Veri | Yukarıdaki 500M tohumlama: 500M mesaj, 2,95M konuşma, 6,03M üyelik; indeks boyutu, derinliği ve doluluğu yukarıdaki tabloda (koşulardan sonra `yanki-seed report` aynı değerleri verdi) |
 | Oturumlar | Koşu başına bir kez, bellekteki yeni bir koşu sırrıyla `yanki-seed sessions` (20.000 oturum) |
@@ -591,7 +628,7 @@ Kayıtta 23 koşu vardır: 12 geçerli, 11 geçersiz. Geçersizlerin sayıları 
 
 | Koşu | Neden |
 |---|---|
-| history-cold-1 | Soğuk adım çalışmadı: `Clear-YankiSqlCache.ps1` konsolsuz oturumda onay isteyip durdu (adım sonra `-Confirm:$false` ile çağrıldı; `-ReadsOnly`'nin de sorması düzeltildi); koşu sıcak önbellekle koştu |
+| history-cold-1 (12.000) | Soğuk adım çalışmadı: `Clear-YankiSqlCache.ps1` konsolsuz oturumda onay isteyip durdu (adım sonra `-Confirm:$false` ile çağrıldı; `-ReadsOnly`'nin de sorması düzeltildi); koşu sıcak önbellekle koştu. Ayrıca port tükenmesi: 2 bağlanma hatası (raporun geçersizlik nedeni budur) |
 | history-cold-2, -3, -4 (12.000 bağlantı), -5, -8, -9 (10.000) | Port tükenmesi: koşu başına 1–8 bağlanma hatası |
 | sync-wave-1, -2, -5, -6 (10.000) | Port tükenmesi: koşu başına 1–3 bağlanma hatası |
 
@@ -605,10 +642,15 @@ beklemek (soğuk 10'dan itibaren; 105 sn) hatayı gidermedi.
 
 | Ölçüt satırı | Karar | En kötü geçerli koşu | Geçerli / geçersiz |
 |---|---|---|---|
-| Geçmiş, sıcak önbellek, 500/sn, p99 < 50 ms | **sağlandı** | history-warm-1: p99 11,04 ms | 3 / 0 |
-| Geçmiş, soğuk önbellek, 500/sn, p99 < 50 ms | **sağlandı** | history-cold-6: p99 3,81 ms (istek başına 4,9 fiziksel sayfa, 0,72 G/Ç) | 3 / 7 |
-| `/sync`, periyodik hız (25/sn), p99 < 100 ms | **sağlandı** | sync-periodic-1: p99 11,94 ms; üst onda bir en kötüsü sync-periodic-2: 14,97 ms | 3 / 0 |
-| `/sync`, dalga hızı (625/sn), p99 < 100 ms | **sağlandı** | sync-wave-3: p99 5,03 ms; üst onda bir 6,36 ms | 3 / 4 |
+| Geçmiş, sıcak önbellek, 500/sn, p99 < 50 ms | **koşullu sağlandı** (kararlı durum 5 dk; 20 dk kuralı lider kararını bekliyor) | history-warm-1: p99 11,04 ms | 3 / 0 (20 dk kuralıyla 0 / 3) |
+| Geçmiş, soğuk önbellek, 500/sn, p99 < 50 ms | **koşullu sağlandı** (kararlı durum 5 dk; aynı) | history-cold-6: p99 3,81 ms (istek başına 4,9 fiziksel sayfa, 0,72 G/Ç) | 3 / 7 (20 dk kuralıyla 0 / 10) |
+| `/sync`, periyodik hız (25/sn), p99 < 100 ms | **koşullu sağlandı** (kararlı durum 10 dk; aynı) | sync-periodic-1: p99 11,94 ms; üst onda bir en kötüsü sync-periodic-2: 14,97 ms | 3 / 0 (20 dk kuralıyla 0 / 3) |
+| `/sync`, dalga hızı (625/sn), p99 < 100 ms | **koşullu sağlandı** (kararlı durum 5 dk; aynı) | sync-wave-3: p99 5,03 ms; üst onda bir 6,36 ms | 3 / 4 (20 dk kuralıyla 0 / 7) |
+
+"Koşullu": `docs/load-tools.md` "Ortak kurallar" kararlı durumu ≥ 20 dk olmayan koşuyu geçersiz sayar ve o kurala göre madde 5'in 23
+koşusunun hepsi geçersizdir; sayılar o okumada yalnız gözlemdir. Sayılar sürücünün belgelenmiş kullanımıyla (`--min-steady` = süre)
+geçerlidir. Hangisinin bağladığına lider karar verir ("Kurallardan sapma ve açık noktalar"); karar verilene kadar bu satırlar "sağlandı"
+sayılmaz.
 
 ### Sayıyı ürün dışında ne sınırlıyor, ne sınırlamıyor
 
@@ -637,13 +679,15 @@ beklemek (soğuk 10'dan itibaren; 105 sn) hatayı gidermedi.
 
 - **Kararlı durum 5 ve 10 dk'dır, 20 dk değil.** `docs/load-tools.md` "Ortak kurallar" geçerlilik için kararlı durumu ≥ 20 dk sayar;
   aynı belgenin `data` sürücüsü ise `--min-steady`'yi süreye eşitler ve örneklerinde 5 ve 10 dk kullanır. Sürücünün belgelenmiş
-  kullanımı izlendi; hangisinin bağladığına lider karar verir.
+  kullanımı izlendi; hangisinin bağladığına lider karar verir. Karar verilene kadar Karar tablosundaki satırlar "koşullu"dur; 20 dk
+  kuralıyla 23 koşunun hepsi geçersizdir.
 - Soğuk adımın `OFFLINE`/`ONLINE`'ı SQL Server belgelerine göre örneğin plan önbelleğini de temizler (§1.2); başka veritabanlarının
   arabelleğine dokunmaz. Paylaşılan örnekte bu doğrulanmadı.
 
 ## Çıkış kriteri §1.3 madde 3–5: satır başına durum (2026-11-30)
 
-Kilometre taşı kararı burada verilmez (lider). "En kötü" geçerli koşuların en kötüsüdür; geçersiz koşuların sayısı yazılmaz.
+Kilometre taşı kararı burada verilmez (lider). "En kötü" geçerli koşuların en kötüsüdür; geçersiz koşuların sayısı yazılmaz, K1'in
+"her koşulda" bağladığı madde 4 satırları (yeniden bağlanma, `/sync`, kayıp) dışında.
 
 | Madde | Ölçüt satırı | Durum | En kötü sayı | Geçerli / geçersiz | Yer |
 |---|---|---|---|---|---|
@@ -653,17 +697,20 @@ Kilometre taşı kararı burada verilmez (lider). "En kötü" geçerli koşular�
 | 3 | send→ack p99 < 30 ms | sağlandı | 18,14 ms (load-1, fan-out) | 3 / 0 | "Madde 3", Karar |
 | 3 | Geçerlilik: 0 `ResyncRequired`, 0 kuyruk taşması, 0 `RATE_LIMITED`, hız ±%1, üreteç doymamış, canlı yol dışı ilk geliş ≤ %0,01 | sağlandı | canlı dışı %0,0033 (load-1); diğerleri 0 | 3 / 0 | "Madde 3", Karar |
 | 4 | Üç düğüm, 15k bağlantı üçe dağılmış, madde 3'ün trafiği, ≥ 3 öldürme, kanarya ve sıcak gönderen yerleşimi | geçersiz | — | 0 / 5 | "Madde 4", Sonuçlar ve Karar |
-| 4 | Her öldürmede `Welcome` + oynatma ≤ 5 sn | geçersiz | — | 0 / 5 | "Madde 4", Karar |
-| 4 | `/sync` uzlaşması ≤ 15 sn | geçersiz | — | 0 / 5 | "Madde 4", Karar |
-| 4 | Öldürmeden sonraki 10 sn içinde her `seq` her alıcıya | geçersiz | — | 0 / 5 | "Madde 4", Karar |
-| 4 | Kayıp ölçütü (SQL'e karşı eksik, uyuşmazlık, hayalet, çift 0) | geçersiz | — | 0 / 5 | "Madde 4", Karar |
+| 4 | Her öldürmede `Welcome` + oynatma ≤ 5 sn | **sağlanmadı** (K1: her koşulda; okuma lidere) | 7,04 sn (chaos-2 öldürme 1; 1.574 üreteç + 6 kanarya istemcisi > 5 sn); koşu doygunluk ve `RATE_LIMITED` ile geçersiz | 0 / 5 | "Madde 4", Karar |
+| 4 | `/sync` uzlaşması ≤ 15 sn | **sağlanmadı** (K1'in kapsamı lidere) | chaos-2 öldürme 1: 181 başarısız kurtarma `/sync`'i (503); başarılıların en geci 12,96 sn | 0 / 5 | "Madde 4", Karar |
+| 4 | Öldürmeden sonraki 10 sn içinde her `seq` her alıcıya | geçersiz | — (gözlem: 0 geç teslim) | 0 / 5 | "Madde 4", Karar |
+| 4 | Kayıp ölçütü (SQL'e karşı eksik, uyuşmazlık, hayalet, çift 0) | **sağlandı** (K1: her koşulda) | beş koşunun hepsinde 0 eksik, 0 uyuşmazlık, 0 hayalet (~265,5–265,8M beklenen teslim) | 0 / 5 (beş koşu sayıldı) | "Madde 4", Karar |
 | 4 | Pencere dışı canlılık (yakalama 0, HTTP 0, boşluk doldurma ≤ %0,01) | geçersiz | — | 0 / 5 | "Madde 4", Karar |
 | 5 | 500M satırlık sentetik `messages` | sağlandı | 500.000.000 mesaj (laboratuvarın SQL Server 2022'si, uyumluluk 160) | — | "500M tohumlama" |
-| 5 | Geçmiş, sıcak önbellek, 500 istek/sn, p99 < 50 ms | sağlandı | 11,04 ms (history-warm-1) | 3 / 0 | "Madde 5", Karar |
-| 5 | Geçmiş, soğuk önbellek, 500 istek/sn, p99 < 50 ms | sağlandı | 3,81 ms (history-cold-6) | 3 / 7 | "Madde 5", Karar |
-| 5 | `/sync`, periyodik uzlaşma hızı, p99 < 100 ms (üst onda bir ayrıca) | sağlandı | 11,94 ms; üst onda bir 14,97 ms | 3 / 0 | "Madde 5", Karar |
-| 5 | `/sync`, madde 4'ün dalga hızı, p99 < 100 ms (üst onda bir ayrıca) | sağlandı | 5,03 ms; üst onda bir 6,36 ms | 3 / 4 | "Madde 5", Karar |
+| 5 | Geçmiş, sıcak önbellek, 500 istek/sn, p99 < 50 ms | koşullu sağlandı (kararlı 5 dk < 20 dk; lider) | 11,04 ms (history-warm-1) | 3 / 0 (20 dk kuralıyla 0 / 3) | "Madde 5", Karar |
+| 5 | Geçmiş, soğuk önbellek, 500 istek/sn, p99 < 50 ms | koşullu sağlandı (kararlı 5 dk < 20 dk; lider) | 3,81 ms (history-cold-6) | 3 / 7 (20 dk kuralıyla 0 / 10) | "Madde 5", Karar |
+| 5 | `/sync`, periyodik uzlaşma hızı, p99 < 100 ms (üst onda bir ayrıca) | koşullu sağlandı (kararlı 10 dk < 20 dk; lider) | 11,94 ms; üst onda bir 14,97 ms | 3 / 0 (20 dk kuralıyla 0 / 3) | "Madde 5", Karar |
+| 5 | `/sync`, madde 4'ün dalga hızı, p99 < 100 ms (üst onda bir ayrıca) | koşullu sağlandı (kararlı 5 dk < 20 dk; lider) | 5,03 ms; üst onda bir 6,36 ms | 3 / 4 (20 dk kuralıyla 0 / 7) | "Madde 5", Karar |
 
 Madde 5'in satırları laboratuvar mühendisinin bölümündendir ve onun koşullarıyla durur (kararlı durum 5 ve 10 dk, 10.000–12.000
-bağlantı; bölümün "Kurallardan sapma" maddesi lidere bırakılmıştır). Madde 4'ün satırlarının hepsi üretecin doygunluk kuralıyla
-geçersizdir; nedeni ve önerilen değişiklik "Madde 4", "Kurallardan sapma ve açık noktalar"dadır.
+bağlantı). `docs/load-tools.md`'nin 20 dk kuralıyla 23 koşunun hepsi geçersizdir; satırlar bu yüzden koşulludur ve lider kararını
+bekler. Madde 5'in §6 koşullarından işlemci maskeleri (düğüm ve SQL VM içindedir) ve VM disklerinin sınıfı "yapılamadı"dır ("Madde 5",
+Koşullar); K1'e göre madde 5'in gecikme sayıları §6 koşulları sağlandığında bağlar, bu eksik de lidere açıktır. Madde 4'te yeniden
+bağlanma, `/sync` ve kayıp satırları K1'in "her koşulda"sıyla geçersiz koşulardan yazılmıştır (okuma lidere); öteki satırlar üretecin
+doygunluk kuralıyla geçersizdir; neden ve önerilen değişiklik "Madde 4", "Kurallardan sapma ve açık noktalar"dadır.
