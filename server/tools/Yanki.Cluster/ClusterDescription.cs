@@ -81,6 +81,15 @@ internal sealed record DatabaseInfo
     /// <summary>Folder of the database files when <c>up</c> created them (LocalDB).</summary>
     public string? FilesDirectory { get; init; }
 
+    /// <summary>Data source (server and instance) the cluster was brought up on; <c>down</c> drops nothing elsewhere.</summary>
+    public string? DataSource { get; init; }
+
+    /// <summary>
+    /// Value of the database's <c>yanki_cluster</c> extended property when <c>up</c> created it; <c>down</c> drops only a
+    /// database that still carries it, and <c>up</c> refuses a database that carries any.
+    /// </summary>
+    public string? OwnerTag { get; init; }
+
     /// <summary>The environment variable the connection string came from, or null for the default LocalDB one.</summary>
     public string? ConnectionVariable { get; init; }
 }

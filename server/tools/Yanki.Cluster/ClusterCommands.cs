@@ -43,7 +43,7 @@ internal static class ClusterCommands
         string name = NameOf(arguments);
         string root = RootOf(arguments);
         int nodes = arguments.Int("--nodes", 3);
-        string databaseName = arguments.String("--database", "yanki_e2e");
+        string databaseName = arguments.String("--database", SqlSide.DatabaseFor(name));
         int users = arguments.Int("--users", 3_000);
         bool seed = !arguments.Has("--no-seed");
         List<string> settings = [.. arguments.All("--set")];
@@ -61,17 +61,50 @@ internal static class ClusterCommands
         }
 
         byte[] secret = Secret();
+        if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any() && !File.Exists(MarkerIn(root)))
+        {
+            throw new UsageException($"{root} is not empty and is not a yanki-cluster folder; give an empty or new --root.");
+        }
+
+        // The marker comes first: 'down' removes a folder without a description only when it carries the marker.
         Directory.CreateDirectory(root);
+        await File.WriteAllTextAsync(MarkerIn(root), "yanki-cluster folder; 'yanki-cluster down' removes it." + Environment.NewLine, cancellationToken);
         string? connectionVariable = Environment.GetEnvironmentVariable(SqlSide.ConnectionVariable) is { Length: > 0 } ? SqlSide.ConnectionVariable : null;
-        string? instance = connectionVariable is null ? SqlSide.DefaultInstance : null;
-        bool createdInstance = false;
+        string? instance = connectionVariable is null ? SqlSide.InstanceFor(name) : null;
+        var database = new DatabaseInfo
+        {
+            Name = connectionVariable is null ? databaseName : SqlSide.DatabaseName(Environment.GetEnvironmentVariable(connectionVariable)!),
+            LocalDbInstance = instance,
+            ConnectionVariable = connectionVariable,
+            FilesDirectory = instance is null ? null : Path.Combine(root, "db"),
+        };
+        string connection = SqlSide.ConnectionString(database);
+        database = database with { DataSource = SqlSide.DataSource(connection) };
+
+        // The description is written before anything is created and again after each creation, so that 'down' after a
+        // half-failed 'up' still knows what to remove.
+        var nodeList = new List<NodeInfo>();
+        var cluster = new ClusterDescription
+        {
+            Name = name,
+            Root = root,
+            CreatedUtc = DateTime.UtcNow,
+            Database = database,
+            Secrets = new SecretRules(),
+            Users = new UsersInfo { Count = users, SeedOptions = seedOptions },
+            Affinity = affinity,
+            Nodes = nodeList,
+            NodeSettings = settings,
+        };
+        cluster.Write();
         if (instance is not null)
         {
             if (!await SqlSide.InstanceExistsAsync(instance, cancellationToken))
             {
                 Console.WriteLine($"Creating LocalDB instance {instance}.");
                 await SqlSide.CreateInstanceAsync(instance, cancellationToken);
-                createdInstance = true;
+                cluster = cluster with { Database = cluster.Database with { CreatedInstance = true } };
+                cluster.Write();
             }
             else
             {
@@ -79,16 +112,6 @@ internal static class ClusterCommands
             }
         }
 
-        var database = new DatabaseInfo
-        {
-            Name = connectionVariable is null ? databaseName : SqlSide.DatabaseName(Environment.GetEnvironmentVariable(connectionVariable)!),
-            LocalDbInstance = instance,
-            CreatedInstance = createdInstance,
-            ConnectionVariable = connectionVariable,
-            FilesDirectory = instance is null ? null : Path.Combine(root, "db"),
-        };
-        string connection = SqlSide.ConnectionString(database);
-        bool createdDatabase = false;
         if (!await SqlSide.DatabaseExistsAsync(connection, cancellationToken))
         {
             if (database.FilesDirectory is { } files)
@@ -98,11 +121,19 @@ internal static class ClusterCommands
 
             Console.WriteLine($"Creating database {database.Name}.");
             await SqlSide.CreateDatabaseAsync(connection, database.FilesDirectory, cancellationToken);
-            createdDatabase = true;
+            string tag = Guid.NewGuid().ToString("N");
+            cluster = cluster with { Database = cluster.Database with { CreatedDatabase = true } };
+            cluster.Write();
+            await SqlSide.SetOwnerTagAsync(connection, tag, cancellationToken);
+            cluster = cluster with { Database = cluster.Database with { OwnerTag = tag } };
+            cluster.Write();
+        }
+        else if (await SqlSide.OwnerTagAsync(connection, cancellationToken) is not null)
+        {
+            throw new UsageException($"Database {database.Name} belongs to another cluster that is up (it carries an owner tag); give another --database or --name.");
         }
 
-        database = database with { CreatedDatabase = createdDatabase };
-        var nodeList = new List<NodeInfo>();
+        database = cluster.Database;
         for (int i = 0; i < nodes; i++)
         {
             string nodeId = string.Create(CultureInfo.InvariantCulture, $"{name}-n{i}");
@@ -127,18 +158,6 @@ internal static class ClusterCommands
             });
         }
 
-        var cluster = new ClusterDescription
-        {
-            Name = name,
-            Root = root,
-            CreatedUtc = DateTime.UtcNow,
-            Database = database,
-            Secrets = new SecretRules(),
-            Users = new UsersInfo { Count = users, SeedOptions = seedOptions },
-            Affinity = affinity,
-            Nodes = nodeList,
-            NodeSettings = settings,
-        };
         cluster.Write();
 
         if (seed)
@@ -320,14 +339,18 @@ internal static class ClusterCommands
         ClusterDescription? cluster = ClusterDescription.TryRead(root);
         if (cluster is null)
         {
-            if (Directory.Exists(root))
+            if (!Directory.Exists(root))
             {
-                Directory.Delete(root, recursive: true);
+                Console.WriteLine("Nothing to tear down.");
+            }
+            else if (File.Exists(MarkerIn(root)))
+            {
+                DeleteFolder(root);
                 Console.WriteLine("No description; removed the cluster folder.");
             }
             else
             {
-                Console.WriteLine("Nothing to tear down.");
+                throw new UsageException($"{root} has neither a cluster description nor the yanki-cluster marker; nothing was removed.");
             }
 
             return Ok;
@@ -335,21 +358,46 @@ internal static class ClusterCommands
 
         await StopAllAsync(cluster, cancellationToken);
         DatabaseInfo database = cluster.Database;
-        if (database.CreatedDatabase && !keepDatabase)
+        if (database.CreatedDatabase)
         {
             if (database.LocalDbInstance is { } local)
             {
                 await SqlSide.StartInstanceAsync(local, cancellationToken);
             }
 
-            await SqlSide.DropDatabaseAsync(SqlSide.ConnectionString(database), cancellationToken);
-            Console.WriteLine($"Dropped database {database.Name}.");
+            // The connection string is built now (YANKILOAD_CONNECTION may have changed since 'up'): drop or untag only
+            // the database 'up' created, on the instance it was created on, while it still carries the cluster's tag.
+            string connection = SqlSide.ConnectionString(database);
+            if (await SqlSide.NotOursAsync(connection, database, cancellationToken) is { } reason)
+            {
+                await Console.Error.WriteLineAsync($"Not dropping: {reason}. Point {SqlSide.ConnectionVariable} at the cluster's database again, or run 'down --keep-database'. Nothing was removed.");
+                return Failed;
+            }
+
+            if (!keepDatabase)
+            {
+                await SqlSide.DropDatabaseAsync(connection, cancellationToken);
+                Console.WriteLine($"Dropped database {database.Name}.");
+            }
+            else if (await SqlSide.DatabaseExistsAsync(connection, cancellationToken))
+            {
+                // A kept database is no longer this cluster's: a later 'up' may reuse it and never drops it.
+                await SqlSide.SetOwnerTagAsync(connection, null, cancellationToken);
+            }
         }
 
         if (database.CreatedInstance && !keepDatabase && database.LocalDbInstance is { } instance)
         {
-            await SqlSide.DeleteInstanceAsync(instance, cancellationToken);
-            Console.WriteLine($"Deleted LocalDB instance {instance}.");
+            int others = await SqlSide.UserDatabasesAsync(SqlSide.LocalDbConnection(instance, "master"), cancellationToken);
+            if (others > 0)
+            {
+                Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Kept LocalDB instance {instance}: {others} other database(s) live in it."));
+            }
+            else
+            {
+                await SqlSide.DeleteInstanceAsync(instance, cancellationToken);
+                Console.WriteLine($"Deleted LocalDB instance {instance}.");
+            }
         }
 
         string runs = Path.Combine(root, "runs");
@@ -444,6 +492,8 @@ internal static class ClusterCommands
 
         return channels;
     }
+
+    private static string MarkerIn(string root) => Path.Combine(root, ".yanki-cluster");
 
     private static int FreePort()
     {

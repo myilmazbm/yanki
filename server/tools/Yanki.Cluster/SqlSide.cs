@@ -5,9 +5,10 @@ using Microsoft.Data.SqlClient;
 namespace Yanki.Cluster;
 
 /// <summary>
-/// The SQL side of a local cluster: the default LocalDB instance (created on demand, deleted by <c>down</c> only if
-/// <c>up</c> created it), the database (created with its files in the cluster's folder, dropped only if <c>up</c>
-/// created it), the SQL process id for its processor mask, and the node registry. The connection string is never
+/// The SQL side of a local cluster: the cluster's own LocalDB instance (<c>YankiE2E-&lt;name&gt;</c>, created on demand,
+/// deleted by <c>down</c> only if <c>up</c> created it and no other database lives in it), the database (created with its
+/// files in the cluster's folder and tagged with the cluster's owner tag; dropped only if <c>up</c> created it and it still
+/// carries that tag), the SQL process id for its processor mask, and the node registry. The connection string is never
 /// printed or stored.
 /// </summary>
 internal static class SqlSide
@@ -15,13 +16,20 @@ internal static class SqlSide
     /// <summary>Environment variable that names another SQL instance and database (the 500M run's lab SQL, say).</summary>
     public const string ConnectionVariable = "YANKILOAD_CONNECTION";
 
-    public const string DefaultInstance = "YankiE2E";
+    /// <summary>Database-level extended property that names the cluster which created the database.</summary>
+    public const string OwnerProperty = "yanki_cluster";
+
+    /// <summary>The LocalDB instance of cluster <paramref name="clusterName"/>: two clusters never share one.</summary>
+    public static string InstanceFor(string clusterName) => "YankiE2E-" + clusterName;
+
+    /// <summary>The default database of cluster <paramref name="clusterName"/> (<c>e2e</c>: <c>yanki_e2e</c>).</summary>
+    public static string DatabaseFor(string clusterName) => "yanki_" + clusterName.Replace('-', '_');
 
     /// <summary>The connection string of a cluster: the environment's, or the default LocalDB one.</summary>
     public static string ConnectionString(DatabaseInfo database) =>
         database.ConnectionVariable is { } variable
             ? Environment.GetEnvironmentVariable(variable) ?? throw new InvalidOperationException($"{variable} is not set; the cluster was brought up with it.")
-            : LocalDbConnection(database.LocalDbInstance ?? DefaultInstance, database.Name);
+            : LocalDbConnection(database.LocalDbInstance ?? throw new InvalidOperationException("The cluster names neither a LocalDB instance nor a connection variable."), database.Name);
 
     /// <summary>
     /// The default LocalDB connection string. It names no timeout or retry: a mesh node fills in its own defaults
@@ -39,6 +47,75 @@ internal static class SqlSide
         new SqlConnectionStringBuilder(connectionString) { InitialCatalog = "master" }.ConnectionString;
 
     public static string DatabaseName(string connectionString) => new SqlConnectionStringBuilder(connectionString).InitialCatalog;
+
+    /// <summary>The data source (server and instance) of a connection string; not a secret.</summary>
+    public static string DataSource(string connectionString) => new SqlConnectionStringBuilder(connectionString).DataSource;
+
+    /// <summary>The owner tag of the database (<see cref="OwnerProperty"/>), or null when it has none.</summary>
+    public static async Task<string?> OwnerTagAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        string name = CheckedName(DatabaseName(connectionString));
+        await using var master = new SqlConnection(Master(connectionString));
+        await master.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            $"SELECT CAST(value AS nvarchar(200)) FROM [{name}].sys.extended_properties WHERE class = 0 AND name = @property;", master);
+        command.Parameters.Add("@property", SqlDbType.NVarChar, 128).Value = OwnerProperty;
+        return await command.ExecuteScalarAsync(cancellationToken) as string;
+    }
+
+    /// <summary>Sets (<paramref name="tag"/>) or removes (null) the database's owner tag.</summary>
+    public static async Task SetOwnerTagAsync(string connectionString, string? tag, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            tag is null
+                ? "IF EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 0 AND name = @property) EXEC sys.sp_dropextendedproperty @name = @property;"
+                : "EXEC sys.sp_addextendedproperty @name = @property, @value = @tag;",
+            connection);
+        command.Parameters.Add("@property", SqlDbType.NVarChar, 128).Value = OwnerProperty;
+        if (tag is not null)
+        {
+            command.Parameters.Add("@tag", SqlDbType.NVarChar, 200).Value = tag;
+        }
+
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Why the database that <paramref name="connectionString"/> names is not the one <paramref name="database"/> records
+    /// (another name or data source, or a database without the cluster's owner tag), or null when it is that database.
+    /// </summary>
+    public static async Task<string?> NotOursAsync(string connectionString, DatabaseInfo database, CancellationToken cancellationToken)
+    {
+        if (!string.Equals(DatabaseName(connectionString), database.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"the connection names database {DatabaseName(connectionString)}, the cluster created {database.Name}";
+        }
+
+        if (database.DataSource is null || !string.Equals(DataSource(connectionString), database.DataSource, StringComparison.OrdinalIgnoreCase))
+        {
+            return "the connection names another SQL instance than the one the cluster was brought up on";
+        }
+
+        if (!await DatabaseExistsAsync(connectionString, cancellationToken))
+        {
+            return null;
+        }
+
+        return database.OwnerTag is { } tag && await OwnerTagAsync(connectionString, cancellationToken) == tag
+            ? null
+            : $"database {database.Name} does not carry this cluster's owner tag";
+    }
+
+    /// <summary>User databases (beyond the four system ones) in the instance of <paramref name="connectionString"/>.</summary>
+    public static async Task<int> UserDatabasesAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        await using var master = new SqlConnection(Master(connectionString));
+        await master.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("SELECT COUNT(*) FROM sys.databases WHERE database_id > 4;", master);
+        return (int)(await command.ExecuteScalarAsync(cancellationToken) ?? 0);
+    }
 
     /// <summary>True when the LocalDB instance exists.</summary>
     public static async Task<bool> InstanceExistsAsync(string instance, CancellationToken cancellationToken)

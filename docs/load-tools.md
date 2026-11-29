@@ -328,7 +328,7 @@ cd server
 dotnet build Yanki.slnx -c Release -m:1 -p:NodeReuse=false
 $env:YANKILOAD_RUN_SECRET = …          # en az 32 karakter; kümenin ömrü boyunca aynı kalır
 $c = 'tools\Yanki.Cluster\bin\Release\net10.0\yanki-cluster.exe'
-& $c up --nodes 3 --users 20000 --seed:messages 5000000   # LocalDB örneği YankiE2E, veritabanı yanki_e2e
+& $c up --nodes 3 --users 20000 --seed:messages 5000000   # LocalDB örneği YankiE2E-e2e, veritabanı yanki_e2e
 & $c status
 & $c kill 1        # TerminateProcess
 & $c start 1       # aynı kimlik ve portlar; hazır ve mesh bağlantıları kurulana kadar bekler
@@ -338,8 +338,13 @@ $c = 'tools\Yanki.Cluster\bin\Release\net10.0\yanki-cluster.exe'
 & $c down          # her şeyi kaldırır
 ```
 
-**`up`.** SQL örneği varsayılan olarak kullanıcıya ait LocalDB örneği `YankiE2E`'dir (yoksa oluşturulur); `YANKILOAD_CONNECTION`
-başka bir örneği ve veritabanını adlandırır. Veritabanı yoksa oluşturulur (LocalDB'de dosyaları küme klasöründe), sonra
+**`up`.** SQL örneği varsayılan olarak kümenin adından türeyen, kullanıcıya ait LocalDB örneği `YankiE2E-<ad>`'dır (yoksa
+oluşturulur), varsayılan veritabanı `yanki_<ad>` (`-` yerine `_`); iki küme aynı örneği ve veritabanını paylaşmaz. `YANKILOAD_CONNECTION`
+başka bir örneği ve veritabanını adlandırır. `up` boş olmayan ve kendi işaret dosyasını (`.yanki-cluster`) taşımayan bir klasörü
+reddeder; işaret dosyasını ve tanımı her şeyden önce yazar, oluşturduğu her şeyi oluşturur oluşturmaz tanıma ekler (yarıda kalan bir
+`up`'tan sonra `down` neyi kaldıracağını bilir). Veritabanı yoksa oluşturulur (LocalDB'de dosyaları küme klasöründe) ve kümenin sahip
+etiketiyle (veritabanı düzeyinde `yanki_cluster` genişletilmiş özelliği) işaretlenir; böyle bir etiket taşıyan var olan bir veritabanı
+başka bir kümenindir ve `up` onu reddeder. Sonra
 `yanki-seed run` tohumlar (`--users`, `--seed:<seçenek> <değer>` geçirilir; `--no-seed` atlar). Her düğüme atılacak bir
 kendinden imzalı sertifika (iki amaç: istemci ve sunucu kimlik doğrulaması) üretilir, PFX dosyası düğüm klasörüne yazılır; parolası
 koşu sırrından türetilir ve düğüme yalnız ortam değişkeniyle (`YANKICLUSTER_PFX_PASSWORD`) verilir; her düğüm bütün düğümlerin parmak
@@ -366,8 +371,12 @@ düğümKimliği))`; `users`: tohumlanan kullanıcı sayısı (sıra `0 … n−
 maske, mesh açık mı.
 
 **`down`** her düğümü düzgün durdurur (60 sn'de durmayanı öldürür), `up`'ın oluşturduğu veritabanını düşürür, oluşturduğu LocalDB
-örneğini siler ve klasörü (PFX'ler, loglar, dökümler, koşu dosyaları) kaldırır; var olan bir veritabanı ya da örnek hiçbir zaman
-silinmez. `--keep-database` yalnız tanımı siler; `--keep-runs <klasör>` koşu klasörlerini önce oraya taşır.
+örneğini (içinde başka veritabanı kalmadıysa) siler ve klasörü (PFX'ler, loglar, dökümler, koşu dosyaları) kaldırır; var olan bir
+veritabanı ya da örnek hiçbir zaman silinmez. Bağlantı dizesi `down` anında kurulduğundan (`YANKILOAD_CONNECTION` o arada değişmiş
+olabilir) düşürmeden önce veritabanı adı, veri kaynağı (`up`'ta yazılır) ve sahip etiketi tanımdakilerle karşılaştırılır; biri
+tutmazsa hiçbir şey silinmez ve `down` 4 ile çıkar. Tanımı olmayan bir klasörü yalnız işaret dosyası varsa siler. `--keep-database`
+veritabanının sahip etiketini kaldırıp (sonraki bir `up` onu var olan veritabanı olarak kullanır, düşürmez) yalnız tanımı siler;
+`--keep-runs <klasör>` koşu klasörlerini önce oraya taşır.
 
 ### `load` (§1.3 madde 3)
 

@@ -205,7 +205,7 @@ jobs:
         working-directory: clients
         run: pnpm --filter @yanki/chat-probe build
 
-      # yanki-cluster creates its own LocalDB instance (YankiE2E) and removes it at the end.
+      # yanki-cluster creates its own LocalDB instance (YankiE2E-<name>) and removes it at the end.
       - name: Show LocalDB
         shell: pwsh
         run: sqllocaldb versions
