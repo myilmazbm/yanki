@@ -1,3 +1,5 @@
+using Yanki.Core.Ids;
+
 namespace Yanki.Realtime.Contracts;
 
 /// <summary>
@@ -23,7 +25,7 @@ public sealed class InMemoryClusterBus : IClusterBus
         ArgumentException.ThrowIfNullOrEmpty(nodeId);
         _network = network;
         NodeId = nodeId;
-        Incarnation = Guid.CreateVersion7().ToString("D");
+        Incarnation = UuidV7.Shared.Next().ToString("D");
     }
 
     /// <summary>The node this bus belongs to.</summary>

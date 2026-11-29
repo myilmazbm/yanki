@@ -118,8 +118,7 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
     {
         Guid conversationId = chatEvent.ConversationId;
         ServerFrame frame = ChatFrames.FromEvent(chatEvent);
-        Guid eventId = UuidV7.Shared.Next();
-        frame.Id = eventId.ToString("D");
+        Guid eventId = Guid.Parse(frame.Id);
         EncodedFrame encoded = EncodedFrame.Encode(frame);
 
         switch (chatEvent)
@@ -494,7 +493,6 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
         }
 
         ServerFrame frame = ServerFrames.ResyncRequired(full: false, [conversationId.ToString("D")]);
-        frame.Id = UuidV7.Shared.Next().ToString("D");
         EncodedFrame encoded = EncodedFrame.Encode(frame);
         int sent = 0;
         IReadOnlyList<MemberRecord> members = membership.Members;
@@ -604,7 +602,6 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
     private EncodedFrame EncodeFromSql(ChatMessageRecord record, DeliveryPath path)
     {
         ServerFrame frame = ChatFrames.MessageAppended(record, path);
-        frame.Id = UuidV7.Shared.Next().ToString("D");
         Metrics.Encoded(DeliveryMetrics.Values.MessageAppended);
         return EncodedFrame.Encode(frame);
     }

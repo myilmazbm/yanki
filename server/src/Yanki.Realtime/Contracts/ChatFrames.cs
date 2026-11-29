@@ -1,5 +1,6 @@
 using Google.Protobuf.WellKnownTypes;
 using Yanki.Core.Conversations;
+using Yanki.Core.Ids;
 using Yanki.Protocol.V1;
 
 namespace Yanki.Realtime.Contracts;
@@ -15,7 +16,8 @@ namespace Yanki.Realtime.Contracts;
 /// Rules of the mapping: ids are canonical lower-case UUIDs; times are <c>google.protobuf.Timestamp</c>
 /// (a record time of kind <see cref="DateTimeKind.Unspecified"/>, as EF reads <c>datetime2</c>, is taken
 /// as UTC); empty fields stay unset so proto3 JSON omits them (<c>rev</c> 0, no body, no metadata, not
-/// deleted, <c>DELIVERY_PATH_UNSPECIFIED</c>). Every frame gets a fresh UUIDv7 <c>id</c>. Pure functions,
+/// deleted, <c>DELIVERY_PATH_UNSPECIFIED</c>). Every frame gets a fresh UUIDv7 <c>id</c> from
+/// <see cref="UuidV7.Shared"/>, which is also the event id the frame is published under. Pure functions,
 /// thread-safe.
 /// </remarks>
 public static class ChatFrames
@@ -124,5 +126,7 @@ public static class ChatFrames
         _ => DateTime.SpecifyKind(utc, DateTimeKind.Utc),
     });
 
-    private static string NewFrameId() => Guid.CreateVersion7().ToString("D");
+    // The process's one monotonic UUIDv7 source (docs/protocol.md "Mesh (M2)"): the frame id is the event id peers
+    // take their catch-up watermark from, so it must never go back.
+    private static string NewFrameId() => UuidV7.Shared.Next().ToString("D");
 }
