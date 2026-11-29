@@ -37,6 +37,7 @@ internal static class ConfigValidateCommand
         {
             YankiHostFactory.GuardInsecureConfiguration(server, app.Environment);
             YankiHostFactory.GuardDevTokens(app.Configuration, server, app.Environment);
+            YankiHostFactory.ValidateMesh(app);
         }
         catch (YankiStartupException ex)
         {

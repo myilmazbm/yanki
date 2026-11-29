@@ -11,8 +11,9 @@ kez çalıştırmadan önce her zaman `-WhatIf` ile çalıştırın. İstisnalar
 
 > **Durum (M0).** Bu kılavuz v1'in hedeflenen işletimini anlatır. M0'da yalnızca host
 > (`yanki.exe`), CLI (`serve`, `migrate`, `doctor`, `config`), SQL şeması, `/ws` el sıkışması
-> ve kurulum betikleri/MSI vardır. Mesh, rol ayrımı, admin paneli, dosya payı ve arama
-> aşağıda **planlı** olarak, kilometre taşıyla işaretlidir; takvim `docs/plan-v1.md` bölüm 9.
+> ve kurulum betikleri/MSI vardır. M2 rol ayrımını ve mesh portunu ekler (bölüm 4.2). Admin
+> paneli, dosya payı ve arama aşağıda **planlı** olarak, kilometre taşıyla işaretlidir; takvim
+> `docs/plan-v1.md` bölüm 9.
 
 ---
 
@@ -274,23 +275,40 @@ bir login/kullanıcı ile `db_datareader` ve `db_datawriter` yeterlidir.
 login'ini DBA ile ayrıca doğrulayın. Şemayı DBA uyguluyorsa ona `yanki migrate`'i (veya
 `-SkipMigrate` ile kurulum sonrası) çalıştırtın.
 
-### 4.2 Üç düğümlü küme (planlı, M2)
+### 4.2 Üç düğümlü küme (M2)
 
-Düğümler arası yayın (gRPC mesh) ve rol ayrımı **M2**'de gelir. M0'da birden fazla düğüm
-kurulabilir ama düğümler birbirini tanımaz; yük dengeleyici arkasında birden çok `api`
-düğümü çapraz düğüm dağıtımı olmadan çalışır. `Yanki:Node:Roles` bugün yalnızca bilgi
-amaçlıdır (`/api/v1/ping` gösterir), hiçbir şeyi açıp kapatmaz.
+Rol, düğümün hangi uçları açtığını ve hangi arka plan işlerini başlattığını belirler
+(`docs/configuration.md` §3 "Roller"): `api` istemci uçlarını (`/ws`, oturum açma, admin, sohbet)
+ve mesh'i, `worker` AD eşitlemesini ve temizlik işlerini çalıştırır; `/healthz`, `/readyz` ve
+`/api/v1/ping` her rolde açıktır. Kurulumda en az bir `api` ve bir `worker` olmalıdır.
 
-Hedef yerleşim: iki `api` düğümü, bir `search` düğümü (M3), ayrı SQL AG, ayrı LiveKit
-düğümü. Düğüm keşfi SQL'deki `cluster_nodes` kaydıyla yapılacak; mesh için gerekenleri
-(port, güvenlik duvarı kuralı) M2 ekler.
+`api` düğümleri birbirine 9443 üzerinden karşılıklı TLS ile bağlanır (`docs/configuration.md`
+"`Yanki:Cluster`"). Her düğümün mesh sertifikası istemci ve sunucu kimlik doğrulamasına uygundur
+(kurumsal CA'nın "Computer" şablonu; HTTPS'in "Web Server" sertifikası değil). Peer'ler özne ya da
+parmak izi listesiyle tanınır; CA yoksa (laboratuvar) parmak izleri sabitlenir. Düğüm keşfi SQL'deki
+`cluster_nodes` kaydıyladır; kimlik ise sertifikadan gelir.
+
+Kurulumdan önce her mesh düğümünde:
 
 ```powershell
-# node-01 ve node-02 (api + worker)
+.\deploy\windows\Test-YankiPrerequisites.ps1 -EnableMesh -MeshCertificateThumbprint <mesh-parmak-izi> `
+    -MeshPeers api-02.corp.example, api-03.corp.example `
+    -SqlConnectionString 'Server=yanki-ag.corp.example;Database=Yanki;Integrated Security=true;Encrypt=true'
+```
+
+`MeshCertificate` iki amacı, `MeshPeers` peer portlarına erişimi, `ClockSkew` SQL Server saatine farkı
+denetler. Kurulumdan sonra `yanki doctor`'ın `mesh-peers` satırı karşılıklı TLS el sıkışmasını her
+canlı peer'e karşı dener.
+
+```powershell
+# node-01 ve node-02 (api + worker, mesh)
 .\deploy\windows\Install-Yanki.ps1 `
     -ServiceAccount 'CORP\yanki$' -Roles api,worker `
-    -SqlConnectionString 'Server=yanki-ag.corp;Database=Yanki;Integrated Security=true;Encrypt=true' `
-    -CertificateThumbprint <parmak-izi>
+    -SqlConnectionString 'Server=yanki-ag.corp.example;Database=Yanki;Integrated Security=true;Encrypt=true' `
+    -CertificateThumbprint <parmak-izi> `
+    -EnableMesh -MeshCertificateThumbprint <mesh-parmak-izi> `
+    -MeshPeerSubjects 'CN=node-02.corp.example' `
+    -MeshRemoteAddress <node-02 adresi>
 
 # node-03 (search, M3)
 .\deploy\windows\Install-Yanki.ps1 `
@@ -484,7 +502,7 @@ katılımcı bağlar, ardından `--duration` kadar bekler).
 |---|---|---|---|
 | 8443 | TCP | Yankı düğümü | İstemciler / yük dengeleyici |
 | 8080 | TCP | Yankı düğümü | Yalnızca TLS'i yük dengeleyici sonlandırıyorsa (`-EnableHttp`) |
-| 9443 | TCP | Yankı düğümü | Planlı (M2, mesh): yalnızca diğer Yankı düğümleri. Bugün açılmaz |
+| 9443 | TCP | Yankı `api` düğümü | Mesh (M2, `Yanki:Cluster:Enabled`): yalnızca diğer `api` düğümleri, karşılıklı TLS (`Set-YankiFirewall.ps1 -EnableMesh -MeshRemoteAddress`) |
 | 7880 | TCP | LiveKit | Yalnızca Yankı `api` düğümleri |
 | 7881 | TCP | LiveKit | İstemciler (UDP engelliyse) |
 | 7882 | UDP | LiveKit | İstemciler |
@@ -700,7 +718,7 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | TLS el sıkışması başarısız, servis ayakta | gMSA sertifikanın özel anahtarını okuyamıyor | Bölüm 3, anahtar dosyası ACL'i |
 | İstemci 401, tarayıcıda kimlik istemi | SPN eksik veya iki hesapta kayıtlı | `setspn -Q HTTP/yanki.corp` |
 | Yük dengeleyici bütün düğümleri "down" görüyor | Prob `/healthz` yerine `/readyz` olmalı ya da düğüm boşaltmada | `Invoke-WebRequest .../readyz` |
-| (M2) Mesajlar geliyor ama gecikmeli, farklı düğümlerde | Mesh kurulmamış | Admin panelinde (M3) mesh eş durumu; `Test-NetConnection <eş> -Port 9443` |
+| Mesajlar geliyor ama gecikmeli, farklı düğümlerde | Mesh kurulmamış ya da peer'ler birbirinin sertifikasını reddediyor | `yanki doctor` (`mesh`, `mesh-peers`, `clock`); düğüm logunda "Mesh TLS: refused" Warning'i ve parmak izi; `Test-NetConnection <eş> -Port 9443` |
 | (M3) Aramada yeni mesajlar çıkmıyor | İndeksleme `jobs` gecikmesi ya da `search` düğümü kapalı | Admin panelinde `jobs` gecikmesi; `search` düğümünde `doctor` |
 | Toplantıda bağlanıyor ama ses/görüntü yok | TURN aktarım aralığı (30000–40000/UDP) kapalı; ya da `node_ip` yanlış | `Get-NetFirewallRule -Group LiveKit`; `livekit.yaml` içinde `rtc.node_ip` |
 | Toplantıya hiç katılınamıyor | 7880 proxy'si veya LiveKit servisi kapalı | `Get-Service LiveKit`, `%ProgramData%\Yanki\logs\livekit\livekit-service.err.log` |

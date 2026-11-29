@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Core.Hosting;
 using Yanki.Core.Sessions;
 
 namespace Yanki.Identity.Sessions;
@@ -69,11 +70,11 @@ internal static class SessionsRegistration
         services.TryAddSingleton<ISignInCompleter, SignInCompleter>();
 
         services.AddSingleton<SessionEndPoller>();
-        services.AddHostedService(static sp => sp.GetRequiredService<SessionEndPoller>());
+        services.AddHostedServiceForRole<SessionEndPoller>(NodeRole.Api);
         services.AddSingleton<SessionActivityWriter>();
-        services.AddHostedService(static sp => sp.GetRequiredService<SessionActivityWriter>());
+        services.AddHostedServiceForRole<SessionActivityWriter>(NodeRole.Api);
         services.AddSingleton<SessionSweeper>();
-        services.AddHostedService(static sp => sp.GetRequiredService<SessionSweeper>());
+        services.AddHostedServiceForRole<SessionSweeper>(NodeRole.Worker);
 
         // With a single registered scheme ASP.NET Core would promote it to the default and run it on
         // every request (/ws, health probes, ping). There is never a default scheme here

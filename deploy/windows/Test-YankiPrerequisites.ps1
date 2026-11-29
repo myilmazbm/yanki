@@ -12,11 +12,15 @@
       ServiceAccount  gMSA resolvable with Test-ADServiceAccount (needs RSAT AD module)
       LogonAsService  the service account holds SeServiceLogonRight
       Sql             reachable with System.Data.SqlClient, version and edition reported
-      Ports           8443 (and 8080 with -EnableHttp) are free. The cluster mesh
-                      port (9443) is not checked until the mesh exists (M2).
+      Ports           8443 (and 8080 with -EnableHttp, 9443 with -EnableMesh) are free
       Certificate     thumbprint present in LocalMachine\My, has a private key, not expired
+      MeshCertificate with -EnableMesh: as Certificate, and valid for TLS client and server
+                      authentication (both sides of a mesh link)
+      MeshPeers       with -MeshPeers: each peer's mesh port accepts a TCP connection
       FileShare       the SMB/DFS share is reachable and writable
       TimeSync        w32tm reports a synchronised, non-local time source
+      ClockSkew       with -SqlConnectionString: this clock against the SQL Server clock;
+                      with -EnableMesh more than -MaxClockSkewMs fails, more than half warns
       Disk            at least 20 GB free on the data volume
 
     Skipped checks (no parameter supplied, module missing) report Skip and never fail
@@ -47,6 +51,22 @@
 .PARAMETER EnableHttp
     Also require the plain HTTP port to be free.
 
+.PARAMETER EnableMesh
+    Check what a mesh node (api role, Yanki:Cluster:Enabled) needs: the mesh port, the
+    mesh certificate and the clock.
+
+.PARAMETER MeshPort
+    Mesh port that must be free and that -MeshPeers entries without a port use. Default 9443.
+
+.PARAMETER MeshCertificateThumbprint
+    Thumbprint of this node's mesh certificate in LocalMachine\My.
+
+.PARAMETER MeshPeers
+    Other api nodes to reach, as host or host:port (e.g. api-02.corp.example).
+
+.PARAMETER MaxClockSkewMs
+    Yanki:Cluster:MaxClockSkewMs of the deployment. Default 500.
+
 .PARAMETER Json
     Emit the results as JSON on the success stream instead of a table.
 
@@ -71,6 +91,11 @@ param(
     [ValidateRange(1, 65535)][int] $HttpsPort = 8443,
     [ValidateRange(1, 65535)][int] $HttpPort = 8080,
     [switch] $EnableHttp,
+    [switch] $EnableMesh,
+    [ValidateRange(1, 65535)][int] $MeshPort = 9443,
+    [string] $MeshCertificateThumbprint,
+    [string[]] $MeshPeers = @(),
+    [ValidateRange(1, 60000)][int] $MaxClockSkewMs = 500,
     [switch] $Json
 )
 
@@ -237,6 +262,30 @@ else {
         if ($major -ge 17) { Add-Result -Check 'Sql' -Status 'Pass' -Detail $detail }
         elseif ($major -ge 16) { Add-Result -Check 'Sql' -Status 'Warn' -Detail "$detail - Yanki targets SQL Server 2025 (major 17)." }
         else { Add-Result -Check 'Sql' -Status 'Fail' -Detail "$detail - SQL Server 2022 or later required." }
+
+        # Clock against the SQL Server clock, the one clock all nodes share (cluster_nodes liveness).
+        # Two nodes each within half the allowed skew of SQL are within the whole of it of each other.
+        $command.CommandText = 'SELECT SYSUTCDATETIME()'
+        $null = $command.ExecuteScalar()
+        $before = [DateTime]::UtcNow
+        $sqlNow = [DateTime]$command.ExecuteScalar()
+        $after = [DateTime]::UtcNow
+        $halfTrip = ($after - $before).TotalMilliseconds / 2
+        $offsetMs = ($sqlNow - $before.AddMilliseconds($halfTrip)).TotalMilliseconds
+        $magnitude = [math]::Abs($offsetMs) - $halfTrip
+        $skewDetail = "{0:+0;-0;0} ms from the SQL Server clock (+/- {1:0} ms)" -f $offsetMs, $halfTrip
+        if ($magnitude -gt 300000) {
+            Add-Result -Check 'ClockSkew' -Status 'Fail' -Detail "$skewDetail - Kerberos refuses more than 5 minutes."
+        }
+        elseif ($EnableMesh -and $magnitude -gt $MaxClockSkewMs) {
+            Add-Result -Check 'ClockSkew' -Status 'Fail' -Detail "$skewDetail - more than MaxClockSkewMs ($MaxClockSkewMs ms) for a mesh node."
+        }
+        elseif ($EnableMesh -and [math]::Abs($offsetMs) -gt ($MaxClockSkewMs / 2)) {
+            Add-Result -Check 'ClockSkew' -Status 'Warn' -Detail "$skewDetail - more than half of MaxClockSkewMs; two such nodes may exceed it."
+        }
+        else {
+            Add-Result -Check 'ClockSkew' -Status 'Pass' -Detail $skewDetail
+        }
     }
     catch {
         Add-Result -Check 'Sql' -Status 'Fail' -Detail "Cannot reach SQL Server: $($_.Exception.Message)"
@@ -252,6 +301,7 @@ $portsToCheck = @(
     @{ Port = $HttpsPort; Purpose = 'clients and API' }
 )
 if ($EnableHttp) { $portsToCheck += @{ Port = $HttpPort; Purpose = 'plain HTTP' } }
+if ($EnableMesh) { $portsToCheck += @{ Port = $MeshPort; Purpose = 'node-to-node mesh' } }
 
 foreach ($entry in $portsToCheck) {
     $listener = Get-NetTCPConnection -LocalPort $entry.Port -State Listen -ErrorAction SilentlyContinue |
@@ -294,6 +344,73 @@ else {
     }
     else {
         Add-Result -Check 'Certificate' -Status 'Pass' -Detail "$($cert.Subject), valid until $($cert.NotAfter.ToString('yyyy-MM-dd'))."
+    }
+}
+
+# --- Mesh certificate -----------------------------------------------------------------
+
+if (-not $EnableMesh) {
+    Add-Result -Check 'MeshCertificate' -Status 'Skip' -Detail 'No -EnableMesh: a single node or a node without the api role.'
+}
+elseif (-not $MeshCertificateThumbprint) {
+    Add-Result -Check 'MeshCertificate' -Status 'Fail' -Detail '-EnableMesh needs -MeshCertificateThumbprint.'
+}
+else {
+    $meshThumb = ($MeshCertificateThumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+    $meshCert = Get-ChildItem -Path Cert:\LocalMachine\My -ErrorAction SilentlyContinue |
+        Where-Object { $_.Thumbprint -eq $meshThumb } | Select-Object -First 1
+    # Both sides of a link: the node is TLS server for peers that dial it and TLS client when it dials.
+    $usages = @()
+    if ($meshCert) { $usages = @($meshCert.EnhancedKeyUsageList | ForEach-Object { $_.ObjectId }) }
+    if (-not $meshCert) {
+        Add-Result -Check 'MeshCertificate' -Status 'Fail' -Detail "No certificate with thumbprint $meshThumb in LocalMachine\My."
+    }
+    elseif (-not $meshCert.HasPrivateKey) {
+        Add-Result -Check 'MeshCertificate' -Status 'Fail' -Detail "Certificate $meshThumb has no private key."
+    }
+    elseif ($meshCert.NotAfter -lt (Get-Date) -or $meshCert.NotBefore -gt (Get-Date)) {
+        Add-Result -Check 'MeshCertificate' -Status 'Fail' -Detail "Certificate $meshThumb is outside its validity period."
+    }
+    elseif (-not ($usages -contains '1.3.6.1.5.5.7.3.2' -and $usages -contains '1.3.6.1.5.5.7.3.1')) {
+        Add-Result -Check 'MeshCertificate' -Status 'Fail' -Detail "$($meshCert.Subject) must allow both TLS client and server authentication (for example the Computer template)."
+    }
+    else {
+        Add-Result -Check 'MeshCertificate' -Status 'Pass' -Detail "$($meshCert.Subject), client and server authentication, valid until $($meshCert.NotAfter.ToString('yyyy-MM-dd'))."
+    }
+}
+
+# --- Mesh peers -----------------------------------------------------------------------
+
+if (@($MeshPeers).Count -eq 0) {
+    Add-Result -Check 'MeshPeers' -Status 'Skip' -Detail 'No -MeshPeers supplied.'
+}
+else {
+    foreach ($peer in $MeshPeers) {
+        $peerHost = $peer
+        $peerPort = $MeshPort
+        if ($peer -match '^(.+):(\d+)$') {
+            $peerHost = $Matches[1]
+            $peerPort = [int]$Matches[2]
+        }
+        $client = New-Object System.Net.Sockets.TcpClient
+        try {
+            # Reachability only: the peer may not run Yanki yet. `yanki doctor` (mesh-peers) later proves
+            # the mutual TLS handshake.
+            $connect = $client.BeginConnect($peerHost, $peerPort, $null, $null)
+            if ($connect.AsyncWaitHandle.WaitOne(3000) -and $client.Connected) {
+                $client.EndConnect($connect)
+                Add-Result -Check "MeshPeer $peerHost" -Status 'Pass' -Detail "TCP $peerPort accepts connections."
+            }
+            else {
+                Add-Result -Check "MeshPeer $peerHost" -Status 'Warn' -Detail "TCP $peerPort did not answer within 3 s (firewall, or the peer is not listening yet)."
+            }
+        }
+        catch {
+            Add-Result -Check "MeshPeer $peerHost" -Status 'Warn' -Detail "TCP $peerPort is not reachable: $($_.Exception.Message)"
+        }
+        finally {
+            $client.Close()
+        }
     }
 }
 

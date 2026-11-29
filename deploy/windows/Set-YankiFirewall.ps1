@@ -7,8 +7,11 @@
 
       TCP 8443  clients and API (HTTPS, terminated by Kestrel)          always
       TCP 8080  plain HTTP, only when a load balancer terminates TLS    opt-in
+      TCP 9443  node-to-node gRPC mesh (mutual TLS), other nodes only   opt-in (-EnableMesh)
 
-    The gRPC cluster mesh port does not exist before M2; no rule is created for it.
+    The mesh rule admits only -MeshRemoteAddress (default: the local subnet). It is a
+    second fence: the mesh port itself accepts only peers whose certificate is on the
+    node's allow-list (Yanki:Cluster:AllowedPeerThumbprints / AllowedPeerSubjects).
 
     Every rule is named "Yanki - <purpose>" and grouped under "Yanki", so
     `Get-NetFirewallRule -Group Yanki` shows the complete footprint and
@@ -28,6 +31,17 @@
     Also open the plain HTTP port. Only for deployments where a load balancer
     terminates TLS on an isolated back-end network.
 
+.PARAMETER EnableMesh
+    Also open the mesh port to the other Yanki nodes. Only api nodes of a multi-node
+    deployment (Yanki:Cluster:Enabled) listen on it.
+
+.PARAMETER MeshPort
+    Mesh port (Yanki:Cluster:MeshPort). Default 9443.
+
+.PARAMETER MeshRemoteAddress
+    Addresses allowed to reach the mesh port: the other api nodes' IP addresses, a
+    subnet, or 'LocalSubnet'. Default LocalSubnet.
+
 .PARAMETER FirewallProfile
     Firewall profiles the rules apply to. Default 'Domain' (production nodes are
     domain-joined). Use 'Any' in a workgroup lab.
@@ -44,6 +58,10 @@
     Open 8443 to the domain profile and 8080 to the local subnet.
 
 .EXAMPLE
+    .\Set-YankiFirewall.ps1 -EnableMesh -MeshRemoteAddress 10.20.0.21, 10.20.0.22
+    Open 8443, and 9443 to the two other api nodes only.
+
+.EXAMPLE
     .\Set-YankiFirewall.ps1 -Remove
     Remove all rules in the "Yanki" group.
 
@@ -57,6 +75,9 @@ param(
     [ValidateRange(1, 65535)][int] $HttpsPort = 8443,
     [ValidateRange(1, 65535)][int] $HttpPort = 8080,
     [switch] $EnableHttp,
+    [switch] $EnableMesh,
+    [ValidateRange(1, 65535)][int] $MeshPort = 9443,
+    [ValidateNotNullOrEmpty()][string[]] $MeshRemoteAddress = @('LocalSubnet'),
     [ValidateSet('Any', 'Domain', 'Private', 'Public', 'Domain,Private')]
     [string] $FirewallProfile = 'Domain',
     [switch] $Remove
@@ -133,6 +154,13 @@ $rules = @(
 if ($EnableHttp) {
     $rules += @{ Name = 'Yanki - HTTP (behind load balancer)'; Port = $HttpPort; Remote = @('LocalSubnet')
                  Description = 'Plain HTTP for a TLS-terminating load balancer on an isolated back-end network.' }
+}
+if ($EnableMesh) {
+    if ($MeshPort -eq $HttpsPort -or ($EnableHttp -and $MeshPort -eq $HttpPort)) {
+        throw "MeshPort $MeshPort is also a client port; the mesh needs a port of its own."
+    }
+    $rules += @{ Name = 'Yanki - Mesh (node to node)'; Port = $MeshPort; Remote = $MeshRemoteAddress
+                 Description = 'gRPC mesh between Yanki api nodes (mutual TLS); only the other nodes may connect.' }
 }
 
 if ($Remove) {

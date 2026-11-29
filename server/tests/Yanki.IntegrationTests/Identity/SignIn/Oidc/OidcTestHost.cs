@@ -89,6 +89,10 @@ internal sealed class OidcTestHost : IAsyncDisposable
         var completer = new FakeCompleter();
         IServiceCollection services = builder.Services;
         services.AddSingleton<TimeProvider>(clock);
+
+        // Role-gated background services need the node's roles, as the real host registers them.
+        services.AddSingleton<Yanki.Core.Hosting.INodeInfo>(new Yanki.Core.Hosting.NodeInfo(
+            nodeId: null, Yanki.Core.Hosting.NodeRole.All, "test", Environment.MachineName, clock.GetUtcNow()));
         services.Configure<ServerOptions>(builder.Configuration.GetSection("Yanki:Server"));
         services.AddYankiData(builder.Configuration);
         services.AddRouting();

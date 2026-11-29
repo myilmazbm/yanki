@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Diagnostics;
+using Yanki.Core.Hosting;
 using Yanki.Core.Identity;
 
 namespace Yanki.Identity.SignIn.Oidc;
@@ -73,7 +74,7 @@ internal static class OidcSignInRegistration
         services.AddSingleton<IIdentitySourceConfigHandler, OidcSourceConfigHandler>();
         services.AddSingleton<IDoctorCheck, OidcDoctorCheck>();
         services.AddHostedService<OidcStartupLog>();
-        services.AddHostedService<OidcHandoffPurgeService>();
+        services.AddHostedServiceForRole<OidcHandoffPurgeService>(NodeRole.Worker);
     }
 
     /// <summary>

@@ -1,0 +1,55 @@
+using Yanki.Core.Configuration;
+using Yanki.Core.Hosting;
+
+namespace Yanki.Server.Hosting;
+
+/// <summary>
+/// What this process opens, decided once from configuration while the builder is created: the roles
+/// and whether the node runs the mesh listener. Kestrel's bindings are fixed before the container
+/// exists, so the decision cannot wait for the options; the same instance is registered as a singleton
+/// and read by <see cref="Modules.MapModules"/>, so the listener and the mapped endpoints never disagree.
+/// </summary>
+/// <remarks>
+/// <para>Endpoints by role: <c>/healthz</c>, <c>/readyz</c> and <c>/api/v1/ping</c> on every node;
+/// <c>/ws</c>, the identity endpoints (<c>/api/v1/auth</c>, <c>/api/v1/admin</c>) and the chat API on
+/// <see cref="NodeRole.Api"/>; the mesh gRPC service on its own port, on an <see cref="NodeRole.Api"/>
+/// node with <c>Yanki:Cluster:Enabled</c> (plan T9: only api nodes join the mesh in M2).</para>
+/// <para>Values that do not parse count as "no role" and "mesh off" here; the options validation
+/// rejects them at start with the real message.</para>
+/// </remarks>
+/// <param name="Roles">Roles from <c>Yanki:Node:Roles</c> (after <c>--role</c>).</param>
+/// <param name="MeshListener">True when the mesh listener is bound on <see cref="MeshPort"/>.</param>
+/// <param name="MeshPort">The mesh port (<c>Yanki:Cluster:MeshPort</c>); meaningful only with <see cref="MeshListener"/>.</param>
+internal sealed record HostingPlan(NodeRole Roles, bool MeshListener, int MeshPort)
+{
+    /// <summary>True when the node serves clients: <c>/ws</c>, sign-in, admin and chat endpoints.</summary>
+    public bool ServesClients => (Roles & NodeRole.Api) == NodeRole.Api;
+
+    /// <summary>Derives the plan from the assembled configuration.</summary>
+    /// <param name="configuration">Configuration after every source, the command line included.</param>
+    /// <returns>The plan.</returns>
+    public static HostingPlan From(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        var rolesValue = configuration[$"{YankiConfiguration.NodeSection}:Roles"];
+        if (string.IsNullOrWhiteSpace(rolesValue))
+        {
+            rolesValue = new NodeOptions().Roles;
+        }
+
+        var roles = NodeRoles.TryParse(rolesValue, out var parsed, out _) ? parsed : NodeRole.None;
+
+        var enabled = bool.TryParse(configuration[$"{ClusterOptions.SectionName}:{nameof(ClusterOptions.Enabled)}"], out var on) && on;
+        var port = int.TryParse(
+            configuration[$"{ClusterOptions.SectionName}:{nameof(ClusterOptions.MeshPort)}"],
+            System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var configuredPort)
+            ? configuredPort
+            : ClusterOptions.DefaultMeshPort;
+
+        var meshListener = enabled && (roles & NodeRole.Api) == NodeRole.Api && port is >= 1 and <= 65_535;
+        return new HostingPlan(roles, meshListener, port);
+    }
+}
