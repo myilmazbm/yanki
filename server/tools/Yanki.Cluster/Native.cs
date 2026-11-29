@@ -38,6 +38,13 @@ internal static partial class Native
     }
 
     /// <summary>
+    /// Lets this process, and so the nodes it starts, react to Ctrl+C again. A shell can start with Ctrl+C ignored (the
+    /// state is inherited); a node started from it then ignores the graceful stop of <see cref="Interrupt"/> and is killed
+    /// after the stop timeout without a dump. Seen on 2026-11-30 from an automation shell; harmless where Ctrl+C is on.
+    /// </summary>
+    public static void AllowCtrlC() => SetConsoleCtrlHandler(IntPtr.Zero, add: false);
+
+    /// <summary>
     /// Makes this process's standard handles non-inheritable. A node outlives the command that starts it; had it
     /// inherited the command's output pipe, a shell reading that pipe would wait for the node to exit.
     /// </summary>

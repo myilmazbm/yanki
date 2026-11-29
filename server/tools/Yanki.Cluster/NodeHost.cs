@@ -76,6 +76,7 @@ internal static class NodeHost
     {
         ProcessStartInfo start = Prepare(cluster, node, secret, mesh, dumpLabel);
         Native.KeepStandardHandles();
+        Native.AllowCtrlC();
         Process process = Process.Start(start) ?? throw new InvalidOperationException($"{node.NodeId} did not start.");
         if ((affinity ?? node.Affinity) is { } mask)
         {
