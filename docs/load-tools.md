@@ -202,7 +202,8 @@ fan-out canlı teslim p99 < 150 ms, ack p99 < 30 ms (her akış), geçmiş p99 <
 ve eksik `/sync` yok ve dönmeyen istemci yok, 0 `recoverySyncFailures`, yol başına 0 `serverDuplicates`, 0 `unknown` yol, dalga ya da `--allow-resync` yoksa 0 `ResyncRequired` ve kararlı pencerede canlı yol dışı ilk gelişler ≤ %0,01 (`delivery.steadyOffLiveShare`; raporda `delivery.steadyFirstArrivals`),
 0 `RATE_LIMITED` (WS ve HTTP), 0 `idMismatches`, akış başına 0 hata, 0 zaman aşımı, 0 atlanmış gönderim. Çıkış kodu: 0 geçerli
 ve hepsi geçti, 1 bir denetim kaldı, 3 geçersiz, 2 kullanım hatası. Sunucudaki kuyruk taşması sayacı üretecin ölçtüğü bir şey
-değildir; sunucunun koşu sonu dökümünden gelir (§6).
+değildir; sunucunun koşu sonu dökümünden gelir (§6): koşuda düğüm `Yanki:Realtime:InstrumentDumpPath` ile başlatılır (varsayılan
+kapalı), düğüm dururken toplamları o dosyaya yazar.
 
 ### `yanki-seed`
 

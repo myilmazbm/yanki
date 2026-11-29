@@ -50,10 +50,7 @@ internal interface IFlowHost : IAsyncDisposable
 /// <summary>Maps the fixture knobs (<see cref="FlowFixture.LimitKeys"/>) onto the options.</summary>
 internal static class FlowLimits
 {
-    /// <summary>
-    /// The realtime knobs. <c>userSendPerSecond</c> is raised to the option's lower bound (0.01/s): the
-    /// flows use a tiny rate only to mean "no refill during the flow", which 0.01/s gives as well.
-    /// </summary>
+    /// <summary>The realtime knobs, applied as the fixture gives them.</summary>
     public static void Apply(IReadOnlyDictionary<string, double> limits, RealtimeOptions options)
     {
         ArgumentNullException.ThrowIfNull(limits);
@@ -66,7 +63,7 @@ internal static class FlowLimits
                     options.UserSendBurst = (int)value;
                     break;
                 case "userSendPerSecond":
-                    options.UserSendPerSecond = Math.Max(0.01, value);
+                    options.UserSendPerSecond = value;
                     break;
                 case "replayLiveBufferCapacity":
                     options.ReplayLiveBufferCapacity = (int)value;

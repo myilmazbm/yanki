@@ -313,7 +313,7 @@ olmaması (burada gönderen satırları sıcaktı: G/Ç bekleyişi ~0).
   başına mutlak G/Ç ve bölünme bu yüzden üretimi temsil etmez (§1.4), varyant karşılaştırmaları etkilenmez.
 - Soğutma (OFFLINE/ONLINE) başka veritabanlarının arabelleğine dokunmaz ama örneğin plan önbelleğini temizler (§1.2).
 
-**Liderin kararları** (2026-11-28, §1.6'dan sonra). Gövde `nvarchar(4000)`'dir; sınırı 4.000 UTF-16 kod birimidir (Sahip kararı
-bekliyor: K10; başka bir yanıt saklama biçimini yeniden açar). Mesaj kimliği zaman sıralı `binary(16)` olarak saklanır; ona başvuran
+**Liderin kararları** (2026-11-28, §1.6'dan sonra). Gövde `nvarchar(4000)`'dir; sınırı 4.000 UTF-16 kod birimidir (sahip
+2026-11-29'da K10'u böyle yanıtladı). Mesaj kimliği zaman sıralı `binary(16)` olarak saklanır; ona başvuran
 sütunlar aynı biçime geçer. Gönderimin üyelik denetimi ile gönderenin okuma imleci, konuşma satırının kilidi içinde tek `UPDATE`'tedir
 (CursorUpdate biçimi).

@@ -151,8 +151,7 @@ sonra **1 sn** içinde o oturumun hiçbir düğümde açık bağlantısı kalmaz
 
 Bu bölümden "Mesh (M2)" bölümünün sonuna kadarki kurallar M2'nin gerçek zamanlı çekirdeğidir (`docs/m2-plan.md` T1–T13).
 Çerçeveler `frames.proto`'ya eklemeli olarak girdi; `protoVersion` 1 kalır. Sahip K1 ve K4–K9'u 2026-11-29'da yanıtladı;
-bu kurallar `(Kn)` ile anılır. Henüz yanıtlanmamış karara (K10) bağlı kural yerinde "Sahip kararı bekliyor: K10" notuyla
-işaretlidir; geçici yanıtla yazılmıştır ve başka bir yanıt yalnız o paragrafı değiştirir.
+bu kurallar `(Kn)` ile anılır. K10 (gövde sınırı 4.000 UTF-16 birimi) aynı gün yanıtlandı.
 
 ### Kimlikler ve sayılar
 
@@ -306,6 +305,7 @@ mesaj zaten silinmiş: `Ack{id, rev}` mevcut `rev` ile, yeni `rev` ve olay **yok
   yok sayılır (`seq` su işareti yine işlenir). Böylece eski bir anlık görüntüden okunmuş bir sayfa, yeniden yayın ya da yakalama
   çerçevesi daha yeni bir değişikliği (ör. silmeyi) geri alamaz; tekrar ve sıra bozulması zararsızdır.
 - `MessageAppended`'ın taşıdığı `rev` `Wr`'yi ilerletmez; `MessageChanged`'ın taşıdığı `seq` `W`'yi ilerletmez.
+- Tutulmayan bir tarihçe mesajının (`seq ≤ H`) `MessageAppended` durumu saklanmaz; güncel hâli geçmiş sayfasıyla gelir.
 
 ## Resume (M2)
 
@@ -429,7 +429,7 @@ bağlantıyı değil isteği reddeder; bağlantı hiçbir sınır yüzünden kap
 
 | Ad | Varsayılan | Kapsam |
 |---|---|---|
-| `maxBodyLength` | 4.000 UTF-16 kod birimi (Sahip kararı bekliyor: K10; saklama `nvarchar(4000)`, `docs/m2-measurements.md`) | `SendMessage.body` |
+| `maxBodyLength` | 4.000 UTF-16 kod birimi (K10; saklama `nvarchar(4000)`, `docs/m2-measurements.md`) | `SendMessage.body` |
 | `maxMetadataBytes` | 4.096 | `SendMessage.metadata`, UTF-8 bayt |
 | `maxFocus` | 5 | `Focus.conversationIds` |
 | `maxPresenceSubscriptions` | 200 (kullanıcı başına düğümde toplam 1.000) | `PresenceSubscribe.userIds` |

@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "description": "Welcome announces the node's static limits; a body or metadata over the limit is LIMIT_EXCEEDED, a malformed request (empty body, bad id, metadata that is not a JSON object) is INVALID_FRAME, a request without rid gets INVALID_FRAME without rid; none of them spends a seq and the connection stays open. The maxBodyLength value here is a fixture knob; the protocol default is 4000 UTF-16 code units (owner decision pending: K10).",
+  "description": "Welcome announces the node's static limits; a body or metadata over the limit is LIMIT_EXCEEDED, a malformed request (empty body, bad id, metadata that is not a JSON object) is INVALID_FRAME, a request without rid gets INVALID_FRAME without rid; none of them spends a seq and the connection stays open. The maxBodyLength value here is a fixture knob; the protocol default is 4000 UTF-16 code units (owner decision K10).",
   "clientActor": "alice",
   "limits": {
     "maxBodyLength": 10

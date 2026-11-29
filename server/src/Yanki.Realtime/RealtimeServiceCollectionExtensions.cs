@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Hosting;
@@ -65,6 +66,9 @@ public static class RealtimeServiceCollectionExtensions
             .Validate(
                 static o => o.MaxPresenceSubscriptions <= o.MaxPresenceSubscriptionsPerUser,
                 "Yanki:Realtime:MaxPresenceSubscriptions must not exceed Yanki:Realtime:MaxPresenceSubscriptionsPerUser.")
+            .Validate(
+                static o => string.IsNullOrWhiteSpace(o.InstrumentDumpPath) || Path.IsPathFullyQualified(o.InstrumentDumpPath),
+                "Yanki:Realtime:InstrumentDumpPath must be a fully qualified file path.")
             .ValidateOnStart();
 
         // M2 sections the realtime module reads (message limits, mesh); idempotent, the host may add them too.
@@ -89,6 +93,8 @@ public static class RealtimeServiceCollectionExtensions
         services.TryAddSingleton<IConnectionRegistry>(static sp => sp.GetRequiredService<ConnectionRegistry>());
         services.TryAddSingleton<RealtimeConnectionHandler>();
 
+        // Every role: the dump covers the data and chat meters too. Does nothing unless InstrumentDumpPath is set.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, InstrumentDumpService>());
         services.AddHostedServiceForRole<RealtimeSweepService>(NodeRole.Api);
         services.AddHostedServiceForRole<RealtimeDrainService>(NodeRole.Api);
 

@@ -1,3 +1,4 @@
+using Yanki.Core.Conversations;
 using Yanki.Core.Identity;
 using Yanki.Core.Sessions;
 using Yanki.Identity.Authorization;
@@ -23,7 +24,7 @@ public sealed class AuthzTests
     public async Task An_org_admin_confirmed_by_the_database_may_do_every_M1_action(AuthzAction action)
     {
         var lookup = new FakeLookup(isOrgAdmin: true);
-        Assert.True(await new Authz(lookup).IsAllowedAsync(Principal(isOrgAdmin: true), action, CancellationToken.None));
+        Assert.True(await new Authz(lookup, NoMembership.Instance).IsAllowedAsync(Principal(isOrgAdmin: true), action, CancellationToken.None));
         Assert.Equal([UserId], lookup.Asked);
     }
 
@@ -32,7 +33,7 @@ public sealed class AuthzTests
     public async Task Without_the_session_flag_nothing_is_allowed_and_the_database_is_not_asked(AuthzAction action)
     {
         var lookup = new FakeLookup(isOrgAdmin: true);
-        Assert.False(await new Authz(lookup).IsAllowedAsync(Principal(isOrgAdmin: false), action, CancellationToken.None));
+        Assert.False(await new Authz(lookup, NoMembership.Instance).IsAllowedAsync(Principal(isOrgAdmin: false), action, CancellationToken.None));
         Assert.Empty(lookup.Asked);
     }
 
@@ -40,13 +41,13 @@ public sealed class AuthzTests
     [MemberData(nameof(OrgAdminActions))]
     public async Task Without_the_database_confirming_nothing_is_allowed(AuthzAction action)
     {
-        Assert.False(await new Authz(new FakeLookup(isOrgAdmin: false)).IsAllowedAsync(Principal(isOrgAdmin: true), action, CancellationToken.None));
+        Assert.False(await new Authz(new FakeLookup(isOrgAdmin: false), NoMembership.Instance).IsAllowedAsync(Principal(isOrgAdmin: true), action, CancellationToken.None));
     }
 
     [Fact]
     public async Task An_action_no_role_grants_and_a_missing_principal_are_refused()
     {
-        var authz = new Authz(new FakeLookup(isOrgAdmin: true));
+        var authz = new Authz(new FakeLookup(isOrgAdmin: true), NoMembership.Instance);
         Assert.False(await authz.IsAllowedAsync(Principal(isOrgAdmin: true), (AuthzAction)999, CancellationToken.None));
         Assert.False(await authz.IsAllowedAsync(null!, AuthzAction.IdentitySourcesRead, CancellationToken.None));
     }
@@ -54,13 +55,29 @@ public sealed class AuthzTests
     [Fact]
     public async Task A_failing_lookup_is_an_error_not_an_allow()
     {
-        var authz = new Authz(new FakeLookup(isOrgAdmin: true) { Fail = true });
+        var authz = new Authz(new FakeLookup(isOrgAdmin: true) { Fail = true }, NoMembership.Instance);
         await Assert.ThrowsAsync<InvalidOperationException>(
             async () => await authz.IsAllowedAsync(Principal(isOrgAdmin: true), AuthzAction.SessionsRevoke, CancellationToken.None));
     }
 
     private static SessionPrincipal Principal(bool isOrgAdmin) =>
         new(Guid.NewGuid(), UserId, "corp.example", DeviceId: null, "Test", isOrgAdmin);
+
+    /// <summary>The org_admin actions never read conversation membership.</summary>
+    private sealed class NoMembership : IConversationMembership
+    {
+        public static readonly NoMembership Instance = new();
+
+        public ValueTask<ConversationMembership?> GetAsync(Guid conversationId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public ValueTask<ConversationMembership?> GetAtLeastAsync(Guid conversationId, long minMembersRev, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public ConversationMembership? TryGetCached(Guid conversationId) => throw new NotSupportedException();
+
+        public void Invalidate(Guid conversationId, long membersRev) => throw new NotSupportedException();
+    }
 
     private sealed class FakeLookup(bool isOrgAdmin) : IOrgAdminLookup
     {

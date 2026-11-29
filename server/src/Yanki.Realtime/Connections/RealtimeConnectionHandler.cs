@@ -34,9 +34,9 @@ internal sealed class RealtimeConnectionHandler(
     TimeProvider timeProvider,
     ILogger<RealtimeConnectionHandler> logger,
     IOptions<ServerOptions> serverOptions,
-    RealtimeSessionConnectionCloser? sessionCloser = null,
-    LocalDelivery? delivery = null,
-    DeliveryMetrics? deliveryMetrics = null)
+    LocalDelivery delivery,
+    DeliveryMetrics deliveryMetrics,
+    RealtimeSessionConnectionCloser? sessionCloser = null)
 {
     /// <summary>
     /// Size of the per-connection receive buffer. Every protocol-v1 control frame fits, so the
@@ -108,7 +108,7 @@ internal sealed class RealtimeConnectionHandler(
             // stuck in the close path once CloseGrace has passed.
             connection.RequestClose(RealtimeCloseCodes.Normal, string.Empty);
             inbound.OnClosed(connection);
-            delivery?.OnConnectionClosed(connection);
+            delivery.OnConnectionClosed(connection);
             try
             {
                 await outboundLoop;
