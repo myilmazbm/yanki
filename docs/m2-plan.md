@@ -554,6 +554,26 @@ tek deneme; veritabanı yedeklendi). İnceleme ölçüm tanımlarına ve protoko
 
 Bu kararları ikinci parçanın ilk adımı uygular; kayda geçen koşular ondan sonradır.
 
+### Kural paketinin incelemesinden çıkan lider kararları (2026-11-29, akşam)
+
+Dokuz karar araçlara uygulandı (`wp/m2-e2e-rules`) ve yazmayan bir okuyucu tarafından incelendi: yedi bulgu, hepsi ölçüm aracında,
+üründe değil. Dördü doğrudan düzeltilir; üçü ve yazarın iki sorusu karar istiyordu. Kayda geçen koşulardan önce uygulanırlar.
+
+1. **Bitmeyen yuvaya dönüş.** Kimin takıldığı belirler: üretecin hiç kapatmadığı istemciler aracın kusurudur, koşu **geçersizdir**;
+   kapanmış ama süre dolduğunda hâlâ yeniden bağlanan ya da toparlanan istemciler ürünündür, koşu **başarısızdır**. Üretecin
+   yuvaya dönüş görevindeki istisna yakalanır, sayılır, raporlanır ve koşuyu geçersiz kılar.
+2. **Yuvaya dönüş aralığı yalnız kendi istemcilerini bağışlar.** O aralıkta taşınmayan bir istemcinin gönderim hatası ya da zaman
+   aşımı aralık dışındaymış gibi değerlendirilir (koşu başarısız olur). Öldürme aralığı zaman kapsamlı kalır: öldürme her düğüme
+   dokunur. Tel üstü çiftler istemciye bağlanamadığı için zaman kapsamlı kalır ve yuvaya dönüş başına raporlanır. (Karar 1 ve 2'deki
+   "aralıkları dışında" sözünü bu daraltır.)
+3. **Yuvaya dönen istemci yeniden bağlanan istemcidir.** Kriterin sınırları ona da uygulanır, kendi kapanışından ölçülür: Welcome +
+   oynatma ≤ 5 sn, `/sync` yanıtı ≤ 15 sn; aşım koşuyu başarısız kılar. Yuvaya dönen istemcinin başarısız toparlanma `/sync`'i de
+   koşuyu başarısız kılar: öldürülen bir şey yoktur.
+4. **Yolcular olduğu gibi kalır.** Yuvaya dönmezler; rapor her öldürmede kurban düğümde kaç yolcu olduğunu söyler; koşu yalnız
+   sayılan hiçbir öldürmede kurbanda yolcu yoksa geçersizdir.
+5. **Hız kuralı yalnız üreteci bağlar.** Onaylanan + atlanan gönderimlerin hedefin %1'i içinde olması üreteç süreci içindir;
+   kanaryaların ulaştığı hız raporlanır. `RATE_LIMITED` ve aralık dışı gönderim hatası her istemci sürecinde değerlendirilir.
+
 ## 5. İncelemecinin bakacağı noktalar
 
 Doğruluk:
