@@ -177,7 +177,7 @@ kuyruğunda ve iş parçacığı havuzunda geçen süreyi de içerir. Süreç i�
 çekirdek sayısı). Eşikler `--max-sched-lag-ms` (5) ve `--max-cpu-percent` (80).
 
 **Portlar.** Her TCP bağlantısı (WS ve HTTP) aynı yerden açılır; rapor açılan bağlantıyı, aynı anda açık en çok soketi, farklı
-yerel uç sayısını ve kaynak adres başına tepe değeri verir. `--source-addresses` verilirse her soket sıradaki geri döngü
+yerel uç sayısını ve kaynak adres başına tepe değeri verir; başarısız her bağlanmanın hata türü (`connectFailuresByError`) ve anı (`connectFailureSeconds`, üretecin başlangıcından saniye) da rapordadır. `--source-addresses` verilirse her soket sıradaki geri döngü
 adresine `SO_REUSE_UNICASTPORT` ile bağlanır (port bağlanma anında 4'lü başına seçilir); 15k bağlantı tek adresin varsayılan
 geçici port aralığını aşar. Port bağlanma anında seçildiği için tek bir `AddressAlreadyInUse` tükenme değil rastlantıdır (bir
 düğüm öldürüldükten hemen sonra görüldü): böyle biten bağlanma yeni bir soketle en çok üç kez denenir ve her yeniden deneme
@@ -529,7 +529,7 @@ Yalnız bir düğüm adresi ve koşu sırrı ister; düğüm ve veritabanı baş
 
 **Soğuk önbellek adımı** yük aracının parçası değildir: SQL'e ulaşan makinede, düğüm durdurulmuşken, soğuk koşudan hemen önce
 `deploy/lab/Clear-YankiSqlCache.ps1 -Server <örnek> -Database <ad>` çalıştırılır (yalnız Windows kimlik doğrulaması). Betik ne
-çalıştıracağını yazar, onay ister (`-WhatIf` hiçbirini çalıştırmaz) ve çalıştırır. Varsayılan adım **veritabanı kapsamlıdır**: önce
+çalıştıracağını yazar, onay ister (`-WhatIf` hiçbirini çalıştırmaz; hiçbir şeyi değiştirmeyen `-ReadsOnly` sormaz) ve çalıştırır. Varsayılan adım **veritabanı kapsamlıdır**: önce
 `yanki-seed` işaret tablosu `yanki_seed.state` denetlenir (yoksa başka hiçbir şey çalışmadan durur), sonra veritabanının arabellekteki
 sayfa sayısı yazılır, `CHECKPOINT`, veritabanı `SET OFFLINE WITH ROLLBACK IMMEDIATE` (o veritabanındaki oturumlar biter) ve `SET
 ONLINE`, sayfa sayısı yeniden yazılır (yalnız o veritabanının sayfaları düşer; örnekteki başka veritabanlarının önbelleği yerinde
