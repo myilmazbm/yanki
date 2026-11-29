@@ -33,12 +33,30 @@ public sealed class Conversation
     /// </summary>
     public long LastSeq { get; set; }
 
+    /// <summary>
+    /// Highest change rev handed out so far (plan T1): a second gapless per-conversation counter for changes to
+    /// existing messages (M2: deletion). Incremented under the same row lock as <see cref="LastSeq"/>.
+    /// </summary>
+    public long LastRev { get; set; }
+
+    /// <summary>
+    /// Version of the member set (plan T4): 1 at creation, incremented by exactly one in the transaction of every
+    /// member change. Member writes update this row, so they serialize with sends on its lock.
+    /// </summary>
+    public long MembersRev { get; set; }
+
     /// <summary>Timestamp of the newest message; drives the conversation list ordering.</summary>
     public DateTime? LastMessageAt { get; set; }
 
     public bool Archived { get; set; }
 
     public Guid? CreatedBy { get; set; }
+
+    /// <summary>
+    /// The client-chosen request id a group was created with (plan T10); <c>(created_by, create_request_id)</c> is
+    /// unique, which makes group creation idempotent. Null for DMs, channels and groups made without one.
+    /// </summary>
+    public Guid? CreateRequestId { get; set; }
 
     public DateTime CreatedAt { get; set; }
 
@@ -85,6 +103,12 @@ public sealed class ConversationMember
 
     /// <summary>Highest sequence this user has read. 0 means "nothing read".</summary>
     public long LastReadSeq { get; set; }
+
+    /// <summary>
+    /// Visibility frontier (K7): messages with <c>seq</c> below it, and their changes, are never visible to this
+    /// member. 1 for full history.
+    /// </summary>
+    public long VisibleFromSeq { get; set; } = 1;
 
     /// <summary>Unread mentions since <see cref="LastReadSeq"/>; maintained by the fan-out, never counted.</summary>
     public int MentionCount { get; set; }

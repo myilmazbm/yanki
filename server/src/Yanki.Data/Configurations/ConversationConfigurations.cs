@@ -14,7 +14,8 @@ internal sealed class ConversationConfiguration : IEntityTypeConfiguration<Conve
 
         builder.Property(x => x.HomeDomain).HasMaxLength(255).IsRequired();
         builder.Property(x => x.Slug).HasMaxLength(64);
-        builder.Property(x => x.Title).HasMaxLength(256);
+        // ChatOptions.MaxGroupTitleLength counts code points (at most 1,000), so up to 2,000 UTF-16 units.
+        builder.Property(x => x.Title).HasMaxLength(2000);
         builder.Property(x => x.Topic).HasMaxLength(1024);
 
         builder.HasIndex(x => new { x.TeamId, x.Slug })
@@ -23,12 +24,21 @@ internal sealed class ConversationConfiguration : IEntityTypeConfiguration<Conve
 
         builder.HasIndex(x => x.TeamId).HasFilter("[team_id] IS NOT NULL");
 
+        // Group creation is idempotent per (creator, request id) (plan T10); the key lives as long as the group.
+        builder.HasIndex(x => new { x.CreatedBy, x.CreateRequestId })
+            .IsUnique()
+            .HasFilter("[create_request_id] IS NOT NULL");
+
         builder.HasOne<Team>()
             .WithMany()
             .HasForeignKey(x => x.TeamId)
             .OnDelete(DeleteBehavior.Restrict);
 
-        builder.ToTable(t => t.HasCheckConstraint("ck_conversations_last_seq", "[last_seq] >= 0"));
+        builder.ToTable(t =>
+        {
+            t.HasCheckConstraint("ck_conversations_last_seq", "[last_seq] >= 0");
+            t.HasCheckConstraint("ck_conversations_counters", "[last_rev] >= 0 AND [members_rev] >= 0");
+        });
     }
 }
 
@@ -61,9 +71,11 @@ internal sealed class ConversationMemberConfiguration : IEntityTypeConfiguration
         builder.Property(x => x.ConversationId).ValueGeneratedNever();
         builder.Property(x => x.UserId).ValueGeneratedNever();
 
-        // "my conversation list": seek by user, then read the cursor columns straight from the index.
+        // "my conversation list" (GET /api/v1/sync): seek by user, then read the member columns straight from the
+        // index; role and the visibility frontier are included so a user with thousands of memberships costs no key
+        // lookup per row.
         builder.HasIndex(x => x.UserId)
-            .IncludeProperties(x => new { x.LastReadSeq, x.MentionCount, x.Muted, x.NotifyLevel });
+            .IncludeProperties(x => new { x.LastReadSeq, x.MentionCount, x.Muted, x.NotifyLevel, x.Role, x.VisibleFromSeq });
 
         builder.HasOne<Conversation>()
             .WithMany()
@@ -77,6 +89,6 @@ internal sealed class ConversationMemberConfiguration : IEntityTypeConfiguration
 
         builder.ToTable(t => t.HasCheckConstraint(
             "ck_conversation_members_counters",
-            "[last_read_seq] >= 0 AND [mention_count] >= 0"));
+            "[last_read_seq] >= 0 AND [mention_count] >= 0 AND [visible_from_seq] >= 1"));
     }
 }
