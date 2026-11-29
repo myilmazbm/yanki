@@ -77,15 +77,33 @@ ayrıca gösterir.
 **10 sn sınırının kapsamı**: sınır (a) hayatta kalan düğümlere bağlı alıcıları, bütün konuşmalarında, ve (b) yeniden bağlanan
 istemcileri yalnız yeniden bağlandıkları Hello'nun resume kümesindeki (`since ∪ sinceRev`) konuşmalarda kapsar. Yeniden bağlanan
 istemcinin resume kümesi dışındaki konuşmaları 10 sn sınırına değil, yeniden bağlanmadan sonraki `/sync` uzlaşmasının sınırına
-(≤ 15 sn, yukarıdaki tablo) tabidir; bu konuşmaların teslimi ayrı raporlanır.
+(≤ 15 sn, yukarıdaki tablo) tabidir; bu konuşmaların teslimi ayrı raporlanır. 15 sn sınırı `/sync` **yanıtınındır**: küme dışındaki
+konuşmaların mesajlarını istemci `/sync`'ten öğrendikten sonra kendisi çeker (gerçek istemci, konuşma açılınca) ve protokol bu
+doldurmalar için süre vermez. Araçta bu doldurmalar `t_recovered`'dan önce biter (`t_recovered` kurtaran istemci kalmamasını bekler;
+bitmezse öldürme `--recover-timeout` ile kalır); muaf ilk gelişlerin en geçi öldürme başına raporlanır, ölçüt değildir.
 
-**Pencere dışı canlılık**: öldürme pencereleri dışında hayatta kalan düğümler arasındaki teslimler canlı yoldandır. Bu aralıklarda
-koşu şu durumlardan biri olursa başarısızdır: yakalama (`CATCH_UP`) sayısı sıfırdan büyük; HTTP doldurma sayısı sıfırdan büyük;
+**Yuvaya dönüş** (lider kararı, `docs/m2-plan.md` §4 "Araçlar parçasından çıkan lider kararları" 1): üründe yeniden başlayan düğüme
+istemcileri geri taşıyan bir düzen yoktur; kaos sürücüsü bunu yük dengeleyicinin yerine kendisi yapar. `t_recovered`'dan sonra ilk
+ucunda olmayan her istemci bağlantısını düzgün kapatır ve resume ile ilk ucuna yeniden bağlanır; kapanışlar bir süreye yayılır.
+Yuvaya dönüş aralığı = istek anından, hiçbir istemcinin yuvaya dönmekte, yeniden bağlanmakta ya da kurtarmakta olmadığı ana kadar;
+sonraki öldürme ondan sonradır. Yuvaya dönen istemci 10 sn kuralında yeniden bağlanan istemci gibi sayılır (resume kümesi; küme
+dışı konuşmalar `/sync` ve doldurmalar bitene kadar muaf). Öldürme anında çalışan her düğüm üretecin istemcilerinin `istemci / n`'inin
+%80–%120'sini taşımıyorsa o öldürme **sayılmaz** (kanaryaların yerleşim şartı ayrıca geçerlidir).
+
+**Pencere dışı canlılık**: öldürme pencereleri ve yuvaya dönüş aralıkları dışında hayatta kalan düğümler arasındaki teslimler canlı
+yoldandır. Bu aralıklarda koşu şu durumlardan biri olursa başarısızdır: yakalama (`CATCH_UP`) sayısı sıfırdan büyük; HTTP doldurma sayısı sıfırdan büyük;
 düğümün SQL'den boşluk doldurması (`GAP_FILL`, T2) bu aralıklardaki teslimlerin on binde birini (%0,01) aşıyor. Oran, aynı
 aralıklardaki `GAP_FILL` teslimlerinin bütün teslimlere (her yol, ilk gelişler) bölümüdür.
 
 **Kayıp ölçütü** (§1.3): SQL'deki `(conversation_id, seq, id)` kümesi, her alıcının üyesi olduğu konuşmalar için alıcının
-durumuyla `id` üzerinden karşılaştırılır; eksik ve çift ayrı sayılır, ikisi de 0 olmalıdır.
+durumuyla `id` üzerinden karşılaştırılır. Kayıp ölçütündeki "çift", alıcı durumunda aynı `seq`'te ikinci bir `id`'dir (durum
+`(konuşma, seq)` ile tekildir); eksik, kimlik uyuşmazlığı ve hayalet 0 olmalıdır. Ölçüt öldürme ve yuvaya dönüş aralıklarında da
+geçerlidir.
+
+**Tel çiftleri** (`serverDuplicates`, her yol): sunucunun aynı `seq`'i telde iki kez yollaması protokolde serbesttir (T2) ve
+öldürmeden sonra beklenir (yeniden bağlanma dalgasında oynatması bitmiş bir konuşmanın gecikmiş canlı ya da boşluk doldurma kopyası).
+Kaosta tel çiftleri her öldürme ve her yuvaya dönüş aralığında sayılır ve raporlanır, ölçüt değildir; bu aralıkların dışında madde
+3'teki gibi 0 olmalıdır, değilse koşu kalır.
 
 ## §1.3 madde 5: veri
 
@@ -94,8 +112,10 @@ durumuyla `id` üzerinden karşılaştırılır; eksik ve çift ayrı sayılır,
 | Geçmiş p99 (< 50 ms) | HTTP üreteci (açık döngü 500 istek/sn) | `t_intended` | yanıt gövdesinin son baytı | imleçsiz son sayfa ve `beforeSeq` sayfaları; soğuk ve sıcak önbellek ayrı; soğukta istek başına fiziksel okuma |
 | `/sync` p99 (< 100 ms) | HTTP üreteci | `t_intended` | yanıt gövdesinin son baytı | iki hız: periyodik uzlaşma (bağlantı sayısı / 10 dk) ve madde 4'ün yeniden bağlanma dalgası (etkilenen istemci / 8 sn jitter penceresi); üyelik sayısı en yüksek onda birlik kullanıcı dilimi ayrıca |
 
-**Soğuk önbellek** = koşudan önce `CHECKPOINT` + temiz arabellek (`DBCC DROPCLEANBUFFERS`), her istek ayrı bir konuşmaya
-(§6). Veri boyutu, dağılımı, sayfa doluluğu ve indeks derinliği her koşuyla kaydedilir.
+**Soğuk önbellek** = koşudan önce `CHECKPOINT` + temiz arabellek, her istek ayrı bir konuşmaya (§6). Paylaşılan sunucuda adım
+veritabanı kapsamlıdır: yük veritabanı çevrimdışı ve yeniden çevrimiçi yapılır, yalnız onun sayfaları arabellekten düşer
+(`DBCC DROPCLEANBUFFERS` örnekteki bütün veritabanlarını boşalttığı için yalnız adanmış sunucuda kullanılır; lider kararı 8).
+Koşudan önce veritabanının arabellekteki sayfa sayısı okunur ve kayda yazılır. Veri boyutu, dağılımı, sayfa doluluğu ve indeks derinliği her koşuyla kaydedilir.
 
 ## Kayıt
 
@@ -159,8 +179,12 @@ kuyruğunda ve iş parçacığı havuzunda geçen süreyi de içerir. Süreç i�
 **Portlar.** Her TCP bağlantısı (WS ve HTTP) aynı yerden açılır; rapor açılan bağlantıyı, aynı anda açık en çok soketi, farklı
 yerel uç sayısını ve kaynak adres başına tepe değeri verir. `--source-addresses` verilirse her soket sıradaki geri döngü
 adresine `SO_REUSE_UNICASTPORT` ile bağlanır (port bağlanma anında 4'lü başına seçilir); 15k bağlantı tek adresin varsayılan
-geçici port aralığını aşar. `AddressAlreadyInUse`, `AddressNotAvailable`, `NoBufferSpaceAvailable` ya da `TooManyOpenSockets`
-ile biten her bağlanma `portExhaustionErrors`'a sayılır; biri bile koşuyu geçersiz kılar.
+geçici port aralığını aşar. Port bağlanma anında seçildiği için tek bir `AddressAlreadyInUse` tükenme değil rastlantıdır (bir
+düğüm öldürüldükten hemen sonra görüldü): böyle biten bağlanma yeni bir soketle en çok üç kez denenir ve her yeniden deneme
+`ports.addressInUseRetries`'a sayılır; yeniden denemenin süresi istemcinin ölçülen yeniden bağlanma süresinin içindedir (sonucu
+ancak kötüleştirir). Üç denemenin üçü de `AddressAlreadyInUse` ile biten, ya da `AddressNotAvailable`, `NoBufferSpaceAvailable`
+veya `TooManyOpenSockets` ile biten her bağlanma `portExhaustionErrors`'a sayılır; biri bile koşuyu geçersiz kılar. Sürücülerin
+(`load`, `chaos`) varsayılanı 16 kaynak adresidir (`127.0.0.1-127.0.0.16`); kayda geçen koşular 16 adresle yapılır.
 
 **Teslim sayımı.** İstemci her konuşma için aldığı `seq`'leri tutar (`W0` üstü bitişik bölge + fazlası). Bir `(conversationId,
 seq)` istemciye **ilk** geldiği yolda sayılır, sonrakiler o yolun `duplicates`'ına. Yollar yukarıdaki tablodadır; ek olarak
@@ -191,8 +215,8 @@ yazılır.
 
 **HTTP kipi.** `--http-rate` açık döngü, istek başına rastgele istemci; `--http-history-share` geçmiş, kalanı `/sync`. Geçmiş
 isteği imleçsiz son sayfa ya da (`--http-before-share`) rastgele `beforeSeq`'li sayfadır (limit 50). `--http-distinct` her
-geçmiş isteğini daha önce dokunulmamış bir konuşmaya yollar (soğuk önbellek, §6; `CHECKPOINT` + `DBCC DROPCLEANBUFFERS`
-koşudan önce elle). `/sync` ayrıca üyelik sayısı en yüksek onda birlik istemci dilimi için raporlanır.
+geçmiş isteğini daha önce dokunulmamış bir konuşmaya yollar (soğuk önbellek, §6; SQL tarafındaki adım koşudan önce elle,
+`deploy/lab/Clear-YankiSqlCache.ps1`). `/sync` ayrıca üyelik sayısı en yüksek onda birlik istemci dilimi için raporlanır.
 
 **Rapor ve karar.** `--report` JSON'u: yapılandırma (adres ve belirteç yok), üreteç (zamanlayıcı gecikmesi, işlemci), bağlantılar
 (saniyede bir örneklenen kararlı durum en küçüğü, hatalar), portlar, akışlar (hedef ve ulaşılan hız, ack ve teslim dağılımları),
@@ -279,13 +303,21 @@ Geri yüklemeden sonra oturumların süresi dolmuştur: `sessions`.
 konuşma başına mesaj p50 42 / p99 1.446 / en çok 2.000.000, son günlerde 5.557.159 mesaj. Üyelik üst ucu §6'daki "2 bin"e
 `--dm-max` ile yaklaştırılır.
 
-**Kaos sürücüsü için iki dosya.** `--events <dosya>` koşu sonunda `yanki-wsload-events/1` yazar: her istemcinin her `Welcome`
+**Kaos sürücüsü için üç dosya.** `--events <dosya>` koşu sonunda `yanki-wsload-events/2` yazar: her istemcinin her `Welcome`
 almış bağlantısı `[uç, Welcome, kapanış, kapanış türü, resume boyu, ReplayComplete, kurtarma /sync'i (son bayt), durum kodu,
 doldurmaların bittiği an]` (Stopwatch tick'i; aynı host'taki süreçler arasında karşılaştırılabilir, frekans ve bir (tick, UTC) çifti
-dosyadadır), sıcak kanalın gönderenleri (sıra no) ve bütün mesajların ilk gelişlerinin yollara göre 100 ms'lik zaman çizelgesi.
-`--status <dosya>` her 500 ms'de `yanki-wsload-status/1`'i yeniden yazar: evre, kararlı pencere, uç başına bağlı istemci ve sıcak
-kanal göndereni, yeniden bağlanmakta ve kurtarmakta (kontrolsüz kopmadan kurtarma `/sync`'i ve doldurmaları bitene kadar) olan istemci
-sayısı. İkisi de yalnız sıra numarası ve uç indeksi taşır.
+dosyadadır), istemci başına başarısız gönderimleri (`s`: `[amaçlanan an, sonuçlandığı an, gönderildiği uç, tür]`, tür 0 hata, 1 zaman
+aşımı, 2 `RATE_LIMITED`) ve 200 dönmeyen kurtarma `/sync`'lerini (`f`: `[an, durum, tür]`, tür 0 yeniden bağlanma, 1
+`ResyncRequired`), sıcak kanalın gönderenleri (sıra no), bütün mesajların ilk gelişlerinin yollara göre 100 ms'lik zaman çizelgesi
+ve aynı dilimlerde tel çiftleri (`wireDuplicates`, geliş anına göre). `--status <dosya>` her 500 ms'de `yanki-wsload-status/1`'i
+yeniden yazar: evre, kararlı pencere, uç başına bağlı istemci ve sıcak kanal göndereni, yeniden bağlanmakta ve kurtarmakta
+(kontrolsüz kopmadan ya da yuvaya dönüşten sonra kurtarma `/sync`'i ve doldurmaları bitene kadar) olan istemci sayısı, yuvaya
+dönmekte olan istemci sayısı ve uygulanan son yuvaya dönüş isteğinin numarası. `--control <dosya>`'yı (`yanki-wsload-control/1`:
+`{"rehome": k, "spreadMs": s}`) süreç 250 ms'de bir okur; yeni bir `k` geldiğinde ilk ucunda olmayan her bağlı istemci `[0, s]`
+içinde rastgele bir anda yuvaya döner: yeni gönderim almaz (amaçlanan anı gelen gönderim `skippedDisconnected`'a sayılır), bu
+bağlantıda gönderdiklerinin yanıtını (en çok 15 sn'lik istek süresi) bekler, `Bye` ve kapanış el sıkışmasıyla kapanır (kapanış türü
+`Rehome`) ve hemen ilk ucuna resume ile bağlanır; sonra yeniden bağlanan istemci gibi `[0, 8 sn]` sonra `/sync` ve doldurma. Uçuşta
+bir gönderim kaybolmaz ya da gizlenmez. Dosyaların hepsi yalnız sıra numarası ve uç indeksi taşır.
 
 **10 sn kapsamı.** Kontrolsüz kopan bir istemci, yeniden bağlandığı Hello'nun resume kümesi dışındaki konuşmalarda, kurtarma
 `/sync`'i ve onun gösterdiği doldurmalar bitene kadar aldığı ilk gelişleri "muaf" sayar (§1.3 madde 4: bu konuşmalar 10 sn'ye değil
@@ -306,7 +338,10 @@ teslim, **eksik** (alıcının alınan kümesinde yok), **kimlik uyuşmazlığı
 (ledger'da olup SQL'de olmayan, pencere içindeki mesaj); çift teslim üretecin raporundadır. `--deadline-seconds` verilirse son
 ilk geliş `created_at + süre`'yi aşan mesajlar sayılır; `--kill <utc>` (tekrarlanabilir) o pencereye düşen öldürmede saati
 `t_kill + süre`'ye taşır. `--window-from/--window-to` o aralıkta oluşturulan mesajların yollara göre ilk gelişlerini ayrıca yazar
-(ör. ölen düğümün son saniyesi). Çıkış 0 yalnız eksik, uyuşmazlık, hayalet ve (verildiyse) geç teslim 0 ise. Sınır: süre
+(ör. ölen düğümün son saniyesi). `--rehome <utc>` (tekrarlanabilir) bir yuvaya dönüş aralığının başıdır: muaf ilk gelişlerin en
+geçi, gelişinden önceki son öldürmeye ya da yuvaya dönüşe yazılır (`kills[].lastExemptFirstArrivalSeconds`,
+`rehomes[].lastExemptFirstArrivalSeconds`; öldürmeden ya da aralık başından saniye; ölçüt değildir). Çıkış 0 yalnız eksik,
+uyuşmazlık, hayalet ve (verildiyse) geç teslim 0 ise. Sınır: süre
 denetimi her alıcıya ve her konuşmaya uygulanır, yani §1.3 madde 4'ün kapsamından (yeniden bağlananın resume kümesi dışındaki
 konuşmalar `/sync` sınırına tabidir) daha katıdır; o ayrımı kaos sürücüsü (`m2-e2e`) kendi olay kaydıyla yapar.
 
@@ -345,7 +380,9 @@ reddeder; işaret dosyasını ve tanımı her şeyden önce yazar, oluşturduğu
 `up`'tan sonra `down` neyi kaldıracağını bilir). Veritabanı yoksa oluşturulur (LocalDB'de dosyaları küme klasöründe) ve kümenin sahip
 etiketiyle (veritabanı düzeyinde `yanki_cluster` genişletilmiş özelliği) işaretlenir; böyle bir etiket taşıyan var olan bir veritabanı
 başka bir kümenindir ve `up` onu reddeder. Sonra
-`yanki-seed run` tohumlar (`--users`, `--seed:<seçenek> <değer>` geçirilir; `--no-seed` atlar). Her düğüme atılacak bir
+`yanki-seed run` tohumlar (`--users`, `--seed:<seçenek> <değer>` geçirilir). `--no-seed` tohumlamayı atlar ve yalnız `yanki-seed`'in
+işaretini (`yanki_seed.state`) ve en az `--users` kullanıcıyı taşıyan var olan bir veritabanıyla çalışır; veritabanı yoksa, işaretsizse
+ya da daha az kullanıcı taşıyorsa `up` nedenini söyleyip reddeder (çıkış 2; `down` o ana kadar oluşturulanı kaldırır). Her düğüme atılacak bir
 kendinden imzalı sertifika (iki amaç: istemci ve sunucu kimlik doğrulaması) üretilir, PFX dosyası düğüm klasörüne yazılır; parolası
 koşu sırrından türetilir ve düğüme yalnız ortam değişkeniyle (`YANKICLUSTER_PFX_PASSWORD`) verilir; her düğüm bütün düğümlerin parmak
 izlerini sabitler, sertifika deposuna hiçbir şey girmez. Bağlantı dizesi de düğüme yalnız ortamla gider
@@ -383,7 +420,7 @@ veritabanının sahip etiketini kaldırıp (sonraki bir `up` onu var olan verita
 Çalışan düğümleri düzgün durdurur, düğüm 0'ı tek başına ve mesh kapalı (tek düğüm) yeni bir dökümle başlatır, madde 3'ün
 trafiğini sürer (varsayılanlar: `--users` = tohumlanan, en çok 15k; `--fanout-channel` ilk büyük kanal, `--fanout-rate 200`,
 `--fanout-senders 50`, `--chat-rate 500`, `--warmup 2m`, `--duration 20m`, `--min-steady 20m`, `--ramp 500`,
-`--source-addresses 127.0.0.1-127.0.0.8`; `--wsload:<seçenek> <değer>` doğrudan geçer), düğümü düzgün durdurup dökümünü okur.
+`--source-addresses 127.0.0.1-127.0.0.16`; `--wsload:<seçenek> <değer>` doğrudan geçer), düğümü düzgün durdurup dökümünü okur.
 Karar: `yanki-wsload`'ın geçerliliği ve denetimleri (yukarıda), artı dökümde 0 kuyruk taşması
 (`yanki.realtime.delivery.queue_overflows`) ve 0 atılan çerçeve (`yanki.realtime.frames{direction="dropped"}`); döküm yoksa koşu
 geçersizdir. Rapor (`yanki-e2e-load/1`): karar ve nedenler, koşullar (makine sınıfı, maskeler, SQL sürümü ve baskısı ile tohumlama
@@ -396,17 +433,20 @@ Bütün düğümleri yeni dökümlerle başlatır; üreteç (`--users`) ve kanar
 üretecin kullanıcılarından sonraki sıralardır) ilk bağlantılarını `o mod n` ile düğümlere eşit dağıtır. Kanarya süreci üretecin
 rampası bitince başlar: bir kanaryanın, bir üreteç istemcisinin ilk `/sync`'inden önce oluşturduğu mesaj o istemci için tarihçedir,
 ledger ise yalnız istemcinin bir şey aldığı konuşmaları listeler (birleştirilen ledger'larda denetim penceresi bu yüzden en geç
-trafik başlangıcından açılır). Kanaryalar şimdilik ikinci
-bir `yanki-wsload` sürecidir (`m2-e2e-probe` gerçek `@yanki/core` istemcisiyle değiştirir; o süreç aynı `--status`, `--events` ve
-`--ledger` biçimlerini yazmalıdır). Kararlı durumda `--kills` (3) öldürme yapılır:
+trafik başlangıcından açılır). Zamanlama kanaryaları ikinci bir `yanki-wsload` sürecidir (ledger ve aynı saat gerekir); gerçek
+`@yanki/core` aşağıdaki yolcularla koşunun içindedir. Kararlı durumda `--kills` (3) **sayılan** öldürme yapılır:
 
-- **An.** Her öldürme, önceki `t_recovered`'dan (ilkinde kararlı durum başından) `--min-gap` (10 sn) sonra, kalan kararlı süreyi
-  kalan öldürmelere bölen bir aralıkta tohumlu rastgele bir andadır (`--seed`, raporda; verilmezse rastgele seçilir ve yazılır).
-  Öldürme başına 40 sn'lik pay kalmadıysa öldürme yapılmaz ve koşu eksik öldürmeyle geçersiz olur.
+- **An.** Her öldürme, önceki yuvaya dönüşün sonundan (ilkinde kararlı durum başından) `--min-gap` (10 sn) sonra, kalan kararlı
+  süreyi kalan öldürmelere bölen bir aralıkta tohumlu rastgele bir andadır (`--seed`, raporda; verilmezse rastgele seçilir ve yazılır).
+  Öldürme başına `40 sn + --rehome-spread + 20 sn`'lik pay kalmadıysa öldürme yapılmaz ve koşu eksik öldürmeyle geçersiz olur.
+  Sayılmayan bir öldürmeden sonra döngü süre kaldıkça bir öldürme daha dener (en çok `3 × --kills` deneme).
 - **Düğüm.** Durum dosyalarına göre, bağlı kanaryaların en az üçte birini ve en az bir sıcak kanal göndericisini taşıyan çalışan
   düğümler arasından tohumlu rastgele seçilir; böyle düğüm yoksa en çok kanaryalı olan öldürülür ve koşu geçersizdir. Seçim iki
   sürecin de en çok 1 sn eski durumuyla yapılır (5 sn'ye kadar yeniden okunur); kanarya süreci varken kanarya durumu yoksa ya da hiç
   kanarya bağlı değilse yerleşim şartı sağlanmamıştır.
+- **Denge.** Aynı durumdan: çalışan her düğüm üretecin `--users / n` istemcisinin %80–%120'sini taşıyorsa öldürme sayılır;
+  taşımıyorsa öldürme yine yapılır ve değerlendirilir, raporda "sayılmadı" diye durur ve `--required-kills`'e katılmaz. Rapor her
+  öldürmede düğüm başına dağılımı verir (`kills[k].spread`).
 - **Öldürme.** `t_kill` = `TerminateProcess`'ten hemen önceki damga (QPC ve UTC); sürecin çıktığı an da yazılır. Düğüm
   `--restart-delay` (0) sonra aynı kimlik ve portlarla yeniden başlatılır; hazır (`/readyz`), `cluster_nodes`'ta yeniden başlatmadan
   sonraki heartbeat'i, bütün mesh bağlantıları kurulmuş (log olayı 1600) anları damgalanır.
@@ -415,31 +455,63 @@ bir `yanki-wsload` sürecidir (`m2-e2e-probe` gerçek `@yanki/core` istemcisiyle
   `cluster_nodes`'ta `t_kill + --recover-timeout` (120 sn) içinde görünmezse, mesh bağlantıları kurulmazsa ya da `t_recovered` o
   süre içinde gelmezse öldürme kalır: öldürme döngüsü durur, koşu değerlendirmeye geçer ve kalır (eksik kalan öldürmeler koşuyu
   geçersiz yapmaz).
+- **Yuvaya dönüş.** `t_recovered`'dan hemen sonra sürücü iki istemci sürecine `--control` dosyasıyla `k` numaralı yuvaya dönüşü
+  ister (yukarıda, "Kaos sürücüsü için üç dosya"): ilk ucunda olmayan istemciler `--rehome-spread` (60 sn) içine düzgün dağılarak
+  ilk uçlarına döner; aralık, iki süreç isteği uyguladığını bildirip hiçbir istemci yuvaya dönmekte, yeniden bağlanmakta ya da
+  kurtarmakta kalmayınca biter. Bu `--rehome-spread + --recover-timeout` içinde olmazsa koşu kalır. 60 sn, 15k istemcinin üçte
+  birini saniyede ~80 bağlantıyla taşır; bir dalganın (5.000 istemci birkaç saniyede) çok altındadır. Rapor her aralığın başını,
+  süresini, öncesi ve sonrası dağılımı, taşınan istemcileri ve kapanıştan yeniden bağlanmaya süreleri verir (`rehomes[]`).
 
-Koşu bitince düğümler düzgün durdurulur (dökümler), `yanki-seed audit` iki ledger'la, `--deadline-seconds 10` ve her `--kill` ile
-koşar. Değerlendirme, her öldürme için ayrı:
+**Yolcular** (lider kararı 5; T12 buna göre değişti). `--probe <chat-probe.mjs>` verilirse (`pnpm --filter @yanki/chat-probe
+build` çıktısı; `node` makinededir) sürücü kanaryalarla birlikte `chat-probe`'u yolcu kipinde başlatır: `--passengers` (20) gerçek
+`@yanki/core` istemcisi, kanaryalardan sonraki kullanıcılar, ilk uçları `k mod n`, çiftler (10) kendi DM'lerinde üyeleri sırayla
+`--passenger-rate` (çift başına 1 msg/s; kullanıcı başına gönderim bütçesinin çok altında) yazışır. Yolcular kimseyi öldürmez ve
+yuvaya dönmez; sürücünün öldürmelerini yaşar. Sürücü kararlı durum + `--settle` bitince (üretecin `closing` evresi) durdurma
+dosyasını öldürmelerle (düğüm, UTC) yazar; yolcular gönderimi bırakır, yakınsar (outbox boş, motor boşta, DM'nin su işareti sunucunun
+son `seq`'inde; `--settle-timeout-ms` 60 sn) ve her istemcinin deposu sunucunun tarihçesiyle karşılaştırılır (probe'un iki kullanıcılı
+denetimi: eksik, fazla, kimlik uyuşmazlığı, depoda çift, imleç, kaybolan/çift/sırasız/tam bir kez çözülmeyen gönderim, çiftin
+göndermediği mesaj). Yolcu raporu bunlara istemci başına yeniden bağlanma sayısını ve hangi öldürmelerde öldürülen düğümde olduğunu,
+öldürme başına öldürülen düğümdeki yolcu sayısını ekler. `--probe:<seçenek> <değer>` doğrudan geçer (ör. `--probe:fault
+drop-peer-message`: ilk yolcunun deposu DM'sinden bir mesajı sessizce kaybeder; denetimin kalması gerekir). `--probe` yoksa rapor
+yolcuların koşmadığını yazar.
+
+Koşu bitince düğümler düzgün durdurulur (dökümler), `yanki-seed audit` iki ledger'la, `--deadline-seconds 10`, her `--kill` ve her
+yuvaya dönüşün başıyla (`--rehome`) koşar. Sürücünün kayıtları `driver.json`'dadır (`yanki-e2e-chaos-driver/1`); `yanki-cluster
+chaos-verdict --run <klasör>` koşuyu klasördeki dosyalardan yeniden değerlendirir. Değerlendirme:
 
 - **Etkilenen istemci**: olay dosyasında `t_kill` anında öldürülen düğümde açık bağlantısı olan her istemci. Yeniden bağlanma =
   `t_kill` → sonraki bağlantının `Welcome`'ı, Hello resume kümesi taşıdıysa `ReplayComplete`'i; ≤ 5 sn, her etkilenen istemci;
   eksik `Welcome` ya da `ReplayComplete` kalır. `/sync` = `t_kill` → yeniden bağlanmadan sonraki ilk `/sync`'in son baytı, 200 ile;
-  ≤ 15 sn, ayrı raporlanır. Üreteç ve kanaryalar ayrı dağılımlarla (adet, p50, p99, en büyük).
+  ≤ 15 sn, ayrı raporlanır. Üreteç ve kanaryalar ayrı dağılımlarla (adet, p50, p99, en büyük). Yuvaya dönüş aralığının istemcileri
+  o aralıkta `Rehome` türüyle kapananlardır; kapanıp geri gelmeyen istemci koşuyu bırakır.
 - **10 sn teslim**: denetimin `kills[k].deadlineViolations`'ı 0 (kapsam: hayatta kalan düğümlerdeki alıcılar bütün konuşmalarında,
-  yeniden bağlananlar yalnız resume kümelerinde; küme dışı teslimler `exemptFromDeadline` ve öldürme başına `exemptFirstArrivals`
-  ile ayrı); hiçbir öldürmenin saatini taşımadığı mesajlarda da geç teslim 0. Ölen düğümün son saniyesinde oluşturulan mesajların
-  yolları `kills[k].delivery.lastSecondFirstArrivalsByPath`'tedir.
+  yeniden bağlananlar ve yuvaya dönenler yalnız resume kümelerinde; küme dışı teslimler `exemptFromDeadline` ve öldürme başına
+  `exemptFirstArrivals` ile ayrı, muaf ilk gelişlerin en geçi `kills[k].delivery.lastExemptFirstArrivalSeconds` ve
+  `rehomes[r].lastExemptFirstArrivalSeconds`'ta, ölçüt değil); hiçbir öldürmenin saatini taşımadığı mesajlarda da geç teslim 0. Ölen
+  düğümün son saniyesinde oluşturulan mesajların yolları `kills[k].delivery.lastSecondFirstArrivalsByPath`'tedir.
 - **Pencere dışı canlılık**: iki sürecin zaman çizelgesi toplanır; trafik başından kararlı durum sonu + `--settle`'a kadar, hiçbir
-  `[t_kill, t_recovered]` penceresine dokunmayan 100 ms'lik dilimlerde yakalama 0, HTTP doldurma 0, boşluk doldurma payı ≤ %0,01.
-  Öldürülmemiş bir düğümde kendiliğinden kopan bağlantı (`strayDrops`) da kalır.
-- **Kayıp**: denetimin eksik, kimlik uyuşmazlığı ve hayalet sayıları 0. "Çift", alıcı durumu `(cid, seq)` ile tekilleştirildiği için
-  aynı `seq`'te farklı `id`'dir (kimlik uyuşmazlığı); sunucunun aynı `seq`'i iki kez yollaması (`serverDuplicates`) bilgi olarak
-  üretecin raporundadır, kaosta ölçüt değildir.
-- **Geçerlilik**: en az `--required-kills` (3) öldürme; her öldürmede yerleşim şartı; üreteç doymamış ve port tükenmesi 0 (iki
-  süreç). Ulaşılan hız ve `--min-steady` kaosta geçerlilik değildir: ölen düğümdeki göndericilerin atlanan gönderimleri hızı
-  düşürür (rapordadır).
+  `[t_kill, t_recovered]` penceresine ve yuvaya dönüş aralığına dokunmayan 100 ms'lik dilimlerde yakalama 0, HTTP doldurma 0, boşluk
+  doldurma payı ≤ %0,01. Öldürülmemiş bir düğümde kendiliğinden kopan bağlantı (`strayDrops`) da kalır.
+- **Üretecin denetimleri** (lider kararı 2; iki süreç): öldürme ve yuvaya dönüş aralıkları dışında gönderim hatası ya da zaman aşımı
+  varsa koşu kalır. Başarısız bir gönderim, amaçlanan anı bir aralıktaysa ya da bir aralık başladığında yanıtsızsa ve öldürülen
+  düğüme (öldürme) ya da o aralığın istemcisince (yuvaya dönüş) gönderildiyse o aralığındır; aralıkların içindekiler öldürme ve
+  yuvaya dönüş başına raporlanır (`inInterval`). Bilinmeyen yoldan teslim ve etkilenen kümelerin dışındaki bir istemcinin kurtarma
+  `/sync` hatası (o istemcinin bir aralığı içinde değilse) koşuyu bırakır. Koşunun herhangi bir yerinde `RATE_LIMITED` (WS ya da
+  HTTP, yolcular dahil) ya da kırpılmış HTTP doldurma varsa koşu geçersizdir. Hız: akış başına `Ack` almış gönderimler ile gönderenin
+  bağlantısı kopuk olduğu için atlananların toplamı, kararlı süreye bölününce hedefin %1'i içinde değilse koşu geçersizdir.
+  `--min-steady` kaosta geçerlilik değildir.
+- **Kayıp**: denetimin eksik, kimlik uyuşmazlığı ve hayalet sayıları 0 (öldürme ve yuvaya dönüş aralıklarında da). Tel çiftleri
+  (`serverDuplicates`, her yol) öldürme ve yuvaya dönüş başına sayılır ve raporlanır (`inInterval.wireDuplicates`), ölçüt değildir;
+  aralıkların dışında 0 olmalıdır (`outsideIntervals.wireDuplicates`).
+- **Yolcular**: yakınsamayan ya da deposu sunucuyla tutmayan yolcu koşuyu bırakır; hiçbir sayılan öldürmede öldürülen düğümde yolcu
+  yoksa, yolcu raporu yoksa ya da yolcu süreci geçersiz bittiyse koşu geçersizdir.
+- **Geçerlilik**: en az `--required-kills` (3) sayılan öldürme; her sayılan öldürmede yerleşim şartı; üreteç doymamış ve port
+  tükenmesi 0 (iki süreç); yukarıdaki `RATE_LIMITED`, kırpılma ve hız şartları; yolcular.
 
-Rapor (`yanki-e2e-chaos/1`): karar, nedenler, tohum, koşullar, trafik, öldürme başına zamanlar (`t_kill`'den saniye), yerleşim,
-istemci dağılımları ve teslim; pencere dışı canlılık; kayıp denetiminin tamamı; düğüm başına son başlatmanın döküm toplamları;
-iki üretecin raporları.
+Rapor (`yanki-e2e-chaos/2`): karar, nedenler, tohum, koşullar, trafik, öldürme başına zamanlar (`t_kill`'den saniye), sayılıp
+sayılmadığı, dağılım, yerleşim (yolcular dahil), istemci dağılımları, aralık içi hatalar ve tel çiftleri ve teslim; yuvaya dönüşler;
+aralıklar dışı sayılar; üretecin denetimleri; pencere dışı canlılık; kayıp denetiminin tamamı; yolcu raporu; düğüm başına son
+başlatmanın döküm toplamları; iki üretecin raporları.
 
 ### `data` (§1.3 madde 5)
 
@@ -455,12 +527,17 @@ Yalnız bir düğüm adresi ve koşu sırrı ister; düğüm ve veritabanı baş
 & $c data --node http://node.corp.example:8080 --users 20000 --phase sync-wave --duration 5m
 ```
 
-**Soğuk önbellek adımı** yük aracının parçası değildir: SQL'e ulaşan makinede, soğuk koşudan hemen önce
+**Soğuk önbellek adımı** yük aracının parçası değildir: SQL'e ulaşan makinede, düğüm durdurulmuşken, soğuk koşudan hemen önce
 `deploy/lab/Clear-YankiSqlCache.ps1 -Server <örnek> -Database <ad>` çalıştırılır (yalnız Windows kimlik doğrulaması). Betik ne
-çalıştıracağını yazar (`USE`, `yanki-seed` işaret tablosu `yanki_seed.state` denetimi, okuma sayacı, `CHECKPOINT`,
-`DBCC DROPCLEANBUFFERS`), onay ister (`-WhatIf` hiçbirini çalıştırmaz) ve çalıştırır; işaret tablosu yoksa başka hiçbir şey
-çalıştırmadan durur; `DBCC DROPCLEANBUFFERS` örneğin bütün arabelleğini boşaltır ve sysadmin ister. Koşudan sonra `-ReadsOnly` sayacı yeniden
-yazar: farkın geçmiş isteği sayısına bölümü istek başına fiziksel okumadır. Veri boyutu, sayfa doluluğu ve indeks derinliği
+çalıştıracağını yazar, onay ister (`-WhatIf` hiçbirini çalıştırmaz) ve çalıştırır. Varsayılan adım **veritabanı kapsamlıdır**: önce
+`yanki-seed` işaret tablosu `yanki_seed.state` denetlenir (yoksa başka hiçbir şey çalışmadan durur), sonra veritabanının arabellekteki
+sayfa sayısı yazılır, `CHECKPOINT`, veritabanı `SET OFFLINE WITH ROLLBACK IMMEDIATE` (o veritabanındaki oturumlar biter) ve `SET
+ONLINE`, sayfa sayısı yeniden yazılır (yalnız o veritabanının sayfaları düşer; örnekteki başka veritabanlarının önbelleği yerinde
+kalır) ve okuma sayacı yazılır (veritabanı çevrimiçi olunca sayaç sıfırdan başlar). Veritabanında
+`ALTER` ve `VIEW SERVER STATE` yetkisi ister. Örneğin bütün arabelleğini boşaltmak (`CHECKPOINT` + `DBCC DROPCLEANBUFFERS`, sysadmin)
+yalnız `-WholeInstance` ile ve yalnız adanmış bir SQL Server içindir, başka projelerle paylaşılan sunucuda kullanılmaz. Düğüm
+başlatıldıktan sonra, koşudan hemen önce `-ReadsOnly` veritabanının bellekteki sayfa sayısını ve okuma sayacını yazar (ikisi de
+kayda geçer); koşudan sonra `-ReadsOnly` sayacı yeniden yazar: farkın geçmiş isteği sayısına bölümü istek başına fiziksel okumadır. Veri boyutu, sayfa doluluğu ve indeks derinliği
 `yanki-seed report` ile her koşuyla kaydedilir. 16 binden çok WS bağlantısı tek bir yerel adresten tek bir uzak uca açılamaz:
 uzak düğümde `--source-addresses` makinenin kendi adresleriyle verilir ya da `--users` düşürülür (HTTP isteği rastgele bir istemcinin
 belirteciyle gider; `/sync` dilimi üyelik dağılımından gelir).
@@ -486,3 +563,19 @@ belirteciyle gider; `/sync` dilimi üyelik dağılımından gelir).
   (kimlik zamanı tohumlama anıdır) yeni sanıp rampa sırasında istemcilere itiyordu (bir düğümde 8 kuyruk taşması); sürücü artık
   tohum raporundan 15 sn geçmeden düğüm başlatmaz. Kanaryalar üreteçten önce trafiğe başlayınca denetim, üreteç istemcisinin ilk
   `/sync`'inden önceki bir mesajı eksik sayıyordu; kanaryalar artık rampadan sonra başlar.
+- Lider kararlarının uygulanması (`m2-e2e-rules`, aynı gün, aynı makine; tanı içindir, kayda geçmez): üç düğüm, 3.000 tohumlanmış
+  kullanıcı (1M mesaj), 2.000 üreteç istemcisi + 30 kanarya + 20 yolcu, `load-1k-0`'a 200 msg/s + 100 msg/s sohbet, ısınma 20 sn,
+  kararlı 5 dk, `--rehome-spread 10s`, tohum 7: üç öldürmenin üçü de sayıldı (her öldürmede dağılım 667/667/666), her yuvaya dönüş
+  18 sn sürdü ve dağılımı 667/667/666'ya getirdi (kapanıştan yeniden bağlanmaya en geç 153 ms); **geçti**. Yeniden bağlanma en geç
+  2,0 sn, `/sync` en geç 9,9 sn, `t_recovered` 11,3–11,4 sn; 43,7M beklenen teslimde eksik, uyuşmazlık, hayalet ve geç teslim 0;
+  aralıklar dışında gönderim hatası, zaman aşımı, kurtarma `/sync` hatası ve tel çifti 0 (aralık içinde öldürme başına 1–3 zaman
+  aşımı ve 1–20 tel çifti, yuvaya dönüş başına 6–17 tel çifti); `Ack` + atlanan gönderim hızı 199,99/200 ve 99,99/100 msg/s;
+  yolcular yakınsadı, öldürülen düğümde 6, 13 ve 0 yolcu vardı (yolcular yuvaya dönmediği için son düğümde birikir). Kuralların
+  ısırdığı: yolcu deposunun DM'sinden bir mesajı kaybettiği koşu (`--probe:fault drop-peer-message`, bir öldürme) **kaldı** ("p0/dm:
+  1 message(s) missing"); geçen koşunun dosyalarının bozulmuş kopyaları `chaos-verdict` ile: öldürme 2'de dağılım 1000/667/333
+  yapılınca **geçersiz** ("2 counted kills"), kararlı durumun 2. saniyesine bir gönderim hatası eklenince ve aynı ana üç tel çifti
+  eklenince **kaldı**. İlk denemede iki araç kusuru görüldü ve düzeltildi: yolcu kipi `--passengers`'ı gizli bir sır seçeneği sanıp
+  reddediyordu; yuvaya dönüş tek okuyuculu kanalın desteklemediği `Count`'u okuyup sessizce duruyordu (aralık 130 sn'de kaldı).
+- Soğuk önbellek adımı kümenin LocalDB veritabanında (`yanki_rules`, düğümler durmuşken, önce tam bir tarama): veritabanının
+  arabellekteki sayfaları önce 27.480, sonra 53; işaretsiz bir veritabanında (`master`) betik hiçbir şey çalıştırmadan durdu.
+  `up --no-seed` var olmayan bir veritabanında nedenini yazıp 2 ile çıktı.
