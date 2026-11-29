@@ -484,9 +484,9 @@ namespace Yanki.Data.Migrations
                         .HasColumnName("team_id");
 
                     b.Property<string>("Title")
-                        .HasMaxLength(256)
+                        .HasMaxLength(2000)
                         .IsUnicode(true)
-                        .HasColumnType("nvarchar(256)")
+                        .HasColumnType("nvarchar(2000)")
                         .HasColumnName("title");
 
                     b.Property<string>("Topic")

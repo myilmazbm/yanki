@@ -114,7 +114,7 @@ namespace Yanki.Data.Migrations
 
                     b.HasIndex("ScanStatus", "CreatedAt");
 
-                    b.ToTable("attachments", t =>
+                    b.ToTable("attachments", null, t =>
                         {
                             t.HasCheckConstraint("ck_attachments_size", "[size_bytes] >= 0");
                         });
@@ -183,7 +183,7 @@ namespace Yanki.Data.Migrations
                     b.HasIndex("TargetType", "TargetId", "At")
                         .HasFilter("[target_id] IS NOT NULL");
 
-                    b.ToTable("audit_logs", t =>
+                    b.ToTable("audit_logs", null, t =>
                         {
                             t.HasCheckConstraint("ck_audit_logs_data_json", "[data] IS NULL OR ISJSON([data]) = 1");
                         });
@@ -260,7 +260,7 @@ namespace Yanki.Data.Migrations
                     b.HasIndex("ConversationId", "StartedAt")
                         .HasFilter("[conversation_id] IS NOT NULL");
 
-                    b.ToTable("calls");
+                    b.ToTable("calls", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.CallParticipant", b =>
@@ -303,7 +303,7 @@ namespace Yanki.Data.Migrations
 
                     b.HasIndex("UserId", "InvitedAt");
 
-                    b.ToTable("call_participants");
+                    b.ToTable("call_participants", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.ClientError", b =>
@@ -371,7 +371,7 @@ namespace Yanki.Data.Migrations
 
                     b.HasIndex("Kind", "ReceivedAt");
 
-                    b.ToTable("client_errors", t =>
+                    b.ToTable("client_errors", null, t =>
                         {
                             t.HasCheckConstraint("ck_client_errors_context_json", "[context] IS NULL OR ISJSON([context]) = 1");
                         });
@@ -421,7 +421,7 @@ namespace Yanki.Data.Migrations
 
                     b.HasIndex("LastSeenAt");
 
-                    b.ToTable("cluster_nodes");
+                    b.ToTable("cluster_nodes", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.Conversation", b =>
@@ -481,9 +481,9 @@ namespace Yanki.Data.Migrations
                         .HasColumnName("team_id");
 
                     b.Property<string>("Title")
-                        .HasMaxLength(256)
+                        .HasMaxLength(2000)
                         .IsUnicode(true)
-                        .HasColumnType("nvarchar(256)")
+                        .HasColumnType("nvarchar(2000)")
                         .HasColumnName("title");
 
                     b.Property<string>("Topic")
@@ -515,7 +515,7 @@ namespace Yanki.Data.Migrations
                         .IsUnique()
                         .HasFilter("[team_id] IS NOT NULL AND [slug] IS NOT NULL");
 
-                    b.ToTable("conversations", t =>
+                    b.ToTable("conversations", null, t =>
                         {
                             t.HasCheckConstraint("ck_conversations_counters", "[last_rev] >= 0 AND [members_rev] >= 0");
 
@@ -573,7 +573,7 @@ namespace Yanki.Data.Migrations
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("UserId"), new[] { "LastReadSeq", "MentionCount", "Muted", "NotifyLevel", "Role", "VisibleFromSeq" });
 
-                    b.ToTable("conversation_members", t =>
+                    b.ToTable("conversation_members", null, t =>
                         {
                             t.HasCheckConstraint("ck_conversation_members_counters", "[last_read_seq] >= 0 AND [mention_count] >= 0 AND [visible_from_seq] >= 1");
                         });
@@ -665,7 +665,7 @@ namespace Yanki.Data.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("devices");
+                    b.ToTable("devices", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.DmPair", b =>
@@ -693,7 +693,7 @@ namespace Yanki.Data.Migrations
                     b.HasIndex("UserA", "UserB")
                         .IsUnique();
 
-                    b.ToTable("dm_pairs", t =>
+                    b.ToTable("dm_pairs", null, t =>
                         {
                             t.HasCheckConstraint("ck_dm_pairs_order", "[user_a] < [user_b]");
                         });
@@ -753,7 +753,7 @@ namespace Yanki.Data.Migrations
                     b.HasIndex("Domain")
                         .IsUnique();
 
-                    b.ToTable("federation_peers");
+                    b.ToTable("federation_peers", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.IdentitySource", b =>
@@ -805,7 +805,7 @@ namespace Yanki.Data.Migrations
                     b.HasIndex("Name")
                         .IsUnique();
 
-                    b.ToTable("identity_sources", t =>
+                    b.ToTable("identity_sources", null, t =>
                         {
                             t.HasCheckConstraint("ck_identity_sources_config_json", "[config] IS NULL OR ISJSON([config]) = 1");
                         });
@@ -899,7 +899,7 @@ namespace Yanki.Data.Migrations
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("State", "RunAt"), new[] { "JobType" });
 
-                    b.ToTable("jobs", t =>
+                    b.ToTable("jobs", null, t =>
                         {
                             t.HasCheckConstraint("ck_jobs_attempts", "[attempts] >= 0 AND [max_attempts] >= 1");
                         });
@@ -986,7 +986,7 @@ namespace Yanki.Data.Migrations
 
                     SqlServerIndexBuilderExtensions.IsClustered(b.HasIndex("SenderId", "ClientMsgId"), false);
 
-                    b.ToTable("messages", t =>
+                    b.ToTable("messages", null, t =>
                         {
                             t.HasCheckConstraint("ck_messages_metadata_json", "[metadata] IS NULL OR ISJSON([metadata]) = 1");
 
@@ -1074,7 +1074,7 @@ namespace Yanki.Data.Migrations
 
                     SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("MessageId", "UserId", "Emoji"));
 
-                    b.ToTable("reactions");
+                    b.ToTable("reactions", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.Session", b =>
@@ -1147,7 +1147,7 @@ namespace Yanki.Data.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("sessions");
+                    b.ToTable("sessions", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.SignInHandoff", b =>
@@ -1266,7 +1266,7 @@ namespace Yanki.Data.Migrations
                     b.HasIndex("HomeDomain", "Slug")
                         .IsUnique();
 
-                    b.ToTable("teams");
+                    b.ToTable("teams", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.TeamMember", b =>
@@ -1293,7 +1293,7 @@ namespace Yanki.Data.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("team_members");
+                    b.ToTable("team_members", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.ThreadMeta", b =>
@@ -1329,7 +1329,7 @@ namespace Yanki.Data.Migrations
 
                     b.HasIndex("ConversationId", "LastReplyAt");
 
-                    b.ToTable("thread_meta");
+                    b.ToTable("thread_meta", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.User", b =>
@@ -1452,7 +1452,7 @@ namespace Yanki.Data.Migrations
                         .IsUnique()
                         .HasFilter("[external_id] IS NOT NULL");
 
-                    b.ToTable("users");
+                    b.ToTable("users", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.Conversation", b =>

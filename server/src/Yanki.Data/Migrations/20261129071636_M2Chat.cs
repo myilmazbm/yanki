@@ -98,6 +98,18 @@ namespace Yanki.Data.Migrations
                 oldType: "nvarchar(max)",
                 oldNullable: true);
 
+            // ChatOptions.MaxGroupTitleLength counts code points (at most 1,000): up to 2,000 UTF-16 units.
+            migrationBuilder.AlterColumn<string>(
+                name: "title",
+                table: "conversations",
+                type: "nvarchar(2000)",
+                maxLength: 2000,
+                nullable: true,
+                oldClrType: typeof(string),
+                oldType: "nvarchar(256)",
+                oldMaxLength: 256,
+                oldNullable: true);
+
             migrationBuilder.AddColumn<long>(
                 name: "rev",
                 table: "messages",
@@ -237,6 +249,17 @@ namespace Yanki.Data.Migrations
                 oldClrType: typeof(string),
                 oldType: "nvarchar(4000)",
                 oldMaxLength: 4000,
+                oldNullable: true);
+
+            migrationBuilder.AlterColumn<string>(
+                name: "title",
+                table: "conversations",
+                type: "nvarchar(256)",
+                maxLength: 256,
+                nullable: true,
+                oldClrType: typeof(string),
+                oldType: "nvarchar(2000)",
+                oldMaxLength: 2000,
                 oldNullable: true);
 
             migrationBuilder.CreateIndex(
