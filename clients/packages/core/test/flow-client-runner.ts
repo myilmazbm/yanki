@@ -301,6 +301,9 @@ export async function runClientFlow(
   if (firstHello?.dir !== 'c2s')
     throw new Error(`${fixture.name}: the client actor never says Hello`);
   const hello = values.materialize(firstHello.json.hello) as Json;
+  const user = fixture.actors[actor]?.user;
+  const userId = user === undefined ? undefined : values.users.get(user);
+  if (userId === undefined) throw new Error(`${fixture.name}: the client actor has no seeded user`);
 
   // The client's prior state, as its first Hello reveals it: the conversations it resumes.
   const storage = new MemoryStorage();
@@ -357,6 +360,7 @@ export async function runClientFlow(
     fetch,
     getToken: () => Promise.resolve(typeof hello.token === 'string' ? hello.token : ''),
     deviceId: typeof hello.deviceId === 'string' ? hello.deviceId : testUuidV7(),
+    userId,
     client: { platform: 'web', appVersion: '0.1.0', os: 'flow', locale: 'tr-TR' },
     storage,
     webSocketFactory: server.webSocketFactory,

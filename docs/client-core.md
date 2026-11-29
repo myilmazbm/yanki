@@ -36,6 +36,7 @@ const chat = createChatClient({
   fetch: globalThis.fetch,
   getToken: () => auth.getToken(),
   deviceId,
+  userId: session.userId, // zorunlu: başka kullanıcının deposu yüklenmeden temizlenir
   client: { platform: 'web', appVersion: '0.1.0', os: 'Windows 11', locale: 'tr-TR' },
   storage, // MemoryStorage ya da @yanki/storage-idb
 });
@@ -304,10 +305,13 @@ Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları 
 - **Sahiplik.** Depo başka bir kullanıcıya aitse temizlenir: motor önce `clear()` çağırır, yeni
   sahibi (`kv`'deki kendi anahtarı) ancak sonra yazar. Arada bir çökme eski sahibi kayıtlı bırakır ve
   bir sonraki açılış temizliği yineler; yeni sahibin kaydı hiçbir an eski kullanıcının satırlarının
-  üstünde durmaz. `clear()` `kv` alanına dokunmadığı için oturum ve cihaz kimliği silinmez.
-  `createChatClient`'a `userId` (oturumun `userId`'si) verilirse kontrol `start()`'ta, depo
-  yüklenmeden önce yapılır; `Welcome` kontrolü yedek olarak kalır. Outbox bu kontrol bitmeden
-  gönderim yapmaz.
+  üstünde durmaz. Bu, işletim sistemi çökmesinde de geçerlidir: depolama sözleşmesinin
+  dayanıklılığı `kv` dahil önek-kapalıdır (aşağıda), yani temizliği kaybeden bir çökme ondan sonra
+  çözülen sahip kaydını da kaybeder. `clear()` `kv` alanına dokunmadığı için oturum ve cihaz kimliği
+  silinmez. `createChatClient`'ın `userId`'si (oturumun `userId`'si; `SyncEngine.open`'ın
+  parametresi gibi) zorunludur: kontrol `start()`'ta, depodan aynaya ya da outbox'a bir şey
+  yüklenmeden önce yapılır; her `Welcome`'daki kontrol yedek olarak kalır. Outbox bu kontrol
+  bitmeden gönderim yapmaz.
 
 ## Outbox
 
@@ -367,13 +371,19 @@ delikleri güncelle, outbox kaydını sil — hepsi ya kalıcıdır ya hiçbiri.
   `deleteOutbox`, `putOutbox`.
 - `(conversationId, seq)` tekildir; aynı yere başka kimlikli mesaj koyan parti bütünüyle reddedilir.
 - `write` ve `clear` çağrı sırasıyla etkili olur (araya `await` girmese de); çözülmüş bir yazımı
-  sonraki okuma görür. Bunlarla `kv` çağrıları arasında sıra tanımlı değildir; sıra isteyen bekler.
+  sonraki okuma görür. Bunlarla aynı anda uçuşta olan bir `kv` çağrısı (çağıran birini beklemeden
+  ötekini yapmışsa) arasında sıra tanımlı değildir; sıra isteyen bekler.
 - **Dayanıklılık.** Çözülmüş bir parti sekme ya da tarayıcı/uygulama süreci çökmesine karşı
   kalıcıdır. İşletim sistemi çökmesi ya da elektrik kesintisinden sonra en son partiler eksik
   olabilir, her biri bütün olarak (bağdaştırıcı her partide diske boşaltmak zorunda değildir;
   IndexedDB bağdaştırıcısı tarayıcının varsayılanını kullanır). İmleçler satırlarıyla aynı partide
   gittiği için bu kayıp yalnız motorun yeniden çekmesine yol açar; sunucudan geri gelemeyen tek şey
-  son anlarda yazılıp henüz gönderilmemiş bir outbox kaydıdır. Bu güvence gerçek bir tarayıcı
+  son anlarda yazılıp henüz gönderilmemiş bir outbox kaydıdır. Dayanıklılık bütün depoda, `kv`
+  dahil, önek-kapalıdır: bir çökmenin kaybettiği, çözülmüş çağrıların (`write`, `clear`, `kv.set`,
+  `kv.delete`) bir sonekidir; çözülmüş bir çağrı kalıcıysa ondan önce çözülen her çağrı da
+  kalıcıdır. Sahiplik kuralı buna dayanır. Bu yüzden bağdaştırıcı `kv`'yi satırlarla aynı kalıcı
+  depoda (tek veritabanı, tek günlük) tutar ya da aynı güvenceyi başka yoldan verir; IndexedDB
+  bağdaştırıcısında `kv` aynı veritabanının bir tablosudur. Bu güvence gerçek bir tarayıcı
   motorunda doğrulanmadı (yalnız fake-indexeddb); o koşu `m2-e2e`'dedir.
 - `clear()` konuşmaları, mesajları ve outbox'ı tek adımda siler; `kv` alanına dokunmaz (oturum ve
   cihaz kimliği oradadır; her yazan kendi anahtarlarının sahibidir).

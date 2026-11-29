@@ -41,7 +41,9 @@ export interface IdbStorageOptions {
    * leaves it to the browser engine, which does not flush every batch: a resolved write survives
    * a tab or browser-process crash; after an operating-system crash or power loss the most recent
    * batches may be missing, each as a whole (see the `Storage` contract). `strict` would add the
-   * OS-crash guarantee at the cost of a flush per batch. Not verified on a real browser engine
+   * OS-crash guarantee at the cost of a flush per batch. `kv` is a table of the same database
+   * (one database, one log), so what a crash loses is a suffix of the resolved calls, `kv`
+   * included, as the contract's prefix-closed durability requires. Not verified on a real browser engine
    * yet (fake-indexeddb only); that run belongs to the end-to-end package.
    */
   durability?: IdbDurability;

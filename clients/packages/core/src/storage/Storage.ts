@@ -184,8 +184,15 @@ export interface MessageQuery {
  *   a whole (an adapter need not flush every batch to disk). Cursors travel in the same batch as
  *   their rows, so such a loss only makes the engine fetch again; what cannot come back from the
  *   server is an outbox entry written in the last moments and not yet sent.
+ * - Durability is prefix-closed across the whole store, {@link KvStore} included: what a crash
+ *   loses is a suffix of the resolved calls (`write()`, `clear()`, `kv.set()`, `kv.delete()`).
+ *   If a call that had resolved survives, every call that resolved before it survives too. The
+ *   engine relies on it: it awaits `clear()` and only then records the store's owner in `kv`,
+ *   so the owner never survives without the clear. An adapter therefore keeps `kv` in the same
+ *   durable store as the rows (one database, one log) or gives the same guarantee another way.
  * - `write()` and `clear()` take effect in call order, also when the caller does not await
- *   between them. No order is defined between them and the {@link KvStore} calls: a caller that
+ *   between them. No order is defined between them and a {@link KvStore} call that is in flight
+ *   at the same time (the caller did not await one before making the other): a caller that
  *   needs one awaits.
  * - A read issued after a write resolved sees it.
  * - Values are copied in and out: mutating an argument or a result never changes the store.

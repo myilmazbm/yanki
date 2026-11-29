@@ -138,6 +138,7 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
       fetch: seams.fetch,
       getToken: () => Promise.resolve(server.token(userId)),
       deviceId: '5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33',
+      userId,
       client: { platform: 'web', appVersion: '0.1.0', os: 'test', locale: 'tr-TR' },
       storage: seams.storage,
       webSocketFactory: seams.webSocketFactory,

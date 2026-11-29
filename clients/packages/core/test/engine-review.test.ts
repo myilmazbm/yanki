@@ -214,7 +214,7 @@ describe('sync engine (review fixes)', () => {
     t.engine.dispose();
   });
 
-  it("clears another user's store before loading it when the user is known", async () => {
+  it("clears another user's store in open, before loading any of it", async () => {
     const storage = new FlakyStorage();
     const first = setup(10n, storage);
     await first.engine.open(PEER);

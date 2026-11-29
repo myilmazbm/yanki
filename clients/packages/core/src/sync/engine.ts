@@ -341,17 +341,15 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   /**
    * Load the committed state. Returns the outbox, for the outbox to resume from.
    *
-   * `userId` is the signed-in user when it is known before connecting (the session's
-   * `userId`): a store that belongs to another user is then cleared here, before anything of it
-   * is loaded, shown or sent. The check after `Welcome` remains as a backstop.
+   * `userId` is the signed-in user (the session's `userId`): a store that belongs to another
+   * user is cleared here, before anything of it is loaded into the mirror or the outbox, shown or
+   * sent. The check after `Welcome` remains as a backstop.
    */
-  async open(userId?: string): Promise<OutboxEntry[]> {
+  async open(userId: string): Promise<OutboxEntry[]> {
     await this.storage.open();
-    if (userId !== undefined) {
-      const id = userId.toLowerCase();
-      await this.claimStore(id);
-      this.userId = id;
-    }
+    const id = userId.toLowerCase();
+    await this.claimStore(id);
+    this.userId = id;
     const [conversations, outbox] = await Promise.all([
       this.storage.listConversations(),
       this.storage.listOutbox(),
@@ -377,7 +375,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     for (const waiter of this.syncWaiters.splice(0)) waiter();
   }
 
-  /** The signed-in user, once a `Welcome` arrived. */
+  /** The signed-in user, once the store is open (`open`), as confirmed by every `Welcome`. */
   get currentUserId(): string | null {
     return this.userId;
   }
@@ -474,8 +472,9 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
    *
    * Clear first, record the new owner afterwards: a crash in between leaves the old owner
    * recorded, so the next start clears again, and no instant exists at which the new owner is
-   * recorded over the old user's rows. `clear()` leaves the key/value area (the session, the
-   * device id, this owner key) alone.
+   * recorded over the old user's rows. That holds across an operating-system crash too, because
+   * the storage contract's durability is prefix-closed with `kv` included. `clear()` leaves the
+   * key/value area (the session, the device id, this owner key) alone.
    */
   private async claimStore(userId: string): Promise<boolean> {
     const owner = await this.storage.kv.get(OWNER_KEY);
