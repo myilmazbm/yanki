@@ -106,7 +106,10 @@ ve onu boşaltan tek bir yazıcı döngüsü vardır.
 
 - `Enqueue(frame, ephemeral: false)` **asla bloke etmez ve asla istisna atmaz**; kuyruğa
   girildiyse `true` döner.
-- Kuyruk doluysa: kuyruğun tamamı atılır ve yerine tek bir `ResyncRequired{full:true}` konur.
+- Kuyruk doluysa ve sığmayan kalıcı çerçeve bir C konuşmasına aitse ve kuyrukta C çerçevesi varsa, yalnız C
+  çerçeveleri atılır ve atılan **ilk** C çerçevesinin yerine tek bir `ResyncRequired{conversationIds:[C]}` konur
+  (ondan sonra kuyruğa konan her şeyden, `ReplayComplete` dahil, önce yazılır; `docs/protocol.md` "Sınırlar ve hız").
+- Aksi halde kuyruğun tamamı atılır ve yerine tek bir `ResyncRequired{full:true}` konur.
   Gerekçe: kuyruk dolduysa içindeki her çerçeve sunucunun mevcut durumuna göre zaten eskimiştir;
   istemciyi `GET /api/v1/sync` ile yeniden senkronize etmek, eskimiş bir kuyruğu yavaşça
   boşaltmaktan hem daha hızlı hem daha doğrudur. Üretici tarafı bundan etkilenmez.

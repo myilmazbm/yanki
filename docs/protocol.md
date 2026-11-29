@@ -201,7 +201,10 @@ Kurallar (istemci):
    Aralık yalnız görünürlük sınırı yüzünden `W + 1`'in üstünden başlıyorsa (HTTP'de `rangeFrom = visibleFromSeq`) da uygulanır
    ve önce kural 3 işler (`V = rangeFrom`). `ReplayComplete.throughSeq` her zaman uygulanır (`W := max(W, throughSeq)`):
    oynatma `max(since, V − 1)`'den başlar; `W`'nin üstünden başladıysa bunun tek nedeni görünürlük sınırıdır, aradaki `seq`'ler
-   görünmezdir ve delik değildir. Her yetkili okuma kapsadığı aralığı bildirir: HTTP sayfaları iki ucunu da
+   görünmezdir ve delik değildir. Tek istisna: aynı bağlantıda o `ReplayComplete`'ten **önce** C'yi adlandıran (ya da `full`
+   taşıyan) bir `ResyncRequired` alındıysa, o `ReplayComplete`'teki C imleçleri (`full` için bütün imleçler) iptaldir: istemci
+   onların `throughSeq`/`throughRev`'ini uygulamaz, C'yi kendi su işaretlerinden doldurur (C'nin oynatma çerçevelerinin bir kısmı
+   çıkış kuyruğu taşmasında atılmış olabilir; aşağıda "Sınırlar ve hız"). Her yetkili okuma kapsadığı aralığı bildirir: HTTP sayfaları iki ucunu da
    (`rangeFrom`/`rangeTo`, `rangeFromRev`/`rangeToRev`), `ReplayComplete` yalnız üst ucunu; oynatmanın alt ucu istemcinin kendi
    Hello değeridir (`since[C]`, `sinceRev[C]`).
 3. `/sync`'teki `visibleFromSeq` (görünürlük sınırı) altındaki `seq`'ler hiçbir zaman delik değildir: `H := max(H, visibleFromSeq − 1)`
@@ -336,7 +339,8 @@ değerler bu adımda 0'a kırpılır.
    gönderilir (fixture'lar bu çerçeveleri bekler; istemci için tekrar zararsızdır).
 4. `ReplayComplete{cursors}`: oynatılan her C için, plan sırasıyla, `{conversationId, throughSeq?, throughRev?}` (`throughSeq` yalnız
    C `since`'teyse, `throughRev` yalnız `sinceRev`'deyse vardır). Bu yetkili bir okumadır: istemci `W := max(W, throughSeq)`,
-   `Wr := max(Wr, throughRev)` yapar.
+   `Wr := max(Wr, throughRev)` yapar; bu bağlantıda `ReplayComplete`'ten önce C'yi ya da `full`'u adlandıran bir `ResyncRequired`
+   geldiyse C'nin imleci uygulanmaz ("İstemcinin imleçleri", kural 2).
 
 `since` ve `sinceRev` boş ya da yoksa oynatma ve `ReplayComplete` **yoktur** (v1 akışları değişmez).
 
@@ -447,7 +451,9 @@ düğümdeki bağlantıları ayrı bütçe kullanır; bu bilinçli bir sınırd�
 
 **Çıkış kuyruğu taşması** mümkün olan yerde konuşma kapsamlıdır: kalıcı bir C olayı kuyruğa sığmazsa sunucu kuyruktaki C
 çerçevelerini atar ve yerlerine `ResyncRequired{conversationIds:[C]}` koyar; atılacak C çerçevesi yoksa bugünkü kural geçerlidir
-(kuyruk boşaltılır, `ResyncRequired{full: true}`). Efemer çerçeveler %75 dolulukta önce düşer (`docs/realtime.md`).
+(kuyruk boşaltılır, `ResyncRequired{full: true}`). `ResyncRequired{C}` atılan **ilk** C çerçevesinin yerinde durur: ondan sonra
+kuyruğa konmuş her çerçeveden, `ReplayComplete` dahil, önce gelir. Böylece istemci, atılan oynatma çerçevelerinin arkasındaki C
+imlecini `ReplayComplete`'ten uygulamadan önce `ResyncRequired`'ı görür ("İstemcinin imleçleri", kural 2). Efemer çerçeveler %75 dolulukta önce düşer (`docs/realtime.md`).
 
 ## Hata eşlemesi
 

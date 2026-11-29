@@ -249,6 +249,10 @@ public sealed class DeliveryTests
         string resync = Assert.Single(socket.Sent, s => s.Contains(c.ToString("D"), StringComparison.Ordinal));
         Assert.Contains("resyncRequired", resync, StringComparison.Ordinal);
         Assert.DoesNotContain("\"full\"", resync, StringComparison.Ordinal);
+
+        // HI-1: the resync stands where the first dropped C frame stood, ahead of every frame queued after it
+        // (a ReplayComplete among them would otherwise carry C's cursor past the dropped frames).
+        Assert.Same(resync, socket.Sent.First());
     }
 
     [Fact]
