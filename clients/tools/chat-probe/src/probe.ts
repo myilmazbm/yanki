@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 
 /** Version of the probe's report format; bumped when the report changes shape. */
-export const probeVersion = '1';
+export const probeVersion = '2';
 
 /** `format` of the JSON report. */
 export const REPORT_FORMAT = 'yanki-chat-probe/1';

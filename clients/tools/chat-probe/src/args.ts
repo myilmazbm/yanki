@@ -24,6 +24,22 @@ export interface ProbeSettings {
   /** JSON report file (also written to stdout). */
   report: string | undefined;
   fault: ProbeFault;
+  /** Passenger mode (the chaos driver's real clients); undefined for the two-user probe. */
+  passengers: PassengerSettings | undefined;
+}
+
+/**
+ * Passenger mode: `count` real clients in pairs, seeded users `userOffset ..`, first endpoints
+ * spread over the nodes (`k mod n`), each pair chatting in its DM at `pairRate` messages per
+ * second until the driver writes `stopFile`; they kill nothing and never rehome.
+ */
+export interface PassengerSettings {
+  count: number;
+  userOffset: number;
+  /** Messages per second per pair (the two members alternate). */
+  pairRate: number;
+  /** The driver writes it at the end of its steady state plus settle, with its kills. */
+  stopFile: string;
 }
 
 /** Usage problem; the message names the parameter, never a value. */
@@ -32,6 +48,7 @@ export class UsageError extends Error {
 }
 
 export const USAGE = `Usage: yanki-chat-probe --cluster <dir> --cluster-tool <yanki-cluster.exe> [options]
+       yanki-chat-probe --cluster <dir> --passengers <n> --stop-file <file> [options]
 
 Drives the real @yanki/core chat client against the nodes of a local cluster that
 'yanki-cluster up' brought up: two seeded users on different nodes, a DM and a group,
@@ -51,6 +68,14 @@ user's local state is compared with the server's history.
                             (a deliberately broken client: the check must fail)
   --report <file>           write the JSON report there too
 
+Passenger mode (started by 'yanki-cluster chaos --probe'):
+  --passengers <n>          real clients in pairs (even, default 20); kill nothing, never rehome
+  --user-offset <n>         first seeded user ordinal of the passengers (default 0)
+  --pair-rate <msg/s>       messages per second per pair, members alternating (default 1)
+  --stop-file <file>        the driver writes it (with its kills) when the run ends; then the
+                            passengers converge and each store is compared with the server
+  --fault drop-peer-message the first passenger's store silently loses one received message
+
 Needs YANKILOAD_RUN_SECRET (the cluster's run secret) in the environment; it is never
 printed. The report holds no secret, no user name, no address and no path.
 Exit code: 0 passed, 1 a check failed, 2 usage, 3 invalid run (placement, cluster), 4 error.`;
@@ -65,7 +90,7 @@ export function parseArgs(
   env: Readonly<Record<string, string | undefined>>,
 ): ProbeSettings {
   const raw = new Map<string, string>();
-  let kill = true;
+  let kill = !argv.includes('--passengers');
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] ?? '';
     if (!arg.startsWith('--')) {
@@ -75,7 +100,7 @@ export function parseArgs(
       kill = false;
       continue;
     }
-    if (/pass|secret|token|cred/i.test(arg)) {
+    if (/pass(word|wd)|secret|token|cred/i.test(arg)) {
       throw new UsageError(`${arg} is not accepted: the run secret comes from the environment.`);
     }
     if (!KNOWN.has(arg)) throw new UsageError(`Unknown option ${arg}.`);
@@ -106,6 +131,25 @@ export function parseArgs(
   }
   const messages = integer(raw.get('--messages'), 40, '--messages');
   if (messages < 2) throw new UsageError('--messages must be at least 2.');
+  let passengers: PassengerSettings | undefined;
+  if (raw.has('--passengers')) {
+    const count = integer(raw.get('--passengers'), 20, '--passengers');
+    if (count < 2 || count % 2 !== 0) {
+      throw new UsageError('--passengers must be an even number of at least 2.');
+    }
+    const stopFile = raw.get('--stop-file');
+    if (stopFile === undefined) throw new UsageError('--passengers needs --stop-file.');
+    const rateText = raw.get('--pair-rate') ?? '1';
+    if (!/^\d+(\.\d+)?$/.test(rateText) || Number.parseFloat(rateText) <= 0) {
+      throw new UsageError('--pair-rate must be a positive number.');
+    }
+    passengers = {
+      count,
+      userOffset: integer(raw.get('--user-offset'), 0, '--user-offset'),
+      pairRate: Number.parseFloat(rateText),
+      stopFile,
+    };
+  }
   return {
     clusterRoot,
     clusterTool,
@@ -118,6 +162,7 @@ export function parseArgs(
     settleTimeoutMs: integer(raw.get('--settle-timeout-ms'), 60_000, '--settle-timeout-ms'),
     report: raw.get('--report'),
     fault,
+    passengers,
   };
 }
 
@@ -132,6 +177,10 @@ const KNOWN: ReadonlySet<string> = new Set([
   '--settle-timeout-ms',
   '--report',
   '--fault',
+  '--passengers',
+  '--user-offset',
+  '--pair-rate',
+  '--stop-file',
 ]);
 
 function integer(text: string | undefined, fallback: number, flag: string): number {
