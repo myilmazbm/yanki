@@ -18,6 +18,7 @@ internal sealed class SeedArguments
         yanki-seed - seeds a load-test database it marked itself (not a product; docs/load-tools.md)
 
         Usage: yanki-seed <command> --connection "<SQL connection string>" [options]   (plan: no --connection)
+               Without --connection the string comes from YANKILOAD_CONNECTION.
 
         Commands:
           run        Marks an empty (or missing) database, applies the product's migrations and writes the plan.
@@ -45,7 +46,7 @@ internal sealed class SeedArguments
           --server-absolute-days <n> (90)   The server's Yanki:Identity:Sessions:AbsoluteLifetimeDays.
 
         Audit:
-          --ledger <file>  --report <file>  --margin-seconds <n> (2)  --deadline-seconds <n>
+          --ledger <file> (repeatable: merged)  --report <file>  --margin-seconds <n> (2)  --deadline-seconds <n>
           --kill <utc> (repeatable)  --window-from <utc> --window-to <utc>
 
         Exit codes: 0 done, 1 audit failed, 2 usage, 3 refused (not a database this tool marked), 4 failed.
