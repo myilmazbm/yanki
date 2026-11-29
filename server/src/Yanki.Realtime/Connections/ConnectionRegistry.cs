@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Yanki.Protocol.V1;
+using Yanki.Realtime.Contracts;
 
 namespace Yanki.Realtime.Connections;
 
@@ -51,10 +52,13 @@ public sealed class ConnectionRegistry : IConnectionRegistry
         ArgumentNullException.ThrowIfNull(frame);
         cancellationToken.ThrowIfCancellationRequested();
 
+        // The same frame for every connection: encoded once and shared (plan T5).
+        EncodedFrame encoded = EncodedFrame.Encode(frame, ephemeral);
+        Guid conversationId = ClientConnection.ConversationOf(frame);
         int delivered = 0;
         foreach (ClientConnection connection in EnumerateConnections())
         {
-            if (connection.Enqueue(frame, ephemeral))
+            if (connection.EnqueueShared(encoded, conversationId))
             {
                 delivered++;
             }
