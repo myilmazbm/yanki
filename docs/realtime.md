@@ -303,8 +303,10 @@ Varsayılan seçeneklerle yeniden bağlanma başına oynatma **iki** SQL gidiş-
 bağımsız); Hello kimlik doğrulamasıyla birlikte T8'in üç gidiş-dönüş bütçesi içinde kalır. Plan okuması
 başarısız olursa (üyelik bilinmediği için hiçbir konuşma adı verilmez) `ResyncRequired{full}` ve boş
 `ReplayComplete` gider; sayfa okuması başarısız olursa kalan konuşmalar `ResyncRequired{[C]}` alır.
-Oynatma bütçesi boş olan Hello'da kapı kapanmaz; tek bir sınır okuması çağıranın konuşmalarını
-`ResyncRequired`'da listeler. Hello'ların eşzamanlılığı `HelloMaxConcurrent` ile sınırlıdır (fazlası yalnız
+Oynatma bütçesi boş olan Hello'da kapı kapanmaz; çağıranın konuşmalarını önbellekli yetkilendirme
+(`IAuthz`, `ConversationAction.Read`, T4) belirler ve `ResyncRequired`'da listeler: oynatma okuması yapılmaz,
+düğümün oynatma okuma yerlerinden hiçbiri tutulmaz (bütçesini bitirip yeniden bağlanmaya devam eden bir istemci
+başkalarının resume'unu bekletmez). Hello'ların eşzamanlılığı `HelloMaxConcurrent` ile sınırlıdır (fazlası yalnız
 bekler).
 
 **Yeniden bağlanma dalgası (ölçüm, 2026-11-29).** `Yanki.IntegrationTests` `Realtime/Inbound/ReconnectWaveTests`:

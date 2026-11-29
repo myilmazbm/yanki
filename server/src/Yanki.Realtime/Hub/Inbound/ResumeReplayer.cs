@@ -2,6 +2,8 @@ using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Yanki.Core.Conversations;
 using Yanki.Core.Data;
+using Yanki.Core.Identity;
+using Yanki.Core.Sessions;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Configuration;
 using Yanki.Realtime.Contracts;
@@ -28,6 +30,7 @@ namespace Yanki.Realtime.Hub.Inbound;
 internal sealed class ResumeReplayer(
     RealtimeOptions options,
     Func<IDeliveryReader> reader,
+    Func<IAuthz> authz,
     InboundMetrics metrics,
     ILogger logger) : IDisposable
 {
@@ -202,18 +205,27 @@ internal sealed class ResumeReplayer(
 
     /// <summary>
     /// The per-user replay budget was empty (docs/protocol.md "Kullanıcı başına oynatma bütçesi"): nothing is
-    /// replayed and no gate was closed. One bounds read decides which conversations are the caller's; they get
-    /// one <c>ResyncRequired</c>, then the empty <c>ReplayComplete</c>.
+    /// replayed and no gate was closed. The cached conversation authorization (<see cref="IAuthz"/>, plan T4)
+    /// decides which conversations are the caller's, so a client that keeps reconnecting past its budget runs
+    /// no replay read and takes none of the node's replay read slots. They get one <c>ResyncRequired</c>
+    /// (keys are already in canonical string order), then the empty <c>ReplayComplete</c>.
     /// </summary>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A replay runs detached from the read loop; a failure must end in a defined answer to the client, never in an unobserved task.")]
-    public async Task RunOverBudgetAsync(IRealtimeConnection connection, Guid userId, ResumeRequest request, CancellationToken cancellationToken)
+    public async Task RunOverBudgetAsync(IRealtimeConnection connection, SessionPrincipal principal, ResumeRequest request, CancellationToken cancellationToken)
     {
         try
         {
-            IReadOnlyList<ReplayReadResult> bounds = await ReadAsync(userId, [.. request.Keys.Select(c => BoundsRead(request, c))], cancellationToken);
-            var members = new HashSet<Guid>(bounds.Select(static b => b.ConversationId));
-            List<string> listed = [.. request.Keys.Where(members.Contains).Select(static c => c.ToString("D"))];
+            IAuthz decide = authz();
+            var listed = new List<string>(request.Keys.Count);
+            foreach (Guid c in request.Keys)
+            {
+                if (await decide.IsAllowedAsync(principal, ConversationAction.Read, c, cancellationToken))
+                {
+                    listed.Add(c.ToString("D"));
+                }
+            }
+
             if (listed.Count > 0)
             {
                 connection.Enqueue(ServerFrames.ResyncRequired(full: false, listed));

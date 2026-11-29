@@ -64,7 +64,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         _hellos = new SemaphoreSlim(_options.HelloMaxConcurrent, _options.HelloMaxConcurrent);
         _budgets = new UserBudgetRegistry(_options, timeProvider);
         _processor = new InboundRequestProcessor(_options, _chat, _services, timeProvider, metrics, realtimeMetrics, logger);
-        _replayer = new ResumeReplayer(_options, () => _services.Reader, metrics, logger);
+        _replayer = new ResumeReplayer(_options, () => _services.Reader, () => _services.Authz, metrics, logger);
         _typingInterval = (long)(_options.TypingMinIntervalMs * (double)timeProvider.TimestampFrequency / 1000);
     }
 
@@ -158,7 +158,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         {
             _metrics.RateLimited("replay_hello");
             delivery.ActivateLive(connection, []);
-            state.Replay = Task.Run(() => _replayer.RunOverBudgetAsync(connection, principal.UserId, request, state.Closed), CancellationToken.None);
+            state.Replay = Task.Run(() => _replayer.RunOverBudgetAsync(connection, principal, request, state.Closed), CancellationToken.None);
             return ValueTask.CompletedTask;
         }
 

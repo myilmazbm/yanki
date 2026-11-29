@@ -105,10 +105,16 @@ public sealed class ResumeReplayTests
         var hello = new Hello { ProtoVersion = 1 };
         hello.Since.Add(mine.ToString(), 0);
         hello.Since.Add(Guid.CreateVersion7().ToString(), 0);
-        await harness.ConnectAsync(Bob, hello); // takes the only token
+        FakeConnection budgeted = await harness.ConnectAsync(Bob, hello); // takes the only token
+        await budgeted.UntilAsync(f => f.BodyCase == ServerFrame.BodyOneofCase.ReplayComplete);
+        harness.Authz.Readable.Add(mine);
+        int readsBefore = harness.Reader.Calls;
         FakeConnection overBudget = await harness.ConnectAsync(Bob, hello);
         frames = await overBudget.UntilAsync(f => f.BodyCase == ServerFrame.BodyOneofCase.ReplayComplete);
         Assert.Empty(harness.Delivery.LastGated!);
+
+        // Over budget, membership comes from the cached authorization: no replay read, no read slot.
+        Assert.Equal(readsBefore, harness.Reader.Calls);
         Assert.Equal([mine.ToString()], frames[1].ResyncRequired.ConversationIds);
         Assert.Empty(frames[2].ReplayComplete.Cursors);
     }
