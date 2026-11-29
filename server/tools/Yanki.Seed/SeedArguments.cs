@@ -47,7 +47,8 @@ internal sealed class SeedArguments
 
         Audit:
           --ledger <file> (repeatable: merged)  --report <file>  --margin-seconds <n> (2)  --deadline-seconds <n>
-          --kill <utc> (repeatable)  --window-from <utc> --window-to <utc>
+          --kill <utc> (repeatable)  --rehome <utc> (repeatable: start of a rehome interval)
+          --window-from <utc> --window-to <utc>
 
         Exit codes: 0 done, 1 audit failed, 2 usage, 3 refused (not a database this tool marked), 4 failed.
         """;

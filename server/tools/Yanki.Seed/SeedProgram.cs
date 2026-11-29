@@ -238,7 +238,8 @@ internal static class SeedProgram
             deadline is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
             arguments.All("--kill").Select(text => SeedArguments.ParseUtc("--kill", text)).ToList(),
             arguments.Utc("--window-from"),
-            arguments.Utc("--window-to"));
+            arguments.Utc("--window-to"),
+            arguments.All("--rehome").Select(text => SeedArguments.ParseUtc("--rehome", text)).ToList());
         if (Unused(arguments, error) || ledgerPaths.Count == 0 && Fail(error, "--ledger is required."))
         {
             return 2;
