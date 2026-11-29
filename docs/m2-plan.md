@@ -2,8 +2,10 @@
 
 Durum: taslak, bağımsız inceleme işlendi (2026-11-28: dört okuyucu, 66 bulgu; 49'u koda karşı doğrulandı ve bu metne işlendi; yeniden yazılan metin
 ayrıca denetlendi ve 14 düzeltme daha işlendi). Sahibin
-kararları bekleniyor (§2, K1–K10). Liderin tasarım kararları §3'tedir (T1–T14). Dalga 0'ın protokol paketi ve şema ölçümü kendi
-dallarında yazıldı ve incelendi; sahibin kararlarından önce hiçbiri `main`'e girmez. Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
+kararları bekleniyor (§2, K1–K10). Liderin tasarım kararları §3'tedir (T1–T14). Sahip 2026-11-29'da devam kararı verdi: K1 ve K4–K9
+önerildiği gibi kabul edildi (liderin okuması). Aynı gün: K10 kabul (4.000 karakter); K3: kurulum yok, 500M ölçümü laboratuvarın
+SQL Server 2022 Developer sunucusunda koşar (8 vCPU, 16 GB bellek, ~290 GB boş disk; ölçülen sürüm kayda yazılır); K2: VM'ler açık
+kalır, ek bellek gerekmez. Sahibin isteğiyle süreç sadeleşti: paket başına tek inceleme ve tek düzeltme, raporlar kısa. Dalga 0 (protokol, kod içi dikişler, şema ölçümü) yazıldı ve incelendi. Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
 §4.1–§4.2, §6, §7 ve §9 (M2 satırı); bu belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi,
 kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
 
@@ -170,10 +172,13 @@ oturumlarına `resync_required`" kuralı kaldırılır: bir düğüm ölünce ka
 fırtınasıdır. Yerine:
 (i) **Sunucu tarafı yakalama.** Düğüm, son pencerede yazılmış mesajları SQL'den okuyup kendi sıralayıcılarından geçirir. Tetikler: peer
 bağlantısının kontrolsüz kopması; bağlantı sayacında boşluk (T9); kopmuş bağlantının yeniden kurulması; `cluster_nodes`'ta canlı görünen
-ama erişilemeyen bir peer varken periyodik olarak. İlk pencere `[kopma − pay, şimdi]`'dir; periyodik
+ama erişilemeyen bir peer varken periyodik olarak. Bağlantı tetiklerinde pencerenin alt sınırı, o peer'den
+sırayla alınan son yayının olay kimliğindeki zamandır (gönderenin saati) − pay; böylece sınır iki düğümün saat farkından ve kuyrukta
+bekleme süresinden bağımsızdır. Bağlantıda hiç yayın alınmadıysa alt sınır bağlantının kurulduğu an − (pay + izin verilen saat
+kayması)'dır. Üst sınır yoktur. Periyodik
 yakalamanın alt sınırı bir önceki yakalamanın üst sınırı − pay'dır (maliyet bölünmenin süresiyle büyümez). Kaynağı zaman sıralı mesaj
-kimliğidir (T13), yani düğüm saatlerine dayanır: pay,
-izin verilen saat kaymasından, kilit ve havuz beklemesinden büyük seçilir; mesh düğümler arası saat kaymasını ölçer; sınır
+kimliğidir (T13). Pay, bir kimliğin üretilmesiyle olayının yayınlanması arasındaki en uzun süreden (yazma işlemi,
+kilit ve havuz beklemesi) büyük seçilir; mesh düğümler arası saat kaymasını ölçer; sınır
 aşılırsa pay ölçülen kayma kadar büyütülür ve hata olarak kaydedilir.
 (ii) **Tekrar gönderim yayınlar.** `clientMsgId` tekrarı yalnız ack dönmez; saklanan mesajı olağan olay olarak yeniden yayınlar (commit
 edilip yayınlanamamış mesaj böyle yayınlanır). Gönderenin istemcisi kendi mesajını ack'ten uygular.
@@ -320,8 +325,10 @@ mesaj başına satır yoktur; `(kullanıcı, konuşma)` çifti loglanmaz; ölç�
 - **Yapar**: M2 göçü (`members_rev`, `last_rev`, `messages.rev` + filtreli indeks, `visible_from_seq`, T13, spike'ın gövde kararı);
   scope'suz çağrılabilen ileri, değişen ve son-yazılanlar okuyucuları; `/sync` sorgusu (tek parti, okunmamış aritmetik, `last_rev`);
   okundu yazımı (monoton); üye listesi + sürüm tek ifadede; DM (idempotent) ve grup yazımı, üye yazımı; yazma partisinin tamamlanması
-  (T4); silme yazımı (K5); büyük tabloda göçün servis başlangıcında koşmaması.
-- **Dosyalar**: `server/src/Yanki.Data/**` (`SqlClusterNodeRegistry` hariç), varlık yapılandırmaları, `server/tests/*/Data/**`,
+  (T4); silme yazımı (K5); büyük tabloda göçün servis başlangıcında koşmaması; yerini aldığı M0 arayüzlerinin (`IMessageAppender`,
+  `IMessageReader`) kaldırılması.
+- **Dosyalar**: `server/src/Yanki.Data/**` (`SqlClusterNodeRegistry` hariç), `server/src/Yanki.Core/Domain/{Conversations,Messages}.cs`
+  (yalnız varlık özellikleri; OpenAPI'yi besleyen enum'lar değişmez), `server/tests/*/Data/**`,
   `docs/data-model.md`.
 - **Bağımlılık**: K5, K7, K9; spike kararı.
 - **Doğrulama**: her sıcak sorgu için LocalDB entegrasyon testi; göç up/down; "gönderim sırasında üye çıkarma" ve eşzamanlı DM oluşturma
@@ -352,7 +359,8 @@ mesaj başına satır yoktur; `(kullanıcı, konuşma)` çifti loglanmaz; ölç�
   oynatma için eşzamanlılık sınırı; sunucu fixture koşucusu ve host kurucusu; FsCheck özellik testleri.
 - **Dosyalar**: `server/src/Yanki.Realtime/Hub/Inbound/**`, `Protocol/**`, `Configuration/**` (seçenek sınıfı hariç), `server/tests/*/Realtime/Inbound/**`,
   `server/tests/Yanki.ContractTests/**` (koşucu), `docs/realtime.md`.
-- **Doğrulama**: M2 akışları sadık bir bellek içi veri katmanıyla geçer; resume ile canlı akış arasında eksik ve çift olmadığını gösteren
+- **Doğrulama**: işleyiciler sahte komut ve teslim katmanıyla sınanır (çerçeve → komut → ack ve hata eşlemesi, sıra, sınırlar,
+  oynatma kapısı; M2 akışlarının sunucuda geçmesi `m2-integration`'dadır); resume ile canlı akış arasında eksik ve çift olmadığını gösteren
   eşzamanlılık testi; "N bağlantılık yeniden bağlanma dalgası, tek LocalDB" bütçe testi ve sayısı.
 
 ### m2-hosting (dalga 1)
@@ -424,7 +432,8 @@ Dalga 0: `m2-contracts-protocol` ile `m2-schema-spike` birlikte başlar; protoko
 kararını lider verir. Dalga 1: dokuz paket paralel; `m2-client-idb` depolama sözleşmesi commit'inden sonra katılır; `m2-data` göçü ilk
 commit'inde verir, `m2-loadtools`'un tohumlama kısmı onu bekler. Birleştirme sırası: data, chat, hub-delivery, hub-inbound, hosting, mesh
 (hosting'in dinleyicisine oturtulmuş olarak), client-core, client-idb, loadtools; sonra `m2-integration`; en son `m2-e2e`. Her paket:
-yazım → iki bağımsız inceleme (§5; tek okuyuculu olanlar §7'de işaretli) → taze bir ajanla düzeltme → ikinci inceleme → son düzeltme.
+yazım → bir bağımsız inceleme (§5) → taze bir ajanla düzeltme. İkinci tur yalnız yüksek önemde bulgu açık kalırsa yapılır; kalanını
+`m2-integration` toplar. Test yalnız bir gerilemenin başka türlü fark edilmeyeceği yerde yazılır.
 
 ## 5. İncelemecinin bakacağı noktalar
 
