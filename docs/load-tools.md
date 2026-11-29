@@ -309,14 +309,19 @@ doldurmaların bittiği an]` (Stopwatch tick'i; aynı host'taki süreçler aras�
 dosyadadır), istemci başına başarısız gönderimleri (`s`: `[amaçlanan an, sonuçlandığı an, gönderildiği uç, tür]`, tür 0 hata, 1 zaman
 aşımı, 2 `RATE_LIMITED`) ve 200 dönmeyen kurtarma `/sync`'lerini (`f`: `[an, durum, tür]`, tür 0 yeniden bağlanma, 1
 `ResyncRequired`), sıcak kanalın gönderenleri (sıra no), bütün mesajların ilk gelişlerinin yollara göre 100 ms'lik zaman çizelgesi
-ve aynı dilimlerde tel çiftleri (`wireDuplicates`, geliş anına göre). `--status <dosya>` her 500 ms'de `yanki-wsload-status/1`'i
-yeniden yazar: evre, kararlı pencere, uç başına bağlı istemci ve sıcak kanal göndereni, yeniden bağlanmakta ve kurtarmakta
-(kontrolsüz kopmadan ya da yuvaya dönüşten sonra kurtarma `/sync`'i ve doldurmaları bitene kadar) olan istemci sayısı, yuvaya
-dönmekte olan istemci sayısı ve uygulanan son yuvaya dönüş isteğinin numarası. `--control <dosya>`'yı (`yanki-wsload-control/1`:
+ve aynı dilimlerde tel çiftleri (`wireDuplicates`, geliş anına göre), aynı dilimlerde yalnız o an yuvaya dönüşle taşınmayan
+istemcilerin ilk gelişleri (`unmovedTimeline`: istemci yuvaya dönüş planlandığı andan taşındıktan sonraki kurtarması bitene kadar
+"taşınan"dır) ve süreç boyunca istisnayla biten yuvaya dönüş görevlerinin sayısı (`rehomeFaults`). `--status <dosya>` her 500 ms'de
+`yanki-wsload-status/1`'i yeniden yazar: evre, kararlı pencere, uç başına bağlı istemci ve sıcak kanal göndereni, yeniden
+bağlanmakta ve kurtarmakta (kontrolsüz kopmadan ya da yuvaya dönüşten sonra kurtarma `/sync`'i ve doldurmaları bitene kadar) olan
+istemci sayısı, yuvaya dönmekte olan istemci sayısı, bunlardan bağlantısını üretecin henüz kapatmadığı (`rehomeUnclosed`),
+`rehomeFaults` ve uygulanan son yuvaya dönüş isteğinin numarası. Numara istemciler sayılmadan önce okunur: süreç numarayı ancak o
+isteğin bütün istemcilerini işaretledikten sonra yazar, yani numarası `k` olan bir durumun sayımı `k`'nın istemcilerini eksiksiz içerir. `--control <dosya>`'yı (`yanki-wsload-control/1`:
 `{"rehome": k, "spreadMs": s}`) süreç 250 ms'de bir okur; yeni bir `k` geldiğinde ilk ucunda olmayan her bağlı istemci `[0, s]`
 içinde rastgele bir anda yuvaya döner: yeni gönderim almaz (amaçlanan anı gelen gönderim `skippedDisconnected`'a sayılır), bu
 bağlantıda gönderdiklerinin yanıtını (en çok 15 sn'lik istek süresi) bekler, `Bye` ve kapanış el sıkışmasıyla kapanır (kapanış türü
-`Rehome`) ve hemen ilk ucuna resume ile bağlanır; sonra yeniden bağlanan istemci gibi `[0, 8 sn]` sonra `/sync` ve doldurma. Uçuşta
+`Rehome`; bağlantı bu bekleme sırasında `Bye` gitmeden sunucu tarafından düşerse kapanış kendi türüyle sayılır, ör. kontrolsüz) ve
+hemen ilk ucuna resume ile bağlanır; sonra yeniden bağlanan istemci gibi `[0, 8 sn]` sonra `/sync` ve doldurma. Uçuşta
 bir gönderim kaybolmaz ya da gizlenmez. Dosyaların hepsi yalnız sıra numarası ve uç indeksi taşır.
 
 **10 sn kapsamı.** Kontrolsüz kopan bir istemci, yeniden bağlandığı Hello'nun resume kümesi dışındaki konuşmalarda, kurtarma
@@ -458,9 +463,13 @@ trafik başlangıcından açılır). Zamanlama kanaryaları ikinci bir `yanki-ws
 - **Yuvaya dönüş.** `t_recovered`'dan hemen sonra sürücü iki istemci sürecine `--control` dosyasıyla `k` numaralı yuvaya dönüşü
   ister (yukarıda, "Kaos sürücüsü için üç dosya"): ilk ucunda olmayan istemciler `--rehome-spread` (60 sn) içine düzgün dağılarak
   ilk uçlarına döner; aralık, iki süreç isteği uyguladığını bildirip hiçbir istemci yuvaya dönmekte, yeniden bağlanmakta ya da
-  kurtarmakta kalmayınca biter. Bu `--rehome-spread + --recover-timeout` içinde olmazsa koşu kalır. 60 sn, 15k istemcinin üçte
+  kurtarmakta kalmayınca biter. Bu `--rehome-spread + --recover-timeout` içinde olmazsa kimin takıldığı karar verir (lider kararı
+  R2): üretecin hiç kapatmadığı istemciler (`rehomeUnclosed`) aracın kusurudur ve koşuyu sayısıyla **geçersiz** yapar; kapanmış ve
+  hâlâ yeniden bağlanan ya da kurtaran istemciler ürünündür ve koşu **kalır** (ikisi de `rehomes[].unclosedAtTimeout` ve
+  `movingAtTimeout`'ta). Yuvaya dönüş görevinde yakalanan her istisna sayılır (`rehomeFaults`), raporlanır ve koşuyu geçersiz yapar;
+  istemciyi yuvaya dönüyor olarak bırakmaz. 60 sn, 15k istemcinin üçte
   birini saniyede ~80 bağlantıyla taşır; bir dalganın (5.000 istemci birkaç saniyede) çok altındadır. Rapor her aralığın başını,
-  süresini, öncesi ve sonrası dağılımı, taşınan istemcileri ve kapanıştan yeniden bağlanmaya süreleri verir (`rehomes[]`).
+  süresini, öncesi ve sonrası dağılımı, taşınan istemcileri ve kapanıştan yeniden bağlanmaya ve `/sync`'e süreleri verir (`rehomes[]`).
 
 **Yolcular** (lider kararı 5; T12 buna göre değişti). `--probe <chat-probe.mjs>` verilirse (`pnpm --filter @yanki/chat-probe
 build` çıktısı; `node` makinededir) sürücü kanaryalarla birlikte `chat-probe`'u yolcu kipinde başlatır: `--passengers` (20) gerçek
@@ -483,35 +492,46 @@ chaos-verdict --run <klasör>` koşuyu klasördeki dosyalardan yeniden değerlen
   `t_kill` → sonraki bağlantının `Welcome`'ı, Hello resume kümesi taşıdıysa `ReplayComplete`'i; ≤ 5 sn, her etkilenen istemci;
   eksik `Welcome` ya da `ReplayComplete` kalır. `/sync` = `t_kill` → yeniden bağlanmadan sonraki ilk `/sync`'in son baytı, 200 ile;
   ≤ 15 sn, ayrı raporlanır. Üreteç ve kanaryalar ayrı dağılımlarla (adet, p50, p99, en büyük). Yuvaya dönüş aralığının istemcileri
-  o aralıkta `Rehome` türüyle kapananlardır; kapanıp geri gelmeyen istemci koşuyu bırakır.
+  o aralıkta `Rehome` türüyle kapananlardır; kapanıp geri gelmeyen istemci koşuyu bırakır. Yuvaya dönen istemci yeniden bağlanan
+  istemcidir (lider kararı R6): kendi kapanışından `Welcome` ve oynatma ≤ 5 sn, `/sync` yanıtı ≤ 15 sn; aşım, eksik
+  `ReplayComplete`, eksik ya da 200 dönmeyen `/sync` koşuyu bırakır ve yuvaya dönüş başına raporlanır.
 - **10 sn teslim**: denetimin `kills[k].deadlineViolations`'ı 0 (kapsam: hayatta kalan düğümlerdeki alıcılar bütün konuşmalarında,
   yeniden bağlananlar ve yuvaya dönenler yalnız resume kümelerinde; küme dışı teslimler `exemptFromDeadline` ve öldürme başına
   `exemptFirstArrivals` ile ayrı, muaf ilk gelişlerin en geçi `kills[k].delivery.lastExemptFirstArrivalSeconds` ve
   `rehomes[r].lastExemptFirstArrivalSeconds`'ta, ölçüt değil); hiçbir öldürmenin saatini taşımadığı mesajlarda da geç teslim 0. Ölen
   düğümün son saniyesinde oluşturulan mesajların yolları `kills[k].delivery.lastSecondFirstArrivalsByPath`'tedir.
-- **Pencere dışı canlılık**: iki sürecin zaman çizelgesi toplanır; trafik başından kararlı durum sonu + `--settle`'a kadar, hiçbir
-  `[t_kill, t_recovered]` penceresine ve yuvaya dönüş aralığına dokunmayan 100 ms'lik dilimlerde yakalama 0, HTTP doldurma 0, boşluk
-  doldurma payı ≤ %0,01. Öldürülmemiş bir düğümde kendiliğinden kopan bağlantı (`strayDrops`) da kalır.
-- **Üretecin denetimleri** (lider kararı 2; iki süreç): öldürme ve yuvaya dönüş aralıkları dışında gönderim hatası ya da zaman aşımı
-  varsa koşu kalır. Başarısız bir gönderim, amaçlanan anı bir aralıktaysa ya da bir aralık başladığında yanıtsızsa ve öldürülen
-  düğüme (öldürme) ya da o aralığın istemcisince (yuvaya dönüş) gönderildiyse o aralığındır; aralıkların içindekiler öldürme ve
-  yuvaya dönüş başına raporlanır (`inInterval`). Bilinmeyen yoldan teslim ve etkilenen kümelerin dışındaki bir istemcinin kurtarma
-  `/sync` hatası (o istemcinin bir aralığı içinde değilse) koşuyu bırakır. Koşunun herhangi bir yerinde `RATE_LIMITED` (WS ya da
-  HTTP, yolcular dahil) ya da kırpılmış HTTP doldurma varsa koşu geçersizdir. Hız: akış başına `Ack` almış gönderimler ile gönderenin
-  bağlantısı kopuk olduğu için atlananların toplamı, kararlı süreye bölününce hedefin %1'i içinde değilse koşu geçersizdir.
-  `--min-steady` kaosta geçerlilik değildir.
+- **Pencere dışı canlılık**: iki sürecin zaman çizelgesi toplanır; kararlı durum başından kararlı durum sonu + `--settle`'a kadar,
+  hiçbir `[t_kill, t_recovered]` penceresine dokunmayan 100 ms'lik dilimlerde yakalama 0, HTTP doldurma 0, boşluk doldurma payı
+  ≤ %0,01. Bir yuvaya dönüş aralığına dokunan dilimde yalnız taşınan istemciler muaftır (lider kararı R3): orada taşınmayan
+  istemcilerin zaman çizelgesi (`unmovedTimeline`) sayılır (`livenessOutsideIntervals.ofWhichInRehomeIntervals`). Öldürülmemiş bir
+  düğümde kendiliğinden kopan bağlantı (`strayDrops`) da kalır.
+- **Üretecin denetimleri** (lider kararı 2; iki süreç): aralıkların dışında gönderim hatası ya da zaman aşımı varsa koşu kalır.
+  Başarısız bir gönderim bir öldürme aralığındadır, amaçlanan anı o aralıktaysa (zaman kapsamı: öldürme her düğüme dokunur) ya da
+  öldürme geldiğinde yanıtsızsa ve öldürülen düğüme gönderildiyse. Bir yuvaya dönüş aralığı yalnız kendi istemcilerini, o aralıkta
+  taşınanları, muaf tutar (lider kararı R3): gönderim o istemcilerden birinindir ve amaçlanan anı aralıktadır ya da aralık
+  başladığında yanıtsızdır; başka bir istemcinin aynı andaki hatası aralık dışındaymış gibi koşuyu bırakır. Aralıkların içindekiler
+  öldürme ve yuvaya dönüş başına raporlanır (`inInterval`). Bilinmeyen yoldan teslim ve etkilenen kümelerin dışındaki bir istemcinin
+  kurtarma `/sync` hatası (o istemcinin bir öldürme aralığı içinde değilse) koşuyu bırakır; yuvaya dönen istemcinin kurtarma `/sync`
+  hatası da bırakır (hiçbir şey öldürülmedi; `outsideIntervals.recoverySyncFailuresOfRehomedClients`). Koşunun herhangi bir yerinde
+  `RATE_LIMITED` (WS ya da HTTP, yolcular dahil) ya da kırpılmış HTTP doldurma varsa koşu geçersizdir. Hız (yalnız üreteç süreci;
+  kanaryaların hızı raporlanır, `judged: false`): akış başına `Ack` almış gönderimler ile gönderenin bağlantısı kopuk olduğu için
+  atlananların toplamı, kararlı süreye bölününce hedefin %1'i içinde değilse koşu geçersizdir. `--min-steady` kaosta geçerlilik
+  değildir.
 - **Kayıp**: denetimin eksik, kimlik uyuşmazlığı ve hayalet sayıları 0 (öldürme ve yuvaya dönüş aralıklarında da). Tel çiftleri
   (`serverDuplicates`, her yol) öldürme ve yuvaya dönüş başına sayılır ve raporlanır (`inInterval.wireDuplicates`), ölçüt değildir;
   aralıkların dışında 0 olmalıdır (`outsideIntervals.wireDuplicates`).
 - **Yolcular**: yakınsamayan ya da deposu sunucuyla tutmayan yolcu koşuyu bırakır; hiçbir sayılan öldürmede öldürülen düğümde yolcu
   yoksa, yolcu raporu yoksa ya da yolcu süreci geçersiz bittiyse koşu geçersizdir.
 - **Geçerlilik**: en az `--required-kills` (3) sayılan öldürme; her sayılan öldürmede yerleşim şartı; üreteç doymamış ve port
-  tükenmesi 0 (iki süreç); yukarıdaki `RATE_LIMITED`, kırpılma ve hız şartları; yolcular.
+  tükenmesi 0 (iki süreç); yuvaya dönüş görevinde istisna 0 (`rehomeFaults`, iki süreç); yukarıdaki `RATE_LIMITED`, kırpılma ve
+  hız şartları; yolcular.
 
 Rapor (`yanki-e2e-chaos/2`): karar, nedenler, tohum, koşullar, trafik, öldürme başına zamanlar (`t_kill`'den saniye), sayılıp
 sayılmadığı, dağılım, yerleşim (yolcular dahil), istemci dağılımları, aralık içi hatalar ve tel çiftleri ve teslim; yuvaya dönüşler;
 aralıklar dışı sayılar; üretecin denetimleri; pencere dışı canlılık; kayıp denetiminin tamamı; yolcu raporu; düğüm başına son
-başlatmanın döküm toplamları; iki üretecin raporları.
+başlatmanın döküm toplamları; iki üretecin raporları. Koşu biterken her düğümün son dökümü (`node-<i>-dump.json`) ve tohumlama
+raporu (`seed-report.json`) koşu klasörüne kopyalanır, maskeler `driver.json`'a yazılır: `chaos-verdict` koşullar ve sunucu
+toplamları için bunları okur, kümenin o anki hâlini değil (dosya yoksa rapor bunu yazar).
 
 ### `data` (§1.3 madde 5)
 
