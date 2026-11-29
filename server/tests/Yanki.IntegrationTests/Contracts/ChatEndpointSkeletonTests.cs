@@ -1,9 +1,6 @@
 using System.Net;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Yanki.Identity;
 using Yanki.IntegrationTests.Host;
 using Yanki.IntegrationTests.Identity.Admin;
 
@@ -49,13 +46,13 @@ public sealed class ChatEndpointSkeletonTests(YankiApplicationFactory factory) :
         using WebApplicationFactory<Yanki.Server.Program> withSession = WithSession();
         using HttpClient client = CreateSessionClient(withSession);
 
-        using HttpResponseMessage first = await SendAsync(client, "GET", "/api/v1/sync");
-        using HttpResponseMessage second = await SendAsync(client, "GET", "/api/v1/sync");
+        using HttpResponseMessage first = await SendAsync(client, "GET", "/api/v1/conversations/not-a-uuid/members");
+        using HttpResponseMessage second = await SendAsync(client, "GET", $"/api/v1/conversations/{Conversation}/members");
 
-        Assert.Equal(HttpStatusCode.NotImplemented, first.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, first.StatusCode);
         Assert.Equal("application/problem+json", first.Content.Headers.ContentType?.MediaType);
         string body = await first.Content.ReadAsStringAsync(CancellationToken.None);
-        Assert.Equal("""{"title":"Not implemented.","status":501,"code":"not_implemented"}""", body);
+        Assert.Equal("""{"title":"Not Found","status":404,"code":"not_found"}""", body);
         Assert.Equal(body, await second.Content.ReadAsStringAsync(CancellationToken.None));
     }
 
@@ -98,13 +95,11 @@ public sealed class ChatEndpointSkeletonTests(YankiApplicationFactory factory) :
     private WebApplicationFactory<Yanki.Server.Program> WithSession() =>
         factory.WithWebHostBuilder(static builder =>
             builder.ConfigureTestServices(static services =>
-                services.PostConfigure<AuthenticationOptions>(static options =>
-                {
-                    if (options.SchemeMap.TryGetValue(IdentityAuthenticationSchemes.Session, out AuthenticationSchemeBuilder? scheme))
-                    {
-                        scheme.HandlerType = typeof(HeaderSessionHandler);
-                    }
-                })));
+            {
+                // The bodies need the data layer and the hub seams; the in-memory model stands in for both.
+                Chat.ChatHostFixture.UseStore(services, new Chat.InMemoryChatStore());
+                Chat.ChatHostFixture.UseHeaderSessions(services);
+            }));
 
     private static HttpClient CreateSessionClient(WebApplicationFactory<Yanki.Server.Program> withSession)
     {

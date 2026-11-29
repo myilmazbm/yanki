@@ -24,8 +24,13 @@ public static class ChatServiceCollectionExtensions
         services.AddYankiChatOptions(configuration);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ChatBudgets>();
-        services.TryAddSingleton<IChatCommands, ChatCommands>();
-        services.TryAddSingleton<ConversationCommands>();
+
+        // Factories, not type registrations: the data interfaces and the hub seams these depend on are
+        // registered by other modules (m2-data, m2-hub-delivery). A host without them must still start
+        // (ValidateOnBuild in Development cannot see through a factory) and fails only when a chat request
+        // resolves them, as before the chat module was filled.
+        services.TryAddSingleton<IChatCommands>(static sp => ActivatorUtilities.CreateInstance<ChatCommands>(sp));
+        services.TryAddSingleton(static sp => ActivatorUtilities.CreateInstance<ConversationCommands>(sp));
         return services;
     }
 }

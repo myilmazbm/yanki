@@ -16,7 +16,8 @@ public static class ChatEndpointsRegistration
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.TryAddSingleton<ChatEndpointServices>();
+        // A factory, so a host without the data layer still starts (see AddYankiChat); m2-chat's line.
+        services.TryAddSingleton(static sp => ActivatorUtilities.CreateInstance<ChatEndpointServices>(sp));
 
         // Every problem body on a chat route, whoever writes it (the handlers, the session challenge's empty
         // 401 through UseStatusCodePages, the exception handler's 500), has the protocol's shape. Frozen.
