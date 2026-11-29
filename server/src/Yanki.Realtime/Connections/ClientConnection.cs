@@ -1,6 +1,6 @@
 using System.Net.WebSockets;
-using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
+using Yanki.Core.Ids;
 using Yanki.Core.Sessions;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Configuration;
@@ -11,31 +11,53 @@ using Yanki.Realtime.Protocol;
 namespace Yanki.Realtime.Connections;
 
 /// <summary>
+/// Told when the outbound queue's overflow policy queued a <c>ResyncRequired</c> (the replay gate opens the
+/// conversation, docs/protocol.md "Kapi ve tampon" (resume gate)). Called outside the queue's lock, from any producer
+/// thread; implementations lock themselves.
+/// </summary>
+internal interface IOutboundResyncObserver
+{
+    /// <summary><c>ResyncRequired{conversationIds:[C]}</c> was queued (or one was already pending).</summary>
+    void OnConversationResync(Guid conversationId);
+
+    /// <summary><c>ResyncRequired{full:true}</c> replaced the queue.</summary>
+    void OnFullResync();
+}
+
+/// <summary>
 /// One accepted realtime WebSocket connection: identity, a bounded outbound queue and the single
-/// writer loop that drains it. Producers never block and never throw; when the queue is full the
-/// queue is discarded and a single <c>ResyncRequired{full:true}</c> takes its place.
+/// writer loop that drains it. Producers never block and never throw. When a durable frame does not fit, the
+/// queued frames of its conversation are replaced by one <c>ResyncRequired{conversationIds:[C]}</c>; when the
+/// frame has no conversation, or the queue holds none of it, the queue is discarded and a single
+/// <c>ResyncRequired{full:true}</c> takes its place (docs/protocol.md "Sinirlar ve hiz" (limits)).
 /// </summary>
 /// <remarks>
 /// Reading from the socket is driven by <see cref="RealtimeConnectionHandler"/> on the request
 /// thread; a WebSocket supports one concurrent send and one concurrent receive, so the writer loop
-/// and the reader loop can run in parallel safely.
+/// and the reader loop can run in parallel safely. Shared event frames (<see cref="EncodedFrame"/>) are
+/// written as they are; per-connection frames are encoded by the writer.
 /// </remarks>
 public sealed class ClientConnection : IRealtimeConnection
 {
     private const string OverflowTypeTag = "overflow";
 
+    private static readonly Func<Guid, ServerFrame> ConversationResyncFrame = static conversationId =>
+        WithSharedId(ServerFrames.ResyncRequired(full: false, [conversationId.ToString("D")]));
+
+    private static readonly Func<ServerFrame> FullResyncFrame = static () => WithSharedId(ServerFrames.ResyncRequired(full: true));
+
     private readonly WebSocket _socket;
-    private readonly Channel<ServerFrame> _outbound;
+    private readonly OutboundQueue _outbound;
     private readonly RealtimeMetrics _metrics;
+    private readonly DeliveryMetrics? _deliveryMetrics;
     private readonly ILogger _logger;
     private readonly TimeProvider _timeProvider;
-    private readonly int _ephemeralDropThreshold;
-    private readonly Lock _overflowGate = new();
 
     private int _closeSignalled;
     private int _aborted;
     private int _helloReceived;
     private volatile SessionPrincipal? _principal;
+    private volatile IOutboundResyncObserver? _resyncObserver;
     private long _closeRequestedTicks;
     private WebSocketCloseStatus _closeStatus = RealtimeCloseCodes.Normal;
     private string _closeDescription = string.Empty;
@@ -47,28 +69,18 @@ public sealed class ClientConnection : IRealtimeConnection
         RealtimeMetrics metrics,
         TimeProvider timeProvider,
         ILogger logger,
-        string? remoteAddress)
+        string? remoteAddress,
+        DeliveryMetrics? deliveryMetrics = null)
     {
         ConnectionId = connectionId;
         _socket = socket;
         _metrics = metrics;
+        _deliveryMetrics = deliveryMetrics;
         _timeProvider = timeProvider;
         _logger = logger;
-        _ephemeralDropThreshold = options.EphemeralDropThreshold;
         RemoteAddress = remoteAddress;
         ConnectedAt = timeProvider.GetUtcNow();
-
-        _outbound = Channel.CreateBounded<ServerFrame>(new BoundedChannelOptions(options.OutboundQueueCapacity)
-        {
-            // Wait (rather than Drop*) so TryWrite reports the overflow instead of silently
-            // discarding a frame; the overflow policy lives in HandleOverflow.
-            FullMode = BoundedChannelFullMode.Wait,
-            // HandleOverflow drains the queue from producer threads, so the writer loop is not
-            // the only reader.
-            SingleReader = false,
-            SingleWriter = false,
-            AllowSynchronousContinuations = false,
-        });
+        _outbound = new OutboundQueue(options.OutboundQueueCapacity, options.EphemeralDropThreshold);
     }
 
     /// <summary>Stable UUIDv7 identifying this connection; also the <c>Welcome.sessionId</c>.</summary>
@@ -105,7 +117,7 @@ public sealed class ClientConnection : IRealtimeConnection
     public bool IsClosing => Volatile.Read(ref _closeSignalled) != 0;
 
     /// <summary>Number of frames currently waiting in the outbound queue.</summary>
-    public int QueuedFrames => _outbound.Reader.Count;
+    public int QueuedFrames => _outbound.Count;
 
     /// <summary>When the close was requested, or <see langword="null"/> while the connection is live.</summary>
     public DateTimeOffset? CloseRequestedAt
@@ -115,6 +127,13 @@ public sealed class ClientConnection : IRealtimeConnection
             long ticks = Interlocked.Read(ref _closeRequestedTicks);
             return ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
         }
+    }
+
+    /// <summary>The replay gate (or anything else) told about overflow resyncs; set by delivery.</summary>
+    internal IOutboundResyncObserver? ResyncObserver
+    {
+        get => _resyncObserver;
+        set => _resyncObserver = value;
     }
 
     /// <summary>
@@ -129,26 +148,37 @@ public sealed class ClientConnection : IRealtimeConnection
     public bool Enqueue(ServerFrame frame, bool ephemeral = false)
     {
         ArgumentNullException.ThrowIfNull(frame);
+        return Enqueue(frame, ConversationOf(frame), ephemeral);
+    }
 
+    /// <summary>Queues a per-connection frame whose overflow scope is <paramref name="conversationId"/> (empty: none).</summary>
+    internal bool Enqueue(ServerFrame frame, Guid conversationId, bool ephemeral)
+    {
         if (IsClosing)
         {
             return false;
         }
 
-        if (ephemeral && _outbound.Reader.Count >= _ephemeralDropThreshold)
+        return Add(OutboundItem.ForFrame(frame, conversationId, ephemeral), ServerFrames.TypeTag(frame));
+    }
+
+    /// <summary>
+    /// Queues a shared, already encoded frame (written to the socket unchanged). <paramref name="conversationId"/>
+    /// scopes the overflow policy (empty: none). Never blocks, never throws.
+    /// </summary>
+    internal bool EnqueueShared(EncodedFrame frame, Guid conversationId)
+    {
+        if (IsClosing)
         {
-            _metrics.FramesDropped(ServerFrames.TypeTag(frame));
             return false;
         }
 
-        if (_outbound.Writer.TryWrite(frame))
-        {
-            return true;
-        }
-
-        HandleOverflow();
-        return false;
+        return Add(OutboundItem.ForShared(frame, conversationId), frame.TypeTag);
     }
+
+    /// <summary>Waits until fewer than <paramref name="threshold"/> frames are queued; false once the connection is closing.</summary>
+    internal ValueTask<bool> WaitForQueueBelowAsync(int threshold, CancellationToken cancellationToken) =>
+        IsClosing ? ValueTask.FromResult(false) : _outbound.WaitForRoomAsync(threshold, cancellationToken);
 
     /// <summary>
     /// Requests a graceful close. Idempotent: the first call wins and later calls are ignored, so
@@ -165,7 +195,7 @@ public sealed class ClientConnection : IRealtimeConnection
         _closeStatus = status;
         _closeDescription = description ?? string.Empty;
         Interlocked.Exchange(ref _closeRequestedTicks, _timeProvider.GetUtcNow().UtcTicks);
-        _outbound.Writer.TryComplete();
+        _outbound.Complete();
     }
 
     /// <summary>
@@ -210,15 +240,21 @@ public sealed class ClientConnection : IRealtimeConnection
         Justification = "A faulted writer must not leave a registered connection with a dead writer; the failure is logged and the socket aborted.")]
     internal async Task RunOutboundAsync(CancellationToken cancellationToken)
     {
+        // One registration for the connection's lifetime; the waits themselves allocate nothing.
+        using CancellationTokenRegistration registration = cancellationToken.UnsafeRegister(
+            static state => ((OutboundQueue)state!).CancelWaits(), _outbound);
         try
         {
-            while (await _outbound.Reader.WaitToReadAsync(cancellationToken))
+            while (await _outbound.WaitToReadAsync())
             {
-                while (_outbound.Reader.TryRead(out ServerFrame? frame))
+                cancellationToken.ThrowIfCancellationRequested();
+                while (_outbound.TryDequeue(out OutboundItem item))
                 {
-                    await SendAsync(frame, cancellationToken);
+                    await SendAsync(item, cancellationToken);
                 }
             }
+
+            cancellationToken.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException)
         {
@@ -244,8 +280,79 @@ public sealed class ClientConnection : IRealtimeConnection
         await SendCloseFrameAsync();
     }
 
-    private async ValueTask SendAsync(ServerFrame frame, CancellationToken cancellationToken)
+    /// <summary>The conversation a per-connection frame belongs to, for the overflow scope; empty when none.</summary>
+    internal static Guid ConversationOf(ServerFrame frame)
     {
+        string? id = frame.BodyCase switch
+        {
+            ServerFrame.BodyOneofCase.MessageAppended => frame.MessageAppended.Message?.ConversationId,
+            ServerFrame.BodyOneofCase.MessageChanged => frame.MessageChanged.Message?.ConversationId,
+            ServerFrame.BodyOneofCase.MembershipChanged => frame.MembershipChanged.ConversationId,
+            ServerFrame.BodyOneofCase.ReadUpdated => frame.ReadUpdated.ConversationId,
+            ServerFrame.BodyOneofCase.TypingIndicator => frame.TypingIndicator.ConversationId,
+            _ => null,
+        };
+
+        return id is not null && Guid.TryParse(id, out Guid conversationId) ? conversationId : Guid.Empty;
+    }
+
+    private bool Add(in OutboundItem item, string typeTag)
+    {
+        EnqueueResult result = _outbound.TryEnqueue(item, ConversationResyncFrame, FullResyncFrame, out OverflowOutcome outcome, out int dropped);
+        switch (result)
+        {
+            case EnqueueResult.Queued:
+                return true;
+
+            case EnqueueResult.EphemeralDropped:
+                _metrics.FramesDropped(typeTag);
+                return false;
+
+            case EnqueueResult.Overflowed:
+                OnOverflow(item.ConversationId, outcome, dropped);
+                return false;
+
+            default:
+                _metrics.FramesDropped(OverflowTypeTag);
+                return false;
+        }
+    }
+
+    private void OnOverflow(Guid conversationId, OverflowOutcome outcome, int dropped)
+    {
+        // +1 for the frame that triggered the overflow and was itself dropped.
+        _metrics.FramesDropped(OverflowTypeTag, dropped + 1);
+        IOutboundResyncObserver? observer = _resyncObserver;
+        if (outcome == OverflowOutcome.Conversation)
+        {
+            _deliveryMetrics?.QueueOverflow(DeliveryMetrics.Values.ScopeConversation);
+            if (dropped > 0)
+            {
+                _deliveryMetrics?.Resync(DeliveryMetrics.Values.QueueOverflow);
+                DeliveryLog.ConversationOverflow(_logger, ConnectionId, dropped + 1);
+            }
+
+            observer?.OnConversationResync(conversationId);
+        }
+        else
+        {
+            _deliveryMetrics?.QueueOverflow(DeliveryMetrics.Values.ScopeFull);
+            _deliveryMetrics?.Resync(DeliveryMetrics.Values.QueueOverflow);
+            RealtimeLog.OutboundOverflow(_logger, ConnectionId, dropped + 1);
+            observer?.OnFullResync();
+        }
+    }
+
+    private async ValueTask SendAsync(OutboundItem item, CancellationToken cancellationToken)
+    {
+        if (item.Shared is { } shared)
+        {
+            await _socket.SendAsync(shared.Utf8, WebSocketMessageType.Text, endOfMessage: true, cancellationToken);
+            _metrics.FrameSent(shared.TypeTag);
+            return;
+        }
+
+        ServerFrame frame = item.Frame!;
         using PooledUtf8Payload payload = FrameCodec.FormatServerFrame(frame);
         await _socket.SendAsync(payload.Memory, WebSocketMessageType.Text, endOfMessage: true, cancellationToken);
 
@@ -283,37 +390,14 @@ public sealed class ClientConnection : IRealtimeConnection
         }
     }
 
-    /// <summary>
-    /// Backpressure policy. The queue is full, so every frame in it is already stale relative to
-    /// the server's state: discard the whole queue and replace it with a single
-    /// <c>ResyncRequired{full:true}</c>. The client then backfills over REST. The producer is
-    /// never blocked and never sees an exception.
-    /// </summary>
-    private void HandleOverflow()
-    {
-        lock (_overflowGate)
-        {
-            if (IsClosing)
-            {
-                _metrics.FramesDropped(OverflowTypeTag);
-                return;
-            }
-
-            int discarded = 0;
-            while (_outbound.Reader.TryRead(out _))
-            {
-                discarded++;
-            }
-
-            _outbound.Writer.TryWrite(ServerFrames.ResyncRequired(full: true));
-
-            // +1 for the frame that triggered the overflow and was itself dropped.
-            _metrics.FramesDropped(OverflowTypeTag, discarded + 1);
-            RealtimeLog.OutboundOverflow(_logger, ConnectionId, discarded + 1);
-        }
-    }
-
     internal WebSocketCloseStatus CloseStatus => _closeStatus;
 
     internal string CloseDescription => _closeDescription;
+
+    /// <summary>Gives an overflow resync its id from the process's single UUIDv7 source.</summary>
+    private static ServerFrame WithSharedId(ServerFrame frame)
+    {
+        frame.Id = UuidV7.Shared.Next().ToString("D");
+        return frame;
+    }
 }

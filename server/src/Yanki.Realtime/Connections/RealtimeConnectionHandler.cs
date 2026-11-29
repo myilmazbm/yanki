@@ -5,11 +5,13 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Hosting;
+using Yanki.Core.Ids;
 using Yanki.Core.Sessions;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Configuration;
 using Yanki.Realtime.Contracts;
 using Yanki.Realtime.Diagnostics;
+using Yanki.Realtime.Hub.Delivery;
 using Yanki.Realtime.Protocol;
 using Yanki.Realtime.Sessions;
 
@@ -32,7 +34,9 @@ internal sealed class RealtimeConnectionHandler(
     TimeProvider timeProvider,
     ILogger<RealtimeConnectionHandler> logger,
     IOptions<ServerOptions> serverOptions,
-    RealtimeSessionConnectionCloser? sessionCloser = null)
+    RealtimeSessionConnectionCloser? sessionCloser = null,
+    LocalDelivery? delivery = null,
+    DeliveryMetrics? deliveryMetrics = null)
 {
     /// <summary>
     /// Size of the per-connection receive buffer. Every protocol-v1 control frame fits, so the
@@ -70,13 +74,14 @@ internal sealed class RealtimeConnectionHandler(
         using WebSocket socket = await context.WebSockets.AcceptWebSocketAsync(acceptContext);
 
         var connection = new ClientConnection(
-            Guid.CreateVersion7(),
+            UuidV7.Shared.Next(),
             socket,
             _options,
             metrics,
             timeProvider,
             logger,
-            context.Connection.RemoteIpAddress?.ToString());
+            context.Connection.RemoteIpAddress?.ToString(),
+            deliveryMetrics);
 
         metrics.ConnectionOpened();
         RealtimeLog.ConnectionAccepted(logger, connection.ConnectionId, connection.RemoteAddress);
@@ -103,6 +108,7 @@ internal sealed class RealtimeConnectionHandler(
             // stuck in the close path once CloseGrace has passed.
             connection.RequestClose(RealtimeCloseCodes.Normal, string.Empty);
             inbound.OnClosed(connection);
+            delivery?.OnConnectionClosed(connection);
             try
             {
                 await outboundLoop;
