@@ -38,6 +38,12 @@ export interface ChatClientOptions {
   /** Bearer token for both the WebSocket `Hello` and HTTP; `''` for a cookie session. */
   getToken: () => Promise<string>;
   deviceId: string;
+  /**
+   * The signed-in user (`SignedInSession.userId`). Pass it whenever it is known: a store left
+   * by another user is then cleared before anything of it is loaded, shown or sent. Without it
+   * the check waits for the first `Welcome`.
+   */
+  userId?: string;
   client: ClientDescriptor;
   storage: Storage;
   webSocketFactory?: WebSocketFactory;
@@ -258,7 +264,7 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     store,
 
     async start() {
-      const entries = await engine.open();
+      const entries = await engine.open(options.userId);
       outbox.load(entries);
       ws.connect();
     },

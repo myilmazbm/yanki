@@ -162,7 +162,8 @@ export interface WriteBatch {
  * - `beforeSeq`: the newest `limit` messages with `seq < beforeSeq`;
  * - neither: the newest `limit` messages.
  *
- * Passing both is a caller error; adapters may reject it.
+ * Passing both is a caller error; adapters may reject it. `limit` is a positive integer of at
+ * most 2^32 − 1 (the IndexedDB `count` range); callers that need more rows page with `afterSeq`.
  */
 export interface MessageQuery {
   afterSeq?: bigint;

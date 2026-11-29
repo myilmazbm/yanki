@@ -111,8 +111,15 @@ export interface SyncEngineEvents extends Record<string, unknown[]> {
   error: [error: unknown];
 }
 
-/** Snapshot of the watermarks when a `/sync` request left (rule 5 and removal need it). */
-type SyncSnapshot = ReadonlyMap<string, { seq: bigint; rev: bigint }>;
+/** The cursors of a conversation when a `/sync` request left (rule 5 and removal need it). */
+interface SyncSnapshotRow {
+  seq: bigint;
+  rev: bigint;
+  lastSeq: bigint;
+  lastRev: bigint;
+}
+
+type SyncSnapshot = ReadonlyMap<string, SyncSnapshotRow>;
 
 type Task =
   | { kind: 'frame'; frame: ServerFrame; at: number }
@@ -130,9 +137,28 @@ interface FillState {
 }
 
 const OWNER_KEY = 'yanki.sync.owner';
+/** Rows `pruneStub` reads per page (well inside every adapter's `limit` range). */
+const PRUNE_PAGE = 1_000;
 
 function maxBig(a: bigint, b: bigint): bigint {
   return a > b ? a : b;
+}
+
+/** Conversations a batch of frames touches. */
+function frameConversations(frames: readonly { frame: ServerFrame }[]): Set<string> {
+  const ids = new Set<string>();
+  for (const { frame } of frames) {
+    const body = frame.body;
+    if (body.case === 'messageAppended' || body.case === 'messageChanged') {
+      if (body.value.message !== undefined)
+        ids.add(body.value.message.conversationId.toLowerCase());
+    } else if (body.case === 'readUpdated' || body.case === 'membershipChanged') {
+      ids.add(body.value.conversationId.toLowerCase());
+    } else if (body.case === 'replayComplete') {
+      for (const cursor of body.value.cursors) ids.add(cursor.conversationId.toLowerCase());
+    }
+  }
+  return ids;
 }
 
 function seqCursor(c: StoredConversation): Cursor {
@@ -296,9 +322,20 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   // Lifecycle
   // ---------------------------------------------------------------------------------------
 
-  /** Load the committed state. Returns the outbox, for the outbox to resume from. */
-  async open(): Promise<OutboxEntry[]> {
+  /**
+   * Load the committed state. Returns the outbox, for the outbox to resume from.
+   *
+   * `userId` is the signed-in user when it is known before connecting (the session's
+   * `userId`): a store that belongs to another user is then cleared here, before anything of it
+   * is loaded, shown or sent. The check after `Welcome` remains as a backstop.
+   */
+  async open(userId?: string): Promise<OutboxEntry[]> {
     await this.storage.open();
+    if (userId !== undefined) {
+      const id = userId.toLowerCase();
+      await this.claimStore(id);
+      this.userId = id;
+    }
     const [conversations, outbox] = await Promise.all([
       this.storage.listConversations(),
       this.storage.listOutbox(),
@@ -402,21 +439,43 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     }
 
     await this.enqueueOp(async () => {
-      const owner = await this.storage.kv.get(OWNER_KEY);
-      if (owner !== undefined && owner !== userId) {
-        this.logger.info('the store belonged to another user; clearing it');
-        await this.storage.clear();
+      if (await this.claimStore(userId)) {
         this.mirror.clear();
         this.outboxIndex.clear();
         this.emitSafe('reset');
       }
-      if (owner !== userId) await this.storage.kv.set(OWNER_KEY, userId);
       this.userId = userId;
     });
     // docs/protocol.md "Uzlaşma ve jitter": at once on the first connection, spread over a
     // jitter window after a reconnect.
     const cold = this.opens === 1;
     this.requestSync(cold ? 0 : this.random() * this.tuning.reconnectSyncJitterMs);
+  }
+
+  /**
+   * Make the store this user's. Returns true when it held another user's rows and was cleared.
+   */
+  private async claimStore(userId: string): Promise<boolean> {
+    const owner = await this.storage.kv.get(OWNER_KEY);
+    const cleared = owner !== undefined && owner !== userId;
+    if (cleared) {
+      this.logger.info('the store belonged to another user; clearing it');
+      await this.storage.clear();
+    }
+    if (owner !== userId) await this.storage.kv.set(OWNER_KEY, userId);
+    return cleared;
+  }
+
+  /**
+   * The replay of this connection no longer covers what the client holds for this conversation
+   * (a frame batch failed to commit, or the conversation was reset or removed after its frames
+   * were applied): its `ReplayComplete` cursor must not raise the watermarks.
+   */
+  private distrustReplay(id: string): void {
+    this.connectionResume.since.delete(id);
+    this.connectionResume.sinceRev.delete(id);
+    this.lastResume?.since.delete(id);
+    this.lastResume?.sinceRev.delete(id);
   }
 
   /** The connection closed; replays in progress are void. */
@@ -724,7 +783,9 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
           await this.commit(tx);
         } catch (error) {
           // Nothing of these frames is committed, so no watermark claims them: the next
-          // reconciliation finds the holes and fills them.
+          // reconciliation finds the holes and fills them. A later `ReplayComplete` must not
+          // claim them either.
+          for (const id of frameConversations(frames)) this.distrustReplay(id);
           this.failed(error);
           this.requestSync(this.random() * this.tuning.resyncJitterMs);
         }
@@ -748,6 +809,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     // Committed: the mirror follows.
     const removed: string[] = [];
     for (const id of tx.deleted) {
+      // Replay frames applied before the reset or removal are gone with it.
+      this.distrustReplay(id);
       if (!tx.drafts.has(id)) removed.push(id);
       this.mirror.delete(id);
       this.clearFill(id);
@@ -835,19 +898,21 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
             if (c === undefined) continue;
             // An authoritative read of (since, throughSeq]: valid while the watermark is still
             // at or above the Hello's value (a reset in between lowered it).
+            // A distrusted replay (see distrustReplay) still tells what exists: the values
+            // become known, so the normal hole fill reads what the client does not hold.
             const since = this.connectionResume.since.get(id);
-            if (cursor.throughSeq !== undefined && since !== undefined && since <= c.seqWatermark) {
+            if (cursor.throughSeq !== undefined) {
               c.lastSeq = maxBig(c.lastSeq, cursor.throughSeq);
-              setSeqCursor(c, raiseTo(seqCursor(c), cursor.throughSeq));
+              if (since !== undefined && since <= c.seqWatermark) {
+                setSeqCursor(c, raiseTo(seqCursor(c), cursor.throughSeq));
+              }
             }
             const sinceRev = this.connectionResume.sinceRev.get(id);
-            if (
-              cursor.throughRev !== undefined &&
-              sinceRev !== undefined &&
-              sinceRev <= c.revWatermark
-            ) {
+            if (cursor.throughRev !== undefined) {
               c.lastRev = maxBig(c.lastRev, cursor.throughRev);
-              setRevCursor(c, raiseTo(revCursor(c), cursor.throughRev));
+              if (sinceRev !== undefined && sinceRev <= c.revWatermark) {
+                setRevCursor(c, raiseTo(revCursor(c), cursor.throughRev));
+              }
             }
           }
           this.endReplay();
@@ -933,10 +998,14 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       limit: 1,
     });
     if (below.length === 0 && pending.every((m) => m.seq >= row.visibleFromSeq)) return;
-    const keep = await this.storage.listMessages(row.id, {
-      afterSeq: row.visibleFromSeq - 1n,
-      limit: Number.MAX_SAFE_INTEGER,
-    });
+    const keep: StoredMessage[] = [];
+    for (let afterSeq = row.visibleFromSeq - 1n; ;) {
+      const page = await this.storage.listMessages(row.id, { afterSeq, limit: PRUNE_PAGE });
+      keep.push(...page);
+      const last = page.at(-1);
+      if (page.length < PRUNE_PAGE || last === undefined) break;
+      afterSeq = last.seq;
+    }
     const copy = { ...stub, seqApplied: [...stub.seqApplied], revApplied: [...stub.revApplied] };
     tx.deleteConversation(row.id);
     tx.put(copy);
@@ -948,15 +1017,23 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private applySyncRow(
     tx: Transaction,
     row: SyncConversation,
-    snapshot: { seq: bigint; rev: bigint } | undefined,
+    snapshot: SyncSnapshotRow | undefined,
   ): void {
     const current = tx.peek(row.id);
     if (current === undefined) {
       tx.put(rowFromSync(row));
       return;
     }
+    // Rule 5 names the watermarks; the highest known values are checked too (stricter, never
+    // contradicting it): a server restored below an applied span would otherwise leave a stale
+    // message and a hole that no page can close. Compared with the state when the request left,
+    // as events that arrived since may be newer than the response.
     const regressed =
-      snapshot !== undefined && (row.lastSeq < snapshot.seq || row.lastRev < snapshot.rev);
+      snapshot !== undefined &&
+      (row.lastSeq < snapshot.seq ||
+        row.lastRev < snapshot.rev ||
+        row.lastSeq < snapshot.lastSeq ||
+        row.lastRev < snapshot.lastRev);
     // A stub's visibility frontier is unknown (default 1), so only a synced row can be raised.
     const raised = current.synced && row.visibleFromSeq > current.visibleFromSeq;
     if (regressed || raised) {
@@ -991,9 +1068,14 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   }
 
   private snapshot(): SyncSnapshot {
-    const snapshot = new Map<string, { seq: bigint; rev: bigint }>();
+    const snapshot = new Map<string, SyncSnapshotRow>();
     for (const c of this.mirror.values()) {
-      snapshot.set(c.id, { seq: c.seqWatermark, rev: c.revWatermark });
+      snapshot.set(c.id, {
+        seq: c.seqWatermark,
+        rev: c.revWatermark,
+        lastSeq: c.lastSeq,
+        lastRev: c.lastRev,
+      });
     }
     return snapshot;
   }
@@ -1137,6 +1219,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     state.running = true;
     await this.acquireFill();
     let retry = false;
+    // The committed row is replaced, never mutated, so this keeps the watermarks of before.
+    const before = this.mirror.get(id);
     try {
       await this.fillSeq(id);
       await this.fillRev(id);
@@ -1163,7 +1247,13 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     const again = state.again;
     state.again = false;
     const c = this.mirror.get(id);
-    if (c !== undefined && this.hasHole(c)) {
+    // A pass that moved neither watermark is not repeated on a timer (it would poll without
+    // end); a new event, a replay or the next `/sync` checks the hole again.
+    const progressed =
+      before === undefined ||
+      c?.seqWatermark !== before.seqWatermark ||
+      c.revWatermark !== before.revWatermark;
+    if (c !== undefined && this.hasHole(c) && (progressed || again)) {
       this.armFill(id, state, again ? 0 : this.tuning.holeGraceMs);
     } else {
       this.fills.delete(id);

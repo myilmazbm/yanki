@@ -1,0 +1,197 @@
+import { create } from '@bufbuild/protobuf';
+import { timestampFromMs } from '@bufbuild/protobuf/wkt';
+import { ServerFrameSchema, WelcomeSchema } from '@yanki/protocol/v1';
+import type { ServerFrame } from '@yanki/protocol/v1';
+import { createFakeClock, flush } from '@yanki/test-utils';
+import { describe, expect, it } from 'vitest';
+import type { ChatApi } from '../src/api/client.js';
+import type { SyncConversation, SyncResult } from '../src/api/types.js';
+import { MemoryStorage, SyncEngine } from '../src/index.js';
+import type { StoredMessage, WriteBatch } from '../src/storage/Storage.js';
+
+const USER = '0190f5b4-0000-7000-8000-000000000001';
+const PEER = '0190f5b4-0000-7000-8000-000000000002';
+const CONV = '0190f5b4-0000-7000-8000-0000000000c1';
+
+function messageId(seq: bigint): string {
+  return `0190f5b4-0000-7000-8000-${seq.toString().padStart(12, '0')}`;
+}
+
+function message(seq: bigint): StoredMessage {
+  return {
+    id: messageId(seq),
+    conversationId: CONV,
+    seq,
+    rev: 0n,
+    senderId: PEER,
+    clientMsgId: messageId(seq + 1_000n),
+    body: `m${seq.toString()}`,
+    metadata: '',
+    createdAt: 1_725_540_000_000 + Number(seq),
+  };
+}
+
+function row(lastSeq: bigint, visibleFromSeq = 1n): SyncConversation {
+  return {
+    id: CONV,
+    type: 'group',
+    role: 'member',
+    lastSeq,
+    lastRev: 0n,
+    lastReadSeq: 0n,
+    visibleFromSeq,
+    membersRev: 1n,
+  };
+}
+
+function appended(seq: bigint): ServerFrame {
+  const m = message(seq);
+  return create(ServerFrameSchema, {
+    body: {
+      case: 'messageAppended',
+      value: {
+        message: {
+          id: m.id,
+          conversationId: m.conversationId,
+          seq: m.seq,
+          rev: m.rev,
+          senderId: m.senderId,
+          clientMsgId: m.clientMsgId,
+          body: m.body,
+          metadata: m.metadata,
+          createdAt: timestampFromMs(m.createdAt),
+        },
+      },
+    },
+  });
+}
+
+function replayComplete(throughSeq: bigint): ServerFrame {
+  return create(ServerFrameSchema, {
+    body: { case: 'replayComplete', value: { cursors: [{ conversationId: CONV, throughSeq }] } },
+  });
+}
+
+/** A storage whose next writes can be made to fail. */
+class FlakyStorage extends MemoryStorage {
+  failWrites = 0;
+  override write(batch: WriteBatch): Promise<void> {
+    if (this.failWrites > 0) {
+      this.failWrites -= 1;
+      return Promise.reject(new Error('disk full'));
+    }
+    return super.write(batch);
+  }
+}
+
+/** A server that holds seqs 1..lastSeq of one conversation. */
+function setup(serverLastSeq: bigint, storage = new FlakyStorage()) {
+  const clock = createFakeClock();
+  const server = { lastSeq: serverLastSeq, visibleFromSeq: 1n };
+  const api = {
+    sync: (): Promise<SyncResult> =>
+      Promise.resolve({
+        conversations: [row(server.lastSeq, server.visibleFromSeq)],
+        serverTime: 0,
+      }),
+    history: (_id: string, query: { afterSeq?: bigint; limit?: number } = {}) => {
+      const from = (query.afterSeq ?? 0n) + 1n;
+      const low = from > server.visibleFromSeq ? from : server.visibleFromSeq;
+      const messages: StoredMessage[] = [];
+      for (let seq = low; seq <= server.lastSeq; seq += 1n) messages.push(message(seq));
+      return Promise.resolve({ messages, rangeFrom: low, rangeTo: server.lastSeq, hasMore: false });
+    },
+    changes: (_id: string, sinceRev: bigint) =>
+      Promise.resolve({ changes: [], rangeFromRev: sinceRev + 1n, rangeToRev: sinceRev }),
+  } as unknown as ChatApi;
+  const engine = new SyncEngine({ storage, api, timers: clock, random: () => 0 });
+  const settle = async (ms = 0): Promise<void> => {
+    for (let i = 0; i < 10; i += 1) await flush();
+    if (ms > 0) await clock.advanceAsync(ms);
+    for (let i = 0; i < 10; i += 1) await flush();
+  };
+  const connect = async (): Promise<void> => {
+    engine.resume();
+    await engine.handleOpen(create(WelcomeSchema, { userId: USER }));
+  };
+  const seqs = async (): Promise<bigint[]> =>
+    (await storage.listMessages(CONV, { afterSeq: 0n, limit: 1_000 })).map((m) => m.seq);
+  return { clock, server, storage, engine, settle, connect, seqs };
+}
+
+describe('sync engine (review fixes)', () => {
+  it('does not let ReplayComplete claim frames whose write failed', async () => {
+    const t = setup(20n);
+    await t.engine.open(USER);
+    await t.engine.applySync({ conversations: [row(10n)], serverTime: 0 }, new Map());
+    await t.connect();
+    t.storage.failWrites = 1;
+    for (let seq = 11n; seq <= 20n; seq += 1n) t.engine.handleFrame(appended(seq));
+    await t.settle();
+    t.engine.handleFrame(replayComplete(20n));
+    await t.settle(10_000);
+    expect(t.engine.conversation(CONV)?.seqWatermark).toBe(20n);
+    expect(await t.seqs()).toEqual(Array.from({ length: 10 }, (_, i) => BigInt(i + 11)));
+    t.engine.dispose();
+  });
+
+  it('does not let ReplayComplete claim frames a reset removed', async () => {
+    const t = setup(20n);
+    await t.engine.open(USER);
+    await t.engine.applySync({ conversations: [row(10n)], serverTime: 0 }, new Map());
+    await t.connect();
+    for (let seq = 16n; seq <= 20n; seq += 1n) t.engine.handleFrame(appended(seq));
+    await t.settle();
+    // A /sync that left at lastSeq 18 raises the visibility frontier: the row is reset.
+    t.server.visibleFromSeq = 12n;
+    await t.engine.applySync({ conversations: [row(18n, 12n)], serverTime: 0 }, new Map());
+    t.engine.handleFrame(replayComplete(20n));
+    await t.settle(10_000);
+    expect(t.engine.conversation(CONV)?.seqWatermark).toBe(20n);
+    expect(await t.seqs()).toEqual([19n, 20n]);
+    t.engine.dispose();
+  });
+
+  it('resets a conversation the server restored below an applied span (rule 5)', async () => {
+    const t = setup(12n);
+    await t.engine.open(USER);
+    await t.engine.applySync({ conversations: [row(10n)], serverTime: 0 }, new Map());
+    t.engine.handleFrame(appended(15n));
+    await t.settle();
+    await t.engine.applySync({ conversations: [row(12n)], serverTime: 0 });
+    await t.settle(5_000);
+    const c = t.engine.conversation(CONV);
+    expect([c?.lastSeq, c?.seqWatermark]).toEqual([12n, 12n]);
+    expect(await t.seqs()).toEqual([]);
+    expect(t.engine.idle).toBe(true);
+    t.engine.dispose();
+  });
+
+  it("clears another user's store before loading it when the user is known", async () => {
+    const storage = new FlakyStorage();
+    const first = setup(10n, storage);
+    await first.engine.open(PEER);
+    await first.engine.applySync({ conversations: [row(10n)], serverTime: 0 }, new Map());
+    await first.engine.writeOutbox({
+      put: [
+        {
+          clientMsgId: messageId(9_999n),
+          conversationId: CONV,
+          body: 'x',
+          metadata: '',
+          order: 1,
+          createdAt: 0,
+          state: 'pending',
+        },
+      ],
+    });
+    first.engine.dispose();
+
+    const second = setup(10n, storage);
+    const outbox = await second.engine.open(USER);
+    expect(second.engine.conversations()).toEqual([]);
+    expect(outbox).toEqual([]);
+    expect(second.engine.resume()).toEqual({ since: {}, sinceRev: {} });
+    second.engine.dispose();
+  });
+});

@@ -278,21 +278,27 @@ Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları 
 - **Delik doldurma.** 1 sn içinde canlı yoldan ya da oynatmadan kapanmayan delik HTTP ile doldurulur
   (`afterSeq` / `sinceRev` sayfaları; aynı anda en çok 4 konuşma); 500'den büyük seq deliğinde son
   sayfa okunur ve tarihçe sınırı atlanır. Oynatması süren konuşma oynatma bitene kadar beklenir.
-  `/sync`'in gösterdiği delik beklemeden doldurulur. Hata geri çekilmeyle yeniden denenir.
+  `/sync`'in gösterdiği delik beklemeden doldurulur. Hata geri çekilmeyle yeniden denenir; hiçbir
+  su işaretini ilerletmeyen bir geçiş zamanlayıcıyla tekrarlanmaz (yeni olay ya da `/sync` yeniden
+  dener).
 - **Resume.** `resume()` yerelde en son mesaj almış 50 konuşmanın `W` ve `Wr`'sini verir.
-  `ReplayComplete` imleçleri, `Hello`'daki değer hâlâ su işaretinin altındaysa uygulanır.
+  `ReplayComplete` imleçleri, `Hello`'daki değer hâlâ su işaretinin altındaysa uygulanır. Bu
+  bağlantıda çerçeve yazımı başarısız olan ya da sıfırlanan/silinen konuşmanın imleci su işaretini
+  yükseltmez, yalnız `lastSeq`/`lastRev`'i yükseltir; aradaki değerler normal delik doldurmayla gelir.
 - **Uzlaşma.** `/sync` soğuk başlangıçta hemen, yeniden bağlanmada `[0, 8 sn]`, `ResyncRequired`'da
   `[0, 1 sn]`, bağlıyken `[9, 11] dk`, kendi üyelik değişikliğinde `[0, 2 sn]` gecikmeyle çağrılır;
   bekleyen çağrılar birleşir, uçuştayken gelen istek bir sonrakine kalır. Yanıtta bilinmeyen
   konuşma `H = W = lastSeq`, `Wr = lastRev` ile eklenir (hiçbir şey tutulmadığı için bir şey iddia
   etmez); istek çıkarken bilinen ama listede olmayan konuşma silinir; `lastSeq`/`lastRev` istek
-  anındaki su işaretinin altındaysa (sunucu geri gitmiş) ya da görünürlük sınırı yükselmişse yerel
-  durum atılıp yeniden kurulur.
+  anındaki su işaretinin ya da bilinen en yüksek değerin (`lastSeq`/`lastRev`) altındaysa (sunucu
+  geri gitmiş; kural 5'ten sıkı) ya da görünürlük sınırı yükselmişse yerel durum atılıp yeniden
+  kurulur.
 - **Taslak konuşma.** `/sync`'in henüz bilmediği bir konuşmanın olayı bir taslak (`synced: false`)
   yaratır ve `/sync` ister; taslak imleçlerini `H = 0`'dan sayar, `/sync` onu listeleyince normal
   satıra döner ve delikleri doldurulur.
-- **Sahiplik.** Depo başka bir kullanıcıya aitse (`Welcome.userId` farklı) ilk iş olarak temizlenir;
-  outbox bu kontrol bitmeden gönderim yapmaz.
+- **Sahiplik.** Depo başka bir kullanıcıya aitse temizlenir. `createChatClient`'a `userId`
+  (oturumun `userId`'si) verilirse kontrol `start()`'ta, depo yüklenmeden önce yapılır; `Welcome`
+  kontrolü yedek olarak kalır. Outbox bu kontrol bitmeden gönderim yapmaz.
 
 ## Outbox
 
