@@ -283,8 +283,12 @@ bir görevde koşar:
    "dolunca hepsini at" yoluna girmez. Düğümün okuma sınırından (`ReplayMaxConcurrentReads`) alınan yer
    yalnız bir okuma süresince tutulur: okumayan bir istemci başkalarının resume'unu bekletmez.
 
-Varsayılan seçeneklerle yeniden bağlanma başına oynatma **iki** SQL gidiş-dönüşüdür (konuşma sayısından
-bağımsız); Hello kimlik doğrulamasıyla birlikte T8'in üç gidiş-dönüş bütçesi içinde kalır. Plan okuması
+Varsayılan seçeneklerle yeniden bağlanma başına oynatma **en çok iki** SQL gidiş-dönüşüdür (konuşma sayısından
+bağımsız); Hello kimlik doğrulamasıyla birlikte T8'in üç gidiş-dönüş bütçesi içinde kalır. Plan okumasında
+güncel olan konuşmalar (`n = 0`, plan sırasında başta gelirler) sayfa okuması yapılmadan o okumanın sınırlarıyla
+biter: plan okuması canlı dağıtım başladıktan sonraki tek ifadedir, yani sınırın üstündeki her `seq` ve `rev`
+kapıya canlı yoldan ulaşır. Sayfa okuması yalnız geride olan konuşmaları okur; resume kümesinin tamamı güncelse
+(dalgadaki olağan durum) oynatma tek gidiş-dönüştür. Plan okuması
 başarısız olursa (üyelik bilinmediği için hiçbir konuşma adı verilmez) `ResyncRequired{full}` ve boş
 `ReplayComplete` gider; sayfa okuması başarısız olursa kalan konuşmalar `ResyncRequired{[C]}` alır.
 Oynatma bütçesi boş olan Hello'da kapı kapanmaz; çağıranın konuşmalarını önbellekli yetkilendirme
@@ -293,27 +297,49 @@ düğümün oynatma okuma yerlerinden hiçbiri tutulmaz (bütçesini bitirip yen
 başkalarının resume'unu bekletmez). Hello'ların eşzamanlılığı `HelloMaxConcurrent` ile sınırlıdır (fazlası yalnız
 bekler).
 
-**Yeniden bağlanma dalgası (ölçüm, 2026-11-29).** `Yanki.IntegrationTests` `Realtime/Inbound/ReconnectWaveTests`:
-N bağlantı aynı anda, gerçek hat üzerinden, tek LocalDB'ye karşı resume eder (bağlantı başına 20 konuşma,
-her biri 10 mesaj geride, 200 oynatma çerçevesi; okuyucu, m2-data'nın sözleşmesindeki tek gidiş-dönüşlü
-okumanın test ikizidir). Geliştirme makinesi (16 fiziksel çekirdek, 128 GB bellek, NVMe SSD; SQL Server 2025 Express LocalDB,
-işlemci maskesi yok; başka paketler aynı anda derleyip test koşarken; istemci tarafı ve soket yazımı
-ölçüme dahil değil):
+**Yeniden bağlanma dalgası (ölçüm, 2026-11-29, `m2-e2e-wave`).** Tanı ölçümüdür, çıkış ölçütünün kaydı değildir.
+Geliştirme makinesi: 16 fiziksel çekirdek, 128 GB bellek, NVMe SSD; SQL Server 2025 Express LocalDB (4 çekirdek,
+8 zamanlayıcı, ~1,4 GB arabellek), işlemci maskesi yok; laboratuvar VM'leri açık ve başka paketler aynı anda derleyip
+yük koşarken. Her sayı en az iki koşudan, önceki ve sonraki ikili sırayla koşuldu.
 
-| Bağlantı | Okuma sınırı | Dalga süresi | Welcome→ReplayComplete p50 / p99 | Gidiş-dönüş / bağlantı | En çok SQL bağlantısı |
+*Gerçek süreçler.* İki `yanki.exe` düğümü (Production, `http`, mesh açık) tek LocalDB'ye karşı; `yanki-seed` ile
+6.000 kullanıcı, 345.061 konuşma, 5M mesaj, kullanıcı başına 66–221 üyelik; `yanki-wsload` 6.000 bağlantı ve
+kararlı durumda `--reconnect-at` ile 5.000'ini düşürür (düğüm başına 2.500, her biri öbür düğüme, `[0, 2 sn]` jitter,
+resume kümesi en son etkin 50 konuşma; hedef düğümün oturum önbelleği soğuk). "Trafik" = madde 3'ün hızları
+(1k kanala 200 msg/s, 500 msg/s sohbet; bu makinede üreteç doyuyor, koşular geçersiz ama dalga için yeterli).
+Süreler `t_kill`'den:
+
+| Koşu | Welcome p50 / en geç | ReplayComplete p50 / p99 / en geç | Oynatma ifadesi | Oynatma SQL CPU'su | SQL tepe |
 |---|---|---|---|---|---|
-| 500 | 32 | 1,0 sn | 0,7 / 1,0 sn | 2,00 | 32 |
-| 2.500 | 32 | 5,4 / 6,8 / 7,0 sn (üç koşu) | 5,2 / 6,8 sn (en kötü koşu) | 2,00 | 32 |
-| 5.000 | 16 | 12,9 sn | 10,0 / 12,7 sn | 2,00 | 16 |
-| 5.000 | 32 | 12,1 sn | 8,2 / 11,9 sn | 2,00 | 32 |
-| 5.000 | 64 | 11,2 sn | 7,8 / 10,9 sn | 2,00 | 64 |
+| boşta, önce | 1,02–1,14 / 2,06–2,48 sn | 1,40–1,72 / 2,35–2,80 / 2,46–2,92 sn | ~10.000 | 12,5 sn | 7,0–7,7 çekirdek |
+| boşta, sonra | 1,01–1,05 / 2,05–2,51 sn | 1,02–1,06 / 2,00–2,19 / 2,05–2,51 sn | ~5.000 | 4,1 sn | 3,2–4,0 çekirdek |
+| trafik, önce | 1,13–1,14 / 3,37–3,51 sn | 1,82–1,99 / 3,20–3,26 / 3,41–3,52 sn | ~10.000 | 13,1 sn | 6,8–7,6 çekirdek |
+| trafik, sonra | 1,07 / 2,29–2,56 sn | 1,09–1,12 / 2,17–2,40 / 2,56–2,59 sn | ~6.000 | 5,7 sn | 4,6–5,0 çekirdek |
 
-Okuma sınırını 16'dan 64'e çıkarmak süreyi yalnız %13 kısaltıyor: bu makinede darboğaz LocalDB'dir, havuz
-değil. Oynatmanın tuttuğu SQL bağlantısı hiçbir zaman `ReplayMaxConcurrentReads`'i aşmaz; havuz boyutu bu
-değer artı gönderim ve HTTP eşzamanlılığından türetilir (`m2-hosting`). Bütün dalga aynı milisaniyede
-başlatıldı; istemcinin `[0, 2 sn]` ilk deneme jitter'ı yükü yayar. T8'in "düğüm başına 2.500 yeniden bağlanma
-~2–3 sn'ye yayılır" hedefi bu makinede ölçülemedi (LocalDB'de ~7 sn); sayı laboratuvarın SQL Server'ında
-`m2-e2e`'nin işidir.
+Değişiklikten sonra `Welcome`'dan `ReplayComplete`'e medyan ~10 ms'dir: dalga jitter'ın kendisi kadar sürer,
+LocalDB'nin sınırına varmaz. Hello'nun oturum araması ölçüldü: 0,03 ms CPU, 7 mantıksal okuma (önbellek
+kaçağında tek gidiş-dönüş). Dalgaya en çok düşen SQL işi, `Welcome`'dan `[0, 8 sn]` sonraki `/sync`'tir
+(0,7 ms CPU, ~750 mantıksal okuma; dalganın kendisinden pahalı). Port tükenmesi olan birkaç koşuda `Welcome`
+4,5–5,5 sn'ye çıktı: üretecin ardışık koşulardan kalan TIME_WAIT portları, sunucu değil (16 kaynak adresle
+kayboldu).
+
+*Süreç içi.* `Yanki.IntegrationTests` `Realtime/Inbound/ReconnectWaveTests`: 5.000 bağlantı **aynı anda**
+(jitter yok), gerçek hat, ürünün okuyucusu (`SqlDeliveryReader`) ve ürün şeması; istemci tarafı ve soket yazımı
+dahil değil, okuma sınırı 32, havuz 100:
+
+| Biçim | Önce | Sonra | Gidiş-dönüş / bağlantı (sonra) |
+|---|---|---|---|
+| 50 konuşma, hepsi güncel | 1,90 / 1,94 sn | 0,98 / 1,04 sn | 1,00 |
+| 50 konuşma, 2'si 5 mesaj geride | 2,33 / 1,99 sn | 1,22 / 1,21 sn | 2,00 |
+| 20 konuşma, hepsi 10 geride (200 çerçeve) | — | 2,40 / 2,54 sn | 2,00 |
+| 50 konuşma, 2'si 5 geride, `[0, 2 sn]` jitter | — | 2,01 sn (Welcome→ReplayComplete en geç 49 ms) | 2,00 |
+
+Önceki ölçümün 5.000 bağlantıda 11–13 sn'si testin okuyucu ikizindendi (tablo değişkenleri ve iki ara
+ekleme; bugün 2.500 bağlantıda 5,0 sn): ürünün okuyucusu aynı biçimi (20 × 10, aynı anda) 2,4–2,5 sn'de
+bitirir. Gerçek dalgada bağlantı başına oynatma çerçevesi 0 ile ~20 arasındadır (madde 3'ün trafiğinde
+5.000 bağlantıda 63–98 bin çerçeve); 200 çerçeve kötümser bir biçimdir. Oynatmanın tuttuğu SQL bağlantısı
+`ReplayMaxConcurrentReads`'i hiç aşmadı. T8'in "~2–3 sn" hedefi ve madde 4'ün 5 sn'si bu ölçekte LocalDB'de
+sağlanıyor; kaydı `m2-e2e`'nin ikinci parçası alır.
 
 ## M2'de ne değişecek
 
