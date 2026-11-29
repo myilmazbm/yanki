@@ -157,7 +157,7 @@ bu yüzden tekrar tekrar çağrılması güvenlidir.
 | `HelloTimeoutMs` | `5000` | `Hello` için son tarih. Süpürme aralığını da belirler (`min(bu, 5 sn)`). |
 | `MaxFrameBytes` | `65536` | Kabul edilen en büyük gelen çerçeve; aşılırsa 1009. |
 | `OutboundQueueCapacity` | `256` | Bağlantı başına giden kuyruk. %75'i geçici çerçeve eşiğidir. |
-| `InstrumentDumpPath` | yok (kapalı) | Yük ve kaos koşuları için ölçü aleti dökümü: verilirse düğüm açılıştan itibaren bütün Yankı ölçü aletlerini dinler ve dururken toplamları JSON olarak bu tam yollu dosyaya yazar (`docs/m2-plan.md` §6, `docs/load-tools.md`). Yalnız tanı içindir; döküm kimlik taşımaz. Verilmezse dinleyici yoktur. |
+| `InstrumentDumpPath` | yok (kapalı) | Yük ve kaos koşuları için ölçü aleti dökümü: verilirse düğüm açılıştan itibaren bütün Yankı ölçü aletlerini dinler ve dururken toplamları JSON olarak bu tam yollu dosyaya yazar (`docs/m2-plan.md` §6, `docs/load-tools.md`). Yalnız tanı içindir; döküm kimlik taşımaz. Verilmezse dinleyici yoktur. Açıkken çalışma zamanı izleyicisi de çalışır ve her duraklamayı loglar ("Ölçü aleti dökümü", aşağıda). |
 | `AllowDevTokens` | `false` | `dev:<kullanıcı>` jetonlarını kabul eden geliştirme kimlik doğrulayıcısını kaydeder. **Üretimde asla açmayın.** Açıkken açılışta uyarı loglanır; `Development` ortamı dışında ana hat (`yanki.exe`) bunu açılışta reddeder, `Yanki:Server:AllowInsecureHttp=true` olan laboratuvar düğümleri hariç. Kapalıyken ve gerçek doğrulayıcı yokken her `Hello` reddedilir. |
 | `MaxConnectionsPerUser` | `16` | Kullanıcı başına eşzamanlı bağlantı tavanı. |
 
@@ -186,6 +186,43 @@ aynı kullanıcıdır — çok cihazlı davranış ve bağlantı bütçesi verit
 Loglar `[LoggerMessage]` ile üretilir, İngilizcedir, olay id'leri 1000–1017 aralığındadır ve
 **hiçbir zaman jeton ya da kullanıcı içeriği taşımaz** (kimliği doğrulanamayan bağlantıda bile
 yalnızca “token was rejected” yazılır).
+
+### Ölçü aleti dökümü (`InstrumentDumpPath`, yük ve kaos koşuları)
+
+Döküm bir JSON dizisidir: her ölçü aleti ve etiket kümesi için bir öğe (`instrument`, `tags`, `count`, `sum`, histogramlarda
+`min`, `max`, `p50`, `p99`). Dinlenen ölçüm adları `Yanki.Realtime`, `Yanki.Cluster`, `Yanki.Chat`, `Yanki.Data` ve (m2-stab)
+`Yanki.Identity`'dir. Araçların okuduğu adlar değişmez; dizinin son öğesi (m2-stab, `docs/m2-plan.md` §4, 2026-11-30 kararları 2 ve
+6a) `instrument = "yanki.runtime"`'dır (`count` ve `sum` 0) ve `runtime` nesnesinde sürecin kendi içinde olanları taşır
+(`Yanki.Core.Diagnostics.RuntimeMonitor`; üreteç raporundaki `runtime` aynıdır):
+
+| Alan | Ne |
+|---|---|
+| `gc.mode`, `gc.heaps`, `gc.configuration` | sunucu ya da iş istasyonu GC'si, yığın sayısı, çalışma zamanının GC ayarları |
+| `gc.collections` | izleyici başladığından beri kuşak başına çöp toplama sayısı (`GC.CollectionCount`) |
+| `gc.totalPauseMs`, `gc.pauses`, `gc.pauseHistogramMs` | toplam duraklama (`GC.GetTotalPauseDuration`), olaylardan sayılan duraklamalar ve süre dağılımı |
+| `gc.longestPauses`, `gc.pausesOverThreshold` | en uzun 20 duraklama ve eşiği (100 ms) aşan her duraklama: UTC zamanı, başlangıçtan saniye, QPC tiki, süre, GC sırası, kuşak, neden, tür (`blocking`, `background`, `foreground`) ve bloklayıp bloklamadığı |
+| `gc.memory` | anlık ve tepe yığın, ayrılmış (committed) bellek ve çalışma kümesi (MB) |
+| `threadPool` | iş parçacığı sayısı, kuyruktaki iş, tamamlanan iş; tepe iş parçacığı ve kuyruk |
+| `timeline` | 10 sn'lik satırlar: o aralığın saniyelik örneklerinden en büyük yığın, ayrılmış bellek, çalışma kümesi, iş parçacığı ve kuyruk |
+| `pauseDetector` | ayrı bir iş parçacığı (`dedicatedThread`, normalin üstünde öncelikli) ve bir iş parçacığı havuzu zamanlayıcısı (`threadPoolTimer`) 50 ms uyur; geç uyanmalarının en büyüğü ve 100 ms ve üstü her gecikme (zaman ve süre) |
+
+Duraklama, çalışma zamanının GC olaylarından (süreç içi dinleyici, GC anahtar kelimesi, bilgi düzeyi: toplama başına birkaç olay,
+ayırma başına hiç) `SuspendEE` başından `RestartEE` sonuna kadar ölçülür. Ayrı iş parçacığının gecikmesi sürecin ya da makinenin
+bütünüyle durduğunu söyler (bloklayan toplamanın askıya alması onu da durdurur); havuz zamanlayıcısı geç kalırken ayrı iş parçacığı
+zamanındaysa iş parçacığı havuzu kuyruğuna yetişememiştir. Örtüşen gecikmeler ve toplama duraklamaları tek bir duraklamada birleşir
+ve düğüm her birini bir kez loglar (olay **1582**, Warning, olaydan ~2 sn sonra; mesaj başına değil, duraklama başına bir satır):
+süre, başlangıç zamanı, tür (`gc`: bloklayan bir toplamanın askıya alması duraklamanın en az yarısını kaplıyor; `process`: ayrı iş
+parçacığı da geç, açıklayan toplama yok; `thread_pool`: yalnız havuz zamanlayıcısı geç), iki uyuyucunun gecikmesi ve en uzun
+toplamanın kuşağı, nedeni ve bloklayıp bloklamadığı. İzleyici yalnız döküm açıkken çalışır; üretim varsayılanında yoktur.
+
+`Yanki.Identity` (oturum araması; önbellek isabetinde hiçbir şey yazılmaz, `docs/identity-sessions.md`):
+
+| Enstrüman | Tür | Etiketler |
+|---|---|---|
+| `yanki.identity.session_lookup_duration` | Histogram (ms) | `result` = `found` \| `none` \| `timeout` \| `failed` |
+| `yanki.identity.session_lookup_connection_wait` | Histogram (ms) | — (bağlantının açılması: havuzdan ya da havuzda boşta yoksa yeni fiziksel bağlantı; SqlClient ikisini ayırmaz) |
+| `yanki.identity.session_lookup_timeouts` | Counter | `stage` = `connection` (bağlantı daha açılmamıştı) \| `statement` |
+| `yanki.identity.session_lookup_concurrency` | Histogram | — (bir arama başlarken düğümde uçuşta olan aramalar, kendisi dahil) |
 
 ## Altın fixture'lar
 

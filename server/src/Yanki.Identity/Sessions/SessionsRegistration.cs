@@ -47,6 +47,8 @@ internal static class SessionsRegistration
 
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<SqlSessionStore>();
+        services.AddMetrics();
+        services.TryAddSingleton<SessionLookupMetrics>();
         services.TryAddSingleton<SessionCache>();
         services.TryAddSingleton<SessionActivityQueue>();
         services.TryAddSingleton<SessionEndDispatcher>();
@@ -63,7 +65,8 @@ internal static class SessionsRegistration
             sp.GetRequiredService<SessionActivityQueue>(),
             sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<SessionOptions>>(),
             sp.GetRequiredService<TimeProvider>(),
-            previous is null ? null : CreateFallback(sp, previous)));
+            previous is null ? null : CreateFallback(sp, previous),
+            sp.GetService<SessionLookupMetrics>()));
 
         services.TryAddSingleton<ISessionIssuer, SessionIssuer>();
         services.TryAddSingleton<ISessionRevoker, SessionRevoker>();

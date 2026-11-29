@@ -30,6 +30,29 @@ public static class YankiInstruments
 
         /// <summary>The hot SQL paths (m2-data).</summary>
         public const string Data = "Yanki.Data";
+
+        /// <summary>The session lookup of every Hello and HTTP request (m2-stab).</summary>
+        public const string Identity = "Yanki.Identity";
+    }
+
+    /// <summary>Instruments of <see cref="Meters.Identity"/>: the SQL session lookup on a cache miss (m2-stab).</summary>
+    public static class Identity
+    {
+        /// <summary>Histogram, <c>ms</c>: one session lookup, connection and statement, under its time limit. Tag <see cref="Tags.Result"/> (<c>found</c>, <c>none</c>, <c>timeout</c>, <c>failed</c>).</summary>
+        public const string SessionLookupDuration = "yanki.identity.session_lookup_duration";
+
+        /// <summary>
+        /// Histogram, <c>ms</c>: of a lookup, the time to get an open connection (a pooled one, or a new physical one when
+        /// the pool had none idle and was under its maximum; SqlClient does not tell the two apart). Recorded once the
+        /// connection is open.
+        /// </summary>
+        public const string SessionLookupConnectionWait = "yanki.identity.session_lookup_connection_wait";
+
+        /// <summary>Counter, <c>{lookup}</c>: lookups that did not finish within <c>LookupTimeoutMs</c>. Tag <see cref="Tags.Stage"/>.</summary>
+        public const string SessionLookupTimeouts = "yanki.identity.session_lookup_timeouts";
+
+        /// <summary>Histogram, <c>{lookup}</c>: lookups in flight on the node when one starts, itself included.</summary>
+        public const string SessionLookupConcurrency = "yanki.identity.session_lookup_concurrency";
     }
 
     /// <summary>Instruments of <see cref="Meters.Realtime"/> owned by m2-hub-delivery.</summary>
@@ -148,8 +171,11 @@ public static class YankiInstruments
         /// <summary>ResyncRequired reason: <c>queue_overflow</c>, <c>replay_plan</c>, <c>replay_buffer</c>, <c>replay_budget</c>, <c>resume_limit</c>, <c>gap_fill_failed</c>.</summary>
         public const string Reason = "reason";
 
-        /// <summary>Result: <c>ok</c>, <c>failed</c>.</summary>
+        /// <summary>Result: <c>ok</c>, <c>failed</c>; session lookup <c>found</c>, <c>none</c>, <c>timeout</c>, <c>failed</c>.</summary>
         public const string Result = "result";
+
+        /// <summary>Where a session lookup was when its time limit came: <c>connection</c> (still opening), <c>statement</c>.</summary>
+        public const string Stage = "stage";
 
         /// <summary>
         /// Trigger: catch-up <c>link_established</c>, <c>link_lost</c>, <c>link_gap</c>, <c>link_restored</c>,

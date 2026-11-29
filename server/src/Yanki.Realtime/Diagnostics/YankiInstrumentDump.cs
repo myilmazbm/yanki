@@ -26,7 +26,11 @@ public sealed class YankiInstrumentDump : IDisposable
         YankiInstruments.Meters.Cluster,
         YankiInstruments.Meters.Chat,
         YankiInstruments.Meters.Data,
+        YankiInstruments.Meters.Identity,
     ];
+
+    /// <summary>The instrument name of the dump's runtime element (<see cref="Runtime"/>); it carries no count or sum of its own.</summary>
+    public const string RuntimeElement = "yanki.runtime";
 
     private readonly MeterListener _listener = new();
     private readonly ConcurrentDictionary<Instrument, Series[]> _series = new();
@@ -71,7 +75,16 @@ public sealed class YankiInstrumentDump : IDisposable
         return total;
     }
 
-    /// <summary>Every series as JSON: instrument, tags, count, sum, and for histograms min, max, p50, p99.</summary>
+    /// <summary>
+    /// The process's runtime monitor (collections, thread pool, pause detector); when set, <see cref="ToJson"/> ends the
+    /// array with one element named <see cref="RuntimeElement"/> whose <c>runtime</c> object holds it.
+    /// </summary>
+    public RuntimeMonitor? Runtime { get; set; }
+
+    /// <summary>
+    /// Every series as JSON: instrument, tags, count, sum, and for histograms min, max, p50, p99; then, with a
+    /// <see cref="Runtime"/>, the runtime element (same shape, count and sum 0, plus <c>runtime</c>).
+    /// </summary>
     public string ToJson()
     {
         using var stream = new MemoryStream();
@@ -81,6 +94,20 @@ public sealed class YankiInstrumentDump : IDisposable
             foreach (Series series in _series.Values.SelectMany(static s => s).OrderBy(static s => s.Key, StringComparer.Ordinal))
             {
                 series.Write(writer);
+            }
+
+            if (Runtime is { } runtime)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("instrument", RuntimeElement);
+                writer.WriteStartObject("tags");
+                writer.WriteEndObject();
+                writer.WriteNumber("count", 0);
+                writer.WriteNumber("sum", 0);
+                writer.WriteStartObject("runtime");
+                runtime.WriteTo(writer);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
             }
 
             writer.WriteEndArray();

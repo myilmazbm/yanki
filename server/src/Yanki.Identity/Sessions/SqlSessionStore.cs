@@ -97,9 +97,11 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
         string tokenHash,
         DateTime now,
         DateTime issuedAfter,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        SessionLookupMetrics.Lookup? timing = null)
     {
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
+        timing?.ConnectionOpened();
         await using SqlCommand command = Command(
             """
             SELECT s.id, s.user_id, s.device_id, s.issued_at, s.expires_at, s.last_seen_at,

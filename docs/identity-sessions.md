@@ -29,7 +29,9 @@ Doğrulayıcı yalnız token'a bakar; çerezin Origin kararı çağıranındır 
    etkin olmayan oturumların hepsini aynı `WHERE` eler: aynı yol, aynı "satır yok", yazma yok. Dışarıdan bilinmeyenle iptal
    edilmiş ayırt edilemez.
 5. Süre sınırı: bağlantı + sorgu `LookupTimeoutMs` (2 sn) ile sınırlı (enjekte edilen `TimeProvider` ile); aşılırsa `TimeoutException`, SQL hatası istisna olarak
-   çıkar. Geçici hata asla `null` (ret) değildir: WS'te yeniden denenebilir kapanış, HTTP'de 503.
+   çıkar. Geçici hata asla `null` (ret) değildir: WS'te yeniden denenebilir kapanış, HTTP'de 503. Önbellek kaçırılınca her arama
+   `Yanki.Identity` ölçümüne süresini (sonucuyla), bağlantının açılma süresini, sınırı aşıp aşmadığını (bağlantı ya da ifade
+   aşamasında) ve o an uçuşta olan arama sayısını yazar (tanı içindir; adlar `docs/realtime.md` "Ölçü aleti dökümü").
 
 Reddedilen token önbelleğe, etkinlik kuyruğuna veya loga girmez.
 

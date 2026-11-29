@@ -34,6 +34,7 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
     private readonly SessionOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly ISessionAuthenticator? _developmentFallback;
+    private readonly SessionLookupMetrics? _metrics;
 
     public SessionAuthenticator(
         SqlSessionStore store,
@@ -41,7 +42,8 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
         SessionActivityQueue activity,
         IOptions<SessionOptions> options,
         TimeProvider timeProvider,
-        ISessionAuthenticator? developmentFallback = null)
+        ISessionAuthenticator? developmentFallback = null,
+        SessionLookupMetrics? metrics = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _store = store;
@@ -50,6 +52,7 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
         _options = options.Value;
         _timeProvider = timeProvider;
         _developmentFallback = developmentFallback;
+        _metrics = metrics;
     }
 
     /// <inheritdoc />
@@ -109,15 +112,24 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
     {
         using var timeout = new CancellationTokenSource(_options.LookupTimeout, _timeProvider);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        SessionLookupMetrics.Lookup? timing = _metrics?.Start();
+        string result = "failed";
         try
         {
-            return await _store.FindActiveAsync(hash.ToStoredForm(), now, now - _options.AbsoluteLifetime, linked.Token);
+            ActiveSessionRow? row = await _store.FindActiveAsync(hash.ToStoredForm(), now, now - _options.AbsoluteLifetime, linked.Token, timing);
+            result = row is null ? "none" : "found";
+            return row;
         }
         catch (Exception ex) when ((ex is OperationCanceledException or SqlException) && timeout.IsCancellationRequested)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            result = "timeout";
             throw new TimeoutException(
                 $"The session lookup did not complete within {_options.LookupTimeoutMs} ms.", ex);
+        }
+        finally
+        {
+            timing?.Finished(result);
         }
     }
 }
