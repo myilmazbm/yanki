@@ -317,3 +317,152 @@ olmaması (burada gönderen satırları sıcaktı: G/Ç bekleyişi ~0).
 2026-11-29'da K10'u böyle yanıtladı). Mesaj kimliği zaman sıralı `binary(16)` olarak saklanır; ona başvuran
 sütunlar aynı biçime geçer. Gönderimin üyelik denetimi ile gönderenin okuma imleci, konuşma satırının kilidi içinde tek `UPDATE`'tedir
 (CursorUpdate biçimi).
+
+## 500M tohumlama (2026-11-29, laboratuvar)
+
+Madde 5'in veritabanı bir kez tohumlandı ve yedeklendi (`m2-e2e-seed`); madde 5'in bütün koşuları bu veritabanındadır (aşağıda).
+
+- **Yer.** Laboratuvarın SQL Server 2022 Developer'ı (8 vCPU, 16 GB VM, `max server memory` 12.288 MB, başka projelerin sekiz
+  veritabanıyla paylaşılan örnek; sahip birkaç saatlik yavaşlamayı kabul etti). Sunucu yalnız Windows kimlik doğrulaması kabul ettiği
+  için `yanki-seed` test düğümü VM'inde makine hesabıyla koştu. Veritabanı: `RECOVERY SIMPLE`, uyumluluk düzeyi 160 (SQL Server
+  2022'nin düzeyi; ürün SQL Server 2025'i, yani 170'i hedefler), RCSI açık, Query Store açık, veritabanı kapsamlı `MAXDOP = 4`; veri
+  dosyası 140 GB, günlük 8 GB önceden boyutlandırıldı (tohumlama boyunca dosya büyümesi olmadı).
+- **Plan** (`docs/load-tools.md`'deki 500M örneği, tohum 1): 20.000 kullanıcı, 2.948.461 konuşma (2.928.258 DM, 20.000 grup, 203
+  kanal), 6.028.909 üyelik, kullanıcı başına üyelik en az 167 / p50 247 / p90 467 / p99 952 / en çok 1.146; 500.000.000 mesaj,
+  konuşma başına p50 42 / p99 1.446 / en çok 2.000.000; 180 günlük geçmiş, son iki günün 5.557.159 mesajı araya karışık.
+- **Süre: 114,6 dk, tek deneme, kesinti yok.** Kimlik, oturum, konuşma ve üyelik aşamaları ~45 sn; toplu mesaj yüklemesi
+  494.442.841 satır ~50 dk (ortalama 164.694 satır/sn); gönderici indeksinin (`IX_messages_sender_id_client_msg_id`) sayfa
+  sıkıştırmalı yeniden kurulumu 475 sn; son günlerin araya karışık eklemesi 5.557.159 satır ~55 dk (~1.650 satır/sn, satır başına
+  bir rastgele konum); rapor.
+- **Boyut** (tohumlama raporu; madde 5'in koşularından sonra aynı): `messages` 125.353 MB kullanılan (satır başına 263 B, bütün
+  indeksleriyle). İndeks başına:
+
+| İndeks | MB | B/satır | Derinlik | Yaprak sayfa | Doluluk | Parçalanma |
+|---|---|---|---|---|---|---|
+| `PK_messages` (`conversation_id, seq`) | 78.139 | 164 | 5 | 9.920.522 | %88,8 | %21,9 |
+| `IX_messages_sender_id_client_msg_id` | 28.864 | 61 | 5 | 3.661.529 | %52,7 | %96,5 |
+| `IX_messages_id` | 18.350 | 38 | 4 | 2.328.986 | %99,8 | %0,2 |
+| `conversation_members` (iki indeks) | 987 | — | 4 | 125.643 | %99,1–99,9 | 0 |
+| `conversations` | 503 | — | 3 | 64.183 | %98,3 | 0 |
+
+  Veri dosyasının kullanılan kısmı 128.134 MB; veri:bellek oranı ~10:1 (12 GB'lık örnek sınırına göre). Kümelenmiş indeksin
+  %88,8 doluluğu ve %21,9 parçalanması son günlerin araya karışık eklemesindendir (§6); gönderici indeksi rastgele konumlu
+  eklemelerle %52,7'ye inmiştir.
+- **Yedek.** `COPY_ONLY`, `CHECKSUM`, sıkıştırmalı: 128.268 MB veri 2,8 dk'da 78.826 MB'lık dosyaya. SQL veri biriminde boş alan
+  tohumlama boyunca 141,9 GB, yedekten sonra 64,9 GB'tır (alt sınır 60 GB).
+
+## Madde 5: veri (500M satır, 2026-11-29)
+
+Ölçüt (`docs/m2-plan.md` §1.3 madde 5): geçmiş, açık döngü 500 istek/sn, p99 < 50 ms, soğuk ve sıcak önbellek ayrı; `/sync`
+periyodik uzlaşma hızında ve madde 4'ün yeniden bağlanma dalgasının hızında p99 < 100 ms, üyelik sayısı en yüksek onda birlik
+kullanıcı dilimi ayrıca. Tanımlar `docs/load-tools.md` "§1.3 madde 5"tedir; sürücü `yanki-cluster data`.
+
+### Koşullar
+
+| Kalem | Değer |
+|---|---|
+| Üreteç makinesi | 16 çekirdek / 32 iş parçacığı masaüstü işlemci, 127 GB RAM, NVMe; güç planı "Yüksek performans"; laboratuvar VM'leri açık (paylaşılan laboratuvar); işlemci maskesi verilmedi; üretecin işlemcisi koşularda tek çekirdeğin altında (%0,6–1,3 / 32), zamanlayıcı gecikmesi p99 0,40–3,39 ms |
+| Makinenin başka yükü | Her koşudan önce bir dakikalık toplam işlemci: %2,3–4,6 ortalama; koşu sırasında %5,1–10,6 (üreteç ve VM'ler dahil) |
+| Düğüm | Tek `yanki.exe` (Release, kendi içinde çalışan tek dosya), `Production`, `api` rolü, mesh kapalı, laboratuvarın test düğümü VM'inde: **2 vCPU, 4 GB**, Windows Server 2025, VM içinde güç planı "Dengeli"; makine hesabıyla (SYSTEM olarak zamanlanmış görev, normal öncelik) Windows kimlik doğrulamasıyla SQL'e bağlanır; düğümün işlemcisi VM içinde saniyede bir örneklendi. İşlemci maskesi verilemez (VM) |
+| SQL | SQL Server 2022 Developer 16.0.1000.6 (RTM, CU yok), 8 vCPU / 16 GB VM, `max server memory` 12.288 MB; veritabanı uyumluluk düzeyi **160**, Query Store açık (`READ_WRITE`), RCSI açık, `MAXDOP = 4` (veritabanı kapsamlı), `SIMPLE`. **Ürün SQL Server 2025'i hedefler** (uyumluluk 170); bu sürüm ve düzey burada ölçülmedi |
+| SQL örneğinin başka işi | Örnek başka projelerin sekiz veritabanını taşır. Koşular boyunca: başka veritabanlarında 6–16 kullanıcı oturumu (çoğu boşta), başka veritabanlarının dosya okuması koşu başına 0–103; SQL Server'ın işlemcisi (zamanlayıcı halka arabelleği, dakikalık) en çok %3 (geçmiş, periyodik) ve %10 (dalga), sistem boşta en az %88 |
+| Yol | Üreteç → düğüm: aynı Hyper-V host'unda NAT'lı bir sanal anahtar, **`http` / `ws`** (TLS yok); tek kaynak adresi. Düğüm → SQL: aynı sanal anahtar, TDS şifreli |
+| Veri | Yukarıdaki 500M tohumlama: 500M mesaj, 2,95M konuşma, 6,03M üyelik; indeks boyutu, derinliği ve doluluğu yukarıdaki tabloda (koşulardan sonra `yanki-seed report` aynı değerleri verdi) |
+| Oturumlar | Koşu başına bir kez, bellekteki yeni bir koşu sırrıyla `yanki-seed sessions` (20.000 oturum) |
+| Bağlantılar | Koşu boyunca üretecin tuttuğu boşta WS bağlantısı: sıcak geçmişte **12.000**, diğerlerinde **10.000** (aşağıda "Sınırlar"); HTTP istekleri bu istemcilerin belirteçleriyle |
+| Hızlar | Geçmiş 500 istek/sn (yalnız geçmiş; imleçsiz son sayfa ve `beforeSeq` yarı yarıya, limit 50). `/sync` hızları 15k bağlantılı ölçüte göre `--rate` ile verildi: periyodik **25 istek/sn** (15.000 / 600 sn), dalga **625 istek/sn** (madde 4: 15.000 / 3 = 5.000 istemci / 8 sn) |
+| Süre | Rampa 200 bağlantı/sn, ısınma 1 dk, kararlı durum 5 dk (geçmiş, dalga) ve 10 dk (periyodik) |
+| Sıcak önbellek | Soğutma yok; istek rastgele istemcinin `/sync` listesindeki rastgele bir konuşmaya. Koşudan önce veritabanının arabellekteki sayfası ~1,2M (~9,4 GB) |
+| Soğuk önbellek | Düğüm durmuşken veritabanı kapsamlı adım (`deploy/lab/Clear-YankiSqlCache.ps1`: `CHECKPOINT`, `OFFLINE`, `ONLINE`); her koşudan önce sayfa sayısı ~0,94–1,2M'den 82–290'a indi, düğüm başladıktan sonra koşudan hemen önce 409–586. Her geçmiş isteği başka bir konuşmaya (`--http-distinct`; ısınma dahil 198.100 farklı konuşma hazırlanır, 180.000'i kullanılır) |
+| Ölçü aletleri | Düğümün dökümü her durdurmada alındı. Düğümde HTTP için SQL süre aleti yoktur; SQL tarafı bu veritabanının ifade istatistiklerinden (`sys.dm_exec_query_stats`, koşu öncesi ve sonrası farkı; rampanın ilk `/sync`'leri dahil), dosya okuma sayacından ve arabellek sayfa sayısından okundu |
+
+### Sonuçlar (geçerli koşular)
+
+Geçmiş (süreler ms; "SQL" sütunları geçmiş ifadesinin koşu boyunca ortalamasıdır; "fiziksel" ifadenin fiziksel okuduğu sayfa,
+"dosya okuması" veritabanı dosyalarının G/Ç işlemi sayısıdır ve rampanın 10–12 bin `/sync`'ini de içerir):
+
+| Koşu | Önbellek / bağlantı | p50 | p99 | p99,9 | en çok | VM işlemcisi ort. / p95 | düğüm süreci | SQL süre / işlemci | fiziksel sayfa / istek | mantıksal / istek | dosya okuması | okuma başına bekleme | sayfa (koşu öncesi) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| history-warm-1 | sıcak / 12.000 | 1,38 | **11,04** | 35,36 | 48,24 | %19,2 / %30,5 | %13,4 | 0,448 / 0,127 | 2,90 | 14,3 | 296.884 | 0,23 ms | 1.198.769 |
+| history-warm-2 | sıcak / 12.000 | 1,32 | 4,23 | 22,50 | 37,30 | %19,2 / %30,5 | %13,5 | 0,384 / 0,121 | 2,73 | 14,2 | 252.471 | 0,23 ms | 1.198.682 |
+| history-warm-3 | sıcak / 12.000 | 1,32 | 8,17 | 34,14 | 49,31 | %19,4 / %32,3 | %13,2 | 0,377 / 0,121 | 2,75 | 14,2 | 245.864 | 0,23 ms | 1.200.215 |
+| history-cold-6 | soğuk / 10.000 | 1,16 | **3,81** | 16,08 | 26,70 | %19,0 / %30,6 | %12,8 | 0,235 / 0,101 | 4,92 | 13,9 | 129.224 | 0,55 ms | 409 |
+| history-cold-7 | soğuk / 10.000 | 1,17 | 3,68 | 15,94 | 43,68 | %18,9 / %32,2 | %13,5 | 0,238 / 0,103 | 4,88 | 13,9 | 129.112 | 0,56 ms | 409 |
+| history-cold-10 | soğuk / 10.000 | 1,16 | 3,67 | 15,78 | 37,49 | %19,1 / %30,5 | %13,4 | 0,236 / 0,100 | 4,89 | 13,9 | 129.278 | 0,70 ms | 586 |
+
+Her geçerli geçmiş koşusunda ulaşılan hız 500,0/sn, 150.000 başarılı istek, 0 hata, 0 `RATE_LIMITED`. Soğuk koşularda okuma sayacı
+(betiğin `-ReadsOnly` adımı, düğüm başladıktan sonra ve koşudan sonra) 108'den ~129.300'e çıktı: 180.000 geçmiş isteğine istek başına
+0,72 G/Ç işlemi (ileri okuma; okuma başına ~65 KB) ve ifade düzeyinde istek başına 4,9 fiziksel sayfa; koşudan sonra veritabanının
+~1,0M sayfası (7,8 GB) arabellekteydi.
+
+`/sync` (süreler ms; "üst onda bir" üyelik sayısı 467 ve üstü olan istemcilerin isteği, adet ikinci sayıdır):
+
+| Koşu | Hız | p50 | p99 | p99,9 | en çok | üst onda bir p99 / en çok (adet) | VM işlemcisi ort. / p95 | düğüm süreci | SQL süre / işlemci | mantıksal / istek | fiziksel / istek | SQL işlemcisi (dk, en çok) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| sync-periodic-1 | 25,00 | 3,49 | **11,94** | 30,62 | 38,97 | 14,07 / 32,63 (1.491) | %8,1 / %19,2 | %3,9 | 1,452 / 1,436 | 1.905 | 0 | %1 |
+| sync-periodic-2 | 25,00 | 3,50 | 11,92 | 31,12 | 41,93 | **14,97** / 30,25 (1.458) | %7,5 / %19,2 | %3,3 | 1,453 / 1,437 | 1.907 | 0 | %3 |
+| sync-periodic-3 | 25,00 | 3,55 | 11,88 | 32,37 | 35,85 | 14,36 / 22,52 (1.468) | %8,4 / %22,2 | %4,0 | 1,485 / 1,465 | 1.905 | 0 | %1 |
+| sync-wave-3 | 625,00 | 2,10 | **5,03** | 10,31 | 65,84 | **6,36** / 53,70 (18.780) | %39,5 / %51,2 | %31,8 | 1,198 / 1,196 | 1.909 | 0 | %10 |
+| sync-wave-4 | 625,00 | 2,08 | 4,95 | 8,68 | 46,88 | 6,29 / 41,43 (18.727) | %39,0 / %49,0 | %31,4 | 1,183 / 1,182 | 1.910 | 0 | %10 |
+| sync-wave-7 | 625,00 | 2,07 | 4,96 | 9,02 | 34,08 | 6,29 / 34,08 (18.773) | %38,1 / %47,5 | %31,1 | 1,185 / 1,184 | 1.910 | 0 | %10 |
+
+Her geçerli `/sync` koşusunda 0 hata, 0 `RATE_LIMITED`, kararlı durumda bağlı en az bağlantı = hedef. Düğümün dökümlerinde (her
+koşu) gerçek zamanlı hata, kuyruk taşması ve atılan çerçeve yoktur (bu koşularda teslim yoktur); düğüm logunda uyarı olarak yalnız
+TLS'siz uçta HTTP/2'nin kapalı olduğu ve kimlik anahtar halkasının yapılandırılmadığı (bu koşularda kullanılmaz) vardır. VM'de
+boş bellek koşularda en az 1.602 MB, düğümün çalışma kümesi en çok 685 MB.
+
+### Geçersiz koşular
+
+Kayıtta 23 koşu vardır: 12 geçerli, 11 geçersiz. Geçersizlerin sayıları kaydedilmez; raporları `docs/m2-runs/item5/`'tedir.
+
+| Koşu | Neden |
+|---|---|
+| history-cold-1 | Soğuk adım çalışmadı: `Clear-YankiSqlCache.ps1` konsolsuz oturumda onay isteyip durdu (adım sonra `-Confirm:$false` ile çağrıldı; `-ReadsOnly`'nin de sorması düzeltildi); koşu sıcak önbellekle koştu |
+| history-cold-2, -3, -4 (12.000 bağlantı), -5, -8, -9 (10.000) | Port tükenmesi: koşu başına 1–8 bağlanma hatası |
+| sync-wave-1, -2, -5, -6 (10.000) | Port tükenmesi: koşu başına 1–3 bağlanma hatası |
+
+Ayrıca 12.000 bağlantılı ilk periyodik koşu, port koşulu yüzünden bağlantı sayısını düşürmek için **başlamadan** (düğüm ve üreteç
+çalışmadan, ön dakika ölçülürken) durduruldu; sayısı yoktur. Port hatalarının türü, üretecin raporuna bu iş sırasında eklenen alanla (ölçümü değiştirmez) history-cold-8'den ve sync-wave-4'ten itibaren raporlandı
+(`ports.connectFailuresByError`): hepsi `NoBufferSpaceAvailable` (WSAENOBUFS), her koşuda tek bir anda toplu (ör. rampanın 0,3., 4,1.,
+19,2., 24,3. saniyesi), `AddressAlreadyInUse` yeniden denemesi 0. Koşu öncesinde host'tan düğüme hiçbir soket kalmayana kadar
+beklemek (soğuk 10'dan itibaren; 105 sn) hatayı gidermedi.
+
+### Karar
+
+| Ölçüt satırı | Karar | En kötü geçerli koşu | Geçerli / geçersiz |
+|---|---|---|---|
+| Geçmiş, sıcak önbellek, 500/sn, p99 < 50 ms | **sağlandı** | history-warm-1: p99 11,04 ms | 3 / 0 |
+| Geçmiş, soğuk önbellek, 500/sn, p99 < 50 ms | **sağlandı** | history-cold-6: p99 3,81 ms (istek başına 4,9 fiziksel sayfa, 0,72 G/Ç) | 3 / 7 |
+| `/sync`, periyodik hız (25/sn), p99 < 100 ms | **sağlandı** | sync-periodic-1: p99 11,94 ms; üst onda bir en kötüsü sync-periodic-2: 14,97 ms | 3 / 0 |
+| `/sync`, dalga hızı (625/sn), p99 < 100 ms | **sağlandı** | sync-wave-3: p99 5,03 ms; üst onda bir 6,36 ms | 3 / 4 |
+
+### Sayıyı ürün dışında ne sınırlıyor, ne sınırlamıyor
+
+- **2 vCPU'luk düğüm doymadı.** VM'in toplam işlemcisi geçmişte ortalama %19, dalgada %38–40 (p95 en çok %51); hiçbir koşuda bir
+  saniye bile %95'e ulaşmadı. Gecikme düğümün işlemcisiyle sınırlı değildir. SQL tarafı aynı ifadeler için: geçmiş ifadesi ortalama
+  0,38–0,45 ms (sıcak) ve 0,24 ms (soğuk), `/sync` ifadesi 1,2–1,5 ms ve neredeyse tamamı işlemci (istek başına ~1.900 mantıksal okuma,
+  fiziksel 0: üyelik ve konuşma tabloları ~1,5 GB'tır ve bellektedir). 500M satırın maliyeti geçmiş ifadesinde istek başına 2,7–4,9
+  fiziksel sayfa ve 0,23–0,70 ms okuma beklemesi olarak görünür; istemcinin gördüğü p50 1,2–1,4 ms'nin geri kalanı düğüm ve yoldur.
+- **Sıcak ile soğuk saf bir önbellek karşılaştırması değildir.** İki evre konuşmayı farklı seçer: sıcakta istek rastgele istemcinin
+  `/sync` listesinden rastgele bir konuşmaya gider; soğukta (`--http-distinct`) hazırlanan liste istemcileri sırayla dolaşıp her
+  birinin listesinden sıradaki konuşmayı alır. Soğuk koşular istek başına daha çok fiziksel sayfa okuduğu hâlde (4,9'a karşı 2,7–2,9)
+  SQL'de daha kısa sürdü (0,24'e karşı 0,38–0,45 ms) ve p99'u daha düşüktür. Ayrıca sıcak koşular 12.000, soğuklar 10.000 bağlantıyla
+  koştu. "Sıcak" burada soğutma yapılmamış demektir: veri:bellek ~10:1 olduğu için sıcakta da istek başına ~2,8 fiziksel sayfa okunur.
+- **Bağlantı sayısı 15.000 değil.** Üreteç tek kaynak adresinden tek uzak uca bağlanır (laboratuvarın sanal anahtarında host'un tek
+  adresi; sistem ayarı ve adres eklenmez). Bu host'ta dinamik aralığın 16.384 portunun 2.260'ı Hyper-V ve başka bileşenlere ayrılmış
+  durumdadır; 15.000 bağlantılı deneme koşusu 14.070 açık sokette 13.850 bağlanma hatası verdi. Bu yüzden bağlantılar 12.000, port
+  hataları görülünce 10.000 oldu; hızlar 15k bağlantının hızlarıdır. Bağlantılar yalnız düğümün arka plan yüküdür (boşta, ping);
+  `/sync`'in maliyeti üyelik dağılımından gelir ve üst onda birlik dilim tohumlama planındaki 467'den başlar.
+- **Port hataları üretecin tarafındadır.** WSAENOBUFS bu host'ta ara ara, her seferinde birkaç bağlanmada birlikte görülür; geçersiz
+  koşuların gecikmeleri geçerlilerle aynı aralıktadır ama kurala göre kayda girmez.
+- **Yol ve sunucu.** Üreteç ile düğüm aynı host'un sanal anahtarındadır (ağ gecikmesi alt milisaniye; gerçek bir ağ yoktur) ve
+  `http`'dir, TLS maliyeti yoktur. SQL Server 2022 / uyumluluk 160'tır, ürünün hedefi olan 2025 / 170 değil; örnek paylaşımlıdır ama
+  koşular sırasında başka işi düşüktü (yukarıda).
+
+### Kurallardan sapma ve açık noktalar
+
+- **Kararlı durum 5 ve 10 dk'dır, 20 dk değil.** `docs/load-tools.md` "Ortak kurallar" geçerlilik için kararlı durumu ≥ 20 dk sayar;
+  aynı belgenin `data` sürücüsü ise `--min-steady`'yi süreye eşitler ve örneklerinde 5 ve 10 dk kullanır. Sürücünün belgelenmiş
+  kullanımı izlendi; hangisinin bağladığına lider karar verir.
+- Soğuk adımın `OFFLINE`/`ONLINE`'ı SQL Server belgelerine göre örneğin plan önbelleğini de temizler (§1.2); başka veritabanlarının
+  arabelleğine dokunmaz. Paylaşılan örnekte bu doğrulanmadı.

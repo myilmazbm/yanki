@@ -1,0 +1,289 @@
+{
+  "tool": "yanki-cluster data",
+  "format": "yanki-e2e-data/1",
+  "criterion": "docs/m2-plan.md \u00A71.3 item 5 (docs/load-tools.md \u0022\u00A71.3 madde 5\u0022)",
+  "runId": "datahistorycold20261129142128",
+  "phase": "history-cold",
+  "verdict": "invalid",
+  "requestsPerSecond": 500,
+  "users": 12000,
+  "cache": "cold if the SQL-side step ran right before (operator\u0027s statement)",
+  "physicalReads": "SQL side: the cold-cache step\u0027s read counter before and after the run",
+  "generator": {
+    "tool": "yanki-wsload",
+    "format": "yanki-wsload-report/1",
+    "runId": "datahistorycold20261129142128",
+    "startedUtc": "2026-11-29T14:21:28.5888726Z",
+    "trafficStartUtc": "2026-11-29T14:22:29.2362477Z",
+    "steadySeconds": 300,
+    "config": {
+      "endpoints": 1,
+      "scheme": "ws",
+      "users": 12000,
+      "userOffset": 0,
+      "rampPerSecond": 200,
+      "warmupSeconds": 60,
+      "durationSeconds": 300,
+      "fanoutRate": 0,
+      "fanoutSenders": 50,
+      "chatRate": 0,
+      "httpRate": 500,
+      "httpDistinct": true,
+      "sourceAddresses": 1
+    },
+    "generator": {
+      "schedulerLagMs": {
+        "count": 150000,
+        "p50": 0.06,
+        "p99": 0.427,
+        "p999": 12.783,
+        "max": 24.802
+      },
+      "cpuPercentOfAllotted": 0.587,
+      "allottedCores": 32,
+      "logicalProcessors": 32,
+      "highResolutionTimer": true
+    },
+    "connections": {
+      "target": 12000,
+      "everWelcomed": 12000,
+      "synced": 12000,
+      "minSteady": 12000,
+      "maxSteady": 12000,
+      "avgSteady": 12000,
+      "connectFailures": 2,
+      "helloFailures": 0,
+      "authFailures": 0,
+      "evicted": 0,
+      "uncontrolledCloses": 0,
+      "serverReconnects": 0,
+      "initialSyncMs": {
+        "count": 12000,
+        "p50": 43.487,
+        "p99": 227.839,
+        "p999": 271.615,
+        "max": 381.984
+      }
+    },
+    "ports": {
+      "connects": 12201,
+      "connectFailures": 2,
+      "addressInUseRetries": 0,
+      "portExhaustionErrors": 2,
+      "peakOpenSockets": 12199,
+      "distinctLocalEndpoints": 12201,
+      "perSourceAddress": [
+        {
+          "index": 0,
+          "peakOpenSockets": 12199
+        }
+      ]
+    },
+    "streams": {},
+    "delivery": {
+      "firstArrivals": {
+        "live": 0,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "steadyFirstArrivals": {
+        "live": 0,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "duplicates": {
+        "live": 0,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "serverDuplicates": {
+        "live": 0,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "latencyByPathMs": {},
+      "idMismatches": 0,
+      "httpFillRequests": 0,
+      "httpFillErrors": 0,
+      "httpFillTruncated": 0,
+      "recoverySyncFailures": 0
+    },
+    "resyncRequired": {
+      "full": 0,
+      "scoped": 0,
+      "conversations": 0
+    },
+    "errors": {
+      "wsRateLimited": 0,
+      "httpRateLimited": 0
+    },
+    "http": {
+      "targetRate": 500,
+      "achievedRate": 500,
+      "scheduled": 150000,
+      "ok": 150000,
+      "errors": 0,
+      "historyMs": {
+        "count": 150000,
+        "p50": 1.297,
+        "p99": 4.171,
+        "p999": 18.111,
+        "max": 30.457
+      },
+      "syncMs": {
+        "count": 0,
+        "p50": null,
+        "p99": null,
+        "p999": null,
+        "max": null
+      },
+      "syncTopDecileMs": {
+        "count": 0,
+        "p50": null,
+        "p99": null,
+        "p999": null,
+        "max": null
+      },
+      "syncTopDecileMembershipsFrom": 0,
+      "statuses": {
+        "200": 180000
+      }
+    },
+    "serverQueueOverflow": "not measured by the generator; see the server dump (docs/load-tools.md)",
+    "checks": [
+      {
+        "name": "connections.minSteady",
+        "value": 12000,
+        "limit": 12000,
+        "passed": true
+      },
+      {
+        "name": "connections.synced",
+        "value": 12000,
+        "limit": 12000,
+        "passed": true
+      },
+      {
+        "name": "http.history.p99Ms",
+        "value": 4.171,
+        "limit": 50,
+        "passed": true
+      },
+      {
+        "name": "http.sync.p99Ms",
+        "value": null,
+        "limit": 100,
+        "passed": true
+      },
+      {
+        "name": "http.errors",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "recovery.syncFailures",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.live",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.liveDuringReplay",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.gapFill",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.catchUp",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.replay",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.rebroadcast",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.unknown",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "delivery.unknownPath",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "resyncRequired",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "delivery.steadyOffLiveShare",
+        "value": 0,
+        "limit": 0.0001,
+        "passed": true
+      },
+      {
+        "name": "rateLimited",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "idMismatches",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      }
+    ],
+    "invalidReasons": [
+      "port exhaustion errors: 2"
+    ],
+    "valid": false,
+    "passed": false
+  }
+}

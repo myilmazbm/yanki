@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -31,6 +33,9 @@ internal sealed class Transport
     private long _connectFailures;
     private long _portExhaustion;
     private long _addressInUseRetries;
+    private readonly ConcurrentDictionary<string, long> _failuresByError = new(StringComparer.Ordinal);
+    private readonly List<double> _failureSeconds = [];
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
 
     public Transport(IReadOnlyList<IPAddress> sources)
     {
@@ -108,6 +113,7 @@ internal sealed class Transport
             {
                 socket.Dispose();
                 Interlocked.Increment(ref _connectFailures);
+                Failed(ex.SocketErrorCode.ToString());
                 if (IsPortExhaustion(ex.SocketErrorCode))
                 {
                     Interlocked.Increment(ref _portExhaustion);
@@ -115,10 +121,11 @@ internal sealed class Transport
 
                 throw;
             }
-            catch
+            catch (Exception ex)
             {
                 socket.Dispose();
                 Interlocked.Increment(ref _connectFailures);
+                Failed(ex.GetType().Name);
                 throw;
             }
         }
@@ -153,6 +160,16 @@ internal sealed class Transport
         return addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork) ?? addresses[0];
     }
 
+    /// <summary>Which error ended a failed connect, and when (seconds since the generator started).</summary>
+    private void Failed(string error)
+    {
+        _failuresByError.AddOrUpdate(error, 1, static (_, n) => n + 1);
+        lock (_endpointsGate)
+        {
+            _failureSeconds.Add(_clock.Elapsed.TotalSeconds);
+        }
+    }
+
     private void Closed(int slot)
     {
         Interlocked.Decrement(ref _open);
@@ -185,7 +202,22 @@ internal sealed class Transport
         lock (_endpointsGate)
         {
             json.WriteNumber("distinctLocalEndpoints", _localEndpoints.Count);
+            json.WriteStartArray("connectFailureSeconds");
+            foreach (double at in _failureSeconds.Take(100))
+            {
+                json.WriteNumberValue(Math.Round(at, 1));
+            }
+
+            json.WriteEndArray();
         }
+
+        json.WriteStartObject("connectFailuresByError");
+        foreach (KeyValuePair<string, long> pair in _failuresByError.OrderBy(static p => p.Key, StringComparer.Ordinal))
+        {
+            json.WriteNumber(pair.Key, pair.Value);
+        }
+
+        json.WriteEndObject();
 
         json.WriteStartArray("perSourceAddress");
         for (int i = 0; i < _sources.Length; i++)
