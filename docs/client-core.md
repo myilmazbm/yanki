@@ -460,7 +460,11 @@ kaybı/tekrarı/sıra bozulması, kopmalar, HTTP hataları ve aynı depoda süre
 sürülür. Her adımdan sonra hiçbir su işareti tutulmayan bir `seq`'i ya da uygulanmamış bir `rev`'i
 iddia etmez; hatalar durduktan 30 sn sonra görünen her delik doldurulmuştur; durulunca depo sunucuya
 eşittir ve her kendi mesaj sunucuda tam bir kez, gönderim sırasıyla vardır. `YANKI_PROPERTY_RUNS`
-koşu sayısını değiştirir (varsayılan 100).
+koşu sayısını değiştirir (varsayılan 100). Aynı özellik `@yanki/storage-idb`'de IndexedDB
+bağdaştırıcısıyla da koşar (fake-indexeddb; her süreç aynı veritabanında kendi `IdbStorage`'ını
+açar; `@yanki/core/testing/convergence`). Koşum sanal saati depolama çağrıları bitmeden
+ilerletmez: eşzamansız bir depo yazımı bitirmeden saat saniyelerce atlasaydı gerçekte olmayan bir
+yarış sınanırdı.
 
 Klasör bulunamazsa ya da boşsa `packages/core/test/fixtures.test.ts` **başarısız olur**; boş geçiş
 yoktur. `api/fixtures/**` turbo `test` görevinin girdisidir, yani bir fixture değişince önbellekteki
