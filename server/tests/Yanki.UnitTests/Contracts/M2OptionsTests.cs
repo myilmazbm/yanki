@@ -72,6 +72,7 @@ public sealed class M2OptionsTests
         Assert.False(options.Enabled);
         Assert.Equal(ClusterOptions.DefaultMeshPort, options.MeshPort);
         Assert.Equal("yanki", options.ClusterId);
+        Assert.Equal(10_000, options.CatchUpMarginMs);
         Assert.True(new ValidateClusterOptions().Validate(null, options).Succeeded);
     }
 

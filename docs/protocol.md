@@ -663,18 +663,27 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   enkarnasyondan `NodeHello` gelirse, eski bağlantı kontrolsüz kopmuş sayılır ve kendi sınırıyla yakalama çalışır; `NodeBye`
   ile bitmiş eski bağlantı için çalışmaz.
 - **Yakalama penceresinin alt sınırı, bağlantı tetikleyicilerinde** (kontrolsüz kopma, `link_seq` boşluğu, yeniden kurulma):
-  o bağlantıda peer'den sırası bozulmadan (`link_seq` = önceki + 1) alınan son `Publish`'in `event_id`'sindeki zaman, eksi
-  pay. `event_id` bir UUIDv7'dir; onu üreten düğümün, kimliğin üretildiği andaki saatini taşır. Kaybolan çerçevelerin
-  kimlikleri de aynı düğümün saatinden olduğu için sınır iki düğüm arasındaki saat kaymasına ve çerçevelerin peer kuyruğunda
-  ne kadar beklediğine bağlı değildir. Boşlukta "son `Publish`", boşluğu açığa çıkaran çerçeve değil, ondan önceki bitişik
-  son `Publish`'tir; `NodePresence`, efemer ve denetim çerçeveleri (Heartbeat dahil) sınırı ilerletmez. Yeniden kurulmada
-  sınır, kopan bağlantının sınırıdır (kopmada hesaplanan değer). Bağlantı kurulduğundan beri o bağlantıda hiç `Publish`
-  alınmadıysa sınır, alıcının o bağlantıyı kurduğu an (alıcının kendi saati) eksi (geçerli pay + izin verilen saat
-  kayması)'dır; geçerli pay, ölçülen kayma izin verileni aşınca aşağıdaki gibi büyütülmüş paydır.
+  o bağlantıda peer'den sırası bozulmadan alınan son **filigran** eksi pay. Filigran şu ikisinin büyüğüdür: sırası bozulmadan
+  (`link_seq` = önceki + 1) alınan son `Publish`'in `event_id`'sindeki zaman ve sırası bozulmadan alınan son `Heartbeat`'in
+  `ts`'i. `event_id` bir UUIDv7'dir; onu üreten düğümün, kimliğin üretildiği andaki saatini taşır. `Heartbeat.ts`, gönderenin
+  `Heartbeat`'i `Publish` çerçeveleriyle **aynı, sıralı peer kuyruğuna** koyduğu andaki saatidir; `Heartbeat` bu kuyruğun dışından
+  (öne geçerek ya da ayrı bir yoldan) gönderilmez. Böylece o bağlantıda `Heartbeat`'ten sonra gelen her çerçeve `ts`'te ya da
+  sonrasında kuyruğa konmuştur ve kimliği en erken `ts` eksi paydır; ondan önce kuyruğa konanlar ise sıralı akışta ondan önce
+  alınmıştır. Kaybolan çerçevelerin kimlikleri de aynı düğümün saatinden olduğu için sınır iki düğüm arasındaki saat kaymasına
+  ve çerçevelerin peer kuyruğunda ne kadar beklediğine bağlı değildir; sessiz bir peer'in `Heartbeat`'leri pencerenin büyümesini
+  önler. "Sırası bozulmadan" bir `Heartbeat`, o bağlantıda kendisinden önce boşluk görülmeden alınmış olandır (`Heartbeat`
+  numara taşımaz; akış sıralıdır). Boşlukta filigran, boşluğu açığa çıkaran çerçeveden önce alınmış olanlardan hesaplanır;
+  `NodePresence`, efemer çerçeveler ve `Heartbeat` dışındaki denetim çerçeveleri (`HeartbeatAck` dahil) filigranı ilerletmez.
+  Filigran bağlantı başınadır: bir bağlantının `Heartbeat`'i başka bir bağlantının sınırını ilerletmez; önceki bağlantıda
+  kaybolanları o bağlantının kendi tetikleyicisi (kontrolsüz kopma, yeniden kurulma) kapsar. Yeniden kurulmada sınır, kopan
+  bağlantının sınırıdır (kopmada hesaplanan değer). Bağlantı kurulduğundan beri o bağlantıda sırası bozulmadan hiç `Publish` ya
+  da `Heartbeat` alınmadıysa sınır, alıcının o bağlantıyı kurduğu an (alıcının kendi saati) eksi (geçerli pay + izin verilen
+  saat kayması)'dır; geçerli pay, ölçülen kayma izin verileni aşınca aşağıdaki gibi büyütülmüş paydır.
 - **Kimlik saati tek yönlüdür**: `event_id`'ye ve `incarnation`'a dayanan sınırlar, yazan düğümün kimlik saatinin geri
   gitmediğini varsayar. Bu yüzden bir süreç ürettiği her UUIDv7'yi (mesaj kimliği, olay kimliği, enkarnasyon) tek, süreç
-  başına monoton bir kaynaktan alır: kimliğin zamanı = en büyük(son verilen zaman, şimdi). Duvar saati geri adımlarsa
-  (Windows Time büyük farkta adımlar) kimlik zamanı saat yetişene kadar ilerlemez, geri gitmez. Tek başına
+  başına monoton bir kaynaktan alır: kimliğin zamanı = en büyük(son verilen zaman, şimdi); aynı milisaniyedeki kimlikler de
+  üretim sırasıyla artar. Duvar saati geri adımlarsa (Windows Time büyük farkta adımlar) kimlik zamanı saat yetişene kadar
+  ilerlemez, geri gitmez. Sunucudaki kaynak `Yanki.Core.Ids.UuidV7` (`UuidV7.Shared`, DI'da tekil); tek başına
   `Guid.CreateVersion7()` bu kurala uymaz (monoton değildir).
 - **Yakalamanın kapsamı**: yakalama, kimlik zamanı pencereye düşen **mesajları** güncel durumlarıyla yeniden teslim eder
   (`IDeliveryReader.ReadRecentAsync`). Kaybolan çerçevedeki daha eski bir mesajın değişikliği (`MESSAGE_CHANGED`: düzenleme,
@@ -683,8 +692,10 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
 - **Pay** (`Yanki:Cluster:CatchUpMarginMs`), bir kimliğin üretilmesiyle o kimliği taşıyan olayın yayınlanması arasındaki en
   uzun süreden (kilit ve havuz beklemesi dahil yazma transaction'ı) büyük olmalıdır: kimliği daha eski olup daha sonra
   yayınlanan bir mesaj da böylece pencerede kalır (kapsam aşağıda). Aşağıdaki periyodik koşunun sınırı alıcının saatine dayandığından pay, bu süre
-  ile izin verilen saat kaymasının (`Yanki:Cluster:MaxClockSkewMs`) toplamından da büyük olmalıdır. Başlangıç doğrulaması yalnız
-  payın izin verilen kaymadan büyük olduğunu denetler; yazma süresini yapılandırmadan göremez, onu işletmen pay seçerken gözetir.
+  ile izin verilen saat kaymasının (`Yanki:Cluster:MaxClockSkewMs`) toplamından da büyük olmalıdır. Varsayılan 10.000 ms'dir. Kodun
+  bir kimliğin üretilmesiyle olayının yayınlanması arasında izin verdiği en uzun süre veritabanı komut zaman aşımı artı havuz
+  beklemesidir; başlangıçta seçenek doğrulaması payın izin verilen kaymadan büyük olduğunu, sunucu barındırması (`m2-hosting`)
+  da payı veritabanı zaman aşımlarına karşı denetler.
 - **Pencerenin üst sınırı yoktur**: okuma sona kadar gider (okuma sırasında commit edilmiş en yeni mesaja kadar).
 - **Periyodik yakalama** (`cluster_nodes`'ta canlı ama erişilemeyen peer, T3 i): her koşu, bir önceki koşunun üst sınırı eksi
   paydan başlar. Bir koşunun üst sınırı, alıcının o koşuyu tetiklediği andır (alıcının saati; okuma o andan sonra başlar ve sona
@@ -692,7 +703,8 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   ilk koşu, alıcının ona ilk kez ulaşmayı denediği an eksi paydan başlar.
 - Peer başına gönderim kuyruğu sınırlıdır: yavaş peer göndereni bekletmez; kuyruk taşarsa bağlantı düşürülür (T3 i işler). Efemer
   çerçeveler dolulukta önce düşer.
-- `Heartbeat`/`HeartbeatAck` saat kaymasını ölçer. Ölçülen kayma izin verilen kaymayı aşarsa alıcının saatine dayanan
+- `Heartbeat` (yukarıdaki filigran) ve `HeartbeatAck` saat kaymasını da ölçer. `Heartbeat.ts` kuyruğa konma anı olduğundan
+  kuyrukta bekleme gidiş-dönüş süresine girer; kayma tahmininin hatası gidiş-dönüşün yarısıyla sınırlıdır. Ölçülen kayma izin verilen kaymayı aşarsa alıcının saatine dayanan
   sınırlarda (bağlantı kuruluş anı, alıcının süreç başlangıcı, periyodik koşu) kullanılan pay ölçülen kayma kadar büyütülür ve
   olay hata olarak kaydedilir (T3 i). `event_id`'ye ve `incarnation`'a dayanan sınırlar iki düğüm arasındaki kaymadan
   etkilenmez; yazan düğümün saatinin geri adımından ise yukarıdaki monoton kimlik saati korur.

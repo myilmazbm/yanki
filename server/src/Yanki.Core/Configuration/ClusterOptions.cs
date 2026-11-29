@@ -59,7 +59,10 @@ public sealed class ClusterOptions
     /// <summary>Exact subject names (<c>CN=node1.corp.example</c>) of accepted peer certificates (K4).</summary>
     public string[] AllowedPeerSubjects { get; set; } = [];
 
-    /// <summary>Interval of the mesh <c>Heartbeat</c>, which doubles as the clock-skew probe.</summary>
+    /// <summary>
+    /// Interval of the mesh <c>Heartbeat</c>: the catch-up watermark of a quiet link (see
+    /// <see cref="CatchUpMarginMs"/>), which also doubles as the clock-skew probe.
+    /// </summary>
     [Range(250, 60_000)]
     public int HeartbeatIntervalMs { get; set; } = 2_000;
 
@@ -87,10 +90,14 @@ public sealed class ClusterOptions
 
     /// <summary>
     /// The catch-up margin (docs/protocol.md "Mesh (M2)", T3 i). A link trigger (link lost, gap in
-    /// <c>link_seq</c>, link restored) reads from the time inside the <c>event_id</c> of the last in-order
-    /// <c>Publish</c> received on that link (for a restored link: the link that dropped) minus this; with no
-    /// <c>Publish</c> on the link since it was established, from this node's time of link establishment minus
-    /// this plus <see cref="MaxClockSkewMs"/>. The first link with a peer incarnation reads from the later of
+    /// <c>link_seq</c>, link restored) reads from the link's watermark minus this; the watermark is the later
+    /// of the time inside the <c>event_id</c> of the last in-order <c>Publish</c> and the <c>ts</c> of the last
+    /// in-order <c>Heartbeat</c> received on that link (for a restored link: the link that dropped). A
+    /// <c>Heartbeat</c> is put into the same ordered peer queue as the <c>Publish</c> frames, with the sender's
+    /// time at that moment, and never sent out of band, so every frame after it was enqueued at or after that
+    /// time and a quiet peer does not make the window grow. With neither on the link since it was
+    /// established, from this node's time of link establishment minus this plus <see cref="MaxClockSkewMs"/>.
+    /// The first link with a peer incarnation reads from the later of
     /// the time inside <c>NodeHello.incarnation</c> minus this and this node's process start minus this plus
     /// <see cref="MaxClockSkewMs"/>. A periodic run (<see cref="UnreachableCatchUpIntervalMs"/>) reads from the
     /// previous run's upper bound minus this. Windows have no upper bound.
@@ -100,16 +107,19 @@ public sealed class ClusterOptions
     /// publishing its event on the writing node, that is the write transaction including lock and pool
     /// waits, so that an event whose id is older but which was published later is still covered. Periodic
     /// runs rest on this node's clock, so there it must exceed that time plus <see cref="MaxClockSkewMs"/>.
-    /// Validation can only check that it is larger than <see cref="MaxClockSkewMs"/>; the write time is the
-    /// operator's to bound. When the measured skew exceeds <see cref="MaxClockSkewMs"/>, the margin used by
+    /// The default, 10 000 ms, is above the longest such time the code allows: the database command timeout
+    /// plus the connection pool wait. <see cref="ValidateClusterOptions"/> checks that the margin is larger
+    /// than <see cref="MaxClockSkewMs"/>; the host also validates it against the database timeouts at startup
+    /// (that check belongs to the hosting package of M2 wave 1, since this assembly does not see
+    /// <c>Yanki:Database</c>). When the measured skew exceeds <see cref="MaxClockSkewMs"/>, the margin used by
     /// the bounds that rest on this node's clock grows by the measured skew and the event is logged as an
     /// error; the bounds taken from an <c>event_id</c> or an incarnation do not depend on skew between nodes.
     /// They do assume that the writing node's id clock never goes back: every UUIDv7 a process makes comes
-    /// from one monotonic source (time = max(last, now)), so a backward step of the wall clock cannot give a
-    /// lost message an id older than the last in-order <c>Publish</c>.
+    /// from one monotonic source (<see cref="Ids.UuidV7"/>, time = max(last, now)), so a backward step of the
+    /// wall clock cannot give a lost message an id older than the last in-order <c>Publish</c>.
     /// </remarks>
     [Range(100, 600_000)]
-    public int CatchUpMarginMs { get; set; } = 2_000;
+    public int CatchUpMarginMs { get; set; } = 10_000;
 
     /// <summary>
     /// Clock skew between nodes that is tolerated without enlarging the catch-up margin; added to the margin
@@ -153,8 +163,9 @@ public sealed class ValidateClusterOptions : IValidateOptions<ClusterOptions>
         DataAnnotationsValidation.Collect(options, failures);
 
         // The margin must also exceed the longest time from making an id to publishing its event (the write
-        // transaction including lock and pool waits; docs/protocol.md "Mesh (M2)"). That time is not visible
-        // in configuration, so only the part that is, the allowed skew of the periodic runs, is checked here.
+        // transaction including lock and pool waits; docs/protocol.md "Mesh (M2)"). Those bounds live in
+        // Yanki:Database, which this assembly does not see; the host checks them (M2 wave 1, hosting). Here
+        // only the part visible in this section, the allowed skew of the periodic runs, is checked.
         if (options.CatchUpMarginMs <= options.MaxClockSkewMs)
         {
             failures.Add("Yanki:Cluster:CatchUpMarginMs must be larger than Yanki:Cluster:MaxClockSkewMs.");

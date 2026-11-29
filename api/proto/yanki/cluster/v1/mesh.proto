@@ -74,8 +74,9 @@ message NodeHello {
   // down and a link's queue is discarded when it drops, so equality proves nothing about
   // events published while the link was down. A link re-established after an uncontrolled
   // drop always triggers catch-up, whatever this says. The catch-up window of a link trigger
-  // starts at the time inside Publish.event_id of the last in-order Publish received on that
-  // link, minus the margin; it has no upper bound (docs/protocol.md "Mesh (M2)").
+  // starts at the link's watermark minus the margin: the later of the time inside
+  // Publish.event_id of the last in-order Publish and Heartbeat.ts of the last in-order
+  // Heartbeat received on that link; it has no upper bound (docs/protocol.md "Mesh (M2)").
   uint64 last_link_seq = 7;
 }
 
@@ -106,9 +107,10 @@ message Publish {
   string subject = 1;
   // Event id (UUIDv7) = ServerFrame.id inside payload, for idempotent handling. Made on the
   // publishing node from its monotonic id clock (never earlier than an id it made before), so
-  // its time component is that node's clock; the receiver takes the
-  // catch-up lower bound of a link trigger from the event_id of the last in-order Publish
-  // (minus the margin), which makes the bound independent of clock skew and queue delay.
+  // its time component is that node's clock; the receiver's watermark for the catch-up lower
+  // bound of a link trigger is the later of the event_id time of the last in-order Publish and
+  // the ts of the last in-order Heartbeat (the bound is the watermark minus the margin), which
+  // makes the bound independent of clock skew and queue delay.
   string event_id = 2;
   // The exact UTF-8 proto3-JSON text of the yanki.v1.ServerFrame every recipient receives,
   // encoded once by the originating node and written to client sockets unchanged.
@@ -134,9 +136,16 @@ message Publish {
   string sender_user_id = 11;
 }
 
-// Sent every heartbeat interval in both directions; doubles as the clock-skew probe.
+// Sent every heartbeat interval in both directions. It is a watermark for the catch-up lower
+// bound and doubles as the clock-skew probe. A Heartbeat is put into the same ordered per-peer
+// queue as the Publish frames and never sent out of band (never ahead of queued frames, never
+// on another path), so every frame received after it on that link was enqueued at or after ts.
+// A Heartbeat received on a link with no gap seen before it is in order and moves the link's
+// watermark to max(watermark, ts); the lower bound of a link trigger is the watermark minus
+// the margin (docs/protocol.md "Mesh (M2)"). It carries link_seq 0 and consumes no number.
 message Heartbeat {
-  // Sender wall clock, Unix milliseconds, at send.
+  // Sender wall clock, Unix milliseconds, when the Heartbeat was put into the peer queue (queue
+  // wait therefore counts in the round trip of the skew probe).
   int64 ts = 1;
 }
 
