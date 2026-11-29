@@ -1,4 +1,4 @@
-// yanki-chat-probe: the real @yanki/core chat client against real nodes (docs/load-tools.md,
+// yanki-chat-probe: the real @yanki/core chat client against real nodes (docs/client-core.md,
 // "chat-probe"). Lab tool of m2-e2e, not a product.
 import { writeFileSync } from 'node:fs';
 import { createChatApi } from '@yanki/core';
@@ -109,6 +109,7 @@ interface UserReport {
   firstNode: number;
   welcomes: number;
   reconnects: number;
+  rateLimited: number;
   engineErrors: number;
   outboxLeft: number;
   droppedByFault: number;
@@ -331,6 +332,7 @@ async function run(settings: ProbeSettings): Promise<number> {
         firstNode: user.options.firstNode,
         welcomes: user.welcomes.length,
         reconnects: user.reconnects,
+        rateLimited: user.rateLimited,
         engineErrors: user.engineErrors,
         outboxLeft: user.client.outbox.list().length,
         droppedByFault: user.droppedByFault,

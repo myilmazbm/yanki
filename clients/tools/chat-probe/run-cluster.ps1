@@ -3,7 +3,7 @@
     Brings up a small local cluster, runs yanki-chat-probe against it and tears the cluster down.
 
 .DESCRIPTION
-    The correctness smoke of the real client against the real server (docs/load-tools.md, "chat-probe").
+    The correctness smoke of the real client against the real server (docs/client-core.md, real engine and real server).
     A fresh run secret is generated for this run only; it lives in this process's environment and in the
     children's, and is never printed or written. SQL is the cluster's default LocalDB instance unless
     YANKILOAD_CONNECTION names another one (yanki-cluster's rule). The cluster is removed in every case.

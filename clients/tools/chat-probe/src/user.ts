@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { platform } from 'node:os';
-import { createChatClient, MemoryStorage } from '@yanki/core';
+import { createChatClient, defaultWebSocketFactory, MemoryStorage } from '@yanki/core';
 import type {
   ChatClient,
   HttpFetch,
@@ -10,6 +10,8 @@ import type {
   Storage,
   StoredConversation,
   StoredMessage,
+  WebSocketFactory,
+  WebSocketLike,
   WriteBatch,
 } from '@yanki/core';
 import type { Cluster } from './cluster.js';
@@ -90,6 +92,59 @@ class LossyStorage implements Storage {
   }
 }
 
+/**
+ * The global WebSocket, with every received text frame shown to `onText` first: the client keeps
+ * a request's error to itself, and the probe counts the server's `RATE_LIMITED` answers.
+ */
+function observingFactory(onText: (text: string) => void): WebSocketFactory {
+  return (url, protocols) => {
+    const socket = defaultWebSocketFactory(url, protocols);
+    let handler: WebSocketLike['onmessage'] = null;
+    return {
+      get readyState() {
+        return socket.readyState;
+      },
+      send: (data) => {
+        socket.send(data);
+      },
+      close: (code, reason) => {
+        socket.close(code, reason);
+      },
+      get onopen() {
+        return socket.onopen;
+      },
+      set onopen(next) {
+        socket.onopen = next;
+      },
+      get onclose() {
+        return socket.onclose;
+      },
+      set onclose(next) {
+        socket.onclose = next;
+      },
+      get onerror() {
+        return socket.onerror;
+      },
+      set onerror(next) {
+        socket.onerror = next;
+      },
+      get onmessage() {
+        return handler;
+      },
+      set onmessage(next) {
+        handler = next;
+        socket.onmessage =
+          next === null
+            ? null
+            : (event) => {
+                if (typeof event.data === 'string') onText(event.data);
+                next(event);
+              };
+      },
+    };
+  };
+}
+
 /** Core warnings and errors go to stderr, message only: their fields may hold addresses. */
 function stderrLogger(role: string): Logger {
   const line = (level: string, message: string): void => {
@@ -126,6 +181,7 @@ export class ProbeUser {
   readonly welcomes: WelcomeMark[] = [];
   readonly replayCompletes: number[] = [];
   reconnects = 0;
+  rateLimited = 0;
   engineErrors = 0;
   private readonly lossy: LossyStorage | undefined;
 
@@ -169,6 +225,9 @@ export class ProbeUser {
       },
       storage: this.lossy ?? reference,
       random,
+      webSocketFactory: observingFactory((text) => {
+        if (text.includes('RATE_LIMITED"')) this.rateLimited++;
+      }),
       logger: stderrLogger(options.role),
     });
     holder.client = client;
