@@ -1,0 +1,227 @@
+using System.Diagnostics;
+using System.Globalization;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Xunit.Abstractions;
+using Yanki.Core.Configuration;
+using Yanki.Core.Data;
+using Yanki.Core.Hosting;
+using Yanki.Core.Sessions;
+using Yanki.IntegrationTests.Data;
+using Yanki.Protocol.V1;
+using Yanki.Realtime.Configuration;
+using Yanki.Realtime.Contracts;
+using Yanki.Realtime.Diagnostics;
+using Yanki.Realtime.Hub.Inbound;
+using Yanki.Testing.Realtime;
+
+namespace Yanki.IntegrationTests.Realtime.Inbound;
+
+/// <summary>
+/// The reconnect wave of plan T8 in process: N connections resume at once against one LocalDB, through the
+/// real inbound pipeline (Hello limit, plan read, page read, flow control, per-node read limit). Measures
+/// the SQL round trips per reconnect from Welcome to <c>ReplayComplete</c> (the T8 budget is three, Hello
+/// authentication included), the wave's duration and per-connection latency, and the most SQL connections
+/// the replay held at once (the input for m2-hosting's pool size).
+/// </summary>
+/// <remarks>
+/// Knobs: <c>YANKI_WAVE_CONNECTIONS</c> (default 500), <c>YANKI_WAVE_READS</c> (replay read limit, default
+/// the option's 32), <c>YANKI_WAVE_POOL</c> (SQL pool size, default 100). Each reconnect resumes 20
+/// conversations 10 messages behind (200 replay frames). The client side reads instantly and delivery is a
+/// pass-through gate, so the numbers are the server's SQL and pipeline cost only; the Hello authentication
+/// is not simulated (one more round trip on a session cache miss). CI asserts the round-trip budget only.
+/// </remarks>
+public sealed class ReconnectWaveTests(ITestOutputHelper output)
+{
+    private const int ConversationsPerUser = 20;
+    private const int MembersPerConversation = 50;
+    private const int MessagesPerConversation = 50;
+    private const int Missed = 10;
+
+    [RequiresSqlServerFact]
+    public async Task AReconnectWaveReplaysEveryConnectionWithinTheRoundTripBudget()
+    {
+        int connections = Knob("YANKI_WAVE_CONNECTIONS", 500);
+        int maxReads = Knob("YANKI_WAVE_READS", new RealtimeOptions().ReplayMaxConcurrentReads);
+        int pool = Knob("YANKI_WAVE_POOL", 100);
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+
+        await using WaveDatabase database = await WaveDatabase.CreateAsync(pool, cts.Token);
+        Guid[] users = [.. Enumerable.Range(0, connections + 1).Select(_ => Guid.CreateVersion7())];
+        int conversationCount = Math.Max(ConversationsPerUser, users.Length * ConversationsPerUser / MembersPerConversation);
+        Guid[] conversations = [.. Enumerable.Range(0, conversationCount).Select(_ => Guid.CreateVersion7())];
+        var memberships = new Dictionary<Guid, Guid[]>();
+        var rows = new List<(Guid, Guid)>();
+        for (int u = 0; u < users.Length; u++)
+        {
+            Guid[] mine = [.. Enumerable.Range(0, ConversationsPerUser).Select(j => conversations[((u * ConversationsPerUser) + j) % conversationCount])];
+            memberships[users[u]] = mine;
+            rows.AddRange(mine.Select(c => (c, users[u])));
+        }
+
+        var seedClock = Stopwatch.StartNew();
+        await database.SeedAsync(conversations, rows, MessagesPerConversation, cts.Token);
+        output.WriteLine($"seeded {conversationCount} conversations, {rows.Count} memberships, {conversationCount * MessagesPerConversation} messages in {seedClock.Elapsed.TotalSeconds:F1} s");
+
+        var reader = new WaveReplayReader(database);
+        await using ServiceProvider services = BuildServices(reader, maxReads);
+        var handler = services.GetRequiredService<IInboundFrameHandler>();
+
+        // Warm-up: plans, pool and JIT, outside the measurement.
+        WaveConnection warm = await ConnectAsync(handler, users[^1], memberships[users[^1]]);
+        await warm.Completed.WaitAsync(cts.Token);
+        long warmTrips = reader.RoundTrips;
+
+        var wave = Stopwatch.StartNew();
+        WaveConnection[] clients = await Task.WhenAll(users.Take(connections).Select(u => Task.Run(() => ConnectAsync(handler, u, memberships[u]))));
+        await Task.WhenAll(clients.Select(c => c.Completed)).WaitAsync(cts.Token);
+        wave.Stop();
+
+        double[] latencies = [.. clients.Select(c => c.LatencyMs).Order()];
+        long trips = reader.RoundTrips - warmTrips;
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"wave: {connections} reconnects, read limit {maxReads}, pool {pool}: {wave.Elapsed.TotalMilliseconds:F0} ms total, " +
+            $"Welcome→ReplayComplete p50 {Percentile(latencies, 0.50):F0} ms, p99 {Percentile(latencies, 0.99):F0} ms, max {latencies[^1]:F0} ms; " +
+            $"{(double)trips / connections:F2} replay round trips per reconnect; peak {reader.PeakOpenConnections} SQL connections; " +
+            $"{clients.Sum(c => c.ReplayFrames)} replay frames; {reader.Failures} failed reads; {clients.Sum(c => c.Resyncs)} resyncs"));
+
+        Assert.All(clients, c => Assert.Equal(ConversationsPerUser * Missed, c.ReplayFrames));
+        Assert.Equal(0, clients.Sum(c => c.Resyncs));
+        Assert.Equal(0, reader.Failures);
+        Assert.Equal(2L * connections, trips);
+        Assert.True(reader.PeakOpenConnections <= maxReads);
+    }
+
+    private static Task<WaveConnection> ConnectAsync(IInboundFrameHandler handler, Guid user, Guid[] conversations)
+    {
+        var hello = new Hello { ProtoVersion = 1 };
+        foreach (Guid c in conversations)
+        {
+            hello.Since[c.ToString("D")] = MessagesPerConversation - Missed;
+        }
+
+        return ConnectAsync(handler, user, hello);
+    }
+
+    private static async Task<WaveConnection> ConnectAsync(IInboundFrameHandler handler, Guid user, Hello hello)
+    {
+        var connection = new WaveConnection(user);
+        using (await handler.EnterHandshakeAsync(CancellationToken.None))
+        {
+            connection.Started = Stopwatch.GetTimestamp();
+            await handler.OnAuthenticatedAsync(connection, hello, CancellationToken.None);
+        }
+
+        return connection;
+    }
+
+    private static ServiceProvider BuildServices(IDeliveryReader reader, int maxReads)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
+        services.AddMetrics();
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<INodeInfo>(new TestNodeInfo());
+        services.AddOptions<RealtimeOptions>().Configure(o => o.ReplayMaxConcurrentReads = maxReads);
+        services.AddOptions<ChatOptions>();
+        services.AddSingleton<RealtimeMetrics>();
+        services.AddSingleton<InboundMetrics>();
+        services.AddSingleton(reader);
+        services.AddSingleton<IHubDelivery, PassThroughDelivery>();
+        services.AddSingleton<IInboundFrameHandler, InboundFrameHandler>();
+        return services.BuildServiceProvider();
+    }
+
+    private static int Knob(string name, int fallback) =>
+        int.TryParse(Environment.GetEnvironmentVariable(name), NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value > 0
+            ? value
+            : fallback;
+
+    private static double Percentile(double[] sorted, double p) => sorted[Math.Min(sorted.Length - 1, (int)Math.Ceiling(p * sorted.Length) - 1)];
+
+    /// <summary>A client that reads every frame at once and records when its replay completed.</summary>
+    private sealed class WaveConnection(Guid userId) : IRealtimeConnection
+    {
+        private readonly TaskCompletionSource _completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _replayFrames;
+        private int _resyncs;
+
+        public Guid ConnectionId { get; } = Guid.CreateVersion7();
+
+        public SessionPrincipal? Principal { get; } = new(Guid.CreateVersion7(), userId, "corp.example", null, "wave", false);
+
+        public Guid? UserId => userId;
+
+        public string DeviceId => string.Empty;
+
+        public string Platform => string.Empty;
+
+        public DateTimeOffset ConnectedAt => DateTimeOffset.UtcNow;
+
+        public bool IsClosing => false;
+
+        public int QueuedFrames => 0;
+
+        public long Started { get; set; }
+
+        public double LatencyMs { get; private set; }
+
+        public int ReplayFrames => Volatile.Read(ref _replayFrames);
+
+        public int Resyncs => Volatile.Read(ref _resyncs);
+
+        public Task Completed => _completed.Task;
+
+        public bool Enqueue(ServerFrame frame, bool ephemeral = false)
+        {
+            switch (frame.BodyCase)
+            {
+                case ServerFrame.BodyOneofCase.MessageAppended or ServerFrame.BodyOneofCase.MessageChanged:
+                    Interlocked.Increment(ref _replayFrames);
+                    break;
+                case ServerFrame.BodyOneofCase.ResyncRequired:
+                    Interlocked.Increment(ref _resyncs);
+                    break;
+                case ServerFrame.BodyOneofCase.ReplayComplete:
+                    LatencyMs = Stopwatch.GetElapsedTime(Started).TotalMilliseconds;
+                    _completed.TrySetResult();
+                    break;
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>Delivery with nothing live: the gate passes replay frames straight to the connection.</summary>
+    private sealed class PassThroughDelivery : IHubDelivery
+    {
+        public IReplayGate? ActivateLive(IRealtimeConnection connection, IReadOnlyCollection<Guid> gatedConversationIds) =>
+            gatedConversationIds.Count == 0 ? null : new OpenGate(connection);
+
+        public void SetFocus(IRealtimeConnection connection, IReadOnlyCollection<Guid> conversationIds)
+        {
+        }
+
+        public bool IsFocused(IRealtimeConnection connection, Guid conversationId) => false;
+
+        public void PublishTyping(IRealtimeConnection connection, Guid conversationId)
+        {
+        }
+
+        private sealed class OpenGate(IRealtimeConnection connection) : IReplayGate
+        {
+            public ValueTask<bool> WaitForRoomAsync(CancellationToken cancellationToken) => ValueTask.FromResult(true);
+
+            public bool TryEnqueueReplay(Guid conversationId, ServerFrame frame) => connection.Enqueue(frame);
+
+            public bool Complete(Guid conversationId, long? throughSeq, long? throughRev) => true;
+
+            public void Abandon(Guid conversationId) =>
+                connection.Enqueue(Yanki.Realtime.Protocol.ServerFrames.ResyncRequired(false, [conversationId.ToString("D")]));
+
+            public void Dispose()
+            {
+            }
+        }
+    }
+}

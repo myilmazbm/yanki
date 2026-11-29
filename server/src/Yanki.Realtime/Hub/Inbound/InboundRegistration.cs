@@ -12,9 +12,10 @@ namespace Yanki.Realtime.Hub.Inbound;
 /// </summary>
 /// <remarks>
 /// Register every frozen contract with <c>TryAdd*</c>: a test or another module that registered it
-/// earlier (the realtime test host's <c>configureServices</c> runs first) must win. Hosted services use
-/// <c>Yanki.Core.Hosting.RoleGatedHostedServiceExtensions.AddHostedServiceForRole</c> with
-/// <c>NodeRole.Api</c>.
+/// earlier (the realtime test host's <c>configureServices</c> runs first) must win. The pipeline has no
+/// hosted service. It resolves the contracts of other packages (<c>IHubDelivery</c>, <c>IChatCommands</c>,
+/// <c>IAuthz</c>, <c>IPresenceDirectory</c>, <c>IDeliveryReader</c>) on first use, see
+/// <see cref="InboundServices"/>. <see cref="IReplayPausePoints"/> is a test hook and is never registered here.
 /// </remarks>
 internal static class InboundRegistration
 {
@@ -23,6 +24,8 @@ internal static class InboundRegistration
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
+        services.AddMetrics();
+        services.TryAddSingleton<InboundMetrics>();
         services.TryAddSingleton<IInboundFrameHandler, InboundFrameHandler>();
         return services;
     }

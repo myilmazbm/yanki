@@ -1,0 +1,175 @@
+using Yanki.Core.Configuration;
+using Yanki.Realtime.Configuration;
+using Yanki.Realtime.Contracts;
+using Yanki.Realtime.Hub.Inbound;
+using Yanki.Testing.Realtime;
+
+namespace Yanki.ContractTests.Flows.Runner;
+
+/// <summary>
+/// The ids a seeded flow refers to (docs/protocol.md "Tohum": "Kimlikleri koşucu seçer"): users and
+/// conversations by logical name, seeded messages by (conversation, seq), and one session token per actor.
+/// </summary>
+internal sealed class FlowWorld
+{
+    public Dictionary<string, Guid> Users { get; } = new(StringComparer.Ordinal);
+
+    public Dictionary<string, Guid> Conversations { get; } = new(StringComparer.Ordinal);
+
+    public Dictionary<(string Conversation, long Seq), Guid> Messages { get; } = [];
+
+    /// <summary>Actor → session token (each actor its own session).</summary>
+    public Dictionary<string, string> Tokens { get; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>
+/// What the flow runner needs from a server under test. One host runs one flow: the limits of the flow
+/// are applied when the host is built (<see cref="FlowLimits"/>).
+/// </summary>
+internal interface IFlowHost : IAsyncDisposable
+{
+    /// <summary>The pause points the replay of this host consults (registered as <see cref="IReplayPausePoints"/>).</summary>
+    FlowReplayPauses Pauses { get; }
+
+    /// <summary>Applies the seed and issues a session per actor.</summary>
+    Task<FlowWorld> PrepareAsync(FlowFixture fixture, CancellationToken cancellationToken);
+
+    /// <summary>Opens a WebSocket to the realtime endpoint.</summary>
+    Task<RealtimeTestClient> ConnectAsync(CancellationToken cancellationToken);
+
+    /// <summary>An HTTP client for the same server.</summary>
+    HttpClient CreateHttpClient();
+
+    /// <summary>The <c>drain</c> server action.</summary>
+    Task DrainAsync(CancellationToken cancellationToken);
+
+    /// <summary>The <c>revoke-session</c> server action for the connection that received <c>Welcome.sessionId = connectionId</c>.</summary>
+    Task RevokeSessionAsync(Guid connectionId, CancellationToken cancellationToken);
+}
+
+/// <summary>Maps the fixture knobs (<see cref="FlowFixture.LimitKeys"/>) onto the options.</summary>
+internal static class FlowLimits
+{
+    /// <summary>
+    /// The realtime knobs. <c>userSendPerSecond</c> is raised to the option's lower bound (0.01/s): the
+    /// flows use a tiny rate only to mean "no refill during the flow", which 0.01/s gives as well.
+    /// </summary>
+    public static void Apply(IReadOnlyDictionary<string, double> limits, RealtimeOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(limits);
+        ArgumentNullException.ThrowIfNull(options);
+        foreach ((string key, double value) in limits)
+        {
+            switch (key)
+            {
+                case "userSendBurst":
+                    options.UserSendBurst = (int)value;
+                    break;
+                case "userSendPerSecond":
+                    options.UserSendPerSecond = Math.Max(0.01, value);
+                    break;
+                case "replayLiveBufferCapacity":
+                    options.ReplayLiveBufferCapacity = (int)value;
+                    break;
+                case "maxFocus":
+                    options.MaxFocus = (int)value;
+                    break;
+                case "maxPresenceSubscriptions":
+                    options.MaxPresenceSubscriptions = (int)value;
+                    break;
+            }
+        }
+    }
+
+    /// <summary>The chat knobs.</summary>
+    public static void Apply(IReadOnlyDictionary<string, double> limits, ChatOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(limits);
+        ArgumentNullException.ThrowIfNull(options);
+        foreach ((string key, double value) in limits)
+        {
+            switch (key)
+            {
+                case "maxBodyLength":
+                    options.MaxBodyLength = (int)value;
+                    break;
+                case "maxGroupMembers":
+                    options.MaxGroupMembers = (int)value;
+                    break;
+            }
+        }
+    }
+}
+
+/// <summary>
+/// The <c>pause-replay</c>, <c>pause-replay-after-bound</c> and <c>resume-replay</c> server actions: armed
+/// per user for that user's next Hello, released by <c>resume-replay</c>.
+/// </summary>
+internal sealed class FlowReplayPauses : IReplayPausePoints
+{
+    private readonly Lock _gate = new();
+    private readonly Dictionary<Guid, Pause> _armed = [];
+    private readonly Dictionary<Guid, Pause> _running = [];
+
+    public void Arm(Guid userId, bool afterBound)
+    {
+        lock (_gate)
+        {
+            _armed[userId] = new Pause(afterBound);
+        }
+    }
+
+    public void Resume(Guid userId)
+    {
+        lock (_gate)
+        {
+            if (_armed.Remove(userId, out Pause? armed))
+            {
+                armed.Release();
+            }
+
+            if (_running.Remove(userId, out Pause? running))
+            {
+                running.Release();
+            }
+        }
+    }
+
+    public IReplayPause? OnReplayStarting(IRealtimeConnection connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        lock (_gate)
+        {
+            if (connection.UserId is not { } user || !_armed.Remove(user, out Pause? pause))
+            {
+                return null;
+            }
+
+            _running[user] = pause;
+            return pause;
+        }
+    }
+
+    private sealed class Pause(bool afterBound) : IReplayPause
+    {
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Release() => _released.TrySetResult();
+
+        public async ValueTask BeforeFirstReadAsync(CancellationToken cancellationToken)
+        {
+            if (!afterBound)
+            {
+                await _released.Task.WaitAsync(cancellationToken);
+            }
+        }
+
+        public async ValueTask AfterFirstBoundsAsync(CancellationToken cancellationToken)
+        {
+            if (afterBound)
+            {
+                await _released.Task.WaitAsync(cancellationToken);
+            }
+        }
+    }
+}

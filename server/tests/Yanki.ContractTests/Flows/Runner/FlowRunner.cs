@@ -1,0 +1,306 @@
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using Yanki.Protocol.V1;
+using Yanki.Realtime.Protocol;
+using Yanki.Testing.Realtime;
+
+namespace Yanki.ContractTests.Flows.Runner;
+
+/// <summary>
+/// The server runner of the golden flows (docs/protocol.md "Koşucular"): applies the seed, sets the limits,
+/// runs the steps in order against an <see cref="IFlowHost"/> and closes the open connections at the end.
+/// The same runner drives the realtime-only host here (v1 flows) and the SQL-backed composition root of
+/// m2-integration (<see cref="ServerFlowHost"/>, M2 flows).
+/// </summary>
+internal sealed class FlowRunner
+{
+    private readonly FlowFixture _fixture;
+    private readonly IFlowHost _host;
+    private readonly Dictionary<string, Actor> _actors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _bindings = new(StringComparer.Ordinal);
+    private FlowWorld _world = new();
+
+    private FlowRunner(FlowFixture fixture, IFlowHost host)
+    {
+        _fixture = fixture;
+        _host = host;
+    }
+
+    /// <summary>Runs <paramref name="fixture"/> on a host built for it by <paramref name="createHost"/>.</summary>
+    public static async Task RunAsync(FlowFixture fixture, Func<FlowFixture, Task<IFlowHost>> createHost, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(fixture);
+        ArgumentNullException.ThrowIfNull(createHost);
+        await using IFlowHost host = await createHost(fixture);
+        var runner = new FlowRunner(fixture, host);
+        try
+        {
+            runner._world = await host.PrepareAsync(fixture, cancellationToken);
+            int index = 0;
+            foreach (FlowStep step in fixture.Steps)
+            {
+                try
+                {
+                    await runner.RunStepAsync(step, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not FlowFailedException)
+                {
+                    throw new FlowFailedException($"{fixture.Name}: steps[{index}] ({step.Dir} {step.Actor ?? step.Action}): {ex.Message}", ex);
+                }
+
+                index++;
+            }
+        }
+        finally
+        {
+            await runner.CloseAllAsync();
+        }
+    }
+
+    private async Task RunStepAsync(FlowStep step, CancellationToken cancellationToken)
+    {
+        switch (step.Dir)
+        {
+            case "c2s":
+                Actor sender = await OpenAsync(step.Actor!, cancellationToken);
+                JsonElement json = FlowMatcher.Resolve(step.Json!.Value, _world, _bindings);
+                await sender.Client!.SendTextAsync(json.GetRawText(), cancellationToken);
+                break;
+
+            case "s2c":
+                await ExpectAsync(step, cancellationToken);
+                break;
+
+            case "barrier":
+                Actor actor = Require(step.Actor!);
+                long ts = Random.Shared.NextInt64(1, long.MaxValue);
+                await actor.Client!.SendTextAsync("{\"ping\":{\"ts\":\"" + ts.ToString(CultureInfo.InvariantCulture) + "\"}}", cancellationToken);
+                ServerFrame pong = await NextFrameAsync(actor, cancellationToken);
+                Assert.True(
+                    pong.BodyCase == ServerFrame.BodyOneofCase.Pong && pong.Pong.Ts == ts,
+                    $"barrier: expected the Pong of the barrier but got {FrameCodec.ToJson(pong)}");
+                break;
+
+            case "drop":
+                Actor dropped = Require(step.Actor!);
+                dropped.Client!.Socket.Abort();
+                await dropped.Client.DisposeAsync();
+                dropped.Client = null;
+                break;
+
+            case "http":
+                await HttpAsync(step, cancellationToken);
+                break;
+
+            case "server-action":
+                await ServerActionAsync(step, cancellationToken);
+                break;
+
+            default:
+                throw new InvalidOperationException($"Unknown step direction '{step.Dir}'.");
+        }
+    }
+
+    private async Task ExpectAsync(FlowStep step, CancellationToken cancellationToken)
+    {
+        Actor actor = Require(step.Actor!);
+        JsonElement raw = step.Raw;
+        if (raw.TryGetProperty("close", out JsonElement close))
+        {
+            ServerMessage message = await actor.Client!.ReceiveAsync(cancellationToken);
+            Assert.True(message.IsClose, $"expected a close but received {(message.Frame is null ? "nothing" : FrameCodec.ToJson(message.Frame))}");
+            Assert.Equal(close.GetProperty("code").GetInt32(), (int)message.CloseStatus!.Value);
+            await actor.Client.DisposeAsync();
+            actor.Client = null;
+            return;
+        }
+
+        if (raw.TryGetProperty("json", out JsonElement single))
+        {
+            await MatchNextAsync(actor, FlowMatcher.Resolve(single, _world, _bindings), cancellationToken);
+            return;
+        }
+
+        if (raw.TryGetProperty("unordered", out JsonElement unordered))
+        {
+            List<JsonElement> expected = [.. unordered.EnumerateArray().Select(e => FlowMatcher.Resolve(e, _world, _bindings))];
+            var actual = new List<JsonElement>(expected.Count);
+            for (int i = 0; i < expected.Count; i++)
+            {
+                actual.Add(ToJson(await NextFrameAsync(actor, cancellationToken)));
+            }
+
+            Assert.True(FlowMatcher.TryMatchUnordered(expected, actual, _bindings, out string failure), failure);
+            return;
+        }
+
+        JsonElement messages = raw.GetProperty("messages");
+        foreach (JsonElement expectation in MessageExpectations(messages))
+        {
+            await MatchNextAsync(actor, expectation, cancellationToken);
+        }
+    }
+
+    /// <summary>The frames of a <c>messages</c> step: the seeded messages fromSeq..toSeq, seq ascending.</summary>
+    private IEnumerable<JsonElement> MessageExpectations(JsonElement messages)
+    {
+        string conversation = messages.GetProperty("conversation").GetString()!;
+        FlowSeedConversation seed = _fixture.Seed.Conversations.Single(c => c.Name == conversation);
+        string kind = messages.TryGetProperty("event", out JsonElement e) ? e.GetString()! : "messageAppended";
+        string? path = messages.TryGetProperty("path", out JsonElement p) ? p.GetString() : null;
+        List<string> senders = [.. seed.Messages.SelectMany(batch => Enumerable.Repeat(batch.Sender, batch.Count))];
+        for (long seq = messages.GetProperty("fromSeq").GetInt64(); seq <= messages.GetProperty("toSeq").GetInt64(); seq++)
+        {
+            string seqText = seq.ToString(CultureInfo.InvariantCulture);
+            var message = new Dictionary<string, object?>
+            {
+                ["id"] = _world.Messages[(conversation, seq)].ToString("D"),
+                ["conversationId"] = _world.Conversations[conversation].ToString("D"),
+                ["seq"] = seqText,
+                ["senderId"] = _world.Users[senders[(int)seq - 1]].ToString("D"),
+                ["body"] = seed.Deleted.Contains(seq) ? FlowMatcher.Absent : $"seed {seqText}",
+            };
+            var body = new Dictionary<string, object?> { ["message"] = message };
+            if (path is not null)
+            {
+                body["path"] = path;
+            }
+
+            yield return JsonSerializer.SerializeToElement(new Dictionary<string, object?> { ["id"] = FlowMatcher.Present, [kind] = body });
+        }
+    }
+
+    private async Task MatchNextAsync(Actor actor, JsonElement expected, CancellationToken cancellationToken)
+    {
+        JsonElement actual = ToJson(await NextFrameAsync(actor, cancellationToken));
+        Assert.True(FlowMatcher.TryMatch(expected, actual, _bindings, out string failure), $"{failure}; frame: {actual.GetRawText()}");
+    }
+
+    private async Task HttpAsync(FlowStep step, CancellationToken cancellationToken)
+    {
+        JsonElement request = step.Raw.GetProperty("request");
+        JsonElement response = step.Raw.GetProperty("response");
+        using HttpClient client = _host.CreateHttpClient();
+        string path = FlowMatcher.ResolveString(request.GetProperty("path").GetString()!, _world, _bindings);
+        using var message = new HttpRequestMessage(new HttpMethod(request.GetProperty("method").GetString()!), new Uri(path, UriKind.Relative));
+        message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _world.Tokens[step.Actor!]);
+        if (request.TryGetProperty("json", out JsonElement body))
+        {
+            message.Content = new StringContent(FlowMatcher.Resolve(body, _world, _bindings).GetRawText(), Encoding.UTF8, "application/json");
+        }
+
+        using HttpResponseMessage reply = await client.SendAsync(message, cancellationToken);
+        string text = await reply.Content.ReadAsStringAsync(cancellationToken);
+        Assert.True(response.GetProperty("status").GetInt32() == (int)reply.StatusCode, $"expected HTTP {response.GetProperty("status").GetInt32()} but got {(int)reply.StatusCode}: {text}");
+
+        if (response.TryGetProperty("json", out JsonElement expectedJson))
+        {
+            using JsonDocument actual = JsonDocument.Parse(text);
+            Assert.True(FlowMatcher.TryMatch(FlowMatcher.Resolve(expectedJson, _world, _bindings), actual.RootElement, _bindings, out string failure), $"{failure}; body: {text}");
+        }
+
+        if (response.TryGetProperty("headers", out JsonElement headers))
+        {
+            var actualHeaders = reply.Headers.Concat(reply.Content.Headers)
+                .ToDictionary(h => h.Key.ToLowerInvariant(), h => string.Join(", ", h.Value), StringComparer.Ordinal);
+            JsonElement actual = JsonSerializer.SerializeToElement(actualHeaders);
+            Assert.True(FlowMatcher.TryMatch(FlowMatcher.Resolve(headers, _world, _bindings), actual, _bindings, out string failure), failure);
+        }
+    }
+
+    private async Task ServerActionAsync(FlowStep step, CancellationToken cancellationToken)
+    {
+        switch (step.Action)
+        {
+            case "drain":
+                await _host.DrainAsync(cancellationToken);
+                break;
+            case "revoke-session":
+                Actor actor = Require(step.Actor!);
+                await _host.RevokeSessionAsync(actor.ConnectionId ?? throw new InvalidOperationException("The actor has no Welcome yet."), cancellationToken);
+                break;
+            case "pause-replay":
+                _host.Pauses.Arm(UserOf(step.Actor!), afterBound: false);
+                break;
+            case "pause-replay-after-bound":
+                _host.Pauses.Arm(UserOf(step.Actor!), afterBound: true);
+                break;
+            case "resume-replay":
+                _host.Pauses.Resume(UserOf(step.Actor!));
+                break;
+            default:
+                throw new InvalidOperationException($"Unknown server action '{step.Action}'.");
+        }
+    }
+
+    private Guid UserOf(string actor) => _world.Users[_fixture.Actors[actor] ?? actor];
+
+    private async Task<Actor> OpenAsync(string name, CancellationToken cancellationToken)
+    {
+        if (!_actors.TryGetValue(name, out Actor? actor))
+        {
+            _actors[name] = actor = new Actor();
+        }
+
+        actor.Client ??= await _host.ConnectAsync(cancellationToken);
+        return actor;
+    }
+
+    private Actor Require(string name) =>
+        _actors.TryGetValue(name, out Actor? actor) && actor.Client is not null
+            ? actor
+            : throw new InvalidOperationException($"Actor '{name}' has no open connection.");
+
+    private static async Task<ServerFrame> NextFrameAsync(Actor actor, CancellationToken cancellationToken)
+    {
+        ServerMessage message = await actor.Client!.ReceiveAsync(cancellationToken);
+        ServerFrame frame = message.Frame ?? throw new InvalidOperationException(
+            $"expected a frame but the server closed with {(int?)message.CloseStatus} ({message.CloseDescription})");
+        if (frame.BodyCase == ServerFrame.BodyOneofCase.Welcome && Guid.TryParse(frame.Welcome.SessionId, out Guid connectionId))
+        {
+            actor.ConnectionId = connectionId;
+        }
+
+        return frame;
+    }
+
+    private static JsonElement ToJson(ServerFrame frame)
+    {
+        using JsonDocument document = JsonDocument.Parse(FrameCodec.ToJson(frame));
+        return document.RootElement.Clone();
+    }
+
+    private async Task CloseAllAsync()
+    {
+        foreach (Actor actor in _actors.Values)
+        {
+            if (actor.Client is { } client)
+            {
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    await client.CloseAsync(timeout.Token);
+                }
+                catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or OperationCanceledException or InvalidOperationException)
+                {
+                    // The server closed it already.
+                }
+
+                await client.DisposeAsync();
+            }
+        }
+    }
+
+    private sealed class Actor
+    {
+        public RealtimeTestClient? Client { get; set; }
+
+        /// <summary><c>Welcome.sessionId</c> of the current connection (the server's connection id).</summary>
+        public Guid? ConnectionId { get; set; }
+    }
+}
+
+/// <summary>A flow did not run as written; the message names the flow and the step.</summary>
+internal sealed class FlowFailedException(string message, Exception inner) : Exception(message, inner);
