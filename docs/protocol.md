@@ -336,7 +336,10 @@ değerler bu adımda 0'a kırpılır.
    `seq` artan sırayla `MessageAppended{path: REPLAY}` (güncel hâlleriyle), sonra `sinceRev`'deyse `sinceRev[C] < rev ≤ throughRev`
    olan görünür mesajlar `rev` artan sırayla `MessageChanged{path: REPLAY}`. İki akış birbirinden bağımsızdır: `seq > from`
    olduğu için `MessageAppended` olarak gönderilmiş bir mesajın değişikliği, `rev` aralığındaysa `MessageChanged` olarak da
-   gönderilir (fixture'lar bu çerçeveleri bekler; istemci için tekrar zararsızdır).
+   gönderilir (fixture'lar bu çerçeveleri bekler; istemci için tekrar zararsızdır). Güncel bir C'de (`n(C) = 0`: `since[C]`
+   `lastSeq`'e, `sinceRev[C]` `lastRev`'e eşit) plan okuması aynı zamanda C'nin üst sınır okumasıdır: sunucu ikinci bir ifade
+   yapmaz, `throughSeq` ve `throughRev` plan okumasının değerleridir ve C'nin oynatması orada biter; plan okuması canlı teslim
+   başladıktan sonra yapıldığı için o sınırın üstündeki her `seq` (ve `rev`) kapıdan canlı gelir.
 4. `ReplayComplete{cursors}`: oynatılan her C için, plan sırasıyla, `{conversationId, throughSeq?, throughRev?}` (`throughSeq` yalnız
    C `since`'teyse, `throughRev` yalnız `sinceRev`'deyse vardır). Bu yetkili bir okumadır: istemci `W := max(W, throughSeq)`,
    `Wr := max(Wr, throughRev)` yapar; bu bağlantıda `ReplayComplete`'ten önce C'yi ya da `full`'u adlandıran bir `ResyncRequired`
@@ -797,7 +800,7 @@ zorunlu), `members` (ad ya da `{"user", "visibleFromSeq", "role"}`; DM tam iki �
 | `http` | `{actor, request: {method, path, json?}, response: {status, json?, headers?}}` | Aktörün kullanıcısının oturumuyla HTTP isteği; yanıt yapısal eşleşir, `headers` küçük harfli adlarla alt küme. |
 | `barrier` | `{actor}` | Koşucu `Ping{ts}` gönderir (kendi seçtiği `ts`); sıradaki çerçeve o `Pong` olmalı. "Bu aktöre bu noktaya kadar başka bir şey gelmedi" demektir. |
 | `drop` | `{actor}` | Koşucu bağlantıyı el sıkışmasız düşürür. |
-| `server-action` | `{action, actor?}` | `drain`; `revoke-session` (aktörün bağlantısının oturumu); `pause-replay` (aktörün **sonraki** Hello'sunun oynatması planlamadan ve plan `ResyncRequired`'ından sonra, ilk okumadan önce bekler); `pause-replay-after-bound` (aktörün **sonraki** Hello'sunun oynatması, plandaki ilk konuşmanın üst sınırları okunduktan sonra, o konuşmanın ilk oynatma çerçevesinden önce bekler; bu arada gelen canlı olaylar sınırın üstündedir); `resume-replay` (ikisini de sürdürür). |
+| `server-action` | `{action, actor?}` | `drain`; `revoke-session` (aktörün bağlantısının oturumu); `pause-replay` (aktörün **sonraki** Hello'sunun oynatması planlamadan ve plan `ResyncRequired`'ından sonra, ilk okumadan önce bekler); `pause-replay-after-bound` (aktörün **sonraki** Hello'sunun oynatması, plandaki ilk konuşmanın üst sınırları okunduktan sonra, o konuşmanın ilk oynatma çerçevesinden önce bekler; bu arada gelen canlı olaylar sınırın üstündedir); `resume-replay` (ikisini de sürdürür). Planın ilk konuşması güncelse (`n = 0`, "Resume (M2)" tel sırası adım 3) onun üst sınır okuması plan okumasının kendisidir: iki bekleme de güncel konuşmaların plan okumasının sınırlarıyla tamamlanmasından önce olur ve bu arada commit edilen her `seq` o sınırın üstünde, kapıdan canlı gelir. |
 
 ### Yer tutucular
 
