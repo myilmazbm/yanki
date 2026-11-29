@@ -1,57 +1,290 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Yanki.Core.Configuration;
 using Yanki.Core.Hosting;
+using Yanki.Core.Sessions;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Configuration;
 using Yanki.Realtime.Contracts;
+using Yanki.Realtime.Diagnostics;
 using Yanki.Realtime.Protocol;
 
 namespace Yanki.Realtime.Hub.Inbound;
 
 /// <summary>
-/// The inbound pipeline (m2-hub-inbound fills it). Wave-0 skeleton: the v1 behaviour of the read loop,
-/// moved behind <see cref="IInboundFrameHandler"/> unchanged: no handshake limit, <c>Welcome</c> without
-/// limits and without resume, every M2 body answered as unknown. It does not call
-/// <see cref="IHubDelivery.ActivateLive"/> yet because wave 0 registers no delivery; m2-hub-inbound adds
-/// that call right after <c>Welcome</c> is queued (see <see cref="IInboundFrameHandler.OnAuthenticatedAsync"/>).
+/// The inbound pipeline (plan T7, T8; docs/protocol.md "Sınırlar ve hız", "Resume (M2)"). The read loop
+/// never waits for SQL here: requests that expect a reply go to the connection's bounded, strictly ordered
+/// queue and a single worker per connection answers them; a full queue answers the request
+/// (<c>RATE_LIMITED</c>), never the connection. <c>Typing</c> is handled inline. The replay of a Hello runs
+/// detached, after <c>Welcome</c> and the start of live delivery.
 /// </summary>
-internal sealed class InboundFrameHandler(
-    IOptions<RealtimeOptions> options,
-    INodeInfo nodeInfo,
-    TimeProvider timeProvider) : IInboundFrameHandler
+internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
 {
-    private readonly RealtimeOptions _options = options.Value;
+    /// <summary><c>retryAfterMs</c> of a request refused because the connection's queue is full.</summary>
+    internal static readonly TimeSpan QueueFullRetryAfter = TimeSpan.FromMilliseconds(100);
 
-    public ValueTask<IDisposable> EnterHandshakeAsync(CancellationToken cancellationToken) =>
-        ValueTask.FromResult<IDisposable>(NoSlot.Instance);
+    private readonly RealtimeOptions _options;
+    private readonly ChatOptions _chat;
+    private readonly INodeInfo _nodeInfo;
+    private readonly TimeProvider _time;
+    private readonly InboundServices _services;
+    private readonly InboundMetrics _metrics;
+    private readonly RealtimeMetrics _realtimeMetrics;
+    private readonly ILogger _logger;
+    private readonly SemaphoreSlim _hellos;
+    private readonly UserBudgetRegistry _budgets;
+    private readonly InboundRequestProcessor _processor;
+    private readonly ResumeReplayer _replayer;
+    private readonly ConcurrentDictionary<Guid, InboundConnection> _connections = new();
+    private readonly long _typingInterval;
+    private int _noDeliveryLogged;
+
+    public InboundFrameHandler(
+        IOptions<RealtimeOptions> options,
+        IOptions<ChatOptions> chatOptions,
+        INodeInfo nodeInfo,
+        TimeProvider timeProvider,
+        IServiceProvider services,
+        InboundMetrics metrics,
+        RealtimeMetrics realtimeMetrics,
+        ILogger<InboundFrameHandler> logger)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(chatOptions);
+        _options = options.Value;
+        _chat = chatOptions.Value;
+        _nodeInfo = nodeInfo;
+        _time = timeProvider;
+        _services = new InboundServices(services);
+        _metrics = metrics;
+        _realtimeMetrics = realtimeMetrics;
+        _logger = logger;
+        _hellos = new SemaphoreSlim(_options.HelloMaxConcurrent, _options.HelloMaxConcurrent);
+        _budgets = new UserBudgetRegistry(_options, timeProvider);
+        _processor = new InboundRequestProcessor(_options, _chat, _services, timeProvider, metrics, realtimeMetrics, logger);
+        _replayer = new ResumeReplayer(_options, () => _services.Reader, metrics, logger);
+        _typingInterval = (long)(_options.TypingMinIntervalMs * (double)timeProvider.TimestampFrequency / 1000);
+    }
+
+    /// <summary>Authenticated connections this handler holds state for (tests and diagnostics).</summary>
+    internal int ConnectionCount => _connections.Count;
+
+    internal UserBudgetRegistry Budgets => _budgets;
+
+    public async ValueTask<IDisposable> EnterHandshakeAsync(CancellationToken cancellationToken)
+    {
+        long started = Stopwatch.GetTimestamp();
+        await _hellos.WaitAsync(cancellationToken);
+        _metrics.ConcurrencyWaited(Stopwatch.GetElapsedTime(started));
+        return new HandshakeSlot(_hellos);
+    }
 
     public ValueTask OnAuthenticatedAsync(IRealtimeConnection connection, Hello hello, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(connection);
-        Guid userId = connection.UserId ?? throw new InvalidOperationException("OnAuthenticatedAsync needs an authenticated connection.");
+        ArgumentNullException.ThrowIfNull(hello);
+        SessionPrincipal principal = connection.Principal
+            ?? throw new InvalidOperationException("OnAuthenticatedAsync needs an authenticated connection.");
 
+        var state = new InboundConnection(connection, principal, _budgets.Attach(principal.UserId), _options.RequestQueueCapacity);
+        if (!_connections.TryAdd(connection.ConnectionId, state))
+        {
+            _budgets.Detach(state.Budgets);
+            state.Dispose();
+            throw new InvalidOperationException("OnAuthenticatedAsync was called twice for one connection.");
+        }
+
+        // (1) Welcome first, (2) live delivery with the gate closed, both before anything is awaited.
         connection.Enqueue(ServerFrames.Welcome(
             sessionId: connection.ConnectionId,
-            userId: userId,
-            nodeId: nodeInfo.NodeId,
-            serverTime: timeProvider.GetUtcNow(),
+            userId: principal.UserId,
+            nodeId: _nodeInfo.NodeId,
+            serverTime: _time.GetUtcNow(),
             heartbeatIntervalMs: _options.HeartbeatIntervalMs,
-            serverVersion: nodeInfo.Version));
+            serverVersion: _nodeInfo.Version,
+            limits: new ServerLimits
+            {
+                MaxBodyLength = (uint)_chat.MaxBodyLength,
+                MaxMetadataBytes = (uint)_chat.MaxMetadataBytes,
+                MaxFocus = (uint)_options.MaxFocus,
+                MaxPresenceSubscriptions = (uint)_options.MaxPresenceSubscriptions,
+                MaxResumeConversations = (uint)_options.MaxResumeConversations,
+            }));
+
+        IHubDelivery? delivery = _services.Delivery;
+        ResumeRequest request = ResumeRequest.From(hello);
+        if (delivery is null)
+        {
+            // Transitional: nothing delivers, so nothing can be replayed honestly.
+            if (Interlocked.Exchange(ref _noDeliveryLogged, 1) == 0)
+            {
+                InboundLog.NoLiveDelivery(_logger);
+            }
+
+            if (request.NamesAnything)
+            {
+                connection.Enqueue(ServerFrames.ResyncRequired(full: true));
+                connection.Enqueue(ServerFrames.ReplayComplete([]));
+            }
+
+            return ValueTask.CompletedTask;
+        }
+
+        if (!request.NamesAnything)
+        {
+            delivery.ActivateLive(connection, []);
+            return ValueTask.CompletedTask;
+        }
+
+        if (request.UnionCount > _options.MaxResumeConversations)
+        {
+            delivery.ActivateLive(connection, []);
+            connection.Enqueue(ServerFrames.ResyncRequired(full: true));
+            connection.Enqueue(ServerFrames.ReplayComplete([]));
+            return ValueTask.CompletedTask;
+        }
+
+        if (request.Keys.Count == 0)
+        {
+            // Only keys that are not ids: all silently skipped.
+            delivery.ActivateLive(connection, []);
+            connection.Enqueue(ServerFrames.ReplayComplete([]));
+            return ValueTask.CompletedTask;
+        }
+
+        if (!state.Budgets.TryTake(UserBudget.ReplayHello, _time, out _))
+        {
+            _metrics.RateLimited("replay_hello");
+            delivery.ActivateLive(connection, []);
+            state.Replay = Task.Run(() => _replayer.RunOverBudgetAsync(connection, principal.UserId, request, state.Closed), CancellationToken.None);
+            return ValueTask.CompletedTask;
+        }
+
+        IReplayGate gate = delivery.ActivateLive(connection, request.Keys)
+            ?? throw new InvalidOperationException("IHubDelivery.ActivateLive returned no gate for a non-empty set.");
+        IReplayPause? pause = _services.PausePoints?.OnReplayStarting(connection);
+        state.Replay = Task.Run(() => _replayer.RunAsync(connection, principal.UserId, request, gate, pause, state.Closed), CancellationToken.None);
         return ValueTask.CompletedTask;
     }
 
-    public ValueTask<bool> HandleAsync(IRealtimeConnection connection, ClientFrame frame, CancellationToken cancellationToken) =>
-        ValueTask.FromResult(false);
+    public ValueTask<bool> HandleAsync(IRealtimeConnection connection, ClientFrame frame, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(frame);
+        if (!_connections.TryGetValue(connection.ConnectionId, out InboundConnection? state))
+        {
+            return ValueTask.FromResult(false);
+        }
+
+        switch (frame.BodyCase)
+        {
+            case ClientFrame.BodyOneofCase.Typing:
+                OnTyping(state, frame.Typing);
+                return ValueTask.FromResult(true);
+
+            case ClientFrame.BodyOneofCase.SendMessage:
+            case ClientFrame.BodyOneofCase.DeleteMessage:
+            case ClientFrame.BodyOneofCase.MarkRead:
+            case ClientFrame.BodyOneofCase.Focus:
+            case ClientFrame.BodyOneofCase.PresenceSubscribe:
+                Enqueue(state, frame);
+                return ValueTask.FromResult(true);
+
+            default:
+                return ValueTask.FromResult(false);
+        }
+    }
 
     public void OnClosed(IRealtimeConnection connection)
     {
+        if (connection is null || !_connections.TryRemove(connection.ConnectionId, out InboundConnection? state))
+        {
+            return;
+        }
+
+        if (state.TryRelease())
+        {
+            _budgets.Detach(state.Budgets);
+            state.DisposeWhenIdle();
+        }
     }
 
-    private sealed class NoSlot : IDisposable
+    public void Dispose()
     {
-        public static readonly NoSlot Instance = new();
+        _hellos.Dispose();
+        _replayer.Dispose();
+        foreach (InboundConnection state in _connections.Values)
+        {
+            state.TryRelease();
+        }
+    }
+
+    /// <summary>Queues a request for the worker, or answers it from the read loop (no rid, full queue).</summary>
+    private void Enqueue(InboundConnection state, ClientFrame frame)
+    {
+        long received = Stopwatch.GetTimestamp();
+        string type = ServerFrames.TypeTag(frame);
+        if (frame.Rid.Length == 0)
+        {
+            _realtimeMetrics.ErrorRaised(ErrorCode.InvalidFrame);
+            state.Connection.Enqueue(ServerFrames.Error(ErrorCode.InvalidFrame, "The request has no rid."));
+            _metrics.RequestAnswered(type, ErrorCode.InvalidFrame, received);
+            return;
+        }
+
+        if (!state.Requests.Writer.TryWrite(new InboundRequest(frame, received)))
+        {
+            _metrics.RateLimited("request_queue");
+            _realtimeMetrics.ErrorRaised(ErrorCode.RateLimited);
+            state.Connection.Enqueue(ServerFrames.Error(
+                ErrorCode.RateLimited,
+                "Too many requests in flight on this connection; retry later.",
+                frame.Rid,
+                RequestRules.RetryAfterMs(QueueFullRetryAfter)));
+            _metrics.RequestAnswered(type, ErrorCode.RateLimited, received);
+            return;
+        }
+
+        // Calls for one connection never overlap, so the first request starts the worker exactly once.
+        state.Worker ??= Task.Run(() => _processor.RunAsync(state), CancellationToken.None);
+    }
+
+    /// <summary>
+    /// <c>Typing</c>: accepted only for a conversation in the connection's authorised focus set and at most
+    /// once per <c>TypingMinIntervalMs</c>; everything else is dropped silently (docs/protocol.md "Odak ve typing").
+    /// </summary>
+    private void OnTyping(InboundConnection state, Typing typing)
+    {
+        IHubDelivery? delivery = _services.Delivery;
+        if (delivery is null
+            || !RequestRules.TryParseId(typing.ConversationId, out Guid conversationId)
+            || !delivery.IsFocused(state.Connection, conversationId))
+        {
+            return;
+        }
+
+        long now = _time.GetTimestamp();
+        if (state.LastTypingTimestamp != long.MinValue && now - state.LastTypingTimestamp < _typingInterval)
+        {
+            return;
+        }
+
+        state.LastTypingTimestamp = now;
+        delivery.PublishTyping(state.Connection, conversationId);
+    }
+
+    private sealed class HandshakeSlot(SemaphoreSlim semaphore) : IDisposable
+    {
+        private int _released;
 
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                semaphore.Release();
+            }
         }
     }
 }
