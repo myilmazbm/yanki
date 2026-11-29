@@ -103,6 +103,8 @@ internal static class ChaosCommand
             RequiredKills = requiredKills,
             RehomeSpreadSeconds = rehomeSpread.TotalSeconds,
             SqlMask = sqlMask,
+            NodeMasks = string.Join(" / ", cluster.Nodes.Select(n => n.Affinity ?? "none")),
+            GeneratorMask = cluster.Affinity.Generator ?? "none",
             Passengers = new PassengerRun { Run = probe is not null, Clients = passengers },
         };
         string stopFile = Path.Combine(folder, "passengers-stop.json");
@@ -158,6 +160,21 @@ internal static class ChaosCommand
         }
 
         await ClusterCommands.StopAllAsync(cluster, cancellationToken);
+
+        // The run folder keeps what its verdict reads from the cluster: a later chaos-verdict must not take another
+        // run's dumps or the current seed for this one (review finding R4).
+        foreach (NodeInfo node in cluster.Nodes)
+        {
+            if (node.DumpPath is { } dump && File.Exists(dump))
+            {
+                File.Copy(dump, Path.Combine(folder, ChaosRun.DumpFile(node.Index)), overwrite: true);
+            }
+        }
+
+        if (File.Exists(cluster.PathOf(ChaosRun.SeedReportFile)))
+        {
+            File.Copy(cluster.PathOf(ChaosRun.SeedReportFile), Path.Combine(folder, ChaosRun.SeedReportFile), overwrite: true);
+        }
 
         // The loss and 10 s criteria against SQL, per kill.
         string auditPath = Path.Combine(folder, "audit.json");
@@ -888,7 +905,13 @@ internal static class ChaosCommand
                 json.WriteString("verdict", verdict);
                 RunSupport.WriteStrings(json, "invalidReasons", invalid);
                 RunSupport.WriteStrings(json, "failures", failures);
-                RunSupport.WriteConditions(json, cluster, string.Join(" / ", cluster.Nodes.Select(n => n.Affinity ?? "none")), run.SqlMask, cluster.Nodes.Count, mesh: true);
+                string seedCopy = Path.Combine(folder, ChaosRun.SeedReportFile);
+                RunSupport.WriteConditions(json, cluster, run.NodeMasks, run.SqlMask, cluster.Nodes.Count, mesh: true, run.GeneratorMask, seedCopy);
+                if (!File.Exists(seedCopy))
+                {
+                    json.WriteString("conditionsNote", "the run folder holds no seed report: conditions.seed is null");
+                }
+
                 traffic.Write(json);
                 json.WriteNumber("canaries", run.Canaries);
                 json.WriteString("canaryKind", "yanki-wsload (first endpoint = ordinal mod nodes)");
@@ -1052,10 +1075,11 @@ internal static class ChaosCommand
                     RunSupport.CopyFrom(json, Files("passengers", "report.json"), "passengers");
                 }
 
+                json.WriteString("serversSource", "node dumps copied into the run folder at the end of the run (each node's last start)");
                 json.WriteStartObject("servers");
                 foreach (NodeInfo node in cluster.Nodes)
                 {
-                    RunSupport.WriteDump(json, node.NodeId[(node.NodeId.LastIndexOf('-') + 1)..], RunSupport.ReadDump(node.DumpPath));
+                    RunSupport.WriteDump(json, node.NodeId[(node.NodeId.LastIndexOf('-') + 1)..], RunSupport.ReadDump(Path.Combine(folder, ChaosRun.DumpFile(node.Index))));
                 }
 
                 json.WriteEndObject();

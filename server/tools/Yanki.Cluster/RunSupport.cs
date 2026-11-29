@@ -250,7 +250,7 @@ internal static class RunSupport
     }
 
     /// <summary>Machine class, masks and SQL conditions (plan §6), without any name.</summary>
-    public static void WriteConditions(Utf8JsonWriter json, ClusterDescription cluster, string? nodeMask, string sqlMask, int nodes, bool mesh)
+    public static void WriteConditions(Utf8JsonWriter json, ClusterDescription cluster, string? nodeMask, string sqlMask, int nodes, bool mesh, string? generatorMask = null, string? seedReport = null)
     {
         json.WriteStartObject("conditions");
         json.WriteString("machine", string.Create(
@@ -261,12 +261,12 @@ internal static class RunSupport
         json.WriteString("transport", "ws (loopback)");
         json.WriteStartObject("processorMasks");
         json.WriteString("node", nodeMask ?? "none");
-        json.WriteString("generator", cluster.Affinity.Generator ?? "none");
+        json.WriteString("generator", generatorMask ?? cluster.Affinity.Generator ?? "none");
         json.WriteString("sql", sqlMask);
         json.WriteString("note", "masks do not reserve cores; other work on the machine may run on them");
         json.WriteEndObject();
         json.WriteString("sqlInstance", cluster.Database.LocalDbInstance is null ? "from YANKILOAD_CONNECTION" : "LocalDB (own instance)");
-        CopyFrom(json, cluster.PathOf("seed-report.json"), "seed", ["generatedUtc", "sql", "parameters", "plan", "tables", "indexes"]);
+        CopyFrom(json, seedReport ?? cluster.PathOf("seed-report.json"), "seed", ["generatedUtc", "sql", "parameters", "plan", "tables", "indexes"]);
         json.WriteEndObject();
     }
 

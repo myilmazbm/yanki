@@ -156,6 +156,20 @@ internal sealed record ChaosRun
 
     public string SqlMask { get; init; } = "none";
 
+    /// <summary>The node masks and the generator mask of the run (a later verdict reads them from here, not from the cluster).</summary>
+    public string NodeMasks { get; init; } = "none";
+
+    public string GeneratorMask { get; init; } = "none";
+
+    /// <summary>
+    /// Copied into the run folder at the end of the run (review finding R4): <c>seed-report.json</c> and, per node
+    /// index, <c>node-&lt;i&gt;-dump.json</c> (the node's last start). A verdict of the folder reads these, never the
+    /// cluster as it is later.
+    /// </summary>
+    public const string SeedReportFile = "seed-report.json";
+
+    public static string DumpFile(int node) => $"node-{node.ToString(System.Globalization.CultureInfo.InvariantCulture)}-dump.json";
+
     public List<KillRecord> KillRecords { get; init; } = [];
 
     public List<RehomeRecord> Rehomes { get; init; } = [];
