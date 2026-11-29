@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Yanki.Server.Cli;
 using Yanki.Server.Hosting;
 
@@ -119,5 +122,47 @@ public sealed class CommandLineTests
         Assert.Equal(
             ExitCode.Success,
             await YankiCommandLine.RunAsync(["config", "validate"], CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Config_validate_rejects_a_mesh_certificate_without_client_authentication()
+    {
+        // The same mesh certificate check serve runs (ValidateMesh): a server-only certificate cannot
+        // dial a peer, so config validate must not call it valid.
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=node1.corp.example", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+            [new Oid(MeshPeerCertificatePolicy.ServerAuthenticationOid)], critical: false));
+        var now = DateTimeOffset.UtcNow;
+        using var certificate = request.CreateSelfSigned(now.AddDays(-1), now.AddDays(7));
+
+        var directory = Path.Combine(Path.GetTempPath(), "yanki-tests", "validate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var passwordVariable = "YANKI_TEST_MESH_PFX_" + Guid.NewGuid().ToString("N");
+        var password = Guid.NewGuid().ToString("N");
+        var pfx = Path.Combine(directory, "mesh.pfx");
+        await File.WriteAllBytesAsync(pfx, certificate.Export(X509ContentType.Pfx, password));
+        Environment.SetEnvironmentVariable(passwordVariable, password);
+        try
+        {
+            Assert.Equal(
+                ExitCode.InvalidConfiguration,
+                await YankiCommandLine.RunAsync(
+                    [
+                        "config", "validate", "--role", "api",
+                        "--set", "Yanki:Cluster:Enabled=true",
+                        "--set", $"Yanki:Cluster:MeshPort={RoleHost.FreePort().ToString(CultureInfo.InvariantCulture)}",
+                        "--set", "Yanki:Cluster:Certificate:Source=Pfx",
+                        "--set", $"Yanki:Cluster:Certificate:PfxPath={pfx}",
+                        "--set", $"Yanki:Cluster:Certificate:PfxPasswordEnvVar={passwordVariable}",
+                        "--set", $"Yanki:Cluster:AllowedPeerThumbprints:0={new string('A', 40)}",
+                    ],
+                    CancellationToken.None));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(passwordVariable, null);
+            Directory.Delete(directory, recursive: true);
+        }
     }
 }

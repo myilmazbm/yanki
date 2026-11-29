@@ -326,9 +326,12 @@ internal static class YankiHostFactory
     /// <summary>
     /// The mesh half of <see cref="ValidateStartup"/>: on a node that runs the mesh listener the mesh
     /// certificate must load, its private key must be usable by this account, and it must be valid now for
-    /// both TLS client and server authentication (K4: the node is both on every link).
+    /// both TLS client and server authentication (K4: the node is both on every link). Also run by
+    /// <c>yanki config validate</c>, so it reports the same mesh certificate failures as serve.
     /// </summary>
-    private static void ValidateMesh(WebApplication app)
+    /// <param name="app">The built application.</param>
+    /// <exception cref="YankiStartupException">The mesh certificate is not usable.</exception>
+    internal static void ValidateMesh(WebApplication app)
     {
         var plan = app.Services.GetRequiredService<HostingPlan>();
         var cluster = app.Services.GetRequiredService<IOptions<ClusterOptions>>().Value;
