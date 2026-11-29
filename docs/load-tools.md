@@ -174,7 +174,10 @@ yapılmaz ve `skippedDisconnected` sayılır. Gerçek bir istemcinin outbox kura
 **Doygunluk.** Zamanlayıcı gecikmesi soketin `SendAsync`'ine (HTTP'de isteğin başladığı ana) kadar ölçülür, yani istemci
 kuyruğunda ve iş parçacığı havuzunda geçen süreyi de içerir. Süreç işlemcisi kararlı durumun başı ve sonu arasında
 `TotalProcessorTime` farkıdır; payda kararlı durum süresi × ayrılan çekirdek (`--cores`, yoksa süreç işlemci maskesindeki
-çekirdek sayısı). Eşikler `--max-sched-lag-ms` (5) ve `--max-cpu-percent` (80).
+çekirdek sayısı). Eşikler `--max-sched-lag-ms` (5) ve `--max-cpu-percent` (80). Üreteç sunucu GC ile derlenir: iş istasyonu GC'sinin
+duraklamaları 15k istemcide gecikme sayılıyordu (p99 7,5 ms, `docs/m2-measurements.md` madde 3). Olay dosyası (`--events`) gecikme
+örneklerini ve eşiği aşanları amaçlanan ana göre 100 ms'lik dilimlerde de taşır (`schedulerLag`); kaos raporu bunları öldürme ve yuvaya
+dönüş aralıklarına dokunan dilimlerle diğerleri arasında böler (`schedulerLagByInterval`; raporlanır, karar değildir).
 
 **Portlar.** Her TCP bağlantısı (WS ve HTTP) aynı yerden açılır; rapor açılan bağlantıyı, aynı anda açık en çok soketi, farklı
 yerel uç sayısını ve kaynak adres başına tepe değeri verir; başarısız her bağlanmanın hata türü (`connectFailuresByError`) ve anı (`connectFailureSeconds`, üretecin başlangıcından saniye) da rapordadır. `--source-addresses` verilirse her soket sıradaki geri döngü
