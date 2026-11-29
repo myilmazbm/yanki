@@ -24,9 +24,11 @@ const string Usage = """
 
     Runs (on a cluster that is up; report JSON in <folder>\runs\<run id>\ or --report <file>):
       load    §1.3 item 3: node 0 alone. [--users] [--fanout-rate 200] [--chat-rate 500] [--warmup 2m] [--duration 20m]
-              [--min-steady 20m] [--ramp 500] [--source-addresses 127.0.0.1-127.0.0.8] [--wsload:<opt> <v>]...
+              [--min-steady 20m] [--ramp 500] [--source-addresses 127.0.0.1-127.0.0.16] [--wsload:<opt> <v>]...
       chaos   §1.3 item 4: every node. Same traffic options, and [--kills 3] [--required-kills 3] [--seed <n>]
               [--canaries 30] [--canary-chat-rate 2] [--min-gap 10s] [--restart-delay 0s] [--recover-timeout 120s]
+              [--rehome-spread 60s] [--probe <chat-probe.mjs> [--passengers 20] [--passenger-rate 1] [--probe:<opt> <v>]...]
+      chaos-verdict --run <run folder> [--report <file>]   judges a chaos run again from its files
       data    §1.3 item 5 against any node: --node <http url> --users <n> --phase history-warm|history-cold|sync-periodic|sync-wave
               [--rate <req/s>] [--warmup 1m] [--duration 5m] [--source-addresses ..] [--insecure] [--out <dir>]
       cold-cache [--database yanki_load]   prints the SQL-side cold-cache step (it never runs it)
@@ -65,6 +67,7 @@ try
         "down" => await ClusterCommands.DownAsync(arguments, cancellation.Token),
         "load" => await LoadCommand.RunAsync(arguments, cancellation.Token),
         "chaos" => await ChaosCommand.RunAsync(arguments, cancellation.Token),
+        "chaos-verdict" => ChaosCommand.Verdict(arguments),
         "data" => await DataCommand.RunAsync(arguments, cancellation.Token),
         "cold-cache" => DataCommand.PrintColdCache(arguments),
         _ => throw new UsageException($"Unknown command '{arguments.Command}'. Run with --help."),

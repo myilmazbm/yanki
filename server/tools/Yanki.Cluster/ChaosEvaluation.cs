@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Yanki.Cluster;
 
@@ -41,21 +42,163 @@ internal sealed class KillRecord
     /// <summary>The run has a canary process: no canary connected at the kill (or no status) is then placement not met.</summary>
     public bool CanariesInRun { get; init; }
 
+    /// <summary>The generator's connected clients per endpoint at the kill (its status, at most 1 s old).</summary>
+    public int[] GeneratorByEndpoint { get; init; } = [];
+
+    /// <summary>The generator's clients (its <c>--users</c>).</summary>
+    public int GeneratorUsers { get; init; }
+
+    /// <summary>The nodes that were running at the kill.</summary>
+    public int[] RunningNodes { get; init; } = [];
+
+    /// <summary>The canaries' connected clients per endpoint at the kill.</summary>
+    public int[] CanariesByEndpoint { get; init; } = [];
+
     /// <summary>At least a third of the connected canaries and at least one hot-channel sender were on the node (§1.3 item 4).</summary>
     public bool PlacementMet => CanariesConnected == 0
         ? !CanariesInRun && HotSendersOnNode > 0
         : CanariesOnNode * 3 >= CanariesConnected && HotSendersOnNode > 0;
 
+    /// <summary>
+    /// The kill counts (lead decision 1 of the instruments part): every running node held 80–120 % of the generator's
+    /// clients / n.
+    /// </summary>
+    [JsonIgnore]
+    public bool Counted => KillBalance.IsBalanced(GeneratorByEndpoint, GeneratorUsers, RunningNodes);
+
     public long WindowEnd(long fallback) => Recovered.Ticks != 0 ? Recovered.Ticks : fallback;
 }
 
-/// <summary>One welcomed connection from a <c>yanki-wsload-events/1</c> file.</summary>
+/// <summary>The balance rule of a counted kill.</summary>
+internal static class KillBalance
+{
+    public const double Low = 0.8;
+    public const double High = 1.2;
+
+    /// <summary>Clients / n per node, n being every endpoint of the run.</summary>
+    public static double Expected(int[] byEndpoint, int users) => byEndpoint.Length == 0 ? 0 : users / (double)byEndpoint.Length;
+
+    /// <summary>True when every running node holds between 80 % and 120 % of <paramref name="users"/> / n.</summary>
+    public static bool IsBalanced(int[] byEndpoint, int users, IReadOnlyList<int> running)
+    {
+        double expected = Expected(byEndpoint, users);
+        return expected > 0 && running.Count > 0
+            && running.All(i => i >= 0 && i < byEndpoint.Length && byEndpoint[i] >= Low * expected && byEndpoint[i] <= High * expected);
+    }
+}
+
+/// <summary>
+/// One rehome interval (lead decision 1): after a kill's <c>t_recovered</c> the driver asks both client processes to
+/// bring every client connected away from its first endpoint back, spread over <c>--rehome-spread</c>, and waits until
+/// no client is rehoming, reconnecting or recovering. <see cref="End"/> is that moment (0: it did not come).
+/// </summary>
+internal sealed class RehomeRecord
+{
+    public int Number { get; init; }
+
+    public Stamp Start { get; set; }
+
+    public Stamp End { get; set; }
+
+    public bool Finished { get; set; }
+
+    public int[] GeneratorBefore { get; set; } = [];
+
+    public int[] GeneratorAfter { get; set; } = [];
+
+    public int[] CanariesBefore { get; set; } = [];
+
+    public int[] CanariesAfter { get; set; } = [];
+
+    public long WindowEnd(long fallback) => End.Ticks != 0 ? End.Ticks : fallback;
+}
+
+/// <summary>The passengers of a run: whether they ran, their exit code and their report (lead decision 5).</summary>
+internal sealed record PassengerRun
+{
+    public bool Run { get; init; }
+
+    public int Clients { get; init; }
+
+    public int Exit { get; init; } = -1;
+}
+
+/// <summary>
+/// What the driver recorded during a chaos run (<c>driver.json</c> in the run folder, format
+/// <c>yanki-e2e-chaos-driver/1</c>): enough to judge the run again from its files (<c>chaos-verdict</c>). No secret,
+/// no address; ordinals and node indexes only.
+/// </summary>
+internal sealed record ChaosRun
+{
+    public const string FormatName = "yanki-e2e-chaos-driver/1";
+
+    public string Format { get; init; } = FormatName;
+
+    public required string RunId { get; init; }
+
+    public int Seed { get; init; }
+
+    public required RunSupport.Traffic Traffic { get; init; }
+
+    public int Canaries { get; init; }
+
+    public int Kills { get; init; }
+
+    public int RequiredKills { get; init; }
+
+    public double RehomeSpreadSeconds { get; init; }
+
+    public string SqlMask { get; init; } = "none";
+
+    public List<KillRecord> KillRecords { get; init; } = [];
+
+    public List<RehomeRecord> Rehomes { get; init; } = [];
+
+    public List<string> Notes { get; init; } = [];
+
+    public List<string> LoopFailures { get; init; } = [];
+
+    public int MainExit { get; set; } = -1;
+
+    public int CanaryExit { get; set; } = -1;
+
+    public int AuditExit { get; set; } = -1;
+
+    public PassengerRun Passengers { get; set; } = new();
+
+    public static string FileIn(string folder) => Path.Combine(folder, "driver.json");
+
+    public void Write(string folder) =>
+        File.WriteAllText(FileIn(folder), JsonSerializer.Serialize(this, ChaosJson.Default.ChaosRun));
+
+    public static ChaosRun Read(string folder)
+    {
+        using FileStream stream = File.OpenRead(FileIn(folder));
+        ChaosRun run = JsonSerializer.Deserialize(stream, ChaosJson.Default.ChaosRun) ?? throw new InvalidDataException("driver.json is empty.");
+        return run.Format == FormatName ? run : throw new InvalidDataException($"driver.json is not a {FormatName} file.");
+    }
+}
+
+[JsonSerializable(typeof(ChaosRun))]
+[JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+internal sealed partial class ChaosJson : JsonSerializerContext;
+
+/// <summary>One welcomed connection from a <c>yanki-wsload-events/2</c> file.</summary>
 internal readonly record struct Connection(int Endpoint, long Welcome, long Close, int CloseKind, int Resume, long Replay, long Sync, int SyncStatus, long Recovered);
+
+/// <summary>A failed send: intended and resolution ticks, endpoint it was sent on, kind (0 error, 1 timeout, 2 rate limited).</summary>
+internal readonly record struct SendFailure(long Intended, long Resolved, int Endpoint, int Kind);
+
+/// <summary>A recovery <c>/sync</c> that did not return 200: tick, status, kind (0 after a reconnect, 1 after ResyncRequired).</summary>
+internal readonly record struct SyncFailure(long At, int Status, int Kind);
+
+/// <summary>A client of a client process's events file.</summary>
+internal sealed record EventsClient(long Ordinal, List<Connection> Connections, List<SendFailure> SendFailures, List<SyncFailure> SyncFailures);
 
 /// <summary>A client process's events file (the generator's or the canaries').</summary>
 internal sealed class EventsFile
 {
-    public const int Uncontrolled = 3;
+    public const string Format = "yanki-wsload-events/2";
 
     public required string Role { get; init; }
 
@@ -65,7 +208,12 @@ internal sealed class EventsFile
 
     public long SteadyEnd { get; init; }
 
-    public required List<(long Ordinal, List<Connection> Connections)> Clients { get; init; }
+    /// <summary>Close kind indexes by name (the file lists the names).</summary>
+    public int Uncontrolled { get; init; } = -1;
+
+    public int Rehome { get; init; } = -1;
+
+    public required List<EventsClient> Clients { get; init; }
 
     public long TimelineOrigin { get; init; }
 
@@ -74,17 +222,23 @@ internal sealed class EventsFile
     /// <summary>Per path name, first arrivals per bucket.</summary>
     public required Dictionary<string, long[]> Timeline { get; init; }
 
+    /// <summary>Per path name, wire duplicates (the server sent a seq twice) per bucket, same buckets.</summary>
+    public required Dictionary<string, long[]> WireDuplicates { get; init; }
+
+    public long BucketTicks => Stopwatch.Frequency * BucketMs / 1000;
+
     public static EventsFile Read(string path, string role)
     {
         using FileStream stream = File.OpenRead(path);
         using JsonDocument document = JsonDocument.Parse(stream);
         JsonElement root = document.RootElement;
-        if (root.GetProperty("format").GetString() != "yanki-wsload-events/1")
+        if (root.GetProperty("format").GetString() != Format)
         {
-            throw new InvalidDataException($"{Path.GetFileName(path)} is not a yanki-wsload-events/1 file.");
+            throw new InvalidDataException($"{Path.GetFileName(path)} is not a {Format} file.");
         }
 
-        var clients = new List<(long, List<Connection>)>();
+        List<string> kinds = [.. root.GetProperty("closeKinds").EnumerateArray().Select(static k => k.GetString() ?? string.Empty)];
+        var clients = new List<EventsClient>();
         foreach (JsonElement client in root.GetProperty("clients").EnumerateArray())
         {
             var connections = new List<Connection>();
@@ -94,12 +248,42 @@ internal sealed class EventsFile
                     c[0].GetInt32(), c[1].GetInt64(), c[2].GetInt64(), c[3].GetInt32(), c[4].GetInt32(), c[5].GetInt64(), c[6].GetInt64(), c[7].GetInt32(), c[8].GetInt64()));
             }
 
-            clients.Add((client.GetProperty("o").GetInt64(), connections));
+            var sends = new List<SendFailure>();
+            if (client.TryGetProperty("s", out JsonElement s))
+            {
+                sends.AddRange(s.EnumerateArray().Select(static f => new SendFailure(f[0].GetInt64(), f[1].GetInt64(), f[2].GetInt32(), f[3].GetInt32())));
+            }
+
+            var syncs = new List<SyncFailure>();
+            if (client.TryGetProperty("f", out JsonElement f))
+            {
+                syncs.AddRange(f.EnumerateArray().Select(static x => new SyncFailure(x[0].GetInt64(), x[1].GetInt32(), x[2].GetInt32())));
+            }
+
+            clients.Add(new EventsClient(client.GetProperty("o").GetInt64(), connections, sends, syncs));
         }
 
         JsonElement timeline = root.GetProperty("timeline");
+        return new EventsFile
+        {
+            Role = role,
+            TrafficStart = root.GetProperty("trafficStartTicks").GetInt64(),
+            SteadyStart = root.GetProperty("steadyStartTicks").GetInt64(),
+            SteadyEnd = root.GetProperty("steadyEndTicks").GetInt64(),
+            Uncontrolled = kinds.IndexOf("Uncontrolled"),
+            Rehome = kinds.IndexOf("Rehome"),
+            Clients = clients,
+            TimelineOrigin = timeline.GetProperty("originTicks").GetInt64(),
+            BucketMs = timeline.GetProperty("bucketMs").GetInt32(),
+            Timeline = Series(timeline),
+            WireDuplicates = Series(root.GetProperty("wireDuplicates")),
+        };
+    }
+
+    private static Dictionary<string, long[]> Series(JsonElement element)
+    {
         var paths = new Dictionary<string, long[]>(StringComparer.Ordinal);
-        foreach (JsonProperty series in timeline.EnumerateObject())
+        foreach (JsonProperty series in element.EnumerateObject())
         {
             if (series.Value.ValueKind == JsonValueKind.Array)
             {
@@ -107,17 +291,7 @@ internal sealed class EventsFile
             }
         }
 
-        return new EventsFile
-        {
-            Role = role,
-            TrafficStart = root.GetProperty("trafficStartTicks").GetInt64(),
-            SteadyStart = root.GetProperty("steadyStartTicks").GetInt64(),
-            SteadyEnd = root.GetProperty("steadyEndTicks").GetInt64(),
-            Clients = clients,
-            TimelineOrigin = timeline.GetProperty("originTicks").GetInt64(),
-            BucketMs = timeline.GetProperty("bucketMs").GetInt32(),
-            Timeline = paths,
-        };
+        return paths;
     }
 }
 
@@ -166,6 +340,9 @@ internal sealed class KillClients
 {
     public int Affected { get; set; }
 
+    /// <summary>The affected clients' ordinals (the affected set of the kill).</summary>
+    public HashSet<long> Ordinals { get; } = [];
+
     /// <summary>t_kill → Welcome.</summary>
     public Latencies Welcome { get; } = new();
 
@@ -187,8 +364,9 @@ internal sealed class KillClients
     public void Collect(EventsFile events, KillRecord kill)
     {
         double ms = 1000.0 / Stopwatch.Frequency;
-        foreach ((_, List<Connection> connections) in events.Clients)
+        foreach (EventsClient client in events.Clients)
         {
+            List<Connection> connections = client.Connections;
             int at = connections.FindIndex(c => c.Endpoint == kill.Node && c.Welcome <= kill.Kill.Ticks && (c.Close == 0 || c.Close >= kill.Kill.Ticks));
             if (at < 0)
             {
@@ -196,6 +374,7 @@ internal sealed class KillClients
             }
 
             Affected++;
+            Ordinals.Add(client.Ordinal);
             int next = connections.FindIndex(at + 1, c => c.Welcome > kill.Kill.Ticks);
             if (next < 0)
             {
@@ -251,7 +430,181 @@ internal sealed class KillClients
     }
 }
 
-/// <summary>Liveness outside the kill windows (§1.3 item 4): the first-arrival timelines summed over the client processes.</summary>
+/// <summary>The clients of one rehome interval for one client process: who moved, and how long each took.</summary>
+internal sealed class RehomeClients
+{
+    public HashSet<long> Ordinals { get; } = [];
+
+    /// <summary>Graceful close → reconnected (Welcome, or <c>ReplayComplete</c> with a resume set).</summary>
+    public Latencies Reconnect { get; } = new();
+
+    /// <summary>Graceful close → last byte of the first <c>/sync</c> after the reconnect.</summary>
+    public Latencies Sync { get; } = new();
+
+    public int NotBack { get; set; }
+
+    public void Collect(EventsFile events, long from, long to)
+    {
+        double ms = 1000.0 / Stopwatch.Frequency;
+        foreach (EventsClient client in events.Clients)
+        {
+            List<Connection> connections = client.Connections;
+            for (int i = 0; i < connections.Count; i++)
+            {
+                Connection c = connections[i];
+                if (c.CloseKind != events.Rehome || c.Close < from || c.Close > to)
+                {
+                    continue;
+                }
+
+                Ordinals.Add(client.Ordinal);
+                if (i + 1 >= connections.Count)
+                {
+                    NotBack++;
+                    continue;
+                }
+
+                Connection again = connections[i + 1];
+                Reconnect.Add(((again.Resume > 0 && again.Replay != 0 ? again.Replay : again.Welcome) - c.Close) * ms);
+                if (again.Sync != 0 && again.SyncStatus == 200)
+                {
+                    Sync.Add((again.Sync - c.Close) * ms);
+                }
+            }
+        }
+    }
+
+    public void Write(Utf8JsonWriter json, string name)
+    {
+        json.WriteStartObject(name);
+        json.WriteNumber("rehomed", Ordinals.Count);
+        json.WriteNumber("notBack", NotBack);
+        Reconnect.Write(json, "reconnectMs");
+        Sync.Write(json, "syncMs");
+        json.WriteEndObject();
+    }
+}
+
+/// <summary>A kill or rehome interval with its affected clients per client process (role, ordinal).</summary>
+internal sealed record Interval(string Kind, int Number, long From, long To, int Node, HashSet<(string Role, long Ordinal)> Affected)
+{
+    public bool Contains(long ticks) => ticks >= From && ticks <= To;
+
+    public bool Overlaps(long start, long end) => start < To && end > From;
+
+    public string Name => $"{Kind} {Number}";
+}
+
+/// <summary>
+/// The generator's checks in the chaos verdict (lead decisions 2 and 3): what happened outside every kill and rehome
+/// interval, and the counts inside each.
+/// </summary>
+internal sealed class IntervalChecks
+{
+    public Dictionary<string, (long Errors, long Timeouts, long WireDuplicates, long SyncFailures)> Inside { get; } = new(StringComparer.Ordinal);
+
+    public long ErrorsOutside { get; private set; }
+
+    public long TimeoutsOutside { get; private set; }
+
+    public long RateLimitedSends { get; private set; }
+
+    public long WireDuplicatesOutside { get; private set; }
+
+    public long SyncFailuresOutside { get; private set; }
+
+    /// <summary>
+    /// The interval a failed send belongs to: its intended time is inside one, or it was unanswered when one began and
+    /// was sent on the killed node (kill) or by a client of the interval (rehome).
+    /// </summary>
+    public static Interval? Of(IReadOnlyList<Interval> intervals, string role, long ordinal, SendFailure failure) =>
+        intervals.FirstOrDefault(i => i.Contains(failure.Intended))
+        ?? intervals.FirstOrDefault(i => failure.Intended < i.From && failure.Resolved >= i.From
+            && (i.Kind == "kill" ? failure.Endpoint == i.Node : i.Affected.Contains((role, ordinal))));
+
+    public static IntervalChecks Evaluate(IReadOnlyList<EventsFile> files, IReadOnlyList<Interval> intervals, long settle)
+    {
+        var result = new IntervalChecks();
+        foreach (Interval interval in intervals)
+        {
+            result.Inside[interval.Name] = (0, 0, 0, 0);
+        }
+
+        void AddInside(Interval interval, long errors = 0, long timeouts = 0, long duplicates = 0, long syncs = 0)
+        {
+            (long e, long t, long d, long s) = result.Inside[interval.Name];
+            result.Inside[interval.Name] = (e + errors, t + timeouts, d + duplicates, s + syncs);
+        }
+
+        foreach (EventsFile file in files)
+        {
+            foreach (EventsClient client in file.Clients)
+            {
+                foreach (SendFailure failure in client.SendFailures)
+                {
+                    if (failure.Kind == 2)
+                    {
+                        result.RateLimitedSends++;
+                        continue;
+                    }
+
+                    if (Of(intervals, file.Role, client.Ordinal, failure) is { } interval)
+                    {
+                        AddInside(interval, errors: failure.Kind == 0 ? 1 : 0, timeouts: failure.Kind == 1 ? 1 : 0);
+                    }
+                    else if (failure.Kind == 0)
+                    {
+                        result.ErrorsOutside++;
+                    }
+                    else
+                    {
+                        result.TimeoutsOutside++;
+                    }
+                }
+
+                // A recovery /sync failure is excused only for a client of the interval it happened in.
+                foreach (SyncFailure failure in client.SyncFailures)
+                {
+                    if (intervals.FirstOrDefault(i => i.Contains(failure.At) && i.Affected.Contains((file.Role, client.Ordinal))) is { } interval)
+                    {
+                        AddInside(interval, syncs: 1);
+                    }
+                    else
+                    {
+                        result.SyncFailuresOutside++;
+                    }
+                }
+            }
+
+            // Wire duplicates by arrival bucket, from the traffic start to the steady end plus settle.
+            long bucket = file.BucketTicks;
+            int buckets = file.WireDuplicates.Values.Select(static v => v.Length).DefaultIfEmpty(0).Max();
+            for (int b = 0; b < buckets; b++)
+            {
+                long start = file.TimelineOrigin + (b * bucket);
+                long end = start + bucket;
+                long n = file.WireDuplicates.Values.Sum(v => b < v.Length ? v[b] : 0);
+                if (n == 0)
+                {
+                    continue;
+                }
+
+                if (intervals.FirstOrDefault(i => i.Overlaps(start, end)) is { } interval)
+                {
+                    AddInside(interval, duplicates: n);
+                }
+                else if (end > file.TrafficStart && start < file.SteadyEnd + settle)
+                {
+                    result.WireDuplicatesOutside += n;
+                }
+            }
+        }
+
+        return result;
+    }
+}
+
+/// <summary>Liveness outside the kill and rehome windows (§1.3 item 4): the first-arrival timelines summed over the client processes.</summary>
 internal sealed class Liveness
 {
     public long Total { get; private set; }
@@ -268,7 +621,7 @@ internal sealed class Liveness
 
     /// <summary>
     /// Counts, per client process, the buckets of its steady state (plus <paramref name="settle"/>: a steady message may
-    /// arrive after the window) that touch no window [t_kill, t_recovered]. Warm-up is outside, as for every number.
+    /// arrive after the window) that touch no window. Warm-up is outside, as for every number.
     /// </summary>
     public static Liveness Outside(IReadOnlyList<EventsFile> files, IReadOnlyList<(long From, long To)> windows, long settle)
     {
@@ -277,7 +630,7 @@ internal sealed class Liveness
         {
             long from = file.SteadyStart;
             long to = file.SteadyEnd + settle;
-            long bucket = Stopwatch.Frequency * file.BucketMs / 1000;
+            long bucket = file.BucketTicks;
             int buckets = file.Timeline.Values.Select(static v => v.Length).DefaultIfEmpty(0).Max();
             double seconds = 0;
             for (int b = 0; b < buckets; b++)
