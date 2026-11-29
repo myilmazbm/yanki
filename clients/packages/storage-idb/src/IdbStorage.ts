@@ -37,9 +37,12 @@ export interface IdbStorageOptions {
   indexedDB?: IDBFactory;
   IDBKeyRange?: typeof IDBKeyRange;
   /**
-   * Durability of every `write` and `clear`. `default` leaves it to the engine; `strict` makes a
-   * resolved write survive an operating-system crash or power loss too, at the cost of a flush per
-   * batch. Any setting survives a tab or browser-process crash.
+   * Durability hint of every `write` and `clear`. Unset (the default and what the app uses)
+   * leaves it to the browser engine, which does not flush every batch: a resolved write survives
+   * a tab or browser-process crash; after an operating-system crash or power loss the most recent
+   * batches may be missing, each as a whole (see the `Storage` contract). `strict` would add the
+   * OS-crash guarantee at the cost of a flush per batch. Not verified on a real browser engine
+   * yet (fake-indexeddb only); that run belongs to the end-to-end package.
    */
   durability?: IdbDurability;
 }
@@ -179,19 +182,11 @@ export class IdbStorage implements Storage {
     return Promise.resolve();
   }
 
+  /** One transaction over the same scope as `write`, so it is ordered with the writes. */
   clear(): Promise<void> {
-    return this.db.transaction(
-      'rw',
-      [this.kvTable, this.conversations, this.messages, this.outbox],
-      async () => {
-        await Promise.all([
-          this.kvTable.clear(),
-          this.conversations.clear(),
-          this.messages.clear(),
-          this.outbox.clear(),
-        ]);
-      },
-    );
+    return this.db.transaction('rw', [this.conversations, this.messages, this.outbox], async () => {
+      await Promise.all([this.conversations.clear(), this.messages.clear(), this.outbox.clear()]);
+    });
   }
 
   write(batch: WriteBatch): Promise<void> {

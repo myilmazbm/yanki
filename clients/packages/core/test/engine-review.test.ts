@@ -152,6 +152,24 @@ describe('sync engine (review fixes)', () => {
     t.engine.dispose();
   });
 
+  it('does not let ReplayComplete claim frames a ResyncRequired before it replaced', async () => {
+    const t = setup(20n);
+    await t.engine.open(USER);
+    await t.engine.applySync({ conversations: [row(10n)], serverTime: 0 }, new Map());
+    await t.connect();
+    // The server dropped the replay frames 11..20 from this connection's queue (overflow).
+    t.engine.handleFrame(
+      create(ServerFrameSchema, {
+        body: { case: 'resyncRequired', value: { conversationIds: [CONV] } },
+      }),
+    );
+    t.engine.handleFrame(replayComplete(20n));
+    await t.settle(10_000);
+    expect(t.engine.conversation(CONV)?.seqWatermark).toBe(20n);
+    expect(await t.seqs()).toEqual(Array.from({ length: 10 }, (_, i) => BigInt(i + 11)));
+    t.engine.dispose();
+  });
+
   it('resets a conversation the server restored below an applied span (rule 5)', async () => {
     const t = setup(12n);
     await t.engine.open(USER);
@@ -187,11 +205,21 @@ describe('sync engine (review fixes)', () => {
     });
     first.engine.dispose();
 
+    // Another writer's key (the signed-in session) survives the clear.
+    await storage.kv.set('session', 'kept');
+    // A crash after the clear, before the new owner is recorded: the old rows are already gone.
+    const setOwner = storage.kv.set.bind(storage.kv);
+    storage.kv.set = () => Promise.reject(new Error('process died'));
+    await expect(setup(10n, storage).engine.open(USER)).rejects.toThrow('process died');
+    storage.kv.set = setOwner;
+    expect(await storage.listConversations()).toEqual([]);
+
     const second = setup(10n, storage);
     const outbox = await second.engine.open(USER);
     expect(second.engine.conversations()).toEqual([]);
     expect(outbox).toEqual([]);
     expect(second.engine.resume()).toEqual({ since: {}, sinceRev: {} });
+    expect(await storage.kv.get('session')).toBe('kept');
     second.engine.dispose();
   });
 });
