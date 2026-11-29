@@ -92,7 +92,7 @@ Bileşen bazında "ne yerine ne":
 - Sürümleme: path `v1`, yalnızca ekleme; `hello.proto=1`.
 
 ### 3.5 Veri modeli (SQL Server 2025)
-- **ID'ler UUIDv7** (`Guid.CreateVersion7()`), mesajlar ayrıca `(conversation_id, seq)`.
+- **ID'ler UUIDv7** (süreç başına tek monoton kaynak `UuidV7.Shared`; `docs/protocol.md` "Mesh (M2)"), mesajlar ayrıca `(conversation_id, seq)`.
 - Tablolar (özet): `identity_sources`, `users` (`source_id`, `object_guid`, `sid`, `upn`, `home_domain`, …), `teams`, `team_members`, `conversations` (`type dm|group|channel`, `last_seq`, `home_domain`), `dm_pairs`, `conversation_members` (`last_read_seq`, `mention_count`, `muted`, `notify_level`), **`messages`** (clustered PK `(conversation_id, seq)`, unique `(sender_id, client_msg_id)`, `parent_id` thread kökü, `body`, `metadata json`, `deleted_at`), `thread_meta`, `reactions`, `attachments`, `calls`, `call_participants`, `devices`, `sessions`, `jobs`, `cluster_nodes`, `metrics_1m`, `client_errors`, `audit_log`, `federation_peers` (v1.1 için şema yeri).
 - Sıcak sorgular: geçmiş = PK aralık taraması; **okunmamış = `last_seq − last_read_seq`** (sayım yok); konuşma listesi = `conversation_members(user_id)` join.
 - Hacim (50k kullanıcı × ~50 mesaj/gün ≈ 900M satır/yıl): page compression; bölümleme v1'de yok (bölümleme `created_at`'i anahtara sokar ve sıcak sorguyu 24 bölüme yayar). Retention silme clustered anahtar boyunca `DELETE TOP(5000) WHERE conversation_id=@c AND seq<@keep` partileriyle, mesai dışı.
