@@ -1,6 +1,9 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Core.Configuration;
+using Yanki.Core.Hosting;
+using Yanki.Realtime.Contracts;
 
 namespace Yanki.Realtime.Cluster;
 
@@ -12,9 +15,12 @@ namespace Yanki.Realtime.Cluster;
 /// services through <c>AddHostedServiceForRole</c> with <c>NodeRole.Api</c>.
 /// </summary>
 /// <remarks>
-/// <c>AddGrpc</c> registers the gRPC server services only; nothing is reachable until m2-hosting maps
+/// <para><c>AddGrpc</c> registers the gRPC server services only; nothing is reachable until m2-hosting maps
 /// <see cref="ClusterEndpointRouteBuilderExtensions.MapYankiMesh"/> on the mesh endpoint (never on the
-/// client port).
+/// client port).</para>
+/// <para>The host also registers an <see cref="IMeshCertificateProvider"/> (the certificate the mesh dials with, the
+/// same one the mesh listener presents); <see cref="MeshPeerVerifier"/> is registered here for the listener's TLS
+/// callback as well.</para>
 /// </remarks>
 internal static class ClusterRegistration
 {
@@ -23,8 +29,25 @@ internal static class ClusterRegistration
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
-        services.AddGrpc();
+        services.AddGrpc().AddServiceOptions<MeshStreamService>(static o =>
+        {
+            o.MaxReceiveMessageSize = MeshNode.MaxMessageBytes;
+            o.MaxSendMessageSize = MeshNode.MaxMessageBytes;
+        });
         services.TryAddSingleton<MeshStreamService>();
+        services.TryAddSingleton<MeshPeerVerifier>();
+
+        var probe = new ClusterOptions();
+        configuration.GetSection(ClusterOptions.SectionName).Bind(probe);
+        if (!probe.Enabled)
+        {
+            return services;
+        }
+
+        services.TryAddSingleton<MeshMetrics>();
+        services.TryAddSingleton<MeshNode>();
+        services.TryAddSingleton<IClusterBus>(static sp => sp.GetRequiredService<MeshNode>());
+        services.AddHostedServiceForRole<MeshHostedService>(NodeRole.Api);
         return services;
     }
 }
