@@ -859,10 +859,13 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       this.clearFill(id);
     }
     for (const [id, draft] of tx.drafts) this.mirror.set(id, draft);
+    // Only entries this write removed: the own event and the Ack of one send both delete it,
+    // and the second must not report it resolved again.
+    const resolved = [...tx.outboxDelete].filter((id) => this.outboxIndex.has(id));
     for (const id of tx.outboxDelete) this.outboxIndex.delete(id);
     for (const [id, entry] of tx.outboxPut) this.outboxIndex.set(id, entry.conversationId);
     const conversations = [...new Set([...tx.drafts.keys(), ...tx.deleted])];
-    if (tx.outboxDelete.size > 0) this.emitSafe('outboxResolved', [...tx.outboxDelete]);
+    if (resolved.length > 0) this.emitSafe('outboxResolved', resolved);
     if (conversations.length > 0 || tx.messagesChanged.size > 0) {
       this.emitSafe('changed', {
         conversations,
