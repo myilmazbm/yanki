@@ -262,7 +262,9 @@ export function divergence(truth: FakeTruth, view: ClientView): string[] {
       if (m.body !== (s.body ?? '')) problems.push(`${id}: seq ${s.seq} body differs`);
     }
   }
-  if (view.outbox.length > 0) problems.push(`${view.outbox.length.toString()} outbox entries left`);
+  // A failed entry is legitimate (a permanent refusal is kept for the user); a pending one is not.
+  const pending = view.outbox.filter((entry) => entry.state === 'pending').length;
+  if (pending > 0) problems.push(`${pending.toString()} pending outbox entries left`);
   return problems;
 }
 

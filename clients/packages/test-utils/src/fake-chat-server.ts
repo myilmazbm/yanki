@@ -284,6 +284,36 @@ export class FakeChatServer {
     return String(conversation.id);
   }
 
+  /** `actorId` adds users to a group (K7: `includeHistory` decides their visibility). */
+  addMembers(
+    actorId: string,
+    conversationId: string,
+    userIds: readonly string[],
+    includeHistory = false,
+  ): void {
+    const response = this.reference.http(
+      this.token(actorId),
+      'POST',
+      `/api/v1/conversations/${conversationId}/members`,
+      { userIds: [...userIds], includeHistory },
+    );
+    this.pump();
+    if (response.status !== 200)
+      throw new Error(`addMembers answered ${response.status.toString()}`);
+  }
+
+  /** `actorId` (the owner, or the user itself) removes `userId` from a group. */
+  removeMember(actorId: string, conversationId: string, userId: string): void {
+    const response = this.reference.http(
+      this.token(actorId),
+      'DELETE',
+      `/api/v1/conversations/${conversationId}/members/${userId}`,
+    );
+    this.pump();
+    if (response.status !== 200)
+      throw new Error(`removeMember answered ${response.status.toString()}`);
+  }
+
   /** The `HttpFetch` of `@yanki/core`, answering from the reference server. */
   readonly fetch = (url: string, init: FakeHttpInit): Promise<FakeHttpResponse> => {
     const respond = (

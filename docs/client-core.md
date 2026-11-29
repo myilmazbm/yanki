@@ -270,6 +270,11 @@ Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları 
   (`visibleFromSeq`) altı tarihçedir.
 - **Rev kuralı.** Mesajın durumu her kaynaktan (olay, sayfa, `Ack{id, rev}`) yalnız taşıdığı `rev`
   saklanandan küçük değilse uygulanır; tekrar ve sıra bozulması zararsızdır.
+  Değişikliği uygulanan mesaj, elde olmasa da saklanır. Tutulmayan bir tarihçe mesajının
+  (`seq ≤ H`) geç gelen `MessageAppended`'ı saklanmaz: taşıdığı durum `Wr`'nin kapsadığı bir
+  değişiklikten eski olabilir (`Wr` `/sync`'in `lastRev`'iyle başlar); güncel hâli geçmiş sayfasıyla
+  gelir. Görünürlük sınırının altındaki olay (çıkarılıp yeniden eklenmeden önceki geç bir çerçeve)
+  yok sayılır.
 - **Delik doldurma.** 1 sn içinde canlı yoldan ya da oynatmadan kapanmayan delik HTTP ile doldurulur
   (`afterSeq` / `sinceRev` sayfaları; aynı anda en çok 4 konuşma); 500'den büyük seq deliğinde son
   sayfa okunur ve tarihçe sınırı atlanır. Oynatması süren konuşma oynatma bitene kadar beklenir.
@@ -430,7 +435,7 @@ kaybı/tekrarı/sıra bozulması, kopmalar, HTTP hataları ve aynı depoda süre
 sürülür. Her adımdan sonra hiçbir su işareti tutulmayan bir `seq`'i ya da uygulanmamış bir `rev`'i
 iddia etmez; hatalar durduktan 30 sn sonra görünen her delik doldurulmuştur; durulunca depo sunucuya
 eşittir ve her kendi mesaj sunucuda tam bir kez, gönderim sırasıyla vardır. `YANKI_PROPERTY_RUNS`
-koşu sayısını değiştirir (varsayılan 40).
+koşu sayısını değiştirir (varsayılan 100).
 
 Klasör bulunamazsa ya da boşsa `packages/core/test/fixtures.test.ts` **başarısız olur**; boş geçiş
 yoktur. `api/fixtures/**` turbo `test` görevinin girdisidir, yani bir fixture değişince önbellekteki

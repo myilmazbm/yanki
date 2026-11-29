@@ -16,6 +16,7 @@ type Command =
   | { kind: 'client-send'; conversation: number }
   | { kind: 'client-delete'; conversation: number; pick: number }
   | { kind: 'new-group'; actor: number }
+  | { kind: 'membership'; conversation: number; includeHistory: boolean }
   | { kind: 'drop' }
   | { kind: 'crash' }
   | { kind: 'wait'; ms: number };
@@ -54,6 +55,14 @@ const command: fc.Arbitrary<Command> = fc.oneof(
     weight: 1,
     arbitrary: fc.record({ kind: fc.constant('new-group' as const), actor: fc.nat(1) }),
   },
+  {
+    weight: 1,
+    arbitrary: fc.record({
+      kind: fc.constant('membership' as const),
+      conversation: fc.nat(3),
+      includeHistory: fc.boolean(),
+    }),
+  },
   { weight: 1, arbitrary: fc.constant({ kind: 'drop' as const }) },
   { weight: 1, arbitrary: fc.constant({ kind: 'crash' as const }) },
   {
@@ -78,6 +87,8 @@ async function run(seed: number, commands: readonly Command[]): Promise<void> {
       h.server.createGroup(bob, [h.userId, carol], 'Ekip'),
       h.server.createGroup(carol, [h.userId, bob]),
     ];
+    const owners = [bob, carol];
+    const removed = new Set<string>(); // conversations the client was removed from
     const own = new Map<string, string[]>(); // conversation → sent message ids (actor)
     const sentBodies = new Map<string, string[]>(); // conversation → client bodies, send order
     let counter = 0;
@@ -106,6 +117,7 @@ async function run(seed: number, commands: readonly Command[]): Promise<void> {
           break;
         }
         case 'client-send': {
+          if (removed.has(conversation)) break;
           counter += 1;
           const body = `client ${counter.toString()}`;
           await h.client.send(conversation, body);
@@ -125,6 +137,19 @@ async function run(seed: number, commands: readonly Command[]): Promise<void> {
         case 'new-group': {
           const owner = actors[step.actor]?.userId ?? bob;
           conversations.push(h.server.createGroup(owner, [h.userId, bob, carol]));
+          owners.push(owner);
+          break;
+        }
+        case 'membership': {
+          // The owner removes the client, or adds it back (K7: with or without the history).
+          const index = step.conversation % conversations.length;
+          const owner = owners[index] ?? bob;
+          if (removed.delete(conversation)) {
+            h.server.addMembers(owner, conversation, [h.userId], step.includeHistory);
+          } else {
+            h.server.removeMember(owner, conversation, h.userId);
+            removed.add(conversation);
+          }
           break;
         }
         case 'drop':
@@ -161,9 +186,15 @@ async function run(seed: number, commands: readonly Command[]): Promise<void> {
     await h.quiesce();
     const truth = h.server.truth(h.userId);
     expect(divergence(truth, await clientView(h.storage))).toEqual([]);
-    // Exactly once and in send order, per conversation.
-    for (const [conversation, bodies] of sentBodies) {
-      const onServer = (truth.messages.get(conversation) ?? [])
+    // A send is refused only because the client was removed from the conversation meanwhile.
+    const failed = (await h.storage.listOutbox()).filter((entry) => entry.state === 'failed');
+    for (const entry of failed) expect(entry.error).toBe('ERROR_CODE_NOT_FOUND');
+    const refused = new Set(failed.map((entry) => entry.body));
+    // Exactly once and in send order, per conversation, as the owner (always a member) sees it.
+    for (const [conversation, sent] of sentBodies) {
+      const bodies = sent.filter((body) => !refused.has(body));
+      const owner = owners[conversations.indexOf(conversation)] ?? bob;
+      const onServer = (h.server.truth(owner).messages.get(conversation) ?? [])
         .filter((m) => m.senderId === h.userId)
         .map((m) => m.body ?? `(deleted ${m.seq})`);
       const deleted = onServer.filter((b) => b.startsWith('(deleted')).length;
@@ -181,7 +212,7 @@ describe('client convergence (property)', () => {
   it('converges to the server under loss, duplication, reordering, drops and crashes', async () => {
     await fc.assert(
       fc.asyncProperty(fc.integer(), fc.array(command, { minLength: 5, maxLength: 60 }), run),
-      { numRuns: Number(process.env.YANKI_PROPERTY_RUNS ?? 40) },
+      { numRuns: Number(process.env.YANKI_PROPERTY_RUNS ?? 100) },
     );
   });
 });

@@ -510,7 +510,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
             ? this.timers.now()
             : Number(ack.createdAt.seconds) * 1000 + Math.floor(ack.createdAt.nanos / 1e6),
       };
-      this.applyMessage(tx, message, 'appended', this.timers.now());
+      this.applyMessage(tx, message, 'appended', this.timers.now(), true);
       tx.deleteOutbox(entry.clientMsgId);
     });
   }
@@ -534,7 +534,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         if (!sameMessage(existing, deleted)) tx.putMessage(deleted);
       }
       c.lastRev = maxBig(c.lastRev, rev);
-      setRevCursor(c, applyValue(revCursor(c), rev));
+      // Applied only to a held message; otherwise the change event or a fill brings it.
+      if (existing !== undefined) setRevCursor(c, applyValue(revCursor(c), rev));
     });
   }
 
@@ -594,10 +595,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   /** Apply a `/sync` response. `snapshot` is the watermark state when the request left. */
   applySync(result: SyncResult, snapshot: SyncSnapshot = this.snapshot()): Promise<void> {
-    return this.enqueueOp((tx) => {
+    return this.enqueueOp(async (tx) => {
       const listed = new Set<string>();
       for (const row of result.conversations) {
         listed.add(row.id);
+        await this.pruneStub(tx, row);
         this.applySyncRow(tx, row, snapshot.get(row.id));
       }
       // Removal only for conversations the request already knew: a stub created by an event
@@ -871,9 +873,26 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     message: StoredMessage,
     kind: 'appended' | 'changed',
     at: number,
+    exact = false,
   ): void {
-    const c = tx.edit(message.conversationId) ?? tx.createStub(message.conversationId);
+    const current = tx.peek(message.conversationId);
+    // Below the visibility frontier (K7): a late frame from before a removal and re-add. The
+    // member may not hold it; its seq and rev are history, never a hole.
+    if (current?.synced === true && message.seq < current.visibleFromSeq) return;
     const known = tx.message(message.id) !== undefined;
+    // A late MessageAppended for a history message (seq ≤ H) that is not held may carry a state
+    // older than a change the rev watermark already covers (Wr starts at /sync's lastRev, rule
+    // 2): it is not stored; the history page brings the current state. An Ack is exact.
+    if (
+      kind === 'appended' &&
+      !exact &&
+      !known &&
+      current?.synced === true &&
+      message.seq <= current.historyFrontier
+    ) {
+      return;
+    }
+    const c = tx.edit(message.conversationId) ?? tx.createStub(message.conversationId);
     this.applyMessageState(tx, c, message);
     if (kind === 'appended') {
       setSeqCursor(c, applyValue(seqCursor(c), message.seq));
@@ -899,6 +918,31 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     c.lastSeq = maxBig(c.lastSeq, message.seq);
     c.lastRev = maxBig(c.lastRev, message.rev);
     if (message.createdAt > (c.lastMessageAt ?? 0)) c.lastMessageAt = message.createdAt;
+  }
+
+  /**
+   * A stub cannot tell its visibility frontier, so it may hold a message below it (a late frame
+   * from before a removal and re-add). Such messages are dropped before the stub becomes a row.
+   */
+  private async pruneStub(tx: Transaction, row: SyncConversation): Promise<void> {
+    const stub = tx.peek(row.id);
+    if (stub === undefined || stub.synced || row.visibleFromSeq <= 1n) return;
+    const pending = [...tx.dirtyMessages.values()].filter((m) => m.conversationId === row.id);
+    const below = await this.storage.listMessages(row.id, {
+      beforeSeq: row.visibleFromSeq,
+      limit: 1,
+    });
+    if (below.length === 0 && pending.every((m) => m.seq >= row.visibleFromSeq)) return;
+    const keep = await this.storage.listMessages(row.id, {
+      afterSeq: row.visibleFromSeq - 1n,
+      limit: Number.MAX_SAFE_INTEGER,
+    });
+    const copy = { ...stub, seqApplied: [...stub.seqApplied], revApplied: [...stub.revApplied] };
+    tx.deleteConversation(row.id);
+    tx.put(copy);
+    for (const message of [...keep, ...pending]) {
+      if (message.seq >= row.visibleFromSeq) tx.putMessage(message);
+    }
   }
 
   private applySyncRow(
