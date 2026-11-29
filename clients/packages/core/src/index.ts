@@ -19,11 +19,47 @@ export type {
   ReconnectReason,
   ReconnectScheduled,
   RequestOptions,
+  ResumeCursors,
   WsClient,
   WsClientEvents,
   WsClientOptions,
   WsClientState,
 } from './ws/types.js';
+
+// The chat client: sync engine (single write path), outbox, store, HTTP API
+export { createChatClient } from './sync/chat.js';
+export type { ChatClient, ChatClientOptions } from './sync/chat.js';
+export { DEFAULT_SYNC_TUNING, SyncEngine } from './sync/engine.js';
+export type {
+  PresenceChange,
+  SyncChange,
+  SyncEngineEvents,
+  SyncEngineOptions,
+  SyncTuning,
+} from './sync/engine.js';
+export { Outbox } from './outbox/outbox.js';
+export type { OutboxEvents, OutboxOptions } from './outbox/outbox.js';
+export { DEFAULT_SEND_LIMITS, isYankiSendError, YankiSendError } from './outbox/validate.js';
+export type { SendLimits, YankiSendErrorReason } from './outbox/validate.js';
+export { createChatStore } from './store/store.js';
+export type { ChatState, ChatStore, ChatStoreOptions, ConversationView } from './store/store.js';
+export { createChatApi } from './api/client.js';
+export type { ChatApi, ChatApiOptions } from './api/client.js';
+export { isYankiApiError, YankiApiError } from './api/errors.js';
+export type { ChatProblemCode, YankiApiErrorInit, YankiApiErrorReason } from './api/errors.js';
+export type {
+  AddMembersResult,
+  ChangesPage,
+  ChatMessageRecord,
+  ConversationMember,
+  CreatedConversation,
+  CreateGroupRequest,
+  HistoryQuery,
+  MembersResult,
+  MessagePage,
+  SyncConversation,
+  SyncResult,
+} from './api/types.js';
 
 // HTTP sign-in, session and sign-out
 export { createAuthClient, DEFAULT_SESSION_KEY, SESSION_DELIVERY_HEADER } from './auth/client.js';
