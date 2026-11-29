@@ -14,9 +14,9 @@ namespace Yanki.Data.ValueGeneration;
 /// </para>
 /// <para>
 /// EF applies the generator itself for tracked inserts; this wrapper is for the raw-SQL write paths
-/// (job queue, message appender) which never build a <c>DbContext</c> change tracker entry.
-/// <c>messages.id</c> is the deliberate exception: it is a UUIDv7 because it is a nonclustered,
-/// externally visible id and its time ordering is useful to clients and to federation.
+/// (job queue, conversation creation) which never build a <c>DbContext</c> change tracker entry.
+/// <c>messages.id</c> is the deliberate exception: it is a UUIDv7 from the process's monotonic source,
+/// stored as <c>binary(16)</c> in RFC byte order so SQL Server sorts it by time (plan T13).
 /// </para>
 /// </summary>
 public static class SequentialGuid

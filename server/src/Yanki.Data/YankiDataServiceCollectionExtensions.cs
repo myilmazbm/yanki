@@ -6,6 +6,7 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Data;
 using Yanki.Core.Diagnostics;
+using Yanki.Core.Ids;
 using Yanki.Data.Chat;
 using Yanki.Data.Cluster;
 using Yanki.Data.Diagnostics;
@@ -23,9 +24,10 @@ public static class YankiDataServiceCollectionExtensions
 
     /// <summary>
     /// Registers <see cref="YankiDbContext"/> (pooled, no-tracking, retry on transient failures) and
-    /// every data-layer service: the migration runner, the message appender and reader, the job
-    /// queue, the cluster node registry, the <c>sql</c> readiness health check and the <c>sql</c>
-    /// doctor check. Binds and validates <c>Yanki:Database</c>.
+    /// every data-layer service: the migration runner, the M2 chat paths (message writer, read cursor,
+    /// conversation reader and writer, delivery reader), the job queue, the cluster node registry, the
+    /// <c>sql</c> readiness health check and the <c>sql</c> doctor check. Binds and validates
+    /// <c>Yanki:Database</c>.
     /// </summary>
     public static IServiceCollection AddYankiData(this IServiceCollection services, IConfiguration configuration)
     {
@@ -40,6 +42,7 @@ public static class YankiDataServiceCollectionExtensions
             ServiceDescriptor.Singleton<IValidateOptions<DatabaseOptions>, ValidateDatabaseOptions>());
 
         services.TryAddSingleton(TimeProvider.System);
+        services.AddYankiIds();
         services.TryAddSingleton<SqlConnectionSource>();
 
         // Pooled: a message send costs one context rent instead of one context construction, which
@@ -65,10 +68,14 @@ public static class YankiDataServiceCollectionExtensions
         });
 
         services.TryAddScoped<IMigrationRunner, EfMigrationRunner>();
-        services.TryAddScoped<IMessageReader, EfMessageReader>();
 
-        // Stateless and connection-string only: no reason to build one per request.
-        services.TryAddSingleton<IMessageAppender, SqlMessageAppender>();
+        // Stateless and connection-string only: no reason to build one per request. The M2 chat paths are raw
+        // ADO.NET batches, callable without a DI scope (the hub and the mesh call them from singletons).
+        services.TryAddSingleton<IChatMessageWriter, SqlChatMessageWriter>();
+        services.TryAddSingleton<IReadCursorWriter, SqlReadCursorWriter>();
+        services.TryAddSingleton<IConversationReader, SqlConversationReader>();
+        services.TryAddSingleton<IConversationWriter, SqlConversationWriter>();
+        services.TryAddSingleton<IDeliveryReader, SqlDeliveryReader>();
         services.TryAddSingleton<IJobQueue, SqlJobQueue>();
         services.TryAddSingleton<IClusterNodeRegistry, SqlClusterNodeRegistry>();
 

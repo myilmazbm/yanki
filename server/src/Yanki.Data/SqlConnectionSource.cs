@@ -4,7 +4,7 @@ using Microsoft.Extensions.Options;
 namespace Yanki.Data;
 
 /// <summary>
-/// Hands out ADO.NET connections for the paths that do not go through EF: the message appender, the
+/// Hands out ADO.NET connections for the paths that do not go through EF: the M2 chat paths, the
 /// job queue, the cluster registry, the health check and the migration lock. Those paths need
 /// explicit transaction and locking-hint control, so they talk to <see cref="SqlConnection"/>
 /// directly; connection pooling is still SqlClient's.
