@@ -1,9 +1,6 @@
 /**
- * IndexedDB adapter of the @yanki/core storage contract v1 (m2-client-idb owns this package).
- *
- * Wave-0 skeleton: the package, its dependencies (Dexie; fake-indexeddb and fast-check for the
- * conformance suite) and its place in the workspace exist, so the package can start inside
- * `clients/packages/storage-idb/**` only. The contract itself is the first commit of m2-client-core
- * (`@yanki/core` storage module); this package implements it and runs its conformance suite.
+ * IndexedDB adapter of the @yanki/core storage contract v1 (docs/client-core.md "Depolama
+ * sözleşmesi v1"), written with Dexie. Web and desktop webview only.
  */
-export const STORAGE_IDB_PACKAGE = '@yanki/storage-idb';
+export { IdbStorage } from './IdbStorage.js';
+export type { IdbDurability, IdbStorageOptions } from './IdbStorage.js';
