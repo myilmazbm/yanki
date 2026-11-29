@@ -287,7 +287,13 @@ public static class ChatEndpoints
         }
 
         Guid peerId;
-        using (JsonDocument? body = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken))
+        ChatHttp.RequestBody request = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken);
+        if (request.TooLarge)
+        {
+            return ChatProblems.BodyTooLarge();
+        }
+
+        using (JsonDocument? body = request.Document)
         {
             if (body is null || !ChatHttp.TryGetId(body.RootElement, "userId", out peerId))
             {
@@ -320,7 +326,13 @@ public static class ChatEndpoints
         Guid requestId;
         List<Guid> memberUserIds;
         string? title = null;
-        using (JsonDocument? body = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken))
+        ChatHttp.RequestBody request = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken);
+        if (request.TooLarge)
+        {
+            return ChatProblems.BodyTooLarge();
+        }
+
+        using (JsonDocument? body = request.Document)
         {
             if (body is null
                 || !ChatHttp.TryGetId(body.RootElement, "requestId", out requestId)
@@ -369,11 +381,12 @@ public static class ChatEndpoints
             return ChatProblems.NotFound();
         }
 
-        // A malformed body is answered only after membership and type (docs/protocol.md order), so it is
-        // passed on as "no list" rather than refused here.
+        // A malformed or oversized body is answered only after membership and type (docs/protocol.md order),
+        // so it is passed on as "no list" / "too large" rather than refused here.
         List<Guid>? userIds = null;
         bool includeHistory = false;
-        using (JsonDocument? body = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken))
+        ChatHttp.RequestBody request = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken);
+        using (JsonDocument? body = request.Document)
         {
             if (body is not null && ChatHttp.TryGetIdList(body.RootElement, "userIds", out List<Guid> listed))
             {
@@ -397,7 +410,7 @@ public static class ChatEndpoints
 
         try
         {
-            MemberChangeOutcome outcome = await services.Commands.AddMembersAsync(conversationId, principal.UserId, userIds, includeHistory, cancellationToken);
+            MemberChangeOutcome outcome = await services.Commands.AddMembersAsync(conversationId, principal.UserId, userIds, includeHistory, request.TooLarge, cancellationToken);
             return outcome.Status == ConversationOutcomeStatus.Ok
                 ? TypedResults.Ok(new AddMembersResponse(outcome.MembersRev, outcome.AddedUserIds))
                 : Problem(context, outcome.Status, outcome.RetryAfter);
@@ -459,6 +472,7 @@ public static class ChatEndpoints
         ConversationOutcomeStatus.NotFound => ChatProblems.NotFound(),
         ConversationOutcomeStatus.LimitExceeded => ChatProblems.LimitExceeded(),
         ConversationOutcomeStatus.RateLimited => ChatProblems.RateLimited(context, retryAfter),
+        ConversationOutcomeStatus.BodyTooLarge => ChatProblems.BodyTooLarge(),
         _ => throw new InvalidOperationException($"No problem answer for {status}."),
     };
 

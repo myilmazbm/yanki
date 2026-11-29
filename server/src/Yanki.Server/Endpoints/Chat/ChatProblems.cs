@@ -85,6 +85,10 @@ public static class ChatProblems
     public static ProblemHttpResult LimitExceeded() =>
         Create(StatusCodes.Status422UnprocessableEntity, Codes.LimitExceeded, Titles.LimitExceeded);
 
+    /// <summary><c>413 limit_exceeded</c>: the request body is over the size the server reads.</summary>
+    public static ProblemHttpResult BodyTooLarge() =>
+        Create(StatusCodes.Status413PayloadTooLarge, Codes.LimitExceeded, Titles.LimitExceeded);
+
     /// <summary>
     /// <c>429 rate_limited</c> with <c>retryAfterMs</c> (milliseconds, rounded up, at least 1) and the
     /// <c>Retry-After</c> header (whole seconds, rounded up, at least 1) set on <paramref name="context"/>.

@@ -164,7 +164,7 @@ public sealed class ConversationCommands
     /// <summary>
     /// <c>POST /api/v1/conversations/{id}/members</c>: caller not a member (or no such conversation) →
     /// NotFound; not a group → BadRequest; <paramref name="userIds"/> null (the body was malformed) →
-    /// BadRequest; empty bucket → RateLimited; distinct list longer than <c>MaxGroupMembers</c> →
+    /// BadRequest (<paramref name="bodyTooLarge"/> → BodyTooLarge); empty bucket → RateLimited; distinct list longer than <c>MaxGroupMembers</c> →
     /// LimitExceeded (no user looked up); unknown or inactive user → NotFound; members plus new ones over the
     /// cap → LimitExceeded; add. On any failure nobody is added.
     /// </summary>
@@ -172,12 +172,14 @@ public sealed class ConversationCommands
     /// <param name="actorId">The caller.</param>
     /// <param name="userIds">The listed users, or null when the body was malformed.</param>
     /// <param name="includeHistory">The request's <c>includeHistory</c> (resolved against <c>AddedMemberHistory</c> here).</param>
+    /// <param name="bodyTooLarge">The body was over the size the server reads (answered after membership and type).</param>
     /// <param name="cancellationToken">Cancellation.</param>
     public async Task<MemberChangeOutcome> AddMembersAsync(
         Guid conversationId,
         Guid actorId,
         IReadOnlyCollection<Guid>? userIds,
         bool includeHistory,
+        bool bodyTooLarge,
         CancellationToken cancellationToken)
     {
         // Membership and type come before the body and the bucket, so a non-member learns neither the
@@ -189,7 +191,17 @@ public sealed class ConversationCommands
             return MemberChangeOutcome.Failed(ConversationOutcomeStatus.NotFound);
         }
 
-        if (snapshot.Type != ConversationType.Group || userIds is null)
+        if (snapshot.Type != ConversationType.Group)
+        {
+            return MemberChangeOutcome.Failed(ConversationOutcomeStatus.BadRequest);
+        }
+
+        if (bodyTooLarge)
+        {
+            return MemberChangeOutcome.Failed(ConversationOutcomeStatus.BodyTooLarge);
+        }
+
+        if (userIds is null)
         {
             return MemberChangeOutcome.Failed(ConversationOutcomeStatus.BadRequest);
         }
@@ -223,10 +235,16 @@ public sealed class ConversationCommands
                 return new MemberChangeOutcome(ConversationOutcomeStatus.Ok, result.MembersRev, []);
 
             case MemberChangeStatus.NotMember:
+                // Removed between the membership read and the write: in protocol order the request never
+                // reached the bucket, so the token goes back.
+                _budgets.RefundMemberAdd(actorId);
+                return MemberChangeOutcome.Failed(ConversationOutcomeStatus.NotFound);
+
             case MemberChangeStatus.UnknownUser:
                 return MemberChangeOutcome.Failed(ConversationOutcomeStatus.NotFound);
 
             case MemberChangeStatus.NotGroup:
+                _budgets.RefundMemberAdd(actorId);
                 return MemberChangeOutcome.Failed(ConversationOutcomeStatus.BadRequest);
 
             case MemberChangeStatus.LimitExceeded:
@@ -338,6 +356,9 @@ public enum ConversationOutcomeStatus
 
     /// <summary><c>429 rate_limited</c>.</summary>
     RateLimited = 7,
+
+    /// <summary><c>413 limit_exceeded</c>: the request body is over the size the server reads.</summary>
+    BodyTooLarge = 8,
 }
 
 /// <summary>Result of a creation.</summary>

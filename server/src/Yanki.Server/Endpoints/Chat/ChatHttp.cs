@@ -11,8 +11,13 @@ namespace Yanki.Server.Endpoints.Chat;
 /// </summary>
 internal static class ChatHttp
 {
-    /// <summary>A request body is read up to this size; a larger one is malformed (<c>400</c>).</summary>
+    /// <summary>A request body is read up to this size; a larger one is <c>413 limit_exceeded</c>.</summary>
     internal const int MaxBodyBytes = 1024 * 1024;
+
+    /// <summary>The outcome of reading a request body.</summary>
+    /// <param name="Document">The body as a JSON object, or null when it is empty, not JSON, not an object or too large. The caller owns it.</param>
+    /// <param name="TooLarge">The body was over <see cref="MaxBodyBytes"/> (then <paramref name="Document"/> is null).</param>
+    internal readonly record struct RequestBody(JsonDocument? Document, bool TooLarge);
 
     /// <summary>A canonical, non-zero UUID.</summary>
     public static bool TryParseId(string? text, out Guid id) =>
@@ -34,15 +39,12 @@ internal static class ChatHttp
         return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out limit) && limit >= 1 && limit <= max;
     }
 
-    /// <summary>
-    /// The request body as a JSON object, or null when it is empty, not JSON, not an object or too large. The
-    /// caller owns the returned document.
-    /// </summary>
-    public static async Task<JsonDocument?> ReadObjectAsync(HttpRequest request, CancellationToken cancellationToken)
+    /// <summary>The request body as a JSON object (see <see cref="RequestBody"/>).</summary>
+    public static async Task<RequestBody> ReadObjectAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         if (request.ContentLength > MaxBodyBytes)
         {
-            return null;
+            return new RequestBody(null, TooLarge: true);
         }
 
         using var buffer = new MemoryStream();
@@ -52,7 +54,7 @@ internal static class ChatHttp
         {
             if (buffer.Length + read > MaxBodyBytes)
             {
-                return null;
+                return new RequestBody(null, TooLarge: true);
             }
 
             await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken);
@@ -65,16 +67,16 @@ internal static class ChatHttp
         }
         catch (JsonException)
         {
-            return null;
+            return default;
         }
 
         if (document.RootElement.ValueKind != JsonValueKind.Object)
         {
             document.Dispose();
-            return null;
+            return default;
         }
 
-        return document;
+        return new RequestBody(document, TooLarge: false);
     }
 
     /// <summary>A required id property of <paramref name="body"/>.</summary>

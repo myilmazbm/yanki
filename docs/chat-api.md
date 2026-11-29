@@ -44,7 +44,8 @@ Böylece üye olmayan hiçbir zaman `RATE_LIMITED` görmez ve `seq` harcamaz.
 
 Oluşturma kovası (`ConversationCreatesPerMinute`) yalnız yeni bir DM ya da grubu (`201`) kapsar: var olan DM ve aynı `requestId`'nin
 grubu kovaya hiç dokunmaz; oluşturma yarışında yazma "zaten var" derse alınan jeton geri verilir. Ekleme kovası
-(`MemberAddsPerMinute`) üyelik ve tür denetimini geçen her ekleme isteğinden düşer (sonucu ne olursa olsun). 429 yanıtı
+(`MemberAddsPerMinute`) üyelik, tür ve gövde denetimini geçen her ekleme isteğinden düşer (sonucu ne olursa olsun); yazma
+çağıranın bu arada çıkarıldığını ("üye değil" ya da "grup değil") bildirirse jeton geri verilir. 429 yanıtı
 `retryAfterMs` (ms, yukarı yuvarlanmış) ve `Retry-After` (sn, yukarı yuvarlanmış, en az 1) taşır.
 
 ## Uçların denetim sırası
@@ -64,7 +65,8 @@ Protokoldeki sıra aynen uygulanır; burada yalnız uygulamanın seçimleri yaz�
   sayılır (eşleşmemiş vekil bir sayılır). Grup üst sınırı yinelenenler ve oluşturan çıkarıldıktan sonra `1 + liste uzunluğu`'na
   uygulanır, hiçbir kullanıcı aranmadan.
 
-Gövde ayrıştırma: gövde en çok 1 MiB okunur; boş, JSON olmayan, nesne olmayan ya da daha büyük gövde bozuktur. Alan adları büyük/küçük
+Gövde ayrıştırma: gövde en çok 1 MiB okunur; daha büyük gövde `413 limit_exceeded`'dır (üye eklemede üyelik ve tür denetiminden
+sonra), boş, JSON olmayan ya da nesne olmayan gövde bozuktur (`400`). Alan adları büyük/küçük
 harf duyarlıdır (lowerCamelCase); bilinmeyen alanlar yok sayılır. Kimlikler yalnız kanonik `8-4-4-4-12` biçiminde, büyük/küçük harf
 duyarsız okunur; sıfır UUID geçersizdir (WS ile aynı). Sayaçlar ve `limit` işaretsiz, boşluksuz onluk tamsayıdır.
 

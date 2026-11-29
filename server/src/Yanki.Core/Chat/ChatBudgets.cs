@@ -63,6 +63,10 @@ public sealed class ChatBudgets
     public bool TryTakeMemberAdd(Guid userId, out TimeSpan retryAfter) =>
         _adds.TryTake(userId, _options.MemberAddsPerMinute / 60d, _options.MemberAddsPerMinute, out retryAfter);
 
+    /// <summary>Gives back a member-add token when the caller turned out not to be a member after all (a race).</summary>
+    public void RefundMemberAdd(Guid userId) =>
+        _adds.Refund(userId, _options.MemberAddsPerMinute / 60d, _options.MemberAddsPerMinute);
+
     private (double Rate, double Burst) ConversationRate(int memberCount)
     {
         double rate = _options.LargeConversationDeliveriesPerSecond / (double)Math.Max(1, memberCount);
