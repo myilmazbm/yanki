@@ -135,6 +135,32 @@ public sealed class MultiNodeSeamTests(YankiDatabaseFixture fixture) : IClassFix
     }
 
     /// <summary>
+    /// K4, both directions: node 0 dials node 1 (lower id) and node 1 accepts node 0, but node 0 does not pin node 1.
+    /// The dialler alone must refuse the link, so a message from node 1 reaches node 0 only by the periodic catch-up
+    /// for an unreachable peer, never live.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task A_dialler_refuses_a_listening_peer_that_is_not_on_its_allow_list()
+    {
+        using var cts = new CancellationTokenSource(Deadline);
+        CancellationToken ct = cts.Token;
+        Guid[] users = await fixture.CreateUsersAsync(2, "seam-k4-", ct);
+
+        await using SeamCluster cluster = await SeamCluster.StartAsync(fixture.ConnectionString, 2, pins: static (node, peer) => node == 1 || peer == 0);
+        string senderToken = await cluster.IssueTokenAsync(users[1], ct);
+        Guid conversation = await cluster.CreateGroupAsync(1, senderToken, [users[0]], ct);
+        await using RealtimeTestClient onDialler = await cluster.ConnectAsync(0, await cluster.IssueTokenAsync(users[0], ct), ct);
+        await using RealtimeTestClient onListener = await cluster.ConnectAsync(1, senderToken, ct);
+
+        // Long enough for several dial attempts.
+        await Task.Delay(TimeSpan.FromSeconds(2), ct);
+        Ack sent = await SeamCluster.SendAsync(onListener, conversation, "unlinked", ct);
+        MessageAppended appended = await SeamCluster.NextAppendedAsync(onDialler, conversation, ct);
+        Assert.Equal(sent.Seq, appended.Message.Seq);
+        Assert.Equal(DeliveryPath.CatchUp, appended.Path);
+    }
+
+    /// <summary>
     /// Sends probes from <paramref name="sender"/> until one reaches every receiver on the live path (the mesh links
     /// are up); drains each receiver up to that probe and returns its seq.
     /// </summary>

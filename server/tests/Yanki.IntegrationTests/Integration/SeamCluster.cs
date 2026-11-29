@@ -35,13 +35,17 @@ internal sealed class SeamCluster : IAsyncDisposable
 
     public int Count => _nodes.Count;
 
-    /// <summary>Starts <paramref name="count"/> api nodes on the (already migrated) database of <paramref name="connectionString"/>.</summary>
-    public static async Task<SeamCluster> StartAsync(string connectionString, int count)
+    /// <summary>
+    /// Starts <paramref name="count"/> api nodes on the (already migrated) database of <paramref name="connectionString"/>.
+    /// Node <c>i</c> pins the thumbprint of node <c>j</c> when <paramref name="pins"/> says so (default: every node).
+    /// Node ids sort by index, so a lower index dials a higher one.
+    /// </summary>
+    public static async Task<SeamCluster> StartAsync(string connectionString, int count, Func<int, int, bool>? pins = null)
     {
         var cluster = new SeamCluster();
         try
         {
-            await cluster.StartNodesAsync(connectionString, count);
+            await cluster.StartNodesAsync(connectionString, count, pins ?? (static (_, _) => true));
             return cluster;
         }
         catch
@@ -51,7 +55,7 @@ internal sealed class SeamCluster : IAsyncDisposable
         }
     }
 
-    private async Task StartNodesAsync(string connectionString, int count)
+    private async Task StartNodesAsync(string connectionString, int count, Func<int, int, bool> pins)
     {
         Directory.CreateDirectory(_directory);
 
@@ -95,6 +99,11 @@ internal sealed class SeamCluster : IAsyncDisposable
                 ];
                 for (int peer = 0; peer < count; peer++)
                 {
+                    if (!pins(i, peer))
+                    {
+                        continue;
+                    }
+
                     settings[i].Add($"Yanki:Cluster:AllowedPeerThumbprints:{peer.ToString(CultureInfo.InvariantCulture)}={certificates[peer].Thumbprint}");
                 }
             }
