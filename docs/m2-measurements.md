@@ -318,6 +318,77 @@ olmaması (burada gönderen satırları sıcaktı: G/Ç bekleyişi ~0).
 sütunlar aynı biçime geçer. Gönderimin üyelik denetimi ile gönderenin okuma imleci, konuşma satırının kilidi içinde tek `UPDATE`'tedir
 (CursorUpdate biçimi).
 
+## Madde 3: yük, tek düğüm (2026-11-29, geliştirme makinesi)
+
+Ölçüt (`docs/m2-plan.md` §1.3 madde 3): 15k bağlantı, ısınma hariç en az 20 dk kararlı durum, tohumlanmış veritabanı; 1k üyeli
+kanala 200 msg/s ve arka planda sohbet; fan-out p99 < 150 ms, send→ack p99 < 30 ms; geçerlilik için 0 `ResyncRequired`, 0 kuyruk
+taşması, 0 `RATE_LIMITED`, ulaşılan hız hedefin %1'i içinde, üreteç doymamış, kararlı pencerede canlı yol dışı ilk gelişler
+≤ %0,01. Tanımlar `docs/load-tools.md` "§1.3 madde 3"; sürücü `yanki-cluster load`. Raporlar `docs/m2-runs/item3/`.
+
+### Koşullar
+
+| Kalem | Değer |
+|---|---|
+| Makine | 16 çekirdek / 32 iş parçacığı masaüstü işlemci, 127 GB RAM, NVMe; güç planı "Yüksek performans"; paylaşılan laboratuvarın Hyper-V VM'leri açık (13–14 VM işçi süreci), boş bellek ~39 GB; makinenin sahibi makineyi kullanıyor olabilir |
+| Makinenin başka yükü | Her kayıtlı koşudan önce bir dakikalık toplam işlemci: ortalama %3,3–3,7, en çok %8,3–9,7 (bizden hiçbir süreç çalışmıyorken; en çok işlemci alanlar masaüstü yardımcı süreçleri) |
+| Düğüm | Tek `yanki.exe` (Release), `Production`, `api` rolü, mesh kapalı, `ws` (geri döngü, TLS yok), `DrainSeconds=0`, ölçü aleti dökümü açık; işlemci maskesi fiziksel çekirdek 8–15 (16 mantıksal) |
+| Üreteç | `yanki-wsload` (Release, sunucu GC), fiziksel çekirdek 0–5 (12 mantıksal); 15.000 istemci, rampa 500/sn, 16 kaynak adresi, adres başına açık port seçimi (`20000-44999`, aşağıda) |
+| SQL | SQL Server 2025 Express LocalDB 17.0.4025.3, kümenin kendi örneği; uyumluluk 170, RCSI açık, `SIMPLE`; `max server memory` değiştirilmedi (Express sınırı: ~1,4 GB arabellek havuzu, en çok 4 çekirdek); işlemci maskesi fiziksel çekirdek 6–7 (4 mantıksal); veri ve günlük dosyaları 64 MB'lık otomatik büyümeyle (koşu boyunca birkaç dakikada bir 7–13 ms'lik büyüme olayı, varsayılan iz) |
+| Maskelerin dağılımı | Aracın varsayılanı üreteç 0–3 / SQL 4–7 idi; 15k provasında üreteç bu dağılımda zamanlayıcı gecikmesiyle doydu (aşağıda) ve SQL bir düğümlü koşuda tek çekirdeğin altında kaldı (ortalama %62, en çok %101 mantıksal çekirdek), bu yüzden kayıtlı koşulardan önce üretece 6, SQL'e 2 çekirdek verildi; düğümün 8 çekirdeği değişmedi. Maskeler çekirdek ayırmaz; makinedeki başka iş de orada koşabilir |
+| Veri | 15.050 kullanıcı, 2.194.962 konuşma (2.179.759 DM, 15.000 grup, 203 kanal), 4.492.963 üyelik (kullanıcı başına en az 169 / p50 245 / p90 462 / p99 946 / en çok 1.138), **50.000.000 mesaj** (konuşma başına p50 5 / p99 204 / en çok 200.000; 180 gün, son iki günün 555.124 mesajı araya karışık). `messages` 12.976 MB kullanılan (`PK_messages` derinlik 4, %84,0 dolu, %31,3 parçalanma; gönderici indeksi %52,7 dolu); veritabanı ~14,9 GB, veri:arabellek ~10:1. Tohumlama 11,0 dk (`yanki-seed`, tohum 1). Boyut, LocalDB'nin 50 GB sınırının ve madde 4'ün aynı veritabanını kullanmasının içinde, ama boş bir tablonun sonucu olmayacak kadar büyüktür |
+| Trafik | `load-1k-0` (1.000 üye, hepsi üreteç istemcisi: mesaj başına 999 canlı alıcı) 200 msg/s, 50 gönderen sırayla; sohbet 500 msg/s (istemcilerin en son etkin DM ve gruplarına, rastgele); ısınma 2 dk, kararlı durum 20 dk, `--settle` 10 sn |
+| Önbellek | Sıcak: önceki koşulardan sonra soğutma yapılmadı (madde 3'te SQL'den okuma yalnız rampa `/sync`'leri ve gönderim yoludur) |
+| Koşu süresi | Koşu başına ~24 dk (rampa 30 sn, ısınma, kararlı durum, durulma, kapanış) |
+
+### Sonuçlar (geçerli koşular)
+
+Süreler ms. "Fan-out" canlı yoldaki bütün teslimlerdir (koşu başına ~240M); "en yavaş alıcı" mesaj başına en yavaş canlı alıcının
+dağılımıdır. İşlemci, 5 sn'lik örneklerin ortalaması / p95'idir (bir mantıksal çekirdeğin yüzdesi).
+
+| Koşu | Bağlantı (en az) | Fan-out p50 / p99 / p99,9 / en çok | En yavaş alıcı p99 | Ack p99 fan-out / sohbet | Sohbet teslim p99 | Hız fan-out / sohbet | Canlı dışı ilk geliş | Üreteç gecikme p99 / işlemci | Düğüm işlemci | SQL işlemci |
+|---|---|---|---|---|---|---|---|---|---|---|
+| load-1 | 15.000 | 2,15 / **21,89** / 536,1 / 1.699 | 24,53 | **18,14** / 17,22 | 18,58 | 200,00 / 500,00 | 7.992 (%0,0033; boşluk doldurma) | 0,83 / %30,2 / 12 | %518 / %568 | %62 / %69 |
+| load-2 | 15.000 | 2,15 / 10,76 / 67,2 / 105,9 | 13,74 | 8,86 / 9,35 | 11,31 | 200,00 / 500,00 | 0 | 0,92 / %30,5 / 12 | %517 / %561 | %62 / %69 |
+| load-3 | 15.000 | 2,15 / 11,86 / 67,1 / 106,2 | 15,05 | 9,88 / 9,67 | 11,98 | 200,00 / 500,00 | 0 | 0,80 / %31,6 / 12 | %527 / %563 | %64 / %69 |
+
+Her koşuda: 0 `ResyncRequired`, 0 `RATE_LIMITED`, 0 gönderim hatası, zaman aşımı ve atlanmış gönderim (fan-out 240.000, sohbet 600.000
+gönderimin hepsi ack aldı), 0 kimlik uyuşmazlığı, 0 tel çifti, 0 port tükenmesi (en çok 15.230–15.256 açık soket); düğüm dökümünde 0
+kuyruk taşması, 0 atılan çerçeve, 0 `ResyncRequired`; `yanki-wsload` ve `yanki-cluster load` kararı **geçti**.
+
+### Prova ve tanı koşuları (kayda sayılmaz)
+
+| Koşu | Ne gösterdi |
+|---|---|
+| Prova 1 (15k, kararlı 5 dk, araç varsayılanları) | **Araç 15k'yı tutmadı.** 16 kaynak adresiyle `SO_REUSE_UNICASTPORT` portu yine sistemin geçici aralığından alıyor; bu makinede aralığın 16.384 portunun ~2.260'ı Hyper-V'nin dışlama bloklarında olduğundan bağlanmalar ~14.070 açık sokette `NoBufferSpaceAvailable` ile durdu (24.587 hata; laboratuvardaki madde 5 aynı tavanı gördü). Düzeltme: araç portu kendisi seçer (`--source-ports`, sistem ayarı değişmez; `docs/load-tools.md` "Portlar") |
+| Prova 2 (aynı, port düzeltmesiyle) | 15.000/15.000 bağlantı, port hatası 0; ama üreteç geçersiz: zamanlayıcı gecikmesi p99 7,46 ms (> 5 ms) %37 işlemcide. Fan-out p99 36,3 ms, ack p99 28,7 ms |
+| Tanı (aynı, üretece sunucu GC ortam değişkeniyle, kararlı 3 dk) | Gecikme p99 0,67 ms, ack p99 5,1 ms, fan-out p99 7,5 ms: provadaki gecikme ve gecikme sayılarının büyük kısmı üretecin iş istasyonu GC duraklamalarıydı. Düzeltme: `yanki-wsload` sunucu GC ile derlenir |
+
+Üç kayıtlı koşudan geçersiz olan yoktur.
+
+### Karar
+
+| Ölçüt satırı | Karar | En kötü geçerli koşu | Geçerli / geçersiz |
+|---|---|---|---|
+| 15k bağlantı, ≥ 20 dk kararlı durum, tohumlanmış veritabanı (50M mesaj) | **sağlandı** | her koşuda kararlı durumda en az 15.000 | 3 / 0 |
+| Fan-out p99 < 150 ms | **sağlandı** | load-1: 21,89 ms (en yavaş alıcı p99 24,53 ms) | 3 / 0 |
+| send→ack p99 < 30 ms | **sağlandı** | load-1: fan-out 18,14 ms, sohbet 17,22 ms | 3 / 0 |
+| Geçerlilik koşulları (0 `ResyncRequired`, 0 kuyruk taşması, 0 `RATE_LIMITED`, hız ±%1, üreteç doymamış, canlı dışı ≤ %0,01) | **sağlandı** | load-1: canlı dışı ilk geliş %0,0033 | 3 / 0 |
+
+### Sayıyı ürün dışında ne sınırlıyor, ne sınırlamıyor
+
+- **Üreteç doymadı** (sunucu GC ile): gecikme p99 0,80–0,92 ms, işlemci ayrılan 12 mantıksal çekirdeğin %30–32'si. Doygunluk provada
+  gerçekti ve ürünle ilgisizdi: iş istasyonu GC'siyle aynı trafikte gecikme p99 7,46 ms, ack p99 28,7 ms idi (yukarıda).
+- **Düğüm ve SQL doymadı.** Düğüm 16 mantıksal çekirdeğin ortalama ~5,2'sini (p95 ~5,7) kullandı; SQL (LocalDB) 4 mantıksal
+  çekirdeğin ortalama ~0,6'sını, en çok 1'ini. LocalDB'nin 4 çekirdek ve ~1,4 GB arabellek sınırı bu yükte bağlamadı: madde 3'ün SQL
+  işi gönderim yazımı (700 satır/sn) ve rampanın `/sync`'leridir, yazım yolu tablonun boyutundan çok az etkilenir.
+- **load-1'in uç değeri.** load-1'de bir kez ~1,7 sn'lik bir duraklama oldu: canlı teslimin en çoğu 1.699 ms, p99,9'u 536 ms, düğüm
+  bir kez boşluk doldurdu (8 `seq`, 999 alıcı; doldurulanların gecikmesi ~1,7 sn) ve iki sonraki koşuda en çok 106 ms'dir. Duraklamanın
+  yeri (düğüm, SQL, makine) bu koşunun kayıtlarından belirlenemedi: düğüm logunda uyarı yok, SQL'in varsayılan izinde o aralıkta yalnız
+  7–13 ms'lik dosya büyümeleri var, 5 sn'lik işlemci örneklerinde sıçrama yok. p99 ölçütü bunu taşır (21,9 ms); üç koşunun ikisinde
+  görülmediği için ürün kusuru olarak sayılmadı, açık nokta olarak bırakıldı.
+- **Yol.** Üreteç ve düğüm aynı makinede, geri döngü üzerinden `ws`'dir: ağ gecikmesi ve TLS maliyeti sayılarda yoktur (M7'nin sunucu
+  donanımı istisnası, K2).
+
 ## 500M tohumlama (2026-11-29, laboratuvar)
 
 Madde 5'in veritabanı bir kez tohumlandı ve yedeklendi (`m2-e2e-seed`); madde 5'in bütün koşuları bu veritabanındadır (aşağıda).
