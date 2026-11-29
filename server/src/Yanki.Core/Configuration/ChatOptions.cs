@@ -31,8 +31,8 @@ public sealed class ChatOptions
     public int MaxMetadataBytes { get; set; } = 4_096;
 
     /// <summary>
-    /// Most members of a group, the creator included (<c>422 limit_exceeded</c> above it). Owner decision
-    /// pending: K9 (provisional answer 250, configurable).
+    /// Most members of a group, the creator included (<c>422 limit_exceeded</c> above it). K9: 250 by
+    /// default, configurable.
     /// </summary>
     [Range(2, 10_000)]
     public int MaxGroupMembers { get; set; } = 250;
@@ -60,27 +60,26 @@ public sealed class ChatOptions
 
     /// <summary>
     /// New conversations (a new DM or a new group, answered <c>201</c>) a user may create per minute
-    /// (token bucket, burst equal to the rate). Owner decision pending: K9.
+    /// (token bucket, burst equal to the rate). K9.
     /// </summary>
     [Range(1, 10_000)]
     public int ConversationCreatesPerMinute { get; set; } = 10;
 
     /// <summary>
     /// Member-add requests (<c>POST …/members</c>) a user may make per minute (token bucket, burst equal
-    /// to the rate). Owner decision pending: K9.
+    /// to the rate). K9.
     /// </summary>
     [Range(1, 10_000)]
     public int MemberAddsPerMinute { get; set; } = 60;
 
     /// <summary>
-    /// Whether a sender may delete their own message. Owner decision pending: K5 (provisional answer
-    /// yes). When false every <c>DeleteMessage</c> gets the permanent
+    /// Whether a sender may delete their own message. K5: yes (the default). When false every <c>DeleteMessage</c> gets the permanent
     /// <c>Error{FORBIDDEN, "Deleting messages is not enabled."}</c>.
     /// </summary>
     public bool AllowDeleteOwnMessage { get; set; } = true;
 
     /// <summary>
-    /// What a member added to an existing group may read. Owner decision pending: K7 (provisional answer
+    /// What a member added to an existing group may read. K7:
     /// <see cref="AddedMemberHistory.AdderChooses"/>: <c>includeHistory</c> of the request, default false).
     /// Channels always show full history; a removed member reads nothing whatever this says.
     /// </summary>
@@ -99,7 +98,7 @@ public sealed class ChatOptions
 }
 
 /// <summary>
-/// The visibility rule for members added to an existing group (owner decision pending: K7). The added
+/// The visibility rule for members added to an existing group (K7). The added
 /// member's <c>visibleFromSeq</c> is 1 when history is included, otherwise <c>lastSeq + 1</c>.
 /// </summary>
 public enum AddedMemberHistory

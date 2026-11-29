@@ -68,8 +68,7 @@ public interface IConversationWriter
     /// <see cref="MemberChangeStatus.NoChange"/>). When the owner leaves and members remain, ownership passes
     /// to the member with the oldest <c>joined_at</c>, ties broken by the smallest canonical (lower-case
     /// <c>8-4-4-4-12</c>) user id string, not by SQL Server's <c>uniqueidentifier</c> order. The last member
-    /// leaving leaves the group memberless. Owner decision pending: K7 (e) would keep the removed member's
-    /// row with an upper visibility bound instead of deleting it.
+    /// leaving leaves the group memberless. The removed member's row is deleted (K7).
     /// </summary>
     Task<RemoveMemberResult> RemoveMemberAsync(Guid conversationId, Guid actorId, Guid targetUserId, CancellationToken cancellationToken);
 }

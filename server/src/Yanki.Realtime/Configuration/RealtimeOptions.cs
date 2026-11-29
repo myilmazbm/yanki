@@ -111,7 +111,7 @@ public sealed class RealtimeOptions
 
     /// <summary>
     /// Most users in one <c>PresenceSubscribe</c> (<c>Welcome.limits.maxPresenceSubscriptions</c>). Fixture
-    /// knob <c>maxPresenceSubscriptions</c>. Owner decision pending: K8 decides who may subscribe, not how many.
+    /// knob <c>maxPresenceSubscriptions</c>. K8 decides who may subscribe (anyone signed in), not how many.
     /// </summary>
     [Range(1, 10_000)]
     public int MaxPresenceSubscriptions { get; set; } = 200;

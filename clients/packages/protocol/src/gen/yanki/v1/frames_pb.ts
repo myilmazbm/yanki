@@ -77,7 +77,7 @@ export type ClientFrame = Message<"yanki.v1.ClientFrame"> & {
     case: "sendMessage";
   } | {
     /**
-     * Owner decision pending: K5 (sender deletes own message). Provisional answer: yes.
+     * K5: the sender may delete their own message.
      *
      * @generated from field: yanki.v1.DeleteMessage delete_message = 14;
      */
@@ -148,7 +148,7 @@ export type ClientFrameJson = {
   sendMessage?: SendMessageJson;
 
   /**
-   * Owner decision pending: K5 (sender deletes own message). Provisional answer: yes.
+   * K5: the sender may delete their own message.
    *
    * @generated from field: yanki.v1.DeleteMessage delete_message = 14;
    */
@@ -1303,7 +1303,7 @@ export const SendMessageSchema: GenMessage<SendMessage, {jsonType: SendMessageJs
   messageDesc(file_yanki_v1_frames, 14);
 
 /**
- * Client → server. Owner decision pending: K5. Reply: Ack{id, rev} or Error.
+ * Client → server. K5: the sender deletes their own message. Reply: Ack{id, rev} or Error.
  *
  * @generated from message yanki.v1.DeleteMessage
  */
@@ -1320,7 +1320,7 @@ export type DeleteMessage = Message<"yanki.v1.DeleteMessage"> & {
 };
 
 /**
- * Client → server. Owner decision pending: K5. Reply: Ack{id, rev} or Error.
+ * Client → server. K5: the sender deletes their own message. Reply: Ack{id, rev} or Error.
  *
  * @generated from message yanki.v1.DeleteMessage
  */
@@ -1450,7 +1450,8 @@ export const TypingSchema: GenMessage<Typing, {jsonType: TypingJson}> = /*@__PUR
 
 /**
  * Client → server. Replaces the connection's presence subscription set. Reply: Ack, then one
- * PresenceUpdate snapshot with every subscribed user. Owner decision pending: K8.
+ * PresenceUpdate snapshot with every subscribed user. K8: any signed-in user of the
+ * organisation may subscribe to anyone.
  *
  * @generated from message yanki.v1.PresenceSubscribe
  */
@@ -1463,7 +1464,8 @@ export type PresenceSubscribe = Message<"yanki.v1.PresenceSubscribe"> & {
 
 /**
  * Client → server. Replaces the connection's presence subscription set. Reply: Ack, then one
- * PresenceUpdate snapshot with every subscribed user. Owner decision pending: K8.
+ * PresenceUpdate snapshot with every subscribed user. K8: any signed-in user of the
+ * organisation may subscribe to anyone.
  *
  * @generated from message yanki.v1.PresenceSubscribe
  */

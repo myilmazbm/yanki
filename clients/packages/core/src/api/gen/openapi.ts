@@ -318,7 +318,7 @@ export interface paths {
     /** The member list and its version, from one statement. */
     get: operations['ChatGetMembers'];
     put?: never;
-    /** Adds users to a group (owner decision pending: K9). */
+    /** Adds users to a group (K9). */
     post: operations['ChatAddMembers'];
     delete?: never;
     options?: never;
@@ -386,7 +386,7 @@ export interface components {
       /** @description Users to add; current members are ignored. */
       userIds: string[];
       /**
-       * @description Whether the added users see earlier messages (owner decision pending: K7). Default false.
+       * @description Whether the added users see earlier messages (K7). Default false.
        * @default false
        */
       includeHistory: boolean;
@@ -806,7 +806,7 @@ export interface components {
       lastReadSeq: string;
       /**
        * Format: int64
-       * @description The caller's visibility frontier: no seq below it is ever visible to them (owner decision pending: K7).
+       * @description The caller's visibility frontier: no seq below it is ever visible to them (K7).
        */
       visibleFromSeq: string;
       /**

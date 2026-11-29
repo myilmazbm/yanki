@@ -1285,7 +1285,7 @@
         "tags": [
           "chat"
         ],
-        "summary": "Adds users to a group (owner decision pending: K9).",
+        "summary": "Adds users to a group (K9).",
         "operationId": "ChatAddMembers",
         "parameters": [
           {
@@ -1681,7 +1681,7 @@
           },
           "includeHistory": {
             "type": "boolean",
-            "description": "Whether the added users see earlier messages (owner decision pending: K7). Default false.",
+            "description": "Whether the added users see earlier messages (K7). Default false.",
             "default": false
           }
         },
@@ -2507,7 +2507,7 @@
           "visibleFromSeq": {
             "pattern": "^-?(?:0|[1-9][0-9]*)$",
             "type": "string",
-            "description": "The caller's visibility frontier: no seq below it is ever visible to them (owner decision pending: K7).",
+            "description": "The caller's visibility frontier: no seq below it is ever visible to them (K7).",
             "format": "int64"
           },
           "membersRev": {

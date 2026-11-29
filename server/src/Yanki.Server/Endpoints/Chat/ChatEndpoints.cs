@@ -172,7 +172,7 @@ public static class ChatEndpoints
         return Task.FromResult<Results<Created<ConversationResponse>, Ok<ConversationResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
     }
 
-    /// <summary>Adds users to a group (owner decision pending: K9).</summary>
+    /// <summary>Adds users to a group (K9).</summary>
     internal static Task<Results<Ok<AddMembersResponse>, ProblemHttpResult>> AddMembersAsync(
         string id,
         HttpContext context,

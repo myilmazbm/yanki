@@ -5,9 +5,8 @@ namespace Yanki.Realtime.Contracts;
 /// <summary>
 /// Presence as the inbound pipeline sees it (docs/protocol.md "Presence"). m2-hub-delivery implements it
 /// over local connections and the peers' <c>NodePresence</c> (received through
-/// <see cref="IClusterReceiver"/>); m2-hub-inbound calls it for <c>PresenceSubscribe</c>. Owner decision
-/// pending: K8 (provisional answer: every signed-in user of the organisation may subscribe to anyone);
-/// another answer adds a "who may subscribe" check in front of <see cref="ReplaceSubscriptions"/>, nothing here.
+/// <see cref="IClusterReceiver"/>); m2-hub-inbound calls it for <c>PresenceSubscribe</c>. K8: every
+/// signed-in user of the organisation may subscribe to anyone, so there is no "who may subscribe" check.
 /// </summary>
 public interface IPresenceDirectory
 {

@@ -150,9 +150,9 @@ sonra **1 sn** içinde o oturumun hiçbir düğümde açık bağlantısı kalmaz
 ## M2: kavramlar
 
 Bu bölümden "Mesh (M2)" bölümünün sonuna kadarki kurallar M2'nin gerçek zamanlı çekirdeğidir (`docs/m2-plan.md` T1–T13).
-Çerçeveler `frames.proto`'ya eklemeli olarak girdi; `protoVersion` 1 kalır. Sahibin henüz yanıtlamadığı kararlara bağlı
-kurallar yerinde "Sahip kararı bekliyor: Kn" notuyla işaretlidir; geçici yanıtla yazılmışlardır ve başka bir yanıt yalnız o
-paragrafı değiştirir.
+Çerçeveler `frames.proto`'ya eklemeli olarak girdi; `protoVersion` 1 kalır. Sahip K1 ve K4–K9'u 2026-11-29'da yanıtladı;
+bu kurallar `(Kn)` ile anılır. Henüz yanıtlanmamış karara (K10) bağlı kural yerinde "Sahip kararı bekliyor: K10" notuyla
+işaretlidir; geçici yanıtla yazılmıştır ve başka bir yanıt yalnız o paragrafı değiştirir.
 
 ### Kimlikler ve sayılar
 
@@ -277,10 +277,8 @@ Kurallar:
 
 ## Silme (`DeleteMessage`)
 
-Sahip kararı bekliyor: K5 (geçici yanıt: gönderen kendi mesajını siler; M2'de uygulanır). Yanıt "hayır" olursa çerçeve, alanlar,
-HTTP alanları ve fixture yine tanımlı kalır; bu bölümün sunucu davranışı M3'e kayar ve M2 sunucusu her `DeleteMessage`'a kalıcı
-`Error{FORBIDDEN, rid}` döner (`message`: "Deleting messages is not enabled."; istemci yeniden denemez). Bu cümle K5 notunun
-parçasıdır.
+K5: gönderen kendi mesajını siler; M2'de uygulanır. (`Yanki:Chat:AllowDeleteOwnMessage = false` ile kapatılmış bir sunucu her
+`DeleteMessage`'a kalıcı `Error{FORBIDDEN, rid}` döner; `message`: "Deleting messages is not enabled."; istemci yeniden denemez.)
 
 ```json
 {"rid":"…","deleteMessage":{"conversationId":"…","messageId":"…"}}
@@ -403,8 +401,7 @@ durumlarda yalnız üye listesini eskimiş sayar.
 
 ## Presence (`PresenceSubscribe`, `PresenceUpdate`)
 
-Sahip kararı bekliyor: K8 (geçici yanıt: presence, kurumda oturum açmış her kullanıcıya görünür). Başka yanıt yalnız aşağıdaki
-"kim abone olabilir" denetimini ekler; çerçeveler değişmez.
+K8: presence, kurumda oturum açmış her kullanıcıya görünür; "kim abone olabilir" denetimi yoktur.
 
 - `PresenceSubscribe{userIds}` bağlantının abonelik kümesini **değiştirir** (boş liste temizler). Bağlantı başına en çok
   `maxPresenceSubscriptions` (200) kullanıcı; bir kullanıcının bir düğümdeki bütün bağlantılarının toplamı en çok 1.000. Aşım
@@ -481,8 +478,8 @@ SQL ifadesindedir; denetim ile okuma arasında pencere yoktur. Çıkarılmış �
 
 ## Görünürlük (K7)
 
-Sahip kararı bekliyor: K7 (geçici yanıt: gruba eklenen üye, ekleyen geçmişi dahil etmedikçe eklendiği andan sonrasını görür;
-kanallarda tüm geçmiş; çıkarılan üye hiçbir şey okuyamaz).
+K7: gruba eklenen üye, ekleyen geçmişi dahil etmedikçe eklendiği andan sonrasını görür; kanallarda tüm geçmiş; çıkarılan üye
+hiçbir şey okuyamaz.
 
 - Her üyelik bir görünürlük sınırı taşır: `visibleFromSeq`. Eklemede `includeHistory = false` (varsayılan) ise
   `visibleFromSeq = lastSeq + 1`, `true` ise 1; oluşturmadaki ilk üyeler ve kanal üyeleri 1. Eklenen üyenin `lastReadSeq`'i eklendiği andaki
@@ -490,8 +487,7 @@ kanallarda tüm geçmiş; çıkarılan üye hiçbir şey okuyamaz).
 - Geçmiş, değişiklikler, oynatma, sıralayıcı doldurma, yakalama ve canlı teslim `seq < visibleFromSeq` olan mesajları o üyeye hiç
   vermez; o mesajların değişiklikleri (`rev`) de verilmez. Bu `seq` ve `rev` değerleri o üyenin su işareti için delik değildir
   (yetkili okumaların aralığı onları kapsar).
-- Çıkarılan üye sunucudan o konuşma için hiçbir şey okuyamaz (K7 (d)); yeniden eklenirse sınır yeniden hesaplanır. (e) seçilirse
-  üst sınır ve satırın korunması göçe ve bu bölüme eklenir.
+- Çıkarılan üye sunucudan o konuşma için hiçbir şey okuyamaz (K7 (d)); yeniden eklenirse sınır yeniden hesaplanır.
 
 ## HTTP API (M2)
 
@@ -583,8 +579,8 @@ aşarsa → `422 limit_exceeded`; oluşturma kovası boşsa → `429`; yinelenen
 sonra `1 + liste uzunluğu` grup üst sınırını aşarsa → `422 limit_exceeded` (bu denetim hiçbir kullanıcı aranmadan, yalnız listenin
 uzunluğuyla yapılır); bilinmeyen ya da etkin olmayan kullanıcı → `404 not_found`; oluşturma.
 
-Sahip kararı bekliyor: K9 (geçici yanıt: her kullanıcı kurumdaki her kullanıcıyı ekler; grup üst sınırı varsayılan 250,
-yapılandırılabilir; kullanıcı başına oluşturma ve ekleme hız sınırı).
+K9: her kullanıcı kurumdaki her kullanıcıyı ekler; grup üst sınırı varsayılan 250, yapılandırılabilir; kullanıcı başına
+oluşturma ve ekleme hız sınırı; başkasını yalnız sahip çıkarır.
 
 ### `POST /api/v1/conversations/{id}/members`
 

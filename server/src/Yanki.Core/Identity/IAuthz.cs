@@ -44,7 +44,7 @@ public interface IAuthz
     /// <c>Yanki.Identity/Authorization</c>; the default refuses everything (default deny until then).
     /// </summary>
     /// <remarks>
-    /// Role table (owner decision pending: K9): a member (role member or admin) has
+    /// Role table (K9): a member (role member or admin) has
     /// <see cref="ConversationAction.Read"/>, <see cref="ConversationAction.AddMembers"/> (groups) and
     /// <see cref="ConversationAction.Leave"/>; the owner has these and
     /// <see cref="ConversationAction.RemoveOthers"/>. Reads that SQL checks again in the same statement

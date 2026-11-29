@@ -25,7 +25,7 @@ public interface IChatCommands
 
     /// <summary>
     /// "Silme" after the per-user budget: membership, per-conversation budget, message, sender, already
-    /// deleted, delete. Owner decision pending: K5; with <c>ChatOptions.AllowDeleteOwnMessage</c> false the
+    /// deleted, delete. K5: the sender may delete their own message; with <c>ChatOptions.AllowDeleteOwnMessage</c> false the
     /// outcome is always <see cref="ChatCommandStatus.Forbidden"/> with
     /// <see cref="DeleteOutcome.DeletionDisabled"/> set.
     /// </summary>

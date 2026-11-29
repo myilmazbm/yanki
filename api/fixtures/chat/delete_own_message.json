@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "description": "Owner decision pending: K5 (provisional: yes). The sender deletes its own message: Ack{id, rev}, one MessageChanged to every member with the current state (no body, deletedAt, new rev); a repeated delete acks the same rev with no event; deleting someone else's message is FORBIDDEN, an unknown message is NOT_FOUND; the change is readable over HTTP and /sync shows lastRev.",
+  "description": "K5: the sender may delete their own message. The sender deletes its own message: Ack{id, rev}, one MessageChanged to every member with the current state (no body, deletedAt, new rev); a repeated delete acks the same rev with no event; deleting someone else's message is FORBIDDEN, an unknown message is NOT_FOUND; the change is readable over HTTP and /sync shows lastRev.",
   "clientActor": "alice",
   "seed": {
     "users": [

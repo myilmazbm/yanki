@@ -45,7 +45,7 @@ public interface IChatMessageWriter
     Task<AppendResult> ClassifyAppendAsync(ChatAppendRequest request, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Deletes the caller's own message (owner decision pending: K5): assigns the next per-conversation
+    /// Deletes the caller's own message (K5): assigns the next per-conversation
     /// <c>rev</c> under the conversation row lock, clears body and metadata, sets <c>deleted_at</c>; the row
     /// stays. One round trip; the checks run in the protocol order and stop at the first failure.
     /// </summary>

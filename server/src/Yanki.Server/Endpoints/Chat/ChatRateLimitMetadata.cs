@@ -1,8 +1,7 @@
 namespace Yanki.Server.Endpoints.Chat;
 
 /// <summary>
-/// The per-user bucket an endpoint draws from (docs/protocol.md "Sınırlar ve hız", owner decision pending:
-/// K9). Endpoint metadata only: the buckets are not ASP.NET rate-limiter policies, because the protocol
+/// The per-user bucket an endpoint draws from (docs/protocol.md "Sınırlar ve hız", K9). Endpoint metadata only: the buckets are not ASP.NET rate-limiter policies, because the protocol
 /// orders the bucket after checks that must not spend it (an existing DM or the same group key answers
 /// <c>200</c> without touching the bucket). The handler (m2-chat) reads this metadata, or knows its bucket,
 /// and answers <c>429 rate_limited</c> with <c>Retry-After</c> at the documented step.

@@ -39,7 +39,7 @@ message ClientFrame {
     Bye bye = 12;
     // M2. Every request below carries `rid` and gets exactly one Ack or Error.
     SendMessage send_message = 13;
-    // Owner decision pending: K5 (sender deletes own message). Provisional answer: yes.
+    // K5: the sender may delete their own message.
     DeleteMessage delete_message = 14;
     MarkRead mark_read = 15;
     Focus focus = 16;
@@ -256,7 +256,7 @@ message SendMessage {
   string metadata = 4;
 }
 
-// Client → server. Owner decision pending: K5. Reply: Ack{id, rev} or Error.
+// Client → server. K5: the sender deletes their own message. Reply: Ack{id, rev} or Error.
 message DeleteMessage {
   string conversation_id = 1;
   string message_id = 2;
@@ -280,7 +280,8 @@ message Typing {
 }
 
 // Client → server. Replaces the connection's presence subscription set. Reply: Ack, then one
-// PresenceUpdate snapshot with every subscribed user. Owner decision pending: K8.
+// PresenceUpdate snapshot with every subscribed user. K8: any signed-in user of the
+// organisation may subscribe to anyone.
 message PresenceSubscribe {
   repeated string user_ids = 1;
 }

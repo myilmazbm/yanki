@@ -46,7 +46,7 @@ public sealed record ChatMessageDto(
 /// <param name="LastSeq">Highest message seq.</param>
 /// <param name="LastRev">Highest change rev.</param>
 /// <param name="LastReadSeq">The caller's read cursor; unread = <c>lastSeq − lastReadSeq</c>.</param>
-/// <param name="VisibleFromSeq">The caller's visibility frontier: no seq below it is ever visible to them (owner decision pending: K7).</param>
+/// <param name="VisibleFromSeq">The caller's visibility frontier: no seq below it is ever visible to them (K7).</param>
 /// <param name="MembersRev">Version of the member set.</param>
 /// <param name="Role"><c>member</c>, <c>admin</c> or <c>owner</c>.</param>
 /// <param name="Title">Group or channel title; omitted for a DM or an untitled group.</param>
@@ -127,7 +127,7 @@ public sealed record CreateGroupRequest(
 
 /// <summary>Body of <c>POST /api/v1/conversations/{id}/members</c>.</summary>
 /// <param name="UserIds">Users to add; current members are ignored.</param>
-/// <param name="IncludeHistory">Whether the added users see earlier messages (owner decision pending: K7). Default false.</param>
+/// <param name="IncludeHistory">Whether the added users see earlier messages (K7). Default false.</param>
 public sealed record AddMembersRequest(IReadOnlyList<Guid> UserIds, bool IncludeHistory = false);
 
 /// <summary>Response of <c>POST /api/v1/conversations/{id}/members</c>.</summary>
