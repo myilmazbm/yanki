@@ -1002,10 +1002,940 @@
           }
         }
       }
+    },
+    "/api/v1/sync": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Every current membership of the caller with its counters (unpaged).",
+        "operationId": "ChatSync",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/conversations/{id}/messages": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "A history page with its authoritative seq range. Query: `beforeSeq` or `afterSeq` (at\nmost one, int64 ≥ 0) and `limit` (1–100, default 50).",
+        "operationId": "ChatGetMessages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "beforeSeq",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "afterSeq",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessagePageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/conversations/{id}/changes": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Messages changed after a rev, with the authoritative rev range. Query: `sinceRev` (required,\nint64 ≥ 0) and `limit` (1–100, default 100).",
+        "operationId": "ChatGetChanges",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sinceRev",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangesPageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/conversations/{id}/members": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "The member list and its version, from one statement.",
+        "operationId": "ChatGetMembers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Adds users to a group (K9).",
+        "operationId": "ChatAddMembers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddMembersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddMembersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/conversations/dm": {
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Creates the DM with a user (`201`), or returns the existing one (`200`).",
+        "operationId": "ChatCreateDm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/conversations/group": {
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Creates a group (`201`), idempotent per (creator, requestId) (`200`).",
+        "operationId": "ChatCreateGroup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/conversations/{id}/members/{userId}": {
+      "delete": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Removes a member (owner only, K9), or leaves when the target is the caller.",
+        "operationId": "ChatRemoveMember",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoveMemberResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AddMembersRequest": {
+        "required": [
+          "userIds"
+        ],
+        "type": "object",
+        "properties": {
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Users to add; current members are ignored."
+          },
+          "includeHistory": {
+            "type": "boolean",
+            "description": "Whether the added users see earlier messages (K7). Default false.",
+            "default": false
+          }
+        },
+        "description": "Body of `POST /api/v1/conversations/{id}/members`."
+      },
+      "AddMembersResponse": {
+        "required": [
+          "membersRev",
+          "added"
+        ],
+        "type": "object",
+        "properties": {
+          "membersRev": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Version after the request (unchanged when nobody was added).",
+            "format": "int64"
+          },
+          "added": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Users that became members."
+          }
+        },
+        "description": "Response of `POST /api/v1/conversations/{id}/members`."
+      },
+      "ChangesPageResponse": {
+        "required": [
+          "changes",
+          "rangeFromRev",
+          "rangeToRev",
+          "hasMore"
+        ],
+        "type": "object",
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatMessageDto"
+            },
+            "description": "Current state, rev ascending; a message that changed twice appears once."
+          },
+          "rangeFromRev": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "`sinceRev + 1`.",
+            "format": "int64"
+          },
+          "rangeToRev": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Last returned rev when `hasMore`, else `lastRev`.",
+            "format": "int64"
+          },
+          "hasMore": {
+            "type": "boolean",
+            "description": "More changes above `rangeToRev`."
+          }
+        },
+        "description": "Response of `GET /api/v1/conversations/{id}/changes`: changed messages with the authoritative rev range."
+      },
+      "ChatMessageDto": {
+        "required": [
+          "id",
+          "conversationId",
+          "seq",
+          "senderId",
+          "clientMsgId",
+          "createdAt"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Message id.",
+            "format": "uuid"
+          },
+          "conversationId": {
+            "type": "string",
+            "description": "Conversation.",
+            "format": "uuid"
+          },
+          "seq": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Gapless per-conversation sequence.",
+            "format": "int64"
+          },
+          "senderId": {
+            "type": "string",
+            "description": "Author.",
+            "format": "uuid"
+          },
+          "clientMsgId": {
+            "type": "string",
+            "description": "The sender's idempotency key.",
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "Creation time.",
+            "format": "date-time"
+          },
+          "rev": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Rev of the latest change; omitted when 0.",
+            "format": "int64",
+            "default": 0
+          },
+          "body": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Text; omitted once deleted."
+          },
+          "metadata": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "JSON object text; omitted when none or once deleted."
+          },
+          "deletedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Deletion time; omitted unless deleted.",
+            "format": "date-time"
+          }
+        },
+        "description": "A message in its current state: the proto3 JSON of `yanki.v1.ChatMessage`, the same object as on\nthe WebSocket. Empty fields are omitted (`rev` 0, no body or metadata, not deleted)."
+      },
+      "ChatProblem": {
+        "required": [
+          "title",
+          "status",
+          "code"
+        ],
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Fixed English text, diagnostics only."
+          },
+          "status": {
+            "type": "integer",
+            "description": "HTTP status.",
+            "format": "int32"
+          },
+          "code": {
+            "description": "What the client branches on.",
+            "$ref": "#/components/schemas/ChatProblemCode"
+          },
+          "retryAfterMs": {
+            "type": "integer",
+            "description": "On 429 only: when a retry can succeed, in milliseconds (a JSON number).",
+            "format": "int64"
+          }
+        },
+        "description": "The chat problem body as documented in the OpenAPI document (docs/protocol.md \"Hata eşlemesi\"). The\nhandlers write it through ChatProblems; this record only gives generated clients the\nshape of the field they branch on."
+      },
+      "ChatProblemCode": {
+        "enum": [
+          "unauthenticated",
+          "bad_request",
+          "forbidden",
+          "not_found",
+          "conflict",
+          "limit_exceeded",
+          "rate_limited",
+          "unavailable",
+          "internal"
+        ],
+        "description": "The `code` of a chat problem; on the wire the snake_case names of Codes."
+      },
+      "ConversationResponse": {
+        "required": [
+          "conversation"
+        ],
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "description": "The caller's sync row of the conversation.",
+            "$ref": "#/components/schemas/SyncConversationDto"
+          }
+        },
+        "description": "Response of the DM and group creation endpoints (`201` created, `200` existing)."
+      },
+      "ConversationRole": {
+        "enum": [
+          "member",
+          "admin",
+          "owner"
+        ],
+        "description": "Role inside a Conversation."
+      },
+      "ConversationType": {
+        "enum": [
+          "dm",
+          "group",
+          "channel"
+        ],
+        "description": "Shape of a Conversation."
+      },
+      "CreateDmRequest": {
+        "required": [
+          "userId"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "The other user.",
+            "format": "uuid"
+          }
+        },
+        "description": "Body of `POST /api/v1/conversations/dm`."
+      },
+      "CreateGroupRequest": {
+        "required": [
+          "requestId",
+          "memberUserIds"
+        ],
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "Client-chosen idempotency key (UUID, UUIDv7 recommended), the same on every retry.",
+            "format": "uuid"
+          },
+          "memberUserIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Initial members besides the creator; duplicates count once."
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Optional, non-empty, at most 200 code points."
+          }
+        },
+        "description": "Body of `POST /api/v1/conversations/group`."
+      },
       "CreateIdentitySourceRequest": {
         "required": [
           "kind",
@@ -1200,6 +2130,83 @@
         },
         "description": "Body of `POST /api/v1/auth/ldap` (`application/json` only). Any other member is ignored."
       },
+      "MemberDto": {
+        "required": [
+          "userId",
+          "role"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "The member.",
+            "format": "uuid"
+          },
+          "role": {
+            "description": "`member`, `admin` or `owner`.",
+            "$ref": "#/components/schemas/ConversationRole"
+          }
+        },
+        "description": "One member."
+      },
+      "MembersResponse": {
+        "required": [
+          "membersRev",
+          "members"
+        ],
+        "type": "object",
+        "properties": {
+          "membersRev": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Version of the list.",
+            "format": "int64"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberDto"
+            },
+            "description": "Order undefined."
+          }
+        },
+        "description": "Response of `GET /api/v1/conversations/{id}/members`: the list and its version, from one statement."
+      },
+      "MessagePageResponse": {
+        "required": [
+          "messages",
+          "rangeFrom",
+          "rangeTo",
+          "hasMore"
+        ],
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatMessageDto"
+            },
+            "description": "Seq ascending."
+          },
+          "rangeFrom": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Every visible message with `rangeFrom ≤ seq ≤ rangeTo` is in `messages`.",
+            "format": "int64"
+          },
+          "rangeTo": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Upper end of the range; `rangeFrom &gt; rangeTo` is an empty range.",
+            "format": "int64"
+          },
+          "hasMore": {
+            "type": "boolean",
+            "description": "More messages beyond the page in the reading direction."
+          }
+        },
+        "description": "Response of `GET /api/v1/conversations/{id}/messages`: a page with its authoritative range."
+      },
       "OidcRedeemRequest": {
         "required": [
           "code",
@@ -1306,6 +2313,21 @@
             ]
           }
         }
+      },
+      "RemoveMemberResponse": {
+        "required": [
+          "membersRev"
+        ],
+        "type": "object",
+        "properties": {
+          "membersRev": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Version after the request.",
+            "format": "int64"
+          }
+        },
+        "description": "Response of `DELETE /api/v1/conversations/{id}/members/{userId}`."
       },
       "SessionAuthMethod": {
         "enum": [
@@ -1442,6 +2464,88 @@
         },
         "description": "Body of a successful sign-in."
       },
+      "SyncConversationDto": {
+        "required": [
+          "id",
+          "type",
+          "lastSeq",
+          "lastRev",
+          "lastReadSeq",
+          "visibleFromSeq",
+          "membersRev",
+          "role"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Conversation id.",
+            "format": "uuid"
+          },
+          "type": {
+            "description": "`dm`, `group` or `channel`.",
+            "$ref": "#/components/schemas/ConversationType"
+          },
+          "lastSeq": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Highest message seq.",
+            "format": "int64"
+          },
+          "lastRev": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Highest change rev.",
+            "format": "int64"
+          },
+          "lastReadSeq": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "The caller's read cursor; unread = `lastSeq − lastReadSeq`.",
+            "format": "int64"
+          },
+          "visibleFromSeq": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "The caller's visibility frontier: no seq below it is ever visible to them (K7).",
+            "format": "int64"
+          },
+          "membersRev": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Version of the member set.",
+            "format": "int64"
+          },
+          "role": {
+            "description": "`member`, `admin` or `owner`.",
+            "$ref": "#/components/schemas/ConversationRole"
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Group or channel title; omitted for a DM or an untitled group."
+          },
+          "dmPeerId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "For a DM, the other member; omitted otherwise.",
+            "format": "uuid"
+          },
+          "lastMessageAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Time of the newest message; omitted when there is none.",
+            "format": "date-time"
+          }
+        },
+        "description": "One conversation as the caller sees it: a row of `GET /api/v1/sync`."
+      },
       "SyncRequestedResponse": {
         "required": [
           "jobId"
@@ -1455,6 +2559,28 @@
           }
         },
         "description": "Response of `POST /api/v1/admin/identity-sources/{id}/sync`."
+      },
+      "SyncResponse": {
+        "required": [
+          "conversations",
+          "serverTime"
+        ],
+        "type": "object",
+        "properties": {
+          "conversations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncConversationDto"
+            },
+            "description": "Order undefined; a conversation not listed is not the caller's."
+          },
+          "serverTime": {
+            "type": "string",
+            "description": "Server clock.",
+            "format": "date-time"
+          }
+        },
+        "description": "Response of `GET /api/v1/sync`: every current membership of the caller, unpaged."
       },
       "UpdateIdentitySourceRequest": {
         "required": [
@@ -1489,6 +2615,9 @@
     },
     {
       "name": "admin"
+    },
+    {
+      "name": "chat"
     }
   ]
 }

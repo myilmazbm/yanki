@@ -1,0 +1,134 @@
+{
+  "format": 2,
+  "description": "Hello.sinceRev replays changes above the rev watermark as MessageChanged in rev order, independently of the seq replay (a message replayed by seq in its current state is also replayed by rev); ReplayComplete carries throughSeq and throughRev (T1, T8).",
+  "clientActor": "bob",
+  "seed": {
+    "users": [
+      "alice",
+      "bob"
+    ],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 5
+          }
+        ],
+        "deleted": [
+          2,
+          4
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001001",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33",
+          "since": {
+            "{{conv:c1}}": "3"
+          },
+          "sinceRev": {
+            "{{conv:c1}}": "0"
+          }
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "messages": {
+        "conversation": "c1",
+        "fromSeq": 4,
+        "toSeq": 5,
+        "path": "DELIVERY_PATH_REPLAY"
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageChanged": {
+          "message": {
+            "id": "{{msg:c1:2}}",
+            "conversationId": "{{conv:c1}}",
+            "seq": "2",
+            "rev": "1",
+            "body": "{{absent}}",
+            "metadata": "{{absent}}",
+            "deletedAt": "…"
+          },
+          "path": "DELIVERY_PATH_REPLAY"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageChanged": {
+          "message": {
+            "id": "{{msg:c1:4}}",
+            "conversationId": "{{conv:c1}}",
+            "seq": "4",
+            "rev": "2",
+            "body": "{{absent}}",
+            "metadata": "{{absent}}",
+            "deletedAt": "…"
+          },
+          "path": "DELIVERY_PATH_REPLAY"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "replayComplete": {
+          "cursors": [
+            {
+              "conversationId": "{{conv:c1}}",
+              "throughSeq": "5",
+              "throughRev": "2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    }
+  ]
+}

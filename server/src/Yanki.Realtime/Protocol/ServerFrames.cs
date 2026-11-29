@@ -100,6 +100,13 @@ public static class ServerFrames
             ServerFrame.BodyOneofCase.Error => "error",
             ServerFrame.BodyOneofCase.ResyncRequired => "resyncRequired",
             ServerFrame.BodyOneofCase.Reconnect => "reconnect",
+            ServerFrame.BodyOneofCase.MessageAppended => "messageAppended",
+            ServerFrame.BodyOneofCase.MessageChanged => "messageChanged",
+            ServerFrame.BodyOneofCase.ReadUpdated => "readUpdated",
+            ServerFrame.BodyOneofCase.MembershipChanged => "membershipChanged",
+            ServerFrame.BodyOneofCase.TypingIndicator => "typingIndicator",
+            ServerFrame.BodyOneofCase.PresenceUpdate => "presenceUpdate",
+            ServerFrame.BodyOneofCase.ReplayComplete => "replayComplete",
             _ => "none",
         };
     }
@@ -113,6 +120,12 @@ public static class ServerFrames
             ClientFrame.BodyOneofCase.Hello => "hello",
             ClientFrame.BodyOneofCase.Ping => "ping",
             ClientFrame.BodyOneofCase.Bye => "bye",
+            ClientFrame.BodyOneofCase.SendMessage => "sendMessage",
+            ClientFrame.BodyOneofCase.DeleteMessage => "deleteMessage",
+            ClientFrame.BodyOneofCase.MarkRead => "markRead",
+            ClientFrame.BodyOneofCase.Focus => "focus",
+            ClientFrame.BodyOneofCase.Typing => "typing",
+            ClientFrame.BodyOneofCase.PresenceSubscribe => "presenceSubscribe",
             _ => "none",
         };
     }

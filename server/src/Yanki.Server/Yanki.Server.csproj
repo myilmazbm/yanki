@@ -38,6 +38,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Yanki.IntegrationTests" />
     <InternalsVisibleTo Include="Yanki.UnitTests" />
+    <InternalsVisibleTo Include="Yanki.ContractTests" />
   </ItemGroup>
 
 </Project>

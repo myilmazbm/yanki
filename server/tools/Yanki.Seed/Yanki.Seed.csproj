@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>yanki-seed</AssemblyName>
+    <Description>Seeds a load-test database it marked itself: users, sessions derived from a run secret, conversations, memberships and messages in clustered key order. Refuses any database it did not create. Not a product.</Description>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!-- Yanki.Data: the seed creates its database with the product's own migrations, then bulk-copies
+       rows (SqlBulkCopy) in clustered key order. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Yanki.Core\Yanki.Core.csproj" />
+    <ProjectReference Include="..\..\src\Yanki.Data\Yanki.Data.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+  </ItemGroup>
+
+  <!-- Session tokens derived from the run secret, shared with yanki-wsload (plan T12). -->
+  <ItemGroup>
+    <Compile Include="..\Shared\LoadSessionTokens.cs" Link="Shared\LoadSessionTokens.cs" />
+  </ItemGroup>
+
+</Project>

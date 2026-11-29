@@ -1,0 +1,229 @@
+{
+  "format": 2,
+  "description": "A retried SendMessage with the same clientMsgId in the same conversation gets the original id, seq and createdAt, spends no seq, keeps the original body, and re-broadcasts the stored message to every member with path REBROADCAST (T3 ii).",
+  "clientActor": "alice",
+  "seed": {
+    "users": [
+      "alice",
+      "bob"
+    ],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000201",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000202",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000204",
+        "sendMessage": {
+          "conversationId": "{{conv:c1}}",
+          "clientMsgId": "0190f0a1-0000-7000-8000-200000000203",
+          "body": "ilk"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000000204",
+            "id": "{{bind:m1}}",
+            "seq": "1",
+            "createdAt": "{{bind:t1}}"
+          }
+        },
+        {
+          "id": "…",
+          "messageAppended": {
+            "message": {
+              "id": "{{bind:m1}}",
+              "conversationId": "{{conv:c1}}",
+              "seq": "1",
+              "senderId": "{{user:alice}}",
+              "createdAt": "…",
+              "rev": "{{absent}}",
+              "deletedAt": "{{absent}}",
+              "body": "ilk",
+              "clientMsgId": "0190f0a1-0000-7000-8000-200000000203"
+            },
+            "path": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": {
+            "id": "{{ref:m1}}",
+            "conversationId": "{{conv:c1}}",
+            "seq": "1",
+            "senderId": "{{user:alice}}",
+            "createdAt": "…",
+            "rev": "{{absent}}",
+            "deletedAt": "{{absent}}",
+            "body": "ilk",
+            "clientMsgId": "0190f0a1-0000-7000-8000-200000000203"
+          },
+          "path": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000205",
+        "sendMessage": {
+          "conversationId": "{{conv:c1}}",
+          "clientMsgId": "0190f0a1-0000-7000-8000-200000000203",
+          "body": "ikinci deneme farkli govde"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000000205",
+            "id": "{{ref:m1}}",
+            "seq": "1",
+            "createdAt": "{{ref:t1}}"
+          }
+        },
+        {
+          "id": "…",
+          "messageAppended": {
+            "message": {
+              "id": "{{ref:m1}}",
+              "conversationId": "{{conv:c1}}",
+              "seq": "1",
+              "senderId": "{{user:alice}}",
+              "createdAt": "…",
+              "rev": "{{absent}}",
+              "deletedAt": "{{absent}}",
+              "body": "ilk",
+              "clientMsgId": "0190f0a1-0000-7000-8000-200000000203"
+            },
+            "path": "DELIVERY_PATH_REBROADCAST"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": {
+            "id": "{{ref:m1}}",
+            "conversationId": "{{conv:c1}}",
+            "seq": "1",
+            "senderId": "{{user:alice}}",
+            "createdAt": "…",
+            "rev": "{{absent}}",
+            "deletedAt": "{{absent}}",
+            "body": "ilk",
+            "clientMsgId": "0190f0a1-0000-7000-8000-200000000203"
+          },
+          "path": "DELIVERY_PATH_REBROADCAST"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversations": [
+            {
+              "id": "{{conv:c1}}",
+              "lastSeq": "1"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

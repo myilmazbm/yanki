@@ -1,0 +1,624 @@
+{
+  "format": 2,
+  "description": "K7 and K9 (any member adds anyone, the group has an upper bound, only the owner removes others, a member added without history sees messages from the moment of adding). Create a group with a client-chosen requestId (creator is owner), a retry with the same requestId returns the same group (200, the retry's body ignored, no MembershipChanged, T10) and a request without requestId is 400, add a member (MembershipChanged to every member and the added user), the cap answers 422 and adds nobody, a non-owner cannot remove others (403), adding an existing member changes nothing, the owner leaves and ownership passes to the earliest member, a removed user can no longer send or see the group, a member leaves.",
+  "limits": {
+    "maxGroupMembers": 3
+  },
+  "seed": {
+    "users": [
+      "alice",
+      "bob",
+      "carol",
+      "dave"
+    ],
+    "conversations": []
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001501",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001502",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001503",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:carol}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:carol}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/group",
+        "json": {
+          "requestId": "0190f0a1-0000-7000-8000-300000001501",
+          "memberUserIds": [
+            "{{user:bob}}",
+            "{{user:alice}}"
+          ],
+          "title": "Proje"
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "conversation": {
+            "id": "{{bind:g}}",
+            "type": "group",
+            "title": "Proje",
+            "role": "owner",
+            "membersRev": "1",
+            "lastSeq": "0",
+            "visibleFromSeq": "1"
+          }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "membershipChanged": {
+          "conversationId": "{{ref:g}}",
+          "membersRev": "1",
+          "addedUserIds": [
+            "{{unordered}}",
+            "{{user:alice}}",
+            "{{user:bob}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "membershipChanged": {
+          "conversationId": "{{ref:g}}",
+          "membersRev": "1",
+          "addedUserIds": [
+            "{{unordered}}",
+            "{{user:alice}}",
+            "{{user:bob}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "barrier"
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/group",
+        "json": {
+          "requestId": "0190f0a1-0000-7000-8000-300000001501",
+          "memberUserIds": [
+            "{{user:carol}}"
+          ],
+          "title": "Baska"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversation": {
+            "id": "{{ref:g}}",
+            "type": "group",
+            "title": "Proje",
+            "role": "owner",
+            "membersRev": "1",
+            "lastSeq": "0",
+            "visibleFromSeq": "1"
+          }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/group",
+        "json": {
+          "memberUserIds": [
+            "{{user:bob}}"
+          ],
+          "title": "Proje"
+        }
+      },
+      "response": {
+        "status": 400,
+        "json": {
+          "title": "…",
+          "status": 400,
+          "code": "bad_request"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "barrier"
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    },
+    {
+      "actor": "carol",
+      "dir": "barrier"
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001505",
+        "sendMessage": {
+          "conversationId": "{{ref:g}}",
+          "clientMsgId": "0190f0a1-0000-7000-8000-200000001504",
+          "body": "hos geldiniz"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000001505",
+            "id": "{{bind:m1}}",
+            "seq": "1",
+            "createdAt": "…"
+          }
+        },
+        {
+          "id": "…",
+          "messageAppended": {
+            "message": {
+              "id": "{{bind:m1}}",
+              "conversationId": "{{ref:g}}",
+              "seq": "1",
+              "senderId": "{{user:alice}}",
+              "createdAt": "…",
+              "rev": "{{absent}}",
+              "deletedAt": "{{absent}}",
+              "body": "hos geldiniz"
+            },
+            "path": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": {
+            "id": "{{ref:m1}}",
+            "conversationId": "{{ref:g}}",
+            "seq": "1",
+            "senderId": "{{user:alice}}",
+            "createdAt": "…",
+            "rev": "{{absent}}",
+            "deletedAt": "{{absent}}",
+            "body": "hos geldiniz"
+          },
+          "path": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/{{ref:g}}/members",
+        "json": {
+          "userIds": [
+            "{{user:carol}}"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "membersRev": "2",
+          "added": [
+            "{{user:carol}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "membershipChanged": {
+          "conversationId": "{{ref:g}}",
+          "membersRev": "2",
+          "addedUserIds": [
+            "{{user:carol}}"
+          ],
+          "removedUserIds": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "membershipChanged": {
+          "conversationId": "{{ref:g}}",
+          "membersRev": "2",
+          "addedUserIds": [
+            "{{user:carol}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "membershipChanged": {
+          "conversationId": "{{ref:g}}",
+          "membersRev": "2",
+          "addedUserIds": [
+            "{{user:carol}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversations": [
+            {
+              "id": "{{ref:g}}",
+              "role": "member",
+              "visibleFromSeq": "2",
+              "lastSeq": "1",
+              "lastReadSeq": "1",
+              "membersRev": "2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{ref:g}}/messages"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [],
+          "rangeFrom": "2",
+          "rangeTo": "1",
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/{{ref:g}}/members",
+        "json": {
+          "userIds": [
+            "{{user:dave}}"
+          ]
+        }
+      },
+      "response": {
+        "status": 422,
+        "json": {
+          "title": "…",
+          "status": 422,
+          "code": "limit_exceeded"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/conversations/{{ref:g}}/members/{{user:bob}}"
+      },
+      "response": {
+        "status": 403,
+        "json": {
+          "title": "…",
+          "status": 403,
+          "code": "forbidden"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/{{ref:g}}/members",
+        "json": {
+          "userIds": [
+            "{{user:carol}}"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "membersRev": "2",
+          "added": []
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "barrier"
+    },
+    {
+      "actor": "carol",
+      "dir": "barrier"
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/conversations/{{ref:g}}/members/{{user:alice}}"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "membersRev": "3"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "membershipChanged": {
+          "conversationId": "{{ref:g}}",
+          "membersRev": "3",
+          "addedUserIds": "{{absent}}",
+          "removedUserIds": [
+            "{{user:alice}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "membershipChanged": {
+          "conversationId": "{{ref:g}}",
+          "membersRev": "3",
+          "removedUserIds": [
+            "{{user:alice}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "membershipChanged": {
+          "conversationId": "{{ref:g}}",
+          "membersRev": "3",
+          "removedUserIds": [
+            "{{user:alice}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{ref:g}}/members"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "membersRev": "3",
+          "members": [
+            "{{unordered}}",
+            {
+              "userId": "{{user:bob}}",
+              "role": "owner"
+            },
+            {
+              "userId": "{{user:carol}}",
+              "role": "member"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001507",
+        "sendMessage": {
+          "conversationId": "{{ref:g}}",
+          "clientMsgId": "0190f0a1-0000-7000-8000-200000001506",
+          "body": "artik uye degilim"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_NOT_FOUND",
+          "message": "…",
+          "rid": "0190f0a1-0000-7000-8000-100000001507"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversations": []
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/conversations/{{ref:g}}/members/{{user:carol}}"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "membersRev": "4"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "membershipChanged": {
+          "conversationId": "{{ref:g}}",
+          "membersRev": "4",
+          "removedUserIds": [
+            "{{user:carol}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "membershipChanged": {
+          "conversationId": "{{ref:g}}",
+          "membersRev": "4",
+          "removedUserIds": [
+            "{{user:carol}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "barrier"
+    }
+  ]
+}

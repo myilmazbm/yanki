@@ -1,0 +1,155 @@
+{
+  "format": 2,
+  "description": "A conversation more than 500 frames behind is not replayed: it gets a conversation-scoped ResyncRequired before any replay frame and no cursor, the other conversation is replayed normally, and the client pages the first one over HTTP from its watermark (T8).",
+  "clientActor": "bob",
+  "seed": {
+    "users": [
+      "alice",
+      "bob"
+    ],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 501
+          }
+        ]
+      },
+      {
+        "name": "c2",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 3
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000601",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33",
+          "since": {
+            "{{conv:c1}}": "0",
+            "{{conv:c2}}": "0"
+          }
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "resyncRequired": {
+          "conversationIds": [
+            "{{conv:c1}}"
+          ],
+          "full": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "messages": {
+        "conversation": "c2",
+        "fromSeq": 1,
+        "toSeq": 3,
+        "path": "DELIVERY_PATH_REPLAY"
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "replayComplete": {
+          "cursors": [
+            {
+              "conversationId": "{{conv:c2}}",
+              "throughSeq": "3"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?afterSeq=0&limit=100"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "rangeFrom": "1",
+          "rangeTo": "100",
+          "hasMore": true
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?afterSeq=500&limit=100"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            {
+              "seq": "501",
+              "id": "{{msg:c1:501}}"
+            }
+          ],
+          "rangeFrom": "501",
+          "rangeTo": "501",
+          "hasMore": false
+        }
+      }
+    }
+  ]
+}

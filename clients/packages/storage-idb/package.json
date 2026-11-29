@@ -1,0 +1,30 @@
+{
+  "name": "@yanki/storage-idb",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "description": "IndexedDB storage adapter for @yanki/core (storage contract v1), written with Dexie. Web and desktop webview only.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@yanki/core": "workspace:*",
+    "dexie": "^4.4.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "@yanki/config": "workspace:*",
+    "eslint": "^9.39.5",
+    "fake-indexeddb": "^6.2.8",
+    "fast-check": "^4.11.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11"
+  }
+}

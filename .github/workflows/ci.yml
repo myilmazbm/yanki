@@ -66,6 +66,21 @@ jobs:
           sqllocaldb start MSSQLLocalDB
           sqllocaldb info MSSQLLocalDB
 
+      # The M2 schema and the measurements assume the SQL Server major version below (17 = SQL Server
+      # 2025, the only engine production runs on and the LocalDB the runner image has today). A runner
+      # image that falls back to an older LocalDB would make the integration tests prove nothing about
+      # the engine the product ships on, so the job stops instead of going green.
+      - name: Check the minimum LocalDB version
+        shell: pwsh
+        env:
+          YANKI_MIN_SQL_MAJOR: '17'
+        run: |
+          $line = sqllocaldb info MSSQLLocalDB | Where-Object { $_ -match '^\s*Version:\s*(\d+)\.' } | Select-Object -First 1
+          if (-not $line) { throw 'sqllocaldb info printed no version.' }
+          $major = [int]([regex]::Match($line, 'Version:\s*(\d+)\.').Groups[1].Value)
+          Write-Host "LocalDB major version $major (minimum $env:YANKI_MIN_SQL_MAJOR)."
+          if ($major -lt [int]$env:YANKI_MIN_SQL_MAJOR) { throw "LocalDB $major is older than the minimum $env:YANKI_MIN_SQL_MAJOR." }
+
       - name: Test
         run: dotnet test server/Yanki.slnx --no-build --logger trx --results-directory artifacts/test-results -m:1
 
@@ -138,8 +153,8 @@ jobs:
       - name: Check generated code is up to date
         working-directory: .
         run: |
-          git add --intent-to-add clients/packages/protocol/src/gen clients/packages/core/src/auth/gen
-          git diff --exit-code --text -- clients/packages/protocol/src/gen clients/packages/core/src/auth/gen
+          git add --intent-to-add clients/packages/protocol/src/gen clients/packages/core/src/api/gen
+          git diff --exit-code --text -- clients/packages/protocol/src/gen clients/packages/core/src/api/gen
 
       - name: Typecheck
         run: pnpm typecheck

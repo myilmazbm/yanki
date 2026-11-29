@@ -2,11 +2,17 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Yanki.Core.Configuration;
+using Yanki.Core.Hosting;
 using Yanki.Core.Sessions;
+using Yanki.Realtime.Cluster;
 using Yanki.Realtime.Configuration;
 using Yanki.Realtime.Connections;
+using Yanki.Realtime.Contracts;
 using Yanki.Realtime.Diagnostics;
 using Yanki.Realtime.Hosting;
+using Yanki.Realtime.Hub.Delivery;
+using Yanki.Realtime.Hub.Inbound;
 using Yanki.Realtime.Sessions;
 
 namespace Yanki.Realtime;
@@ -50,7 +56,31 @@ public static class RealtimeServiceCollectionExtensions
             .Validate(
                 static o => o.EphemeralDropThreshold < o.OutboundQueueCapacity,
                 "Yanki:Realtime:OutboundQueueCapacity must leave room above the ephemeral drop threshold.")
+            .Validate(
+                static o => o.ReplayMaxFramesPerConversation <= o.ReplayMaxFramesPerHello,
+                "Yanki:Realtime:ReplayMaxFramesPerConversation must not exceed Yanki:Realtime:ReplayMaxFramesPerHello.")
+            .Validate(
+                static o => o.ReplayPageSize >= o.ReplayMaxFramesPerConversation,
+                "Yanki:Realtime:ReplayPageSize must be at least Yanki:Realtime:ReplayMaxFramesPerConversation (T8 round-trip budget).")
+            .Validate(
+                static o => o.MaxPresenceSubscriptions <= o.MaxPresenceSubscriptionsPerUser,
+                "Yanki:Realtime:MaxPresenceSubscriptions must not exceed Yanki:Realtime:MaxPresenceSubscriptionsPerUser.")
             .ValidateOnStart();
+
+        // M2 sections the realtime module reads (message limits, mesh); idempotent, the host may add them too.
+        services.AddYankiChatOptions(configuration);
+        services.AddYankiClusterOptions(configuration);
+
+        // Registration hooks, one per folder and owner (docs/m2-plan.md section 4). They run before the
+        // defaults below and register with TryAdd, so a service registered earlier (a test double, another
+        // module) wins, and a hook's registration wins over the module default.
+        services.AddRealtimeCluster(configuration);
+        services.AddRealtimeDelivery(configuration);
+        services.AddRealtimeInbound(configuration);
+
+        // Single-node default of the bus: an in-memory network with this node alone (publishes to nobody).
+        services.TryAddSingleton<IClusterBus>(static sp =>
+            new InMemoryClusterBus(new InMemoryClusterNetwork(), sp.GetRequiredService<INodeInfo>().NodeId));
 
         services.AddMetrics();
         services.TryAddSingleton(TimeProvider.System);

@@ -1,0 +1,351 @@
+{
+  "format": 2,
+  "description": "When the per-connection replay buffer overflows, the conversation whose event did not fit gets a conversation-scoped ResyncRequired at once: its buffered events (and the overflowing one) are dropped, its replay is abandoned (no frames, no cursor) and its gate opens, so its next live event is delivered immediately; other conversations replay normally and the client fills the first one over HTTP (T8).",
+  "clientActor": "bob",
+  "limits": {
+    "replayLiveBufferCapacity": 1
+  },
+  "seed": {
+    "users": [
+      "alice",
+      "bob"
+    ],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 3
+          }
+        ]
+      },
+      {
+        "name": "c2",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 2
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000901",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "dir": "server-action",
+      "action": "pause-replay",
+      "actor": "bob"
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000902",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33",
+          "since": {
+            "{{conv:c1}}": "0",
+            "{{conv:c2}}": "0"
+          }
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000904",
+        "sendMessage": {
+          "conversationId": "{{conv:c1}}",
+          "clientMsgId": "0190f0a1-0000-7000-8000-200000000903",
+          "body": "dort"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000000904",
+            "id": "{{bind:m4}}",
+            "seq": "4",
+            "createdAt": "…"
+          }
+        },
+        {
+          "id": "…",
+          "messageAppended": {
+            "message": {
+              "id": "{{bind:m4}}",
+              "conversationId": "{{conv:c1}}",
+              "seq": "4",
+              "senderId": "{{user:alice}}",
+              "createdAt": "…",
+              "rev": "{{absent}}",
+              "deletedAt": "{{absent}}",
+              "body": "dort"
+            },
+            "path": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000906",
+        "sendMessage": {
+          "conversationId": "{{conv:c1}}",
+          "clientMsgId": "0190f0a1-0000-7000-8000-200000000905",
+          "body": "bes"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000000906",
+            "id": "{{bind:m5}}",
+            "seq": "5",
+            "createdAt": "…"
+          }
+        },
+        {
+          "id": "…",
+          "messageAppended": {
+            "message": {
+              "id": "{{bind:m5}}",
+              "conversationId": "{{conv:c1}}",
+              "seq": "5",
+              "senderId": "{{user:alice}}",
+              "createdAt": "…",
+              "rev": "{{absent}}",
+              "deletedAt": "{{absent}}",
+              "body": "bes"
+            },
+            "path": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "resyncRequired": {
+          "conversationIds": [
+            "{{conv:c1}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000908",
+        "sendMessage": {
+          "conversationId": "{{conv:c1}}",
+          "clientMsgId": "0190f0a1-0000-7000-8000-200000000907",
+          "body": "alti"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000000908",
+            "id": "{{bind:m6}}",
+            "seq": "6",
+            "createdAt": "…"
+          }
+        },
+        {
+          "id": "…",
+          "messageAppended": {
+            "message": {
+              "id": "{{bind:m6}}",
+              "conversationId": "{{conv:c1}}",
+              "seq": "6",
+              "senderId": "{{user:alice}}",
+              "createdAt": "…",
+              "rev": "{{absent}}",
+              "deletedAt": "{{absent}}",
+              "body": "alti"
+            },
+            "path": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": {
+            "id": "{{ref:m6}}",
+            "conversationId": "{{conv:c1}}",
+            "seq": "6",
+            "senderId": "{{user:alice}}",
+            "createdAt": "…",
+            "rev": "{{absent}}",
+            "deletedAt": "{{absent}}",
+            "body": "alti"
+          },
+          "path": "{{absent}}"
+        }
+      }
+    },
+    {
+      "dir": "server-action",
+      "action": "resume-replay",
+      "actor": "bob"
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "messages": {
+        "conversation": "c2",
+        "fromSeq": 1,
+        "toSeq": 2,
+        "path": "DELIVERY_PATH_REPLAY"
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "replayComplete": {
+          "cursors": [
+            {
+              "conversationId": "{{conv:c2}}",
+              "throughSeq": "2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?afterSeq=0"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            {
+              "seq": "1"
+            },
+            {
+              "seq": "2"
+            },
+            {
+              "seq": "3"
+            },
+            {
+              "seq": "4",
+              "id": "{{ref:m4}}"
+            },
+            {
+              "seq": "5",
+              "id": "{{ref:m5}}"
+            },
+            {
+              "seq": "6",
+              "id": "{{ref:m6}}"
+            }
+          ],
+          "rangeFrom": "1",
+          "rangeTo": "6",
+          "hasMore": false
+        }
+      }
+    }
+  ]
+}

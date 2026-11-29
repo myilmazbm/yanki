@@ -1,0 +1,326 @@
+{
+  "format": 2,
+  "description": "History pages (latest, beforeSeq, afterSeq) always return messages in ascending seq with an authoritative [rangeFrom, rangeTo] and hasMore as docs/protocol.md tabulates; the change feed returns current states in rev order with [rangeFromRev, rangeToRev]; an empty range has rangeFrom > rangeTo; bad cursors and limits are 400.",
+  "seed": {
+    "users": [
+      "alice",
+      "bob"
+    ],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 7
+          }
+        ],
+        "deleted": [
+          3,
+          5
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?limit=3"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            {
+              "seq": "5",
+              "id": "{{msg:c1:5}}"
+            },
+            {
+              "seq": "6",
+              "id": "{{msg:c1:6}}"
+            },
+            {
+              "seq": "7",
+              "id": "{{msg:c1:7}}"
+            }
+          ],
+          "rangeFrom": "5",
+          "rangeTo": "7",
+          "hasMore": true
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?beforeSeq=5&limit=3"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            {
+              "seq": "2"
+            },
+            {
+              "seq": "3",
+              "body": "{{absent}}",
+              "rev": "1",
+              "deletedAt": "…"
+            },
+            {
+              "seq": "4",
+              "body": "seed 4"
+            }
+          ],
+          "rangeFrom": "2",
+          "rangeTo": "4",
+          "hasMore": true
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?beforeSeq=2&limit=3"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            {
+              "seq": "1",
+              "id": "{{msg:c1:1}}"
+            }
+          ],
+          "rangeFrom": "1",
+          "rangeTo": "1",
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?beforeSeq=100"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "rangeFrom": "1",
+          "rangeTo": "7",
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?afterSeq=4&limit=2"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            {
+              "seq": "5",
+              "id": "{{msg:c1:5}}"
+            },
+            {
+              "seq": "6",
+              "id": "{{msg:c1:6}}"
+            }
+          ],
+          "rangeFrom": "5",
+          "rangeTo": "6",
+          "hasMore": true
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?afterSeq=7"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [],
+          "rangeFrom": "8",
+          "rangeTo": "7",
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?afterSeq=1&beforeSeq=5"
+      },
+      "response": {
+        "status": 400,
+        "json": {
+          "title": "…",
+          "status": 400,
+          "code": "bad_request"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?limit=0"
+      },
+      "response": {
+        "status": 400,
+        "json": {
+          "title": "…",
+          "status": 400,
+          "code": "bad_request"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?limit=101"
+      },
+      "response": {
+        "status": 400,
+        "json": {
+          "title": "…",
+          "status": 400,
+          "code": "bad_request"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/changes?sinceRev=0&limit=1"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "changes": [
+            {
+              "id": "{{msg:c1:3}}",
+              "rev": "1"
+            }
+          ],
+          "rangeFromRev": "1",
+          "rangeToRev": "1",
+          "hasMore": true
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/changes?sinceRev=1"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "changes": [
+            {
+              "id": "{{msg:c1:5}}",
+              "rev": "2",
+              "body": "{{absent}}"
+            }
+          ],
+          "rangeFromRev": "2",
+          "rangeToRev": "2",
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/changes?sinceRev=2"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "changes": [],
+          "rangeFromRev": "3",
+          "rangeToRev": "2",
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/changes"
+      },
+      "response": {
+        "status": 400,
+        "json": {
+          "title": "…",
+          "status": 400,
+          "code": "bad_request"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/members"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "membersRev": "1",
+          "members": [
+            "{{unordered}}",
+            {
+              "userId": "{{user:alice}}",
+              "role": "owner"
+            },
+            {
+              "userId": "{{user:bob}}",
+              "role": "member"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -8,6 +8,7 @@ using Yanki.Core.Hosting;
 using Yanki.Core.Sessions;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Configuration;
+using Yanki.Realtime.Contracts;
 using Yanki.Realtime.Diagnostics;
 using Yanki.Realtime.Protocol;
 using Yanki.Realtime.Sessions;
@@ -17,13 +18,15 @@ namespace Yanki.Realtime.Connections;
 /// <summary>
 /// Per-connection state machine: accepts the WebSocket, runs the inbound read loop on the request
 /// thread and drives the handshake described in <c>docs/protocol.md</c>. Outbound frames leave
-/// through <see cref="ClientConnection"/>'s writer loop.
+/// through <see cref="ClientConnection"/>'s writer loop. Everything after the handshake that is not
+/// Ping, Bye or an unknown body (the <c>Welcome</c> itself included) belongs to the inbound pipeline
+/// behind <see cref="IInboundFrameHandler"/> (m2-hub-inbound).
 /// </summary>
 internal sealed class RealtimeConnectionHandler(
     IOptions<RealtimeOptions> options,
     ConnectionRegistry registry,
     ISessionAuthenticator authenticator,
-    INodeInfo nodeInfo,
+    IInboundFrameHandler inbound,
     IDrainCoordinator drainCoordinator,
     RealtimeMetrics metrics,
     TimeProvider timeProvider,
@@ -99,6 +102,7 @@ internal sealed class RealtimeConnectionHandler(
             // Stay registered until the writer is done: the sweep can then abort a writer that is
             // stuck in the close path once CloseGrace has passed.
             connection.RequestClose(RealtimeCloseCodes.Normal, string.Empty);
+            inbound.OnClosed(connection);
             try
             {
                 await outboundLoop;
@@ -209,7 +213,23 @@ internal sealed class RealtimeConnectionHandler(
                 return false;
             }
 
-            return await HandleHelloAsync(connection, frame, request, startTimestamp, cancellationToken);
+            // The node-wide handshake limit (T8) is the inbound pipeline's; waiting for it is not part of
+            // the Hello timeout, which covers receiving the frame only.
+            connection.MarkHelloReceived();
+            IDisposable handshakeSlot;
+            try
+            {
+                handshakeSlot = await inbound.EnterHandshakeAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            using (handshakeSlot)
+            {
+                return await HandleHelloAsync(connection, frame, request, startTimestamp, cancellationToken);
+            }
         }
 
         switch (frame.BodyCase)
@@ -233,6 +253,11 @@ internal sealed class RealtimeConnectionHandler(
                 return false;
 
             default:
+                if (await inbound.HandleAsync(connection, frame, cancellationToken))
+                {
+                    return !connection.IsClosing;
+                }
+
                 // Empty or unknown body (a newer client on an older node): fail this request only
                 // and keep the connection open, so additive protocol changes stay compatible.
                 metrics.ErrorRaised(ErrorCode.InvalidFrame);
@@ -315,13 +340,11 @@ internal sealed class RealtimeConnectionHandler(
         IReadOnlyList<ClientConnection> evictions =
             registry.AttachUser(connection, principal.UserId, _options.MaxConnectionsPerUser);
 
-        connection.Enqueue(ServerFrames.Welcome(
-            sessionId: connection.ConnectionId,
-            userId: principal.UserId,
-            nodeId: nodeInfo.NodeId,
-            serverTime: timeProvider.GetUtcNow(),
-            heartbeatIntervalMs: _options.HeartbeatIntervalMs,
-            serverVersion: nodeInfo.Version));
+        // The user index above serves the connection budget and revocation only: the connection is not a
+        // live-delivery target until the inbound pipeline, after queueing Welcome, calls
+        // IHubDelivery.ActivateLive (which also closes the resume gate). Welcome and the resume replay that
+        // follows it are the inbound pipeline's.
+        await inbound.OnAuthenticatedAsync(connection, hello, cancellationToken);
 
         TimeSpan elapsed = RealtimeMetrics.Elapsed(startTimestamp);
         metrics.HandshakeCompleted(elapsed);

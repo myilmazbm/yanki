@@ -1,0 +1,299 @@
+{
+  "format": 2,
+  "description": "Typing is accepted only for a conversation in the sender's authorised focus set and goes only to other members focused on it, never back to the typer; Focus replaces the set, a non-member conversation is NOT_FOUND, too many conversations is LIMIT_EXCEEDED, an empty list clears it (T5).",
+  "clientActor": "bob",
+  "limits": {
+    "maxFocus": 2
+  },
+  "seed": {
+    "users": [
+      "alice",
+      "bob",
+      "carol"
+    ],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob",
+          "carol"
+        ]
+      },
+      {
+        "name": "c2",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice"
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001701",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001702",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001703",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:carol}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:carol}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001704",
+        "focus": {
+          "conversationIds": [
+            "{{conv:c1}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "ack": {
+          "rid": "0190f0a1-0000-7000-8000-100000001704"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "typing": {
+          "conversationId": "{{conv:c1}}"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001705",
+        "focus": {
+          "conversationIds": [
+            "{{conv:c1}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "ack": {
+          "rid": "0190f0a1-0000-7000-8000-100000001705"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "typing": {
+          "conversationId": "{{conv:c1}}"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "typingIndicator": {
+          "conversationId": "{{conv:c1}}",
+          "userId": "{{user:alice}}"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "barrier"
+    },
+    {
+      "actor": "alice",
+      "dir": "barrier"
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001706",
+        "focus": {
+          "conversationIds": [
+            "{{conv:c1}}",
+            "{{conv:c2}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_NOT_FOUND",
+          "message": "…",
+          "rid": "0190f0a1-0000-7000-8000-100000001706"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001707",
+        "focus": {
+          "conversationIds": [
+            "{{conv:c1}}",
+            "0190f0a1-0000-7000-8000-0000000017fe",
+            "0190f0a1-0000-7000-8000-0000000017ff"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_LIMIT_EXCEEDED",
+          "message": "…",
+          "rid": "0190f0a1-0000-7000-8000-100000001707"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001708",
+        "focus": {
+          "conversationIds": [
+            "not-a-uuid"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_INVALID_FRAME",
+          "message": "…",
+          "rid": "0190f0a1-0000-7000-8000-100000001708"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001709",
+        "focus": {
+          "conversationIds": []
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "ack": {
+          "rid": "0190f0a1-0000-7000-8000-100000001709"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    }
+  ]
+}

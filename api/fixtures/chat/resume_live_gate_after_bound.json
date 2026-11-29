@@ -1,0 +1,287 @@
+{
+  "format": 2,
+  "description": "Both halves of the replay gate rule that resume_live_gate (drop branch) does not reach (T8). The plan replays c1 (n = 1) then c2 (n = 2). The replay pauses after c1's bounds are read (throughSeq 3): seq 4 of c1, committed then, waits behind the gate and is delivered on the live path after c1's replay frames and before ReplayComplete - nothing is lost at the switch-over. During the same pause c2's message 1 is deleted (rev 1) before c2's bounds are read; c2 is in since only, so its rev stream is not replayed and has no bound: the buffered live MessageChanged (rev 1 = lastRev at the bound read, seq 1 = from, never resent by the seq replay) is delivered too.",
+  "clientActor": "bob",
+  "seed": {
+    "users": [
+      "alice",
+      "bob"
+    ],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 3
+          }
+        ]
+      },
+      {
+        "name": "c2",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 3
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000003101",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000,
+          "userId": "{{user:alice}}"
+        }
+      }
+    },
+    {
+      "dir": "server-action",
+      "action": "pause-replay-after-bound",
+      "actor": "bob"
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000003102",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33",
+          "since": {
+            "{{conv:c1}}": "2",
+            "{{conv:c2}}": "1"
+          }
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000,
+          "userId": "{{user:bob}}"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000003103",
+        "sendMessage": {
+          "conversationId": "{{conv:c1}}",
+          "clientMsgId": "0190f0a1-0000-7000-8000-200000003101",
+          "body": "canli dort"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000003103",
+            "id": "{{bind:m4}}",
+            "seq": "4",
+            "createdAt": "…"
+          }
+        },
+        {
+          "id": "{{bind:e4}}",
+          "messageAppended": {
+            "message": {
+              "id": "{{bind:m4}}",
+              "conversationId": "{{conv:c1}}",
+              "seq": "4",
+              "senderId": "{{user:alice}}",
+              "createdAt": "…",
+              "rev": "{{absent}}",
+              "deletedAt": "{{absent}}",
+              "body": "canli dort"
+            },
+            "path": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000003104",
+        "deleteMessage": {
+          "conversationId": "{{conv:c2}}",
+          "messageId": "{{msg:c2:1}}"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000003104",
+            "id": "{{msg:c2:1}}",
+            "rev": "1",
+            "seq": "{{absent}}"
+          }
+        },
+        {
+          "id": "{{bind:e1}}",
+          "messageChanged": {
+            "message": {
+              "id": "{{msg:c2:1}}",
+              "conversationId": "{{conv:c2}}",
+              "seq": "1",
+              "rev": "1",
+              "body": "{{absent}}",
+              "metadata": "{{absent}}",
+              "deletedAt": "…"
+            },
+            "path": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    },
+    {
+      "dir": "server-action",
+      "action": "resume-replay",
+      "actor": "bob"
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "messages": {
+        "conversation": "c1",
+        "fromSeq": 3,
+        "toSeq": 3,
+        "path": "DELIVERY_PATH_REPLAY"
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "{{ref:e4}}",
+        "messageAppended": {
+          "message": {
+            "id": "{{ref:m4}}",
+            "conversationId": "{{conv:c1}}",
+            "seq": "4",
+            "senderId": "{{user:alice}}",
+            "createdAt": "…",
+            "rev": "{{absent}}",
+            "deletedAt": "{{absent}}",
+            "body": "canli dort"
+          },
+          "path": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "messages": {
+        "conversation": "c2",
+        "fromSeq": 2,
+        "toSeq": 3,
+        "path": "DELIVERY_PATH_REPLAY"
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "{{ref:e1}}",
+        "messageChanged": {
+          "message": {
+            "id": "{{msg:c2:1}}",
+            "conversationId": "{{conv:c2}}",
+            "seq": "1",
+            "rev": "1",
+            "body": "{{absent}}",
+            "metadata": "{{absent}}",
+            "deletedAt": "…"
+          },
+          "path": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "replayComplete": {
+          "cursors": [
+            {
+              "conversationId": "{{conv:c1}}",
+              "throughSeq": "3",
+              "throughRev": "{{absent}}"
+            },
+            {
+              "conversationId": "{{conv:c2}}",
+              "throughSeq": "3",
+              "throughRev": "{{absent}}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    }
+  ]
+}

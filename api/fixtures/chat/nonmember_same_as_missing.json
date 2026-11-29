@@ -1,0 +1,497 @@
+{
+  "format": 2,
+  "description": "A conversation the caller is not a member of answers exactly like one that does not exist, on every WS request (NOT_FOUND with the same message), every HTTP endpoint (the same 404 body, also for a malformed id) and in Hello.since/sinceRev (silently skipped, no cursor); /sync does not list it (T4).",
+  "seed": {
+    "users": [
+      "alice",
+      "bob",
+      "carol"
+    ],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 3
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000401",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:carol}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33",
+          "since": {
+            "{{conv:c1}}": "0",
+            "0190f0a1-0000-7000-8000-0000000004ff": "0"
+          },
+          "sinceRev": {
+            "{{conv:c1}}": "0"
+          }
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:carol}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "replayComplete": {
+          "cursors": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000402",
+        "sendMessage": {
+          "conversationId": "{{conv:c1}}",
+          "clientMsgId": "0190f0a1-0000-7000-8000-200000000403",
+          "body": "sizinti"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_NOT_FOUND",
+          "message": "{{bind:nf}}",
+          "rid": "0190f0a1-0000-7000-8000-100000000402"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000404",
+        "sendMessage": {
+          "conversationId": "0190f0a1-0000-7000-8000-0000000004ff",
+          "clientMsgId": "0190f0a1-0000-7000-8000-200000000405",
+          "body": "sizinti"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_NOT_FOUND",
+          "message": "{{ref:nf}}",
+          "rid": "0190f0a1-0000-7000-8000-100000000404"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000406",
+        "markRead": {
+          "conversationId": "{{conv:c1}}",
+          "seq": "1"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_NOT_FOUND",
+          "message": "{{ref:nf}}",
+          "rid": "0190f0a1-0000-7000-8000-100000000406"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000407",
+        "markRead": {
+          "conversationId": "0190f0a1-0000-7000-8000-0000000004ff",
+          "seq": "1"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_NOT_FOUND",
+          "message": "{{ref:nf}}",
+          "rid": "0190f0a1-0000-7000-8000-100000000407"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000408",
+        "focus": {
+          "conversationIds": [
+            "{{conv:c1}}"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_NOT_FOUND",
+          "message": "{{ref:nf}}",
+          "rid": "0190f0a1-0000-7000-8000-100000000408"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000409",
+        "focus": {
+          "conversationIds": [
+            "0190f0a1-0000-7000-8000-0000000004ff"
+          ]
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_NOT_FOUND",
+          "message": "{{ref:nf}}",
+          "rid": "0190f0a1-0000-7000-8000-100000000409"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000410",
+        "deleteMessage": {
+          "conversationId": "{{conv:c1}}",
+          "messageId": "{{msg:c1:1}}"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_NOT_FOUND",
+          "message": "{{ref:nf}}",
+          "rid": "0190f0a1-0000-7000-8000-100000000410"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000000411",
+        "deleteMessage": {
+          "conversationId": "0190f0a1-0000-7000-8000-0000000004ff",
+          "messageId": "{{msg:c1:1}}"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "error": {
+          "code": "ERROR_CODE_NOT_FOUND",
+          "message": "{{ref:nf}}",
+          "rid": "0190f0a1-0000-7000-8000-100000000411"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "{{bind:nf404}}",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/0190f0a1-0000-7000-8000-0000000004ff/messages"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "{{ref:nf404}}",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/messages?afterSeq=0"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "{{ref:nf404}}",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/0190f0a1-0000-7000-8000-0000000004ff/messages?afterSeq=0"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "{{ref:nf404}}",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/changes?sinceRev=0"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "{{ref:nf404}}",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/0190f0a1-0000-7000-8000-0000000004ff/changes?sinceRev=0"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "{{ref:nf404}}",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:c1}}/members"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "{{ref:nf404}}",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/0190f0a1-0000-7000-8000-0000000004ff/members"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "{{ref:nf404}}",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/{{conv:c1}}/members",
+        "json": {
+          "userIds": [
+            "{{user:carol}}"
+          ]
+        }
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "{{ref:nf404}}",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/0190f0a1-0000-7000-8000-0000000004ff/members",
+        "json": {
+          "userIds": [
+            "{{user:carol}}"
+          ]
+        }
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "{{ref:nf404}}",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/conversations/{{conv:c1}}/members/{{user:bob}}"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "{{ref:nf404}}",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/conversations/0190f0a1-0000-7000-8000-0000000004ff/members/{{user:bob}}"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "{{ref:nf404}}",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/not-a-uuid/messages"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "{{ref:nf404}}",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversations": []
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "barrier"
+    }
+  ]
+}

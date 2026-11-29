@@ -1,0 +1,377 @@
+{
+  "format": 2,
+  "description": "MarkRead moves the read cursor forward only (a lower seq is acked without effect, a seq beyond lastSeq is clamped); an increase reaches every connection of the reader as ReadUpdated; sending advances the sender's own cursor without a ReadUpdated; unread = lastSeq - lastReadSeq.",
+  "clientActor": "bob1",
+  "actors": {
+    "alice": {
+      "user": "alice"
+    },
+    "bob1": {
+      "user": "bob"
+    },
+    "bob2": {
+      "user": "bob"
+    }
+  },
+  "seed": {
+    "users": [
+      "alice",
+      "bob"
+    ],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": [
+          "alice",
+          "bob"
+        ],
+        "messages": [
+          {
+            "sender": "alice",
+            "count": 5
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bob1",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001601",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob1}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "bob1",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob2",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001602",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob2}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "bob2",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "bob1",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001603",
+        "markRead": {
+          "conversationId": "{{conv:c1}}",
+          "seq": "3"
+        }
+      }
+    },
+    {
+      "actor": "bob1",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000001603"
+          }
+        },
+        {
+          "id": "{{bind:rev3}}",
+          "readUpdated": {
+            "conversationId": "{{conv:c1}}",
+            "lastReadSeq": "3"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob2",
+      "dir": "s2c",
+      "json": {
+        "id": "{{ref:rev3}}",
+        "readUpdated": {
+          "conversationId": "{{conv:c1}}",
+          "lastReadSeq": "3"
+        }
+      }
+    },
+    {
+      "actor": "bob1",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001604",
+        "markRead": {
+          "conversationId": "{{conv:c1}}",
+          "seq": "2"
+        }
+      }
+    },
+    {
+      "actor": "bob1",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "ack": {
+          "rid": "0190f0a1-0000-7000-8000-100000001604"
+        }
+      }
+    },
+    {
+      "actor": "bob1",
+      "dir": "barrier"
+    },
+    {
+      "actor": "bob2",
+      "dir": "barrier"
+    },
+    {
+      "actor": "bob1",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001605",
+        "markRead": {
+          "conversationId": "{{conv:c1}}",
+          "seq": "99"
+        }
+      }
+    },
+    {
+      "actor": "bob1",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000001605"
+          }
+        },
+        {
+          "id": "…",
+          "readUpdated": {
+            "conversationId": "{{conv:c1}}",
+            "lastReadSeq": "5"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob2",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "readUpdated": {
+          "conversationId": "{{conv:c1}}",
+          "lastReadSeq": "5"
+        }
+      }
+    },
+    {
+      "actor": "bob1",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversations": [
+            {
+              "id": "{{conv:c1}}",
+              "lastSeq": "5",
+              "lastReadSeq": "5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001606",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-100000001608",
+        "sendMessage": {
+          "conversationId": "{{conv:c1}}",
+          "clientMsgId": "0190f0a1-0000-7000-8000-200000001607",
+          "body": "yeni"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "ack": {
+            "rid": "0190f0a1-0000-7000-8000-100000001608",
+            "id": "{{bind:m6}}",
+            "seq": "6",
+            "createdAt": "…"
+          }
+        },
+        {
+          "id": "…",
+          "messageAppended": {
+            "message": {
+              "id": "{{bind:m6}}",
+              "conversationId": "{{conv:c1}}",
+              "seq": "6",
+              "senderId": "{{user:alice}}",
+              "createdAt": "…",
+              "rev": "{{absent}}",
+              "deletedAt": "{{absent}}",
+              "body": "yeni"
+            },
+            "path": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob1",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": {
+            "id": "{{ref:m6}}",
+            "conversationId": "{{conv:c1}}",
+            "seq": "6",
+            "senderId": "{{user:alice}}",
+            "createdAt": "…",
+            "rev": "{{absent}}",
+            "deletedAt": "{{absent}}",
+            "body": "yeni"
+          },
+          "path": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "bob2",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": {
+            "id": "{{ref:m6}}",
+            "conversationId": "{{conv:c1}}",
+            "seq": "6",
+            "senderId": "{{user:alice}}",
+            "createdAt": "…",
+            "rev": "{{absent}}",
+            "deletedAt": "{{absent}}",
+            "body": "yeni"
+          },
+          "path": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "barrier"
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversations": [
+            {
+              "id": "{{conv:c1}}",
+              "lastSeq": "6",
+              "lastReadSeq": "6"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob2",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversations": [
+            {
+              "id": "{{conv:c1}}",
+              "lastSeq": "6",
+              "lastReadSeq": "5"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

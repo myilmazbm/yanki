@@ -1,5 +1,9 @@
 // Yanki realtime WebSocket contract, protocol version 1.
 //
+// M2 (realtime core) adds the chat frames below additively: protoVersion stays 1, no field
+// number of M0/M1 changes meaning. The normative behaviour of every frame lives in
+// docs/protocol.md; comments here name the rule, the document states it.
+//
 // Wire encoding in v1 is proto3 JSON (one JSON object per WebSocket text frame).
 // The `oneof body` field name doubles as the frame type, e.g.
 //   {"rid":"0190...","hello":{"protoVersion":1,"token":"..."}}
@@ -33,6 +37,15 @@ message ClientFrame {
     Hello hello = 10;
     Ping ping = 11;
     Bye bye = 12;
+    // M2. Every request below carries `rid` and gets exactly one Ack or Error.
+    SendMessage send_message = 13;
+    // K5: the sender may delete their own message.
+    DeleteMessage delete_message = 14;
+    MarkRead mark_read = 15;
+    Focus focus = 16;
+    // Fire-and-forget: no rid, no reply.
+    Typing typing = 17;
+    PresenceSubscribe presence_subscribe = 18;
   }
 }
 
@@ -48,6 +61,14 @@ message ServerFrame {
     Error error = 13;
     ResyncRequired resync_required = 14;
     Reconnect reconnect = 15;
+    // M2 events. Encoded once per event and shared by every recipient (no recipient-specific field).
+    MessageAppended message_appended = 16;
+    MessageChanged message_changed = 17;
+    ReadUpdated read_updated = 18;
+    MembershipChanged membership_changed = 19;
+    TypingIndicator typing_indicator = 20;
+    PresenceUpdate presence_update = 21;
+    ReplayComplete replay_complete = 22;
   }
 }
 
@@ -64,9 +85,14 @@ message Hello {
   // Stable per-install device id (UUID). Used for multi-device sessions and push routing.
   string device_id = 3;
   ClientInfo client = 4;
-  // Resume cursor: conversation_id → last seq the client has applied. Max 50 entries; the
-  // rest is reconciled through GET /api/v1/sync.
+  // Resume cursor: conversation_id → the client's contiguous seq watermark (every visible seq
+  // above its history frontier and up to this value is applied). The union of the keys of
+  // `since` and `since_rev` holds at most 50 conversations; the rest is reconciled through
+  // GET /api/v1/sync. docs/protocol.md "Resume".
   map<string, int64> since = 5;
+  // M2. conversation_id → the client's contiguous rev watermark (every change with rev ≤ value
+  // is applied). Replayed as MessageChanged frames.
+  map<string, int64> since_rev = 6;
 }
 
 message ClientInfo {
@@ -88,6 +114,23 @@ message Welcome {
   uint32 heartbeat_interval_ms = 5;
   // Server build version (informational).
   string server_version = 6;
+  // M2. The limits this node enforces, so a client can reject an oversized request locally.
+  ServerLimits limits = 7;
+}
+
+// M2. Static request limits of the node. A value of 0 means "not announced".
+message ServerLimits {
+  // Body length limit of SendMessage in UTF-16 code units; 4000 by default.
+  // Owner decision pending: K10 (docs/protocol.md "Sınırlar ve hız").
+  uint32 max_body_length = 1;
+  // UTF-8 bytes of SendMessage.metadata.
+  uint32 max_metadata_bytes = 2;
+  // Conversations in one Focus.
+  uint32 max_focus = 3;
+  // Users in one PresenceSubscribe.
+  uint32 max_presence_subscriptions = 4;
+  // Distinct conversations in Hello.since ∪ Hello.since_rev.
+  uint32 max_resume_conversations = 5;
 }
 
 message Ping {
@@ -110,6 +153,11 @@ message Ack {
   string id = 2;
   // Per-conversation sequence assigned to the created entity, when applicable.
   int64 seq = 3;
+  // M2. Rev the request stamped on an existing entity (DeleteMessage), when applicable.
+  int64 rev = 4;
+  // M2. Server time the entity was created (SendMessage), so the sender can apply its own
+  // message from the Ack alone.
+  google.protobuf.Timestamp created_at = 5;
 }
 
 message Error {
@@ -134,10 +182,17 @@ enum ErrorCode {
   ERROR_CODE_NOT_FOUND = 8;
   ERROR_CODE_UNAVAILABLE = 9;
   ERROR_CODE_INTERNAL = 10;
+  // M2. The sender already used this client_msg_id in another conversation.
+  ERROR_CODE_CONFLICT = 11;
+  // M2. A static size or count limit (ServerLimits) was exceeded. Not retryable as is.
+  ERROR_CODE_LIMIT_EXCEEDED = 12;
 }
 
 // The server could not replay the gap (too large, node restarted, bus partition).
 // The client must call GET /api/v1/sync and backfill the listed conversations via REST.
+// M2: conversation-scoped whenever possible (replay caps, replay buffer overflow, sequencer
+// fill failure); full=true only when no conversation scope exists (outbound queue overflow
+// without a conversation to drop, Hello resume map over the limit).
 message ResyncRequired {
   // Empty + full=true means "everything".
   repeated string conversation_ids = 1;
@@ -149,4 +204,156 @@ message ResyncRequired {
 message Reconnect {
   uint32 delay_ms = 1;
   string reason = 2;
+}
+
+// ---------------------------------------------------------------------------
+// M2: chat (docs/protocol.md "Gönderim", "Olaylar", "Okundu", "Odak ve typing", "Presence")
+// ---------------------------------------------------------------------------
+
+// A message in its current state. The same JSON object is the message representation of the
+// HTTP API (history and change pages).
+message ChatMessage {
+  string id = 1;
+  string conversation_id = 2;
+  // Gapless per conversation; assigned at commit; never changes.
+  int64 seq = 3;
+  // Rev of the latest change to this message; 0 when it was never changed. Highest rev wins.
+  int64 rev = 4;
+  string sender_id = 5;
+  // The sender's idempotency key, so every device of the sender can reconcile its outbox.
+  string client_msg_id = 6;
+  // Empty once the message is deleted.
+  string body = 7;
+  // JSON object text, empty when none or once deleted.
+  string metadata = 8;
+  google.protobuf.Timestamp created_at = 9;
+  // Set once the message is deleted (K5).
+  google.protobuf.Timestamp deleted_at = 10;
+}
+
+// How a message event reached the client. Diagnostics and measurement only: a client MUST NOT
+// behave differently on it.
+enum DeliveryPath {
+  // The live path (local delivery or the mesh). Omitted on the wire.
+  DELIVERY_PATH_UNSPECIFIED = 0;
+  // A node's per-conversation sequencer filled a gap from SQL (T2).
+  DELIVERY_PATH_GAP_FILL = 1;
+  // Server-side catch-up after a mesh link problem (T3 i).
+  DELIVERY_PATH_CATCH_UP = 2;
+  // Resume replay of Hello.since / Hello.since_rev (T8).
+  DELIVERY_PATH_REPLAY = 3;
+  // Re-broadcast caused by a duplicate SendMessage (T3 ii).
+  DELIVERY_PATH_REBROADCAST = 4;
+}
+
+// Client → server. Reply: Ack{id, seq, created_at} or Error.
+message SendMessage {
+  string conversation_id = 1;
+  // UUID chosen by the client (UUIDv7 recommended), stable across every retry.
+  string client_msg_id = 2;
+  string body = 3;
+  // Optional JSON object text.
+  string metadata = 4;
+}
+
+// Client → server. K5: the sender deletes their own message. Reply: Ack{id, rev} or Error.
+message DeleteMessage {
+  string conversation_id = 1;
+  string message_id = 2;
+}
+
+// Client → server. Moves the caller's read cursor forward (never back). Reply: Ack or Error.
+message MarkRead {
+  string conversation_id = 1;
+  int64 seq = 2;
+}
+
+// Client → server. Replaces the connection's focus set (empty clears it). Reply: Ack or Error.
+message Focus {
+  repeated string conversation_ids = 1;
+}
+
+// Client → server, fire-and-forget. Accepted only for a conversation in the connection's
+// authorised focus set.
+message Typing {
+  string conversation_id = 1;
+}
+
+// Client → server. Replaces the connection's presence subscription set. Reply: Ack, then one
+// PresenceUpdate snapshot with every subscribed user. K8: any signed-in user of the
+// organisation may subscribe to anyone.
+message PresenceSubscribe {
+  repeated string user_ids = 1;
+}
+
+// Server → client: a message with a new seq (or, on replay, any message above the cursor, in
+// its current state). Advances the seq watermark.
+message MessageAppended {
+  ChatMessage message = 1;
+  DeliveryPath path = 2;
+}
+
+// Server → client: an existing message changed (M2: deleted). Carries the current state and
+// the new rev. Advances the rev watermark.
+message MessageChanged {
+  ChatMessage message = 1;
+  DeliveryPath path = 2;
+}
+
+// Server → every connection of the reader: the read cursor moved forward. A hint; the truth is
+// GET /api/v1/sync.
+message ReadUpdated {
+  string conversation_id = 1;
+  int64 last_read_seq = 2;
+}
+
+// Server → every member after the change and every removed user. A hint; the truth is
+// GET /api/v1/sync and the member list. Creation is reported as members_rev 1 with every
+// initial member in added_user_ids.
+message MembershipChanged {
+  string conversation_id = 1;
+  int64 members_rev = 2;
+  repeated string added_user_ids = 3;
+  repeated string removed_user_ids = 4;
+}
+
+// Server → connections focused on the conversation (ephemeral).
+message TypingIndicator {
+  string conversation_id = 1;
+  string user_id = 2;
+}
+
+enum PresenceStatus {
+  PRESENCE_STATUS_UNSPECIFIED = 0;
+  PRESENCE_STATUS_ONLINE = 1;
+  PRESENCE_STATUS_OFFLINE = 2;
+}
+
+message PresenceEntry {
+  string user_id = 1;
+  PresenceStatus status = 2;
+}
+
+// Server → subscribed connections: the snapshot right after the PresenceSubscribe Ack (part of
+// the reply, NOT ephemeral, never dropped first), then one entry per transition (ephemeral).
+message PresenceUpdate {
+  repeated PresenceEntry entries = 1;
+}
+
+// Server → client, once, after the resume replay of a Hello that carried since or since_rev.
+// Never sent for a Hello without them.
+message ReplayComplete {
+  // Conversations that were replayed, in replay order. Skipped (not a member, unknown) and
+  // ResyncRequired conversations are not listed.
+  repeated ReplayCursor cursors = 1;
+}
+
+// The replay read every visible seq in (since, through_seq] and every change in
+// (since_rev, through_rev]: an authoritative read.
+message ReplayCursor {
+  string conversation_id = 1;
+  // Present when the conversation was in Hello.since.
+  optional int64 through_seq = 2;
+  // Present when the conversation was in Hello.since_rev.
+  optional int64 through_rev = 3;
 }

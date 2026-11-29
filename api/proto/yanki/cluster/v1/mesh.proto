@@ -1,9 +1,19 @@
 // Yanki cluster bus: node-to-node gRPC full mesh (replaces an external NATS/Redis).
 //
 // Correctness NEVER depends on this bus. Every domain event is committed to SQL Server
-// (with its per-conversation seq) before it is published here; the bus only makes
-// delivery immediate. If a peer link is lost for longer than the tolerance window the
-// receiving node tells its own WebSocket sessions to resync.
+// (with its per-conversation seq or rev) before it is published here; the bus only makes
+// delivery immediate. Lost frames are recovered by server-side catch-up (T3 i: a link that
+// drops uncontrolled, a link_seq gap, a re-established link, the first link with an
+// incarnation, a live-but-unreachable peer) and by client reconciliation (T3 iii). Catch-up
+// re-delivers messages whose id time is in the window; lost changes to older messages and
+// non-message events come only through client reconciliation, on any link loss. There is no
+// "resync every session on link loss" rule.
+//
+// M2: only nodes with the `api` role join the mesh; the contract stays open to other roles.
+// Peer identity comes from the transport (K4: mutual TLS with a thumbprint or subject
+// allow-list from local configuration). Nothing in a
+// frame, including NodeHello, authenticates a peer, and the mesh never runs without TLS.
+// The address in cluster_nodes is not an identity.
 syntax = "proto3";
 
 package yanki.cluster.v1;
@@ -12,7 +22,9 @@ option csharp_namespace = "Yanki.Cluster.V1";
 
 service MeshService {
   // One long-lived bidirectional stream per (node, peer) pair. The dialing node sends
-  // NodeHello first; the accepting node answers with its own NodeHello.
+  // NodeHello first; the accepting node answers with its own NodeHello. Which node dials is
+  // deterministic (docs/cluster.md, m2-mesh). No other frame is accepted before both
+  // NodeHellos are exchanged and the transport identity is verified.
   rpc Stream(stream MeshFrame) returns (stream MeshFrame);
 }
 
@@ -22,7 +34,19 @@ message MeshFrame {
     NodeBye bye = 2;
     Publish publish = 3;
     Heartbeat heartbeat = 4;
+    // M2.
+    HeartbeatAck heartbeat_ack = 5;
+    NodePresence presence = 6;
   }
+
+  // M2. Link sequence of this frame in this direction. Assigned at enqueue, only while the link
+  // is up (nothing is enqueued for a peer whose link is down), to every
+  // non-ephemeral Publish and to every NodePresence, per (sender incarnation, receiving peer),
+  // starting at 1 and increasing by exactly 1; it continues across reconnections of the same
+  // incarnation. Ephemeral publishes and control frames carry 0 and consume no number, so
+  // dropping an ephemeral frame under backpressure never looks like a gap. A receiver that
+  // sees a non-zero link_seq other than last + 1 from the same incarnation starts catch-up.
+  uint64 link_seq = 15;
 }
 
 message NodeHello {
@@ -31,26 +55,118 @@ message NodeHello {
   string version = 2;
   // "api" | "worker" | "search" | "all"
   string role = 3;
-  // Shared cluster secret hash so a stray node cannot join (mTLS is the primary control).
+  // Deployment identifier from configuration. A mismatch closes the stream. It prevents two
+  // clusters from joining by mistake; it is NOT an authentication factor (see the header).
   string cluster_id = 4;
+  // M2. Mesh contract version this node speaks; 1 in M2. A peer with a different value is
+  // refused (closed after its NodeHello, logged as a version error).
+  uint32 mesh_version = 5;
+  // M2. UUIDv7 chosen at process start, from the process's monotonic id clock (every id the
+  // process makes later has a time at or after it). A new incarnation resets link_seq and the
+  // presence entries of the old one. The first link with an incarnation triggers catch-up from
+  // the later of (the time inside this id minus the margin) and (the receiver's own process
+  // start minus the margin in effect plus the allowed skew); no upper bound. A NodeHello from a
+  // new incarnation while the old one's link still looks up ends that link as an uncontrolled
+  // drop (its own catch-up runs), unless the old incarnation said NodeBye.
+  string incarnation = 6;
+  // M2. Last link_seq this incarnation enqueued for the receiving peer (0 if none).
+  // Diagnostic only (logged): nothing is enqueued or numbered for a peer while its link is
+  // down and a link's queue is discarded when it drops, so equality proves nothing about
+  // events published while the link was down. A link re-established after an uncontrolled
+  // drop always triggers catch-up, whatever this says. The catch-up window of a link trigger
+  // starts at the link's watermark minus the margin: the later of the time inside
+  // Publish.event_id of the last in-order Publish and Heartbeat.ts of the last in-order
+  // Heartbeat received on that link; it has no upper bound (docs/protocol.md "Mesh (M2)").
+  uint64 last_link_seq = 7;
 }
 
 // Sent before a graceful shutdown so peers do not treat the disconnect as a partition.
+// A link that ends after NodeBye triggers no catch-up; its presence entries are removed.
 message NodeBye {
   string node_id = 1;
 }
 
-message Publish {
-  // Subject, e.g. "ev.conv.<conversation_id>", "ev.user.<user_id>", "presence", "typing.<conversation_id>".
-  string subject = 1;
-  // Event id (UUIDv7) for idempotent handling.
-  string event_id = 2;
-  // proto3-JSON encoded yanki.v1.ServerFrame (or an internal event), depending on subject.
-  bytes payload = 3;
-  // Ephemeral events (typing, presence) are dropped first under backpressure.
-  bool ephemeral = 4;
+// Kind of the event a Publish carries; the receiver routes on it without decoding the payload.
+enum EventKind {
+  EVENT_KIND_UNSPECIFIED = 0;
+  // Conversation-scoped, non-ephemeral, ordered by seq: ServerFrame.message_appended.
+  EVENT_KIND_MESSAGE_APPENDED = 1;
+  // Conversation-scoped, non-ephemeral, state-based by rev: ServerFrame.message_changed.
+  EVENT_KIND_MESSAGE_CHANGED = 2;
+  // Conversation-scoped, non-ephemeral; members_rev invalidates member caches:
+  // ServerFrame.membership_changed. Delivered to members and to user_ids (removed users).
+  EVENT_KIND_MEMBERSHIP_CHANGED = 3;
+  // User-scoped, non-ephemeral: ServerFrame.read_updated, delivered to user_ids only.
+  EVENT_KIND_READ_UPDATED = 4;
+  // Conversation-scoped, ephemeral: ServerFrame.typing_indicator.
+  EVENT_KIND_TYPING = 5;
 }
 
+message Publish {
+  // Unused in M2 (empty, not read). Kept for wire compatibility; routing uses the header below.
+  string subject = 1;
+  // Event id (UUIDv7) = ServerFrame.id inside payload, for idempotent handling. Made on the
+  // publishing node from its monotonic id clock (never earlier than an id it made before), so
+  // its time component is that node's clock; the receiver's watermark for the catch-up lower
+  // bound of a link trigger is the later of the event_id time of the last in-order Publish and
+  // the ts of the last in-order Heartbeat (the bound is the watermark minus the margin), which
+  // makes the bound independent of clock skew and queue delay.
+  string event_id = 2;
+  // The exact UTF-8 proto3-JSON text of the yanki.v1.ServerFrame every recipient receives,
+  // encoded once by the originating node and written to client sockets unchanged.
+  bytes payload = 3;
+  // Ephemeral events (typing) are dropped first under backpressure and carry link_seq 0.
+  bool ephemeral = 4;
+
+  // M2 routing header.
+  EventKind kind = 5;
+  string conversation_id = 6;
+  // MESSAGE_APPENDED: the message seq (the receiving node's sequencer orders on it).
+  int64 seq = 7;
+  // MESSAGE_CHANGED: the new rev.
+  int64 rev = 8;
+  // conversations.members_rev read in the same statement as the event's write (T4). A
+  // receiver whose member cache holds a lower value reloads it before delivering this event.
+  int64 members_rev = 9;
+  // Explicit recipients: the sole recipients of a user-scoped kind (READ_UPDATED), or
+  // additional recipients of MEMBERSHIP_CHANGED (removed users).
+  repeated string user_ids = 10;
+  // TYPING: the typing user; a receiver drops it when its member cache does not hold that
+  // user as a member, and never delivers it to that user's own connections.
+  string sender_user_id = 11;
+}
+
+// Sent every heartbeat interval in both directions. It is a watermark for the catch-up lower
+// bound and doubles as the clock-skew probe. A Heartbeat is put into the same ordered per-peer
+// queue as the Publish frames and never sent out of band (never ahead of queued frames, never
+// on another path), so every frame received after it on that link was enqueued at or after ts.
+// A Heartbeat received on a link with no gap seen before it is in order and moves the link's
+// watermark to max(watermark, ts); the lower bound of a link trigger is the watermark minus
+// the margin (docs/protocol.md "Mesh (M2)"). It carries link_seq 0 and consumes no number.
 message Heartbeat {
+  // Sender wall clock, Unix milliseconds, when the Heartbeat was put into the peer queue (queue
+  // wait therefore counts in the round trip of the skew probe).
   int64 ts = 1;
+}
+
+// M2. Immediate answer to a Heartbeat. With t0 = ts, t1 = peer_ts and t2 = local receive time,
+// the estimated skew is t1 − (t0 + t2) / 2 and the round trip t2 − t0.
+message HeartbeatAck {
+  // Heartbeat.ts echoed.
+  int64 ts = 1;
+  // Responder wall clock, Unix milliseconds, when the Heartbeat was answered.
+  int64 peer_ts = 2;
+}
+
+// M2. Presence of users with at least one authenticated connection on the sending node.
+// A user is online cluster-wide when any live node reports it. Non-ephemeral (carries
+// link_seq): a lost delta is a gap like any other and is repaired by the snapshot that follows
+// every NodeHello exchange. Who may see presence (K8: every signed-in user of the organisation)
+// does not change this frame, only who receives the client-facing PresenceUpdate.
+message NodePresence {
+  // true: the complete list of users online on the sender, replacing everything the receiver
+  // holds for that incarnation (sent right after every NodeHello exchange).
+  bool snapshot = 1;
+  repeated string online_user_ids = 2;
+  repeated string offline_user_ids = 3;
 }

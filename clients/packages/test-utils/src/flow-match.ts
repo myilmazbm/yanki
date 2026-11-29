@@ -1,0 +1,197 @@
+/**
+ * Placeholder substitution and structural matching for v2 flows
+ * (docs/protocol.md, "Yer tutucular").
+ */
+
+/** The values a runner learned while seeding and running a flow. */
+export interface FlowValues {
+  /** seed user name → user id */
+  users: ReadonlyMap<string, string>;
+  /** seed conversation name → conversation id */
+  conversations: ReadonlyMap<string, string>;
+  /** `${conversation}:${seq}` → message id, for seeded messages */
+  messages: ReadonlyMap<string, string>;
+  /** actor → session token */
+  tokens: ReadonlyMap<string, string>;
+  /** `{{bind:x}}` results */
+  bound: Map<string, string>;
+}
+
+const TOKEN_PATTERN = /\{\{([^{}]*)\}\}/g;
+const WILDCARDS: ReadonlySet<string> = new Set(['…', '...']);
+const ABSENT = '{{absent}}';
+const UNORDERED = '{{unordered}}';
+const BIND_PATTERN = /^\{\{bind:(.+)\}\}$/;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function produce(token: string, values: FlowValues): string {
+  const [kind = '', ...args] = token.split(':');
+  const lookup = (map: ReadonlyMap<string, string>, key: string): string => {
+    const value = map.get(key);
+    if (value === undefined) throw new Error(`placeholder "{{${token}}}" has no value`);
+    return value;
+  };
+  switch (kind) {
+    case 'user':
+      return lookup(values.users, args.join(':'));
+    case 'conv':
+      return lookup(values.conversations, args.join(':'));
+    case 'msg':
+      return lookup(values.messages, args.join(':'));
+    case 'token':
+      return lookup(values.tokens, args.join(':'));
+    case 'ref':
+      return lookup(values.bound, args.join(':'));
+    default:
+      throw new Error(`placeholder "{{${token}}}" is not a value placeholder`);
+  }
+}
+
+function substituteString(value: string, values: FlowValues): string {
+  return value.replace(TOKEN_PATTERN, (_whole, token: string) => produce(token, values));
+}
+
+/**
+ * Replace every value placeholder in `value`, recursively: in strings (also inside a path) and
+ * in object keys (a `Hello.since` map is keyed by `{{conv:…}}`).
+ */
+export function substitute(value: unknown, values: FlowValues): unknown {
+  if (typeof value === 'string') return substituteString(value, values);
+  if (Array.isArray(value)) return value.map((item) => substitute(item, values));
+  if (isPlainObject(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [substituteString(k, values), substitute(v, values)]),
+    );
+  }
+  return value;
+}
+
+function scalarEquals(expected: unknown, actual: unknown): boolean {
+  if (expected === actual) return true;
+  const numericish = (v: unknown): boolean => typeof v === 'string' || typeof v === 'number';
+  return numericish(expected) && numericish(actual) && String(expected) === String(actual);
+}
+
+function typeName(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
+}
+
+/**
+ * Match `actual` against the expectation. Binds made by a successful match are written to
+ * `values.bound`; a failed match leaves `values.bound` untouched.
+ *
+ * @returns `null` on a match, otherwise a human-readable explanation.
+ */
+export function matchFlow(
+  expected: unknown,
+  actual: unknown,
+  values: FlowValues,
+  path = '$',
+): string | null {
+  const scratch = new Map(values.bound);
+  const result = matchInto(expected, actual, { ...values, bound: scratch }, path);
+  if (result === null) {
+    for (const [key, value] of scratch) values.bound.set(key, value);
+  }
+  return result;
+}
+
+function matchInto(
+  expected: unknown,
+  actual: unknown,
+  values: FlowValues,
+  path: string,
+): string | null {
+  if (typeof expected === 'string') {
+    if (WILDCARDS.has(expected)) {
+      return actual === undefined || actual === null
+        ? `${path}: expected any value, got ${String(actual)}`
+        : null;
+    }
+    if (expected === ABSENT) {
+      return actual === undefined || actual === null
+        ? null
+        : `${path}: expected no value, got ${JSON.stringify(actual)}`;
+    }
+    const bind = BIND_PATTERN.exec(expected);
+    if (bind !== null) {
+      const name = bind[1] ?? '';
+      if (actual === undefined || actual === null)
+        return `${path}: expected a value to bind as "${name}"`;
+      const text = typeof actual === 'string' ? actual : JSON.stringify(actual);
+      const previous = values.bound.get(name);
+      if (previous !== undefined) {
+        return previous === text
+          ? null
+          : `${path}: "${name}" was bound to ${previous}, got ${text}`;
+      }
+      values.bound.set(name, text);
+      return null;
+    }
+    const concrete = substitute(expected, values);
+    return scalarEquals(concrete, actual)
+      ? null
+      : `${path}: expected ${JSON.stringify(concrete)}, got ${JSON.stringify(actual)}`;
+  }
+  if (Array.isArray(expected)) {
+    if (!Array.isArray(actual)) return `${path}: expected an array, got ${typeName(actual)}`;
+    if (expected[0] === UNORDERED) return matchUnordered(expected.slice(1), actual, values, path);
+    if (expected.length !== actual.length) {
+      return `${path}: expected ${expected.length.toString()} items, got ${actual.length.toString()}`;
+    }
+    for (let i = 0; i < expected.length; i += 1) {
+      const mismatch = matchInto(expected[i], actual[i], values, `${path}[${i.toString()}]`);
+      if (mismatch !== null) return mismatch;
+    }
+    return null;
+  }
+  if (isPlainObject(expected)) {
+    if (!isPlainObject(actual)) return `${path}: expected an object, got ${typeName(actual)}`;
+    for (const [key, value] of Object.entries(expected)) {
+      const mismatch = matchInto(value, actual[key], values, `${path}.${key}`);
+      if (mismatch !== null) return mismatch;
+    }
+    return null;
+  }
+  return scalarEquals(expected, actual)
+    ? null
+    : `${path}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`;
+}
+
+/** Multiset match by backtracking (the arrays in fixtures are small). */
+function matchUnordered(
+  expected: unknown[],
+  actual: unknown[],
+  values: FlowValues,
+  path: string,
+): string | null {
+  if (expected.length !== actual.length) {
+    return `${path}: expected ${expected.length.toString()} items (any order), got ${actual.length.toString()}`;
+  }
+  const used = new Array<boolean>(actual.length).fill(false);
+  const search = (index: number, bound: Map<string, string>): Map<string, string> | null => {
+    if (index === expected.length) return bound;
+    for (let j = 0; j < actual.length; j += 1) {
+      if (used[j] === true) continue;
+      const scratch = new Map(bound);
+      if (matchInto(expected[index], actual[j], { ...values, bound: scratch }, path) !== null)
+        continue;
+      used[j] = true;
+      const result = search(index + 1, scratch);
+      if (result !== null) return result;
+      used[j] = false;
+    }
+    return null;
+  };
+  const result = search(0, values.bound);
+  if (result === null) {
+    return `${path}: no assignment matches ${JSON.stringify(expected)} to ${JSON.stringify(actual)} in any order`;
+  }
+  for (const [key, value] of result) values.bound.set(key, value);
+  return null;
+}

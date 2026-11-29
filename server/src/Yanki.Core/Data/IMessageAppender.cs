@@ -42,6 +42,9 @@ public readonly record struct AppendedMessage(Guid Id, long Seq, DateTime Create
 /// <c>(sender_id, client_msg_id)</c>.
 /// </summary>
 /// <remarks>
+/// <para>M0 contract, superseded in M2 by <see cref="IChatMessageWriter"/> (membership check, sender read cursor
+/// and <c>members_rev</c> in the write batch). It stays only until m2-data replaces its implementation; the
+/// lead removes it at that merge. New code must not take a dependency on it.</para>
 /// The appender only persists. It performs no authorization, membership or archived check: the send
 /// handler (M2) must do those before calling it. It never retries either; a failed send is retried by
 /// the client with the same <c>clientMsgId</c>.

@@ -5,5 +5,5 @@ export default yankiConfig({
   platformAgnostic: true,
   node: true,
   // Generated from api/openapi/yanki.v1.json by `pnpm gen`.
-  extraIgnores: ['src/auth/gen/**'],
+  extraIgnores: ['src/api/gen/**'],
 });

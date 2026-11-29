@@ -34,4 +34,42 @@ public interface IAuthz
 {
     /// <summary>Whether <paramref name="principal"/> may perform <paramref name="action"/>.</summary>
     ValueTask<bool> IsAllowedAsync(SessionPrincipal principal, AuthzAction action, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether <paramref name="principal"/> may perform <paramref name="action"/> on
+    /// <paramref name="conversationId"/> (M2, plan T4): resource-scoped roles <c>conv_member</c> and
+    /// <c>conv_owner</c> from <c>Yanki.Core.Conversations.IConversationMembership</c>, the same cached source
+    /// delivery uses. False for a conversation that does not exist and for a non-member alike, so callers
+    /// answer both with the same <c>NOT_FOUND</c>. Implemented by m2-chat in
+    /// <c>Yanki.Identity/Authorization</c>; the default refuses everything (default deny until then).
+    /// </summary>
+    /// <remarks>
+    /// Role table (K9): a member (role member or admin) has
+    /// <see cref="ConversationAction.Read"/>, <see cref="ConversationAction.AddMembers"/> (groups) and
+    /// <see cref="ConversationAction.Leave"/>; the owner has these and
+    /// <see cref="ConversationAction.RemoveOthers"/>. Reads that SQL checks again in the same statement
+    /// (history, changes, member list) still ask here first only when the caller wants the cached answer;
+    /// the statement's answer is authoritative.
+    /// </remarks>
+    ValueTask<bool> IsAllowedAsync(
+        SessionPrincipal principal,
+        ConversationAction action,
+        Guid conversationId,
+        CancellationToken cancellationToken) => ValueTask.FromResult(false);
+}
+
+/// <summary>Conversation-scoped actions (M2). Values are only ever appended.</summary>
+public enum ConversationAction
+{
+    /// <summary>Read the conversation: history, changes, member list, resume replay, focus and typing.</summary>
+    Read = 0,
+
+    /// <summary>Add members to a group (K9: every member).</summary>
+    AddMembers = 1,
+
+    /// <summary>Leave the conversation.</summary>
+    Leave = 2,
+
+    /// <summary>Remove another member (K9: the owner only).</summary>
+    RemoveOthers = 3,
 }

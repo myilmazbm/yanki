@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tests of the load tools (m2-loadtools owns this project with server/tools/**). It reuses the
+       shared database fixture of the integration tests by linking it, so a seed test runs against a
+       throw-away LocalDB database exactly like the data tests. -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.Extensions.Logging" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Yanki.Seed\Yanki.Seed.csproj" />
+    <ProjectReference Include="..\Yanki.WsLoad\Yanki.WsLoad.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\LoadSessionTokens.cs" Link="Shared\LoadSessionTokens.cs" />
+    <Compile Include="..\..\tests\Yanki.IntegrationTests\Data\YankiDatabaseFixture.cs" Link="Data\YankiDatabaseFixture.cs" />
+    <Compile Include="..\..\tests\Yanki.IntegrationTests\Data\RequiresSqlServerFactAttribute.cs" Link="Data\RequiresSqlServerFactAttribute.cs" />
+    <Compile Include="..\..\tests\Yanki.IntegrationTests\Data\RequiresSqlServerTheoryAttribute.cs" Link="Data\RequiresSqlServerTheoryAttribute.cs" />
+  </ItemGroup>
+
+</Project>

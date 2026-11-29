@@ -251,10 +251,294 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/sync': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Every current membership of the caller with its counters (unpaged). */
+    get: operations['ChatSync'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/conversations/{id}/messages': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A history page with its authoritative seq range. Query: `beforeSeq` or `afterSeq` (at
+     *     most one, int64 ≥ 0) and `limit` (1–100, default 50).
+     */
+    get: operations['ChatGetMessages'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/conversations/{id}/changes': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Messages changed after a rev, with the authoritative rev range. Query: `sinceRev` (required,
+     *     int64 ≥ 0) and `limit` (1–100, default 100).
+     */
+    get: operations['ChatGetChanges'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/conversations/{id}/members': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The member list and its version, from one statement. */
+    get: operations['ChatGetMembers'];
+    put?: never;
+    /** Adds users to a group (K9). */
+    post: operations['ChatAddMembers'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/conversations/dm': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Creates the DM with a user (`201`), or returns the existing one (`200`). */
+    post: operations['ChatCreateDm'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/conversations/group': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Creates a group (`201`), idempotent per (creator, requestId) (`200`). */
+    post: operations['ChatCreateGroup'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/conversations/{id}/members/{userId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Removes a member (owner only, K9), or leaves when the target is the caller. */
+    delete: operations['ChatRemoveMember'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** @description Body of `POST /api/v1/conversations/{id}/members`. */
+    AddMembersRequest: {
+      /** @description Users to add; current members are ignored. */
+      userIds: string[];
+      /**
+       * @description Whether the added users see earlier messages (K7). Default false.
+       * @default false
+       */
+      includeHistory: boolean;
+    };
+    /** @description Response of `POST /api/v1/conversations/{id}/members`. */
+    AddMembersResponse: {
+      /**
+       * Format: int64
+       * @description Version after the request (unchanged when nobody was added).
+       */
+      membersRev: string;
+      /** @description Users that became members. */
+      added: string[];
+    };
+    /** @description Response of `GET /api/v1/conversations/{id}/changes`: changed messages with the authoritative rev range. */
+    ChangesPageResponse: {
+      /** @description Current state, rev ascending; a message that changed twice appears once. */
+      changes: components['schemas']['ChatMessageDto'][];
+      /**
+       * Format: int64
+       * @description `sinceRev + 1`.
+       */
+      rangeFromRev: string;
+      /**
+       * Format: int64
+       * @description Last returned rev when `hasMore`, else `lastRev`.
+       */
+      rangeToRev: string;
+      /** @description More changes above `rangeToRev`. */
+      hasMore: boolean;
+    };
+    /**
+     * @description A message in its current state: the proto3 JSON of `yanki.v1.ChatMessage`, the same object as on
+     *     the WebSocket. Empty fields are omitted (`rev` 0, no body or metadata, not deleted).
+     */
+    ChatMessageDto: {
+      /**
+       * Format: uuid
+       * @description Message id.
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @description Conversation.
+       */
+      conversationId: string;
+      /**
+       * Format: int64
+       * @description Gapless per-conversation sequence.
+       */
+      seq: string;
+      /**
+       * Format: uuid
+       * @description Author.
+       */
+      senderId: string;
+      /**
+       * Format: uuid
+       * @description The sender's idempotency key.
+       */
+      clientMsgId: string;
+      /**
+       * Format: date-time
+       * @description Creation time.
+       */
+      createdAt: string;
+      /**
+       * Format: int64
+       * @description Rev of the latest change; omitted when 0.
+       * @default 0
+       */
+      rev: string;
+      /** @description Text; omitted once deleted. */
+      body?: null | string;
+      /** @description JSON object text; omitted when none or once deleted. */
+      metadata?: null | string;
+      /**
+       * Format: date-time
+       * @description Deletion time; omitted unless deleted.
+       */
+      deletedAt?: null | string;
+    };
+    /**
+     * @description The chat problem body as documented in the OpenAPI document (docs/protocol.md "Hata eşlemesi"). The
+     *     handlers write it through ChatProblems; this record only gives generated clients the
+     *     shape of the field they branch on.
+     */
+    ChatProblem: {
+      /** @description Fixed English text, diagnostics only. */
+      title: string;
+      /**
+       * Format: int32
+       * @description HTTP status.
+       */
+      status: number;
+      /** @description What the client branches on. */
+      code: components['schemas']['ChatProblemCode'];
+      /**
+       * Format: int64
+       * @description On 429 only: when a retry can succeed, in milliseconds (a JSON number).
+       */
+      retryAfterMs?: number;
+    };
+    /**
+     * @description The `code` of a chat problem; on the wire the snake_case names of Codes.
+     * @enum {unknown}
+     */
+    ChatProblemCode:
+      | 'unauthenticated'
+      | 'bad_request'
+      | 'forbidden'
+      | 'not_found'
+      | 'conflict'
+      | 'limit_exceeded'
+      | 'rate_limited'
+      | 'unavailable'
+      | 'internal';
+    /** @description Response of the DM and group creation endpoints (`201` created, `200` existing). */
+    ConversationResponse: {
+      /** @description The caller's sync row of the conversation. */
+      conversation: components['schemas']['SyncConversationDto'];
+    };
+    /**
+     * @description Role inside a Conversation.
+     * @enum {unknown}
+     */
+    ConversationRole: 'member' | 'admin' | 'owner';
+    /**
+     * @description Shape of a Conversation.
+     * @enum {unknown}
+     */
+    ConversationType: 'dm' | 'group' | 'channel';
+    /** @description Body of `POST /api/v1/conversations/dm`. */
+    CreateDmRequest: {
+      /**
+       * Format: uuid
+       * @description The other user.
+       */
+      userId: string;
+    };
+    /** @description Body of `POST /api/v1/conversations/group`. */
+    CreateGroupRequest: {
+      /**
+       * Format: uuid
+       * @description Client-chosen idempotency key (UUID, UUIDv7 recommended), the same on every retry.
+       */
+      requestId: string;
+      /** @description Initial members besides the creator; duplicates count once. */
+      memberUserIds: string[];
+      /** @description Optional, non-empty, at most 200 code points. */
+      title?: null | string;
+    };
     /** @description Body of `POST /api/v1/admin/identity-sources`. */
     CreateIdentitySourceRequest: {
       /** @description Source kind; one with an installed configuration handler. */
@@ -342,6 +626,43 @@ export interface components {
       /** @description The directory password. Never logged, stored or echoed. */
       password?: null | string;
     };
+    /** @description One member. */
+    MemberDto: {
+      /**
+       * Format: uuid
+       * @description The member.
+       */
+      userId: string;
+      /** @description `member`, `admin` or `owner`. */
+      role: components['schemas']['ConversationRole'];
+    };
+    /** @description Response of `GET /api/v1/conversations/{id}/members`: the list and its version, from one statement. */
+    MembersResponse: {
+      /**
+       * Format: int64
+       * @description Version of the list.
+       */
+      membersRev: string;
+      /** @description Order undefined. */
+      members: components['schemas']['MemberDto'][];
+    };
+    /** @description Response of `GET /api/v1/conversations/{id}/messages`: a page with its authoritative range. */
+    MessagePageResponse: {
+      /** @description Seq ascending. */
+      messages: components['schemas']['ChatMessageDto'][];
+      /**
+       * Format: int64
+       * @description Every visible message with `rangeFrom ≤ seq ≤ rangeTo` is in `messages`.
+       */
+      rangeFrom: string;
+      /**
+       * Format: int64
+       * @description Upper end of the range; `rangeFrom &gt; rangeTo` is an empty range.
+       */
+      rangeTo: string;
+      /** @description More messages beyond the page in the reading direction. */
+      hasMore: boolean;
+    };
     OidcRedeemRequest: {
       code: null | string;
       codeVerifier: null | string;
@@ -372,6 +693,14 @@ export interface components {
       status?: null | number | string;
       detail?: null | string;
       instance?: null | string;
+    };
+    /** @description Response of `DELETE /api/v1/conversations/{id}/members/{userId}`. */
+    RemoveMemberResponse: {
+      /**
+       * Format: int64
+       * @description Version after the request.
+       */
+      membersRev: string;
     };
     /**
      * @description How a Session was authenticated. Values are permanent and
@@ -451,6 +780,55 @@ export interface components {
       /** @description The Bearer token; present only when the client sent `X-Yanki-Session-Delivery: bearer`, absent otherwise. */
       token?: null | string;
     };
+    /** @description One conversation as the caller sees it: a row of `GET /api/v1/sync`. */
+    SyncConversationDto: {
+      /**
+       * Format: uuid
+       * @description Conversation id.
+       */
+      id: string;
+      /** @description `dm`, `group` or `channel`. */
+      type: components['schemas']['ConversationType'];
+      /**
+       * Format: int64
+       * @description Highest message seq.
+       */
+      lastSeq: string;
+      /**
+       * Format: int64
+       * @description Highest change rev.
+       */
+      lastRev: string;
+      /**
+       * Format: int64
+       * @description The caller's read cursor; unread = `lastSeq − lastReadSeq`.
+       */
+      lastReadSeq: string;
+      /**
+       * Format: int64
+       * @description The caller's visibility frontier: no seq below it is ever visible to them (K7).
+       */
+      visibleFromSeq: string;
+      /**
+       * Format: int64
+       * @description Version of the member set.
+       */
+      membersRev: string;
+      /** @description `member`, `admin` or `owner`. */
+      role: components['schemas']['ConversationRole'];
+      /** @description Group or channel title; omitted for a DM or an untitled group. */
+      title?: null | string;
+      /**
+       * Format: uuid
+       * @description For a DM, the other member; omitted otherwise.
+       */
+      dmPeerId?: null | string;
+      /**
+       * Format: date-time
+       * @description Time of the newest message; omitted when there is none.
+       */
+      lastMessageAt?: null | string;
+    };
     /** @description Response of `POST /api/v1/admin/identity-sources/{id}/sync`. */
     SyncRequestedResponse: {
       /**
@@ -458,6 +836,16 @@ export interface components {
        * @description The job that will run the sync; the same id while one is already pending or running.
        */
       jobId: string;
+    };
+    /** @description Response of `GET /api/v1/sync`: every current membership of the caller, unpaged. */
+    SyncResponse: {
+      /** @description Order undefined; a conversation not listed is not the caller's. */
+      conversations: components['schemas']['SyncConversationDto'][];
+      /**
+       * Format: date-time
+       * @description Server clock.
+       */
+      serverTime: string;
     };
     /** @description Body of `PUT /api/v1/admin/identity-sources/{id}`. Kind and home domain cannot change. */
     UpdateIdentitySourceRequest: {
@@ -1352,6 +1740,529 @@ export interface operations {
         };
         content: {
           'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  ChatSync: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SyncResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChatGetMessages: {
+    parameters: {
+      query?: {
+        beforeSeq?: string;
+        afterSeq?: string;
+        limit?: string;
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MessagePageResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChatGetChanges: {
+    parameters: {
+      query?: {
+        sinceRev?: string;
+        limit?: string;
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ChangesPageResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChatGetMembers: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MembersResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChatAddMembers: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AddMembersRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AddMembersResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChatCreateDm: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateDmRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConversationResponse'];
+        };
+      };
+      /** @description Created */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConversationResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChatCreateGroup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateGroupRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConversationResponse'];
+        };
+      };
+      /** @description Created */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConversationResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChatRemoveMember: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        userId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RemoveMemberResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
     };

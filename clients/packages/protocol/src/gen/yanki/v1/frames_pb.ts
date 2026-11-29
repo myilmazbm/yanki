@@ -1,5 +1,9 @@
 // Yanki realtime WebSocket contract, protocol version 1.
 //
+// M2 (realtime core) adds the chat frames below additively: protoVersion stays 1, no field
+// number of M0/M1 changes meaning. The normative behaviour of every frame lives in
+// docs/protocol.md; comments here name the rule, the document states it.
+//
 // Wire encoding in v1 is proto3 JSON (one JSON object per WebSocket text frame).
 // The `oneof body` field name doubles as the frame type, e.g.
 //   {"rid":"0190...","hello":{"protoVersion":1,"token":"..."}}
@@ -27,7 +31,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file yanki/v1/frames.proto.
  */
 export const file_yanki_v1_frames: GenFile = /*@__PURE__*/
-  fileDesc("ChV5YW5raS92MS9mcmFtZXMucHJvdG8SCHlhbmtpLnYxIoIBCgtDbGllbnRGcmFtZRILCgNyaWQYASABKAkSIAoFaGVsbG8YCiABKAsyDy55YW5raS52MS5IZWxsb0gAEh4KBHBpbmcYCyABKAsyDi55YW5raS52MS5QaW5nSAASHAoDYnllGAwgASgLMg0ueWFua2kudjEuQnllSABCBgoEYm9keSKGAgoLU2VydmVyRnJhbWUSCgoCaWQYASABKAkSJAoHd2VsY29tZRgKIAEoCzIRLnlhbmtpLnYxLldlbGNvbWVIABIeCgRwb25nGAsgASgLMg4ueWFua2kudjEuUG9uZ0gAEhwKA2FjaxgMIAEoCzINLnlhbmtpLnYxLkFja0gAEiAKBWVycm9yGA0gASgLMg8ueWFua2kudjEuRXJyb3JIABIzCg9yZXN5bmNfcmVxdWlyZWQYDiABKAsyGC55YW5raS52MS5SZXN5bmNSZXF1aXJlZEgAEigKCXJlY29ubmVjdBgPIAEoCzITLnlhbmtpLnYxLlJlY29ubmVjdEgAQgYKBGJvZHkivwEKBUhlbGxvEhUKDXByb3RvX3ZlcnNpb24YASABKA0SDQoFdG9rZW4YAiABKAkSEQoJZGV2aWNlX2lkGAMgASgJEiQKBmNsaWVudBgEIAEoCzIULnlhbmtpLnYxLkNsaWVudEluZm8SKQoFc2luY2UYBSADKAsyGi55YW5raS52MS5IZWxsby5TaW5jZUVudHJ5GiwKClNpbmNlRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgDOgI4ASJPCgpDbGllbnRJbmZvEhAKCHBsYXRmb3JtGAEgASgJEhMKC2FwcF92ZXJzaW9uGAIgASgJEgoKAm9zGAMgASgJEg4KBmxvY2FsZRgEIAEoCSKnAQoHV2VsY29tZRISCgpzZXNzaW9uX2lkGAEgASgJEg8KB3VzZXJfaWQYAiABKAkSDwoHbm9kZV9pZBgDIAEoCRIvCgtzZXJ2ZXJfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASHQoVaGVhcnRiZWF0X2ludGVydmFsX21zGAUgASgNEhYKDnNlcnZlcl92ZXJzaW9uGAYgASgJIhIKBFBpbmcSCgoCdHMYASABKAMiQwoEUG9uZxIKCgJ0cxgBIAEoAxIvCgtzZXJ2ZXJfdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiBQoDQnllIisKA0FjaxILCgNyaWQYASABKAkSCgoCaWQYAiABKAkSCwoDc2VxGAMgASgDImAKBUVycm9yEgsKA3JpZBgBIAEoCRIhCgRjb2RlGAIgASgOMhMueWFua2kudjEuRXJyb3JDb2RlEg8KB21lc3NhZ2UYAyABKAkSFgoOcmV0cnlfYWZ0ZXJfbXMYBCABKA0iOAoOUmVzeW5jUmVxdWlyZWQSGAoQY29udmVyc2F0aW9uX2lkcxgBIAMoCRIMCgRmdWxsGAIgASgIIi0KCVJlY29ubmVjdBIQCghkZWxheV9tcxgBIAEoDRIOCgZyZWFzb24YAiABKAkq3QIKCUVycm9yQ29kZRIaChZFUlJPUl9DT0RFX1VOU1BFQ0lGSUVEEAASHgoaRVJST1JfQ09ERV9VTkFVVEhFTlRJQ0FURUQQARIrCidFUlJPUl9DT0RFX1BST1RPQ09MX1ZFUlNJT05fVU5TVVBQT1JURUQQAhIcChhFUlJPUl9DT0RFX0lOVkFMSURfRlJBTUUQAxIdChlFUlJPUl9DT0RFX0hFTExPX1JFUVVJUkVEEAQSJAogRVJST1JfQ09ERV9BTFJFQURZX0FVVEhFTlRJQ0FURUQQBRIbChdFUlJPUl9DT0RFX1JBVEVfTElNSVRFRBAGEhgKFEVSUk9SX0NPREVfRk9SQklEREVOEAcSGAoURVJST1JfQ09ERV9OT1RfRk9VTkQQCBIaChZFUlJPUl9DT0RFX1VOQVZBSUxBQkxFEAkSFwoTRVJST1JfQ09ERV9JTlRFUk5BTBAKQhSqAhFZYW5raS5Qcm90b2NvbC5WMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
+  fileDesc("ChV5YW5raS92MS9mcmFtZXMucHJvdG8SCHlhbmtpLnYxIo4DCgtDbGllbnRGcmFtZRILCgNyaWQYASABKAkSIAoFaGVsbG8YCiABKAsyDy55YW5raS52MS5IZWxsb0gAEh4KBHBpbmcYCyABKAsyDi55YW5raS52MS5QaW5nSAASHAoDYnllGAwgASgLMg0ueWFua2kudjEuQnllSAASLQoMc2VuZF9tZXNzYWdlGA0gASgLMhUueWFua2kudjEuU2VuZE1lc3NhZ2VIABIxCg5kZWxldGVfbWVzc2FnZRgOIAEoCzIXLnlhbmtpLnYxLkRlbGV0ZU1lc3NhZ2VIABInCgltYXJrX3JlYWQYDyABKAsyEi55YW5raS52MS5NYXJrUmVhZEgAEiAKBWZvY3VzGBAgASgLMg8ueWFua2kudjEuRm9jdXNIABIiCgZ0eXBpbmcYESABKAsyEC55YW5raS52MS5UeXBpbmdIABI5ChJwcmVzZW5jZV9zdWJzY3JpYmUYEiABKAsyGy55YW5raS52MS5QcmVzZW5jZVN1YnNjcmliZUgAQgYKBGJvZHki/QQKC1NlcnZlckZyYW1lEgoKAmlkGAEgASgJEiQKB3dlbGNvbWUYCiABKAsyES55YW5raS52MS5XZWxjb21lSAASHgoEcG9uZxgLIAEoCzIOLnlhbmtpLnYxLlBvbmdIABIcCgNhY2sYDCABKAsyDS55YW5raS52MS5BY2tIABIgCgVlcnJvchgNIAEoCzIPLnlhbmtpLnYxLkVycm9ySAASMwoPcmVzeW5jX3JlcXVpcmVkGA4gASgLMhgueWFua2kudjEuUmVzeW5jUmVxdWlyZWRIABIoCglyZWNvbm5lY3QYDyABKAsyEy55YW5raS52MS5SZWNvbm5lY3RIABI1ChBtZXNzYWdlX2FwcGVuZGVkGBAgASgLMhkueWFua2kudjEuTWVzc2FnZUFwcGVuZGVkSAASMwoPbWVzc2FnZV9jaGFuZ2VkGBEgASgLMhgueWFua2kudjEuTWVzc2FnZUNoYW5nZWRIABItCgxyZWFkX3VwZGF0ZWQYEiABKAsyFS55YW5raS52MS5SZWFkVXBkYXRlZEgAEjkKEm1lbWJlcnNoaXBfY2hhbmdlZBgTIAEoCzIbLnlhbmtpLnYxLk1lbWJlcnNoaXBDaGFuZ2VkSAASNQoQdHlwaW5nX2luZGljYXRvchgUIAEoCzIZLnlhbmtpLnYxLlR5cGluZ0luZGljYXRvckgAEjMKD3ByZXNlbmNlX3VwZGF0ZRgVIAEoCzIYLnlhbmtpLnYxLlByZXNlbmNlVXBkYXRlSAASMwoPcmVwbGF5X2NvbXBsZXRlGBYgASgLMhgueWFua2kudjEuUmVwbGF5Q29tcGxldGVIAEIGCgRib2R5IqICCgVIZWxsbxIVCg1wcm90b192ZXJzaW9uGAEgASgNEg0KBXRva2VuGAIgASgJEhEKCWRldmljZV9pZBgDIAEoCRIkCgZjbGllbnQYBCABKAsyFC55YW5raS52MS5DbGllbnRJbmZvEikKBXNpbmNlGAUgAygLMhoueWFua2kudjEuSGVsbG8uU2luY2VFbnRyeRIwCglzaW5jZV9yZXYYBiADKAsyHS55YW5raS52MS5IZWxsby5TaW5jZVJldkVudHJ5GiwKClNpbmNlRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgDOgI4ARovCg1TaW5jZVJldkVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoAzoCOAEiTwoKQ2xpZW50SW5mbxIQCghwbGF0Zm9ybRgBIAEoCRITCgthcHBfdmVyc2lvbhgCIAEoCRIKCgJvcxgDIAEoCRIOCgZsb2NhbGUYBCABKAkizwEKB1dlbGNvbWUSEgoKc2Vzc2lvbl9pZBgBIAEoCRIPCgd1c2VyX2lkGAIgASgJEg8KB25vZGVfaWQYAyABKAkSLwoLc2VydmVyX3RpbWUYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEh0KFWhlYXJ0YmVhdF9pbnRlcnZhbF9tcxgFIAEoDRIWCg5zZXJ2ZXJfdmVyc2lvbhgGIAEoCRImCgZsaW1pdHMYByABKAsyFi55YW5raS52MS5TZXJ2ZXJMaW1pdHMinAEKDFNlcnZlckxpbWl0cxIXCg9tYXhfYm9keV9sZW5ndGgYASABKA0SGgoSbWF4X21ldGFkYXRhX2J5dGVzGAIgASgNEhEKCW1heF9mb2N1cxgDIAEoDRIiChptYXhfcHJlc2VuY2Vfc3Vic2NyaXB0aW9ucxgEIAEoDRIgChhtYXhfcmVzdW1lX2NvbnZlcnNhdGlvbnMYBSABKA0iEgoEUGluZxIKCgJ0cxgBIAEoAyJDCgRQb25nEgoKAnRzGAEgASgDEi8KC3NlcnZlcl90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIFCgNCeWUiaAoDQWNrEgsKA3JpZBgBIAEoCRIKCgJpZBgCIAEoCRILCgNzZXEYAyABKAMSCwoDcmV2GAQgASgDEi4KCmNyZWF0ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wImAKBUVycm9yEgsKA3JpZBgBIAEoCRIhCgRjb2RlGAIgASgOMhMueWFua2kudjEuRXJyb3JDb2RlEg8KB21lc3NhZ2UYAyABKAkSFgoOcmV0cnlfYWZ0ZXJfbXMYBCABKA0iOAoOUmVzeW5jUmVxdWlyZWQSGAoQY29udmVyc2F0aW9uX2lkcxgBIAMoCRIMCgRmdWxsGAIgASgIIi0KCVJlY29ubmVjdBIQCghkZWxheV9tcxgBIAEoDRIOCgZyZWFzb24YAiABKAki9gEKC0NoYXRNZXNzYWdlEgoKAmlkGAEgASgJEhcKD2NvbnZlcnNhdGlvbl9pZBgCIAEoCRILCgNzZXEYAyABKAMSCwoDcmV2GAQgASgDEhEKCXNlbmRlcl9pZBgFIAEoCRIVCg1jbGllbnRfbXNnX2lkGAYgASgJEgwKBGJvZHkYByABKAkSEAoIbWV0YWRhdGEYCCABKAkSLgoKY3JlYXRlZF9hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKZGVsZXRlZF9hdBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiXQoLU2VuZE1lc3NhZ2USFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhUKDWNsaWVudF9tc2dfaWQYAiABKAkSDAoEYm9keRgDIAEoCRIQCghtZXRhZGF0YRgEIAEoCSI8Cg1EZWxldGVNZXNzYWdlEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRISCgptZXNzYWdlX2lkGAIgASgJIjAKCE1hcmtSZWFkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRILCgNzZXEYAiABKAMiIQoFRm9jdXMSGAoQY29udmVyc2F0aW9uX2lkcxgBIAMoCSIhCgZUeXBpbmcSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJIiUKEVByZXNlbmNlU3Vic2NyaWJlEhAKCHVzZXJfaWRzGAEgAygJIl8KD01lc3NhZ2VBcHBlbmRlZBImCgdtZXNzYWdlGAEgASgLMhUueWFua2kudjEuQ2hhdE1lc3NhZ2USJAoEcGF0aBgCIAEoDjIWLnlhbmtpLnYxLkRlbGl2ZXJ5UGF0aCJeCg5NZXNzYWdlQ2hhbmdlZBImCgdtZXNzYWdlGAEgASgLMhUueWFua2kudjEuQ2hhdE1lc3NhZ2USJAoEcGF0aBgCIAEoDjIWLnlhbmtpLnYxLkRlbGl2ZXJ5UGF0aCI9CgtSZWFkVXBkYXRlZBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSFQoNbGFzdF9yZWFkX3NlcRgCIAEoAyJzChFNZW1iZXJzaGlwQ2hhbmdlZBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEwoLbWVtYmVyc19yZXYYAiABKAMSFgoOYWRkZWRfdXNlcl9pZHMYAyADKAkSGAoQcmVtb3ZlZF91c2VyX2lkcxgEIAMoCSI7Cg9UeXBpbmdJbmRpY2F0b3ISFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEg8KB3VzZXJfaWQYAiABKAkiSgoNUHJlc2VuY2VFbnRyeRIPCgd1c2VyX2lkGAEgASgJEigKBnN0YXR1cxgCIAEoDjIYLnlhbmtpLnYxLlByZXNlbmNlU3RhdHVzIjoKDlByZXNlbmNlVXBkYXRlEigKB2VudHJpZXMYASADKAsyFy55YW5raS52MS5QcmVzZW5jZUVudHJ5IjkKDlJlcGxheUNvbXBsZXRlEicKB2N1cnNvcnMYASADKAsyFi55YW5raS52MS5SZXBsYXlDdXJzb3IiewoMUmVwbGF5Q3Vyc29yEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRIYCgt0aHJvdWdoX3NlcRgCIAEoA0gAiAEBEhgKC3Rocm91Z2hfcmV2GAMgASgDSAGIAQFCDgoMX3Rocm91Z2hfc2VxQg4KDF90aHJvdWdoX3JldiqVAwoJRXJyb3JDb2RlEhoKFkVSUk9SX0NPREVfVU5TUEVDSUZJRUQQABIeChpFUlJPUl9DT0RFX1VOQVVUSEVOVElDQVRFRBABEisKJ0VSUk9SX0NPREVfUFJPVE9DT0xfVkVSU0lPTl9VTlNVUFBPUlRFRBACEhwKGEVSUk9SX0NPREVfSU5WQUxJRF9GUkFNRRADEh0KGUVSUk9SX0NPREVfSEVMTE9fUkVRVUlSRUQQBBIkCiBFUlJPUl9DT0RFX0FMUkVBRFlfQVVUSEVOVElDQVRFRBAFEhsKF0VSUk9SX0NPREVfUkFURV9MSU1JVEVEEAYSGAoURVJST1JfQ09ERV9GT1JCSURERU4QBxIYChRFUlJPUl9DT0RFX05PVF9GT1VORBAIEhoKFkVSUk9SX0NPREVfVU5BVkFJTEFCTEUQCRIXChNFUlJPUl9DT0RFX0lOVEVSTkFMEAoSFwoTRVJST1JfQ09ERV9DT05GTElDVBALEh0KGUVSUk9SX0NPREVfTElNSVRfRVhDRUVERUQQDCqeAQoMRGVsaXZlcnlQYXRoEh0KGURFTElWRVJZX1BBVEhfVU5TUEVDSUZJRUQQABIaChZERUxJVkVSWV9QQVRIX0dBUF9GSUxMEAESGgoWREVMSVZFUllfUEFUSF9DQVRDSF9VUBACEhgKFERFTElWRVJZX1BBVEhfUkVQTEFZEAMSHQoZREVMSVZFUllfUEFUSF9SRUJST0FEQ0FTVBAEKmoKDlByZXNlbmNlU3RhdHVzEh8KG1BSRVNFTkNFX1NUQVRVU19VTlNQRUNJRklFRBAAEhoKFlBSRVNFTkNFX1NUQVRVU19PTkxJTkUQARIbChdQUkVTRU5DRV9TVEFUVVNfT0ZGTElORRACQhSqAhFZYW5raS5Qcm90b2NvbC5WMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
 
 /**
  * Client → Server.
@@ -63,6 +67,48 @@ export type ClientFrame = Message<"yanki.v1.ClientFrame"> & {
      */
     value: Bye;
     case: "bye";
+  } | {
+    /**
+     * M2. Every request below carries `rid` and gets exactly one Ack or Error.
+     *
+     * @generated from field: yanki.v1.SendMessage send_message = 13;
+     */
+    value: SendMessage;
+    case: "sendMessage";
+  } | {
+    /**
+     * K5: the sender may delete their own message.
+     *
+     * @generated from field: yanki.v1.DeleteMessage delete_message = 14;
+     */
+    value: DeleteMessage;
+    case: "deleteMessage";
+  } | {
+    /**
+     * @generated from field: yanki.v1.MarkRead mark_read = 15;
+     */
+    value: MarkRead;
+    case: "markRead";
+  } | {
+    /**
+     * @generated from field: yanki.v1.Focus focus = 16;
+     */
+    value: Focus;
+    case: "focus";
+  } | {
+    /**
+     * Fire-and-forget: no rid, no reply.
+     *
+     * @generated from field: yanki.v1.Typing typing = 17;
+     */
+    value: Typing;
+    case: "typing";
+  } | {
+    /**
+     * @generated from field: yanki.v1.PresenceSubscribe presence_subscribe = 18;
+     */
+    value: PresenceSubscribe;
+    case: "presenceSubscribe";
   } | { case: undefined; value?: undefined };
 };
 
@@ -93,6 +139,42 @@ export type ClientFrameJson = {
    * @generated from field: yanki.v1.Bye bye = 12;
    */
   bye?: ByeJson;
+
+  /**
+   * M2. Every request below carries `rid` and gets exactly one Ack or Error.
+   *
+   * @generated from field: yanki.v1.SendMessage send_message = 13;
+   */
+  sendMessage?: SendMessageJson;
+
+  /**
+   * K5: the sender may delete their own message.
+   *
+   * @generated from field: yanki.v1.DeleteMessage delete_message = 14;
+   */
+  deleteMessage?: DeleteMessageJson;
+
+  /**
+   * @generated from field: yanki.v1.MarkRead mark_read = 15;
+   */
+  markRead?: MarkReadJson;
+
+  /**
+   * @generated from field: yanki.v1.Focus focus = 16;
+   */
+  focus?: FocusJson;
+
+  /**
+   * Fire-and-forget: no rid, no reply.
+   *
+   * @generated from field: yanki.v1.Typing typing = 17;
+   */
+  typing?: TypingJson;
+
+  /**
+   * @generated from field: yanki.v1.PresenceSubscribe presence_subscribe = 18;
+   */
+  presenceSubscribe?: PresenceSubscribeJson;
 };
 
 /**
@@ -154,6 +236,50 @@ export type ServerFrame = Message<"yanki.v1.ServerFrame"> & {
      */
     value: Reconnect;
     case: "reconnect";
+  } | {
+    /**
+     * M2 events. Encoded once per event and shared by every recipient (no recipient-specific field).
+     *
+     * @generated from field: yanki.v1.MessageAppended message_appended = 16;
+     */
+    value: MessageAppended;
+    case: "messageAppended";
+  } | {
+    /**
+     * @generated from field: yanki.v1.MessageChanged message_changed = 17;
+     */
+    value: MessageChanged;
+    case: "messageChanged";
+  } | {
+    /**
+     * @generated from field: yanki.v1.ReadUpdated read_updated = 18;
+     */
+    value: ReadUpdated;
+    case: "readUpdated";
+  } | {
+    /**
+     * @generated from field: yanki.v1.MembershipChanged membership_changed = 19;
+     */
+    value: MembershipChanged;
+    case: "membershipChanged";
+  } | {
+    /**
+     * @generated from field: yanki.v1.TypingIndicator typing_indicator = 20;
+     */
+    value: TypingIndicator;
+    case: "typingIndicator";
+  } | {
+    /**
+     * @generated from field: yanki.v1.PresenceUpdate presence_update = 21;
+     */
+    value: PresenceUpdate;
+    case: "presenceUpdate";
+  } | {
+    /**
+     * @generated from field: yanki.v1.ReplayComplete replay_complete = 22;
+     */
+    value: ReplayComplete;
+    case: "replayComplete";
   } | { case: undefined; value?: undefined };
 };
 
@@ -199,6 +325,43 @@ export type ServerFrameJson = {
    * @generated from field: yanki.v1.Reconnect reconnect = 15;
    */
   reconnect?: ReconnectJson;
+
+  /**
+   * M2 events. Encoded once per event and shared by every recipient (no recipient-specific field).
+   *
+   * @generated from field: yanki.v1.MessageAppended message_appended = 16;
+   */
+  messageAppended?: MessageAppendedJson;
+
+  /**
+   * @generated from field: yanki.v1.MessageChanged message_changed = 17;
+   */
+  messageChanged?: MessageChangedJson;
+
+  /**
+   * @generated from field: yanki.v1.ReadUpdated read_updated = 18;
+   */
+  readUpdated?: ReadUpdatedJson;
+
+  /**
+   * @generated from field: yanki.v1.MembershipChanged membership_changed = 19;
+   */
+  membershipChanged?: MembershipChangedJson;
+
+  /**
+   * @generated from field: yanki.v1.TypingIndicator typing_indicator = 20;
+   */
+  typingIndicator?: TypingIndicatorJson;
+
+  /**
+   * @generated from field: yanki.v1.PresenceUpdate presence_update = 21;
+   */
+  presenceUpdate?: PresenceUpdateJson;
+
+  /**
+   * @generated from field: yanki.v1.ReplayComplete replay_complete = 22;
+   */
+  replayComplete?: ReplayCompleteJson;
 };
 
 /**
@@ -241,12 +404,22 @@ export type Hello = Message<"yanki.v1.Hello"> & {
   client?: ClientInfo | undefined;
 
   /**
-   * Resume cursor: conversation_id → last seq the client has applied. Max 50 entries; the
-   * rest is reconciled through GET /api/v1/sync.
+   * Resume cursor: conversation_id → the client's contiguous seq watermark (every visible seq
+   * above its history frontier and up to this value is applied). The union of the keys of
+   * `since` and `since_rev` holds at most 50 conversations; the rest is reconciled through
+   * GET /api/v1/sync. docs/protocol.md "Resume".
    *
    * @generated from field: map<string, int64> since = 5;
    */
   since: { [key: string]: bigint };
+
+  /**
+   * M2. conversation_id → the client's contiguous rev watermark (every change with rev ≤ value
+   * is applied). Replayed as MessageChanged frames.
+   *
+   * @generated from field: map<string, int64> since_rev = 6;
+   */
+  sinceRev: { [key: string]: bigint };
 };
 
 /**
@@ -282,12 +455,22 @@ export type HelloJson = {
   client?: ClientInfoJson;
 
   /**
-   * Resume cursor: conversation_id → last seq the client has applied. Max 50 entries; the
-   * rest is reconciled through GET /api/v1/sync.
+   * Resume cursor: conversation_id → the client's contiguous seq watermark (every visible seq
+   * above its history frontier and up to this value is applied). The union of the keys of
+   * `since` and `since_rev` holds at most 50 conversations; the rest is reconciled through
+   * GET /api/v1/sync. docs/protocol.md "Resume".
    *
    * @generated from field: map<string, int64> since = 5;
    */
   since?: { [key: string]: string };
+
+  /**
+   * M2. conversation_id → the client's contiguous rev watermark (every change with rev ≤ value
+   * is applied). Replayed as MessageChanged frames.
+   *
+   * @generated from field: map<string, int64> since_rev = 6;
+   */
+  sinceRev?: { [key: string]: string };
 };
 
 /**
@@ -399,6 +582,13 @@ export type Welcome = Message<"yanki.v1.Welcome"> & {
    * @generated from field: string server_version = 6;
    */
   serverVersion: string;
+
+  /**
+   * M2. The limits this node enforces, so a client can reject an oversized request locally.
+   *
+   * @generated from field: yanki.v1.ServerLimits limits = 7;
+   */
+  limits?: ServerLimits | undefined;
 };
 
 /**
@@ -442,6 +632,13 @@ export type WelcomeJson = {
    * @generated from field: string server_version = 6;
    */
   serverVersion?: string;
+
+  /**
+   * M2. The limits this node enforces, so a client can reject an oversized request locally.
+   *
+   * @generated from field: yanki.v1.ServerLimits limits = 7;
+   */
+  limits?: ServerLimitsJson;
 };
 
 /**
@@ -450,6 +647,99 @@ export type WelcomeJson = {
  */
 export const WelcomeSchema: GenMessage<Welcome, {jsonType: WelcomeJson}> = /*@__PURE__*/
   messageDesc(file_yanki_v1_frames, 4);
+
+/**
+ * M2. Static request limits of the node. A value of 0 means "not announced".
+ *
+ * @generated from message yanki.v1.ServerLimits
+ */
+export type ServerLimits = Message<"yanki.v1.ServerLimits"> & {
+  /**
+   * Body length limit of SendMessage in UTF-16 code units; 4000 by default.
+   * Owner decision pending: K10 (docs/protocol.md "Sınırlar ve hız").
+   *
+   * @generated from field: uint32 max_body_length = 1;
+   */
+  maxBodyLength: number;
+
+  /**
+   * UTF-8 bytes of SendMessage.metadata.
+   *
+   * @generated from field: uint32 max_metadata_bytes = 2;
+   */
+  maxMetadataBytes: number;
+
+  /**
+   * Conversations in one Focus.
+   *
+   * @generated from field: uint32 max_focus = 3;
+   */
+  maxFocus: number;
+
+  /**
+   * Users in one PresenceSubscribe.
+   *
+   * @generated from field: uint32 max_presence_subscriptions = 4;
+   */
+  maxPresenceSubscriptions: number;
+
+  /**
+   * Distinct conversations in Hello.since ∪ Hello.since_rev.
+   *
+   * @generated from field: uint32 max_resume_conversations = 5;
+   */
+  maxResumeConversations: number;
+};
+
+/**
+ * M2. Static request limits of the node. A value of 0 means "not announced".
+ *
+ * @generated from message yanki.v1.ServerLimits
+ */
+export type ServerLimitsJson = {
+  /**
+   * Body length limit of SendMessage in UTF-16 code units; 4000 by default.
+   * Owner decision pending: K10 (docs/protocol.md "Sınırlar ve hız").
+   *
+   * @generated from field: uint32 max_body_length = 1;
+   */
+  maxBodyLength?: number;
+
+  /**
+   * UTF-8 bytes of SendMessage.metadata.
+   *
+   * @generated from field: uint32 max_metadata_bytes = 2;
+   */
+  maxMetadataBytes?: number;
+
+  /**
+   * Conversations in one Focus.
+   *
+   * @generated from field: uint32 max_focus = 3;
+   */
+  maxFocus?: number;
+
+  /**
+   * Users in one PresenceSubscribe.
+   *
+   * @generated from field: uint32 max_presence_subscriptions = 4;
+   */
+  maxPresenceSubscriptions?: number;
+
+  /**
+   * Distinct conversations in Hello.since ∪ Hello.since_rev.
+   *
+   * @generated from field: uint32 max_resume_conversations = 5;
+   */
+  maxResumeConversations?: number;
+};
+
+/**
+ * Describes the message yanki.v1.ServerLimits.
+ * Use `create(ServerLimitsSchema)` to create a new message.
+ */
+export const ServerLimitsSchema: GenMessage<ServerLimits, {jsonType: ServerLimitsJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 5);
 
 /**
  * @generated from message yanki.v1.Ping
@@ -480,7 +770,7 @@ export type PingJson = {
  * Use `create(PingSchema)` to create a new message.
  */
 export const PingSchema: GenMessage<Ping, {jsonType: PingJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 5);
+  messageDesc(file_yanki_v1_frames, 6);
 
 /**
  * @generated from message yanki.v1.Pong
@@ -517,7 +807,7 @@ export type PongJson = {
  * Use `create(PongSchema)` to create a new message.
  */
 export const PongSchema: GenMessage<Pong, {jsonType: PongJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 6);
+  messageDesc(file_yanki_v1_frames, 7);
 
 /**
  * Graceful close initiated by the client (logout, app exit).
@@ -540,7 +830,7 @@ export type ByeJson = {
  * Use `create(ByeSchema)` to create a new message.
  */
 export const ByeSchema: GenMessage<Bye, {jsonType: ByeJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 7);
+  messageDesc(file_yanki_v1_frames, 8);
 
 /**
  * Positive reply to a client request identified by `rid`.
@@ -566,6 +856,21 @@ export type Ack = Message<"yanki.v1.Ack"> & {
    * @generated from field: int64 seq = 3;
    */
   seq: bigint;
+
+  /**
+   * M2. Rev the request stamped on an existing entity (DeleteMessage), when applicable.
+   *
+   * @generated from field: int64 rev = 4;
+   */
+  rev: bigint;
+
+  /**
+   * M2. Server time the entity was created (SendMessage), so the sender can apply its own
+   * message from the Ack alone.
+   *
+   * @generated from field: google.protobuf.Timestamp created_at = 5;
+   */
+  createdAt?: Timestamp | undefined;
 };
 
 /**
@@ -592,6 +897,21 @@ export type AckJson = {
    * @generated from field: int64 seq = 3;
    */
   seq?: string;
+
+  /**
+   * M2. Rev the request stamped on an existing entity (DeleteMessage), when applicable.
+   *
+   * @generated from field: int64 rev = 4;
+   */
+  rev?: string;
+
+  /**
+   * M2. Server time the entity was created (SendMessage), so the sender can apply its own
+   * message from the Ack alone.
+   *
+   * @generated from field: google.protobuf.Timestamp created_at = 5;
+   */
+  createdAt?: TimestampJson;
 };
 
 /**
@@ -599,7 +919,7 @@ export type AckJson = {
  * Use `create(AckSchema)` to create a new message.
  */
 export const AckSchema: GenMessage<Ack, {jsonType: AckJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 8);
+  messageDesc(file_yanki_v1_frames, 9);
 
 /**
  * @generated from message yanki.v1.Error
@@ -668,11 +988,14 @@ export type ErrorJson = {
  * Use `create(ErrorSchema)` to create a new message.
  */
 export const ErrorSchema: GenMessage<Error, {jsonType: ErrorJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 9);
+  messageDesc(file_yanki_v1_frames, 10);
 
 /**
  * The server could not replay the gap (too large, node restarted, bus partition).
  * The client must call GET /api/v1/sync and backfill the listed conversations via REST.
+ * M2: conversation-scoped whenever possible (replay caps, replay buffer overflow, sequencer
+ * fill failure); full=true only when no conversation scope exists (outbound queue overflow
+ * without a conversation to drop, Hello resume map over the limit).
  *
  * @generated from message yanki.v1.ResyncRequired
  */
@@ -693,6 +1016,9 @@ export type ResyncRequired = Message<"yanki.v1.ResyncRequired"> & {
 /**
  * The server could not replay the gap (too large, node restarted, bus partition).
  * The client must call GET /api/v1/sync and backfill the listed conversations via REST.
+ * M2: conversation-scoped whenever possible (replay caps, replay buffer overflow, sequencer
+ * fill failure); full=true only when no conversation scope exists (outbound queue overflow
+ * without a conversation to drop, Hello resume map over the limit).
  *
  * @generated from message yanki.v1.ResyncRequired
  */
@@ -715,7 +1041,7 @@ export type ResyncRequiredJson = {
  * Use `create(ResyncRequiredSchema)` to create a new message.
  */
 export const ResyncRequiredSchema: GenMessage<ResyncRequired, {jsonType: ResyncRequiredJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 10);
+  messageDesc(file_yanki_v1_frames, 11);
 
 /**
  * Server is draining (rolling upgrade). Client should reconnect after a random delay in
@@ -758,7 +1084,809 @@ export type ReconnectJson = {
  * Use `create(ReconnectSchema)` to create a new message.
  */
 export const ReconnectSchema: GenMessage<Reconnect, {jsonType: ReconnectJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 11);
+  messageDesc(file_yanki_v1_frames, 12);
+
+/**
+ * A message in its current state. The same JSON object is the message representation of the
+ * HTTP API (history and change pages).
+ *
+ * @generated from message yanki.v1.ChatMessage
+ */
+export type ChatMessage = Message<"yanki.v1.ChatMessage"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string conversation_id = 2;
+   */
+  conversationId: string;
+
+  /**
+   * Gapless per conversation; assigned at commit; never changes.
+   *
+   * @generated from field: int64 seq = 3;
+   */
+  seq: bigint;
+
+  /**
+   * Rev of the latest change to this message; 0 when it was never changed. Highest rev wins.
+   *
+   * @generated from field: int64 rev = 4;
+   */
+  rev: bigint;
+
+  /**
+   * @generated from field: string sender_id = 5;
+   */
+  senderId: string;
+
+  /**
+   * The sender's idempotency key, so every device of the sender can reconcile its outbox.
+   *
+   * @generated from field: string client_msg_id = 6;
+   */
+  clientMsgId: string;
+
+  /**
+   * Empty once the message is deleted.
+   *
+   * @generated from field: string body = 7;
+   */
+  body: string;
+
+  /**
+   * JSON object text, empty when none or once deleted.
+   *
+   * @generated from field: string metadata = 8;
+   */
+  metadata: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 9;
+   */
+  createdAt?: Timestamp | undefined;
+
+  /**
+   * Set once the message is deleted (K5).
+   *
+   * @generated from field: google.protobuf.Timestamp deleted_at = 10;
+   */
+  deletedAt?: Timestamp | undefined;
+};
+
+/**
+ * A message in its current state. The same JSON object is the message representation of the
+ * HTTP API (history and change pages).
+ *
+ * @generated from message yanki.v1.ChatMessage
+ */
+export type ChatMessageJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string conversation_id = 2;
+   */
+  conversationId?: string;
+
+  /**
+   * Gapless per conversation; assigned at commit; never changes.
+   *
+   * @generated from field: int64 seq = 3;
+   */
+  seq?: string;
+
+  /**
+   * Rev of the latest change to this message; 0 when it was never changed. Highest rev wins.
+   *
+   * @generated from field: int64 rev = 4;
+   */
+  rev?: string;
+
+  /**
+   * @generated from field: string sender_id = 5;
+   */
+  senderId?: string;
+
+  /**
+   * The sender's idempotency key, so every device of the sender can reconcile its outbox.
+   *
+   * @generated from field: string client_msg_id = 6;
+   */
+  clientMsgId?: string;
+
+  /**
+   * Empty once the message is deleted.
+   *
+   * @generated from field: string body = 7;
+   */
+  body?: string;
+
+  /**
+   * JSON object text, empty when none or once deleted.
+   *
+   * @generated from field: string metadata = 8;
+   */
+  metadata?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 9;
+   */
+  createdAt?: TimestampJson;
+
+  /**
+   * Set once the message is deleted (K5).
+   *
+   * @generated from field: google.protobuf.Timestamp deleted_at = 10;
+   */
+  deletedAt?: TimestampJson;
+};
+
+/**
+ * Describes the message yanki.v1.ChatMessage.
+ * Use `create(ChatMessageSchema)` to create a new message.
+ */
+export const ChatMessageSchema: GenMessage<ChatMessage, {jsonType: ChatMessageJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 13);
+
+/**
+ * Client → server. Reply: Ack{id, seq, created_at} or Error.
+ *
+ * @generated from message yanki.v1.SendMessage
+ */
+export type SendMessage = Message<"yanki.v1.SendMessage"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * UUID chosen by the client (UUIDv7 recommended), stable across every retry.
+   *
+   * @generated from field: string client_msg_id = 2;
+   */
+  clientMsgId: string;
+
+  /**
+   * @generated from field: string body = 3;
+   */
+  body: string;
+
+  /**
+   * Optional JSON object text.
+   *
+   * @generated from field: string metadata = 4;
+   */
+  metadata: string;
+};
+
+/**
+ * Client → server. Reply: Ack{id, seq, created_at} or Error.
+ *
+ * @generated from message yanki.v1.SendMessage
+ */
+export type SendMessageJson = {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId?: string;
+
+  /**
+   * UUID chosen by the client (UUIDv7 recommended), stable across every retry.
+   *
+   * @generated from field: string client_msg_id = 2;
+   */
+  clientMsgId?: string;
+
+  /**
+   * @generated from field: string body = 3;
+   */
+  body?: string;
+
+  /**
+   * Optional JSON object text.
+   *
+   * @generated from field: string metadata = 4;
+   */
+  metadata?: string;
+};
+
+/**
+ * Describes the message yanki.v1.SendMessage.
+ * Use `create(SendMessageSchema)` to create a new message.
+ */
+export const SendMessageSchema: GenMessage<SendMessage, {jsonType: SendMessageJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 14);
+
+/**
+ * Client → server. K5: the sender deletes their own message. Reply: Ack{id, rev} or Error.
+ *
+ * @generated from message yanki.v1.DeleteMessage
+ */
+export type DeleteMessage = Message<"yanki.v1.DeleteMessage"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string message_id = 2;
+   */
+  messageId: string;
+};
+
+/**
+ * Client → server. K5: the sender deletes their own message. Reply: Ack{id, rev} or Error.
+ *
+ * @generated from message yanki.v1.DeleteMessage
+ */
+export type DeleteMessageJson = {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId?: string;
+
+  /**
+   * @generated from field: string message_id = 2;
+   */
+  messageId?: string;
+};
+
+/**
+ * Describes the message yanki.v1.DeleteMessage.
+ * Use `create(DeleteMessageSchema)` to create a new message.
+ */
+export const DeleteMessageSchema: GenMessage<DeleteMessage, {jsonType: DeleteMessageJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 15);
+
+/**
+ * Client → server. Moves the caller's read cursor forward (never back). Reply: Ack or Error.
+ *
+ * @generated from message yanki.v1.MarkRead
+ */
+export type MarkRead = Message<"yanki.v1.MarkRead"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: int64 seq = 2;
+   */
+  seq: bigint;
+};
+
+/**
+ * Client → server. Moves the caller's read cursor forward (never back). Reply: Ack or Error.
+ *
+ * @generated from message yanki.v1.MarkRead
+ */
+export type MarkReadJson = {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId?: string;
+
+  /**
+   * @generated from field: int64 seq = 2;
+   */
+  seq?: string;
+};
+
+/**
+ * Describes the message yanki.v1.MarkRead.
+ * Use `create(MarkReadSchema)` to create a new message.
+ */
+export const MarkReadSchema: GenMessage<MarkRead, {jsonType: MarkReadJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 16);
+
+/**
+ * Client → server. Replaces the connection's focus set (empty clears it). Reply: Ack or Error.
+ *
+ * @generated from message yanki.v1.Focus
+ */
+export type Focus = Message<"yanki.v1.Focus"> & {
+  /**
+   * @generated from field: repeated string conversation_ids = 1;
+   */
+  conversationIds: string[];
+};
+
+/**
+ * Client → server. Replaces the connection's focus set (empty clears it). Reply: Ack or Error.
+ *
+ * @generated from message yanki.v1.Focus
+ */
+export type FocusJson = {
+  /**
+   * @generated from field: repeated string conversation_ids = 1;
+   */
+  conversationIds?: string[];
+};
+
+/**
+ * Describes the message yanki.v1.Focus.
+ * Use `create(FocusSchema)` to create a new message.
+ */
+export const FocusSchema: GenMessage<Focus, {jsonType: FocusJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 17);
+
+/**
+ * Client → server, fire-and-forget. Accepted only for a conversation in the connection's
+ * authorised focus set.
+ *
+ * @generated from message yanki.v1.Typing
+ */
+export type Typing = Message<"yanki.v1.Typing"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+};
+
+/**
+ * Client → server, fire-and-forget. Accepted only for a conversation in the connection's
+ * authorised focus set.
+ *
+ * @generated from message yanki.v1.Typing
+ */
+export type TypingJson = {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId?: string;
+};
+
+/**
+ * Describes the message yanki.v1.Typing.
+ * Use `create(TypingSchema)` to create a new message.
+ */
+export const TypingSchema: GenMessage<Typing, {jsonType: TypingJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 18);
+
+/**
+ * Client → server. Replaces the connection's presence subscription set. Reply: Ack, then one
+ * PresenceUpdate snapshot with every subscribed user. K8: any signed-in user of the
+ * organisation may subscribe to anyone.
+ *
+ * @generated from message yanki.v1.PresenceSubscribe
+ */
+export type PresenceSubscribe = Message<"yanki.v1.PresenceSubscribe"> & {
+  /**
+   * @generated from field: repeated string user_ids = 1;
+   */
+  userIds: string[];
+};
+
+/**
+ * Client → server. Replaces the connection's presence subscription set. Reply: Ack, then one
+ * PresenceUpdate snapshot with every subscribed user. K8: any signed-in user of the
+ * organisation may subscribe to anyone.
+ *
+ * @generated from message yanki.v1.PresenceSubscribe
+ */
+export type PresenceSubscribeJson = {
+  /**
+   * @generated from field: repeated string user_ids = 1;
+   */
+  userIds?: string[];
+};
+
+/**
+ * Describes the message yanki.v1.PresenceSubscribe.
+ * Use `create(PresenceSubscribeSchema)` to create a new message.
+ */
+export const PresenceSubscribeSchema: GenMessage<PresenceSubscribe, {jsonType: PresenceSubscribeJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 19);
+
+/**
+ * Server → client: a message with a new seq (or, on replay, any message above the cursor, in
+ * its current state). Advances the seq watermark.
+ *
+ * @generated from message yanki.v1.MessageAppended
+ */
+export type MessageAppended = Message<"yanki.v1.MessageAppended"> & {
+  /**
+   * @generated from field: yanki.v1.ChatMessage message = 1;
+   */
+  message?: ChatMessage | undefined;
+
+  /**
+   * @generated from field: yanki.v1.DeliveryPath path = 2;
+   */
+  path: DeliveryPath;
+};
+
+/**
+ * Server → client: a message with a new seq (or, on replay, any message above the cursor, in
+ * its current state). Advances the seq watermark.
+ *
+ * @generated from message yanki.v1.MessageAppended
+ */
+export type MessageAppendedJson = {
+  /**
+   * @generated from field: yanki.v1.ChatMessage message = 1;
+   */
+  message?: ChatMessageJson;
+
+  /**
+   * @generated from field: yanki.v1.DeliveryPath path = 2;
+   */
+  path?: DeliveryPathJson;
+};
+
+/**
+ * Describes the message yanki.v1.MessageAppended.
+ * Use `create(MessageAppendedSchema)` to create a new message.
+ */
+export const MessageAppendedSchema: GenMessage<MessageAppended, {jsonType: MessageAppendedJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 20);
+
+/**
+ * Server → client: an existing message changed (M2: deleted). Carries the current state and
+ * the new rev. Advances the rev watermark.
+ *
+ * @generated from message yanki.v1.MessageChanged
+ */
+export type MessageChanged = Message<"yanki.v1.MessageChanged"> & {
+  /**
+   * @generated from field: yanki.v1.ChatMessage message = 1;
+   */
+  message?: ChatMessage | undefined;
+
+  /**
+   * @generated from field: yanki.v1.DeliveryPath path = 2;
+   */
+  path: DeliveryPath;
+};
+
+/**
+ * Server → client: an existing message changed (M2: deleted). Carries the current state and
+ * the new rev. Advances the rev watermark.
+ *
+ * @generated from message yanki.v1.MessageChanged
+ */
+export type MessageChangedJson = {
+  /**
+   * @generated from field: yanki.v1.ChatMessage message = 1;
+   */
+  message?: ChatMessageJson;
+
+  /**
+   * @generated from field: yanki.v1.DeliveryPath path = 2;
+   */
+  path?: DeliveryPathJson;
+};
+
+/**
+ * Describes the message yanki.v1.MessageChanged.
+ * Use `create(MessageChangedSchema)` to create a new message.
+ */
+export const MessageChangedSchema: GenMessage<MessageChanged, {jsonType: MessageChangedJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 21);
+
+/**
+ * Server → every connection of the reader: the read cursor moved forward. A hint; the truth is
+ * GET /api/v1/sync.
+ *
+ * @generated from message yanki.v1.ReadUpdated
+ */
+export type ReadUpdated = Message<"yanki.v1.ReadUpdated"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: int64 last_read_seq = 2;
+   */
+  lastReadSeq: bigint;
+};
+
+/**
+ * Server → every connection of the reader: the read cursor moved forward. A hint; the truth is
+ * GET /api/v1/sync.
+ *
+ * @generated from message yanki.v1.ReadUpdated
+ */
+export type ReadUpdatedJson = {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId?: string;
+
+  /**
+   * @generated from field: int64 last_read_seq = 2;
+   */
+  lastReadSeq?: string;
+};
+
+/**
+ * Describes the message yanki.v1.ReadUpdated.
+ * Use `create(ReadUpdatedSchema)` to create a new message.
+ */
+export const ReadUpdatedSchema: GenMessage<ReadUpdated, {jsonType: ReadUpdatedJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 22);
+
+/**
+ * Server → every member after the change and every removed user. A hint; the truth is
+ * GET /api/v1/sync and the member list. Creation is reported as members_rev 1 with every
+ * initial member in added_user_ids.
+ *
+ * @generated from message yanki.v1.MembershipChanged
+ */
+export type MembershipChanged = Message<"yanki.v1.MembershipChanged"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: int64 members_rev = 2;
+   */
+  membersRev: bigint;
+
+  /**
+   * @generated from field: repeated string added_user_ids = 3;
+   */
+  addedUserIds: string[];
+
+  /**
+   * @generated from field: repeated string removed_user_ids = 4;
+   */
+  removedUserIds: string[];
+};
+
+/**
+ * Server → every member after the change and every removed user. A hint; the truth is
+ * GET /api/v1/sync and the member list. Creation is reported as members_rev 1 with every
+ * initial member in added_user_ids.
+ *
+ * @generated from message yanki.v1.MembershipChanged
+ */
+export type MembershipChangedJson = {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId?: string;
+
+  /**
+   * @generated from field: int64 members_rev = 2;
+   */
+  membersRev?: string;
+
+  /**
+   * @generated from field: repeated string added_user_ids = 3;
+   */
+  addedUserIds?: string[];
+
+  /**
+   * @generated from field: repeated string removed_user_ids = 4;
+   */
+  removedUserIds?: string[];
+};
+
+/**
+ * Describes the message yanki.v1.MembershipChanged.
+ * Use `create(MembershipChangedSchema)` to create a new message.
+ */
+export const MembershipChangedSchema: GenMessage<MembershipChanged, {jsonType: MembershipChangedJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 23);
+
+/**
+ * Server → connections focused on the conversation (ephemeral).
+ *
+ * @generated from message yanki.v1.TypingIndicator
+ */
+export type TypingIndicator = Message<"yanki.v1.TypingIndicator"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string user_id = 2;
+   */
+  userId: string;
+};
+
+/**
+ * Server → connections focused on the conversation (ephemeral).
+ *
+ * @generated from message yanki.v1.TypingIndicator
+ */
+export type TypingIndicatorJson = {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId?: string;
+
+  /**
+   * @generated from field: string user_id = 2;
+   */
+  userId?: string;
+};
+
+/**
+ * Describes the message yanki.v1.TypingIndicator.
+ * Use `create(TypingIndicatorSchema)` to create a new message.
+ */
+export const TypingIndicatorSchema: GenMessage<TypingIndicator, {jsonType: TypingIndicatorJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 24);
+
+/**
+ * @generated from message yanki.v1.PresenceEntry
+ */
+export type PresenceEntry = Message<"yanki.v1.PresenceEntry"> & {
+  /**
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: yanki.v1.PresenceStatus status = 2;
+   */
+  status: PresenceStatus;
+};
+
+/**
+ * @generated from message yanki.v1.PresenceEntry
+ */
+export type PresenceEntryJson = {
+  /**
+   * @generated from field: string user_id = 1;
+   */
+  userId?: string;
+
+  /**
+   * @generated from field: yanki.v1.PresenceStatus status = 2;
+   */
+  status?: PresenceStatusJson;
+};
+
+/**
+ * Describes the message yanki.v1.PresenceEntry.
+ * Use `create(PresenceEntrySchema)` to create a new message.
+ */
+export const PresenceEntrySchema: GenMessage<PresenceEntry, {jsonType: PresenceEntryJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 25);
+
+/**
+ * Server → subscribed connections: the snapshot right after the PresenceSubscribe Ack (part of
+ * the reply, NOT ephemeral, never dropped first), then one entry per transition (ephemeral).
+ *
+ * @generated from message yanki.v1.PresenceUpdate
+ */
+export type PresenceUpdate = Message<"yanki.v1.PresenceUpdate"> & {
+  /**
+   * @generated from field: repeated yanki.v1.PresenceEntry entries = 1;
+   */
+  entries: PresenceEntry[];
+};
+
+/**
+ * Server → subscribed connections: the snapshot right after the PresenceSubscribe Ack (part of
+ * the reply, NOT ephemeral, never dropped first), then one entry per transition (ephemeral).
+ *
+ * @generated from message yanki.v1.PresenceUpdate
+ */
+export type PresenceUpdateJson = {
+  /**
+   * @generated from field: repeated yanki.v1.PresenceEntry entries = 1;
+   */
+  entries?: PresenceEntryJson[];
+};
+
+/**
+ * Describes the message yanki.v1.PresenceUpdate.
+ * Use `create(PresenceUpdateSchema)` to create a new message.
+ */
+export const PresenceUpdateSchema: GenMessage<PresenceUpdate, {jsonType: PresenceUpdateJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 26);
+
+/**
+ * Server → client, once, after the resume replay of a Hello that carried since or since_rev.
+ * Never sent for a Hello without them.
+ *
+ * @generated from message yanki.v1.ReplayComplete
+ */
+export type ReplayComplete = Message<"yanki.v1.ReplayComplete"> & {
+  /**
+   * Conversations that were replayed, in replay order. Skipped (not a member, unknown) and
+   * ResyncRequired conversations are not listed.
+   *
+   * @generated from field: repeated yanki.v1.ReplayCursor cursors = 1;
+   */
+  cursors: ReplayCursor[];
+};
+
+/**
+ * Server → client, once, after the resume replay of a Hello that carried since or since_rev.
+ * Never sent for a Hello without them.
+ *
+ * @generated from message yanki.v1.ReplayComplete
+ */
+export type ReplayCompleteJson = {
+  /**
+   * Conversations that were replayed, in replay order. Skipped (not a member, unknown) and
+   * ResyncRequired conversations are not listed.
+   *
+   * @generated from field: repeated yanki.v1.ReplayCursor cursors = 1;
+   */
+  cursors?: ReplayCursorJson[];
+};
+
+/**
+ * Describes the message yanki.v1.ReplayComplete.
+ * Use `create(ReplayCompleteSchema)` to create a new message.
+ */
+export const ReplayCompleteSchema: GenMessage<ReplayComplete, {jsonType: ReplayCompleteJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 27);
+
+/**
+ * The replay read every visible seq in (since, through_seq] and every change in
+ * (since_rev, through_rev]: an authoritative read.
+ *
+ * @generated from message yanki.v1.ReplayCursor
+ */
+export type ReplayCursor = Message<"yanki.v1.ReplayCursor"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * Present when the conversation was in Hello.since.
+   *
+   * @generated from field: optional int64 through_seq = 2;
+   */
+  throughSeq?: bigint | undefined;
+
+  /**
+   * Present when the conversation was in Hello.since_rev.
+   *
+   * @generated from field: optional int64 through_rev = 3;
+   */
+  throughRev?: bigint | undefined;
+};
+
+/**
+ * The replay read every visible seq in (since, through_seq] and every change in
+ * (since_rev, through_rev]: an authoritative read.
+ *
+ * @generated from message yanki.v1.ReplayCursor
+ */
+export type ReplayCursorJson = {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId?: string;
+
+  /**
+   * Present when the conversation was in Hello.since.
+   *
+   * @generated from field: optional int64 through_seq = 2;
+   */
+  throughSeq?: string;
+
+  /**
+   * Present when the conversation was in Hello.since_rev.
+   *
+   * @generated from field: optional int64 through_rev = 3;
+   */
+  throughRev?: string;
+};
+
+/**
+ * Describes the message yanki.v1.ReplayCursor.
+ * Use `create(ReplayCursorSchema)` to create a new message.
+ */
+export const ReplayCursorSchema: GenMessage<ReplayCursor, {jsonType: ReplayCursorJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 28);
 
 /**
  * @generated from enum yanki.v1.ErrorCode
@@ -818,16 +1946,118 @@ export enum ErrorCode {
    * @generated from enum value: ERROR_CODE_INTERNAL = 10;
    */
   INTERNAL = 10,
+
+  /**
+   * M2. The sender already used this client_msg_id in another conversation.
+   *
+   * @generated from enum value: ERROR_CODE_CONFLICT = 11;
+   */
+  CONFLICT = 11,
+
+  /**
+   * M2. A static size or count limit (ServerLimits) was exceeded. Not retryable as is.
+   *
+   * @generated from enum value: ERROR_CODE_LIMIT_EXCEEDED = 12;
+   */
+  LIMIT_EXCEEDED = 12,
 }
 
 /**
  * @generated from enum yanki.v1.ErrorCode
  */
-export type ErrorCodeJson = "ERROR_CODE_UNSPECIFIED" | "ERROR_CODE_UNAUTHENTICATED" | "ERROR_CODE_PROTOCOL_VERSION_UNSUPPORTED" | "ERROR_CODE_INVALID_FRAME" | "ERROR_CODE_HELLO_REQUIRED" | "ERROR_CODE_ALREADY_AUTHENTICATED" | "ERROR_CODE_RATE_LIMITED" | "ERROR_CODE_FORBIDDEN" | "ERROR_CODE_NOT_FOUND" | "ERROR_CODE_UNAVAILABLE" | "ERROR_CODE_INTERNAL";
+export type ErrorCodeJson = "ERROR_CODE_UNSPECIFIED" | "ERROR_CODE_UNAUTHENTICATED" | "ERROR_CODE_PROTOCOL_VERSION_UNSUPPORTED" | "ERROR_CODE_INVALID_FRAME" | "ERROR_CODE_HELLO_REQUIRED" | "ERROR_CODE_ALREADY_AUTHENTICATED" | "ERROR_CODE_RATE_LIMITED" | "ERROR_CODE_FORBIDDEN" | "ERROR_CODE_NOT_FOUND" | "ERROR_CODE_UNAVAILABLE" | "ERROR_CODE_INTERNAL" | "ERROR_CODE_CONFLICT" | "ERROR_CODE_LIMIT_EXCEEDED";
 
 /**
  * Describes the enum yanki.v1.ErrorCode.
  */
 export const ErrorCodeSchema: GenEnum<ErrorCode, ErrorCodeJson> = /*@__PURE__*/
   enumDesc(file_yanki_v1_frames, 0);
+
+/**
+ * How a message event reached the client. Diagnostics and measurement only: a client MUST NOT
+ * behave differently on it.
+ *
+ * @generated from enum yanki.v1.DeliveryPath
+ */
+export enum DeliveryPath {
+  /**
+   * The live path (local delivery or the mesh). Omitted on the wire.
+   *
+   * @generated from enum value: DELIVERY_PATH_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * A node's per-conversation sequencer filled a gap from SQL (T2).
+   *
+   * @generated from enum value: DELIVERY_PATH_GAP_FILL = 1;
+   */
+  GAP_FILL = 1,
+
+  /**
+   * Server-side catch-up after a mesh link problem (T3 i).
+   *
+   * @generated from enum value: DELIVERY_PATH_CATCH_UP = 2;
+   */
+  CATCH_UP = 2,
+
+  /**
+   * Resume replay of Hello.since / Hello.since_rev (T8).
+   *
+   * @generated from enum value: DELIVERY_PATH_REPLAY = 3;
+   */
+  REPLAY = 3,
+
+  /**
+   * Re-broadcast caused by a duplicate SendMessage (T3 ii).
+   *
+   * @generated from enum value: DELIVERY_PATH_REBROADCAST = 4;
+   */
+  REBROADCAST = 4,
+}
+
+/**
+ * How a message event reached the client. Diagnostics and measurement only: a client MUST NOT
+ * behave differently on it.
+ *
+ * @generated from enum yanki.v1.DeliveryPath
+ */
+export type DeliveryPathJson = "DELIVERY_PATH_UNSPECIFIED" | "DELIVERY_PATH_GAP_FILL" | "DELIVERY_PATH_CATCH_UP" | "DELIVERY_PATH_REPLAY" | "DELIVERY_PATH_REBROADCAST";
+
+/**
+ * Describes the enum yanki.v1.DeliveryPath.
+ */
+export const DeliveryPathSchema: GenEnum<DeliveryPath, DeliveryPathJson> = /*@__PURE__*/
+  enumDesc(file_yanki_v1_frames, 1);
+
+/**
+ * @generated from enum yanki.v1.PresenceStatus
+ */
+export enum PresenceStatus {
+  /**
+   * @generated from enum value: PRESENCE_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: PRESENCE_STATUS_ONLINE = 1;
+   */
+  ONLINE = 1,
+
+  /**
+   * @generated from enum value: PRESENCE_STATUS_OFFLINE = 2;
+   */
+  OFFLINE = 2,
+}
+
+/**
+ * @generated from enum yanki.v1.PresenceStatus
+ */
+export type PresenceStatusJson = "PRESENCE_STATUS_UNSPECIFIED" | "PRESENCE_STATUS_ONLINE" | "PRESENCE_STATUS_OFFLINE";
+
+/**
+ * Describes the enum yanki.v1.PresenceStatus.
+ */
+export const PresenceStatusSchema: GenEnum<PresenceStatus, PresenceStatusJson> = /*@__PURE__*/
+  enumDesc(file_yanki_v1_frames, 2);
 

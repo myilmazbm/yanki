@@ -16,7 +16,8 @@ public sealed class Message
     public long Seq { get; set; }
 
     /// <summary>
-    /// Globally unique message id, a UUIDv7 (<see cref="Guid.CreateVersion7()"/>). Nonclustered unique
+    /// Globally unique message id, a UUIDv7 from the process's monotonic source (<see cref="Ids.UuidV7"/>; its time is
+    /// what server-side catch-up windows read). Nonclustered unique
     /// index; used by reactions, threads and federation, never for ordering inside a conversation.
     /// </summary>
     public Guid Id { get; set; }
