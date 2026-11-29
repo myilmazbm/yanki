@@ -83,6 +83,12 @@ internal sealed record RunSummary
 
     public Dist SchedulerLag { get; init; } = Dist.Empty;
 
+    /// <summary>The largest scheduler lag (ms) of each second of the steady window, counted from its start (lead decision 2 of 2026-11-30).</summary>
+    public double[] SchedulerLagPerSecond { get; init; } = [];
+
+    /// <summary>The process's runtime monitor, written into the report as <c>runtime</c>.</summary>
+    public Yanki.Core.Diagnostics.RuntimeMonitor? Runtime { get; init; }
+
     public double CpuPercentOfAllotted { get; init; }
 
     public int AllottedCores { get; init; }
@@ -199,6 +205,8 @@ internal sealed record RunSummary
             ServerReconnects = Interlocked.Read(ref metrics.ServerReconnects),
             PortExhaustionErrors = transport.PortExhaustionErrors,
             SchedulerLag = Dist.Of(metrics.SchedulerLag),
+            SchedulerLagPerSecond = metrics.LagTimeline?.LargestPerSecond(metrics.SteadyStart, metrics.SteadyEnd) ?? [],
+            Runtime = metrics.Runtime,
             CpuPercentOfAllotted = cpuPercent,
             AllottedCores = cores,
             HighResolutionTimer = highResolution,

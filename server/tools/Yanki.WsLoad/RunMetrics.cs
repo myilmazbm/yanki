@@ -89,6 +89,9 @@ internal sealed class RunMetrics
     /// </summary>
     public LagTimeline? LagTimeline { get; set; }
 
+    /// <summary>The process's runtime monitor (collections, thread pool, pause detector); the report carries its state.</summary>
+    public Yanki.Core.Diagnostics.RuntimeMonitor? Runtime { get; set; }
+
     /// <summary>Deliveries of this run's steady-state messages by path (first arrivals per recipient).</summary>
     public Histogram[] DeliveryByPath { get; } = Enumerable.Range(0, DeliveryPaths.Count).Select(_ => new Histogram()).ToArray();
 
@@ -176,7 +179,10 @@ internal sealed class RunMetrics
     public void CountError(string code) => ErrorCodes.AddOrUpdate(code, 1, static (_, n) => n + 1);
 }
 
-/// <summary>Scheduler lag samples and those above a limit, per 100 ms bucket of the intended time. Lock-free.</summary>
+/// <summary>
+/// Scheduler lag samples, those above a limit and the largest lag, per 100 ms bucket of the intended time (the chaos
+/// verdict's rule on the generator's stops, lead decision 2 of 2026-11-30, reads the largest). Lock-free.
+/// </summary>
 internal sealed class LagTimeline(long origin, TimeSpan span, double limitMs)
 {
     private readonly long _bucketTicks = Stopwatch.Frequency * ArrivalTimeline.BucketMs / 1000;
@@ -190,6 +196,9 @@ internal sealed class LagTimeline(long origin, TimeSpan span, double limitMs)
 
     public long[] Over { get; } = new long[Math.Max(1, (int)Math.Ceiling(span.TotalMilliseconds / ArrivalTimeline.BucketMs))];
 
+    /// <summary>The largest lag of each bucket, in Stopwatch ticks.</summary>
+    public long[] Max { get; } = new long[Math.Max(1, (int)Math.Ceiling(span.TotalMilliseconds / ArrivalTimeline.BucketMs))];
+
     public void Add(long intended, long lagTicks)
     {
         long index = Math.Clamp((intended - Origin) / _bucketTicks, 0, Samples.Length - 1);
@@ -198,6 +207,46 @@ internal sealed class LagTimeline(long origin, TimeSpan span, double limitMs)
         {
             Interlocked.Increment(ref Over[index]);
         }
+
+        long seen = Volatile.Read(ref Max[index]);
+        while (lagTicks > seen)
+        {
+            long previous = Interlocked.CompareExchange(ref Max[index], lagTicks, seen);
+            if (previous == seen)
+            {
+                break;
+            }
+
+            seen = previous;
+        }
+    }
+
+    /// <summary>
+    /// The largest lag (ms) of each whole second of intended time in [<paramref name="from"/>, <paramref name="to"/>),
+    /// counted from <paramref name="from"/>: second k covers the buckets that start in it.
+    /// </summary>
+    public double[] LargestPerSecond(long from, long to)
+    {
+        if (to <= from || from <= 0 || to == long.MaxValue)
+        {
+            return [];
+        }
+
+        long second = Stopwatch.Frequency;
+        var result = new double[(int)Math.Ceiling((to - from) / (double)second)];
+        for (int b = 0; b < Max.Length; b++)
+        {
+            long start = Origin + (b * _bucketTicks);
+            if (start < from || start >= to)
+            {
+                continue;
+            }
+
+            int k = (int)((start - from) / second);
+            result[k] = Math.Max(result[k], Volatile.Read(ref Max[b]) * 1000.0 / Stopwatch.Frequency);
+        }
+
+        return result;
     }
 }
 
