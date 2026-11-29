@@ -148,12 +148,16 @@ internal sealed class ConversationPipeline : IThreadPoolWorkItem
         return true;
     }
 
-    /// <summary>Retires the pipeline when it has been idle since <paramref name="idleBeforeTicks"/> and holds nothing.</summary>
-    public bool TryRetire(long idleBeforeTicks)
+    /// <summary>
+    /// Retires the pipeline when it has been idle since <paramref name="idleBeforeTicks"/> and holds nothing.
+    /// With <paramref name="dropPending"/> (the node has no live target, so a waiting message has nobody to go
+    /// to) messages waiting for a gap do not keep it alive.
+    /// </summary>
+    public bool TryRetire(long idleBeforeTicks, bool dropPending = false)
     {
         lock (_gate)
         {
-            if (_running || _inbox.Count > 0 || _sequencer.PendingCount > 0 || _lastActivityTicks > idleBeforeTicks)
+            if (_running || _inbox.Count > 0 || (!dropPending && _sequencer.PendingCount > 0) || _lastActivityTicks > idleBeforeTicks)
             {
                 return false;
             }
@@ -199,7 +203,7 @@ internal sealed class ConversationPipeline : IThreadPoolWorkItem
             }
             catch (Exception ex)
             {
-                _ready.Clear();
+                ForgetReady();
                 DeliveryLog.DeliveryFailure(_owner.Logger, ex);
             }
         }
@@ -366,8 +370,10 @@ internal sealed class ConversationPipeline : IThreadPoolWorkItem
         ConversationMembership? membership = await _owner.LoadMembershipAsync(ConversationId, membersRev);
         if (membership is null)
         {
-            // No such conversation, or the member list could not be read (the members were asked to resync).
-            _ready.Clear();
+            // No such conversation, or the member list could not be read (the members were asked to resync when
+            // a cached list named them). Not fanned out, so not delivered: a later catch-up row, re-broadcast or
+            // gap fill of these seqs is delivered (T2).
+            ForgetReady();
             return;
         }
 
@@ -378,6 +384,17 @@ internal sealed class ConversationPipeline : IThreadPoolWorkItem
             string path = DeliveryMetrics.Values.Path(message.Path);
             _owner.Metrics.Delivered(DeliveryMetrics.Values.MessageAppended, path, delivered);
             _owner.Metrics.FanOutFinished(DeliveryMetrics.Values.MessageAppended, message.StartTimestamp);
+        }
+
+        _ready.Clear();
+    }
+
+    /// <summary>Drops <see cref="_ready"/> without delivering it, so the sequencer does not count it as delivered.</summary>
+    private void ForgetReady()
+    {
+        foreach (SequencedMessage message in _ready)
+        {
+            _sequencer.Forget(message.Seq);
         }
 
         _ready.Clear();

@@ -51,6 +51,92 @@ public sealed class DeliveryTests
     }
 
     [Fact]
+    public void Sequencer_AForgottenSeqIsDeliveredAgain()
+    {
+        var sequencer = new Sequencer(bufferCapacity: 64);
+        var ready = new List<SequencedMessage>();
+        sequencer.Offer(Live(1), ready);
+        sequencer.Offer(Live(2), ready);
+        sequencer.Offer(Live(3), ready);
+
+        sequencer.Forget(2);
+        sequencer.Offer(Live(2), ready);
+        sequencer.Offer(Live(3), ready);
+        sequencer.Offer(Live(4), ready);
+
+        Assert.Equal([1L, 2L, 3L, 2L, 4L], ready.Select(m => m.Seq));
+    }
+
+    [Fact]
+    public void SeqRanges_RemoveSplitsAndTrimsIntervals()
+    {
+        var ranges = new SeqRanges();
+        for (long seq = 1; seq <= 5; seq++)
+        {
+            ranges.Add(seq);
+        }
+
+        ranges.Remove(3);
+        ranges.Remove(1);
+        ranges.Remove(5);
+        ranges.Remove(9);
+
+        Assert.Equal(2, ranges.IntervalCount);
+        Assert.Equal([2L, 4L], Enumerable.Range(0, 7).Select(i => (long)i).Where(ranges.Contains));
+        ranges.Remove(2);
+        ranges.Remove(4);
+        Assert.Equal(0, ranges.IntervalCount);
+    }
+
+    [Fact]
+    public async Task AnEventNotFannedOutForWantOfAMemberList_IsDeliveredByALaterCatchUp()
+    {
+        await using var kit = new DeliveryTestKit();
+        Guid alice = UuidV7.Shared.Next();
+        kit.Conversations.Set(DeliveryTestKit.Members(Conversation, 1, alice));
+        var socket = new RecordingSocket();
+        kit.ConnectLive(alice, socket);
+
+        // No cached member list on this node and SQL unreachable through every retry: nothing to resync from.
+        kit.Conversations.Fail = true;
+        ChatMessageRecord first = DeliveryTestKit.Message(Conversation, 1);
+        await kit.Delivery.PublishAsync(new MessageAppendedEvent(first, 1, ChatEventOrigin.Live), CancellationToken.None);
+        await DeliveryTestKit.WaitUntilAsync(() => kit.Conversations.Loads >= 3, "three member loads");
+        await DeliveryTestKit.WaitUntilAsync(() => !kit.Delivery.PipelineOf(Conversation)!.IsBusy, "pipeline idle");
+        Assert.Empty(socket.Sent);
+        Assert.False(kit.Delivery.PipelineOf(Conversation)!.Sequencer.HasDelivered(1));
+
+        kit.Conversations.Fail = false;
+        kit.Reader.QueueRecent(new RecentPage([new RecentMessage(first, 1)], null));
+        await kit.CatchUp.RunOnceAsync(ClusterLinkEventKind.LostUncontrolled, new CatchUpWindow(DateTime.UtcNow.AddSeconds(-10)), CancellationToken.None);
+        await DeliveryTestKit.WaitUntilAsync(() => socket.Sent.Count == 1, "seq 1 from catch-up");
+        Assert.Equal("1", SeqOf(socket.Sent.Single()));
+    }
+
+    [Fact]
+    public async Task WithNoLiveTarget_TheSequencerIsRetired_SoTheReconnectWaveDoesNotGapFill()
+    {
+        await using var kit = new DeliveryTestKit();
+        Guid alice = UuidV7.Shared.Next();
+        kit.Conversations.Set(DeliveryTestKit.Members(Conversation, 1, alice));
+        ClientConnection first = kit.ConnectLive(alice, new RecordingSocket());
+        await PublishAsync(kit, 1, membersRev: 1);
+        await DeliveryTestKit.WaitUntilAsync(() => kit.Delivery.PipelineOf(Conversation) is { IsBusy: false }, "seq 1 delivered");
+
+        kit.Delivery.OnConnectionClosed(first);
+        await PublishAsync(kit, 2, membersRev: 1);
+        Assert.Null(kit.Delivery.PipelineOf(Conversation));
+
+        var socket = new RecordingSocket();
+        kit.ConnectLive(alice, socket);
+        await PublishAsync(kit, 50, membersRev: 1);
+        await DeliveryTestKit.WaitUntilAsync(() => socket.Sent.Count == 1, "seq 50");
+        Assert.Equal("50", SeqOf(socket.Sent.Single()));
+        Assert.Equal(0, kit.Reader.ForwardReads);
+        Assert.Equal(0, kit.Delivery.PipelineOf(Conversation)!.Sequencer.PendingCount);
+    }
+
+    [Fact]
     public async Task GapIsFilledFromSql_AndAFailedFillResyncsAndDeliversWithoutWaitingAgain()
     {
         await using var kit = new DeliveryTestKit(o => o.SequencerGapFillDelayMs = 20);

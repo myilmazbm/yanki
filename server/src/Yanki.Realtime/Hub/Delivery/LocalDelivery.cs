@@ -521,9 +521,16 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
 
     private void PostIfAnyTarget(Guid conversationId, PipelineWork work)
     {
-        // A node without a live connection has nobody to deliver to; the sequencer is rebuilt from the next event.
+        // A node without a live connection has nobody to deliver to. The conversation's sequencer is retired
+        // too, so the first event after a reconnect wave starts a fresh one instead of gap-filling (or resyncing)
+        // everything the reconnecting clients already replayed.
         if (Targets.UserCount == 0)
         {
+            if (_pipelines.TryGetValue(conversationId, out ConversationPipeline? idle) && idle.TryRetire(long.MaxValue, dropPending: true))
+            {
+                _pipelines.TryRemove(new KeyValuePair<Guid, ConversationPipeline>(conversationId, idle));
+            }
+
             return;
         }
 

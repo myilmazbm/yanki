@@ -1,3 +1,4 @@
+using Yanki.Core.Ids;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Connections;
 using Yanki.Realtime.Contracts;
@@ -94,7 +95,7 @@ internal sealed class ReplayGate : IReplayGate, IOutboundResyncObserver
                 // The overflowing conversation loses its buffered events and this one, and its gate opens.
                 _buffer.RemoveAll(b => b.ConversationId == conversationId);
                 Lose(conversationId);
-                _connection.Enqueue(ServerFrames.ResyncRequired(full: false, [conversationId.ToString("D")]), Guid.Empty, ephemeral: false);
+                _connection.Enqueue(ConversationResync(conversationId), Guid.Empty, ephemeral: false);
                 _metrics.Resync(DeliveryMetrics.Values.ReplayBuffer);
                 return true;
             }
@@ -171,7 +172,7 @@ internal sealed class ReplayGate : IReplayGate, IOutboundResyncObserver
 
             _buffer.RemoveAll(b => b.ConversationId == conversationId);
             Lose(conversationId);
-            _connection.Enqueue(ServerFrames.ResyncRequired(full: false, [conversationId.ToString("D")]), Guid.Empty, ephemeral: false);
+            _connection.Enqueue(ConversationResync(conversationId), Guid.Empty, ephemeral: false);
         }
     }
 
@@ -262,4 +263,12 @@ internal sealed class ReplayGate : IReplayGate, IOutboundResyncObserver
     }
 
     private readonly record struct Buffered(Guid ConversationId, GatedKind Kind, long Seq, long Rev, EncodedFrame Frame);
+
+    /// <summary><c>ResyncRequired{conversationIds:[C]}</c> with its id from the process's single UUIDv7 source.</summary>
+    private static ServerFrame ConversationResync(Guid conversationId)
+    {
+        ServerFrame frame = ServerFrames.ResyncRequired(full: false, [conversationId.ToString("D")]);
+        frame.Id = UuidV7.Shared.Next().ToString("D");
+        return frame;
+    }
 }

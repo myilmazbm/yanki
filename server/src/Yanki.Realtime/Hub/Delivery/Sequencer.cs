@@ -139,6 +139,13 @@ internal sealed class Sequencer(int bufferCapacity)
         _pending.TryAdd(seq, message);
     }
 
+    /// <summary>
+    /// Forgets that <paramref name="seq"/> was delivered: it was handed out for delivery but never fanned out
+    /// (the member list could not be read, or the fan-out failed). A later catch-up row, re-broadcast or gap
+    /// fill of it is then delivered instead of being dropped as a duplicate.
+    /// </summary>
+    public void Forget(long seq) => _delivered.Remove(seq);
+
     /// <summary>The seq range a gap fill must read: <c>afterSeq &lt; seq &lt;= throughSeq</c>. False when nothing waits.</summary>
     public bool TryGetGap(out long afterSeq, out long throughSeq)
     {
@@ -277,6 +284,38 @@ internal sealed class SeqRanges
         if (_intervals.Count > MaxIntervals)
         {
             _intervals.RemoveAt(0);
+        }
+    }
+
+    public void Remove(long seq)
+    {
+        int index = IndexOf(seq);
+        if (index < 0)
+        {
+            return;
+        }
+
+        (long from, long to) = _intervals[index];
+        if (from == to)
+        {
+            _intervals.RemoveAt(index);
+        }
+        else if (seq == from)
+        {
+            _intervals[index] = (from + 1, to);
+        }
+        else if (seq == to)
+        {
+            _intervals[index] = (from, to - 1);
+        }
+        else
+        {
+            _intervals[index] = (from, seq - 1);
+            _intervals.Insert(index + 1, (seq + 1, to));
+            if (_intervals.Count > MaxIntervals)
+            {
+                _intervals.RemoveAt(0);
+            }
         }
     }
 

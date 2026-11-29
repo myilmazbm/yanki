@@ -225,6 +225,9 @@ internal sealed class FakeConversationReader : IConversationReader
     /// <summary>When set, a load waits for it (an event must wait for the reload).</summary>
     public TaskCompletionSource? LoadGate { get; set; }
 
+    /// <summary>When set, a load fails as SQL being unreachable does.</summary>
+    public bool Fail { get; set; }
+
     public void Set(ConversationMembersSnapshot snapshot) => _members[snapshot.ConversationId] = snapshot;
 
     public async Task<ConversationMembersSnapshot?> ReadMembersAsync(Guid conversationId, CancellationToken cancellationToken)
@@ -233,6 +236,11 @@ internal sealed class FakeConversationReader : IConversationReader
         if (LoadGate is { } gate)
         {
             await gate.Task.WaitAsync(cancellationToken);
+        }
+
+        if (Fail)
+        {
+            throw new DataUnavailableException();
         }
 
         return _members.GetValueOrDefault(conversationId);
