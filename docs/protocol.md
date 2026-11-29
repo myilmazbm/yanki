@@ -354,12 +354,12 @@ oynatma çerçevesi ve imleç gelmez) ve C'nin kapısı açılır: sonraki canl�
 
 **Akış denetimi.** Oynatma sayfa sayfa okur ve çıkış kuyruğunun en çok yarısını doldurur, kuyruk boşaldıkça devam eder;
 "kuyruk dolunca hepsini at" yoluna (`ResyncRequired{full}`) hiç girmez. Düğüm başına eşzamanlı oynatma SQL okuması sınırlıdır
-(ör. 32; anahtar adı ve değer `m2-contracts-seams`'in): bir yer yalnız bir sayfa okuması süresince tutulur ve oynatma çıkış
+(`Yanki:Realtime:ReplayMaxConcurrentReads`, varsayılan 32): bir yer yalnız bir sayfa okuması süresince tutulur ve oynatma çıkış
 kuyruğunun boşalmasını beklerken bırakılır, okumayan bir istemci başkalarının resume'unu bekletmez. Sınırda bekleyen bağlantı
 yalnız gecikir.
 
-**Kullanıcı başına oynatma bütçesi.** Oynatma planı üreten Hello'lar kullanıcı başına bir jeton kovasından düşer (düğüm başına; ör.
-dakikada 10, anlık 10; anahtar adı `m2-contracts-seams`'in). Kova boşsa hiçbir şey oynatılmaz: `Welcome`'dan sonra planın oynatacağı
+**Kullanıcı başına oynatma bütçesi.** Oynatma planı üreten Hello'lar kullanıcı başına bir jeton kovasından düşer (düğüm başına;
+`Yanki:Realtime:ReplayHellosPerMinute`, varsayılan dakikada 10; `Yanki:Realtime:ReplayHelloBurst`, varsayılan anlık 10). Kova boşsa hiçbir şey oynatılmaz: `Welcome`'dan sonra planın oynatacağı
 ya da `ResyncRequired` vereceği her konuşma (adım 2'den sonra kalanlar, kanonik dizge sırasıyla) tek bir
 `ResyncRequired{conversationIds}`'te (liste boşsa bu çerçeve yoktur), ardından boş `ReplayComplete{}` gelir. Hello reddedilmez; istemci bunu olağan
 `ResyncRequired` olarak işler.
@@ -578,8 +578,8 @@ tekrarın `memberUserIds`/`title`'ı yok sayılır, ilk istek kazanır. Oluştur
 
 Sıra (ilk başarısız adımın yanıtı döner): gövde biçimi (nesne değil, `requestId` yok ya da biçimce geçersiz, liste dizi değil,
 listede biçimce geçersiz kimlik, `title` dizge değil ya da boş) → `400 bad_request`; anahtar zaten varsa → yukarıdaki `200` ya da
-`404`; `title` grup başlığı sınırını (200 Unicode kod noktası; anahtar adı
-`m2-contracts-seams`'in) aşarsa → `422 limit_exceeded`; oluşturma kovası boşsa → `429`; yinelenenler ve oluşturan çıkarıldıktan
+`404`; `title` grup başlığı sınırını (`Yanki:Chat:MaxGroupTitleLength`, varsayılan 200 Unicode kod noktası)
+aşarsa → `422 limit_exceeded`; oluşturma kovası boşsa → `429`; yinelenenler ve oluşturan çıkarıldıktan
 sonra `1 + liste uzunluğu` grup üst sınırını aşarsa → `422 limit_exceeded` (bu denetim hiçbir kullanıcı aranmadan, yalnız listenin
 uzunluğuyla yapılır); bilinmeyen ya da etkin olmayan kullanıcı → `404 not_found`; oluşturma.
 
