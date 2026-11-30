@@ -1,13 +1,20 @@
 {
   "format": 2,
   "featureLevel": 3,
-  "description": "DRAFT (M3, T10; matching and ranking wait for K9, so only one unique word is searched). GET /api/v1/search returns hits with messageId, conversationId, seq, senderId, createdAt, a raw-text snippet and highlight ranges, only from the caller's current conversations; `in` naming a conversation the caller is not in is 404 (same as missing); no query and no filter, a limit out of range or a time without offset is 400; seventeen terms (a quoted phrase counts each of its words) is 422; a cursor that is not base64url is refused by the api node and one the search node cannot parse by the search node, both 400. Needs the host's search role; index-sync waits until the index holds every commit made before it.",
+  "description": "DRAFT (M3, T10; matching and ranking wait for K9, so only one unique word is searched). GET /api/v1/search returns hits with messageId, conversationId, seq, senderId, createdAt, a raw-text snippet and highlight ranges, only from the caller's current conversations and within the caller's visibility (alice sees c3 from seq 3: of four seeded messages only seq 3 and 4 are found); `in` naming a conversation the caller is not in is 404 (same as missing); no query and no filter, a limit out of range or a time without offset is 400; seventeen terms (a quoted phrase counts each of its words) is 422; a cursor that is not base64url is refused by the api node and one the search node cannot parse by the search node, both 400. Needs the host's search role; index-sync waits until the index holds every commit made before it.",
   "clientActor": "alice",
   "seed": {
     "users": ["alice", "bob", "carol"],
     "conversations": [
       { "name": "c1", "type": "group", "owner": "alice", "members": ["alice"] },
-      { "name": "c2", "type": "group", "owner": "bob", "members": ["bob", "carol"] }
+      { "name": "c2", "type": "group", "owner": "bob", "members": ["bob", "carol"] },
+      {
+        "name": "c3",
+        "type": "group",
+        "owner": "bob",
+        "members": ["bob", { "user": "alice", "visibleFromSeq": 3 }],
+        "messages": [{ "sender": "bob", "count": 4 }]
+      }
     ]
   },
   "steps": [
@@ -87,6 +94,7 @@
       "request": { "method": "GET", "path": "/api/v1/search?q=zurafa&in={{conv:c2}}" },
       "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
     },
+    { "actor": "alice", "dir": "http", "request": { "method": "GET", "path": "/api/v1/search?q=seed&in={{conv:c3}}" }, "response": { "status": 200, "json": { "results": ["{{unordered}}",{ "messageId": "{{msg:c3:3}}", "conversationId": "{{conv:c3}}", "seq": "3" },{ "messageId": "{{msg:c3:4}}", "conversationId": "{{conv:c3}}", "seq": "4" }]}}},
     {
       "actor": "alice",
       "dir": "http",

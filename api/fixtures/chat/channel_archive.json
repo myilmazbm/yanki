@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 3,
-  "description": "DRAFT (M3, T6, P4, P5). Archiving a channel (effective role owner: here the team owner) answers the channel object with archived true and sends ConversationUpdated to the channel's members and to nobody else (no TeamUpdated: the channel list is read when shown). An archived conversation refuses every write (send, edit, delete, reaction: FORBIDDEN, no seq or rev spent) but still accepts MarkRead and reads; /sync shows archived. General cannot be archived and a plain member cannot change the topic (403).",
+  "description": "DRAFT (M3, T6, P4, P5). Archiving a channel (effective role owner: here the team owner) answers the channel object with archived true and sends ConversationUpdated to the channel's members and to nobody else (no TeamUpdated: the channel list is read when shown). A reaction removal that changes nothing is acked before the archive check (a retried operation is not a permanent failure), and refused writes spend no rev (lastRev stays 0). An archived conversation refuses every write (send, edit, delete, reaction: FORBIDDEN, no seq or rev spent) but still accepts MarkRead and reads; /sync shows archived. General cannot be archived and a plain member cannot change the topic (403).",
   "clientActor": "bob",
   "seed": {
     "users": ["alice", "bob"],
@@ -87,6 +87,8 @@
       "dir": "s2c",
       "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000002206", "code": "ERROR_CODE_FORBIDDEN", "message": "…" } }
     },
+    { "actor": "bob", "dir": "c2s", "json": { "rid": "0190f0a1-0000-7000-8000-300000002208", "removeReaction": { "conversationId": "{{conv:ch}}", "messageId": "{{msg:ch:1}}", "emoji": "👍" }}},
+    { "actor": "bob", "dir": "s2c", "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000002208", "id": "{{msg:ch:1}}", "rev": "{{absent}}" }}},
     {
       "actor": "bob",
       "dir": "c2s",
@@ -100,21 +102,7 @@
         { "id": "…", "readUpdated": { "conversationId": "{{conv:ch}}", "lastReadSeq": "2" } }
       ]
     },
-    {
-      "actor": "bob",
-      "dir": "http",
-      "request": { "method": "GET", "path": "/api/v1/sync" },
-      "response": {
-        "status": 200,
-        "json": {
-          "conversations": [
-            "{{unordered}}",
-            { "id": "{{conv:general}}", "general": true, "archived": "{{absent}}" },
-            { "id": "{{conv:ch}}", "teamId": "{{team:t1}}", "visibility": "public", "archived": true, "lastSeq": "2", "lastReadSeq": "2" }
-          ]
-        }
-      }
-    },
+    {"actor": "bob", "dir": "http", "request": {"method": "GET", "path": "/api/v1/sync"}, "response": {"status": 200, "json": {"conversations": ["{{unordered}}",{"id": "{{conv:general}}", "general": true, "archived": "{{absent}}"},{"id": "{{conv:ch}}", "teamId": "{{team:t1}}", "visibility": "public", "archived": true, "lastSeq": "2", "lastReadSeq": "2", "lastRev": "0"}]}}},
     {
       "actor": "alice",
       "dir": "http",

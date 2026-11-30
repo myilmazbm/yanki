@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 3,
-  "description": "DRAFT (M3, T12, wire form only). The loss-audit digest of a seq range clamps toSeq to lastSeq, counts only the caller's visible messages and carries the conversation's lastRev (independent of visibility: the deleted seq 2 at rev 1 is outside bob's frontier); a range over 1000, a fromSeq below 1 or above toSeq is 400, a non-member 404. The digest value itself depends on runner-chosen ids, so it is checked by the runners' own test against the formula, not here.",
+  "description": "DRAFT (M3, T12). The loss-audit digest of a seq range clamps toSeq to lastSeq, counts only the caller's visible messages and carries the conversation's lastRev (independent of visibility: the deleted seq 2 at rev 1 is outside bob's frontier); a range over 1000, a fromSeq below 1 or above toSeq is 400, a non-member 404. The digest is the formula over the seeded ids: {{audit:…}} makes each runner compute it from its own seed (alice: seq 1-4 with the deleted seq 2 at rev 1; bob: seq 3-4); api/fixtures/audit/digest_vectors.json pins the formula itself.",
   "seed": {
     "users": ["alice", "bob", "carol"],
     "conversations": [
@@ -20,13 +20,13 @@
       "actor": "alice",
       "dir": "http",
       "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/audit?fromSeq=1&toSeq=10" },
-      "response": { "status": 200, "json": { "fromSeq": "1", "toSeq": "4", "lastRev": "1", "count": 4, "digest": "…" } }
+      "response": { "status": 200, "json": { "fromSeq": "1", "toSeq": "4", "lastRev": "1", "count": 4, "digest": "{{audit:c1:alice:1:10}}" } }
     },
     {
       "actor": "bob",
       "dir": "http",
       "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/audit?fromSeq=1&toSeq=4" },
-      "response": { "status": 200, "json": { "fromSeq": "1", "toSeq": "4", "lastRev": "1", "count": 2, "digest": "…" } }
+      "response": { "status": 200, "json": { "fromSeq": "1", "toSeq": "4", "lastRev": "1", "count": 2, "digest": "{{audit:c1:bob:1:4}}" } }
     },
     {
       "actor": "alice",

@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 3,
-  "description": "DRAFT (M3, T1, K7). Visibility is per message seq: a member whose frontier is above the root sees the replies at or above the frontier but not the root; the thread page returns those replies without a root field, while the thread page of an invisible root without any visible reply is 404 like a missing id; the history page holds only the visible replies; the same member cannot reply to the invisible root (NOT_FOUND, no seq spent); a member who sees the root reads it with its summary.",
+  "description": "DRAFT (M3, T1, K7). Visibility is per message seq: a member whose frontier is above the root sees the replies at or above the frontier but not the root; the thread page returns those replies without a root field (also when the page itself is empty, past the last reply: the 404 rule looks at the whole thread, not the page), while the thread page of an invisible root without any visible reply is 404 like a missing id; the history page holds only the visible replies; the same member cannot reply to the invisible root (NOT_FOUND, no seq spent); a member who sees the root reads it with its summary.",
   "clientActor": "carol",
   "seed": {
     "users": ["alice", "bob", "carol"],
@@ -48,6 +48,7 @@
         }
       }
     },
+    { "actor": "carol", "dir": "http", "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/threads/{{msg:c1:1}}?afterSeq=4" }, "response": { "status": 200, "json": { "root": "{{absent}}", "replies": [], "rangeFrom": "5", "rangeTo": "4", "hasMore": false}}},
     {
       "actor": "carol",
       "dir": "http",

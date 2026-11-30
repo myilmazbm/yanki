@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 3,
-  "description": "DRAFT (M3, T1; M3 change of the M2 send rule step 6). Sending a reply does not move the sender's read cursor, sending a root does; the sender's other device applies the same rule from the MessageAppended (a reply with its own senderId leaves lastReadSeq, a root moves it to the seq). /sync shows the server's cursor after each.",
+  "description": "DRAFT (M3, T1; M3 change of the M2 send rule step 6). Sending a reply does not move the sender's read cursor, sending a root does; the sender's other device applies the same rule from the MessageAppended (a reply with its own senderId leaves lastReadSeq, a root moves it to the seq). /sync shows the server's cursor after each, and the mention counter: bob's root seq 3 and his reply seq 4 both mention alice and both count (2); her own reply resets neither cursor nor counter, her root moves the cursor to the last seq and resets the counter.",
   "clientActor": "alice2",
   "actors": {
     "alice1": { "user": "alice" },
@@ -17,7 +17,8 @@
         "members": ["alice", "bob"],
         "messages": [
           { "sender": "alice", "count": 2 },
-          { "sender": "bob", "count": 2 }
+          { "sender": "bob", "count": 1, "mentions": ["alice"] },
+          { "sender": "bob", "count": 1, "parent": 3, "mentions": ["alice"] }
         ]
       }
     ]
@@ -87,7 +88,7 @@
       "actor": "alice1",
       "dir": "http",
       "request": { "method": "GET", "path": "/api/v1/sync" },
-      "response": { "status": 200, "json": { "conversations": [{ "id": "{{conv:c1}}", "lastSeq": "5", "lastReadSeq": "2" }] } }
+      "response": { "status": 200, "json": { "conversations": [{ "id": "{{conv:c1}}", "lastSeq": "5", "lastReadSeq": "2", "mentionCount": 2 }] } }
     },
     {
       "actor": "alice1",
@@ -125,7 +126,7 @@
       "actor": "alice1",
       "dir": "http",
       "request": { "method": "GET", "path": "/api/v1/sync" },
-      "response": { "status": 200, "json": { "conversations": [{ "id": "{{conv:c1}}", "lastSeq": "6", "lastReadSeq": "6" }] } }
+      "response": { "status": 200, "json": { "conversations": [{ "id": "{{conv:c1}}", "lastSeq": "6", "lastReadSeq": "6", "mentionCount": "{{absent}}" }] } }
     }
   ]
 }
