@@ -116,7 +116,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
 
         var root = new SearchIndexRoot(path);
         _root = root;
-        Task statusLoop = WriteStatusLoopAsync(stoppingToken);
+        Task<SearchNodeStatus?> statusLoop = WriteStatusLoopAsync(stoppingToken);
         try
         {
             while (!stoppingToken.IsCancellationRequested)
@@ -142,8 +142,31 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         finally
         {
             _state = SearchNodeStates.Stopped;
+            Serving? serving = Volatile.Read(ref _serving);
+            SearchNodeStatus? final = serving is null ? null : Snapshot(serving, null);
             await CloseAsync(commit: true, root);
-            await statusLoop.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await WriteStoppedAsync(final ?? await statusLoop);
+        }
+    }
+
+    /// <summary>The node stops taking queries now, not when its row goes stale; its position stays (it holds the sweep).</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Best effort at stop: a stale row is not ready either.")]
+    private async Task WriteStoppedAsync(SearchNodeStatus? last)
+    {
+        if (last is null)
+        {
+            return;
+        }
+
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5), _time);
+            await _status.WriteAsync(last with { Ready = false }, timeout.Token);
+        }
+        catch (Exception ex)
+        {
+            SearchNodeLog.StatusFailed(_logger, ex);
         }
     }
 
@@ -447,7 +470,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A failed status write is retried at the next interval.")]
-    private async Task WriteStatusLoopAsync(CancellationToken cancellationToken)
+    private async Task<SearchNodeStatus?> WriteStatusLoopAsync(CancellationToken cancellationToken)
     {
         bool failing = false;
         long lastMeasured = long.MinValue;
@@ -498,19 +521,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
             }
         }
 
-        // The node stops taking queries now, not when its row goes stale.
-        try
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5), _time);
-            if (last is not null)
-            {
-                await _status.WriteAsync(last with { Ready = false }, timeout.Token);
-            }
-        }
-        catch (Exception ex)
-        {
-            SearchNodeLog.StatusFailed(_logger, ex);
-        }
+        return last;
     }
 
     private SearchNodeStatus Snapshot(Serving? serving, long? indexBytes)

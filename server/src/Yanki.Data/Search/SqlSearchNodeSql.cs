@@ -22,7 +22,7 @@ public sealed class SqlSearchNodeSql(SqlConnectionSource connections) : ISearchN
         FROM dbo.messages AS i WITH (FORCESEEK (IX_messages_id (id)))
         WHERE i.id > @after AND i.id <= @bound
         ORDER BY i.id;
-        SELECT @now, SYSUTCDATETIME();
+        SELECT @now, CAST(SYSUTCDATETIME() AS datetime2(3));
         """;
 
     private const string MessagesSql = $"""
