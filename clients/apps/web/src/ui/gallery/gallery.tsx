@@ -76,6 +76,7 @@ function ListDemo() {
 
 function Showcase() {
   const [dialog, setDialog] = useState(false);
+  const [confirm, setConfirm] = useState(false);
   const [muted, setMuted] = useState(false);
   const [level, setLevel] = useState('all');
   const [notify, setNotify] = useState(true);
@@ -156,10 +157,33 @@ function Showcase() {
             <MenuRadioItem value="mentions">Yalnız bahsedilince</MenuRadioItem>
           </MenuRadioGroup>
           <MenuSeparator />
-          <MenuItem icon={<Trash2 aria-hidden />} danger onSelect={() => undefined}>
+          <MenuItem
+            icon={<Trash2 aria-hidden />}
+            danger
+            onSelect={() => {
+              setConfirm(true);
+            }}
+          >
             Sil
           </MenuItem>
         </Menu>
+        <Dialog
+          open={confirm}
+          onOpenChange={setConfirm}
+          title="Sohbet silinsin mi?"
+          footer={
+            <>
+              <DialogClose>
+                <Button>İptal</Button>
+              </DialogClose>
+              <DialogClose>
+                <Button variant="danger">Sil</Button>
+              </DialogClose>
+            </>
+          }
+        >
+          {null}
+        </Dialog>
         <Button
           onClick={() => {
             setDialog(true);

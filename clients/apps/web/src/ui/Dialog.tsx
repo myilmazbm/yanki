@@ -4,6 +4,7 @@ import { useRef } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { IconButton } from './Button.tsx';
 import { cx } from './cx.ts';
+import { returnTargetFor } from './focus-return.ts';
 import { uiMessages } from './messages.ts';
 import { useT } from './preferences.ts';
 
@@ -24,8 +25,8 @@ export interface DialogProps {
 
 /**
  * Modal dialog (Radix): focus moves in and is trapped, Escape and the close button close it,
- * focus returns to what had it before opening (the trigger, or the control that set `open`), the
- * page behind is hidden from screen readers.
+ * focus returns to what had it before opening (the trigger, the control that set `open`, or the
+ * button of the menu whose item opened it), the page behind is hidden from screen readers.
  */
 export function Dialog({
   open,
@@ -39,7 +40,8 @@ export function Dialog({
 }: DialogProps) {
   const t = useT(uiMessages);
   // Radix returns focus to its own Trigger only; a dialog opened from elsewhere returns it here.
-  const returnFocus = useRef<HTMLElement | null>(null);
+  // Opened from a menu item, which is gone when the dialog closes: back to the menu's button.
+  const returnFocus = useRef<ReturnType<typeof returnTargetFor> | null>(null);
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       {trigger === undefined ? null : <RadixDialog.Trigger asChild>{trigger}</RadixDialog.Trigger>}
@@ -48,13 +50,18 @@ export function Dialog({
         <RadixDialog.Content
           {...(description === undefined ? { 'aria-describedby': undefined } : {})}
           onOpenAutoFocus={() => {
-            returnFocus.current =
-              document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            returnFocus.current = returnTargetFor(document.activeElement);
           }}
           onCloseAutoFocus={(event) => {
-            const target = returnFocus.current;
+            const recorded = returnFocus.current;
             returnFocus.current = null;
-            if (target?.isConnected !== true) return;
+            const target =
+              recorded?.target?.isConnected === true
+                ? recorded.target
+                : recorded?.fallback?.isConnected === true
+                  ? recorded.fallback
+                  : null;
+            if (target === null) return;
             event.preventDefault();
             target.focus();
           }}

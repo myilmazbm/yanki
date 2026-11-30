@@ -1,7 +1,9 @@
 import { Check, Dot } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
+import { useRef } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { cx } from './cx.ts';
+import { rememberMenuTrigger } from './focus-return.ts';
 
 export interface MenuProps {
   /** The button that opens the menu (an `IconButton` or `Button`). */
@@ -16,9 +18,17 @@ export interface MenuProps {
  * type-ahead move between items, Escape closes and returns focus.
  */
 export function Menu({ trigger, children, align = 'start', side = 'bottom' }: MenuProps) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
+    <DropdownMenu.Root
+      onOpenChange={(open) => {
+        // A dialog opened from one of the items returns focus to this button (focus-return.ts).
+        if (open) rememberMenuTrigger(triggerRef.current);
+      }}
+    >
+      <DropdownMenu.Trigger ref={triggerRef} asChild>
+        {trigger}
+      </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           align={align}
