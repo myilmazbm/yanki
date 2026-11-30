@@ -258,7 +258,7 @@ export function SignInPage({
               <Button
                 size="sm"
                 aria-disabled={signOutNotice === 'retrying'}
-                className="enabled:border-line-strong aria-disabled:opacity-60"
+                className="aria-disabled:opacity-60"
                 onClick={() => {
                   if (signOutNotice === 'unconfirmed') void retrySignOut();
                 }}
@@ -282,7 +282,7 @@ export function SignInPage({
         <Button
           aria-disabled={busy}
           onClick={windowsSignIn}
-          className="w-full enabled:border-line-strong aria-disabled:opacity-60"
+          className="w-full aria-disabled:opacity-60"
         >
           {t('windowsButton')}
         </Button>
