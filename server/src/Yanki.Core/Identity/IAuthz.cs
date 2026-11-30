@@ -1,3 +1,4 @@
+using Yanki.Core.Domain;
 using Yanki.Core.Sessions;
 
 namespace Yanki.Core.Identity;
@@ -23,6 +24,40 @@ public enum AuthzAction
 
     /// <summary>Revoke a session, or every session of a user.</summary>
     SessionsRevoke = 4,
+
+    /// <summary>
+    /// M3 (K4 a): create a team while <c>Yanki:Teams:CreateRestrictedToAdmins</c> is true (otherwise every user may and
+    /// this action is not asked).
+    /// </summary>
+    TeamsCreateWhenRestricted = 5,
+
+    /// <summary>M3 (K10): read the nodes and their versions.</summary>
+    NodesRead = 6,
+
+    /// <summary>M3 (K10, T11): read the minute metrics.</summary>
+    MetricsRead = 7,
+
+    /// <summary>M3 (K10, T11): read client error reports.</summary>
+    ClientErrorsRead = 8,
+
+    /// <summary>M3 (K10, T9): read the search index status of every search node.</summary>
+    SearchStatusRead = 9,
+
+    /// <summary>M3 (K10, T12): read the loss audit result.</summary>
+    LossAuditRead = 10,
+
+    /// <summary>M3 (K10): read the audit log.</summary>
+    AuditLogRead = 11,
+
+    /// <summary>M3 (K10): read the job queue.</summary>
+    JobsRead = 12,
+
+    /// <summary>
+    /// M3 (K10, K11 a): moderate teams and channels: list every team and channel (private ones included, never their
+    /// content), archive a channel, remove a member from a team or a channel, remove a message, assign an owner to an
+    /// ownerless team. Every use writes an audit row in its own transaction.
+    /// </summary>
+    TeamsModerate = 13,
 }
 
 /// <summary>
@@ -56,6 +91,64 @@ public interface IAuthz
         ConversationAction action,
         Guid conversationId,
         CancellationToken cancellationToken) => ValueTask.FromResult(false);
+
+    /// <summary>
+    /// M3 (T5): the conversation rule table. The least role a member needs for <paramref name="action"/>, per
+    /// conversation type; <see langword="null"/> for a type where nobody may. The write batches take the answer as a
+    /// parameter and compare it with the member's effective role under the conversation lock (in a channel the team
+    /// owner counts as <c>owner</c>; docs/protocol.md "Takımlar ve kanallar"), so the rule is written once, here, and
+    /// SQL decides with committed state. Roles are ordered <c>member &lt; admin &lt; owner</c>. Pure, no I/O.
+    /// Implemented by m3-chat in <c>Yanki.Identity/Authorization</c>; the default denies every action on every type.
+    /// </summary>
+    ConversationRoleRequirement RequiredRoles(ConversationAction action) => ConversationRoleRequirement.Nobody;
+
+    /// <summary>
+    /// M3 (T5): the team rule table: the least team role <paramref name="action"/> needs, or <see langword="null"/>
+    /// when no role may (docs/protocol.md "Takımlar ve kanallar", the table). The team writes take it as a parameter
+    /// and decide under the <c>teams</c> row lock. Pure, no I/O. Implemented by m3-chat; the default denies.
+    /// </summary>
+    TeamMemberRole? RequiredTeamRole(TeamAction action) => null;
+}
+
+/// <summary>
+/// M3 (T5): the least conversation role an action needs, per conversation type; <see langword="null"/> = nobody may on
+/// that type. A batch reads the entry of the conversation's type under the lock.
+/// </summary>
+/// <param name="Dm">In a DM.</param>
+/// <param name="Group">In a group.</param>
+/// <param name="Channel">In a channel (effective role: the team owner counts as owner).</param>
+public sealed record ConversationRoleRequirement(ConversationRole? Dm, ConversationRole? Group, ConversationRole? Channel)
+{
+    /// <summary>Nobody may, on any type (default deny).</summary>
+    public static ConversationRoleRequirement Nobody { get; } = new(null, null, null);
+
+    /// <summary>The entry of <paramref name="type"/>.</summary>
+    public ConversationRole? For(ConversationType type) => type switch
+    {
+        ConversationType.Dm => Dm,
+        ConversationType.Group => Group,
+        ConversationType.Channel => Channel,
+        _ => null,
+    };
+}
+
+/// <summary>M3 (T5): team-scoped actions (docs/protocol.md "Takımlar ve kanallar", the table). Values are only ever appended.</summary>
+public enum TeamAction
+{
+    /// <summary>Read the team, its members and its channel list; leave the team; create a channel.</summary>
+    Member = 0,
+
+    /// <summary>Change the team's name and description.</summary>
+    Update = 1,
+
+    /// <summary>Add users to the team.</summary>
+    AddMembers = 2,
+
+    /// <summary>Remove another member from the team.</summary>
+    RemoveOthers = 3,
+
+    /// <summary>Give or take the team owner role.</summary>
+    SetRole = 4,
 }
 
 /// <summary>Conversation-scoped actions (M2). Values are only ever appended.</summary>
@@ -72,4 +165,22 @@ public enum ConversationAction
 
     /// <summary>Remove another member (K9: the owner only).</summary>
     RemoveOthers = 3,
+
+    /// <summary>M3 (K5): delete another member's message (moderator delete; in a channel: owner or admin).</summary>
+    DeleteOthersMessage = 4,
+
+    /// <summary>
+    /// M3 (K6): mention everyone in a conversation above <c>ChatOptions.EveryoneMaxMembers</c> members (at or below it
+    /// every member may).
+    /// </summary>
+    MentionEveryone = 5,
+
+    /// <summary>M3: change a channel's title, topic or archive state (the team owner without membership too).</summary>
+    UpdateChannel = 6,
+
+    /// <summary>M3: add members to a channel, or remove another member (the caller must be a channel member).</summary>
+    ManageChannelMembers = 7,
+
+    /// <summary>M3 (P13 b): give or take the channel admin role.</summary>
+    SetChannelAdmin = 8,
 }

@@ -22,6 +22,22 @@ namespace Yanki.Core.Conversations;
 /// <param name="Metadata">JSON object text, or null when none or once deleted.</param>
 /// <param name="CreatedAt">Stored creation time (UTC, the writing node's clock); advisory only, order is <paramref name="Seq"/>.</param>
 /// <param name="DeletedAt">Set once deleted (K5).</param>
+/// <param name="ParentId">M3 (T1): the thread root when the message is a reply; null on a root. Never changes.</param>
+/// <param name="Kind">M3 (T6): the message kind; M3 writes <see cref="MessageKind.Text"/> only.</param>
+/// <param name="EditedAt">M3 (T2): time of the latest edit; null when never edited and once deleted.</param>
+/// <param name="Mentions">M3 (T4): the mention list as the sender wrote it; null when none and once deleted.</param>
+/// <param name="Reactions">M3 (T3, P7): the bounded reaction summary in summary order; null when none and once deleted.</param>
+/// <param name="Thread">
+/// M3 (T1, P8): the thread summary of a root. Null means "not carried" (a reply, or a live frame that does not carry
+/// it), never "no replies": every root read from SQL carries a summary, <see cref="ThreadSummaryRecord.Empty"/> when it
+/// has no reply.
+/// </param>
+/// <param name="DeletedByModerator">M3 (K5): deleted by someone other than the sender.</param>
+/// <remarks>
+/// The M3 parameters are optional and default to "absent": a record built the M2 way is an M2 message, and every
+/// mapping writes nothing for a default (docs/protocol.md "Mesaj nesnesinin M3 alanları"), so M2 data gives the same
+/// bytes on every path. The defaults allocate nothing.
+/// </remarks>
 public sealed record ChatMessageRecord(
     Guid Id,
     Guid ConversationId,
@@ -32,7 +48,14 @@ public sealed record ChatMessageRecord(
     string? Body,
     string? Metadata,
     DateTime CreatedAt,
-    DateTime? DeletedAt)
+    DateTime? DeletedAt,
+    Guid? ParentId = null,
+    MessageKind Kind = MessageKind.Text,
+    DateTime? EditedAt = null,
+    MessageMentions? Mentions = null,
+    IReadOnlyList<ReactionGroupRecord>? Reactions = null,
+    ThreadSummaryRecord? Thread = null,
+    bool DeletedByModerator = false)
 {
     /// <summary>True once the message is deleted.</summary>
     public bool IsDeleted => DeletedAt is not null;
@@ -40,6 +63,50 @@ public sealed record ChatMessageRecord(
     /// <summary>Ids and counters only; never the body or the metadata.</summary>
     public override string ToString() =>
         $"ChatMessageRecord {{ Id = {Id}, ConversationId = {ConversationId}, Seq = {Seq}, Rev = {Rev}, Deleted = {IsDeleted} }}";
+}
+
+/// <summary>
+/// The typed mention list of a message (M3, T4; <c>yanki.v1.Mentions</c>). Stored and returned as the sender wrote it:
+/// the server does not filter it (non-members and unknown ids stay). Counters follow this list, never the body.
+/// </summary>
+/// <param name="UserIds">Distinct canonical user ids, at most <c>ChatOptions.MaxMentionsPerMessage</c>; may be empty when only <paramref name="Everyone"/> is set.</param>
+/// <param name="Everyone">Mention of every member (K6).</param>
+public sealed record MessageMentions(IReadOnlyList<Guid> UserIds, bool Everyone)
+{
+    /// <summary>True when the list mentions nobody (then the message has no mention list at all).</summary>
+    public bool IsEmpty => UserIds.Count == 0 && !Everyone;
+
+    /// <summary>Counts only.</summary>
+    public override string ToString() => $"MessageMentions {{ Users = {UserIds.Count}, Everyone = {Everyone} }}";
+}
+
+/// <summary>
+/// One emoji of a message's reaction summary (M3, T3, P7; <c>yanki.v1.ReactionGroup</c>). The summary carries no
+/// recipient-specific field.
+/// </summary>
+/// <param name="Emoji">One fully-qualified standard emoji sequence (K8, P11).</param>
+/// <param name="Count">Users who reacted with it; greater than 0.</param>
+/// <param name="UserIds">
+/// A subset of those users in the order they were added (at most 5 per entry, 20 over the whole summary). The entry
+/// is complete exactly when <c>UserIds.Count == Count</c>.
+/// </param>
+public sealed record ReactionGroupRecord(string Emoji, int Count, IReadOnlyList<Guid> UserIds)
+{
+    /// <summary>Whether <see cref="UserIds"/> lists every user of this emoji.</summary>
+    public bool IsComplete => UserIds.Count == Count;
+}
+
+/// <summary>
+/// The thread summary of a root (M3, T1; <c>thread_meta</c>, <c>yanki.v1.ThreadSummary</c>). Not part of the rev rule;
+/// merged on its own (higher <see cref="LastReplySeq"/> wins). A deleted reply still counts.
+/// </summary>
+/// <param name="ReplyCount">Replies, deleted ones included.</param>
+/// <param name="LastReplySeq">The highest reply seq; 0 when there is no reply.</param>
+/// <param name="LastReplyAt">The <c>createdAt</c> of that reply (UTC); null when there is no reply.</param>
+public sealed record ThreadSummaryRecord(int ReplyCount, long LastReplySeq, DateTime? LastReplyAt)
+{
+    /// <summary>The summary of a root without replies: carried as <c>thread: {}</c> (P8).</summary>
+    public static ThreadSummaryRecord Empty { get; } = new(0, 0, null);
 }
 
 /// <summary>
@@ -57,6 +124,19 @@ public sealed record ChatMessageRecord(
 /// <param name="MembersRev"><c>conversations.members_rev</c> (T4).</param>
 /// <param name="Role">The member's role.</param>
 /// <param name="LastMessageAt">Time of the newest message; null when there is none.</param>
+/// <param name="TeamId">M3 (T6): the channel's team; null for a DM, a group and a team-less channel.</param>
+/// <param name="Visibility">M3 (T6): public or private, channels of a team only; null otherwise.</param>
+/// <param name="General">M3 (K4 b): the team's General channel (which has no stored title).</param>
+/// <param name="Topic">M3 (T6): the channel topic; null when none.</param>
+/// <param name="Archived">M3 (T6): archived; no write is accepted.</param>
+/// <param name="MentionCount">M3 (T4): <c>conversation_members.mention_count</c>.</param>
+/// <param name="LastEveryoneSeq">M3 (T4, K6): seq of the latest mention of everyone; null when there was none.</param>
+/// <param name="Muted">M3 (T6): the member muted the conversation.</param>
+/// <param name="NotifyLevel">M3 (T6): the member's notification level.</param>
+/// <remarks>
+/// The M3 parameters are optional and default to the value the protocol writes nothing for (docs/protocol.md "HTTP
+/// API (M3)", the "Yoksa" column): a row built the M2 way serializes byte for byte as in M2.
+/// </remarks>
 public sealed record SyncConversationRecord(
     Guid Id,
     ConversationType Type,
@@ -68,7 +148,16 @@ public sealed record SyncConversationRecord(
     long VisibleFromSeq,
     long MembersRev,
     ConversationRole Role,
-    DateTime? LastMessageAt)
+    DateTime? LastMessageAt,
+    Guid? TeamId = null,
+    ChannelVisibility? Visibility = null,
+    bool General = false,
+    string? Topic = null,
+    bool Archived = false,
+    int MentionCount = 0,
+    long? LastEveryoneSeq = null,
+    bool Muted = false,
+    NotifyLevel NotifyLevel = NotifyLevel.All)
 {
     /// <summary>Ids and counters only; never the title.</summary>
     public override string ToString() =>

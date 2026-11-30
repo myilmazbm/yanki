@@ -1,4 +1,5 @@
 using Yanki.Core.Conversations;
+using Yanki.Core.Identity;
 
 namespace Yanki.Core.Data;
 
@@ -50,6 +51,40 @@ public interface IChatMessageWriter
     /// stays. One round trip; the checks run in the protocol order and stop at the first failure.
     /// </summary>
     Task<DeleteResult> DeleteAsync(Guid conversationId, Guid messageId, Guid actorId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// M3 (docs/protocol.md "Silme (M3)"): the delete with the moderator rule. Same batch shape as the M2 delete
+    /// (conversation row lock, <c>last_rev + 1</c>, no table variable, temporary table or <c>OUTPUT … INTO</c>, plan §3
+    /// "Mesaj başına koşan partiler"); the checks run in the protocol order and stop at the first failure. A delete by
+    /// someone other than the sender sets <c>deleted_by</c>, makes the state carry <c>deletedByModerator</c> and writes
+    /// the <c>message.moderator_delete</c> audit row in the same transaction. Every delete writes its
+    /// <c>message_changes</c> row (T9) in the same transaction and empties the reaction summary and mention list.
+    /// Implemented by m3-message-data; the default refuses loudly until then.
+    /// </summary>
+    Task<DeleteResult> DeleteAsync(MessageDeleteRequest request, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The M3 delete is not implemented yet (m3-message-data).");
+
+    /// <summary>
+    /// M3 (T2, docs/protocol.md "Düzenleme" steps 4 to 12 after the per-conversation budget, which the caller holds):
+    /// one round trip under the conversation row lock: member, message (exists, visible, not deleted), sender, no
+    /// change (returns the current rev, nothing written), archive, edit window, mention of everyone, fit, then the
+    /// write: next rev, body, mention list, <c>edited_at</c>, the <c>message_changes</c> row. Mention counters and
+    /// <c>last_everyone_seq</c> are never touched. No table variable, temporary table or <c>OUTPUT … INTO</c>.
+    /// Implemented by m3-message-data.
+    /// </summary>
+    Task<MessageWriteResult> EditAsync(MessageEditRequest request, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("EditMessage is not implemented yet (m3-message-data).");
+
+    /// <summary>
+    /// M3 (T3, docs/protocol.md "Reaksiyon" steps 3 to 9 after the per-conversation budget): one round trip under the
+    /// conversation row lock: member, message, no change (the user already has, or has not, that reaction: current
+    /// rev, nothing written), archive, limit (add only), fit, then the write: next rev, the <c>reactions</c> row, the
+    /// summary updated from the stored summary and the change alone (P7; never by counting the message's reactions).
+    /// Returns the user's complete emoji set on the message at the new rev (<see cref="OwnReactionsUpdatedEvent"/>).
+    /// No <c>message_changes</c> row (a reaction does not change the indexed text). Implemented by m3-message-data.
+    /// </summary>
+    Task<MessageWriteResult> ReactAsync(ReactionWriteRequest request, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Reactions are not implemented yet (m3-message-data).");
 }
 
 /// <summary>What <see cref="IChatMessageWriter.AppendAsync"/> persists (the kind is <c>text</c> in M2).</summary>
@@ -58,7 +93,34 @@ public interface IChatMessageWriter
 /// <param name="ClientMsgId">Idempotency key, unique per sender across all conversations.</param>
 /// <param name="Body">Non-empty, at most <c>ChatOptions.MaxBodyLength</c> UTF-16 units (validated by the caller).</param>
 /// <param name="Metadata">JSON object text or null (validated by the caller).</param>
-public sealed record ChatAppendRequest(Guid ConversationId, Guid SenderId, Guid ClientMsgId, string Body, string? Metadata)
+/// <param name="ParentId">
+/// M3 (T1): the thread root. When set, the batch checks it under the lock (a message of this conversation, not itself a
+/// reply, <c>seq ≥</c> the sender's <c>visible_from_seq</c>; a deleted root is accepted), updates the root's
+/// <c>thread_meta</c> in the transaction, and moves neither the sender's read cursor nor their mention counter.
+/// </param>
+/// <param name="Mentions">
+/// M3 (T4): stored as written. When it lists users, the counters of those who are members now (the sender excluded)
+/// rise by one in the transaction; when it mentions everyone, <c>last_everyone_seq</c> takes the new seq in the
+/// <c>UPDATE</c> that allocates it, after the right check of <paramref name="Everyone"/>.
+/// </param>
+/// <param name="Everyone">
+/// M3 (T4, T5, K6): who may mention everyone, from <c>IAuthz.RequiredRoles(ConversationAction.MentionEveryone)</c> and
+/// <c>ChatOptions.EveryoneMaxMembers</c>; read only when <paramref name="Mentions"/> mentions everyone.
+/// </param>
+/// <remarks>
+/// A root send without mentions (both null) is the M2 batch: no extra statement, no extra branch in SQL (plan §8
+/// item 2). On a root send the batch also sets the sender's <c>mention_count</c> to 0 in the statement that moves
+/// their cursor (T4). The archive check sits in the condition of the <c>UPDATE</c> that allocates the seq.
+/// </remarks>
+public sealed record ChatAppendRequest(
+    Guid ConversationId,
+    Guid SenderId,
+    Guid ClientMsgId,
+    string Body,
+    string? Metadata,
+    Guid? ParentId = null,
+    MessageMentions? Mentions = null,
+    EveryoneMentionRule? Everyone = null)
 {
     /// <summary>Never the body or the metadata.</summary>
     public override string ToString() => $"ChatAppendRequest {{ ConversationId = {ConversationId}, ClientMsgId = {ClientMsgId} }}";
@@ -91,7 +153,24 @@ public enum AppendStatus
 
     /// <summary>Only from <see cref="IChatMessageWriter.ClassifyAppendAsync"/>: an append would be written.</summary>
     WouldAppend = 4,
+
+    /// <summary>M3 (T1): <c>ParentId</c> is not a root of this conversation visible to the sender. No seq was spent (<c>NOT_FOUND</c>).</summary>
+    RootNotFound = 5,
+
+    /// <summary>M3 (T4): the sender may not mention everyone here. No seq was spent (<c>FORBIDDEN</c>).</summary>
+    EveryoneNotAllowed = 6,
+
+    /// <summary>M3 (T6): the conversation is archived. No seq was spent (<c>FORBIDDEN</c>, "The conversation is archived.").</summary>
+    Archived = 7,
 }
+
+/// <summary>
+/// M3 (T4, T5, K6): the rule for a mention of everyone, passed into the write batch so that SQL decides under the lock
+/// with the committed member count and role while the rule itself lives once, in <c>IAuthz</c>.
+/// </summary>
+/// <param name="MaxMembersForAnyone">Up to this member count (<c>conversations.member_count</c>; P9: counted once under the lock when null) every member may.</param>
+/// <param name="AboveThreshold">Above it, the least effective role per conversation type (in a channel the team owner counts as <c>owner</c>, read without lock, P3).</param>
+public sealed record EveryoneMentionRule(int MaxMembersForAnyone, ConversationRoleRequirement AboveThreshold);
 
 /// <summary>Result of an append or of its classification.</summary>
 /// <param name="Status">The outcome kind.</param>
@@ -100,7 +179,7 @@ public enum AppendStatus
 /// <param name="SenderIsMember">See <see cref="AppendStatus"/>.</param>
 public sealed record AppendResult(AppendStatus Status, ChatMessageRecord? Message, long MembersRev, bool SenderIsMember);
 
-/// <summary>Outcome kind of <see cref="IChatMessageWriter.DeleteAsync"/>, in the order the checks run.</summary>
+/// <summary>Outcome kind of both <c>IChatMessageWriter.DeleteAsync</c> overloads, in the order the checks run.</summary>
 public enum DeleteStatus
 {
     /// <summary>Deleted now: <see cref="DeleteResult.Message"/> is the current state with the new rev; <see cref="DeleteResult.MembersRev"/> from the same statement.</summary>
@@ -117,7 +196,128 @@ public enum DeleteStatus
 
     /// <summary>Already deleted: nothing written, no new rev; <see cref="DeleteResult.Message"/> is the stored state with its existing rev.</summary>
     AlreadyDeleted = 4,
+
+    /// <summary>M3 (T6): the conversation is archived; nothing written (<c>FORBIDDEN</c>).</summary>
+    Archived = 5,
+
+    /// <summary>
+    /// M3 (K5): the caller is the sender but deleting one's own message is disabled
+    /// (<c>ChatOptions.AllowDeleteOwnMessage</c> false) and the caller is no moderator; nothing written.
+    /// </summary>
+    OwnDeletionDisabled = 6,
 }
+
+/// <summary>M3: what <see cref="IChatMessageWriter.DeleteAsync(MessageDeleteRequest, CancellationToken)"/> deletes.</summary>
+/// <param name="ConversationId">The conversation.</param>
+/// <param name="MessageId">The message.</param>
+/// <param name="ActorId">Who deletes.</param>
+/// <param name="AllowOwn">K5: <c>ChatOptions.AllowDeleteOwnMessage</c>.</param>
+/// <param name="Moderator">
+/// Who may delete another member's message, from <c>IAuthz.RequiredRoles(ConversationAction.DeleteOthersMessage)</c>:
+/// in a channel the effective role (stored role, or <c>owner</c> for the team's owner, read under the conversation lock
+/// without locking <c>teams</c>, P3); a type the requirement leaves null has no moderator delete.
+/// </param>
+/// <param name="ByOrgAdmin">
+/// K10: the org admin's removal from the admin panel (docs/protocol.md "Silme (M3)": "telde aynı sonucu üretir"):
+/// membership and role checks are skipped (the admin need not be a member and never reads the content), the result
+/// is a moderator delete with its audit row. Set only by the admin endpoint after <c>AuthzAction.TeamsModerate</c>.
+/// </param>
+public sealed record MessageDeleteRequest(
+    Guid ConversationId,
+    Guid MessageId,
+    Guid ActorId,
+    bool AllowOwn,
+    ConversationRoleRequirement Moderator,
+    bool ByOrgAdmin = false);
+
+/// <summary>M3 (T2): what <see cref="IChatMessageWriter.EditAsync"/> writes.</summary>
+/// <param name="ConversationId">The conversation.</param>
+/// <param name="MessageId">The message.</param>
+/// <param name="EditorId">Who edits (must be the sender).</param>
+/// <param name="Body">The complete new body.</param>
+/// <param name="Mentions">The complete new list; null empties it.</param>
+/// <param name="Now">The server clock (<c>TimeProvider</c>) for the edit window and <c>edited_at</c>.</param>
+/// <param name="EditWindowSeconds"><c>ChatOptions.EditWindowSeconds</c>; 0 = no window.</param>
+/// <param name="Everyone">Checked only when <paramref name="Mentions"/> mentions everyone.</param>
+/// <param name="MaxStateBytes">
+/// The fit check (step 11): the largest stored state (body, metadata, mention list and reaction summary, in the
+/// stored encodings) whose <c>MessageChanged</c> the caller can still encode within <c>MaxFrameBytes</c>; the caller
+/// derives it from the frame limit and its envelope. Above it the result is <see cref="MessageWriteStatus.TooLarge"/>.
+/// </param>
+public sealed record MessageEditRequest(
+    Guid ConversationId,
+    Guid MessageId,
+    Guid EditorId,
+    string Body,
+    MessageMentions? Mentions,
+    DateTime Now,
+    int EditWindowSeconds,
+    EveryoneMentionRule Everyone,
+    int MaxStateBytes)
+{
+    /// <summary>Never the body.</summary>
+    public override string ToString() => $"MessageEditRequest {{ ConversationId = {ConversationId}, MessageId = {MessageId} }}";
+}
+
+/// <summary>M3 (T3): what <see cref="IChatMessageWriter.ReactAsync"/> writes.</summary>
+/// <param name="ConversationId">The conversation.</param>
+/// <param name="MessageId">The message.</param>
+/// <param name="UserId">The reacting user.</param>
+/// <param name="Emoji">A member of the standard set (validated by the caller), compared byte for byte.</param>
+/// <param name="Add">True adds, false removes.</param>
+/// <param name="MaxReactionsPerMessage"><c>ChatOptions.MaxReactionsPerMessage</c>: distinct emojis a summary may hold.</param>
+/// <param name="MaxStateBytes">The fit check, as for <see cref="MessageEditRequest.MaxStateBytes"/>.</param>
+/// <param name="Now">The server clock for <c>reactions.created_at</c>.</param>
+public sealed record ReactionWriteRequest(
+    Guid ConversationId,
+    Guid MessageId,
+    Guid UserId,
+    string Emoji,
+    bool Add,
+    int MaxReactionsPerMessage,
+    int MaxStateBytes,
+    DateTime Now);
+
+/// <summary>M3: outcome kind of an edit or a reaction write, in the order the checks run.</summary>
+public enum MessageWriteStatus
+{
+    /// <summary>Written: <see cref="MessageWriteResult.Message"/> is the current state with the new rev; <see cref="MessageWriteResult.MembersRev"/> from the same statement.</summary>
+    Written = 0,
+
+    /// <summary>The conversation does not exist or the caller is not a member.</summary>
+    NotMember = 1,
+
+    /// <summary>No such message, outside the caller's visibility, or deleted.</summary>
+    MessageNotFound = 2,
+
+    /// <summary>Edit only: the caller is not the sender.</summary>
+    NotSender = 3,
+
+    /// <summary>Nothing to change: nothing written; <see cref="MessageWriteResult.Message"/> is the stored state (its rev is the ack's).</summary>
+    NoChange = 4,
+
+    /// <summary>The conversation is archived.</summary>
+    Archived = 5,
+
+    /// <summary>Edit only: the edit window has passed.</summary>
+    EditWindowPassed = 6,
+
+    /// <summary>Edit only: the new list mentions everyone and the caller may not.</summary>
+    EveryoneNotAllowed = 7,
+
+    /// <summary>Add only: the emoji is new to the summary and it already holds <c>MaxReactionsPerMessage</c> emojis.</summary>
+    TooManyReactions = 8,
+
+    /// <summary>The new state would not fit (<c>MaxStateBytes</c>); no rev was spent.</summary>
+    TooLarge = 9,
+}
+
+/// <summary>M3: result of an edit or a reaction write.</summary>
+/// <param name="Status">The outcome kind.</param>
+/// <param name="Message">Current state for Written and NoChange; null otherwise.</param>
+/// <param name="MembersRev">For Written; 0 otherwise.</param>
+/// <param name="OwnEmojis">Reactions, Written and NoChange: the user's complete emoji set on the message at <c>Message.Rev</c>; null for edits.</param>
+public sealed record MessageWriteResult(MessageWriteStatus Status, ChatMessageRecord? Message, long MembersRev, IReadOnlyList<string>? OwnEmojis = null);
 
 /// <summary>Result of a delete.</summary>
 /// <param name="Status">The outcome kind.</param>

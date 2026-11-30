@@ -51,13 +51,13 @@ public sealed class ChatBudgets
         _conversations.Refund(conversationId, rate, burst);
     }
 
-    /// <summary>Takes one creation (<c>201</c>) from the user's bucket (<c>ConversationCreatesPerMinute</c>).</summary>
+    /// <summary>Takes one creation (<c>201</c>) from the user's bucket (<c>ConversationCreatesPerMinute</c>, burst <c>ConversationCreateBurst</c>).</summary>
     public bool TryTakeCreate(Guid userId, out TimeSpan retryAfter) =>
-        _creates.TryTake(userId, _options.ConversationCreatesPerMinute / 60d, _options.ConversationCreatesPerMinute, out retryAfter);
+        _creates.TryTake(userId, _options.ConversationCreatesPerMinute / 60d, _options.ConversationCreateBurst, out retryAfter);
 
     /// <summary>Gives back a creation token when the creation found an existing conversation after all (a race).</summary>
     public void RefundCreate(Guid userId) =>
-        _creates.Refund(userId, _options.ConversationCreatesPerMinute / 60d, _options.ConversationCreatesPerMinute);
+        _creates.Refund(userId, _options.ConversationCreatesPerMinute / 60d, _options.ConversationCreateBurst);
 
     /// <summary>Takes one member-add request from the user's bucket (<c>MemberAddsPerMinute</c>).</summary>
     public bool TryTakeMemberAdd(Guid userId, out TimeSpan retryAfter) =>

@@ -11,6 +11,11 @@ using Yanki.Data.Chat;
 using Yanki.Data.Cluster;
 using Yanki.Data.Diagnostics;
 using Yanki.Data.Jobs;
+using Yanki.Data.Operations;
+using Yanki.Data.Search;
+using Yanki.Data.SearchScopes;
+using Yanki.Data.Teams;
+using Yanki.Data.Users;
 
 namespace Yanki.Data;
 
@@ -78,6 +83,16 @@ public static class YankiDataServiceCollectionExtensions
         services.TryAddSingleton<IDeliveryReader, SqlDeliveryReader>();
         services.TryAddSingleton<IJobQueue, SqlJobQueue>();
         services.TryAddSingleton<IClusterNodeRegistry, SqlClusterNodeRegistry>();
+
+        // M3 (m3-contracts-seams): one hook per wave-1 package that writes SQL, each in its own folder. No registration
+        // above names an M3 interface, so each package's TryAdd is the one that counts; the M3 members of the M2
+        // interfaces live on the M2 classes registered above (m3-message-data).
+        services.AddMessageData();
+        services.AddTeamData();
+        services.AddUserData();
+        services.AddSearchData();
+        services.AddSearchScopeData();
+        services.AddOperationsData();
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDoctorCheck, SqlDoctorCheck>());
 

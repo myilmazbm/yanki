@@ -78,6 +78,26 @@ public sealed class RealtimeOptions
     [Range(1, 100_000)]
     public int UserSendBurst { get; set; } = 30;
 
+    /// <summary>
+    /// M3 (T3): per-user reaction budget (<c>AddReaction</c>, <c>RemoveReaction</c>; it does not spend the send budget):
+    /// tokens per second, a real number. Announced as <c>Welcome.limits.reactionsPerSecond</c> rounded up to a whole
+    /// number, at least 1 (<c>RateAnnouncement.ToWelcome</c>, P15 c). Fixture knob <c>userReactionPerSecond</c>.
+    /// </summary>
+    [Range(0.001, 10_000)]
+    public double UserReactionPerSecond { get; set; } = 5;
+
+    /// <summary>M3 (T3): per-user reaction budget: burst, announced as <c>reactionBurst</c>. Fixture knob <c>userReactionBurst</c>.</summary>
+    [Range(1, 100_000)]
+    public int UserReactionBurst { get; set; } = 20;
+
+    /// <summary>
+    /// M3 (P5): the window in which a node coalesces <c>TeamUpdated</c> per team (milliseconds): the first change of a
+    /// window goes at once, the rest of the window's recipients get one broadcast at its end. 0 turns coalescing off
+    /// (the flow runners set 0, docs/protocol.md "M3 ekleri").
+    /// </summary>
+    [Range(0, 60_000)]
+    public int TeamUpdatedWindowMs { get; set; } = 2_000;
+
     /// <summary>Per-user <c>MarkRead</c> budget: tokens per second.</summary>
     [Range(0.01, 10_000)]
     public double UserMarkReadPerSecond { get; set; } = 5;

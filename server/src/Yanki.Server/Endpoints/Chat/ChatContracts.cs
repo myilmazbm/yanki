@@ -24,6 +24,17 @@ namespace Yanki.Server.Endpoints.Chat;
 /// <param name="Body">Text; omitted once deleted.</param>
 /// <param name="Metadata">JSON object text; omitted when none or once deleted.</param>
 /// <param name="DeletedAt">Deletion time; omitted unless deleted.</param>
+/// <param name="ParentId">M3 (T1): the thread root of a reply; omitted on a root.</param>
+/// <param name="Kind">M3 (T6): omitted for a text message (the only kind M3 produces).</param>
+/// <param name="EditedAt">M3 (T2): time of the latest edit; omitted when never edited and once deleted.</param>
+/// <param name="Mentions">M3 (T4): the typed mention list; omitted when it mentions nobody and once deleted.</param>
+/// <param name="Reactions">M3 (T3): the bounded reaction summary; omitted when empty (no reaction, deleted).</param>
+/// <param name="Thread">M3 (T1, P8): the root's thread summary; <c>{}</c> on a root without replies read from SQL; omitted on a reply and when not carried.</param>
+/// <param name="DeletedByModerator">M3 (K5): deleted by someone other than the sender; omitted when false.</param>
+/// <remarks>
+/// The M3 fields are absent when empty (a proto3 default), so a message with M2 data has exactly its M2 bytes
+/// (<c>ChatMessageParityTests</c> pins the field names against the proto message).
+/// </remarks>
 public sealed record ChatMessageDto(
     Guid Id,
     Guid ConversationId,
@@ -34,7 +45,14 @@ public sealed record ChatMessageDto(
     [property: JsonNumberHandling(ChatJson.LongAsString), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long Rev = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Body = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Metadata = null,
-    [property: JsonConverter(typeof(ChatTimestampConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? DeletedAt = null)
+    [property: JsonConverter(typeof(ChatTimestampConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? DeletedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ParentId = null,
+    [property: JsonConverter(typeof(ChatMessageKindConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ChatMessageKind Kind = ChatMessageKind.Text,
+    [property: JsonConverter(typeof(ChatTimestampConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? EditedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MentionsDto? Mentions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ReactionGroupDto>? Reactions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThreadSummaryDto? Thread = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DeletedByModerator = false)
 {
     /// <summary>Never the body or the metadata.</summary>
     public override string ToString() => $"ChatMessageDto {{ Id = {Id}, Seq = {Seq}, Rev = {Rev} }}";
@@ -52,6 +70,16 @@ public sealed record ChatMessageDto(
 /// <param name="Title">Group or channel title; omitted for a DM or an untitled group.</param>
 /// <param name="DmPeerId">For a DM, the other member; omitted otherwise.</param>
 /// <param name="LastMessageAt">Time of the newest message; omitted when there is none.</param>
+/// <param name="TeamId">M3 (T6): the channel's team; omitted when not a team channel.</param>
+/// <param name="Visibility">M3: <c>public</c> or <c>private</c>; team channels only.</param>
+/// <param name="General">M3 (K4 b): the team's General channel (it has no <c>title</c>); omitted when false.</param>
+/// <param name="Topic">M3: the channel topic; omitted when none.</param>
+/// <param name="Archived">M3: archived (no write is accepted); omitted when false.</param>
+/// <param name="MentionCount">M3 (T4): the caller's mention counter (a JSON number); omitted when 0.</param>
+/// <param name="LastEveryoneSeq">M3 (T4, K6): seq of the latest mention of everyone; omitted when there was none.</param>
+/// <param name="Muted">M3: the caller muted the conversation; omitted when false.</param>
+/// <param name="NotifyLevel">M3: <c>all</c>, <c>mentions</c> or <c>none</c>; omitted when <c>all</c>.</param>
+/// <remarks>The M3 fields are absent at their "Yoksa" value (docs/protocol.md "HTTP API (M3)"), so an M2 row has its M2 bytes.</remarks>
 public sealed record SyncConversationDto(
     Guid Id,
     [property: JsonConverter(typeof(ChatEnumConverter<ConversationType>))] ConversationType Type,
@@ -63,7 +91,16 @@ public sealed record SyncConversationDto(
     [property: JsonConverter(typeof(ChatEnumConverter<ConversationRole>))] ConversationRole Role,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Title = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? DmPeerId = null,
-    [property: JsonConverter(typeof(ChatTimestampConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? LastMessageAt = null)
+    [property: JsonConverter(typeof(ChatTimestampConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? LastMessageAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? TeamId = null,
+    [property: JsonConverter(typeof(ChatEnumConverter<ChannelVisibility>)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChannelVisibility? Visibility = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool General = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Topic = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Archived = false,
+    [property: JsonNumberHandling(JsonNumberHandling.Strict), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int MentionCount = 0,
+    [property: JsonNumberHandling(ChatJson.LongAsString), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? LastEveryoneSeq = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Muted = false,
+    [property: JsonConverter(typeof(ChatEnumConverter<NotifyLevel>)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] NotifyLevel NotifyLevel = NotifyLevel.All)
 {
     /// <summary>Never the title.</summary>
     public override string ToString() => $"SyncConversationDto {{ Id = {Id}, Type = {Type}, LastSeq = {LastSeq} }}";
@@ -81,22 +118,30 @@ public sealed record SyncResponse(
 /// <param name="RangeFrom">Every visible message with <c>rangeFrom ≤ seq ≤ rangeTo</c> is in <c>messages</c>.</param>
 /// <param name="RangeTo">Upper end of the range; <c>rangeFrom &gt; rangeTo</c> is an empty range.</param>
 /// <param name="HasMore">More messages beyond the page in the reading direction.</param>
+/// <param name="MyReactions">
+/// M3 (T3, docs/protocol.md "<c>myReactions</c> zarfı"): for every message of the page whose reaction summary has an
+/// incomplete entry, the caller's complete emoji set on it, keyed by message id. Omitted while the server does not
+/// read it (the M2 bytes); an M3 server writes it, <c>{}</c> when no key applies.
+/// </param>
 public sealed record MessagePageResponse(
     IReadOnlyList<ChatMessageDto> Messages,
     [property: JsonNumberHandling(ChatJson.LongAsString)] long RangeFrom,
     [property: JsonNumberHandling(ChatJson.LongAsString)] long RangeTo,
-    bool HasMore);
+    bool HasMore,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<Guid, IReadOnlyList<string>>? MyReactions = null);
 
 /// <summary>Response of <c>GET /api/v1/conversations/{id}/changes</c>: changed messages with the authoritative rev range.</summary>
 /// <param name="Changes">Current state, rev ascending; a message that changed twice appears once.</param>
 /// <param name="RangeFromRev"><c>sinceRev + 1</c>.</param>
 /// <param name="RangeToRev">Last returned rev when <c>hasMore</c>, else <c>lastRev</c>.</param>
 /// <param name="HasMore">More changes above <c>rangeToRev</c>.</param>
+/// <param name="MyReactions">M3: as <see cref="MessagePageResponse.MyReactions"/>.</param>
 public sealed record ChangesPageResponse(
     IReadOnlyList<ChatMessageDto> Changes,
     [property: JsonNumberHandling(ChatJson.LongAsString)] long RangeFromRev,
     [property: JsonNumberHandling(ChatJson.LongAsString)] long RangeToRev,
-    bool HasMore);
+    bool HasMore,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<Guid, IReadOnlyList<string>>? MyReactions = null);
 
 /// <summary>One member.</summary>
 /// <param name="UserId">The member.</param>
@@ -138,6 +183,94 @@ public sealed record AddMembersResponse([property: JsonNumberHandling(ChatJson.L
 /// <summary>Response of <c>DELETE /api/v1/conversations/{id}/members/{userId}</c>.</summary>
 /// <param name="MembersRev">Version after the request.</param>
 public sealed record RemoveMemberResponse([property: JsonNumberHandling(ChatJson.LongAsString)] long MembersRev);
+
+/// <summary>M3 (T4): the typed mention list (<c>yanki.v1.Mentions</c>).</summary>
+/// <param name="UserIds">Mentioned users as the sender listed them; omitted when empty.</param>
+/// <param name="Everyone">Mention of every member (K6); omitted when false.</param>
+public sealed record MentionsDto(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Guid>? UserIds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Everyone = false);
+
+/// <summary>M3 (T3, P7): one emoji of the reaction summary (<c>yanki.v1.ReactionGroup</c>).</summary>
+/// <param name="Emoji">One fully-qualified standard emoji (K8).</param>
+/// <param name="Count">Users who reacted with it (a JSON number).</param>
+/// <param name="UserIds">At most 5 of them in the order they reacted; complete exactly when its length equals <c>count</c>; omitted when empty.</param>
+public sealed record ReactionGroupDto(
+    string Emoji,
+    [property: JsonNumberHandling(JsonNumberHandling.Strict)] int Count,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Guid>? UserIds = null);
+
+/// <summary>M3 (T1): a root's thread summary (<c>yanki.v1.ThreadSummary</c>); <c>{}</c> = no replies.</summary>
+/// <param name="ReplyCount">Replies, deleted ones included (a JSON number); omitted when 0.</param>
+/// <param name="LastReplySeq">The highest reply seq, the merge key; omitted when 0.</param>
+/// <param name="LastReplyAt">That reply's creation time; omitted when there is no reply.</param>
+public sealed record ThreadSummaryDto(
+    [property: JsonNumberHandling(JsonNumberHandling.Strict), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int ReplyCount = 0,
+    [property: JsonNumberHandling(ChatJson.LongAsString), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long LastReplySeq = 0,
+    [property: JsonConverter(typeof(ChatTimestampConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? LastReplyAt = null);
+
+/// <summary>M3 (T6): <c>yanki.v1.MessageKind</c>, written with its proto3 JSON names; the text message is omitted.</summary>
+public enum ChatMessageKind
+{
+    /// <summary>A text message (<c>MESSAGE_KIND_UNSPECIFIED</c>, never written).</summary>
+    [JsonStringEnumMemberName("MESSAGE_KIND_UNSPECIFIED")]
+    Text = 0,
+
+    /// <summary>A system message (not produced in M3).</summary>
+    [JsonStringEnumMemberName("MESSAGE_KIND_SYSTEM")]
+    System = 1,
+
+    /// <summary>A file message (M4).</summary>
+    [JsonStringEnumMemberName("MESSAGE_KIND_FILE")]
+    File = 2,
+
+    /// <summary>A call summary (M5).</summary>
+    [JsonStringEnumMemberName("MESSAGE_KIND_CALL")]
+    Call = 3,
+}
+
+/// <summary>The proto3 JSON names of <see cref="ChatMessageKind"/>; integers are refused.</summary>
+public sealed class ChatMessageKindConverter() : JsonStringEnumConverter<ChatMessageKind>(namingPolicy: null, allowIntegerValues: false);
+
+/// <summary>M3 (T1): response of <c>GET /api/v1/conversations/{id}/threads/{rootId}</c>.</summary>
+/// <param name="Root">The root with its summary when visible to the caller; omitted otherwise (the client shows a placeholder).</param>
+/// <param name="Replies">Visible replies of the root, seq ascending.</param>
+/// <param name="RangeFrom">Authoritative for this root's replies only, as the history page's range.</param>
+/// <param name="RangeTo">Upper end.</param>
+/// <param name="HasMore">More replies beyond the page in the reading direction.</param>
+/// <param name="MyReactions">As <see cref="MessagePageResponse.MyReactions"/>.</param>
+public sealed record ThreadPageResponse(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChatMessageDto? Root,
+    IReadOnlyList<ChatMessageDto> Replies,
+    [property: JsonNumberHandling(ChatJson.LongAsString)] long RangeFrom,
+    [property: JsonNumberHandling(ChatJson.LongAsString)] long RangeTo,
+    bool HasMore,
+    IReadOnlyDictionary<Guid, IReadOnlyList<string>> MyReactions);
+
+/// <summary>M3 (T3): response of <c>GET /api/v1/conversations/{id}/messages/{messageId}/reactions</c>.</summary>
+/// <param name="Emoji">The emoji asked for.</param>
+/// <param name="UserIds">Users who reacted with it, a page in reaction order (empty for a deleted message).</param>
+/// <param name="NextCursor">The next page's cursor; omitted on the last page.</param>
+public sealed record ReactionUsersResponse(
+    string Emoji,
+    IReadOnlyList<Guid> UserIds,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NextCursor = null);
+
+/// <summary>M3 (T12): response of <c>GET /api/v1/conversations/{id}/audit</c>.</summary>
+/// <param name="FromSeq">The asked lower end.</param>
+/// <param name="ToSeq"><c>min(toSeq, lastSeq)</c>.</param>
+/// <param name="LastRev">The conversation's <c>lastRev</c> (<c>"0"</c> when nothing changed).</param>
+/// <param name="Count">Visible messages in the range (a JSON number).</param>
+/// <param name="Digest">64 lower-case hex digits (<c>LossAuditDigest</c>).</param>
+public sealed record AuditDigestResponse(
+    [property: JsonNumberHandling(ChatJson.LongAsString)] long FromSeq,
+    [property: JsonNumberHandling(ChatJson.LongAsString)] long ToSeq,
+    [property: JsonNumberHandling(ChatJson.LongAsString)] long LastRev,
+    [property: JsonNumberHandling(JsonNumberHandling.Strict)] int Count,
+    string Digest);
+
+/// <summary>M3: the empty object some writes answer with (<c>200 {}</c>).</summary>
+public sealed record EmptyResponse;
 
 /// <summary>JSON conventions of the chat API.</summary>
 public static class ChatJson

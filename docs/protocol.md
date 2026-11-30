@@ -1525,7 +1525,9 @@ denetler ("M3 ekleri"); istemcinin "yalnız yetiştiğinde karşılaştır" kura
   bir arama düğümü seçer (adayları `cluster_nodes`'tan, hazır olup olmadıklarını arama düğümlerinin SQL'e yazdığı durum
   satırından, T9); `UNAVAILABLE` ya da süre aşımında öteki hazır düğüme gider (en çok bir kez her düğüme, kendi süresi
   içinde). Hazır olmayan düğüm (imleci değişiklik tablosunun saklama süresinden eski, ya da indeksi yok) sorgu almaz ve sorgu
-  gelirse `UNAVAILABLE` döner (T9). Ayrıntılar `mesh.proto`'nun yorumlarındadır.
+  gelirse `UNAVAILABLE` döner (T9). İstekteki her konuşma kapsamı görünürlük sınırının yanında konuşmanın aynı ifadede okunan
+  son `seq`'ini de taşır (`SearchScope.last_seq`; arama düğümü süzme biçimini onunla seçer, kapsamı genişletmez); `api` düğümü
+  görünür mesajı olmayan kapsamı isteğe koymaz (`docs/m3-plan.md` P18 (f)). Ayrıntılar `mesh.proto`'nun yorumlarındadır.
 
 ## Altın fixture biçimi (v1)
 
