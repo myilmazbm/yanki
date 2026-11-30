@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 3,
-  "description": "DRAFT (M3, T7, K11 b). Any signed-in user resolves ids to users (unknown ids are left out, not an error) and searches by a case- and Turkish-letter-insensitive prefix of the display name or UPN; only active users are found; results sort by display name; an empty query, an empty id list or a limit out of range is 400.",
+  "description": "DRAFT (M3, T7, K11 b). Any signed-in user resolves ids to users (unknown ids are left out, not an error) and searches by a case- and Turkish-letter-insensitive prefix of the display name or UPN; only active users are found; results sort by the folded display name (cagla sen before carol demir); an empty query, an empty id list or a limit out of range is 400.",
   "clientActor": "alice",
   "seed": {
     "users": [
@@ -46,8 +46,8 @@
         "status": 200,
         "json": {
           "users": [
-            { "id": "{{user:carol}}", "displayName": "Carol Demir" },
-            { "id": "{{user:cagla}}", "displayName": "Çağla Şen", "upn": "cagla.sen@corp.example" }
+            { "id": "{{user:cagla}}", "displayName": "Çağla Şen", "upn": "cagla.sen@corp.example" },
+            { "id": "{{user:carol}}", "displayName": "Carol Demir" }
           ]
         }
       }
