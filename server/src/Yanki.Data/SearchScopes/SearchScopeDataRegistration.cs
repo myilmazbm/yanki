@@ -1,4 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Core.Search;
 
 namespace Yanki.Data.SearchScopes;
 
@@ -8,10 +10,11 @@ namespace Yanki.Data.SearchScopes;
 /// </summary>
 public static class SearchScopeDataRegistration
 {
-    /// <summary>Adds m3-search-query's data services (none yet).</summary>
+    /// <summary>Adds m3-search-query's data services: <see cref="SqlSearchScopeReader"/>.</summary>
     public static IServiceCollection AddSearchScopeData(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+        services.TryAddSingleton<ISearchScopeReader, SqlSearchScopeReader>();
         return services;
     }
 }
