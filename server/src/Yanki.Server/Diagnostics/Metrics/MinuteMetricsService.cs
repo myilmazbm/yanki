@@ -31,9 +31,24 @@ public sealed partial class MinuteMetricsService(
     private readonly TimeSpan _flushInterval = TimeSpan.FromSeconds(options.Value.MetricsFlushIntervalSeconds);
     private readonly LogRateGate _failureGate = new(TimeSpan.FromMinutes(5), time);
     private DateTime _lastWrite = DateTime.MinValue;
+    private DateTime _lastClosed = DateTime.MinValue;
 
-    /// <summary>Closes the minute that started at <paramref name="bucket"/> and queues its rows.</summary>
-    internal void CloseMinute(DateTime bucket) => _pending.AddRange(collector.Rotate(bucket, node.NodeId));
+    /// <summary>
+    /// Closes the minute that started at <paramref name="bucket"/> and queues its rows. A bucket at or before the last
+    /// closed one is skipped (a delay that wakes a little early or a wall clock that steps back would otherwise close the
+    /// same minute twice and queue rows with the key of rows already queued or written). Returns whether it closed.
+    /// </summary>
+    internal bool CloseMinute(DateTime bucket)
+    {
+        if (bucket <= _lastClosed)
+        {
+            return false;
+        }
+
+        _lastClosed = bucket;
+        _pending.AddRange(collector.Rotate(bucket, node.NodeId));
+        return true;
+    }
 
     /// <summary>Writes what is queued. Returns the rows written.</summary>
     internal async Task<int> WritePendingAsync(CancellationToken cancellationToken)
@@ -79,10 +94,12 @@ public sealed partial class MinuteMetricsService(
             while (!stoppingToken.IsCancellationRequested)
             {
                 DateTime now = time.GetUtcNow().UtcDateTime;
-                DateTime next = MinuteOf(now).AddMinutes(1);
+                // Never aim at a minute already closed: after an early wake-up "now" is still in that minute.
+                DateTime current = MinuteOf(now);
+                DateTime next = (current > _lastClosed ? current : _lastClosed.AddMinutes(1)).AddMinutes(1);
                 await Task.Delay(next - now, time, stoppingToken);
 
-                CloseMinute(next.AddMinutes(-1));
+                _ = CloseMinute(next.AddMinutes(-1));
                 if (next - _lastWrite >= _flushInterval)
                 {
                     _lastWrite = next;
@@ -95,7 +112,7 @@ public sealed partial class MinuteMetricsService(
             // Stopping: close the minute in progress and write once more below.
         }
 
-        CloseMinute(MinuteOf(time.GetUtcNow().UtcDateTime));
+        _ = CloseMinute(MinuteOf(time.GetUtcNow().UtcDateTime));
         using var last = new CancellationTokenSource(FinalWriteLimit, time);
         try
         {

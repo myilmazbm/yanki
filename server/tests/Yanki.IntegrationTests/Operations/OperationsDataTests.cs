@@ -91,7 +91,8 @@ public sealed class OperationsDataTests(YankiDatabaseFixture fixture) : IClassFi
             db.Set<Metric1m>().AddRange(MetricRow(metric, old), MetricRow(metric, now));
             db.Set<ClientError>().AddRange(Error(old, "old"), Error(now, "new"));
             db.Set<LossAudit>().AddRange(Audit(DateOnly.FromDateTime(old), oldSession, old), Audit(DateOnly.FromDateTime(now), Guid.CreateVersion7(), now));
-            db.Set<Job>().AddRange(Job(old, completed: true), Job(old, completed: false), Job(now, completed: true));
+            db.Set<Job>().AddRange(
+                Job(old, JobState.Succeeded), Job(old, JobState.Pending), Job(old, JobState.Dead), Job(now, JobState.Succeeded));
             var audit = new AuditLog { At = old, Action = "message.moderator_delete", TargetType = "message", TargetId = "x" };
             db.Set<AuditLog>().Add(audit);
             await db.SaveChangesAsync(CancellationToken.None);
@@ -107,8 +108,8 @@ public sealed class OperationsDataTests(YankiDatabaseFixture fixture) : IClassFi
         Assert.Equal(0, await Count("SELECT COUNT(*) FROM client_errors WHERE kind = 'unhandled' AND message = 'old'"));
         Assert.Equal(1, await Count("SELECT COUNT(*) FROM client_errors WHERE kind = 'unhandled' AND message = 'new'"));
         Assert.Equal(0, await Count("SELECT COUNT(*) FROM loss_audits WHERE session_id = @p", oldSession));
-        Assert.Equal(0, await Count("SELECT COUNT(*) FROM jobs WHERE type = 'sweep-test' AND completed_at < DATEADD(day, -30, SYSUTCDATETIME())"));
-        Assert.Equal(2, await Count("SELECT COUNT(*) FROM jobs WHERE type = 'sweep-test'"));
+        Assert.Equal(0, await Count("SELECT COUNT(*) FROM jobs WHERE type = 'sweep-test' AND state = 2 AND completed_at < DATEADD(day, -30, SYSUTCDATETIME())"));
+        Assert.Equal(3, await Count("SELECT COUNT(*) FROM jobs WHERE type = 'sweep-test'")); // the dead-lettered job stays
         Assert.Equal(1, await Count("SELECT COUNT(*) FROM audit_logs WHERE id = @p", auditRow));
     }
 
@@ -127,6 +128,10 @@ public sealed class OperationsDataTests(YankiDatabaseFixture fixture) : IClassFi
 
         Assert.Equal(2, await store.WriteMetricsAsync("node-a", rows, CancellationToken.None));
         Assert.Equal(0, await store.WriteMetricsAsync("node-a", rows, CancellationToken.None)); // a retry writes nothing twice
+
+        // A minute closed twice puts the same (bucket, name) twice into one statement: one row, no key violation.
+        MetricRow again = new(bucket.AddMinutes(3), "n", name, 1, 1, 1, 1, null, null, null);
+        Assert.Equal(1, await store.WriteMetricsAsync("node-a", [again, again with { Sum = 2 }], CancellationToken.None));
 
         Assert.Contains(name, await reader.ReadMetricNamesAsync(bucket, bucket.AddMinutes(2), CancellationToken.None));
         IReadOnlyList<MetricRow> read = await reader.ReadMetricsAsync([name], bucket, bucket.AddMinutes(2), 10, CancellationToken.None);
@@ -177,10 +182,10 @@ public sealed class OperationsDataTests(YankiDatabaseFixture fixture) : IClassFi
         Day = day, SessionId = session, UserId = Guid.CreateVersion7(), FirstSeenAt = seen,
     };
 
-    private static Job Job(DateTime at, bool completed) => new()
+    private static Job Job(DateTime at, JobState state) => new()
     {
-        JobType = "sweep-test", Payload = "{}", State = completed ? JobState.Succeeded : JobState.Pending, MaxAttempts = 1,
-        RunAt = at, CreatedAt = at, UpdatedAt = at, CompletedAt = completed ? at : null,
+        JobType = "sweep-test", Payload = "{}", State = state, MaxAttempts = 1,
+        RunAt = at, CreatedAt = at, UpdatedAt = at, CompletedAt = state is JobState.Pending ? null : at,
     };
 
     private static ClientErrorReport Report(string kind, DateTime received, string message) =>

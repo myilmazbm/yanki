@@ -85,13 +85,25 @@ public sealed class SqlOperationsStore(SqlConnectionSource connections)
             return Task.FromResult(0);
         }
 
+        // NOT EXISTS does not see duplicates inside one statement: a second row with the same (bucket, name) would fail
+        // the whole insert on the primary key, so only the first of each pair is sent.
+        var seen = new HashSet<(DateTime Bucket, string Name)>(rows.Count);
+        List<MetricRow> unique = new(rows.Count);
+        foreach (MetricRow row in rows)
+        {
+            if (seen.Add((row.Bucket, row.Name)))
+            {
+                unique.Add(row);
+            }
+        }
+
         return ChatSql.RunAsync(
             connections,
             InsertMetricsSql,
             command =>
             {
                 command.Parameters.Add("@node_id", SqlDbType.NVarChar, 128).Value = nodeId;
-                OperationsJson.AddRows(command, "@rows", rows, static (writer, row) =>
+                OperationsJson.AddRows(command, "@rows", unique, static (writer, row) =>
                 {
                     OperationsJson.WriteTime(writer, "bucket", row.Bucket);
                     writer.WriteString("name", row.Name);
@@ -212,7 +224,8 @@ public sealed class SqlOperationsStore(SqlConnectionSource connections)
 
             // Along IX (received_at) and the filtered IX (completed_at).
             RetentionTable.ClientErrors => "DELETE TOP (@batch) FROM client_errors WHERE received_at < @cutoff;",
-            RetentionTable.Jobs => "DELETE TOP (@batch) FROM jobs WHERE completed_at IS NOT NULL AND completed_at < @cutoff;",
+            // Succeeded only (state 2): dead-lettered and cancelled jobs also carry completed_at but stay for an operator.
+            RetentionTable.Jobs => "DELETE TOP (@batch) FROM jobs WHERE completed_at IS NOT NULL AND completed_at < @cutoff AND state = 2;",
             _ => throw new ArgumentOutOfRangeException(nameof(table), table, null),
         };
 
@@ -241,7 +254,7 @@ public enum RetentionTable
     /// <summary><c>loss_audits</c>, by <c>day</c>.</summary>
     LossAudits,
 
-    /// <summary><c>jobs</c> that completed, by <c>completed_at</c>.</summary>
+    /// <summary><c>jobs</c> that succeeded, by <c>completed_at</c> (dead and cancelled jobs are kept).</summary>
     Jobs,
 }
 
