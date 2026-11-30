@@ -568,6 +568,11 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   sayısı); takım sahibi için P4 değişmez. (a), (b)'nin ucu ve (d)'nin aktör kaydı dondurulmuş dosyalara ek getirir (OpenAPI, Core
   arayüzleri, istemcinin admin modülü): `m3-ops`, `m3-chat` ve `m3-teams` birleştikten sonra tek küçük pakette yapılır
   (`m3-admin-followups`; `docs/admin-api.md`'deki açık noktalar o pakette kapanır).
+  *`m3-client-model`* (birleşti): (f) Üretilen istemci tipleri varsayılanı olan alanları isteğe bağlı bırakır ("yoksa
+  varsayılan" kuralı tipte de görünür; üretim betiğine bir seçenek eklendi, on iki alan). (g) İstemci hata alımı ve admin
+  uçları özellik düzeyi kapısının dışındadır (P19 (g)'ye ek): hata bildirimi ilk `Welcome`'dan önce de gerekebilir, admin paneli
+  olmayan bir uca 404 ya da 501 alır ve bunu gösterir. (h) Başka bir sekme veritabanını tuttuğu için bekleyen açma ya da silme
+  çağrıyı yapana bildirilir; web veri katmanı kullanıcıya öteki sekmeleri kapatmasını söyler.
 
 ## 4. İş paketleri
 
