@@ -7,13 +7,17 @@ namespace Yanki.Realtime.Cluster;
 /// <summary><c>NodeHello</c>: what this node says and what it accepts (docs/cluster.md "El sıkışma").</summary>
 internal static class MeshHandshake
 {
-    /// <summary>The mesh contract version of M2.</summary>
+    /// <summary>The mesh contract version of M2; M3 keeps it (its additions are announced by the feature level).</summary>
     public const uint MeshVersion = 1;
 
     /// <summary>The longest node id accepted (the <c>cluster_nodes.node_id</c> column).</summary>
     public const int MaxNodeIdLength = 128;
 
-    public static MeshFrame Hello(INodeInfo node, string clusterId, string incarnation, ulong lastLinkSeq) => new()
+    /// <summary>
+    /// This node's <c>NodeHello</c>. <paramref name="featureLevel"/> is the level the node announces to clients
+    /// (<see cref="NodeFeatureLevel"/>, docs/m3-plan.md P1); 0 leaves the field absent, as an M2 node sends it.
+    /// </summary>
+    public static MeshFrame Hello(INodeInfo node, int featureLevel, string clusterId, string incarnation, ulong lastLinkSeq) => new()
     {
         Hello = new NodeHello
         {
@@ -24,6 +28,7 @@ internal static class MeshHandshake
             MeshVersion = MeshVersion,
             Incarnation = incarnation,
             LastLinkSeq = lastLinkSeq,
+            FeatureLevel = (uint)Math.Max(0, featureLevel),
         },
     };
 
@@ -31,12 +36,23 @@ internal static class MeshHandshake
     /// Checks a peer's <c>NodeHello</c>. Returns null when accepted, else a short reason from a closed set (logged).
     /// <paramref name="expectedNodeId"/> is the node a dialer dialed (null on the accepting side).
     /// </summary>
-    public static string? Validate(NodeHello hello, INodeInfo self, string clusterId, string? expectedNodeId, out Guid incarnation)
+    /// <remarks>
+    /// The feature level (P1, docs/protocol.md "Mesh (M3)"): a peer whose <c>feature_level</c> is below this node's own
+    /// <paramref name="ownFeatureLevel"/> is refused like a <c>mesh_version</c> mismatch (reason <c>feature_level</c>), so an
+    /// M3 node (3) never links with an M2 node (0); a peer above it is accepted (a cluster opens a level only when every
+    /// live node supports it; the mechanism is M7's). A node that announces 0 refuses nobody for its level.
+    /// </remarks>
+    public static string? Validate(NodeHello hello, INodeInfo self, int ownFeatureLevel, string clusterId, string? expectedNodeId, out Guid incarnation)
     {
         incarnation = Guid.Empty;
         if (hello.MeshVersion != MeshVersion)
         {
             return "mesh_version";
+        }
+
+        if (hello.FeatureLevel < (uint)Math.Max(0, ownFeatureLevel))
+        {
+            return "feature_level";
         }
 
         if (!string.Equals(hello.ClusterId, clusterId, StringComparison.Ordinal))
