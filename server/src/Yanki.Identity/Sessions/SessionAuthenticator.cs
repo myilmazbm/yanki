@@ -90,6 +90,7 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
             throw new InvalidOperationException("The session end poll has not succeeded yet on this node.");
         }
 
+        _metrics?.CacheMiss(untrusted: !_cache.IsTrusted);
         long epoch = _cache.Epoch;
         ActiveSessionRow? row = await LookupAsync(hash, now, cancellationToken);
         if (row is null)

@@ -8,7 +8,8 @@ namespace Yanki.Identity.Sessions;
 /// The session lookup's instruments (<see cref="YankiInstruments.Identity"/>, meter
 /// <see cref="YankiInstruments.Meters.Identity"/>): how long a lookup on a cache miss took, how much of it was getting a
 /// connection, how many hit <c>LookupTimeoutMs</c> and at which stage, and how many were in flight. Diagnostic only
-/// (docs/m2-plan.md section 6; the reconnect wave of decision 6b). A cache hit records nothing.
+/// (docs/m2-plan.md section 6; the reconnect wave of decision 6b). A cache hit records nothing. Also why a lookup
+/// missed the cache, and every end poll's duration: the cache is used only while the end poll keeps up.
 /// </summary>
 internal sealed class SessionLookupMetrics : IDisposable
 {
@@ -17,6 +18,8 @@ internal sealed class SessionLookupMetrics : IDisposable
     private readonly Histogram<double> _connectionWait;
     private readonly Counter<long> _timeouts;
     private readonly Histogram<long> _concurrency;
+    private readonly Counter<long> _cacheMisses;
+    private readonly Histogram<double> _endPoll;
     private int _inFlight;
 
     public SessionLookupMetrics(IMeterFactory meterFactory)
@@ -27,7 +30,17 @@ internal sealed class SessionLookupMetrics : IDisposable
         _connectionWait = _meter.CreateHistogram<double>(YankiInstruments.Identity.SessionLookupConnectionWait, "ms", "Of a session lookup, the time to get an open connection.");
         _timeouts = _meter.CreateCounter<long>(YankiInstruments.Identity.SessionLookupTimeouts, "{lookup}", "Session lookups that did not finish within LookupTimeoutMs, by stage.");
         _concurrency = _meter.CreateHistogram<long>(YankiInstruments.Identity.SessionLookupConcurrency, "{lookup}", "Session lookups in flight on the node when one starts, itself included.");
+        _cacheMisses = _meter.CreateCounter<long>(YankiInstruments.Identity.SessionLookupCacheMisses, "{lookup}", "Session lookups that went to SQL, by why the node-local cache did not answer.");
+        _endPoll = _meter.CreateHistogram<double>(YankiInstruments.Identity.SessionEndPollDuration, "ms", "One session end poll, connection and statement, by result.");
     }
+
+    /// <summary>A lookup goes to SQL: <c>absent</c> or <c>untrusted</c> (<see cref="YankiInstruments.Identity.SessionLookupCacheMisses"/>).</summary>
+    public void CacheMiss(bool untrusted) =>
+        _cacheMisses.Add(1, new KeyValuePair<string, object?>(YankiInstruments.Tags.Reason, untrusted ? "untrusted" : "absent"));
+
+    /// <summary>One end poll ended after <paramref name="elapsed"/>.</summary>
+    public void EndPollFinished(TimeSpan elapsed, bool succeeded) =>
+        _endPoll.Record(elapsed.TotalMilliseconds, new KeyValuePair<string, object?>(YankiInstruments.Tags.Result, succeeded ? "ok" : "failed"));
 
     /// <summary>Starts timing one lookup.</summary>
     public Lookup Start()

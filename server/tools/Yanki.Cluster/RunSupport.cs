@@ -256,7 +256,7 @@ internal static class RunSupport
                 .Select(static s => (JsonElement?)s.GetProperty("runtime").Clone())
                 .FirstOrDefault(),
             SessionLookups = [.. document.RootElement.EnumerateArray()
-                .Where(static s => s.GetProperty("instrument").GetString()?.StartsWith("yanki.identity.session_lookup", StringComparison.Ordinal) == true)
+                .Where(static s => s.GetProperty("instrument").GetString()?.StartsWith("yanki.identity.session_", StringComparison.Ordinal) == true)
                 .Select(static s => s.Clone())],
         };
     }

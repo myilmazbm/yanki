@@ -223,6 +223,8 @@ toplamanın kuşağı, nedeni ve bloklayıp bloklamadığı. İzleyici yalnız d
 | `yanki.identity.session_lookup_connection_wait` | Histogram (ms) | — (bağlantının açılması: havuzdan ya da havuzda boşta yoksa yeni fiziksel bağlantı; SqlClient ikisini ayırmaz) |
 | `yanki.identity.session_lookup_timeouts` | Counter | `stage` = `connection` (bağlantı daha açılmamıştı) \| `statement` |
 | `yanki.identity.session_lookup_concurrency` | Histogram | — (bir arama başlarken düğümde uçuşta olan aramalar, kendisi dahil) |
+| `yanki.identity.session_lookup_cache_misses` | Counter | `reason` = `absent` (önbellekte yok ya da süresi doldu) \| `untrusted` (son başarılı oturum sonu yoklamasının başlangıcı `CacheTrustWindowMs`'ten eski: önbellek kullanılmıyor, her arama SQL'e gider) |
+| `yanki.identity.session_end_poll_duration` | Histogram (ms) | `result` = `ok` \| `failed` (bir oturum sonu yoklaması, bağlantı ve ifade; ~750 ms'yi aşan yoklama önbelleğe güveni o süre için düşürür) |
 
 Üye önbelleği (m2-stab, `Yanki.Realtime`): `yanki.realtime.delivery.member_load_duration` (Histogram, ms; `trigger` = `miss` \|
 `expired` \| `members_rev` \| `hint`) bir üye listesi yüklemesinin süresidir, SQL okuması dahil; yükleme başına bir kayıt, mesaj

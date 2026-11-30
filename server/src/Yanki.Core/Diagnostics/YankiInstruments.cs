@@ -53,6 +53,16 @@ public static class YankiInstruments
 
         /// <summary>Histogram, <c>{lookup}</c>: lookups in flight on the node when one starts, itself included.</summary>
         public const string SessionLookupConcurrency = "yanki.identity.session_lookup_concurrency";
+
+        /// <summary>
+        /// Counter, <c>{lookup}</c>: lookups that went to SQL, by why the node-local cache did not answer. Tag
+        /// <see cref="Tags.Reason"/>: <c>absent</c> (not cached, or expired from the cache) or <c>untrusted</c> (cached
+        /// entries are not used because the last successful end poll started more than <c>CacheTrustWindowMs</c> ago).
+        /// </summary>
+        public const string SessionLookupCacheMisses = "yanki.identity.session_lookup_cache_misses";
+
+        /// <summary>Histogram, <c>ms</c>: one session end poll, connection and statement. Tag <see cref="Tags.Result"/> (<c>ok</c>, <c>failed</c>).</summary>
+        public const string SessionEndPollDuration = "yanki.identity.session_end_poll_duration";
     }
 
     /// <summary>Instruments of <see cref="Meters.Realtime"/> owned by m2-hub-delivery.</summary>
@@ -171,7 +181,7 @@ public static class YankiInstruments
         /// <summary>Overflow scope: <c>conversation</c>, <c>full</c>.</summary>
         public const string Scope = "scope";
 
-        /// <summary>ResyncRequired reason: <c>queue_overflow</c>, <c>replay_plan</c>, <c>replay_buffer</c>, <c>replay_budget</c>, <c>resume_limit</c>, <c>gap_fill_failed</c>.</summary>
+        /// <summary>ResyncRequired reason: <c>queue_overflow</c>, <c>replay_plan</c>, <c>replay_buffer</c>, <c>replay_budget</c>, <c>resume_limit</c>, <c>gap_fill_failed</c>; session cache miss: <c>absent</c>, <c>untrusted</c>.</summary>
         public const string Reason = "reason";
 
         /// <summary>Result: <c>ok</c>, <c>failed</c>; session lookup <c>found</c>, <c>none</c>, <c>timeout</c>, <c>failed</c>.</summary>
