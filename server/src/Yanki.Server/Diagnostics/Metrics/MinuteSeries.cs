@@ -54,7 +54,9 @@ public sealed record MinuteSeries(
     double Scale = 1d);
 
 /// <summary>
-/// The chosen series (T11: not every instrument times every tag). Each is one row per node and minute, so the table
+/// The chosen series (T11: not every instrument times every tag). No series reads an instrument recorded once per
+/// recipient or per frame written (<c>yanki.realtime.frames</c>): the listener then sees each send a handful of times,
+/// never once per member of a large channel. Each is one row per node and minute, so the table
 /// grows by at most <see cref="All"/>.Count rows per node per minute and the names form a closed set. No series
 /// carries a user, a session, a conversation or any other id: every filter reads a tag whose values are a closed set
 /// (<see cref="YankiInstruments.Tags"/>, the HTTP status code, the GC generation).
@@ -83,8 +85,6 @@ public static class MinuteSeriesCatalog
             "RATE_LIMITED answers: clients pushing faster than their budget."),
         new("ws.connections", YankiInstruments.Meters.Realtime, "yanki.realtime.connections", MinuteSeriesKind.Level,
             "Open WebSocket connections on the node (load balance, reconnect waves)."),
-        new("ws.frames_dropped", YankiInstruments.Meters.Realtime, "yanki.realtime.frames", MinuteSeriesKind.Total,
-            "Frames dropped by backpressure (should be 0).", "direction", static v => Is(v, "dropped")),
         new("ws.replay_ms", YankiInstruments.Meters.Realtime, YankiInstruments.Inbound.ReplayDuration, MinuteSeriesKind.Distribution,
             "Welcome to ReplayComplete: how long a reconnect takes to catch up."),
         FanOut("message_appended", "Fan-out of a new message to local connections (p99 budget 150 ms end to end)."),

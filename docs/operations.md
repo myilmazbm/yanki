@@ -1035,7 +1035,7 @@ Satırın alanları serinin türüne göre okunur:
 Dağılım, toplam ve olay serileri o dakikada ölçüm yoksa satır yazmaz (satır yok = sıfır); düzey, anlık değer ve artış her dakika
 yazılır (artış süreç başladıktan sonraki ikinci dakikadan itibaren). Seri adı süzdüğü etiketi de taşır (`{tür=değer}`); adlar
 64 karakteri geçmez ve kapalı bir kümedir: kullanıcı, oturum, konuşma ya da başka bir kimlik hiçbir seride yoktur. Bir düğüm
-dakikada en çok 35 satır yazar; üç düğümde 30 günlük saklama yaklaşık 4,5M satırdır.
+dakikada en çok 34 satır yazar; üç düğümde 30 günlük saklama yaklaşık 4,4M satırdır.
 
 | Seri | Tür | Ne için bakılır |
 |---|---|---|
@@ -1044,7 +1044,6 @@ dakikada en çok 35 satır yazar; üç düğümde 30 günlük saklama yaklaşık
 | `ws.request_errors` | toplam | Hata koduyla yanıtlanan WebSocket istekleri (`ok` dışındaki her kod) |
 | `ws.rate_limited` | toplam | `RATE_LIMITED` yanıtları: bütçesinden hızlı istemciler |
 | `ws.connections` | düzey | Düğümdeki açık WebSocket bağlantıları (yük dengesi, yeniden bağlanma dalgaları) |
-| `ws.frames_dropped` | toplam | Geri basınçla atılan çerçeveler (0 olmalı) |
 | `ws.replay_ms` | dağılım | `Welcome`'dan `ReplayComplete`'e: yeniden bağlanan istemcinin yetişme süresi |
 | `delivery.fanout_ms{kind=message_appended}` | dağılım | Yeni mesajın yerel bağlantılara dağıtılması (uçtan uca fan-out p99 bütçesi 150 ms) |
 | `delivery.fanout_ms{kind=message_changed}` | dağılım | Düzenleme, tepki ya da silmenin dağıtılması |
@@ -1075,7 +1074,7 @@ dakikada en çok 35 satır yazar; üç düğümde 30 günlük saklama yaklaşık
 | `threadpool.queue_length` | anlık değer | İş parçacığı bekleyen işler (iş parçacığı havuzunun tükenmesi) |
 
 Dinleyici yalnız bu listedeki ölçü aletlerini açar; her ölçüm bir etiket denetimi, kısa bir kilit ve birkaç toplamadır (sözlük
-araması, bellek ayırma, saat okuması yok). Gönderim ve fan-out üzerindeki bedeli `m3-ops`'un raporunda önce/sonra çiftiyle
+araması, bellek ayırma, saat okuması yok). Alıcı başına ya da yazılan çerçeve başına kaydedilen hiçbir ölçü aletini (`yanki.realtime.frames`) okumaz: bir gönderim dinleyiciye birkaç kez gelir, büyük bir kanalın üye sayısı kadar değil. Gönderim ve fan-out üzerindeki bedeli `m3-ops`'un raporunda önce/sonra çiftiyle
 yazılıdır. Liste koddadır (`MinuteSeriesCatalog`); bir seri eklemek ya da çıkarmak bir kod değişikliğidir. Ayrıntılı, etiket
 başına döküm (`Yanki:Realtime:InstrumentDumpPath`) yük ve tanı koşuları içindir ve ayrıca açılır.
 
