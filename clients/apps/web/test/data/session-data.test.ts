@@ -88,6 +88,9 @@ describe('local data and the session', () => {
     await signIn(t, ALICE);
     w.dbs.blockDelete = aliceDb;
     await expect(t.layer.teardownStep()).rejects.toThrow();
+    t.layer.onSessionState({ status: 'signed-out' });
+    // The browser hands the released lock on asynchronously.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(w.store.get('yanki.data.owedDeletions')).toContain(aliceDb);
 
     // The same user signs in again: the owed deletion runs first and is still blocked.
@@ -145,6 +148,7 @@ describe('one active tab', () => {
     // In tab A, Alice signs out and Bob signs in (the cookie is shared with B).
     await a.layer.teardownStep();
     a.layer.onSessionState({ status: 'signed-out' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     await signIn(a, BOB);
     b.check = { status: 'active', session: session(BOB) };
 
@@ -156,6 +160,30 @@ describe('one active tab', () => {
     expect(b.layer.state.getState().phase).toBe('idle');
     // Bob's database (and its queue) is untouched; Alice's name was never kept for it.
     expect(w.dbs.existing.has(bobDb)).toBe(true);
+  });
+
+  test('a sign-out keeps the lock until the app is signed out: a waiting tab never opens the store being deleted', async () => {
+    const w = world();
+    const a = tab(w, 'A');
+    const b = tab(w, 'B');
+    await signIn(a, ALICE);
+    await signIn(b, ALICE);
+    // B waits after "use here" (A does not hear it), then A signs out.
+    a.freeze();
+    b.layer.takeOver();
+    expect(await a.layer.teardownStep()).toBe('continue');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(b.layer.state.getState().phase).toBe('taking-over');
+    expect(b.clients).toHaveLength(0);
+
+    // The server ended the session, then the app is signed out: B gets the lock and leaves.
+    b.check = { status: 'none' };
+    a.layer.onSessionState({ status: 'signed-out' });
+    await waitFor(() => {
+      expect(b.ended).toEqual(['expired']);
+    });
+    expect(b.clients).toHaveLength(0);
+    expect(w.dbs.existing.size).toBe(0);
   });
 
   test('a frozen active tab: the screen says to close it; once the tab is gone, the waiting tab takes over', async () => {

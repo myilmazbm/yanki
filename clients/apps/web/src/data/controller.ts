@@ -137,6 +137,8 @@ export class DataLayer {
   private blockedTimer: unknown = null;
   private wiring: (() => void)[] = [];
   private releaseAfterStart = false;
+  /** A sign-out keeps the lock until the app is signed out (see teardownStep). */
+  private releaseOnSignedOut = false;
   private ending = false;
   private takeover: AbortController | null = null;
   private reporter: ErrorReporter | null = null;
@@ -195,12 +197,21 @@ export class DataLayer {
     return ok ? 'continue' : 'cancel';
   };
 
-  /** Second sign-out step: stop the engine, delete every local chat database of this browser. */
+  /**
+   * Second sign-out step: stop the engine, delete every local chat database of this browser.
+   *
+   * The lock stays held through the deletion and until the app is signed out, which happens after
+   * the server ended the session (`signOut` in `platform/session.ts`, then
+   * {@link DataLayer.onSessionState}): a tab waiting after "use here" gets it only when its
+   * session check can no longer answer `active`, so it never opens the store being deleted nor
+   * starts again on the session being ended.
+   */
   readonly teardownStep = async (): Promise<'continue'> => {
     this.takeover?.abort();
+    this.releaseOnSignedOut = true;
     let failure: unknown;
     try {
-      await this.deactivate();
+      await this.deactivate(true);
     } catch (error) {
       failure = error;
     }
@@ -226,6 +237,11 @@ export class DataLayer {
    */
   readonly onSessionState = (state: SessionState): void => {
     if (state.status !== 'signed-out') return;
+    if (this.releaseOnSignedOut) {
+      // The sign-out held the lock until now (see teardownStep).
+      this.releaseOnSignedOut = false;
+      this.deps.lock.release();
+    }
     const { phase } = this.state.getState();
     if (phase !== 'idle') {
       // Ended by someone else (an `endSession` this layer did not call): leave as that reason says.
@@ -495,11 +511,14 @@ export class DataLayer {
     return directory;
   }
 
-  /** Stops the engine and closes the store, then lets another tab have the lock. */
-  private async deactivate(): Promise<void> {
+  /**
+   * Stops the engine and closes the store, then lets another tab have the lock, unless
+   * `keepLock`: the caller still deletes the store and releases the lock itself afterwards.
+   */
+  private async deactivate(keepLock = false): Promise<void> {
     const { client } = this.state.getState();
     if (client === null) {
-      this.deps.lock.release();
+      if (!keepLock) this.deps.lock.release();
       return;
     }
     this.set({ phase: 'stopping' });
@@ -510,7 +529,7 @@ export class DataLayer {
       await this.storage?.close();
     } finally {
       this.storage = null;
-      this.deps.lock.release();
+      if (!keepLock) this.deps.lock.release();
       this.set({ client: null, directory: null });
     }
   }
@@ -540,8 +559,9 @@ export class DataLayer {
     this.ending = true;
     try {
       this.takeover?.abort();
+      // Revoked: the lock is kept until the store is deleted, so no waiting tab opens it meanwhile.
       try {
-        await this.deactivate();
+        await this.deactivate(reason === 'revoked');
       } catch (error) {
         this.deps.logger.error('engine stop failed', { error: describe(error) });
       }
@@ -556,6 +576,7 @@ export class DataLayer {
         }
       }
     } finally {
+      if (reason === 'revoked') this.deps.lock.release();
       this.ending = false;
       this.stopReporting();
       this.set({ ...INITIAL });
