@@ -96,6 +96,15 @@ internal static class WebAppHosting
             app.Logger.LogInformation("Serving the web application from {WebRoot}.", root);
         }
 
+        if (publicOrigin is null)
+        {
+            // The page loads, but the session cookie is accepted from no origin (OriginAllowList) and OIDC is off:
+            // sign-in, the /ws handshake and every cookie write fail. Say so once, where the operator looks first.
+            app.Logger.LogWarning(
+                "The web application is served but {PublicUrlKey} is not set: browsers can load it but cannot sign in or keep a session (no cookie origin is allowed). Set it to the address users open.",
+                "Yanki:Server:PublicUrl");
+        }
+
         var site = new Site(new PhysicalFileProvider(root), ServerPathsOf(app.Configuration), publicOrigin);
         app.UseWhen(site.IsCandidate, branch =>
         {

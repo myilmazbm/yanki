@@ -146,7 +146,7 @@ duvarı kurallarını ekler (`Set-YankiFirewall.ps1`), servisi başlatır ve `ya
 
 Var olan bir düğümde betik `<DataDir>\appsettings.json`'ı **korur** (bunu tek satırla
 söyler); dosya yalnızca `-ConfigOnly` veya `-Force` ile, zaman damgalı bir yedek alınarak
-yeniden üretilir. Dosya korunurken `-Urls`, `-SqlConnectionString`, `-CertificateThumbprint`,
+yeniden üretilir. Dosya korunurken `-Urls`, `-PublicUrl`, `-SqlConnectionString`, `-CertificateThumbprint`,
 `-Roles`, `-NodeId` veya `-FileShare` verilmişse betik bunların **uygulanmadığını** uyarı
 olarak söyler. Var olan servisin oturum hesabı yalnızca `-ServiceAccount` verildiğinde
 değişir. Servis zaten varsa ve `-DataDir` verilmemişse veri klasörü servisin komut
@@ -519,6 +519,11 @@ klasörüdür (`<InstallDir>\web`). `Build-Msi.ps1` önce uygulamanın derlenmi�
 MSI ve `Install-Yanki.ps1` klasörü olduğu gibi kurar. Yükseltmede klasör bütünüyle değişir (MSI eski ürünü önce
 kaldırır, betik eski `web` klasörünü siler): eski derlemenin dosyaları birikmez. API'ye özel paket için
 `Build-Msi.ps1 -SkipWeb`. Klasörün yeri `Yanki:Web:RootPath` ile değiştirilebilir (`docs/configuration.md`).
+
+**`PublicUrl` gerekir.** Tarayıcı oturum çerezi yalnız `Yanki:Server:PublicUrl`'in kökeninden kabul edilir ve OIDC
+girişi onu ister; ayarlı değilse sayfa açılır ama hiçbir tarayıcı giriş yapamaz. `Install-Yanki.ps1 -PublicUrl
+https://yanki.corp.example` onu yazar (verilmezse `api` düğümünde betik uyarır); düğüm de uygulamayı `PublicUrl`'siz
+sunduğunda açılışta bir Warning loglar.
 
 **Hangi düğüm sunar.** Yalnız `api` rolündeki düğüm (uygulama `/api` ve `/ws` ile aynı kökende olmalı). `worker`,
 `search`, `push-relay` düğümleri sunmaz. `web\index.html` yoksa `api` düğümü yine açılır ve yalnız API'yi sunar;
