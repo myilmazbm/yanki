@@ -251,4 +251,27 @@ describe('sync engine (review fixes)', () => {
     expect(await storage.kv.get('session')).toBe('kept');
     second.engine.dispose();
   });
+
+  it('does not bring back an outbox entry whose delete was queued before its transmitted mark', async () => {
+    const t = setup(0n);
+    await t.engine.open(USER);
+    const entry = {
+      clientMsgId: messageId(9_998n),
+      conversationId: CONV,
+      body: 'x',
+      metadata: '',
+      order: 1,
+      createdAt: 0,
+      state: 'pending' as const,
+      transmitted: false,
+    };
+    await t.engine.writeOutbox({ put: [entry] });
+    // The user deletes the unsent message while a transmission is about to mark it.
+    const removed = t.engine.writeOutbox({ delete: [entry.clientMsgId] });
+    const marked = t.engine.markTransmitted({ ...entry, transmitted: true });
+    await removed;
+    expect(await marked).toBe(false);
+    expect(await t.storage.listOutbox()).toEqual([]);
+    t.engine.dispose();
+  });
 });

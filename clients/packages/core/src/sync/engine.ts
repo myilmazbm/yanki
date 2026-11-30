@@ -811,6 +811,21 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     });
   }
 
+  /**
+   * Mark an outbox entry transmitted ("İşlem kuyruğu (T14)" rule 3), only while it is still in
+   * the committed outbox: a delete or a resolution committed before this task is not undone.
+   * Resolves `false` when the entry is gone and nothing was written.
+   */
+  async markTransmitted(entry: OutboxEntry): Promise<boolean> {
+    let written = false;
+    await this.enqueueOp((tx) => {
+      if (this.outboxIndex.get(entry.clientMsgId) !== entry.conversationId) return;
+      tx.putOutbox(entry);
+      written = true;
+    });
+    return written;
+  }
+
   /** Persist operation-queue changes (sends and operations) in one write. */
   writeQueue(changes: {
     putOutbox?: readonly OutboxEntry[];

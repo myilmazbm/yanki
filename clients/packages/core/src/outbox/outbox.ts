@@ -239,8 +239,15 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
       const next: OutboxEntry = { ...entry, body };
       if (list === undefined) delete next.mentions;
       else next.mentions = list;
-      await this.options.engine.writeOutbox({ put: [next] });
-      if (this.entries.has(entry.clientMsgId)) this.entries.set(entry.clientMsgId, next);
+      // In memory before the write: a transmission that starts meanwhile sends (and marks) this
+      // body, and its mark is queued behind this write, so the store never keeps the old body.
+      this.entries.set(entry.clientMsgId, next);
+      try {
+        await this.options.engine.writeOutbox({ put: [next] });
+      } catch (error) {
+        if (this.entries.get(entry.clientMsgId) === next) this.entries.set(entry.clientMsgId, entry);
+        throw error;
+      }
       this.emitChanged();
       return;
     }
@@ -290,14 +297,23 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
    * already in flight may still be stored.
    */
   async discard(clientMsgId: string): Promise<void> {
-    if (!this.entries.has(clientMsgId)) return;
+    const entry = this.entries.get(clientMsgId);
+    if (entry === undefined) return;
     const dependent = this.options.engine
       .operations()
       .filter((op) => op.clientMsgId === clientMsgId);
-    await this.options.engine.writeQueue({
-      deleteOutbox: [clientMsgId],
-      deleteOperations: dependent,
-    });
+    // Out of memory before the write: a transmission not started yet never starts, and one whose
+    // mark is queued behind this delete finds the entry gone and writes nothing (`markTransmitted`).
+    this.entries.delete(clientMsgId);
+    try {
+      await this.options.engine.writeQueue({
+        deleteOutbox: [clientMsgId],
+        deleteOperations: dependent,
+      });
+    } catch (error) {
+      if (!this.entries.has(clientMsgId)) this.entries.set(clientMsgId, entry);
+      throw error;
+    }
     this.forget(clientMsgId);
     this.emitChanged();
   }
@@ -495,7 +511,9 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
       // In memory first: an edit made while the mark is being written is an operation already.
       this.entries.set(entry.clientMsgId, current);
       try {
-        await this.options.engine.writeOutbox({ put: [current] });
+        // Written only while the entry is still in the committed outbox: a delete queued
+        // before the mark must not be undone by it.
+        if (!(await this.options.engine.markTransmitted(current))) return null;
       } catch {
         this.delay(entry.clientMsgId, this.backoff(entry.clientMsgId));
         return null;
