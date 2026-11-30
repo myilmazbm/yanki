@@ -1,5 +1,4 @@
 using System.Data;
-using System.Diagnostics;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Yanki.Core.Conversations;
@@ -260,27 +259,21 @@ public sealed class SqlChatMessageWriter(
 
         Guid id = ids.Next();
         DateTime createdAt = SqlTime.UtcNow(timeProvider);
-        long started = Stopwatch.GetTimestamp();
-        long opened = 0;
 
+        // The stage timing (finding 3) rides on ChatSql's own stamps; the body stays the plain result read.
         return ChatSql.RunAsync(
             connections,
             AppendSql,
             command =>
             {
-                opened = AppendDiagnostics.ConnectionOpened(started);
                 AddKeyParameters(command, request);
                 MessageIdStorage.AddParameter(command, "@id", id);
                 command.Parameters.Add("@body", SqlDbType.NVarChar, MaxBodyLength).Value = request.Body;
                 command.Parameters.Add("@metadata", SqlDbType.NVarChar, -1).Value = (object?)request.Metadata ?? DBNull.Value;
                 SqlTime.AddTimestamp(command, "@created_at", createdAt);
             },
-            async (command, ct) =>
-            {
-                AppendResult result = await ReadResultAsync(command, request, id, createdAt, ct);
-                await _diagnostics.BatchFinishedAsync(command.Connection, started, opened, ct);
-                return result;
-            },
+            (command, ct) => ReadResultAsync(command, request, id, createdAt, ct),
+            _diagnostics,
             cancellationToken);
     }
 

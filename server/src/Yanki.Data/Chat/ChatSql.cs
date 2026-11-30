@@ -40,15 +40,31 @@ internal static class ChatSql
     /// <summary>
     /// Opens a connection, builds the command, and runs <paramref name="body"/> with the failure translation.
     /// </summary>
+    public static Task<T> RunAsync<T>(
+        SqlConnectionSource connections,
+        string sql,
+        Action<SqlCommand> parameters,
+        Func<SqlCommand, CancellationToken, Task<T>> body,
+        CancellationToken cancellationToken) =>
+        RunAsync(connections, sql, parameters, body, null, cancellationToken);
+
+    /// <summary>
+    /// <see cref="RunAsync{T}(SqlConnectionSource, string, Action{SqlCommand}, Func{SqlCommand, CancellationToken, Task{T}}, CancellationToken)"/>
+    /// with the append's stage timing (<paramref name="diagnostics"/>, finding 3 of docs/m2-measurements.md). The timing
+    /// uses the stamps this method takes anyway; for a slow append whose log line is let through, the session's waits are
+    /// read on the same connection after the result is returned (the connection then goes back to the pool).
+    /// </summary>
     public static async Task<T> RunAsync<T>(
         SqlConnectionSource connections,
         string sql,
         Action<SqlCommand> parameters,
         Func<SqlCommand, CancellationToken, Task<T>> body,
+        AppendDiagnostics? diagnostics,
         CancellationToken cancellationToken)
     {
         DataFailureStage stage = DataFailureStage.Connection;
-        long started = Stopwatch.GetTimestamp();
+        long begun = Stopwatch.GetTimestamp();
+        long started = begun;
         try
         {
             SqlConnection connection;
@@ -67,11 +83,31 @@ internal static class ChatSql
 
             stage = DataFailureStage.Statement;
             started = Stopwatch.GetTimestamp();
-            await using (connection)
+            if (diagnostics is not null)
             {
-                await using SqlCommand command = connections.NewCommand(sql, connection);
-                parameters(command);
-                return await body(command, cancellationToken);
+                AppendDiagnostics.ConnectionOpened(begun, started);
+            }
+
+            bool handedOff = false;
+            try
+            {
+                T result;
+                await using (SqlCommand command = connections.NewCommand(sql, connection))
+                {
+                    parameters(command);
+                    result = await body(command, cancellationToken);
+                }
+
+                // A slow append's wait read takes the connection over and returns it to the pool when done.
+                handedOff = diagnostics is not null && diagnostics.BatchFinished(connection, begun, started);
+                return result;
+            }
+            finally
+            {
+                if (!handedOff)
+                {
+                    await connection.DisposeAsync();
+                }
             }
         }
         catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)

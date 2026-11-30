@@ -18,15 +18,22 @@ namespace Yanki.Data.Chat;
 /// which needs no permission and which SQL resets when a pooled connection is reused, so it holds this batch's waits).
 /// </summary>
 /// <remarks>
-/// Cost on the hot path: two timestamps and two histogram records per append (no allocation; nothing is recorded
-/// without a listener). The wait read is one extra round trip on the same connection, made only for an append that is
-/// already slow and only when its log line is let through (at most once per second per node); it delays that append's
-/// reply by the round trip. No user, conversation, message, SQL text or provider message is logged.
+/// Cost on the hot path: one timestamp beyond those <see cref="ChatSql"/> takes anyway and two histogram records per
+/// append (no allocation; nothing is recorded without a listener). The wait read is one extra round trip on the same
+/// connection, made only for an append that is already slow and only when its log line is let through (at most once per
+/// second per node). It runs after the append's result has been returned, so the reply never waits for it; the connection
+/// goes back to the pool when it is done. No user, conversation, message, SQL text or provider message is logged.
 /// </remarks>
 internal sealed partial class AppendDiagnostics
 {
-    /// <summary>An append at or above this many milliseconds, connection and batch, is logged (event 1092).</summary>
-    public const double SlowThresholdMs = 100;
+    /// <summary>
+    /// An append at or above this many milliseconds, connection and batch, is logged (event 1092). It is the stall
+    /// definition of finding 3 (a node send of 150 ms or more), above the node's own GC pauses (73-102 ms).
+    /// </summary>
+    public const double SlowThresholdMs = 150;
+
+    /// <summary>The wait read's own limit: it holds a pooled connection, never a reply.</summary>
+    private const int WaitReadTimeoutSeconds = 1;
 
     private const string SessionWaitsSql = """
         SELECT TOP (4) wait_type, waiting_tasks_count, wait_time_ms, max_wait_time_ms
@@ -59,37 +66,31 @@ internal sealed partial class AppendDiagnostics
         _gate = new LogRateGate(TimeSpan.FromSeconds(1), timeProvider);
     }
 
-    /// <summary>The connection is open: records its wait, returns the start of the batch.</summary>
-    public static long ConnectionOpened(long started)
-    {
-        long opened = Stopwatch.GetTimestamp();
+    /// <summary>The connection is open (<paramref name="opened"/>): records the wait since <paramref name="started"/>.</summary>
+    public static void ConnectionOpened(long started, long opened) =>
         ConnectionWait.Record(Stopwatch.GetElapsedTime(started, opened).TotalMilliseconds, AppendTag);
-        return opened;
-    }
 
     /// <summary>
-    /// The batch returned on <paramref name="connection"/> (still open, no reader active): records its duration and, for
-    /// a slow append whose line the gate lets through, reads the session's waits and writes the line.
+    /// The batch returned on <paramref name="connection"/> (still open, no reader active): records its duration. For a
+    /// slow append whose line the gate lets through it starts the wait read, which takes the connection over and
+    /// disposes it, and returns true; otherwise the caller keeps the connection and false is returned.
     /// </summary>
-    public Task BatchFinishedAsync(SqlConnection connection, long started, long opened, CancellationToken cancellationToken)
+    public bool BatchFinished(SqlConnection connection, long started, long opened)
     {
         long finished = Stopwatch.GetTimestamp();
         double statementMs = Stopwatch.GetElapsedTime(opened, finished).TotalMilliseconds;
         StatementDuration.Record(statementMs, AppendTag);
 
-        return Stopwatch.GetElapsedTime(started, finished).TotalMilliseconds < SlowThresholdMs || _logger is null || !_logger.IsEnabled(LogLevel.Warning)
-            ? Task.CompletedTask
-            : SlowAsync(_logger, connection, started, opened, finished, statementMs, cancellationToken);
-    }
+        if (Stopwatch.GetElapsedTime(started, finished).TotalMilliseconds < SlowThresholdMs || _logger is not { } logger || !logger.IsEnabled(LogLevel.Warning))
+        {
+            return false;
+        }
 
-    private async Task SlowAsync(ILogger logger, SqlConnection connection, long started, long opened, long finished, double statementMs, CancellationToken cancellationToken)
-    {
         long totalTicks = finished - started;
-        double totalMs = Stopwatch.GetElapsedTime(started, finished).TotalMilliseconds;
         DateTimeOffset startedUtc = _time.GetUtcNow() - Stopwatch.GetElapsedTime(started);
         if (!_gate.TryEnter(out long suppressed))
         {
-            // Slow path only (an append of 100 ms or more): the slowest one not written, for the next line.
+            // Slow path only: the slowest one not written, for the next line.
             lock (_slowestLock)
             {
                 if (totalTicks > _slowestSuppressedTicks)
@@ -99,7 +100,7 @@ internal sealed partial class AppendDiagnostics
                 }
             }
 
-            return;
+            return false;
         }
 
         double slowestSuppressedMs;
@@ -111,42 +112,50 @@ internal sealed partial class AppendDiagnostics
             _slowestSuppressedTicks = 0;
         }
 
-        string waits;
-        try
-        {
-            waits = await ReadSessionWaitsAsync(connection, cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            waits = "not read (cancelled)";
-        }
-        catch (Exception ex) when (ex is SqlException or InvalidOperationException)
-        {
-            waits = ex is SqlException sql
-                ? string.Create(CultureInfo.InvariantCulture, $"not read (SQL error {sql.Number})")
-                : "not read";
-        }
-
-        SlowAppend(
-            logger,
-            totalMs,
+        var line = new SlowLine(
+            Stopwatch.GetElapsedTime(started, finished).TotalMilliseconds,
             Stopwatch.GetElapsedTime(started, opened).TotalMilliseconds,
             statementMs,
             Utc(startedUtc),
-            waits,
             suppressed,
             slowestSuppressedMs,
             suppressed > 0 ? Utc(slowestStartedUtc) : "-");
+
+        // Detached from the reply: at most one per second per node, bounded by the read's own command timeout, and it
+        // never throws (WriteSlowAsync catches what the read can raise and always disposes the connection).
+        _ = Task.Run(() => WriteSlowAsync(logger, connection, line), CancellationToken.None);
+        return true;
+    }
+
+    private static async Task WriteSlowAsync(ILogger logger, SqlConnection connection, SlowLine line)
+    {
+        string waits;
+        await using (connection)
+        {
+            try
+            {
+                waits = await ReadSessionWaitsAsync(connection);
+            }
+            catch (Exception ex) when (ex is SqlException or InvalidOperationException or OperationCanceledException)
+            {
+                waits = ex is SqlException sql
+                    ? string.Create(CultureInfo.InvariantCulture, $"not read (SQL error {sql.Number})")
+                    : "not read";
+            }
+        }
+
+        SlowAppend(logger, line.TotalMs, line.ConnectionMs, line.BatchMs, line.StartedUtc, waits, line.Suppressed, line.SlowestSuppressedMs, line.SlowestStartedUtc);
     }
 
     private static string Utc(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
 
-    private static async Task<string> ReadSessionWaitsAsync(SqlConnection connection, CancellationToken cancellationToken)
+    private static async Task<string> ReadSessionWaitsAsync(SqlConnection connection)
     {
-        await using var command = new SqlCommand(SessionWaitsSql, connection) { CommandTimeout = 2 };
-        await using SqlDataReader reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken);
+        // No caller token: the reply this read belongs to has already been sent; the command timeout bounds it.
+        await using var command = new SqlCommand(SessionWaitsSql, connection) { CommandTimeout = WaitReadTimeoutSeconds };
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, CancellationToken.None);
         var text = new StringBuilder();
-        while (await reader.ReadAsync(cancellationToken))
+        while (await reader.ReadAsync(CancellationToken.None))
         {
             if (text.Length > 0)
             {
@@ -159,6 +168,9 @@ internal sealed partial class AppendDiagnostics
 
         return text.Length == 0 ? "none" : text.ToString();
     }
+
+    private readonly record struct SlowLine(
+        double TotalMs, double ConnectionMs, double BatchMs, string StartedUtc, long Suppressed, double SlowestSuppressedMs, string SlowestStartedUtc);
 
     [LoggerMessage(EventId = 1092, Level = LogLevel.Warning,
         Message = "Slow message append: {TotalMs:0.0} ms (connection {ConnectionMs:0.0} ms, batch {BatchMs:0.0} ms), started {StartedUtc}; SQL session waits: {Waits}; {Suppressed} more slow appends since the last line, the slowest {SlowestSuppressedMs:0.0} ms started {SlowestStartedUtc}.")]
