@@ -34,6 +34,10 @@ internal sealed class ConversationConfiguration : IEntityTypeConfiguration<Conve
             .HasForeignKey(x => x.TeamId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        // M3 columns (visibility, last_everyone_mention_seq, member_count; T4, T6, P9) are nullable with no default and
+        // no constraint, so adding them rewrites no row and validates nothing (T16). Existing rows keep NULL: a channel
+        // visibility is written at channel creation, the member count by the first write that needs it.
+
         builder.ToTable(t =>
         {
             t.HasCheckConstraint("ck_conversations_last_seq", "[last_seq] >= 0");

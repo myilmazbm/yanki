@@ -73,6 +73,85 @@ public sealed class ClusterNode
 }
 
 /// <summary>
+/// State of one search node's index (M3, T9), written by that node; the admin panel and <c>yanki search status</c>
+/// read it. One row per node that ever ran the search role. Table <c>search_nodes</c>.
+/// </summary>
+public sealed class SearchNode
+{
+    /// <summary>Clustered primary key: <c>INodeInfo.NodeId</c>, as in <see cref="ClusterNode.NodeId"/>.</summary>
+    public string NodeId { get; set; } = string.Empty;
+
+    /// <summary>The node serves queries: its index is built and its cursors are inside the retention period.</summary>
+    public bool Ready { get; set; }
+
+    /// <summary>Documents in the index that serves queries.</summary>
+    public long DocumentCount { get; set; }
+
+    /// <summary>Last message id the new-message feed applied (message id representation); null before the first.</summary>
+    public Guid? MessageCursor { get; set; }
+
+    /// <summary>Last <see cref="MessageChange.Id"/> the change feed applied; null before the first.</summary>
+    public long? ChangeCursor { get; set; }
+
+    /// <summary>Latest measured lag from a message's commit to its being searchable, in milliseconds.</summary>
+    public int? FeedLagMs { get; set; }
+
+    /// <summary>Size of the serving index on disk.</summary>
+    public long? IndexBytes { get; set; }
+
+    public DateTime? RebuildStartedAt { get; set; }
+
+    /// <summary>When the last rebuild swapped in; null while none completed.</summary>
+    public DateTime? RebuildCompletedAt { get; set; }
+
+    /// <summary>Documents the last completed rebuild wrote.</summary>
+    public long? RebuildDocumentCount { get; set; }
+
+    /// <summary>SQL Server's clock at the last write of this row.</summary>
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// The loss audit of one client on one day (M3, T12): one row per (UTC day, session) that the server saw that day,
+/// with what the client reported. The pilot's evidence (exit criterion 8) is that every row of a day completed at
+/// least one audit with no mismatch. Mismatches themselves arrive as client error reports. Table <c>loss_audits</c>.
+/// </summary>
+public sealed class LossAudit
+{
+    /// <summary>First half of the clustered primary key: the UTC day.</summary>
+    public DateOnly Day { get; set; }
+
+    /// <summary>Second half of the clustered primary key: the client's session (a web client has no device row).</summary>
+    public Guid SessionId { get; set; }
+
+    public Guid UserId { get; set; }
+
+    public DevicePlatform Platform { get; set; }
+
+    public string? AppVersion { get; set; }
+
+    /// <summary>When the server first saw the session that day.</summary>
+    public DateTime FirstSeenAt { get; set; }
+
+    /// <summary>Summary requests served that day; the per-user daily budget sums these over the user's rows.</summary>
+    public int Requests { get; set; }
+
+    /// <summary>Audits the client reported complete that day.</summary>
+    public int AuditsCompleted { get; set; }
+
+    public DateTime? LastCompletedAt { get; set; }
+
+    /// <summary>Conversations the completed audits compared.</summary>
+    public int ConversationsChecked { get; set; }
+
+    /// <summary>Conversations whose local digest differed from the server's.</summary>
+    public int Mismatches { get; set; }
+
+    /// <summary>Operations the client holds in a permanent error state.</summary>
+    public int FailedOperations { get; set; }
+}
+
+/// <summary>
 /// One-minute rollup of one counter or histogram on one node. Table <c>metrics_1m</c>.
 /// </summary>
 public sealed class Metric1m

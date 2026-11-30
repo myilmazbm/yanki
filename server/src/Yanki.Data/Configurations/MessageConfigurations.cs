@@ -46,6 +46,21 @@ internal sealed class MessageConfiguration : IEntityTypeConfiguration<Message>
             "[metadata] IS NULL OR ISJSON([metadata]) = 1"));
         builder.ToTable(t => t.HasCheckConstraint("ck_messages_rev", "[rev] IS NULL OR [rev] > 0"));
 
+        // M3 columns (T16): nullable, no default, no constraint and no index, so adding them is a metadata-only change
+        // on a table of any size and the ordinary insert writes nothing more. Their bounds are the column types.
+        //
+        // Mentions (T4): flag byte + at most 20 user ids of 16 bytes (docs/data-model.md "Mention listesi").
+        builder.Property(x => x.Mentions).HasColumnType("varbinary(321)").HasMaxLength(321);
+
+        // Reaction summary (T3, P7): JSON in UTF-8, so a worst-case summary (20 emoji of the longest standard sequence,
+        // 20 user ids) is 1,801 bytes and the column type itself caps it under 2 KB (docs/data-model.md
+        // "Reaksiyon özeti"). Binary collation: emoji compare by code point.
+        builder.Property(x => x.ReactionSummary)
+            .HasColumnType("varchar(2000)")
+            .HasMaxLength(2000)
+            .IsUnicode(false)
+            .UseCollation(Collations.Utf8Binary);
+
         // No foreign keys on purpose: conversation_id is already proven by the UPDATE that allocates
         // the sequence, and retention purges messages in batches along the clustered key, where an
         // inbound FK would turn each DELETE into a constraint check. See docs/data-model.md.
@@ -71,8 +86,36 @@ internal sealed class ReactionConfiguration : IEntityTypeConfiguration<Reaction>
         builder.HasKey(x => new { x.MessageId, x.UserId, x.Emoji }).IsClustered();
         builder.Property(x => x.MessageId).ValueGeneratedNever().IsMessageId();
         builder.Property(x => x.UserId).ValueGeneratedNever();
-        builder.Property(x => x.Emoji).HasMaxLength(32).IsRequired();
+        // Binary collation (M3): under the database default (SQL_Latin1_General_CP1_CI_AS) different emoji, and an emoji
+        // and its skin tone variant, compare equal, so the key would reject a user's second, different reaction.
+        builder.Property(x => x.Emoji).HasMaxLength(32).IsRequired().UseCollation(Collations.Binary);
     }
+}
+
+internal sealed class MessageChangeConfiguration : IEntityTypeConfiguration<MessageChange>
+{
+    public void Configure(EntityTypeBuilder<MessageChange> builder)
+    {
+        builder.ToTable("message_changes");
+
+        // Identity, clustered: rows append at the end and retention deletes from the start. No other index; the
+        // search feed reads a range of the key and the sweeper deletes the oldest rows (T9, docs/data-model.md).
+        builder.HasKey(x => x.Id).IsClustered();
+        builder.Property(x => x.Id).UseIdentityColumn();
+        builder.Property(x => x.MessageId).IsMessageId();
+
+        // No foreign keys, like every message scoped table: retention purges messages along the clustered key.
+    }
+}
+
+/// <summary>Collations the schema names explicitly.</summary>
+internal static class Collations
+{
+    /// <summary>Code point comparison for <c>nvarchar</c> (emoji, ids as text).</summary>
+    public const string Binary = "Latin1_General_100_BIN2";
+
+    /// <summary>Code point comparison with UTF-8 storage for <c>varchar</c> (SQL Server 2019 and later).</summary>
+    public const string Utf8Binary = "Latin1_General_100_BIN2_UTF8";
 }
 
 internal sealed class AttachmentConfiguration : IEntityTypeConfiguration<Attachment>

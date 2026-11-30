@@ -55,7 +55,58 @@ public sealed class Message
     /// <summary>Soft delete marker. The row stays so <c>seq</c> stays gapless.</summary>
     public DateTime? DeletedAt { get; set; }
 
+    /// <summary>
+    /// Who deleted the message (M3, K5): the sender, or a moderator when it differs from <see cref="SenderId"/>
+    /// ("removed by a moderator"). Null while the message is not deleted, and on rows deleted before M3.
+    /// </summary>
+    public Guid? DeletedBy { get; set; }
+
+    /// <summary>
+    /// The mention list (M3, T4), as the sender wrote it; null when the message mentions nobody. Stored form
+    /// (<c>varbinary(321)</c>, docs/data-model.md "Mention listesi"): one flag byte (bit 0 = everyone, other bits
+    /// zero), then at most 20 user ids of 16 bytes each in SQL Server's <c>uniqueidentifier</c> byte layout
+    /// (<see cref="Guid.ToByteArray()"/>), so T-SQL reads one with <c>CAST(SUBSTRING(...) AS uniqueidentifier)</c>.
+    /// </summary>
+    public byte[]? Mentions { get; set; }
+
+    /// <summary>
+    /// The bounded reaction summary (M3, T3, P7); null when the message has no reaction or is deleted. Stored form
+    /// (<c>varchar(2000)</c>, UTF-8, docs/data-model.md "Reaksiyon özeti"): a JSON array of
+    /// <c>[emoji, count, userId...]</c> entries, at most 20 entries and 20 user ids in all.
+    /// </summary>
+    public string? ReactionSummary { get; set; }
+
     public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>
+/// One edit or deletion of a message (M3, T9), written in the transaction of the change; append only. The search
+/// nodes follow it to update their indexes; rows are swept after the retention period. Table
+/// <c>message_changes</c>.
+/// </summary>
+public sealed class MessageChange
+{
+    /// <summary>
+    /// Clustered primary key, an identity: increasing in insert order, which is not commit order (a reader that must
+    /// not skip a row still in flight reads with <c>READCOMMITTEDLOCK</c> or keeps a margin; docs/data-model.md).
+    /// </summary>
+    public long Id { get; set; }
+
+    public Guid ConversationId { get; set; }
+
+    /// <summary>The changed message's <see cref="Message.Seq"/>.</summary>
+    public long Seq { get; set; }
+
+    /// <summary>The changed message's <see cref="Message.Id"/>, in the message id representation.</summary>
+    public Guid MessageId { get; set; }
+
+    /// <summary>The rev the change took (<see cref="Message.Rev"/> after it).</summary>
+    public long Rev { get; set; }
+
+    public MessageChangeKind Kind { get; set; }
+
+    /// <summary>SQL Server's clock at the change (<c>SYSUTCDATETIME()</c>); drives retention.</summary>
+    public DateTime ChangedAt { get; set; }
 }
 
 /// <summary>
@@ -87,7 +138,10 @@ public sealed class Reaction
 
     public Guid UserId { get; set; }
 
-    /// <summary>Unicode emoji, or a shortcode for custom emoji.</summary>
+    /// <summary>
+    /// A fully qualified standard Unicode emoji (K8, P11). Compared with a binary collation: SQL Server's default
+    /// collation treats different emoji (and skin tone variants) as equal.
+    /// </summary>
     public string Emoji { get; set; } = string.Empty;
 
     public DateTime CreatedAt { get; set; }

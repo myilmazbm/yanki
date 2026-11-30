@@ -50,6 +50,25 @@ public sealed class Conversation
 
     public bool Archived { get; set; }
 
+    /// <summary>
+    /// Who can see and join a channel (M3, T6, K4): open channels are listed to the team's members and joined at
+    /// will, private ones by invitation. Null for DMs and groups.
+    /// </summary>
+    public ChannelVisibility? Visibility { get; set; }
+
+    /// <summary>
+    /// <c>seq</c> of the latest message that mentioned everyone (M3, T4, K6); null while there was none. Written by
+    /// the send's own <c>UPDATE</c> of this row; clients compare it with their read cursor.
+    /// </summary>
+    public long? LastEveryoneMentionSeq { get; set; }
+
+    /// <summary>
+    /// Number of members (M3, T4, P9), kept by the statements that increment <see cref="MembersRev"/>. Null means
+    /// "not counted yet": rows from before M3 are not backfilled; the first write that needs it counts once under the
+    /// conversation lock and stores it.
+    /// </summary>
+    public int? MemberCount { get; set; }
+
     public Guid? CreatedBy { get; set; }
 
     /// <summary>
