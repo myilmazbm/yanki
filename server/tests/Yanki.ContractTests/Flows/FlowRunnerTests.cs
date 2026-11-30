@@ -17,7 +17,7 @@ public sealed class FlowRunnerTests
         get
         {
             TheoryData<string> data = [];
-            foreach (FlowFixture flow in FlowFixtureParser.LoadAll(FixturesRoot).Where(f => f.Format == 1))
+            foreach (FlowFixture flow in FlowFixtureParser.LoadEach(FixturesRoot).Select(l => l.Flow).OfType<FlowFixture>().Where(f => f.Format == 1))
             {
                 data.Add(flow.Name);
             }
@@ -75,8 +75,49 @@ public sealed class FlowRunnerTests
         Assert.Equal("q", unordered["x"]);
     }
 
-    private static FlowFixture Load(string name) =>
-        FlowFixtureParser.LoadAll(FixturesRoot).Single(f => f.Name == name);
+    [Fact]
+    public void TheMatcherFillsProducersInKeys()
+    {
+        var world = new FlowWorld();
+        Guid message = Guid.CreateVersion7();
+        Guid team = Guid.CreateVersion7();
+        world.Messages[("c1", 1)] = message;
+        world.Teams["t1"] = team;
+        var bindings = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        JsonElement expected = FlowMatcher.Resolve(Json("""{"myReactions":{"{{msg:c1:1}}":["👍"]},"teamId":"{{team:t1}}"}"""), world, bindings);
+
+        Assert.True(FlowMatcher.TryMatch(expected, Json($$"""{"myReactions":{"{{message:D}}":["👍"]},"teamId":"{{team:D}}"}"""), bindings, out string failure), failure);
+        Assert.False(FlowMatcher.TryMatch(expected, Json($$"""{"myReactions":{"{{Guid.CreateVersion7():D}}":["👍"]},"teamId":"{{team:D}}"}"""), bindings, out _));
+    }
+
+    [Fact]
+    public void TheMatcherHonoursExact()
+    {
+        var bindings = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        // {{exact}} alone: the empty object (a null-valued key counts as absent).
+        Assert.True(FlowMatcher.TryMatch(Json("""{"m":{"{{exact}}":true}}"""), Json("""{"m":{}}"""), bindings, out _));
+        Assert.True(FlowMatcher.TryMatch(Json("""{"m":{"{{exact}}":true}}"""), Json("""{"m":{"x":null}}"""), bindings, out _));
+        Assert.False(FlowMatcher.TryMatch(Json("""{"m":{"{{exact}}":true}}"""), Json("""{"m":{"x":1}}"""), bindings, out string failure));
+        Assert.Contains("unexpected key \"x\"", failure, StringComparison.Ordinal);
+
+        // With keys: exactly those keys, each still matched by the usual rules; the marker itself is not compared.
+        JsonElement expected = Json("""{"{{exact}}":true,"seq":"2","id":"…","rev":"{{absent}}"}""");
+        Assert.True(FlowMatcher.TryMatch(expected, Json("""{"seq":2,"id":"a"}"""), bindings, out failure), failure);
+        Assert.False(FlowMatcher.TryMatch(expected, Json("""{"seq":2,"id":"a","body":"b"}"""), bindings, out _));
+        Assert.False(FlowMatcher.TryMatch(expected, Json("""{"seq":3,"id":"a"}"""), bindings, out _));
+
+        // Only the object that carries the marker is exact; its parent and children stay subsets.
+        Assert.True(FlowMatcher.TryMatch(
+            Json("""{"t":{"{{exact}}":true,"a":{"b":1}}}"""),
+            Json("""{"other":0,"t":{"a":{"b":1,"c":2}}}"""),
+            bindings,
+            out failure),
+            failure);
+    }
+
+    private static FlowFixture Load(string name) => FlowFixtureParser.Load(FixturesRoot, name);
 
     private static JsonElement Json(string text)
     {

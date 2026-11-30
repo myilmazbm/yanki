@@ -27,6 +27,16 @@ internal sealed class SqlFlowSeeder : IFlowSeeder
     {
         ArgumentNullException.ThrowIfNull(fixture);
         ArgumentNullException.ThrowIfNull(services);
+
+        // The seed fields of "M3 ekleri" (teams, threads, mentions, reactions, edits, channel settings, user details)
+        // need the M3 schema; m3-integration seeds them.
+        if (fixture.Seed.Teams.Count > 0
+            || fixture.Seed.UserDetails.Any(u => !u.HasDefaults)
+            || fixture.Seed.Conversations.Any(c => c.UsesM3Fields))
+        {
+            throw new NotSupportedException($"{fixture.Name}: the seed uses fields of \"M3 ekleri\"; seeding them waits for m3-integration.");
+        }
+
         var world = new FlowWorld();
         UuidV7 ids = services.GetRequiredService<UuidV7>();
         DateTime now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;

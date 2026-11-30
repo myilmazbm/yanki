@@ -20,7 +20,9 @@ public sealed class FlowFixtureParserTests
     [Fact]
     public void EveryFlowParses()
     {
-        IReadOnlyList<FlowFixture> flows = FlowFixtureParser.LoadAll(FixturesRoot);
+        IReadOnlyList<FlowLoad> loads = FlowFixtureParser.LoadEach(FixturesRoot);
+        Assert.True(loads.All(l => l.Error is null), string.Join(Environment.NewLine, loads.Where(l => l.Error is not null).Select(l => l.Error!.Message)));
+        List<FlowFixture> flows = [.. loads.Select(l => l.Flow!)];
 
         Assert.Equal(V1Names, flows.Where(f => f.Format == 1).Select(f => f.Name));
         Assert.Contains(flows, f => f.Format == 2);
@@ -30,7 +32,7 @@ public sealed class FlowFixtureParserTests
     [Fact]
     public void V1FixturesBecomeSingleActorFlows()
     {
-        Dictionary<string, FlowFixture> flows = FlowFixtureParser.LoadAll(FixturesRoot)
+        Dictionary<string, FlowFixture> flows = Parsed()
             .Where(f => f.Format == 1)
             .ToDictionary(f => f.Name, StringComparer.Ordinal);
 
@@ -48,11 +50,63 @@ public sealed class FlowFixtureParserTests
     [Fact]
     public void ChatFlowsNameOnlyDeclaredActorsAndSeededState()
     {
-        foreach (FlowFixture flow in FlowFixtureParser.LoadAll(FixturesRoot).Where(f => f.Format == 2))
+        foreach (FlowFixture flow in Parsed().Where(f => f.Format == 2))
         {
             Assert.All(flow.Steps, s => Assert.True(s.Actor is null || flow.Actors.ContainsKey(s.Actor), $"{flow.Name}: {s.Actor}"));
             Assert.All(flow.Actors.Values, u => Assert.Contains(u!, flow.Seed.Users));
         }
+    }
+
+    [Fact]
+    public void M3VocabularyParses()
+    {
+        Dictionary<string, FlowFixture> flows = Parsed()
+            .Where(f => f.Format == 2)
+            .ToDictionary(f => f.Name, StringComparer.Ordinal);
+
+        // Root: featureLevel and serverReplay; M2 flows keep level 2 and server replay.
+        Assert.Equal(FlowFixture.M2FeatureLevel, flows["send_ack_fanout"].FeatureLevel);
+        Assert.True(flows["send_ack_fanout"].ServerReplay);
+        Assert.Equal(3, flows["teams_lifecycle"].FeatureLevel);
+        Assert.False(flows["m3_old_node_holds_ops"].ServerReplay);
+        Assert.All(flows.Values.Where(f => !f.ServerReplay), f => Assert.Equal(3, f.FeatureLevel));
+
+        // Teams: one owner at least, the General channel with the team's members, a private channel inside the team.
+        FlowSeed privateMembers = flows["channel_private_members"].Seed;
+        FlowSeedTeam team = Assert.Single(privateMembers.Teams);
+        Assert.Contains(team.Members, m => m is { User: "alice", Role: "owner" });
+        FlowSeedConversation general = privateMembers.Conversations.Single(c => c.General);
+        Assert.Equal(("channel", "t1", (string?)null), (general.Type, general.Team, general.Title));
+        Assert.Equal("private", privateMembers.Conversations.Single(c => c.Name == "pc").Visibility);
+
+        // Users as objects: defaults, and an inactive user is no default actor.
+        FlowFixture directory = flows["users_directory"];
+        Assert.Contains(directory.Seed.UserDetails, u => u is { Name: "cagla", Upn: "cagla.sen@corp.example", Active: true });
+        Assert.Contains(directory.Seed.UserDetails, u => u is { Name: "bob", DisplayName: "Bora Kaya", Upn: "bob@corp.example" });
+        Assert.Contains("dave", directory.Seed.Users);
+        Assert.DoesNotContain("dave", directory.Actors.Keys);
+
+        // Replies, reactions, age.
+        FlowSeedConversation thread = flows["thread_page_http"].Seed.Conversations.Single();
+        Assert.Equal([null, 1L, null, 1L], thread.Messages.Select(m => m.Parent));
+        Assert.Equal(7, thread.MessageCount);
+        Assert.Equal(8, flows["reaction_my_reactions_http"].Seed.Conversations.Single().Reactions.Count);
+        Assert.Equal(3600, flows["edit_window"].Seed.Conversations.Single().Messages[0].AgeSeconds);
+        Assert.Equal(0.001, flows["reaction_budget"].Limits["userReactionPerSecond"]);
+
+        // Steps: queued c2s, client-only steps, the new server actions.
+        FlowFixture oldNode = flows["m3_old_node_holds_ops"];
+        Assert.Contains(oldNode.Steps, s => s is { Dir: "c2s", Queued: true });
+        Assert.Contains(oldNode.Steps, s => s is { Dir: "client-action", ClientOnly: true });
+        Assert.Contains(oldNode.Steps, s => s is { Dir: "client-expect", ClientOnly: true });
+        Assert.Contains(flows["search_wire"].Steps, s => s is { Dir: "server-action", Action: "index-sync" });
+        Assert.Contains(flows["m2_unavailable_retry"].Steps, s => s is { Action: "unavailable-next", Actor: "alice" });
+        Assert.Contains(flows["internal_sequencer_gap_fill"].Steps, s => s is { Action: "lose-next-live", Actor: "bob" });
+
+        // Placeholders: a producer in an expectation key, {{exact}}, {{team:x}}.
+        Assert.Contains(flows["thread_reply_send"].Steps, s => s.Raw.GetRawText().Contains("\"{{exact}}\"", StringComparison.Ordinal));
+        Assert.Contains(flows["channel_private_members"].Steps, s => s.Raw.GetRawText().Contains("{{team:t1}}", StringComparison.Ordinal));
+        Assert.Contains(flows["reaction_my_reactions_http"].Steps, s => s.Raw.GetRawText().Contains("\"{{msg:c1:1}}\":", StringComparison.Ordinal));
     }
 
     public static TheoryData<string, string, string> BadFlows => new()
@@ -66,6 +120,24 @@ public sealed class FlowFixtureParserTests
         { "two s2c forms", """{"steps":[{"actor":"alice","dir":"s2c","json":{},"close":{"code":1000}}]}""", "exactly one" },
         { "unknown limit", """{"limits":{"nope":1},"steps":[{"actor":"alice","dir":"barrier"}]}""", "unknown limit" },
         { "actor action without actor", """{"steps":[{"dir":"server-action","action":"pause-replay"}]}""", "needs an \"actor\"" },
+        { "unavailable without actor", """{"steps":[{"dir":"server-action","action":"unavailable-next"}]}""", "needs an \"actor\"" },
+        { "bad feature level", """{"featureLevel":"3"}""", "\"featureLevel\" must be" },
+        { "team without owner", """{"seed":{"users":["alice","bob"],"teams":[{"name":"t","members":["alice","bob"]}],"conversations":[{"name":"g","type":"channel","team":"t","general":true,"members":["alice","bob"]}]}}""", "at least one owner" },
+        { "team without general", """{"seed":{"users":["alice","bob"],"teams":[{"name":"t","members":[{"user":"alice","role":"owner"}]}],"conversations":[]}}""", "exactly one General" },
+        { "general members differ", """{"seed":{"users":["alice","bob"],"teams":[{"name":"t","members":[{"user":"alice","role":"owner"},"bob"]}],"conversations":[{"name":"g","type":"channel","team":"t","general":true,"members":["alice"]}]}}""", "the team's members" },
+        { "general with title", """{"seed":{"users":["alice"],"teams":[{"name":"t","members":[{"user":"alice","role":"owner"}]}],"conversations":[{"name":"g","type":"channel","team":"t","general":true,"title":"x","members":["alice"]}]}}""", "no \"title\"" },
+        { "channel member outside team", """{"seed":{"users":["alice","bob"],"teams":[{"name":"t","members":[{"user":"alice","role":"owner"}]}],"conversations":[{"name":"g","type":"channel","team":"t","general":true,"members":["alice"]},{"name":"c","type":"channel","team":"t","members":["alice","bob"]}]}}""", "not a member of team" },
+        { "team on a group", """{"seed":{"users":["alice"],"conversations":[{"name":"c","type":"group","owner":"alice","team":"t","members":["alice"]}]}}""", "belong to a channel" },
+        { "inactive actor", """{"seed":{"users":["alice",{"name":"bob","active":false}]},"actors":{"b":{"user":"bob"}},"steps":[{"actor":"b","dir":"barrier"}]}""", "inactive user" },
+        { "reply to a reply", """{"seed":{"users":["alice"],"conversations":[{"name":"c1","type":"group","owner":"alice","members":["alice"],"messages":[{"sender":"alice","count":1},{"sender":"alice","count":1,"parent":1},{"sender":"alice","count":1,"parent":2}]}]}}""", "not an earlier seeded root" },
+        { "reaction on unseeded seq", """{"seed":{"users":["alice"],"conversations":[{"name":"c1","type":"group","owner":"alice","members":["alice"],"reactions":[{"seq":1,"user":"alice","emoji":"x"}]}]}}""", "unseeded seq" },
+        { "unknown team placeholder", """{"steps":[{"actor":"alice","dir":"c2s","json":{"x":"{{team:t9}}"}}]}""", "unknown team" },
+        { "exact outside expectation", """{"steps":[{"actor":"alice","dir":"c2s","json":{"{{exact}}":true}}]}""", "only appear in an expectation" },
+        { "exact as a value", """{"steps":[{"actor":"alice","dir":"s2c","json":{"x":"{{exact}}"}}]}""", "unknown placeholder" },
+        { "queued s2c", """{"steps":[{"actor":"alice","dir":"s2c","queued":true,"json":{}}]}""", "only a c2s step" },
+        { "client step of another actor", """{"clientActor":"alice","steps":[{"actor":"bob","dir":"client-expect","quiet":true}]}""", "must be the clientActor's" },
+        { "view with seq and clientMsgId", """{"clientActor":"alice","steps":[{"actor":"alice","dir":"client-expect","view":{"conversation":"c1","seq":1,"clientMsgId":"x","expect":{}}}]}""", "not both" },
+        { "view of unknown conversation", """{"clientActor":"alice","steps":[{"actor":"alice","dir":"client-expect","view":{"conversation":"zz","expect":{}}}]}""", "unknown conversation" },
     };
 
     [Theory]
@@ -78,6 +150,10 @@ public sealed class FlowFixtureParserTests
 
         Assert.Contains(error, exception.Message, StringComparison.Ordinal);
     }
+
+    /// <summary>The flows that parse (<see cref="EveryFlowParses"/> names the ones that do not).</summary>
+    private static IEnumerable<FlowFixture> Parsed() =>
+        FlowFixtureParser.LoadEach(FixturesRoot).Where(l => l.Flow is not null).Select(l => l.Flow!);
 
     /// <summary>A valid base flow with the overlay's top-level members replacing its own.</summary>
     private static string Compose(string overlay)

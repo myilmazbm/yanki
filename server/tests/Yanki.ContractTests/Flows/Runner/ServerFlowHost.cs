@@ -32,7 +32,7 @@ internal interface IFlowSeeder
 
 /// <summary>
 /// Builds the real composition root of <c>yanki.exe</c> (<c>Yanki.Server.Program</c>, every module, real
-/// SQL) for one flow: the flow's limits on the options, the replay pause points registered, the database
+/// SQL) for one flow: the flow's limits on the options, the replay pause points and the fault hooks (<see cref="FlowFaults"/>) registered, the database
 /// given by <see cref="ConnectionString"/> migrated on startup. This is the host the M2 flows run on
 /// (<see cref="M2FlowTests"/>): <c>FlowRunner.RunAsync(flow, new ServerFlowHostBuilder { … }.StartAsync, ct)</c>.
 /// </summary>
@@ -59,9 +59,15 @@ internal sealed class ServerFlowHostBuilder
     public async Task<IFlowHost> StartAsync(FlowFixture fixture)
     {
         ArgumentNullException.ThrowIfNull(fixture);
+        if (FlowLimits.Unsupported(fixture.Limits) is { } reason)
+        {
+            throw new NotSupportedException($"{fixture.Name}: {reason}");
+        }
+
         EnsureProcessEnvironment();
         var pauses = new FlowReplayPauses();
-        var factory = new FlowApplicationFactory(this, fixture, pauses);
+        var faults = new FlowFaults();
+        var factory = new FlowApplicationFactory(this, fixture, pauses, faults);
         try
         {
             // Builds and starts the host; the migration runs here.
@@ -73,7 +79,7 @@ internal sealed class ServerFlowHostBuilder
             throw;
         }
 
-        return new ServerFlowHost(factory, Seeder, pauses);
+        return new ServerFlowHost(factory, Seeder, pauses, faults);
     }
 
     private static void EnsureProcessEnvironment()
@@ -95,7 +101,7 @@ internal sealed class ServerFlowHostBuilder
         }
     }
 
-    private sealed class FlowApplicationFactory(ServerFlowHostBuilder owner, FlowFixture fixture, FlowReplayPauses pauses)
+    private sealed class FlowApplicationFactory(ServerFlowHostBuilder owner, FlowFixture fixture, FlowReplayPauses pauses, FlowFaults faults)
         : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -112,6 +118,7 @@ internal sealed class ServerFlowHostBuilder
                 services.PostConfigure<RealtimeOptions>(o => FlowLimits.Apply(fixture.Limits, o));
                 services.PostConfigure<ChatOptions>(o => FlowLimits.Apply(fixture.Limits, o));
                 services.AddSingleton<IReplayPausePoints>(pauses);
+                faults.Install(services);
                 owner.ConfigureServices?.Invoke(services);
             });
         }
@@ -124,14 +131,17 @@ internal sealed class ServerFlowHost : IFlowHost
     private readonly WebApplicationFactory<Program> _factory;
     private readonly IFlowSeeder _seeder;
 
-    internal ServerFlowHost(WebApplicationFactory<Program> factory, IFlowSeeder seeder, FlowReplayPauses pauses)
+    internal ServerFlowHost(WebApplicationFactory<Program> factory, IFlowSeeder seeder, FlowReplayPauses pauses, FlowFaults faults)
     {
         _factory = factory;
         _seeder = seeder;
         Pauses = pauses;
+        Faults = faults;
     }
 
     public FlowReplayPauses Pauses { get; }
+
+    public FlowFaults Faults { get; }
 
     public IServiceProvider Services => _factory.Services;
 
