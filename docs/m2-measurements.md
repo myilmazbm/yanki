@@ -670,7 +670,10 @@ Aşağıdaki koşullar, yalnız kararlı durum 10 dk.
 - **Prova 1** (`chaos20261130150446`, dalın `346a544` yapısı): sürücü, öldürmeler (3 sayılan, her birinde 5.000/5.000/5.000), yuvaya
   dönüşler (67,9–68,5 sn), kanaryalar, yolcular (geçti), kayıp denetimi (144,7M beklenen teslim; eksik, uyuşmazlık, hayalet, geç 0;
   denetim 15.030 / 15.030 istemci) ve karar taşındı; pencere dışı boşluk doldurma payı %0,0009, yeniden bağlanma en geç 4,29 sn, `/sync`
-  en geç 10,78 sn. Karar yine de **geçersiz**: tek neden "SQL connectivity not saved: SqlException". İki araç kusuru:
+  en geç 10,78 sn. Ürünün davranışı, yalnız logda görülen: öldürme 1'in aralığında (n1 öldürüldü 15:08:35,47, dalga n2'ye) n2'de
+  15:08:38,79–38,82'de 5 kuyruk taşması (olay 1100; her birinde bir bağlantının bir konuşması için 256, toplam 1.280 çerçeve atıldı
+  ve konuşma resync'i istendi). n2'nin o başlatması öldürme 3'te öldürüldü, dökümü yoktur; raporun `queueOverflows`'u bu yüzden 0
+  gösterir. Üreteç 391 kapsamlı resync aldı. Karar yine de **geçersiz**: tek neden "SQL connectivity not saved: SqlException". İki araç kusuru:
   (1) `sql-connectivity.txt` SQL'in hata günlüğünü `xp_readerrorlog` ile okuyordu; LocalDB bunu reddeder ("Failed to open loopback
   connection", "Error log location not found"; elle yeniden üretildi), dosya halka tamponu bölümünden sonra kesildi. Düzeltme
   (`6f56967`): hata günlüğü örneğin adlandırdığı dosyadan (`SERVERPROPERTY('ErrorLogFileName')`) okunur. (2) Kaydedilemeyen bu dosya
@@ -784,10 +787,28 @@ taşır.
 | chaos-2 | 173,3 ms (n2, öldürme 2'den sonraki başlatma; 10.021) | 0 | 78,5 ms | 65 → 188 (+123) / 36 → 78 (+42) / 30 → 152 (+122) | 0 ms; yok | 82,7 ms | 0 / 5 (`replay_buffer`, n2'nin öldürme 2'den sonraki başlatması); 0 |
 | chaos-3 | 150,5 ms (n2, öldürme 2'den sonraki başlatma; 10.026) | 0 | 68,8 ms | 67 → 102 (+35) / 0 → 2 (+2) / 34 → 137 (+103) | 0 ms; yok | 85,0 ms | 0 / 0; 0 |
 
-Düğümlerin GC'si sunucu GC'si; döküm başına toplam duraklama 1,97–6,02 sn, en uzunu 67,8–95,5 ms, 100 ms'yi aşan yok. chaos-2'nin 5
-`replay_buffer` resync'i n2'nin öldürme 2'den sonraki başlatmasının dökümündedir; döküm zaman taşımaz ve bu başlatma yuvaya dönüş 2'yi,
-kararlı durumu ve öldürme 3'ün dalgasını kapsar, bu yüzden bir aralığın içinde olduğu **gösterilmedi** (ikinci kümedeki gibi; logda
-satırı yoktur). Üreteç 365 / 344 / 0 kapsamlı resync aldı (tam resync 0). Dalgayı alan sürecin oynatma süresi (dökümler) en çok
+Tablonun döküm sütunları yalnız düzgün duran başlatmaları kapsar; her koşuda öldürülen üç başlatmanın dökümü yoktur. Bu başlatmalar
+için kuyruk taşması yalnız logdan (olay 1100; üç koşuda bütün başlatmalarda 0) görünür; `ResyncRequired`'ın öteki nedenleri
+(`replay_buffer`, `replay_budget`, `resume_limit` vb.) loga yazılmaz, onların resync'leri hiçbir dosyada görünmez. Sütundaki "0 / 0"
+bu yüzden "koşuda resync yok" demek değildir.
+
+Düğümlerin GC'si sunucu GC'si; döküm başına toplam duraklama 1,97–6,02 sn, en uzunu 67,8–95,5 ms, 100 ms'yi aşan yok.
+
+- **`ResyncRequired`, üretecin saydığı:** 365 / 344 / 0 konuşma kapsamlı resync (tam 0; kanaryalar 0; provalarda 391 ve 250).
+  Üreteç resync'in anını kaydetmez (raporda yalnız sayı, olay dosyasında yok). chaos-1'de bütün dökümler 0 gösterir, yani 365'in
+  hepsi öldürülen başlatmalardandır (n1'in ilk iki başlatması, n2'nin ilk başlatması) ve nedenleri bilinmez. chaos-2'de dökümlerde
+  5 `replay_buffer` resync'i vardır (n2'nin öldürme 2'den sonraki başlatması; bu başlatma yuvaya dönüş 2'yi, kararlı durumu ve
+  öldürme 3'ün dalgasını kapsar, döküm zaman taşımaz); en az 339'u öldürülen başlatmalardandır. Bu resync'lerin öldürme ya da yuvaya
+  dönüş aralığının içinde olduğu **gösterilmedi**. Dolaylı kanıt: resync alan istemci `/sync` yapar ve geride kalan konuşmayı HTTP
+  ile doldurur; aralıklar dışında HTTP doldurma ve yakalama her koşuda 0, kurtarma `/sync` hatası 0. Bu, aralık dışında eksik
+  bırakan bir resync olmadığını gösterir, resync'in kendisinin aralık dışında olmadığını göstermez. Kararda yargılanmadı (araç
+  kaosta `ResyncRequired`'ı yargılamaz); lidere açıktır ("Lidere açık noktalar", aşağıda).
+- **Mesh çerçevesi atılması:** `meshFramesDropped` 0 / 1 / 0: chaos-2'de n2'nin öldürme 2'den sonraki başlatmasında 1 (tür
+  `message_appended`; peer kuyruğunun geri basıncıyla atılan çerçeve). Döküm zaman taşımadığı için zamana yerleştirilmedi. İkinci
+  kümenin üç koşusunda ve provasında 0'dı. Aynı başlatmanın dökümü 5 boşluk doldurma ve 5 `replay_buffer` resync'i de gösterir;
+  aralarında bağ olup olmadığı gösterilmedi.
+
+Dalgayı alan sürecin oynatma süresi (dökümler) en çok
 1.033 / 1.255 / 905 ms (n2, öldürme 2'den sonraki başlatma), `Hello` sınırında bekleme en çok 560 / 637 / 473 ms.
 
 ### Karar
@@ -795,7 +816,10 @@ satırı yoktur). Üreteç 365 / 344 / 0 kapsamlı resync aldı (tam resync 0). 
 Önce ölçümün kendi koşulları (sayılan öldürme, yerleşim, port tükenmesi, üretecin aralık dışı duruşu, hız, kırpılma, yolcular) yargılandı:
 üç koşuda da sağlandı. Ürün koşulları (pencere dışı canlılık, aralık dışı `RATE_LIMITED` ve HTTP 429, geri çevrilen ya da yanıtsız
 `Hello` ve ilk `/sync`, büyüklüğü olmayan sayımlar) her koşuda sağlandı. Küme üç denemede kapandı: 3 geçerli, 0 başarısız, 0 geçersiz;
-kayıp denetimi üç koşuda da bütün istemcileri kapsar.
+kayıp denetimi üç koşuda da bütün istemcileri kapsar. Üretecin aldığı `ResyncRequired` (365 / 344 / 0) bu kararda yargılanmadı:
+anı yerleştirilemez ve araç kaosta onu yargılamaz. Yerleştirilemeyen `ResyncRequired`'ın yerleştirilemeyen `RATE_LIMITED` gibi
+başarısızlık mı sayılacağı, yoksa yalnız raporlanacağı liderin kararıdır ("Lidere açık noktalar", aşağıda); başarısızlık sayılırsa
+chaos-1 ve chaos-2 başarısız olur (chaos-3'te 0). Aşağıdaki tablo bu kural yokken verilen karardır.
 
 | Ölçüt satırı | Karar | En kötü geçerli koşu | Geçerli / başarısız / geçersiz |
 |---|---|---|---|
@@ -805,6 +829,17 @@ kayıp denetimi üç koşuda da bütün istemcileri kapsar.
 | 10 sn teslim (hayatta kalanlar ve resume kümesi) | **sağlandı** | dokuz öldürmede 0 geç teslim; denetim her koşuda 15.030 / 15.030 istemci | 3 / 0 / 0; denetimi tam 3 |
 | Kayıp ölçütü (eksik, uyuşmazlık, hayalet, çift 0) | **sağlandı** | her koşuda 0 eksik, 0 kimlik uyuşmazlığı, 0 hayalet (265,7–265,8M beklenen teslim, 15.030 / 15.030 istemci) | 3 / 0 / 0; denetimi tam 3 |
 | Pencere dışı canlılık (yakalama 0, HTTP 0, boşluk doldurma ≤ %0,01) | **sağlandı** | chaos-2: boşluk doldurma payı %0,0016 (3.671 / 227,9M ilk geliş); yakalama ve HTTP her koşuda 0 | 3 / 0 / 0 |
+
+### Lidere açık noktalar (inceleme turundan)
+
+1. **Yerleştirilemeyen `ResyncRequired` kaosta nasıl yargılanır.** Üçüncü blok kararı 1 `ResyncRequired`'ı ürün koşulu sayar;
+   dördüncü blok kararı 4 yerleştirilemeyen `RATE_LIMITED`'i başarısızlık sayar, çünkü bir aralığın içinde olduğu gösterilemez.
+   `ResyncRequired` için böyle bir kural yoktur ve araç kaosta onu yargılamaz. Sayılar: üreteç 365 / 344 / 0 kapsamlı resync (provalar
+   391 ve 250); hiçbirinin anı bilinmez (üreteç anı kaydetmez, öldürülen başlatmaların dökümü yoktur, `replay_buffer` ve benzeri
+   nedenler loga yazılmaz). Dolaylı kanıt: aralıklar dışında HTTP doldurma ve yakalama 0. Seçenekler: (a) yalnız raporlanır (bu
+   kaydın kararı böyle verildi); (b) `RATE_LIMITED` gibi başarısızlık sayılır (chaos-1 ve chaos-2 başarısız olur); (c) aletle
+   yerleştirilir (üretecin resync anını olay dosyasına yazması: yalnız araç değişikliği) ve aralık dışındaki başarısızlık sayılır;
+   bu kümeye uygulanamaz, yeni koşu ister.
 
 ### Sayıyı ürün dışında ne sınırlıyor, ne sınırlamıyor
 
