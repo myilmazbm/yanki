@@ -51,7 +51,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
     private readonly ILogger<SearchIndexHost> _logger;
     private Serving? _serving;
     private volatile string _state = SearchNodeStates.Starting;
-    private long _lastCaughtUp = long.MinValue;
+    private long _lastCaughtUp; // 0: never
     private volatile SearchFeedPosition? _rebuildPosition;
     private SearchIndexRoot? _root;
 
@@ -88,7 +88,8 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
     public bool IsReady =>
         Volatile.Read(ref _serving) is not null
         && _state == SearchNodeStates.Ready
-        && _time.GetElapsedTime(Interlocked.Read(ref _lastCaughtUp)) <= ReadyWindow;
+        && Interlocked.Read(ref _lastCaughtUp) is not 0 and var caughtUp
+        && _time.GetElapsedTime(caughtUp) <= ReadyWindow;
 
     /// <summary>What the node is doing (one of <see cref="SearchNodeStates"/>).</summary>
     public string State => IsReady ? SearchNodeStates.Ready : (_state == SearchNodeStates.Ready ? SearchNodeStates.CatchingUp : _state);
@@ -473,7 +474,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
     private async Task<SearchNodeStatus?> WriteStatusLoopAsync(CancellationToken cancellationToken)
     {
         bool failing = false;
-        long lastMeasured = long.MinValue;
+        long lastMeasured = 0;
         long? indexBytes = null;
         SearchNodeStatus? last = null;
         using var timer = new PeriodicTimer(StatusInterval, _time);
@@ -482,7 +483,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
             try
             {
                 Serving? serving = Volatile.Read(ref _serving);
-                if (serving is not null && _time.GetElapsedTime(lastMeasured) >= TimeSpan.FromMinutes(1))
+                if (serving is not null && (lastMeasured == 0 || _time.GetElapsedTime(lastMeasured) >= TimeSpan.FromMinutes(1)))
                 {
                     indexBytes = _root?.MeasureBytes(serving.Generation);
                     lastMeasured = _time.GetTimestamp();

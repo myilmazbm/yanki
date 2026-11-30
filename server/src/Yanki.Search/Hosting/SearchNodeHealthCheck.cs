@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Yanki.Core.Hosting;
 
@@ -9,7 +10,7 @@ namespace Yanki.Search.Hosting;
 /// unhealthy on a node that only searches, and degraded on a node that also serves clients (its other roles still work;
 /// <c>api</c> nodes pick search targets from <c>search_nodes.ready</c>, not from this probe).
 /// </summary>
-public sealed class SearchNodeHealthCheck(INodeInfo node, SearchIndexHost host) : IHealthCheck
+public sealed class SearchNodeHealthCheck(INodeInfo node, IServiceProvider services) : IHealthCheck
 {
     /// <summary>Name of the check.</summary>
     public const string Name = "search";
@@ -22,6 +23,8 @@ public sealed class SearchNodeHealthCheck(INodeInfo node, SearchIndexHost host) 
             return Task.FromResult(HealthCheckResult.Healthy("Not a search node."));
         }
 
+        // Resolved only here: a node without the role never constructs the host.
+        SearchIndexHost host = services.GetRequiredService<SearchIndexHost>();
         if (host.IsReady)
         {
             return Task.FromResult(HealthCheckResult.Healthy("The search index takes queries."));

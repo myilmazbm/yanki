@@ -124,8 +124,9 @@ rolüne göre başlar (`AddHostedServiceForRole`), uçlar rolüne göre eşlenir
 |---|---|---|
 | her düğüm | `/healthz`, `/readyz`, `/api/v1/ping` (istemci portunda) | drain, `MigrateOnStartup` (açıksa), başlangıç logları |
 | `api` | `/ws`, `/api/v1/auth/**`, `/api/v1/admin/**`, sohbet API'si (`/api/v1/sync`, konuşmalar); web uygulaması (M3, `Yanki:Web`); `Yanki:Cluster:Enabled` ise mesh portu | realtime süpürme ve drain, oturum bitişi yoklaması, oturum etkinliği yazıcısı; M2 teslim ve mesh işleri |
-| `worker` | — | dizin (AD) eşitlemesi ve `jobs` tüketimi, biten oturumların silinmesi, OIDC devir kodlarının temizliği |
-| `search`, `push-relay` | — | M3 ve M5'te gelir |
+| `worker` | — | dizin (AD) eşitlemesi ve `jobs` tüketimi, biten oturumların silinmesi, OIDC devir kodlarının temizliği; (M3) `message_changes`'in süpürülmesi |
+| `search` (M3) | — (sorgu hizmeti mesh dinleyicisinde, `m3-search-query`) | indeksin SQL'den beslenmesi, ilk açılışta ve saklama süresinin gerisinde kalınca yeniden kurma, `search_nodes` satırı (`docs/operations.md` 4.5) |
+| `push-relay` | — | M5'te gelir |
 
 Bir kurulumda en az bir `api` ve en az bir `worker` düğümü olmalıdır (ya da `all`); `worker`
 olmayan kurulumda AD eşitlemesi ve temizlik işleri hiç çalışmaz. Rol kararı açılışta bir kez verilir.
@@ -311,11 +312,11 @@ Bütün kovalar düğüm başınadır. Aralık dışı değer açılışı durdu
 | `Yanki:Users:RequestsPerSecond`, `Burst` | double, int | `5`, `20` | 0,1–100.000; 1–100.000 | m3-users | Dizin kovası (`users/resolve` ve `users/search` ortak) |
 | `Yanki:Search:RequestsPerSecond`, `Burst` | double, int | `2`, `10` | 0,1–100.000; 1–100.000 | m3-search-query | Arama kovası (`api` düğümünde) |
 | `Yanki:Search:QueryTimeoutMs` | int | `2000` | 100–60.000 | m3-search-query | Bir aramaya verilen süre, yedeğe geçiş dahil; dolarsa 503 |
-| `Yanki:Search:IndexDirectory` | string | `%ProgramData%\Yanki\search` | tam yol | m3-search-node | Arama düğümünün indeks dizini; ortam değişkenleri genişletilir, göreli yol reddedilir; yeniden kurma yanına yazar ve yer değiştirir |
-| `Yanki:Search:FeedPollIntervalMs` | int | `250` | 10–60.000 | m3-search-node | Besleme boş döndüğünde yoklama aralığı |
-| `Yanki:Search:FeedBatchSize` | int | `1000` | 1–100.000 | m3-search-node | Bir besleme okumasının en çok satırı |
-| `Yanki:Search:FeedMarginMs` | int | `10000` | 100–600.000 | m3-search-node | Besleme penceresinin SQL saatindeki payı (yeni mesaj ve değişiklik kimliği boşluğu) |
-| `Yanki:Search:ChangeRetentionHours` | int | `168` | 1–87.600 | m3-search-node | `message_changes` saklama süresi (T9: en uzun yeniden kurma + izin verilen kesinti; `doctor` denetler) |
+| `Yanki:Search:IndexDirectory` | string | `%ProgramData%\Yanki\search` | tam yol | m3-search-node | Arama düğümünün indeks dizini; ortam değişkenleri genişletilir, göreli yol reddedilir (düğüm hazır olmaz, `doctor` hata verir). Yoksa düğüm onu korumalı ACL ile kurar; içinde kuşaklar (`gen-*`) ve `current` göstergesi durur, yeniden kurma yanına yazar ve göstergeyi atomik olarak değiştirir (`docs/operations.md` 4.5). Veri klasörünün altında değildir: hızlı diske koymak için açıkça yazın |
+| `Yanki:Search:FeedPollIntervalMs` | int | `250` | 10–60.000 | m3-search-node | Besleme yetiştiğinde iki tur arası bekleme (dolu sayfada beklemeden devam eder) |
+| `Yanki:Search:FeedBatchSize` | int | `1000` | 1–100.000 | m3-search-node | Bir besleme ve yeniden kurma okumasının en çok satırı. Değişiklik süpürmesi bundan bağımsız olarak 1.000 satırlık partiler kullanır (kilit yükseltme eşiğinin altında) |
+| `Yanki:Search:FeedMarginMs` | int | `10000` | 100–600.000 | m3-search-node | Besleme penceresinin SQL saatindeki payı. Kalıcı imleç yeni mesajlarda yalnız bu paydan eski kimliklere kadar ilerler (daha yenileri hızlı okumayla hemen indekslenir, gecikme bu paya bağlı değildir); değişiklik imleci bir kimlik boşluğunu ancak boşluk bu paydan eskiyse geçer (geri alınmış sayılır), yani geri alınmış bir düzenleme ya da silme sonraki değişiklikleri en çok bu kadar bekletir. Pay, mesaj kimliğinin üretilmesiyle satırın commit'i arasındaki en uzun süreden ve düğüm saatleri ile SQL saati arasındaki kaymadan büyük olmalıdır |
+| `Yanki:Search:ChangeRetentionHours` | int | `168` | 1–87.600 | m3-search-node | `message_changes` saklama süresi (T9: en uzun yeniden kurma + izin verilen kesinti; `doctor` en uzun yeniden kurmadan kısa olanı hata, bir günden az pay bırakanı uyarı sayar). `worker` düğümleri beş dakikada bir süpürür, sayılan bir arama düğümünün okumadığı satırı asla silmez; indeksi bu süreye on dakikadan az kalacak kadar eskiyen düğüm hazır olmaz ve yeniden kurar |
 | `Yanki:Operations:LossAuditEnabled` | bool | `false` | – | m3-ops (ve `/sync`) | Kayıp denetimi (T12, P17 (c)); kapalıyken hiçbir yola iş eklemez, pilotta açılır |
 | `Yanki:Operations:MetricsRetentionDays` | int | `30` | 1–3.650 | m3-ops | `metrics_1m` saklama (K11 (c)) |
 | `Yanki:Operations:ClientErrorRetentionDays` | int | `30` | 1–3.650 | m3-ops | `client_errors` saklama (K11 (c)) |
