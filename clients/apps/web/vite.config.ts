@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
@@ -77,7 +78,14 @@ function devSession(): Plugin {
   };
 }
 
+const { version } = JSON.parse(
+  readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
+) as {
+  version: string;
+};
+
 export default defineConfig({
+  define: { __YANKI_WEB_VERSION__: JSON.stringify(version) },
   plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss(), devSession()],
   build: {
     target: 'es2022',

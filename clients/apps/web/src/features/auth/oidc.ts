@@ -1,0 +1,67 @@
+import type { AppServices } from '../../platform/services.tsx';
+
+/** An enabled OIDC sign-in source (`GET /api/v1/auth/oidc/sources`, `docs/identity-oidc.md`). */
+export interface OidcSource {
+  readonly id: string;
+  readonly name: string;
+}
+
+const SOURCES_PATH = '/api/v1/auth/oidc/sources';
+
+/**
+ * The OIDC buttons of the sign-in page. OIDC switched off on the node (503), an old node (404) or
+ * an unreachable one all mean "no buttons": the other methods stay on the page.
+ */
+export async function listOidcSources(services: AppServices): Promise<OidcSource[]> {
+  try {
+    const response = await services.fetch(services.origin + SOURCES_PATH, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      credentials: 'omit',
+    });
+    if (response.status !== 200) return [];
+    const body: unknown = JSON.parse(await response.text());
+    if (!Array.isArray(body)) return [];
+    return body.filter(isSource).map(({ id, name }) => ({ id, name }));
+  } catch {
+    return [];
+  }
+}
+
+function isSource(value: unknown): value is OidcSource {
+  if (typeof value !== 'object' || value === null) return false;
+  const { id, name } = value as Record<string, unknown>;
+  return typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id) && typeof name === 'string';
+}
+
+/**
+ * Where the browser goes to start an OIDC sign-in: the server is the relying party and brings the
+ * browser back to `returnPath` with the session cookie set.
+ */
+export function oidcStartHref(source: OidcSource, returnPath: string): string {
+  return `/api/v1/auth/oidc/${encodeURIComponent(source.id)}/start?return_path=${encodeURIComponent(returnPath)}`;
+}
+
+/**
+ * A return path that stays on this origin: a local path (`/` then not `/` or `\`), not the sign-in
+ * page itself and without control characters. Anything else becomes `/`. The server applies the
+ * same rule to the OIDC `return_path`; this one also guards the app's own navigation after sign-in.
+ */
+export function safeReturnPath(candidate: unknown): string {
+  if (typeof candidate !== 'string') return '/';
+  if (!candidate.startsWith('/') || candidate.startsWith('//') || candidate.startsWith('/\\')) {
+    return '/';
+  }
+  for (let i = 0; i < candidate.length; i++) {
+    const code = candidate.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return '/';
+  }
+  if (
+    candidate === '/signin' ||
+    candidate.startsWith('/signin?') ||
+    candidate.startsWith('/signin#')
+  ) {
+    return '/';
+  }
+  return candidate;
+}
