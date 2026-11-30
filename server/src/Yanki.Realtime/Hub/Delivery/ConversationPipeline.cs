@@ -477,7 +477,7 @@ internal sealed class ConversationPipeline : IThreadPoolWorkItem
     private async ValueTask OnHintAsync(HintWork work)
     {
         int delivered = 0;
-        ConversationMembership? membership = await _owner.LoadMembershipAsync(ConversationId, work.MembersRev);
+        ConversationMembership? membership = await _owner.LoadMembershipAsync(ConversationId, work.MembersRev, resyncOnFailure: !work.Frame.Ephemeral);
         if (membership is not null)
         {
             // Every member, whatever the visibility frontier; the smaller of the member list and the local users is walked.

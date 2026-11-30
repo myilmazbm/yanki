@@ -566,9 +566,10 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
     /// <summary>
     /// The member list for delivering an event with <paramref name="minMembersRev"/> (T4), retried on transient
     /// failures. When it cannot be read, the members known from the last cached list are asked to resync the
-    /// conversation and null is returned: the event is not delivered from a list that may be stale.
+    /// conversation and null is returned: the event is not delivered from a list that may be stale. With
+    /// <paramref name="resyncOnFailure"/> false (an ephemeral hint, which never causes a resync) null is returned alone.
     /// </summary>
-    internal async ValueTask<ConversationMembership?> LoadMembershipAsync(Guid conversationId, long minMembersRev)
+    internal async ValueTask<ConversationMembership?> LoadMembershipAsync(Guid conversationId, long minMembersRev, bool resyncOnFailure = true)
     {
         for (int attempt = 0; ; attempt++)
         {
@@ -585,6 +586,11 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
                 }
 
                 DeliveryLog.MemberLoadFailed(Logger, attempt + 1, ex);
+                if (!resyncOnFailure)
+                {
+                    return null;
+                }
+
                 QueueConversationResync(conversationId, (Membership as MemberCache)?.Peek(conversationId), DeliveryMetrics.Values.GapFillFailed);
                 return null;
             }
