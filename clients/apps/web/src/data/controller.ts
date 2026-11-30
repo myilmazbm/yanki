@@ -351,6 +351,9 @@ export class DataLayer {
         takeoverFailed: false,
       });
     } catch (error) {
+      // The lock goes with the failure, and with it any hand-over asked for meanwhile: a later
+      // start must not give the lock away for a request this one already answered.
+      this.releaseAfterStart = false;
       if (client !== null) await stopClient(client);
       await storage?.close().catch(() => undefined);
       this.storage = null;
