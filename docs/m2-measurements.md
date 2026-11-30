@@ -443,6 +443,17 @@ metninde yoktur; `docs/load-tools.md` "Aracın uygulaması"). chaos-2
 yine de geçersizdir: `RATE_LIMITED` kuralı (2026-11-29 kararı 2) değişmedi. Lider kararı 1'e göre geçersiz koşuda görülen aşım
 sonuç sayılmaz ve nedeni bulunmadan kapatılmaz: chaos-2'nin 7,04 sn'si ve 181 `/sync`'i açık üründe bulgu olarak durur (karar 6b).
 
+**Bu sonuç karar 2'nin beklediğiyle çelişir; lidere bırakıldı.** Karar 2 kuralın geçersizi geçere değil "karar verilemedi"yi karara
+çevirmesini ister ve en az chaos-2 ile chaos-5'in **başarısız** çıkmasını bekler. Yeniden yargılamada chaos-5 başarısızdır, ama
+chaos-2 2026-11-29'un `RATE_LIMITED` kuralı yüzünden geçersizdir ve yalnız üreteç doygunluğuyla geçersiz olan chaos-1, -3, -4
+geçti. Araç (c)'yi doğru uygular (chaos-2'nin öldürme 1'indeki 2.041 ms'lik aşım 237 ms'lik gecikmeye karşı başarısızlıktır), ama
+eski geçersizlik kuralı bu yargının önüne geçer. chaos-2'nin 216 `RATE_LIMITED`'inin 215'i aşımın yargılandığı öldürme 1'in
+aralığındadır (dalgada biriken gönderimlerini yollayan sıcak kanal göndericileri); bugünkü kuralla, ürünün bir aralıktaki
+başarısızlığının yol açtığı `RATE_LIMITED` de koşuyu başarısız değil geçersiz yapar. Önerilen en küçük değişiklik: yargılanmış bir
+aşımı olan öldürme ya da yuvaya dönüş aralığındaki `RATE_LIMITED` o aralığın başarısızlığına sayılır, geçersizlik sayılmaz; sonra
+`chaos-verdict --run` chaos-2'de yeniden koşulur. Bu değişiklikle de öldürme 3'ün aralığındaki tek `RATE_LIMITED` (orada aşım yok)
+koşuyu geçersiz bırakır; onun da nasıl sayılacağı liderindir. Kural değiştirilmedi.
+
 Gecikmenin 5 ms üstündeki payı aralıklara göre (`schedulerLagByInterval`, raporlanır): chaos-2 içeride %1,95 / dışarıda %1,01;
 chaos-3 %1,90 / %0,85; chaos-4 %1,74 / %0,94; chaos-5 %2,13 / %1,20. chaos-1'in bölünmesi **yapılamadı**: olay dosyası gecikme
 zaman çizelgesini taşımaz (alan chaos-2'den önce eklendi), bölme ondan hesaplanamaz; chaos-1'in kararı için gerekli olan yalnız
