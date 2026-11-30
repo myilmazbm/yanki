@@ -105,6 +105,50 @@ public sealed class UserDirectoryTests(YankiDatabaseFixture fixture) : IClassFix
     }
 
     [RequiresSqlServerFact]
+    public async Task Changes_made_together_within_one_probe_interval_do_not_cancel_out_in_the_probe()
+    {
+        // Each case starts from a fresh load (new rows change the count), so the next refresh within the full reload
+        // interval is decided by the probe alone. With a linear checksum each pair below left the fingerprint unchanged.
+        await AssertNoticedAsync(
+            [new(Guid.NewGuid(), "a", null), new(Guid.NewGuid(), "b", null)],
+            "UPDATE dbo.users SET state = 1 WHERE id IN (@a, @b);",
+            static rows => []);
+        await AssertNoticedAsync(
+            [new(Guid.NewGuid(), "a", null), new(Guid.NewGuid(), "b", null, State: 1)],
+            "UPDATE dbo.users SET state = 1 - state WHERE id IN (@a, @b);",
+            static rows => [rows[1].Id]);
+        await AssertNoticedAsync(
+            [new(Guid.NewGuid(), "a", null, IsBot: true), new(Guid.NewGuid(), "b", null, IsBot: true)],
+            "UPDATE dbo.users SET is_bot = 0 WHERE id IN (@a, @b);",
+            static rows => [rows[0].Id, rows[1].Id]);
+        await AssertNoticedAsync(
+            [new(Guid.NewGuid(), "a", null), new(Guid.NewGuid(), "b", null)],
+            """
+            UPDATE dbo.users SET display_name = CASE WHEN id = @a THEN REPLACE(display_name, N' a', N' b')
+                ELSE REPLACE(display_name, N' b', N' a') END
+            WHERE id IN (@a, @b);
+            """,
+            static rows => [rows[1].Id, rows[0].Id]);
+    }
+
+    private async Task AssertNoticedAsync(UserDirectorySql.Row[] pair, string change, Func<UserDirectorySql.Row[], Guid[]> expected)
+    {
+        string marker = "zc" + Guid.NewGuid().ToString("N")[..8];
+        UserDirectorySql.Row[] rows = [.. pair.Select(r => r with { DisplayName = marker + " " + r.DisplayName })];
+        await UserDirectorySql.InsertAsync(fixture, rows, Ct);
+        Directory.Invalidate();
+        Guid[] before = await SearchAsync(marker);
+
+        await UserDirectorySql.ExecuteAsync(
+            fixture, change, Ct, new SqlParameter("@a", rows[0].Id), new SqlParameter("@b", rows[1].Id));
+        fixture.Clock.Advance(SqlUserDirectory.ProbeInterval);
+        Guid[] after = await SearchAsync(marker);
+
+        Assert.NotEqual(before, after);
+        Assert.Equal(expected(rows), after);
+    }
+
+    [RequiresSqlServerFact]
     public async Task After_a_failed_refresh_searches_fail_at_once_until_the_retry_delay_has_passed()
     {
         // A database that does not exist: opening it fails with 4060, a transient error. No pool, no connect retry.

@@ -17,9 +17,10 @@ namespace Yanki.Data.Users;
 /// inactive users and bots alike (a deleted user is a tombstone row, so old senders keep their names).</item>
 /// <item><b>Search</b> answers from a node-local <see cref="UserDirectoryIndex"/> of the active users that are not bots,
 /// by display name and UPN (a user without a UPN by display name only). Before it answers, the index is confirmed
-/// against SQL when its last confirmation is older than <see cref="ProbeInterval"/>: a probe (row count and an aggregate
-/// checksum of the four directory columns and the bot flag, one scan of <c>users</c>) and, when the probe differs or
-/// <see cref="FullReloadInterval"/> has passed, a reload of the searchable rows. So a search never answers from a view more than <see cref="ProbeInterval"/> older than SQL (plus the probe's own run), whatever wrote the rows
+/// against SQL when its last confirmation is older than <see cref="ProbeInterval"/>: a probe (row count and a sum of
+/// per-row hashes of the four directory columns and the bot flag, one scan of <c>users</c>) and, when the probe differs or
+/// <see cref="FullReloadInterval"/> has passed, a reload of the searchable rows. So a search never answers from a view
+/// more than <see cref="ProbeInterval"/> older than SQL (plus the probe's own run), whatever wrote the rows
 /// (directory sync, sign-in, CLI, tests), and per keystroke no SQL runs at all.</item>
 /// </list>
 /// Singleton, thread-safe, callable without a DI scope. Transient failures throw <see cref="DataUnavailableException"/>
@@ -36,23 +37,29 @@ public sealed partial class SqlUserDirectory : IUserDirectory, IDisposable
     /// <summary>How long a confirmed index answers searches before SQL is asked again.</summary>
     public static readonly TimeSpan ProbeInterval = TimeSpan.FromSeconds(5);
 
-    /// <summary>The index is reloaded at least this often, whatever the probe says (an aggregate checksum can collide).</summary>
+    /// <summary>The index is reloaded at least this often, whatever the probe says (the fingerprint can collide by chance).</summary>
     public static readonly TimeSpan FullReloadInterval = TimeSpan.FromMinutes(10);
 
     /// <summary>After a failed refresh, no new one starts sooner than this; searches meanwhile fail at once.</summary>
     public static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
 
-    // Columns that change what the search shows: state (active or not), the bot flag (bots are left out), the two
-    // searched texts, and the key.
-    private const string ProbeSql = """
+    // The fingerprint: the row count and the sum (bigint) of a per-row term, the first 32 bits of SHA-256 over an
+    // unambiguous encoding of the columns that change what the search shows (the key, state, the bot flag, and the two
+    // searched texts, each text length-prefixed, a missing UPN as 0xFFFFFFFF). A changed row's term is a new pseudo-random
+    // value whatever the change, so changes made together (two users disabled, a rename swapped between two users) cancel
+    // only by chance, about 2^-32. A linear checksum (CHECKSUM_AGG over BINARY_CHECKSUM) cancels them structurally.
+    /// <summary>The probe: the fingerprint alone (internal for the 50,000-user measurement).</summary>
+    internal const string ProbeSql = """
         SET NOCOUNT ON;
-        SELECT COUNT_BIG(*), CHECKSUM_AGG(BINARY_CHECKSUM(id, display_name, upn, state, is_bot)) FROM dbo.users;
+        SELECT COUNT_BIG(*), ISNULL(SUM(CAST(CAST(SUBSTRING(HASHBYTES('SHA2_256',
+            CAST(id AS binary(16)) + CAST(state AS binary(1)) + CAST(is_bot AS binary(1))
+            + CAST(DATALENGTH(display_name) AS binary(4)) + CAST(display_name AS varbinary(512))
+            + ISNULL(CAST(DATALENGTH(upn) AS binary(4)) + CAST(upn AS varbinary(2048)), 0xFFFFFFFF)), 1, 4) AS int) AS bigint)), 0)
+        FROM dbo.users;
         """;
 
-    // The probe first: a change between the two statements makes the next probe differ, so nothing is missed.
-    private const string LoadSql = """
-        SET NOCOUNT ON;
-        SELECT COUNT_BIG(*), CHECKSUM_AGG(BINARY_CHECKSUM(id, display_name, upn, state, is_bot)) FROM dbo.users;
+    // The fingerprint first: a change between the two statements makes the next probe differ, so nothing is missed.
+    private const string LoadSql = ProbeSql + " " + """
         SELECT id, display_name, upn FROM dbo.users WHERE state = 0 AND is_bot = 0;
         """;
 
@@ -279,14 +286,14 @@ public sealed partial class SqlUserDirectory : IUserDirectory, IDisposable
         new(reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), active);
 
     private static Fingerprint ReadFingerprint(SqlDataReader reader) =>
-        new(reader.GetInt64(0), reader.IsDBNull(1) ? 0 : reader.GetInt32(1));
+        new(reader.GetInt64(0), reader.GetInt64(1));
 
     [LoggerMessage(EventId = YankiLogEventIds.UsersFirst, Level = LogLevel.Debug,
         Message = "User directory index reloaded: {Count} active users in {ElapsedMs} ms.")]
     private static partial void LogReloaded(ILogger logger, int count, double elapsedMs);
 
-    /// <summary>What the probe reads: the row count and the aggregate checksum of the directory columns.</summary>
-    private readonly record struct Fingerprint(long Rows, int Checksum);
+    /// <summary>What the probe reads: the row count and the sum of the per-row hash terms.</summary>
+    private readonly record struct Fingerprint(long Rows, long Checksum);
 
     /// <summary>An index and when it was loaded and last confirmed (<see cref="TimeProvider"/> timestamps).</summary>
     private sealed record Snapshot(UserDirectoryIndex Index, Fingerprint Fingerprint, long LoadedAt, long ConfirmedAt, long Generation);
