@@ -48,6 +48,8 @@ public sealed class M3EndpointSkeletonTests(YankiApplicationFactory factory) : I
     /// <summary>Client routes whose package filled the body: they keep the session requirement above, not the 501.</summary>
     private static readonly HashSet<string> FilledClientRoutes = new(StringComparer.Ordinal)
     {
+        "POST /api/v1/users/resolve", // m3-users
+        "GET /api/v1/users/search?q=a", // m3-users
         "GET /api/v1/search?q=a", // m3-search-query
     };
 
