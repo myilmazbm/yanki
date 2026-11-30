@@ -8,12 +8,15 @@
  * Rules for screens built on it:
  * - colours, sizes, radii, type and z-order come from the tokens through Tailwind utilities
  *   (`bg-surface`, `text-fg-muted`, `rounded-md`, `text-sm`, `z-(--yk-z-popover)`); Tailwind's
- *   default palette and type scale are switched off, so a literal does not even compile to CSS;
+ *   default palette and type scale are switched off, so default names such as `bg-blue-500`
+ *   or `text-base` do not exist. Arbitrary values (`bg-[#123456]`, `p-[7px]`) still
+ *   compile: `test/ui/no-literals.test.ts` fails on a colour or number in one, outside its
+ *   short reviewed list;
  * - every text goes through a catalog (`features/<x>/i18n.{tr,en}.ts`, `useT`);
  * - icons come from `lucide-react`, imported one by one by name, with `aria-hidden` when a text
  *   or label already names the control;
  * - names sort and compare with `@yanki/i18n` (`sortByText`, `foldForMatch`), never with a bare
- *   `sort()` or `toUpperCase()`.
+ *   `sort()` or `toUpperCase()` (a review rule today; no lint rule enforces it).
  *
  * A gallery of every component in both themes runs in development at `/src/ui/gallery/`.
  */
