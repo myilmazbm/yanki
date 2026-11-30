@@ -20,6 +20,7 @@
   <Folder Name="/tools/">
     <Project Path="tools/Yanki.Cluster/Yanki.Cluster.csproj" />
     <Project Path="tools/Yanki.LoadTools.Tests/Yanki.LoadTools.Tests.csproj" />
+    <Project Path="tools/Yanki.SearchBench/Yanki.SearchBench.csproj" />
     <Project Path="tools/Yanki.Seed/Yanki.Seed.csproj" />
     <Project Path="tools/Yanki.WsLoad/Yanki.WsLoad.csproj" />
   </Folder>
