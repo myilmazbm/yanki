@@ -1,6 +1,7 @@
-# Yankı kimlik yönetimi API'si ve yetkilendirme (M1)
+# Yankı yönetim API'si ve yetkilendirme (M1, M3)
 
-Bu belge `m1-admin` paketinin parçalarını anlatır: tek yetki karar noktası `IAuthz`, `/api/v1/admin` altındaki kimlik
+M3'ün admin paneli uçları aşağıda "Admin paneli uçları (M3)" bölümündedir (`m3-admin-api`). Bu belge önce `m1-admin` paketinin
+parçalarını anlatır: tek yetki karar noktası `IAuthz`, `/api/v1/admin` altındaki kimlik
 kaynağı ve oturum uçları, acil durum CLI'ı `yanki admin`, ilk kaynağın CLI'ı `yanki identity-source add` ve OpenAPI belgesi. Genel bakış: `docs/identity.md`; kararlar:
 `docs/m1-plan.md` §2 (özellikle K6, K8, K9). Yönetim arayüzü M3'tedir; M1 yalnız REST ve CLI verir.
 
@@ -109,6 +110,143 @@ Hata biçimi (kesin):
 - Kalan boşluk: süreç commit ile audit yazımı arasında ölürse satır da log satırı da olmayabilir (Information satırı
   logun boşaltılmasına bağlıdır). İptalin yeniden denenmesi bir şey değiştirmez ve satır yazmaz; sync'in yeniden denenmesi
   aynı iş kimliğini döndürür ve satırı yazar.
+
+## Admin paneli uçları (M3)
+
+Admin paneli v1'in sunucu yanıdır (`docs/m3-plan.md` K10, K11 (a), T11, T12; paket `m3-admin-api`). Yolların, sorgu
+parametrelerinin ve yanıtların biçimini `api/openapi/yanki.v1.json` dondurur (`docs/protocol.md` bu uçları anlatmaz); bu
+bölüm her ucun ne için olduğunu, sınırlarını ve **bilerek döndürmediğini** yazar. Kod: `server/src/Yanki.Server/Endpoints/Admin/`
+(`AdminM3Endpoints.cs` gövdeler, `AdminM3Http.cs` ayrıştırma, imleç ve eşleme). Veri başka paketlerin arayüzlerinden gelir; uçlar
+SQL'e kendileri gitmez.
+
+| Arayüz | Uygulayan | Uçlar |
+|---|---|---|
+| `IClusterNodeRegistry` | M0 (`SqlClusterNodeRegistry`) | düğümler |
+| `ISearchNodeStatusStore` | `m3-search-node` | arama indeksi durumu |
+| `IOperationsReader` | `m3-ops` | metrikler, istemci hataları, kayıp denetimi, denetim kaydı, işler |
+| `ITeamModeration` | `m3-teams` | takım ve kanal listesi, kanal arşivi, üye çıkarma, sahip atama |
+| `IChatCommands.RemoveAsOrgAdminAsync` | `m3-chat` | mesaj kaldırma |
+
+### Yetki ve yanıt sırası
+
+- Her uç oturum ve bir `AuthzAction` ister (`RequireAuthz`); denetim yetkilendirme ara katmanında, gövde okunmadan ve hiçbir
+  arayüz çağrılmadan önce yapılır: oturumsuz istek `401`, eylemi olmayan kullanıcı `403`. M3'ün bütün eylemlerini yalnız
+  `org_admin` tutar (oturum bayrağı ve veritabanındaki satır birlikte, yukarıdaki "Yetkilendirme"). Eylemi belirtilmemiş bir uç
+  grubun süzgecinde `403` alır. Testler: `AdminM3EndpointTests` (SQL'siz, on beş uç: `401`, iki çeşit yetkisiz kullanıcıya `403`
+  ve hiçbir arayüzün çağrılmadığı, yöneticiye `200`) ve SQL'li `AdminAuthorizationTests` (bütün admin uçları).
+- Yetkiden sonraki sıra her uçta aynıdır: sorgu ve gövde biçimi → `400`; yoldaki kimlik → `404` (bozuk kimlik, olmayan hedef ve
+  bilinmeyen kullanıcı tek yanıttır); arayüzün uygulaması bu derlemede kayıtlı değilse ya da kayıtlı olup çağrılan üyeyi henüz
+  yazmamışsa (arayüzün varsayılan gövdesi `NotSupportedException` atar; örneğin M2'nin `ChatCommands`'ı `m3-chat`'e kadar
+  `RemoveAsOrgAdminAsync`'i yazmaz) `501 not_implemented` ve bir Warning satırı (3903, yalnız yol şablonu) (geçiş dönemi için:
+  dalga 1 birleşince her üye yazılmıştır); okuma ya da yazma; geçici arka uç hatası → `503` (hız sınırlı Warning satırı).
+- Hata gövdesi M1'deki gibi RFC 9457 `application/problem+json`'dır. `detail` yalnız sabit İngilizce metindir (hangi parametrenin
+  yanlış olduğu); hiçbir zaman bir kimlik, ad ya da depodan okunan bir değer taşımaz.
+- Özellik düzeyi (P19 (b)) yalnız düğümün duyurduğunu kapılar; bu uçlar hiçbir isteği özellik düzeyi yüzünden reddetmez.
+
+### Sayfalama ve sınırlar
+
+- Sayfalı listeler `limit` ve opak `cursor` alır, sonraki sayfa varsa `nextCursor` döner (M3'ün liste kuralı, `docs/protocol.md`
+  "Sayfalama"). İmleç dolgusuz base64url'dir, en çok 1.024 karakter; içinde listenin türü vardır, başka bir listenin ya da bozuk
+  imleç `400`'dür. İmleç yetki taşımaz; yalnız sıradaki yeri söyler.
+- Zaman parametreleri RFC 3339'dur ve `Z` ya da ofset taşımalıdır (`2026-11-30T08:00:00Z`); ofsetsiz zaman `400`'dür. Metriklerde
+  pencere `[from, to)`'dur: ikisi de yoksa son 24 saat, yalnız `from` varsa ondan 24 saat (en geç şimdi), yalnız `to` varsa ondan
+  önceki 24 saat; `from < to` ve pencere en çok 31 gündür (saklama 30 gün, K11 (c)).
+
+| Uç | Sınır |
+|---|---|
+| istemci hataları, denetim kaydı, işler | `limit` 1–500, varsayılan 100 |
+| takımlar, bir takımın kanalları | `limit` 1–200, varsayılan 100 (kanal listesinin sayıları P5'tir) |
+| metrikler | `name` 1–20 ad, her biri en çok 64 karakter; `limit` 1–10.000 satır, varsayılan 1.000; sayfa imleci yoktur (aşağıda) |
+| metrik adları | pencere metriklerdeki gibi; adlar kapalı kümelerden gelir, liste küçüktür |
+| düğümler, arama durumu | sayfasız: kümenin düğüm sayısıyla sınırlıdır |
+| kayıp denetimi | bir gün; sayfasız ve sınırsız (aşağıda, "Açık noktalar" (a)) |
+
+### Uçlar
+
+Hepsi `/api/v1/admin` altındadır. Yanıtlarda zaman RFC 3339 `Z`'dir; int64 sayaçlar (belge sayısı, imleç, satır sayısı, `rev`)
+sohbet API'sindeki gibi dizgedir.
+
+| Yöntem ve yol | Eylem | Ne için | Bilerek döndürmediği |
+|---|---|---|---|
+| `GET /nodes` | `NodesRead` | Canlı düğümler (son 15 sn içinde nabız atan): kimlik, makine adı, sürüm, roller, başlama ve son görülme | gRPC portu, yapılandırma |
+| `GET /search/status` | `SearchStatusRead` | Her arama düğümünün indeksi: hazır mı, belge sayısı, besleme imleçleri, gecikme, boyut, son yeniden kurma | indeks içeriği |
+| `GET /metrics?name=…&from=&to=&limit=` | `MetricsRead` | Adı verilen serilerin dakikalık satırları (`metrics_1m`), kova sonra düğüm sırasıyla | — |
+| `GET /metrics/names?from=&to=` | `MetricsRead` | Pencerede satırı olan seri adları (panelin seçicisi) | — |
+| `GET /client-errors?kind=&from=&to=&limit=&cursor=` | `ClientErrorsRead` | İstemci hata raporları, alınma zamanına göre yeniden eskiye; `kind` alımın kapalı kümesinden (`ClientErrorKinds`), `from`/`to` alınma zamanı | Rapor alımda ayıklanmıştır (belirteç, gövde, kişisel veri saklanmaz, T11); uç ayrıca bir şey eklemez |
+| `GET /loss-audit?day=YYYY-MM-DD` | `LossAuditRead` | Bir UTC gününün kayıp denetimi satırları (oturum başına bir satır, P17 (c), P18 (a)); `day` yoksa sunucu saatine göre bugün; `enabled` yanıtlayan düğümde özelliğin açık olup olmadığıdır | konuşma kimlikleri, özetler |
+| `GET /audit-log?action=&targetType=&targetId=&limit=&cursor=` | `AuditLogRead` | Denetim kaydı, yeniden eskiye; `action` önektir (`team.`, `message.`), `targetId` yalnız `targetType` ile | `ip_address` |
+| `GET /jobs?state=&limit=&cursor=` | `JobsRead` | İşler, yeniden eskiye; `state`: `pending`, `running`, `succeeded`, `dead`, `cancelled` | işin yükü (`payload`) |
+| `GET /teams?limit=&cursor=` | `TeamsModerate` | Bütün takımlar ada göre: ad, sahip sayısı (0 = sahipsiz, sahip atanabilir), üye sayısı, Genel kanal | takımın üye listesi |
+| `GET /teams/{teamId}/channels?limit=&cursor=` | `TeamsModerate` | Takımın bütün kanalları, özel olanlar dahil (P5'in sırası) | mesaj, üye listesi; **özel kanalın konusu** (şimdilik, "Açık noktalar" (e)); `isMember` her zaman `false` |
+| `PUT /channels/{id}/archived` `{"archived": bool}` | `TeamsModerate` | Kanalı arşivler ya da arşivden çıkarır | — |
+| `DELETE /channels/{id}/members/{userId}` | `TeamsModerate` | Kanaldan üye çıkarır (sahiplik gerekirse en eski üyeye geçer) | — |
+| `DELETE /teams/{teamId}/members/{userId}` | `TeamsModerate` | Takımdan ve bütün kanallarından üye çıkarır | — |
+| `PUT /teams/{teamId}/owner` `{"userId": "…"}` | `TeamsModerate` | Sahipsiz kalan takıma sahip atar (üye değilse üye de yapılır); sahibi olan takımda ne olacağı açık noktadır (aşağıda (c)) | — |
+| `DELETE /conversations/{id}/messages/{messageId}` | `TeamsModerate` | Mesajı yönetici olarak kaldırır; telde moderatör silmesiyle aynı sonuç (`deletedByModerator`); yanıt yalnız `{"rev"}` | mesajın gövdesi ya da başka bir alanı |
+
+Yazma uçları başarıda `200 {}` döner (değişecek bir şey yoksa da `200`); olmayan hedef ya da bilinmeyen kullanıcı `404`; deponun
+kuralının reddettiği yazma (Genel kanal arşivlenemez, takımın son sahibi, kanalın kayıtlı sahibi gibi) `403`'tür ve
+`detail`'i tek bir sabit metindir. Hangi konuşma türünde yöneticinin mesaj kaldırabileceği ve hangi takımlara sahip atanabileceği
+use case'in (`m3-chat`, `m3-teams`) kuralıdır; uç onu bilmez ve tekrarlamaz (sahip atamanın kuralı henüz arayüzde yazılı değildir,
+aşağıda (c)).
+
+### K11 (a): yönetici içerik görmez
+
+- Kurum yöneticisi üyesi olmadığı özel kanalı listede görür: ad, sahip (`ownerId`), üye sayısı, görünürlük ve arşiv durumu; ve
+  yönetebilir (arşiv, üye çıkarma, mesaj kaldırma). **Hiçbir uç** mesaj gövdesi, thread, reaksiyon, kanalın üye listesi ya da
+  okuma durumu döndürmez. Özel kanalın konusu (`topic`) şimdilik dönmez: K11 (a)'nın sayımı (ad, sahip, üye sayısı) harfiyen
+  okunmuştur; açık kanalın konusu takımın her üyesine zaten açıktır ve döner. P4, üyesi olmayan takım sahibine konuyu gösterir;
+  hangi satırın geçerli olduğu açık noktadır (aşağıda (e)).
+- Mesaj kaldırma ucu yalnız kimlik alır ve yalnız `rev` döndürür; olmayan mesaj, olmayan konuşma ve görünmeyen mesaj aynı `404`'tür.
+- Sayılar (üye sayısı, sahip sayısı) konuşma ve takım satırındaki sayaçlardır; içerikten türetilmez.
+
+### Moderasyonun denetim kaydı
+
+Her moderasyon yazması `audit_logs` satırını **yazmanın kendi transaction'ında** bırakır; satırı uç değil, yazmayı yapan arayüzün
+uygulaması yazar (`ITeamModeration`: `m3-teams`; `RemoveAsOrgAdminAsync`: `m3-chat`). Uç, oturumun kullanıcısını aktör olarak
+verir. Eylem adları `docs/data-model.md` "`audit_logs`" tablosundadır: `conversation.archive`, `conversation.member_remove`,
+`team.member_remove`, `team.owner_assign`, `message.moderator_delete`. `data` yalnız kimlik taşır (çıkarılan, atanan); gövde ya da
+ad taşımaz. Hiçbir şeyi değiştirmeyen çağrı satır yazmaz; reddedilen (`401`/`403`) istek hiçbir arayüze ulaşmaz. Arşivden
+çıkarmanın eylem adı ve moderasyon satırlarında `ip_address` açık noktadır (aşağıda (d)).
+
+### Metriklerde sayfa yok
+
+`GET /metrics` imleç döndürmez (biçim dondurulmuştur). Satırlar kova, sonra düğüm sırasıyladır; dönen satır sayısı `limit`'e
+eşitse yanıt kesilmiş olabilir: panel ya pencereyi daraltır ya da son satırın kovasını yeni `from` yapıp yeniden okur ve o kovanın
+tekrar gelen satırlarını atar.
+
+### Açık noktalar (lider kararı bekliyor)
+
+Aşağıdakiler bu paketin dondurulmuş dosyalarla ya da planla çözemediği noktalardır; karar verilene kadar burada yazılan davranış
+geçicidir.
+
+- **(a) Kayıp denetiminin sayfası.** `GET /loss-audit` bir günün bütün satırlarını sınırsız döndürür; donmuş yanıtta imleç,
+  `IOperationsReader.ReadLossAuditDayAsync`'te sayfa yoktur. Satır sayısı o gün `/sync` yapan oturum sayısıdır: pilotta (20 kişi)
+  küçüktür, 50 bin kullanıcılı bir kurulumda özellik açılırsa on binlere çıkar ve yanıt bellek ve süre bakımından sınırsızdır.
+  Önerilen eklemeli değişiklik: sorguya `limit`/`cursor`, yanıta `nextCursor`, okuyucuya keyset sayfası. Değişiklik gelene kadar
+  özelliği pilotun ötesinde açmak önerilmez.
+- **(b) Moderasyon ekranlarının kimlikleri.** Takımdan ya da açık kanaldan üye çıkarmak için kullanıcının kimliği gerekir, ama
+  takımın ya da açık kanalın üyelerini veren bir admin ucu yoktur; `GET /teams/{teamId}/members` ve kanal üye listesi üye olmayana
+  `404`'tür. Panel bugün yalnız kullanıcı dizininde arayıp (K11 (b)) çıkarmayı deneyebilir. Mesaj kaldırma konuşma ve mesaj
+  kimliği ister; yönetici konuşmayı göremez, kimlikler dışarıdan (bir şikâyetten) gelmelidir. Seçenekler: bu akışı kabul edip
+  burada yazmak; ya da takımın ve açık kanalın üyeleri için eklemeli bir admin ucu (K11 (a) bunu yasaklamaz; özel kanalın üye
+  listesi yasak kalır).
+- **(c) Sahip atamanın kuralı.** K10 ve `docs/data-model.md` (`team.owner_assign`) "sahipsiz takıma" der;
+  `ITeamModeration.AssignTeamOwnerAsync`'in açıklaması bu koşulu yazmaz ve uç kuralı depoya bırakır. Önerilen: takımın sahibi varsa
+  depo `Forbidden` döner, uç `403` verir; `m3-teams`'e bunu lider bildirir.
+- **(d) Moderasyonun denetim satırı.** `docs/data-model.md` yalnız `conversation.archive`'ı sayar; aynı uç ve aynı depo yöntemi
+  arşivden çıkarmayı da yapar ve onun eylem adı yoktur (`conversation.unarchive` satırı ya da `data` içinde `{"archived": false}`).
+  M1'in admin satırları istemci adresini (`ip_address`) yazar; moderasyon arayüzleri yalnız aktör kimliği alır, bu yüzden M3'ün
+  moderasyon satırlarında adres yoktur. Adresin arayüze eklenip eklenmeyeceği `m3-teams` ve `m3-chat` depolarını dondurmadan önce
+  karara bağlanmalıdır.
+- **(e) Özel kanalın konusu.** Yukarıda "K11 (a)": uç K11 (a)'nın sayımını harfiyen okur ve konuyu göstermez; P4 aynı ilkeyle takım
+  sahibine konuyu gösterir. Ya bu daha sıkı okuma bir P kararıyla onaylanır ya da P4'e uyulup konu döndürülür.
+
+### Loglama
+
+Moderasyon yazmaları yalnız eylem adı ve sonucuyla (Information, 3900, 3902) loglanır; kimlik yazılmaz (kullanıcı-konuşma çifti
+logda yoktur, kaydı denetim tablosudur). `503` satırları M2'nin `DataFailureLog` biçimindedir (saniyede bir). Hata raporlarının
+metni, denetim kaydının `data`'sı ve aktör adı hiçbir log satırına girmez.
 
 ## `yanki admin` (K9)
 

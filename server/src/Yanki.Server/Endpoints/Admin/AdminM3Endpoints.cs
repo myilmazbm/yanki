@@ -1,7 +1,16 @@
+using System.Data.Common;
+using System.Globalization;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Core.Conversations;
+using Yanki.Core.Data;
+using Yanki.Core.Diagnostics;
+using Yanki.Core.Domain;
 using Yanki.Core.Identity;
+using Yanki.Core.Operations;
+using Yanki.Core.Search;
 using Yanki.Identity;
 using Yanki.Identity.Authorization;
 using Yanki.Server.Endpoints.Chat;
@@ -14,8 +23,11 @@ namespace Yanki.Server.Endpoints.Admin;
 /// <see cref="AuthzAction"/> that <c>IAuthz</c> grants (org_admin holds them all), checked by the authorization
 /// middleware before anything is bound; the group refuses an endpoint mapped without its action, as the M1 admin group
 /// does. Ownership: routes, signatures, result unions and metadata frozen by m3-contracts-seams; the bodies,
-/// <see cref="AdminM3EndpointServices"/> and docs/admin-api.md are m3-admin-api's. Every body answers
-/// <c>501 not_implemented</c> until then. Problems keep the admin API's body (RFC 9457, docs/admin-api.md).
+/// <see cref="AdminM3EndpointServices"/> and docs/admin-api.md are m3-admin-api's. Problems keep the admin API's body
+/// (RFC 9457, docs/admin-api.md). Order in every body: query and body format (400), then path ids (404), then the
+/// implementation (501 when it is not registered, or registered without this member yet: the interface's default body
+/// throws NotSupportedException), then the read or write (503 on a transient failure). K11 (a): no
+/// answer carries message content, a channel's member list or a private channel's topic.
 /// </summary>
 public static class AdminM3Endpoints
 {
@@ -128,117 +140,645 @@ public static class AdminM3Endpoints
     }
 
     /// <summary>Live nodes.</summary>
-    internal static Task<Results<Ok<AdminNodesResponse>, ProblemHttpResult>> ListNodesAsync(
+    // Heartbeat within IClusterNodeRegistry.DefaultMaxAge, by node id; bounded by the cluster size. (Summaries of the
+    // handlers are the frozen OpenAPI summaries: notes go in comments.)
+    internal static async Task<Results<Ok<AdminNodesResponse>, ProblemHttpResult>> ListNodesAsync(
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<AdminNodesResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (services.Nodes is not { } nodes)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            IReadOnlyList<ClusterNodeInfo> alive = await nodes.ListAliveAsync(cancellationToken: cancellationToken);
+            return TypedResults.Ok(new AdminNodesResponse(alive.Select(AdminM3Http.ToDto).ToList()));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/nodes", ex);
+        }
+        catch (DbException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The registry is M0 code and reports SQL failures as they come; for the panel that is the same 503.
+            services.Logger.NodeListFailed(ex.GetType().Name);
+            return AdminM3Http.Unavailable();
+        }
+    }
 
     /// <summary>Search index state.</summary>
-    internal static Task<Results<Ok<AdminSearchStatusResponse>, ProblemHttpResult>> GetSearchStatusAsync(
+    // Every search node, by node id; bounded by the cluster size.
+    internal static async Task<Results<Ok<AdminSearchStatusResponse>, ProblemHttpResult>> GetSearchStatusAsync(
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<AdminSearchStatusResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (services.SearchStatus is not { } store)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            IReadOnlyList<SearchNodeStatus> rows = await store.ReadAllAsync(cancellationToken);
+            return TypedResults.Ok(new AdminSearchStatusResponse(rows.Select(AdminM3Http.ToDto).ToList()));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/search/status", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/search/status");
+        }
+    }
 
     /// <summary>Query: <c>name</c> (repeatable, at least one), <c>from</c>, <c>to</c> (RFC 3339), <c>limit</c>.</summary>
-    internal static Task<Results<Ok<AdminMetricsResponse>, ProblemHttpResult>> ReadMetricsAsync(
+    internal static async Task<Results<Ok<AdminMetricsResponse>, ProblemHttpResult>> ReadMetricsAsync(
         [FromQuery(Name = "name")] string[]? name,
         string? from,
         string? to,
         string? limit,
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<AdminMetricsResponse>>();
+        CancellationToken cancellationToken)
+    {
+        string[] names = (name ?? []).Distinct(StringComparer.Ordinal).ToArray();
+        if (names.Length == 0 || names.Length > AdminM3Http.MaxMetricNames
+            || names.Any(static n => n.Length == 0 || n.Length > AdminM3Http.MaxMetricNameLength))
+        {
+            return AdminM3Http.BadRequest("name: one to 20 series names of at most 64 characters.");
+        }
+
+        if (!AdminM3Http.TryParseWindow(from, to, services.Time.GetUtcNow(), out DateTime fromUtc, out DateTime toUtc))
+        {
+            return AdminM3Http.BadRequest("from, to: RFC 3339 times with an offset, from before to, at most 31 days apart.");
+        }
+
+        if (!AdminM3Http.TryParseLimit(limit, AdminM3Http.DefaultMetricRows, AdminM3Http.MaxMetricRows, out int rows))
+        {
+            return AdminM3Http.BadRequest("limit: 1 to 10000.");
+        }
+
+        if (services.Operations is not { } operations)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            IReadOnlyList<MetricRow> read = await operations.ReadMetricsAsync(names, fromUtc, toUtc, rows, cancellationToken);
+            return TypedResults.Ok(new AdminMetricsResponse(read.Take(rows).Select(AdminM3Http.ToDto).ToList()));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/metrics", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/metrics");
+        }
+    }
 
     /// <summary>Query: <c>from</c>, <c>to</c>.</summary>
-    internal static Task<Results<Ok<AdminMetricNamesResponse>, ProblemHttpResult>> ReadMetricNamesAsync(
+    internal static async Task<Results<Ok<AdminMetricNamesResponse>, ProblemHttpResult>> ReadMetricNamesAsync(
         string? from,
         string? to,
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<AdminMetricNamesResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (!AdminM3Http.TryParseWindow(from, to, services.Time.GetUtcNow(), out DateTime fromUtc, out DateTime toUtc))
+        {
+            return AdminM3Http.BadRequest("from, to: RFC 3339 times with an offset, from before to, at most 31 days apart.");
+        }
+
+        if (services.Operations is not { } operations)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            IReadOnlyList<string> names = await operations.ReadMetricNamesAsync(fromUtc, toUtc, cancellationToken);
+            return TypedResults.Ok(new AdminMetricNamesResponse(names));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/metrics/names", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/metrics/names");
+        }
+    }
 
     /// <summary>Query: <c>kind</c>, <c>from</c>, <c>to</c>, <c>limit</c>, <c>cursor</c>.</summary>
-    internal static Task<Results<Ok<AdminClientErrorsResponse>, ProblemHttpResult>> ReadClientErrorsAsync(
+    internal static async Task<Results<Ok<AdminClientErrorsResponse>, ProblemHttpResult>> ReadClientErrorsAsync(
         string? kind,
         string? from,
         string? to,
         string? limit,
         string? cursor,
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<AdminClientErrorsResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (kind is not null && !ClientErrorKinds.All.Contains(kind, StringComparer.Ordinal))
+        {
+            return AdminM3Http.BadRequest("kind: one of the client error kinds.");
+        }
+
+        if (!AdminM3Http.TryParseOptionalTime(from, out DateTime? fromUtc)
+            || !AdminM3Http.TryParseOptionalTime(to, out DateTime? toUtc)
+            || (fromUtc is { } f && toUtc is { } t && f >= t))
+        {
+            return AdminM3Http.BadRequest("from, to: RFC 3339 times with an offset, from before to.");
+        }
+
+        if (!AdminM3Http.TryParseLimit(limit, AdminM3Http.DefaultPage, AdminM3Http.MaxPage, out int pageSize))
+        {
+            return AdminM3Http.BadRequest("limit: 1 to 500.");
+        }
+
+        if (!AdminM3Http.TryDecodeClientError(cursor, out ClientErrorPosition? before))
+        {
+            return AdminM3Http.BadRequest("cursor: not a cursor of this list.");
+        }
+
+        if (services.Operations is not { } operations)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            ClientErrorPage page = await operations.ReadClientErrorsAsync(new ClientErrorFilter(kind, fromUtc, toUtc, before), pageSize, cancellationToken);
+            return TypedResults.Ok(new AdminClientErrorsResponse(
+                page.Errors.Take(pageSize).Select(AdminM3Http.ToDto).ToList(),
+                page.Next is { } next ? AdminM3Http.EncodeClientError(next) : null));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/client-errors", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/client-errors");
+        }
+    }
 
     /// <summary>Query: <c>day</c> (<c>YYYY-MM-DD</c>, UTC).</summary>
-    internal static Task<Results<Ok<AdminLossAuditResponse>, ProblemHttpResult>> ReadLossAuditAsync(
+    // Absent day = today on the server's clock.
+    internal static async Task<Results<Ok<AdminLossAuditResponse>, ProblemHttpResult>> ReadLossAuditAsync(
         string? day,
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<AdminLossAuditResponse>>();
+        CancellationToken cancellationToken)
+    {
+        DateOnly date;
+        if (day is null)
+        {
+            date = DateOnly.FromDateTime(services.Time.GetUtcNow().UtcDateTime);
+        }
+        else if (!AdminM3Http.TryParseDay(day, out date))
+        {
+            return AdminM3Http.BadRequest("day: a UTC day as YYYY-MM-DD.");
+        }
+
+        if (services.Operations is not { } operations)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            IReadOnlyList<LossAuditDayRow> rows = await operations.ReadLossAuditDayAsync(date, cancellationToken);
+            return TypedResults.Ok(new AdminLossAuditResponse(
+                date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                services.LossAuditEnabled,
+                rows.Select(AdminM3Http.ToDto).ToList()));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/loss-audit", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/loss-audit");
+        }
+    }
 
     /// <summary>Query: <c>action</c> (prefix), <c>targetType</c>, <c>targetId</c>, <c>limit</c>, <c>cursor</c>.</summary>
-    internal static Task<Results<Ok<AdminAuditLogResponse>, ProblemHttpResult>> ReadAuditLogAsync(
+    // targetId only with targetType.
+    internal static async Task<Results<Ok<AdminAuditLogResponse>, ProblemHttpResult>> ReadAuditLogAsync(
         string? action,
         string? targetType,
         string? targetId,
         string? limit,
         string? cursor,
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<AdminAuditLogResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (action is { Length: 0 or > AdminM3Http.MaxActionLength }
+            || targetType is { Length: 0 or > AdminM3Http.MaxTargetLength }
+            || targetId is { Length: 0 or > AdminM3Http.MaxTargetLength }
+            || (targetId is not null && targetType is null))
+        {
+            return AdminM3Http.BadRequest("action, targetType, targetId: non-empty, bounded; targetId needs targetType.");
+        }
+
+        if (!AdminM3Http.TryParseLimit(limit, AdminM3Http.DefaultPage, AdminM3Http.MaxPage, out int pageSize))
+        {
+            return AdminM3Http.BadRequest("limit: 1 to 500.");
+        }
+
+        if (!AdminM3Http.TryDecodeAudit(cursor, out AuditLogPosition? before))
+        {
+            return AdminM3Http.BadRequest("cursor: not a cursor of this list.");
+        }
+
+        if (services.Operations is not { } operations)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            AuditLogPage page = await operations.ReadAuditLogAsync(new AuditLogFilter(action, targetType, targetId, before), pageSize, cancellationToken);
+            return TypedResults.Ok(new AdminAuditLogResponse(
+                page.Rows.Take(pageSize).Select(AdminM3Http.ToDto).ToList(),
+                page.Next is { } next ? AdminM3Http.EncodeAudit(next) : null));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/audit-log", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/audit-log");
+        }
+    }
 
     /// <summary>Query: <c>state</c>, <c>limit</c>, <c>cursor</c>.</summary>
-    internal static Task<Results<Ok<AdminJobsResponse>, ProblemHttpResult>> ReadJobsAsync(
+    internal static async Task<Results<Ok<AdminJobsResponse>, ProblemHttpResult>> ReadJobsAsync(
         string? state,
         string? limit,
         string? cursor,
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<AdminJobsResponse>>();
+        CancellationToken cancellationToken)
+    {
+        JobState? only = null;
+        if (state is not null)
+        {
+            if (!AdminM3Http.TryParseJobState(state, out JobState parsed))
+            {
+                return AdminM3Http.BadRequest("state: pending, running, succeeded, dead or cancelled.");
+            }
+
+            only = parsed;
+        }
+
+        if (!AdminM3Http.TryParseLimit(limit, AdminM3Http.DefaultPage, AdminM3Http.MaxPage, out int pageSize))
+        {
+            return AdminM3Http.BadRequest("limit: 1 to 500.");
+        }
+
+        if (!AdminM3Http.TryDecodeJob(cursor, out Guid? beforeId))
+        {
+            return AdminM3Http.BadRequest("cursor: not a cursor of this list.");
+        }
+
+        if (services.Operations is not { } operations)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            JobPage page = await operations.ReadJobsAsync(only, beforeId, pageSize, cancellationToken);
+            return TypedResults.Ok(new AdminJobsResponse(
+                page.Jobs.Take(pageSize).Select(AdminM3Http.ToDto).ToList(),
+                page.NextBeforeId is { } next ? AdminM3Http.EncodeJob(next) : null));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/jobs", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/jobs");
+        }
+    }
 
     /// <summary>Query: <c>limit</c>, <c>cursor</c>.</summary>
-    internal static Task<Results<Ok<AdminTeamsResponse>, ProblemHttpResult>> ListTeamsAsync(
+    // limit 1-200, default 100.
+    internal static async Task<Results<Ok<AdminTeamsResponse>, ProblemHttpResult>> ListTeamsAsync(
         string? limit,
         string? cursor,
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<AdminTeamsResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (!AdminM3Http.TryParseLimit(limit, AdminM3Http.DefaultTeamPage, AdminM3Http.MaxTeamPage, out int pageSize))
+        {
+            return AdminM3Http.BadRequest("limit: 1 to 200.");
+        }
+
+        if (!AdminM3Http.TryDecodeTeam(cursor, out AdminTeamCursor? after))
+        {
+            return AdminM3Http.BadRequest("cursor: not a cursor of this list.");
+        }
+
+        if (services.Moderation is not { } moderation)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            AdminTeamPage page = await moderation.ListTeamsAsync(after, pageSize, cancellationToken);
+            return TypedResults.Ok(new AdminTeamsResponse(
+                page.Teams.Take(pageSize).Select(AdminM3Http.ToDto).ToList(),
+                page.Next is { } next ? AdminM3Http.EncodeTeam(next) : null));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/teams", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/teams");
+        }
+    }
 
     /// <summary>Query: <c>limit</c>, <c>cursor</c>.</summary>
-    internal static Task<Results<Ok<AdminChannelsResponse>, ProblemHttpResult>> ListTeamChannelsAsync(
+    // limit 1-200, default 100. Never content and never a member list (K11 a).
+    internal static async Task<Results<Ok<AdminChannelsResponse>, ProblemHttpResult>> ListTeamChannelsAsync(
         string teamId,
         string? limit,
         string? cursor,
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<AdminChannelsResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (!AdminM3Http.TryParseLimit(limit, AdminM3Http.DefaultTeamPage, AdminM3Http.MaxTeamPage, out int pageSize))
+        {
+            return AdminM3Http.BadRequest("limit: 1 to 200.");
+        }
+
+        if (!AdminM3Http.TryDecodeChannel(cursor, out ChannelListCursor? after))
+        {
+            return AdminM3Http.BadRequest("cursor: not a cursor of this list.");
+        }
+
+        if (!ChatHttp.TryParseId(teamId, out Guid team))
+        {
+            return AdminM3Http.NotFound();
+        }
+
+        if (services.Moderation is not { } moderation)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            if (await moderation.ListChannelsAsync(team, after, pageSize, cancellationToken) is not { } page)
+            {
+                return AdminM3Http.NotFound();
+            }
+
+            return TypedResults.Ok(new AdminChannelsResponse(
+                page.Channels.Take(pageSize).Select(AdminM3Http.ToAdminDto).ToList(),
+                page.Next is { } next ? AdminM3Http.EncodeChannel(next) : null));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/teams/{teamId}/channels", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/teams/{teamId}/channels");
+        }
+    }
 
     /// <summary>Archives or unarchives a channel.</summary>
-    internal static Task<Results<Ok<EmptyResponse>, ProblemHttpResult>> SetChannelArchivedAsync(
+    // Body: {"archived": true | false}.
+    internal static async Task<Results<Ok<EmptyResponse>, ProblemHttpResult>> SetChannelArchivedAsync(
         string id,
         HttpContext context,
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<EmptyResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return AdminM3Http.NotFound();
+        }
+
+        bool archived;
+        ChatHttp.RequestBody body = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken);
+        using (body.Document)
+        {
+            if (body.Document is not { } document
+                || !document.RootElement.TryGetProperty("archived", out JsonElement value)
+                || value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                return AdminM3Http.BadRequest("Body: {\"archived\": true | false}.");
+            }
+
+            archived = value.GetBoolean();
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid channel))
+        {
+            return AdminM3Http.NotFound();
+        }
+
+        if (services.Moderation is not { } moderation)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            ModerationResult result = await moderation.SetChannelArchivedAsync(principal.UserId, channel, archived, cancellationToken);
+            return services.Moderated(ModerationActions.ChannelArchive, result.Status);
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("PUT /api/v1/admin/channels/{id}/archived", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("PUT /api/v1/admin/channels/{id}/archived");
+        }
+    }
 
     /// <summary>Removes a channel member.</summary>
-    internal static Task<Results<Ok<EmptyResponse>, ProblemHttpResult>> RemoveChannelMemberAsync(
+    internal static async Task<Results<Ok<EmptyResponse>, ProblemHttpResult>> RemoveChannelMemberAsync(
         string id,
         string userId,
         HttpContext context,
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<EmptyResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal
+            || !ChatHttp.TryParseId(id, out Guid channel)
+            || !ChatHttp.TryParseId(userId, out Guid user))
+        {
+            return AdminM3Http.NotFound();
+        }
+
+        if (services.Moderation is not { } moderation)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            ModerationResult result = await moderation.RemoveChannelMemberAsync(principal.UserId, channel, user, cancellationToken);
+            return services.Moderated(ModerationActions.ChannelMemberRemove, result.Status);
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("DELETE /api/v1/admin/channels/{id}/members/{userId}", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("DELETE /api/v1/admin/channels/{id}/members/{userId}");
+        }
+    }
 
     /// <summary>Removes a team member.</summary>
-    internal static Task<Results<Ok<EmptyResponse>, ProblemHttpResult>> RemoveTeamMemberAsync(
+    // And every channel membership of the team.
+    internal static async Task<Results<Ok<EmptyResponse>, ProblemHttpResult>> RemoveTeamMemberAsync(
         string teamId,
         string userId,
         HttpContext context,
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<EmptyResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal
+            || !ChatHttp.TryParseId(teamId, out Guid team)
+            || !ChatHttp.TryParseId(userId, out Guid user))
+        {
+            return AdminM3Http.NotFound();
+        }
+
+        if (services.Moderation is not { } moderation)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            ModerationResult result = await moderation.RemoveTeamMemberAsync(principal.UserId, team, user, cancellationToken);
+            return services.Moderated(ModerationActions.TeamMemberRemove, result.Status);
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("DELETE /api/v1/admin/teams/{teamId}/members/{userId}", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("DELETE /api/v1/admin/teams/{teamId}/members/{userId}");
+        }
+    }
 
     /// <summary>Assigns a team owner.</summary>
-    internal static Task<Results<Ok<EmptyResponse>, ProblemHttpResult>> AssignTeamOwnerAsync(
+    // Body: {"userId": "<id>"}.
+    internal static async Task<Results<Ok<EmptyResponse>, ProblemHttpResult>> AssignTeamOwnerAsync(
         string teamId,
         HttpContext context,
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<EmptyResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return AdminM3Http.NotFound();
+        }
+
+        Guid user;
+        ChatHttp.RequestBody body = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken);
+        using (body.Document)
+        {
+            if (body.Document is not { } document || !ChatHttp.TryGetId(document.RootElement, "userId", out user))
+            {
+                return AdminM3Http.BadRequest("Body: {\"userId\": \"<user id>\"}.");
+            }
+        }
+
+        if (!ChatHttp.TryParseId(teamId, out Guid team))
+        {
+            return AdminM3Http.NotFound();
+        }
+
+        if (services.Moderation is not { } moderation)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            ModerationResult result = await moderation.AssignTeamOwnerAsync(principal.UserId, team, user, cancellationToken);
+            return services.Moderated(ModerationActions.TeamOwnerAssign, result.Status);
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("PUT /api/v1/admin/teams/{teamId}/owner", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("PUT /api/v1/admin/teams/{teamId}/owner");
+        }
+    }
 
     /// <summary>Removes a message.</summary>
-    internal static Task<Results<Ok<AdminMessageRemovedResponse>, ProblemHttpResult>> RemoveMessageAsync(
+    // As the org admin: the use case writes the audit row; the answer is only the rev.
+    internal static async Task<Results<Ok<AdminMessageRemovedResponse>, ProblemHttpResult>> RemoveMessageAsync(
         string id,
         string messageId,
         HttpContext context,
         [FromServices] AdminM3EndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<AdminMessageRemovedResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal
+            || !ChatHttp.TryParseId(id, out Guid conversation)
+            || !ChatHttp.TryParseId(messageId, out Guid message))
+        {
+            return AdminM3Http.NotFound();
+        }
+
+        if (services.Chat is not { } chat)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            DeleteOutcome outcome = await chat.RemoveAsOrgAdminAsync(principal.UserId, conversation, message, cancellationToken);
+            services.Logger.MessageRemoved(outcome.Status);
+            switch (outcome.Status)
+            {
+                case ChatCommandStatus.Ok:
+                    return TypedResults.Ok(new AdminMessageRemovedResponse(outcome.Rev));
+                case ChatCommandStatus.NotFound:
+                    return AdminM3Http.NotFound();
+                case ChatCommandStatus.Forbidden:
+                    return AdminM3Http.Refused();
+                case ChatCommandStatus.RateLimited:
+                    context.Response.Headers.RetryAfter = Math.Max(1L, (long)Math.Ceiling(outcome.RetryAfter.TotalSeconds))
+                        .ToString(CultureInfo.InvariantCulture);
+                    return AdminM3Http.Unavailable();
+                default:
+                    throw new InvalidOperationException($"The admin message removal answered {outcome.Status}, which it never should.");
+            }
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("DELETE /api/v1/admin/conversations/{id}/messages/{messageId}", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("DELETE /api/v1/admin/conversations/{id}/messages/{messageId}");
+        }
+    }
 
     /// <summary>Documents 401 and 403 (every admin endpoint), 503 and <paramref name="statusCodes"/> as problem responses.</summary>
     private static RouteHandlerBuilder AdminProblems(this RouteHandlerBuilder builder, params int[] statusCodes)
@@ -256,28 +796,119 @@ public static class AdminM3Endpoints
         context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<AuthzActionMetadata>() is null
             ? ValueTask.FromResult<object?>(TypedResults.Problem(statusCode: StatusCodes.Status403Forbidden))
             : next(context);
-
-    /// <summary>The wave-0 answer of a body m3-admin-api has not written yet.</summary>
-    private static Task<Results<TOk, ProblemHttpResult>> Pending<TOk>()
-        where TOk : IResult =>
-        Task.FromResult<Results<TOk, ProblemHttpResult>>(ChatProblems.NotImplemented());
 }
 
 /// <summary>
 /// Everything the M3 admin bodies depend on (one parameter, so a new dependency never changes a frozen signature).
-/// m3-admin-api owns this class and adds what the bodies need (<c>IOperationsReader</c>, <c>ISearchNodeStatusStore</c>,
-/// <c>IClusterNodeRegistry</c>, <c>ITeamModeration</c>, <c>IChatCommands</c>). Singleton.
+/// Singleton. The data interfaces are written by other packages (m3-ops, m3-search-node, m3-teams, m3-chat) and are
+/// optional here: a route whose implementation is not registered, or is registered but still has the interface's
+/// default body for the member the route calls, answers <c>501 not_implemented</c> (after its own 400 checks), so a
+/// host without them starts and the gap is visible, never a 500.
 /// </summary>
-public sealed class AdminM3EndpointServices(TimeProvider time, ILogger<AdminM3EndpointServices> logger)
+public sealed class AdminM3EndpointServices(
+    TimeProvider time,
+    ILogger<AdminM3EndpointServices> logger,
+    IClusterNodeRegistry? nodes = null,
+    IOperationsReader? operations = null,
+    ISearchNodeStatusStore? searchStatus = null,
+    ITeamModeration? moderation = null,
+    IChatCommands? chat = null,
+    ILossAuditRecorder? lossAudit = null)
 {
     /// <summary>The server clock.</summary>
     public TimeProvider Time { get; } = time ?? throw new ArgumentNullException(nameof(time));
 
     /// <summary>The log of the admin endpoints.</summary>
     public ILogger Logger { get; } = logger ?? throw new ArgumentNullException(nameof(logger));
+
+    /// <summary>The node list (M0's registry).</summary>
+    public IClusterNodeRegistry? Nodes { get; } = nodes;
+
+    /// <summary>Metrics, client errors, loss audit, audit log and jobs (m3-ops).</summary>
+    public IOperationsReader? Operations { get; } = operations;
+
+    /// <summary>The search nodes' rows (m3-search-node).</summary>
+    public ISearchNodeStatusStore? SearchStatus { get; } = searchStatus;
+
+    /// <summary>Team and channel moderation (m3-teams).</summary>
+    public ITeamModeration? Moderation { get; } = moderation;
+
+    /// <summary>The admin message removal (m3-chat).</summary>
+    public IChatCommands? Chat { get; } = chat;
+
+    /// <summary>Whether the loss audit is on on this node (<c>AdminLossAuditResponse.Enabled</c>).</summary>
+    public bool LossAuditEnabled { get; } = lossAudit?.Enabled ?? false;
+
+    /// <summary>One line per second for the 503s of all admin endpoints together.</summary>
+    public LogRateGate UnavailableGate { get; } = new(DataFailureLog.Interval, time);
+
+    /// <summary>Answers a transient backend failure: logs why (rate-limited; ids and texts never) and returns <c>503</c>.</summary>
+    internal ProblemHttpResult Unavailable(string site, DataUnavailableException exception)
+    {
+        DataFailureLog.Unavailable(Logger, UnavailableGate, site, exception, "answered 503");
+        return AdminM3Http.Unavailable();
+    }
+
+    /// <summary>
+    /// Answers a registered implementation that does not have this member yet (the interface's default body throws
+    /// <see cref="NotSupportedException"/> until its package lands): logs the route template and returns <c>501</c>, the
+    /// same answer as an unregistered interface, so the gap is visible and never a 500.
+    /// </summary>
+    internal ProblemHttpResult NotImplemented(string site)
+    {
+        Logger.RouteNotImplemented(site);
+        return AdminM3Http.NotImplemented();
+    }
+
+    /// <summary>
+    /// Maps a moderation outcome onto the answer: changed or nothing to change → <c>200 {}</c>; no such target or an
+    /// unknown user → <c>404</c> (one body); refused by the store's rule → <c>403</c>. The audit row is the store's,
+    /// written in the write's own transaction (docs/data-model.md, <c>audit_logs</c>); nothing changed, no row.
+    /// </summary>
+    internal Results<Ok<EmptyResponse>, ProblemHttpResult> Moderated(string action, TeamOutcomeStatus status)
+    {
+        Logger.Moderated(action, status);
+        return status switch
+        {
+            TeamOutcomeStatus.Changed or TeamOutcomeStatus.NoChange => TypedResults.Ok(new EmptyResponse()),
+            TeamOutcomeStatus.NotFound or TeamOutcomeStatus.UnknownUser or TeamOutcomeStatus.CreatorNotMember or TeamOutcomeStatus.Absent =>
+                AdminM3Http.NotFound(),
+            TeamOutcomeStatus.Forbidden => AdminM3Http.Refused(),
+            _ => throw new InvalidOperationException($"A moderation write answered {status}, which it never should."),
+        };
+    }
 }
 
-/// <summary>Services of the M3 admin endpoints; called once from <c>Modules.AddModules</c>. m3-admin-api owns the body.</summary>
+/// <summary>Fixed names of the moderation writes in log lines (a closed set; never an id).</summary>
+internal static class ModerationActions
+{
+    public const string ChannelArchive = "channel.archived";
+    public const string ChannelMemberRemove = "channel.member_remove";
+    public const string TeamMemberRemove = "team.member_remove";
+    public const string TeamOwnerAssign = "team.owner_assign";
+}
+
+/// <summary>The log lines of the admin endpoints (3900–3999). No id, name, text or user-conversation pair.</summary>
+internal static partial class AdminM3Log
+{
+    [LoggerMessage(EventId = YankiLogEventIds.AdminFirst, Level = LogLevel.Information,
+        Message = "Admin moderation {Action} answered {Outcome}.")]
+    public static partial void Moderated(this ILogger logger, string action, TeamOutcomeStatus outcome);
+
+    [LoggerMessage(EventId = YankiLogEventIds.AdminFirst + 2, Level = LogLevel.Information,
+        Message = "Admin moderation message.remove answered {Outcome}.")]
+    public static partial void MessageRemoved(this ILogger logger, ChatCommandStatus outcome);
+
+    [LoggerMessage(EventId = YankiLogEventIds.AdminFirst + 1, Level = LogLevel.Warning,
+        Message = "Admin node list: the registry failed ({ExceptionType}), answered 503.")]
+    public static partial void NodeListFailed(this ILogger logger, string exceptionType);
+
+    [LoggerMessage(EventId = YankiLogEventIds.AdminFirst + 3, Level = LogLevel.Warning,
+        Message = "Admin route {Site}: its implementation does not have this member yet, answered 501.")]
+    public static partial void RouteNotImplemented(this ILogger logger, string site);
+}
+
+/// <summary>Services of the M3 admin endpoints; called once from <c>Modules.AddModules</c>.</summary>
 public static class AdminM3EndpointsRegistration
 {
     /// <summary>Registers <see cref="AdminM3EndpointServices"/>.</summary>
