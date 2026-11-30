@@ -68,15 +68,21 @@
 }
 
 /* Selected row (conversation list, picker): fill plus a bar at the start edge, so selection is
-   not told by a background alone; system colours under high contrast. Use with a variant:
-   `aria-selected:selected-row`, `aria-[current=page]:selected-row`. */
+   not told by a background alone. Use with a variant:
+   `aria-selected:selected-row`, `aria-[current=page]:selected-row`.
+   Under high contrast the fill and the shadow bar are dropped by the browser; the bar becomes a
+   Highlight border (the row's content moves by its width there), and the row and its text keep
+   the system colours. The focus ring of a selected row is CanvasText, so it stays distinct from
+   the Highlight bar it may overlap (`focus-inset`). */
 @utility selected-row {
   background-color: var(--color-selected);
   box-shadow: inset 3px 0 0 var(--color-accent);
 
   @media (forced-colors: active) {
-    forced-color-adjust: none;
-    background-color: Highlight;
-    color: HighlightText;
+    border-inline-start: 4px solid Highlight;
+
+    &:focus-visible {
+      outline-color: CanvasText;
+    }
   }
 }
