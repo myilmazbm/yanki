@@ -1771,8 +1771,9 @@ export interface components {
       hasMore: boolean;
       /**
        * @description M3 (T3, docs/protocol.md "`myReactions` zarfı"): for every message of the page whose reaction summary has an
-       *     incomplete entry, the caller's complete emoji set on it, keyed by message id. Omitted while the server does not
-       *     read it (the M2 bytes); an M3 server writes it, `{}` when no key applies.
+       *     incomplete entry, the caller's complete emoji set on it, keyed by message id. Omitted while the reader returns null
+       *     (the M2 bytes); written, `{}` when no key applies, when it returns a map. When the reader starts returning a map
+       *     for M2 data (from the first wave-1 merge, or only once the node announces M3) is open for the lead (seams review S1).
        */
       myReactions?: null | {
         [key: string]: string[];
