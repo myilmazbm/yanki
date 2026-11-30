@@ -90,7 +90,13 @@ function codeName(code: ErrorCode): string {
   return name === undefined ? `ERROR_CODE_${String(code)}` : `ERROR_CODE_${name}`;
 }
 
+/**
+ * Whether this client knows the code. `UNSPECIFIED` is not a code a server answers with: frames
+ * carry enum NAMES (proto3 JSON), and a name this client does not know decodes to 0, so a 0 in an
+ * `Error` that answers a request is a newer server's code, permanent like any unknown one (P1).
+ */
 function isKnownCode(code: ErrorCode): boolean {
+  if (code === ErrorCode.UNSPECIFIED) return false;
   return (ErrorCode as unknown as Record<number, string | undefined>)[code] !== undefined;
 }
 

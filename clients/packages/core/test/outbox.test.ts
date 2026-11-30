@@ -199,6 +199,19 @@ describe('outbox', () => {
     client.stop();
   });
 
+  it('treats an error code name it does not know as permanent, so the queue goes on', async () => {
+    // On the wire a newer server's code is a name this client cannot decode (it reads as 0).
+    const s = await setup((body) => (body === 'x' ? 'ERROR_CODE_FROM_THE_FUTURE' : 'ack'));
+    const client = s.client();
+    await client.send(C1, 'x');
+    await client.send(C1, 'y');
+    await s.settle();
+    expect(s.received.map((r) => r.body)).toEqual(['x', 'y']);
+    const [failed] = await s.storage.listOutbox();
+    expect(failed).toMatchObject({ body: 'x', state: 'failed' });
+    client.stop();
+  });
+
   it('resumes after a crash with the same clientMsgId and stores the message once', async () => {
     let answer = false;
     const s = await setup(() => (answer ? 'ack' : 'hold'));
