@@ -984,6 +984,11 @@ export class ReferenceServer {
     return this.connection(connectionId).out.shift();
   }
 
+  /** Whether the connection is authenticated and not closed. */
+  isOpen(connectionId: number): boolean {
+    return this.connections.get(connectionId)?.state === 'open';
+  }
+
   /** The client dropped the connection without a close handshake. */
   drop(connectionId: number): void {
     const connection = this.connection(connectionId);
@@ -2255,18 +2260,19 @@ export class ReferenceServer {
     };
   }
 
-  /**
-   * The `myReactions` envelope ("HTTP API (M3)"): only messages with an incomplete entry. An M2
-   * node has none (`undefined`, which JSON drops).
-   */
-  private myReactions(messages: RefMessage[], userId: string): Json | undefined {
-    if (!this.m3) return undefined;
+  /** The `myReactions` envelope ("HTTP API (M3)"): only messages with an incomplete entry. */
+  private myReactions(messages: RefMessage[], userId: string): Json {
     const envelope: Json = {};
     for (const message of messages) {
       if (message.reactions.some((g) => g.userIds.length < g.count))
         envelope[message.id] = this.ownEmojis(message, userId);
     }
     return envelope;
+  }
+
+  /** `{myReactions}` for a page of an M2 endpoint; an M2 node writes no envelope. */
+  private envelope(messages: RefMessage[], userId: string): Json {
+    return this.m3 ? { myReactions: this.myReactions(messages, userId) } : {};
   }
 
   private historyPage(
@@ -2282,7 +2288,7 @@ export class ReferenceServer {
       rangeFrom: page.rangeFrom.toString(),
       rangeTo: page.rangeTo.toString(),
       hasMore: page.hasMore,
-      myReactions: this.myReactions(page.selected, userId),
+      ...this.envelope(page.selected, userId),
     };
   }
 
@@ -2308,7 +2314,7 @@ export class ReferenceServer {
       rangeFromRev: (sinceRev + 1).toString(),
       rangeToRev: rangeToRev.toString(),
       hasMore,
-      myReactions: this.myReactions(selected, userId),
+      ...this.envelope(selected, userId),
     };
   }
 
