@@ -57,6 +57,13 @@
     refused: for a TLS-terminating load balancer edit the rendered file by hand
     (docs/operations.md).
 
+.PARAMETER PublicUrl
+    The address users open in the browser, as the load balancer exposes it, for example
+    https://yanki.corp.example (Yanki:Server:PublicUrl). Its origin is the only one the
+    session cookie is accepted from, and OIDC sign-in needs it (https). Without it an api
+    node serves the web application but no browser can sign in; the script warns. Not
+    needed on a node without the api role.
+
 .PARAMETER SqlConnectionString
     Connection string written to Yanki:Database:ConnectionString.
 
@@ -162,6 +169,8 @@
     Justification = 'Read from the script scope by Write-YankiConfig.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'CertificateThumbprint',
     Justification = 'Read from the script scope by Write-YankiConfig.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PublicUrl',
+    Justification = 'Read from the script scope by Write-YankiConfig.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'FileShare',
     Justification = 'Read from the script scope by Write-YankiConfig.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ClusterId',
@@ -173,6 +182,7 @@ param(
     [string] $ServiceAccount = 'LocalSystem',
     [string[]] $Roles = @('all'),
     [string[]] $Urls = @('https://+:8443'),
+    [string] $PublicUrl = '',
     [string] $SqlConnectionString = 'Server=localhost;Database=Yanki;Integrated Security=true;Encrypt=true;TrustServerCertificate=true',
     [string] $CertificateThumbprint = '',
     [string] $SourceDir,
@@ -374,6 +384,7 @@ function Write-YankiConfig {
     $rendered = $rendered.Replace('__URLS__', $urlsJson)
     $rendered = $rendered.Replace('__SQL_CONNECTION_STRING__', (ConvertTo-JsonScalar $SqlConnectionString))
     $rendered = $rendered.Replace('__CERT_THUMBPRINT__', (ConvertTo-JsonScalar $CertificateThumbprint))
+    $rendered = $rendered.Replace('__PUBLIC_URL__', (ConvertTo-JsonScalar $PublicUrl))
     $rendered = $rendered.Replace('__ROLES__', (ConvertTo-JsonScalar ($Roles -join ',')))
     $rendered = $rendered.Replace('__DATA_DIR__', (ConvertTo-JsonScalar $DataDir))
     $rendered = $rendered.Replace('__NODE_ID__', (ConvertTo-JsonScalar $NodeId))
@@ -455,6 +466,7 @@ function Split-List {
 
 $Roles = Split-List -Value $Roles -Separators ','
 $Urls = Split-List -Value $Urls -Separators ';'
+$PublicUrl = $PublicUrl.Trim()
 
 $validRoles = @('api', 'worker', 'search', 'push-relay', 'all')
 foreach ($role in $Roles) {
@@ -511,6 +523,17 @@ if ($renderConfig) {
             "http-only lab node; for a TLS-terminating load balancer set Urls, AllowInsecureHttp and " +
             "KnownProxies in appsettings.json by hand (docs/operations.md).")
     }
+    if ($PublicUrl) {
+        $publicUri = $null
+        if (-not [Uri]::TryCreate($PublicUrl, [UriKind]::Absolute, [ref] $publicUri) -or
+            ($publicUri.Scheme -ne 'https' -and $publicUri.Scheme -ne 'http')) {
+            throw "-PublicUrl '$PublicUrl' must be an absolute http or https URL, such as https://yanki.corp.example."
+        }
+    }
+    elseif ($Roles -contains 'all' -or $Roles -contains 'api') {
+        Write-Warning ('No -PublicUrl: the node serves the web application, but no browser can sign in or keep a ' +
+            'session until Yanki:Server:PublicUrl is set (docs/configuration.md).')
+    }
     if ($EnableMesh) {
         if ($MeshCertificateThumbprint.Length -ne 40) {
             throw '-EnableMesh needs -MeshCertificateThumbprint (40 hex digits): a LocalMachine\My certificate for TLS client and server authentication.'
@@ -532,6 +555,7 @@ Write-Host "  ServiceAccount  $ServiceAccount"
 if ($renderConfig) {
     Write-Host "  Roles           $($Roles -join ',')"
     Write-Host "  Urls            $($Urls -join ';')"
+    Write-Host "  PublicUrl       $(if ($PublicUrl) { $PublicUrl } else { '(not set)' })"
     Write-Host "  NodeId          $NodeId"
     if ($EnableMesh) {
         Write-Host "  Mesh            port $MeshPort, cluster $ClusterId, $($MeshPeerThumbprints.Count) pinned peer(s), $($MeshPeerSubjects.Count) peer subject(s)"
@@ -605,6 +629,13 @@ if (-not $ConfigOnly) {
         }
     }
 
+    # The web application's hashed files change names with every build: replace the folder as a whole
+    # so a previous build's files do not pile up next to the new ones.
+    $installedWeb = Join-Path $InstallDir 'web'
+    if ((Test-Path -LiteralPath $installedWeb) -and $PSCmdlet.ShouldProcess($installedWeb, 'Remove the previous web application')) {
+        Remove-Item -LiteralPath $installedWeb -Recurse -Force
+    }
+
     if ($PSCmdlet.ShouldProcess($InstallDir, "Copy payload from $SourceDir")) {
         Copy-Item -Path (Join-Path $SourceDir '*') -Destination $InstallDir -Recurse -Force
         Write-Host "copied   $SourceDir -> $InstallDir"
@@ -620,7 +651,7 @@ else {
     Write-Host "config   kept existing $ConfigPath (re-render with -ConfigOnly or -Force)"
     # Captured first: inside the Where-Object script block $PSBoundParameters is its own.
     $bound = $PSBoundParameters
-    $notApplied = @('Urls', 'SqlConnectionString', 'CertificateThumbprint', 'Roles', 'NodeId', 'FileShare',
+    $notApplied = @('Urls', 'PublicUrl', 'SqlConnectionString', 'CertificateThumbprint', 'Roles', 'NodeId', 'FileShare',
         'EnableMesh', 'ClusterId', 'MeshPort', 'MeshCertificateThumbprint', 'MeshPeerThumbprints', 'MeshPeerSubjects' |
         Where-Object { $bound.ContainsKey($_) })
     if ($notApplied.Count -gt 0) {

@@ -146,7 +146,7 @@ duvarı kurallarını ekler (`Set-YankiFirewall.ps1`), servisi başlatır ve `ya
 
 Var olan bir düğümde betik `<DataDir>\appsettings.json`'ı **korur** (bunu tek satırla
 söyler); dosya yalnızca `-ConfigOnly` veya `-Force` ile, zaman damgalı bir yedek alınarak
-yeniden üretilir. Dosya korunurken `-Urls`, `-SqlConnectionString`, `-CertificateThumbprint`,
+yeniden üretilir. Dosya korunurken `-Urls`, `-PublicUrl`, `-SqlConnectionString`, `-CertificateThumbprint`,
 `-Roles`, `-NodeId` veya `-FileShare` verilmişse betik bunların **uygulanmadığını** uyarı
 olarak söyler. Var olan servisin oturum hesabı yalnızca `-ServiceAccount` verildiğinde
 değişir. Servis zaten varsa ve `-DataDir` verilmemişse veri klasörü servisin komut
@@ -509,6 +509,72 @@ katılımcı bağlar, ardından `--duration` kadar bekler).
 | 3478 | UDP | LiveKit | İstemciler (TURN) |
 | 5349 | TCP | LiveKit | İstemciler (TURN/TLS) |
 | 30000–40000 | UDP | LiveKit | İstemciler (TURN aktarım tahsisleri) |
+
+### 4.4 Web uygulaması (M3)
+
+**Yerleşim.** Web uygulamasının derleme çıktısı (`clients/apps/web/dist`) yayında yanki.exe'nin yanındaki `web`
+klasörüdür (`<InstallDir>\web`). `Build-Msi.ps1` önce uygulamanın derlenmiş olmasını ister
+(`pnpm -C clients --filter @yanki/web build`; başka bir klasör için `-WebDist`), onu yayına alır, `web` içindeki
+1 KiB'tan büyük metin dosyalarının yanına önceden sıkıştırılmış `.br` (PowerShell 7) ve `.gz` kopyalarını yazar;
+MSI ve `Install-Yanki.ps1` klasörü olduğu gibi kurar. Yükseltmede klasör bütünüyle değişir (MSI eski ürünü önce
+kaldırır, betik eski `web` klasörünü siler): eski derlemenin dosyaları birikmez. API'ye özel paket için
+`Build-Msi.ps1 -SkipWeb`. Klasörün yeri `Yanki:Web:RootPath` ile değiştirilebilir (`docs/configuration.md`).
+
+**`PublicUrl` gerekir.** Tarayıcı oturum çerezi yalnız `Yanki:Server:PublicUrl`'in kökeninden kabul edilir ve OIDC
+girişi onu ister; ayarlı değilse sayfa açılır ama hiçbir tarayıcı giriş yapamaz. `Install-Yanki.ps1 -PublicUrl
+https://yanki.corp.example` onu yazar (verilmezse `api` düğümünde betik uyarır); düğüm de uygulamayı `PublicUrl`'siz
+sunduğunda açılışta bir Warning loglar.
+
+**Hangi düğüm sunar.** Yalnız `api` rolündeki düğüm (uygulama `/api` ve `/ws` ile aynı kökende olmalı). `worker`,
+`search`, `push-relay` düğümleri sunmaz. `web\index.html` yoksa `api` düğümü yine açılır ve yalnız API'yi sunar;
+açılış logunda klasörü adlandıran bir Warning vardır. Yük dengeleyicinin arkasındaki bütün `api` düğümleri aynı sürümü
+taşımalıdır: yuvarlanan yükseltme sırasında ve yükseltmeden önce açılmış sekmelerde eski sürümün sayfası bir
+parçayı (yeni düğümde artık olmayan) isteyip 404 alabilir; bütün düğümler yükseltildikten sonra sayfayı yeniden
+yüklemek yeni sürümü getirir. Önceki derlemenin dosyalarının bir sürüm daha tutulup tutulmayacağı ve uygulamanın bu
+durumda kendiliğinden yeniden yükleme önerip önermeyeceği henüz karara bağlanmadı.
+
+**Sunum kuralları.**
+- `assets/` altındaki dosyaların adı içerik özetini taşır: `Cache-Control: public, max-age=31536000, immutable`.
+  Geri kalan her şey (`index.html` başta) `Cache-Control: no-cache` ile gider: tarayıcı her kullanımda ETag ile sorar,
+  yeni sürüm hemen görülür.
+- İstemci `Accept-Encoding` ile kabul ediyorsa `x.br` (önce) ya da `x.gz`, `x`'in yerine gönderilir
+  (`Content-Encoding`, `Vary: Accept-Encoding`). Tarayıcılar `br`'yi yalnız HTTPS'te ister; düz HTTP'li laboratuvar
+  düğümü `.gz` alır.
+- **SPA geri dönüşü**: hiçbir uca eşlenmeyen bir GET ya da HEAD, son yol parçasında nokta yoksa ve `/assets` altında
+  değilse `index.html` alır (`/c/<id>`, `/admin/...` gibi istemci rotaları). Sunucu yolları için hiçbir zaman
+  dönmez: `/api`, `/ws` (ve `Yanki:Realtime:Path`), `/healthz`, `/readyz`, `/openapi` ve altlarındaki her yol,
+  ilk parçasında nokta olan her yol (gRPC hizmetleri, `/.well-known`). Bulunamayan bir dosya ya da API yolu her zaman
+  API'nin hata biçiminde (`application/problem+json`) 404'tür.
+- **Tek köken**: `Yanki:Server:PublicUrl` ayarlıysa uygulamaya başka bir şema, ad ya da portla gelen istek aynı yol
+  ve sorguyla `PublicUrl`'in kökenine yönlendirilir (307; kalıcı değil, `PublicUrl` sonradan değişirse tarayıcılarda
+  eski adres kalmasın). API istekleri yönlendirilmez. Karşılaştırma iletilen başlıklardan sonra yapılır: TLS yük
+  dengeleyicide sonlanıyorsa `KnownProxies` dolu olmalıdır (§5), yoksa düğüm her isteği `http` görür ve tarayıcı
+  sonsuz yönlendirmeye düşer. Yük dengeleyici `Host` başlığını değiştirmemeli ya da `X-Forwarded-Host` göndermelidir.
+
+**Güvenlik başlıkları.** İstemci portundaki her yanıtta (mesh portunda değil):
+
+| Başlık | Değer | Neden |
+|---|---|---|
+| `X-Content-Type-Options` | `nosniff` | Tarayıcı içerik türünü tahmin etmez; JSON ya da dosya betik diye çalıştırılamaz. |
+| `X-Frame-Options` | `DENY` | `frame-ancestors`'ı tanımayan eski tarayıcılar için çerçeveleme yasağı. |
+| `Referrer-Policy` | `same-origin` | Mesajdaki bir bağlantıya tıklayınca uygulamanın adresi (konuşma kimliği) dış siteye gitmez; aynı köken isteklerinde `Origin` başlığı korunur (`no-referrer` bazı formlarda `Origin: null` gönderir ve çerez denetimini bozardı). |
+| `Strict-Transport-Security` | ASP.NET varsayılanı (30 gün) | Development dışında; mevcut davranış. |
+
+Uygulamanın yanıtlarında (dosyalar, `index.html`, yönlendirme) ayrıca:
+
+| Başlık | Değer | Neden |
+|---|---|---|
+| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://<PublicUrl'in adı>; media-src 'self' blob:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` | Betik yalnız kökenden; `unsafe-inline` ve `unsafe-eval` yok, satır içi betik ya da `eval` enjekte edilse çalışmaz. Satır içi stil serbest: bileşen ve düzenleyici kitaplıkları çalışma anında stil ekler (T13). `connect-src` WebSocket kökenini de açıkça adlandırır (`'self'`'i ws şemalarına eşlemeyen tarayıcılar için; `PublicUrl` yoksa yalnız `'self'`). `form-action 'self'`: OIDC girişi form gönderimiyle değil bağlantıyla başlatılmalıdır (tarayıcı form yönlendirmesini de denetler). `frame-ancestors 'none'`: tıklama hilesine karşı. |
+| `Cross-Origin-Opener-Policy` | `same-origin` | Uygulamanın açtığı ya da onu açan başka kökenden bir pencere onun `window`'una ulaşamaz. Giriş akışları tam sayfa yönlendirmedir, açılır pencere kullanmaz. |
+| `Cross-Origin-Resource-Policy` | `same-origin` | Uygulamanın dosyaları başka bir siteye gömülemez. API yanıtlarına konmaz (M4 masaüstü istemcisi başka bir kökenden yükleyebilir). |
+| `Permissions-Policy` | `camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()` | Aramalar (M5) yalnız kendi kökeninde kamera, mikrofon ve ekran paylaşımı ister; gerisi kapalı. |
+
+Uygulamanın olmayan her yanıtta (API, problar, hatalar) `Content-Security-Policy: default-src 'none'; frame-ancestors
+'none'`: bu yanıtların hiçbiri sayfa olarak çizilmek için değildir. Bir ucun kendi koyduğu başlık korunur. Bilerek
+konmayanlar: `Cross-Origin-Embedder-Policy` (paylaşılan bellek kullanılmıyor; konursa her alt kaynak CORP ister),
+Trusted Types (seçilen düzenleyici kitaplığıyla denenmeden açılmaz), CSP rapor adresi (istemci hata raporu ucu M3'te
+gelince değerlendirilir). Çerezin kendisi (`HttpOnly`, `Secure`, `SameSite`) ve yazma isteklerindeki `Origin` denetimi
+`docs/identity-sessions.md`'dedir.
 
 ---
 

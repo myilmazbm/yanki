@@ -123,7 +123,7 @@ rolüne göre başlar (`AddHostedServiceForRole`), uçlar rolüne göre eşlenir
 | Rol | Uçlar | Arka plan işleri |
 |---|---|---|
 | her düğüm | `/healthz`, `/readyz`, `/api/v1/ping` (istemci portunda) | drain, `MigrateOnStartup` (açıksa), başlangıç logları |
-| `api` | `/ws`, `/api/v1/auth/**`, `/api/v1/admin/**`, sohbet API'si (`/api/v1/sync`, konuşmalar); `Yanki:Cluster:Enabled` ise mesh portu | realtime süpürme ve drain, oturum bitişi yoklaması, oturum etkinliği yazıcısı; M2 teslim ve mesh işleri |
+| `api` | `/ws`, `/api/v1/auth/**`, `/api/v1/admin/**`, sohbet API'si (`/api/v1/sync`, konuşmalar); web uygulaması (M3, `Yanki:Web`); `Yanki:Cluster:Enabled` ise mesh portu | realtime süpürme ve drain, oturum bitişi yoklaması, oturum etkinliği yazıcısı; M2 teslim ve mesh işleri |
 | `worker` | — | dizin (AD) eşitlemesi ve `jobs` tüketimi, biten oturumların silinmesi, OIDC devir kodlarının temizliği |
 | `search`, `push-relay` | — | M3 ve M5'te gelir |
 
@@ -270,6 +270,19 @@ kaçıran her `Hello` ve HTTP isteği geçici hata alır ve oturum sonu yoklamas
 düğüm oturum doğrulayamaz. Sınıflandırıcı bu oturumları başka bir iş yükü grubuna koyarsa aramalar o grubun sınırlarıyla koşar.
 `yanki doctor`'ın `sql` denetimi bu adla da bir giriş açar ve reddedilirse Error verir (`docs/operations.md` §9).
 
+### `Yanki:Web` (web uygulaması, M3)
+
+`api` rolündeki düğüm derlenmiş web uygulamasını (`clients/apps/web`) kendi kökeninden sunar; çerez ve `Origin`
+kuralları uygulamanın `/api` ve `/ws` ile aynı kökende olmasını ister. Kurallar, güvenlik başlıkları ve nedenleri:
+`docs/operations.md` §4.4.
+
+| Anahtar | Tür | Varsayılan | Ortam değişkeni | Açıklama |
+|---|---|---|---|---|
+| `Yanki:Web:RootPath` | string | `web` | `YANKI_Web__RootPath` | Derleme çıktısının klasörü. Göreli yol içerik köküne (yanki.exe'nin dizini) göredir; yayın ve MSI uygulamayı buraya koyar. Geliştirmede derlenmiş uygulamayı düğümden denemek için `clients/apps/web/dist`'in tam yolu verilebilir (günlük geliştirme döngüsü Vite'tır, T13). |
+
+Klasörde `index.html` yoksa düğüm yalnız API'yi sunar: açılışta klasörü adlandıran tek bir Warning loglar, `/` 404
+döner, API ve `/ws` etkilenmez. `api` rolü olmayan düğüm uygulamayı hiç sunmaz. Ayar açılışta bir kez okunur.
+
 ---
 
 ## 5. `Yanki:Logging`
@@ -305,6 +318,7 @@ süreç bu yüzden başlamayı reddetmez.
 | `GET /readyz` | Hazır olma. `ready` etiketli sağlık kontrolleri + `drain` kontrolü. Düğüm boşalırken `503`. Yük dengeleyici bunu kullanır. Kimlik doğrulamasız olduğundan hata mesajları (`error`) yalnızca Development'ta döner; hatalar sunucu logundadır. |
 | `GET /api/v1/ping` | `{ version, nodeId, roles[], serverTime }`. |
 | `GET /openapi/v1.json` | Yalnızca Development. |
+| `GET /`, `GET /<istemci rotası>`, `GET /assets/…` | Web uygulaması (`api` rolü, `Yanki:Web`; `docs/operations.md` §4.4). Sunucu yollarının altında hiçbir zaman `index.html` dönmez. |
 
 Bir modülün hazır olma durumuna katılması için sağlık kontrolünü `ready` etiketiyle kaydetmesi
 yeterlidir. Bu üç uç her rolde istemci portunda açıktır; modüllerin uçları rolüne göre açılır (§3
@@ -428,3 +442,5 @@ başarısızlık eşiği) belirgin biçimde büyük olmalıdır — yukarıdaki 
 | `The mesh certificate … must allow both TLS client and server authentication` | Mesh için HTTPS sertifikası verilmiş; "Computer" şablonundan ya da istemci kimlik doğrulamasını da içeren bir şablondan sertifika kullanın. |
 | `mesh-peers` satırında "TLS handshake failed" ya da "closed the connection" | Peer'in sertifikası bu düğümün listesinde değil ya da bu düğümünki peer'inkinde değil; özne eşleşmesinde zincir (kök, iptal listesi) doğrulanmıyor. Her iki düğümün Warning logundaki parmak izine bakın. |
 | Worker düğümünde `/ws` 404 | Beklenen davranış: istemci uçları yalnız `api` rolündedir. |
+| `No web application at … (index.html not found); this node serves the API only` | Yayında `web` klasörü yok (API'ye özel paket) ya da `Yanki:Web:RootPath` yanlış; `docs/operations.md` §4.4. |
+| Web uygulaması sonsuz yönlendirmede | `PublicUrl` ile tarayıcının gördüğü adres farklı ya da TLS yük dengeleyicide sonlanıyor ama `KnownProxies` boş (düğüm isteği `http` görür); `docs/operations.md` §4.4. |
