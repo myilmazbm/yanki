@@ -1,6 +1,10 @@
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Yanki.Core.Data;
 using Yanki.Core.Text;
+using Yanki.Data;
 using Yanki.Data.Users;
 using Yanki.IntegrationTests.Data;
 
@@ -78,6 +82,34 @@ public sealed class UserDirectoryTests(YankiDatabaseFixture fixture) : IClassFix
         await UserDirectorySql.ExecuteAsync(fixture, "UPDATE dbo.users SET state = 1 WHERE id = @id;", Ct, new SqlParameter("@id", second.Id));
         Directory.Invalidate();
         Assert.Empty(await SearchAsync(marker));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task After_a_failed_refresh_searches_fail_at_once_until_the_retry_delay_has_passed()
+    {
+        // A database that does not exist: opening it fails with 4060, a transient error. No pool, no connect retry.
+        var missing = new SqlConnectionStringBuilder(fixture.ConnectionString)
+        {
+            InitialCatalog = "YankiMissing" + Guid.NewGuid().ToString("N"),
+            ConnectRetryCount = 0,
+            Pooling = false,
+        };
+        var clock = new FakeTimeProvider(fixture.Clock.GetUtcNow());
+        using var directory = new SqlUserDirectory(
+            new SqlConnectionSource(Options.Create(new DatabaseOptions { ConnectionString = missing.ConnectionString })),
+            clock,
+            NullLogger<SqlUserDirectory>.Instance);
+
+        DataUnavailableException failed = await Assert.ThrowsAsync<DataUnavailableException>(() => directory.SearchAsync("a", 20, Ct));
+        Assert.IsType<SqlException>(failed.InnerException);
+
+        // Within the retry delay no new scan starts: the answer is the recorded failure.
+        DataUnavailableException early = await Assert.ThrowsAsync<DataUnavailableException>(() => directory.SearchAsync("a", 20, Ct));
+        Assert.Same(failed, early.InnerException);
+
+        clock.Advance(SqlUserDirectory.RetryDelay);
+        DataUnavailableException retried = await Assert.ThrowsAsync<DataUnavailableException>(() => directory.SearchAsync("a", 20, Ct));
+        Assert.IsType<SqlException>(retried.InnerException);
     }
 
     private async Task<Guid[]> SearchAsync(string query) =>

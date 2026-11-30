@@ -24,6 +24,12 @@ namespace Yanki.Data.Users;
 /// </list>
 /// Singleton, thread-safe, callable without a DI scope. Transient failures throw <see cref="DataUnavailableException"/>
 /// (also when a probe is due and fails: the search does not answer from an unconfirmed view). Logs no name, UPN or query.
+/// <para>
+/// A refresh is one shared task per node on the node's lifetime token: a caller that gives up (the people picker cancels
+/// the previous request on every keystroke) stops waiting but does not cancel the probe or reload the others wait for.
+/// After a refresh fails with a transient error, searches answer <see cref="DataUnavailableException"/> at once for
+/// <see cref="RetryDelay"/> instead of starting another full scan of <c>users</c> against a struggling server.
+/// </para>
 /// </summary>
 public sealed partial class SqlUserDirectory : IUserDirectory, IDisposable
 {
@@ -32,6 +38,9 @@ public sealed partial class SqlUserDirectory : IUserDirectory, IDisposable
 
     /// <summary>The index is reloaded at least this often, whatever the probe says (an aggregate checksum can collide).</summary>
     public static readonly TimeSpan FullReloadInterval = TimeSpan.FromMinutes(10);
+
+    /// <summary>After a failed refresh, no new one starts sooner than this; searches meanwhile fail at once.</summary>
+    public static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
 
     // Columns that change what the search shows: state (active or not), the two searched texts, and the key.
     private const string ProbeSql = """
@@ -57,9 +66,14 @@ public sealed partial class SqlUserDirectory : IUserDirectory, IDisposable
     private readonly SqlConnectionSource _connections;
     private readonly TimeProvider _time;
     private readonly ILogger<SqlUserDirectory> _logger;
-    private readonly SemaphoreSlim _refresh = new(1, 1);
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly CancellationToken _stopping;
+    private readonly Lock _gate = new();
     private volatile Snapshot? _snapshot;
     private long _generation;
+    private Task<Snapshot>? _refreshing; // guarded by _gate; the running (or last) shared refresh
+    private Failure? _lastFailure; // guarded by _gate; cleared by a successful refresh
+    private int _disposed;
 
     /// <summary>Creates the directory.</summary>
     public SqlUserDirectory(SqlConnectionSource connections, TimeProvider time, ILogger<SqlUserDirectory> logger)
@@ -70,6 +84,7 @@ public sealed partial class SqlUserDirectory : IUserDirectory, IDisposable
         _connections = connections;
         _time = time;
         _logger = logger;
+        _stopping = _lifetime.Token;
     }
 
     /// <summary>
@@ -80,7 +95,17 @@ public sealed partial class SqlUserDirectory : IUserDirectory, IDisposable
     public void Invalidate() => Interlocked.Increment(ref _generation);
 
     /// <inheritdoc />
-    public void Dispose() => _refresh.Dispose();
+    /// <remarks>Idempotent: the container disposes the instance once per registration (concrete type and interface).</remarks>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
 
     /// <inheritdoc />
     public Task<IReadOnlyList<DirectoryUserRecord>> ResolveAsync(IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken)
@@ -119,31 +144,77 @@ public sealed partial class SqlUserDirectory : IUserDirectory, IDisposable
         return snapshot.Index.Search(foldedPrefix, limit);
     }
 
-    /// <summary>The index, confirmed against SQL within <see cref="ProbeInterval"/>. One refresh at a time per node.</summary>
-    private async ValueTask<Snapshot> CurrentAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// The index, confirmed against SQL within <see cref="ProbeInterval"/>. One shared refresh at a time per node, run on
+    /// the node's lifetime token; <paramref name="cancellationToken"/> only ends this caller's wait.
+    /// </summary>
+    private Task<Snapshot> CurrentAsync(CancellationToken cancellationToken)
     {
         Snapshot? current = _snapshot;
         if (current is not null && IsFresh(current))
         {
-            return current;
+            return Task.FromResult(current);
         }
 
-        await _refresh.WaitAsync(cancellationToken);
-        try
+        Task<Snapshot> refresh;
+        lock (_gate)
         {
             current = _snapshot;
             if (current is not null && IsFresh(current))
             {
-                return current; // another caller refreshed it while this one waited
+                return Task.FromResult(current); // a shared refresh finished meanwhile
             }
 
-            Snapshot refreshed = await RefreshAsync(current, cancellationToken);
-            _snapshot = refreshed;
+            if (_refreshing is not { IsCompleted: false })
+            {
+                if (_lastFailure is { } failure && _time.GetElapsedTime(failure.At) < RetryDelay)
+                {
+                    return Task.FromException<Snapshot>(
+                        new DataUnavailableException(DataUnavailableException.DefaultMessage, failure.Exception)
+                        {
+                            Failure = failure.Exception.Failure,
+                        });
+                }
+
+                _refreshing = RefreshSharedAsync(current);
+
+                // Observe a failure nobody waits for any more (every caller gave up), so it is not reported as unobserved.
+                _ = _refreshing.ContinueWith(
+                    static task => _ = task.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+
+            refresh = _refreshing;
+        }
+
+        return refresh.WaitAsync(cancellationToken);
+    }
+
+    /// <summary>One refresh for every waiter: publishes the new snapshot, or records a transient failure for <see cref="RetryDelay"/>.</summary>
+    private async Task<Snapshot> RefreshSharedAsync(Snapshot? current)
+    {
+        await Task.Yield(); // run outside the caller's lock
+        try
+        {
+            Snapshot refreshed = await RefreshAsync(current, _stopping);
+            lock (_gate)
+            {
+                _snapshot = refreshed;
+                _lastFailure = null;
+            }
+
             return refreshed;
         }
-        finally
+        catch (DataUnavailableException ex)
         {
-            _refresh.Release();
+            lock (_gate)
+            {
+                _lastFailure = new Failure(_time.GetTimestamp(), ex);
+            }
+
+            throw;
         }
     }
 
@@ -218,4 +289,7 @@ public sealed partial class SqlUserDirectory : IUserDirectory, IDisposable
 
     /// <summary>An index and when it was loaded and last confirmed (<see cref="TimeProvider"/> timestamps).</summary>
     private sealed record Snapshot(UserDirectoryIndex Index, Fingerprint Fingerprint, long LoadedAt, long ConfirmedAt, long Generation);
+
+    /// <summary>The last failed refresh and when it failed (a <see cref="TimeProvider"/> timestamp).</summary>
+    private sealed record Failure(long At, DataUnavailableException Exception);
 }
