@@ -19,6 +19,15 @@ namespace Yanki.Realtime.Contracts;
 /// deleted, <c>DELIVERY_PATH_UNSPECIFIED</c>). Every frame gets a fresh UUIDv7 <c>id</c> from
 /// <see cref="UuidV7.Shared"/>, which is also the event id the frame is published under. Pure functions,
 /// thread-safe.
+/// <para>M3 (docs/protocol.md "Mesaj nesnesinin M3 alanları"): <c>parentId</c>, <c>kind</c>, <c>editedAt</c>,
+/// <c>mentions</c>, <c>reactions</c> and <c>deletedByModerator</c> are written only when the record carries a
+/// non-default value, so an M2 record keeps its M2 bytes. <c>thread</c> is the exception the protocol makes: a record
+/// that carries a summary writes it even when it is empty (<c>thread: {}</c>, P8), because "no replies" and "not
+/// carried" differ; a record without one (<see cref="ChatMessageRecord.Thread"/> null) writes nothing. The mapping
+/// adds no allocation for an absent field. The largest state it can produce stays within
+/// <see cref="MessageStateSize"/>'s formula (pinned by the unit tests with the largest record).</para>
+/// <para>M3 hints (<c>OwnReactionsUpdated</c>, <c>ConversationUpdated</c>, <c>TeamUpdated</c>) are built here too, so
+/// that a hint, like an event, is encoded once and shared by every recipient.</para>
 /// </remarks>
 public static class ChatFrames
 {
@@ -43,6 +52,85 @@ public static class ChatFrames
         if (message.DeletedAt is { } deletedAt)
         {
             wire.DeletedAt = ToTimestamp(deletedAt);
+        }
+
+        if (message.ParentId is { } parentId)
+        {
+            wire.ParentId = parentId.ToString("D");
+        }
+
+        if (message.Kind != Core.Domain.MessageKind.Text)
+        {
+            wire.Kind = (MessageKind)(int)message.Kind;
+        }
+
+        if (message.EditedAt is { } editedAt)
+        {
+            wire.EditedAt = ToTimestamp(editedAt);
+        }
+
+        if (message.Mentions is { IsEmpty: false } mentions)
+        {
+            wire.Mentions = Mentions(mentions);
+        }
+
+        if (message.Reactions is { Count: > 0 } reactions)
+        {
+            for (int i = 0; i < reactions.Count; i++)
+            {
+                wire.Reactions.Add(Reaction(reactions[i]));
+            }
+        }
+
+        if (message.Thread is { } thread)
+        {
+            wire.Thread = Thread(thread);
+        }
+
+        if (message.DeletedByModerator)
+        {
+            wire.DeletedByModerator = true;
+        }
+
+        return wire;
+    }
+
+    /// <summary>The wire form of a mention list (<c>everyone</c> absent when false).</summary>
+    public static Mentions Mentions(MessageMentions mentions)
+    {
+        ArgumentNullException.ThrowIfNull(mentions);
+        var wire = new Mentions { Everyone = mentions.Everyone };
+        IReadOnlyList<Guid> userIds = mentions.UserIds;
+        for (int i = 0; i < userIds.Count; i++)
+        {
+            wire.UserIds.Add(userIds[i].ToString("D"));
+        }
+
+        return wire;
+    }
+
+    /// <summary>The wire form of one reaction summary entry.</summary>
+    public static ReactionGroup Reaction(ReactionGroupRecord reaction)
+    {
+        ArgumentNullException.ThrowIfNull(reaction);
+        var wire = new ReactionGroup { Emoji = reaction.Emoji, Count = (uint)Math.Max(0, reaction.Count) };
+        IReadOnlyList<Guid> userIds = reaction.UserIds;
+        for (int i = 0; i < userIds.Count; i++)
+        {
+            wire.UserIds.Add(userIds[i].ToString("D"));
+        }
+
+        return wire;
+    }
+
+    /// <summary>The wire form of a thread summary; the empty summary is <c>{}</c> (P8).</summary>
+    public static ThreadSummary Thread(ThreadSummaryRecord thread)
+    {
+        ArgumentNullException.ThrowIfNull(thread);
+        var wire = new ThreadSummary { ReplyCount = (uint)Math.Max(0, thread.ReplyCount), LastReplySeq = thread.LastReplySeq };
+        if (thread.LastReplyAt is { } lastReplyAt)
+        {
+            wire.LastReplyAt = ToTimestamp(lastReplyAt);
         }
 
         return wire;
@@ -88,6 +176,65 @@ public static class ChatFrames
             ReadUpdated = new ReadUpdated { ConversationId = conversationId.ToString("D"), LastReadSeq = lastReadSeq },
         };
 
+    /// <summary>
+    /// M3 hint <c>OwnReactionsUpdated</c> (docs/protocol.md "Reaksiyon" step 9): the user's complete emoji set on the
+    /// message as of <paramref name="rev"/>; an empty set is an empty list.
+    /// </summary>
+    public static ServerFrame OwnReactionsUpdated(Guid conversationId, Guid messageId, long rev, IReadOnlyList<string> emojis)
+    {
+        ArgumentNullException.ThrowIfNull(emojis);
+        var body = new OwnReactionsUpdated
+        {
+            ConversationId = conversationId.ToString("D"),
+            MessageId = messageId.ToString("D"),
+            Rev = rev,
+        };
+        for (int i = 0; i < emojis.Count; i++)
+        {
+            body.Emojis.Add(emojis[i]);
+        }
+
+        return new ServerFrame { Id = NewFrameId(), OwnReactionsUpdated = body };
+    }
+
+    /// <summary>M3 hint <c>ConversationUpdated</c> (docs/protocol.md "İpuçları (M3)").</summary>
+    public static ServerFrame ConversationUpdated(Guid conversationId) =>
+        new()
+        {
+            Id = NewFrameId(),
+            ConversationUpdated = new ConversationUpdated { ConversationId = conversationId.ToString("D") },
+        };
+
+    /// <summary>M3 hint <c>TeamUpdated</c> (docs/protocol.md "İpuçları (M3)"); ephemeral on every queue it enters.</summary>
+    public static ServerFrame TeamUpdated(Guid teamId) =>
+        new()
+        {
+            Id = NewFrameId(),
+            TeamUpdated = new TeamUpdated { TeamId = teamId.ToString("D") },
+        };
+
+    /// <summary>
+    /// The <c>ServerFrames.TypeTag</c> of an encoded M3 hint, read from its first bytes without decoding it (a mesh
+    /// receiver routes <c>USER_HINT</c> and <c>CONVERSATION_HINT</c> on the header, and one hint kind carries several
+    /// frame types): <c>ownReactionsUpdated</c>, <c>conversationUpdated</c>, <c>teamUpdated</c>, or <c>none</c>. The
+    /// body key follows the frame id (field 1 is written first), so it lies within the first bytes.
+    /// </summary>
+    public static string HintTypeTag(ReadOnlySpan<byte> utf8)
+    {
+        ReadOnlySpan<byte> head = utf8.Length > HintPeekBytes ? utf8[..HintPeekBytes] : utf8;
+        if (head.IndexOf("\"ownReactionsUpdated\""u8) >= 0)
+        {
+            return "ownReactionsUpdated";
+        }
+
+        if (head.IndexOf("\"conversationUpdated\""u8) >= 0)
+        {
+            return "conversationUpdated";
+        }
+
+        return head.IndexOf("\"teamUpdated\""u8) >= 0 ? "teamUpdated" : "none";
+    }
+
     /// <summary>The <c>path</c> of a message event's live frame.</summary>
     public static DeliveryPath PathOf(ChatEventOrigin origin) => origin switch
     {
@@ -102,7 +249,9 @@ public static class ChatFrames
     /// <see cref="MessageChangedEvent"/> → <c>MessageChanged</c>, <see cref="MembershipChangedEvent"/> →
     /// <c>MembershipChanged</c>, <see cref="ConversationCreatedEvent"/> →
     /// <c>MembershipChanged{membersRev, addedUserIds: every initial member}</c>,
-    /// <see cref="ReadAdvancedEvent"/> → <c>ReadUpdated</c>.
+    /// <see cref="ReadAdvancedEvent"/> → <c>ReadUpdated</c>; M3: <see cref="OwnReactionsUpdatedEvent"/> →
+    /// <c>OwnReactionsUpdated</c>, <see cref="ConversationUpdatedEvent"/> → <c>ConversationUpdated</c>,
+    /// <see cref="TeamUpdatedEvent"/> → <c>TeamUpdated</c>.
     /// </summary>
     public static ServerFrame FromEvent(ChatEvent chatEvent)
     {
@@ -114,6 +263,9 @@ public static class ChatFrames
             MembershipChangedEvent e => MembershipChanged(e.ConversationId, e.MembersRev, e.AddedUserIds, e.RemovedUserIds),
             ConversationCreatedEvent e => MembershipChanged(e.ConversationId, e.MembersRev, e.MemberUserIds, []),
             ReadAdvancedEvent e => ReadUpdated(e.ConversationId, e.LastReadSeq),
+            OwnReactionsUpdatedEvent e => OwnReactionsUpdated(e.ConversationId, e.MessageId, e.Rev, e.Emojis),
+            ConversationUpdatedEvent e => ConversationUpdated(e.ConversationId),
+            TeamUpdatedEvent e => TeamUpdated(e.TeamId),
             _ => throw new ArgumentException($"Unknown chat event type {chatEvent.GetType().Name}.", nameof(chatEvent)),
         };
     }
@@ -125,6 +277,9 @@ public static class ChatFrames
         DateTimeKind.Local => utc.ToUniversalTime(),
         _ => DateTime.SpecifyKind(utc, DateTimeKind.Utc),
     });
+
+    // The body key of a hint follows {"id":"<36 characters>", with or without the formatter's spaces.
+    private const int HintPeekBytes = 96;
 
     // The process's one monotonic UUIDv7 source (docs/protocol.md "Mesh (M2)"): the frame id is the event id peers
     // take their catch-up watermark from, so it must never go back.
