@@ -314,6 +314,11 @@ mesaj zaten silinmiş: `Ack{id, rev}` mevcut `rev` ile, yeni `rev` ve olay **yok
   ayrı birleşir: "Mesaj nesnesinin M3 alanları"); küçükse durum
   yok sayılır (`seq` su işareti yine işlenir). Böylece eski bir anlık görüntüden okunmuş bir sayfa, yeniden yayın ya da yakalama
   çerçevesi daha yeni bir değişikliği (ör. silmeyi) geri alamaz; tekrar ve sıra bozulması zararsızdır.
+- **M3 değişikliği** (ack'ten kurulan durum): `DeleteMessage`'ın `Ack{id, rev}`'inden kurulan durum yalnız saklanan `rev`
+  `Ack.rev`'den **kesin küçükse** uygulanır (M2: küçük değilse). Aynı `rev`'i taşıyan gerçek bir durum kaynağı (olay ya da sayfa),
+  ack'ten önce ya da sonra gelsin, kazanır: önce geldiyse ack'in durumu uygulanmaz, sonra geldiyse eşit `rev`'le uygulanır.
+  Gerekçe: M3'te ack'ten kurulan durum `deletedByModerator`'ı ve `deletedAt`'i tahmin eder ("Silme (M3)"); eşzamanlı iki silmede
+  ack, başkasının yaptığı silmenin `rev`'ini taşıyabilir.
 - `MessageAppended`'ın taşıdığı `rev` `Wr`'yi ilerletmez; `MessageChanged`'ın taşıdığı `seq` `W`'yi ilerletmez.
 - Tutulmayan bir tarihçe mesajının (`seq ≤ H`) `MessageAppended` durumu saklanmaz; güncel hâli geçmiş sayfasıyla gelir.
 
@@ -386,7 +391,8 @@ ya da `ResyncRequired` vereceği her konuşma (adım 2'den sonra kalanlar, kanon
 ```
 
 Sıra: çerçeve → hız → üyelik (`NOT_FOUND`) → `lastReadSeq := max(lastReadSeq, min(seq, lastSeq))` (geri gitmez; `lastSeq`'in
-ötesi kırpılır; **M3**: sonuç `lastSeq`'e eşitse aynı `UPDATE`'te `mentionCount := 0`, T4). Yanıt `Ack{rid}`. Arşivlenmiş
+ötesi kırpılır; **M3**: imleç konuşmanın son `seq`'ine ulaştıysa `mentionCount` sıfırlanır; sıfırlama imlecin üstündeki bir
+mention'ı asla silmez, "Mention ve sayaçlar (T4)"). Yanıt `Ack{rid}`. Arşivlenmiş
 konuşmada da kabul edilir. Değer gerçekten arttıysa kullanıcının **her** bağlantısına (isteği gönderen dahil)
 `ReadUpdated{conversationId, lastReadSeq}` gider; artmadıysa olay yoktur. İsteği gönderen bağlantıda `Ack` ile
 `ReadUpdated` arasında sıra garantisi yoktur. Okunmamış sayısı `lastSeq − lastReadSeq`'tir.
@@ -498,7 +504,9 @@ ve `title` İngilizcedir, tanı içindir, kullanıcı verisi ve kimlik taşımaz
 Var olan ama çağıranın üyesi olmadığı bir konuşmaya yapılan her istek, **var olmayan** bir konuşmaya yapılanla aynı yanıtı alır:
 WS'te aynı `Error{NOT_FOUND}` (aynı `message`), HTTP'de aynı `404` gövdesi, `since`/`sinceRev`'de aynı sessiz atlama. Bu, gönderim,
 silme, okundu, odak, geçmiş, değişiklikler, üye listesi, üye ekleme ve çıkarma için geçerlidir. Üyelik denetimi ve okuma aynı
-SQL ifadesindedir; denetim ile okuma arasında pencere yoktur. Çıkarılmış üye de "üye değil"dir (K7 (d)).
+SQL ifadesindedir; denetim ile okuma arasında pencere yoktur. Çıkarılmış üye de "üye değil"dir (K7 (d)). **M3 değişikliği**:
+tek istisna, özel kanalın takımının sahibi olup kanalın üyesi olmayan çağırandır: kanalı listede zaten gördüğü için kanal
+yönetim uçları ve üye listesi ona `403` verir ("Takımlar ve kanallar"); içerik uçları ve WS istekleri ona da `404`/`NOT_FOUND` verir.
 
 ## Görünürlük (K7)
 
@@ -575,6 +583,9 @@ yalnız son `rev`'iyle bir kez görünür.
 ### `GET /api/v1/conversations/{id}/members`
 
 `{"membersRev": "4", "members": [{"userId": "…", "role": "owner"}, …]}`, üye listesi ve sürümü tek ifadeden.
+**M3 değişikliği**: kanalda `role` saklanan kanal rolüdür (takım sahibi için de); özel kanalın takımının sahibi olup kanalın üyesi
+olmayan çağıran `404` yerine `403 forbidden` alır (kanalı listede zaten görür; üye listesini okuyamaz, "Takımlar ve kanallar").
+Öteki üye olmayanlar M2'deki gibi `404` alır.
 
 ### `POST /api/v1/conversations/dm`
 
@@ -671,7 +682,7 @@ M2'de uç listesi istemcinin yapılandırmasından gelir; sunucu uç listesi duy
 Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; istemciler onu görmez. Kurallar (T9, T3 i):
 
 - Mesh'e M2'de yalnız `api` rolündeki düğümler katılır. Çift başına tek akış; her olay her peer'e yayınlanır, alıcı süzer.
-  (M3: yayın akışına yine yalnız `api` düğümleri katılır; arama hizmeti, `mesh_minor` ve yeni olay türleri: "Mesh (M3)".)
+  (M3: yayın akışına yine yalnız `api` düğümleri katılır; arama hizmeti, özellik düzeyi ve yeni olay türleri: "Mesh (M3)".)
 - Yük, istemciye gidecek **kodlanmış `ServerFrame`** ile bir yönlendirme başlığıdır (`kind`, `conversationId`, `seq`/`rev`,
   `membersRev`, `ephemeral`, `userIds`, `senderUserId`). Alıcı düğüm çerçeveyi yeniden kodlamaz. `MESSAGE_CHANGED` de değişen
   mesajın `seq`'ini taşır; alan düğüm görünürlük sınırını (K7) peer'den gelen değişikliğe yereldekiyle aynı biçimde uygular.
@@ -784,22 +795,39 @@ kuralını değiştirdiği her yerde M2 kuralının yanında "**M3 değişikliğ
 
 ### Duyuru ve sürüm uyumu (T8)
 
-- **Duyuru.** M3 düğümü `Welcome.featureLevel = 3` gönderir ve `Welcome.limits`'in M3 alanlarının hepsini doldurur ("Sınırlar ve
-  hız (M3)"). M2 düğümünün `Welcome`'ında `featureLevel` yoktur (0).
+- **Özellik düzeyi** (`docs/m3-plan.md` P1). Sürümü tek bir sayı anlatır: **özellik düzeyi**; M3 = 3. Düğüm onu istemciye
+  `Welcome.featureLevel`'da, eşlerine mesh el sıkışmasında (`NodeHello.feature_level`, "Mesh (M3)") duyurur. M2 düğümünde ikisi
+  de yoktur (0). Düzeyi 3 olan düğüm `Welcome.limits`'in M3 alanlarının hepsini doldurur ("Sınırlar ve hız (M3)").
+- **Karışık sürüm yoktur** (v1 yayımlanana kadar). Bir kümenin bütün düğümleri aynı yapıyı koşar; M3 göçü düğümler durmuşken
+  uygulanır (M2'den M3'e kademeli yükseltme yoktur). M3 düğümü düzeyi 3'ün altındaki eşi reddeder; M2 ve M3 düğümleri aynı mesh'te
+  sessizce birlikte çalışamaz. **İlke** (v1'den sonraki her düzey için): bir küme N düzeyini ancak yaşayan bütün düğümleri N'yi
+  destekliyorsa açar, yani N'yi duyurur ve N'nin yazmalarını kabul eder. Bunun düzeneği ve tatbikatı M7'nin kademeli yükseltme
+  işidir; bu belge onu tanımlamaz.
+- **Eksik alan varsayılandır.** İlke gereği, bir sunucunun duyurduğu düzeyin üstündeki veri o kümede yoktur. Bu yüzden istemci,
+  düzeyi kendisininkinden düşük bir sunucunun yanıtlarındaki ve olaylarındaki eksik M3 alanlarını varsayılan değerleri olarak okur
+  (yanıt değil, tepki yok, mention yok, düzenlenmemiş; `/sync`'te "HTTP API (M3)" tablosunun "Yoksa" sütunu; `thread` her
+  düzeyde aynı kuraldır: taşınmayan özet tabanı değiştirmez). Kaynağı işaretlemez, bu yüzden konuşmayı yeniden yüklemez.
 - **M3 istekleri** şunlardır: `EditMessage`, `AddReaction`, `RemoveReaction` ve `parentId` taşıyan ya da `mentions`'ı boş olmayan
   (`userIds` dolu ya da `everyone: true`) `SendMessage`. İstemci bunları yalnız `Welcome`'ı `featureLevel ≥ 3` taşıyan bir
-  bağlantıda gönderir. Bağlantının `Welcome`'ı M3'ü duyurmadıysa bu işlemler işlem kuyruğunda **geçici olarak** bekler (kalıcı
-  hataya düşmez, kullanıcıya hata gösterilmez); her yeni `Welcome`'da yeniden değerlendirilir. Gerekçe: M2 düğümü bilinmeyen
-  çerçeve gövdesine `Error{INVALID_FRAME}` döner ("Kodlama"), `SendMessage`'ın bilinmeyen `parentId`/`mentions` alanlarını ise
-  sessizce yok sayıp mesajı kök ve mention'sız yazardı.
+  bağlantıda gönderir. Bağlantının `Welcome`'ı daha düşük bir düzey duyurduysa bu işlemler işlem kuyruğunda **geçici olarak**
+  bekler (kalıcı hataya düşmez, kullanıcıya hata gösterilmez); her yeni `Welcome`'da yeniden değerlendirilir. Gerekçe: M2 düğümü
+  bilinmeyen çerçeve gövdesine `Error{INVALID_FRAME}` döner ("Kodlama"), `SendMessage`'ın bilinmeyen `parentId`/`mentions`
+  alanlarını ise sessizce yok sayıp mesajı kök ve mention'sız yazardı.
+- **M3 HTTP uçları** (M3'ün eklediği uçlar: "HTTP API (M3)" tablosu, thread sayfası, reaksiyon ayrıntısı, kullanıcı dizini, arama,
+  kayıp denetimi): istemci onları yalnız aldığı **en son** `Welcome` `featureLevel ≥ 3` taşıdıysa çağırır; o ana kadar bu uçlara
+  dayanan görünümler boş ya da kapalıdır. M2 uçları (`/sync`, geçmiş, değişiklikler, üyeler, oluşturma) her düzeyde çağrılır.
 - **Bilinmeyen sunucu çerçevesi** (istemci; **M3 değişikliği**: M2 istemcisi bir hata olayı üretiyordu): gövdesi boş ya da istemcinin
   tanımadığı bir `oneof` alanı olan `ServerFrame` sessizce yok sayılır: durum, su işareti ve bağlantı durumu değişmez, hata olayı
   üretilmez. Bilinmeyen alanlar M2'deki gibi yok sayılır. Bilinmeyen bir enum değeri: `DeliveryPath`'te önemsizdir (davranış ona
-  bağlanmaz), `MessageKind`'da yukarıdaki yer tutucudur, `ErrorCode`'da `INTERNAL` gibi işlenir (geçici).
+  bağlanmaz), `MessageKind`'da yukarıdaki yer tutucudur, `ErrorCode`'da aşağıdaki kuraldır.
+- **Bilinmeyen `ErrorCode`** (P1). Sunucu, N düzeyinde tanımlı bir isteğe N'den sonra tanımlanmış bir hata koduyla yanıt vermez
+  (M3'ün istekleri yalnız "Hata eşlemesi" tablosundaki kodları alır). İstemci yine de `rid`'li bir `Error`'daki tanımadığı kodu
+  **o istek için kalıcı** hata sayar: işlem kuyruktan çıkar ve kullanıcıya gösterilir ("İşlem kuyruğu (T14)" kural 5). Geçici
+  saymak, gönderimler konuşma başına sıralı olduğu için o konuşmanın bütün sırasını durdurabilirdi. `rid`'siz bir `Error`'daki
+  tanınmayan kod hiçbir isteği düşürmez; bağlantının ne yapacağını M2'deki gibi kapatma kodu belirler ("Kapatma kodları").
 - **M3 sunucusu, M2 istemcisi.** Sunucu bir olayı bir kez kodlar ve alıcının sürümüne göre seçim yapmaz: M2 istemcisi yanıtları
   sıradan mesaj, düzenlemeyi gövde değişikliği olarak görür, reaksiyonları ve mention listesini görmez; M3 ipuçları onun için
   bilinmeyen çerçevedir. Bu kabul edilen bir geçiş durumudur.
-- Karışık sürümlü küme: "Mesh (M3)".
 
 ### Thread (T1)
 
@@ -1308,18 +1336,23 @@ raporun biçimi işletim sözleşmesindedir).
 
 ### Mesh (M3)
 
-- **Sürüm.** `NodeHello.mesh_version` 1 kalır; M3 düğümü `mesh_minor = 1` gönderir (M2 düğümünde alan yoktur, 0). Bir düğüm
-  `mesh_version`'ı kendisininkinden farklı peer'i reddeder (M2 kuralı) ve `mesh_minor`'ı kendisininkinden 1'den fazla farklı
-  peer'i aynı biçimde reddeder (neden `mesh_minor`). Böylece kademeli yükseltmede M2 ve M3 düğümleri aynı mesh'te çalışır
-  ("bir alt sürümlük fark", `NodeHello.version`).
+- **Sürüm ve özellik düzeyi** (P1, "Duyuru ve sürüm uyumu (T8)"). `NodeHello.mesh_version` 1 kalır: farklı olan peer M2'deki gibi
+  reddedilir ve yalnız eski bir düğümün güvenle okuyamayacağı bir değişiklik onu artırır. `NodeHello.feature_level` düğümün
+  özellik düzeyidir (M3 düğümü 3 gönderir; M2 düğümünde alan yoktur, 0). M3 düğümü düzeyi 3'ten küçük peer'i `mesh_version`
+  uyuşmazlığı gibi reddeder (`NodeHello`'sundan sonra kapatır, sürüm hatası olarak loglar, neden `feature_level`); böylece M2 ve
+  M3 düğümleri aynı mesh'te çalışmaz. Düzeyi 3'ten büyük peer reddedilmez: ilke gereği o peer, yaşayan bütün düğümler desteklemeden
+  kendi düzeyini açmaz (düzeneği M7'dedir).
 - **Bilinmeyen olay türü.** Alıcı, tanımadığı `EventKind`'ı taşıyan `Publish`'in `link_seq`'ini olağan biçimde işler (boşluk
-  değildir) ve teslim etmeden atar. Düğüm her türü her peer'e gönderir; M2 düğümü M3 ipuçlarını böylece sessizce atar (ipucudur,
-  doğruluk ona dayanmaz).
+  değildir) ve teslim etmeden atar. Düğüm her türü her peer'e gönderir. Kural sonraki düzeylerin türleri içindir; M3'te bütün
+  düğümler aynı türleri tanır.
 - **Yeni türler.** `EVENT_KIND_USER_HINT` (kullanıcı kapsamlı, yalnız `user_ids`'e: `OwnReactionsUpdated`, kendi ayarının
-  `ConversationUpdated`'ı) ve `EVENT_KIND_CONVERSATION_HINT` (konuşma kapsamlı: `conversation_id`'nin üyelerine, `members_rev`'le
-  doğrulanan üye önbelleğiyle, ve `user_ids`'e: `ConversationUpdated`; Genel kanal üzerinden `TeamUpdated`). İkisi de kalıcıdır
-  (`link_seq` alır), sıralayıcıdan ve oynatma kapısından geçmez, `seq`/`rev` 0'dır, yakalamanın (T3 i) kapsamında değildir.
-  Thread, düzenleme ve reaksiyon M2'nin `MESSAGE_APPENDED` ve `MESSAGE_CHANGED` türleriyle taşınır.
+  `ConversationUpdated`'ı, alıcının kendi takım üyeliğinin `TeamUpdated`'ı) ve `EVENT_KIND_CONVERSATION_HINT` (konuşma kapsamlı:
+  `conversation_id`'nin üyelerine, `members_rev`'le doğrulanan üye önbelleğiyle, ve `user_ids`'e: `ConversationUpdated`; takımın
+  kendisi değişince Genel kanal üzerinden `TeamUpdated`). İkisi de sıralayıcıdan ve oynatma kapısından geçmez, `seq`/`rev` 0'dır,
+  yakalamanın (T3 i) kapsamında değildir. Çıkış kuyruğundaki sınıfları ("İpuçları (M3)") mesh'te de geçerlidir:
+  `OwnReactionsUpdated` ve `ConversationUpdated` kalıcıdır (`link_seq` alır), `TeamUpdated` `ephemeral = true` ile yayınlanır
+  (numara tüketmez, dolulukta önce düşer). Thread, düzenleme ve reaksiyon M2'nin `MESSAGE_APPENDED` ve `MESSAGE_CHANGED`
+  türleriyle taşınır.
 - **Arama hizmeti.** `SearchService.Search` mesh'in dinleyicisinde, aynı karşılıklı TLS izin listesiyle çalışan ayrı bir
   istek/yanıt hizmetidir. `search` rolündeki düğümler `cluster_nodes`'a rolleriyle yazılır ama `MeshService.Stream` açmaz ve kabul
   etmez (yayın akışına katılmaz, yalnız istek hedefidir); `--role all` süreç içinden aynı iletilerle çağırır. `api` düğümü hazır

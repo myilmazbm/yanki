@@ -14,5 +14,5 @@ lint:
 breaking:
   use:
     - WIRE_JSON
-  # M3 (T8): the cluster contract is checked too. Nodes of two versions run side by side during a
-  # rolling upgrade, so yanki/cluster follows the same additive rule as yanki/v1.
+  # M3 (T8): the cluster contract is checked too and follows the same additive rule as yanki/v1,
+  # so that a later feature level stays readable by the nodes of the level before it.

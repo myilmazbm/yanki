@@ -13,7 +13,7 @@
 // M3 (messaging completion) adds threads, edits, reactions, mentions, teams and channels, again
 // additively: protoVersion stays 1. A node announces M3 with Welcome.feature_level = 3; a client
 // sends an M3 request only on a connection whose Welcome announced it (docs/protocol.md
-// "M3: duyuru ve sürüm uyumu"). A client ignores a server frame whose body it does not know.
+// "Duyuru ve sürüm uyumu (T8)"). A client ignores a server frame whose body it does not know.
 //
 // Rules (see docs/protocol.md):
 //   * Only additive changes inside a major version. Never renumber or reuse field numbers.
@@ -130,10 +130,13 @@ message Welcome {
   string server_version = 6;
   // M2. The limits this node enforces, so a client can reject an oversized request locally.
   ServerLimits limits = 7;
-  // M3. Chat feature level of this node: absent (0) on an M2 node, 3 on an M3 node. A node with
+  // M3. Feature level of this node (the same number it announces to its mesh peers): absent (0)
+  // on an M2 node, 3 on an M3 node; every node of a cluster runs the same level. A node with
   // feature_level >= 3 fills every M3 field of `limits`. A client sends EditMessage,
   // AddReaction, RemoveReaction, and a SendMessage with parent_id or mentions, only on a
-  // connection whose Welcome carried feature_level >= 3 (docs/protocol.md "M3: duyuru").
+  // connection whose Welcome carried feature_level >= 3, and calls the HTTP routes M3 adds only
+  // after such a Welcome; otherwise those operations wait in its queue (docs/protocol.md
+  // "Duyuru ve sürüm uyumu (T8)").
   uint32 feature_level = 8;
 }
 
@@ -204,6 +207,9 @@ message Error {
   uint32 retry_after_ms = 4;
 }
 
+// M3: a server never answers a request defined at feature level N with a code added after N; a
+// client still treats a code it does not know, in an Error with a rid, as a permanent failure of
+// that request (docs/protocol.md "Duyuru ve sürüm uyumu (T8)").
 enum ErrorCode {
   ERROR_CODE_UNSPECIFIED = 0;
   ERROR_CODE_UNAUTHENTICATED = 1;
@@ -500,9 +506,12 @@ message ConversationUpdated {
   string conversation_id = 1;
 }
 
-// M3 (T6). Server → every member of the team's General channel, and every user just removed
-// from the team, when the team, its members or its public channel list changed. A hint: the
-// client re-reads GET /api/v1/teams and, when it shows them, the team's channels.
+// M3 (T6). Server → every member of the team when the team itself changed (name, description),
+// and → every connection of a user whose own membership or role in the team changed (the
+// creator of a new team, an added, removed or departing member, a member whose role changed).
+// Coalesced per team (at most one per 2 s) and droppable like an ephemeral frame. A hint: the
+// client re-reads GET /api/v1/teams after a random delay in [0, 10 s]. Changes of the channel
+// list do not produce it (docs/protocol.md "İpuçları (M3)").
 message TeamUpdated {
   string team_id = 1;
 }
