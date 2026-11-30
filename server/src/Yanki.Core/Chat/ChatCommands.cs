@@ -174,6 +174,10 @@ internal sealed class ChatCommands(
         ArgumentNullException.ThrowIfNull(command);
         ArgumentException.ThrowIfNullOrEmpty(command.Body);
 
+        // A caller that forgets MaxFrameBytes would otherwise get a fit bound of 0 and every edit would look like a
+        // normal LIMIT_EXCEEDED; fail loudly instead.
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(command.MaxFrameBytes);
+
         // Steps 4 to 12 of "Düzenleme": membership → per-conversation budget here; the rest in the batch, under the lock.
         int budgetMembers = BudgetMemberCount(command.ConversationId);
         if (budgetMembers > 0 && !budgets.TryTakeConversation(command.ConversationId, budgetMembers, out TimeSpan retryAfter))
@@ -238,6 +242,7 @@ internal sealed class ChatCommands(
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentException.ThrowIfNullOrEmpty(command.Emoji);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(command.MaxFrameBytes);
 
         // Steps 3 to 9 of "Reaksiyon": membership → per-conversation budget (shared with sends) here; the rest in the batch.
         int budgetMembers = BudgetMemberCount(command.ConversationId);
