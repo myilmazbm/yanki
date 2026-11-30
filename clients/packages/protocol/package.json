@@ -10,14 +10,15 @@
     "./v1": "./src/gen/yanki/v1/frames_pb.ts"
   },
   "scripts": {
-    "gen": "buf generate ../../../api/proto --path ../../../api/proto/yanki/v1",
+    "gen": "buf generate ../../../api/proto --path ../../../api/proto/yanki/v1 && node scripts/gen-emoji.mjs",
     "lint:proto": "buf lint ../../../api/proto",
     "breaking:proto": "buf breaking ../../../api/proto --against ../../../.git#branch=main,subdir=api/proto",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@bufbuild/buf": "^1.72.0",
-    "@bufbuild/protoc-gen-es": "^2.14.1"
+    "@bufbuild/protoc-gen-es": "^2.14.1",
+    "@unicode/unicode-15.1.0": "2.1.0"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.14.1"

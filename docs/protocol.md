@@ -974,7 +974,8 @@ Düzenleme silmenin yolundan geçer (konuşma satırı kilidi, `last_rev + 1`). 
 
 `emoji` K8'e göre tek bir standart Unicode emojisidir: Unicode Emoji 15.1'in `emoji-test.txt` dosyasında `fully-qualified`
 durumundaki bir dizi (cilt tonlu biçimler dahil), birebir karşılaştırılır; sunucu biçim dönüştürmez. Küme depoda tek bir veri
-dosyasıdır (`api/emoji/`, P11): sürümü sabitlenmiş bir veri paketinden depodaki bir betikle üretilir (kaynağı ve lisansı yanında
+dosyasıdır (`api/emoji/emoji-15.1.txt`, P11: UTF-8, LF, satır başına bir dizi; `# ` (diyez, boşluk) ile başlayan satır
+yorumdur): sürümü sabitlenmiş bir veri paketinden depodaki bir betikle üretilir (kaynağı ve lisansı dosyanın başında
 yazılır); C# ve TypeScript aynı dosyayı okur ve bayt bayt karşılaştırır. Daha yeni bir Unicode sürümü yeni bir özellik düzeyidir
 ("Duyuru ve sürüm uyumu (T8)"). Sıra:
 
