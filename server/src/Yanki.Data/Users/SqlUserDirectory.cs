@@ -48,6 +48,9 @@ public sealed partial class SqlUserDirectory : IUserDirectory, IDisposable
         SELECT COUNT_BIG(*), CHECKSUM_AGG(BINARY_CHECKSUM(id, display_name, upn, state)) FROM dbo.users;
         """;
 
+    // Open for the lead (m3-users review): bots (is_bot) are listed like people, and a user without a UPN (local account)
+    // is found by display name only, not by user_name; the search lag of up to ProbeInterval per node is not yet written
+    // in the plan or the protocol. Neither the plan nor the protocol settles these; this is the writer's reading.
     // The probe first: a change between the two statements makes the next probe differ, so nothing is missed.
     private const string LoadSql = """
         SET NOCOUNT ON;
