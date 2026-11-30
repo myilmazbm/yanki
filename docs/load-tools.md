@@ -28,11 +28,17 @@ sayılar `docs/m2-measurements.md`'ye yazılır. Tanımlar burada bir kez yazıl
   kusuru. Biri tutmuyorsa koşu **geçersizdir**. Tutuyorsa koşu geçerlidir, ve ürünün davranışına ait bir koşulun aşılması (kararın
   saydıkları: canlı yol dışı pay, kuyruk taşması, `ResyncRequired`) koşuyu **başarısız** yapar, geçersiz değil. §1.3 madde 3'ün "koşu
   ancak şunlarla geçerlidir" listesi böyle okunur: ürünün neden olduğu bir aşımı geçersiz sayıp koşuyu tekrarlamak kusuru tekrar
-  sayısıyla gizlerdi. Kararın saymadığı iki koşulu araçlar bugün farklı yargılar (lider için açık nokta, `docs/m2-measurements.md`
-  "Bulgu 4", "Açık kalan"): `RATE_LIMITED` ve HTTP 429 `yanki-wsload`'da (madde 3 ve 5) başarısız bir denetimdir (`rateLimited`),
-  kaosta aralık dışındaysa ya da HTTP 429 ise **geçersizliktir** (ikinci blok kararı 3, "Aralık içindeki `RATE_LIMITED`"); sunucunun
-  hata yanıtıyla biten bir istek `yanki-wsload`'da başarısız denetimdir (`http.errors`, gönderim hataları), kaosta ilk `/sync` ve
-  `Hello` için "İlk `/sync` ve denetimin kapsamı"nın kuralıyla yargılanır.
+  sayısıyla gizlerdi. Dördüncü bloğun iki kararı (`docs/m2-plan.md` §4, "Üçüncü adımın sonucu ve lider kararları") listeyi tamamlar:
+  - **`RATE_LIMITED` ürün koşuludur** (karar 4). WS `RATE_LIMITED` ve HTTP 429 iki araçta da geçerli koşuyu **başarısız** yapar:
+    `yanki-wsload`'da (madde 3 ve 5) başarısız denetimdir (`rateLimited`); kaosta öldürme ve yuvaya dönüş aralıklarının dışındaki WS
+    `RATE_LIMITED`, her HTTP 429 ve zamanı yerleştirilemeyen her yanıt başarısızlıktır, aralıkların içindekiler aralık başına sayılır
+    ve yargılanmaz ("Aralık içindeki `RATE_LIMITED`"). Nedeni üretecin kusuru olarak gösterilirse koşuyu lider sonradan geçersiz
+    sayar (aracın kusuru geçersizlik nedenidir).
+  - **Başlayamayan istemci nedene göre yargılanır** (karar 3). Sunucunun hata yanıtı (ilk `/sync`'in hata durumu; `UNAUTHENTICATED`
+    dışındaki `Hello` hata çerçevesi) ve istemcinin 30 sn'si içinde yanıtlanmayan `Hello` ya da ilk `/sync` **başarısızlıktır**;
+    bağlanamama, taşıma hatası, yanıttan önce kapanan soket ve kimlik doğrulama **geçersizliktir** (kaosta "İlk `/sync` ve denetimin
+    kapsamı"). `yanki-wsload`'da sunucunun hata yanıtıyla biten bir istek başarısız denetimdir (`http.errors`, gönderim hataları).
+  Üretecin doygunluğu ya da duruşu her zaman önce yargılanır.
 - **Üreteç doygunluğu.** Zamanlayıcı gecikmesi = gerçek gönderim anı − `t_intended`. p99'u 5 ms'yi aşarsa ya da üreteç süreci
   işlemcisinin ortalaması kendisine ayrılan çekirdeklerin %80'ini aşarsa üreteç doymuştur. Bu kural madde 3 ve 5'indir (orada
   yargılanan sayılar milisaniyedir); madde 4'te doygunluk raporlanır, yargılanmaz, yargılanan üretecin duruşudur (lider kararı 2,
@@ -149,18 +155,20 @@ uygularken seçmişti, karar onları kural yaptı):
 - Duruş algılayıcının eşiği 100 ms'dir ve izleyici yalnız ölçü aleti dökümü açıkken çalışır (`docs/realtime.md` "Ölçü aleti
   dökümü").
 
-**Aralık içindeki `RATE_LIMITED`** (lider kararı 3, aynı blok). Öldürme ve yuvaya dönüş aralıkları hız kuralının zaten dışındadır;
-orada yargılananlar yeniden bağlanma, `/sync`, 10 sn kuralı ve kayıptır. Bu yüzden kaosta:
+**Aralık içindeki `RATE_LIMITED`** (lider kararı 3, aynı blok; aralık dışı için dördüncü blok kararı 4; kural `RateLimitRule`).
+Öldürme ve yuvaya dönüş aralıkları hız kuralının zaten dışındadır; orada yargılananlar yeniden bağlanma, `/sync`, 10 sn kuralı ve
+kayıptır. Bu yüzden kaosta:
 
 - Bir öldürme aralığındaki WS `RATE_LIMITED` (her istemcinin; öldürme her düğüme dokunur) ve bir yuvaya dönüş aralığındaki WS
   `RATE_LIMITED` (yalnız o aralığın taşıdığı istemcilerin, öteki yuvaya dönüş kurallarındaki kapsamla) aralık başına sayılır ve
   raporlanır (`inInterval.rateLimitedSends`), yargılanmaz. Bir gönderim, başarısız gönderimlerle aynı kuralla bir aralığa düşer
   (aşağıda, "Üretecin denetimleri").
-- Aralıkların dışındaki WS `RATE_LIMITED` koşuyu **geçersiz** kılmaya devam eder (`outsideIntervals.rateLimitedSends`).
-- Aracın seçimi (lidere listelendi): zamanı yerleştirilemeyen `RATE_LIMITED` aralık içinde gösterilemez ve geçersizdir. Bunlar: olay
-  dosyasının bir gönderime eşleyemediği WS yanıtları (`generatorChecks.<süreç>.wsRateLimited` −
-  `wsRateLimitedPlaced`), her HTTP 429 (olay dosyası doldurmaların zamanını taşımaz; `httpRateLimited`) ve yolcuların
-  `RATE_LIMITED`'i (yolcu raporu zaman taşımaz).
+- Aralıkların dışındaki WS `RATE_LIMITED` geçerli koşuyu **başarısız** yapar (`outsideIntervals.rateLimitedSends`; dördüncü blok
+  kararı 4: `RATE_LIMITED` ürün koşuludur, ikinci blok kararı 3'ün "aralık dışı geçersizdir" sözü kalktı).
+- Zamanı yerleştirilemeyen `RATE_LIMITED` aralık içinde gösterilemez ve aralık dışındaki gibi **başarısızlıktır**: olay dosyasının
+  bir gönderime eşleyemediği WS yanıtları (`generatorChecks.<süreç>.wsRateLimited` − `wsRateLimitedPlaced`), her HTTP 429 (olay
+  dosyası doldurmaların zamanını taşımaz; `httpRateLimited`; karar 4 HTTP 429'u ayrıca adlandırır) ve yolcuların `RATE_LIMITED`'i
+  (yolcu raporu zaman taşımaz). Kural koşuyu hiçbir zaman geçersiz yapmaz.
 
 ## §1.3 madde 5: veri
 
@@ -619,8 +627,8 @@ chaos-verdict --run <klasör>` koşuyu klasördeki dosyalardan yeniden değerlen
   kurtarma `/sync` hatası (o istemcinin bir öldürme aralığı içinde değilse) koşuyu bırakır; yuvaya dönen istemcinin kurtarma `/sync`
   hatası da bırakır (hiçbir şey öldürülmedi; `outsideIntervals.recoverySyncFailuresOfRehomedClients`). `RATE_LIMITED` alan WS
   gönderimi aynı kuralla bir aralığa düşer: aralık içindekiler aralık başına sayılır (`inInterval.rateLimitedSends`), yargılanmaz;
-  aralık dışındakiler, yerleştirilemeyen WS yanıtları, her HTTP 429 ve yolcuların `RATE_LIMITED`'i koşuyu geçersiz yapar (lider kararı
-  3, yukarıda "Aralık içindeki `RATE_LIMITED`"). Kırpılmış HTTP doldurma varsa koşu geçersizdir. Hız (yalnız üreteç süreci;
+  aralık dışındakiler, yerleştirilemeyen WS yanıtları, her HTTP 429 ve yolcuların `RATE_LIMITED`'i koşuyu başarısız yapar (dördüncü
+  blok kararı 4, yukarıda "Aralık içindeki `RATE_LIMITED`"). Kırpılmış HTTP doldurma varsa koşu geçersizdir. Hız (yalnız üreteç süreci;
   kanaryaların hızı raporlanır, `judged: false`): akış başına `Ack` almış gönderimler ile gönderenin bağlantısı kopuk olduğu için
   atlananların toplamı, kararlı süreye bölününce hedefin %1'i içinde değilse koşu geçersizdir. `--min-steady` kaosta geçerlilik
   değildir.
@@ -631,7 +639,7 @@ chaos-verdict --run <klasör>` koşuyu klasördeki dosyalardan yeniden değerlen
   küçükse başarısızlık, değilse geçersizliktir; aynı istemcilerin eksik `Welcome`, `ReplayComplete` ya da `/sync`'i varsa
   başarısızlıktır. Aralık başına en büyük gecikme `generatorStops.processes.<süreç>.intervals`'tadır; `source` dilim başına olay
   dosyasından mı, raporun kararlı durum en büyüğünden mi okunduğunu söyler.
-- **İlk `/sync` ve denetimin kapsamı** (lider kararı 2, üçüncü blok; kural `ClientStartRule`, nedene göre). Üreteç hiç
+- **İlk `/sync` ve denetimin kapsamı** (lider kararı 2, üçüncü blok, ve dördüncü blok kararı 3; kural `ClientStartRule`, nedene göre). Üreteç hiç
   karşılanmayan istemcinin son denemesinin nedenini (`connections.neverWelcomedBy`) ve ilk `/sync` hatasını (`errors.initialSync:<durum>`)
   yazar. **Başarısızlık** (sunucunun yanıtı ya da yanıtsızlığı; büyüklüğü olmayan sayım gibi gecikme ne olursa olsun koşuyu bırakır):
   HTTP durum koduyla biten ilk `/sync`; istemcinin 30 sn'si içinde yanıt almayan ilk `/sync` (`initialSync:timeout`); hata çerçevesiyle
@@ -640,9 +648,8 @@ chaos-verdict --run <klasör>` koşuyu klasördeki dosyalardan yeniden değerlen
   (`helloUnanswered`). **Geçersizlik** (istemcinin kendi nedeni ya da aracın ayıramadığı): bağlanamayan istemci (`connect`: kendi
   portu, taşıması ya da dinleyen yok), yanıttan önce kapanan soket (`helloClosed`), `UNAUTHENTICATED` (`auth`: aracın belirteci mi
   sunucunun oturum denetimi mi, ayrılamaz), taşıması biten ilk `/sync` (`initialSync:0`; m2-stab3'ün bir rampasında üretecin port
-  çakışması, `AddressAlreadyInUse`) ve nedeni yazılmamış eski rapor. Bu sınıflama lider kararı 2'nin aracın elindeki ayrımla
-  uygulanışıdır; yanıtsızlığı (30 sn) başarısızlığa koymak lidere açık noktadır (`docs/m2-measurements.md` "Bulgu 4", "Açık
-  kalan"). Geçersizlik başarısızlığın önüne geçer ama ikisinin nedenleri de raporda durur. Kayıt defteri bir istemciyi ancak
+  çakışması, `AddressAlreadyInUse`) ve nedeni yazılmamış eski rapor. Bu sınıflama kuraldır (dördüncü blok kararı 3): istemcinin
+  30 sn'si içinde yanıtlanmayan `Hello` ve ilk `/sync` başarısızlıktır. Geçersizlik başarısızlığın önüne geçer ama ikisinin nedenleri de raporda durur. Kayıt defteri bir istemciyi ancak
   karşılanmış ve ilk `/sync`'ini okumuşsa denetime alır; rapor denetimin kaç
   istemciyi kapsadığını yazar (`lossAuditCoverage`: `clientsCovered` / `clientsInLedgers`, `complete`) ve kayıp ile 10 sn satırları
   yalnız denetimi bütün istemcileri kapsayan koşuda "sağlandı" olabilir (`lossLineMet`, `deadlineLineMet`). Denetimin dışında kalıp
@@ -654,7 +661,7 @@ chaos-verdict --run <klasör>` koşuyu klasördeki dosyalardan yeniden değerlen
   yoksa, yolcu raporu yoksa ya da yolcu süreci geçersiz bittiyse koşu geçersizdir.
 - **Geçerlilik**: en az `--required-kills` (3) sayılan öldürme; her sayılan öldürmede yerleşim şartı; port tükenmesi 0 (iki
   süreç); üretecin duruşu (yukarıda; doygunluk değil); yuvaya dönüş görevinde istisna 0 (`rehomeFaults`, iki süreç); yukarıdaki
-  `RATE_LIMITED`, kırpılma ve hız şartları; yolcular.
+  kırpılma ve hız şartları; yolcular. `RATE_LIMITED` geçerlilik şartı değildir (dördüncü blok kararı 4; yukarıda).
 
 Rapor (`yanki-e2e-chaos/2`): karar, nedenler, tohum, koşullar, trafik, öldürme başına zamanlar (`t_kill`'den saniye), sayılıp
 sayılmadığı, dağılım, yerleşim (yolcular dahil), istemci dağılımları, aralık içi hatalar ve tel çiftleri ve teslim; yuvaya dönüşler;
@@ -665,8 +672,12 @@ gecikmeleri; oturum araması ve oturum sonu yoklaması ölçüleri, `sessionLook
 raporu (`seed-report.json`) koşu klasörüne kopyalanır, maskeler `driver.json`'a yazılır: `chaos-verdict` koşullar ve sunucu
 toplamları için bunları okur, kümenin o anki hâlini değil (dosya yoksa rapor bunu yazar). Kümenin kendi LocalDB örneğinde koşu
 klasörüne SQL'in kendi kaydı da yazılır (`sql-connectivity.txt`: koşu başından beri bağlantı halka tamponu `RING_BUFFER_CONNECTIVITY`
-ve hata günlüğü; Bulgu 4): bir açılış hatasını düğümün olay 1091'i istemci tarafından, bu dosya sunucu tarafından adlandırır. Ham
-dosyadır, yerel hesabın adını taşıyabilir, commit'lenmez; karar onu okumaz.
+ve hata günlüğü; Bulgu 4): bir açılış hatasını düğümün olay 1091'i istemci tarafından, bu dosya sunucu tarafından adlandırır. LocalDB
+`xp_readerrorlog`'u reddettiği için ("Failed to open loopback connection") hata günlüğü, örneğin adlandırdığı dosyadan
+(`SERVERPROPERTY('ErrorLogFileName')`, aynı makine) koşu başından itibaren okunur. Ham dosyadır, yerel hesabın adını taşıyabilir,
+commit'lenmez; karar onu okumaz: yazılamazsa rapor nedenini `remarks`'ta söyler, koşu bundan geçersiz olmaz (dördüncü adımda
+`3d14d27` ile; önceden geçersizdi. Kural liderin onayını bekliyor: `docs/m2-measurements.md`, madde 4'ün üçüncü kümesi, "Lidere
+açık noktalar").
 
 ### `data` (§1.3 madde 5)
 

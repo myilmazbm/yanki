@@ -1,0 +1,95 @@
+{
+ "tool": "extract of the yanki.exe instrument dump (node n0, written at the end of the run)",
+ "runId": "load20261130141830",
+ "note": "Instruments copied unchanged from the node dump of this run; durations in ms. The dump covers the node's whole start: ramp, warm-up, steady state, settle.",
+ "instruments": [
+  {
+   "instrument": "yanki.data.connection_wait",
+   "tags": {
+    "operation": "append"
+   },
+   "count": 924000,
+   "sum": 17665.69849999346,
+   "min": 0.0054,
+   "max": 74.5019,
+   "p50": 0.01703918332289465,
+   "p99": 0.04052623608284405
+  },
+  {
+   "instrument": "yanki.data.statement_duration",
+   "tags": {
+    "operation": "append"
+   },
+   "count": 924000,
+   "sum": 522005.31979999767,
+   "min": 0.2106,
+   "max": 87.2132,
+   "p50": 0.5,
+   "p99": 1.8340080864093424
+  },
+  {
+   "instrument": "yanki.realtime.delivery.fanout_duration",
+   "tags": {
+    "kind": "message_appended"
+   },
+   "count": 924000,
+   "sum": 346223.34240000905,
+   "min": 0.0098,
+   "max": 79.9983,
+   "p50": 0.1767766952966369,
+   "p99": 1.5422108254079407
+  },
+  {
+   "instrument": "yanki.realtime.delivery.member_cache_loads",
+   "tags": {
+    "trigger": "expired"
+   },
+   "count": 113860,
+   "sum": 113860
+  },
+  {
+   "instrument": "yanki.realtime.delivery.member_cache_loads",
+   "tags": {
+    "trigger": "miss"
+   },
+   "count": 432655,
+   "sum": 432655
+  },
+  {
+   "instrument": "yanki.realtime.delivery.member_load_duration",
+   "tags": {
+    "trigger": "expired"
+   },
+   "count": 113860,
+   "sum": 19306.025699999645,
+   "min": 0.0983,
+   "max": 74.1826,
+   "p50": 0.1363134665831572,
+   "p99": 0.9170040432046712
+  },
+  {
+   "instrument": "yanki.realtime.delivery.member_load_duration",
+   "tags": {
+    "trigger": "miss"
+   },
+   "count": 432655,
+   "sum": 69222.23609999739,
+   "min": 0.0847,
+   "max": 76.6072,
+   "p50": 0.1363134665831572,
+   "p99": 0.7711054127039704
+  },
+  {
+   "instrument": "yanki.realtime.inbound.request_duration",
+   "tags": {
+    "type": "sendMessage"
+   },
+   "count": 924000,
+   "sum": 592862.8563000141,
+   "min": 0.2467,
+   "max": 87.6997,
+   "p50": 0.5452538663326288,
+   "p99": 2
+  }
+ ]
+}

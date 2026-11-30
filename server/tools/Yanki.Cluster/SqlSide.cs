@@ -263,14 +263,35 @@ internal static class SqlSide
             }
         }
 
+        // LocalDB refuses xp_readerrorlog ("Failed to open loopback connection"), so the error log is read as the file it
+        // is: the instance runs on this machine and SERVERPROPERTY('ErrorLogFileName') names it.
         await output.WriteLineAsync("# Error log (server local time)");
-        await using (var command = new SqlCommand("EXEC sys.xp_readerrorlog 0, 1, NULL, NULL, @since, NULL, N'asc';", master))
+        string? errorLog;
+        await using (var command = new SqlCommand("SELECT CAST(SERVERPROPERTY('ErrorLogFileName') AS nvarchar(4000));", master))
         {
-            command.Parameters.Add("@since", SqlDbType.NVarChar, 30).Value = sinceLocal.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
-            await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
+            errorLog = await command.ExecuteScalarAsync(cancellationToken) as string;
+        }
+
+        if (errorLog is null || !File.Exists(errorLog))
+        {
+            await output.WriteLineAsync("# (the instance names no error log file on this machine)");
+            return;
+        }
+
+        await using var log = new FileStream(errorLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var lines = new StreamReader(log, detectEncodingFromByteOrderMarks: true);
+        bool inWindow = false;
+        while (await lines.ReadLineAsync(cancellationToken) is { } line)
+        {
+            // An entry starts with "yyyy-MM-dd HH:mm:ss.ff"; a line without it continues the entry before it.
+            if (line.Length >= 22 && DateTime.TryParseExact(line[..22], "yyyy-MM-dd HH:mm:ss.ff", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime at))
             {
-                await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"{reader.GetDateTime(0):yyyy-MM-ddTHH:mm:ss.fff}\t{reader.GetValue(1)}\t{reader.GetValue(2)}"));
+                inWindow = at >= sinceLocal;
+            }
+
+            if (inWindow)
+            {
+                await output.WriteLineAsync(line);
             }
         }
     }

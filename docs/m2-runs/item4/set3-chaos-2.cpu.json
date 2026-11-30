@@ -1,0 +1,63 @@
+{
+  "runId": "chaos20261130160000",
+  "source": "5 s samples of each process's CPU time over the whole sampling window (ramp to shutdown); values in logical processors (1.00 = one logical processor fully busy)",
+  "machineTotalCpuMinuteBeforeRun": {
+    "avgPct": 3.8,
+    "maxPct": 8.7
+  },
+  "processes": {
+    "sql": {
+      "samples": 276,
+      "mean": 0.4,
+      "p95": 0.76,
+      "max": 2.73
+    },
+    "generator": {
+      "samples": 270,
+      "mean": 3.49,
+      "p95": 4.49,
+      "max": 4.81
+    },
+    "canaries": {
+      "samples": 264,
+      "mean": 0.04,
+      "p95": 0.07,
+      "max": 0.09
+    },
+    "node0": {
+      "samples": 271,
+      "mean": 2.0,
+      "p95": 2.33,
+      "max": 4.46,
+      "processes": 1
+    },
+    "node1": {
+      "samples": 269,
+      "mean": 1.92,
+      "p95": 2.2,
+      "max": 2.38,
+      "processes": 3
+    },
+    "node2": {
+      "samples": 270,
+      "mean": 2.09,
+      "p95": 3.17,
+      "max": 3.84,
+      "processes": 2
+    }
+  },
+  "sqlAfterKills": [
+    {
+      "kill": 1,
+      "sqlMax30sAfterKill": 2.56
+    },
+    {
+      "kill": 2,
+      "sqlMax30sAfterKill": 2.73
+    },
+    {
+      "kill": 3,
+      "sqlMax30sAfterKill": 2.22
+    }
+  ]
+}

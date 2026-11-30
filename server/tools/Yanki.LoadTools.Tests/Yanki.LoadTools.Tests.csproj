@@ -29,6 +29,8 @@
     <Compile Include="..\Shared\LoadSessionTokens.cs" Link="Shared\LoadSessionTokens.cs" />
     <!-- The chaos verdict's start rule (lead decision 2 of the third block) without referencing the cluster tool. -->
     <Compile Include="..\Yanki.Cluster\ClientStartRule.cs" Link="Cluster\ClientStartRule.cs" />
+    <!-- The chaos verdict's RATE_LIMITED rule (lead decision 4 of the fourth block). -->
+    <Compile Include="..\Yanki.Cluster\RateLimitRule.cs" Link="Cluster\RateLimitRule.cs" />
     <Compile Include="..\..\tests\Yanki.IntegrationTests\Data\YankiDatabaseFixture.cs" Link="Data\YankiDatabaseFixture.cs" />
     <Compile Include="..\..\tests\Yanki.IntegrationTests\Data\RequiresSqlServerFactAttribute.cs" Link="Data\RequiresSqlServerFactAttribute.cs" />
     <Compile Include="..\..\tests\Yanki.IntegrationTests\Data\RequiresSqlServerTheoryAttribute.cs" Link="Data\RequiresSqlServerTheoryAttribute.cs" />
