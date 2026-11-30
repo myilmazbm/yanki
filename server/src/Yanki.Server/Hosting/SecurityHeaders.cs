@@ -66,18 +66,22 @@ internal static class SecurityHeaders
     {
         ArgumentNullException.ThrowIfNull(app);
 
+        // Built once: the request is passed as the callback's state, so a request allocates nothing here (this runs
+        // on every client-port request, /api/v1/sync and history included).
         var applicationPolicy = new StringValues(ApplicationPolicy(publicOrigin));
+        Func<object, Task> applyOnStarting = state =>
+        {
+            Apply((HttpContext)state, applicationPolicy);
+            return Task.CompletedTask;
+        };
+
         app.Use((context, next) =>
         {
             if (context.GetEndpoint()?.Metadata.GetMetadata<MeshEndpointMetadata>() is null)
             {
                 // At response start, so an error response written by the exception handler (which clears the
                 // headers) carries them too.
-                context.Response.OnStarting(() =>
-                {
-                    Apply(context, applicationPolicy);
-                    return Task.CompletedTask;
-                });
+                context.Response.OnStarting(applyOnStarting, context);
             }
 
             return next(context);
