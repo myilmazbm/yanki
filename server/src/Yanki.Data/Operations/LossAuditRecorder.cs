@@ -124,6 +124,23 @@ public sealed class LossAuditRecorder : ILossAuditRecorder
         }
     }
 
+    /// <summary>
+    /// Forgets session-days whose pending changes the writer gave up, so that the session's next <c>/sync</c> on this
+    /// node queues its row again (otherwise a dropped first sighting would leave the session-day without a row all day).
+    /// </summary>
+    internal void Forget(IEnumerable<SessionDay> keys)
+    {
+        if (_queued is null)
+        {
+            return;
+        }
+
+        foreach (SessionDay key in keys)
+        {
+            _queued.TryRemove(key, out _);
+        }
+    }
+
     /// <summary>Events waiting for the writer (diagnostics and tests; 0 when off).</summary>
     public int QueuedEvents => _queue?.Reader.Count ?? 0;
 }
@@ -224,6 +241,7 @@ public sealed class LossAuditWriter(
                     pending.Count(OperationsMetrics.LossAuditResults.Failed);
                 }
 
+                recorder.Forget(chunk.Select(static entry => entry.Key));
                 continue;
             }
 
@@ -279,6 +297,8 @@ public sealed class LossAuditWriter(
         catch (Exception ex) when (ex is OperationCanceledException or Core.Data.DataUnavailableException)
         {
             OperationsLog.Dropped(logger, _pending.Count, "loss audit rows", "the node stopped before they could be written");
+            recorder.Forget(_pending.Keys);
+            _pending.Clear();
         }
     }
 
@@ -306,6 +326,7 @@ public sealed class LossAuditWriter(
             pending.Count(OperationsMetrics.LossAuditResults.Dropped);
         }
 
+        recorder.Forget(_pending.Keys);
         _pending.Clear();
     }
 
