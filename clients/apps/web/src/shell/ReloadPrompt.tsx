@@ -13,7 +13,6 @@ export function ReloadPrompt() {
       action={
         <Button
           size="sm"
-          className="enabled:border-line-strong"
           onClick={() => {
             window.location.reload();
           }}

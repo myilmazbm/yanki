@@ -23,7 +23,6 @@ export function RouteError({ error }: ErrorComponentProps) {
       action={
         <Button
           size="sm"
-          className="enabled:border-line-strong"
           onClick={() => {
             if (chunk) window.location.reload();
             else void router.invalidate();
@@ -62,7 +61,6 @@ export function AppRouteError({ error }: ErrorComponentProps) {
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
-            className="enabled:border-line-strong"
             onClick={() => {
               if (chunk) window.location.reload();
               else void router.invalidate();
