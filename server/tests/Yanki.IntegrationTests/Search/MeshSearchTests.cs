@@ -188,6 +188,21 @@ public sealed class MeshSearchTests(ITestOutputHelper output) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_query_whose_index_was_disposed_by_a_swap_runs_again_on_the_current_one()
+    {
+        var current = new FakeSearchIndex();
+        var swapped = new SwappedIndex(current);
+        await using ServiceProvider services = new ServiceCollection().AddSingleton<ISearchIndexProvider>(swapped).BuildServiceProvider();
+        var handler = new SearchRequestHandler(services, Microsoft.Extensions.Logging.Abstractions.NullLogger<SearchRequestHandler>.Instance);
+        var query = new SearchIndexQuery("a", [new CoreSearchScope(Guid.CreateVersion7(), 1, 1)], [], null, null, 20, ReadOnlyMemory<byte>.Empty);
+
+        SearchHandlerResult result = await handler.HandleAsync(SearchWire.ToRequest(query, Guid.CreateVersion7()), CancellationToken.None);
+
+        Assert.Equal(StatusCode.OK, result.Status);
+        Assert.Single(current.Queries);
+    }
+
+    [Fact]
     public void The_first_attempt_keeps_half_of_the_deadline_however_many_search_nodes_there_are()
     {
         var budget = TimeSpan.FromSeconds(2);
@@ -392,5 +407,30 @@ public sealed class MeshSearchTests(ITestOutputHelper output) : IAsyncLifetime
     private sealed class FixedCertificate(X509Certificate2 certificate) : IMeshCertificateProvider
     {
         public X509Certificate2 GetCertificate() => certificate;
+    }
+}
+
+/// <summary>A provider whose first handle is disposed under the caller (a swap between taking it and searching).</summary>
+internal sealed class SwappedIndex(FakeSearchIndex next) : ISearchIndexProvider
+{
+    private int _taken;
+
+    public ISearchIndexHandle? Current => Interlocked.Increment(ref _taken) == 1 ? new DisposedHandle() : next;
+
+    private sealed class DisposedHandle : ISearchIndexHandle
+    {
+        public string Directory => "old";
+
+        public long DocumentCount => 0;
+
+        public SearchFeedPosition? CommittedPosition => null;
+
+        public ValueTask ApplyAsync(SearchIndexBatch batch, CancellationToken cancellationToken) => throw new ObjectDisposedException("old");
+
+        public ValueTask CommitAsync(SearchFeedPosition position, CancellationToken cancellationToken) => throw new ObjectDisposedException("old");
+
+        public ValueTask<SearchIndexPage> SearchAsync(SearchIndexQuery query, CancellationToken cancellationToken) => throw new ObjectDisposedException("old");
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }
