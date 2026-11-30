@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { FakeChatRefusal, flush, startFakeChatServer } from '../src/index.js';
+import { allowedMyReaction, FakeChatRefusal, flush, startFakeChatServer } from '../src/index.js';
 import type { FakeChatChaos, FakeChatServer } from '../src/index.js';
 
 /**
  * The fake chat server's M3 additions that a client test relies on without seeing them: a seed
  * reproduces a chaotic run exactly, hints follow their class when the outbound queue overflows,
- * a node below feature level 3 behaves as an M2 node, an unknown error code reaches the client,
- * and a write whose event would not fit one frame is refused without spending a rev.
+ * a reply can come after its own live frames, a replay that overflows shows its resync before
+ * `ReplayComplete`, a node below feature level 3 behaves as an M2 node, an unknown error code
+ * reaches the client, a write whose event would not fit one frame is refused without spending a
+ * rev, and "my reaction" is judged by the rule, not by equality.
  */
 
 type Json = Record<string, unknown>;
@@ -18,7 +20,11 @@ interface RawClient {
 }
 
 /** A bare protocol client on the fake's sockets (what the chaos is applied to). */
-async function connect(server: FakeChatServer, userId: string): Promise<RawClient> {
+async function connect(
+  server: FakeChatServer,
+  userId: string,
+  hello: Json = {},
+): Promise<RawClient> {
   const socket = server.webSocketFactory('ws://n1.corp.example/ws');
   const inbox: Json[] = [];
   let closeCode: number | undefined;
@@ -30,7 +36,10 @@ async function connect(server: FakeChatServer, userId: string): Promise<RawClien
   };
   await flush();
   socket.send(
-    JSON.stringify({ rid: 'hello', hello: { protoVersion: 1, token: server.token(userId) } }),
+    JSON.stringify({
+      rid: 'hello',
+      hello: { protoVersion: 1, token: server.token(userId), ...hello },
+    }),
   );
   await flush();
   return {
@@ -61,6 +70,10 @@ async function chaoticRun(
   for (let i = 0; i < 25; i += 1) {
     const { id } = bobActor.send(generalId, `m${i.toString()}`, { mentions: [alice] });
     aliceDevice.react(generalId, id, '👍');
+    client.send({
+      rid: `r${i.toString()}`,
+      addReaction: { conversationId: generalId, messageId: id, emoji: '🎉' },
+    });
     if (i % 5 === 0) bobActor.edit(generalId, id, `m${i.toString()} (edited)`);
     server.httpOk(bob, 'PATCH', `/api/v1/channels/${generalId}`, { topic: `t${i.toString()}` });
     server.httpOk(bob, 'PATCH', `/api/v1/teams/${teamId}`, { name: `Ekip ${i.toString()}` });
@@ -79,6 +92,8 @@ describe('fake chat server (M3)', () => {
       reorder: 0.25,
       overflow: 0.1,
       unknownFrames: 0.15,
+      ackLate: 0.3,
+      liveThread: 0.5,
     };
     const first = await chaoticRun(42, chaos);
     const second = await chaoticRun(42, chaos);
@@ -94,6 +109,14 @@ describe('fake chat server (M3)', () => {
       'futureHint',
     ])
       expect(seen).toContain(body);
+    const liveWithThread = first.inbox.filter((frame) => {
+      const event = (frame.messageAppended ?? frame.messageChanged) as Json | undefined;
+      return (
+        event?.path === undefined && (event?.message as Json | undefined)?.thread !== undefined
+      );
+    });
+    expect(liveWithThread.length).toBeGreaterThan(0);
+    expect(first.trace).toContain('late-reply');
     expect((await chaoticRun(43, chaos)).trace).not.toBe(first.trace);
   });
 
@@ -109,9 +132,44 @@ describe('fake chat server (M3)', () => {
     expect(client.inbox.length).toBe(before);
     server.httpOk(bob, 'PATCH', `/api/v1/channels/${generalId}`, { topic: 'Konu' });
     await flush();
-    expect(client.inbox.slice(before)).toEqual([
-      { id: expect.any(String), resyncRequired: { conversationIds: [generalId] } },
-    ]);
+    // The queue held C frames ({[C]}) or none (emptied, {full: true}): a seeded share of each.
+    const after = client.inbox.slice(before);
+    expect(after).toHaveLength(1);
+    expect([{ conversationIds: [generalId] }, { full: true }]).toContainEqual(
+      after[0]?.resyncRequired,
+    );
+  });
+
+  it('can deliver a reply after the live frames of its own request', async () => {
+    const server = startFakeChatServer({ chaos: { ackLate: 1 } });
+    const alice = server.addUser('alice');
+    const bob = server.addUser('bob');
+    const group = server.createGroup(bob, [alice]);
+    const { id } = server.actor(bob).send(group, 'bir');
+    const client = await connect(server, alice);
+    client.send({ rid: 'r1', addReaction: { conversationId: group, messageId: id, emoji: '👍' } });
+    await flush();
+    const order = bodies(client.inbox);
+    expect(order.indexOf('ack')).toBeGreaterThan(order.indexOf('messageChanged'));
+    expect(order.filter((body) => body === 'ack')).toHaveLength(1);
+  });
+
+  it('overflows a replay into ResyncRequired{C} ahead of ReplayComplete and drops the rest of C', async () => {
+    const server = startFakeChatServer({ chaos: { overflow: 1 } });
+    const alice = server.addUser('alice');
+    const bob = server.addUser('bob');
+    const group = server.createGroup(bob, [alice]);
+    const actor = server.actor(bob);
+    for (const body of ['bir', 'iki', 'uc']) actor.send(group, body);
+    const client = await connect(server, alice, { since: { [group]: '0' } });
+    const order = bodies(client.inbox);
+    expect(order).not.toContain('messageAppended');
+    const resync = client.inbox.find((frame) => frame.resyncRequired !== undefined);
+    expect(resync?.resyncRequired).toEqual({ conversationIds: [group] });
+    expect(order.indexOf('resyncRequired')).toBeLessThan(order.indexOf('replayComplete'));
+    expect(client.inbox.find((frame) => frame.replayComplete !== undefined)).toMatchObject({
+      replayComplete: { cursors: [{ conversationId: group, throughSeq: '3' }] },
+    });
   });
 
   it('behaves as an M2 node below feature level 3 and as M3 again after the upgrade', async () => {
@@ -197,6 +255,30 @@ describe('fake chat server (M3)', () => {
         .messages.get(group)
         ?.map((m) => m.body),
     ).toEqual(['bir', 'iki']);
+  });
+
+  it('allows every "my reaction" state only where the summary says nothing', () => {
+    const message = {
+      id: 'm',
+      conversationId: 'c',
+      seq: '1',
+      senderId: 's',
+      clientMsgId: 'x',
+      reactions: [
+        { emoji: 'a', count: 2, userIds: ['me', 'u'] },
+        { emoji: 'b', count: 2, userIds: ['u', 'v'] },
+        { emoji: 'c', count: 9, userIds: ['me'] },
+        { emoji: 'd', count: 9, userIds: ['u'] },
+      ],
+    };
+    const allowed = (emoji: string): string[] => [...allowedMyReaction(message, 'me', emoji)];
+    expect(['a', 'b', 'c', 'd', 'e'].map(allowed)).toEqual([
+      ['yes'],
+      ['no'],
+      ['yes'],
+      ['yes', 'no', 'unknown'],
+      ['no'],
+    ]);
   });
 
   it('refuses an edit whose event would not fit one frame, without spending a rev', () => {

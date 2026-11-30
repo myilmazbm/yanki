@@ -150,6 +150,7 @@ export type {
 } from './reference-server.js';
 
 export {
+  allowedMyReaction,
   FakeChatActor,
   FakeChatRefusal,
   FakeChatServer,
@@ -165,4 +166,5 @@ export type {
   FakeMessageJson,
   FakeSendOptions,
   FakeTruth,
+  MyReactionState,
 } from './fake-chat-server.js';

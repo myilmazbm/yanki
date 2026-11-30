@@ -96,6 +96,13 @@ export interface ReferenceServerOptions {
   allowDeleteOwnMessage?: boolean;
   /** `Yanki:Teams:CreateRestrictedToAdmins` (default false): only org admins create teams. */
   createTeamsRestrictedToAdmins?: boolean;
+  /**
+   * Whether a live-path root event (a new root's `MessageAppended`, a root's `MessageChanged`)
+   * carries the root's thread summary read from the store. The text allows both ("Thread (T1)":
+   * "taşıyabilir ya da taşımayabilir"); this is the one place the choice is made. Asked once per
+   * event, at feature level 3, for roots only. Default: never (what the flows expect).
+   */
+  liveThread?: () => boolean;
 }
 
 export const DEFAULT_REFERENCE_LIMITS: Readonly<ReferenceLimits> = {
@@ -513,6 +520,7 @@ export class ReferenceServer {
   featureLevel: number;
   private readonly allowDeleteOwnMessage: boolean;
   private readonly createTeamsRestrictedToAdmins: boolean;
+  private readonly liveThread: () => boolean;
 
   constructor(limits: Partial<ReferenceLimits> = {}, options: ReferenceServerOptions = {}) {
     this.limits = { ...DEFAULT_REFERENCE_LIMITS, ...limits };
@@ -521,6 +529,7 @@ export class ReferenceServer {
     this.featureLevel = options.featureLevel ?? REFERENCE_FEATURE_LEVEL;
     this.allowDeleteOwnMessage = options.allowDeleteOwnMessage ?? true;
     this.createTeamsRestrictedToAdmins = options.createTeamsRestrictedToAdmins ?? false;
+    this.liveThread = options.liveThread ?? ((): boolean => false);
   }
 
   /** The node speaks M3 (feature level ≥ 3). The one switch every M3 behaviour checks. */
@@ -1508,7 +1517,8 @@ export class ReferenceServer {
 
   /**
    * A ChatMessage. `withThread`: an object read from the store (pages, replay, rebroadcast)
-   * carries a root's summary, `{}` without replies ("Thread (T1)"); live events do not.
+   * carries a root's summary, `{}` without replies ("Thread (T1)"); live events carry it only
+   * when {@link ReferenceServerOptions.liveThread} says so.
    */
   private messageJson(message: RefMessage, withThread: boolean): Json {
     const json: Json = {
@@ -1560,7 +1570,12 @@ export class ReferenceServer {
     kind: 'appended' | 'changed',
     path?: string,
   ): void {
-    const body: Json = { message: this.messageJson(message, path === 'DELIVERY_PATH_REBROADCAST') };
+    // A live root event carries its summary only when the {@link ReferenceServerOptions.liveThread}
+    // choice says so; the rebroadcast path always does ("Thread (T1)").
+    const withThread =
+      path === 'DELIVERY_PATH_REBROADCAST' ||
+      (path === undefined && this.m3 && message.parentId === undefined && this.liveThread());
+    const body: Json = { message: this.messageJson(message, withThread) };
     if (path !== undefined) body.path = path;
     const frame = this.canonical(
       kind === 'appended' ? { messageAppended: body } : { messageChanged: body },

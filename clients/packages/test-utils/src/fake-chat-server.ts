@@ -14,21 +14,32 @@ import type { CloseEventLike, MessageEventLike, WebSocketFactory, WebSocketLike 
  * membership, replay, HTTP, and the whole M3 behaviour a client observes — the protocol taken
  * literally) behind in-process sockets and a `fetch`, with a fault injector on the live path.
  *
- * The fault model follows the real system. Within one WebSocket connection nothing is lost or
- * reordered (it is TCP), so replies, the replay and `ReplayComplete` arrive exactly as sent.
- * The live path crosses the node mesh and is best effort (T3): a live event or hint may be lost,
- * duplicated (sometimes under a fresh event id, as SQL-sourced copies are) or delayed past later
- * frames. A live frame may also overflow the connection's outbound queue; what then happens
- * depends on the frame's class ("İpuçları (M3)", P5): a durable frame (message events,
- * `ReadUpdated`, `MembershipChanged`, `OwnReactionsUpdated`, `ConversationUpdated`) is replaced by
- * `ResyncRequired{conversationIds:[C]}`, an ephemeral one (`TeamUpdated`, typing) just disappears.
+ * The fault model follows the real system. Within one WebSocket connection nothing is lost (it is
+ * TCP): replies, the replay and `ReplayComplete` arrive, and in the order they were sent among
+ * themselves. The live path crosses the node mesh and is best effort (T3): a live event or hint
+ * may be lost, duplicated (sometimes under a fresh event id, as SQL-sourced copies are) or delayed
+ * past later frames. Because the request's own events reach the connection through the mesh, there
+ * is no order between a reply and live frames ("Gönderim", "Tepki": "sıra garantisi yoktur"): the
+ * `ackLate` knob holds a reply back until after the next live frames, never dropping it. A frame
+ * may also overflow the connection's outbound queue ("Sınırlar ve hız", P5): a durable live frame
+ * (message events, `ReadUpdated`, `MembershipChanged`, `OwnReactionsUpdated`,
+ * `ConversationUpdated`) is replaced by `ResyncRequired{conversationIds:[C]}`, or now and then the
+ * queue is emptied and `ResyncRequired{full: true}` sent; an ephemeral one (`TeamUpdated`, typing)
+ * just disappears; a replay frame of C is replaced by `ResyncRequired{[C]}` and C's further replay
+ * frames are dropped, so the client sees the resync before `ReplayComplete` and its cursor for C.
  * A node may send frames the client does not know (P1). Connections can be dropped abruptly at any
- * time, which loses whatever was in flight, replies included. HTTP calls can fail with 503.
+ * time, which loses whatever was in flight, replies included. HTTP calls can fail with 503. The
+ * node's choice the text leaves open, whether a live root event carries its thread summary, is
+ * the `liveThread` knob.
  *
  * Reproducible: ids come from a source seeded with `seed`, fault decisions from `random` (default
  * a PRNG seeded with `seed`), time from `now` (default frozen). The same seed and the same client
- * behaviour give the same frames in the same order. A fault knob left at 0 draws no random
- * number, so adding a knob does not shift the decisions of a run that does not use it.
+ * behaviour give the same frames in the same order. The knobs added in M3 (`httpFailure`,
+ * `overflow`, `unknownFrames`, `ackLate`, `liveThread`) draw no random number while they are 0, so
+ * a run that does not use them keeps its M2 decisions. The M2 knobs do draw at 0, unchanged from
+ * M2 so that M2 seeds still reproduce: `loss`, `reorder` and `duplicate` draw once each for every
+ * live frame that reaches them, and every pump draws once per frame the reorder fault holds. So
+ * turning one of those on, or a frame being held, shifts every later decision of the run.
  */
 
 export interface FakeChatChaos {
@@ -41,10 +52,26 @@ export interface FakeChatChaos {
   /** Probability that an HTTP call answers 503 without reaching the server. */
   httpFailure?: number;
   /**
-   * Probability that a live frame overflows the outbound queue: a durable frame is replaced by
-   * `ResyncRequired{conversationIds:[C]}`, an ephemeral one is dropped without a trace.
+   * Probability that a frame overflows the outbound queue. A durable live frame is replaced by
+   * `ResyncRequired{conversationIds:[C]}`, or (one overflow in five, outside a replay) the queue
+   * is emptied: the frames the reorder fault holds are dropped and `ResyncRequired{full: true}`
+   * is sent. An ephemeral live frame is dropped without a trace. A replay frame of C is replaced
+   * by `ResyncRequired{[C]}` and the rest of C's replay is dropped; `ReplayComplete` still comes,
+   * after the resync. Replies are never dropped.
    */
   overflow?: number;
+  /**
+   * Probability that a reply (an `Ack` or `Error` with a rid) is held back until after the next
+   * one or two live frames on its socket (the request's own event or hint, typically). Replies
+   * keep their order among themselves and before any other non-live frame; a held reply is
+   * released at the end of the pump that queued it at the latest, so it is never lost.
+   */
+  ackLate?: number;
+  /**
+   * Probability that a live root event (`MessageAppended` of a new root, `MessageChanged` of a
+   * root) carries the root's thread summary read from the store ("Thread (T1)": either is allowed).
+   */
+  liveThread?: number;
   /**
    * Probability that, before a live frame, the node sends something the client does not know: a
    * frame with an unknown body, a frame with no body, an `Error` without `rid` whose code no
@@ -80,12 +107,22 @@ export interface FakeChatStats {
   drops: number;
   overflowed: number;
   unknownFrames: number;
+  /** Replies held back behind live frames by `ackLate`. */
+  lateReplies: number;
 }
 
 /** One fault decision, recorded when `trace` is on: what happened to which kind of frame. */
 export interface FakeChatEvent {
   fault:
-    'lost' | 'duplicated' | 'reordered' | 'overflowed' | 'unknown-frame' | 'http-failure' | 'drop';
+    | 'lost'
+    | 'duplicated'
+    | 'reordered'
+    | 'overflowed'
+    | 'overflowed-full'
+    | 'unknown-frame'
+    | 'http-failure'
+    | 'drop'
+    | 'late-reply';
   /** The frame's body case (`messageAppended`, `teamUpdated`, …) or the HTTP path. */
   subject: string;
 }
@@ -125,16 +162,60 @@ export interface FakeMessageJson {
   deletedByModerator?: boolean;
 }
 
-/** What the server holds for one user, read the way that user may read it. */
+/**
+ * What the server holds for one user, read the way that user may read it.
+ *
+ * Not every field is something a correct client must equal:
+ * - `myReactions` is the server's exact set. The protocol does not promise the client knows it
+ *   ("Benim tepkim": an incomplete entry that does not list the user says nothing, and a missed
+ *   `OwnReactionsUpdated` may leave older knowledge in place). Judge the client's
+ *   `yes | no | unknown` with {@link allowedMyReaction}, not by equality.
+ * - A root's `thread` is the stored summary. The client keeps a base and shows a value derived
+ *   from it and the replies it holds ("Thread (T1)", rules 1 and 3); when `b < H` it shows only the
+ *   base. Compare the derived value, under that rule, not the base.
+ * - After {@link FakeChatServer.setFeatureLevel} below 3, the truth hides the M3 fields (an M2
+ *   node does not read them), while the client keeps what it stored and does not mark the source
+ *   ("Duyuru ve sürüm uyumu (T8)"). The M3 fields are not compared then; seq, rev, body and
+ *   deletion still are.
+ */
 export interface FakeTruth {
   /** The `/sync` rows (with the M3 fields at level 3). */
   conversations: Record<string, unknown>[];
   /** `conversationId → messages, seq ascending` (every message the user may see). */
   messages: Map<string, FakeMessageJson[]>;
-  /** `messageId → the user's own emojis` for every listed message (`[]` when none). */
+  /**
+   * `messageId → the user's own emojis` for every listed message (`[]` when none): the server's
+   * exact set, not an equality target (see {@link allowedMyReaction}).
+   */
   myReactions: Map<string, string[]>;
   /** `GET /api/v1/teams` (empty below feature level 3). */
   teams: Record<string, unknown>[];
+}
+
+/** The client's "my reaction" state for one message and emoji ("Benim tepkim"). */
+export type MyReactionState = 'yes' | 'no' | 'unknown';
+
+/**
+ * Which "my reaction" states the rule allows a converged client to show for `emoji` on
+ * `message`, the message as the server holds it at the rev the client holds (feature level 3).
+ * The summary at that rev is a source at the highest rev, so it decides wherever it says
+ * something: emoji not in the summary → `no`; complete entry (`userIds.length === count`) →
+ * `yes` if it lists `userId`, else `no`; incomplete entry listing `userId` → `yes`. An incomplete
+ * entry that does not list `userId` says nothing: the client may hold an exact answer (a page's
+ * `myReactions`, a hint, its ack), older knowledge from a lower rev, or none, so every state is
+ * allowed. Pending operations of the client are outside this rule.
+ */
+export function allowedMyReaction(
+  message: FakeMessageJson,
+  userId: string,
+  emoji: string,
+): ReadonlySet<MyReactionState> {
+  const entry = message.reactions?.find((group) => group.emoji === emoji);
+  if (entry === undefined) return new Set(['no']);
+  const listed = entry.userIds ?? [];
+  if (listed.includes(userId)) return new Set(['yes']);
+  if (listed.length === entry.count) return new Set(['no']);
+  return new Set(['yes', 'no', 'unknown']);
 }
 
 /** A request an actor made was refused; `code` is the `ErrorCode` (or a number no code names). */
@@ -160,6 +241,10 @@ interface FrameClass {
   conversationId?: string;
   /** The body case, for the trace. */
   subject: string;
+  /** A message event of the replay (`DELIVERY_PATH_REPLAY`): queued, may overflow, never lost. */
+  replay?: boolean;
+  /** A reply to a request (`Ack`, or `Error` with a rid): `ackLate` may hold it behind live frames. */
+  reply?: boolean;
 }
 
 function classify(frame: ServerFrameJson): FrameClass {
@@ -168,10 +253,14 @@ function classify(frame: ServerFrameJson): FrameClass {
     const subject = frame.messageAppended !== undefined ? 'messageAppended' : 'messageChanged';
     const live = message.path !== 'DELIVERY_PATH_REPLAY';
     const result: FrameClass = { live, durable: true, subject };
+    if (!live) result.replay = true;
     if (message.message?.conversationId !== undefined)
       result.conversationId = message.message.conversationId;
     return result;
   }
+  if (frame.ack !== undefined) return { live: false, durable: false, subject: 'ack', reply: true };
+  if (frame.error !== undefined && (frame.error.rid ?? '') !== '')
+    return { live: false, durable: false, subject: 'error', reply: true };
   const scoped = (
     subject: string,
     conversationId: string | undefined,
@@ -203,6 +292,14 @@ class FakeChatSocket implements WebSocketLike {
   onerror: ((event: unknown) => void) | null = null;
   /** Live frames held back by the reorder fault. */
   readonly held: string[] = [];
+  /** Replies held back by `ackLate`, with the non-live frames queued behind them, in order. */
+  readonly late: string[] = [];
+  /** Live frames still to be delivered before {@link late} is released. */
+  lateCountdown = 0;
+  /** Between the first replay frame and `ReplayComplete` (no full-queue overflow then). */
+  replaying = false;
+  /** Conversations whose replay overflowed: their further replay frames are dropped. */
+  readonly replayDropped = new Set<string>();
   readonly refId: number;
 
   constructor(
@@ -249,16 +346,25 @@ class FakeChatSocket implements WebSocketLike {
   serverClose(code: number, reason: string): void {
     if (this.readyState === CLOSED || this.readyState === CLOSING) return;
     this.readyState = CLOSING;
-    this.held.length = 0;
+    this.forget();
     queueMicrotask(() => {
       this.finish(code, reason);
     });
   }
 
+  /** What was in flight is lost with the connection. */
+  private forget(): void {
+    this.held.length = 0;
+    this.late.length = 0;
+    this.lateCountdown = 0;
+    this.replaying = false;
+    this.replayDropped.clear();
+  }
+
   private finish(code: number, reason: string): void {
     if (this.readyState === CLOSED) return;
     this.readyState = CLOSED;
-    this.held.length = 0;
+    this.forget();
     this.onclose?.({ code, reason, wasClean: code !== 1006 });
   }
 }
@@ -406,6 +512,7 @@ export class FakeChatServer {
     drops: 0,
     overflowed: 0,
     unknownFrames: 0,
+    lateReplies: 0,
   };
   /** Every fault decision, in order, when `trace` is on. */
   readonly events: FakeChatEvent[] = [];
@@ -420,6 +527,7 @@ export class FakeChatServer {
     const serverOptions: ReferenceServerOptions = { ...options.server, seed: this.seed };
     if (options.now !== undefined) serverOptions.now = options.now;
     if (options.featureLevel !== undefined) serverOptions.featureLevel = options.featureLevel;
+    serverOptions.liveThread = () => this.chance(this.chaos.liveThread);
     this.reference = new ReferenceServer(options.limits ?? {}, serverOptions);
     // A different stream than the id source's, so ids and faults do not shift each other.
     this.random = options.random ?? seededRandom(this.seed ^ 0x9e3779b9);
@@ -632,11 +740,15 @@ export class FakeChatServer {
         const item = this.reference.take(socket.refId);
         if (item === undefined) break;
         if ('close' in item) {
+          // The close frame follows every frame queued before it, held replies included.
+          this.releaseLate(socket);
           socket.serverClose(item.close.code, item.close.reason);
           break;
         }
         this.route(socket, item.frame);
       }
+      // A held reply never outlives the pump that queued it.
+      this.releaseLate(socket);
     }
   }
 
@@ -687,7 +799,7 @@ export class FakeChatServer {
     const text = JSON.stringify(frame);
     const kind = classify(frame);
     if (socket.readyState !== OPEN || !kind.live) {
-      this.send(socket, text);
+      this.routeQueued(socket, frame, kind, text);
       return;
     }
     let live = text;
@@ -700,15 +812,28 @@ export class FakeChatServer {
     }
     if (this.chance(this.chaos.overflow)) {
       this.stats.overflowed += 1;
-      this.record('overflowed', kind.subject);
       if (kind.durable && kind.conversationId !== undefined) {
-        this.send(
-          socket,
-          JSON.stringify({
-            id: this.reference.newId(),
-            resyncRequired: { conversationIds: [kind.conversationId] },
-          }),
-        );
+        // "atılacak C çerçevesi yoksa": the queue is emptied and the resync is full. The fake
+        // keeps no queue, so this case is a seeded share; not during a replay (left open).
+        if (!socket.replaying && this.random() < 0.2) {
+          this.record('overflowed-full', kind.subject);
+          socket.held.length = 0;
+          this.sendLive(
+            socket,
+            JSON.stringify({ id: this.reference.newId(), resyncRequired: { full: true } }),
+          );
+        } else {
+          this.record('overflowed', kind.subject);
+          this.sendLive(
+            socket,
+            JSON.stringify({
+              id: this.reference.newId(),
+              resyncRequired: { conversationIds: [kind.conversationId] },
+            }),
+          );
+        }
+      } else {
+        this.record('overflowed', kind.subject);
       }
       return;
     }
@@ -722,7 +847,7 @@ export class FakeChatServer {
       this.record('reordered', kind.subject);
       socket.held.push(live);
     } else {
-      this.send(socket, live);
+      this.sendLive(socket, live);
     }
     if (this.random() < (this.chaos.duplicate ?? 0)) {
       this.stats.duplicated += 1;
@@ -772,6 +897,74 @@ export class FakeChatServer {
       else keep.push(text);
     }
     socket.held.push(...keep);
+  }
+
+  /**
+   * A frame that does not cross the mesh: a reply, the Welcome, the replay and its
+   * `ReplayComplete`, a resync. Never lost; a reply may be held by `ackLate`; a replay frame may
+   * overflow. Order among these frames is kept.
+   */
+  private routeQueued(
+    socket: FakeChatSocket,
+    frame: ServerFrameJson,
+    kind: FrameClass,
+    text: string,
+  ): void {
+    if (socket.readyState === OPEN) {
+      if (kind.replay === true && kind.conversationId !== undefined) {
+        socket.replaying = true;
+        // C's replay overflowed: the rest of it was in the emptied queue.
+        if (socket.replayDropped.has(kind.conversationId)) return;
+        if (this.chance(this.chaos.overflow)) {
+          this.stats.overflowed += 1;
+          this.record('overflowed', kind.subject);
+          socket.replayDropped.add(kind.conversationId);
+          this.releaseLate(socket);
+          this.send(
+            socket,
+            JSON.stringify({
+              id: this.reference.newId(),
+              resyncRequired: { conversationIds: [kind.conversationId] },
+            }),
+          );
+          return;
+        }
+      }
+      if (frame.replayComplete !== undefined) {
+        socket.replaying = false;
+        socket.replayDropped.clear();
+      }
+      if (kind.reply === true) {
+        if (socket.late.length > 0) {
+          socket.late.push(text);
+          return;
+        }
+        if (this.chance(this.chaos.ackLate)) {
+          this.stats.lateReplies += 1;
+          this.record('late-reply', kind.subject);
+          socket.late.push(text);
+          socket.lateCountdown = this.random() < 0.5 ? 1 : 2;
+          return;
+        }
+      }
+    }
+    this.releaseLate(socket);
+    this.send(socket, text);
+  }
+
+  /** A frame on the live path's slot: counts toward releasing held replies. */
+  private sendLive(socket: FakeChatSocket, text: string): void {
+    this.send(socket, text);
+    if (socket.late.length === 0) return;
+    socket.lateCountdown -= 1;
+    if (socket.lateCountdown <= 0) this.releaseLate(socket);
+  }
+
+  /** Deliver the replies `ackLate` holds (and what queued behind them), in order. */
+  private releaseLate(socket: FakeChatSocket): void {
+    socket.lateCountdown = 0;
+    if (socket.late.length === 0) return;
+    for (const text of socket.late.splice(0)) this.send(socket, text);
   }
 
   private send(socket: FakeChatSocket, text: string): void {
