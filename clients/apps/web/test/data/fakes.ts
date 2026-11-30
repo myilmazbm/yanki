@@ -336,7 +336,13 @@ export function tab(w: World, name: string, options: { startFails?: boolean } = 
           appVersion: 'test',
           origin: 'http://localhost',
         }),
-      checkSessionAtLoad: () => Promise.resolve(result.check),
+      // A network round trip: a sign-in can begin while it is under way.
+      checkSessionAtLoad: () =>
+        new Promise((resolve) => {
+          setTimeout(() => {
+            resolve(result.check);
+          }, 0);
+        }),
       confirmFallback: () => result.confirm,
       endSession: (reason) => {
         ended.push(reason);

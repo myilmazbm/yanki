@@ -139,6 +139,8 @@ export class DataLayer {
   private releaseAfterStart = false;
   /** A sign-out keeps the lock until the app is signed out (see teardownStep). */
   private releaseOnSignedOut = false;
+  /** The page load's clean-up (P18 (b)), once started. */
+  private loadCleanUp: Promise<void> | null = null;
   private ending = false;
   private takeover: AbortController | null = null;
   private reporter: ErrorReporter | null = null;
@@ -249,7 +251,9 @@ export class DataLayer {
       return;
     }
     this.stopReporting();
-    if (!this.sawSession && state.ended === undefined) void this.cleanUpAtLoad();
+    if (!this.sawSession && state.ended === undefined && this.loadCleanUp === null) {
+      this.loadCleanUp = this.cleanUpAtLoad();
+    }
   };
 
   // ---- The gate (Gate.tsx) -------------------------------------------------------------------
@@ -339,6 +343,9 @@ export class DataLayer {
         throw stepError('engine code could not be loaded', 'storageFailed', error);
       }
       const name = databaseName(session.userId);
+      // The page load's clean-up (it never throws) finishes before this start deletes or opens
+      // anything, so it cannot delete the store this start opens.
+      await this.loadCleanUp;
       // K11 (d), P18 (b): another user's data, and data whose deletion is owed, go before the
       // engine starts.
       try {
@@ -584,6 +591,11 @@ export class DataLayer {
     }
   }
 
+  /**
+   * P18 (b) at a page load without a session. A sign-in that follows at once (a silent Negotiate
+   * sign-in after the 401) waits for this in {@link DataLayer.activate} before it deletes or
+   * opens anything, so the revoked data is gone first, also when the same user signs in again.
+   */
   private async cleanUpAtLoad(): Promise<void> {
     try {
       if (!(await this.deps.local.any())) return;

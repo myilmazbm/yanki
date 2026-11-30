@@ -82,6 +82,21 @@ describe('local data and the session', () => {
     });
   });
 
+  test('page load with a revoked session and an immediate sign-in: the deletion finishes before the store opens', async () => {
+    const w = world();
+    w.dbs.existing.add(aliceDb);
+    const t = tab(w, 'A');
+    t.check = { status: 'none', reason: 'revoked' };
+    t.layer.onSessionState({ status: 'signed-out' });
+    // A silent sign-in by the same user, while the load's session check is still under way.
+    await signIn(t, ALICE);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(t.layer.state.getState().phase).toBe('active');
+    // The store the engine runs on was not deleted under it.
+    expect(w.dbs.existing.has(aliceDb)).toBe(true);
+    expect(w.dbs.open.get(aliceDb)).toBe(1);
+  });
+
   test('a deletion a frozen tab blocks is owed: sign-out says so, the next sign-in pays it or fails visibly', async () => {
     const w = world();
     const t = tab(w, 'A');
