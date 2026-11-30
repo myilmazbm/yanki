@@ -565,6 +565,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
           })),
         );
         return;
+      // M3 events (featureLevel 3): handled by m3-client-engine; ignored until then, like any
+      // frame a feature-level-2 client does not know.
+      case 'ownReactionsUpdated':
+      case 'conversationUpdated':
+      case 'teamUpdated':
       case 'welcome':
       case 'pong':
       case 'ack':
@@ -966,6 +971,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
           if (live) this.endReplay();
           break;
         }
+        // M3 events (featureLevel 3): handled by m3-client-engine; ignored until then, like any
+        // frame a feature-level-2 client does not know.
+        case 'ownReactionsUpdated':
+        case 'conversationUpdated':
+        case 'teamUpdated':
         case 'welcome':
         case 'pong':
         case 'ack':

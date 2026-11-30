@@ -78,6 +78,7 @@ function generate(key: string, nowMs: number): string | number {
 
 class Values {
   readonly users = new Map<string, string>();
+  readonly teams = new Map<string, string>();
   readonly conversations = new Map<string, string>();
   readonly messages = new Map<string, string>();
   readonly tokens = new Map<string, string>();
@@ -90,6 +91,7 @@ class Values {
     private readonly now: () => number,
   ) {
     for (const user of fixture.seed.users) this.users.set(user, testUuidV7());
+    for (const team of fixture.seed.teams) this.teams.set(team.name, testUuidV7());
     for (const seed of fixture.seed.conversations) {
       this.conversations.set(seed.name, testUuidV7());
       let seq = 0;
@@ -106,6 +108,7 @@ class Values {
   get flow(): FlowValues {
     return {
       users: this.users,
+      teams: this.teams,
       conversations: this.conversations,
       messages: this.messages,
       tokens: this.tokens,
@@ -126,6 +129,8 @@ class Values {
         return lookup(this.users);
       case 'conv':
         return lookup(this.conversations);
+      case 'team':
+        return lookup(this.teams);
       case 'msg':
         return lookup(this.messages);
       case 'token':
@@ -226,7 +231,13 @@ function completeMessage(
 ): Json {
   const message = isPlainObject(raw) ? { ...raw } : {};
   const name = values.conversationName(conversationId) ?? '';
-  const seq = typeof message.seq === 'string' ? message.seq : '0';
+  // A change row may name a seeded message by id only: its seq follows from the seed.
+  let seq = typeof message.seq === 'string' ? message.seq : '0';
+  if (typeof message.seq !== 'string' && typeof message.id === 'string') {
+    for (const [key, id] of values.messages)
+      if (id === message.id && key.startsWith(`${name}:`)) seq = key.slice(name.length + 1);
+    message.seq = seq;
+  }
   const seed = values.fixture.seed.conversations.find((c) => c.name === name);
   const senders: string[] = [];
   for (const batch of seed?.messages ?? [])
@@ -260,6 +271,19 @@ function completeResponse(values: Values, path: string, raw: unknown, nowMs: num
       return r;
     });
     body.serverTime ??= timestampJson(nowMs);
+    return body;
+  }
+  if (isPlainObject(body.conversation) && segments[3] === 'conversations') {
+    // POST /conversations/dm and /conversations/group: a row like a /sync row.
+    const r = { ...body.conversation };
+    r.type ??= segments[4] === 'dm' ? 'dm' : 'group';
+    r.role ??= segments[4] === 'dm' ? 'member' : 'owner';
+    r.lastSeq ??= '0';
+    r.lastRev ??= '0';
+    r.lastReadSeq ??= '0';
+    r.visibleFromSeq ??= '1';
+    r.membersRev ??= '1';
+    body.conversation = r;
     return body;
   }
   const conversationId = segments[4] ?? '';
@@ -297,10 +321,16 @@ export async function runClientFlow(
       step.actor === actor &&
       (step.dir === 'c2s' || step.dir === 's2c' || step.dir === 'http' || step.dir === 'drop'),
   );
+  // A client actor without a Hello only makes HTTP calls: the client never opens its socket
+  // (docs/protocol.md "M3 ekleri", Koşucuların M3 sorumlulukları).
   const firstHello = steps.find((step) => step.dir === 'c2s' && isPlainObject(step.json.hello));
-  if (firstHello?.dir !== 'c2s')
+  const httpOnly = firstHello === undefined;
+  if (httpOnly && steps.some((step) => step.dir !== 'http'))
     throw new Error(`${fixture.name}: the client actor never says Hello`);
-  const hello = values.materialize(firstHello.json.hello) as Json;
+  const hello =
+    firstHello?.dir === 'c2s'
+      ? (values.materialize(firstHello.json.hello) as Json)
+      : { token: values.tokens.get(actor) ?? '' };
   const user = fixture.actors[actor]?.user;
   const userId = user === undefined ? undefined : values.users.get(user);
   if (userId === undefined) throw new Error(`${fixture.name}: the client actor has no seeded user`);
@@ -445,8 +475,37 @@ export async function runClientFlow(
     };
     const before = requests.length;
     const conversationId = segments[4] ?? '';
+    const body = (): Json =>
+      isPlainObject(step.request.json) ? (values.materialize(step.request.json) as Json) : {};
+    const ids = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
+    const sent = { raw: false };
     const call = async (): Promise<void> => {
-      if (step.request.method === 'GET' && url.pathname === '/api/v1/sync') {
+      const method = step.request.method;
+      if (method === 'POST' && url.pathname === '/api/v1/conversations/dm') {
+        await client.createDm(text(body().userId));
+      } else if (method === 'POST' && url.pathname === '/api/v1/conversations/group') {
+        const group = body();
+        await client.createGroup(
+          ids(group.memberUserIds),
+          typeof group.title === 'string' ? group.title : undefined,
+          typeof group.requestId === 'string' ? group.requestId : undefined,
+        );
+      } else if (method === 'POST' && segments[5] === 'members' && segments.length === 6) {
+        const add = body();
+        await client.addMembers(conversationId, ids(add.userIds), add.includeHistory === true);
+      } else if (method === 'DELETE' && segments[5] === 'members' && segments.length === 7) {
+        await client.removeMember(conversationId, decodeURIComponent(segments[6] ?? ''));
+      } else if (
+        method === 'GET' &&
+        segments[5] === 'changes' &&
+        !url.searchParams.has('sinceRev')
+      ) {
+        // A request the API module cannot express: sent as is, like a raw WS frame.
+        const response = await fetch(url.toString(), { method, headers: {}, credentials: 'omit' });
+        if (response.status !== step.response.status)
+          throw new Error(`${where}: expected HTTP ${step.response.status.toString()}`);
+        sent.raw = true;
+      } else if (step.request.method === 'GET' && url.pathname === '/api/v1/sync') {
         await client.engine.applySync(await client.api.sync());
       } else if (step.request.method === 'GET' && segments[5] === 'messages') {
         const query: HistoryQuery = {};
@@ -480,7 +539,8 @@ export async function runClientFlow(
     };
     try {
       await call();
-      if (step.response.status >= 400) throw new Error(`${where}: expected the call to fail`);
+      if (step.response.status >= 400 && !sent.raw)
+        throw new Error(`${where}: expected the call to fail`);
     } catch (error) {
       if (!isYankiApiError(error) || error.status !== step.response.status) throw error;
     }
@@ -505,7 +565,7 @@ export async function runClientFlow(
 
   let executed = 0;
   try {
-    await client.start();
+    if (!httpOnly) await client.start();
     for (const [index, step] of steps.entries()) {
       const where = `${fixture.name} [${actor} ${index.toString()}] ${step.dir}`;
       executed += 1;
