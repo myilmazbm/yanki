@@ -10,6 +10,11 @@
 //   {"id":"0190...","welcome":{"sessionId":"...","heartbeatIntervalMs":25000}}
 // Binary protobuf encoding is reserved for a later version and needs no schema change.
 //
+// M3 (messaging completion) adds threads, edits, reactions, mentions, teams and channels, again
+// additively: protoVersion stays 1. A node announces M3 with Welcome.feature_level = 3; a client
+// sends an M3 request only on a connection whose Welcome announced it (docs/protocol.md
+// "Duyuru ve sürüm uyumu (T8)"). A client ignores a server frame whose body it does not know.
+//
 // Rules (see docs/protocol.md):
 //   * Only additive changes inside a major version. Never renumber or reuse field numbers.
 //   * Every client→server frame that expects a reply carries `rid`; the server answers with
@@ -31,7 +36,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file yanki/v1/frames.proto.
  */
 export const file_yanki_v1_frames: GenFile = /*@__PURE__*/
-  fileDesc("ChV5YW5raS92MS9mcmFtZXMucHJvdG8SCHlhbmtpLnYxIo4DCgtDbGllbnRGcmFtZRILCgNyaWQYASABKAkSIAoFaGVsbG8YCiABKAsyDy55YW5raS52MS5IZWxsb0gAEh4KBHBpbmcYCyABKAsyDi55YW5raS52MS5QaW5nSAASHAoDYnllGAwgASgLMg0ueWFua2kudjEuQnllSAASLQoMc2VuZF9tZXNzYWdlGA0gASgLMhUueWFua2kudjEuU2VuZE1lc3NhZ2VIABIxCg5kZWxldGVfbWVzc2FnZRgOIAEoCzIXLnlhbmtpLnYxLkRlbGV0ZU1lc3NhZ2VIABInCgltYXJrX3JlYWQYDyABKAsyEi55YW5raS52MS5NYXJrUmVhZEgAEiAKBWZvY3VzGBAgASgLMg8ueWFua2kudjEuRm9jdXNIABIiCgZ0eXBpbmcYESABKAsyEC55YW5raS52MS5UeXBpbmdIABI5ChJwcmVzZW5jZV9zdWJzY3JpYmUYEiABKAsyGy55YW5raS52MS5QcmVzZW5jZVN1YnNjcmliZUgAQgYKBGJvZHki/QQKC1NlcnZlckZyYW1lEgoKAmlkGAEgASgJEiQKB3dlbGNvbWUYCiABKAsyES55YW5raS52MS5XZWxjb21lSAASHgoEcG9uZxgLIAEoCzIOLnlhbmtpLnYxLlBvbmdIABIcCgNhY2sYDCABKAsyDS55YW5raS52MS5BY2tIABIgCgVlcnJvchgNIAEoCzIPLnlhbmtpLnYxLkVycm9ySAASMwoPcmVzeW5jX3JlcXVpcmVkGA4gASgLMhgueWFua2kudjEuUmVzeW5jUmVxdWlyZWRIABIoCglyZWNvbm5lY3QYDyABKAsyEy55YW5raS52MS5SZWNvbm5lY3RIABI1ChBtZXNzYWdlX2FwcGVuZGVkGBAgASgLMhkueWFua2kudjEuTWVzc2FnZUFwcGVuZGVkSAASMwoPbWVzc2FnZV9jaGFuZ2VkGBEgASgLMhgueWFua2kudjEuTWVzc2FnZUNoYW5nZWRIABItCgxyZWFkX3VwZGF0ZWQYEiABKAsyFS55YW5raS52MS5SZWFkVXBkYXRlZEgAEjkKEm1lbWJlcnNoaXBfY2hhbmdlZBgTIAEoCzIbLnlhbmtpLnYxLk1lbWJlcnNoaXBDaGFuZ2VkSAASNQoQdHlwaW5nX2luZGljYXRvchgUIAEoCzIZLnlhbmtpLnYxLlR5cGluZ0luZGljYXRvckgAEjMKD3ByZXNlbmNlX3VwZGF0ZRgVIAEoCzIYLnlhbmtpLnYxLlByZXNlbmNlVXBkYXRlSAASMwoPcmVwbGF5X2NvbXBsZXRlGBYgASgLMhgueWFua2kudjEuUmVwbGF5Q29tcGxldGVIAEIGCgRib2R5IqICCgVIZWxsbxIVCg1wcm90b192ZXJzaW9uGAEgASgNEg0KBXRva2VuGAIgASgJEhEKCWRldmljZV9pZBgDIAEoCRIkCgZjbGllbnQYBCABKAsyFC55YW5raS52MS5DbGllbnRJbmZvEikKBXNpbmNlGAUgAygLMhoueWFua2kudjEuSGVsbG8uU2luY2VFbnRyeRIwCglzaW5jZV9yZXYYBiADKAsyHS55YW5raS52MS5IZWxsby5TaW5jZVJldkVudHJ5GiwKClNpbmNlRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgDOgI4ARovCg1TaW5jZVJldkVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoAzoCOAEiTwoKQ2xpZW50SW5mbxIQCghwbGF0Zm9ybRgBIAEoCRITCgthcHBfdmVyc2lvbhgCIAEoCRIKCgJvcxgDIAEoCRIOCgZsb2NhbGUYBCABKAkizwEKB1dlbGNvbWUSEgoKc2Vzc2lvbl9pZBgBIAEoCRIPCgd1c2VyX2lkGAIgASgJEg8KB25vZGVfaWQYAyABKAkSLwoLc2VydmVyX3RpbWUYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEh0KFWhlYXJ0YmVhdF9pbnRlcnZhbF9tcxgFIAEoDRIWCg5zZXJ2ZXJfdmVyc2lvbhgGIAEoCRImCgZsaW1pdHMYByABKAsyFi55YW5raS52MS5TZXJ2ZXJMaW1pdHMinAEKDFNlcnZlckxpbWl0cxIXCg9tYXhfYm9keV9sZW5ndGgYASABKA0SGgoSbWF4X21ldGFkYXRhX2J5dGVzGAIgASgNEhEKCW1heF9mb2N1cxgDIAEoDRIiChptYXhfcHJlc2VuY2Vfc3Vic2NyaXB0aW9ucxgEIAEoDRIgChhtYXhfcmVzdW1lX2NvbnZlcnNhdGlvbnMYBSABKA0iEgoEUGluZxIKCgJ0cxgBIAEoAyJDCgRQb25nEgoKAnRzGAEgASgDEi8KC3NlcnZlcl90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIFCgNCeWUiaAoDQWNrEgsKA3JpZBgBIAEoCRIKCgJpZBgCIAEoCRILCgNzZXEYAyABKAMSCwoDcmV2GAQgASgDEi4KCmNyZWF0ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wImAKBUVycm9yEgsKA3JpZBgBIAEoCRIhCgRjb2RlGAIgASgOMhMueWFua2kudjEuRXJyb3JDb2RlEg8KB21lc3NhZ2UYAyABKAkSFgoOcmV0cnlfYWZ0ZXJfbXMYBCABKA0iOAoOUmVzeW5jUmVxdWlyZWQSGAoQY29udmVyc2F0aW9uX2lkcxgBIAMoCRIMCgRmdWxsGAIgASgIIi0KCVJlY29ubmVjdBIQCghkZWxheV9tcxgBIAEoDRIOCgZyZWFzb24YAiABKAki9gEKC0NoYXRNZXNzYWdlEgoKAmlkGAEgASgJEhcKD2NvbnZlcnNhdGlvbl9pZBgCIAEoCRILCgNzZXEYAyABKAMSCwoDcmV2GAQgASgDEhEKCXNlbmRlcl9pZBgFIAEoCRIVCg1jbGllbnRfbXNnX2lkGAYgASgJEgwKBGJvZHkYByABKAkSEAoIbWV0YWRhdGEYCCABKAkSLgoKY3JlYXRlZF9hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKZGVsZXRlZF9hdBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiXQoLU2VuZE1lc3NhZ2USFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhUKDWNsaWVudF9tc2dfaWQYAiABKAkSDAoEYm9keRgDIAEoCRIQCghtZXRhZGF0YRgEIAEoCSI8Cg1EZWxldGVNZXNzYWdlEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRISCgptZXNzYWdlX2lkGAIgASgJIjAKCE1hcmtSZWFkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRILCgNzZXEYAiABKAMiIQoFRm9jdXMSGAoQY29udmVyc2F0aW9uX2lkcxgBIAMoCSIhCgZUeXBpbmcSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJIiUKEVByZXNlbmNlU3Vic2NyaWJlEhAKCHVzZXJfaWRzGAEgAygJIl8KD01lc3NhZ2VBcHBlbmRlZBImCgdtZXNzYWdlGAEgASgLMhUueWFua2kudjEuQ2hhdE1lc3NhZ2USJAoEcGF0aBgCIAEoDjIWLnlhbmtpLnYxLkRlbGl2ZXJ5UGF0aCJeCg5NZXNzYWdlQ2hhbmdlZBImCgdtZXNzYWdlGAEgASgLMhUueWFua2kudjEuQ2hhdE1lc3NhZ2USJAoEcGF0aBgCIAEoDjIWLnlhbmtpLnYxLkRlbGl2ZXJ5UGF0aCI9CgtSZWFkVXBkYXRlZBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSFQoNbGFzdF9yZWFkX3NlcRgCIAEoAyJzChFNZW1iZXJzaGlwQ2hhbmdlZBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEwoLbWVtYmVyc19yZXYYAiABKAMSFgoOYWRkZWRfdXNlcl9pZHMYAyADKAkSGAoQcmVtb3ZlZF91c2VyX2lkcxgEIAMoCSI7Cg9UeXBpbmdJbmRpY2F0b3ISFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEg8KB3VzZXJfaWQYAiABKAkiSgoNUHJlc2VuY2VFbnRyeRIPCgd1c2VyX2lkGAEgASgJEigKBnN0YXR1cxgCIAEoDjIYLnlhbmtpLnYxLlByZXNlbmNlU3RhdHVzIjoKDlByZXNlbmNlVXBkYXRlEigKB2VudHJpZXMYASADKAsyFy55YW5raS52MS5QcmVzZW5jZUVudHJ5IjkKDlJlcGxheUNvbXBsZXRlEicKB2N1cnNvcnMYASADKAsyFi55YW5raS52MS5SZXBsYXlDdXJzb3IiewoMUmVwbGF5Q3Vyc29yEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRIYCgt0aHJvdWdoX3NlcRgCIAEoA0gAiAEBEhgKC3Rocm91Z2hfcmV2GAMgASgDSAGIAQFCDgoMX3Rocm91Z2hfc2VxQg4KDF90aHJvdWdoX3JldiqVAwoJRXJyb3JDb2RlEhoKFkVSUk9SX0NPREVfVU5TUEVDSUZJRUQQABIeChpFUlJPUl9DT0RFX1VOQVVUSEVOVElDQVRFRBABEisKJ0VSUk9SX0NPREVfUFJPVE9DT0xfVkVSU0lPTl9VTlNVUFBPUlRFRBACEhwKGEVSUk9SX0NPREVfSU5WQUxJRF9GUkFNRRADEh0KGUVSUk9SX0NPREVfSEVMTE9fUkVRVUlSRUQQBBIkCiBFUlJPUl9DT0RFX0FMUkVBRFlfQVVUSEVOVElDQVRFRBAFEhsKF0VSUk9SX0NPREVfUkFURV9MSU1JVEVEEAYSGAoURVJST1JfQ09ERV9GT1JCSURERU4QBxIYChRFUlJPUl9DT0RFX05PVF9GT1VORBAIEhoKFkVSUk9SX0NPREVfVU5BVkFJTEFCTEUQCRIXChNFUlJPUl9DT0RFX0lOVEVSTkFMEAoSFwoTRVJST1JfQ09ERV9DT05GTElDVBALEh0KGUVSUk9SX0NPREVfTElNSVRfRVhDRUVERUQQDCqeAQoMRGVsaXZlcnlQYXRoEh0KGURFTElWRVJZX1BBVEhfVU5TUEVDSUZJRUQQABIaChZERUxJVkVSWV9QQVRIX0dBUF9GSUxMEAESGgoWREVMSVZFUllfUEFUSF9DQVRDSF9VUBACEhgKFERFTElWRVJZX1BBVEhfUkVQTEFZEAMSHQoZREVMSVZFUllfUEFUSF9SRUJST0FEQ0FTVBAEKmoKDlByZXNlbmNlU3RhdHVzEh8KG1BSRVNFTkNFX1NUQVRVU19VTlNQRUNJRklFRBAAEhoKFlBSRVNFTkNFX1NUQVRVU19PTkxJTkUQARIbChdQUkVTRU5DRV9TVEFUVVNfT0ZGTElORRACQhSqAhFZYW5raS5Qcm90b2NvbC5WMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
+  fileDesc("ChV5YW5raS92MS9mcmFtZXMucHJvdG8SCHlhbmtpLnYxIqEECgtDbGllbnRGcmFtZRILCgNyaWQYASABKAkSIAoFaGVsbG8YCiABKAsyDy55YW5raS52MS5IZWxsb0gAEh4KBHBpbmcYCyABKAsyDi55YW5raS52MS5QaW5nSAASHAoDYnllGAwgASgLMg0ueWFua2kudjEuQnllSAASLQoMc2VuZF9tZXNzYWdlGA0gASgLMhUueWFua2kudjEuU2VuZE1lc3NhZ2VIABIxCg5kZWxldGVfbWVzc2FnZRgOIAEoCzIXLnlhbmtpLnYxLkRlbGV0ZU1lc3NhZ2VIABInCgltYXJrX3JlYWQYDyABKAsyEi55YW5raS52MS5NYXJrUmVhZEgAEiAKBWZvY3VzGBAgASgLMg8ueWFua2kudjEuRm9jdXNIABIiCgZ0eXBpbmcYESABKAsyEC55YW5raS52MS5UeXBpbmdIABI5ChJwcmVzZW5jZV9zdWJzY3JpYmUYEiABKAsyGy55YW5raS52MS5QcmVzZW5jZVN1YnNjcmliZUgAEi0KDGVkaXRfbWVzc2FnZRgTIAEoCzIVLnlhbmtpLnYxLkVkaXRNZXNzYWdlSAASLQoMYWRkX3JlYWN0aW9uGBQgASgLMhUueWFua2kudjEuQWRkUmVhY3Rpb25IABIzCg9yZW1vdmVfcmVhY3Rpb24YFSABKAsyGC55YW5raS52MS5SZW1vdmVSZWFjdGlvbkgAQgYKBGJvZHkiqwYKC1NlcnZlckZyYW1lEgoKAmlkGAEgASgJEiQKB3dlbGNvbWUYCiABKAsyES55YW5raS52MS5XZWxjb21lSAASHgoEcG9uZxgLIAEoCzIOLnlhbmtpLnYxLlBvbmdIABIcCgNhY2sYDCABKAsyDS55YW5raS52MS5BY2tIABIgCgVlcnJvchgNIAEoCzIPLnlhbmtpLnYxLkVycm9ySAASMwoPcmVzeW5jX3JlcXVpcmVkGA4gASgLMhgueWFua2kudjEuUmVzeW5jUmVxdWlyZWRIABIoCglyZWNvbm5lY3QYDyABKAsyEy55YW5raS52MS5SZWNvbm5lY3RIABI1ChBtZXNzYWdlX2FwcGVuZGVkGBAgASgLMhkueWFua2kudjEuTWVzc2FnZUFwcGVuZGVkSAASMwoPbWVzc2FnZV9jaGFuZ2VkGBEgASgLMhgueWFua2kudjEuTWVzc2FnZUNoYW5nZWRIABItCgxyZWFkX3VwZGF0ZWQYEiABKAsyFS55YW5raS52MS5SZWFkVXBkYXRlZEgAEjkKEm1lbWJlcnNoaXBfY2hhbmdlZBgTIAEoCzIbLnlhbmtpLnYxLk1lbWJlcnNoaXBDaGFuZ2VkSAASNQoQdHlwaW5nX2luZGljYXRvchgUIAEoCzIZLnlhbmtpLnYxLlR5cGluZ0luZGljYXRvckgAEjMKD3ByZXNlbmNlX3VwZGF0ZRgVIAEoCzIYLnlhbmtpLnYxLlByZXNlbmNlVXBkYXRlSAASMwoPcmVwbGF5X2NvbXBsZXRlGBYgASgLMhgueWFua2kudjEuUmVwbGF5Q29tcGxldGVIABI+ChVvd25fcmVhY3Rpb25zX3VwZGF0ZWQYFyABKAsyHS55YW5raS52MS5Pd25SZWFjdGlvbnNVcGRhdGVkSAASPQoUY29udmVyc2F0aW9uX3VwZGF0ZWQYGCABKAsyHS55YW5raS52MS5Db252ZXJzYXRpb25VcGRhdGVkSAASLQoMdGVhbV91cGRhdGVkGBkgASgLMhUueWFua2kudjEuVGVhbVVwZGF0ZWRIAEIGCgRib2R5IqICCgVIZWxsbxIVCg1wcm90b192ZXJzaW9uGAEgASgNEg0KBXRva2VuGAIgASgJEhEKCWRldmljZV9pZBgDIAEoCRIkCgZjbGllbnQYBCABKAsyFC55YW5raS52MS5DbGllbnRJbmZvEikKBXNpbmNlGAUgAygLMhoueWFua2kudjEuSGVsbG8uU2luY2VFbnRyeRIwCglzaW5jZV9yZXYYBiADKAsyHS55YW5raS52MS5IZWxsby5TaW5jZVJldkVudHJ5GiwKClNpbmNlRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgDOgI4ARovCg1TaW5jZVJldkVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoAzoCOAEiTwoKQ2xpZW50SW5mbxIQCghwbGF0Zm9ybRgBIAEoCRITCgthcHBfdmVyc2lvbhgCIAEoCRIKCgJvcxgDIAEoCRIOCgZsb2NhbGUYBCABKAki5gEKB1dlbGNvbWUSEgoKc2Vzc2lvbl9pZBgBIAEoCRIPCgd1c2VyX2lkGAIgASgJEg8KB25vZGVfaWQYAyABKAkSLwoLc2VydmVyX3RpbWUYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEh0KFWhlYXJ0YmVhdF9pbnRlcnZhbF9tcxgFIAEoDRIWCg5zZXJ2ZXJfdmVyc2lvbhgGIAEoCRImCgZsaW1pdHMYByABKAsyFi55YW5raS52MS5TZXJ2ZXJMaW1pdHMSFQoNZmVhdHVyZV9sZXZlbBgIIAEoDSLSAgoMU2VydmVyTGltaXRzEhcKD21heF9ib2R5X2xlbmd0aBgBIAEoDRIaChJtYXhfbWV0YWRhdGFfYnl0ZXMYAiABKA0SEQoJbWF4X2ZvY3VzGAMgASgNEiIKGm1heF9wcmVzZW5jZV9zdWJzY3JpcHRpb25zGAQgASgNEiAKGG1heF9yZXN1bWVfY29udmVyc2F0aW9ucxgFIAEoDRIgChhtYXhfbWVudGlvbnNfcGVyX21lc3NhZ2UYBiABKA0SIQoZbWF4X3JlYWN0aW9uc19wZXJfbWVzc2FnZRgHIAEoDRIbChNlZGl0X3dpbmRvd19zZWNvbmRzGAggASgNEhwKFGV2ZXJ5b25lX21heF9tZW1iZXJzGAkgASgNEhwKFHJlYWN0aW9uc19wZXJfc2Vjb25kGAogASgNEhYKDnJlYWN0aW9uX2J1cnN0GAsgASgNIhIKBFBpbmcSCgoCdHMYASABKAMiQwoEUG9uZxIKCgJ0cxgBIAEoAxIvCgtzZXJ2ZXJfdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiBQoDQnllImgKA0FjaxILCgNyaWQYASABKAkSCgoCaWQYAiABKAkSCwoDc2VxGAMgASgDEgsKA3JldhgEIAEoAxIuCgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJgCgVFcnJvchILCgNyaWQYASABKAkSIQoEY29kZRgCIAEoDjITLnlhbmtpLnYxLkVycm9yQ29kZRIPCgdtZXNzYWdlGAMgASgJEhYKDnJldHJ5X2FmdGVyX21zGAQgASgNIjgKDlJlc3luY1JlcXVpcmVkEhgKEGNvbnZlcnNhdGlvbl9pZHMYASADKAkSDAoEZnVsbBgCIAEoCCItCglSZWNvbm5lY3QSEAoIZGVsYXlfbXMYASABKA0SDgoGcmVhc29uGAIgASgJIvYDCgtDaGF0TWVzc2FnZRIKCgJpZBgBIAEoCRIXCg9jb252ZXJzYXRpb25faWQYAiABKAkSCwoDc2VxGAMgASgDEgsKA3JldhgEIAEoAxIRCglzZW5kZXJfaWQYBSABKAkSFQoNY2xpZW50X21zZ19pZBgGIAEoCRIMCgRib2R5GAcgASgJEhAKCG1ldGFkYXRhGAggASgJEi4KCmNyZWF0ZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmRlbGV0ZWRfYXQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXBhcmVudF9pZBgLIAEoCRIjCgRraW5kGAwgASgOMhUueWFua2kudjEuTWVzc2FnZUtpbmQSLQoJZWRpdGVkX2F0GA0gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIkCghtZW50aW9ucxgOIAEoCzISLnlhbmtpLnYxLk1lbnRpb25zEioKCXJlYWN0aW9ucxgPIAMoCzIXLnlhbmtpLnYxLlJlYWN0aW9uR3JvdXASJwoGdGhyZWFkGBAgASgLMhcueWFua2kudjEuVGhyZWFkU3VtbWFyeRIcChRkZWxldGVkX2J5X21vZGVyYXRvchgRIAEoCCIuCghNZW50aW9ucxIQCgh1c2VyX2lkcxgBIAMoCRIQCghldmVyeW9uZRgCIAEoCCI/Cg1SZWFjdGlvbkdyb3VwEg0KBWVtb2ppGAEgASgJEg0KBWNvdW50GAIgASgNEhAKCHVzZXJfaWRzGAMgAygJIm8KDVRocmVhZFN1bW1hcnkSEwoLcmVwbHlfY291bnQYASABKA0SFgoObGFzdF9yZXBseV9zZXEYAiABKAMSMQoNbGFzdF9yZXBseV9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAilgEKC1NlbmRNZXNzYWdlEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRIVCg1jbGllbnRfbXNnX2lkGAIgASgJEgwKBGJvZHkYAyABKAkSEAoIbWV0YWRhdGEYBCABKAkSEQoJcGFyZW50X2lkGAUgASgJEiQKCG1lbnRpb25zGAYgASgLMhIueWFua2kudjEuTWVudGlvbnMiPAoNRGVsZXRlTWVzc2FnZRIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCSJuCgtFZGl0TWVzc2FnZRIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCRIMCgRib2R5GAMgASgJEiQKCG1lbnRpb25zGAQgASgLMhIueWFua2kudjEuTWVudGlvbnMiSQoLQWRkUmVhY3Rpb24SFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSDQoFZW1vamkYAyABKAkiTAoOUmVtb3ZlUmVhY3Rpb24SFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSDQoFZW1vamkYAyABKAkiMAoITWFya1JlYWQSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEgsKA3NlcRgCIAEoAyIhCgVGb2N1cxIYChBjb252ZXJzYXRpb25faWRzGAEgAygJIiEKBlR5cGluZxIXCg9jb252ZXJzYXRpb25faWQYASABKAkiJQoRUHJlc2VuY2VTdWJzY3JpYmUSEAoIdXNlcl9pZHMYASADKAkiXwoPTWVzc2FnZUFwcGVuZGVkEiYKB21lc3NhZ2UYASABKAsyFS55YW5raS52MS5DaGF0TWVzc2FnZRIkCgRwYXRoGAIgASgOMhYueWFua2kudjEuRGVsaXZlcnlQYXRoIl4KDk1lc3NhZ2VDaGFuZ2VkEiYKB21lc3NhZ2UYASABKAsyFS55YW5raS52MS5DaGF0TWVzc2FnZRIkCgRwYXRoGAIgASgOMhYueWFua2kudjEuRGVsaXZlcnlQYXRoIj0KC1JlYWRVcGRhdGVkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRIVCg1sYXN0X3JlYWRfc2VxGAIgASgDInMKEU1lbWJlcnNoaXBDaGFuZ2VkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRITCgttZW1iZXJzX3JldhgCIAEoAxIWCg5hZGRlZF91c2VyX2lkcxgDIAMoCRIYChByZW1vdmVkX3VzZXJfaWRzGAQgAygJIjsKD1R5cGluZ0luZGljYXRvchIXCg9jb252ZXJzYXRpb25faWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCSJKCg1QcmVzZW5jZUVudHJ5Eg8KB3VzZXJfaWQYASABKAkSKAoGc3RhdHVzGAIgASgOMhgueWFua2kudjEuUHJlc2VuY2VTdGF0dXMiOgoOUHJlc2VuY2VVcGRhdGUSKAoHZW50cmllcxgBIAMoCzIXLnlhbmtpLnYxLlByZXNlbmNlRW50cnkiOQoOUmVwbGF5Q29tcGxldGUSJwoHY3Vyc29ycxgBIAMoCzIWLnlhbmtpLnYxLlJlcGxheUN1cnNvciJ7CgxSZXBsYXlDdXJzb3ISFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhgKC3Rocm91Z2hfc2VxGAIgASgDSACIAQESGAoLdGhyb3VnaF9yZXYYAyABKANIAYgBAUIOCgxfdGhyb3VnaF9zZXFCDgoMX3Rocm91Z2hfcmV2Il8KE093blJlYWN0aW9uc1VwZGF0ZWQSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSCwoDcmV2GAMgASgDEg4KBmVtb2ppcxgEIAMoCSIuChNDb252ZXJzYXRpb25VcGRhdGVkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCSIeCgtUZWFtVXBkYXRlZBIPCgd0ZWFtX2lkGAEgASgJKpUDCglFcnJvckNvZGUSGgoWRVJST1JfQ09ERV9VTlNQRUNJRklFRBAAEh4KGkVSUk9SX0NPREVfVU5BVVRIRU5USUNBVEVEEAESKwonRVJST1JfQ09ERV9QUk9UT0NPTF9WRVJTSU9OX1VOU1VQUE9SVEVEEAISHAoYRVJST1JfQ09ERV9JTlZBTElEX0ZSQU1FEAMSHQoZRVJST1JfQ09ERV9IRUxMT19SRVFVSVJFRBAEEiQKIEVSUk9SX0NPREVfQUxSRUFEWV9BVVRIRU5USUNBVEVEEAUSGwoXRVJST1JfQ09ERV9SQVRFX0xJTUlURUQQBhIYChRFUlJPUl9DT0RFX0ZPUkJJRERFThAHEhgKFEVSUk9SX0NPREVfTk9UX0ZPVU5EEAgSGgoWRVJST1JfQ09ERV9VTkFWQUlMQUJMRRAJEhcKE0VSUk9SX0NPREVfSU5URVJOQUwQChIXChNFUlJPUl9DT0RFX0NPTkZMSUNUEAsSHQoZRVJST1JfQ09ERV9MSU1JVF9FWENFRURFRBAMKnIKC01lc3NhZ2VLaW5kEhwKGE1FU1NBR0VfS0lORF9VTlNQRUNJRklFRBAAEhcKE01FU1NBR0VfS0lORF9TWVNURU0QARIVChFNRVNTQUdFX0tJTkRfRklMRRACEhUKEU1FU1NBR0VfS0lORF9DQUxMEAMqngEKDERlbGl2ZXJ5UGF0aBIdChlERUxJVkVSWV9QQVRIX1VOU1BFQ0lGSUVEEAASGgoWREVMSVZFUllfUEFUSF9HQVBfRklMTBABEhoKFkRFTElWRVJZX1BBVEhfQ0FUQ0hfVVAQAhIYChRERUxJVkVSWV9QQVRIX1JFUExBWRADEh0KGURFTElWRVJZX1BBVEhfUkVCUk9BRENBU1QQBCpqCg5QcmVzZW5jZVN0YXR1cxIfChtQUkVTRU5DRV9TVEFUVVNfVU5TUEVDSUZJRUQQABIaChZQUkVTRU5DRV9TVEFUVVNfT05MSU5FEAESGwoXUFJFU0VOQ0VfU1RBVFVTX09GRkxJTkUQAkIUqgIRWWFua2kuUHJvdG9jb2wuVjFiBnByb3RvMw", [file_google_protobuf_timestamp]);
 
 /**
  * Client → Server.
@@ -109,6 +114,26 @@ export type ClientFrame = Message<"yanki.v1.ClientFrame"> & {
      */
     value: PresenceSubscribe;
     case: "presenceSubscribe";
+  } | {
+    /**
+     * M3. Sent only when Welcome.feature_level >= 3. Each gets exactly one Ack or Error.
+     *
+     * @generated from field: yanki.v1.EditMessage edit_message = 19;
+     */
+    value: EditMessage;
+    case: "editMessage";
+  } | {
+    /**
+     * @generated from field: yanki.v1.AddReaction add_reaction = 20;
+     */
+    value: AddReaction;
+    case: "addReaction";
+  } | {
+    /**
+     * @generated from field: yanki.v1.RemoveReaction remove_reaction = 21;
+     */
+    value: RemoveReaction;
+    case: "removeReaction";
   } | { case: undefined; value?: undefined };
 };
 
@@ -175,6 +200,23 @@ export type ClientFrameJson = {
    * @generated from field: yanki.v1.PresenceSubscribe presence_subscribe = 18;
    */
   presenceSubscribe?: PresenceSubscribeJson;
+
+  /**
+   * M3. Sent only when Welcome.feature_level >= 3. Each gets exactly one Ack or Error.
+   *
+   * @generated from field: yanki.v1.EditMessage edit_message = 19;
+   */
+  editMessage?: EditMessageJson;
+
+  /**
+   * @generated from field: yanki.v1.AddReaction add_reaction = 20;
+   */
+  addReaction?: AddReactionJson;
+
+  /**
+   * @generated from field: yanki.v1.RemoveReaction remove_reaction = 21;
+   */
+  removeReaction?: RemoveReactionJson;
 };
 
 /**
@@ -280,6 +322,27 @@ export type ServerFrame = Message<"yanki.v1.ServerFrame"> & {
      */
     value: ReplayComplete;
     case: "replayComplete";
+  } | {
+    /**
+     * M3 hints. Not ordered, not replayed, never pass the replay gate or the sequencer; the truth
+     * is the HTTP read each names. A client that does not know a body ignores the frame.
+     *
+     * @generated from field: yanki.v1.OwnReactionsUpdated own_reactions_updated = 23;
+     */
+    value: OwnReactionsUpdated;
+    case: "ownReactionsUpdated";
+  } | {
+    /**
+     * @generated from field: yanki.v1.ConversationUpdated conversation_updated = 24;
+     */
+    value: ConversationUpdated;
+    case: "conversationUpdated";
+  } | {
+    /**
+     * @generated from field: yanki.v1.TeamUpdated team_updated = 25;
+     */
+    value: TeamUpdated;
+    case: "teamUpdated";
   } | { case: undefined; value?: undefined };
 };
 
@@ -362,6 +425,24 @@ export type ServerFrameJson = {
    * @generated from field: yanki.v1.ReplayComplete replay_complete = 22;
    */
   replayComplete?: ReplayCompleteJson;
+
+  /**
+   * M3 hints. Not ordered, not replayed, never pass the replay gate or the sequencer; the truth
+   * is the HTTP read each names. A client that does not know a body ignores the frame.
+   *
+   * @generated from field: yanki.v1.OwnReactionsUpdated own_reactions_updated = 23;
+   */
+  ownReactionsUpdated?: OwnReactionsUpdatedJson;
+
+  /**
+   * @generated from field: yanki.v1.ConversationUpdated conversation_updated = 24;
+   */
+  conversationUpdated?: ConversationUpdatedJson;
+
+  /**
+   * @generated from field: yanki.v1.TeamUpdated team_updated = 25;
+   */
+  teamUpdated?: TeamUpdatedJson;
 };
 
 /**
@@ -589,6 +670,19 @@ export type Welcome = Message<"yanki.v1.Welcome"> & {
    * @generated from field: yanki.v1.ServerLimits limits = 7;
    */
   limits?: ServerLimits | undefined;
+
+  /**
+   * M3. Feature level of this node (the same number it announces to its mesh peers): absent (0)
+   * on an M2 node, 3 on an M3 node; every node of a cluster runs the same level. A node with
+   * feature_level >= 3 fills every M3 field of `limits`. A client sends EditMessage,
+   * AddReaction, RemoveReaction, and a SendMessage with parent_id or mentions, only on a
+   * connection whose Welcome carried feature_level >= 3, and calls the HTTP routes M3 adds only
+   * after such a Welcome; otherwise those operations wait in its queue (docs/protocol.md
+   * "Duyuru ve sürüm uyumu (T8)").
+   *
+   * @generated from field: uint32 feature_level = 8;
+   */
+  featureLevel: number;
 };
 
 /**
@@ -639,6 +733,19 @@ export type WelcomeJson = {
    * @generated from field: yanki.v1.ServerLimits limits = 7;
    */
   limits?: ServerLimitsJson;
+
+  /**
+   * M3. Feature level of this node (the same number it announces to its mesh peers): absent (0)
+   * on an M2 node, 3 on an M3 node; every node of a cluster runs the same level. A node with
+   * feature_level >= 3 fills every M3 field of `limits`. A client sends EditMessage,
+   * AddReaction, RemoveReaction, and a SendMessage with parent_id or mentions, only on a
+   * connection whose Welcome carried feature_level >= 3, and calls the HTTP routes M3 adds only
+   * after such a Welcome; otherwise those operations wait in its queue (docs/protocol.md
+   * "Duyuru ve sürüm uyumu (T8)").
+   *
+   * @generated from field: uint32 feature_level = 8;
+   */
+  featureLevel?: number;
 };
 
 /**
@@ -689,6 +796,48 @@ export type ServerLimits = Message<"yanki.v1.ServerLimits"> & {
    * @generated from field: uint32 max_resume_conversations = 5;
    */
   maxResumeConversations: number;
+
+  /**
+   * M3. User ids in one Mentions list (SendMessage, EditMessage); 20 by default.
+   *
+   * @generated from field: uint32 max_mentions_per_message = 6;
+   */
+  maxMentionsPerMessage: number;
+
+  /**
+   * M3. Distinct emojis in one message's reaction summary; 20 by default.
+   *
+   * @generated from field: uint32 max_reactions_per_message = 7;
+   */
+  maxReactionsPerMessage: number;
+
+  /**
+   * M3. Seconds after created_at during which the sender may edit. Exception to the "0 means not
+   * announced" rule: on a node with Welcome.feature_level >= 3, 0 means "no limit" (the default, K5).
+   *
+   * @generated from field: uint32 edit_window_seconds = 8;
+   */
+  editWindowSeconds: number;
+
+  /**
+   * M3. A conversation with at most this many members accepts mentions.everyone from any member;
+   * above it only from a channel owner or admin or the team's owner; 100 by default (K6).
+   *
+   * @generated from field: uint32 everyone_max_members = 9;
+   */
+  everyoneMaxMembers: number;
+
+  /**
+   * M3. The per-user reaction budget of this node (token bucket): refill per second and burst.
+   *
+   * @generated from field: uint32 reactions_per_second = 10;
+   */
+  reactionsPerSecond: number;
+
+  /**
+   * @generated from field: uint32 reaction_burst = 11;
+   */
+  reactionBurst: number;
 };
 
 /**
@@ -732,6 +881,48 @@ export type ServerLimitsJson = {
    * @generated from field: uint32 max_resume_conversations = 5;
    */
   maxResumeConversations?: number;
+
+  /**
+   * M3. User ids in one Mentions list (SendMessage, EditMessage); 20 by default.
+   *
+   * @generated from field: uint32 max_mentions_per_message = 6;
+   */
+  maxMentionsPerMessage?: number;
+
+  /**
+   * M3. Distinct emojis in one message's reaction summary; 20 by default.
+   *
+   * @generated from field: uint32 max_reactions_per_message = 7;
+   */
+  maxReactionsPerMessage?: number;
+
+  /**
+   * M3. Seconds after created_at during which the sender may edit. Exception to the "0 means not
+   * announced" rule: on a node with Welcome.feature_level >= 3, 0 means "no limit" (the default, K5).
+   *
+   * @generated from field: uint32 edit_window_seconds = 8;
+   */
+  editWindowSeconds?: number;
+
+  /**
+   * M3. A conversation with at most this many members accepts mentions.everyone from any member;
+   * above it only from a channel owner or admin or the team's owner; 100 by default (K6).
+   *
+   * @generated from field: uint32 everyone_max_members = 9;
+   */
+  everyoneMaxMembers?: number;
+
+  /**
+   * M3. The per-user reaction budget of this node (token bucket): refill per second and burst.
+   *
+   * @generated from field: uint32 reactions_per_second = 10;
+   */
+  reactionsPerSecond?: number;
+
+  /**
+   * @generated from field: uint32 reaction_burst = 11;
+   */
+  reactionBurst?: number;
 };
 
 /**
@@ -859,6 +1050,8 @@ export type Ack = Message<"yanki.v1.Ack"> & {
 
   /**
    * M2. Rev the request stamped on an existing entity (DeleteMessage), when applicable.
+   * M3: also EditMessage, AddReaction, RemoveReaction; a repeat that changed nothing carries the
+   * message's current rev. Only DeleteMessage's Ack is a source of the rev rule.
    *
    * @generated from field: int64 rev = 4;
    */
@@ -900,6 +1093,8 @@ export type AckJson = {
 
   /**
    * M2. Rev the request stamped on an existing entity (DeleteMessage), when applicable.
+   * M3: also EditMessage, AddReaction, RemoveReaction; a repeat that changed nothing carries the
+   * message's current rev. Only DeleteMessage's Ack is a source of the rev rule.
    *
    * @generated from field: int64 rev = 4;
    */
@@ -1154,6 +1349,58 @@ export type ChatMessage = Message<"yanki.v1.ChatMessage"> & {
    * @generated from field: google.protobuf.Timestamp deleted_at = 10;
    */
   deletedAt?: Timestamp | undefined;
+
+  /**
+   * M3 (T1). Id of the thread root when this message is a reply; absent on a root. Never changes.
+   *
+   * @generated from field: string parent_id = 11;
+   */
+  parentId: string;
+
+  /**
+   * M3 (T6). Absent (MESSAGE_KIND_UNSPECIFIED) is a text message; M3 produces nothing else.
+   *
+   * @generated from field: yanki.v1.MessageKind kind = 12;
+   */
+  kind: MessageKind;
+
+  /**
+   * M3 (T2). Set by the latest edit; cleared when the message is deleted.
+   *
+   * @generated from field: google.protobuf.Timestamp edited_at = 13;
+   */
+  editedAt?: Timestamp | undefined;
+
+  /**
+   * M3 (T4). The mentions the sender listed, stored and returned unfiltered; absent = none.
+   * Emptied when the message is deleted.
+   *
+   * @generated from field: yanki.v1.Mentions mentions = 14;
+   */
+  mentions?: Mentions | undefined;
+
+  /**
+   * M3 (T3). Bounded reaction summary; part of the message state (rev rule). Empty = none.
+   * Emptied when the message is deleted.
+   *
+   * @generated from field: repeated yanki.v1.ReactionGroup reactions = 15;
+   */
+  reactions: ReactionGroup[];
+
+  /**
+   * M3 (T1). Thread summary of a root. NOT part of the rev rule and merged on its own; absent
+   * means "not carried by this frame", never "no replies".
+   *
+   * @generated from field: yanki.v1.ThreadSummary thread = 16;
+   */
+  thread?: ThreadSummary | undefined;
+
+  /**
+   * M3 (K5). The message was deleted by someone other than its sender (a moderator).
+   *
+   * @generated from field: bool deleted_by_moderator = 17;
+   */
+  deletedByModerator: boolean;
 };
 
 /**
@@ -1224,6 +1471,58 @@ export type ChatMessageJson = {
    * @generated from field: google.protobuf.Timestamp deleted_at = 10;
    */
   deletedAt?: TimestampJson;
+
+  /**
+   * M3 (T1). Id of the thread root when this message is a reply; absent on a root. Never changes.
+   *
+   * @generated from field: string parent_id = 11;
+   */
+  parentId?: string;
+
+  /**
+   * M3 (T6). Absent (MESSAGE_KIND_UNSPECIFIED) is a text message; M3 produces nothing else.
+   *
+   * @generated from field: yanki.v1.MessageKind kind = 12;
+   */
+  kind?: MessageKindJson;
+
+  /**
+   * M3 (T2). Set by the latest edit; cleared when the message is deleted.
+   *
+   * @generated from field: google.protobuf.Timestamp edited_at = 13;
+   */
+  editedAt?: TimestampJson;
+
+  /**
+   * M3 (T4). The mentions the sender listed, stored and returned unfiltered; absent = none.
+   * Emptied when the message is deleted.
+   *
+   * @generated from field: yanki.v1.Mentions mentions = 14;
+   */
+  mentions?: MentionsJson;
+
+  /**
+   * M3 (T3). Bounded reaction summary; part of the message state (rev rule). Empty = none.
+   * Emptied when the message is deleted.
+   *
+   * @generated from field: repeated yanki.v1.ReactionGroup reactions = 15;
+   */
+  reactions?: ReactionGroupJson[];
+
+  /**
+   * M3 (T1). Thread summary of a root. NOT part of the rev rule and merged on its own; absent
+   * means "not carried by this frame", never "no replies".
+   *
+   * @generated from field: yanki.v1.ThreadSummary thread = 16;
+   */
+  thread?: ThreadSummaryJson;
+
+  /**
+   * M3 (K5). The message was deleted by someone other than its sender (a moderator).
+   *
+   * @generated from field: bool deleted_by_moderator = 17;
+   */
+  deletedByModerator?: boolean;
 };
 
 /**
@@ -1232,6 +1531,171 @@ export type ChatMessageJson = {
  */
 export const ChatMessageSchema: GenMessage<ChatMessage, {jsonType: ChatMessageJson}> = /*@__PURE__*/
   messageDesc(file_yanki_v1_frames, 13);
+
+/**
+ * M3 (T4). The typed mention list. The body holds the tokens `<@user-id>` and `<@everyone>`
+ * only to place them; counters follow this list, never the body.
+ *
+ * @generated from message yanki.v1.Mentions
+ */
+export type Mentions = Message<"yanki.v1.Mentions"> & {
+  /**
+   * At most Welcome.limits.max_mentions_per_message ids, canonical, no duplicates.
+   *
+   * @generated from field: repeated string user_ids = 1;
+   */
+  userIds: string[];
+
+  /**
+   * Mention of every member (K6); who may set it is checked under the conversation lock.
+   *
+   * @generated from field: bool everyone = 2;
+   */
+  everyone: boolean;
+};
+
+/**
+ * M3 (T4). The typed mention list. The body holds the tokens `<@user-id>` and `<@everyone>`
+ * only to place them; counters follow this list, never the body.
+ *
+ * @generated from message yanki.v1.Mentions
+ */
+export type MentionsJson = {
+  /**
+   * At most Welcome.limits.max_mentions_per_message ids, canonical, no duplicates.
+   *
+   * @generated from field: repeated string user_ids = 1;
+   */
+  userIds?: string[];
+
+  /**
+   * Mention of every member (K6); who may set it is checked under the conversation lock.
+   *
+   * @generated from field: bool everyone = 2;
+   */
+  everyone?: boolean;
+};
+
+/**
+ * Describes the message yanki.v1.Mentions.
+ * Use `create(MentionsSchema)` to create a new message.
+ */
+export const MentionsSchema: GenMessage<Mentions, {jsonType: MentionsJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 14);
+
+/**
+ * M3 (T3). One emoji of a message's reaction summary. The summary carries no recipient-specific
+ * field: user_ids lists at most 5 users who reacted with this emoji (at most 20 ids over the
+ * whole summary); the list is complete exactly when its length equals count.
+ *
+ * @generated from message yanki.v1.ReactionGroup
+ */
+export type ReactionGroup = Message<"yanki.v1.ReactionGroup"> & {
+  /**
+   * One fully-qualified RGI emoji sequence (K8).
+   *
+   * @generated from field: string emoji = 1;
+   */
+  emoji: string;
+
+  /**
+   * @generated from field: uint32 count = 2;
+   */
+  count: number;
+
+  /**
+   * @generated from field: repeated string user_ids = 3;
+   */
+  userIds: string[];
+};
+
+/**
+ * M3 (T3). One emoji of a message's reaction summary. The summary carries no recipient-specific
+ * field: user_ids lists at most 5 users who reacted with this emoji (at most 20 ids over the
+ * whole summary); the list is complete exactly when its length equals count.
+ *
+ * @generated from message yanki.v1.ReactionGroup
+ */
+export type ReactionGroupJson = {
+  /**
+   * One fully-qualified RGI emoji sequence (K8).
+   *
+   * @generated from field: string emoji = 1;
+   */
+  emoji?: string;
+
+  /**
+   * @generated from field: uint32 count = 2;
+   */
+  count?: number;
+
+  /**
+   * @generated from field: repeated string user_ids = 3;
+   */
+  userIds?: string[];
+};
+
+/**
+ * Describes the message yanki.v1.ReactionGroup.
+ * Use `create(ReactionGroupSchema)` to create a new message.
+ */
+export const ReactionGroupSchema: GenMessage<ReactionGroup, {jsonType: ReactionGroupJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 15);
+
+/**
+ * M3 (T1). thread_meta of a root. A deleted reply still counts.
+ *
+ * @generated from message yanki.v1.ThreadSummary
+ */
+export type ThreadSummary = Message<"yanki.v1.ThreadSummary"> & {
+  /**
+   * @generated from field: uint32 reply_count = 1;
+   */
+  replyCount: number;
+
+  /**
+   * The highest seq among the root's replies; the merge key (higher wins).
+   *
+   * @generated from field: int64 last_reply_seq = 2;
+   */
+  lastReplySeq: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp last_reply_at = 3;
+   */
+  lastReplyAt?: Timestamp | undefined;
+};
+
+/**
+ * M3 (T1). thread_meta of a root. A deleted reply still counts.
+ *
+ * @generated from message yanki.v1.ThreadSummary
+ */
+export type ThreadSummaryJson = {
+  /**
+   * @generated from field: uint32 reply_count = 1;
+   */
+  replyCount?: number;
+
+  /**
+   * The highest seq among the root's replies; the merge key (higher wins).
+   *
+   * @generated from field: int64 last_reply_seq = 2;
+   */
+  lastReplySeq?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp last_reply_at = 3;
+   */
+  lastReplyAt?: TimestampJson;
+};
+
+/**
+ * Describes the message yanki.v1.ThreadSummary.
+ * Use `create(ThreadSummarySchema)` to create a new message.
+ */
+export const ThreadSummarySchema: GenMessage<ThreadSummary, {jsonType: ThreadSummaryJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 16);
 
 /**
  * Client → server. Reply: Ack{id, seq, created_at} or Error.
@@ -1262,6 +1726,21 @@ export type SendMessage = Message<"yanki.v1.SendMessage"> & {
    * @generated from field: string metadata = 4;
    */
   metadata: string;
+
+  /**
+   * M3 (T1). Makes the message a reply: the id of a root of the same conversation that is not
+   * itself a reply and is visible to the sender. Only when Welcome.feature_level >= 3.
+   *
+   * @generated from field: string parent_id = 5;
+   */
+  parentId: string;
+
+  /**
+   * M3 (T4). Only when Welcome.feature_level >= 3.
+   *
+   * @generated from field: yanki.v1.Mentions mentions = 6;
+   */
+  mentions?: Mentions | undefined;
 };
 
 /**
@@ -1293,6 +1772,21 @@ export type SendMessageJson = {
    * @generated from field: string metadata = 4;
    */
   metadata?: string;
+
+  /**
+   * M3 (T1). Makes the message a reply: the id of a root of the same conversation that is not
+   * itself a reply and is visible to the sender. Only when Welcome.feature_level >= 3.
+   *
+   * @generated from field: string parent_id = 5;
+   */
+  parentId?: string;
+
+  /**
+   * M3 (T4). Only when Welcome.feature_level >= 3.
+   *
+   * @generated from field: yanki.v1.Mentions mentions = 6;
+   */
+  mentions?: MentionsJson;
 };
 
 /**
@@ -1300,10 +1794,12 @@ export type SendMessageJson = {
  * Use `create(SendMessageSchema)` to create a new message.
  */
 export const SendMessageSchema: GenMessage<SendMessage, {jsonType: SendMessageJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 14);
+  messageDesc(file_yanki_v1_frames, 17);
 
 /**
- * Client → server. K5: the sender deletes their own message. Reply: Ack{id, rev} or Error.
+ * Client → server. K5: the sender deletes their own message; M3: a channel owner or admin, or
+ * the team's owner, also deletes another member's message in a channel (moderator delete).
+ * Reply: Ack{id, rev} or Error.
  *
  * @generated from message yanki.v1.DeleteMessage
  */
@@ -1320,7 +1816,9 @@ export type DeleteMessage = Message<"yanki.v1.DeleteMessage"> & {
 };
 
 /**
- * Client → server. K5: the sender deletes their own message. Reply: Ack{id, rev} or Error.
+ * Client → server. K5: the sender deletes their own message; M3: a channel owner or admin, or
+ * the team's owner, also deletes another member's message in a channel (moderator delete).
+ * Reply: Ack{id, rev} or Error.
  *
  * @generated from message yanki.v1.DeleteMessage
  */
@@ -1341,7 +1839,180 @@ export type DeleteMessageJson = {
  * Use `create(DeleteMessageSchema)` to create a new message.
  */
 export const DeleteMessageSchema: GenMessage<DeleteMessage, {jsonType: DeleteMessageJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 15);
+  messageDesc(file_yanki_v1_frames, 18);
+
+/**
+ * M3 (T2). Client → server. The sender replaces the body and the mention list of their message
+ * (metadata and parent_id do not change). Reply: Ack{id, rev} or Error. The Ack is NOT a source
+ * of the rev rule: the client shows its edit as a pending layer until a MessageChanged or a
+ * change page carries that rev.
+ *
+ * @generated from message yanki.v1.EditMessage
+ */
+export type EditMessage = Message<"yanki.v1.EditMessage"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string message_id = 2;
+   */
+  messageId: string;
+
+  /**
+   * @generated from field: string body = 3;
+   */
+  body: string;
+
+  /**
+   * The complete new list; absent = no mentions.
+   *
+   * @generated from field: yanki.v1.Mentions mentions = 4;
+   */
+  mentions?: Mentions | undefined;
+};
+
+/**
+ * M3 (T2). Client → server. The sender replaces the body and the mention list of their message
+ * (metadata and parent_id do not change). Reply: Ack{id, rev} or Error. The Ack is NOT a source
+ * of the rev rule: the client shows its edit as a pending layer until a MessageChanged or a
+ * change page carries that rev.
+ *
+ * @generated from message yanki.v1.EditMessage
+ */
+export type EditMessageJson = {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId?: string;
+
+  /**
+   * @generated from field: string message_id = 2;
+   */
+  messageId?: string;
+
+  /**
+   * @generated from field: string body = 3;
+   */
+  body?: string;
+
+  /**
+   * The complete new list; absent = no mentions.
+   *
+   * @generated from field: yanki.v1.Mentions mentions = 4;
+   */
+  mentions?: MentionsJson;
+};
+
+/**
+ * Describes the message yanki.v1.EditMessage.
+ * Use `create(EditMessageSchema)` to create a new message.
+ */
+export const EditMessageSchema: GenMessage<EditMessage, {jsonType: EditMessageJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 19);
+
+/**
+ * M3 (T3). Client → server, idempotent. Reply: Ack{id, rev} or Error; not a source of the rev rule.
+ *
+ * @generated from message yanki.v1.AddReaction
+ */
+export type AddReaction = Message<"yanki.v1.AddReaction"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string message_id = 2;
+   */
+  messageId: string;
+
+  /**
+   * @generated from field: string emoji = 3;
+   */
+  emoji: string;
+};
+
+/**
+ * M3 (T3). Client → server, idempotent. Reply: Ack{id, rev} or Error; not a source of the rev rule.
+ *
+ * @generated from message yanki.v1.AddReaction
+ */
+export type AddReactionJson = {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId?: string;
+
+  /**
+   * @generated from field: string message_id = 2;
+   */
+  messageId?: string;
+
+  /**
+   * @generated from field: string emoji = 3;
+   */
+  emoji?: string;
+};
+
+/**
+ * Describes the message yanki.v1.AddReaction.
+ * Use `create(AddReactionSchema)` to create a new message.
+ */
+export const AddReactionSchema: GenMessage<AddReaction, {jsonType: AddReactionJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 20);
+
+/**
+ * M3 (T3). Client → server, idempotent. Reply: Ack{id, rev} or Error; not a source of the rev rule.
+ *
+ * @generated from message yanki.v1.RemoveReaction
+ */
+export type RemoveReaction = Message<"yanki.v1.RemoveReaction"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string message_id = 2;
+   */
+  messageId: string;
+
+  /**
+   * @generated from field: string emoji = 3;
+   */
+  emoji: string;
+};
+
+/**
+ * M3 (T3). Client → server, idempotent. Reply: Ack{id, rev} or Error; not a source of the rev rule.
+ *
+ * @generated from message yanki.v1.RemoveReaction
+ */
+export type RemoveReactionJson = {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId?: string;
+
+  /**
+   * @generated from field: string message_id = 2;
+   */
+  messageId?: string;
+
+  /**
+   * @generated from field: string emoji = 3;
+   */
+  emoji?: string;
+};
+
+/**
+ * Describes the message yanki.v1.RemoveReaction.
+ * Use `create(RemoveReactionSchema)` to create a new message.
+ */
+export const RemoveReactionSchema: GenMessage<RemoveReaction, {jsonType: RemoveReactionJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 21);
 
 /**
  * Client → server. Moves the caller's read cursor forward (never back). Reply: Ack or Error.
@@ -1382,7 +2053,7 @@ export type MarkReadJson = {
  * Use `create(MarkReadSchema)` to create a new message.
  */
 export const MarkReadSchema: GenMessage<MarkRead, {jsonType: MarkReadJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 16);
+  messageDesc(file_yanki_v1_frames, 22);
 
 /**
  * Client → server. Replaces the connection's focus set (empty clears it). Reply: Ack or Error.
@@ -1413,7 +2084,7 @@ export type FocusJson = {
  * Use `create(FocusSchema)` to create a new message.
  */
 export const FocusSchema: GenMessage<Focus, {jsonType: FocusJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 17);
+  messageDesc(file_yanki_v1_frames, 23);
 
 /**
  * Client → server, fire-and-forget. Accepted only for a conversation in the connection's
@@ -1446,7 +2117,7 @@ export type TypingJson = {
  * Use `create(TypingSchema)` to create a new message.
  */
 export const TypingSchema: GenMessage<Typing, {jsonType: TypingJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 18);
+  messageDesc(file_yanki_v1_frames, 24);
 
 /**
  * Client → server. Replaces the connection's presence subscription set. Reply: Ack, then one
@@ -1481,7 +2152,7 @@ export type PresenceSubscribeJson = {
  * Use `create(PresenceSubscribeSchema)` to create a new message.
  */
 export const PresenceSubscribeSchema: GenMessage<PresenceSubscribe, {jsonType: PresenceSubscribeJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 19);
+  messageDesc(file_yanki_v1_frames, 25);
 
 /**
  * Server → client: a message with a new seq (or, on replay, any message above the cursor, in
@@ -1524,10 +2195,10 @@ export type MessageAppendedJson = {
  * Use `create(MessageAppendedSchema)` to create a new message.
  */
 export const MessageAppendedSchema: GenMessage<MessageAppended, {jsonType: MessageAppendedJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 20);
+  messageDesc(file_yanki_v1_frames, 26);
 
 /**
- * Server → client: an existing message changed (M2: deleted). Carries the current state and
+ * Server → client: an existing message changed (M2: deleted; M3: edited, reacted to). Carries the current state and
  * the new rev. Advances the rev watermark.
  *
  * @generated from message yanki.v1.MessageChanged
@@ -1545,7 +2216,7 @@ export type MessageChanged = Message<"yanki.v1.MessageChanged"> & {
 };
 
 /**
- * Server → client: an existing message changed (M2: deleted). Carries the current state and
+ * Server → client: an existing message changed (M2: deleted; M3: edited, reacted to). Carries the current state and
  * the new rev. Advances the rev watermark.
  *
  * @generated from message yanki.v1.MessageChanged
@@ -1567,7 +2238,7 @@ export type MessageChangedJson = {
  * Use `create(MessageChangedSchema)` to create a new message.
  */
 export const MessageChangedSchema: GenMessage<MessageChanged, {jsonType: MessageChangedJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 21);
+  messageDesc(file_yanki_v1_frames, 27);
 
 /**
  * Server → every connection of the reader: the read cursor moved forward. A hint; the truth is
@@ -1610,7 +2281,7 @@ export type ReadUpdatedJson = {
  * Use `create(ReadUpdatedSchema)` to create a new message.
  */
 export const ReadUpdatedSchema: GenMessage<ReadUpdated, {jsonType: ReadUpdatedJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 22);
+  messageDesc(file_yanki_v1_frames, 28);
 
 /**
  * Server → every member after the change and every removed user. A hint; the truth is
@@ -1675,7 +2346,7 @@ export type MembershipChangedJson = {
  * Use `create(MembershipChangedSchema)` to create a new message.
  */
 export const MembershipChangedSchema: GenMessage<MembershipChanged, {jsonType: MembershipChangedJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 23);
+  messageDesc(file_yanki_v1_frames, 29);
 
 /**
  * Server → connections focused on the conversation (ephemeral).
@@ -1716,7 +2387,7 @@ export type TypingIndicatorJson = {
  * Use `create(TypingIndicatorSchema)` to create a new message.
  */
 export const TypingIndicatorSchema: GenMessage<TypingIndicator, {jsonType: TypingIndicatorJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 24);
+  messageDesc(file_yanki_v1_frames, 30);
 
 /**
  * @generated from message yanki.v1.PresenceEntry
@@ -1753,7 +2424,7 @@ export type PresenceEntryJson = {
  * Use `create(PresenceEntrySchema)` to create a new message.
  */
 export const PresenceEntrySchema: GenMessage<PresenceEntry, {jsonType: PresenceEntryJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 25);
+  messageDesc(file_yanki_v1_frames, 31);
 
 /**
  * Server → subscribed connections: the snapshot right after the PresenceSubscribe Ack (part of
@@ -1786,7 +2457,7 @@ export type PresenceUpdateJson = {
  * Use `create(PresenceUpdateSchema)` to create a new message.
  */
 export const PresenceUpdateSchema: GenMessage<PresenceUpdate, {jsonType: PresenceUpdateJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 26);
+  messageDesc(file_yanki_v1_frames, 32);
 
 /**
  * Server → client, once, after the resume replay of a Hello that carried since or since_rev.
@@ -1825,7 +2496,7 @@ export type ReplayCompleteJson = {
  * Use `create(ReplayCompleteSchema)` to create a new message.
  */
 export const ReplayCompleteSchema: GenMessage<ReplayComplete, {jsonType: ReplayCompleteJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 27);
+  messageDesc(file_yanki_v1_frames, 33);
 
 /**
  * The replay read every visible seq in (since, through_seq] and every change in
@@ -1886,9 +2557,156 @@ export type ReplayCursorJson = {
  * Use `create(ReplayCursorSchema)` to create a new message.
  */
 export const ReplayCursorSchema: GenMessage<ReplayCursor, {jsonType: ReplayCursorJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 28);
+  messageDesc(file_yanki_v1_frames, 34);
 
 /**
+ * M3 (T3). Server → every connection of the user whose own reactions on a message changed (the
+ * requesting connection included), after the change commits; never for a repeat that changed
+ * nothing. `emojis` is the complete set of that user's emojis on the message as of `rev`. It
+ * exists because MessageChanged carries no recipient-specific field.
+ *
+ * @generated from message yanki.v1.OwnReactionsUpdated
+ */
+export type OwnReactionsUpdated = Message<"yanki.v1.OwnReactionsUpdated"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string message_id = 2;
+   */
+  messageId: string;
+
+  /**
+   * @generated from field: int64 rev = 3;
+   */
+  rev: bigint;
+
+  /**
+   * @generated from field: repeated string emojis = 4;
+   */
+  emojis: string[];
+};
+
+/**
+ * M3 (T3). Server → every connection of the user whose own reactions on a message changed (the
+ * requesting connection included), after the change commits; never for a repeat that changed
+ * nothing. `emojis` is the complete set of that user's emojis on the message as of `rev`. It
+ * exists because MessageChanged carries no recipient-specific field.
+ *
+ * @generated from message yanki.v1.OwnReactionsUpdated
+ */
+export type OwnReactionsUpdatedJson = {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId?: string;
+
+  /**
+   * @generated from field: string message_id = 2;
+   */
+  messageId?: string;
+
+  /**
+   * @generated from field: int64 rev = 3;
+   */
+  rev?: string;
+
+  /**
+   * @generated from field: repeated string emojis = 4;
+   */
+  emojis?: string[];
+};
+
+/**
+ * Describes the message yanki.v1.OwnReactionsUpdated.
+ * Use `create(OwnReactionsUpdatedSchema)` to create a new message.
+ */
+export const OwnReactionsUpdatedSchema: GenMessage<OwnReactionsUpdated, {jsonType: OwnReactionsUpdatedJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 35);
+
+/**
+ * M3 (T6). Server → every member of the conversation when its title, topic or archived state
+ * changed; and → every connection of one member when that member's own settings (muted,
+ * notify_level) changed. A hint: the client re-reads GET /api/v1/sync.
+ *
+ * @generated from message yanki.v1.ConversationUpdated
+ */
+export type ConversationUpdated = Message<"yanki.v1.ConversationUpdated"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+};
+
+/**
+ * M3 (T6). Server → every member of the conversation when its title, topic or archived state
+ * changed; and → every connection of one member when that member's own settings (muted,
+ * notify_level) changed. A hint: the client re-reads GET /api/v1/sync.
+ *
+ * @generated from message yanki.v1.ConversationUpdated
+ */
+export type ConversationUpdatedJson = {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId?: string;
+};
+
+/**
+ * Describes the message yanki.v1.ConversationUpdated.
+ * Use `create(ConversationUpdatedSchema)` to create a new message.
+ */
+export const ConversationUpdatedSchema: GenMessage<ConversationUpdated, {jsonType: ConversationUpdatedJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 36);
+
+/**
+ * M3 (T6). Server → every member of the team when the team itself changed (name, description),
+ * and → every connection of a user whose own membership or role in the team changed (the
+ * creator of a new team, an added, removed or departing member, a member whose role changed).
+ * Coalesced per team (at most one per 2 s) and droppable like an ephemeral frame. A hint: the
+ * client re-reads GET /api/v1/teams after a random delay in [0, 10 s]. Changes of the channel
+ * list do not produce it (docs/protocol.md "İpuçları (M3)").
+ *
+ * @generated from message yanki.v1.TeamUpdated
+ */
+export type TeamUpdated = Message<"yanki.v1.TeamUpdated"> & {
+  /**
+   * @generated from field: string team_id = 1;
+   */
+  teamId: string;
+};
+
+/**
+ * M3 (T6). Server → every member of the team when the team itself changed (name, description),
+ * and → every connection of a user whose own membership or role in the team changed (the
+ * creator of a new team, an added, removed or departing member, a member whose role changed).
+ * Coalesced per team (at most one per 2 s) and droppable like an ephemeral frame. A hint: the
+ * client re-reads GET /api/v1/teams after a random delay in [0, 10 s]. Changes of the channel
+ * list do not produce it (docs/protocol.md "İpuçları (M3)").
+ *
+ * @generated from message yanki.v1.TeamUpdated
+ */
+export type TeamUpdatedJson = {
+  /**
+   * @generated from field: string team_id = 1;
+   */
+  teamId?: string;
+};
+
+/**
+ * Describes the message yanki.v1.TeamUpdated.
+ * Use `create(TeamUpdatedSchema)` to create a new message.
+ */
+export const TeamUpdatedSchema: GenMessage<TeamUpdated, {jsonType: TeamUpdatedJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 37);
+
+/**
+ * M3: a server never answers a request defined at feature level N with a code added after N; a
+ * client still treats a code it does not know, in an Error with a rid, as a permanent failure of
+ * that request (docs/protocol.md "Duyuru ve sürüm uyumu (T8)").
+ *
  * @generated from enum yanki.v1.ErrorCode
  */
 export enum ErrorCode {
@@ -1963,6 +2781,10 @@ export enum ErrorCode {
 }
 
 /**
+ * M3: a server never answers a request defined at feature level N with a code added after N; a
+ * client still treats a code it does not know, in an Error with a rid, as a permanent failure of
+ * that request (docs/protocol.md "Duyuru ve sürüm uyumu (T8)").
+ *
  * @generated from enum yanki.v1.ErrorCode
  */
 export type ErrorCodeJson = "ERROR_CODE_UNSPECIFIED" | "ERROR_CODE_UNAUTHENTICATED" | "ERROR_CODE_PROTOCOL_VERSION_UNSUPPORTED" | "ERROR_CODE_INVALID_FRAME" | "ERROR_CODE_HELLO_REQUIRED" | "ERROR_CODE_ALREADY_AUTHENTICATED" | "ERROR_CODE_RATE_LIMITED" | "ERROR_CODE_FORBIDDEN" | "ERROR_CODE_NOT_FOUND" | "ERROR_CODE_UNAVAILABLE" | "ERROR_CODE_INTERNAL" | "ERROR_CODE_CONFLICT" | "ERROR_CODE_LIMIT_EXCEEDED";
@@ -1972,6 +2794,48 @@ export type ErrorCodeJson = "ERROR_CODE_UNSPECIFIED" | "ERROR_CODE_UNAUTHENTICAT
  */
 export const ErrorCodeSchema: GenEnum<ErrorCode, ErrorCodeJson> = /*@__PURE__*/
   enumDesc(file_yanki_v1_frames, 0);
+
+/**
+ * M3 (T6). messages.kind. The zero value is the text message.
+ *
+ * @generated from enum yanki.v1.MessageKind
+ */
+export enum MessageKind {
+  /**
+   * A text message (the only kind M3 produces). Omitted on the wire.
+   *
+   * @generated from enum value: MESSAGE_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: MESSAGE_KIND_SYSTEM = 1;
+   */
+  SYSTEM = 1,
+
+  /**
+   * @generated from enum value: MESSAGE_KIND_FILE = 2;
+   */
+  FILE = 2,
+
+  /**
+   * @generated from enum value: MESSAGE_KIND_CALL = 3;
+   */
+  CALL = 3,
+}
+
+/**
+ * M3 (T6). messages.kind. The zero value is the text message.
+ *
+ * @generated from enum yanki.v1.MessageKind
+ */
+export type MessageKindJson = "MESSAGE_KIND_UNSPECIFIED" | "MESSAGE_KIND_SYSTEM" | "MESSAGE_KIND_FILE" | "MESSAGE_KIND_CALL";
+
+/**
+ * Describes the enum yanki.v1.MessageKind.
+ */
+export const MessageKindSchema: GenEnum<MessageKind, MessageKindJson> = /*@__PURE__*/
+  enumDesc(file_yanki_v1_frames, 1);
 
 /**
  * How a message event reached the client. Diagnostics and measurement only: a client MUST NOT
@@ -2028,7 +2892,7 @@ export type DeliveryPathJson = "DELIVERY_PATH_UNSPECIFIED" | "DELIVERY_PATH_GAP_
  * Describes the enum yanki.v1.DeliveryPath.
  */
 export const DeliveryPathSchema: GenEnum<DeliveryPath, DeliveryPathJson> = /*@__PURE__*/
-  enumDesc(file_yanki_v1_frames, 1);
+  enumDesc(file_yanki_v1_frames, 2);
 
 /**
  * @generated from enum yanki.v1.PresenceStatus
@@ -2059,5 +2923,5 @@ export type PresenceStatusJson = "PRESENCE_STATUS_UNSPECIFIED" | "PRESENCE_STATU
  * Describes the enum yanki.v1.PresenceStatus.
  */
 export const PresenceStatusSchema: GenEnum<PresenceStatus, PresenceStatusJson> = /*@__PURE__*/
-  enumDesc(file_yanki_v1_frames, 2);
+  enumDesc(file_yanki_v1_frames, 3);
 
