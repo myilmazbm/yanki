@@ -638,7 +638,9 @@ süresinin içindeyse ve besleme son 30 sn içinde yetişmişse. SQL'e ulaşamay
 sonra sorgu almaz. Yalnız `search` rolündeki düğümde hazır olmamak `/readyz`'i 503 yapar; `api` rolünü de taşıyan düğümde
 `Degraded` (200) olur, düğüm sohbete hizmet etmeyi sürdürür. Durduran düğüm satırını `ready = false` yapar.
 
-**İlk açılış ve yeniden kurma.** Hizmet veren kuşak yoksa düğüm açılışta kendisi kurar (bu sürede hazır değildir).
+**İlk açılış ve yeniden kurma.** Hizmet veren kuşak yoksa ya da bu sürümün okuyamadığı bir kuşaksa (başka bir indeks biçimi,
+bozuk dosyalar; olay 3616) düğüm açılışta yenisini kendisi kurar (bu sürede hazır değildir); okunamayan kuşak yer değiştirmeden
+sonra silinir.
 Operatörün kurdurması:
 
 ```powershell
@@ -668,8 +670,28 @@ süpürülmüş olabileceği için yer değiştirmez ve başarısız olur (olay 
 geçerli kalır, süreyi uzatın.
 
 **Silinen metin.** Silinen ya da kaldırılan mesaj, silme commit olduktan sonra beslemenin bir sonraki turunda aramadan
-düşer. Dosyalardan fiziksel olarak çıkması indeksin segment birleştirmesine bağlıdır (`m3-search-index`); en geç bir
-yeniden kurmada eski kuşak silindiğinde çıkar.
+düşer (boşta ölçülen: 0,2–0,3 sn). Düzenlenen mesajın eski metni de aynı turda aramadan çıkar. İkisinin de metni (saklanan
+gövde ve terimler) indeks dosyalarında, o belgeyi taşıyan kesim (segment) yeniden yazılana kadar durur. Düğüm bunu
+`DeletedTextMaxAgeHours` (varsayılan 168 sa) ile sınırlar: indekse ulaşan ilk silmenin anı indeksin her commit'inde
+saklanır (yeniden başlatmada ve kapalı kalınca sürer); bu silme, sınırdan "son geçişin iki katı (en az 1 sa, en çok sınırın
+yarısı)" kadar az eskiyince düğüm silme içeren her kesimi ayrı ayrı yeniden yazar (olay 3617, bitince 3618, hata 3619).
+Kesimin içindeki sıra korunur, kesimler büyümez; besleme ve sorgular geçiş boyunca sürer, geçiş sırasında gelen silmeler bir
+sonraki geçişi bekler. Eski kesimin dosyaları, onu okuyan son sorgu bitince silinir. Yeniden kurma da metni temizler: eski
+kuşak yer değiştirmeden sonra silinir. Kapalı kalan düğümde süre işler, açılışta geçiş hemen başlar.
+
+Maliyet (tanı amaçlı, paylaşılan geliştirme makinesi, NVMe, `docs/m3-measurements.md`'deki üreteç metni; belgelerin %1'i
+silinmiş): geçiş yalnız silme taşıyan kesimleri okuyup yazar, süre onların boyutuyla doğrusal büyür. Silmeler bütün geçmişe
+dağılmışken (her kesimde silme var) 1M belgede (197 MB) 5,5 sn, 3M belgede (560 MB) 19,8 sn, yani yaklaşık 28–35 MB/sn;
+silmeler yalnız en yeni %5'teyken 3M belgede 2,0 sn (34 MB yeniden yazıldı). Geçiş sırasında bir sorgunun p50'si değişmedi
+(1,5 ms; boşta 2,1 ms), en kötüsü 91 ms'ye çıktı. 500M belgede (yaklaşık 90 GB) silmeler bütün geçmişe yayılmışsa bir geçiş
+hesapla 45–60 dakikadır ve haftada bir kez indeksin tamamı kadar okuma ve yazma demektir; diskin boş alanı en büyük kesim
+kadar fazladan yer ister.
+
+**Açılışın maliyeti.** Her açılışta besleme kesinleşen imlecin 15 dakika gerisinden başlar (yukarıda) ve o penceredeki her
+mesajı yeniden okuyup uygular; düğüm bu sürede hazır değildir (öteki arama düğümü sorguları alır). Ölçülen (tanı amaçlı,
+yerel LocalDB): saniyede 700 mesajlık canlı hızın 15 dakikası, 630 bin mesaj, yeniden başlatmada 48 sn; ilk açılışta aynı
+630 bin mesajın yeniden kurulması 132 sn. Süre penceredeki mesaj sayısıyla doğrusal büyür (saniyede 200 mesajda yaklaşık
+15 sn).
 
 ---
 
