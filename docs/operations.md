@@ -624,10 +624,14 @@ vardır: *hızlı okuma* commit edilmiş mesajları hemen indeksler (commit'ten 
 okuma* SQL Server'ın saatine göre `FeedMarginMs`'ten eski kimlikleri yalnız anahtar olarak okur ve hızlı okumanın
 kaçırdığını (geç commit olanı) indeksler; indeksle birlikte saklanan imleç yalnız kesinleşen okumayla ilerler.
 Düzenleme ve silme `message_changes`'tan okunur; imleç ilk eksik kimliğin ötesine, o boşluk `FeedMarginMs`'ten eski
-olmadan geçmez (`docs/data-model.md`). Payı aşacak kadar geç commit olan bir mesajı konuşmanın boşluksuz `seq`'i ele verir
-(ya da son mesajsa dakikada bir yapılan `last_seq` denetimi): o aralık yeniden okunur ve indekslenir (onarım yolu; logda
-olay 3607, ölçü aleti `yanki.search.feed_repairs`). Okumaların hepsi RCSI altında tek ifadedir, paylaşılan kilit almaz,
-ifadeden sonra hiçbir şey tutmaz; parti `FeedBatchSize` satırdır.
+olmadan geçmez (`docs/data-model.md`); boşluğun ötesindeki düzenleme ve silmeler ise beklemeden uygulanır. Payı aşacak
+kadar geç commit olan bir mesajı konuşmanın boşluksuz `seq`'i ele verir (ya da son mesajsa dakikada bir yapılan `last_seq`
+denetimi; denetim son 15 dakikada görülen konuşmalar arasında, en uzun süredir denetlenmeyenden başlayarak döner, turda en
+çok 5.000 konuşma): o aralık yeniden okunur ve indekslenir (onarım yolu; logda olay 3607, ölçü aleti
+`yanki.search.feed_repairs`). Açık onarım boşlukları her commit'ten önce ve sonra `<kuşak>.feed.json`'a yazılır. Her
+açılışta (ve yeni kuşağa geçişte) besleme, kesinleşen imlecin 15 dakika gerisinden başlar ve o penceredeki mesajları
+yeniden uygular: kapanıştan hemen önce ya da kapalıyken geç commit olan mesaj da böylece bulunur. Okumaların hepsi RCSI
+altında tek ifadedir, paylaşılan kilit almaz, ifadeden sonra hiçbir şey tutmaz; parti `FeedBatchSize` satırdır.
 
 **Hazır olma.** Düğüm sorgu alır (`search_nodes.ready`, `/readyz`'deki `search` denetimi) ancak indeks açıksa, saklama
 süresinin içindeyse ve besleme son 30 sn içinde yetişmişse. SQL'e ulaşamayan düğüm silinmiş metni sunmamak için 30 sn
@@ -645,10 +649,12 @@ Operatörün kurdurması:
 `rebuild` aynı makinede, servis çalışırken koşar: eski indeks hizmet vermeyi ve beslenmeyi sürdürür; yeni kuşak SQL'den
 zaman sırasıyla kurulur (mesaj kimliği sırası; P18 (e)), yetiştirilir, sonra `current` yer değiştirir. Çalışan servis bir
 saniye içinde yeni kuşağa geçer, eski kuşağı kapatıp siler; durmuş servis bir sonraki açılışta yenisini açar. Ctrl+C,
-SQL hatası ya da çökme eski kuşağı değiştirmez, yarım kuşak bir sonraki yeniden kurmada ya da açılışta silinir; yarım
-kalan yeniden kurma sürdürülmez, yeniden başlatılır. Aynı dizinde ikinci bir `rebuild` (ya da servisin kendi yeniden
-kurması sürerken) reddedilir. `status` her arama düğümünün satırını yazar: hazır mı, belge sayısı, imleçler, gecikme,
-indeks boyutu, son yeniden kurma.
+SQL hatası ya da çökme eski kuşağı değiştirmez; yarım kuşak ve yer değiştirmeden sonra silinememiş eski kuşak, servisin
+indeksi açışında ya da yeni kuşağa geçişinde (ya da bir sonraki yeniden kurmanın başında) silinir. Yarım kalan yeniden
+kurma sürdürülmez, yeniden başlatılır. Aynı dizinde ikinci bir `rebuild` (ya da servisin kendi yeniden kurması sürerken)
+reddedilir. Dizin henüz yoksa `rebuild` onu kurmaz ve hata verir: servisi bir kez başlatın, dizini kendi hesabı için o
+kurar ve ilk indeksi de kendisi kurar. `status` her arama düğümünün satırını yazar: hazır mı, belge sayısı, imleçler,
+gecikme, indeks boyutu, son yeniden kurma.
 
 **Saklama süresi.** `message_changes` `worker` düğümlerinde beş dakikada bir süpürülür: `ChangeRetentionHours`'tan eski
 satırlar, ama sayılan bir arama düğümünün okumadığı satır asla (satırı saklama süresinden yeni ve okumadığı ilk değişikliği
@@ -656,7 +662,10 @@ saklama süresinden genç olan düğüm sayılır). Partiler 1.000 satırdır (k
 bekleme vardır. Düğüm, indeksinin son yetiştiği anı (`<kuşak>.feed.json`'daki güvenli an) ve okumadığı ilk değişikliğin
 yaşını denetler; ikisinden biri saklama süresine (on dakikalık payla) yaklaşmışsa hazır değildir ve yeniden kurar. Bu
 yüzden süre, ölçülen en uzun yeniden kurma ile izin verilen kesintinin toplamından uzun olmalıdır: `doctor`
-(`search-retention`) en uzun yeniden kurmadan kısa süreyi hata, bir günden az pay bırakanı uyarı sayar.
+(`search-retention`) en uzun yeniden kurmadan kısa süreyi hata, bir günden az pay bırakanı uyarı sayar. Saklama süresine
+(on dakikalık payla) yaklaşacak kadar uzun süren bir yeniden kurma, taraması sırasında yapılan değişikliklerin
+süpürülmüş olabileceği için yer değiştirmez ve başarısız olur (olay 3606; `rebuild` komutu nedenini yazar); eski indeks
+geçerli kalır, süreyi uzatın.
 
 **Silinen metin.** Silinen ya da kaldırılan mesaj, silme commit olduktan sonra beslemenin bir sonraki turunda aramadan
 düşer. Dosyalardan fiziksel olarak çıkması indeksin segment birleştirmesine bağlıdır (`m3-search-index`); en geç bir
@@ -856,7 +865,7 @@ Bugün var olan denetimler (tam liste):
 | `os` | İşletim sistemi ve sürümü; istemci Windows sürümü (Windows 10/11) Development dışında uyarıdır ("yalnızca laboratuvar") |
 | `runtime` | .NET çalışma zamanı ve sunucu GC açık mı |
 | `search-index` | (`search` rolünde) İndeks dizini tam yola çözülüyor mu, bu hesap yazabiliyor mu, geniş gruplar (Everyone, Authenticated Users, BUILTIN\Users …) okuyabiliyor mu (Error); hizmet veren kuşak ve boyutu |
-| `search-retention` | (`search` ya da `worker` rolünde) `message_changes` saklama süresi ölçülen en uzun yeniden kurmadan uzun mu (değilse Error), bir günlük kesinti payı kalıyor mu (değilse Warning); hazır olmayan arama düğümleri (Warning) |
+| `search-retention` | (`search` ya da `worker` rolünde) `message_changes` saklama süresi ölçülen en uzun yeniden kurmadan uzun mu (değilse Error), bir günlük kesinti payı kalıyor mu (değilse Warning); hazır olmayan arama düğümleri (Warning; saklama süresinden uzun süredir yazılmamış satırlar artık olmayan süreçlerindir, yok sayılır ve ayrıca listelenir) |
 | `sql` | Veritabanına erişim (ana bağlantı dizesiyle ve oturum denetimi havuzunun `Application Name`'iyle; ikincisi reddedilirse Error, `docs/configuration.md` "Oturum denetimi havuzu"), beklenen ayarlar (`READ_COMMITTED_SNAPSHOT` ve `AUTO_UPDATE_STATISTICS_ASYNC` açık; kapalıysa uyarı, `docs/data-model.md` "İstatistikler") ve bekleyen göçler (bekleyen göç uyarıdır: `yanki migrate`) |
 
 Mesh eşleri ve `jobs` gecikmesi (M2), dosya payı (M4) ve LiveKit (M5) denetimleri ilgili
@@ -881,7 +890,7 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | İstemciler ara sıra 503 (`/sync`, geçmiş) ya da WebSocket `UNAVAILABLE` alıyor | Veritabanına o an ulaşılamadı: havuzdan bağlantı alınamadı (`connection`) ya da ifade başarısız oldu (`statement`) | Düğüm logunda olay 1091 (Warning): yer (`GET /api/v1/sync`, `ws SendMessage`, `ws replay page` …), aşama, tür (`pool_timeout`, `sql_error`), SQL hata numarası ve sınıfı, süre; saniyede en çok bir satır, sonraki satır arada yazılmayanların sayısını verir. Bağlantı aşamasında 1 ms'nin altında süren hata SQL'e gitmemiştir (havuzun önceki hatası). Belirteç, bağlantı dizesi ve sağlayıcının ileti metni yazılmaz |
 | Gönderimler ara sıra yüzlerce milisaniye geç onaylanıyor, aynı anda birçok konuşmada | SQL bir an yavaşladı (log, denetim noktası, istatistik güncellemesi, sayfa mandalı) ya da çok üyeli bir konuşmanın satır kilidinin arkasında sıra oluştu | Düğüm logunda olay 1092 (Warning, saniyede en çok bir satır): yavaş gönderimin başlangıcı, bağlantı ve parti süresi, partinin SQL oturumunda beklediği türler (`LCK_M_X` konuşma satırı kilidi, `PAGELATCH_*` sayfa mandalı, `WRITELOG` log yazımı) ve aradaki yavaş gönderimlerin sayısı; ölçü aleti dökümünde `yanki.data.connection_wait` ve `yanki.data.statement_duration` (`docs/realtime.md`) |
 | (M3) Aramada yeni mesajlar çıkmıyor ya da arama 503 dönüyor | Hiçbir `search` düğümü hazır değil: kapalı, ilk indeksini kuruyor, SQL'e ulaşamıyor ya da saklama süresinin gerisinde kalıp yeniden kuruyor | `yanki search status` (hazır mı, imleçler, gecikme, son yeniden kurma); `search` düğümünde `doctor` (`search-index`, `search-retention`); düğüm logunda olaylar 3600–3615 (3602 saklama süresi, 3606 başarısız yeniden kurma, 3608 SQL'e ulaşılamadı) |
-| (M3) Silinen bir mesaj aramada hâlâ çıkıyor | Düğümün değişiklik imleci bir boşlukta bekliyor (`FeedMarginMs` kadar) ya da düğüm SQL'e ulaşamıyor (30 sn sonra hazır olmaktan çıkar) | `yanki search status` (değişiklik imleci ilerliyor mu); düğüm logunda 3608 |
+| (M3) Silinen bir mesaj aramada hâlâ çıkıyor | Düğüm SQL'e ulaşamıyor (30 sn sonra hazır olmaktan çıkar) ya da beslemesi geride | `yanki search status` (değişiklik imleci ilerliyor mu, gecikme); düğüm logunda 3608 |
 | Toplantıda bağlanıyor ama ses/görüntü yok | TURN aktarım aralığı (30000–40000/UDP) kapalı; ya da `node_ip` yanlış | `Get-NetFirewallRule -Group LiveKit`; `livekit.yaml` içinde `rtc.node_ip` |
 | Toplantıya hiç katılınamıyor | 7880 proxy'si veya LiveKit servisi kapalı | `Get-Service LiveKit`, `%ProgramData%\Yanki\logs\livekit\livekit-service.err.log` |
 | LiveKit servisi birkaç saniyede bir yeniden başlıyor (System günlüğünde 7031) | Servis hesabı log dosyalarına yazamıyor (Application günlüğünde `.NET Runtime`, `UnauthorizedAccessException` … `livekit-service.err.log`); ya da LiveKit 1.13.10+ yapılandırmayı/TURN sertifikasını reddediyor | `Install-LiveKitService.ps1`'i aynı `-ServiceAccount` ile yeniden çalıştırın (izinleri yeniden verir); sebep `livekit-service.out.log`'un son satırında |
