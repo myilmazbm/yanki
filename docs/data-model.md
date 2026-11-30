@@ -197,7 +197,9 @@ Karşılaştırma SQL Server'ın `uniqueidentifier` sıralamasına göredir (son
   rev) WHERE rev IS NOT NULL`: olağan ekleme bu indekse hiç dokunmaz; değişiklik sayfası (`/changes`, oynatmanın `rev`
   akışı) onun üzerinde aralık taramasıdır. `CHECK (rev IS NULL OR rev > 0)`.
 - `deleted_at`: silme yumuşaktır, satır kalır — `seq` boşluksuz kalsın diye. Silme `body` ve `metadata`'yı boşaltır,
-  yeni `rev` yazar (K5).
+  yeni `rev` yazar (K5). M3'te ayrıca `mentions`, `reaction_summary` ve `edited_at`'i boşaltır, `deleted_by`'ı yazar, mesajın
+  `reactions` satırlarını siler (özet ile tablo aynı kalsın diye) ve `message_changes` satırını aynı transaction'da ekler;
+  `parent_id` ve `thread_meta` kalır.
 - `deleted_by uniqueidentifier NULL` (M3, K5): silen kullanıcı. Gönderenden farklıysa mesaj moderatör tarafından
   kaldırılmıştır ("yönetici tarafından kaldırıldı"). Silinmemiş mesajda ve M3'ten önce silinmiş satırlarda NULL (o silmeler
   yalnız gönderenindi).
@@ -235,7 +237,8 @@ Gönderenin yazdığı liste, sunucu süzmeden saklar (T4); herkese aynı döner
 - Kimlikler gönderenin sırasıyladır. Kimlik bayt düzeni mesaj kimliğinin RFC sırası değildir: kullanıcı kimlikleri
   `uniqueidentifier`'dır ve T-SQL bir kimliği `CAST(SUBSTRING(mentions, 2 + 16 * i, 16) AS uniqueidentifier)` ile okur
   (`TOP`/`VALUES` ile 0–19 arası sayılar; tablo değişkeni gerekmez).
-- Düzenlemenin "değişiklik yok" denetimi (T2) aynı kodlayıcının ürettiği baytların eşitliğidir.
+- Düzenlemenin "değişiklik yok" denetimi (T2) protokolün kuralıdır: bayrak baytı ve uzunluk aynı, yeni listenin her kimliği
+  saklananda var (kimlikler yinelenmez, yani küme eşitliği). Sıra farkı değişiklik sayılmaz; saklanan sıra kalır.
 
 #### Reaksiyon özeti (`messages.reaction_summary`)
 
@@ -258,8 +261,10 @@ JSON dizisi; her öğe bir emojidir: `[emoji, sayı, kullanıcıKimliği…]`.
 - Dizgeler kaçışsız yazılır: emoji UTF-8 olarak olduğu gibi durur, yalnız JSON'un zorunlu kıldığı kaçışlar kullanılır (`\"`,
   `\\`, denetim karakterleri). 1.801 baytlık en kötü durum buna dayanır: ASCII dışını `\uXXXX` ile kaçıran bir kodlayıcı (ör.
   `System.Text.Json`'un varsayılanı) en uzun diziyi 90 bayta çıkarır ve 20 öğe sütunu aşar (`2628`). Özeti C#'ta kuran,
-  ASCII dışını kaçırmayan bir kodlayıcı kullanır; T-SQL'de `JSON_MODIFY` ve dizge birleştirme zaten kaçırmaz. Özeti yazan paket
-  (`m3-message-data`) en kötü durumu kendi yazma yolunda bir kez sabitler.
+  ASCII dışını kaçırmayan bir kodlayıcı kullanır; T-SQL'de `JSON_MODIFY` ve dizge birleştirme zaten kaçırmaz. Özeti yalnız
+  reaksiyon partisi yazar (`SqlChatMessageWriter`, T-SQL dizge birleştirmesi, emoji `STRING_ESCAPE`'ten geçer); en kötü durum
+  o yoldan bir kez sabitlendi: `MessageStateTests.The_worst_summary_fits_its_column_without_loss` (20 öğe, en uzun dizi, sayı
+  `int` sınırında, 20 kimlik: sütunda 2.000 baytın altında, kayıpsız geri okunur).
 - **Özet SQL Server'a yalnız `nvarchar` olarak ulaşır**: ya `nvarchar` girdiler üzerindeki T-SQL ifadeleriyle hesaplanır ya da
   `nvarchar` parametreyle (`SqlDbType.NVarChar`) yazılır; sunucu UTF-8'e kendisi çevirir. `VarChar`/`AnsiString` parametresiyle
   ve EF değişiklik izlemesiyle (sütun `IsUnicode(false)` eşlendiği için EF `AnsiString` gönderir) **yazılmaz**: SqlClient
@@ -458,16 +463,28 @@ COMMIT TRANSACTION;
   yarışı kaybeden ekleme 2601/2627 alır, geri alınır ve satırı yeniden okur. Bulunan satır başka bir konuşmadaysa sonuç
   `Conflict`'tir; aynı konuşmadaysa `Duplicate`: saklanan mesajın güncel hâli, `members_rev` ve gönderenin hâlâ üye olup
   olmadığı tek ifadeden döner.
-- Arşiv (`conversations.archived`) gönderim partisinde denetlenmez: M2'de arşivleme yoktur ve sözleşme (`IChatMessageWriter`)
-  onu saymaz.
+- Arşiv (M3, T6) `seq` ayıran `UPDATE`'in koşulundadır (`AND archived = 0`): arşivli konuşmada satır eşleşmez, kilit alınmaz,
+  `seq` harcanmaz; yalnız bu başarısız yolda kilitsiz bir sınıflandırma protokolün sırasını (üyelik, kök, herkese seslenme,
+  arşiv) kurar. Kök gönderimi gönderenin `mention_count`'unu imleci taşıyan aynı `UPDATE`'te 0 yapar.
+- **M3 biçimleri** (`docs/protocol.md` "Gönderim (M3)"). Parti metni isteğin biçimine göre seçilir (kök ya da yanıt, kullanıcı
+  anma, herkese seslenme): mention'sız kök gönderimi M2'nin ifadelerini koşar, ek ifade ve dal yoktur. Yanıt imleci taşımaz;
+  üye satırını okur, kökü kilit altında denetler (bu konuşmanın, kendisi yanıt olmayan, gönderenin görünürlüğündeki mesaj) ve
+  `thread_meta`'yı aynı transaction'da günceller. Anılan üyelerin sayaçları tek `UPDATE` ile artar (kimlikler `mentions`
+  baytlarından 0–19 `VALUES` listesiyle açılır). Herkese seslenmenin `seq`'i `seq` ayıran `UPDATE`'te yazılır; yetki o kilit
+  altında, önce rolle, yetmezse üye sayısıyla denetlenir (P9: sayı boşsa bir kez sayılır ve yazılır); başarısız denetim
+  transaction'ı geri alır.
 - Partide yeniden deneme yoktur; başarısız bir gönderimi istemci aynı `clientMsgId` ile yineler (`docs/protocol.md`).
 - `ClassifyAppendAsync` aynı tekrar, çakışma ve üyelik denetimini yazmadan ve kilit almadan yapar (konuşma başına bütçe
   tükendiğinde `NOT_FOUND`'u `RATE_LIMITED`'dan ayırmak için).
 
 **Kilit sırası** `conversations` → `conversation_members`'tır ve iki tabloya birden dokunan her yazar bunu izler:
-gönderim (yukarıda), silme ve üye yazımı (`UPDLOCK` ile konuşma satırını önce alır, her denetimi kilit verildikten sonra
-yeni bir ifadeyle yapar). Okundu yazımı (`SqlReadCursorWriter`) yalnız üye satırını kilitler; `last_seq`'i satır
-sürümünden okur, gönderimi beklemez.
+gönderim (yukarıda), düzenleme, reaksiyon, silme ve üye yazımı (`UPDLOCK` ile konuşma satırını önce alır, her denetimi kilit
+verildikten sonra yeni bir ifadeyle yapar; `rev` `UPDATE … SET @rev = last_rev = last_rev + 1` ile değişkene alınır, tablo
+değişkeni yoktur). Mesaj partileri `teams`'i kilitlemez; takım sahibinin rolü konuşma kilidinin altında kilitsiz okunur (P3).
+Okundu yazımı (`SqlReadCursorWriter`) yalnız üye satırını kilitler; `last_seq`'i satır sürümünden okur, gönderimi beklemez.
+Mention sayacının sıfırlanması (P2) aynı transaction'da, üye satırı tutulurken ikinci bir ifadedir ve yalnız sayaç sıfır
+değilken koşar: o ifade commit edilmiş `last_seq`'i okur ve imleç ona ulaştıysa sayacı sıfırlar; sayacı artıracak gönderim
+üye satırını bekler.
 
 **Ölçüm** (2026-11-29, bu paket; LocalDB, aynı makinede eşzamanlı başka paketler; küçük veritabanı, yani G/Ç değil
 kilit içindeki iş ölçülür; `ChatWriteBenchmark`, `YANKI_BENCH=1`). 200 üyeli tek konuşma; S1: tek yazar, 1.000 ısınma +
@@ -504,8 +521,10 @@ Her okuma tek ifadedir; RCSI altında satırlar, sayaçlar, üyelik ve görünü
 - **Kayıp denetimi özeti (M3, T12): `messages` üzerinde toplama yapmama kuralının tek istisnası.** Bir konuşmanın en çok
   1.000 `seq`'lik aralığı için mesaj kimliklerinin ve `rev`'lerinin özeti tek ifadede, kümelenmiş anahtarda aralık okumasıyla
   hesaplanır; üyelik ve görünürlük aynı ifadededir. Sınır istek başına aralıktır (tablo taranmaz); kullanıcı başına günlük
-  istek bütçesi `loss_audits`'tedir. Süresi, yazan paket (`m3-message-data`) tarafından ölçülüp buraya eklenir. Başka hiçbir
-  yol `messages` üzerinde sayım ya da toplama yapmaz.
+  istek bütçesi düğüm başına bellektedir (P19 (d)). Ölçüm (2026-12-01, `m3-message-data`; LocalDB, aynı makinede eşzamanlı
+  başka paketler, küçük veritabanı: G/Ç değil ifade ve eşleme ölçülür; `MessageReadBenchmark`, `YANKI_BENCH=1`): 1.000 `seq`'lik
+  aralık, 200 ısınma + 2.000 ölçülen istek, sıralı: p50 1,0 ms, p99 2,6 ms, en çok 16 ms (satırları okuyan ifade; özetin SHA-256'sı
+  çağıranda). Başka hiçbir yol `messages` üzerinde sayım ya da toplama yapmaz.
 
 ## Neden sıralı GUID (ve neden `Guid.NewGuid()` değil)
 
