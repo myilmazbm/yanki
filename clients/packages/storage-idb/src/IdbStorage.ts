@@ -235,6 +235,8 @@ async function upgradeV1ToV2(tx: Transaction): Promise<void> {
  */
 export class IdbStorage implements Storage {
   private readonly db: Dexie;
+  private readonly name: string;
+  private readonly factory: IDBFactory | undefined;
   private readonly kvTable: Table<KvRow, string>;
   private readonly conversations: Table<ConversationRow, string>;
   private readonly messages: Table<MessageRow, string>;
@@ -244,7 +246,10 @@ export class IdbStorage implements Storage {
   private readonly activity: Table<ActivityRow, string>;
 
   constructor(options: IdbStorageOptions = {}) {
-    this.db = new Dexie(options.name ?? 'yanki', {
+    this.name = options.name ?? 'yanki';
+    this.factory =
+      options.indexedDB ?? (typeof indexedDB === 'undefined' ? undefined : indexedDB);
+    this.db = new Dexie(this.name, {
       addons: [],
       autoOpen: false,
       // The adapter never uses liveQuery; the optimistic cache would only cost memory.
@@ -290,15 +295,26 @@ export class IdbStorage implements Storage {
     ];
   }
 
+  /**
+   * Refuses a database that a newer schema already upgraded (a rolled-back client): this code
+   * would read new-shape rows with the v2 converters and write v2-shape rows into the new schema.
+   * Dexie 4 opens such a database at its installed version without an error, and before that
+   * "patches" it (adds the tables and indexes this schema declares that it lacks), so the version
+   * is read first through `indexedDB.databases()` where the engine has it (every engine this
+   * adapter targets has); the check after the open stays as the backstop.
+   */
   async open(): Promise<void> {
     if (this.db.isOpen()) return;
+    const refuse = (): Error =>
+      new Error('storage open rejected: the local schema is newer than this client');
+    if (typeof this.factory?.databases === 'function') {
+      const installed = (await this.factory.databases()).find((d) => d.name === this.name);
+      if ((installed?.version ?? 0) > SCHEMA_VERSION * 10) throw refuse();
+    }
     await this.db.open();
-    // Dexie 4 opens a database that a newer schema already upgraded at the installed version,
-    // without an error. This code would then read new-shape rows with the v2 converters and
-    // write v2-shape rows into the new schema, so it refuses instead (a rolled-back client).
     if (this.db.backendDB().version > SCHEMA_VERSION * 10) {
       this.db.close();
-      throw new Error('storage open rejected: the local schema is newer than this client');
+      throw refuse();
     }
   }
 

@@ -2,13 +2,32 @@ import { fromJson } from '@bufbuild/protobuf';
 import type { JsonValue } from '@bufbuild/protobuf';
 import { timestampMs } from '@bufbuild/protobuf/wkt';
 import type { ChatMessage } from '@yanki/protocol/v1';
-import { ChatMessageSchema } from '@yanki/protocol/v1';
+import { ChatMessageSchema, MessageKind, MessageKindSchema } from '@yanki/protocol/v1';
 import type { ChatMessageRecord } from './types.js';
+
+/**
+ * `kind` of a message whose JSON named a `MessageKind` this client does not know (a newer
+ * server). JSON carries the enum's NAME, so the number is lost; this value is no `MessageKind`
+ * and not the text kind, so the message shows as "unsupported" ("Mesaj nesnesinin M3 alanları")
+ * and keeps its place. Over the WebSocket the unknown number itself is kept.
+ */
+export const UNKNOWN_MESSAGE_KIND = -1;
+
+const KNOWN_KIND_NAMES: ReadonlySet<string> = new Set(
+  MessageKindSchema.values.map((value) => value.name),
+);
 
 /**
  * The parsed form of a `yanki.v1.ChatMessage`, whether it came over the WebSocket or in an HTTP
  * page (the HTTP message object is the same proto3 JSON): the stored fields plus the root's
- * `thread` (see {@link ChatMessageRecord}). The M3 fields are mapped by `m3-client-model`.
+ * `thread` (see {@link ChatMessageRecord}).
+ *
+ * The M3 fields ("Mesaj nesnesinin M3 alanları") follow "absent = default": `parentId` only on a
+ * reply, `kind` only when not the text kind, `editedAt` only once edited, `mentions` only when it
+ * lists someone or everyone, `reactions` only when not empty, `deletedByModerator` only when
+ * `true`. `thread` is set exactly when the source carried a summary (`{}` on the wire is
+ * `{replyCount: 0, lastReplySeq: 0n}`); absent means "not carried", never "no replies". Every id
+ * is lowercased.
  */
 export function messageFromProto(message: ChatMessage): ChatMessageRecord {
   const stored: ChatMessageRecord = {
@@ -23,12 +42,49 @@ export function messageFromProto(message: ChatMessage): ChatMessageRecord {
     createdAt: message.createdAt === undefined ? 0 : timestampMs(message.createdAt),
   };
   if (message.deletedAt !== undefined) stored.deletedAt = timestampMs(message.deletedAt);
+  if (message.parentId !== '') stored.parentId = message.parentId.toLowerCase();
+  if (message.kind !== MessageKind.UNSPECIFIED) stored.kind = message.kind;
+  if (message.editedAt !== undefined) stored.editedAt = timestampMs(message.editedAt);
+  const mentions = message.mentions;
+  if (mentions !== undefined && (mentions.userIds.length > 0 || mentions.everyone)) {
+    stored.mentions = {
+      userIds: mentions.userIds.map((id) => id.toLowerCase()),
+      everyone: mentions.everyone,
+    };
+  }
+  if (message.reactions.length > 0) {
+    stored.reactions = message.reactions.map((group) => ({
+      emoji: group.emoji,
+      count: group.count,
+      userIds: group.userIds.map((id) => id.toLowerCase()),
+    }));
+  }
+  if (message.deletedByModerator) stored.deletedByModerator = true;
+  const thread = message.thread;
+  if (thread !== undefined) {
+    stored.thread = { replyCount: thread.replyCount, lastReplySeq: thread.lastReplySeq };
+    if (thread.lastReplyAt !== undefined)
+      stored.thread.lastReplyAt = timestampMs(thread.lastReplyAt);
+  }
   return stored;
 }
 
-/** Parse the proto3 JSON of a `ChatMessage`; unknown fields are ignored (forward compatibility). */
+/**
+ * Parse the proto3 JSON of a `ChatMessage`; unknown fields are ignored (forward compatibility). A
+ * `kind` name this client does not know becomes {@link UNKNOWN_MESSAGE_KIND}.
+ */
 export function messageFromJson(json: unknown): ChatMessageRecord {
-  return messageFromProto(
+  const record = messageFromProto(
     fromJson(ChatMessageSchema, json as JsonValue, { ignoreUnknownFields: true }),
   );
+  if (
+    typeof json === 'object' &&
+    json !== null &&
+    'kind' in json &&
+    typeof json.kind === 'string' &&
+    !KNOWN_KIND_NAMES.has(json.kind)
+  ) {
+    record.kind = UNKNOWN_MESSAGE_KIND;
+  }
+  return record;
 }

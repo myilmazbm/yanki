@@ -109,6 +109,8 @@ describe('IdbStorage transaction traps', () => {
     const storage = storageOn(indexedDB);
     await expect(storage.open()).rejects.toThrow(/newer than this client/);
     await expect(storage.listConversations()).rejects.toThrow();
+    // Refused before Dexie could "patch" the newer database with this schema's tables.
+    expect(await indexedDB.databases()).toEqual([{ name: NAME, version: 30 }]);
   });
 });
 

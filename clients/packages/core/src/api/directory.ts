@@ -1,6 +1,7 @@
-import { notImplementedAsync } from '../notImplemented.js';
-import { API_OWNER } from './client.js';
 import type { ApiOptions } from './client.js';
+import type { components } from './gen/openapi.js';
+import { createHttpCaller, withQuery } from './http.js';
+import { parseUser, requireArray } from './parse.js';
 import type { DirectoryUser } from './types.js';
 
 /**
@@ -24,10 +25,23 @@ export interface DirectoryApi {
   search(query: string, limit?: number): Promise<DirectoryUser[]>;
 }
 
-/** Creates a {@link DirectoryApi}. (Stub: every call rejects until `m3-client-model`.) */
-export function createDirectoryApi(_options: ApiOptions): DirectoryApi {
+/** Creates a {@link DirectoryApi}. */
+export function createDirectoryApi(options: ApiOptions): DirectoryApi {
+  const http = createHttpCaller(options);
   return {
-    resolve: () => notImplementedAsync('DirectoryApi.resolve', API_OWNER),
-    search: () => notImplementedAsync('DirectoryApi.search', API_OWNER),
+    resolve: (userIds) => {
+      const wire: components['schemas']['ResolveUsersRequest'] = { userIds: [...userIds] };
+      return http.object(
+        'POST',
+        '/api/v1/users/resolve',
+        [200],
+        (body) => requireArray(body, 'users').map(parseUser),
+        wire,
+      );
+    },
+    search: (query, limit) =>
+      http.object('GET', withQuery('/api/v1/users/search', { q: query, limit }), [200], (body) =>
+        requireArray(body, 'users').map(parseUser),
+      ),
   };
 }

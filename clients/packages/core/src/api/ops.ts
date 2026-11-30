@@ -1,6 +1,6 @@
-import { notImplementedAsync } from '../notImplemented.js';
-import { API_OWNER } from './client.js';
 import type { ApiOptions } from './client.js';
+import type { components } from './gen/openapi.js';
+import { createHttpCaller } from './http.js';
 import type { ClientErrorReport } from './types.js';
 
 /**
@@ -15,9 +15,22 @@ export interface OpsApi {
   reportClientError(report: ClientErrorReport): Promise<void>;
 }
 
-/** Creates an {@link OpsApi}. (Stub: every call rejects until `m3-client-model`.) */
-export function createOpsApi(_options: ApiOptions): OpsApi {
+/** Creates an {@link OpsApi}. */
+export function createOpsApi(options: ApiOptions): OpsApi {
+  const http = createHttpCaller(options);
   return {
-    reportClientError: () => notImplementedAsync('OpsApi.reportClientError', API_OWNER),
+    reportClientError: (report) => {
+      const wire: components['schemas']['ClientErrorRequest'] = {
+        kind: report.kind,
+        message: report.message,
+        occurredAt: new Date(report.occurredAt).toISOString(),
+        ...(report.platform === undefined ? {} : { platform: report.platform }),
+        ...(report.appVersion === undefined ? {} : { appVersion: report.appVersion }),
+        ...(report.stack === undefined ? {} : { stack: report.stack }),
+        ...(report.context === undefined ? {} : { context: report.context }),
+        ...(report.audit === undefined ? {} : { audit: { ...report.audit } }),
+      };
+      return http.none('POST', '/api/v1/client-errors', [204], wire);
+    },
   };
 }
