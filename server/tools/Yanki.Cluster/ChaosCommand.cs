@@ -677,14 +677,7 @@ internal static class ChaosCommand
                 stops.Add(new GeneratorStops(events, r.LagMaxMs));
             }
 
-            // WebSocket RATE_LIMITED is judged below from the events files, by interval (lead decision 3 of the second
-            // block of 2026-11-30). HTTP 429 carries no time in the events file (fills), so it cannot be placed in an
-            // interval and keeps making the run invalid wherever it happened.
-            if (r.HttpRateLimited > 0)
-            {
-                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {r.HttpRateLimited} HTTP 429 answers (not placed in time: invalid wherever they happen)"));
-            }
-
+            // RATE_LIMITED and HTTP 429 are judged below, after the events files placed them (RateLimitRule).
             if (r.FillTruncated > 0)
             {
                 invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {r.FillTruncated} truncated HTTP fills"));
@@ -837,24 +830,6 @@ internal static class ChaosCommand
                 failures.Add(string.Create(CultureInfo.InvariantCulture, $"{checks.SyncFailuresRehomed} recovery /sync failures of rehomed clients (nothing was killed)"));
             }
 
-            // Lead decision 3 of the second block of 2026-11-30: a WebSocket RATE_LIMITED inside a kill interval (any
-            // client) or a rehome interval (its moved clients) is counted per interval and not judged; outside every
-            // interval it keeps making the run invalid. One the events file cannot place (no pending send matched it)
-            // cannot be shown to be inside, so it is invalid too.
-            if (checks.RateLimitedOutside > 0)
-            {
-                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill intervals and the moved clients of the rehome intervals: {checks.RateLimitedOutside} sends answered RATE_LIMITED"));
-            }
-
-            foreach ((string role, GeneratorReport r) in generatorChecks)
-            {
-                long unplaced = r.WsRateLimited - checks.RateLimitedPlaced.GetValueOrDefault(role == "canaries" ? "canary" : role);
-                if (unplaced > 0)
-                {
-                    invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {unplaced} WebSocket RATE_LIMITED answers the events file does not place in time (invalid wherever they happen)"));
-                }
-            }
-
             if (checks.SyncFailuresOutside > 0)
             {
                 failures.Add(string.Create(CultureInfo.InvariantCulture, $"{checks.SyncFailuresOutside} recovery /sync failures of clients outside the affected sets"));
@@ -986,17 +961,19 @@ internal static class ChaosCommand
                         invalid.Add($"passengers: {passengerReport.Verdict}: " + string.Join("; ", passengerReport.Reasons.Take(3)));
                     }
 
-                    if (passengerReport.RateLimited > 0)
-                    {
-                        invalid.Add(string.Create(CultureInfo.InvariantCulture, $"passengers: {passengerReport.RateLimited} RATE_LIMITED answers"));
-                    }
-
                     if (records.Any(k => k.Counted) && !records.Where(k => k.Counted).Any(k => passengerReport.OnVictim.GetValueOrDefault(k.Number) > 0))
                     {
                         invalid.Add("passengers: no passenger on the victim at any counted kill");
                     }
                 }
             }
+
+            // Lead decision 4 of the fourth block of 2026-11-30: RATE_LIMITED outside the intervals, an HTTP 429 and any
+            // answer the tool cannot place in time fail the run; inside the intervals they are counted, not judged.
+            failures.AddRange(RateLimitRule.Judge(
+                checks.RateLimitedOutside,
+                [.. generatorChecks.Select(g => new RateLimitProcess(g.Role, g.Report.WsRateLimited, checks.RateLimitedPlaced.GetValueOrDefault(g.Role == "canaries" ? "canary" : g.Role), g.Report.HttpRateLimited))],
+                passengerReport?.RateLimited ?? 0));
 
             string verdict = invalid.Count > 0 ? "invalid" : failures.Count > 0 ? "failed" : "passed";
             using (FileStream file = File.Create(reportPath))

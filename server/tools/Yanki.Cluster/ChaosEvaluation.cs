@@ -575,8 +575,9 @@ internal sealed class IntervalChecks
     public long TimeoutsOutside { get; private set; }
 
     /// <summary>
-    /// Sends answered <c>RATE_LIMITED</c> outside every interval, placed like the other send failures: they keep making
-    /// the run invalid (lead decision 3 of the second block of 2026-11-30). The ones inside are counted per interval.
+    /// Sends answered <c>RATE_LIMITED</c> outside every interval, placed like the other send failures: they fail the run
+    /// (lead decision 4 of the fourth block of 2026-11-30, <see cref="RateLimitRule"/>). The ones inside are counted per
+    /// interval and not judged (decision 3 of the second block).
     /// </summary>
     public long RateLimitedOutside { get; private set; }
 
@@ -623,7 +624,8 @@ internal sealed class IntervalChecks
                 {
                     // RATE_LIMITED (kind 2) is placed with the same scope as the other failures: inside a kill interval
                     // for any client, inside a rehome interval for the clients it moved. Inside it is counted, not
-                    // judged; outside it makes the run invalid (lead decision 3 of the second block of 2026-11-30).
+                    // judged (lead decision 3 of the second block of 2026-11-30); outside it fails the run (decision 4 of
+                    // the fourth block).
                     Interval? interval = Of(intervals, file.Role, client.Ordinal, failure);
                     if (failure.Kind == 2)
                     {
