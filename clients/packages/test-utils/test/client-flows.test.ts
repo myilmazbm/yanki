@@ -102,5 +102,18 @@ describe('client flow harness', () => {
     const first = (frames[0]?.[step.messages.event] as Json | undefined)?.message as Json;
     // A root read from the store carries its thread summary ("Thread (T1)", P8).
     expect(first).toMatchObject({ seq: step.messages.fromSeq.toString(), thread: {} });
+    // A partial page message gets its identity from the seed, never its state.
+    const conversationId = seed.values.conversations.get(step.messages.conversation) ?? '';
+    const completed = seed.complete(conversationId, { seq: '1', body: 'x' });
+    expect(Object.keys(completed).sort()).toEqual([
+      'body',
+      'clientMsgId',
+      'conversationId',
+      'createdAt',
+      'id',
+      'senderId',
+      'seq',
+    ]);
+    expect(completed.id).toBe(seed.values.messages.get(`${step.messages.conversation}:1`));
   });
 });

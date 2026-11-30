@@ -77,7 +77,18 @@ export interface ClientFlowSeed {
   messageFrames(range: FlowMessagesExpectation): Json[];
   /** A seeded message as `user` reads it on a history page (`undefined` when not visible). */
   message(conversation: string, seq: number, user: string): Json | undefined;
+  /**
+   * Fill the identity fields a fixture's partial message leaves out (`id`, `conversationId`,
+   * `seq`, `senderId`, `clientMsgId`, `createdAt`) from the seeded message it names by `id` or
+   * `seq`, so the client can parse an HTTP page the fixture wrote as a subset. State fields
+   * (`rev`, `body`, `deletedAt`, every M3 field) are never filled: in a fixture an absent state
+   * field is its default (an unchanged message, an M2 node). A message that is not seeded comes
+   * back unchanged.
+   */
+  complete(conversationId: string, partial: Json): Json;
 }
+
+const IDENTITY_FIELDS = ['id', 'conversationId', 'seq', 'senderId', 'clientMsgId', 'createdAt'];
 
 /**
  * Seed the oracle with the flow and read back the ids. `seed` picks the id source; the same flow
@@ -137,6 +148,29 @@ export function seedClientFlow(
     values,
     oracle,
     message,
+    complete(conversationId, partial) {
+      const seedConversation = fixture.seed.conversations.find(
+        (c) => ids.conversations.get(c.name) === conversationId,
+      );
+      if (seedConversation === undefined) return partial;
+      const name = seedConversation.name;
+      let seq = typeof partial.seq === 'string' ? Number(partial.seq) : undefined;
+      if (seq === undefined && typeof partial.id === 'string') {
+        for (const [key, id] of ids.messages)
+          if (id === partial.id && key.startsWith(`${name}:`))
+            seq = Number(key.slice(name.length + 1));
+      }
+      if (seq === undefined) return partial;
+      for (const member of seedConversation.members) {
+        const full = message(name, seq, member.user);
+        if (full === undefined) continue;
+        if (typeof partial.id === 'string' && partial.id !== full.id) return partial;
+        const out: Json = { ...partial };
+        for (const field of IDENTITY_FIELDS) out[field] ??= full[field];
+        return out;
+      }
+      return partial;
+    },
     messageFrames(range) {
       const user = viewer();
       const frames: Json[] = [];
