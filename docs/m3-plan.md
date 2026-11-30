@@ -390,7 +390,10 @@ Loglar M2'nin kurallarına uyar (gövde, belirteç, kişisel veri, kullanıcı�
 **`m3-search-spike`** (paralel; iki adım)
 - **Amaç**: aramanın en büyük bilinmeyenini önce ölçmek: Lucene.NET .NET 10'da kullanılabilir mi ve hedefi tutar mı?
 - **İlk adım (kimse beklemez; birkaç saat)**: paketin durumu (4.8.0 ön sürüm hattı ve bağımlılıkları; `CLAUDE.md`'deki "en son
-  kararlı sürüm" komutu bu paket için 3.0.3 döndürür ve kullanılmaz; hedef çatılar, uyarısız derleme, lisans); gerçekçi sözcük
+  kararlı sürüm" komutu bu paket için 3.0.3 döndürür ve kullanılmaz; hedef çatılar, uyarısız derleme, lisans). 2026-11-30'da NuGet
+  dizininde görülen: `Lucene.Net` ve yan paketleri 4.8.0-beta00018 (hedefler net8.0 ve netstandard2.x; net10.0 hedefi yok),
+  `Lucene.Net.Analysis.Common`'ın 4.9.0 diye görünen sürümü ise bağımlılıksız, ayrı bir girdidir: bütün paketler aynı ön sürüme
+  sabitlenir, o girdi alınmaz. Ayrıca gerçekçi sözcük
   dağılımlı metin üreteci (isteğe bağlı kip ya da ayrı üreteç: `Yanki.Seed`'in varsayılan çıktısı M2 açıkken bayt bayt aynı kalır);
   onlarca milyon belgede şu sorunun yanıtı: yeniden eskiye ilk 50 sonuç, yaklaşık bin konuşmalık ve konuşma başına `seq` sınırlı
   bir yetki süzgeciyle, yaygın bir sözcük için hangi indeks düzeni ve sorgu biçimiyle erken durabiliyor? Ürünün üreteceği iki
