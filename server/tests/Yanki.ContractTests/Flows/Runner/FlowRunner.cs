@@ -43,6 +43,7 @@ internal sealed class FlowRunner
         try
         {
             runner._world = await host.PrepareAsync(fixture, cancellationToken);
+            runner._world.Seed = fixture.Seed;
             int index = 0;
             foreach (FlowStep step in fixture.Steps)
             {

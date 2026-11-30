@@ -24,7 +24,10 @@ internal sealed record FlowFixture(
     /// <summary>The single actor of a normalised v1 flow.</summary>
     public const string V1Actor = "client";
 
-    /// <summary>The feature level of a flow without <c>featureLevel</c> (an M2 flow, and every v1 flow).</summary>
+    /// <summary>The feature level of a flow without <c>featureLevel</c> (an M2 flow, and every v1 flow): it runs at every level.</summary>
+    public const int DefaultFeatureLevel = 0;
+
+    /// <summary>The feature level an M2 server announces; the highest level an M2 flow may need.</summary>
     public const int M2FeatureLevel = 2;
 
     /// <summary>Fixture knobs a runner maps onto its own options (M2, then "M3 ekleri").</summary>
@@ -45,10 +48,15 @@ internal sealed record FlowFixture(
         "userReactionPerSecond",
         "userCreateBurst",
         "userCreatePerMinute",
+        "userManageBurst",
+        "userManagePerMinute",
     };
 
-    /// <summary>The feature level the flow needs (docs/protocol.md "M3 ekleri", <c>featureLevel</c>); 2 when absent.</summary>
-    public int FeatureLevel { get; init; } = M2FeatureLevel;
+    /// <summary>The token-bucket burst knobs: whole numbers of operations.</summary>
+    public static bool IsBurstKey(string key) => key.EndsWith("Burst", StringComparison.Ordinal);
+
+    /// <summary>The feature level the flow needs (docs/protocol.md "M3 ekleri", <c>featureLevel</c>); 0 when absent.</summary>
+    public int FeatureLevel { get; init; } = DefaultFeatureLevel;
 
     /// <summary>False for a client-only flow (<c>serverReplay: false</c>): no server runner runs it.</summary>
     public bool ServerReplay { get; init; } = true;
@@ -136,7 +144,7 @@ internal sealed record FlowSeedMessages(string Sender, int Count)
     public bool Everyone { get; init; }
 
     /// <summary><c>createdAt</c> = seeding time minus this many seconds.</summary>
-    public double? AgeSeconds { get; init; }
+    public long? AgeSeconds { get; init; }
 }
 
 internal sealed record FlowSeedReaction(long Seq, string User, string Emoji);
@@ -184,7 +192,7 @@ internal static partial class FlowFixtureParser
         "revoke-session", "pause-replay", "pause-replay-after-bound", "resume-replay", "unavailable-next", "lose-next-live",
     };
 
-    private static readonly HashSet<string> ProducerKinds = new(StringComparer.Ordinal) { "user", "conv", "msg", "token", "ref", "team" };
+    private static readonly HashSet<string> ProducerKinds = new(StringComparer.Ordinal) { "user", "conv", "msg", "token", "ref", "team", "audit" };
 
     private static readonly HashSet<string> MatcherKinds = new(StringComparer.Ordinal) { "bind", "absent", "unordered" };
 
@@ -348,10 +356,10 @@ internal static partial class FlowFixtureParser
             Require(!steps[i].ClientOnly || steps[i].Actor == clientActor, $"{where}: steps[{i}]", $"a {steps[i].Dir} step must be the clientActor's");
         }
 
-        int featureLevel = FlowFixture.M2FeatureLevel;
+        int featureLevel = FlowFixture.DefaultFeatureLevel;
         if (root.TryGetProperty("featureLevel", out JsonElement level))
         {
-            Require(level.ValueKind == JsonValueKind.Number && level.TryGetInt32(out featureLevel) && featureLevel >= FlowFixture.M2FeatureLevel, where, "\"featureLevel\" must be an integer >= 2");
+            Require(level.ValueKind == JsonValueKind.Number && level.TryGetInt32(out featureLevel) && featureLevel >= 0, where, "\"featureLevel\" must be a non-negative integer");
         }
 
         bool serverReplay = true;
@@ -445,13 +453,12 @@ internal static partial class FlowFixtureParser
                             Parent = m.TryGetProperty("parent", out JsonElement parent) ? parent.GetInt64() : null,
                             Mentions = m.TryGetProperty("mentions", out JsonElement mentions) ? StringList(mentions, "mentions", at) : [],
                             Everyone = OptionalTrue(m, "everyone", at),
-                            AgeSeconds = m.TryGetProperty("ageSeconds", out JsonElement age) ? age.GetDouble() : null,
+                            AgeSeconds = m.TryGetProperty("ageSeconds", out JsonElement age) ? NonNegativeInteger(age, "ageSeconds", at) : null,
                         };
                         Require(members.Exists(x => x.User == batch.Sender), at, $"sender \"{batch.Sender}\" is not a member");
                         Require(batch.Count >= 1, at, "count must be >= 1");
                         Require(batch.Parent is null || (batch.Parent >= 1 && batch.Parent <= total && !replies.Contains(batch.Parent.Value)), at, $"\"parent\" {batch.Parent} is not an earlier seeded root");
                         Require(batch.Mentions.All(users.Contains), at, "\"mentions\" names an unknown user");
-                        Require(batch.AgeSeconds is null or >= 0, at, "\"ageSeconds\" must be >= 0");
                         if (batch.Parent is not null)
                         {
                             for (long seq = total + 1; seq <= total + batch.Count; seq++)
@@ -659,6 +666,13 @@ internal static partial class FlowFixtureParser
         return value.GetString();
     }
 
+    private static long NonNegativeInteger(JsonElement value, string property, string where)
+    {
+        long number = -1;
+        Require(value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out number) && number >= 0, where, $"\"{property}\" must be a non-negative integer");
+        return number;
+    }
+
     private static List<string> StringList(JsonElement element, string property, string where)
     {
         Require(element.ValueKind == JsonValueKind.Array, where, $"\"{property}\" must be an array");
@@ -684,6 +698,7 @@ internal static partial class FlowFixtureParser
         {
             Require(FlowFixture.LimitKeys.Contains(limit.Name), where, $"unknown limit \"{limit.Name}\"");
             Require(limit.Value.ValueKind == JsonValueKind.Number && limit.Value.GetDouble() > 0, where, $"limit \"{limit.Name}\" must be a positive number");
+            Require(!FlowFixture.IsBurstKey(limit.Name) || limit.Value.TryGetInt64(out _), where, $"limit \"{limit.Name}\" must be a positive integer");
             limits[limit.Name] = limit.Value.GetDouble();
         }
 
@@ -788,6 +803,9 @@ internal static partial class FlowFixtureParser
             fixture.Seed.Conversations.ToDictionary(c => c.Name, c => c.MessageCount, StringComparer.Ordinal);
 
         public HashSet<string> Teams { get; } = [.. fixture.Seed.Teams.Select(t => t.Name)];
+
+        public Dictionary<string, FlowSeedConversation> Seeded { get; } =
+            fixture.Seed.Conversations.ToDictionary(c => c.Name, StringComparer.Ordinal);
 
         public HashSet<string> Bound { get; } = new(StringComparer.Ordinal);
     }
@@ -934,16 +952,28 @@ internal static partial class FlowFixtureParser
                 case "msg":
                     bool seeded = context.Conversations.TryGetValue(first, out long count)
                         && parts.Length == 3
-                        && long.TryParse(parts[2], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long seq)
+                        && TryParseSeq(parts[2], out long seq)
                         && seq >= 1 && seq <= count;
                     Require(seeded, where, $"\"{match.Value}\" is not a seeded message");
                     break;
                 case "ref":
                     Require(context.Bound.Contains(argument), where, $"\"{match.Value}\" is used before its bind");
                     break;
+                case "audit":
+                    // A producer, but it stands for a value the server computes: written only where a frame is expected.
+                    Require(expectation, where, $"\"{match.Value}\" may only appear in an expectation");
+                    Require(parts.Length == 5, where, $"\"{match.Value}\" must be {{{{audit:<conv>:<user>:<fromSeq>:<toSeq>}}}}");
+                    Require(context.Seeded.TryGetValue(first, out FlowSeedConversation? audited), where, $"\"{match.Value}\" names an unknown conversation");
+                    Require(audited.Members.Any(m => m.User == parts[2]), where, $"\"{match.Value}\" names a user who is not a member of \"{first}\"");
+                    bool range = TryParseSeq(parts[3], out long fromSeq) && TryParseSeq(parts[4], out long toSeq) && fromSeq >= 1 && fromSeq <= toSeq;
+                    Require(range, where, $"\"{match.Value}\" needs integers 1 <= fromSeq <= toSeq");
+                    break;
             }
         }
     }
+
+    private static bool TryParseSeq(string text, out long seq) =>
+        long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out seq);
 
     private static string RequireString(JsonElement element, string property, string where)
     {

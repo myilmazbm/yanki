@@ -23,6 +23,9 @@ internal sealed class FlowWorld
 
     /// <summary>Teams by logical name (<c>{{team:x}}</c>).</summary>
     public Dictionary<string, Guid> Teams { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The seed these ids were made for; <c>{{audit:…}}</c> derives its value from it.</summary>
+    public FlowSeed Seed { get; set; } = FlowSeed.Empty;
 }
 
 /// <summary>
@@ -60,6 +63,7 @@ internal static class FlowLimits
     private static readonly HashSet<string> M3Keys = new(StringComparer.Ordinal)
     {
         "maxMentionsPerMessage", "maxReactionsPerMessage", "editWindowSeconds", "everyoneMaxMembers", "userReactionBurst", "userReactionPerSecond",
+        "userManageBurst", "userManagePerMinute",
     };
 
     /// <summary>

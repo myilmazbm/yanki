@@ -38,14 +38,17 @@ internal static partial class FlowMatcher
             {
                 "user" => world.Users[parts[1]].ToString("D"),
                 "conv" => world.Conversations[parts[1]].ToString("D"),
-                "msg" => world.Messages[(parts[1], long.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture))].ToString("D"),
+                "msg" => world.Messages[(parts[1], Seq(parts[2]))].ToString("D"),
                 "token" => world.Tokens[parts[1]],
                 "team" => world.Teams[parts[1]].ToString("D"),
+                "audit" => FlowAudit.Produce(world, parts[1], parts[2], Seq(parts[3]), Seq(parts[4])),
                 // A ref bound later in the same unordered step is compared when it is matched.
                 "ref" => bindings.TryGetValue(string.Join(':', parts.Skip(1)), out string? bound) ? bound : match.Value,
                 _ => match.Value,
             };
         });
+
+    private static long Seq(string text) => long.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>Whether <paramref name="actual"/> matches; on success the new bindings are added to <paramref name="bindings"/>.</summary>
     public static bool TryMatch(JsonElement expected, JsonElement actual, Dictionary<string, string> bindings, out string failure)

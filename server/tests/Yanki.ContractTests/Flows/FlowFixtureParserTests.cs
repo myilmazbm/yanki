@@ -64,8 +64,8 @@ public sealed class FlowFixtureParserTests
             .Where(f => f.Format == 2)
             .ToDictionary(f => f.Name, StringComparer.Ordinal);
 
-        // Root: featureLevel and serverReplay; M2 flows keep level 2 and server replay.
-        Assert.Equal(FlowFixture.M2FeatureLevel, flows["send_ack_fanout"].FeatureLevel);
+        // Root: featureLevel and serverReplay; an M2 flow writes no level (0) and keeps server replay.
+        Assert.Equal(FlowFixture.DefaultFeatureLevel, flows["send_ack_fanout"].FeatureLevel);
         Assert.True(flows["send_ack_fanout"].ServerReplay);
         Assert.Equal(3, flows["teams_lifecycle"].FeatureLevel);
         Assert.False(flows["m3_old_node_holds_ops"].ServerReplay);
@@ -122,6 +122,19 @@ public sealed class FlowFixtureParserTests
         { "actor action without actor", """{"steps":[{"dir":"server-action","action":"pause-replay"}]}""", "needs an \"actor\"" },
         { "unavailable without actor", """{"steps":[{"dir":"server-action","action":"unavailable-next"}]}""", "needs an \"actor\"" },
         { "bad feature level", """{"featureLevel":"3"}""", "\"featureLevel\" must be" },
+        { "negative feature level", """{"featureLevel":-1}""", "\"featureLevel\" must be a non-negative integer" },
+        { "fractional feature level", """{"featureLevel":2.5}""", "\"featureLevel\" must be a non-negative integer" },
+        { "fractional age", """{"seed":{"users":["alice"],"conversations":[{"name":"c1","type":"group","owner":"alice","members":["alice"],"messages":[{"sender":"alice","count":1,"ageSeconds":1.5}]}]}}""", "\"ageSeconds\" must be a non-negative integer" },
+        { "negative age", """{"seed":{"users":["alice"],"conversations":[{"name":"c1","type":"group","owner":"alice","members":["alice"],"messages":[{"sender":"alice","count":1,"ageSeconds":-1}]}]}}""", "\"ageSeconds\" must be a non-negative integer" },
+        { "client-action without body", """{"clientActor":"alice","steps":[{"actor":"alice","dir":"client-action","json":{}}]}""", "one member" },
+        { "client-action with two bodies", """{"clientActor":"alice","steps":[{"actor":"alice","dir":"client-action","json":{"ping":{},"bye":{}}}]}""", "one member" },
+        { "fractional burst", """{"limits":{"userManageBurst":1.5},"steps":[{"actor":"alice","dir":"barrier"}]}""", "must be a positive integer" },
+        { "audit sent", """{"steps":[{"actor":"alice","dir":"c2s","json":{"x":"{{audit:c1:alice:1:2}}"}}]}""", "only appear in an expectation" },
+        { "audit of unknown conversation", """{"steps":[{"actor":"alice","dir":"s2c","json":{"x":"{{audit:zz:alice:1:2}}"}}]}""", "unknown conversation" },
+        { "audit of non-member", """{"seed":{"users":["alice","bob","carol"],"conversations":[{"name":"c1","type":"group","owner":"alice","members":["alice","bob"],"messages":[{"sender":"alice","count":2}]}]},"steps":[{"actor":"alice","dir":"s2c","json":{"x":"{{audit:c1:carol:1:2}}"}}]}""", "not a member" },
+        { "audit from seq 0", """{"steps":[{"actor":"alice","dir":"s2c","json":{"x":"{{audit:c1:alice:0:2}}"}}]}""", "1 <= fromSeq <= toSeq" },
+        { "audit from after to", """{"steps":[{"actor":"alice","dir":"s2c","json":{"x":"{{audit:c1:alice:3:2}}"}}]}""", "1 <= fromSeq <= toSeq" },
+        { "audit without range", """{"steps":[{"actor":"alice","dir":"s2c","json":{"x":"{{audit:c1:alice:1}}"}}]}""", "must be {{audit:" },
         { "team without owner", """{"seed":{"users":["alice","bob"],"teams":[{"name":"t","members":["alice","bob"]}],"conversations":[{"name":"g","type":"channel","team":"t","general":true,"members":["alice","bob"]}]}}""", "at least one owner" },
         { "team without general", """{"seed":{"users":["alice","bob"],"teams":[{"name":"t","members":[{"user":"alice","role":"owner"}]}],"conversations":[]}}""", "exactly one General" },
         { "general members differ", """{"seed":{"users":["alice","bob"],"teams":[{"name":"t","members":[{"user":"alice","role":"owner"},"bob"]}],"conversations":[{"name":"g","type":"channel","team":"t","general":true,"members":["alice"]}]}}""", "the team's members" },
@@ -139,6 +152,40 @@ public sealed class FlowFixtureParserTests
         { "view with seq and clientMsgId", """{"clientActor":"alice","steps":[{"actor":"alice","dir":"client-expect","view":{"conversation":"c1","seq":1,"clientMsgId":"x","expect":{}}}]}""", "not both" },
         { "view of unknown conversation", """{"clientActor":"alice","steps":[{"actor":"alice","dir":"client-expect","view":{"conversation":"zz","expect":{}}}]}""", "unknown conversation" },
     };
+
+    public static TheoryData<string, string> GoodFlows => new()
+    {
+        { "no feature level", """{}""" },
+        { "feature level 0", """{"featureLevel":0}""" },
+        { "age 0", """{"seed":{"users":["alice"],"conversations":[{"name":"c1","type":"group","owner":"alice","members":["alice"],"messages":[{"sender":"alice","count":1,"ageSeconds":0}]}]}}""" },
+        { "client-action with one body", """{"clientActor":"alice","steps":[{"actor":"alice","dir":"client-action","json":{"ping":{}}}]}""" },
+        { "management bucket", """{"limits":{"userManageBurst":2,"userManagePerMinute":0.5,"userReactionPerSecond":0.001},"steps":[{"actor":"alice","dir":"barrier"}]}""" },
+        { "audit expected", """{"steps":[{"actor":"alice","dir":"s2c","json":{"x":"{{audit:c1:bob:1:2}}"}},{"actor":"alice","dir":"http","request":{"method":"GET","path":"/x"},"response":{"status":200,"json":{"digest":"{{audit:c1:alice:2:9}}"}}}]}""" },
+    };
+
+    [Theory]
+    [MemberData(nameof(GoodFlows))]
+    public void AcceptsTheM3Additions(string label, string overlay)
+    {
+        using JsonDocument document = JsonDocument.Parse(Compose(overlay));
+
+        FlowFixture flow = FlowFixtureParser.ParseV2($"{label}.json", document.RootElement);
+
+        Assert.Equal(document.RootElement.TryGetProperty("featureLevel", out JsonElement level) ? level.GetInt32() : 0, flow.FeatureLevel);
+    }
+
+    [Fact]
+    public void RateKnobsAreRealAndTheManagementBucketWaitsForM3Integration()
+    {
+        using JsonDocument document = JsonDocument.Parse(Compose("""{"limits":{"userManageBurst":3,"userManagePerMinute":0.5},"steps":[{"actor":"alice","dir":"barrier"}]}"""));
+
+        FlowFixture flow = FlowFixtureParser.ParseV2("manage.json", document.RootElement);
+
+        Assert.Equal(0.5, flow.Limits["userManagePerMinute"]);
+        Assert.Equal(3, flow.Limits["userManageBurst"]);
+        Assert.Contains("userManage", Runner.FlowLimits.Unsupported(flow.Limits), StringComparison.Ordinal);
+        Assert.Null(Runner.FlowLimits.Unsupported(new Dictionary<string, double>(StringComparer.Ordinal) { ["userSendPerSecond"] = 0.5 }));
+    }
 
     [Theory]
     [MemberData(nameof(BadFlows))]
