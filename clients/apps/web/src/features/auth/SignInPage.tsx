@@ -31,10 +31,11 @@ export interface SignInPageProps {
 }
 
 const oidcErrorText = {
-  failed: 'oidcFailed',
-  unavailable: 'oidcUnavailable',
   expired: 'oidcExpired',
-} as const satisfies Record<OidcReturnError, string>;
+  provider: 'oidcProvider',
+  unavailable: 'oidcUnavailable',
+  failed: 'oidcFailed',
+} as const satisfies Record<Exclude<OidcReturnError, 'account'>, string>;
 
 /** A server-side failure of the last attempt; `attempt` remounts the alert so it is read again. */
 interface AttemptError {
@@ -227,7 +228,11 @@ export function SignInPage({ redirect, signOutUnconfirmed = false, oidcError }: 
         )}
 
         {oidcFailure === null || error !== null ? null : (
-          <Banner tone="danger">{t(oidcErrorText[oidcFailure])}</Banner>
+          <Banner tone="danger">
+            {oidcFailure === 'account'
+              ? t('oidcAccount', { product: brand.name })
+              : t(oidcErrorText[oidcFailure])}
+          </Banner>
         )}
 
         {signOutNotice === 'unconfirmed' || signOutNotice === 'retrying' ? (

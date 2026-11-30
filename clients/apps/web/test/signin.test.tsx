@@ -1,6 +1,7 @@
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createTranslator } from '@yanki/i18n';
+import { brand } from '@yanki/tokens';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { authMessages } from '../src/features/auth/messages.ts';
 import { safeReturnPath } from '../src/features/auth/oidc.ts';
@@ -166,7 +167,8 @@ describe('sign-in', () => {
 
   it('shows a fixed text for a failed OIDC return, never the URL, and drops the code from it', async () => {
     for (const [code, text] of [
-      ['provider_unavailable', auth('oidcUnavailable')],
+      ['oidc_account', auth('oidcAccount', { product: brand.name })],
+      ['oidc_unavailable', auth('oidcUnavailable')],
       ['<b>Provider says no</b>', auth('oidcFailed')],
     ] as const) {
       resetSession();

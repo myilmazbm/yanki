@@ -25,9 +25,12 @@ export default defineCatalog({
   network: 'Sunucuya ulaşılamadı. Bağlantınızı denetleyip yeniden deneyin.',
   unexpected: 'Beklenmeyen bir yanıt alındı. Yeniden deneyin.',
   windowsRefused: 'Windows hesabıyla giriş yapılamadı. Başka bir yöntem deneyin.',
-  oidcFailed: 'Kurum hesabıyla giriş yapılamadı. Yeniden deneyin ya da başka bir yöntem seçin.',
-  oidcUnavailable: 'Kurum hesabıyla giriş şu anda yapılamıyor. Biraz sonra yeniden deneyin.',
-  oidcExpired: 'Giriş çok uzun sürdüğü için tamamlanamadı. Yeniden deneyin.',
+  oidcFailed: 'Kurum hesabıyla giriş yapılamadı. Sorun sürerse yöneticinize başvurun.',
+  oidcUnavailable:
+    'Kurum hesabıyla giriş şu anda yapılamıyor. Biraz sonra yeniden deneyin ya da başka bir yöntem seçin.',
+  oidcExpired: 'Giriş denemesinin geçerliliği kalmadı. Girişi yeniden başlatın.',
+  oidcProvider: 'Giriş, kimlik sağlayıcısında tamamlanmadı. Yeniden deneyin.',
+  oidcAccount: 'Hesabınızla {product} kullanılamıyor. Yöneticinize başvurun.',
   sessionRevoked: 'Oturumunuz kapatıldı. Devam etmek için yeniden giriş yapın.',
   sessionExpired: 'Oturumunuzun süresi doldu. Devam etmek için yeniden giriş yapın.',
   signOutUnconfirmed:

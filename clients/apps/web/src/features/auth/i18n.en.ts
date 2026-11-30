@@ -30,10 +30,12 @@ export default {
   unexpected: 'An unexpected answer arrived. Try again.',
   windowsRefused: 'Signing in with your Windows account did not work. Try another method.',
   oidcFailed:
-    'Signing in with your organisation account did not work. Try again or choose another method.',
+    'Signing in with your organisation account did not work. If it keeps happening, contact your administrator.',
   oidcUnavailable:
-    'Signing in with your organisation account is not possible right now. Try again in a while.',
-  oidcExpired: 'The sign-in took too long to complete. Try again.',
+    'Signing in with your organisation account is not possible right now. Try again in a while or choose another method.',
+  oidcExpired: 'This sign-in attempt is no longer valid. Start the sign-in again.',
+  oidcProvider: 'The sign-in was not completed at the identity provider. Try again.',
+  oidcAccount: 'Your account cannot use {product}. Contact your administrator.',
   sessionRevoked: 'Your session was ended. Sign in again to continue.',
   sessionExpired: 'Your session has expired. Sign in again to continue.',
   signOutUnconfirmed:
