@@ -61,17 +61,21 @@ public sealed class ChatOptions
     /// <summary>
     /// New conversations (a new DM or a new group, answered <c>201</c>; M3: also a new team or channel) a user may
     /// create per minute (token bucket). K9. M3 (P15 c): a real number like every rate option; the burst is
-    /// <see cref="ConversationCreateBurst"/> (M2: burst equal to the rate, which the defaults keep).
+    /// <see cref="ConversationCreateBurst"/>, equal to the rate unless set (M2's rule).
     /// </summary>
     [Range(0.01, 10_000d)]
     public double ConversationCreatesPerMinute { get; set; } = 10;
 
     /// <summary>
-    /// M3: burst of the conversation creation bucket (fixture knob <c>userCreateBurst</c>). The default, 10, is M2's
-    /// burst (equal to the default rate).
+    /// M3: burst of the conversation creation bucket (fixture knob <c>userCreateBurst</c>). Unset (the default), the
+    /// burst equals <see cref="ConversationCreatesPerMinute"/>, M2's rule; see <see cref="EffectiveConversationCreateBurst"/>.
     /// </summary>
     [Range(1, 10_000)]
-    public int ConversationCreateBurst { get; set; } = 10;
+    public int? ConversationCreateBurst { get; set; }
+
+    /// <summary>The creation bucket's burst: <see cref="ConversationCreateBurst"/>, or the rate rounded up (at least 1) when unset.</summary>
+    public double EffectiveConversationCreateBurst =>
+        ConversationCreateBurst ?? Math.Max(1d, Math.Ceiling(ConversationCreatesPerMinute));
 
     /// <summary>
     /// Member-add requests (<c>POST …/members</c>) a user may make per minute (token bucket, burst equal

@@ -14,7 +14,7 @@ namespace Yanki.UnitTests.Contracts;
 /// The HTTP message object is the proto3 JSON of <c>yanki.v1.ChatMessage</c> (docs/protocol.md "HTTP API"): a field added
 /// to the proto or to <see cref="ChatMessageDto"/> alone fails here (m3-contracts-seams). The nested M3 objects and the
 /// kind's enum names are held to the proto the same way. Also the two pure contract helpers that have one home in Core:
-/// the loss-audit digest against the shared vectors, and the name folding against the protocol's examples.
+/// the loss-audit digest against the shared vectors, the name folding against the protocol's examples, and the emoji set.
 /// </summary>
 public sealed class ChatMessageParityTests
 {
@@ -67,6 +67,17 @@ public sealed class ChatMessageParityTests
         }
 
         Assert.Equal(LossAuditDigest.Empty, LossAuditDigest.Compute([]));
+    }
+
+    [Fact]
+    public void The_emoji_set_holds_fully_qualified_sequences_only()
+    {
+        Assert.Equal(3773, EmojiSet.Count);
+        Assert.True(EmojiSet.Contains("👍"));
+        Assert.True(EmojiSet.Contains("❤️"));
+        Assert.False(EmojiSet.Contains("❤"));
+        Assert.False(EmojiSet.Contains("#"));
+        Assert.False(EmojiSet.Contains(string.Empty));
     }
 
     [Theory]

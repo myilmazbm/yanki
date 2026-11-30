@@ -302,7 +302,7 @@ Bütün kovalar düğüm başınadır. Aralık dışı değer açılışı durdu
 | `Yanki:Chat:ReactionDetailRequestsPerMinute`, `ReactionDetailBurst` | double, int | `60`, `20` | 0,1–100.000; 1–100.000 | m3-chat | Reaksiyon ayrıntısı kovası |
 | `Yanki:Chat:LossAuditRequestsPerDay` | int | `2000` | 1–1.000.000 | m3-chat | Kayıp denetimi özeti kovası (kullanıcı başına, günde) |
 | `Yanki:Chat:ConversationCreatesPerMinute` | double (M2'de int) | `10` | 0,01–10.000 | m2/m3-chat, m3-teams | M2'nin oluşturma kovası; M3'te takım ve kanal oluşturma da buradan düşer |
-| `Yanki:Chat:ConversationCreateBurst` | int | `10` | 1–10.000 | m2/m3-chat, m3-teams | Oluşturma kovasının anlık değeri (M2'de hızla eşitti; varsayılan aynı davranıştır) |
+| `Yanki:Chat:ConversationCreateBurst` | int? | yok (= hız, M2 kuralı) | 1–10.000 | m2/m3-chat, m3-teams | Oluşturma kovasının anlık değeri; yazılmazsa hızın yukarı yuvarlanmışıdır (M2'deki gibi) |
 | `Yanki:Realtime:UserReactionPerSecond`, `UserReactionBurst` | double, int | `5`, `20` | 0,001–10.000; 1–100.000 | m3-hub | Kullanıcı başına reaksiyon bütçesi (gönderim bütçesinden ayrı); `reactionsPerSecond`, `reactionBurst` |
 | `Yanki:Realtime:TeamUpdatedWindowMs` | int | `2000` | 0–60.000 | m3-hub | `TeamUpdated`'in takım başına birleştirme penceresi (P5); 0 kapatır (akış koşucuları) |
 | `Yanki:Teams:CreateRestrictedToAdmins` | bool | `false` | – | m3-teams | Takımı yalnız kurum yöneticisi oluşturur (K4 (a)) |
