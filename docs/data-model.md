@@ -19,6 +19,7 @@ Hedef: **SQL Server 2025** (üretimde Always On AG, geliştirmede `(localdb)\MSS
 | Metin | `nvarchar(n)`; mesaj gövdesi `nvarchar(4000)`, `metadata` `nvarchar(max)` | Kurumsal ortamda Türkçe/Unicode zorunlu; gövde sınırı K10 |
 | Enum | `tinyint`, açık sayısal değerlerle | Sıcak satırlarda alan başına 3 bayt tasarruf; değer haritaları aşağıda |
 | İzolasyon | `READ_COMMITTED_SNAPSHOT ON` | Okuyucu asla yazıcının arkasında beklemez; hiçbir okuma yolunda `NOLOCK` yok |
+| İstatistikler | `AUTO_UPDATE_STATISTICS_ASYNC ON`, `ASYNC_STATS_UPDATE_WAIT_AT_LOW_PRIORITY = ON` (göç `M2AsyncStatistics`) | Eşiği aşmış bir istatistiği ilk derlenen ifade beklemeden eski istatistikle çalışır, güncelleme arka planda koşar; aşağıda "İstatistikler" |
 | Sayfalama | Yalnız keyset (`seq < @before`) | `OFFSET` ve `COUNT(*)` yasak |
 | Okuma izleme | `NoTracking` (varsayılan) | Değişiklik izleyicisi üzerinden yazan yol yok |
 | Guid PK | Kümelenmiş + `SequentialGuidValueGenerator` | SQL Server sıralaması için üretilir (aşağıda) |
@@ -595,6 +596,27 @@ YANKI_DB='Server=(localdb)\MSSQLLocalDB;Database=yanki_scratch;Trusted_Connectio
 > DATA_COMPRESSION = PAGE` ifadesini o göçün sonunda **tekrar** çalıştırın; aksi halde sıkıştırma
 > sessizce kaybolur. `MigrationTests.Messages_is_page_compressed_and_clustered_on_conversation_and_seq`
 > bunu yakalar.
+
+### İstatistikler (`M2AsyncStatistics`, m2-stab)
+
+SQL Server'ın varsayılanında bir istatistik eşzamanlı güncellenir: değişiklik sayısı eşiği aştıktan sonra o istatistiğe ihtiyaç
+duyan ilk derleme (ya da yeniden derleme) tabloyu örnekleyerek tarar ve istatistiği bekleyen her ifade onu bekler. Eşik büyük
+tablolarda `sqrt(1000 × satır)` değişikliktir; `messages`'ta her gönderim bir eklemedir, yani 50M satırda ~224 bin eklemede, 700
+gönderim/sn'de ~5 dk'da bir aşılır. Ölçülen bekleme `messages`'ın beş istatistiğinin sırayla güncellenmesiydi (her biri 0,2–0,6
+sn, toplam 1,4–2,1 sn): gönderimler 0,6 sn'ye kadar bekledi ve o anda derlenen bir sıralayıcı boşluk doldurması
+(`IDeliveryReader.ReadForwardAsync`) konuşmasının teslimini güncellemenin sonuna kadar tuttu (`docs/m2-measurements.md`
+"Madde 4'ten önce"). Göç iki ayar yapar, ikisi de işlem dışında (`suppressTransaction`):
+
+- `ALTER DATABASE CURRENT SET AUTO_UPDATE_STATISTICS_ASYNC ON;` ifade elindeki istatistikle derlenir, güncelleme arka plan işi olur.
+  Bedeli: güncelleme bitene kadar (saniyeler) planlar eski istatistikle yapılır; Yankı'nın sıcak ifadeleri anahtar üzerinde arama
+  yaptığı için plan seçimi istatistiğin tazeliğine duyarlı değildir.
+- `ALTER DATABASE SCOPED CONFIGURATION SET ASYNC_STATS_UPDATE_WAIT_AT_LOW_PRIORITY = ON;` (SQL Server 2022 ve sonrası; eski bir
+  sunucuda atlanır): arka plan işi yeni istatistiği yerine koyarken aldığı şema kilidini düşük öncelikte bekler, o arada derlenen
+  ifadeleri bloklamaz.
+
+`yanki doctor`'un `sql` denetimi seçenek kapalıysa uyarı verir (`autoUpdateStatisticsAsync`). Eşik ve bekleme süresi düğümün
+çekirdek sayısına bağlı değildir: eşik satır sayısından, güncellemenin süresi SQL'in tabloyu örnekleme maliyetinden gelir (satır
+arttıkça örnek büyür).
 
 ### `M1Identity` göçünde elle eklenen adım
 
