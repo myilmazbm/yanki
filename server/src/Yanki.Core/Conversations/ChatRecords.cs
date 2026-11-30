@@ -30,7 +30,9 @@ namespace Yanki.Core.Conversations;
 /// <param name="Thread">
 /// M3 (T1, P8): the thread summary of a root. Null means "not carried" (a reply, or a live frame that does not carry
 /// it), never "no replies": every root read from SQL carries a summary, <see cref="ThreadSummaryRecord.Empty"/> when it
-/// has no reply.
+/// has no reply. Open for the lead (seams review S1): that sentence makes M2 data answer <c>"thread":{}</c> on history,
+/// changes and replay, which the "M2 bytes unchanged" rule forbids; whether it applies from the first wave-1 merge or
+/// only once the node announces M3 is not decided yet. Do not settle it in an implementation.
 /// </param>
 /// <param name="DeletedByModerator">M3 (K5): deleted by someone other than the sender.</param>
 /// <remarks>

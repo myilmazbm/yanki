@@ -12,12 +12,17 @@ using Yanki.IntegrationTests.Identity.Admin;
 namespace Yanki.IntegrationTests.Contracts;
 
 /// <summary>
-/// What M2 serves does not change by a byte (m3-contracts-seams): for M2 data, <c>/sync</c>, the history page and the
-/// change page answer exactly the bytes M2 answered. The M3 fields of the records and DTOs are absent at their
-/// defaults. The expected texts were taken from the M2 build (commit 8990a4b) running this same test, which compiles
-/// against both builds because it uses only M2 members. The WebSocket frames' bytes are pinned the same way by
-/// <c>Yanki.UnitTests.Contracts.ChatFramesTests</c>.
+/// A mapping test (m3-contracts-seams): records built the M2 way (every M3 field at its default) map to exactly the
+/// bytes M2 answered on <c>/sync</c>, the history page and the change page. The expected texts were taken from the M2
+/// build (commit 8990a4b) running this same test, which compiles against both builds because it uses only M2 members.
+/// The WebSocket frames' bytes are pinned the same way by <c>Yanki.UnitTests.Contracts.ChatFramesTests</c>.
 /// </summary>
+/// <remarks>
+/// It replaces <see cref="IConversationReader"/> with a fake, so it says nothing about what the SQL reader returns for
+/// M2 data: once m3-message-data fills <c>thread</c> and <c>myReactions</c> these bytes can change while this test stays
+/// green. Whether they may (seams review S1) is the lead's decision; a check of the real SQL reader over seeded M2 data
+/// belongs to m3-integration.
+/// </remarks>
 public sealed class M2AnswerBytesTests(YankiApplicationFactory factory) : IClassFixture<YankiApplicationFactory>
 {
     private static readonly Guid Caller = Guid.Parse("0190f0a1-0000-7000-8000-00000000000a");

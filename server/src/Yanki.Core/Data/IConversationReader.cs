@@ -66,6 +66,10 @@ public interface IConversationReader
     /// stable order, after the opaque <paramref name="after"/> position (null for the first page). Null when the
     /// conversation does not exist, the caller is not a member, or the message is missing or outside the caller's
     /// visibility; an empty page for a deleted message. Implemented by m3-message-data.
+    /// Open for the lead (seams review S3, also <see cref="ReadThreadAsync"/> and <see cref="ReadAuditRangeAsync"/>): these
+    /// combined reads take parsed input, so the protocol's order (404 before 400 and the bucket) needs an extra
+    /// <see cref="IsMemberAsync"/> or a new visibility check; whether the protocol order changes (format, 404, bucket,
+    /// read) or this interface gains a check is not decided.
     /// </summary>
     Task<ReactionUsersPage?> ReadReactionUsersAsync(
         Guid conversationId,
@@ -170,7 +174,9 @@ public readonly record struct HistoryQuery(HistoryDirection Direction, long Curs
 /// <param name="MyReactions">
 /// M3 (T3, docs/protocol.md "<c>myReactions</c> zarfı"): for every message of the page whose reaction summary has an
 /// incomplete entry, the caller's complete emoji set on it (empty when none), in the page's snapshot; no key for a
-/// message whose summary is complete. Null = not read (an M2 reader): the envelope then writes nothing.
+/// message whose summary is complete. Null = not read (an M2 reader): the envelope then writes nothing. Open for the
+/// lead (seams review S1): the protocol has M3 pages always carry <c>myReactions</c> (<c>{}</c> when empty), which changes
+/// M2's bytes; whether that holds from the first wave-1 merge or only once the node announces M3 is not decided yet.
 /// </param>
 public sealed record HistoryPage(
     IReadOnlyList<ChatMessageRecord> Messages,
