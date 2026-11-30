@@ -1,0 +1,5 @@
+{
+  // The browser-only entry (`@yanki/i18n/web`): DOM types, no Node.
+  "extends": "@yanki/config/tsconfig/base.json",
+  "include": ["./**/*.ts"]
+}
