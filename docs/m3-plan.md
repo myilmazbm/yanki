@@ -609,7 +609,21 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   geçtiği için kabul edilir; seçenekler her sayfada yeniden hesaplanır. (z) Arama imleci `q`, `from`, `after` ve `before`'a
   bağlıdır, `in`'e bağlı değildir; protokolün cümlesi buna göre daraltılır. (aa) Sorgu süresi ölçüsüne `failed` sonucu eklenir
   (Core'a ek); biçimi uyuşmayan indeks yeniden kurulur. (w)–(aa) ve süzgeç biçimini seçen sabitler, arama ölçümünün ikinci adımı
-  bitince tek pakette yapılır (`m3-search-followups`).
+  aşağıdaki pakette yapılır.
+  *`m3-search-node`* (bitti; `main`'e `m3-search-join` ile girer): (ab) Arama rolü olan bir düğüm artık kayıtlı bir indeks motoru
+  bulur ve varsayılan indeks klasörü ProgramData altındadır: hiçbir test sunucusu ve hiçbir araç kendi geçici klasörü dışında
+  indeks kurmaz; aramayla ilgisi olmayan test arama beslemesi çalıştırmaz. Bu sağlanmadan düğüm paketi `main`'e girmez.
+  `/readyz`'nin üretimdeki anlamı değişmez: istemciye hizmet veren düğümde indeks hazır değilken Degraded (200) doğrudur.
+  (ac) Yeniden kurma taraması bu dalgada hız sınırsız kalır; `m3-measure`'ın yeniden kurma sırasındaki yük koşusu, saniyede
+  satır sınırı seçeneği gerekip gerekmediğine karar verir. (ad) Arama düğümlerinde düğüm kimliği sabitlenmez (hayalet durum
+  satırı başka yoldan giderildi). (ae) Değişiklik okumasında imleç ilk eksik kimliği geçmez, ötesindeki satırlar uygulanabilir
+  (`docs/data-model.md`'nin sözü; Core'daki açıklama buna göre düzeltilir). (af) Başlangıçta, kuşak değişiminde ve yeniden
+  kurmanın yakalama adımında son 15 dakikanın mesajları yeniden uygulanır (geç onaylanan satırı yakalamak için; düğüm o sırada
+  hazır değildir). Bilinen sınır: 10 sn'den geç onaylanan ve sonrasında mesaj almayan sessiz bir konuşmadaki mesaj bir sonraki
+  mesajla ya da yeniden kurmayla bulunur.
+  *`m3-search-join`* (dalga 1'e eklenen paket): indeks, düğüm ve sorgu paketlerini ilk kez birlikte çalıştırır: uçtan uca testler
+  (erişim, düzenleme ve silme gecikmesi, sorgular sürerken kuşak değişimi, biçim uyuşmazlığında yeniden kurma, hazır olmayan
+  düğümde 503), (ab), (w)–(aa) ve (ae). Süzgeç biçimini seçen sabitler arama ölçümünün ikinci adımı bitince yeniden ele alınır.
 
 ## 4. İş paketleri
 
