@@ -50,10 +50,11 @@ public static class SearchEndpoints
     /// <summary>
     /// Query: <c>q</c>, <c>from</c> (repeatable, at most 20), <c>in</c>, <c>after</c>, <c>before</c> (RFC 3339 with
     /// <c>Z</c> or an offset), <c>limit</c> (1–50, default 20), <c>cursor</c>. Order of answers: docs/protocol.md
-    /// "Arama (M3)": format (400), lengths and counts (422), the search bucket (429), the authorization read (404 for
-    /// <c>in</c> without membership, 422 above the scope limit), the search node (400 for a refused cursor, 503 when no
-    /// ready node answered), the page.
+    /// "Arama (M3)".
     /// </summary>
+    // (Not in the doc comment: the OpenAPI document is generated from it and is frozen.) The order: format (400),
+    // lengths and counts (422), the search bucket (429), the authorization read (404 for `in` without membership, 422
+    // above the scope limit), the search node (400 for a refused cursor, 503 when no ready node answered), the page.
     internal static async Task<Results<Ok<SearchResponse>, ProblemHttpResult>> SearchAsync(
         string? q,
         [FromQuery(Name = "from")] string[]? from,
