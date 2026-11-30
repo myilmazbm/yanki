@@ -248,6 +248,7 @@ export function yankiConfig({
                       { patterns: [...forbiddenReactImports, ...forbiddenSharedReactImports] },
                     ],
                     'no-restricted-globals': ['error', ...forbiddenCoreGlobals],
+                    'no-restricted-syntax': ['error', ...localeBlindText],
                   },
                 },
               ]),
