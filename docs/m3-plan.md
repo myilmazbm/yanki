@@ -5,7 +5,8 @@ denetlendi, 58'i tümüyle ya da kısmen doğrulandı ve bu metne işlendi). Lid
 haritaya dayanır (veri modeli, tel sözleşmesi, hub, sohbet alanı ve yetki, istemci çekirdeği, web, arama, işletim). **Sahip
 2026-11-30'da K1–K12'yi önerildiği gibi kabul etti** (§2); liderin tasarım kararları §3'tedir (T1–T16). M2
 2026-11-30'da kapandı (`docs/m2-plan.md` §4'ün son bloğu); kapanışından M3'e geçen işler P14'tedir. Dalga 0'dan `main`'de olan:
-tel sözleşmesi (`m3-contracts-protocol`; kararları P1–P13 ve P15). Kapsamın kaynağı `docs/plan-v1.md` §3.3–§3.5.2, §3.10, §4.1–§4.2, §4.5, §5–§7 ve §9 (M3 satırı); bu
+tel sözleşmesi (`m3-contracts-protocol`; kararları P1–P13 ve P15), göç, web iskeleti, web'in sunulması ve bileşen paketi (P16, P17);
+dalga 1'den `m3-client-fakes`. Sürenler: arama ön çalışmasının ilk adımı, `m3-web-shell` ve `m3-wave0-server` (P17), sonra `m3-contracts-seams`. Kapsamın kaynağı `docs/plan-v1.md` §3.3–§3.5.2, §3.10, §4.1–§4.2, §4.5, §5–§7 ve §9 (M3 satırı); bu
 belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi, kısıtı ve doğrulamayı alır; yöntemi
 yazan seçer.
 
@@ -338,7 +339,7 @@ Arama sonuçları, dizin ve admin verisi sync durumunun parçası değildir; çe
 var olduğunu, özetinin tuttuğunu ve çalıştığını denetler. Listeyi lider seçer: sunucunun iç ayrıntısını sınayan akışlar (oynatmayı
 duraklatan sunucu eylemleri gibi) sözleşme değil sınamadır ve listeye girmez. Dondurulmuş akışı değiştirmek ayrı, açık bir commit'tir.
 
-**T16. Göç kuralları.** M3'ün göçü eklemelidir. M3'ün herhangi bir tabloya eklediği her sütun boş bırakılabilirdir ve varsayılansızdır
+**T16. Göç kuralları.** M3'ün göçü eklemelidir. M3'ün var olan bir tabloya eklediği her sütun boş bırakılabilirdir ve varsayılansızdır
 (hedef sürümler arasında Standard da vardır: boş bırakılamayan varsayılanlı sütun orada bütün satırları yeniden yazar). M3
 `messages`'a indeks eklemez ve var olanı yeniden kurmaz; `conversation_members` üzerindeki bir indeksin yeniden kurulması büyük tablo
 göçü sayılır ve M3 buna gerek bırakmayacak biçimde tasarlanmıştır (T4). Göç testi yeni sütunların boş bırakılabilir olduğunu
@@ -470,6 +471,32 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   bir denetimin üstündeki ipucu `IconButton` üzerinden verilir (ad ile açıklama iki kez okunmasın). (e) İskeletin oturum açma
   ekranları ve kabuğu bileşen paketine, `main.tsx` de `initUi()` ve `UiProvider`'a ayrı küçük bir pakette taşınır
   (`m3-web-adopt-kit`; dalga 1'in web paketlerinden önce).
+- **P17. Dalga 0'ın öteki paketlerinden çıkan kararlar (2026-11-30).** `m3-schema`, `m3-web-hosting`, `m3-web-foundation` ve
+  `m3-ui-kit` yazıldı, birer kez incelendi, birer kez düzeltildi ve `main`'e birleşti. (a) *T16'nın okunuşu:* kural var olan
+  tablolara eklenen sütunlar içindir (T16'nın metni böyle düzeltildi); yeni tabloların sütunları boş bırakılamaz olabilir,
+  varsayılanları yoktur. (b) `messages.deleted_by` kabul edildi (moderatör silmesinin işareti, K5). `reactions.emoji` ikili
+  harmanlamaya geçer (varsayılan harmanlama farklı emojileri eşit sayıyordu). (c) *Kayıp denetiminin paydası (çıkış kriteri 8):*
+  satırın birimi (UTC günü, oturum)'dur. Satırı o oturumun o günkü ilk başarılı `/sync` yanıtı doğurur: yanıt gönderildikten sonra,
+  yanıt yolunun dışında, yoksa-ekle biçiminde ve düğüm başına oturum-gün başına en çok bir kez; yeniden bağlanma dalgası tek
+  satırlık yazma dalgasına dönüşmesin diye yazımlar toplanarak yapılır. `Hello` yolunda yazma yoktur. Özet isteği ve istemcinin
+  "denetimi bitirdim" bildirimi aynı satırı günceller; hiç denetim yapmayan istemcinin satırı tamamlanmamış olarak raporda görünür.
+  Rapor oturumun o günkü ilk ve son görülme anını da gösterir (birkaç saniye yaşamış bir oturum öyle okunur). Kayıp denetimi bir
+  seçenektir, varsayılanı kapalıdır ve pilotta açılır: kapalıyken hiçbir yola iş eklemez. Dikişi `m3-contracts-seams` tanımlar;
+  yazıcı `m3-ops`'tadır, `/sync` ucu çağırır. (d) *Kaynak haritaları* yayımlanan `web` klasörüne ve MSI'ya girmez, sunulmaz; web
+  derlemesi onları `dist`'in dışına yazar (istemci hata raporlarını çözmek için saklanır). CSP'de `data:` yoktur; gereken paket
+  lidere yazar. (e) *Önceden sıkıştırma* web derlemesinin işidir: derleme her dosyanın yanına `.br` ve `.gz` yazar; MSI betiğindeki
+  ayrı sıkıştırma adımı kalkar (her paketleme yolu aynı dosyaları taşır). (f) *Yükseltmede eski parçalar* tutulmaz. Sürümler arası
+  karışık küme v1'den önce desteklenmez (P1): bütün `api` düğümleri aynı pencerede yükseltilir; açık sekmeler tembel parça
+  yüklenemeyince yeniden yükleme önerir (iskelette vardır; `m3-quality` sınar). (g) *Veri katmanının bağlanma noktası:* iskelet bir
+  uygulama yaşam döngüsü kaydı verir (oturum açılınca ve kapanınca çağrılan adımlar, kabuğun yerine gösterilecek kapı ekranı,
+  bağlantı durumunun kaynağı); `m3-web-data` yalnız kendi klasörlerinden kaydolur. (h) *Kilit dosyası* dalga 1 boyunca donuktur;
+  `m3-quality` `@playwright/test`'i (tarayıcı indirmeden) kendi paketinde ekler, lider birleştirirken çözer. (i) *OIDC dönüşünde
+  hata* tarayıcıyı sunucunun JSON yanıtında bırakmaz: geri çağrı ucu uygulamanın oturum açma sayfasına kapalı bir kümeden sabit bir
+  hata koduyla yönlendirir (sağlayıcının mesajı taşınmaz). (j) Güvenlik başlıklarının `/sync` ve geçmiş üzerindeki maliyeti (yanıt
+  başına dört başlık) önce/sonra çiftiyle kayda geçer. (d)–(g), (i), (j) ve P16 (c), (e) iki küçük pakettedir: `m3-web-shell` (web;
+  P16 (e)'deki `m3-web-adopt-kit`'in adı ve kapsamı budur) ve `m3-wave0-server` (sunucu). İkisi `m3-contracts-seams`'ten önce
+  birleşir. Birleştirmeden sonra `main`'de iki web testi kırmızıdır (iskeletin ekranları henüz bileşen paketinin katalog ve değer
+  kurallarına uymuyor); `m3-web-shell` ekranları taşıyarak kapatır, testler gevşetilmez.
 
 ## 4. İş paketleri
 
