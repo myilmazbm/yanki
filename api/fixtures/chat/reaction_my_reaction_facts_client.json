@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T3 'my reaction', client merge). With an incomplete summary entry the client does not know its own reaction (unknown, shown as not reacted); the Ack of its AddReaction and its OwnReactionsUpdated make it yes at that rev; later states whose entry is still incomplete say nothing about it and do not erase the fact; a complete entry without the user is a no at its rev; an OwnReactionsUpdated of a higher rev (the user removed the reaction on another device) overrides the earlier yes; a stale page carrying the old yes at a lower rev changes nothing. Client-only: the s2c frames fix one order of events.",
   "serverReplay": false,
   "clientActor": "alice",

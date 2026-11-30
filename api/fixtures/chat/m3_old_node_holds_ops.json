@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T8 as changed by P1, T14 rule 6). On a connection whose Welcome announces a lower feature level (an M2 cluster: no featureLevel) the client does not send an M3 request: an edit waits in the operation queue as a transient state (shown as a pending layer, no failure) while a plain root send still goes out; the M2 node's history page carries no M3 field and the client reads the missing fields as their defaults; after the cluster was upgraded and the client reconnects to a node with featureLevel 3 the queued edit is sent, its Ack does not change the stored state, the MessageChanged carrying that rev does and removes the layer. Client-only: the s2c frames emulate an M2 node.",
   "serverReplay": false,
   "clientActor": "alice",

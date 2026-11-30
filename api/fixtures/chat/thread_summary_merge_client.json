@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T1, client rule). The thread summary is merged apart from the rev rule: a frame without thread keeps the base; the shown summary is the base plus the held replies above max(base.lastReplySeq, root seq) up to W, so a reply beyond a hole counts only once the hole closes; a page whose state the rev rule ignores (lower rev) still replaces the base when its lastReplySeq is higher. Client-only: the s2c frames fix one order of events.",
   "serverReplay": false,
   "clientActor": "alice",

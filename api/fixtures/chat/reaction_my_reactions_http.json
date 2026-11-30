@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T3 'my reaction', HTTP). History and change pages carry myReactions in the envelope: for every message of the page whose summary has an incomplete entry, the caller's complete set of emojis on it (an empty array when none); no key for a message whose summary is complete; the client turns it into facts at the page's rev. The detail endpoint lists every user of one emoji with paging; a missing or non-standard emoji is 400, a non-member 404.",
   "clientActor": "gina",
   "seed": {

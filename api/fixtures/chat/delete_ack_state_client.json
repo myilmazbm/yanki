@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, K5, the delete Ack rule as corrected after the reading). A moderator's delete Ack builds a deleted state with deletedByModerator true when the stored rev is lower; the MessageChanged of the same rev then applies over it. When the sender deleted concurrently, the moderator's DeleteMessage is acked on the 'already deleted' path with the sender's rev: if the real MessageChanged came first, the Ack's guessed state is not applied (equal rev); if it comes after the Ack, it applies over the guess. Either way the stored deletedByModerator is the server's. Client-only: the s2c frames fix both orders.",
   "serverReplay": false,
   "clientActor": "alice",

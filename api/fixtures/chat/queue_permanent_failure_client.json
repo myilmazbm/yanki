@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T14 rules 4 and 5, T8 unknown ErrorCode). Operations on a send that has no Ack yet wait for its id; when the send fails permanently they drop with it (never sent, no error of their own) and the message shows failed with no pending layer; the next send of the conversation still goes out. A permanently failed edit of an existing message leaves the queue and its pending layer disappears. An Error whose code the client does not know is a permanent failure of that request: no retry, the queue moves on. Client-only: the s2c frames choose the errors.",
   "serverReplay": false,
   "clientActor": "alice",

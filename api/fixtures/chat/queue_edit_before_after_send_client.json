@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T14 rule 3). An edit of a send that has not been transmitted yet (it waits behind another send of the same conversation, rule 1) rewrites the outbox record: no EditMessage is sent and the send carries the edited body. An edit of a send that was transmitted but not acked waits until the Ack names the message's id and then goes out as a separate EditMessage; its pending layer stays until the MessageChanged of its rev. Client-only: the s2c frames fix the order of Acks.",
   "serverReplay": false,
   "clientActor": "alice",

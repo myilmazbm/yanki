@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T8). An M3 node announces M3 in Welcome: featureLevel 3 and every M3 limit filled with its default (maxMentionsPerMessage 20, maxReactionsPerMessage 20, editWindowSeconds 0 = no limit and therefore absent in JSON, everyoneMaxMembers 100, reactionsPerSecond 5, reactionBurst 20); the M2 limits stay.",
   "clientActor": "alice",
   "seed": {

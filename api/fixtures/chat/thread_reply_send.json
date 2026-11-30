@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T1). A reply is an ordinary message with parentId: it takes the conversation's next seq, Ack{id, seq, createdAt} and one MessageAppended carrying parentId reach every member; sending a reply does not move the sender's read cursor; history pages carry the root's thread summary ({} for a root without replies) and never on a reply. A parentId naming a reply, a message of another conversation or an unknown id is NOT_FOUND, a malformed parentId INVALID_FRAME; none of them spends a seq.",
   "clientActor": "alice",
   "seed": {

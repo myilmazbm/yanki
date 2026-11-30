@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T4). The typed mention list is stored and returned unfiltered (a non-member id stays); the send's transaction raises mentionCount of every listed current member except the sender; a partial MarkRead keeps the counter, MarkRead reaching lastSeq resets it in the same update; an edit may change the list but never the counters; more ids than maxMentionsPerMessage is LIMIT_EXCEEDED, a duplicate id INVALID_FRAME, neither spends a seq.",
   "clientActor": "alice",
   "limits": { "maxMentionsPerMessage": 2 },

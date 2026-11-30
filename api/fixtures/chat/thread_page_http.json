@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T1). The thread page GET /conversations/{id}/threads/{rootId} returns the root with its thread summary (a deleted reply still counts) and only that root's replies in ascending seq, with rangeFrom, rangeTo and hasMore computed exactly as the history table computes them over the root's visible replies; latest, beforeSeq and afterSeq forms; a rootId that is a reply or unknown is 404, a non-member gets 404, both cursors or a limit out of range are 400. The page moves no watermark: the client actor holds only seq 1 and 2 (W 2, H 0, Wr 0) when it reads pages reaching seq 7 and a deleted reply at rev 1, and W, H and Wr stay where they were.",
   "clientActor": "bob",
   "seed": {

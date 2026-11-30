@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T10; matching and ranking wait for K9, so only one unique word is searched). GET /api/v1/search returns hits with messageId, conversationId, seq, senderId, createdAt, a raw-text snippet and highlight ranges, only from the caller's current conversations; `in` naming a conversation the caller is not in is 404 (same as missing); no query and no filter, a limit out of range or a time without offset is 400; seventeen terms (a quoted phrase counts each of its words) is 422; a cursor that is not base64url is refused by the api node and one the search node cannot parse by the search node, both 400. Needs the host's search role; index-sync waits until the index holds every commit made before it.",
   "clientActor": "alice",
   "seed": {

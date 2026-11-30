@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T8; M3 change of the client's M2 behaviour). A server frame whose body the client does not know is ignored silently: no state change, no watermark move, no frame in answer, the connection stays open; the next known frame is applied normally. Client-only: the unknown body cannot come from a server that speaks this contract.",
   "serverReplay": false,
   "clientActor": "alice",

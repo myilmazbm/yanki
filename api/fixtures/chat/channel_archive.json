@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T6, P4, P5). Archiving a channel (effective role owner: here the team owner) answers the channel object with archived true and sends ConversationUpdated to the channel's members and to nobody else (no TeamUpdated: the channel list is read when shown). An archived conversation refuses every write (send, edit, delete, reaction: FORBIDDEN, no seq or rev spent) but still accepts MarkRead and reads; /sync shows archived. General cannot be archived and a plain member cannot change the topic (403).",
   "clientActor": "bob",
   "seed": {

@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T4, K6). mentions.everyone touches no member row: the send writes lastEveryoneSeq of the conversation (shown by /sync) and raises no mentionCount. Up to everyoneMaxMembers members any member may use it; above it only a member whose role is owner or admin; otherwise FORBIDDEN with no seq spent.",
   "clientActor": "alice",
   "limits": { "everyoneMaxMembers": 2 },

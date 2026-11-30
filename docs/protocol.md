@@ -1621,6 +1621,10 @@ Sunucunun iç ayrıntısını sınayan akışların adı `internal_` ile başlar
 
 **Kök.**
 
+- `featureLevel` (tamsayı; yoksa M2 akışıdır): akışın gerektirdiği özellik düzeyi ("Duyuru ve sürüm uyumu (T8)"). M3 akışları
+  `3` taşır. Bir koşucu, sürdüğü sunucu ya da istemci o düzeyi desteklemiyorsa akışı koşmaz ve "bekliyor" olarak, onu açacak
+  paketin adıyla raporlar (sunucu tarafında `m3-integration`, istemci tarafında `m3-client-engine`). Akış yalnız o düzeyi
+  destekleyen bir taraf tarafından koşulur; M2 akışları her düzeyde koşar.
 - `serverReplay: false`: akışı yalnız istemci koşucusu koşar; `s2c` çerçeveleri sunucu koşucusunun üretemeyeceği bir sunucuyu
   taklit eder (eski sürüm düğüm, bilinmeyen çerçeve, belirli bir sıra). Sunucu koşucusu akışı atlandı olarak raporlar. Böyle bir
   akışta `s2c` çerçevesi `ServerFrame` şemasında olmayan bir gövde alanı taşıyabilir; istemci koşucusu onu şemaya göre doğrulamadan,

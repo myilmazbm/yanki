@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, K5, T5; M3 change of the M2 delete rule). In a channel a member whose effective role is admin or owner (here the channel admin and the team owner, who is a plain channel member; bob's admin role is seeded, in the product it is given with PUT /api/v1/channels/{id}/members/{userId}/role, which channel_private_members shows) deletes another member's message: the usual Ack{id, rev} and MessageChanged, with deletedByModerator true; a sender's own delete carries no such flag; in a group the owner still cannot delete someone else's message (FORBIDDEN).",
   "clientActor": "bob",
   "seed": {

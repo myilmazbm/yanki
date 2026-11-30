@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T14, T2, T3 'my reaction'). Operations on the same message are sent one after the other (a removal waits for the add's Ack); operations on other messages and sends do not wait for them; reaction and edit Acks update the 'my reaction' facts but not the stored state, which moves (and drops the pending layer) only when a MessageChanged with at least the Ack's rev arrives. Client-only: the s2c frames fix the order of Acks.",
   "serverReplay": false,
   "clientActor": "alice",

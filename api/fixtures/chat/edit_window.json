@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T2, K5). With an edit window (editWindowSeconds, announced in Welcome.limits) an edit of a message older than the window is FORBIDDEN, a fresh message is edited normally; a repeat that changes nothing is acked with the current rev even after the window (the no-change step comes before the window check, so a retried successful edit never turns into a failure).",
   "clientActor": "alice",
   "limits": { "editWindowSeconds": 60 },

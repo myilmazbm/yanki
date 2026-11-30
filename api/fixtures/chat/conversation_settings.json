@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T6). A member's own settings (muted, notifyLevel) change with PUT /conversations/{id}/settings: the answer is the member's sync row, the change reaches every connection of that member as ConversationUpdated and nobody else; a repeat that changes nothing sends no hint; an unknown notifyLevel is 400, a non-member 404; other members' rows are untouched.",
   "clientActor": "alice1",
   "actors": {

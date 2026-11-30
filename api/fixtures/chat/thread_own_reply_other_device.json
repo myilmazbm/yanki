@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T1; M3 change of the M2 send rule step 6). Sending a reply does not move the sender's read cursor, sending a root does; the sender's other device applies the same rule from the MessageAppended (a reply with its own senderId leaves lastReadSeq, a root moves it to the seq). /sync shows the server's cursor after each.",
   "clientActor": "alice2",
   "actors": {

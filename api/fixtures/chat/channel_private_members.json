@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T5, T6, K4, K11 a; the team owner and channels as decided in P4 and P13). A private channel is invisible to a team member who is not in it: not in the channel list, join and reads are 404 (same as missing). The channel owner, a member, adds team members (MembershipChanged, full history); a target outside the team is 404; a plain member cannot add (403). The team owner who is not a member sees the private channel in the list (title, owner, member count) and renames it (the channel object answers, ConversationUpdated reaches the channel's members only), but every member write is 403 for it (add itself or others, join, remove, give a role) and the member list and content are 404 as for any non-member. The channel owner makes a member channel admin with PUT .../role (membersRev rises, MembershipChanged with empty lists to every member); an admin cannot change roles (403), 'owner' is not a role one can give (400); the owner then removes the admin.",
   "clientActor": "bob",
   "seed": {

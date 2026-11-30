@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T4 client formula). The client's own root send is a reset point of the mention counter at its seq, as on the server: when the Ack of seq 4 arrives after a live mention at seq 5, the base becomes (0, 4) without waiting for W, so the count is 1, not 3; the everyone indicator goes out with lastReadSeq moving to 4. A root the user sent from another device (its own senderId, no parentId) resets the same way; its own reply does not. Client-only: the s2c frames fix the order (Ack after a higher live seq).",
   "serverReplay": false,
   "clientActor": "alice",

@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T12, wire form only). The loss-audit digest of a seq range clamps toSeq to lastSeq, counts only the caller's visible messages and carries the conversation's lastRev (independent of visibility: the deleted seq 2 at rev 1 is outside bob's frontier); a range over 1000, a fromSeq below 1 or above toSeq is 400, a non-member 404. The digest value itself depends on runner-chosen ids, so it is checked by the runners' own test against the formula, not here.",
   "seed": {
     "users": ["alice", "bob", "carol"],

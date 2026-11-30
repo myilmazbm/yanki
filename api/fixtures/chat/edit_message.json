@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T2). The sender edits its own message: Ack{id, rev} with a new rev and one MessageChanged to every member with the current state (new body, the complete new mention list, editedAt); a repeat with the same body and mentions acks the current rev with no event; a different mention list alone is a change; editing someone else's message is FORBIDDEN, a deleted or unknown message NOT_FOUND, an empty body or a duplicate mention id INVALID_FRAME, a body over maxBodyLength LIMIT_EXCEEDED; the change page and /sync show the result.",
   "clientActor": "alice",
   "limits": { "maxBodyLength": 30 },

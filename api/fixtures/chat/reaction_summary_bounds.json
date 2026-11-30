@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T3). The summary's user list of an emoji holds at most 5 ids in the order they were added: a sixth reactor raises count but is not listed (the list becomes incomplete); a listed user who removes is dropped and nobody replaces them; a later reactor is appended while the list has room; a new distinct emoji beyond maxReactionsPerMessage is LIMIT_EXCEEDED and spends no rev.",
   "clientActor": "alice",
   "limits": { "maxReactionsPerMessage": 2 },
@@ -120,7 +121,7 @@
         { "id": "…", "ownReactionsUpdated": { "messageId": "{{msg:c1:1}}", "rev": "7", "emojis": "{{absent}}" } }
       ]
     },
-    { "actor": "alice", "dir": "s2c", "json": { "id": "{{ref:ch7}}", "messageChanged": { "message": { "id": "{{msg:c1:1}}", "conversationId": "{{conv:c1}}", "seq": "1", "rev": "7", "senderId": "{{user:alice}}", "body": "seed 1", "createdAt": "…", "reactions": [{ "emoji": "👍", "count": 5, "userIds": ["{{user:carol}}", "{{user:dave}}", "{{user:erin}}", "{{user:frank}}"] }] } } },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "{{ref:ch7}}", "messageChanged": { "message": { "id": "{{msg:c1:1}}", "conversationId": "{{conv:c1}}", "seq": "1", "rev": "7", "senderId": "{{user:alice}}", "body": "seed 1", "createdAt": "…", "reactions": [{ "emoji": "👍", "count": 5, "userIds": ["{{user:carol}}", "{{user:dave}}", "{{user:erin}}", "{{user:frank}}"] }] } } } },
     { "actor": "gina", "dir": "s2c", "json": { "id": "{{ref:ch7}}", "messageChanged": { "message": { "id": "{{msg:c1:1}}", "rev": "7" } } } },
     {
       "actor": "alice",

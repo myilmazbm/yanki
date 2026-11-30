@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T3). AddReaction and RemoveReaction take a new rev: Ack{id, rev}, one MessageChanged with the current reaction summary to every member, and OwnReactionsUpdated (the complete set of the reactor's emojis as of that rev) to every connection of the reactor and to nobody else; a repeat that changes nothing acks the current rev with no event and no hint; the summary lists emojis in the order they entered it; an emoji outside the fully-qualified standard set (here the unqualified heart) is INVALID_FRAME, a deleted message NOT_FOUND; the change page carries the summary.",
   "clientActor": "alice1",
   "actors": {

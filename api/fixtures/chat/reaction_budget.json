@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "featureLevel": 3,
   "description": "DRAFT (M3, T3 budget). Reactions have their own per-user budget, announced as Welcome.limits.reactionsPerSecond and reactionBurst: once it is spent a reaction gets RATE_LIMITED with retryAfterMs, spends no rev and keeps the connection open, while a send, which uses the send budget, still succeeds.",
   "clientActor": "alice",
   "limits": { "userReactionBurst": 2, "userReactionPerSecond": 0.001 },
