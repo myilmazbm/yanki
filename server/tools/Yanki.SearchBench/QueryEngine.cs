@@ -55,7 +55,7 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
             counters.Leaves++;
             AtomicReader leaf = reader.Leaves[info.Ord].AtomicReader;
             var scan = new LeafScan(leaf, acl, top, counters);
-            if (!early || !info.OldestFirst)
+            if (!early || !info.OldestFirst || DocFreq(leaf, text) <= SmallPostings)
             {
                 scan.Range(text, 0, leaf.MaxDoc, stopWhenOlder: early && info.NewestFirst, skipOlder: early);
                 continue;
@@ -212,6 +212,15 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
         TopFieldDocs hits = _searcher.Search(query, null, k, Fields.NewestFirst());
         long[] times = [.. hits.ScoreDocs.Select(d => ((J2N.Numerics.Number)((FieldDoc)d).Fields[0]).ToInt64())];
         return new QueryResult(times, new Counters { Accepted = hits.TotalHits, Leaves = reader.Leaves.Count });
+    }
+
+    /// <summary>Below this many postings in a segment, one forward read is cheaper than seeking windows.</summary>
+    private const int SmallPostings = 4_096;
+
+    private static int DocFreq(AtomicReader leaf, BytesRef text)
+    {
+        TermsEnum? termsEnum = leaf.GetTerms(Fields.Body)?.GetEnumerator();
+        return termsEnum is not null && termsEnum.SeekExact(text) ? termsEnum.DocFreq : 0;
     }
 
     private static DocsEnum? Docs(AtomicReader leaf, BytesRef text)
