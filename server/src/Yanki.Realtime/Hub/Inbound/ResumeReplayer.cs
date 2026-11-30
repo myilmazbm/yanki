@@ -32,8 +32,12 @@ internal sealed class ResumeReplayer(
     Func<IDeliveryReader> reader,
     Func<IAuthz> authz,
     InboundMetrics metrics,
+    TimeProvider time,
     ILogger logger) : IDisposable
 {
+    // One line per second for the replays ended by a transient read failure (a wave can fail thousands at once).
+    private readonly LogRateGate _unavailableLog = new(DataFailureLog.Interval, time);
+
     private readonly SemaphoreSlim _reads = new(options.ReplayMaxConcurrentReads, options.ReplayMaxConcurrentReads);
 
     public void Dispose() => _reads.Dispose();
@@ -64,7 +68,7 @@ internal sealed class ResumeReplayer(
             catch (DataUnavailableException ex)
             {
                 // Membership is unknown, so no conversation may be named: one full resync releases them all.
-                InboundLog.ReplayReadFailed(logger, connection.ConnectionId, ex);
+                DataFailureLog.Unavailable(logger, _unavailableLog, "ws replay bounds", ex, "the client was told to resync");
                 connection.Enqueue(ServerFrames.ResyncRequired(full: true));
                 foreach (Guid c in request.Keys)
                 {
@@ -129,7 +133,7 @@ internal sealed class ResumeReplayer(
                 }
                 catch (DataUnavailableException ex)
                 {
-                    InboundLog.ReplayReadFailed(logger, connection.ConnectionId, ex);
+                    DataFailureLog.Unavailable(logger, _unavailableLog, "ws replay page", ex, "the replay ended at the cursors sent so far");
                     gateDisposed = true;
                     gate.Dispose();
                     connection.Enqueue(ServerFrames.ReplayComplete(cursors));
@@ -242,6 +246,11 @@ internal sealed class ResumeReplayer(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return;
+        }
+        catch (DataUnavailableException ex)
+        {
+            DataFailureLog.Unavailable(logger, _unavailableLog, "ws replay over budget", ex, "the client was told to resync");
+            connection.Enqueue(ServerFrames.ResyncRequired(full: true));
         }
         catch (Exception ex)
         {

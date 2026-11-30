@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Data;
+using System.Diagnostics;
 using System.Text;
 using Microsoft.Data.SqlClient;
 using Yanki.Core.Conversations;
@@ -46,6 +47,8 @@ internal static class ChatSql
         Func<SqlCommand, CancellationToken, Task<T>> body,
         CancellationToken cancellationToken)
     {
+        DataFailureStage stage = DataFailureStage.Connection;
+        long started = Stopwatch.GetTimestamp();
         try
         {
             SqlConnection connection;
@@ -56,9 +59,14 @@ internal static class ChatSql
             catch (InvalidOperationException ex) when (!cancellationToken.IsCancellationRequested)
             {
                 // Pool exhaustion ("Timeout expired … obtaining a connection from the pool") is raised this way.
-                throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex);
+                throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex)
+                {
+                    Failure = new DataFailure(stage, "pool_timeout", 0, 0, Stopwatch.GetElapsedTime(started).TotalMilliseconds),
+                };
             }
 
+            stage = DataFailureStage.Statement;
+            started = Stopwatch.GetTimestamp();
             await using (connection)
             {
                 await using SqlCommand command = connections.NewCommand(sql, connection);
@@ -73,8 +81,19 @@ internal static class ChatSql
         }
         catch (SqlException ex) when (IsTransient(ex))
         {
-            throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex);
+            throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex)
+            {
+                Failure = Describe(ex, stage, Stopwatch.GetElapsedTime(started).TotalMilliseconds),
+            };
         }
+    }
+
+    /// <summary>The loggable facts of a SQL failure: the first error's number and the exception's class, never its message.</summary>
+    public static DataFailure Describe(SqlException exception, DataFailureStage stage, double elapsedMs)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        int number = exception.Errors.Count > 0 ? exception.Errors[0].Number : exception.Number;
+        return new DataFailure(stage, "sql_error", number, exception.Class, elapsedMs);
     }
 
     /// <summary>Whether a SQL error is one after which the same request can succeed.</summary>

@@ -12,10 +12,6 @@ internal static partial class InboundLog
         Message = "Connection {ConnectionId}: the {RequestType} request failed unexpectedly; answered INTERNAL.")]
     public static partial void RequestFailed(ILogger logger, Guid connectionId, string requestType, Exception exception);
 
-    [LoggerMessage(EventId = 2102, Level = LogLevel.Debug,
-        Message = "Connection {ConnectionId}: the {RequestType} request hit a transient backend failure; answered UNAVAILABLE.")]
-    public static partial void RequestUnavailable(ILogger logger, Guid connectionId, string requestType, Exception exception);
-
     [LoggerMessage(EventId = 2103, Level = LogLevel.Warning,
         Message = "Connection {ConnectionId}: the resume replay read failed; the client was told to resync.")]
     public static partial void ReplayReadFailed(ILogger logger, Guid connectionId, Exception exception);
