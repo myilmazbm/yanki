@@ -528,8 +528,10 @@ sunduğunda açılışta bir Warning loglar.
 **Hangi düğüm sunar.** Yalnız `api` rolündeki düğüm (uygulama `/api` ve `/ws` ile aynı kökende olmalı). `worker`,
 `search`, `push-relay` düğümleri sunmaz. `web\index.html` yoksa `api` düğümü yine açılır ve yalnız API'yi sunar;
 açılış logunda klasörü adlandıran bir Warning vardır. Yük dengeleyicinin arkasındaki bütün `api` düğümleri aynı sürümü
-taşımalıdır: yuvarlanan yükseltme sırasında eski sürümün sayfası yeni düğümden bir parça isteyip 404 alabilir;
-uygulama bu durumda yeniden yükleme önerir.
+taşımalıdır: yuvarlanan yükseltme sırasında ve yükseltmeden önce açılmış sekmelerde eski sürümün sayfası bir
+parçayı (yeni düğümde artık olmayan) isteyip 404 alabilir; bütün düğümler yükseltildikten sonra sayfayı yeniden
+yüklemek yeni sürümü getirir. Önceki derlemenin dosyalarının bir sürüm daha tutulup tutulmayacağı ve uygulamanın bu
+durumda kendiliğinden yeniden yükleme önerip önermeyeceği henüz karara bağlanmadı.
 
 **Sunum kuralları.**
 - `assets/` altındaki dosyaların adı içerik özetini taşır: `Cache-Control: public, max-age=31536000, immutable`.
