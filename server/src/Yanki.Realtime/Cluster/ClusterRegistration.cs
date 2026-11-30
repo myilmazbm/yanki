@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Hosting;
+using Yanki.Core.Ids;
 using Yanki.Realtime.Contracts;
 
 namespace Yanki.Realtime.Cluster;
@@ -15,6 +16,11 @@ namespace Yanki.Realtime.Cluster;
 /// before the module's defaults, so an <c>IClusterBus</c> registered here replaces the single-node
 /// <c>InMemoryClusterBus</c>. The mesh registers its bus only when <c>Yanki:Cluster:Enabled</c>; its hosted
 /// services through <c>AddHostedServiceForRole</c> with <c>NodeRole.Api</c>.
+/// M3 (m3-search-query, T10): the search request path is registered on every node, mesh or not: the mesh
+/// <c>SearchService</c> (<see cref="SearchMeshService"/>, served on the mesh listener of a node with the <c>search</c>
+/// role), the api node's <see cref="ISearchMeshClient"/> (in process on a node with both roles) and, with the mesh,
+/// the <c>cluster_nodes</c> row of a search-only node (<see cref="SearchNodeMembershipService"/>, role
+/// <c>search</c>), which never joins the broadcast.
 /// </summary>
 /// <remarks>
 /// <para><c>AddGrpc</c> registers the gRPC server services only; nothing is reachable until m2-hosting maps
@@ -31,12 +37,27 @@ internal static class ClusterRegistration
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
-        services.AddGrpc().AddServiceOptions<MeshStreamService>(static o =>
-        {
-            o.MaxReceiveMessageSize = MeshNode.MaxMessageBytes;
-            o.MaxSendMessageSize = MeshNode.MaxMessageBytes;
-        });
+        services.AddGrpc()
+            .AddServiceOptions<MeshStreamService>(static o =>
+            {
+                o.MaxReceiveMessageSize = MeshNode.MaxMessageBytes;
+                o.MaxSendMessageSize = MeshNode.MaxMessageBytes;
+            })
+            .AddServiceOptions<SearchMeshService>(static o =>
+            {
+                // mesh.proto: a request at the 100,000-scope limit is about 5 MB, above gRPC's 4 MB default.
+                o.MaxReceiveMessageSize = SearchWire.MaxMessageBytes;
+                o.MaxSendMessageSize = SearchWire.MaxMessageBytes;
+            });
         services.TryAddSingleton<MeshStreamService>();
+
+        // M3: the search request path (T10).
+        services.AddYankiIds();
+        services.TryAddSingleton<SearchRequestHandler>();
+        services.TryAddSingleton<SearchMeshService>();
+        services.TryAddSingleton<SearchNodeDirectory>();
+        services.TryAddSingleton<SearchMeshClient>();
+        services.TryAddSingleton<ISearchMeshClient>(static sp => sp.GetRequiredService<SearchMeshClient>());
         services.TryAddSingleton(static sp => new MeshPeerCertificatePolicy(
             sp.GetRequiredService<IOptions<ClusterOptions>>().Value,
             sp.GetRequiredService<TimeProvider>()));
@@ -52,6 +73,7 @@ internal static class ClusterRegistration
         services.TryAddSingleton<MeshNode>();
         services.TryAddSingleton<IClusterBus>(static sp => sp.GetRequiredService<MeshNode>());
         services.AddHostedServiceForRole<MeshHostedService>(NodeRole.Api);
+        services.AddHostedServiceForRole<SearchNodeMembershipService>(NodeRole.Search);
 
         // Before the host's drain service (Modules come first), so its StoppingAsync runs after the drain.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, MeshLeaveHostedService>());
