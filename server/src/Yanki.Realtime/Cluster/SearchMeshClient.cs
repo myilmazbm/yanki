@@ -66,9 +66,11 @@ public sealed record SearchCallResult(SearchCallStatus Status, IReadOnlyList<Sea
 /// <item>failover: <c>UNAVAILABLE</c> (not ready, overloaded, unreachable), a timeout or any other failure moves to the
 /// next target, at most one attempt per target; <c>INVALID_ARGUMENT</c> ends the request (the cursor or the request is
 /// bad wherever it goes);</item>
-/// <item>deadline: the whole request has <c>Yanki:Search:QueryTimeoutMs</c>; each attempt gets an equal share of what
-/// is left among the targets still to try, so one slow node can never use up the time of a healthy one, and the last
-/// target gets everything that remains.</item>
+/// <item>deadline: the whole request has <c>Yanki:Search:QueryTimeoutMs</c>; the first target (a suspect only when
+/// every target is one) gets at least half of it, so a heavy legitimate query does not time out on every node in turn
+/// as search nodes are added; each later attempt gets an equal share of what is left among the targets still to try,
+/// so one slow node can never use up all the time of a healthy one, and the last target gets everything that
+/// remains.</item>
 /// </list>
 /// Calls go over mutual TLS with this node's mesh certificate and the same allow-list as the mesh links. Singleton,
 /// thread-safe.
@@ -145,7 +147,7 @@ internal sealed class SearchMeshClient : ISearchMeshClient, IDisposable
 
             SearchNodeTarget? target = targets[i];
             string name = target?.NodeId ?? LocalTarget;
-            TimeSpan share = left / (targets.Count - i);
+            TimeSpan share = Share(left, i, targets.Count);
             attempts++;
 
             using var attempt = new CancellationTokenSource(share, _time);
@@ -220,6 +222,10 @@ internal sealed class SearchMeshClient : ISearchMeshClient, IDisposable
 
         _channels.Clear();
     }
+
+    /// <summary>The time attempt <paramref name="index"/> of <paramref name="count"/> gets out of <paramref name="left"/> (see the class remarks).</summary>
+    internal static TimeSpan Share(TimeSpan left, int index, int count) =>
+        index == 0 ? left / Math.Min(count, 2) : left / (count - index);
 
     /// <summary>The targets of one request: in process first, then the remote ready nodes rotated, suspects last. Null = in process.</summary>
     private async Task<List<SearchNodeTarget?>> OrderTargetsAsync(TimeSpan budget, CancellationToken cancellationToken)

@@ -186,6 +186,19 @@ public sealed class MeshSearchTests : IAsyncLifetime
         Assert.True(watch.ElapsedMilliseconds < QueryTimeoutMs + 1_000, $"took {watch.ElapsedMilliseconds} ms");
     }
 
+    [Fact]
+    public void The_first_attempt_keeps_half_of_the_deadline_however_many_search_nodes_there_are()
+    {
+        var budget = TimeSpan.FromSeconds(2);
+        Assert.Equal(budget, SearchMeshClient.Share(budget, 0, 1));
+        Assert.Equal(budget / 2, SearchMeshClient.Share(budget, 0, 2));
+        Assert.Equal(budget / 2, SearchMeshClient.Share(budget, 0, 5));
+
+        // After it, the rest is split evenly and the last target takes whatever remains.
+        Assert.Equal(TimeSpan.FromMilliseconds(250), SearchMeshClient.Share(budget / 2, 1, 5));
+        Assert.Equal(budget / 2, SearchMeshClient.Share(budget / 2, 4, 5));
+    }
+
     private ISearchMeshClient ApiClient()
     {
         _api ??= BuildApi(NodeRole.Api, localIndex: null);
