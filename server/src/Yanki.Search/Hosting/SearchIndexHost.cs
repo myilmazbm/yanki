@@ -1,0 +1,571 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Yanki.Core.Configuration;
+using Yanki.Core.Data;
+using Yanki.Core.Hosting;
+using Yanki.Core.Search;
+using Yanki.Data.Search;
+using Yanki.Search.Feed;
+using Yanki.Search.Rebuild;
+
+namespace Yanki.Search.Hosting;
+
+/// <summary>
+/// The search node (role <c>search</c>, T9): opens the current index generation, keeps it current from SQL with a
+/// <see cref="SearchFeed"/>, serves it through <see cref="ISearchIndexProvider"/> while it is ready, writes the node's
+/// <c>search_nodes</c> row, rebuilds when there is no index or the node is behind the change table's retention, and
+/// switches to a generation a <c>yanki search rebuild</c> made current.
+/// </summary>
+/// <remarks>
+/// Ready means: an index is open, the node is not behind retention, and the feed was caught up within the last
+/// <see cref="ReadyWindow"/> (a node that cannot read SQL stops taking queries rather than serve deleted text). The feed
+/// commits at most once per <see cref="CommitInterval"/>; a crash resumes from the last commit and re-applies
+/// idempotently.
+/// </remarks>
+public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
+{
+    /// <summary>How recently the feed must have been caught up for the node to be ready.</summary>
+    public static readonly TimeSpan ReadyWindow = TimeSpan.FromSeconds(30);
+
+    /// <summary>Least time between two commits of the feed.</summary>
+    public static readonly TimeSpan CommitInterval = TimeSpan.FromSeconds(1);
+
+    /// <summary>How often the status row is written.</summary>
+    public static readonly TimeSpan StatusInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>How often a running node re-checks retention.</summary>
+    public static readonly TimeSpan RetentionCheckInterval = TimeSpan.FromMinutes(1);
+
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(10);
+
+    private readonly IServiceProvider _services;
+    private readonly SearchOptions _options;
+    private readonly INodeInfo _node;
+    private readonly ISearchFeedReader _reader;
+    private readonly ISearchNodeSql _sql;
+    private readonly ISearchNodeStatusStore _status;
+    private readonly TimeProvider _time;
+    private readonly SearchNodeMetrics _metrics;
+    private readonly ILogger<SearchIndexHost> _logger;
+    private Serving? _serving;
+    private volatile string _state = SearchNodeStates.Starting;
+    private long _lastCaughtUp = long.MinValue;
+    private volatile SearchFeedPosition? _rebuildPosition;
+    private SearchIndexRoot? _root;
+
+    /// <summary>Creates the host; nothing runs until it is started on a <c>search</c> node.</summary>
+    public SearchIndexHost(
+        IServiceProvider services,
+        IOptions<SearchOptions> options,
+        INodeInfo node,
+        ISearchFeedReader reader,
+        ISearchNodeSql sql,
+        ISearchNodeStatusStore status,
+        TimeProvider time,
+        SearchNodeMetrics metrics,
+        ILogger<SearchIndexHost> logger)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(options);
+        _services = services;
+        _options = options.Value;
+        _node = node;
+        _reader = reader;
+        _sql = sql;
+        _status = status;
+        _time = time;
+        _metrics = metrics;
+        _logger = logger;
+        _metrics.ObserveIndex(() => _serving?.Handle.DocumentCount ?? 0);
+    }
+
+    /// <inheritdoc />
+    public ISearchIndexHandle? Current => IsReady ? Volatile.Read(ref _serving)?.Handle : null;
+
+    /// <summary>The node takes queries.</summary>
+    public bool IsReady =>
+        Volatile.Read(ref _serving) is not null
+        && _state == SearchNodeStates.Ready
+        && _time.GetElapsedTime(Interlocked.Read(ref _lastCaughtUp)) <= ReadyWindow;
+
+    /// <summary>What the node is doing (one of <see cref="SearchNodeStates"/>).</summary>
+    public string State => IsReady ? SearchNodeStates.Ready : (_state == SearchNodeStates.Ready ? SearchNodeStates.CatchingUp : _state);
+
+    /// <summary>The feed settings from <c>Yanki:Search</c>.</summary>
+    public SearchFeedSettings Settings => new(TimeSpan.FromMilliseconds(_options.FeedMarginMs), _options.FeedBatchSize);
+
+    /// <inheritdoc />
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "The node keeps retrying: a failed open or rebuild must not stop the host's other roles.")]
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (_services.GetService<ISearchIndexEngine>() is not { } engine)
+        {
+            _state = SearchNodeStates.NoEngine;
+            SearchNodeLog.NoEngine(_logger);
+            return;
+        }
+
+        if (SearchIndexRoot.Resolve(_options.IndexDirectory) is not { } path)
+        {
+            _state = SearchNodeStates.InvalidDirectory;
+            return;
+        }
+
+        var root = new SearchIndexRoot(path);
+        _root = root;
+        Task statusLoop = WriteStatusLoopAsync(stoppingToken);
+        try
+        {
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    root.EnsureCreated();
+                    await RunAsync(engine, root, stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    SearchNodeLog.NodeFailed(_logger, (int)RetryDelay.TotalSeconds, ex);
+                    _state = SearchNodeStates.Failed;
+                    await CloseAsync(commit: false, root);
+                    await Task.Delay(RetryDelay, _time, stoppingToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                }
+            }
+        }
+        finally
+        {
+            _state = SearchNodeStates.Stopped;
+            await CloseAsync(commit: true, root);
+            await statusLoop.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    private async Task RunAsync(ISearchIndexEngine engine, SearchIndexRoot root, CancellationToken cancellationToken)
+    {
+        while (_serving is null)
+        {
+            string? generation = root.ReadCurrent();
+            if (generation is null || !await OpenAsync(engine, root, generation, cancellationToken))
+            {
+                await RebuildAsync(engine, root, generation, cancellationToken);
+            }
+        }
+
+        Serving serving = _serving;
+        long lastCommit = _time.GetTimestamp();
+        long lastRetentionCheck = _time.GetTimestamp();
+        long lastPointerCheck = _time.GetTimestamp();
+        DateTime? stateWrittenAt = null;
+        _state = SearchNodeStates.Ready;
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            if (_time.GetElapsedTime(lastPointerCheck) >= TimeSpan.FromSeconds(1))
+            {
+                lastPointerCheck = _time.GetTimestamp();
+                if (root.ReadCurrent() is { } current && current != serving.Generation
+                    && await SwitchAsync(engine, root, current, cancellationToken))
+                {
+                    serving = _serving!;
+                    stateWrittenAt = null;
+                }
+            }
+
+            FeedPollResult poll;
+            try
+            {
+                poll = await serving.Feed.PollAsync(cancellationToken);
+            }
+            catch (DataUnavailableException ex)
+            {
+                SearchNodeLog.FeedUnavailable(_logger, ex);
+                await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(_options.FeedPollIntervalMs, 1_000)), _time, cancellationToken);
+                continue;
+            }
+
+            if (poll.CaughtUp)
+            {
+                Interlocked.Exchange(ref _lastCaughtUp, _time.GetTimestamp());
+            }
+
+            if (serving.Feed.HasUncommitted && _time.GetElapsedTime(lastCommit) >= CommitInterval)
+            {
+                await serving.Feed.CommitAsync(cancellationToken);
+                lastCommit = _time.GetTimestamp();
+                WriteFeedState(root, serving);
+                stateWrittenAt = serving.Feed.SafeAt;
+            }
+            else if (serving.Feed.SafeAt is { } safeAt && (stateWrittenAt is null || safeAt - stateWrittenAt.Value >= StatusInterval))
+            {
+                // Idle: nothing to commit, but the safe point moves on (RetentionRule).
+                WriteFeedState(root, serving);
+                stateWrittenAt = safeAt;
+            }
+
+            if (_time.GetElapsedTime(lastRetentionCheck) >= RetentionCheckInterval)
+            {
+                lastRetentionCheck = _time.GetTimestamp();
+                RetentionState? retention = null;
+                try
+                {
+                    retention = await _sql.ReadRetentionStateAsync(_node.NodeId, serving.Feed.Committed.ChangeId, cancellationToken);
+                }
+                catch (DataUnavailableException ex)
+                {
+                    SearchNodeLog.FeedUnavailable(_logger, ex);
+                }
+
+                if (retention is not null
+                    && RetentionRule.Behind(retention, Retention, Settings.Margin, serving.Feed.SafeAt) is { } reason)
+                {
+                    SearchNodeLog.BehindRetention(_logger, reason);
+                    _state = SearchNodeStates.BehindRetention;
+                    await CloseAsync(commit: false, root);
+                    return;
+                }
+            }
+
+            if (poll.CaughtUp)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(_options.FeedPollIntervalMs), _time, cancellationToken);
+            }
+        }
+    }
+
+    private TimeSpan Retention => TimeSpan.FromHours(_options.ChangeRetentionHours);
+
+    private async Task<bool> OpenAsync(ISearchIndexEngine engine, SearchIndexRoot root, string generation, CancellationToken cancellationToken)
+    {
+        _state = SearchNodeStates.Opening;
+        IDisposable hold = await HoldAsync(root, generation, cancellationToken);
+        ISearchIndexHandle? handle = null;
+        bool opened = false;
+        try
+        {
+            handle = await engine.OpenAsync(root.GenerationPath(generation), cancellationToken);
+            if (handle.CommittedPosition is not { } position)
+            {
+                SearchNodeLog.BehindRetention(_logger, SearchNodeStates.NoCommit);
+                return false;
+            }
+
+            FeedState? state = root.ReadFeedState(generation);
+            RetentionState retention = await _sql.ReadRetentionStateAsync(_node.NodeId, position.ChangeId, cancellationToken);
+            if (RetentionRule.Behind(retention, Retention, Settings.Margin, state?.SafeAt) is { } reason)
+            {
+                SearchNodeLog.BehindRetention(_logger, reason);
+                _state = SearchNodeStates.BehindRetention;
+                return false;
+            }
+
+            // An earlier process reported this index under another (generated) node id: its row would hold the sweep.
+            if (state?.NodeId is { } previous && previous != _node.NodeId)
+            {
+                await _sql.DeleteStatusAsync(previous, cancellationToken);
+            }
+
+            var feed = new SearchFeed(handle, _reader, _sql, Settings, position, _time, _metrics, _logger, state?.Gaps, state?.SafeAt);
+            var serving = new Serving(generation, handle, hold, feed);
+            WriteFeedState(root, serving);
+            Volatile.Write(ref _serving, serving);
+            SearchNodeLog.Opened(_logger, generation, handle.DocumentCount, position.ChangeId);
+            opened = true;
+            return true;
+        }
+        finally
+        {
+            if (!opened)
+            {
+                if (handle is not null)
+                {
+                    await handle.DisposeAsync();
+                }
+
+                hold.Dispose();
+            }
+        }
+    }
+
+    private void WriteFeedState(SearchIndexRoot root, Serving serving) =>
+        root.WriteFeedState(serving.Generation, new FeedState(serving.Feed.SafeAt, _node.NodeId, serving.Feed.OpenGaps));
+
+    private async Task<bool> SwitchAsync(ISearchIndexEngine engine, SearchIndexRoot root, string generation, CancellationToken cancellationToken)
+    {
+        IDisposable hold;
+        try
+        {
+            hold = root.HoldOpen(generation);
+        }
+        catch (IOException)
+        {
+            return false; // The rebuild is still letting go of it; next round.
+        }
+
+        ISearchIndexHandle handle;
+        try
+        {
+            handle = await engine.OpenAsync(root.GenerationPath(generation), cancellationToken);
+        }
+        catch
+        {
+            hold.Dispose();
+            throw;
+        }
+
+        if (handle.CommittedPosition is not { } position)
+        {
+            await handle.DisposeAsync();
+            hold.Dispose();
+            return false;
+        }
+
+        Serving old = _serving!;
+        if (old.Feed.HasUncommitted)
+        {
+            await old.Feed.CommitAsync(cancellationToken);
+        }
+
+        FeedState? state = root.ReadFeedState(generation);
+        var feed = new SearchFeed(handle, _reader, _sql, Settings, position, _time, _metrics, _logger, state?.Gaps, state?.SafeAt);
+        var serving = new Serving(generation, handle, hold, feed);
+        WriteFeedState(root, serving);
+        Volatile.Write(ref _serving, serving);
+        SearchNodeLog.Switched(_logger, old.Generation, generation);
+
+        // Disposing waits for the queries still running on the old handle.
+        await old.Handle.DisposeAsync();
+        old.Hold.Dispose();
+        DeleteOld(root, old.Generation);
+        return true;
+    }
+
+    private async Task RebuildAsync(ISearchIndexEngine engine, SearchIndexRoot root, string? replacing, CancellationToken cancellationToken)
+    {
+        _state = SearchNodeStates.Rebuilding;
+        bool reported = false;
+        while (true)
+        {
+            using IDisposable? rebuildLock = root.TryLockRebuild();
+            if (rebuildLock is null)
+            {
+                // yanki search rebuild runs in another process; when it swaps, the pointer names its generation.
+                if (!reported)
+                {
+                    SearchNodeLog.RebuildBusy(_logger);
+                    reported = true;
+                }
+
+                await Task.Delay(TimeSpan.FromSeconds(5), _time, cancellationToken);
+                if (root.ReadCurrent() != replacing)
+                {
+                    return;
+                }
+
+                continue;
+            }
+
+            var rebuilder = new SearchRebuilder(engine, _reader, _sql, _time, _metrics, _services.GetService<ILogger<SearchRebuilder>>())
+            {
+                ChangeStartObserved = changeStart => _rebuildPosition = new SearchFeedPosition(null, changeStart),
+            };
+            try
+            {
+                await rebuilder.RebuildAsync(root, rebuildLock, Settings, progress: null, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                SearchNodeLog.RebuildFailed(_logger, ex);
+                throw;
+            }
+            finally
+            {
+                _rebuildPosition = null;
+            }
+
+            return;
+        }
+    }
+
+    private async Task<IDisposable> HoldAsync(SearchIndexRoot root, string generation, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            try
+            {
+                return root.HoldOpen(generation);
+            }
+            catch (IOException)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), _time, cancellationToken);
+            }
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Closing is best effort: the last commit stays, the next start resumes from it.")]
+    private async Task CloseAsync(bool commit, SearchIndexRoot root)
+    {
+        Serving? serving = Interlocked.Exchange(ref _serving, null);
+        if (serving is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (commit && serving.Feed.HasUncommitted)
+            {
+                await serving.Feed.CommitAsync(CancellationToken.None);
+                WriteFeedState(root, serving);
+            }
+        }
+        catch (Exception ex)
+        {
+            SearchNodeLog.NodeFailed(_logger, 0, ex);
+        }
+        finally
+        {
+            await serving.Handle.DisposeAsync();
+            serving.Hold.Dispose();
+        }
+    }
+
+    private void DeleteOld(SearchIndexRoot root, string generation)
+    {
+        if (!root.TryDeleteGeneration(generation))
+        {
+            SearchNodeLog.DeleteFailed(_logger, generation, new IOException("The directory is still in use."));
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A failed status write is retried at the next interval.")]
+    private async Task WriteStatusLoopAsync(CancellationToken cancellationToken)
+    {
+        bool failing = false;
+        long lastMeasured = long.MinValue;
+        long? indexBytes = null;
+        SearchNodeStatus? last = null;
+        using var timer = new PeriodicTimer(StatusInterval, _time);
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                Serving? serving = Volatile.Read(ref _serving);
+                if (serving is not null && _time.GetElapsedTime(lastMeasured) >= TimeSpan.FromMinutes(1))
+                {
+                    indexBytes = _root?.MeasureBytes(serving.Generation);
+                    lastMeasured = _time.GetTimestamp();
+                }
+
+                SearchNodeStatus snapshot = Snapshot(serving, serving is null ? null : indexBytes);
+                if (serving is not null || last is null || snapshot.Position.ChangeId > 0)
+                {
+                    last = snapshot;
+                }
+
+                await _status.WriteAsync(snapshot, cancellationToken);
+                failing = false;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                if (!failing)
+                {
+                    SearchNodeLog.StatusFailed(_logger, ex);
+                }
+
+                failing = true;
+            }
+
+            try
+            {
+                await timer.WaitForNextTickAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+
+        // The node stops taking queries now, not when its row goes stale.
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5), _time);
+            if (last is not null)
+            {
+                await _status.WriteAsync(last with { Ready = false }, timeout.Token);
+            }
+        }
+        catch (Exception ex)
+        {
+            SearchNodeLog.StatusFailed(_logger, ex);
+        }
+    }
+
+    private SearchNodeStatus Snapshot(Serving? serving, long? indexBytes)
+    {
+        RebuildRecord? rebuild = _root?.ReadRebuildRecord();
+        SearchFeedPosition position = serving?.Feed.Committed ?? _rebuildPosition ?? new SearchFeedPosition(null, 0);
+        return new SearchNodeStatus(
+            _node.NodeId,
+            IsReady,
+            serving?.Handle.DocumentCount ?? 0,
+            position,
+            serving?.Feed.LastLagMs,
+            indexBytes,
+            rebuild?.StartedAt,
+            rebuild?.CompletedAt,
+            rebuild?.DocumentCount,
+            default);
+    }
+
+    private sealed record Serving(string Generation, ISearchIndexHandle Handle, IDisposable Hold, SearchFeed Feed);
+}
+
+/// <summary>What a search node is doing (closed set; <see cref="SearchIndexHost.State"/>).</summary>
+public static class SearchNodeStates
+{
+    /// <summary>Not started yet.</summary>
+    public const string Starting = "starting";
+
+    /// <summary>Takes queries.</summary>
+    public const string Ready = "ready";
+
+    /// <summary>Open, but the feed has not been caught up recently (just opened, or SQL is unreachable).</summary>
+    public const string CatchingUp = "catching_up";
+
+    /// <summary>Opening the current generation.</summary>
+    public const string Opening = "opening";
+
+    /// <summary>Building a new index (no usable index to serve).</summary>
+    public const string Rebuilding = "rebuilding";
+
+    /// <summary>Behind the change table's retention; a rebuild follows.</summary>
+    public const string BehindRetention = "behind_retention";
+
+    /// <summary>The current generation has no commit.</summary>
+    public const string NoCommit = "no_commit";
+
+    /// <summary>No index engine is registered in this build.</summary>
+    public const string NoEngine = "no_engine";
+
+    /// <summary><c>Yanki:Search:IndexDirectory</c> is not a fully qualified path.</summary>
+    public const string InvalidDirectory = "invalid_directory";
+
+    /// <summary>The last attempt failed; it is retried.</summary>
+    public const string Failed = "failed";
+
+    /// <summary>The host is stopping.</summary>
+    public const string Stopped = "stopped";
+}

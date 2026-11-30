@@ -1,0 +1,406 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Yanki.Core.Ids;
+using Yanki.Core.Search;
+using Yanki.Data.Search;
+using Yanki.Search.Hosting;
+
+namespace Yanki.Search.Feed;
+
+/// <summary>
+/// Keeps one index current from SQL (T9). One instance per open index; not thread-safe (the owner calls
+/// <see cref="PollAsync"/> and <see cref="CommitAsync"/> from one loop).
+/// </summary>
+/// <remarks>
+/// <para><b>Positions.</b> Two cursors are kept. The <i>settled</i> message cursor advances only through the settle read:
+/// every committed id up to SQL Server's clock minus the margin (M2's catch-up margin; the margin exceeds the time from
+/// making an id to committing its row). The change cursor advances only over the gapless prefix of
+/// <c>message_changes</c> (<see cref="ISearchFeedReader.ReadChangesAsync"/>). Only these two are committed with the
+/// index, so a restart resumes where nothing behind it can be missing.</para>
+/// <para><b>Latency.</b> Waiting a margin before indexing a new message would put the commit-to-searchable delay above
+/// the margin. So a third, eager cursor reads committed messages up to the clock now and applies them at once; their ids
+/// are remembered until the settle read passes them. The settle read then costs one range of the id index (keys only):
+/// an id it finds that the eager read did not apply committed late and is read and applied then. Applying is idempotent
+/// (a document replaces the one with the same id) and every read returns the message's current state, applied in read
+/// order, so the last state read wins.</para>
+/// <para><b>Repair.</b> A row whose commit came later than the margin after its id was made is below the settled cursor
+/// before it is visible. <see cref="SeqGapTracker"/> finds it from the gapless seq, and the conversation's range is read
+/// again; a periodic tail audit compares <c>conversations.last_seq</c> for recently active conversations, which finds a
+/// missed last message.</para>
+/// </remarks>
+public sealed class SearchFeed
+{
+    private readonly ISearchIndexHandle _handle;
+    private readonly ISearchFeedReader _reader;
+    private readonly ISearchNodeSql _sql;
+    private readonly SearchFeedSettings _settings;
+    private readonly TimeProvider _time;
+    private readonly SearchNodeMetrics? _metrics;
+    private readonly ILogger _logger;
+    private readonly SeqGapTracker _gaps;
+    private readonly HashSet<Guid> _ahead = [];
+    private Guid? _settled;
+    private Guid? _eager;
+    private long _changeCursor;
+    private long _lastAudit;
+    private DateTime _caughtUpAt;
+    private SearchFeedPosition? _caughtUpPosition;
+    private bool _dirty;
+
+    /// <summary>Creates a feed for <paramref name="handle"/> starting at <paramref name="start"/>.</summary>
+    public SearchFeed(
+        ISearchIndexHandle handle,
+        ISearchFeedReader reader,
+        ISearchNodeSql sql,
+        SearchFeedSettings settings,
+        SearchFeedPosition start,
+        TimeProvider time,
+        SearchNodeMetrics? metrics = null,
+        ILogger? logger = null,
+        IEnumerable<PersistedGap>? openGaps = null,
+        DateTime? safeAt = null)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(sql);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(start);
+        ArgumentNullException.ThrowIfNull(time);
+        _handle = handle;
+        _reader = reader;
+        _sql = sql;
+        _settings = settings;
+        _time = time;
+        _metrics = metrics;
+        _logger = logger ?? NullLogger.Instance;
+        _gaps = new SeqGapTracker(settings.TrackerCapacity);
+        if (openGaps is not null)
+        {
+            _gaps.Restore(openGaps);
+        }
+
+        _settled = start.MessageId;
+        _eager = start.MessageId;
+        _changeCursor = start.ChangeId;
+        Committed = start;
+        SafeAt = safeAt;
+        _lastAudit = time.GetTimestamp();
+    }
+
+    /// <summary>The position the next commit stores: the settled message cursor and the change cursor.</summary>
+    public SearchFeedPosition Position => new(_settled, _changeCursor);
+
+    /// <summary>The position of the last commit (the start position before the first).</summary>
+    public SearchFeedPosition Committed { get; private set; }
+
+    /// <summary>Something was applied or a cursor moved since the last commit.</summary>
+    public bool HasUncommitted => _dirty;
+
+    /// <summary>The last measured delay from a new message's id time to applied, in milliseconds; null before the first.</summary>
+    public int? LastLagMs { get; private set; }
+
+    /// <summary>Messages the repair path found missed, since this feed was created.</summary>
+    public long Repaired { get; private set; }
+
+    /// <summary>
+    /// SQL Server's clock at a moment the committed change cursor was caught up (see <see cref="Hosting.FeedState.SafeAt"/>);
+    /// null when unknown. Moves on a commit right after a caught-up round, and on a caught-up round with nothing to commit.
+    /// </summary>
+    public DateTime? SafeAt { get; private set; }
+
+    /// <summary>The open gaps of the repair path (persisted next to the index at each commit).</summary>
+    public IReadOnlyList<PersistedGap> OpenGaps => _gaps.Snapshot();
+
+    /// <summary>Number of open gaps.</summary>
+    public int OpenGapCount => _gaps.OpenGaps;
+
+    /// <summary>
+    /// One round: changes, the settle read (and what it finds missed), due repairs, the eager read, and now and then the
+    /// tail audit. Each read is one short statement under RCSI; reads are applied in the order they were made.
+    /// </summary>
+    /// <returns>Whether the feed is caught up (no read returned a full page) and how many documents it applied.</returns>
+    public async Task<FeedPollResult> PollAsync(CancellationToken cancellationToken)
+    {
+        int batch = _settings.BatchSize;
+        int applied = 0;
+        bool more = false;
+
+        // 1. Edits and deletions, over the gapless prefix of the change table.
+        SearchChangePage changes = await _reader.ReadChangesAsync(_changeCursor, _settings.Margin, batch, cancellationToken);
+        if (changes.Upserts.Count + changes.Deletions.Count > 0)
+        {
+            await ApplyAsync(changes.Upserts, changes.Deletions, cancellationToken);
+            _metrics?.Applied(SearchNodeMetrics.Kinds.Edit, changes.Upserts.Count);
+            _metrics?.Applied(SearchNodeMetrics.Kinds.Delete, changes.Deletions.Count);
+            applied += changes.Upserts.Count + changes.Deletions.Count;
+        }
+
+        if (changes.LastChangeId - _changeCursor >= batch)
+        {
+            more = true;
+        }
+
+        if (changes.LastChangeId != _changeCursor)
+        {
+            _changeCursor = changes.LastChangeId;
+            _dirty = true;
+        }
+
+        // 2. The settle read: every committed id up to the clock minus the margin, keys only.
+        SettledKeysPage keys = await _sql.ReadSettledKeysAsync(_settled, _settings.Margin, batch, cancellationToken);
+        List<MessageKey>? missed = null;
+        foreach (MessageKey key in keys.Keys)
+        {
+            if (!_ahead.Remove(key.MessageId))
+            {
+                (missed ??= []).Add(key);
+            }
+
+            _gaps.Observe(key.ConversationId, key.Seq, keys.ReadAt);
+        }
+
+        if (missed is not null)
+        {
+            applied += await ApplyRowsAsync(ToRanges(missed), SearchNodeMetrics.Kinds.New, cancellationToken);
+        }
+
+        if (keys.Keys.Count > 0)
+        {
+            _settled = keys.Keys[^1].MessageId;
+            if (_eager is null || MessageIdOrder.Compare(_eager.Value, _settled.Value) < 0)
+            {
+                _eager = _settled;
+            }
+
+            _dirty = true;
+        }
+
+        bool settledCaughtUp = keys.Keys.Count < batch;
+        if (!settledCaughtUp)
+        {
+            more = true;
+        }
+        else
+        {
+            // 3. Repairs: a gap found a margin before the start of this window (plus a margin for the id clock's skew)
+            // would have been filled by now if its rows had ids above the settled cursor.
+            IReadOnlyList<SeqRange> due = _gaps.TakeDue(keys.BoundNow - (2 * _settings.Margin));
+            if (due.Count > 0)
+            {
+                int found = await ApplyRowsAsync(Chunk(due), SearchNodeMetrics.Kinds.Repair, cancellationToken);
+                applied += found;
+                Repaired += found;
+                _metrics?.Repaired(found);
+                if (found > 0)
+                {
+                    SearchNodeLog.Repaired(_logger, found, due.Count);
+                }
+            }
+
+            // 4. The eager read: committed messages up to the clock now.
+            if (_ahead.Count < _settings.MaxAhead)
+            {
+                SearchFeedPage page = await _reader.ReadNewMessagesAsync(_eager, TimeSpan.Zero, batch, cancellationToken);
+                if (page.Documents.Count + page.Deletions.Count > 0)
+                {
+                    await ApplyAsync(page.Documents, page.Deletions, cancellationToken);
+                    _metrics?.Applied(SearchNodeMetrics.Kinds.New, page.Documents.Count);
+                    _metrics?.Applied(SearchNodeMetrics.Kinds.Delete, page.Deletions.Count);
+                    applied += page.Documents.Count + page.Deletions.Count;
+                    foreach (SearchDocument document in page.Documents)
+                    {
+                        _ahead.Add(document.MessageId);
+                    }
+
+                    foreach (Guid id in page.Deletions)
+                    {
+                        _ahead.Add(id);
+                    }
+
+                    _dirty = true;
+                }
+
+                if (page.LastMessageId is { } last)
+                {
+                    _eager = last;
+                }
+
+                if (page.Documents.Count + page.Deletions.Count >= batch)
+                {
+                    more = true;
+                }
+                else if (page.Documents.Count > 0)
+                {
+                    double lag = (_time.GetUtcNow() - UuidV7.TimeOf(page.Documents[^1].MessageId)).TotalMilliseconds;
+                    LastLagMs = (int)Math.Clamp(lag, 0, int.MaxValue);
+                    _metrics?.Lag(lag);
+                }
+            }
+
+            // 5. The tail audit: a missed last message of a conversation has no later seq to reveal it.
+            if (!more && _time.GetElapsedTime(_lastAudit) >= _settings.AuditInterval)
+            {
+                _lastAudit = _time.GetTimestamp();
+                await AuditTailsAsync(keys.ReadAt, cancellationToken);
+            }
+        }
+
+        if (!more)
+        {
+            // The change read came just before the settle read; a second covers the difference.
+            _caughtUpAt = keys.BoundNow - TimeSpan.FromSeconds(1);
+            _caughtUpPosition = Position;
+            if (_caughtUpPosition == Committed)
+            {
+                SafeAt = _caughtUpAt;
+            }
+        }
+        else
+        {
+            _caughtUpPosition = null;
+        }
+
+        return new FeedPollResult(!more, applied);
+    }
+
+    /// <summary>Commits the index with <see cref="Position"/>.</summary>
+    public async Task CommitAsync(CancellationToken cancellationToken)
+    {
+        SearchFeedPosition position = Position;
+        await _handle.CommitAsync(position, cancellationToken);
+        Committed = position;
+        _dirty = false;
+        if (_caughtUpPosition == position)
+        {
+            SafeAt = _caughtUpAt;
+        }
+    }
+
+    private async Task AuditTailsAsync(DateTime readAt, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<Guid> recent = _gaps.SeenSince(readAt - _settings.AuditWindow, _settings.AuditMaxConversations);
+        if (recent.Count == 0)
+        {
+            return;
+        }
+
+        LastSeqRead read = await _sql.ReadLastSeqsAsync(recent, cancellationToken);
+        foreach ((Guid conversationId, long lastSeq) in read.LastSeqs)
+        {
+            _gaps.ObserveLastSeq(conversationId, lastSeq, read.ReadAt);
+        }
+    }
+
+    private async Task<int> ApplyRowsAsync(List<SeqRange> ranges, string kind, CancellationToken cancellationToken)
+    {
+        int found = 0;
+        for (int i = 0; i < ranges.Count; i += _settings.RangesPerRead)
+        {
+            IReadOnlyList<SearchRow> rows = await _sql.ReadMessagesAsync(
+                [.. ranges.Skip(i).Take(_settings.RangesPerRead)], cancellationToken);
+            if (rows.Count == 0)
+            {
+                continue;
+            }
+
+            var documents = new List<SearchDocument>(rows.Count);
+            var deletions = new List<Guid>();
+            foreach (SearchRow row in rows)
+            {
+                if (row.Document is { } document)
+                {
+                    documents.Add(document);
+                }
+                else
+                {
+                    deletions.Add(row.MessageId);
+                }
+            }
+
+            // Time order for the index (docs/m3-measurements.md §1.9 item 2).
+            documents.Sort(static (a, b) => MessageIdOrder.Compare(a.MessageId, b.MessageId));
+            await ApplyAsync(documents, deletions, cancellationToken);
+            _metrics?.Applied(kind, documents.Count);
+            _metrics?.Applied(SearchNodeMetrics.Kinds.Delete, deletions.Count);
+            found += rows.Count;
+            _dirty = true;
+        }
+
+        return found;
+    }
+
+    private ValueTask ApplyAsync(IReadOnlyList<SearchDocument> upserts, IReadOnlyList<Guid> deletions, CancellationToken cancellationToken)
+    {
+        _dirty = true;
+        return _handle.ApplyAsync(new SearchIndexBatch(upserts, deletions), cancellationToken);
+    }
+
+    private static List<SeqRange> ToRanges(List<MessageKey> keys)
+    {
+        // Keys arrive in id order; one range per key keeps the read a set of point seeks.
+        var ranges = new List<SeqRange>(keys.Count);
+        foreach (MessageKey key in keys)
+        {
+            ranges.Add(new SeqRange(key.ConversationId, key.Seq, key.Seq));
+        }
+
+        return ranges;
+    }
+
+    private static List<SeqRange> Chunk(IReadOnlyList<SeqRange> ranges)
+    {
+        var chunks = new List<SeqRange>(ranges.Count);
+        foreach (SeqRange range in ranges)
+        {
+            for (long from = range.FromSeq; from <= range.ThroughSeq; from += SqlSearchNodeSql.MaxSeqsPerRange)
+            {
+                chunks.Add(range with { FromSeq = from, ThroughSeq = Math.Min(range.ThroughSeq, from + SqlSearchNodeSql.MaxSeqsPerRange - 1) });
+            }
+        }
+
+        return chunks;
+    }
+}
+
+/// <summary>Result of <see cref="SearchFeed.PollAsync"/>.</summary>
+/// <param name="CaughtUp">No read returned a full page: the next round can wait for the poll interval.</param>
+/// <param name="Applied">Documents and deletions applied.</param>
+public readonly record struct FeedPollResult(bool CaughtUp, int Applied);
+
+/// <summary>The feed's tuning (from <c>Yanki:Search</c> and constants).</summary>
+/// <param name="Margin">The window margin on SQL Server's clock (<c>FeedMarginMs</c>).</param>
+/// <param name="BatchSize">Most rows per read (<c>FeedBatchSize</c>).</param>
+public sealed record SearchFeedSettings(TimeSpan Margin, int BatchSize)
+{
+    /// <summary>Most eagerly applied ids waiting for the settle read; above it the eager read pauses.</summary>
+    public int MaxAhead { get; init; } = 100_000;
+
+    /// <summary>Conversations the gap tracker holds.</summary>
+    public int TrackerCapacity { get; init; } = 200_000;
+
+    /// <summary>How often the tail audit runs.</summary>
+    public TimeSpan AuditInterval { get; init; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>Conversations seen within this window are audited.</summary>
+    public TimeSpan AuditWindow { get; init; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>Most conversations one audit reads.</summary>
+    public int AuditMaxConversations { get; init; } = 5_000;
+
+    /// <summary>Most seq ranges one repair or settle read carries.</summary>
+    public int RangesPerRead { get; init; } = 1_000;
+}
+
+/// <summary>The stored-id order of message ids (RFC byte order: time order), which <see cref="Guid.CompareTo(Guid)"/> is not.</summary>
+public static class MessageIdOrder
+{
+    /// <summary>Compares two message ids by their stored bytes.</summary>
+    public static int Compare(Guid a, Guid b)
+    {
+        Span<byte> x = stackalloc byte[16];
+        Span<byte> y = stackalloc byte[16];
+        a.TryWriteBytes(x, bigEndian: true, out _);
+        b.TryWriteBytes(y, bigEndian: true, out _);
+        return x.SequenceCompareTo(y);
+    }
+}
