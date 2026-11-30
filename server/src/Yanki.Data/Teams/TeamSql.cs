@@ -14,7 +14,9 @@ namespace Yanki.Data.Teams;
 /// <c>team_id</c> without a lock (it never changes), locks the team, then the channel row, and checks again under that
 /// lock that the row is still a channel of that team. No message batch locks <c>teams</c> (P3), and no batch here waits
 /// for a message batch while holding a channel row it has locked: a message batch holds one conversation row at a time
-/// and takes nothing these batches hold before it, so a cycle cannot form.</para>
+/// and takes nothing these batches hold before it, so a cycle cannot form. The member settings write (mute, notify
+/// level) takes neither the <c>teams</c> nor the <c>conversations</c> lock: it is one autocommit <c>UPDATE</c> of the
+/// caller's own <c>conversation_members</c> row and changes no membership.</para>
 /// <para><b>Reads under the locks</b> of <c>team_members</c> and <c>conversation_members</c> are plain (RCSI): every write
 /// of a team's membership and of its channels' member sets holds the team's row lock, which the reader holds too, so the
 /// committed version it reads is the current one.</para>
