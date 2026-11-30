@@ -374,7 +374,7 @@ zamanı ve SQL bekleme sayaçları `set2-sql-snapshots.json`'a yazıldı:
 Düğüm GC'si her koşuda sunucu GC'si, 16 yığın; 1. kuşak 62, 2. kuşak 8–9 toplama; 100 ms'yi aşan tek duraklama load-1'de kararlı
 durum bittikten sonradır (102 ms, kapanışta). SQL'in bekleme sayaçları (iki okuma arasındaki fark): load-1 için **yapılamadı**
 (koşudan önce okuma yok; ilk okumanın sayaçları tohumlamayı, load-1'i ve load-2'nin ilk 32 sn'sini birlikte taşır); load-2 (32.
-saniyesinden sonu ve sonraki dakika) `LCK_M_X` 9,7 sn (1.927 bekleme), `PAGELATCH_EX` 120 sn, `WRITELOG` 58 sn; load-3 `LCK_M_X`
+saniyesinden sonuna kadar, artı sonraki ~1 dk) `LCK_M_X` 9,7 sn (1.927 bekleme), `PAGELATCH_EX` 120 sn, `WRITELOG` 58 sn; load-3 `LCK_M_X`
 25,3 sn (2.650), `PAGELATCH_EX` 216 sn, `WRITELOG` 58 sn. 1 sn'yi aşan iki `LCK_M_S` beklemesi vardır: 1.166 ms, ilk okumadan önce
 (tohumlama, load-1 ya da load-2'nin ilk 32 sn'si; ayrılamaz), ve 1.171 ms, load-2'nin 32. saniyesiyle load-3'ün başı arasında (sayaç
 örneğin başından beri en büyüğü tutar, bu yüzden ikincisi ancak birinciyi aştığı için görünür; arada 1.166 ms'yi aşmayan başka
