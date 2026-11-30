@@ -77,7 +77,7 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
                 }
 
                 end = start;
-                window *= 2;
+                window = (int)Math.Min(2L * window, int.MaxValue);
             }
         }
 
