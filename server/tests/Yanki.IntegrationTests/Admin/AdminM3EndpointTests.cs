@@ -185,12 +185,11 @@ public sealed class AdminM3EndpointTests(AdminM3Host host) : IClassFixture<Admin
     }
 
     /// <summary>
-    /// <c>/teams</c>: the interface is not registered. The message removal: the real M2 <c>ChatCommands</c> is registered
-    /// but still has the interface's default body for <c>RemoveAsOrgAdminAsync</c> (until m3-chat).
+    /// <c>/teams</c>: the interface is not registered (until m3-teams). The message removal left this list when m3-chat
+    /// filled <c>RemoveAsOrgAdminAsync</c>: on the bare host it now answers by the chat rules.
     /// </summary>
     [Theory]
     [InlineData("GET", "/api/v1/admin/teams")]
-    [InlineData("DELETE", $"/api/v1/admin/conversations/{Id}/messages/{Id}")]
     public async Task A_route_whose_implementation_is_missing_or_incomplete_answers_501(string method, string path)
     {
         using WebApplicationFactory<Yanki.Server.Program> bare = host.Bare();
