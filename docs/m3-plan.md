@@ -639,7 +639,7 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   protokoldeki gibi `userIds`'i küme olarak karşılaştırır (`docs/data-model.md` düzeltildi). (aj) Silme, mesajın tepki
   satırlarını da siler; silinmiş mesajın tepki ayrıntısı boş sayfadır. (ak) Üye sayısının (P9) güncel tutulması üye kümesini
   değiştiren her ifadenin işidir (`m3-teams` yapıyor); "üyelik değişikliğinden sonra herkesi anma" testi `m3-integration`'dadır.
-  *`m3-web-data`* (bitti): (al) Web'de çevrimdışı açılış M3'te yoktur (sayfayı sunan sunucuya ulaşılamıyorsa sayfa da
+  *`m3-web-data`* (birleşti): (al) Web'de çevrimdışı açılış M3'te yoktur (sayfayı sunan sunucuya ulaşılamıyorsa sayfa da
   yüklenmez; servis işçisi yok); aynı kullanıcının yerel verisi K11 (d) gereği durur, çevrimdışı açılış masaüstü uygulamasının
   kilometre taşında ele alınır. (am) Kabuğa üç küçük ek (istemci motoru birleşince tek küçük pakette, `m3-web-followups`):
   oturum denetiminin sonucu veri katmanına verilir (ikinci istek kalkar); silinemeyen yerel veri oturum açma sayfasında
@@ -647,6 +647,17 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   geçici çözümü kaldırır. (an) İlk yükleme 162,5 kB (sınır 250); motor, IndexedDB ve hata bildirimi açılışta koşut yüklenen
   ayrı bir parçadır (81 kB). Tek etkin sekme: kilit hiç çalınmaz; "burada kullan" sıraya girer, etkin sekme motoru durdurup
   depoyu kapatınca devralır; oturum kapatılırken kilit sunucudaki oturum kapanana kadar bırakılmaz.
+  *`m3-hub`* (birleşti): (ao) P18 (h) kapandı; hub'ın bugünkü davranışı sözleşme olur: çıkış kuyruğunun tamamı boşaltıldığında
+  sırada bekleyen yanıtlar da (`Ack`, `Error`, `Pong`, henüz gitmediyse `Welcome` ve `ReplayComplete`) düşer; yanıtı düşen istek
+  istemcinin yanıt zaman aşımıyla sonuçlanır ve olağan yeniden deneme işler. Oynatma sürerken tam taşma olursa
+  `ResyncRequired{full}`'dan sonra `ReplayComplete` gelebilir (imleçleri kural 2 gereği geçersizdir) ya da hiç gelmeyebilir;
+  istemci `ResyncRequired{full}` aldığında o bağlantıdaki oynatmayı bitmiş sayar. Protokolün cümleleri ve sahte sunucunun
+  uyumu küçük bir işte (`m3-hub-followups`). (ap) Üye listesi okunamadığı için yapılan yeniden eşitleme kendi nedeniyle
+  sayılır (`member_load_failed`; kapalı küme dokuz neden olur); kalıcı bir ipucunun üye listesi okunamazsa konuşmanın yeniden
+  eşitlenmesi kalır. (aq) Hub'ın yayılım çifti de geçersizdi (makine paylaşımı): (ag)'deki tek çift yayılımı da kapsar.
+  (ar) `TeamUpdated` çıkış düğümünde, mesh'e yayından önce takım başına birleştirilir (ilk değişiklik hemen, sonra pencere
+  başına en çok bir birleşik yayın); ipuçları görünürlük sınırına bakmadan bütün üyelere gider (mesaj adı taşımazlar).
+  Sözleşme sunucusu akışlar için `TeamUpdatedWindowMs=0` kullanır (`m3-integration`).
 
 ## 4. İş paketleri
 
