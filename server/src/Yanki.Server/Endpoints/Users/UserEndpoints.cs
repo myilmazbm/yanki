@@ -46,10 +46,11 @@ public static class UserEndpoints
         return group;
     }
 
-    /// <summary>
-    /// Resolves ids to users. Order (docs/protocol.md "Kullanıcı dizini"): body format, an empty list or more than 200
-    /// distinct ids → <c>400</c>; the directory bucket → <c>429</c>; the read. Unknown ids are left out.
-    /// </summary>
+    // The doc comments of these two handlers are the frozen OpenAPI summaries; the rules live in plain comments.
+    // Resolve order (docs/protocol.md "Kullanıcı dizini"): body format, an empty list or more than 200 distinct ids ->
+    // 400; the directory bucket -> 429; the read. Unknown ids are left out.
+
+    /// <summary>Resolves ids to users.</summary>
     internal static async Task<Results<Ok<UsersResponse>, ProblemHttpResult>> ResolveAsync(
         HttpContext context,
         [FromServices] UserEndpointServices services,
@@ -94,10 +95,10 @@ public static class UserEndpoints
         }
     }
 
-    /// <summary>
-    /// Prefix search. Query: <c>q</c> (1–100 code points after trimming), <c>limit</c> (1–50, default 20). Order: format →
-    /// <c>400</c>; the directory bucket → <c>429</c>; the read (active users only, by the folded display name, then id).
-    /// </summary>
+    // Search order: format -> 400; the directory bucket -> 429; the read (active users only, by the folded display name,
+    // then id).
+
+    /// <summary>Prefix search. Query: <c>q</c> (1–100 code points after trimming), <c>limit</c> (1–50, default 20).</summary>
     internal static async Task<Results<Ok<UsersResponse>, ProblemHttpResult>> SearchAsync(
         string? q,
         string? limit,
