@@ -4,6 +4,7 @@ using Yanki.Core.Ids;
 using Yanki.Core.Search;
 using Yanki.Data.Search;
 using Yanki.Search.Hosting;
+using Yanki.Search.Rebuild;
 
 namespace Yanki.Search.Feed;
 
@@ -39,6 +40,8 @@ public sealed class SearchFeed
     private readonly ILogger _logger;
     private readonly SeqGapTracker _gaps;
     private readonly HashSet<Guid> _ahead = [];
+    private readonly Dictionary<Guid, SearchDocument?> _changesApplied = [];
+    private readonly List<PersistedGap> _repairedSinceCommit = [];
     private Guid? _settled;
     private Guid? _eager;
     private long _changeCursor;
@@ -79,7 +82,14 @@ public sealed class SearchFeed
             _gaps.Restore(openGaps);
         }
 
-        _settled = start.MessageId;
+        // The start replay: the settle read begins a window behind the committed cursor. Its keys are not in _ahead, so
+        // every row there is read and applied again (idempotent) and the gap tracker learns those conversations' highest
+        // seqs. Without it the first seq a new feed sees would become the highest with nothing below it checked, and a
+        // message committed late just before a restart (or during the outage) would never be found (T9: the miss is not
+        // left to a rebuild). The eager read resumes at the committed cursor.
+        _settled = start.MessageId is { } committed && settings.StartReplay > TimeSpan.Zero
+            ? SearchRebuilder.LargestIdAt(UuidV7.TimeOf(committed).UtcDateTime - settings.StartReplay)
+            : start.MessageId;
         _eager = start.MessageId;
         _changeCursor = start.ChangeId;
         Committed = start;
@@ -108,8 +118,13 @@ public sealed class SearchFeed
     /// </summary>
     public DateTime? SafeAt { get; private set; }
 
-    /// <summary>The open gaps of the repair path (persisted next to the index at each commit).</summary>
-    public IReadOnlyList<PersistedGap> OpenGaps => _gaps.Snapshot();
+    /// <summary>
+    /// The gaps to persist next to the index: the open ones, and those repaired since the last commit (their repair is
+    /// not durable until the commit). Persisted before each commit as well as after it, so a gap found in the rounds
+    /// before a crash is not lost while the committed cursor has passed it.
+    /// </summary>
+    public IReadOnlyList<PersistedGap> OpenGaps =>
+        _repairedSinceCommit.Count == 0 ? _gaps.Snapshot() : [.. _gaps.Snapshot(), .. _repairedSinceCommit];
 
     /// <summary>Number of open gaps.</summary>
     public int OpenGapCount => _gaps.OpenGaps;
@@ -125,15 +140,10 @@ public sealed class SearchFeed
         int applied = 0;
         bool more = false;
 
-        // 1. Edits and deletions, over the gapless prefix of the change table.
+        // 1. Edits and deletions. The cursor moves over the gapless prefix of the change table; rows past a gap that is
+        // still waiting come back too and are applied at once (docs/data-model.md), but only once per state.
         SearchChangePage changes = await _reader.ReadChangesAsync(_changeCursor, _settings.Margin, batch, cancellationToken);
-        if (changes.Upserts.Count + changes.Deletions.Count > 0)
-        {
-            await ApplyAsync(changes.Upserts, changes.Deletions, cancellationToken);
-            _metrics?.Applied(SearchNodeMetrics.Kinds.Edit, changes.Upserts.Count);
-            _metrics?.Applied(SearchNodeMetrics.Kinds.Delete, changes.Deletions.Count);
-            applied += changes.Upserts.Count + changes.Deletions.Count;
-        }
+        applied += await ApplyChangesAsync(changes, cancellationToken);
 
         if (changes.LastChangeId - _changeCursor >= batch)
         {
@@ -184,9 +194,11 @@ public sealed class SearchFeed
         {
             // 3. Repairs: a gap found a margin before the start of this window (plus a margin for the id clock's skew)
             // would have been filled by now if its rows had ids above the settled cursor.
-            IReadOnlyList<SeqRange> due = _gaps.TakeDue(keys.BoundNow - (2 * _settings.Margin));
+            IReadOnlyList<PersistedGap> due = _gaps.TakeDue(keys.BoundNow - (2 * _settings.Margin));
             if (due.Count > 0)
             {
+                // Persisted with the open gaps until the commit that holds their repair (OpenGaps).
+                _repairedSinceCommit.AddRange(due);
                 int found = await ApplyRowsAsync(Chunk(due), SearchNodeMetrics.Kinds.Repair, cancellationToken);
                 applied += found;
                 Repaired += found;
@@ -270,15 +282,75 @@ public sealed class SearchFeed
         await _handle.CommitAsync(position, cancellationToken);
         Committed = position;
         _dirty = false;
+        _repairedSinceCommit.Clear();
         if (_caughtUpPosition == position)
         {
             SafeAt = _caughtUpAt;
         }
     }
 
+    /// <summary>
+    /// Applies a change page, skipping what this feed already applied in the same state: while a gap holds the cursor,
+    /// every round reads the rows past it again. <see cref="_changesApplied"/> remembers the state each message was last
+    /// given by this path; any other path that applies the message forgets it, so a skip never hides a newer state.
+    /// </summary>
+    private async Task<int> ApplyChangesAsync(SearchChangePage changes, CancellationToken cancellationToken)
+    {
+        if (changes.Upserts.Count + changes.Deletions.Count == 0)
+        {
+            // Nothing past the cursor: nothing can be read again.
+            _changesApplied.Clear();
+            return 0;
+        }
+
+        if (_changesApplied.Count > _settings.MaxAhead)
+        {
+            _changesApplied.Clear();
+        }
+
+        var upserts = new List<SearchDocument>(changes.Upserts.Count);
+        foreach (SearchDocument document in changes.Upserts)
+        {
+            if (!_changesApplied.TryGetValue(document.MessageId, out SearchDocument? before) || before != document)
+            {
+                upserts.Add(document);
+            }
+        }
+
+        var deletions = new List<Guid>(changes.Deletions.Count);
+        foreach (Guid id in changes.Deletions)
+        {
+            if (!_changesApplied.TryGetValue(id, out SearchDocument? before) || before is not null)
+            {
+                deletions.Add(id);
+            }
+        }
+
+        if (upserts.Count + deletions.Count == 0)
+        {
+            return 0;
+        }
+
+        _dirty = true;
+        await _handle.ApplyAsync(new SearchIndexBatch(upserts, deletions), cancellationToken);
+        foreach (SearchDocument document in upserts)
+        {
+            _changesApplied[document.MessageId] = document;
+        }
+
+        foreach (Guid id in deletions)
+        {
+            _changesApplied[id] = null;
+        }
+
+        _metrics?.Applied(SearchNodeMetrics.Kinds.Edit, upserts.Count);
+        _metrics?.Applied(SearchNodeMetrics.Kinds.Delete, deletions.Count);
+        return upserts.Count + deletions.Count;
+    }
+
     private async Task AuditTailsAsync(DateTime readAt, CancellationToken cancellationToken)
     {
-        IReadOnlyList<Guid> recent = _gaps.SeenSince(readAt - _settings.AuditWindow, _settings.AuditMaxConversations);
+        IReadOnlyList<Guid> recent = _gaps.TakeForAudit(readAt - _settings.AuditWindow, _settings.AuditMaxConversations, readAt);
         if (recent.Count == 0)
         {
             return;
@@ -329,9 +401,23 @@ public sealed class SearchFeed
         return found;
     }
 
+    /// <summary>Applies what the message reads (eager, settle, repair) found; the change path's memory of those ids is dropped.</summary>
     private ValueTask ApplyAsync(IReadOnlyList<SearchDocument> upserts, IReadOnlyList<Guid> deletions, CancellationToken cancellationToken)
     {
         _dirty = true;
+        if (_changesApplied.Count > 0)
+        {
+            foreach (SearchDocument document in upserts)
+            {
+                _changesApplied.Remove(document.MessageId);
+            }
+
+            foreach (Guid id in deletions)
+            {
+                _changesApplied.Remove(id);
+            }
+        }
+
         return _handle.ApplyAsync(new SearchIndexBatch(upserts, deletions), cancellationToken);
     }
 
@@ -347,14 +433,14 @@ public sealed class SearchFeed
         return ranges;
     }
 
-    private static List<SeqRange> Chunk(IReadOnlyList<SeqRange> ranges)
+    private static List<SeqRange> Chunk(IReadOnlyList<PersistedGap> gaps)
     {
-        var chunks = new List<SeqRange>(ranges.Count);
-        foreach (SeqRange range in ranges)
+        var chunks = new List<SeqRange>(gaps.Count);
+        foreach (PersistedGap gap in gaps)
         {
-            for (long from = range.FromSeq; from <= range.ThroughSeq; from += SqlSearchNodeSql.MaxSeqsPerRange)
+            for (long from = gap.From; from <= gap.Through; from += SqlSearchNodeSql.MaxSeqsPerRange)
             {
-                chunks.Add(range with { FromSeq = from, ThroughSeq = Math.Min(range.ThroughSeq, from + SqlSearchNodeSql.MaxSeqsPerRange - 1) });
+                chunks.Add(new SeqRange(gap.ConversationId, from, Math.Min(gap.Through, from + SqlSearchNodeSql.MaxSeqsPerRange - 1)));
             }
         }
 
@@ -384,8 +470,14 @@ public sealed record SearchFeedSettings(TimeSpan Margin, int BatchSize)
     /// <summary>Conversations seen within this window are audited.</summary>
     public TimeSpan AuditWindow { get; init; } = TimeSpan.FromMinutes(15);
 
-    /// <summary>Most conversations one audit reads.</summary>
+    /// <summary>Most conversations one audit reads (the audit rotates through the recently seen ones).</summary>
     public int AuditMaxConversations { get; init; } = 5_000;
+
+    /// <summary>
+    /// How far behind its committed cursor a new feed (a start, a switch, a rebuild's catch-up) replays the new-message
+    /// window: rows committed up to this long after their id was made are found across a restart. Zero turns it off.
+    /// </summary>
+    public TimeSpan StartReplay { get; init; } = TimeSpan.FromMinutes(15);
 
     /// <summary>Most seq ranges one repair or settle read carries.</summary>
     public int RangesPerRead { get; init; } = 1_000;

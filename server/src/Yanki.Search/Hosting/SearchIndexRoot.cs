@@ -265,8 +265,9 @@ public sealed class SearchIndexRoot
     public FeedState? ReadFeedState(string generation) => ReadJson<FeedState>(GapsPath(generation));
 
     /// <summary>
-    /// Persists the feed state of <paramref name="generation"/>. Written only after the index commit it describes, so a
-    /// crash between the two leaves an older state, which is the safe side.
+    /// Persists the feed state of <paramref name="generation"/>. Its safe point must describe a commit that is already
+    /// durable (a crash between the two leaves an older safe point, the safe side); its gaps are written before the
+    /// commit too, so that none is lost while the committed cursor has passed it.
     /// </summary>
     public void WriteFeedState(string generation, FeedState state)
     {

@@ -1,5 +1,3 @@
-using Yanki.Data.Search;
-
 namespace Yanki.Search.Feed;
 
 /// <summary>
@@ -9,11 +7,15 @@ namespace Yanki.Search.Feed;
 /// seq below one the read saw was committed before that read ended. Once the settle window has passed that moment by a
 /// margin, a seq still unseen has an id the cursor already passed: it was missed, and its range is read again.
 /// </summary>
-/// <remarks>Not thread-safe: one feed owns it. Bounded: at capacity, conversations without an open gap are forgotten
-/// (least recently seen first); a forgotten conversation is learned again from its next message.</remarks>
+/// <remarks>Not thread-safe: one feed owns it. Bounded: at capacity, conversations without an open gap are dropped
+/// (least recently seen first), but their highest seq is kept in a compact map (as many entries as the capacity), so a
+/// conversation seen again resumes from it and a seq it missed meanwhile is still found. A new feed starts with an empty
+/// tracker: it replays a window behind its committed cursor (<see cref="SearchFeedSettings.StartReplay"/>), which applies
+/// the window's rows again and teaches the tracker their conversations' highest seqs.</remarks>
 public sealed class SeqGapTracker
 {
     private readonly Dictionary<Guid, State> _states = [];
+    private readonly Dictionary<Guid, long> _dropped = [];
     private readonly int _capacity;
     private int _openGaps;
 
@@ -39,8 +41,15 @@ public sealed class SeqGapTracker
         if (!_states.TryGetValue(conversationId, out State? state))
         {
             MakeRoom();
-            _states[conversationId] = new State { High = seq, LastSeen = readAt };
-            return;
+            if (!_dropped.Remove(conversationId, out long high))
+            {
+                _states[conversationId] = new State { High = seq, LastSeen = readAt };
+                return;
+            }
+
+            // Seen before it was dropped: resume from its highest seq, so a seq missed meanwhile opens a gap.
+            state = new State { High = high, LastSeen = readAt };
+            _states[conversationId] = state;
         }
 
         if (readAt > state.LastSeen)
@@ -80,14 +89,14 @@ public sealed class SeqGapTracker
     /// Removes and returns the gaps found at or before <paramref name="foundBy"/>: the caller has read every id the
     /// window can hold up to a margin past that moment, so what is still unseen there was missed.
     /// </summary>
-    public IReadOnlyList<SeqRange> TakeDue(DateTime foundBy)
+    public IReadOnlyList<PersistedGap> TakeDue(DateTime foundBy)
     {
         if (_openGaps == 0)
         {
             return [];
         }
 
-        var due = new List<SeqRange>();
+        var due = new List<PersistedGap>();
         foreach ((Guid conversationId, State state) in _states)
         {
             if (state.Gaps is not { Count: > 0 } gaps)
@@ -99,7 +108,7 @@ public sealed class SeqGapTracker
             {
                 if (gaps[i].FoundAt <= foundBy)
                 {
-                    due.Add(new SeqRange(conversationId, gaps[i].From, gaps[i].Through));
+                    due.Add(new PersistedGap(conversationId, gaps[i].From, gaps[i].Through, gaps[i].FoundAt));
                     gaps.RemoveAt(i);
                     _openGaps--;
                 }
@@ -109,12 +118,24 @@ public sealed class SeqGapTracker
         return due;
     }
 
-    /// <summary>Held conversations last seen at or after <paramref name="since"/>, most recent first, at most <paramref name="max"/>.</summary>
-    public IReadOnlyList<Guid> SeenSince(DateTime since, int max) =>
-        [.. _states.Where(pair => pair.Value.LastSeen >= since)
-            .OrderByDescending(pair => pair.Value.LastSeen)
-            .Take(max)
-            .Select(pair => pair.Key)];
+    /// <summary>
+    /// The next conversations for the tail audit: held conversations last seen at or after <paramref name="since"/>, the
+    /// ones audited longest ago (never audited first), at most <paramref name="max"/>; they are marked audited at
+    /// <paramref name="now"/>. The audit thus rotates through every recently active conversation instead of always
+    /// reading the most recent ones: with N such conversations each is audited at least every ceil(N / max) audits.
+    /// </summary>
+    public IReadOnlyList<Guid> TakeForAudit(DateTime since, int max, DateTime now)
+    {
+        List<KeyValuePair<Guid, State>> next = [.. _states.Where(pair => pair.Value.LastSeen >= since)
+            .OrderBy(pair => pair.Value.AuditedAt)
+            .Take(max)];
+        foreach ((_, State state) in next)
+        {
+            state.AuditedAt = now;
+        }
+
+        return [.. next.Select(pair => pair.Key)];
+    }
 
     /// <summary>The open gaps, to persist next to the index.</summary>
     public IReadOnlyList<PersistedGap> Snapshot() =>
@@ -189,15 +210,22 @@ public sealed class SeqGapTracker
             return;
         }
 
-        // Forget the older half of the conversations that have nothing open: they are learned again from their next message.
+        // Drop the older half of the conversations that have nothing open, keeping only their highest seq. When that map is
+        // full too, it is emptied: a conversation then is learned again from its next message (the tail audit and the
+        // next restart's seeding still cover what was recently active).
         int target = _capacity / 2;
-        foreach (Guid id in _states.Where(pair => pair.Value.Gaps is not { Count: > 0 })
-                     .OrderBy(pair => pair.Value.LastSeen)
-                     .Take(Math.Max(_states.Count - target, 1))
-                     .Select(pair => pair.Key)
-                     .ToList())
+        List<KeyValuePair<Guid, State>> drop = [.. _states.Where(pair => pair.Value.Gaps is not { Count: > 0 })
+            .OrderBy(pair => pair.Value.LastSeen)
+            .Take(Math.Max(_states.Count - target, 1))];
+        if (_dropped.Count + drop.Count > _capacity)
+        {
+            _dropped.Clear();
+        }
+
+        foreach ((Guid id, State state) in drop)
         {
             _states.Remove(id);
+            _dropped[id] = state.High;
         }
     }
 
@@ -205,6 +233,7 @@ public sealed class SeqGapTracker
     {
         public long High;
         public DateTime LastSeen;
+        public DateTime AuditedAt;
         public List<Gap>? Gaps;
     }
 

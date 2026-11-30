@@ -35,9 +35,10 @@ public sealed class SearchFeedReaderTests(YankiDatabaseFixture fixture) : IClass
             long committed = await SearchSqlKit.InsertChangeAsync(fixture, conversation, 2, TimeSpan.Zero);
             Assert.True(committed > inFlight);
 
+            // The cursor waits; the committed change past the gap is already returned (its state is applied at once).
             SearchChangePage blocked = await reader.ReadChangesAsync(start, Margin, 100, CancellationToken.None);
             Assert.Equal(start, blocked.LastChangeId);
-            Assert.Empty(blocked.Upserts);
+            Assert.Equal([2L], blocked.Upserts.Where(document => document.ConversationId == conversation).Select(document => document.Seq));
 
             await transaction.CommitAsync();
             SearchChangePage both = await reader.ReadChangesAsync(start, Margin, 100, CancellationToken.None);
@@ -57,6 +58,7 @@ public sealed class SearchFeedReaderTests(YankiDatabaseFixture fixture) : IClass
         long after = await SearchSqlKit.InsertChangeAsync(fixture, conversation, 3, TimeSpan.Zero);
         SearchChangePage waiting = await reader.ReadChangesAsync(start, Margin, 100, CancellationToken.None);
         Assert.Equal(start, waiting.LastChangeId);
+        Assert.Contains(waiting.Upserts, document => document.ConversationId == conversation && document.Seq == 3);
 
         // Once the row after the hole is older than the margin, the hole counts as rolled back.
         await fixture.ScalarAsync<int>(

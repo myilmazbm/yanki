@@ -57,6 +57,38 @@ public sealed class SearchFeedRepairTests(YankiDatabaseFixture fixture) : IClass
 }
 
 /// <summary>
+/// A restart (T9: nothing lost across it): the new feed replays the window behind its committed cursor and so learns each
+/// recently active conversation's highest seq; a message committed late around the restart is still found. Its own database.
+/// </summary>
+public sealed class SearchFeedRestartTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
+{
+    [RequiresSqlServerFact]
+    public async Task After_a_restart_a_message_committed_behind_the_cursor_is_still_found()
+    {
+        (SearchFeed feed, FakeIndexHandle index, DateTimeOffset t) = await FeedTestKit.StartAsync(fixture);
+        Guid c = await fixture.CreateConversationAsync(CancellationToken.None);
+        Guid d = await fixture.CreateConversationAsync(CancellationToken.None);
+        Guid c1 = SearchSqlKit.IdAt(t.AddSeconds(1));
+        Guid d1 = SearchSqlKit.IdAt(t.AddSeconds(10));
+        await SearchSqlKit.InsertMessageAsync(fixture, c, 1, c1, "c one");
+        await SearchSqlKit.InsertMessageAsync(fixture, d, 1, d1, "d one");
+        await FeedTestKit.PollUntilCaughtUpAsync(feed);
+        await feed.CommitAsync(CancellationToken.None);
+
+        // A new process starts from the commit; it replays the window behind the cursor, which teaches its tracker c's highest seq.
+        var restarted = new SearchFeed(index, fixture.Resolve<ISearchFeedReader>(), fixture.Resolve<ISearchNodeSql>(), FeedTestKit.Settings, index.CommittedPosition!, TimeProvider.System);
+        Guid c2 = SearchSqlKit.IdAt(t.AddSeconds(5)); // behind the cursor (at d1): committed late
+        Guid c3 = SearchSqlKit.IdAt(t.AddSeconds(20));
+        await SearchSqlKit.InsertMessageAsync(fixture, c, 2, c2, "c two, late");
+        await SearchSqlKit.InsertMessageAsync(fixture, c, 3, c3, "c three");
+        await FeedTestKit.PollUntilCaughtUpAsync(restarted);
+
+        Assert.True(index.Live.ContainsKey(c3));
+        Assert.True(index.Live.ContainsKey(c2));
+    }
+}
+
+/// <summary>
 /// The feed's steady state: an eagerly indexed message is not read again by the settle read, edits and deletions follow,
 /// and a restart from the commit loses and duplicates nothing.
 /// </summary>

@@ -110,28 +110,35 @@ public sealed class SqlSearchFeedReader(SqlConnectionSource connections) : ISear
             cancellationToken);
 
     /// <summary>
-    /// The change rows the cursor may pass (docs/data-model.md, <c>message_changes</c>): in id order, each missing id stops
-    /// the page until the row after it is older than <paramref name="gapMargin"/> on the read's clock (then the id is taken
-    /// as rolled back). Rows past an unexpired gap are not returned: the next read starts at the same cursor and finds them
-    /// again, so nothing is applied twice and nothing is skipped. Several changes of one message collapse to its state.
+    /// The change rows of one read (docs/data-model.md, <c>message_changes</c>). The cursor (<see cref="SearchChangePage.LastChangeId"/>)
+    /// moves only over the gapless prefix: in id order, each missing id stops it until the row after it is older than
+    /// <paramref name="gapMargin"/> on the read's clock (then the id is taken as rolled back). The rows past an unexpired
+    /// gap are returned too, so that a later edit or deletion is not held back by an in-flight or rolled-back change for
+    /// the margin: each row carries its message's current state, so applying it now and again when the cursor passes it
+    /// is harmless ("Boşluğun ötesindeki satırlar beklerken de uygulanabilir"). The next read starts at the same cursor, so
+    /// nothing is skipped. Several changes of one message collapse to its state (one statement reads one state per message).
     /// </summary>
     internal static SearchChangePage TakeGaplessPrefix(IReadOnlyList<ChangeRow> rows, long afterChangeId, TimeSpan gapMargin)
     {
         long expected = afterChangeId + 1;
         long last = afterChangeId;
+        bool held = false;
         var upserts = new Dictionary<Guid, SearchDocument>();
         var deletions = new HashSet<Guid>();
         var order = new List<Guid>();
 
         foreach (ChangeRow row in rows)
         {
-            if (row.Id != expected && row.Now - row.ChangedAt < gapMargin)
+            if (!held && row.Id != expected && row.Now - row.ChangedAt < gapMargin)
             {
-                break;
+                held = true;
             }
 
-            last = row.Id;
-            expected = row.Id + 1;
+            if (!held)
+            {
+                last = row.Id;
+                expected = row.Id + 1;
+            }
 
             // The message is gone (purged) or deleted: either way the index must not hold it.
             if (row.Message is not { Document: { } document })
