@@ -187,7 +187,11 @@ public sealed record MarkReadOutcome(ChatCommandStatus Status, long LastReadSeq 
 /// <param name="MessageId">The message.</param>
 /// <param name="Body">The complete new body.</param>
 /// <param name="Mentions">The complete new list; null = no mentions (the list is emptied).</param>
-public sealed record EditCommand(Guid EditorId, Guid ConversationId, Guid MessageId, string Body, MessageMentions? Mentions)
+/// <param name="MaxFrameBytes">
+/// The hub's <c>Yanki:Realtime:MaxFrameBytes</c> (m3-hub sets it from <c>RealtimeOptions</c>, which Core cannot read); the
+/// use case turns it into the batch's bound with <see cref="MessageStateSize.MaxTextUnits"/> (step 11).
+/// </param>
+public sealed record EditCommand(Guid EditorId, Guid ConversationId, Guid MessageId, string Body, MessageMentions? Mentions, int MaxFrameBytes)
 {
     /// <summary>Never the body.</summary>
     public override string ToString() => $"EditCommand {{ ConversationId = {ConversationId}, MessageId = {MessageId} }}";
@@ -199,7 +203,8 @@ public sealed record EditCommand(Guid EditorId, Guid ConversationId, Guid Messag
 /// <param name="MessageId">The message.</param>
 /// <param name="Emoji">The emoji, compared byte for byte.</param>
 /// <param name="Add">True for <c>AddReaction</c>, false for <c>RemoveReaction</c>.</param>
-public sealed record ReactionCommand(Guid UserId, Guid ConversationId, Guid MessageId, string Emoji, bool Add);
+/// <param name="MaxFrameBytes">As <see cref="EditCommand.MaxFrameBytes"/> (step 8).</param>
+public sealed record ReactionCommand(Guid UserId, Guid ConversationId, Guid MessageId, string Emoji, bool Add, int MaxFrameBytes);
 
 /// <summary>M3: result of <see cref="IChatCommands.EditAsync"/>.</summary>
 /// <param name="Status">The reply kind.</param>

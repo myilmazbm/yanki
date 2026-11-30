@@ -239,10 +239,11 @@ public sealed record MessageDeleteRequest(
 /// <param name="Now">The server clock (<c>TimeProvider</c>) for the edit window and <c>edited_at</c>.</param>
 /// <param name="EditWindowSeconds"><c>ChatOptions.EditWindowSeconds</c>; 0 = no window.</param>
 /// <param name="Everyone">Checked only when <paramref name="Mentions"/> mentions everyone.</param>
-/// <param name="MaxStateBytes">
-/// The fit check (step 11): the largest stored state (body, metadata, mention list and reaction summary, in the
-/// stored encodings) whose <c>MessageChanged</c> the caller can still encode within <c>MaxFrameBytes</c>; the caller
-/// derives it from the frame limit and its envelope. Above it the result is <see cref="MessageWriteStatus.TooLarge"/>.
+/// <param name="MaxTextUnits">
+/// The fit check (step 11): <see cref="MessageStateSize.MaxTextUnits"/> of the hub's <c>MaxFrameBytes</c> and the
+/// mention and reaction limits, computed by the caller. The batch compares the new body's length plus the stored
+/// metadata's UTF-16 units (<c>ISNULL(DATALENGTH(metadata), 0) / 2</c>) with it and nothing else (the formula's remarks);
+/// above it the result is <see cref="MessageWriteStatus.TooLarge"/>.
 /// </param>
 public sealed record MessageEditRequest(
     Guid ConversationId,
@@ -253,7 +254,7 @@ public sealed record MessageEditRequest(
     DateTime Now,
     int EditWindowSeconds,
     EveryoneMentionRule Everyone,
-    int MaxStateBytes)
+    int MaxTextUnits)
 {
     /// <summary>Never the body.</summary>
     public override string ToString() => $"MessageEditRequest {{ ConversationId = {ConversationId}, MessageId = {MessageId} }}";
@@ -266,7 +267,10 @@ public sealed record MessageEditRequest(
 /// <param name="Emoji">A member of the standard set (validated by the caller), compared byte for byte.</param>
 /// <param name="Add">True adds, false removes.</param>
 /// <param name="MaxReactionsPerMessage"><c>ChatOptions.MaxReactionsPerMessage</c>: distinct emojis a summary may hold.</param>
-/// <param name="MaxStateBytes">The fit check, as for <see cref="MessageEditRequest.MaxStateBytes"/>.</param>
+/// <param name="MaxTextUnits">
+/// The fit check (step 8), as for <see cref="MessageEditRequest.MaxTextUnits"/>: the stored body's and metadata's UTF-16
+/// units (<c>DATALENGTH / 2</c> each, NULL as 0) against it; a removal is checked the same way.
+/// </param>
 /// <param name="Now">The server clock for <c>reactions.created_at</c>.</param>
 public sealed record ReactionWriteRequest(
     Guid ConversationId,
@@ -275,7 +279,7 @@ public sealed record ReactionWriteRequest(
     string Emoji,
     bool Add,
     int MaxReactionsPerMessage,
-    int MaxStateBytes,
+    int MaxTextUnits,
     DateTime Now);
 
 /// <summary>M3: outcome kind of an edit or a reaction write, in the order the checks run.</summary>
@@ -308,7 +312,7 @@ public enum MessageWriteStatus
     /// <summary>Add only: the emoji is new to the summary and it already holds <c>MaxReactionsPerMessage</c> emojis.</summary>
     TooManyReactions = 8,
 
-    /// <summary>The new state would not fit (<c>MaxStateBytes</c>); no rev was spent.</summary>
+    /// <summary>The new state would not fit (<c>MaxTextUnits</c>, <see cref="MessageStateSize"/>); no rev was spent.</summary>
     TooLarge = 9,
 }
 

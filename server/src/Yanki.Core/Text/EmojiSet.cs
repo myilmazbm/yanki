@@ -23,6 +23,11 @@ public static class EmojiSet
     /// <summary>Number of sequences in the set.</summary>
     public static int Count => Set.Value.Count;
 
+    /// <summary>The longest sequence in UTF-16 units (the reaction summary's worst case, <c>Yanki.Core.Conversations.MessageStateSize</c>).</summary>
+    public static int MaxLength => LongestLength.Value;
+
+    private static readonly Lazy<int> LongestLength = new(static () => Set.Value.Max(static e => e.Length));
+
     private static FrozenSet<string> Load()
     {
         using Stream stream = typeof(EmojiSet).Assembly.GetManifestResourceStream(ResourceName)
