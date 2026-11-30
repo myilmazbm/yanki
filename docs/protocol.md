@@ -1152,11 +1152,13 @@ kanalda aynıdır:
   yanıt" (`404`/`NOT_FOUND`; geçmiş, değişiklikler, thread sayfası, reaksiyon ayrıntısı, kayıp denetimi, üye listesi, ayarlar,
   `in` süzgeçli arama, WS istekleri). Üyesi olmayan takım sahibi özel kanalı yalnız kanal listesinde görür (ad, konu, sahip, üye
   sayısı, arşiv durumu).
-- **Katılma** yalnız açık kanala ve takım üyesine açıktır; üyesi olmayan takım sahibinin özel kanala katılması `403`'tür (kendini
-  ekleyemez).
+- **Katılma** yalnız açık kanala ve takım üyesine açıktır. Özel kanalda: çağıran zaten kanalın üyesiyse `200` (olay yok, yönetim
+  kovasından düşmez); değilse ve takım sahibiyse `403` (P4: kanalı görür ama kendini ekleyemez); değilse `404`.
+- Kanala katılan ya da eklenen üyenin (takıma eklenince Genel'e eklenen dahil) okuma imleci (`lastReadSeq`) o anki `lastSeq` ile
+  başlar: M2'de gruba eklenen üyenin kuralıyla aynıdır ("Görünürlük (K7)"); kanalı oluşturanınki 0'dır.
 - Başkasının mesajını kaldırmak için kanal üyesi olmak gerekir.
 - Kanal sahipliği elle devredilmez: sahiplik yalnız oluşturmayla doğar ve son sahip ayrılınca en eski üyeye geçer ("Sahiplik
-  devri"; kurum yöneticisi admin panelinden atar). Daha geniş bir yetki (ör. denetim kaydına yazılan kendini ekleme) ancak eklemeli
+  devri"; kurum yöneticisi admin panelinden atar). Kanalın sahibini kimse `DELETE …/members/{userId}` ile çıkaramaz (`403`). Daha geniş bir yetki (ör. denetim kaydına yazılan kendini ekleme) ancak eklemeli
   bir değişiklik olarak gelir.
 
 `/sync` satırındaki ve üye listesindeki `role` **saklanan** kanal rolüdür; istemci etkin rolü (moderasyon düğmeleri için) bu rol
@@ -1192,7 +1194,8 @@ alımı zararsızdır (karar bir an önceki rolle verilmiş olur). Sıra hiçbir
 arşivlenemez.
 
 **Sahiplik devri.** Takımın ya da kanalın son sahibi ayrılırsa ve başka üye varsa sahiplik en eski katılan üyeye (eşitlikte
-kanonik kimlik dizgesi en küçük olana) geçer (K9'un grup kuralı). Dizinden devre dışı bırakılan sahip yüzünden sahipsiz kalan
+kanonik kimlik dizgesi en küçük olana) geçer (K9'un grup kuralı). Takımın sahipliğini devralan, rolü değiştiği için `TeamUpdated`
+alır ("İpuçları (M3)"). Dizinden devre dışı bırakılan sahip yüzünden sahipsiz kalan
 takıma sahibi kurum yöneticisi atar (admin API).
 
 HTTP uçları "HTTP API (M3)"tedir; ipuçları "İpuçları (M3)"tedir. Kanal ve takım olaylarının doğrusu HTTP okumalarıdır; düğümlerde
@@ -1296,19 +1299,19 @@ ulaşan istek, sonunda bir şey değiştirmese de kovadan düşer.
 | `GET /api/v1/teams` | → `{"teams": [Takım]}` (çağıranın takımları) | — |
 | `POST /api/v1/teams` | `{"requestId", "name", "description"?}` → `201 {"team", "general": <sync satırı>}`; aynı `(oluşturan, requestId)` → `200` aynı gövde | biçim (`requestId` UUID, `name` boş değil) → `400`; anahtar var → `200` (çağıran artık takım üyesi değilse `404`); `name` > 100 ya da `description` > 1.000 kod noktası → `422`; yönetici kısıtı → `403`; oluşturma kovası (M2'nin konuşma oluşturma kovası) → `429`; oluşturma (takım, sahip, Genel kanal; Genel için `MembershipChanged{membersRev: 1}`; oluşturana `TeamUpdated`) |
 | `GET /api/v1/teams/{teamId}` | → `{"team": Takım}` | takım yok ya da üye değil → `404` |
-| `PATCH /api/v1/teams/{teamId}` | `{"name"?, "description"?}` → `200 {"team"}` | üye değil → `404`; biçim → `400`; sahip değil → `403`; uzunluk → `422`; yönetim kovası → `429`; yazma; değiştiyse takımın her üyesine `TeamUpdated` |
+| `PATCH /api/v1/teams/{teamId}` | `{"name"?, "description"?}` → `200 {"team"}`; boş `description` açıklamayı siler | üye değil → `404`; biçim → `400`; sahip değil → `403`; uzunluk → `422`; yönetim kovası → `429`; yazma; değiştiyse takımın her üyesine `TeamUpdated` |
 | `GET /api/v1/teams/{teamId}/members` | sayfalı (`limit` 1–1.000, varsayılan 500) → `{"members": [{"userId", "role"}], "nextCursor"?}` | üye değil → `404`; biçim → `400` |
 | `POST /api/v1/teams/{teamId}/members` | `{"userIds": […]}` → `200 {"added": […]}` | üye değil → `404`; biçim → `400`; sahip değil → `403`; yinelenenler çıkarıldıktan sonra 250'den çok kimlik → `422`; yönetim kovası → `429`; bilinmeyen ya da etkin olmayan kullanıcı → `404`; ekleme: zaten üye olanlar yok sayılır, her eklenen Genel'e üye olur (`MembershipChanged`) ve `TeamUpdated` alır |
 | `DELETE /api/v1/teams/{teamId}/members/{userId}` | → `200 {}` | üye değil → `404`; hedef çağıran değil ve çağıran sahip değil → `403`; yönetim kovası → `429`; hedef üye değil → `200` (değişiklik yok); çıkarma ya da (hedef çağıransa) ayrılma: bütün kanal üyelikleri kilit sırasıyla (her biri `MembershipChanged`), çıkana `TeamUpdated`, sahiplik devri |
 | `PUT /api/v1/teams/{teamId}/members/{userId}/role` | `{"role": "owner" \| "member"}` → `200 {}` | üye değil → `404`; biçim → `400`; sahip değil → `403`; hedef takım üyesi değil → `404`; son sahibi `member` yapmak → `403`; yönetim kovası → `429`; yazma; değiştiyse rolü değişen kullanıcıya `TeamUpdated` |
 | `GET /api/v1/teams/{teamId}/channels` | sayfalı (`limit` 1–200, varsayılan 100) → `{"channels": [Kanal], "nextCursor"?}`: bütün açık kanallar ve çağıranın üyesi olduğu özel kanallar (takım sahibine bütün özel kanallar). Sıra: Genel önce, sonra katlanmış `title`'ın (dizindeki katlama, "Kullanıcı dizini") sıra (ordinal) karşılaştırması, eşitlikte kanonik kimlik dizgesi | üye değil → `404`; biçim (`limit`, `cursor`) → `400` |
 | `POST /api/v1/teams/{teamId}/channels` | `{"requestId", "title", "visibility", "topic"?}` → `201 {"conversation": <sync satırı>}`; aynı anahtar → `200` | üye değil → `404`; biçim → `400`; anahtar var → `200` (çağıran artık kanalın üyesi değilse `404`); `title` grup başlığı sınırını, `topic` 1.000 kod noktasını aşıyor → `422`; oluşturma kovası → `429`; takımın kanal sayısı sınırda → `422`; oluşturma (oluşturan kanal sahibi; oluşturana `MembershipChanged{membersRev: 1}`; `TeamUpdated` yok) |
-| `POST /api/v1/channels/{id}/join` | → `200 {"conversation": <sync satırı>}` | kanal yok, çağıran takım üyesi değil ya da kanal özel ve çağıran takım sahibi değil → `404`; kanal özel ve çağıran (üye olmayan) takım sahibi → `403` (P4: kendini ekleyemez); zaten üye → `200` (olay yok, kovadan düşmez); yönetim kovası → `429`; katılma (`visibleFromSeq = 1`, `MembershipChanged`) |
+| `POST /api/v1/channels/{id}/join` | → `200 {"conversation": <sync satırı>}` | kanal yok ya da çağıran takım üyesi değil → `404`; çağıran zaten kanalın üyesi → `200` (açık ya da özel; olay yok, kovadan düşmez); kanal özel ve çağıran takım sahibi → `403` (P4: kendini ekleyemez); kanal özel → `404`; yönetim kovası → `429`; katılma (`visibleFromSeq = 1`, `lastReadSeq` = o anki `lastSeq`, `MembershipChanged`) |
 | `POST /api/v1/channels/{id}/leave` | → `200 {}` | üye değil → `404`; Genel → `403`; yönetim kovası → `429`; ayrılma (`MembershipChanged`, sahiplik devri) |
-| `POST /api/v1/channels/{id}/members` | `{"userIds": […]}` → `200 {"membersRev", "added": […]}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim → `400`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; etkin rol yetmiyor → `403`; yinelenenler çıkarıldıktan sonra 250'den çok kimlik → `422`; yönetim kovası → `429`; bilinmeyen, etkin olmayan ya da takım üyesi olmayan kullanıcı → `404`; ekleme (`visibleFromSeq = 1`, `MembershipChanged`) |
-| `DELETE /api/v1/channels/{id}/members/{userId}` | → `200 {"membersRev"}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; hedef kendisi → `…/leave` gibi; Genel → `403`; etkin rol yetmiyor → `403`; yönetim kovası → `429`; hedef üye değil → `200`; çıkarma (`MembershipChanged`, sahiplik devri) |
+| `POST /api/v1/channels/{id}/members` | `{"userIds": […]}` → `200 {"membersRev", "added": […]}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim → `400`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; etkin rol yetmiyor → `403`; yinelenenler çıkarıldıktan sonra 250'den çok kimlik → `422`; yönetim kovası → `429`; bilinmeyen, etkin olmayan ya da takım üyesi olmayan kullanıcı → `404`; ekleme (`visibleFromSeq = 1`, `lastReadSeq` = o anki `lastSeq`, `MembershipChanged`) |
+| `DELETE /api/v1/channels/{id}/members/{userId}` | → `200 {"membersRev"}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; hedef kendisi → `…/leave` gibi (yanıt yine `{"membersRev"}`); Genel → `403`; etkin rol yetmiyor → `403`; hedef kanalın sahibi (saklanan rol `owner`) → `403` (takım sahibi için de: sahip ayrılarak, takımdan çıkarılarak ya da admin panelinden gider, her durumda "Sahiplik devri" işler); yönetim kovası → `429`; hedef üye değil → `200`; çıkarma (`MembershipChanged`) |
 | `PUT /api/v1/channels/{id}/members/{userId}/role` | `{"role": "admin" \| "member"}` → `200 {"membersRev"}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim (`role` bu ikisinden biri değil; `"owner"` da biçim hatasıdır: sahiplik elle devredilmez) → `400`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; çağıranın etkin rolü `owner` değil → `403`; hedef kanalın üyesi değil → `404`; hedef kanalın sahibi (saklanan rol `owner`) ya da çağıranın kendisi → `403`; yönetim kovası → `429`; yazma: rol aynıysa değişiklik ve olay yok (`membersRev` değişmez); değiştiyse `membersRev` artar ve `MembershipChanged{conversationId, membersRev}` (eklenen ve çıkarılan listeleri boş) kanalın her üyesine gider. Genel kanalda da geçerlidir |
-| `PATCH /api/v1/channels/{id}` | `{"title"?, "topic"?, "archived"?}` → `200 {"channel": Kanal}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim (`visibility` dahil) → `400`; etkin rol yetmiyor → `403`; Genel'in `title`'ı ya da `archived`'ı → `403`; uzunluk → `422`; yönetim kovası → `429`; yazma; değiştiyse kanalın üyelerine `ConversationUpdated` |
+| `PATCH /api/v1/channels/{id}` | `{"title"?, "topic"?, "archived"?}` → `200 {"channel": Kanal}`; boş `topic` konuyu siler | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim (`visibility` dahil) → `400`; etkin rol yetmiyor → `403`; Genel'in `title`'ı ya da `archived`'ı → `403`; uzunluk → `422`; yönetim kovası → `429`; yazma; değiştiyse kanalın üyelerine `ConversationUpdated` |
 | `PUT /api/v1/conversations/{id}/settings` | `{"muted"?, "notifyLevel"?}` → `200 {"conversation": <sync satırı>}` | üye değil → `404`; biçim → `400`; yönetim kovası → `429`; yazma; değiştiyse `ConversationUpdated` yalnız çağıranın bağlantılarına. Her konuşma türünde |
 
 - Kanal uçlarında `{id}` bir kanal değilse (DM, grup) yanıt "kanal yok"la aynıdır (`404`). M2'nin grup uçları (`POST`/`DELETE
@@ -1339,7 +1342,11 @@ takım ve kanal üye ekleme isteği başına 250 kimlik; takım adı 100, açık
 `limit` 1–200 (varsayılan 100); takım başına kanal 1.000 (ayarlanabilir); arama sorgusunda 16 terim, istek başına 100.000
 konuşma kapsamı, arama imleci 1.024 karakter.
 
-**Hız sınırları** (M2'deki gibi düğüm başına; değerler seçenek sınıfının işidir; verilmiş varsayılanlar dışındakiler örnektir):
+**Hız sınırları** (M2'deki gibi düğüm başına; değerler seçenek sınıfının işidir; verilmiş varsayılanlar dışındakiler örnektir).
+Hız seçenekleri iki sunucuda da M2'nin gönderim hızı gibi gerçek sayıdır (saniyede ya da dakikada 0,5 olabilir); kova
+büyüklükleri tamsayıdır. Bir hız `Welcome.limits`'te duyuruluyorsa (`reactionsPerSecond`) duyurulan değer hızın yukarı
+yuvarlandığı tamsayıdır, en az 1. Duyuru istemcinin kendi hızını ayarlaması için bir üst sınırdır; geçerli olan sunucunun
+`RATE_LIMITED`'ı ve `retryAfterMs`'idir.
 
 | Bütçe | Neye |
 |---|---|
@@ -1447,7 +1454,8 @@ Yanıt:
   "snippet": "… görüşme notları …", "highlights": [{"start": 2, "end": 9}]}], "nextCursor": "…"}
 ```
 
-- `snippet` mesaj gövdesinin indeksteki ham metninden bir parçadır (en çok 200 UTF-16 birimi, Markdown çizilmez); istemci onu düz
+- `snippet` mesaj gövdesinin indeksteki ham metninden bir parçadır (en çok 200 UTF-16 birimi; bu değer arama ön çalışmasına (T10)
+  kadar geçicidir; Markdown çizilmez); istemci onu düz
   metin olarak gösterir, tam `<@kimlik>` belirteçlerini adla çizebilir. `highlights` `snippet` içinde UTF-16 birimiyle `[start,
   end)` aralıklarıdır, artan ve çakışmasız. `parentId` yalnız yanıtlarda vardır.
 - **Sıra** (ilk başarısız adımın yanıtı döner): biçim (`from`/`in` geçersiz kimlik, zaman biçimi, `limit` aralığı, `cursor`
@@ -1464,7 +1472,8 @@ Yanıt:
 - İstemci sonuçları ve sayfaları sunucunun verdiği sırayla gösterir; arama sonuçları sync durumunun parçası değildir.
 
 > **BEKLİYOR — K9 (eşleşme ve sıralama).** Bu kutu, arama ön çalışmasının (`m3-search-spike`) sayılarından sonra lider eliyle
-> doldurulur; tel biçimi yukarıdaki gibidir ve değişmez. Burada yazılacaklar: hangi belgelerin `q` ile eşleştiği (Türkçe harf
+> doldurulur; tel biçimi yukarıdaki gibidir ve değişmez. Şimdiden kesin olan: birden çok terim birlikte aranır (her terim
+> eşleşmelidir) ve sonuçlar yeniden eskiye sıralanır (K9 (a)). Burada yazılacaklar: hangi belgelerin `q` ile eşleştiği (Türkçe harf
 > katlama, ek çözümleme, birden çok terimin birleşimi, tırnaklı ifade); sonuçların sırası (K9 (a): yeniden eskiye, tam eşleşme
 > yalnız aynı tarihliler arasında öne geçer); yazım toleransının ne zaman devreye girdiği ve bir terimin en çok kaç indeks
 > terimine genişlediği; `nextCursor`'ın sıranın neresinden
@@ -1477,16 +1486,19 @@ Yanıt:
 "B'", "lastRev": "R", "count": n, "digest": "<64 küçük onaltılık>"}`; `B' = min(B, lastSeq)`, `B' < A` ise `count` 0 ve `digest`
 boş girdinin özetidir; `R` konuşmanın `lastRev`'idir (hiç değişiklik yoksa `"0"`; M2'nin `/sync` `lastRev`'i gibi görünürlükten
 bağımsız). Özet: çağıranın görünürlüğündeki, `A ≤ seq ≤ B'` olan her mesaj için `seq` artan sırayla
-`"<seq>:<kanonik id>:<rev>\n"` satırları (`seq` ve `rev` ondalık, hiç değişmemiş mesajda `rev` 0), UTF-8, SHA-256. `count` bu
-satırların sayısıdır. Üyelik, görünürlük, `lastSeq`, `lastRev` ve okuma tek ifadededir (aynı anlık görüntü). Sıra: üye değil →
+`"<seq>:<kanonik id>:<rev>\n"` satırları, UTF-8, SHA-256, küçük onaltılık. Açık köşeler: `seq` ve `rev` başında sıfır olmayan
+ondalık; kanonik id küçük harfli, tireli 36 karakter; hiç değişmemiş mesajda `rev` 0; silinmiş mesaj satırını silmenin `rev`'iyle
+taşır (gövdesi yoktur ama yeri vardır); çağıranın görünürlüğü dışındaki (`seq < visibleFromSeq`) mesajın satırı yoktur, bu yüzden
+satırların `seq`'leri ardışık olmayabilir; son satır da `\n` ile biter; satır yoksa özet boş girdinin SHA-256'sıdır. Ortak test
+vektörleri `api/fixtures/audit/digest_vectors.json`'dadır (her uygulama formülünü onunla sınar). `count` bu satırların sayısıdır. Üyelik, görünürlük, `lastSeq`, `lastRev` ve okuma tek ifadededir (aynı anlık görüntü). Sıra: üye değil →
 `404`; biçim ve aralık → `400`; bütçe → `429`.
 
 İstemci (kayıp kararı yalnız yetiştiğinde verilir): aynı özeti yerel deposunun `(H, W]` içindeki `[A, B']` aralığı için
 hesaplar ve yalnız şu üçü birlikte doğruyken karşılaştırır: `W ≥ B'`, `[A, B']` içinde açık `seq` deliği yok ve `Wr ≥ R`. Değilse
 önce olağan doldurmayı yapar (`afterSeq` ve `sinceRev` sayfaları, "İstemcinin imleçleri" kural 4) ve aynı aralığı **bir kez**
 yeniden ister; yalnız bu ikinci denetimde de süren farkı bildirir. Fark ve sonuç istemci hata raporuyla bildirilir
-(`docs/m3-plan.md` T12; raporun biçimi işletim sözleşmesindedir). Akışlar yalnız yanıtın biçimini denetler; özetin değerini
-yakınsama özellik testi kanıtlar ("M3 ekleri").
+(`docs/m3-plan.md` T12; raporun biçimi işletim sözleşmesindedir). Akışlar özetin değerini `{{audit:…}}` yer tutucusuyla
+denetler ("M3 ekleri"); istemcinin "yalnız yetiştiğinde karşılaştır" kuralını yakınsama özellik testi kanıtlar.
 
 ### Mesh (M3)
 
@@ -1622,7 +1634,7 @@ Sunucunun iç ayrıntısını sınayan akışların adı `internal_` ile başlar
 
 **Kök.**
 
-- `featureLevel` (tamsayı; yoksa M2 akışıdır): akışın gerektirdiği özellik düzeyi ("Duyuru ve sürüm uyumu (T8)"). M3 akışları
+- `featureLevel` (negatif olmayan tamsayı; yoksa 0, yani M2 akışıdır): akışın gerektirdiği özellik düzeyi ("Duyuru ve sürüm uyumu (T8)"). M3 akışları
   `3` taşır. Bir koşucu, sürdüğü sunucu ya da istemci o düzeyi desteklemiyorsa akışı koşmaz ve "bekliyor" olarak, onu açacak
   paketin adıyla raporlar (sunucu tarafında `m3-integration`, istemci tarafında `m3-client-engine`). Akış yalnız o düzeyi
   destekleyen bir taraf tarafından koşulur; M2 akışları her düzeyde koşar.
@@ -1632,7 +1644,8 @@ Sunucunun iç ayrıntısını sınayan akışların adı `internal_` ile başlar
   yer tutucuları doldurulmuş metin olarak oynatır.
 - `limits`'in yeni düğmeleri: `maxMentionsPerMessage`, `maxReactionsPerMessage`, `editWindowSeconds`, `everyoneMaxMembers`,
   `userReactionBurst`, `userReactionPerSecond`, `userCreateBurst`, `userCreatePerMinute` (konuşma oluşturma kovası; takım ve kanal
-  oluşturma dahil).
+  oluşturma dahil), `userManageBurst`, `userManagePerMinute` (yönetim kovası, P6). `…Burst` düğmeleri pozitif tamsayıdır; hız
+  düğmeleri (`…PerSecond`, `…PerMinute`) M2'nin `userSendPerSecond`'u gibi pozitif gerçek sayıdır.
 
 **Tohum.**
 
@@ -1647,7 +1660,7 @@ Sunucunun iç ayrıntısını sınayan akışların adı `internal_` ile başlar
 - Üye nesnesinin yeni alanları: `muted` (`true`), `notifyLevel` (`"all"` | `"mentions"` | `"none"`).
 - `messages[]` öğesinin yeni alanları (öğedeki her mesaja uygulanır): `parent` (kökün `seq`'i: daha önce tohumlanmış, kendisi yanıt
   olmayan bir mesaj; öğedeki mesajlar o kökün yanıtlarıdır), `mentions` (kullanıcı adları; `mentions.userIds` olur), `everyone`
-  (`true`), `ageSeconds` (`createdAt` = tohumlama anı − bu kadar saniye). Tohumlama gönderim kurallarını uygular: kökün özeti,
+  (`true`), `ageSeconds` (negatif olmayan tamsayı; `createdAt` = tohumlama anı − bu kadar saniye). Tohumlama gönderim kurallarını uygular: kökün özeti,
   mention sayaçları, `lastEveryoneSeq`, kök gönderiminde gönderenin imleci ve sayacı; yanıt gönderenin imlecini ilerletmez.
 - `reactions`: `[{"seq", "user", "emoji"}]`; mesajlardan sonra bu sırayla eklenir, her biri sıradaki `rev`'i alır ve özeti
   "Reaksiyon (T3)"teki kuralla günceller.
@@ -1659,7 +1672,12 @@ Sunucunun iç ayrıntısını sınayan akışların adı `internal_` ile başlar
 **Yer tutucular.** Beklentideki nesne **anahtarlarında** da üretici yer tutucular doldurulur (`"myReactions": {"{{msg:c1:1}}":
 ["👍"]}`). Beklenen bir nesnede `"{{exact}}": true` anahtarı, gerçek nesnenin yazılanlardan başka anahtar taşımamasını ister
 (`{"{{exact}}": true}` boş nesne demektir; işaretin kendisi karşılaştırılmaz; istemci koşucusu bir `s2c` çerçevesini ya da HTTP
-yanıtını oynatırken işareti siler). `{{team:<takım>}}` takımın kimliğini üretir. `{{msg:<konuşma>:<seq>}}` tohumlanmış yanıtlar için de geçerlidir.
+yanıtını oynatırken işareti siler). `{{team:<takım>}}` takımın kimliğini üretir. `{{audit:<konuşma>:<kullanıcı>:<A>:<B>}}` (yalnız beklentide; kullanıcı
+konuşmanın tohum üyesi, `1 ≤ A ≤ B`) kayıp denetimi özetini koşucunun kendi tohumundan üretir: konuşmanın tohumlanmış
+mesajlarından `A ≤ seq ≤ min(B, tohumlanmış sayı)` ve `seq ≥` kullanıcının tohumdaki `visibleFromSeq`'i olanlar, koşucunun
+tohumladığı kimliklerle, `rev` tohum sırasından (reaksiyonlar, düzenlemeler, silmeler sıradaki `rev`'i alır; mesajın `rev`'i son
+tohum değişikliğininkidir, yoksa 0); formül "Kayıp denetimi özeti (T12)"dedir. Yer tutucu yalnız konuşma tohum hâlindeyken
+yazılır. `{{msg:<konuşma>:<seq>}}` tohumlanmış yanıtlar için de geçerlidir.
 `messages` beklentisi (`s2c`) tohumlanmış bir yanıt için `parentId: {{msg:<konuşma>:<kök seq>}}`'yi de bekler; silinmiş ya da
 düzenlenmiş mesaj için gövde beklentisi `{{absent}}` ya da düzenlemenin gövdesidir.
 
@@ -1668,7 +1686,7 @@ düzenlenmiş mesaj için gövde beklentisi `{{absent}}` ya da düzenlemenin gö
 | `dir` | Biçim | Anlamı |
 |---|---|---|
 | `c2s` | `{actor, json, queued: true}` | Sunucu koşucusu için olağan `c2s`'tir. İstemci koşucusu bu çerçeveyi tetiklemez: daha önceki bir `client-action`'ın ürettiği, istemcinin göndereceği sıradaki çerçeve olarak bekler ve alt küme olarak eşler. |
-| `client-action` | `{actor, json}` | Yalnız istemci koşucusu: `json` bir `ClientFrame` gövdesidir (`{"editMessage": {…}}`, `{"sendMessage": {…}}`); koşucu ona karşılık gelen uygulama eylemini `c2s`'teki eşlemeyle çağırır ama bir çerçeve **beklemez**. Henüz ack almamış bir gönderime bağlı işlemde `messageId` yerine o gönderimin fixture'daki `clientMsgId` literali yazılır; koşucu onu istemcinin o gönderim için tuttuğu kayda eşler ("İşlem kuyruğu (T14)" kural 3). Sunucu koşucusu atlar. |
+| `client-action` | `{actor, json}` | Yalnız istemci koşucusu: `json` tam bir üyesi olan bir `ClientFrame` gövdesidir (`rid` yok; `{"editMessage": {…}}`, `{"sendMessage": {…}}`); koşucu ona karşılık gelen uygulama eylemini `c2s`'teki eşlemeyle çağırır ama bir çerçeve **beklemez**. Henüz ack almamış bir gönderime bağlı işlemde `messageId` yerine o gönderimin fixture'daki `clientMsgId` literali yazılır; koşucu onu istemcinin o gönderim için tuttuğu kayda eşler ("İşlem kuyruğu (T14)" kural 3). Sunucu koşucusu atlar. |
 | `client-expect` | `{actor, quiet: true}` | Yalnız istemci koşucusu: istemci bu noktada gönderilmemiş bir çerçeveyi sokete yazmamış olmalıdır (koşucu bekleyen mikro görevleri boşalttıktan sonra bakar). Sunucu koşucusu atlar. |
 | `client-expect` | `{actor, view: {conversation, seq?, clientMsgId?, expect}}` | Yalnız istemci koşucusu: istemcinin görünümü `expect`'le alt küme olarak eşleşmeli (aşağıdaki sözlük; eşleşme ve yer tutucular `s2c`'deki gibi). `seq` ve `clientMsgId` yoksa konuşma görünümü; `seq` varsa o mesajın, `clientMsgId` (fixture literali) varsa henüz `seq`'i olmayan o gönderimin mesaj görünümüdür. Sunucu koşucusu atlar. |
 | `server-action` | `{action: "unavailable-next", actor}` | Aktörün kullanıcısının depoya ulaşan **sonraki** isteği (WS ya da HTTP) depoya dokunmadan geçici arka uç hatası alır: WS'te `Error{UNAVAILABLE, rid}`, HTTP'de `503 unavailable`. Sonraki istekler olağandır. |
@@ -1707,8 +1725,8 @@ motor değişikliği o testi yeni olay türleriyle koşar (T14):
 
 - çevrimdışı yapılan işlemin süreç yeniden başlayınca kaybolmaması ("İşlem kuyruğu (T14)");
 - depolama sürümü v2'ye yükseltme ("Depolama sürümü v2");
-- kayıp denetimi özetinin değeri ve "yalnız yetiştiğinde karşılaştır" kuralı ("Kayıp denetimi özeti (T12)"; akış yalnız biçimi
-  denetler);
+- kayıp denetimi özetinde "yalnız yetiştiğinde karşılaştır" kuralı ("Kayıp denetimi özeti (T12)"; özetin değerini akış ve ortak
+  test vektörleri denetler);
 - thread istemci kuralı 3'ün `b < H` dalı ("Thread (T1)");
 - "benim tepkim"in ve mention sayacının herhangi bir olay sıralamasında sunucuyla aynı sonuca yakınsaması (akışlar birer
   sıralamayı sabitler).

@@ -829,6 +829,8 @@ export type ServerLimits = Message<"yanki.v1.ServerLimits"> & {
 
   /**
    * M3. The per-user reaction budget of this node (token bucket): refill per second and burst.
+   * The node's refill rate is a real number; it is announced rounded up to a whole number, at least 1:
+   * an upper bound for the client's pacing. RATE_LIMITED with retry_after_ms is what counts.
    *
    * @generated from field: uint32 reactions_per_second = 10;
    */
@@ -914,6 +916,8 @@ export type ServerLimitsJson = {
 
   /**
    * M3. The per-user reaction budget of this node (token bucket): refill per second and burst.
+   * The node's refill rate is a real number; it is announced rounded up to a whole number, at least 1:
+   * an upper bound for the client's pacing. RATE_LIMITED with retry_after_ms is what counts.
    *
    * @generated from field: uint32 reactions_per_second = 10;
    */
