@@ -16,6 +16,8 @@ namespace Yanki.SearchBench;
 /// and the filter), the work counters of the query (segments visited, backward windows, term seeks, postings read,
 /// documents accepted; exact and independent of machine load) and the result fingerprint. The reference form runs
 /// first in every cell (once, timed once); every other form's result must equal it, or the line says MISMATCH.
+/// <c>--no-ref</c> leaves the reference out (a repeat pass is checked against the first pass's reference by the
+/// analysis script); a pass named <c>cold*</c> runs each form twice, once each, without the reference.
 /// </summary>
 internal static class QueryBench
 {
@@ -70,9 +72,28 @@ internal static class QueryBench
                 long df = query.Clauses.Min(c => DocFreq(reader, c));
                 Key? cursor = Cursor(engine, query, profile, options.K);
                 string? reference = null;
-                foreach (string form in options.Forms.Prepend("ref"))
+                bool cold = options.Pass.StartsWith("cold", StringComparison.Ordinal);
+                foreach (string form in options.NoReference || cold ? options.Forms : options.Forms.Prepend("ref"))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (cold)
+                    {
+                        // Against a cold cache: the first run of the cell and the run right after it, each once.
+                        for (int run = 1; run <= 2; run++)
+                        {
+                            long t0 = Stopwatch.GetTimestamp();
+                            QueryResult r = Execute(engine, form, query, profile, options.K, cursor);
+                            double us = Stopwatch.GetElapsedTime(t0).TotalMicroseconds;
+                            string sig = r.Signature();
+                            reference ??= sig;
+                            Counters cc = r.Counters;
+                            lines.AppendLine(string.Create(CultureInfo.InvariantCulture,
+                                $"{index}	{options.Pass}-{run}	{profile.Name}	{profile.Conversations.Length}	{profile.VisibleDocuments}	{query.Name}	{query.Kind}	{df}	{form}	1	{us:F0}	{us:F0}	{us:F0}	{us:F0}	{cc.Leaves}	{cc.Windows}	{cc.Seeks}	{cc.Postings}	{cc.Accepted}	{sig}	{(sig == reference ? "ok" : "MISMATCH")}"));
+                        }
+
+                        continue;
+                    }
+
                     (List<double> samples, QueryResult result) = Measure(engine, form, query, profile, options, cursor);
                     string signature = result.Signature();
                     reference ??= signature;
@@ -274,4 +295,5 @@ internal sealed record QueryOptions(
     int MaxIterations,
     TimeSpan CellBudget,
     string Pass,
+    bool NoReference,
     string? OutputPath);
