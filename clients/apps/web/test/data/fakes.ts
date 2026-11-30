@@ -1,0 +1,373 @@
+// Fakes for the data layer's seams: the browser's lock manager and tab channel, IndexedDB's
+// databases, the chat client. Each tab of a test is one DataLayer over the shared fakes.
+import { systemTimerHost, YankiNotImplementedError } from '@yanki/core';
+import type {
+  ChatClient,
+  CurrentSessionResponse,
+  SessionCheck,
+  SessionEndReason,
+  Storage,
+} from '@yanki/core';
+import { MemoryStorage } from '@yanki/core';
+import { TabLock } from '../../src/data/activeTab.ts';
+import type { ChannelLike, LockManagerLike } from '../../src/data/activeTab.ts';
+import { DataLayer } from '../../src/data/controller.ts';
+import { LocalData } from '../../src/data/localData.ts';
+import type { SmallStore } from '../../src/data/localData.ts';
+import { ErrorReporter } from '../../src/data/reporter.ts';
+import type { AppServices } from '../../src/platform/services.tsx';
+
+export function session(userId: string): CurrentSessionResponse {
+  return {
+    sessionId: `0193a2b4-0000-7000-8000-${userId.slice(-12)}`,
+    userId,
+    homeDomain: 'corp.example',
+    displayName: 'Test User',
+    isOrgAdmin: false,
+  };
+}
+
+export const ALICE = '0193a2b4-0000-7000-8000-0000000000a1';
+export const BOB = '0193a2b4-0000-7000-8000-0000000000b2';
+
+interface Request {
+  readonly callback: (lock: unknown) => Promise<void>;
+  readonly resolve: (value: unknown) => void;
+  readonly reject: (error: unknown) => void;
+}
+
+/** `navigator.locks` for one lock name, with the browser's queue and a tab crash. */
+export class FakeLocks implements LockManagerLike {
+  private holder: Request | null = null;
+  private readonly queue: Request[] = [];
+
+  request(
+    _name: string,
+    options: { ifAvailable?: boolean; signal?: AbortSignal },
+    callback: (lock: unknown) => Promise<void>,
+  ): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      const request: Request = { callback, resolve, reject };
+      if (this.holder !== null && options.ifAvailable === true) {
+        callback(null).then(resolve, reject);
+        return;
+      }
+      options.signal?.addEventListener('abort', () => {
+        const index = this.queue.indexOf(request);
+        if (index >= 0) {
+          this.queue.splice(index, 1);
+          reject(new Error('lock request aborted'));
+        }
+      });
+      this.queue.push(request);
+      this.next();
+    });
+  }
+
+  /** The holding tab died: the browser releases its lock. */
+  crash(): void {
+    this.holder = null;
+    this.next();
+  }
+
+  private next(): void {
+    if (this.holder !== null) return;
+    const request = this.queue.shift();
+    if (request === undefined) return;
+    this.holder = request;
+    request.callback({}).then(
+      (value) => {
+        if (this.holder === request) {
+          this.holder = null;
+          this.next();
+        }
+        request.resolve(value);
+      },
+      (error: unknown) => {
+        if (this.holder === request) {
+          this.holder = null;
+          this.next();
+        }
+        request.reject(error);
+      },
+    );
+  }
+}
+
+/** `BroadcastChannel` between the tabs of a test (delivery is asynchronous, as in browsers). */
+export class FakeBus {
+  private readonly channels = new Set<FakeChannel>();
+  channel(): ChannelLike {
+    const channel = new FakeChannel(this.channels);
+    this.channels.add(channel);
+    return channel;
+  }
+}
+
+class FakeChannel implements ChannelLike {
+  private readonly listeners = new Set<(event: { data: unknown }) => void>();
+  constructor(private readonly all: Set<FakeChannel>) {}
+  postMessage(message: unknown): void {
+    for (const other of this.all) {
+      if (other === this) continue;
+      setTimeout(() => {
+        for (const listener of other.listeners) listener({ data: message });
+      }, 0);
+    }
+  }
+  addEventListener(_type: 'message', listener: (event: { data: unknown }) => void): void {
+    this.listeners.add(listener);
+  }
+  removeEventListener(_type: 'message', listener: (event: { data: unknown }) => void): void {
+    this.listeners.delete(listener);
+  }
+  close(): void {
+    this.all.delete(this);
+  }
+}
+
+/** IndexedDB's databases: which exist, how many connections are open, deletions that block. */
+export class FakeDatabases {
+  readonly existing = new Set<string>();
+  readonly open = new Map<string, number>();
+  readonly log: string[] = [];
+  /** While set, deleting this database blocks (a frozen tab keeps it open). */
+  blockDelete: string | null = null;
+  private readonly waiting = new Map<string, () => void>();
+  maxOpen = 0;
+
+  storage(name: string, tab: string): Storage {
+    const memory = new MemoryStorage();
+    const opened = { value: false };
+    // Only what the data layer and the fake client call: open, close and the key/value area.
+    return {
+      kv: memory.kv,
+      open: async () => {
+        await memory.open();
+        if (opened.value) return;
+        opened.value = true;
+        this.existing.add(name);
+        this.open.set(name, (this.open.get(name) ?? 0) + 1);
+        this.maxOpen = Math.max(this.maxOpen, this.open.get(name) ?? 0);
+        this.log.push(`${tab}:open`);
+      },
+      close: async () => {
+        await memory.close();
+        if (!opened.value) return;
+        opened.value = false;
+        this.open.set(name, (this.open.get(name) ?? 1) - 1);
+        this.log.push(`${tab}:close`);
+      },
+    } as unknown as Storage;
+  }
+
+  destroy(name: string, onBlocked: () => void): Promise<void> {
+    if (this.blockDelete === name) {
+      onBlocked();
+      return new Promise((resolve) => {
+        this.waiting.set(name, () => {
+          this.existing.delete(name);
+          resolve();
+        });
+      });
+    }
+    this.existing.delete(name);
+    return Promise.resolve();
+  }
+
+  unblock(): void {
+    this.blockDelete = null;
+    for (const done of this.waiting.values()) done();
+    this.waiting.clear();
+  }
+}
+
+export function memoryStore(): SmallStore & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return {
+    data,
+    get: (key) => data.get(key) ?? null,
+    set: (key, value) => {
+      data.set(key, value);
+    },
+  };
+}
+
+type Listener = (...args: never[]) => void;
+
+/** The parts of a ChatClient the data layer uses, driven by the test. */
+export interface FakeClient {
+  readonly client: ChatClient;
+  pending: boolean;
+  stopped: boolean;
+  emit(event: string, ...args: unknown[]): void;
+  setWsState(state: string): void;
+}
+
+export function fakeClient(storage: Storage, startFails = false): FakeClient {
+  const listeners = new Map<string, Set<Listener>>();
+  const on = (event: string, listener: Listener) => {
+    let set = listeners.get(event);
+    if (set === undefined) {
+      set = new Set();
+      listeners.set(event, set);
+    }
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+    };
+  };
+  const emit = (event: string, ...args: unknown[]) => {
+    for (const listener of [...(listeners.get(event) ?? [])]) {
+      (listener as (...a: unknown[]) => void)(...args);
+    }
+  };
+  const ws = {
+    state: 'idle',
+    on: (event: string, listener: Listener) => on(`ws:${event}`, listener),
+  };
+  const fake: FakeClient = {
+    pending: false,
+    stopped: false,
+    emit,
+    setWsState(state) {
+      const previous = ws.state;
+      ws.state = state;
+      emit('ws:stateChange', state, previous);
+    },
+    client: {
+      ws,
+      store: {
+        getState: () => ({ featureLevel: 2 }),
+        subscribe: () => () => undefined,
+      },
+      directoryApi: { resolve: () => Promise.resolve([]) },
+      on,
+      start: async () => {
+        if (startFails) throw new Error('quota exceeded');
+        await storage.open();
+        fake.setWsState('open');
+      },
+      // The M2 surface: shutdown is m3-client-engine's.
+      shutdown: () =>
+        Promise.reject(new YankiNotImplementedError('ChatClient.shutdown', 'm3-client-engine')),
+      stop: () => {
+        fake.stopped = true;
+        ws.state = 'closed';
+      },
+      hasPendingOperations: () => fake.pending,
+    } as unknown as ChatClient,
+  };
+  return fake;
+}
+
+export interface Tab {
+  readonly layer: DataLayer;
+  /** The tab stops running code (frozen): it hears nothing on the channel any more. */
+  freeze(): void;
+  readonly clients: FakeClient[];
+  readonly ended: SessionEndReason[];
+  readonly sent: unknown[];
+  confirm: boolean;
+  check: SessionCheck;
+}
+
+export function services(check: () => SessionCheck): AppServices {
+  return {
+    origin: 'http://localhost',
+    fetch: () => Promise.reject(new Error('no network in this test')),
+    auth: { checkSession: () => Promise.resolve(check()) },
+  } as unknown as AppServices;
+}
+
+export interface World {
+  readonly locks: FakeLocks;
+  readonly bus: FakeBus;
+  readonly dbs: FakeDatabases;
+  readonly store: ReturnType<typeof memoryStore>;
+}
+
+export function world(): World {
+  return {
+    locks: new FakeLocks(),
+    bus: new FakeBus(),
+    dbs: new FakeDatabases(),
+    store: memoryStore(),
+  };
+}
+
+/** One browser tab of `w`. */
+export function tab(w: World, name: string, options: { startFails?: boolean } = {}): Tab {
+  const clients: FakeClient[] = [];
+  const ended: SessionEndReason[] = [];
+  const sent: unknown[] = [];
+  const channel = w.bus.channel();
+  const result: Tab = {
+    freeze: () => {
+      channel.close();
+    },
+    clients,
+    ended,
+    sent,
+    confirm: true,
+    check: { status: 'active', session: session(ALICE) },
+    layer: new DataLayer({
+      lock: new TabLock({ locks: w.locks, channel, tabId: name, repeatMs: 10 }),
+      local: new LocalData({
+        store: w.store,
+        host: {
+          list: () => Promise.resolve([...w.dbs.existing]),
+          destroy: (db, onBlocked) => w.dbs.destroy(db, onBlocked),
+        },
+        blockedGraceMs: 20,
+      }),
+      createStorage: (db) => w.dbs.storage(db, name),
+      createClient: ({ storage }) => {
+        const fake = fakeClient(storage, options.startFails);
+        clients.push(fake);
+        return fake.client;
+      },
+      createReporter: () =>
+        new ErrorReporter({
+          send: (report) => {
+            sent.push(report);
+            return Promise.resolve();
+          },
+          appVersion: 'test',
+          origin: 'http://localhost',
+        }),
+      // A network round trip: a sign-in can begin while it is under way.
+      checkSessionAtLoad: () =>
+        new Promise((resolve) => {
+          setTimeout(() => {
+            resolve(result.check);
+          }, 0);
+        }),
+      confirmFallback: () => result.confirm,
+      endSession: (reason) => {
+        ended.push(reason);
+      },
+      registerConnectionSource: () => () => undefined,
+      network: { online: true, subscribe: () => () => undefined },
+      timers: systemTimerHost,
+      logger: {
+        debug: () => undefined,
+        info: () => undefined,
+        warn: () => undefined,
+        error: () => undefined,
+      },
+      blockedGraceMs: 20,
+      takeoverWaitMs: 50,
+    }),
+  };
+  return result;
+}
+
+/** Runs the sign-in step of `t` for `userId`. */
+export function signIn(t: Tab, userId: string): Promise<void> {
+  return t.layer.signInStep({
+    session: session(userId),
+    services: services(() => t.check),
+    signal: new AbortController().signal,
+  });
+}

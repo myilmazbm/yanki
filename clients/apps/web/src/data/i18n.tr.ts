@@ -1,0 +1,22 @@
+// Texts of the chat data layer (local data, the single active tab, names): the source catalog.
+import { defineCatalog } from '@yanki/i18n';
+
+export default defineCatalog({
+  storageFailed:
+    'Bu tarayıcıda yerel veriler açılamadı. Tarayıcının site verisi ayarlarını denetleyip yeniden deneyin.',
+  storageBlocked:
+    '{product} başka bir sekmede açık olduğu için yerel veriler açılamıyor. Öteki {product} sekmelerini kapatıp yeniden deneyin.',
+  cleanupBlocked:
+    'Önceki oturumdan kalan yerel veriler silinemedi, çünkü {product} başka bir sekmede açık. Öteki {product} sekmelerini kapatıp yeniden deneyin.',
+  cleanupFailed:
+    'Önceki oturumdan kalan yerel veriler bu tarayıcıda silinemedi. Yeniden deneyin; sorun sürerse tarayıcının site verilerini temizleyin.',
+  takeoverWaiting: 'Öteki sekme yanıt vermiyor. O sekmeyi kapatın; {product} burada açılacak.',
+  takeoverFailed: '{product} bu sekmede açılamadı. Yeniden deneyin.',
+  pendingTitle: 'Gönderilmemiş işlemler var',
+  pendingBody:
+    'Bazı mesajlarınız ya da değişiklikleriniz henüz sunucuya ulaşmadı. Oturumu şimdi kapatırsanız bunlar bu tarayıcıdan silinir ve gönderilmez.',
+  pendingSignOut: 'Yine de oturumu kapat',
+  pendingStay: 'Vazgeç',
+  userPending: 'Kullanıcı',
+  userUnknown: 'Bilinmeyen kullanıcı',
+});

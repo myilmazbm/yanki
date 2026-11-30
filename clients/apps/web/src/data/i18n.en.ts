@@ -1,0 +1,23 @@
+// Texts of the chat data layer: English, key for key with the Turkish source.
+import type { TranslationOf } from '@yanki/i18n';
+import type tr from './i18n.tr.ts';
+
+export default {
+  storageFailed:
+    "Local data could not be opened in this browser. Check the browser's site data settings and try again.",
+  storageBlocked:
+    'Local data cannot be opened because {product} is open in another tab. Close the other {product} tabs and try again.',
+  cleanupBlocked:
+    'Local data left by an earlier session could not be deleted because {product} is open in another tab. Close the other {product} tabs and try again.',
+  cleanupFailed:
+    "Local data left by an earlier session could not be deleted in this browser. Try again; if it keeps failing, clear the browser's site data.",
+  takeoverWaiting: 'The other tab does not respond. Close that tab; {product} will open here.',
+  takeoverFailed: '{product} could not open in this tab. Try again.',
+  pendingTitle: 'Some changes have not been sent',
+  pendingBody:
+    'Some of your messages or changes have not reached the server yet. If you sign out now, they are deleted from this browser and never sent.',
+  pendingSignOut: 'Sign out anyway',
+  pendingStay: 'Cancel',
+  userPending: 'User',
+  userUnknown: 'Unknown user',
+} satisfies TranslationOf<typeof tr>;

@@ -1,0 +1,192 @@
+/**
+ * One active tab (T13): only the tab holding the Web Lock opens the local store and runs the
+ * engine; every other tab of the profile shows the "open in another tab" screen.
+ *
+ * - **Page load, several tabs at once.** Each tab asks for the lock without waiting
+ *   (`ifAvailable`); the browser grants it to exactly one. The others show the screen.
+ * - **"Use here".** The tab queues a waiting request for the lock and asks the holder, over a
+ *   `BroadcastChannel`, to let go. The holder stops its engine, closes its store and only then
+ *   releases the lock; the browser grants it to the waiting tab after that. So the new tab opens
+ *   the store only once the old one has closed it. The request is repeated every second while
+ *   waiting, so a holder that was itself still starting answers once it can.
+ * - **Two tabs press "use here" at once.** Both requests queue on the lock and the browser grants
+ *   them one after the other: the first becomes active, then answers the second's repeated
+ *   request like any holder and goes back to the screen. One tab is active at every moment.
+ * - **The active tab crashes or is closed.** The browser releases its lock with the tab; a tab
+ *   waiting after "use here" gets it at once (a tab only showing the screen stays there until the
+ *   user presses the button). IndexedDB aborts what the dead tab had in flight: each write is one
+ *   transaction, so the store holds whole batches only.
+ * - **The active tab hangs** (frozen, not closed): it neither answers nor releases. The waiting
+ *   tab keeps waiting and the screen tells the user to close the other tab; the lock is never
+ *   stolen, so two engines never write the same store.
+ * - **No Web Locks** (an old browser, an insecure context): there is no guard; every tab is
+ *   active, as in M2. The app is served over https by `yanki.exe`, where the API exists.
+ */
+
+/** What this module uses of `navigator.locks`. */
+export interface LockManagerLike {
+  request(
+    name: string,
+    options: { ifAvailable?: boolean; signal?: AbortSignal },
+    callback: (lock: unknown) => Promise<void>,
+  ): Promise<unknown>;
+}
+
+/** What this module uses of a `BroadcastChannel`. */
+export interface ChannelLike {
+  postMessage(message: unknown): void;
+  addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
+  removeEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
+  close(): void;
+}
+
+export interface TabLockOptions {
+  /** `navigator.locks`; `undefined` where the browser has none (no guard then). */
+  locks: LockManagerLike | undefined;
+  /** A channel shared by the tabs of the profile; `undefined` where none exists. */
+  channel: ChannelLike | undefined;
+  /** This tab's id in the channel's messages. */
+  tabId: string;
+  /** How often a waiting tab repeats its request. Default 1 s. */
+  repeatMs?: number;
+  setInterval?: (run: () => void, ms: number) => () => void;
+}
+
+export const ACTIVE_TAB_LOCK = 'yanki.active-tab';
+
+interface ReleaseRequest {
+  readonly type: 'yanki.release';
+  readonly from: string;
+}
+
+function isReleaseRequest(data: unknown): data is ReleaseRequest {
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    (data as { type?: unknown }).type === 'yanki.release' &&
+    typeof (data as { from?: unknown }).from === 'string'
+  );
+}
+
+const defaultInterval = (run: () => void, ms: number): (() => void) => {
+  const handle = setInterval(run, ms);
+  return () => {
+    clearInterval(handle);
+  };
+};
+
+/** The single active tab guard (see the module comment). */
+export class TabLock {
+  private readonly locks: LockManagerLike | undefined;
+  private readonly channel: ChannelLike | undefined;
+  private readonly tabId: string;
+  private readonly repeatMs: number;
+  private readonly setInterval: (run: () => void, ms: number) => () => void;
+  private readonly releaseListeners = new Set<() => void>();
+  private letGo: (() => void) | null = null;
+  private unguarded = false;
+
+  constructor(options: TabLockOptions) {
+    this.locks = options.locks;
+    this.channel = options.channel;
+    this.tabId = options.tabId;
+    this.repeatMs = options.repeatMs ?? 1_000;
+    this.setInterval = options.setInterval ?? defaultInterval;
+    this.channel?.addEventListener('message', this.onMessage);
+  }
+
+  /** This tab holds the lock (or there is no guard and it has acquired). */
+  get held(): boolean {
+    return this.letGo !== null || this.unguarded;
+  }
+
+  /** Becomes the active tab if no other tab is; resolves whether it did. */
+  tryAcquire(): Promise<boolean> {
+    const locks = this.locks;
+    if (locks === undefined) {
+      this.unguarded = true;
+      return Promise.resolve(true);
+    }
+    if (this.held) return Promise.resolve(true);
+    return new Promise<boolean>((resolve, reject) => {
+      locks
+        .request(ACTIVE_TAB_LOCK, { ifAvailable: true }, (lock) => {
+          if (lock === null) {
+            resolve(false);
+            return Promise.resolve();
+          }
+          return this.hold(() => {
+            resolve(true);
+          });
+        })
+        .catch(reject);
+    });
+  }
+
+  /**
+   * Waits until this tab holds the lock, asking the holder to release it (repeatedly, see the
+   * module comment). Rejects with the signal's reason when aborted.
+   */
+  acquire(signal: AbortSignal): Promise<void> {
+    const locks = this.locks;
+    if (locks === undefined || this.held) {
+      this.unguarded = locks === undefined;
+      return Promise.resolve();
+    }
+    const ask = () => {
+      this.channel?.postMessage({
+        type: 'yanki.release',
+        from: this.tabId,
+      } satisfies ReleaseRequest);
+    };
+    ask();
+    const stop = this.setInterval(ask, this.repeatMs);
+    return new Promise<void>((resolve, reject) => {
+      locks
+        .request(ACTIVE_TAB_LOCK, { signal }, () => {
+          stop();
+          return this.hold(resolve);
+        })
+        .catch((error: unknown) => {
+          stop();
+          reject(error instanceof Error ? error : new Error(String(error)));
+        });
+    });
+  }
+
+  /** Lets go of the lock (after the store is closed). */
+  release(): void {
+    this.unguarded = false;
+    const letGo = this.letGo;
+    this.letGo = null;
+    letGo?.();
+  }
+
+  /** `listener` runs when another tab asks the holder to release. */
+  onReleaseRequest(listener: () => void): () => void {
+    this.releaseListeners.add(listener);
+    return () => {
+      this.releaseListeners.delete(listener);
+    };
+  }
+
+  dispose(): void {
+    this.release();
+    this.channel?.removeEventListener('message', this.onMessage);
+    this.channel?.close();
+    this.releaseListeners.clear();
+  }
+
+  /** Keeps the lock until {@link TabLock.release}: the callback's promise is the lock's life. */
+  private hold(granted: () => void): Promise<void> {
+    return new Promise<void>((done) => {
+      this.letGo = done;
+      granted();
+    });
+  }
+
+  private readonly onMessage = (event: { data: unknown }): void => {
+    if (!isReleaseRequest(event.data) || event.data.from === this.tabId || !this.held) return;
+    for (const listener of [...this.releaseListeners]) listener();
+  };
+}

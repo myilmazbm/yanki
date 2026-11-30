@@ -61,5 +61,7 @@ da köken istisnası eklenmez.
   dahil: sayfa açıldı ve sunucu oturum tanımıyor (`signed-out`, `ended` yok). Böyle bir açılışta bulunan yerel depo
   için kural `docs/m3-plan.md` P18 (b)'dir: oturum sorusunun 401 yanıtı `reason: "revoked"` taşıyorsa (oturum bilerek
   sonlandırıldı) yerel veri hemen silinir; neden yoksa (süre dolmuş, çerez yok) veri bir sonraki oturum açmaya kadar durur:
-  aynı kullanıcı sürdürür, başka kullanıcı girerse motor başlamadan silinir. Nedeni `AuthClient.lastSessionCheck()` verir;
-  uygulaması `m3-web-data`'dadır.
+  aynı kullanıcı sürdürür, başka kullanıcı girerse motor başlamadan silinir. Uygulaması `src/data/controller.ts`'tedir:
+  oturumsuz açılışta veri katmanının elinde uygulamanın hizmetleri olmadığından (`lastSessionCheck()`'e ulaşamaz), yalnız
+  bu tarayıcıda yerel sohbet verisi varsa oturumu bir kez daha sorar; yarım kalan silme borç olarak kaydedilir ve sonraki
+  oturum açma motoru başlatmadan önce öder.
