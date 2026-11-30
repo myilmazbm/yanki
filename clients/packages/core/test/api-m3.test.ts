@@ -294,7 +294,7 @@ describe('parseSearchInput', () => {
       from: ['id-ali'],
       in: 'id-genel',
       before: new Date(2026, 11, 2).getTime(),
-      after: new Date(2026, 11, 1).getTime(),
+      after: new Date(2026, 10, 30).getTime(), // the named day is included, as on the wire
     });
   });
 
@@ -313,7 +313,7 @@ describe('parseSearchInput', () => {
     expect(parsed.query).toEqual({
       q: '"from:ali" x"in:y z"',
       in: 'id-genel',
-      after: new Date(2026, 11, 2).getTime(), // the tighter of yesterday and today, both excluded
+      after: new Date(2026, 11, 1).getTime(), // the tighter of yesterday and today: today 00:00
     });
   });
 

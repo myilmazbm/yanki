@@ -88,10 +88,10 @@ export interface ParsedSearchInput {
  *   are sent (an OR on the server). `in:` names one conversation (a leading `#` is dropped); a
  *   second `in:` is unresolved.
  * - `before:` and `after:` take a local date — `YYYY-MM-DD`, `DD.MM.YYYY`, `today`/`bugün` or
- *   `yesterday`/`dün` — or an RFC 3339 instant with its offset. A date is a whole local day and
- *   both filters exclude it: `before:D` keeps messages before D's local midnight, `after:D` those
- *   from the next day's local midnight on. An instant is used as is (`after ≤ createdAt <
- *   before`). Repeated, the tightest bound wins.
+ *   `yesterday`/`dün` — or an RFC 3339 instant with its offset. A date stands for its local
+ *   midnight and keeps the wire's rule (`after ≤ createdAt < before`): `after:D` includes the day
+ *   D, `before:D` ends before it (`after:bugün` is today's messages). An instant is used as is.
+ *   Repeated, the tightest bound wins.
  * - A filter whose value is empty, unreadable or names nobody is reported in `unresolved` and
  *   left out of both the parameters and `q`.
  * - Every other word, quoted phrases included, goes to `q` in its order, single spaces between.
@@ -137,13 +137,13 @@ export async function parseSearchInput(
       case 'before': {
         const bound = parseDateBound(value, now);
         if (bound === undefined) fail();
-        else query.before = Math.min(query.before ?? Infinity, bound.start);
+        else query.before = Math.min(query.before ?? Infinity, bound);
         break;
       }
       case 'after': {
         const bound = parseDateBound(value, now);
         if (bound === undefined) fail();
-        else query.after = Math.max(query.after ?? -Infinity, bound.end);
+        else query.after = Math.max(query.after ?? -Infinity, bound);
         break;
       }
     }
@@ -208,12 +208,12 @@ function tokenize(input: string): SearchToken[] {
   return tokens;
 }
 
-/** `[start, end)` of a local day, or `start = end` for an instant; `undefined` when unreadable. */
-function parseDateBound(value: string, now: number): { start: number; end: number } | undefined {
+/** The instant of a bound: a local day's midnight, or an instant as is; `undefined` when unreadable. */
+function parseDateBound(value: string, now: number): number | undefined {
   if (/^\d{4}-\d{2}-\d{2}T/.test(value)) {
     if (!/(Z|[+-]\d{2}:\d{2})$/i.test(value)) return undefined;
     const ms = Date.parse(value);
-    return Number.isNaN(ms) ? undefined : { start: ms, end: ms };
+    return Number.isNaN(ms) ? undefined : ms;
   }
   let day: [number, number, number] | undefined;
   const folded = foldName(value);
@@ -239,8 +239,5 @@ function parseDateBound(value: string, now: number): { start: number; end: numbe
     }
   }
   const [year, month, date] = day;
-  return {
-    start: new Date(year, month - 1, date).getTime(),
-    end: new Date(year, month - 1, date + 1).getTime(),
-  };
+  return new Date(year, month - 1, date).getTime();
 }
