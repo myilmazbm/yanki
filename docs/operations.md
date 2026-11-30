@@ -590,10 +590,8 @@ Trusted Types (seçilen düzenleyici kitaplığıyla denenmeden açılmaz), CSP 
 gelince değerlendirilir). Çerezin kendisi (`HttpOnly`, `Secure`, `SameSite`) ve yazma isteklerindeki `Origin` denetimi
 `docs/identity-sessions.md`'dedir.
 
-Başlıklar `/api/v1/sync` ve geçmiş dahil her yanıtta yazılır (API yanıtında dört başlık; değerler açılışta bir kez
-kurulur). Maliyeti P17 (j) gereği tek düğümde önce/sonra ölçüldü: p50'de ve geçmişte fark aynı yapının iki koşusu
-arasındaki oynamadan büyük değil, `/sync` p99'unda en çok ~0,15 ms ve o oynamayla aynı boyda (tanı ölçümü, sayılar
-`m3-wave0-server` raporunda).
+Başlıklar istemci portunun `/api/v1/sync` ve geçmiş dahil her yanıtında yazılır (API yanıtında dört başlık; değerler
+açılışta bir kez kurulur).
 
 **OIDC dönüşünde hata** (P17 (i)). Uygulamayı `PublicUrl` ile sunan düğümde, OIDC geri çağrısında başarısız olan bir
 tarayıcı JSON yanıtında kalmaz: `PublicUrl`'in kökenindeki `/signin?error=<kod>` sayfasına 303 ile gönderilir. Kodlar
