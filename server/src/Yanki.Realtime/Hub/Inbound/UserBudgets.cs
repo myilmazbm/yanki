@@ -6,7 +6,7 @@ namespace Yanki.Realtime.Hub.Inbound;
 /// <summary>The per-user buckets of this node (docs/protocol.md "Sınırlar ve hız"); every budget here is per node.</summary>
 internal enum UserBudget
 {
-    /// <summary><c>SendMessage</c> and <c>DeleteMessage</c>.</summary>
+    /// <summary><c>SendMessage</c> and <c>DeleteMessage</c>; M3 also <c>EditMessage</c>.</summary>
     Send,
 
     /// <summary><c>MarkRead</c>.</summary>
@@ -20,6 +20,9 @@ internal enum UserBudget
 
     /// <summary>Hellos that produce a replay plan.</summary>
     ReplayHello,
+
+    /// <summary>M3 (T3): <c>AddReaction</c> and <c>RemoveReaction</c>; it does not spend the send budget.</summary>
+    Reaction,
 }
 
 /// <summary>
@@ -80,6 +83,7 @@ internal sealed class UserBudgets
             new TokenBucket(options.UserFocusPerSecond, options.UserFocusBurst),
             new TokenBucket(options.UserPresenceSubscribePerSecond, options.UserPresenceSubscribeBurst),
             new TokenBucket(options.ReplayHellosPerMinute / 60.0, options.ReplayHelloBurst),
+            new TokenBucket(options.UserReactionPerSecond, options.UserReactionBurst),
         ];
     }
 

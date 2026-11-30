@@ -125,7 +125,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
 
         MeshPeer[] peers = Volatile.Read(ref _peerArray);
         Publish? publish = null;
-        string kind = MeshMetrics.KindTag(clusterEvent.Kind);
+        string kind = MeshMetrics.KindTag(clusterEvent);
         foreach (MeshPeer peer in peers)
         {
             if (Volatile.Read(ref peer.Link) is null)

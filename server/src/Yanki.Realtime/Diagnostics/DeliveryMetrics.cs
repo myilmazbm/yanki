@@ -73,7 +73,11 @@ public sealed class DeliveryMetrics : IDisposable
     /// <summary>An outbound queue overflowed (<c>conversation</c> or <c>full</c>).</summary>
     public void QueueOverflow(string scope) => _queueOverflows.Add(1, Tag(YankiInstruments.Tags.Scope, scope));
 
-    /// <summary><paramref name="count"/> <c>ResyncRequired</c> frames were queued for <paramref name="reason"/>.</summary>
+    /// <summary>
+    /// <paramref name="count"/> <c>ResyncRequired</c> frames were queued for <paramref name="reason"/>, one of
+    /// <see cref="YankiInstruments.ResyncReasons"/> (P14 a: every path that sends one counts it here, once per frame,
+    /// never per message).
+    /// </summary>
     public void Resync(string reason, long count = 1)
     {
         if (count > 0)
@@ -116,6 +120,9 @@ public sealed class DeliveryMetrics : IDisposable
         public const string MessageChanged = "message_changed";
         public const string MembershipChanged = "membership_changed";
         public const string ReadUpdated = "read_updated";
+        public const string OwnReactionsUpdated = "own_reactions_updated";
+        public const string ConversationUpdated = "conversation_updated";
+        public const string TeamUpdated = "team_updated";
         public const string Typing = "typing";
         public const string Presence = "presence";
         public const string Control = "control";
@@ -129,9 +136,15 @@ public sealed class DeliveryMetrics : IDisposable
         public const string ScopeConversation = "conversation";
         public const string ScopeFull = "full";
 
-        public const string QueueOverflow = "queue_overflow";
-        public const string ReplayBuffer = "replay_buffer";
-        public const string GapFillFailed = "gap_fill_failed";
+        // ResyncRequired reasons (P14 a): the closed set of YankiInstruments.ResyncReasons, every value produced.
+        public const string QueueOverflow = YankiInstruments.ResyncReasons.QueueOverflow;
+        public const string ReplayPlan = YankiInstruments.ResyncReasons.ReplayPlan;
+        public const string ReplayBuffer = YankiInstruments.ResyncReasons.ReplayBuffer;
+        public const string ReplayAbandoned = YankiInstruments.ResyncReasons.ReplayAbandoned;
+        public const string ReplayBudget = YankiInstruments.ResyncReasons.ReplayBudget;
+        public const string Inbound = YankiInstruments.ResyncReasons.Inbound;
+        public const string GapFillFailed = YankiInstruments.ResyncReasons.GapFillFailed;
+        public const string GapTooLarge = YankiInstruments.ResyncReasons.GapTooLarge;
 
         public const string Ok = "ok";
         public const string Failed = "failed";
@@ -148,6 +161,15 @@ public sealed class DeliveryMetrics : IDisposable
             EventKind.MembershipChanged => MembershipChanged,
             EventKind.ReadUpdated => ReadUpdated,
             EventKind.Typing => Typing,
+            _ => Control,
+        };
+
+        /// <summary>The <c>kind</c> tag of a hint frame from its <c>ServerFrames.TypeTag</c>.</summary>
+        public static string HintKind(string typeTag) => typeTag switch
+        {
+            "ownReactionsUpdated" => OwnReactionsUpdated,
+            "conversationUpdated" => ConversationUpdated,
+            "teamUpdated" => TeamUpdated,
             _ => Control,
         };
 

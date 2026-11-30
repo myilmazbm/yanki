@@ -64,7 +64,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         _hellos = new SemaphoreSlim(_options.HelloMaxConcurrent, _options.HelloMaxConcurrent);
         _budgets = new UserBudgetRegistry(_options, timeProvider);
         _processor = new InboundRequestProcessor(_options, _chat, _services, timeProvider, metrics, realtimeMetrics, logger);
-        _replayer = new ResumeReplayer(_options, () => _services.Reader, () => _services.Authz, metrics, timeProvider, logger);
+        _replayer = new ResumeReplayer(_options, () => _services.Reader, () => _services.Authz, () => _services.DeliveryMetrics, metrics, timeProvider, logger);
         _typingInterval = (long)(_options.TypingMinIntervalMs * (double)timeProvider.TimestampFrequency / 1000);
     }
 
@@ -97,21 +97,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         }
 
         // (1) Welcome first, (2) live delivery with the gate closed, both before anything is awaited.
-        connection.Enqueue(ServerFrames.Welcome(
-            sessionId: connection.ConnectionId,
-            userId: principal.UserId,
-            nodeId: _nodeInfo.NodeId,
-            serverTime: _time.GetUtcNow(),
-            heartbeatIntervalMs: _options.HeartbeatIntervalMs,
-            serverVersion: _nodeInfo.Version,
-            limits: new ServerLimits
-            {
-                MaxBodyLength = (uint)_chat.MaxBodyLength,
-                MaxMetadataBytes = (uint)_chat.MaxMetadataBytes,
-                MaxFocus = (uint)_options.MaxFocus,
-                MaxPresenceSubscriptions = (uint)_options.MaxPresenceSubscriptions,
-                MaxResumeConversations = (uint)_options.MaxResumeConversations,
-            }));
+        connection.Enqueue(Welcome(connection, principal));
 
         IHubDelivery? delivery = _services.Delivery;
         ResumeRequest request = ResumeRequest.From(hello);
@@ -126,6 +112,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
             if (request.NamesAnything)
             {
                 connection.Enqueue(ServerFrames.ResyncRequired(full: true));
+                _services.DeliveryMetrics?.Resync(DeliveryMetrics.Values.Inbound);
                 connection.Enqueue(ServerFrames.ReplayComplete([]));
             }
 
@@ -142,6 +129,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         {
             delivery.ActivateLive(connection, []);
             connection.Enqueue(ServerFrames.ResyncRequired(full: true));
+            _services.DeliveryMetrics?.Resync(DeliveryMetrics.Values.ReplayPlan);
             connection.Enqueue(ServerFrames.ReplayComplete([]));
             return ValueTask.CompletedTask;
         }
@@ -189,6 +177,9 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
             case ClientFrame.BodyOneofCase.MarkRead:
             case ClientFrame.BodyOneofCase.Focus:
             case ClientFrame.BodyOneofCase.PresenceSubscribe:
+            case ClientFrame.BodyOneofCase.EditMessage:
+            case ClientFrame.BodyOneofCase.AddReaction:
+            case ClientFrame.BodyOneofCase.RemoveReaction:
                 Enqueue(state, frame);
                 return ValueTask.FromResult(true);
 
@@ -219,6 +210,45 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         {
             state.TryRelease();
         }
+    }
+
+    /// <summary>
+    /// <c>Welcome</c> with <c>limits</c> and, from M3, <c>featureLevel</c>. A node whose level is at least 3 fills every
+    /// M3 limit (docs/protocol.md "Sınırlar ve hız (M3)"); the reaction rate is announced rounded up (P15 c). The level
+    /// gates this announcement only (P19 b): every request is processed whatever it says.
+    /// </summary>
+    private ServerFrame Welcome(IRealtimeConnection connection, SessionPrincipal principal)
+    {
+        NodeFeatureLevel level = _services.FeatureLevel;
+        var limits = new ServerLimits
+        {
+            MaxBodyLength = (uint)_chat.MaxBodyLength,
+            MaxMetadataBytes = (uint)_chat.MaxMetadataBytes,
+            MaxFocus = (uint)_options.MaxFocus,
+            MaxPresenceSubscriptions = (uint)_options.MaxPresenceSubscriptions,
+            MaxResumeConversations = (uint)_options.MaxResumeConversations,
+        };
+
+        if (level.AnnouncesM3)
+        {
+            limits.MaxMentionsPerMessage = (uint)_chat.MaxMentionsPerMessage;
+            limits.MaxReactionsPerMessage = (uint)_chat.MaxReactionsPerMessage;
+            limits.EditWindowSeconds = (uint)Math.Max(0, _chat.EditWindowSeconds);
+            limits.EveryoneMaxMembers = (uint)_chat.EveryoneMaxMembers;
+            limits.ReactionsPerSecond = RateAnnouncement.ToWelcome(_options.UserReactionPerSecond);
+            limits.ReactionBurst = (uint)_options.UserReactionBurst;
+        }
+
+        ServerFrame welcome = ServerFrames.Welcome(
+            sessionId: connection.ConnectionId,
+            userId: principal.UserId,
+            nodeId: _nodeInfo.NodeId,
+            serverTime: _time.GetUtcNow(),
+            heartbeatIntervalMs: _options.HeartbeatIntervalMs,
+            serverVersion: _nodeInfo.Version,
+            limits: limits);
+        welcome.Welcome.FeatureLevel = (uint)Math.Max(0, level.Level);
+        return welcome;
     }
 
     /// <summary>Queues a request for the worker, or answers it from the read loop (no rid, full queue).</summary>

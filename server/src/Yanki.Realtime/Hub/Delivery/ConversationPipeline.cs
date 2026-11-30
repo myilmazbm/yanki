@@ -51,6 +51,29 @@ internal sealed class MembershipWork(EncodedFrame frame, long membersRev, IReadO
     public IReadOnlyList<Guid>? InitialMembers { get; } = initialMembers;
 }
 
+/// <summary>
+/// M3: a conversation-scoped hint (<c>ConversationUpdated</c>, or <c>TeamUpdated</c> routed through the team's General
+/// channel): to every member of the conversation at <see cref="MembersRev"/> or later, whatever their visibility
+/// frontier (a hint names no message), and to <see cref="ExtraRecipients"/> that are not members. Never through the
+/// sequencer or the replay gate.
+/// </summary>
+internal sealed class HintWork(EncodedFrame frame, long membersRev, IReadOnlyList<Guid> extraRecipients, Guid overflowScope, string kind, long startTimestamp)
+    : PipelineWork(startTimestamp)
+{
+    public EncodedFrame Frame { get; } = frame;
+
+    public long MembersRev { get; } = membersRev;
+
+    /// <summary>Users that get the hint besides the members (a team's users whose own membership changed).</summary>
+    public IReadOnlyList<Guid> ExtraRecipients { get; } = extraRecipients;
+
+    /// <summary>The conversation that scopes an overflow on the outbound queues (empty for an ephemeral hint).</summary>
+    public Guid OverflowScope { get; } = overflowScope;
+
+    /// <summary>The <c>kind</c> metric tag.</summary>
+    public string Kind { get; } = kind;
+}
+
 /// <summary>A <c>TypingIndicator</c> to the connections focused on the conversation.</summary>
 internal sealed class TypingWork(EncodedFrame frame, Guid senderUserId, bool fromPeer, long startTimestamp) : PipelineWork(startTimestamp)
 {
@@ -215,6 +238,7 @@ internal sealed class ConversationPipeline : IThreadPoolWorkItem
         GapTimerWork => OnGapTimerAsync(),
         ChangedWork changed => OnChangedAsync(changed),
         MembershipWork membership => OnMembershipAsync(membership),
+        HintWork hint => OnHintAsync(hint),
         TypingWork typing => OnTypingAsync(typing),
         _ => ValueTask.CompletedTask,
     };
@@ -290,9 +314,9 @@ internal sealed class ConversationPipeline : IThreadPoolWorkItem
         long missing = throughSeq - afterSeq;
         if (missing > MaxFillRows)
         {
-            DeliveryLog.GapTooLarge(_owner.Logger, missing);
+            _owner.LogGapTooLarge(missing);
             _sequencer.GiveUp(_ready);
-            await _owner.SendConversationResyncAsync(ConversationId, DeliveryMetrics.Values.GapFillFailed);
+            await _owner.SendConversationResyncAsync(ConversationId, DeliveryMetrics.Values.GapTooLarge);
             await DeliverReadyAsync(0);
             return;
         }
@@ -448,6 +472,29 @@ internal sealed class ConversationPipeline : IThreadPoolWorkItem
 
         _owner.Metrics.Delivered(DeliveryMetrics.Values.MembershipChanged, DeliveryMetrics.Values.Live, delivered);
         _owner.Metrics.FanOutFinished(DeliveryMetrics.Values.MembershipChanged, work.StartTimestamp);
+    }
+
+    private async ValueTask OnHintAsync(HintWork work)
+    {
+        int delivered = 0;
+        ConversationMembership? membership = await _owner.LoadMembershipAsync(ConversationId, work.MembersRev, resyncOnFailure: !work.Frame.Ephemeral);
+        if (membership is not null)
+        {
+            // Every member, whatever the visibility frontier; the smaller of the member list and the local users is walked.
+            delivered = _owner.FanOutMessage(membership, work.Frame, work.OverflowScope, GatedKind.None, 0, 0, long.MaxValue);
+        }
+
+        IReadOnlyList<Guid> extra = work.ExtraRecipients;
+        for (int i = 0; i < extra.Count; i++)
+        {
+            if (membership is null || !membership.IsMember(extra[i]))
+            {
+                delivered += _owner.DeliverToUser(extra[i], work.Frame, work.OverflowScope);
+            }
+        }
+
+        _owner.Metrics.Delivered(work.Kind, DeliveryMetrics.Values.Live, delivered);
+        _owner.Metrics.FanOutFinished(work.Kind, work.StartTimestamp);
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",

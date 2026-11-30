@@ -23,11 +23,14 @@ internal sealed class InboundHarness : IDisposable
     private readonly ServiceProvider _services;
     private readonly TestMeterFactory _meters = new();
 
-    public InboundHarness(Action<RealtimeOptions>? configure = null, Action<ChatOptions>? configureChat = null)
+    public InboundHarness(Action<RealtimeOptions>? configure = null, Action<ChatOptions>? configureChat = null, int featureLevel = NodeFeatureLevel.Current)
     {
         configure?.Invoke(Options);
         configureChat?.Invoke(Chat);
+        DeliveryMetrics = new DeliveryMetrics(_meters);
         _services = new ServiceCollection()
+            .AddSingleton(new NodeFeatureLevel(featureLevel))
+            .AddSingleton(DeliveryMetrics)
             .AddSingleton<IHubDelivery>(Delivery)
             .AddSingleton<IChatCommands>(Commands)
             .AddSingleton<IDeliveryReader>(Reader)
@@ -64,6 +67,9 @@ internal sealed class InboundHarness : IDisposable
 
     public InboundFrameHandler Handler { get; }
 
+    /// <summary>Where the inbound paths count their <c>ResyncRequired</c> frames.</summary>
+    public DeliveryMetrics DeliveryMetrics { get; }
+
     /// <summary>Runs where a replay can be held (<see cref="IReplayPause.BeforeFirstReadAsync"/>); null runs straight through.</summary>
     public Func<IRealtimeConnection, Func<ValueTask>?>? BeforeFirstReplayRead { get; set; }
 
@@ -86,6 +92,7 @@ internal sealed class InboundHarness : IDisposable
     {
         Handler.Dispose();
         _services.Dispose();
+        DeliveryMetrics.Dispose();
         _meters.Dispose();
     }
 
@@ -452,6 +459,22 @@ internal sealed class FakeCommands : IChatCommands
     {
         Calls.Enqueue(command);
         return ValueTask.FromResult(new MarkReadOutcome(ChatCommandStatus.Ok, command.Seq, Advanced: true));
+    }
+
+    public Func<EditCommand, EditOutcome>? OnEdit { get; set; }
+
+    public Func<ReactionCommand, ReactionOutcome>? OnReact { get; set; }
+
+    public ValueTask<EditOutcome> EditAsync(EditCommand command, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(command);
+        return ValueTask.FromResult(OnEdit?.Invoke(command) ?? new EditOutcome(ChatCommandStatus.Ok, command.MessageId, 7));
+    }
+
+    public ValueTask<ReactionOutcome> ReactAsync(ReactionCommand command, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(command);
+        return ValueTask.FromResult(OnReact?.Invoke(command) ?? new ReactionOutcome(ChatCommandStatus.Ok, command.MessageId, 8));
     }
 }
 

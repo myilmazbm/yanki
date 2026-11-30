@@ -7,6 +7,7 @@ using Yanki.Core.Sessions;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Configuration;
 using Yanki.Realtime.Contracts;
+using Yanki.Realtime.Diagnostics;
 using Yanki.Realtime.Protocol;
 
 namespace Yanki.Realtime.Hub.Inbound;
@@ -31,6 +32,7 @@ internal sealed class ResumeReplayer(
     RealtimeOptions options,
     Func<IDeliveryReader> reader,
     Func<IAuthz> authz,
+    Func<DeliveryMetrics?> resyncMetrics,
     InboundMetrics metrics,
     TimeProvider time,
     ILogger logger) : IDisposable
@@ -70,6 +72,7 @@ internal sealed class ResumeReplayer(
                 // Membership is unknown, so no conversation may be named: one full resync releases them all.
                 DataFailureLog.Unavailable(logger, _unavailableLog, "ws replay bounds", ex, "the client was told to resync");
                 connection.Enqueue(ServerFrames.ResyncRequired(full: true));
+                resyncMetrics()?.Resync(DeliveryMetrics.Values.Inbound);
                 foreach (Guid c in request.Keys)
                 {
                     gate.Complete(c, null, null);
@@ -88,6 +91,7 @@ internal sealed class ResumeReplayer(
             if (plan.Resync.Count > 0)
             {
                 connection.Enqueue(ServerFrames.ResyncRequired(full: false, plan.Resync.Select(static c => c.ToString("D"))));
+                resyncMetrics()?.Resync(DeliveryMetrics.Values.ReplayPlan);
                 foreach (Guid c in plan.Resync)
                 {
                     gate.Complete(c, null, null);
@@ -241,6 +245,7 @@ internal sealed class ResumeReplayer(
             if (listed.Count > 0)
             {
                 connection.Enqueue(ServerFrames.ResyncRequired(full: false, listed));
+                resyncMetrics()?.Resync(DeliveryMetrics.Values.ReplayBudget);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -251,11 +256,13 @@ internal sealed class ResumeReplayer(
         {
             DataFailureLog.Unavailable(logger, _unavailableLog, "ws replay over budget", ex, "the client was told to resync");
             connection.Enqueue(ServerFrames.ResyncRequired(full: true));
+            resyncMetrics()?.Resync(DeliveryMetrics.Values.ReplayBudget);
         }
         catch (Exception ex)
         {
             InboundLog.ReplayReadFailed(logger, connection.ConnectionId, ex);
             connection.Enqueue(ServerFrames.ResyncRequired(full: true));
+            resyncMetrics()?.Resync(DeliveryMetrics.Values.ReplayBudget);
         }
 
         connection.Enqueue(ServerFrames.ReplayComplete([]));

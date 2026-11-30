@@ -132,6 +132,9 @@ public static class ServerFrames
             ServerFrame.BodyOneofCase.TypingIndicator => "typingIndicator",
             ServerFrame.BodyOneofCase.PresenceUpdate => "presenceUpdate",
             ServerFrame.BodyOneofCase.ReplayComplete => "replayComplete",
+            ServerFrame.BodyOneofCase.OwnReactionsUpdated => "ownReactionsUpdated",
+            ServerFrame.BodyOneofCase.ConversationUpdated => "conversationUpdated",
+            ServerFrame.BodyOneofCase.TeamUpdated => "teamUpdated",
             _ => "none",
         };
     }
@@ -151,6 +154,9 @@ public static class ServerFrames
             ClientFrame.BodyOneofCase.Focus => "focus",
             ClientFrame.BodyOneofCase.Typing => "typing",
             ClientFrame.BodyOneofCase.PresenceSubscribe => "presenceSubscribe",
+            ClientFrame.BodyOneofCase.EditMessage => "editMessage",
+            ClientFrame.BodyOneofCase.AddReaction => "addReaction",
+            ClientFrame.BodyOneofCase.RemoveReaction => "removeReaction",
             _ => "none",
         };
     }

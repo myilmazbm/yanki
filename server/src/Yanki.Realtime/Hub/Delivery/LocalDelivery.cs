@@ -30,6 +30,14 @@ namespace Yanki.Realtime.Hub.Delivery;
 /// <item><see cref="PublishAsync"/> only encodes, publishes to the bus and queues: it never awaits I/O.</item>
 /// <item>Recipients are found from the member list: the members with a live target here, or the local users
 /// that are members, whichever set is smaller.</item>
+/// <item>M3 hints (docs/protocol.md "İpuçları (M3)", "Mesh (M3)") never pass the replay gate or the sequencer.
+/// User-scoped ones (<c>OwnReactionsUpdated</c>, a member's own <c>ConversationUpdated</c>, a user's own
+/// <c>TeamUpdated</c>; mesh <c>USER_HINT</c>) go straight to the named users' connections; conversation-scoped ones
+/// (<c>ConversationUpdated</c> of the conversation, <c>TeamUpdated</c> of the team through its General channel; mesh
+/// <c>CONVERSATION_HINT</c>) pass the conversation's pipeline for the member list its <c>members_rev</c> asks for.
+/// <c>OwnReactionsUpdated</c> and <c>ConversationUpdated</c> are persistent and their overflow is scoped to their
+/// conversation; <c>TeamUpdated</c> is ephemeral (dropped first, never a resync) and coalesced per team
+/// (<see cref="TeamHintCoalescer"/>).</item>
 /// </list>
 /// </remarks>
 internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterReceiver, IDisposable
@@ -40,6 +48,8 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
     private readonly IClusterBus _bus;
     private readonly PresenceDirectory _presence;
     private readonly CancellationTokenSource _stopping = new();
+    private readonly TeamHintCoalescer _teamHints;
+    private readonly LogRateGate _gapTooLargeLog;
     private CatchUpRunner? _catchUp;
 
     public LocalDelivery(
@@ -63,6 +73,8 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
         TimeProvider = timeProvider;
         Logger = logger;
         EncodeMessage = EncodeFromSql;
+        _teamHints = new TeamHintCoalescer(timeProvider, Options.TeamUpdatedWindowMs, BroadcastTeamHint);
+        _gapTooLargeLog = new LogRateGate(DataFailureLog.Interval, timeProvider);
     }
 
     internal RealtimeOptions Options { get; }
@@ -119,6 +131,13 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
 
     private void Publish(ChatEvent chatEvent, long start)
     {
+        if (chatEvent is TeamUpdatedEvent team)
+        {
+            // Encoded when its (possibly merged) broadcast goes, not now.
+            _teamHints.Offer(team);
+            return;
+        }
+
         Guid conversationId = chatEvent.ConversationId;
         ServerFrame frame = ChatFrames.FromEvent(chatEvent);
         Guid eventId = Guid.Parse(frame.Id);
@@ -161,6 +180,25 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
                 Metrics.Encoded(DeliveryMetrics.Values.ReadUpdated);
                 _bus.Publish(new ClusterEvent(EventKind.ReadUpdated, eventId, conversationId, 0, 0, 0, [read.UserId], null, encoded));
                 Metrics.Delivered(DeliveryMetrics.Values.ReadUpdated, DeliveryMetrics.Values.Live, DeliverToUser(read.UserId, encoded, conversationId));
+                break;
+
+            case OwnReactionsUpdatedEvent own:
+                PublishUserHint(DeliveryMetrics.Values.OwnReactionsUpdated, eventId, conversationId, [own.UserId], encoded, conversationId, start);
+                break;
+
+            case ConversationUpdatedEvent { Scope: ConversationUpdateScope.OneMember } updated:
+                if (updated.UserId is not { } member)
+                {
+                    throw new ArgumentException("A member's own ConversationUpdated names no member.", nameof(chatEvent));
+                }
+
+                PublishUserHint(DeliveryMetrics.Values.ConversationUpdated, eventId, conversationId, [member], encoded, conversationId, start);
+                break;
+
+            case ConversationUpdatedEvent updated:
+                Metrics.Encoded(DeliveryMetrics.Values.ConversationUpdated);
+                _bus.Publish(new ClusterEvent(EventKind.ConversationHint, eventId, conversationId, 0, 0, updated.MembersRev, [], null, encoded));
+                PostIfAnyTarget(conversationId, new HintWork(encoded, updated.MembersRev, [], conversationId, DeliveryMetrics.Values.ConversationUpdated, start));
                 break;
 
             default:
@@ -217,7 +255,19 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
                     PostIfAnyTarget(conversationId, new TypingWork(clusterEvent.Frame, sender, fromPeer: true, start));
                     break;
 
+                case EventKind.UserHint:
+                    DeliverUserHint(DeliveryMetrics.Values.HintKind(clusterEvent.Frame.TypeTag), clusterEvent.UserIds, clusterEvent.Frame,
+                        HintScope(clusterEvent.Frame, conversationId), start);
+                    break;
+
+                case EventKind.ConversationHint:
+                    PostIfAnyTarget(conversationId, new HintWork(clusterEvent.Frame, clusterEvent.MembersRev, clusterEvent.UserIds,
+                        HintScope(clusterEvent.Frame, conversationId), DeliveryMetrics.Values.HintKind(clusterEvent.Frame.TypeTag), start));
+                    break;
+
                 default:
+                    // A kind this build does not know (a later feature level): its link_seq was processed by the link,
+                    // so it is no gap; it is dropped undelivered (docs/protocol.md "Mesh (M3)").
                     break;
             }
         }
@@ -357,6 +407,83 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
     }
 
     // ----------------------------------------------------------------------------------------------
+    // M3 hints
+    // ----------------------------------------------------------------------------------------------
+
+    /// <summary>A user-scoped hint from this node: to the mesh (<c>USER_HINT</c>) and to the users' local connections.</summary>
+    private void PublishUserHint(string kind, Guid eventId, Guid conversationId, IReadOnlyList<Guid> userIds, EncodedFrame encoded, Guid scope, long start)
+    {
+        Metrics.Encoded(kind);
+        _bus.Publish(new ClusterEvent(EventKind.UserHint, eventId, conversationId, 0, 0, 0, userIds, null, encoded));
+        DeliverUserHint(kind, userIds, encoded, scope, start);
+    }
+
+    private void DeliverUserHint(string kind, IReadOnlyList<Guid> userIds, EncodedFrame frame, Guid scope, long start)
+    {
+        int delivered = 0;
+        for (int i = 0; i < userIds.Count; i++)
+        {
+            delivered += DeliverToUser(userIds[i], frame, scope);
+        }
+
+        Metrics.Delivered(kind, DeliveryMetrics.Values.Live, delivered);
+        Metrics.FanOutFinished(kind, start);
+    }
+
+    /// <summary>
+    /// The overflow scope of a hint on an outbound queue: its conversation for a persistent hint (a frame that does not
+    /// fit becomes <c>ResyncRequired{[C]}</c>), none for an ephemeral one (<c>TeamUpdated</c>, dropped first and never
+    /// a resync).
+    /// </summary>
+    private static Guid HintScope(EncodedFrame frame, Guid conversationId) => frame.Ephemeral ? Guid.Empty : conversationId;
+
+    /// <summary>
+    /// One coalesced <c>TeamUpdated</c> broadcast (<see cref="TeamHintCoalescer"/>): encoded once, ephemeral. A batch
+    /// with a change of the team itself goes as <c>CONVERSATION_HINT</c> through the General channel (its members after
+    /// the change, plus the users of the batch's own-membership changes, who may no longer be members);
+    /// otherwise as <c>USER_HINT</c> to those users only.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Runs on a timer thread too; a hint is best effort and reconciliation reads the truth.")]
+    private void BroadcastTeamHint(TeamHintBatch batch)
+    {
+        try
+        {
+            long start = Stopwatch.GetTimestamp();
+            ServerFrame frame = ChatFrames.TeamUpdated(batch.TeamId);
+            Guid eventId = Guid.Parse(frame.Id);
+            EncodedFrame encoded = EncodedFrame.Encode(frame, ephemeral: true);
+            if (batch.ToTeam)
+            {
+                Metrics.Encoded(DeliveryMetrics.Values.TeamUpdated);
+                _bus.Publish(new ClusterEvent(EventKind.ConversationHint, eventId, batch.GeneralChannelId, 0, 0, batch.MembersRev, batch.UserIds, null, encoded));
+                PostIfAnyTarget(batch.GeneralChannelId,
+                    new HintWork(encoded, batch.MembersRev, batch.UserIds, Guid.Empty, DeliveryMetrics.Values.TeamUpdated, start));
+            }
+            else if (batch.UserIds.Count > 0)
+            {
+                PublishUserHint(DeliveryMetrics.Values.TeamUpdated, eventId, batch.GeneralChannelId, batch.UserIds, encoded, Guid.Empty, start);
+            }
+        }
+        catch (Exception ex)
+        {
+            DeliveryLog.DeliveryFailure(Logger, ex);
+        }
+    }
+
+    /// <summary>
+    /// P14 (a): a gap above the sequencer's fill limit; counted under <c>gap_too_large</c> by the resync that follows and
+    /// logged at Information, rate-gated.
+    /// </summary>
+    internal void LogGapTooLarge(long missing)
+    {
+        if (_gapTooLargeLog.TryEnter(out long suppressed))
+        {
+            HubLog.GapTooLarge(Logger, missing, ConversationPipeline.MaxFillRows, suppressed);
+        }
+    }
+
+    // ----------------------------------------------------------------------------------------------
     // Fan-out (called from the pipelines)
     // ----------------------------------------------------------------------------------------------
 
@@ -439,9 +566,10 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
     /// <summary>
     /// The member list for delivering an event with <paramref name="minMembersRev"/> (T4), retried on transient
     /// failures. When it cannot be read, the members known from the last cached list are asked to resync the
-    /// conversation and null is returned: the event is not delivered from a list that may be stale.
+    /// conversation and null is returned: the event is not delivered from a list that may be stale. With
+    /// <paramref name="resyncOnFailure"/> false (an ephemeral hint, which never causes a resync) null is returned alone.
     /// </summary>
-    internal async ValueTask<ConversationMembership?> LoadMembershipAsync(Guid conversationId, long minMembersRev)
+    internal async ValueTask<ConversationMembership?> LoadMembershipAsync(Guid conversationId, long minMembersRev, bool resyncOnFailure = true)
     {
         for (int attempt = 0; ; attempt++)
         {
@@ -458,6 +586,11 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
                 }
 
                 DeliveryLog.MemberLoadFailed(Logger, attempt + 1, ex);
+                if (!resyncOnFailure)
+                {
+                    return null;
+                }
+
                 QueueConversationResync(conversationId, (Membership as MemberCache)?.Peek(conversationId), DeliveryMetrics.Values.GapFillFailed);
                 return null;
             }
@@ -608,5 +741,9 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
     }
 
     /// <summary>Stops the pipelines (host shutdown). The token source is only cancelled, never disposed: a pipeline may still read its token.</summary>
-    public void Dispose() => _stopping.Cancel();
+    public void Dispose()
+    {
+        _teamHints.Dispose();
+        _stopping.Cancel();
+    }
 }
