@@ -555,6 +555,19 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   kuralı); istemci hata alımının ve admin uçlarının biçimini OpenAPI dondurur (`docs/admin-api.md`'yi `m3-admin-api`, hata alımının
   bölümünü `m3-ops` yazar); istemcinin emoji kümesi üretilen modülden gelir; akış koşucusunun hız düğmelerini tam sayıya çevirmesi
   `m3-integration`'da düzelir.
+- **P20. Dalga 1'den çıkan lider kararları (2026-12-01; paketler birleştikçe eklenir).** *`m3-admin-api`* (birleşti): (a) Kayıp
+  denetimi raporu sayfalanır (ek alanlar: sınır, imleç, sonraki imleç; okuyucuda anahtar kümesiyle sayfalama). (b) Yönetici bir
+  takımın ve açık bir kanalın üyelerini listeleyebilir (ek admin ucu, sayfalı; K11 (a) buna izin verir); özel kanalın üye listesi
+  yöneticiye de kapalıdır, oradan çıkarma kullanıcı dizininden bulunan kişiyle yapılır. Yöneticinin mesaj kaldırması mesajın
+  bağlantısıyla çalışır: katılımcı mesaj menüsünden bağlantıyı kopyalar (konuşma ve mesaj kimliği; `m3-web-features`), panel
+  bağlantıyı alır. (c) Takıma sahip atama yalnız sahipsiz takımda yapılır (K10): takımın sahibi varsa uç 403 döner (`m3-teams`).
+  Kanalın kayıtlı sahibi için ayrı bir "sahip değiştir" ucu yoktur: P15 (a)'daki "admin panelinden" sözü, sahibin takımdan
+  çıkarılması demektir (ardından en eski üye kuralı işler). (d) Arşivden çıkarmanın denetim eylemi `conversation.unarchive`'dır
+  (`docs/data-model.md`'ye `m3-teams` ekler). Moderasyon denetim satırları M1'deki gibi istemci adresini taşır: moderasyon
+  dikişlerine adresli bir aktör kaydı eklenir. (e) Kurum yöneticisi özel kanalın konusunu görmez (K11 (a)'nın sözü: ad, sahip, üye
+  sayısı); takım sahibi için P4 değişmez. (a), (b)'nin ucu ve (d)'nin aktör kaydı dondurulmuş dosyalara ek getirir (OpenAPI, Core
+  arayüzleri, istemcinin admin modülü): `m3-ops`, `m3-chat` ve `m3-teams` birleştikten sonra tek küçük pakette yapılır
+  (`m3-admin-followups`; `docs/admin-api.md`'deki açık noktalar o pakette kapanır).
 
 ## 4. İş paketleri
 
