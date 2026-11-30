@@ -1,9 +1,51 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Yanki.Core.Data;
 using Yanki.Core.Hosting;
 using Yanki.Core.Search;
+using Yanki.Search.Hosting;
 
 namespace Yanki.IntegrationTests.Search;
+
+/// <summary>
+/// For a test host over fakes of the search seams: the node reports the <c>search</c> role (the in-process path is
+/// taken) but runs no search node (no index on disk, no feed). The shared test environment gives its hosts no search
+/// role at all (<c>YankiTestEnvironment</c>).
+/// </summary>
+internal static class SearchRoleWithoutNode
+{
+    public static void Apply(IServiceCollection services)
+    {
+        ServiceDescriptor node = services.Last(static d => d.ServiceType == typeof(INodeInfo));
+        Func<IServiceProvider, object> create = node.ImplementationFactory
+            ?? (node.ImplementationInstance is { } instance ? _ => instance : throw new InvalidOperationException("INodeInfo is not registered by a factory or an instance."));
+        services.Remove(node);
+        services.AddSingleton<INodeInfo>(sp => new WithSearch((INodeInfo)create(sp)));
+
+        // The role-gated search node: its gate would now start it.
+        foreach (ServiceDescriptor hosted in services
+                     .Where(static d => d.ServiceType == typeof(IHostedService)
+                         && d.ImplementationFactory?.Method.ReturnType == typeof(RoleGatedHostedService<SearchIndexHost>))
+                     .ToList())
+        {
+            services.Remove(hosted);
+        }
+    }
+
+    private sealed class WithSearch(INodeInfo inner) : INodeInfo
+    {
+        public string NodeId => inner.NodeId;
+
+        public NodeRole Roles => inner.Roles | NodeRole.Search;
+
+        public string Version => inner.Version;
+
+        public string HostName => inner.HostName;
+
+        public DateTimeOffset StartedAt => inner.StartedAt;
+    }
+}
 
 /// <summary>The authorization read as a table the test fills; every call is counted (the endpoint must read per request).</summary>
 internal sealed class FakeScopeReader : ISearchScopeReader
