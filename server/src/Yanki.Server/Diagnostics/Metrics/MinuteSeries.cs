@@ -117,8 +117,10 @@ public static class MinuteSeriesCatalog
             "Clock difference to peers (time service health)."),
 
         // HTTP API (ASP.NET Core's own instrument, in seconds).
-        new("http.request_ms", AspNetCoreHostingMeter, "http.server.request.duration", MinuteSeriesKind.Distribution,
-            "Every HTTP request (sync, history, search, admin), the host's view.", Scale: 1000d),
+        // Only the API routes: the WebSocket's upgrade request lasts as long as the connection and would swamp the series.
+        new("http.request_ms{route=/api}", AspNetCoreHostingMeter, "http.server.request.duration", MinuteSeriesKind.Distribution,
+            "Every HTTP API request (sync, history, search, admin), the host's view.", "http.route",
+            static v => v is string route && route.StartsWith("/api/", StringComparison.Ordinal), Scale: 1000d),
         new("http.5xx", AspNetCoreHostingMeter, "http.server.request.duration", MinuteSeriesKind.Occurrences,
             "HTTP answers 500-599 (unavailable SQL, bugs).", "http.response.status_code", static v => v is int code && code >= 500),
 

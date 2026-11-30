@@ -1059,7 +1059,7 @@ dakikada en çok 34 satır yazar; üç düğümde 30 günlük saklama yaklaşık
 | `mesh.frames_dropped` | toplam | Mesh'te geri basınçla atılan çerçeveler (yakalama ile telafi edilir) |
 | `mesh.round_trip_ms` | dağılım | Düğümler arası nabız gidiş-dönüşü (ağ sağlığı) |
 | `mesh.clock_skew_ms` | dağılım | Eşlerle saat farkı (saat hizmetinin sağlığı) |
-| `http.request_ms` | dağılım | Bütün HTTP istekleri (`/sync`, geçmiş, arama, admin), host'un ölçtüğü |
+| `http.request_ms{route=/api}` | dağılım | HTTP API istekleri (`/sync`, geçmiş, arama, admin), host'un ölçtüğü; WebSocket'in bağlantı boyu süren yükseltme isteği dışarıda |
 | `http.5xx` | olay | 500–599 yanıtları (SQL'e ulaşılamaması, hatalar) |
 | `search.request_ms` | dağılım | `api` düğümünde bir arama, yetki okuması ve yedeğe geçiş dahil (p99 bütçesi 100 ms) |
 | `search.failovers` | toplam | Başka bir arama düğümüne gönderilen aramalar (bir arama düğümü sorunlu) |
