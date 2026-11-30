@@ -159,7 +159,7 @@ SQL'e kendileri gitmez.
 | metrikler | `name` 1–20 ad, her biri en çok 64 karakter; `limit` 1–10.000 satır, varsayılan 1.000; sayfa imleci yoktur (aşağıda) |
 | metrik adları | pencere metriklerdeki gibi; adlar kapalı kümelerden gelir, liste küçüktür |
 | düğümler, arama durumu | sayfasız: kümenin düğüm sayısıyla sınırlıdır |
-| kayıp denetimi | bir gün; sayfasız (aşağıda, "Açık nokta") |
+| kayıp denetimi | bir gün; sayfasız ve sınırsız (aşağıda, "Açık noktalar" (a)) |
 
 ### Uçlar
 
@@ -177,24 +177,26 @@ sohbet API'sindeki gibi dizgedir.
 | `GET /audit-log?action=&targetType=&targetId=&limit=&cursor=` | `AuditLogRead` | Denetim kaydı, yeniden eskiye; `action` önektir (`team.`, `message.`), `targetId` yalnız `targetType` ile | `ip_address` |
 | `GET /jobs?state=&limit=&cursor=` | `JobsRead` | İşler, yeniden eskiye; `state`: `pending`, `running`, `succeeded`, `dead`, `cancelled` | işin yükü (`payload`) |
 | `GET /teams?limit=&cursor=` | `TeamsModerate` | Bütün takımlar ada göre: ad, sahip sayısı (0 = sahipsiz, sahip atanabilir), üye sayısı, Genel kanal | takımın üye listesi |
-| `GET /teams/{teamId}/channels?limit=&cursor=` | `TeamsModerate` | Takımın bütün kanalları, özel olanlar dahil (P5'in sırası) | mesaj, üye listesi; **özel kanalın konusu**; `isMember` her zaman `false` |
+| `GET /teams/{teamId}/channels?limit=&cursor=` | `TeamsModerate` | Takımın bütün kanalları, özel olanlar dahil (P5'in sırası) | mesaj, üye listesi; **özel kanalın konusu** (şimdilik, "Açık noktalar" (e)); `isMember` her zaman `false` |
 | `PUT /channels/{id}/archived` `{"archived": bool}` | `TeamsModerate` | Kanalı arşivler ya da arşivden çıkarır | — |
 | `DELETE /channels/{id}/members/{userId}` | `TeamsModerate` | Kanaldan üye çıkarır (sahiplik gerekirse en eski üyeye geçer) | — |
 | `DELETE /teams/{teamId}/members/{userId}` | `TeamsModerate` | Takımdan ve bütün kanallarından üye çıkarır | — |
-| `PUT /teams/{teamId}/owner` `{"userId": "…"}` | `TeamsModerate` | Sahipsiz kalan takıma sahip atar (üye değilse üye de yapılır) | — |
+| `PUT /teams/{teamId}/owner` `{"userId": "…"}` | `TeamsModerate` | Sahipsiz kalan takıma sahip atar (üye değilse üye de yapılır); sahibi olan takımda ne olacağı açık noktadır (aşağıda (c)) | — |
 | `DELETE /conversations/{id}/messages/{messageId}` | `TeamsModerate` | Mesajı yönetici olarak kaldırır; telde moderatör silmesiyle aynı sonuç (`deletedByModerator`); yanıt yalnız `{"rev"}` | mesajın gövdesi ya da başka bir alanı |
 
 Yazma uçları başarıda `200 {}` döner (değişecek bir şey yoksa da `200`); olmayan hedef ya da bilinmeyen kullanıcı `404`; deponun
 kuralının reddettiği yazma (Genel kanal arşivlenemez, takımın son sahibi, kanalın kayıtlı sahibi gibi) `403`'tür ve
 `detail`'i tek bir sabit metindir. Hangi konuşma türünde yöneticinin mesaj kaldırabileceği ve hangi takımlara sahip atanabileceği
-use case'in (`m3-chat`, `m3-teams`) kuralıdır; uç onu bilmez ve tekrarlamaz.
+use case'in (`m3-chat`, `m3-teams`) kuralıdır; uç onu bilmez ve tekrarlamaz (sahip atamanın kuralı henüz arayüzde yazılı değildir,
+aşağıda (c)).
 
 ### K11 (a): yönetici içerik görmez
 
 - Kurum yöneticisi üyesi olmadığı özel kanalı listede görür: ad, sahip (`ownerId`), üye sayısı, görünürlük ve arşiv durumu; ve
   yönetebilir (arşiv, üye çıkarma, mesaj kaldırma). **Hiçbir uç** mesaj gövdesi, thread, reaksiyon, kanalın üye listesi ya da
-  okuma durumu döndürmez. Özel kanalın konusu (`topic`) da dönmez: K11 (a) yalnız adı, sahibi ve üye sayısını sayar; açık kanalın
-  konusu takımın her üyesine zaten açıktır ve döner.
+  okuma durumu döndürmez. Özel kanalın konusu (`topic`) şimdilik dönmez: K11 (a)'nın sayımı (ad, sahip, üye sayısı) harfiyen
+  okunmuştur; açık kanalın konusu takımın her üyesine zaten açıktır ve döner. P4, üyesi olmayan takım sahibine konuyu gösterir;
+  hangi satırın geçerli olduğu açık noktadır (aşağıda (e)).
 - Mesaj kaldırma ucu yalnız kimlik alır ve yalnız `rev` döndürür; olmayan mesaj, olmayan konuşma ve görünmeyen mesaj aynı `404`'tür.
 - Sayılar (üye sayısı, sahip sayısı) konuşma ve takım satırındaki sayaçlardır; içerikten türetilmez.
 
@@ -204,7 +206,8 @@ Her moderasyon yazması `audit_logs` satırını **yazmanın kendi transaction'�
 uygulaması yazar (`ITeamModeration`: `m3-teams`; `RemoveAsOrgAdminAsync`: `m3-chat`). Uç, oturumun kullanıcısını aktör olarak
 verir. Eylem adları `docs/data-model.md` "`audit_logs`" tablosundadır: `conversation.archive`, `conversation.member_remove`,
 `team.member_remove`, `team.owner_assign`, `message.moderator_delete`. `data` yalnız kimlik taşır (çıkarılan, atanan); gövde ya da
-ad taşımaz. Hiçbir şeyi değiştirmeyen çağrı satır yazmaz; reddedilen (`401`/`403`) istek hiçbir arayüze ulaşmaz.
+ad taşımaz. Hiçbir şeyi değiştirmeyen çağrı satır yazmaz; reddedilen (`401`/`403`) istek hiçbir arayüze ulaşmaz. Arşivden
+çıkarmanın eylem adı ve moderasyon satırlarında `ip_address` açık noktadır (aşağıda (d)).
 
 ### Metriklerde sayfa yok
 
@@ -212,11 +215,32 @@ ad taşımaz. Hiçbir şeyi değiştirmeyen çağrı satır yazmaz; reddedilen (
 eşitse yanıt kesilmiş olabilir: panel ya pencereyi daraltır ya da son satırın kovasını yeni `from` yapıp yeniden okur ve o kovanın
 tekrar gelen satırlarını atar.
 
-### Açık nokta: kayıp denetiminin sayfası
+### Açık noktalar (lider kararı bekliyor)
 
-`GET /loss-audit` bir günün bütün satırlarını döndürür; donmuş yanıtta imleç, `IOperationsReader.ReadLossAuditDayAsync`'te sayfa
-yoktur. Satır sayısı o gün `/sync` yapan oturum sayısıdır: pilotta (20 kişi) küçüktür, 50 bin kullanıcılı bir kurulumda özellik
-açılırsa büyür. Önerilen eklemeli değişiklik liderdedir (sorguya `limit`/`cursor`, yanıta `nextCursor`, okuyucuya keyset sayfası).
+Aşağıdakiler bu paketin dondurulmuş dosyalarla ya da planla çözemediği noktalardır; karar verilene kadar burada yazılan davranış
+geçicidir.
+
+- **(a) Kayıp denetiminin sayfası.** `GET /loss-audit` bir günün bütün satırlarını sınırsız döndürür; donmuş yanıtta imleç,
+  `IOperationsReader.ReadLossAuditDayAsync`'te sayfa yoktur. Satır sayısı o gün `/sync` yapan oturum sayısıdır: pilotta (20 kişi)
+  küçüktür, 50 bin kullanıcılı bir kurulumda özellik açılırsa on binlere çıkar ve yanıt bellek ve süre bakımından sınırsızdır.
+  Önerilen eklemeli değişiklik: sorguya `limit`/`cursor`, yanıta `nextCursor`, okuyucuya keyset sayfası. Değişiklik gelene kadar
+  özelliği pilotun ötesinde açmak önerilmez.
+- **(b) Moderasyon ekranlarının kimlikleri.** Takımdan ya da açık kanaldan üye çıkarmak için kullanıcının kimliği gerekir, ama
+  takımın ya da açık kanalın üyelerini veren bir admin ucu yoktur; `GET /teams/{teamId}/members` ve kanal üye listesi üye olmayana
+  `404`'tür. Panel bugün yalnız kullanıcı dizininde arayıp (K11 (b)) çıkarmayı deneyebilir. Mesaj kaldırma konuşma ve mesaj
+  kimliği ister; yönetici konuşmayı göremez, kimlikler dışarıdan (bir şikâyetten) gelmelidir. Seçenekler: bu akışı kabul edip
+  burada yazmak; ya da takımın ve açık kanalın üyeleri için eklemeli bir admin ucu (K11 (a) bunu yasaklamaz; özel kanalın üye
+  listesi yasak kalır).
+- **(c) Sahip atamanın kuralı.** K10 ve `docs/data-model.md` (`team.owner_assign`) "sahipsiz takıma" der;
+  `ITeamModeration.AssignTeamOwnerAsync`'in açıklaması bu koşulu yazmaz ve uç kuralı depoya bırakır. Önerilen: takımın sahibi varsa
+  depo `Forbidden` döner, uç `403` verir; `m3-teams`'e bunu lider bildirir.
+- **(d) Moderasyonun denetim satırı.** `docs/data-model.md` yalnız `conversation.archive`'ı sayar; aynı uç ve aynı depo yöntemi
+  arşivden çıkarmayı da yapar ve onun eylem adı yoktur (`conversation.unarchive` satırı ya da `data` içinde `{"archived": false}`).
+  M1'in admin satırları istemci adresini (`ip_address`) yazar; moderasyon arayüzleri yalnız aktör kimliği alır, bu yüzden M3'ün
+  moderasyon satırlarında adres yoktur. Adresin arayüze eklenip eklenmeyeceği `m3-teams` ve `m3-chat` depolarını dondurmadan önce
+  karara bağlanmalıdır.
+- **(e) Özel kanalın konusu.** Yukarıda "K11 (a)": uç K11 (a)'nın sayımını harfiyen okur ve konuyu göstermez; P4 aynı ilkeyle takım
+  sahibine konuyu gösterir. Ya bu daha sıkı okuma bir P kararıyla onaylanır ya da P4'e uyulup konu döndürülür.
 
 ### Loglama
 

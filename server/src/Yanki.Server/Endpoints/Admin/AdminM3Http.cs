@@ -342,8 +342,9 @@ internal static class AdminM3Http
 
     /// <summary>
     /// A channel as the admin panel sees it (K11 a): name, owner, member count, visibility, archive state. A private
-    /// channel's topic is left out (K11 a names only the name, the owner and the member count); <c>isMember</c> is
-    /// always false (the listing is not the admin's membership).
+    /// channel's topic is left out for now (K11 a read literally: the name, the owner and the member count; P4 shows it
+    /// to a non-member team owner, and which reading holds is open for the lead, docs/admin-api.md "Açık noktalar" e);
+    /// <c>isMember</c> is always false (the listing is not the admin's membership).
     /// </summary>
     public static ChannelDto ToAdminDto(ChannelRecord channel) => new(
         channel.Id,
