@@ -255,6 +255,16 @@ JSON dizisi; her öğe bir emojidir: `[emoji, sayı, kullanıcıKimliği…]`.
   emoji dört bayt kadar. En kötü özet (20 öğe, her birinde en uzun standart dizi, 👩🏻‍❤️‍💋‍👨🏼: 15 UTF-16 birimi, 35
   UTF-8 baytı; sayı `int` sınırında; 20 kimlik) 1.801 bayttır (LocalDB'de ölçüldü); sütun 2.000 baytta keser, yani saklanan
   biçim her durumda 2 KB'ın altındadır. Aynı içerik `nvarchar`'da 2 KB'ı aşardı.
+- Dizgeler kaçışsız yazılır: emoji UTF-8 olarak olduğu gibi durur, yalnız JSON'un zorunlu kıldığı kaçışlar kullanılır (`\"`,
+  `\\`, denetim karakterleri). 1.801 baytlık en kötü durum buna dayanır: ASCII dışını `\uXXXX` ile kaçıran bir kodlayıcı (ör.
+  `System.Text.Json`'un varsayılanı) en uzun diziyi 90 bayta çıkarır ve 20 öğe sütunu aşar (`2628`). Özeti C#'ta kuran,
+  ASCII dışını kaçırmayan bir kodlayıcı kullanır; T-SQL'de `JSON_MODIFY` ve dizge birleştirme zaten kaçırmaz. Özeti yazan paket
+  (`m3-message-data`) en kötü durumu kendi yazma yolunda bir kez sabitler.
+- **Özet SQL Server'a yalnız `nvarchar` olarak ulaşır**: ya `nvarchar` girdiler üzerindeki T-SQL ifadeleriyle hesaplanır ya da
+  `nvarchar` parametreyle (`SqlDbType.NVarChar`) yazılır; sunucu UTF-8'e kendisi çevirir. `VarChar`/`AnsiString` parametresiyle
+  ve EF değişiklik izlemesiyle (sütun `IsUnicode(false)` eşlendiği için EF `AnsiString` gönderir) **yazılmaz**: SqlClient
+  `varchar` parametreyi sütunun UTF-8'inde değil veritabanının varsayılan kod sayfasında (CP1252) kodlar ve her emoji hatasız,
+  sessizce `??` olur.
 - T-SQL özeti `OPENJSON` ile açar ve `JSON_MODIFY` ya da dizge birleştirmeyle yeniden kurar (ikisi de `varchar` UTF-8
   sütunuyla kayıpsız çalışır; denendi); kimlikler `OPENJSON ... WITH (u uniqueidentifier '$')` ile tipli okunur, emoji
   karşılaştırması `COLLATE Latin1_General_100_BIN2` ister. Güncelleme yalnız eldeki özetten ve değişiklikten hesaplanır;

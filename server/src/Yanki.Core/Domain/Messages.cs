@@ -72,7 +72,9 @@ public sealed class Message
     /// <summary>
     /// The bounded reaction summary (M3, T3, P7); null when the message has no reaction or is deleted. Stored form
     /// (<c>varchar(2000)</c>, UTF-8, docs/data-model.md "Reaksiyon özeti"): a JSON array of
-    /// <c>[emoji, count, userId...]</c> entries, at most 20 entries and 20 user ids in all.
+    /// <c>[emoji, count, userId...]</c> entries, at most 20 entries and 20 user ids in all, strings unescaped. Written
+    /// only by T-SQL over nvarchar inputs or through an nvarchar parameter, never through a varchar parameter or EF
+    /// change tracking, which would store every emoji as <c>??</c>.
     /// </summary>
     public string? ReactionSummary { get; set; }
 

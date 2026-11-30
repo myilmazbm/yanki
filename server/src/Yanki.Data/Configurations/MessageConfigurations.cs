@@ -54,7 +54,11 @@ internal sealed class MessageConfiguration : IEntityTypeConfiguration<Message>
 
         // Reaction summary (T3, P7): JSON in UTF-8, so a worst-case summary (20 emoji of the longest standard sequence,
         // 20 user ids) is 1,801 bytes and the column type itself caps it under 2 KB (docs/data-model.md
-        // "Reaksiyon özeti"). Binary collation: emoji compare by code point.
+        // "Reaksiyon özeti"). Binary collation: emoji compare by code point. Strings are written unescaped (only the
+        // escapes JSON requires): an encoder that escapes non-ASCII as \uXXXX breaks the 2 KB bound. Written only by T-SQL
+        // over nvarchar inputs or through an nvarchar parameter, never through a VarChar/AnsiString parameter or EF change
+        // tracking (IsUnicode(false) makes EF send AnsiString): SqlClient encodes varchar in the database default code
+        // page, not in the column's UTF-8, and every emoji silently becomes '??'.
         builder.Property(x => x.ReactionSummary)
             .HasColumnType("varchar(2000)")
             .HasMaxLength(2000)
