@@ -1,0 +1,24 @@
+{
+  "name": "@yanki/i18n",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "description": "Typed message catalogs of the Yanki clients (Turkish is the source, English follows) over the platform's Intl APIs; no external library. Skeleton; filled by m3-ui-kit.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run --passWithNoTests"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "@yanki/config": "workspace:*",
+    "eslint": "^9.39.5",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11"
+  }
+}

@@ -14,7 +14,7 @@
     "test": "turbo run test",
     "test:watch": "vitest",
     "build": "turbo run build",
-    "size": "pnpm --filter @yanki/core run size",
+    "size": "turbo run size",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
