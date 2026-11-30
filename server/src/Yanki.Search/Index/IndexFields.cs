@@ -1,0 +1,122 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using Lucene.Net.Documents;
+using Lucene.Net.Index;
+using Lucene.Net.Util;
+using Yanki.Core.Search;
+
+namespace Yanki.Search.Index;
+
+/// <summary>
+/// The fields of one indexed message (docs/m3-measurements.md §1.9 item 2) and their conversions. Doc ids follow
+/// the order of addition, which the feed and the rebuild keep close to time order (P18 (e)); nothing relies on it
+/// being exact (<see cref="LeafTimeInfo"/>).
+/// </summary>
+internal static class IndexFields
+{
+    /// <summary>The message id, 32 lower-case hex digits: the update and delete key. Indexed, not stored.</summary>
+    public const string Id = "id";
+
+    /// <summary>The exact (lower-cased, folded) body tokens, with positions. Indexed, not stored.</summary>
+    public const string Exact = "x";
+
+    /// <summary>The stemmed body tokens, with positions (same positions as <see cref="Exact"/>). Indexed, not stored.</summary>
+    public const string Stem = "s";
+
+    /// <summary>The conversation id as a term (32 hex digits), walked by the filter-driven and conversation-driven forms.</summary>
+    public const string Conversation = "c";
+
+    /// <summary>The raw body, stored: snippets come from it (T10).</summary>
+    public const string Body = "body";
+
+    /// <summary>The thread root of a reply, stored as 16 bytes; absent on a root.</summary>
+    public const string Parent = "p";
+
+    /// <summary>Doc values: the conversation id's two halves (the authorization check's key).</summary>
+    public const string ConversationHigh = "c_hi";
+
+    /// <inheritdoc cref="ConversationHigh"/>
+    public const string ConversationLow = "c_lo";
+
+    /// <summary>Doc values: the message seq (the visibility frontier's key).</summary>
+    public const string Seq = "seq";
+
+    /// <summary>Doc values: the creation time in UTC ticks (order, <c>after</c>/<c>before</c>, the early stop).</summary>
+    public const string Ticks = "t";
+
+    /// <summary>Doc values: the sender id's two halves (<c>from</c>).</summary>
+    public const string SenderHigh = "u_hi";
+
+    /// <inheritdoc cref="SenderHigh"/>
+    public const string SenderLow = "u_lo";
+
+    /// <summary>Doc values: the message id's two halves (result order's last key, the cursor, the hit).</summary>
+    public const string IdHigh = "i_hi";
+
+    /// <inheritdoc cref="IdHigh"/>
+    public const string IdLow = "i_lo";
+
+    /// <summary>The stored fields a hit reads.</summary>
+    public static readonly ISet<string> HitStoredFields = new HashSet<string>(StringComparer.Ordinal) { Body, Parent };
+
+    /// <summary>The index term of an id (<see cref="Id"/>, <see cref="Conversation"/>).</summary>
+    public static string Hex(Guid id) => id.ToString("N", CultureInfo.InvariantCulture);
+
+    /// <summary>The update key of a message.</summary>
+    public static Term IdTerm(Guid messageId) => new(Id, Hex(messageId));
+
+    /// <summary>A conversation's term bytes.</summary>
+    public static BytesRef ConversationTerm(Guid conversationId) => new(Hex(conversationId));
+
+    /// <summary>The two 64-bit halves of an id (its 16 bytes as two little-endian numbers).</summary>
+    public static (long High, long Low) Split(Guid id)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        id.TryWriteBytes(bytes);
+        return (BinaryPrimitives.ReadInt64LittleEndian(bytes), BinaryPrimitives.ReadInt64LittleEndian(bytes[8..]));
+    }
+
+    /// <summary>The id <see cref="Split"/> made.</summary>
+    public static Guid Join(long high, long low)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        BinaryPrimitives.WriteInt64LittleEndian(bytes, high);
+        BinaryPrimitives.WriteInt64LittleEndian(bytes[8..], low);
+        return new Guid(bytes);
+    }
+
+    /// <summary>UTC ticks of a stored time: a local time is converted, an unspecified one is taken as UTC.</summary>
+    public static long UtcTicks(DateTime time) => time.Kind == DateTimeKind.Local ? time.ToUniversalTime().Ticks : time.Ticks;
+
+    /// <summary>The Lucene document of a message.</summary>
+    public static Document Create(SearchDocument message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        string body = message.Body ?? string.Empty;
+        (long convHigh, long convLow) = Split(message.ConversationId);
+        (long senderHigh, long senderLow) = Split(message.SenderId);
+        (long idHigh, long idLow) = Split(message.MessageId);
+        var document = new Document
+        {
+            new StringField(Id, Hex(message.MessageId), Field.Store.NO),
+            new StringField(Conversation, Hex(message.ConversationId), Field.Store.NO),
+            new TextField(Exact, body, Field.Store.NO),
+            new TextField(Stem, body, Field.Store.NO),
+            new StoredField(Body, body),
+            new NumericDocValuesField(ConversationHigh, convHigh),
+            new NumericDocValuesField(ConversationLow, convLow),
+            new NumericDocValuesField(Seq, message.Seq),
+            new NumericDocValuesField(Ticks, UtcTicks(message.CreatedAt)),
+            new NumericDocValuesField(SenderHigh, senderHigh),
+            new NumericDocValuesField(SenderLow, senderLow),
+            new NumericDocValuesField(IdHigh, idHigh),
+            new NumericDocValuesField(IdLow, idLow),
+        };
+        if (message.ParentId is Guid parent)
+        {
+            document.Add(new StoredField(Parent, parent.ToByteArray()));
+        }
+
+        return document;
+    }
+}
