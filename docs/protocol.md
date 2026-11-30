@@ -412,6 +412,11 @@ her kullanıcıya. Oluşturma `membersRev = 1` ve bütün ilk üyeler `addedUser
 jitter'lı); kendisi çıkarıldıysa konuşmayı listesinden kaldırır (sunucu ona o konuşma için artık hiçbir şey vermez). Diğer
 durumlarda yalnız üye listesini eskimiş sayar.
 
+**M3 değişikliği**: kanalda bir üyenin rolü değişince (kanal yöneticisi rolü, "HTTP API (M3)") de `membersRev` 1 artar ve
+`addedUserIds`/`removedUserIds` boş bir `MembershipChanged` her üyeye gider. Böyle bir çerçeveyi alan istemci üye listesini
+eskimiş sayar ve ayrıca `/sync` çağırır (aynı birleştirme ve `[0, 2 sn]` jitter'la), çünkü kendi `role`'ü değişmiş olabilir
+(rol değişikliği seyrektir).
+
 ## Odak ve typing (`Focus`, `Typing`)
 
 - `Focus{conversationIds}` bağlantının odak kümesini **değiştirir** (boş liste temizler); en çok `maxFocus` (5) konuşma, fazlası
@@ -507,9 +512,10 @@ ve `title` İngilizcedir, tanı içindir, kullanıcı verisi ve kimlik taşımaz
 Var olan ama çağıranın üyesi olmadığı bir konuşmaya yapılan her istek, **var olmayan** bir konuşmaya yapılanla aynı yanıtı alır:
 WS'te aynı `Error{NOT_FOUND}` (aynı `message`), HTTP'de aynı `404` gövdesi, `since`/`sinceRev`'de aynı sessiz atlama. Bu, gönderim,
 silme, okundu, odak, geçmiş, değişiklikler, üye listesi, üye ekleme ve çıkarma için geçerlidir. Üyelik denetimi ve okuma aynı
-SQL ifadesindedir; denetim ile okuma arasında pencere yoktur. Çıkarılmış üye de "üye değil"dir (K7 (d)). **M3 değişikliği**:
-tek istisna, özel kanalın takımının sahibi olup kanalın üyesi olmayan çağırandır: kanalı listede zaten gördüğü için kanal
-yönetim uçları ve üye listesi ona `403` verir ("Takımlar ve kanallar"); içerik uçları ve WS istekleri ona da `404`/`NOT_FOUND` verir.
+SQL ifadesindedir; denetim ile okuma arasında pencere yoktur. Çıkarılmış üye de "üye değil"dir (K7 (d)). M3'te de bu kural
+konuşma uçlarının ve WS isteklerinin hepsinde, üye listesi dahil, konuşmanın türüne bakmadan geçerlidir (P13 (d)). M3'ün **kanal**
+uçları (`/api/v1/channels/…`) ayrıca takım sahibini tanır: kanalı listede gördüğü için kanal nesnesine yazabilir, üyelik
+yazmaları ise ona `403` verir ("Takımlar ve kanallar").
 
 ## Görünürlük (K7)
 
@@ -586,9 +592,8 @@ yalnız son `rev`'iyle bir kez görünür.
 ### `GET /api/v1/conversations/{id}/members`
 
 `{"membersRev": "4", "members": [{"userId": "…", "role": "owner"}, …]}`, üye listesi ve sürümü tek ifadeden.
-**M3 değişikliği**: kanalda `role` saklanan kanal rolüdür (takım sahibi için de); özel kanalın takımının sahibi olup kanalın üyesi
-olmayan çağıran `404` yerine `403 forbidden` alır (kanalı listede zaten görür; üye listesini okuyamaz, "Takımlar ve kanallar").
-Öteki üye olmayanlar M2'deki gibi `404` alır.
+M3: kanalda `role` saklanan kanal rolüdür (takım sahibi için de, "Takımlar ve kanallar"); üye olmayan herkes, takım sahibi
+dahil, M2'deki gibi `404` alır (P13 (d)).
 
 ### `POST /api/v1/conversations/dm`
 
@@ -1128,42 +1133,52 @@ Gövde düz metin olarak saklanır ve taşınır; sunucu onu değiştirmez ve (a
 `teamId`), üyeleri açık `conversation_members` satırlarıdır, görünürlüğü `public` ya da `private`'tır; kanal üyeleri bütün geçmişi
 görür (`visibleFromSeq = 1`, K7). Her takımın tam bir **Genel** kanalı (`general: true`, açık) vardır; takıma giren herkes ona
 üye olur, takımdan çıkan herkes her kanalından çıkar. Öteki açık kanallar takım üyelerinin kanal listesinde görünür ve isteyen
-katılır; özel kanala yalnız kanalın **üye olan** sahibi ya da yöneticisi ekler (P4). Genel kanalın saklanan bir başlığı yoktur:
+katılır; bir kanala (açık ya da özel) başkasını yalnız kanalın **üye olan** sahibi ya da yöneticisi ekler (P4, P13 (a)). Genel kanalın saklanan bir başlığı yoktur:
 sync satırında ve kanal nesnesinde `title` yer almaz, istemci adını dil kataloğundan ("Genel") gösterir; adı değiştirilemez.
 Takımı her kullanıcı oluşturur; `Yanki:Teams:CreateRestrictedToAdmins = true` iken yalnız kurum yöneticisi oluşturur, ötekiler
 `403 forbidden` alır. Takım başına kanal sayısı sınırlıdır (arşivliler ve Genel dahil; varsayılan 1.000, ayarlanabilir; aşan
 oluşturma `422 limit_exceeded`).
 
-**Yetki** (tek kural tablosu `Authz`'tadır; yazma partisi gereken rolü parametre olarak alır, T5). Kanalda **etkin rol**, kanal
-rolü ile takım rolünden büyüğüdür: takım sahibi takımın kanallarında kanal sahibinin (`owner`) yetkisini taşır, şu sınırlarla
-(P4; K11 (a) ile aynı ilke: yöneten okumaz):
+**Yetki** (tek kural tablosu `Authz`'tadır; yazma partisi gereken rolü parametre olarak alır, T5; P4, P13 (a); K11 (a) ile aynı
+ilke: yöneten okumaz). Kanalda **etkin rol** = çağıranın saklanan kanal rolü; çağıran takımın sahibiyse `owner`. Kural açık ve özel
+kanalda aynıdır:
 
-- Özel kanalın içeriğini yalnız üyeleri okur. Üyesi olmayan takım sahibi özel kanalı kanal listesinde görür (ad, konu, sahip,
-  üye sayısı, arşiv durumu), adını ve konusunu değiştirebilir, arşivleyebilir ve kanaldan üye çıkarabilir; kendini ya da
-  başkasını **ekleyemez** ve üye listesini **okuyamaz** (ikisi de `403 forbidden`, çünkü kanalı zaten bilir). İçerik uçları
-  (geçmiş, değişiklikler, thread sayfası, reaksiyon ayrıntısı, kayıp denetimi, ayarlar, `in` süzgeçli arama) ve WS istekleri ona
-  "Üye olmayana yanıt"ı (`404`/`NOT_FOUND`) verir.
-- Açık kanalda takım sahibi kanal sahibinin bütün yönetim yetkisini taşır (üyesi olmadan üye ekleyip çıkarabilir; kendini
-  eklemek katılmakla aynıdır).
-- Başkasının mesajını kaldırmak için her kanalda kanal üyesi olmak gerekir.
-- Daha geniş bir yetki (ör. denetim kaydına yazılan kendini ekleme) ancak eklemeli bir değişiklik olarak gelir.
+- **Kanal nesnesine yazma** (ad, konu, arşiv): etkin rol `owner` ya da `admin`; takım sahibi bunu kanalın üyesi olmadan da yapar.
+- **Kanaldaki her üyelik yazması** (üye ekleme, başkasını çıkarma, kanal yöneticisi rolü): çağıranın **o kanalın üyesi** olmasını
+  ve yetecek etkin rolü ister. Üyesi olmayan takım sahibi bunların hiçbirini yapamaz (`403 forbidden`; kanalı listede gördüğü için
+  `404` değil). Birini özel kanaldan çıkarmanın yolu onu takımdan çıkarmaktır (takımın bütün kanallarından çıkar).
+- **Okuma**: içeriği ve üye listesini yalnız kanalın üyeleri okur; üyesi olmayan herkese, takım sahibi dahil, "Üye olmayana
+  yanıt" (`404`/`NOT_FOUND`; geçmiş, değişiklikler, thread sayfası, reaksiyon ayrıntısı, kayıp denetimi, üye listesi, ayarlar,
+  `in` süzgeçli arama, WS istekleri). Üyesi olmayan takım sahibi özel kanalı yalnız kanal listesinde görür (ad, konu, sahip, üye
+  sayısı, arşiv durumu).
+- **Katılma** yalnız açık kanala ve takım üyesine açıktır; üyesi olmayan takım sahibinin özel kanala katılması `403`'tür (kendini
+  ekleyemez).
+- Başkasının mesajını kaldırmak için kanal üyesi olmak gerekir.
+- Kanal sahipliği elle devredilmez: sahiplik yalnız oluşturmayla doğar ve son sahip ayrılınca en eski üyeye geçer ("Sahiplik
+  devri"; kurum yöneticisi admin panelinden atar). Daha geniş bir yetki (ör. denetim kaydına yazılan kendini ekleme) ancak eklemeli
+  bir değişiklik olarak gelir.
 
 `/sync` satırındaki ve üye listesindeki `role` **saklanan** kanal rolüdür; istemci etkin rolü (moderasyon düğmeleri için) bu rol
 ile `GET /api/v1/teams`'teki takım rolünden kendisi türetir (P4).
 
 | Eylem | Gereken |
 |---|---|
-| takım adı ve açıklaması, takıma üye ekleme, başkasını çıkarma, rol verme | takım sahibi |
+| takım adı ve açıklaması, takıma üye ekleme, başkasını takımdan çıkarma, takım rolü verme | takım sahibi |
 | takımdan ayrılma, takımın kanallarını listeleme, kanal oluşturma | takım üyesi |
-| açık kanala katılma | takım üyesi |
-| kanal adı, konu, arşiv; başkasını kanaldan çıkarma | kanalda etkin rol `owner` ya da `admin` |
-| kanala üye ekleme | açık kanalda etkin rol `owner` ya da `admin`; özel kanalda ayrıca kanal üyeliği |
-| kanalın üye listesini okuma | kanal üyeliği |
+| açık kanala katılma | takım üyesi (kanal üyesi olmayan) |
+| kanal adı, konu, arşiv | kanalda etkin rol `owner` ya da `admin`; takım sahibi için üyelik gerekmez |
+| kanala üye ekleme, başkasını kanaldan çıkarma | kanal üyeliği ve etkin rol `owner` ya da `admin` |
+| kanal yöneticisi rolünü verme ve geri alma | kanal üyeliği ve etkin rol `owner` |
+| kanalın içeriğini ve üye listesini okuma | kanal üyeliği |
 | kanaldan ayrılma | kanal üyesi (Genel'den ayrılınamaz) |
-| başkasının mesajını silme (kanal) | kanalda etkin rol `owner` ya da `admin` ve kanal üyeliği |
+| başkasının mesajını silme (kanal) | kanal üyeliği ve etkin rol `owner` ya da `admin` |
+
+Takım uçlarında (`/api/v1/teams/{teamId}/…`) takımın üyesi olmayana yanıt `404`'tür; kanal uçlarında takımın üyesi olmayana ve
+kanalın üyesi olmayan, takım sahibi de olmayan çağırana `404`'tür.
 
 **Kilit sırası** (T5, P3). Takım üyeliğini ya da rolünü denetleyen ya da değiştiren her HTTP işlemi önce `teams` satırını
-kilitler: kanala katılma, kanala üye ekleme ve kanaldan üye çıkarma, kanal oluşturma, takım sahibinin kanal değişikliği
+kilitler: kanala katılma, kanala üye ekleme ve kanaldan üye çıkarma, kanal yöneticisi rolü verme ve geri alma, kanal
+oluşturma, takım sahibinin kanal değişikliği
 (`PATCH /channels/{id}`; `m3-teams` kilidi her `PATCH`'te alabilir), takıma üye ekleme, takımdan çıkarma (ayrılma dahil), rol
 verme. Kilidin kipini `m3-teams` seçer. Sonra `conversations` satırları (birden çoksa kimlik sırasıyla), sonra
 `conversation_members`. Takımdan ayrılma ve çıkarma kanal üyeliklerini bu sırayla kaldırır. WebSocket'in mesaj partileri
@@ -1195,7 +1210,9 @@ başlangıç, yeniden bağlanma, bağlıyken periyodik) `GET /api/v1/teams`'i de
 | `ConversationUpdated` | bir üyenin kendi `muted`/`notifyLevel` ayarı değişti | o üyenin her bağlantısı | `/sync` (aynı) |
 | `TeamUpdated` | takımın kendisi değişti (adı ya da açıklaması) | takımın her üyesi (değişiklikten sonraki Genel üyeleri) | `GET /api/v1/teams` (`[0, 10 sn]` düzgün rastgele gecikme, birleştirilmiş) |
 | `TeamUpdated` | alıcının kendi takım üyeliği ya da rolü değişti: takımı oluşturdu, takıma eklendi, takımdan çıkarıldı ya da ayrıldı, rolü değişti | yalnız o kullanıcının her bağlantısı | aynı |
-| `MembershipChanged` (M2) | M2'deki gibi; M3'te kanal oluşturma, kanala katılma, ayrılma, ekleme, çıkarma ve takım üyeliğinin Genel'e ve kanallara yansıması da | M2 kuralı | M2 kuralı |
+| `MembershipChanged` (M2) | M2'deki gibi; M3'te kanal oluşturma, kanala katılma, ayrılma, ekleme, çıkarma, kanal yöneticisi rolünün değişmesi ve takım üyeliğinin Genel'e ve kanallara yansıması da | M2 kuralı | M2 kuralı ("Üyelik ipuçları", M3 değişikliği) |
+
+M3'te takımı arşivleme ya da silme işlemi yoktur (kanallar arşivlenir; P13 (c)); eklenirse eklemeli bir değişikliktir.
 
 - **Kanal listesi yayılmaz** (P5). Yeni bir kanal (açık ya da özel), bir kanalın adı, konusu ya da arşiv durumu takıma
   `TeamUpdated` üretmez: kanalın üyeleri `ConversationUpdated` (ya da oluşturmada `MembershipChanged`) alır; öteki herkes (üyesi
@@ -1287,8 +1304,9 @@ ulaşan istek, sonunda bir şey değiştirmese de kovadan düşer.
 | `POST /api/v1/teams/{teamId}/channels` | `{"requestId", "title", "visibility", "topic"?}` → `201 {"conversation": <sync satırı>}`; aynı anahtar → `200` | üye değil → `404`; biçim → `400`; anahtar var → `200` (çağıran artık kanalın üyesi değilse `404`); `title` grup başlığı sınırını, `topic` 1.000 kod noktasını aşıyor → `422`; oluşturma kovası → `429`; takımın kanal sayısı sınırda → `422`; oluşturma (oluşturan kanal sahibi; oluşturana `MembershipChanged{membersRev: 1}`; `TeamUpdated` yok) |
 | `POST /api/v1/channels/{id}/join` | → `200 {"conversation": <sync satırı>}` | kanal yok, çağıran takım üyesi değil ya da kanal özel ve çağıran takım sahibi değil → `404`; kanal özel ve çağıran (üye olmayan) takım sahibi → `403` (P4: kendini ekleyemez); zaten üye → `200` (olay yok, kovadan düşmez); yönetim kovası → `429`; katılma (`visibleFromSeq = 1`, `MembershipChanged`) |
 | `POST /api/v1/channels/{id}/leave` | → `200 {}` | üye değil → `404`; Genel → `403`; yönetim kovası → `429`; ayrılma (`MembershipChanged`, sahiplik devri) |
-| `POST /api/v1/channels/{id}/members` | `{"userIds": […]}` → `200 {"membersRev", "added": […]}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim → `400`; özel kanalda çağıran kanal üyesi değil (üye olmayan takım sahibi) → `403`; etkin rol yetmiyor → `403`; yinelenenler çıkarıldıktan sonra 250'den çok kimlik → `422`; yönetim kovası → `429`; bilinmeyen, etkin olmayan ya da takım üyesi olmayan kullanıcı → `404`; ekleme (`visibleFromSeq = 1`, `MembershipChanged`) |
-| `DELETE /api/v1/channels/{id}/members/{userId}` | → `200 {"membersRev"}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; hedef kendisi → `…/leave` gibi; Genel → `403`; etkin rol yetmiyor → `403`; yönetim kovası → `429`; hedef üye değil → `200`; çıkarma (`MembershipChanged`, sahiplik devri) |
+| `POST /api/v1/channels/{id}/members` | `{"userIds": […]}` → `200 {"membersRev", "added": […]}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim → `400`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; etkin rol yetmiyor → `403`; yinelenenler çıkarıldıktan sonra 250'den çok kimlik → `422`; yönetim kovası → `429`; bilinmeyen, etkin olmayan ya da takım üyesi olmayan kullanıcı → `404`; ekleme (`visibleFromSeq = 1`, `MembershipChanged`) |
+| `DELETE /api/v1/channels/{id}/members/{userId}` | → `200 {"membersRev"}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; hedef kendisi → `…/leave` gibi; Genel → `403`; etkin rol yetmiyor → `403`; yönetim kovası → `429`; hedef üye değil → `200`; çıkarma (`MembershipChanged`, sahiplik devri) |
+| `PUT /api/v1/channels/{id}/members/{userId}/role` | `{"role": "admin" \| "member"}` → `200 {"membersRev"}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim (`role` bu ikisinden biri değil; `"owner"` da biçim hatasıdır: sahiplik elle devredilmez) → `400`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; çağıranın etkin rolü `owner` değil → `403`; hedef kanalın üyesi değil → `404`; hedef kanalın sahibi (saklanan rol `owner`) ya da çağıranın kendisi → `403`; yönetim kovası → `429`; yazma: rol aynıysa değişiklik ve olay yok (`membersRev` değişmez); değiştiyse `membersRev` artar ve `MembershipChanged{conversationId, membersRev}` (eklenen ve çıkarılan listeleri boş) kanalın her üyesine gider. Genel kanalda da geçerlidir |
 | `PATCH /api/v1/channels/{id}` | `{"title"?, "topic"?, "archived"?}` → `200 {"channel": Kanal}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim (`visibility` dahil) → `400`; etkin rol yetmiyor → `403`; Genel'in `title`'ı ya da `archived`'ı → `403`; uzunluk → `422`; yönetim kovası → `429`; yazma; değiştiyse kanalın üyelerine `ConversationUpdated` |
 | `PUT /api/v1/conversations/{id}/settings` | `{"muted"?, "notifyLevel"?}` → `200 {"conversation": <sync satırı>}` | üye değil → `404`; biçim → `400`; yönetim kovası → `429`; yazma; değiştiyse `ConversationUpdated` yalnız çağıranın bağlantılarına. Her konuşma türünde |
 
@@ -1329,7 +1347,7 @@ konuşma kapsamı, arama imleci 1.024 karakter.
 | Konuşma başına gönderim (M2) | M2'dekiler ve **düzenleme ile reaksiyon** (üyelikten sonra denetlenir ve harcanır) |
 | Konuşma oluşturma (M2) | M2'dekiler ve **takım ile kanal oluşturma** (yalnız `201`) |
 | Üye ekleme (M2) | M2'dekiler (grup üyesi ekleme); takım ve kanal üyesi ekleme yönetim kovasındadır |
-| Kullanıcı başına takım ve kanal yönetimi (yeni, P6) | tek adlandırılmış politika: takım adı ve açıklaması, kanal adı, konusu ve arşivi, rol verme, takım ve kanal üyesi ekleme ve çıkarma, kanala katılma ve kanaldan ayrılma, takımdan ayrılma, kişisel ayarlar (`PUT …/settings`). Varsayılan dakikada 30, anlık 10 (ayarlanabilir); aşım `429` + `Retry-After` |
+| Kullanıcı başına takım ve kanal yönetimi (yeni, P6) | tek adlandırılmış politika: takım adı ve açıklaması, kanal adı, konusu ve arşivi, takım rolü ve kanal yöneticisi rolü verme, takım ve kanal üyesi ekleme ve çıkarma, kanala katılma ve kanaldan ayrılma, takımdan ayrılma, kişisel ayarlar (`PUT …/settings`). Varsayılan dakikada 30, anlık 10 (ayarlanabilir); aşım `429` + `Retry-After` |
 | Kullanıcı başına reaksiyon ayrıntısı | ör. dakikada 60 |
 | Kullanıcı başına dizin | `users/resolve` ve `users/search` ortak, ör. saniyede 5, anlık 20 |
 | Kullanıcı başına arama | ör. saniyede 2, anlık 10 |
@@ -1342,7 +1360,7 @@ Yeni hata kodu yoktur. M2 tablosunun satırlarına eklenen durumlar:
 | Kod | M3'te ayrıca |
 |---|---|
 | `INVALID_FRAME` / `400` | standart küme dışında emoji; yinelenen mention kimliği; geçersiz `parentId` |
-| `FORBIDDEN` / `403` | başkasının mesajını düzenleme; düzenleme süresi geçmiş; arşivlenmiş konuşmaya yazma; herkese seslenme yetkisi yok; moderatör olmayanın başkasının mesajını silmesi; takım ya da kanal rolü yetmiyor; üye olmayan takım sahibinin özel kanala kendini ya da başkasını eklemesi, katılması ya da üye listesini okuması; Genel'den ayrılma, Genel'i arşivleme ya da yeniden adlandırma; yönetici kısıtlı takım oluşturma |
+| `FORBIDDEN` / `403` | başkasının mesajını düzenleme; düzenleme süresi geçmiş; arşivlenmiş konuşmaya yazma; herkese seslenme yetkisi yok; moderatör olmayanın başkasının mesajını silmesi; takım ya da kanal rolü yetmiyor; kanalın üyesi olmayan takım sahibinin o kanalda üyelik yazması (ekleme, çıkarma, rol) ya da özel kanala katılması; kanal sahibinin rolünü ya da kendi rolünü değiştirme; Genel'den ayrılma, Genel'i arşivleme ya da yeniden adlandırma; yönetici kısıtlı takım oluşturma |
 | `NOT_FOUND` / `404` | kök yok, başka konuşmada, yanıt; görünürlük sınırının altındaki, görünür yanıtı olmayan kökün thread sayfası; silinmiş mesajı düzenleme ya da ona tepki; takım, özel kanal ya da kanal uçlarında kanal olmayan konuşma (varlık sızmaz) |
 | `LIMIT_EXCEEDED` / `422` | mention sayısı; mesaj başına ayrı emoji; düzenlenmiş ya da tepki almış hâlin olayı `MaxFrameBytes`'a sığmıyor; takım ve kanal metin uzunlukları; üye ekleme isteğinde 250'den çok kimlik; takımın kanal sayısı; arama sorgusunun uzunluğu ya da terim sayısı; `in`'siz aramada 100.000'den çok üyelik |
 | `RATE_LIMITED` / `429` | reaksiyon bütçesi; yönetim kovası; ayrıntı, dizin, arama ve kayıp denetimi bütçeleri |
