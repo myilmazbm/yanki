@@ -16,9 +16,11 @@ namespace Yanki.Data.Chat;
 /// <remarks>
 /// <para>
 /// <b>Append.</b> A duplicate lookup on <c>(sender_id, client_msg_id)</c> runs first, outside any transaction
-/// (protocol order: duplicate and conflict before membership). Then <c>UPDATE conversations SET last_seq =
-/// last_seq + 1 OUTPUT inserted.last_seq, inserted.members_rev</c> takes the conversation row lock (the total
-/// order) and reads <c>members_rev</c> in the same statement; inside that lock a single <c>UPDATE
+/// (protocol order: duplicate and conflict before membership). Then <c>UPDATE conversations SET @seq = last_seq =
+/// last_seq + 1, @members_rev = members_rev</c> takes the conversation row lock (the total order) and reads
+/// <c>members_rev</c> in the same statement, into variables. The batch creates no table variable: a tempdb object per
+/// send made every send latch tempdb's allocation metadata, also while holding the conversation row lock (finding 3
+/// of docs/m2-measurements.md). Inside that lock a single <c>UPDATE
 /// conversation_members SET last_read_seq = @seq</c> both proves the sender is a member and moves the sender's read
 /// cursor (the CursorUpdate shape measured in docs/m2-measurements.md 1.5: about 25 µs inside the lock). It is a
 /// separate statement after the lock is granted, so under RCSI it sees every member change committed before the
@@ -89,7 +91,6 @@ public sealed class SqlChatMessageWriter(
 
         DECLARE @status tinyint, @seq bigint, @members_rev bigint;
         DECLARE @existing_conversation uniqueidentifier, @existing_seq bigint;
-        DECLARE @alloc TABLE (seq bigint NOT NULL, members_rev bigint NOT NULL);
 
         {DuplicateLookupSql}
 
@@ -98,14 +99,14 @@ public sealed class SqlChatMessageWriter(
             BEGIN TRY
                 BEGIN TRANSACTION;
 
+                -- The new seq and members_rev into variables in the same statement (one row, by key): no table
+                -- variable, so no tempdb object is created per send (finding 3, docs/m2-measurements.md).
                 UPDATE dbo.conversations
-                   SET last_seq = last_seq + 1,
+                   SET @seq = last_seq = last_seq + 1,
+                       @members_rev = members_rev,
                        last_message_at = @created_at,
                        updated_at = @created_at
-                OUTPUT inserted.last_seq, inserted.members_rev INTO @alloc (seq, members_rev)
                  WHERE id = @conversation_id;
-
-                SELECT @seq = seq, @members_rev = members_rev FROM @alloc;
 
                 IF @seq IS NOT NULL
                 BEGIN
