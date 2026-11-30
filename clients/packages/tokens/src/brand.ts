@@ -1,5 +1,10 @@
 /**
- * The brand: the one file to edit to rebrand the clients (decision K3).
+ * The brand: the one file to edit for the brand colours, the in-app logo and the product name
+ * the app shows (decision K3).
+ *
+ * Not derived from it today: the browser's favicon and the page title in `apps/web/index.html`,
+ * and the desktop and installer icons. Whether K3 covers those (generated from `logo` at build
+ * time) or is scoped to the above is open for the lead.
  *
  * The accent ramp is the brand colour in each theme, with its hover and pressed states and the
  * colour of text drawn on it. `test/contrast.test.ts` checks every pair the components rely on
@@ -31,7 +36,7 @@ export interface LogoShape {
 }
 
 export interface Brand {
-  /** Product name as users see it (window title, sign-in screen, logo's accessible name). */
+  /** Product name as the app shows it (sign-in screen, logo's accessible name). */
   readonly name: string;
   readonly accent: { readonly light: AccentRamp; readonly dark: AccentRamp };
   /** Vector logo (square). Drawn by the platform's own SVG renderer, never fetched. */
