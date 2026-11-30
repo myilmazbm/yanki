@@ -1,5 +1,6 @@
 using System.Data;
 using System.Diagnostics;
+using System.Globalization;
 using Microsoft.Data.SqlClient;
 
 namespace Yanki.Cluster;
@@ -227,6 +228,51 @@ internal static class SqlSide
         command.Parameters.Add("@id", SqlDbType.NVarChar, 128).Value = nodeId;
         object? value = await command.ExecuteScalarAsync(cancellationToken);
         return value is DateTime seen ? DateTime.SpecifyKind(seen, DateTimeKind.Utc) : null;
+    }
+
+    /// <summary>
+    /// Writes what SQL itself recorded about connections since <paramref name="sinceLocal"/> (server local time) into
+    /// <paramref name="path"/>: the connectivity ring buffer (<c>RING_BUFFER_CONNECTIVITY</c>: failed logins, closed
+    /// connections, with error numbers) and the error log. Only for the cluster's own LocalDB instance (its owner is
+    /// sysadmin there); a raw file of the run folder that may name the local account, never committed (Bulgu 4).
+    /// </summary>
+    public static async Task WriteConnectivityAsync(string connectionString, DateTime sinceLocal, string path, CancellationToken cancellationToken)
+    {
+        await using var master = new SqlConnection(Master(connectionString));
+        await master.OpenAsync(cancellationToken);
+        await using var output = new StreamWriter(path);
+        await output.WriteLineAsync("# RING_BUFFER_CONNECTIVITY (at UTC, from the ring buffer's ms_ticks; record XML)");
+        await using (var command = new SqlCommand(
+            """
+            SELECT si.ms_ticks, rb.[timestamp], CAST(rb.record AS nvarchar(max))
+            FROM sys.dm_os_ring_buffers AS rb CROSS JOIN sys.dm_os_sys_info AS si
+            WHERE rb.ring_buffer_type = N'RING_BUFFER_CONNECTIVITY'
+            ORDER BY rb.[timestamp];
+            """,
+            master))
+        {
+            DateTime now = DateTime.UtcNow;
+            await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                DateTime at = now.AddMilliseconds(reader.GetInt64(1) - reader.GetInt64(0));
+                if (at.ToLocalTime() >= sinceLocal)
+                {
+                    await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"{at:yyyy-MM-ddTHH:mm:ss.fffZ}\t{reader.GetString(2)}"));
+                }
+            }
+        }
+
+        await output.WriteLineAsync("# Error log (server local time)");
+        await using (var command = new SqlCommand("EXEC sys.xp_readerrorlog 0, 1, NULL, NULL, @since, NULL, N'asc';", master))
+        {
+            command.Parameters.Add("@since", SqlDbType.NVarChar, 30).Value = sinceLocal.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"{reader.GetDateTime(0):yyyy-MM-ddTHH:mm:ss.fff}\t{reader.GetValue(1)}\t{reader.GetValue(2)}"));
+            }
+        }
     }
 
     private static string CheckedName(string name) =>

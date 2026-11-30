@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Data;
+using System.Diagnostics;
 using System.Text;
 using Microsoft.Data.SqlClient;
 using Yanki.Core.Conversations;
@@ -39,13 +40,31 @@ internal static class ChatSql
     /// <summary>
     /// Opens a connection, builds the command, and runs <paramref name="body"/> with the failure translation.
     /// </summary>
+    public static Task<T> RunAsync<T>(
+        SqlConnectionSource connections,
+        string sql,
+        Action<SqlCommand> parameters,
+        Func<SqlCommand, CancellationToken, Task<T>> body,
+        CancellationToken cancellationToken) =>
+        RunAsync(connections, sql, parameters, body, null, cancellationToken);
+
+    /// <summary>
+    /// <see cref="RunAsync{T}(SqlConnectionSource, string, Action{SqlCommand}, Func{SqlCommand, CancellationToken, Task{T}}, CancellationToken)"/>
+    /// with the append's stage timing (<paramref name="diagnostics"/>, finding 3 of docs/m2-measurements.md). The timing
+    /// uses the stamps this method takes anyway; for a slow append whose log line is let through, the session's waits are
+    /// read on the same connection after the result is returned (the connection then goes back to the pool).
+    /// </summary>
     public static async Task<T> RunAsync<T>(
         SqlConnectionSource connections,
         string sql,
         Action<SqlCommand> parameters,
         Func<SqlCommand, CancellationToken, Task<T>> body,
+        AppendDiagnostics? diagnostics,
         CancellationToken cancellationToken)
     {
+        DataFailureStage stage = DataFailureStage.Connection;
+        long begun = Stopwatch.GetTimestamp();
+        long started = begun;
         try
         {
             SqlConnection connection;
@@ -56,14 +75,39 @@ internal static class ChatSql
             catch (InvalidOperationException ex) when (!cancellationToken.IsCancellationRequested)
             {
                 // Pool exhaustion ("Timeout expired … obtaining a connection from the pool") is raised this way.
-                throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex);
+                throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex)
+                {
+                    Failure = new DataFailure(stage, "pool_timeout", 0, 0, Stopwatch.GetElapsedTime(started).TotalMilliseconds),
+                };
             }
 
-            await using (connection)
+            stage = DataFailureStage.Statement;
+            started = Stopwatch.GetTimestamp();
+            if (diagnostics is not null)
             {
-                await using SqlCommand command = connections.NewCommand(sql, connection);
-                parameters(command);
-                return await body(command, cancellationToken);
+                AppendDiagnostics.ConnectionOpened(begun, started);
+            }
+
+            bool handedOff = false;
+            try
+            {
+                T result;
+                await using (SqlCommand command = connections.NewCommand(sql, connection))
+                {
+                    parameters(command);
+                    result = await body(command, cancellationToken);
+                }
+
+                // A slow append's wait read takes the connection over and returns it to the pool when done.
+                handedOff = diagnostics is not null && diagnostics.BatchFinished(connection, begun, started);
+                return result;
+            }
+            finally
+            {
+                if (!handedOff)
+                {
+                    await connection.DisposeAsync();
+                }
             }
         }
         catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
@@ -73,8 +117,19 @@ internal static class ChatSql
         }
         catch (SqlException ex) when (IsTransient(ex))
         {
-            throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex);
+            throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex)
+            {
+                Failure = Describe(ex, stage, Stopwatch.GetElapsedTime(started).TotalMilliseconds),
+            };
         }
+    }
+
+    /// <summary>The loggable facts of a SQL failure: the first error's number and the exception's class, never its message.</summary>
+    public static DataFailure Describe(SqlException exception, DataFailureStage stage, double elapsedMs)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        int number = exception.Errors.Count > 0 ? exception.Errors[0].Number : exception.Number;
+        return new DataFailure(stage, "sql_error", number, exception.Class, elapsedMs);
     }
 
     /// <summary>Whether a SQL error is one after which the same request can succeed.</summary>

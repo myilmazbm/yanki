@@ -16,6 +16,9 @@ internal readonly record struct PageMessage(Guid Id, long Seq, string? Metadata)
 internal readonly record struct HttpOutcome<T>(HttpStatusCode Status, long ElapsedTicks, T? Body, int RetryAfterMs)
 {
     public bool Ok => Status == HttpStatusCode.OK && Body is not null;
+
+    /// <summary>No answer: the HTTP client's timeout ended the request (status 0).</summary>
+    public bool TimedOut { get; init; }
 }
 
 /// <summary>A history page.</summary>

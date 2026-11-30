@@ -269,8 +269,9 @@ SELECT @existing_conversation = conversation_id, @existing_seq = seq
   FROM dbo.messages WHERE sender_id = @sender_id AND client_msg_id = @client_msg_id;
 -- 2. Yoksa:
 BEGIN TRANSACTION;
-UPDATE dbo.conversations SET last_seq = last_seq + 1, last_message_at = @created_at, updated_at = @created_at
-OUTPUT inserted.last_seq, inserted.members_rev INTO @alloc WHERE id = @conversation_id;
+UPDATE dbo.conversations SET @seq = last_seq = last_seq + 1, @members_rev = members_rev,
+       last_message_at = @created_at, updated_at = @created_at
+ WHERE id = @conversation_id;
 UPDATE dbo.conversation_members SET last_read_seq = @seq, last_read_at = @created_at
  WHERE conversation_id = @conversation_id AND user_id = @sender_id;   -- 0 satır: ROLLBACK, seq harcanmaz
 INSERT INTO dbo.messages (conversation_id, seq, id, ...) VALUES (@conversation_id, @seq, @id, ...);
@@ -280,6 +281,10 @@ COMMIT TRANSACTION;
 - Konuşma satırının **özel (exclusive) satır kilidi** UPDATE ile COMMIT arasında tutulur; eşzamanlı göndericiler bu
   kilidin arkasında sıraya girer ve her biri bir sonraki tamsayıyı alır. Toplam sıra buradan gelir; koordinatör,
   `SEQUENCE` nesnesi veya küme bus'ı gerekmez. `members_rev` sıranın ayrıldığı ifadeden döner.
+- Yeni `seq` ve `members_rev` aynı ifadede **değişkenlere** yazılır (`SET @seq = last_seq = last_seq + 1`; tek satır,
+  anahtarla). Parti tablo değişkeni (`OUTPUT … INTO @tablo`) ya da geçici tablo kullanmaz: tablo değişkeni her gönderimde
+  tempdb'de bir nesne oluşturup siliyordu ve gönderim, konuşma satırının kilidini tutarken tempdb'nin ayırma meta verisinin
+  sayfa mandalını bekliyordu (`docs/m2-measurements.md`, "Bulgu 3"). Sıcak yola tempdb nesnesi eklenmez.
 - **Üyelik denetimi ile gönderenin okuma imleci tek `UPDATE`'tir** (spike'ın CursorUpdate biçimi,
   `docs/m2-measurements.md` §1.5). Kilit verildikten sonra çalışan ayrı bir ifade olduğu için RCSI altında kilitten önce
   commit edilmiş her üye değişikliğini görür (üye yazımı önce konuşma satırını günceller). Satır yoksa (üye değil ya da

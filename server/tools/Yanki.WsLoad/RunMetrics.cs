@@ -18,6 +18,9 @@ internal sealed class StreamMetrics
     /// <summary>Live-path deliveries of this stream's messages (fan-out p99: every delivery).</summary>
     public Histogram LiveDelivery { get; } = new();
 
+    /// <summary>Acknowledgements at or above the slow-ack limit, by intended time (report: when acks were slow).</summary>
+    public SlowAcks SlowAcks { get; } = new();
+
     public long Scheduled;
     public long Sent;
     public long Acked;
@@ -27,6 +30,48 @@ internal sealed class StreamMetrics
 
     /// <summary>A scheduled send whose client was not connected at its intended time (open loop: not sent).</summary>
     public long SkippedDisconnected;
+}
+
+/// <summary>
+/// The acknowledgements that took <see cref="LimitMs"/> or longer from their intended time, each as (intended time,
+/// latency), the first <see cref="Capacity"/> kept and all counted. A distribution says how many sends were slow; this
+/// says when, so a slow send can be put on one time line with the node's log (event 1092) and SQL's trace. Lock-free.
+/// </summary>
+internal sealed class SlowAcks
+{
+    /// <summary>Most entries kept per stream (a 0.7 s stall at 700 sends/s is ~500).</summary>
+    public const int Capacity = 20_000;
+
+    /// <summary>
+    /// The limit (the record's "ten acks of 100 ms or more within one second" stall rule); the node logs an append from
+    /// 150 ms (event 1092).
+    /// </summary>
+    public const double LimitMs = 100;
+
+    private static readonly long LimitTicks = (long)(LimitMs * Stopwatch.Frequency / 1000);
+
+    private readonly ConcurrentQueue<(long Intended, long LatencyTicks)> _entries = new();
+    private long _count;
+    private long _kept;
+
+    public long Count => Interlocked.Read(ref _count);
+
+    public void Add(long intended, long latencyTicks)
+    {
+        if (latencyTicks < LimitTicks)
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref _count);
+        if (Interlocked.Increment(ref _kept) <= Capacity)
+        {
+            _entries.Enqueue((intended, latencyTicks));
+        }
+    }
+
+    /// <summary>The kept entries in order of intended time.</summary>
+    public (long Intended, long LatencyTicks)[] Snapshot() => [.. _entries.OrderBy(e => e.Intended)];
 }
 
 /// <summary>

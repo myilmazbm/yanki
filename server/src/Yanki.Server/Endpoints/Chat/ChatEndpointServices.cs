@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Chat;
 using Yanki.Core.Configuration;
@@ -20,7 +21,8 @@ public sealed class ChatEndpointServices(
     IConversationReader reader,
     ConversationCommands commands,
     IOptions<ChatOptions> options,
-    TimeProvider time)
+    TimeProvider time,
+    ILogger<ChatEndpointServices> logger)
 {
     /// <summary>The member-scoped reads.</summary>
     public IConversationReader Reader { get; } = reader ?? throw new ArgumentNullException(nameof(reader));
@@ -33,4 +35,20 @@ public sealed class ChatEndpointServices(
 
     /// <summary>The server clock (<c>serverTime</c> of <c>/sync</c>).</summary>
     public TimeProvider Time { get; } = time ?? throw new ArgumentNullException(nameof(time));
+
+    /// <summary>The log of the chat endpoints (the reason of a 503).</summary>
+    public ILogger Logger { get; } = logger ?? throw new ArgumentNullException(nameof(logger));
+
+    /// <summary>One line per second for the 503s of all chat endpoints together (<see cref="DataFailureLog"/>).</summary>
+    public LogRateGate UnavailableGate { get; } = new(DataFailureLog.Interval, time);
+
+    /// <summary>
+    /// Answers a transient backend failure: logs why (rate-limited; no token, connection string or personal data)
+    /// and returns <c>503 unavailable</c>.
+    /// </summary>
+    internal ProblemHttpResult Unavailable(string site, DataUnavailableException exception)
+    {
+        DataFailureLog.Unavailable(Logger, UnavailableGate, site, exception, "answered 503");
+        return ChatProblems.Unavailable();
+    }
 }

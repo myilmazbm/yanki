@@ -126,9 +126,9 @@ public static class ChatEndpoints
 
             return TypedResults.Ok(new SyncResponse(conversations, services.Time.GetUtcNow()));
         }
-        catch (DataUnavailableException)
+        catch (DataUnavailableException ex)
         {
-            return ChatProblems.Unavailable();
+            return services.Unavailable("GET /api/v1/sync", ex);
         }
     }
 
@@ -188,9 +188,9 @@ public static class ChatEndpoints
                 ? ChatProblems.NotFound()
                 : TypedResults.Ok(new MessagePageResponse(ChatHttp.ToDtos(page.Messages), page.RangeFrom, page.RangeTo, page.HasMore));
         }
-        catch (DataUnavailableException)
+        catch (DataUnavailableException ex)
         {
-            return ChatProblems.Unavailable();
+            return services.Unavailable("GET /api/v1/conversations/{id}/messages", ex);
         }
     }
 
@@ -229,9 +229,9 @@ public static class ChatEndpoints
                 ? ChatProblems.NotFound()
                 : TypedResults.Ok(new ChangesPageResponse(ChatHttp.ToDtos(page.Changes), page.RangeFromRev, page.RangeToRev, page.HasMore));
         }
-        catch (DataUnavailableException)
+        catch (DataUnavailableException ex)
         {
-            return ChatProblems.Unavailable();
+            return services.Unavailable("GET /api/v1/conversations/{id}/changes", ex);
         }
     }
 
@@ -269,9 +269,9 @@ public static class ChatEndpoints
 
             return TypedResults.Ok(new MembersResponse(snapshot.MembersRev, members));
         }
-        catch (DataUnavailableException)
+        catch (DataUnavailableException ex)
         {
-            return ChatProblems.Unavailable();
+            return services.Unavailable("GET /api/v1/conversations/{id}/members", ex);
         }
     }
 
@@ -306,9 +306,9 @@ public static class ChatEndpoints
             CreateConversationOutcome outcome = await services.Commands.CreateDmAsync(principal.UserId, peerId, cancellationToken);
             return MapCreation(context, outcome);
         }
-        catch (DataUnavailableException)
+        catch (DataUnavailableException ex)
         {
-            return ChatProblems.Unavailable();
+            return services.Unavailable("POST /api/v1/conversations/dm", ex);
         }
     }
 
@@ -358,9 +358,9 @@ public static class ChatEndpoints
             CreateConversationOutcome outcome = await services.Commands.CreateGroupAsync(principal.UserId, requestId, memberUserIds, title, cancellationToken);
             return MapCreation(context, outcome);
         }
-        catch (DataUnavailableException)
+        catch (DataUnavailableException ex)
         {
-            return ChatProblems.Unavailable();
+            return services.Unavailable("POST /api/v1/conversations/group", ex);
         }
     }
 
@@ -415,9 +415,9 @@ public static class ChatEndpoints
                 ? TypedResults.Ok(new AddMembersResponse(outcome.MembersRev, outcome.AddedUserIds))
                 : Problem(context, outcome.Status, outcome.RetryAfter);
         }
-        catch (DataUnavailableException)
+        catch (DataUnavailableException ex)
         {
-            return ChatProblems.Unavailable();
+            return services.Unavailable("POST /api/v1/conversations/{id}/members", ex);
         }
     }
 
@@ -449,9 +449,9 @@ public static class ChatEndpoints
                 ? TypedResults.Ok(new RemoveMemberResponse(outcome.MembersRev))
                 : Problem(context, outcome.Status, outcome.RetryAfter);
         }
-        catch (DataUnavailableException)
+        catch (DataUnavailableException ex)
         {
-            return ChatProblems.Unavailable();
+            return services.Unavailable("DELETE /api/v1/conversations/{id}/members/{userId}", ex);
         }
     }
 

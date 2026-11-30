@@ -235,6 +235,18 @@ bir kez loglanır; loglanmayı bekleyenler en çok 5.000'dir, fazlası `pauseDet
 başına değil. 250 ms ve üstü süren bir yükleme bir kez loglanır (olay **1108**, Warning: süre, tetik, üye sayısı; konuşma ya da
 kullanıcı kimliği yok): o konuşmanın sonraki olayları yüklemenin arkasında beklemiştir.
 
+Mesaj yazımı (m2-stab3, Bulgu 3, `Yanki.Data`): her gönderimde `yanki.data.connection_wait` (Histogram, ms; bağlantının açılması,
+havuzdan ya da yeni) ve `yanki.data.statement_duration` (Histogram, ms; partinin açık bağlantıda koşması, sonucun okunması dahil),
+ikisi de `operation = append` etiketiyle. Toplam 150 ms'yi bulan bir gönderim bir kez loglanır (olay **1092**, Warning; saniyede en
+çok bir satır; eşik Bulgu 3'ün duraksama tanımıdır, düğümün 73–102 ms'lik GC duraklamalarının üstündedir): başlangıcı (UTC, ms),
+iki aşamanın süresi ve partinin kendi SQL oturumunda neyi beklediği (`sys.dm_exec_session_wait_stats`, en çok dört bekleme türü:
+toplam ms, sayı, en uzunu). Bekleme okuması aynı bağlantıda bir gidiş-dönüştür, yalnız loglanan satır için ve gönderimin sonucu
+döndükten sonra yapılır (yanıtı geciktirmez; bağlantı okuma bitince, en çok 1 sn sonra, havuza döner). Satır, öncekinden bu yana yazılmayan yavaş gönderimlerin sayısını ve
+en yavaşının süresiyle başlangıcını da taşır (bir duraksama genellikle bir satırla ve bir sonraki satırın bu sayılarıyla görünür).
+Satırda kullanıcı, konuşma, mesaj, SQL metni ya da sağlayıcı iletisi yoktur. Bekleme türü bir SQL oturumunun kendi
+istatistiğidir, izin gerektirmez; `LCK_M_X` konuşma satırının kilidinin arkasında beklemeyi, `PAGELATCH_*` sayfa mandalını,
+`WRITELOG` log yazımını gösterir. Üretecin karşılığı raporun `streams.<akış>.slowAcks`'idir (`docs/load-tools.md`).
+
 ## Altın fixture'lar
 
 `api/fixtures/ws/*.json` biçimi `docs/protocol.md`'de tanımlıdır. Sunucu tarafı sözleşme testleri

@@ -39,6 +39,11 @@ internal sealed record StreamSummary
     public Dist LiveDelivery { get; init; } = Dist.Empty;
 
     public Dist SlowestRecipient { get; init; } = Dist.Empty;
+
+    /// <summary>Acks at or above <see cref="SlowAcks.LimitMs"/>, warm-up included: how many, and the kept ones by intended time.</summary>
+    public long SlowAckCount { get; init; }
+
+    public IReadOnlyList<(DateTime IntendedUtc, double Ms)> SlowAcks { get; init; } = [];
 }
 
 /// <summary>
@@ -72,6 +77,9 @@ internal sealed record RunSummary
     public long HelloFailures { get; init; }
 
     public long AuthFailures { get; init; }
+
+    /// <summary>Clients never welcomed, by the cause of their last attempt (report <c>connections.neverWelcomedBy</c>).</summary>
+    public IReadOnlyDictionary<string, long> NeverWelcomedBy { get; init; } = new Dictionary<string, long>();
 
     public long Evicted { get; init; }
 
@@ -200,6 +208,10 @@ internal sealed record RunSummary
             ConnectFailures = Interlocked.Read(ref metrics.ConnectFailures),
             HelloFailures = Interlocked.Read(ref metrics.HelloFailures),
             AuthFailures = Interlocked.Read(ref metrics.AuthFailures),
+            NeverWelcomedBy = clients
+                .Where(static c => !c.EverWelcomed)
+                .GroupBy(static c => c.NeverWelcomedCause)
+                .ToDictionary(static g => NeverWelcomedKey(g.Key), static g => (long)g.Count()),
             Evicted = Interlocked.Read(ref metrics.Evicted),
             UncontrolledCloses = Interlocked.Read(ref metrics.UncontrolledCloses),
             ServerReconnects = Interlocked.Read(ref metrics.ServerReconnects),
@@ -290,6 +302,8 @@ internal sealed record RunSummary
             Ack = Dist.Of(s.AckLatency),
             LiveDelivery = Dist.Of(s.LiveDelivery),
             SlowestRecipient = isFanout ? Dist.Of(slowest) : Dist.Empty,
+            SlowAckCount = s.SlowAcks.Count,
+            SlowAcks = [.. s.SlowAcks.Snapshot().Select(e => (metrics.ToUtc(e.Intended), e.LatencyTicks * 1000.0 / Stopwatch.Frequency))],
         };
     }
 
@@ -313,6 +327,17 @@ internal sealed record RunSummary
     }
 
     /// <summary><c>/sync</c> latency of the users whose membership count is in the top decile (plan §1.3 item 5).</summary>
+    /// <summary>The report key of a cause (the chaos verdict reads these names).</summary>
+    internal static string NeverWelcomedKey(VirtualClient.NotWelcomedCause cause) => cause switch
+    {
+        VirtualClient.NotWelcomedCause.Connect => "connect",
+        VirtualClient.NotWelcomedCause.HelloRefused => "helloRefused",
+        VirtualClient.NotWelcomedCause.HelloUnanswered => "helloUnanswered",
+        VirtualClient.NotWelcomedCause.HelloClosed => "helloClosed",
+        VirtualClient.NotWelcomedCause.Auth => "auth",
+        _ => "noAttempt",
+    };
+
     private static (Dist, int) TopDecile(RunMetrics metrics, IReadOnlyList<VirtualClient> clients)
     {
         (long Ticks, int Memberships)[] samples = [.. metrics.SyncSamples];

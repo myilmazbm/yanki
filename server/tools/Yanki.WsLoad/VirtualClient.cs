@@ -46,6 +46,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     private int _serverReconnectDelayMs = -1;
     private bool _evicted;
     private bool _unauthenticated;
+    private volatile bool _helloRefused;
     private int _helloResume;
     private ConnectionRecord? _current;
     private readonly List<ConnectionRecord> _connections = [];
@@ -110,6 +111,12 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     public bool Welcomed => _welcomed;
 
     public bool EverWelcomed { get; private set; }
+
+    /// <summary>
+    /// Why the last attempt of a client never welcomed failed (the chaos verdict tells the client's own causes from the
+    /// server's, lead decision 2 of the third block); <see cref="NotWelcomedCause.None"/> once welcomed or before an attempt.
+    /// </summary>
+    public NotWelcomedCause NeverWelcomedCause { get; private set; }
 
     public bool Synced { get; private set; }
 
@@ -567,12 +574,18 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         catch (Exception)
         {
             Interlocked.Increment(ref metrics.ConnectFailures);
+            if (!EverWelcomed)
+            {
+                NeverWelcomedCause = NotWelcomedCause.Connect;
+            }
+
             return CloseKind.ConnectFailed;
         }
 
         _socket = socket;
         _evicted = false;
         _unauthenticated = false;
+        _helloRefused = false;
         _serverReconnectDelayMs = -1;
         var channel = Channel.CreateUnbounded<Outgoing>(new UnboundedChannelOptions { SingleReader = true });
         var welcome = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -583,6 +596,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         Task receiver = ReceiveLoopAsync(socket, welcome);
 
         bool welcomed;
+        bool unanswered = false;
         try
         {
             welcomed = await welcome.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
@@ -590,6 +604,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         catch (TimeoutException)
         {
             welcomed = false;
+            unanswered = true;
         }
         catch (OperationCanceledException)
         {
@@ -602,6 +617,15 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             Interlocked.Increment(ref _unauthenticated ? ref metrics.AuthFailures : ref metrics.HelloFailures);
             socket.Abort();
             kind = _unauthenticated ? CloseKind.Unauthenticated : cancellationToken.IsCancellationRequested ? CloseKind.Stopped : CloseKind.HelloFailed;
+            if (!EverWelcomed && kind != CloseKind.Stopped)
+            {
+                // The server's answer (an error frame, or no Welcome within 30 s on an open socket) or the client's own
+                // transport (the socket closed before any answer: cannot be told).
+                NeverWelcomedCause = _unauthenticated ? NotWelcomedCause.Auth
+                    : _helloRefused ? NotWelcomedCause.HelloRefused
+                    : unanswered ? NotWelcomedCause.HelloUnanswered
+                    : NotWelcomedCause.HelloClosed;
+            }
         }
         else
         {
@@ -631,6 +655,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             if (!EverWelcomed)
             {
                 EverWelcomed = true;
+                NeverWelcomedCause = NotWelcomedCause.None;
                 await InitialSyncAsync(cancellationToken);
                 ready.TrySetResult();
             }
@@ -706,7 +731,8 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         HttpOutcome<List<SyncRow>> result = await SafeSyncAsync(start, cancellationToken);
         if (!result.Ok)
         {
-            context.Metrics.CountError("initialSync:" + ((int)result.Status).ToString(CultureInfo.InvariantCulture));
+            // "timeout": no answer within the HTTP client's 30 s (the server's); "0": the transport failed (cannot be told).
+            context.Metrics.CountError("initialSync:" + (result.TimedOut ? "timeout" : ((int)result.Status).ToString(CultureInfo.InvariantCulture)));
             return;
         }
 
@@ -863,7 +889,9 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             Interlocked.Increment(ref context.Metrics.HttpFillErrors);
-            return default;
+
+            // HttpClient.Timeout ends the request with a TaskCanceledException around a TimeoutException.
+            return new HttpOutcome<List<SyncRow>>(0, 0, null, 0) { TimedOut = ex is TaskCanceledException { InnerException: TimeoutException } };
         }
     }
 
@@ -1197,12 +1225,15 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             record.Steady = metrics.InSteady(pending.Intended);
         }
 
+        StreamMetrics stream = metrics.Streams[(int)pending.Stream];
         if (metrics.InSteady(pending.Intended))
         {
-            StreamMetrics stream = metrics.Streams[(int)pending.Stream];
             stream.AckLatency.RecordTicks(now - pending.Intended);
             Interlocked.Increment(ref stream.Acked);
         }
+
+        // Warm-up and steady state alike: a slow acknowledgement is placed in time (finding 3).
+        stream.SlowAcks.Add(pending.Intended, now - pending.Intended);
     }
 
     private void OnError(ServerFrameView frame, TaskCompletionSource<bool> welcome)
@@ -1216,6 +1247,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
         if (!_welcomed)
         {
+            _helloRefused = true;
             metrics.CountError("hello:" + code);
             welcome.TrySetResult(false);
             return;
@@ -1390,6 +1422,27 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation);
 
     private readonly record struct Outgoing(byte[] Payload, long Intended, StreamKind? Stream);
+
+    /// <summary>Why a client that was never welcomed failed its last attempt (report <c>connections.neverWelcomedBy</c>).</summary>
+    internal enum NotWelcomedCause
+    {
+        None,
+
+        /// <summary>The WebSocket did not connect (the client's ports or transport, or no listener).</summary>
+        Connect,
+
+        /// <summary>The server answered the Hello with an error frame (not UNAUTHENTICATED).</summary>
+        HelloRefused,
+
+        /// <summary>No answer to the Hello within 30 s on an open socket.</summary>
+        HelloUnanswered,
+
+        /// <summary>The socket closed before any answer to the Hello (client transport or server: cannot be told).</summary>
+        HelloClosed,
+
+        /// <summary>The server answered UNAUTHENTICATED (the tool's token or the server's session check).</summary>
+        Auth,
+    }
 
     internal enum CloseKind
     {

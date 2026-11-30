@@ -251,11 +251,12 @@ içindedir). Kurulumdan önce aynı denetimler `Test-YankiPrerequisites.ps1 -Ena
 
 ### `Yanki:Database` bağlantı havuzu (host varsayılanları)
 
-Bağlantı dizesinde yazılı olmayan üç anahtarı host doldurur; dizede yazılı olan her zaman kazanır:
+Bağlantı dizesinde yazılı olmayan dört anahtarı host doldurur; dizede yazılı olan her zaman kazanır:
 
 | Anahtar | Host varsayılanı | Neden |
 |---|---|---|
 | `Max Pool Size` | `400` (SqlClient'ınki 100) | Yeniden bağlanma dalgasında düğümün eşzamanlı SQL kullanıcılarının üst sınırı: oynatma okuma sınırı (`ReplayMaxConcurrentReads`, 32) + gönderim, `/sync`, HTTP ve arka plan payı. Hello'nun oturum araması bu havuzdan bağlantı almaz (aşağıda, oturum denetimi havuzu). Ölçülen dalgada (`docs/m2-measurements.md` "Bulgu 2") dalgayı alan düğümün ana havuzu en çok 154 SQL oturumuna çıktı (düzeltmeden önce 386). Boşta bir bağlantı sunucuda bir oturum tutar, iş parçacığı tutmaz. |
+| `Pool Blocking Period` | `NeverBlock` (SqlClient'ınki `Auto`: Azure SQL dışındaki her sunucuda engelleme açık) | Engelleme açıkken başarısız olan tek bir fiziksel bağlantı açılışı havuzun hatası olur: o an yeni bağlantı bekleyen her istek aynı hatayı birlikte alır ve sonraki 5 sn (art arda hatalarda 60 sn'ye kadar ikiye katlanır) yeni bağlantı gereken her istek SQL'e gitmeden aynı hatayla döner. Büyüyen bir havuzda (rampa, dalga) tek bir başarısız giriş böyle onlarca `/sync` 503'üne dönüşüyordu (`docs/m2-measurements.md` "Bulgu 4"). `NeverBlock`'ta başarısız açılış yalnız kendi isteğini düşürür. Bedeli (lider kararı, ölçülmedi): SQL gerçekten erişilemezken her istek kendi açılışını dener ve hatayı `Connect Timeout` içinde alır (engellemede hemen alırdı): mesh düğümünde 4 sn, tek düğümde SqlClient'ın 15 sn'si. SqlClient bir havuzun yeni bağlantılarını birer birer açar; yeni bağlantı gereken istekler bu açılışların arkasında sıraya girer ve her biri en çok `Connect Timeout` kadar bekleyip 503 alır, oturum denetimi havuzunun `Hello` aramaları da öyle. İstemciler zaten geri çekilerek yeniden dener. |
 | `Connect Timeout` | yalnız mesh düğümünde `4` sn (SqlClient'ınki 15) | SqlClient'ta havuzdan bağlantı bekleme süresini de sınırlar; yakalama payı buna dayanır (yukarıdaki kural). Tek düğüm yakalama yapmaz, 15 sn kalır. |
 | `Connect Retry Count` | yalnız mesh düğümünde `0` (SqlClient'ınki 1, `Connect Retry Interval` 10 sn ile) | Boşta kopmuş bir bağlantının yeniden kurulması bir yazmaya `Connect Retry Interval` + `Connect Timeout` ekler; mesh düğümünde varsayılan olarak kapalıdır. Dizede yazılıysa korunur ve açılış doğrulaması onu yakalama penceresine katar. Tek düğüm SqlClient'ınkini kullanır. |
 

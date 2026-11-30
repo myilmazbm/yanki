@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 
 namespace Yanki.Cluster;
 
@@ -72,6 +73,7 @@ internal static class ChaosCommand
 
         await ClusterCommands.StopAllAsync(cluster, cancellationToken);
         await RunSupport.WaitPastSeedAsync(cluster, cancellationToken);
+        DateTime runStartedLocal = DateTime.Now;
         await ClusterCommands.StartNodesAsync(cluster, cluster.Nodes, secret, mesh: true, runId, null, cancellationToken);
         string sqlMask = await RunSupport.ApplySqlAffinityAsync(cluster, cancellationToken);
         ulong? generatorMask = cluster.Affinity.Generator is { } g ? Native.ParseHex(g) : null;
@@ -161,6 +163,20 @@ internal static class ChaosCommand
         }
 
         await ClusterCommands.StopAllAsync(cluster, cancellationToken);
+
+        // SQL's own side of a connection failure (Bulgu 4): the node's event 1091 names the client side, this file the
+        // server side. Own LocalDB instance only; best effort, never part of the verdict.
+        if (cluster.Database.LocalDbInstance is not null && cluster.Database.ConnectionVariable is null)
+        {
+            try
+            {
+                await SqlSide.WriteConnectivityAsync(SqlSide.ConnectionString(cluster.Database), runStartedLocal, Path.Combine(folder, ChaosRun.SqlConnectivityFile), cancellationToken);
+            }
+            catch (Exception ex) when (ex is SqlException or InvalidOperationException or IOException)
+            {
+                run.Notes.Add($"SQL connectivity not saved: {ex.GetType().Name}");
+            }
+        }
 
         // The run folder keeps what its verdict reads from the cluster: a later chaos-verdict must not take another
         // run's dumps or the current seed for this one (review finding R4).
@@ -647,6 +663,7 @@ internal static class ChaosCommand
         // The generator's own checks (lead decision 2), from both client processes' reports.
         var generatorChecks = new List<(string Role, GeneratorReport Report)>();
         var stops = new List<GeneratorStops>();
+        long uncoveredExplained = 0;
         foreach ((string role, string report) in processes)
         {
             if (GeneratorReport.Read(report) is not { } r)
@@ -686,6 +703,14 @@ internal static class ChaosCommand
             {
                 failures.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {r.UnknownPath} deliveries on an unknown path"));
             }
+
+            // Lead decision 2 of the third block of 2026-11-30, by cause (ClientStartRule): the server's error answer or
+            // no answer within the client's limit fails the run; a cause on the client's side, or one the tool cannot
+            // attribute, makes it invalid. Each such client is outside the loss audit, whose coverage is reported below.
+            ClientStartJudgement start = ClientStartRule.Judge(role, r.Start);
+            failures.AddRange(start.Failures);
+            invalid.AddRange(start.Invalid);
+            uncoveredExplained += start.LeftOutOfAudit;
         }
 
         JsonDocument? audit = File.Exists(Path.Combine(folder, "audit.json")) ? JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "audit.json"))) : null;
@@ -891,6 +916,16 @@ internal static class ChaosCommand
             if (audit is not null && (missing > 0 || mismatches > 0 || phantoms > 0))
             {
                 failures.Add(string.Create(CultureInfo.InvariantCulture, $"loss: {missing} missing, {mismatches} id mismatches, {phantoms} phantoms (must be 0)"));
+            }
+
+            // Lead decision 2 of the third block: the loss and 10 s lines are closed only by a run whose audit covered every
+            // client. The audit covers a client that was welcomed and read its first /sync.
+            long covered = Number("clients");
+            long ledgerClients = covered + Number("clientsNeverWelcomed");
+            (bool coverageComplete, string? coverageInvalid) = ClientStartRule.Coverage(audit is not null, covered, ledgerClients, uncoveredExplained);
+            if (coverageInvalid is not null)
+            {
+                invalid.Add(coverageInvalid);
             }
 
             long lateOutsideKills = late;
@@ -1201,6 +1236,15 @@ internal static class ChaosCommand
                 json.WriteEndArray();
                 json.WriteEndObject();
 
+                json.WriteStartObject("lossAuditCoverage");
+                json.WriteString("rule", "lead decision 2 of the third block of 2026-11-30: the loss and 10 s lines are met only by a run whose audit covered every client (welcomed and first /sync read)");
+                json.WriteNumber("clientsCovered", covered);
+                json.WriteNumber("clientsInLedgers", ledgerClients);
+                json.WriteBoolean("complete", coverageComplete);
+                (bool lossLineMet, bool deadlineLineMet) = ClientStartRule.Lines(coverageComplete, missing, mismatches, phantoms, late);
+                json.WriteBoolean("lossLineMet", lossLineMet);
+                json.WriteBoolean("deadlineLineMet", deadlineLineMet);
+                json.WriteEndObject();
                 if (auditRoot is { } root)
                 {
                     json.WritePropertyName("loss");
@@ -1286,6 +1330,13 @@ internal static class ChaosCommand
 
         public double CpuPercent { get; init; }
 
+        /// <summary>How the process's clients started: welcome and first <c>/sync</c> (lead decision 2 of the third block).</summary>
+        public ClientStartCounts Start { get; init; } = new(0, 0, null, new Dictionary<string, long>(), new Dictionary<string, long>());
+
+        private const string InitialSyncPrefix = "initialSync:";
+
+        private const string HelloPrefix = "hello:";
+
         public static GeneratorReport? Read(string path)
         {
             if (!File.Exists(path))
@@ -1307,6 +1358,7 @@ internal static class ChaosCommand
             }
 
             JsonElement lag = root.GetProperty("generator").GetProperty("schedulerLagMs");
+            JsonElement connections = root.GetProperty("connections");
             static double Number(JsonElement e, string name) => e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
             return new GeneratorReport(
                 errors.GetProperty("wsRateLimited").GetInt64(),
@@ -1318,8 +1370,21 @@ internal static class ChaosCommand
                 LagMaxMs = Number(lag, "max"),
                 LagP99Ms = Number(lag, "p99"),
                 CpuPercent = Number(root.GetProperty("generator"), "cpuPercentOfAllotted"),
+                Start = new ClientStartCounts(
+                    (long)Number(connections, "target"),
+                    (long)Number(connections, "everWelcomed"),
+                    connections.TryGetProperty("neverWelcomedBy", out JsonElement by) && by.ValueKind == JsonValueKind.Object
+                        ? by.EnumerateObject().ToDictionary(static e => e.Name, static e => e.Value.GetInt64())
+                        : null,
+                    Prefixed(errors, InitialSyncPrefix),
+                    Prefixed(errors, HelloPrefix)),
             };
         }
+
+        private static Dictionary<string, long> Prefixed(JsonElement errors, string prefix) =>
+            errors.EnumerateObject()
+                .Where(e => e.Name.StartsWith(prefix, StringComparison.Ordinal))
+                .ToDictionary(e => e.Name[prefix.Length..], static e => e.Value.GetInt64());
     }
 
     /// <summary>What the chaos verdict reads from the passengers' report (chat-probe passenger mode).</summary>

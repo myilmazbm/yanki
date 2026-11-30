@@ -30,4 +30,7 @@ public sealed class DataUnavailableException : Exception
         : base(message, innerException)
     {
     }
+
+    /// <summary>What is known about the cause, safe to log (<see cref="DataFailure"/>).</summary>
+    public DataFailure Failure { get; init; } = DataFailure.Unknown;
 }

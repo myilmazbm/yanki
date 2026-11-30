@@ -223,6 +223,13 @@ internal static class LoadReport
         json.WriteNumber("connectFailures", s.ConnectFailures);
         json.WriteNumber("helloFailures", s.HelloFailures);
         json.WriteNumber("authFailures", s.AuthFailures);
+        json.WriteStartObject("neverWelcomedBy");
+        foreach ((string cause, long count) in s.NeverWelcomedBy.OrderBy(static p => p.Key, StringComparer.Ordinal))
+        {
+            json.WriteNumber(cause, count);
+        }
+
+        json.WriteEndObject();
         json.WriteNumber("evicted", s.Evicted);
         json.WriteNumber("uncontrolledCloses", s.UncontrolledCloses);
         json.WriteNumber("serverReconnects", s.ServerReconnects);
@@ -251,6 +258,22 @@ internal static class LoadReport
                 WriteDist(json, "slowestRecipientMs", stream.SlowestRecipient);
             }
 
+            // When acks were slow (warm-up included), by intended time in UTC: [time, ms].
+            json.WriteStartObject("slowAcks");
+            json.WriteNumber("limitMs", SlowAcks.LimitMs);
+            json.WriteNumber("count", stream.SlowAckCount);
+            json.WriteNumber("kept", stream.SlowAcks.Count);
+            json.WriteStartArray("entries");
+            foreach ((DateTime intendedUtc, double ms) in stream.SlowAcks)
+            {
+                json.WriteStartArray();
+                json.WriteStringValue(intendedUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture));
+                json.WriteNumberValue(Math.Round(ms, 1));
+                json.WriteEndArray();
+            }
+
+            json.WriteEndArray();
+            json.WriteEndObject();
             json.WriteEndObject();
         }
 

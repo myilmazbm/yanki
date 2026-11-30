@@ -32,6 +32,9 @@ internal sealed class InboundRequestProcessor(
 
     internal const string DeletionDisabledMessage = "Deleting messages is not enabled.";
 
+    // One line per second for every UNAVAILABLE answer of this node's requests (the reason, docs/realtime.md).
+    private readonly LogRateGate _unavailableLog = new(DataFailureLog.Interval, time);
+
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "The worker outlives any one request; an unexpected failure is answered INTERNAL and logged, the connection stays up.")]
     public async Task RunAsync(InboundConnection state)
@@ -78,7 +81,7 @@ internal sealed class InboundRequestProcessor(
         }
         catch (DataUnavailableException ex)
         {
-            InboundLog.RequestUnavailable(logger, state.Connection.ConnectionId, type, ex);
+            DataFailureLog.Unavailable(logger, _unavailableLog, "ws " + type, ex, "answered UNAVAILABLE");
             code = Error(state, frame.Rid, ErrorCode.Unavailable, "The service is temporarily unavailable.");
         }
         catch (Exception ex)

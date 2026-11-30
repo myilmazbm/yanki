@@ -64,7 +64,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         _hellos = new SemaphoreSlim(_options.HelloMaxConcurrent, _options.HelloMaxConcurrent);
         _budgets = new UserBudgetRegistry(_options, timeProvider);
         _processor = new InboundRequestProcessor(_options, _chat, _services, timeProvider, metrics, realtimeMetrics, logger);
-        _replayer = new ResumeReplayer(_options, () => _services.Reader, () => _services.Authz, metrics, logger);
+        _replayer = new ResumeReplayer(_options, () => _services.Reader, () => _services.Authz, metrics, timeProvider, logger);
         _typingInterval = (long)(_options.TypingMinIntervalMs * (double)timeProvider.TimestampFrequency / 1000);
     }
 
