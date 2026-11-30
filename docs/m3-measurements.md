@@ -284,8 +284,8 @@ koşuyla ikinci adımda doğrulanmalı). Bu kayıtta karar veren farklar onlarca
   politikası komşu segmentleri birleştirsin (`LogByteSizeMergePolicy` ya da `LogDocMergePolicy`). Bu kayıttaki derlemde ekleme sırası
   zaman sırasına tam eşitti; ürünün beslemesinde değildir. §1.10 bunu karışık beslemeyle ölçtü: sıkı "eskiden yeniye" bayrağıyla
   çalışan ilk kod orada her segmenti karışık sayar ve segment içinde hiç durmazdı; blok başına en büyük zamanla duran düzeltilmiş kod
-  aynı posting sayılarını verdi. Sıranın ve duruşun kullandığı zaman alanı `messages.created_at`'tır (K9 (a)'nın sıralaması). Varsayılan Tiered yaygın sözcükte yine iyi
-  (yanıt en yeni küçük segmentlerdedir) ama orta sıklıktaki terimde 3–4 kat çok posting okuyor (`thanks`, `member-1000`: 20.262'ye
+  aynı posting sayılarını verdi. Sıranın ve duruşun kullandığı zaman alanı `messages.created_at`'tır (K9 (a)'nın sıralaması).
+  Varsayılan Tiered yaygın sözcükte yine iyi (yanıt en yeni küçük segmentlerdedir) ama orta sıklıktaki terimde 3–4 kat çok posting okuyor (`thanks`, `member-1000`: 20.262'ye
   karşı 5.988), çünkü segmentlerin zaman aralıkları örtüşüyor ve segment atlaması zayıflıyor.
 - Tarama sırası (`scan-tiered`), yanıt kuyruktaki yeni segmentlerde değilse terimin bütün postinglerini okuyor (`thanks`,
   `member-1000`: 300.011 posting, ~53 ms; 500M'de df'le orantılı büyür). Bu düzen yeniden kurmanın çıktısı olarak kabul edilemez.
@@ -304,9 +304,10 @@ koşuyla ikinci adımda doğrulanmalı). Bu kayıtta karar veren farklar onlarca
 **Sorgu biçimi.**
 - Hazır sıralı arama (`builtin`) ve `BooleanQuery` süzgeci elenir: biri erken durmaz ve `seq` sınırını taşıyamaz, öteki madde
   sınırına takılır.
-- Sorgu kendi segment döngüsünü yazar: segmentleri zaman aralığına göre en yeniden eskiye gezer, atlanabileni atlar, eskiden yeniye
-  segmenti sondan pencerelerle okur. Segment başına en küçük ve en büyük zaman ile sıra bilgisi segment açılınca bir kez hesaplanır
-  (bu araçta doc values taramasıyla; ürün segmentin tanı bilgisine ya da açılışta önbelleğe yazabilir).
+- Sorgu kendi segment döngüsünü yazar: segmentleri en büyük zamanlarına göre en yeniden eskiye gezer, atlanabileni atlar, yeniden
+  eskiye olmayan segmenti sondan pencerelerle okur ve pencereden öncekilerin en büyük zamanıyla durur. Segment başına en küçük ve en
+  büyük zaman, sıra bilgisi ve 1.024 belgelik bloklar için "öncekilerin en büyük zamanı" segment açılınca bir kez hesaplanır (bu araçta
+  doc values taramasıyla; ürün segmentin tanı bilgisine ya da açılışta önbelleğe yazabilir).
 
 **Süzgeç biçimi.**
 - Varsayılan: posting başına doc values denetimi + sorgu başına karma tablo (`dv`). Madde sınırı yok; erişim listesinin boyu yalnız
@@ -326,8 +327,8 @@ koşuyla ikinci adımda doğrulanmalı). Bu kayıtta karar veren farklar onlarca
   `quiet-1000`/`kaydetmis`, 17,5'e karşı 13,9 ms ve 18,5'e karşı 15,3 ms). `scan-tiered`'da erken durma olmadığı için tahmin tutmaz.
 - Çok konuşmalı, payı çok küçük kullanıcı (P10'un izin verdiği; §1.10'da `sparse-20000` ve `sparse-100000`: 1.000 sessiz konuşma
   görünür, ötekiler görünür mesajsız): ikisi de pahalıdır. Yaygın sözcükte `dv` ~980.000 posting, 170–270 ms; `bitset` 20.000
-  konuşmada 210–250 ms, 100.000'de 0,9–1,5 sn. Bu 30M'de bütçenin (p99 ≤ 60 ms) 3–4 katıdır ve `dv`'nin payı k / pay ile sınırlı olduğu
-  için 500M'de de ~1M postingte kalır (çıkarım). **Lider kararı:** P10'un 100.000 sınırı ya da 422 eşiği değişir mi, böyle kullanıcının
+  konuşmada 210–250 ms, 100.000'de 0,9–1,5 sn. Bu 30M'de bütçenin (p99 ≤ 60 ms) 3–4 katıdır ve `dv`'nin okuduğu k / pay ile sınırlı olduğu
+  için pay aynı kalırsa 500M'de de ~1M postingte kalır (çıkarım). **Lider kararı:** P10'un 100.000 sınırı ya da 422 eşiği değişir mi, böyle kullanıcının
   bütçesi ayrı mı tutulur, yoksa üçüncü bir süzgeç biçimi (segment başına yalnız görünür belgelerden seyrek küme, ya da konuşma
   başına postinglerin doğrudan birleştirilmesi) `m3-search-index` için zorunlu mu olur. Bu kayıt seçmez.
 
