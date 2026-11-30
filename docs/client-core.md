@@ -1,4 +1,4 @@
-# `@yanki/core` — istemci çekirdeği (M2)
+# `@yanki/core` — istemci çekirdeği (M2, M3)
 
 `@yanki/core`, Yankı istemcilerinin ortak çekirdeğidir: React web, Tauri masaüstü ve React Native
 uygulamalarının **tamamı** aynı paketi değiştirmeden kullanır. İçeriği: gerçek zamanlı WebSocket
@@ -313,9 +313,58 @@ Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları 
   yüklenmeden önce yapılır; her `Welcome`'daki kontrol yedek olarak kalır. Outbox bu kontrol
   bitmeden gönderim yapmaz.
 
-## Outbox
+### M3 kuralları (tek yazma yolunda)
 
-`Outbox` kalıcı gönderim kuyruğudur (`docs/protocol.md` "Outbox kuralları"):
+Tek yazma yolu ve `rev` kuralı biçim değiştirmedi; M3'ün her olayı ve ipucu aynı kuyruktan, aynı tek yazımla uygulanır
+(`docs/protocol.md` "Mesaj nesnesinin M3 alanları" … "İşlem kuyruğu (T14)"):
+
+- **`rev` durumu** `thread` dışındaki bütün alanlardır; iki durumun karşılaştırması M3 alanlarını da kapsar
+  (`sync/rules.ts` `sameMessage`). `thread` mesaj deposuna yazılmaz.
+- **Thread tabanı** (T1). Her kaynaktan gelen özet, `rev` kuralı durumu yok saysa bile, `StoredMessageLocal.threadBase`'e
+  "büyük `lastReplySeq` kazanır" kuralıyla katılır; özet taşımayan çerçeve tabanı silmez. Canlı yoldan (`path`'siz) ilk kez
+  `rev = 0` ile ya da kendi gönderiminin ack'inden gelen kökün tabanı yoksa `{0, 0}` olur. Gösterilen özet görünümde türetilir
+  (`store/views.ts` `derivedThread`): `b = max(taban.lastReplySeq, seq(kök))`; `b ≥ H` ise `b < seq ≤ W` olan tutulan
+  yanıtlar eklenir, değilse yalnız taban gösterilir ve `MessageView.threadStale` işaretlenir.
+- **"Benim tepkim"** (T3). Bilgiler `StoredMessageLocal.myReactions`'tadır, emoji başına en yüksek `rev` kazanır. Kaynaklar:
+  saklanan durumun özeti (görünümde okunur; ileride susacak bir özet geldiğinde eski bilgisi saklanır), `OwnReactionsUpdated`
+  ve sayfaların `myReactions` zarfı (tam küme: listelenenler "var", geri kalan her emoji için tek bir `*` bilgisi "yok") ve
+  kendi tepki işleminin ack'i. Hiçbiri bir şey söylemediyse durum `unknown`'dur.
+- **Mention ve sayaçlar** (T4). Taban `(B, Bs)` `StoredConversation.mentionBase`'tedir: `/sync` satırı `(mentionCount,
+lastSeq)` (eşitlikte `/sync` kazanır), okuma imleci `max(Bs, W)`'ye ulaşınca (`MarkRead` ack'i, `ReadUpdated`) ve kendi kök
+  gönderimi (`Ack` ya da öteki cihazdan gelen kendi kökü) `(0, r)`. İlk kez `rev = 0` ile saklanan, kullanıcıyı anan ve
+  başkasının gönderdiği mesajın `seq`'i `mentionSeqs`'e girer; herkese seslenme `everyoneSeq`'i yükseltir. Okunmamış sayısı
+  `L = max(W, Bs)` ile hesaplanır; tutulan yanıtların ve kendi mesajlarının kümesi motorun belleğindedir (açılışta okuma
+  imlecinin üstünden bir kez okunur).
+- **Ack durum kaynağı değildir** (T2): düzenleme ve tepki ack'i işlemi `acked` yapar ve ack `rev`'ini saklar; saklanan
+  `rev` ona ulaşınca işlem aynı yazımda kuyruktan çıkar. Silmenin ack'i durum kaynağıdır, yalnız saklanan `rev` kesin
+  küçükken; `deletedByModerator` ve `deletedAt` tahmindir. Konuşma silinince ya da sıfırlanınca onun `acked` işlemleri de
+  aynı yazımda düşer (sunucu değişikliği tutar; katmanı bitirecek durum bir daha okunmayabilir).
+- **İpuçları.** `ConversationUpdated` `[0, 2 sn]`, `TeamUpdated` `[0, 10 sn]` (P5) gecikmeyle, birleştirilerek yeniden okuma
+  ister; her başarılı `/sync`'ten sonra ve `/sync` satırında bilinmeyen bir takım görülünce `GET /api/v1/teams` okunur
+  (yalnız etkin düzey 3 iken). Tanınmayan çerçeve (boş ya da bilinmeyen gövde) motorda ve WebSocket istemcisinde sessizce
+  yok sayılır.
+- **Thread sayfası** (`loadThread`) mesajları `rev` kuralıyla saklar, hiçbir su işaretini oynatmaz.
+- **Kopuk aralıklar ve Etkinlik**: aşağıda, "M3 dikişleri"nde.
+
+## İşlem kuyruğu (outbox)
+
+`Outbox` kalıcı işlem kuyruğudur (`docs/protocol.md` "Outbox kuralları", "İşlem kuyruğu (T14)"): gönderim, düzenleme,
+silme, tepki ekleme ve kaldırma. M3'te:
+
+- Gönderimler konuşma başına sıralıdır. Aynı mesaja bağlı işlemler (`StoredOperation`) sırayla, birinin ack'i ya da kalıcı
+  hatası beklenerek gider; ayrı mesajların işlemleri ve gönderimler birbirini bekletmez.
+- Kayıt soket'e ilk yazılmadan **önce** kalıcı bir yazımla `transmitted` işaretlenir. İletilmemiş bir gönderimde düzenleme
+  kaydı yeniden yazar, silme kaydı kaldırır; iletilmişse ayrı bir işlem olur ve ack'teki kimliği bekler (`clientMsgId` ile
+  anılır, ack ya da kendi olayı onu mesaj kimliğine çevirir).
+- M3 istekleri (düzenleme, tepki, yanıt ya da mention taşıyan gönderim) etkin düzey 3'ün altındayken bekler; bekleyen bir
+  M3 gönderimi konuşmanın sonraki gönderimlerini de bekletir. Silme M2 isteğidir.
+- Tanınmayan hata kodu o istek için kalıcıdır. Kalıcı hatada gönderim kaydı `failed` kalır ve ona bağlı işlemler aynı
+  yazımda düşer (ayrıca bildirilmez); öteki işlemler `failed` olarak kalır, katmanları kalkar, `operationFailed` olayı
+  bildirir. Aynı mesajda aynı türden yeni bir işlem başarısız olanın yerini alır.
+- Bekleyen katman `MessageView`'dadır: `displayBody`, `displayMentions`, `displayReactions`, `pending`, `failed`.
+  `MessageView.myReactions` katmansız "benim tepkim"dir.
+
+M2'den kalan kurallar:
 
 - `send(c, body, metadata?)` önce yerel doğrulama yapar (`Welcome.limits` ya da varsayılanlar:
   boş gövde, gövde uzunluğu, metadata JSON nesnesi ve bayt sınırı; aşım `YankiSendError`), sonra
@@ -332,10 +381,11 @@ Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları 
 ## Store ve API modülü
 
 `ChatStore` abone olunabilir düz bir anlık görüntüdür (`getState()`, `subscribe()`): bağlantı
-durumu, konuşma görünümleri (okunmamış = `lastSeq − lastReadSeq`, bekleyen gönderimler,
-`messagesVersion`), typing (5 sn ömür, kullanıcının mesajı gelince kalkar) ve presence. Mesajlar
-store'da tutulmaz; `messagesVersion` artınca `listMessages()` ile okunur. Zustand bağlaması web
-uygulamasındadır.
+durumu, konuşma görünümleri (okunmamış sayısı, `mentionCount` ve `everyoneMention` istemci formülleriyle; bekleyen gönderimler,
+`messagesVersion`, kanal alanları, takım sahibine göre `effectiveRole`, kopuk aralıklar), takım ağacı (`teams`: Genel önce,
+sonra katlanmış başlık), etkin özellik düzeyi ve sınırlar, `activityVersion`, typing (5 sn ömür, kullanıcının mesajı gelince
+kalkar) ve presence. Mesajlar store'da tutulmaz; `messagesVersion` artınca (mesaj, yerel bilgi ya da kuyruk değişince)
+`messageViews()`, `threadViews()`, `timelineViews()` ile okunur. Zustand bağlaması web uygulamasındadır.
 
 `createChatApi` sohbet HTTP uçlarını `HttpFetch` dikişi üzerinden çağırır (`sync`, `history`,
 `changes`, `members`, DM/grup oluşturma, üye ekleme/çıkarma); `int64` alanlar `bigint` olur,
@@ -359,16 +409,20 @@ kümesi (`focus`), presence aboneliği, `MarkRead` (konuşma başına saniyede e
 `platform/Platform.ts` bunları tek bir arayüzde toplar (`info`, `deviceId`, `storage`, `timers`,
 `logger`, `createWebSocket`, isteğe bağlı `network` ve `notifications`).
 
-### Depolama sözleşmesi v1
+### Depolama sözleşmesi (v2)
 
-`storage/Storage.ts` kalıcılık sözleşmesidir (M2'de kesinleşti, T11). Tek yazan sync motorudur ve
+`storage/Storage.ts` kalıcılık sözleşmesidir (M2'de kesinleşti, T11; M3'te sürüm 2, T14). Tek yazan sync motorudur ve
 her durum değişikliği **tek** `write(batch)` çağrısıyla gelir: olayları uygula, su işaretlerini ve
 delikleri güncelle, outbox kaydını sil — hepsi ya kalıcıdır ya hiçbiri. Bağdaştırıcı kural bilmez
 (rev kuralı, su işareti kuralı motordadır); yalnız şunları garanti eder:
 
 - `write` atomiktir; reddedilen yazım hiçbir şeyi değiştirmemiştir. Partideki işlemler şu sırayla
-  uygulanır: `deleteConversations` (mesajlarıyla birlikte), `putConversations`, `putMessages`,
-  `deleteOutbox`, `putOutbox`.
+  uygulanır: `deleteConversations` (mesajlarıyla birlikte), `deleteMessageSpans`, `putConversations`, `putMessages`,
+  `deleteMessageLocals`, `putMessageLocals`, `deleteOutbox`, `putOutbox`, `deleteOperations`, `putOperations`,
+  `deleteActivity`, `putActivity`, sonra Etkinlik sınırı.
+- **v2 yükseltmesi** (`docs/protocol.md` "Depolama sürümü v2"): saklanan mesajlar, `StoredMessageLocal` kayıtları ve
+  delikler silinir, su işaretleri ilk yükleme gibi sıfırlanır; işlem kuyruğu, `kv` ve konuşma satırları kalır. Tek atomik
+  işlemdir.
 - `(conversationId, seq)` tekildir; aynı yere başka kimlikli mesaj koyan parti bütünüyle reddedilir.
 - `write` ve `clear` çağrı sırasıyla etkili olur (araya `await` girmese de); çözülmüş bir yazımı
   sonraki okuma görür. Bunlarla aynı anda uçuşta olan bir `kv` çağrısı (çağıran birini beklemeden
@@ -394,7 +448,8 @@ delikleri güncelle, outbox kaydını sil — hepsi ya kalıcıdır ya hiçbiri.
   olmayan isteğe bağlı alanlar olmayan kalır.
 
 Okumalar: `getConversation`, `listConversations`, `getMessages(ids)`, `listMessages(c, {afterSeq |
-beforeSeq, limit})` (sonuç her zaman `seq` artan) ve `listOutbox()` (`order` artan). `kv` alanı
+beforeSeq, limit, roots?})` (sonuç her zaman `seq` artan), `listThread`, `getMessageLocals`, `listOutbox()` ve
+`listOperations()` (`order` artan), `listActivity` (yeniden eskiye). `kv` alanı
 (oturum, cihaz kimliği) partinin dışındadır; her çağrısı kendi başına atomiktir.
 
 Konuşma satırı sunucunun görünümünü (`lastSeq`, `lastRev`, `lastReadSeq`, `visibleFromSeq`,
@@ -569,10 +624,10 @@ pnpm --filter @yanki/protocol run breaking:proto  # buf breaking, main dalına k
 
 | Giriş | ham | gzip | brotli | bütçe (gzip) |
 | --- | --- | --- | --- | --- |
-| yalnızca `createChatClient`, yalnızca çekirdek | 54,98 kB | **16,72 kB** | 15,12 kB | 25 kB |
-| yalnızca `createWsClient`, yalnızca çekirdek | 15,34 kB | 5,11 kB | 4,58 kB | 15 kB |
-| tüm genel API, yalnızca çekirdek | 62,94 kB | 19,41 kB | 17,13 kB | — |
-| tüm genel API, bağımlılıklar dahil | 166,39 kB | 48,50 kB | 41,97 kB | — |
+| yalnızca `createChatClient`, yalnızca çekirdek | 99,64 kB | **30,65 kB** | 27,08 kB | 25 kB (M3 sonrası aşıldı, lidere yazıldı) |
+| yalnızca `createWsClient`, yalnızca çekirdek | 15,30 kB | 5,10 kB | 4,58 kB | 15 kB |
+| tüm genel API, yalnızca çekirdek | 115,98 kB | 35,90 kB | 31,24 kB | — |
+| tüm genel API, bağımlılıklar dahil | 319,74 kB | 78,88 kB | 63,11 kB | — |
 
 Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
 WebSocket istemcisi) için 25 kB gzip'tir. Yalnız WebSocket girişi aynı koşuda ek maliyetsiz
@@ -583,9 +638,20 @@ zamanıdır ve uygulamada `@yanki/protocol` ile paylaşılır.
 
 ## M3 dikişleri (`m3-contracts-seams`)
 
-M3'ün istemci yüzeyi tip ve imza olarak donmuştur; gövdeleri dalga 1 paketleri doldurur. Doldurulmamış bir üye çağrılırsa
-`YankiNotImplementedError` (`seam`, `owner`) ile reddeder; boş bir başarı döndürmez. Web paketleri yalnız `@yanki/core`'un
-`index.ts`'inden içe aktarır.
+M3'ün istemci yüzeyi tip ve imza olarak donmuştur; gövdelerini dalga 1 paketleri doldurdu (`m3-client-model`: depolama ve
+HTTP modülleri; `m3-client-engine`: motor, kuyruk, görünümler, kayıp denetimi; `CLIENT_FEATURE_LEVEL` artık 3'tür).
+Web paketleri yalnız `@yanki/core`'un `index.ts`'inden içe aktarır (bilinmeyen mesaj türü için `UNKNOWN_MESSAGE_KIND` dahil).
+
+**Kayıp denetimi** (`ChatClient.runLossAudit`, T12). Son tamamlanan denetimden beri `lastSeq` ya da `lastRev`'i değişen
+konuşmalar için tutulan en yeni aralık (`max(H + 1, visibleFromSeq, W − 999)`…`W`) istenir; karşılaştırma yalnız yetişilmişse
+yapılır (`W ≥ B'`, `Wr ≥ R`, aralık `H`'nin üstünde). Yetişilmemişse ya da fark varsa olağan doldurma yapılır ve aynı aralık
+bir kez daha istenir; ancak ikinci denetimde de süren fark `audit_mismatch` olarak bildirilir (konuşma kimliği taşımadan:
+aralık ve sayılar). Bitiş `audit_completed` ile, kalıcı hataya düşmüş gönderim ve işlem sayısıyla bildirilir. Günlük istek
+bütçesi (`LossAuditBudget`, varsayılan 1.000) ve son denetimin izi `kv`'dedir (`yanki.audit.v1`).
+
+**Oturumun sona ermesi.** Bağlantı `Error{UNAUTHENTICATED}` ya da 1008 ile kalıcı olarak kapanırsa istemci durur ve
+`sessionEnded` yayar; neden `checkSession` seçeneğinden gelir (`revoked` ya da `expired`). `shutdown()` durdurur ve
+istemcinin uçuştaki yazımı kalmayınca çözülür.
 
 | Yüzey | Yer | Dolduran |
 |---|---|---|
@@ -606,7 +672,7 @@ durumunun parçası olmadığından mesaj deposuna yazılmaz; tek yazma yolu onu
 
 **Etkin özellik düzeyi ve tek kapı** (`docs/m3-plan.md` P19 (g)). `ChatState.featureLevel` etkin düzeydir:
 `min(en son Welcome'ın featureLevel'ı, istemcinin desteklediği düzey)`; ilk `Welcome`'dan önce 0. Desteklenen düzey
-`CLIENT_FEATURE_LEVEL`'dır (`m3-client-engine` M3 kurallarını uygulayınca 3 yapar); başka paketlerin testleri onu tek istemci
+`CLIENT_FEATURE_LEVEL`'dır (3); başka paketlerin testleri onu tek istemci
 için `ChatClientOptions.supportedFeatureLevel` ile yükseltir, ürün bu seçeneği vermez. Kapı tektir ve çekirdektedir:
 `ChatClient`'ın M3 uç modülleri (`teamsApi`, `directoryApi`, `searchApi` ve `api.thread`, `api.reactionUsers`,
 `api.auditDigest`) etkin düzey 3'ün altındayken isteği göndermeden `YankiFeatureLevelError` ile reddeder. Kullanıcı dizini de

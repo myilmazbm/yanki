@@ -54,6 +54,7 @@ export type {
 } from './sync/lossAudit.js';
 export { DEFAULT_SYNC_TUNING, SyncEngine } from './sync/engine.js';
 export type {
+  AroundResult,
   PresenceChange,
   SyncChange,
   SyncEngineEvents,
@@ -61,7 +62,7 @@ export type {
   SyncTuning,
 } from './sync/engine.js';
 export { Outbox } from './outbox/outbox.js';
-export type { OutboxEvents, OutboxOptions } from './outbox/outbox.js';
+export type { OutboxEvents, OutboxOptions, QueueLimits } from './outbox/outbox.js';
 export {
   DEFAULT_MESSAGE_LIMITS,
   DEFAULT_SEND_LIMITS,
@@ -109,6 +110,8 @@ export type { AdminApi } from './api/admin.js';
 export { foldName } from './text/foldName.js';
 export { STANDARD_EMOJI, isStandardEmoji } from './text/emoji.js';
 export { isYankiApiError, YankiApiError } from './api/errors.js';
+// The kind of a message this client does not know: show it as "unsupported" in its place.
+export { UNKNOWN_MESSAGE_KIND } from './api/message.js';
 export type { ChatProblemCode, YankiApiErrorInit, YankiApiErrorReason } from './api/errors.js';
 export type {
   AddMembersResult,
