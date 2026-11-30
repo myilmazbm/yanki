@@ -338,7 +338,7 @@ kapatır; ilk küme aşağıda tarih olarak durur ("ilk küme, önceki yapı"). 
 | Veri | Yeni tohum, ilk kümenin parametreleriyle (`yanki-seed`, tohum 1; 10,6 dk): 15.050 kullanıcı, 2.194.962 konuşma, 4.492.963 üyelik, **50.000.000 mesaj**; `messages` 12.973 MB kullanılan (`PK_messages` derinlik 4, %84,4 dolu, %31,2 parçalanma). Her koşu ~0,92M gönderim ekler (load-3'ten sonra ~52,3M) |
 | Trafik ve süreler | İlk kümeninki: `load-1k-0`'a 200 msg/s (50 gönderen), sohbet 500 msg/s; ısınma 2 dk, kararlı durum 20 dk, `--settle` 10 sn; komut `yanki-cluster load --users 15000 --fanout-channel load-1k-0` |
 | Önbellek | Sıcak: koşular arasında soğutma yok; load-1 tohumlamadan hemen sonraki ilk koşudur |
-| Ek kayıt (ürün ayarı değil) | Her koşudan önce ve sonra SQL'in bekleme, dosya ve istatistik DMV'leri okundu (`sqlcmd`, ~0,2 sn; load-3'te önce ve sonra, load-1 ve -2 için yalnız load-2'nin rampasında bir kez). load-1'in önceki dakikasında bu adımın `chaos-verdict`'i koştu (birkaç saniye) |
+| Ek kayıt (ürün ayarı değil) | SQL'in bekleme, dosya ve istatistik DMV'leri `sqlcmd` ile okundu (~0,2 sn), ama her koşuda aynı düzenle değil: load-1'den önce okuma yok; bir okuma load-2'nin 32. saniyesinde (rampa; load-1'den sonrası); load-3'ten önce ve sonra birer okuma. Okumalar `set2-sql-snapshots.json`'dadır. load-1'in önceki dakikasında bizden iki iş daha vardı: bu adımın `chaos-verdict`'i (birkaç saniye) ve load-1'in başlamasından 2 sn önce yapılan `c6cf0ba` commit'i |
 
 ### Sonuçlar
 
@@ -352,11 +352,18 @@ Süreler ms; sütunlar ilk kümeninki gibi (işlemci 5 sn'lik örneklerin ortala
 
 Her koşuda: 0 `ResyncRequired`, 0 `RATE_LIMITED`, 0 gönderim hatası, zaman aşımı ve atlanmış gönderim (fan-out 240.000, sohbet
 600.000 gönderimin hepsi ack aldı), 0 tel çifti, 0 port tükenmesi (en çok 15.242–15.256 açık soket); düğüm dökümünde 0 kuyruk
-taşması, 0 atılan çerçeve, 0 `ResyncRequired`. load-1'in kararı `yanki-wsload`'ın üç denetimidir: `fanout.ack.p99Ms` 35,871 > 30,
-`chat.ack.p99Ms` 34,847 > 30, `delivery.steadyOffLiveShare` %0,0451 > %0,01. Üç kayıtlı denemenin üçü de geçerlidir (geçersiz 0):
-üreteç doymadı (gecikme p99 0,92–1,57 ms, işlemci %30–31), hız hedefin %1'i içinde.
+taşması, 0 atılan çerçeve, 0 `ResyncRequired`. load-2'nin rampasının 6,2. saniyesinde iki bağlanma düğüm tarafından geri çevrildi
+(`generator.ports.connectFailuresByError`: `ConnectionRefused` 2; kararlı durumda bağlantı yine en az 15.000); düğüm logunda o
+dakikada uyarı ya da hata yoktur (geri çevirme TCP düzeyindedir, örneğin dolu bir dinleme kuyruğu; gösterilmedi). load-1'in kararı `yanki-wsload`'ın üç denetimidir: `fanout.ack.p99Ms` 35,871 > 30, `chat.ack.p99Ms` 34,847 > 30,
+`delivery.steadyOffLiveShare` %0,0451 > %0,01. Raporun `checks`'i bu payı `"value": 0` yazar: araç denetim değerini üç ondalığa
+yuvarlıyordu (0,000451 → 0; araç kusuru, `1e52d65` ile düzeltildi, karar değişmez); pay aynı raporun `delivery.steadyFirstArrivals`'ından
+hesaplanır: 108.891 / (241.269.297 + 108.891). Üreteç doymadı (gecikme p99 0,92–1,57 ms, işlemci %30–31), hız hedefin %1'i içinde.
+Geçerlilik: load-2 ve load-3 geçerlidir; load-1'in geçerliliği **açıktır** (aşağıda, Karar): §1.3 madde 3 canlı dışı payını koşunun
+geçerlilik koşulları arasında sayar, `docs/load-tools.md` ise aşımı başarısızlık sayar.
 
-Düğümün kendi ölçüleri (döküm; süreler ms):
+Düğümün kendi ölçüleri (döküm; süreler ms). GC ve duruş algılayıcı raporun `server.runtime`'ındadır; gönderim isteği, fan-out
+süresi, boşluk doldurma ve üye listesi yüklemesi dökümden aynen alınıp `set2-load-N.node.json`'a, istatistik güncellemesinin
+zamanı ve SQL bekleme sayaçları `set2-sql-snapshots.json`'a yazıldı:
 
 | Koşu | Gönderim isteği p99 / en çok | Fan-out süresi p99 / en çok | Boşluk doldurma | Üye listesi yüklemesi en çok | En uzun GC duraklaması (5) | GC toplam duraklama | Duruş algılayıcı | Kararlı durumda zaman uyumsuz istatistik güncellemesi |
 |---|---|---|---|---|---|---|---|---|
@@ -365,24 +372,34 @@ Düğümün kendi ölçüleri (döküm; süreler ms):
 | load-3 | 12,34 / 495,6 | 1,68 / 101,9 | 2 (1 `seq` kararlı pencerede) | 95,9 | 98,5 / 89,0 / 88,7 / 87,0 / 85,4 | 10,93 sn | 0 | var: beş istatistik, ~578–596. saniye |
 
 Düğüm GC'si her koşuda sunucu GC'si, 16 yığın; 1. kuşak 62, 2. kuşak 8–9 toplama; 100 ms'yi aşan tek duraklama load-1'de kararlı
-durum bittikten sonradır (102 ms, kapanışta). SQL'in bekleme sayaçlarından (koşu başına fark; load-1'in sayısı tohumlamayı da içerir):
-`LCK_M_X` load-1 ≤ 61,8 sn (2.812 bekleme, en uzunu 549 ms), load-2 9,7 sn (1.927), load-3 25,3 sn (2.650); `PAGELATCH_EX`
-≤ 448 / 120 / 216 sn; `WRITELOG` ≤ 57 / 58 / 58 sn. load-2'nin penceresinde bir `LCK_M_S` beklemesi 1.171 ms sürdü; hangi ifadenin
-beklediği sayaçta yoktur ve ölçülen yollarda görünmedi (o koşuda gönderim isteği en çok 245 ms, fan-out süresi en çok 81 ms).
+durum bittikten sonradır (102 ms, kapanışta). SQL'in bekleme sayaçları (iki okuma arasındaki fark): load-1 için **yapılamadı**
+(koşudan önce okuma yok; ilk okumanın sayaçları tohumlamayı, load-1'i ve load-2'nin ilk 32 sn'sini birlikte taşır); load-2 (32.
+saniyesinden sonu ve sonraki dakika) `LCK_M_X` 9,7 sn (1.927 bekleme), `PAGELATCH_EX` 120 sn, `WRITELOG` 58 sn; load-3 `LCK_M_X`
+25,3 sn (2.650), `PAGELATCH_EX` 216 sn, `WRITELOG` 58 sn. 1 sn'yi aşan iki `LCK_M_S` beklemesi vardır: 1.166 ms, ilk okumadan önce
+(tohumlama, load-1 ya da load-2'nin ilk 32 sn'si; ayrılamaz), ve 1.171 ms, load-2'nin 32. saniyesiyle load-3'ün başı arasında (sayaç
+örneğin başından beri en büyüğü tutar, bu yüzden ikincisi ancak birinciyi aştığı için görünür; arada 1.166 ms'yi aşmayan başka
+beklemeler görünmez). Hangi ifadenin beklediği sayaçta yoktur ve ölçülen yollarda görünmedi (load-2'de gönderim isteği en çok 245 ms,
+fan-out süresi en çok 81 ms; load-1'de 696 ve 317 ms).
 
 ### Karar
 
-| Ölçüt satırı | Karar | En kötü geçerli koşu | Geçerli / geçersiz |
-|---|---|---|---|
-| 15k bağlantı, ≥ 20 dk kararlı durum, tohumlanmış veritabanı (50M mesaj) | **sağlandı** | her koşuda kararlı durumda en az 15.000, 1.200 sn | 3 / 0 |
-| 1k üyeli kanala 200 msg/s ve arka planda sohbet | **sağlandı** | 200,00 / 500,00 msg/s (her koşu) | 3 / 0 |
-| Fan-out p99 < 150 ms | **sağlandı** | load-1: 35,07 ms (en yavaş alıcı p99 37,95 ms) | 3 / 0 |
-| send→ack p99 < 30 ms | **sağlanmadı** | load-1: fan-out 35,87 ms, sohbet 34,85 ms | 3 / 0 |
-| Geçerlilik koşulları (0 `ResyncRequired`, 0 kuyruk taşması, 0 `RATE_LIMITED`, hız ±%1, üreteç doymamış, canlı dışı ≤ %0,01) | **sağlanmadı** (canlı dışı payı) | load-1: canlı dışı ilk geliş %0,0451; öteki koşullar her koşuda sağlandı | 3 / 0 |
+**Karar açıktır; hangi metnin bağladığı liderindir.** §1.3 madde 3 canlı dışı payını koşunun geçerlilik koşulları arasında sayar
+("Koşu ancak şunlarla geçerlidir: … on binde biri aşmamış"); `docs/load-tools.md` "§1.3 madde 3" ve araç ise aşımı koşunun
+**başarısızlığı** sayar. İki okuma load-1'i farklı yargılar ve satırların kararı buna bağlıdır; tablo ikisini de verir:
 
-Canlı dışı payı ölçütün metninde geçerlilik koşulları arasında sayılır, tanımı ise (`docs/load-tools.md` "§1.3 madde 3") aşılınca
-koşunun **başarısız** olduğunu söyler; araç tanımı uygular ve kayıt da onu izler. Koşu geçersiz sayılsaydı send→ack satırı
-geçersiz koşunun aşımıyla kapanmaz, küme dördüncü bir koşu isterdi; bu okuma liderindir.
+| Ölçüt satırı | (A) load-tools: aşım başarısızlık, load-1 geçerli | (B) §1.3: aşım geçersizlik, load-1 geçersiz | Geçerli / geçersiz (A / B) |
+|---|---|---|---|
+| 15k bağlantı, ≥ 20 dk kararlı durum, tohumlanmış veritabanı (50M mesaj) | sağlandı (her koşuda kararlı durumda en az 15.000, 1.200 sn) | **açık** (iki geçerli koşu; load-2, -3'te en az 15.000) | 3 / 0 — 2 / 1 |
+| 1k üyeli kanala 200 msg/s ve arka planda sohbet | sağlandı (200,00 / 500,00 msg/s, her koşu) | **açık** (load-2, -3'te 200,00 / 500,00) | 3 / 0 — 2 / 1 |
+| Fan-out p99 < 150 ms | sağlandı (en kötü load-1: 35,07 ms; en yavaş alıcı p99 37,95 ms) | **açık** (en kötü load-3: 25,90 ms; en yavaş alıcı p99 30,83 ms) | 3 / 0 — 2 / 1 |
+| send→ack p99 < 30 ms | **sağlanmadı** (load-1: fan-out 35,87 ms, sohbet 34,85 ms) | **açık** (en kötü load-3: fan-out 23,70 ms, sohbet 23,07 ms; geçersiz koşunun aşımı karar 1'e göre sonuç sayılmaz) | 3 / 0 — 2 / 1 |
+| Geçerlilik koşulları (0 `ResyncRequired`, 0 kuyruk taşması, 0 `RATE_LIMITED`, hız ±%1, üreteç doymamış, canlı dışı ≤ %0,01) | **sağlanmadı** (load-1: canlı dışı ilk geliş %0,0451; öteki koşullar her koşuda sağlandı) | satır değil, geçerlilik: load-1 geçersiz (canlı dışı %0,0451), load-2 ve -3 geçerli | 3 / 0 — 2 / 1 |
+
+(B) okumasında küme üç denemede iki geçerli koşudadır: kurala göre dördüncü bir kayıtlı deneme gerekirdi (altı deneme sınırının
+içinde) ve yapılmadı; satırlar o deneme yapılana kadar açıktır. Kümeyi üç denemede kapatan, ortak görevin "üç geçerli koşuya ya da
+altı denemeye kadar devam" kuralıdır; plan kararı 7 (ikinci blok) ise "bir ürün bulgusu çıkarsa küme durur ve lidere döner" der ve
+bu kümeyi load-1'den sonra durdururdu (load-1 aşımıyla bir bulgu gösterdi: sıcak kanal sıçraması, aşağıda). Bu kümede uyulan kural
+ortak görevinkidir.
 
 ### Sayıyı ürün dışında ne sınırlıyor, ne sınırlamıyor
 
@@ -398,9 +415,9 @@ geçersiz koşunun aşımıyla kapanmaz, küme dördüncü bir koşu isterdi; bu
   ve GC'si bunları açıklamaz. Gönderimler sırasız bitince sıcak kanalda `seq` boşluğu açıldı ve düğüm 14 kez SQL'den doldurdu (112
   `seq`; kararlı pencerede 109 × 999 alıcı = 108.891 canlı dışı ilk geliş). Koşular arasında görünen örüntü (gösterilmedi, üç
   koşudur): zaman uyumsuz istatistik güncellemesinin kararlı durumda koştuğu iki koşu (load-1, -3) gönderim p99'u 23–36 ms ve boşluk
-  doldurmalı, koşmadığı tek koşu (load-2) 10 ms ve boşluk doldurmasız; aynı iki koşuda SQL'in kilit beklemesi (`LCK_M_X`;
-  hangi satırda beklendiği sayaçta yoktur) load-2'ninkinin 2,6–6,4 katı, sayfa mandalı beklemesi (`PAGELATCH_EX`) 1,8–3,7 katıdır
-  (load-1'in sayısı tohumlamayı da içerir, üst sınırdır). load-1'de güncellemenin saniyesinde
+  doldurmalı, koşmadığı tek koşu (load-2) 10 ms ve boşluk doldurmasız; SQL'in bekleme sayaçları yalnız load-3'ü load-2'yle
+  karşılaştırabilir (load-1'inki ölçülmedi, yukarıda): load-3'te kilit beklemesi (`LCK_M_X`; hangi satırda beklendiği sayaçta
+  yoktur) load-2'ninkinin 2,6 katı, sayfa mandalı beklemesi (`PAGELATCH_EX`) 1,8 katıdır. load-1'de güncellemenin saniyesinde
   SQL'in işlemcisi bir 5 sn'lik örnekte %107'ye çıktı (öteki örnekler ~%65); ama gönderim uçlarının zamanı raporlarda yoktur (ack
   ve teslim dağılım olarak tutulur, zaman çizelgesi olarak değil), bu yüzden uçların güncellemeyle ya da tohumlamadan hemen sonraki
   ilk koşu olmayla (load-1) örtüştüğü **gösterilemedi**. load-3'teki makine yükü patlaması (kararlı durumun ~70–105. saniyesi) üretecin
@@ -411,11 +428,13 @@ geçersiz koşunun aşımıyla kapanmaz, küme dördüncü bir koşu isterdi; bu
 
 - **Sıcak kanalda 0,3 sn türü gönderim sıçraması: oldu ve bu kez bir sınırı aştı.** load-1'de ack p99,9 350 ms, en çok 676 / 701 ms,
   14 boşluk doldurma; load-3'te ack en çok 375 ms, 2 boşluk doldurma; load-2'de yok (en çok 121–172 ms). load-1'de send→ack p99'u ve
-  canlı dışı payını aştığı için karar 6'nın sözüyle **bulgu olarak geri gelir**; nedeni bulunmadı (yukarıda). Ürün değiştirilmedi.
+  canlı dışı payını aştığı için karar 6'nın sözüyle **bulgu olarak geri gelir** ((B) okumasında aşım geçersiz bir koşunundur ve
+  satır kapatmaz, ama sıçrama yine görülmüştür); nedeni bulunmadı (yukarıda). Ürün değiştirilmedi.
 - **GC duraklamaları.** 16 yığınlı sunucu GC'sinde 1. kuşak bloklayan duraklamalar, en uzunu 85–102 ms, toplam ~10,7–10,9 sn; sınırların
   altında, ilk kümedekiyle aynı.
-- **Düğüm ya da ifade duraklaması.** Düğüm duruşu yok (algılayıcı 0); fan-out süresi ≥ 1 sn yok (en çok 317 ms). SQL'de bir kilit
-  beklemesi 1.171 ms sürdü (load-2'nin penceresi, `LCK_M_S`, ifadesi bilinmiyor; ölçülen yollarda görünmedi); kayıtta açık nokta.
+- **Düğüm ya da ifade duraklaması.** Düğüm duruşu yok (algılayıcı 0); fan-out süresi ≥ 1 sn yok (en çok 317 ms). SQL'de iki kilit
+  beklemesi 1 sn'yi aştı (`LCK_M_S`, ifadeleri bilinmiyor; ölçülen yollarda görünmedi): 1.166 ms (tohumlama, load-1 ya da load-2'nin
+  ilk 32 sn'si) ve 1.171 ms (load-2'nin penceresi); kayıtta açık nokta.
 - **Ack p99 düşüşü (önce/sonra çiftinde 25,6 → 13 ms).** Bu küme sayıyı tek bir değer olarak vermez: 10,5 / 23,7 / 35,9 ms
   (fan-out); düşüş kararlı değildir.
 
