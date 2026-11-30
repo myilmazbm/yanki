@@ -3,7 +3,9 @@ namespace Yanki.Search.Query;
 /// <summary>
 /// A result's place in the order (K9 (a)): newest day first; within a day exact matches, then stemmed ones, then
 /// typo-tolerant ones; within those newest first; the message id breaks the last tie, so the order is total and a
-/// cursor names one place in it. A day is a UTC calendar day: the request carries no time zone.
+/// cursor names one place in it. A day is a UTC calendar day: the request carries no time zone. Open for the lead's
+/// K9 box: for users in UTC+3, 00:00-03:00 local time ranks with the previous day; another day definition changes the
+/// order and therefore needs a new cursor version.
 /// </summary>
 /// <param name="Ticks">Creation time, UTC ticks.</param>
 /// <param name="Class">0 exact, 1 stemmed, 2 typo-tolerant (<see cref="MatchClass"/>).</param>

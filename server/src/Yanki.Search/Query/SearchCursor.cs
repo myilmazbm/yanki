@@ -18,7 +18,9 @@ namespace Yanki.Search.Query;
 /// length, version, flag, class or time, or a fingerprint of another query, is <see cref="SearchIndexStatus.InvalidCursor"/>.
 /// The fingerprint covers the text and the filters (<c>q</c>, <c>from</c>, <c>after</c>, <c>before</c>) but not the
 /// scopes, which the api node re-reads for every page (a membership change between pages must not break the list),
-/// nor the limit.
+/// nor the limit. Open for the lead: nothing in <see cref="SearchIndexQuery"/> stands for the request's <c>in</c>, so a
+/// cursor issued under one conversation filter is accepted under another, while docs/protocol.md says a cursor of another
+/// query is refused.
 /// </remarks>
 internal readonly record struct SearchCursor(ResultKey After, bool Typo)
 {
