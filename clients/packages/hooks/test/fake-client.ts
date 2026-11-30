@@ -82,6 +82,10 @@ export class FakeChat {
   /** What `loadOlder` brings from the "server", per conversation, `seq` ascending. */
   readonly server = new Map<string, StoredMessage[]>();
   readonly reads: [string, bigint][] = [];
+  /** Every `focus` request, in order. */
+  readonly focused: (readonly string[])[] = [];
+  /** While set, `focus` is refused (`NOT_FOUND`, not connected). */
+  focusFails = false;
   readonly client: ChatClient;
 
   constructor() {
@@ -108,7 +112,10 @@ export class FakeChat {
       markRead: (id: string, seq: bigint) => {
         this.reads.push([id, seq]);
       },
-      focus: () => Promise.resolve(),
+      focus: (ids: readonly string[]) => {
+        this.focused.push([...ids]);
+        return this.focusFails ? Promise.reject(new Error('refused')) : Promise.resolve();
+      },
       subscribePresence: () => Promise.resolve(),
     };
     this.client = client as ChatClient;

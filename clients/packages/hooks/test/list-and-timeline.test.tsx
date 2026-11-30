@@ -6,6 +6,7 @@ import {
   ChatClientProvider,
   TIMELINE_BASE_INDEX,
   useConversation,
+  useConversationFocus,
   useConversationIds,
   useTimeline,
 } from '../src/index.js';
@@ -167,5 +168,53 @@ describe('timeline window', () => {
       result.current.markSeen(5n);
     });
     expect(chat.reads).toEqual([[C, 5n]]);
+  });
+});
+
+describe('focus', () => {
+  test('only conversations the store knows are sent; a refused set is sent again on the next change', async () => {
+    const chat = new FakeChat();
+    chat.put(conversationView('a'));
+    const flushed = () => act(() => Promise.resolve());
+    const known = renderHook(
+      () => {
+        useConversationFocus('a');
+      },
+      { wrapper: wrapper(chat) },
+    );
+    // A stale route: the store does not know `gone`, which would make the server refuse all.
+    const stale = renderHook(
+      () => {
+        useConversationFocus('gone');
+      },
+      { wrapper: wrapper(chat) },
+    );
+    await flushed();
+    expect(chat.focused).toEqual([['a']]);
+
+    // The conversation arrives (a sync): it joins the set.
+    act(() => {
+      chat.put(conversationView('gone'));
+    });
+    expect(chat.focused.at(-1)).toEqual(['gone', 'a']);
+
+    // Refused: the set is unknown on the server, so the next change sends again, even one that
+    // asks for what was refused.
+    chat.focusFails = true;
+    stale.unmount();
+    await flushed();
+    expect(chat.focused.at(-1)).toEqual(['a']);
+    chat.focusFails = false;
+    const again = renderHook(
+      () => {
+        useConversationFocus('a');
+      },
+      { wrapper: wrapper(chat) },
+    );
+    await flushed();
+    expect(chat.focused.at(-1)).toEqual(['a']);
+    expect(chat.focused).toHaveLength(4);
+    again.unmount();
+    known.unmount();
   });
 });
