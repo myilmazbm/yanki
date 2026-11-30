@@ -11,7 +11,8 @@ namespace Yanki.Server.Hosting;
 /// do because it does not see the other sections. Runs at start (<c>ValidateOnStart</c>) and in
 /// <c>yanki config validate</c> / <c>doctor</c>, on a node that runs the mesh listener only:
 /// <list type="bullet">
-/// <item>the catch-up margin exceeds the longest time from making an id to publishing its event, the
+/// <item>on an api node (the only role that publishes to the mesh; a search-only node takes requests there and
+/// publishes nothing), the catch-up margin exceeds the longest time from making an id to publishing its event, the
 /// database command timeout plus the pool wait (SqlClient's <c>Connect Timeout</c>) plus the connect retries
 /// (<c>Connect Retry Count</c> × (<c>Connect Retry Interval</c> + <c>Connect Timeout</c>); 0 by the mesh node's
 /// default, <see cref="SqlConnectionPoolDefaults"/>), plus the allowed skew for the periodic runs
@@ -36,7 +37,11 @@ internal sealed class ValidateClusterHosting(
         }
 
         var failures = new List<string>();
-        ValidateMargin(options, failures);
+        if (plan.ServesClients)
+        {
+            ValidateMargin(options, failures);
+        }
+
         ValidatePorts(options, failures);
         ValidateCertificate(options.Certificate, failures);
 
