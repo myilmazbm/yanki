@@ -47,6 +47,9 @@ internal sealed class FakeSearchIndex : ISearchIndexProvider, ISearchIndexHandle
     public Func<SearchIndexQuery, SearchIndexPage> Answer { get; set; } =
         static _ => new SearchIndexPage(SearchIndexStatus.Ok, [], ReadOnlyMemory<byte>.Empty);
 
+    /// <summary>Time spent before answering without looking at the token or yielding (a CPU-bound search).</summary>
+    public TimeSpan Blocking { get; set; }
+
     public IReadOnlyCollection<SearchIndexQuery> Queries => _queries;
 
     public ISearchIndexHandle? Current => Ready ? this : null;
@@ -64,6 +67,11 @@ internal sealed class FakeSearchIndex : ISearchIndexProvider, ISearchIndexHandle
     public async ValueTask<SearchIndexPage> SearchAsync(SearchIndexQuery query, CancellationToken cancellationToken)
     {
         _queries.Enqueue(query);
+        if (Blocking > TimeSpan.Zero)
+        {
+            Thread.Sleep(Blocking);
+        }
+
         if (Delay > TimeSpan.Zero)
         {
             await Task.Delay(Delay, cancellationToken);

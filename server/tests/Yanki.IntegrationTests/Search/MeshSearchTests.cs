@@ -168,20 +168,43 @@ public sealed class MeshSearchTests : IAsyncLifetime
 
     }
 
+    [Fact]
+    public async Task An_in_process_search_that_ignores_its_token_is_left_at_its_share_and_another_node_answers()
+    {
+        SearchNodeHost remote = await StartSearchNodeAsync("s1");
+        _status.SetReady(remote.NodeId, true);
+        var local = new FakeSearchIndex { Blocking = TimeSpan.FromSeconds(5) };
+        _api = BuildApi(NodeRole.Api | NodeRole.Search, local);
+        ISearchMeshClient client = _api.GetRequiredService<ISearchMeshClient>();
+        var query = new SearchIndexQuery("a", [new CoreSearchScope(Guid.CreateVersion7(), 1, 1)], [], null, null, 20, ReadOnlyMemory<byte>.Empty);
+
+        var watch = Stopwatch.StartNew();
+        SearchCallResult result = await client.SearchAsync(query, CancellationToken.None);
+        Assert.Equal(SearchCallStatus.Ok, result.Status);
+        Assert.Single(local.Queries); // the local node was asked first and did not answer in time
+        Assert.Single(remote.Index.Queries);
+        Assert.True(watch.ElapsedMilliseconds < QueryTimeoutMs + 1_000, $"took {watch.ElapsedMilliseconds} ms");
+    }
+
     private ISearchMeshClient ApiClient()
     {
-        _api ??= BuildApi();
+        _api ??= BuildApi(NodeRole.Api, localIndex: null);
         return _api.GetRequiredService<ISearchMeshClient>();
     }
 
-    private ServiceProvider BuildApi()
+    private ServiceProvider BuildApi(NodeRole roles, FakeSearchIndex? localIndex)
     {
         var services = new ServiceCollection();
         IConfiguration configuration = Configuration(port: MeshTestCluster.FreePort(), QueryTimeoutMs);
         services.AddLogging();
         services.AddMetrics();
         services.AddSingleton(TimeProvider.System);
-        services.AddSingleton<INodeInfo>(new TestNodeInfo("api", NodeRole.Api));
+        services.AddSingleton<INodeInfo>(new TestNodeInfo("api", roles));
+        if (localIndex is not null)
+        {
+            services.AddSingleton<ISearchIndexProvider>(localIndex);
+        }
+
         services.AddSingleton<IClusterNodeRegistry>(_registry);
         services.AddSingleton<ISearchNodeStatusStore>(_status);
         services.AddSingleton<IMeshCertificateProvider>(new FixedCertificate(_certificates["api"]));

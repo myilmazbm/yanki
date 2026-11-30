@@ -23,9 +23,10 @@ namespace Yanki.Realtime.Cluster;
 public interface ISearchMeshClient
 {
     /// <summary>
-    /// Runs <paramref name="query"/> on a ready search node within <c>Yanki:Search:QueryTimeoutMs</c>, failover included.
-    /// Never hangs past that deadline; throws <see cref="OperationCanceledException"/> only for
-    /// <paramref name="cancellationToken"/>.
+    /// Runs <paramref name="query"/> on a ready search node within <c>Yanki:Search:QueryTimeoutMs</c> from this call,
+    /// failover included (the caller's authorization read comes before and is not part of it). Never returns later than
+    /// that deadline, in process too, whether or not the index notices its token; throws
+    /// <see cref="OperationCanceledException"/> only for <paramref name="cancellationToken"/>.
     /// </summary>
     Task<SearchCallResult> SearchAsync(SearchIndexQuery query, CancellationToken cancellationToken);
 }
@@ -153,7 +154,7 @@ internal sealed class SearchMeshClient : ISearchMeshClient, IDisposable
             try
             {
                 SearchHandlerResult result = target is null
-                    ? await _handler.HandleAsync(request, linked.Token)
+                    ? await LocalAsync(request, share, attempt, linked.Token, cancellationToken)
                     : await CallAsync(target, request, share, linked.Token);
 
                 if (result.Status == StatusCode.OK && SearchWire.TryReadResponse(result.Response!, out IReadOnlyList<SearchHitRecord> hits))
@@ -286,6 +287,31 @@ internal sealed class SearchMeshClient : ISearchMeshClient, IDisposable
 
         _suspects.TryRemove(new KeyValuePair<string, long>(name, since));
         return false;
+    }
+
+    /// <summary>
+    /// The in-process attempt, bounded like a remote one (whose gRPC deadline lets the call go): the handler runs on the
+    /// thread pool, so an index that works before its first await cannot hold this call, and the attempt ends at its
+    /// share whether or not the index notices <paramref name="token"/>. On the timeout the attempt's token is cancelled
+    /// at once, so the abandoned search stops wherever it does look.
+    /// </summary>
+    private async Task<SearchHandlerResult> LocalAsync(
+        SearchRequest request,
+        TimeSpan share,
+        CancellationTokenSource attempt,
+        CancellationToken token,
+        CancellationToken cancellationToken)
+    {
+        Task<SearchHandlerResult> running = Task.Run(() => _handler.HandleAsync(request, token), token);
+        try
+        {
+            return await running.WaitAsync(share, _time, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            await attempt.CancelAsync();
+            return SearchHandlerResult.Fail(StatusCode.DeadlineExceeded, string.Empty);
+        }
     }
 
     private async Task<SearchHandlerResult> CallAsync(SearchNodeTarget target, SearchRequest request, TimeSpan share, CancellationToken cancellationToken)
