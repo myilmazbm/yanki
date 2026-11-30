@@ -24,6 +24,10 @@ export const tr = {
   network: 'Sunucuya ulaşılamadı. Bağlantınızı denetleyip yeniden deneyin.',
   unexpected: 'Beklenmeyen bir yanıt alındı. Yeniden deneyin.',
   windowsRefused: 'Windows hesabıyla giriş yapılamadı. Başka bir yöntem deneyin.',
+  signOutUnconfirmed:
+    'Oturumu kapatma isteği sunucuya ulaşmadı; oturumunuz sunucuda hâlâ açık olabilir.',
+  retrySignOut: 'Oturumu kapatmayı yeniden dene',
+  signOutDone: 'Oturum kapatıldı.',
 };
 
 export type AuthMessages = typeof tr;

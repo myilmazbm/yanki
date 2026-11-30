@@ -19,7 +19,6 @@ export const tr = {
   account: (name: string) => `${name} hesabı`,
   signOut: 'Oturumu kapat',
   signingOut: 'Oturum kapatılıyor…',
-  signOutFailed: 'Oturum kapatılamadı. Yeniden deneyin.',
   chunkFailed: 'Uygulamanın bir parçası yüklenemedi; yeni bir sürüm yayımlanmış olabilir.',
   reload: 'Sayfayı yeniden yükle',
   routeError: 'Bir şeyler ters gitti.',

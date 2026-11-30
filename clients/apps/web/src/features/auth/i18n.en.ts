@@ -25,4 +25,8 @@ export const en: AuthMessages = {
   network: 'The server could not be reached. Check your connection and try again.',
   unexpected: 'An unexpected answer arrived. Try again.',
   windowsRefused: 'Signing in with your Windows account did not work. Try another method.',
+  signOutUnconfirmed:
+    'The sign-out request did not reach the server; your session may still be active there.',
+  retrySignOut: 'Try signing out again',
+  signOutDone: 'Signed out.',
 };

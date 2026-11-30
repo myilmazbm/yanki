@@ -19,7 +19,6 @@ export const en: ShellMessages = {
   account: (name) => `${name}'s account`,
   signOut: 'Sign out',
   signingOut: 'Signing out…',
-  signOutFailed: 'Signing out did not work. Try again.',
   chunkFailed: 'A part of the app could not be loaded; a new version may have been published.',
   reload: 'Reload the page',
   routeError: 'Something went wrong.',

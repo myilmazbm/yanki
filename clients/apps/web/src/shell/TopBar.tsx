@@ -12,16 +12,23 @@ export function TopBar({ session }: { session: CurrentSessionResponse }) {
   const t = useMessages(shellMessages);
   const services = useServices();
   const navigate = useNavigate();
-  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const [busy, setBusy] = useState(false);
 
+  // Once the sign-out steps ran (engine stopped, local data deleted), the app leaves the shell
+  // whatever the server answered; the sign-in page says when the server could not confirm it.
   async function onSignOut() {
-    setState('busy');
-    try {
-      await signOut(services);
-      await navigate({ to: '/signin', replace: true });
-    } catch {
-      setState('failed');
+    if (busy) return;
+    setBusy(true);
+    const result = await signOut(services);
+    if (result.outcome === 'cancelled') {
+      setBusy(false);
+      return;
     }
+    await navigate({
+      to: '/signin',
+      search: result.outcome === 'unconfirmed' ? { signout: 'unconfirmed' } : {},
+      replace: true,
+    });
   }
 
   return (
@@ -30,21 +37,16 @@ export function TopBar({ session }: { session: CurrentSessionResponse }) {
       <div className="flex-1">
         <ConnectionStatus />
       </div>
-      {state === 'failed' && (
-        <span role="alert" className="text-sm text-red-700 dark:text-red-300">
-          {t.signOutFailed}
-        </span>
-      )}
       <span aria-label={t.account(session.displayName)} className="text-sm">
         {session.displayName}
       </span>
       <button
         type="button"
-        disabled={state === 'busy'}
+        aria-disabled={busy}
         onClick={() => void onSignOut()}
-        className="rounded border border-neutral-300 px-2 py-1 text-sm hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
+        className="rounded border border-neutral-300 px-2 py-1 text-sm hover:bg-neutral-100 aria-disabled:opacity-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
       >
-        {state === 'busy' ? t.signingOut : t.signOut}
+        {busy ? t.signingOut : t.signOut}
       </button>
     </header>
   );

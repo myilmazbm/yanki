@@ -84,11 +84,19 @@ export function signInWithWindows(services: AppServices): Promise<SessionState> 
 }
 
 /**
- * Work that must finish before the server session ends (m3-web-data: warn about a non-empty
- * operation queue, stop the engine, delete the local database; T13). A step that throws cancels
- * the sign-out.
+ * Work that must finish before the server session ends (T13: warn about a non-empty operation
+ * queue, stop the engine, delete the local database). Steps run one after another in the order
+ * they were registered and are never rolled back.
+ *
+ * - Resolving `'continue'` lets the sign-out go on.
+ * - Resolving `'cancel'` cancels the sign-out quietly (the user chose to stay, for example at the
+ *   queue warning): no later step runs and the app stays as it is. A step that can cancel must
+ *   therefore be registered before any step that tears something down.
+ * - Throwing is a failure, not a cancel: the later steps are skipped, but the server session is
+ *   still ended and the app leaves the shell, because earlier steps may already have stopped or
+ *   deleted something. The error comes back in {@link SignOutResult.stepError}.
  */
-export type SignOutStep = () => Promise<void>;
+export type SignOutStep = () => Promise<'continue' | 'cancel'>;
 
 const signOutSteps: SignOutStep[] = [];
 
@@ -101,11 +109,45 @@ export function registerSignOutStep(step: SignOutStep): () => void {
   };
 }
 
-export async function signOut(services: AppServices): Promise<void> {
-  for (const step of signOutSteps) await step();
-  await services.auth.signOut();
+/**
+ * How a sign-out ended. `cancelled`: a step cancelled, nothing else happened. `signed-out`: the
+ * server ended the session. `unconfirmed`: the server could not be asked or refused (transport
+ * error, 5xx); the session may still be active there. In both of the last two the app is signed
+ * out locally and must leave the shell (the steps that ran are not undone).
+ */
+export type SignOutResult =
+  | { readonly outcome: 'cancelled' }
+  | { readonly outcome: 'signed-out' | 'unconfirmed'; readonly stepError?: unknown };
+
+export async function signOut(services: AppServices): Promise<SignOutResult> {
+  let stepError: unknown;
+  let stepFailed = false;
+  for (const step of signOutSteps) {
+    try {
+      if ((await step()) === 'cancel') return { outcome: 'cancelled' };
+    } catch (error) {
+      stepError = error;
+      stepFailed = true;
+      break;
+    }
+  }
+  let outcome: 'signed-out' | 'unconfirmed' = 'signed-out';
+  try {
+    await services.auth.signOut();
+  } catch {
+    outcome = 'unconfirmed';
+  }
   skipSilentWindowsSignIn();
   setState({ status: 'signed-out' });
+  return stepFailed ? { outcome, stepError } : { outcome };
+}
+
+/**
+ * Ask the server again to end the session after an `unconfirmed` sign-out. Throws when it still
+ * cannot be asked.
+ */
+export async function retryServerSignOut(services: AppServices): Promise<void> {
+  await services.auth.signOut();
 }
 
 /** `sessionStorage` key: the silent Windows sign-in is not tried again in this tab. */

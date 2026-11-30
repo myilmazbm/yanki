@@ -1,11 +1,11 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { HttpFetch, HttpRequestInitLike, HttpResponseLike } from '@yanki/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tr as authTr } from '../src/features/auth/i18n.tr.ts';
 import { safeReturnPath } from '../src/features/auth/oidc.ts';
-import { resetSession } from '../src/features/auth/session.ts';
+import { registerSignOutStep, resetSession } from '../src/features/auth/session.ts';
 import { createAppServices } from '../src/platform/services.tsx';
 import { App } from '../src/router/App.tsx';
 import { createAppRouter } from '../src/router/router.ts';
@@ -92,8 +92,11 @@ describe('sign-in', () => {
     renderApp(node.fetch, '/admin');
 
     // The silent attempt fails quietly; the methods appear, the OIDC button keeps the target.
+    // The form stays on the page during the attempt (focus survives it), disabled until it ends.
     const windows = await screen.findByRole('button', { name: authTr.windowsButton });
-    expect(windows).toBeTruthy();
+    await waitFor(() => {
+      expect(windows.getAttribute('aria-disabled')).toBe('false');
+    });
     expect(node.calls.filter((call) => call === 'POST /api/v1/auth/negotiate')).toHaveLength(1);
     const oidc = await screen.findByRole('link', { name: authTr.oidcButton('Corp') });
     expect(oidc.getAttribute('href')).toBe(
@@ -137,6 +140,47 @@ describe('sign-in', () => {
     await user.click(await screen.findByRole('button', { name: shellTr.signOut }));
     expect(await screen.findByRole('button', { name: authTr.windowsButton })).toBeTruthy();
     expect(node.calls).toContain('POST /api/v1/auth/signout');
+    expect(node.calls).not.toContain('POST /api/v1/auth/negotiate');
+  });
+
+  it('leaves the shell when the server cannot confirm the sign-out, and a step can cancel quietly', async () => {
+    const user = userEvent.setup();
+    let cancel = true;
+    const unregister = registerSignOutStep(() => Promise.resolve(cancel ? 'cancel' : 'continue'));
+    const node = fakeNode({
+      'GET /api/v1/auth/session': [() => respond(200, SESSION)],
+      'POST /api/v1/auth/signout': [() => respond(503), () => respond(204)],
+      'GET /api/v1/auth/oidc/sources': [() => respond(200, [])],
+    });
+    try {
+      renderApp(node.fetch, '/');
+      const signOutButton = await screen.findByRole('button', { name: shellTr.signOut });
+
+      // The user stays (for example at the queue warning): no request, no message.
+      await user.click(signOutButton);
+      expect(await screen.findByRole('button', { name: shellTr.signOut })).toBeTruthy();
+      expect(node.calls).not.toContain('POST /api/v1/auth/signout');
+      expect(screen.queryByRole('alert')).toBeNull();
+
+      // The server fails after the steps ran: the sign-in page says so and asks again on request.
+      cancel = false;
+      await user.click(screen.getByRole('button', { name: shellTr.signOut }));
+      expect((await screen.findByRole('alert')).textContent).toContain(authTr.signOutUnconfirmed);
+      await user.click(screen.getByRole('button', { name: authTr.retrySignOut }));
+      expect(await screen.findByText(authTr.signOutDone)).toBeTruthy();
+      expect(node.calls.filter((call) => call === 'POST /api/v1/auth/signout')).toHaveLength(2);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('sends a signed-in user who opens the sign-in page on, without a new Windows sign-in', async () => {
+    const node = fakeNode({
+      'GET /api/v1/auth/session': [() => respond(200, SESSION)],
+    });
+    renderApp(node.fetch, '/signin?redirect=%2Fadmin');
+
+    expect(await screen.findByRole('heading', { name: shellTr.adminTitle })).toBeTruthy();
     expect(node.calls).not.toContain('POST /api/v1/auth/negotiate');
   });
 
