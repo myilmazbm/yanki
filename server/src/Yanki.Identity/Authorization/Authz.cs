@@ -19,10 +19,10 @@ namespace Yanki.Identity.Authorization;
 /// a directory sync that drops the admin group, a removed emergency grant or a disabled user takes
 /// effect on the next admin request, not when a cached principal expires. Admin requests are rare,
 /// so the extra indexed read is cheap.</para>
-/// <para>Conversation roles (M2, plan T4, K9) come from the node's member cache
-/// (<see cref="IConversationMembership"/>), the source delivery uses too: <c>conv_member</c> is any member
-/// (role member or admin), <c>conv_owner</c> the member with role owner. The table is
-/// <see cref="IsGranted"/>.</para>
+/// <para>M3 (T5): the conversation and team rule tables live here once, in <see cref="ConversationRules"/> and
+/// <see cref="TeamRules"/> (docs/protocol.md "Takımlar ve kanallar", the table, P4, P13 (a)). The write batches take the
+/// entry as a parameter and compare it with the committed role under their lock; <see cref="Permits"/> is the comparison
+/// they apply, written out for the tests and for <see cref="IsAllowedAsync(SessionPrincipal, ConversationAction, Guid, CancellationToken)"/>.</para>
 /// </remarks>
 internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership memberships) : IAuthz
 {
@@ -36,7 +36,7 @@ internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership m
         AuthzAction.SessionsRevoke,
 
         // M3 (K10, K4 a): the admin panel and the restricted team creation; org_admin holds every organisation-wide
-        // action (m3-contracts-seams). The conversation and team rule tables (T5) are m3-chat's.
+        // action (m3-contracts-seams).
         AuthzAction.TeamsCreateWhenRestricted,
         AuthzAction.NodesRead,
         AuthzAction.MetricsRead,
@@ -47,6 +47,67 @@ internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership m
         AuthzAction.JobsRead,
         AuthzAction.TeamsModerate,
     }.ToFrozenSet();
+
+    /// <summary>
+    /// The conversation rule table (T5): per action the least role per conversation type, <see langword="null"/> where
+    /// nobody may. Roles are ordered <c>member &lt; admin &lt; owner</c>; in a channel the role compared is the effective
+    /// one (the stored channel role, <c>owner</c> for the team's owner, <see cref="Permits"/>). Every
+    /// <see cref="ConversationAction"/> has an entry; an action appended later and not listed here is refused everywhere.
+    /// </summary>
+    /// <remarks>
+    /// Sources, row by row: K9 and M2's "HTTP API (M2)" (read, group add, leave, group remove); "Silme (M3)" (moderator
+    /// delete: channels only, "Grupta ve DM'de yalnız gönderen siler"); "Mention ve sayaçlar (T4)" (above
+    /// <c>everyoneMaxMembers</c>: owner or admin, in a channel the effective role, in a group the group role); the table of
+    /// "Takımlar ve kanallar" with P4 and P13 (a) (channel object writes without membership for the team owner; member
+    /// writes and the admin role only for channel members). The M2 group endpoints answer <c>400</c> on a channel
+    /// ("HTTP API (M3)"), so their actions have no channel entry: channel membership goes through
+    /// <see cref="ConversationAction.ManageChannelMembers"/>.
+    /// </remarks>
+    internal static readonly FrozenDictionary<ConversationAction, ConversationRoleRequirement> ConversationRules =
+        new Dictionary<ConversationAction, ConversationRoleRequirement>
+        {
+            // Content and member list: every member; a team owner who is not a channel member reads nothing (404).
+            [ConversationAction.Read] = new(ConversationRole.Member, ConversationRole.Member, ConversationRole.Member),
+
+            // M2 group membership (K9). DMs never change members; channels use the channel endpoints.
+            [ConversationAction.AddMembers] = new(null, ConversationRole.Member, null),
+            [ConversationAction.RemoveOthers] = new(null, ConversationRole.Owner, null),
+
+            // Leaving: a group member; a channel member (General is refused by its own rule, not by a role).
+            [ConversationAction.Leave] = new(null, ConversationRole.Member, ConversationRole.Member),
+
+            // K5: only in a channel; the team owner needs channel membership (P4: "mesaj kaldırmak için kanalın üyesi").
+            [ConversationAction.DeleteOthersMessage] = new(null, null, ConversationRole.Admin),
+
+            // K6 above the threshold: owner or admin on every type (at or below it the batch lets every member).
+            [ConversationAction.MentionEveryone] = new(ConversationRole.Admin, ConversationRole.Admin, ConversationRole.Admin),
+
+            // Channel object (title, topic, archive): owner or admin; the team owner also without membership.
+            [ConversationAction.UpdateChannel] = new(null, null, ConversationRole.Admin, TeamOwnerWithoutMembership: true),
+
+            // Channel member writes (add, remove another): channel membership and owner or admin.
+            [ConversationAction.ManageChannelMembers] = new(null, null, ConversationRole.Admin),
+
+            // P13 (b): give or take the channel admin role: channel membership and effective role owner.
+            [ConversationAction.SetChannelAdmin] = new(null, null, ConversationRole.Owner),
+        }.ToFrozenDictionary();
+
+    /// <summary>
+    /// The team rule table (docs/protocol.md "Takımlar ve kanallar", the table's first two rows): the least team role per
+    /// action. Every <see cref="TeamAction"/> has an entry.
+    /// </summary>
+    internal static readonly FrozenDictionary<TeamAction, TeamMemberRole> TeamRules =
+        new Dictionary<TeamAction, TeamMemberRole>
+        {
+            // Read the team, its members and channels; leave; create a channel; join an open channel.
+            [TeamAction.Member] = TeamMemberRole.Member,
+
+            // Name and description, add members, remove another member, give or take the owner role.
+            [TeamAction.Update] = TeamMemberRole.Owner,
+            [TeamAction.AddMembers] = TeamMemberRole.Owner,
+            [TeamAction.RemoveOthers] = TeamMemberRole.Owner,
+            [TeamAction.SetRole] = TeamMemberRole.Owner,
+        }.ToFrozenDictionary();
 
     public async ValueTask<bool> IsAllowedAsync(SessionPrincipal principal, AuthzAction action, CancellationToken cancellationToken)
     {
@@ -59,6 +120,12 @@ internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership m
         return await orgAdmins.IsEffectiveOrgAdminAsync(principal.UserId, cancellationToken);
     }
 
+    /// <summary>
+    /// The cached answer for a conversation action (M2 callers ask <see cref="ConversationAction.Read"/>). It compares the
+    /// stored role from the member cache with <see cref="ConversationRules"/>; the cache does not know team ownership, so
+    /// in a channel it never raises a member to <c>owner</c> and never lets a non-member act: it may refuse what the
+    /// write batch (which reads the team role under its lock) would allow, never the other way round.
+    /// </summary>
     public async ValueTask<bool> IsAllowedAsync(
         SessionPrincipal principal,
         ConversationAction action,
@@ -76,16 +143,44 @@ internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership m
             && IsGranted(action, membership.Type, member.Role);
     }
 
+    /// <inheritdoc />
+    public ConversationRoleRequirement RequiredRoles(ConversationAction action) =>
+        ConversationRules.TryGetValue(action, out ConversationRoleRequirement? requirement) ? requirement : ConversationRoleRequirement.Nobody;
+
+    /// <inheritdoc />
+    public TeamMemberRole? RequiredTeamRole(TeamAction action) =>
+        TeamRules.TryGetValue(action, out TeamMemberRole role) ? role : null;
+
+    /// <summary>A member with <paramref name="role"/> (no team ownership known) against the table.</summary>
+    internal static bool IsGranted(ConversationAction action, ConversationType type, ConversationRole role) =>
+        ConversationRules.TryGetValue(action, out ConversationRoleRequirement? requirement)
+        && Permits(requirement, type, role, isTeamOwner: false);
+
     /// <summary>
-    /// The conversation role table (K9). Every member reads; in a group every member adds members and may
-    /// leave, and the owner also removes others. DMs and channels have no membership changes in M2 (channel
-    /// management is M3), and an action appended later is refused until it is given here.
+    /// The comparison every batch applies to an entry of <see cref="ConversationRules"/> (docs/protocol.md "Takımlar ve
+    /// kanallar", "Yetki"): in a channel the effective role is the stored channel role, raised to <c>owner</c> when the
+    /// caller owns the team; a caller who is not a member has no role and is permitted only where the entry lets the team
+    /// owner act without membership. Outside channels team ownership means nothing.
     /// </summary>
-    internal static bool IsGranted(ConversationAction action, ConversationType type, ConversationRole role) => action switch
+    /// <param name="requirement">The action's entry.</param>
+    /// <param name="type">The conversation's type.</param>
+    /// <param name="storedRole">The caller's stored role; <see langword="null"/> when the caller is not a member.</param>
+    /// <param name="isTeamOwner">The caller owns the channel's team (channels only).</param>
+    internal static bool Permits(ConversationRoleRequirement requirement, ConversationType type, ConversationRole? storedRole, bool isTeamOwner)
     {
-        ConversationAction.Read => true,
-        ConversationAction.AddMembers or ConversationAction.Leave => type == ConversationType.Group,
-        ConversationAction.RemoveOthers => type == ConversationType.Group && role == ConversationRole.Owner,
-        _ => false,
-    };
+        ArgumentNullException.ThrowIfNull(requirement);
+        if (requirement.For(type) is not { } least)
+        {
+            return false;
+        }
+
+        bool teamOwner = type == ConversationType.Channel && isTeamOwner;
+        if (storedRole is not { } role)
+        {
+            return teamOwner && requirement.TeamOwnerWithoutMembership;
+        }
+
+        ConversationRole effective = teamOwner ? ConversationRole.Owner : role;
+        return effective >= least;
+    }
 }
