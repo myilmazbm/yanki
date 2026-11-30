@@ -59,6 +59,7 @@ yazan seçer.
 - Sunucu tarafında kullanıcı başına etkinlik akışı (plan §3.3: kullanıcı başına olay günlüğü yok). Etkinlik görünümü istemcide,
   istemcinin elindeki mesajlardan türetilir: hiç açılmamış bir konuşmadaki eski yanıtı göstermeyebilir. Mention sayıları sunucudan
   gelir ve kesindir.
+- Takımı arşivleme ve silme, kanal sahipliğini elle devretme (P13); kanallar arşivlenir, sahiplik kendiliğinden geçer.
 - Mesh kopmasından sonra `rev` değişikliklerinin sunucu tarafı yakalaması (M2'nin belgelenen sınırı sürer; T8).
 - 1 milyar mesajda arama sayısı ve sunucu donanımındaki sayılar (M7); OTLP ya da `/metrics` dışa aktarımı (M7).
 
@@ -378,12 +379,14 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   konuşma kilidinin altında kilitsiz okur; o sırada alınan bir rol geri alımı zararsızdır. Sıra tersine dönmez.
 - **P4. Takım sahibi ve özel kanal (K4 (c)'nin okunuşu; K11 (a) ile aynı ilke).** Özel kanalın içeriğini yalnız üyeleri okur ve
   üyeyi yalnız kanalın üye olan sahibi ya da yöneticisi ekler. Üyesi olmayan takım sahibi özel kanalı listede görür (ad, konu,
-  sahip, üye sayısı, arşiv durumu), adını ve konusunu değiştirebilir, arşivleyebilir; kendini ya da başkasını ekleyemez, üye
-  listesini okuyamaz (403). Sahipsiz kalan kanalda sahiplik en eski üyeye geçer. Açık kanallarda takım sahibi kanal sahibinin
+  sahip, üye sayısı, arşiv durumu), adını ve konusunu değiştirebilir, arşivleyebilir. Üyelerle ilgili hiçbir yazmayı yapamaz
+  (kendini ya da başkasını ekleme, çıkarma, rol verme: 403); üye listesini M2'nin kuralıyla okuyamaz (üye olmayana 404). Birini
+  özel kanaldan çıkarmanın yolu onu takımdan çıkarmaktır (takımın bütün kanallarından çıkar). Sahipsiz kalan kanalda sahiplik en
+  eski üyeye geçer. Açık kanallarda takım sahibi kanal sahibinin
   yetkisini taşır; mesaj kaldırmak için kanalın üyesi olması gerekir. Daha geniş bir yetki istenirse (denetim kaydına yazılan
   kendini ekleme) eklemeli bir değişikliktir. `PATCH /channels/{id}` sync satırı değil kanal nesnesi döndürür; `/sync` satırındaki
   `role` saklanan roldür, istemci etkin rolü takım rolünden türetir.
-- **P5. Takım ve kanal ipuçlarının yayılımı (T6).** `TeamUpdated` yalnız takımın kendisi (ad, açıklama, arşiv) ve alıcının kendi takım
+- **P5. Takım ve kanal ipuçlarının yayılımı (T6).** `TeamUpdated` yalnız takımın kendisi (ad, açıklama) ve alıcının kendi takım
   üyeliği ya da rolü değiştiğinde gider; sunucu takım başına birleştirir (2 sn'de en çok bir) ve istemci yeniden okumayı [0, 10 sn]
   içinde rastgele geciktirir. Kanal listesindeki değişiklikler (yeni açık kanal, ad, konu, arşiv) takıma yayılmaz: kanalın üyeleri
   `ConversationUpdated` alır, öteki herkes listeyi kanal tarayıcısını açtığında okur (açıkken dakikada bir yeniler). Kanal listesi
@@ -416,6 +419,13 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   `nonmember_same_as_missing` akışlarına istemci aktörü eklenmesi onaylandı: ayrı ve adı açık bir commit'te, sunucu beklentileri
   değişmeden. `resume_over_conversation_limit` yalnız sunucu akışı kalır (uyumlu bir istemci o çerçeveyi üretmez). Bu, v1 dondurma
   listesi yazılmadan önce yapılır.
+- **P13. Metin düzeltilirken çıkan dört nokta (aynı gün).** (a) Kanalda üyelerle ilgili her yazma (ekleme, çıkarma, rol) çağıranın
+  o kanalın üyesi olmasını ister; etkin rolü saklanan rolüdür, takım sahibiyse sahip sayılır. Kanal nesnesine yazma (ad, konu,
+  arşiv) takım sahibine üyelik olmadan da açıktır. Kural açık ve özel kanalda aynıdır. (b) Kanal yöneticisi rolünü veren uç
+  eklenir: etkin rolü sahip olan bir kanal üyesi, başka bir üyeyi yönetici yapar ya da üyeliğe indirir; yönetim bütçesindedir ve
+  üyelik ipucu üretir. Sahiplik elle devredilmez (en eski üyeye geçme kuralı ve admin paneli). (c) M3'te takımı arşivleme ya da
+  silme işlemi yoktur (kanallar arşivlenir); sonradan eklemeli bir değişikliktir (§1.2). (d) Üye listesi ucu M2'deki gibi kalır:
+  üye olmayan herkese 404, konuşmanın türüne bakmadan.
 - **Düzeltme olarak kabul edilenler** (karar gerektirmez, metne işlenir): düzenleme ve reaksiyonda kodlanmış olayın çerçeve sınırına
   sığma denetimi; ack'ten kurulan durumun yalnız saklanan `rev` kesin küçükse uygulanması; kayıp denetimi yanıtında `lastRev` ve
   istemcinin yalnız yetiştiğinde karşılaştırması; görünürlük sınırının altındaki kökün thread sayfasında yokmuş gibi yanıtlanması;
