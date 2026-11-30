@@ -647,6 +647,7 @@ internal static class ChaosCommand
         // The generator's own checks (lead decision 2), from both client processes' reports.
         var generatorChecks = new List<(string Role, GeneratorReport Report)>();
         var stops = new List<GeneratorStops>();
+        long uncoveredExplained = 0;
         foreach ((string role, string report) in processes)
         {
             if (GeneratorReport.Read(report) is not { } r)
@@ -686,6 +687,30 @@ internal static class ChaosCommand
             {
                 failures.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {r.UnknownPath} deliveries on an unknown path"));
             }
+
+            // Lead decision 2 of the third block of 2026-11-30: an initial /sync the server answered with an error is the
+            // product's failure, a count without a size (decision 4 of the second block); a client never welcomed for a
+            // reason of its own makes the run invalid. An initial /sync without any answer cannot be told apart (the
+            // client's transport or the server) and is invalid too (the tool's choice). Each leaves the client out of the
+            // loss audit, whose coverage is reported below.
+            long answered = r.InitialSyncErrors.Where(static e => e.Key > 0).Sum(static e => e.Value);
+            if (answered > 0)
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {answered} initial /sync answered with an error by the server ({string.Join(", ", r.InitialSyncErrors.Where(static e => e.Key > 0).Select(static e => $"{e.Key}: {e.Value}"))}); these clients are outside the loss audit"));
+            }
+
+            long unanswered = r.InitialSyncErrors.GetValueOrDefault(0);
+            if (unanswered > 0)
+            {
+                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {unanswered} initial /sync without an answer (client transport or server: cannot be told); these clients are outside the loss audit"));
+            }
+
+            if (r.Target > r.EverWelcomed)
+            {
+                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {r.Target - r.EverWelcomed} of {r.Target} clients never welcomed (connect failures {r.ConnectFailures}, Hello failures {r.HelloFailures}, auth failures {r.AuthFailures}); these clients are outside the loss audit"));
+            }
+
+            uncoveredExplained += answered + unanswered + Math.Max(0, r.Target - r.EverWelcomed);
         }
 
         JsonDocument? audit = File.Exists(Path.Combine(folder, "audit.json")) ? JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "audit.json"))) : null;
@@ -891,6 +916,16 @@ internal static class ChaosCommand
             if (audit is not null && (missing > 0 || mismatches > 0 || phantoms > 0))
             {
                 failures.Add(string.Create(CultureInfo.InvariantCulture, $"loss: {missing} missing, {mismatches} id mismatches, {phantoms} phantoms (must be 0)"));
+            }
+
+            // Lead decision 2 of the third block: the loss and 10 s lines are closed only by a run whose audit covered every
+            // client. The audit covers a client that was welcomed and read its first /sync.
+            long covered = Number("clients");
+            long ledgerClients = covered + Number("clientsNeverWelcomed");
+            bool coverageComplete = audit is not null && covered == ledgerClients && ledgerClients > 0;
+            if (audit is not null && ledgerClients - covered > uncoveredExplained)
+            {
+                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"the loss audit covered {covered} of {ledgerClients} clients and the client reports explain {uncoveredExplained} of the {ledgerClients - covered} left out"));
             }
 
             long lateOutsideKills = late;
@@ -1201,6 +1236,14 @@ internal static class ChaosCommand
                 json.WriteEndArray();
                 json.WriteEndObject();
 
+                json.WriteStartObject("lossAuditCoverage");
+                json.WriteString("rule", "lead decision 2 of the third block of 2026-11-30: the loss and 10 s lines are met only by a run whose audit covered every client (welcomed and first /sync read)");
+                json.WriteNumber("clientsCovered", covered);
+                json.WriteNumber("clientsInLedgers", ledgerClients);
+                json.WriteBoolean("complete", coverageComplete);
+                json.WriteBoolean("lossLineMet", coverageComplete && missing == 0 && mismatches == 0 && phantoms == 0);
+                json.WriteBoolean("deadlineLineMet", coverageComplete && late == 0);
+                json.WriteEndObject();
                 if (auditRoot is { } root)
                 {
                     json.WritePropertyName("loss");
@@ -1286,6 +1329,22 @@ internal static class ChaosCommand
 
         public double CpuPercent { get; init; }
 
+        /// <summary>Clients the process was to run, and how many were ever welcomed (<c>connections</c>).</summary>
+        public long Target { get; init; }
+
+        public long EverWelcomed { get; init; }
+
+        public long ConnectFailures { get; init; }
+
+        public long HelloFailures { get; init; }
+
+        public long AuthFailures { get; init; }
+
+        /// <summary>Failed initial <c>/sync</c>s by HTTP status (0: no answer), from the <c>initialSync:&lt;status&gt;</c> error counts.</summary>
+        public Dictionary<int, long> InitialSyncErrors { get; init; } = [];
+
+        private const string InitialSyncPrefix = "initialSync:";
+
         public static GeneratorReport? Read(string path)
         {
             if (!File.Exists(path))
@@ -1307,6 +1366,7 @@ internal static class ChaosCommand
             }
 
             JsonElement lag = root.GetProperty("generator").GetProperty("schedulerLagMs");
+            JsonElement connections = root.GetProperty("connections");
             static double Number(JsonElement e, string name) => e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
             return new GeneratorReport(
                 errors.GetProperty("wsRateLimited").GetInt64(),
@@ -1318,6 +1378,14 @@ internal static class ChaosCommand
                 LagMaxMs = Number(lag, "max"),
                 LagP99Ms = Number(lag, "p99"),
                 CpuPercent = Number(root.GetProperty("generator"), "cpuPercentOfAllotted"),
+                Target = (long)Number(connections, "target"),
+                EverWelcomed = (long)Number(connections, "everWelcomed"),
+                ConnectFailures = (long)Number(connections, "connectFailures"),
+                HelloFailures = (long)Number(connections, "helloFailures"),
+                AuthFailures = (long)Number(connections, "authFailures"),
+                InitialSyncErrors = errors.EnumerateObject()
+                    .Where(static e => e.Name.StartsWith(InitialSyncPrefix, StringComparison.Ordinal))
+                    .ToDictionary(static e => int.Parse(e.Name.AsSpan(InitialSyncPrefix.Length), CultureInfo.InvariantCulture), static e => e.Value.GetInt64()),
             };
         }
     }

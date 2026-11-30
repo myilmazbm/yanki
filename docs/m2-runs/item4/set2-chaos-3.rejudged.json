@@ -1,0 +1,85 @@
+{
+  "tool": "yanki-cluster chaos-verdict",
+  "format": "yanki-e2e-chaos-rejudged/1",
+  "note": "the second set's chaos-3 judged again from its recorded run folder under lead decision 2 of the third block of 2026-11-30 (docs/m2-plan.md section 4; docs/load-tools.md, chaos verdict, \"Ilk /sync ve denetimin kapsami\"): an initial /sync answered with an error by the server fails the run, a client never welcomed for a reason of its own makes it invalid, and the loss and 10 s lines are met only by a run whose audit covered every client. Extract of the full report: verdict, reasons, audit coverage, the generator's connection and error counts; the recorded report is set2-chaos-3.json",
+  "runId": "chaos20261130080604",
+  "seed": 1937819321,
+  "generatedUtc": "2026-11-30T09:17:32.4206529Z",
+  "verdict": "failed",
+  "invalidReasons": [],
+  "failures": [
+    "generator: 97 initial /sync answered with an error by the server (503: 97); these clients are outside the loss audit"
+  ],
+  "lossAuditCoverage": {
+    "rule": "lead decision 2 of the third block of 2026-11-30: the loss and 10 s lines are met only by a run whose audit covered every client (welcomed and first /sync read)",
+    "clientsCovered": 14933,
+    "clientsInLedgers": 15030,
+    "complete": false,
+    "lossLineMet": false,
+    "deadlineLineMet": false
+  },
+  "generatorConnections": {
+    "target": 15000,
+    "everWelcomed": 15000,
+    "synced": 14903,
+    "connectFailures": 0,
+    "helloFailures": 0,
+    "authFailures": 0
+  },
+  "generatorErrors": {
+    "wsRateLimited": 0,
+    "httpRateLimited": 0,
+    "initialSync:503": 97
+  },
+  "otherRunsOfTheSet": [
+    {
+      "run": "set2-rehearsal",
+      "runId": "chaos20261130070209",
+      "verdict": "failed",
+      "invalidReasons": [],
+      "failures": [
+        "outside the kill intervals (in rehome intervals: clients not moved): gap fill share 0.0123 % > 0.01 %"
+      ],
+      "lossAuditCoverage": {
+        "clientsCovered": 15030,
+        "clientsInLedgers": 15030,
+        "complete": true,
+        "lossLineMet": true,
+        "deadlineLineMet": true
+      },
+      "initialSyncErrors": {}
+    },
+    {
+      "run": "set2-chaos-1",
+      "runId": "chaos20261130071649",
+      "verdict": "passed",
+      "invalidReasons": [],
+      "failures": [],
+      "lossAuditCoverage": {
+        "clientsCovered": 15030,
+        "clientsInLedgers": 15030,
+        "complete": true,
+        "lossLineMet": true,
+        "deadlineLineMet": true
+      },
+      "initialSyncErrors": {}
+    },
+    {
+      "run": "set2-chaos-2",
+      "runId": "chaos20261130074120",
+      "verdict": "failed",
+      "invalidReasons": [],
+      "failures": [
+        "outside the kill intervals (in rehome intervals: clients not moved): gap fill share 0.0109 % > 0.01 %"
+      ],
+      "lossAuditCoverage": {
+        "clientsCovered": 15030,
+        "clientsInLedgers": 15030,
+        "complete": true,
+        "lossLineMet": true,
+        "deadlineLineMet": true
+      },
+      "initialSyncErrors": {}
+    }
+  ]
+}

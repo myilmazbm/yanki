@@ -23,6 +23,12 @@ sayılar `docs/m2-measurements.md`'ye yazılır. Tanımlar burada bir kez yazıl
 - **Geçerlilik.** Bir koşu yalnız şunların hepsi sağlanırsa geçerlidir; değilse sayı kaydedilmez, "geçersiz" ve nedeni yazılır:
   üreteç doymamış (aşağıda; kaosta yerine üretecin duruşu, "§1.3 madde 4"), port tükenmesi hatası 0, ulaşılan hız hedefin ±%1'i
   içinde, kararlı durum maddenin süresinden kısa değil (yukarıda).
+- **Geçerlilik ile başarısızlık nasıl ayrılır** (lider kararı 1, `docs/m2-plan.md` §4, "İkinci adımın sonucu ve lider kararları
+  (üçüncü blok)"). Önce ölçümün kendi koşulları yargılanır: ulaşılan hız, üretecin doygunluğu ya da duruşu, port tükenmesi, aracın
+  kusuru. Biri tutmuyorsa koşu **geçersizdir**. Tutuyorsa koşu geçerlidir, ve ürünün davranışına ait bir koşulun aşılması (canlı yol
+  dışı pay, kuyruk taşması, `ResyncRequired`, `RATE_LIMITED`, sunucunun hata yanıtıyla biten bir istek) koşuyu **başarısız** yapar,
+  geçersiz değil. §1.3 madde 3'ün "koşu ancak şunlarla geçerlidir" listesi böyle okunur: ürünün neden olduğu bir aşımı geçersiz sayıp
+  koşuyu tekrarlamak kusuru tekrar sayısıyla gizlerdi. Araçlar bu ayrımla yargılar.
 - **Üreteç doygunluğu.** Zamanlayıcı gecikmesi = gerçek gönderim anı − `t_intended`. p99'u 5 ms'yi aşarsa ya da üreteç süreci
   işlemcisinin ortalaması kendisine ayrılan çekirdeklerin %80'ini aşarsa üreteç doymuştur. Bu kural madde 3 ve 5'indir (orada
   yargılanan sayılar milisaniyedir); madde 4'te doygunluk raporlanır, yargılanmaz, yargılanan üretecin duruşudur (lider kararı 2,
@@ -615,6 +621,14 @@ chaos-verdict --run <klasör>` koşuyu klasördeki dosyalardan yeniden değerlen
   küçükse başarısızlık, değilse geçersizliktir; aynı istemcilerin eksik `Welcome`, `ReplayComplete` ya da `/sync`'i varsa
   başarısızlıktır. Aralık başına en büyük gecikme `generatorStops.processes.<süreç>.intervals`'tadır; `source` dilim başına olay
   dosyasından mı, raporun kararlı durum en büyüğünden mi okunduğunu söyler.
+- **İlk `/sync` ve denetimin kapsamı** (lider kararı 2, üçüncü blok). Sunucunun hata yanıtıyla (HTTP durum kodu) biten bir ilk
+  `/sync` ürünün başarısızlığıdır: büyüklüğü olmayan bir sayım gibi gecikme ne olursa olsun koşuyu bırakır (raporun `failures`'ı,
+  durum koduyla). Hiç karşılanmayan istemci (`connections.target` − `everWelcomed`, istemcinin kendi nedeni: bağlanma, port)
+  koşuyu **geçersiz** yapar. Hiç yanıt almayan ilk `/sync` (durum 0: istemcinin taşıması mı sunucu mu, ayrılamaz) aracın seçimiyle
+  geçersizdir. Kayıt defteri bir istemciyi ancak karşılanmış ve ilk `/sync`'ini okumuşsa denetime alır; rapor denetimin kaç
+  istemciyi kapsadığını yazar (`lossAuditCoverage`: `clientsCovered` / `clientsInLedgers`, `complete`) ve kayıp ile 10 sn satırları
+  yalnız denetimi bütün istemcileri kapsayan koşuda "sağlandı" olabilir (`lossLineMet`, `deadlineLineMet`). Denetimin dışında kalıp
+  istemci raporlarının açıklamadığı istemci varsa koşu geçersizdir.
 - **Kayıp**: denetimin eksik, kimlik uyuşmazlığı ve hayalet sayıları 0 (öldürme ve yuvaya dönüş aralıklarında da). Tel çiftleri
   (`serverDuplicates`, her yol) öldürme ve yuvaya dönüş başına sayılır ve raporlanır (`inInterval.wireDuplicates`), ölçüt değildir;
   aralıkların dışında 0 olmalıdır (`outsideIntervals.wireDuplicates`).
