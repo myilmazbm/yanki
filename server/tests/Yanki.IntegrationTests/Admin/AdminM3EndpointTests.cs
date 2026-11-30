@@ -184,14 +184,20 @@ public sealed class AdminM3EndpointTests(AdminM3Host host) : IClassFixture<Admin
         Assert.Contains((adminId, Guid.Parse(Id), message), host.Chat.Removals);
     }
 
-    [Fact]
-    public async Task A_route_whose_implementation_is_not_registered_answers_501()
+    /// <summary>
+    /// <c>/teams</c>: the interface is not registered. The message removal: the real M2 <c>ChatCommands</c> is registered
+    /// but still has the interface's default body for <c>RemoveAsOrgAdminAsync</c> (until m3-chat).
+    /// </summary>
+    [Theory]
+    [InlineData("GET", "/api/v1/admin/teams")]
+    [InlineData("DELETE", $"/api/v1/admin/conversations/{Id}/messages/{Id}")]
+    public async Task A_route_whose_implementation_is_missing_or_incomplete_answers_501(string method, string path)
     {
         using WebApplicationFactory<Yanki.Server.Program> bare = host.Bare();
         using HttpClient admin = bare.CreateClient();
         admin.DefaultRequestHeaders.Add(AdminHostFixture.SessionHeader, $"{AdminM3Host.AnyAdmin:D};1");
 
-        ChatHttpAnswer answer = await ChatHttpAnswer.SendAsync(admin, "GET", "/api/v1/admin/teams");
+        ChatHttpAnswer answer = await ChatHttpAnswer.SendAsync(admin, method, path);
 
         Assert.Equal(501, answer.Status);
     }
@@ -259,7 +265,7 @@ public sealed class AdminM3Host : IDisposable
         return Client(id, sessionSaysOrgAdmin: true);
     }
 
-    /// <summary>The same host without any implementation of the admin data interfaces.</summary>
+    /// <summary>The same host without the admin data interfaces and with the real <c>IChatCommands</c>.</summary>
     public WebApplicationFactory<Yanki.Server.Program> Bare() =>
         _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {

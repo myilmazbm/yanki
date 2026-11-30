@@ -135,8 +135,10 @@ SQL'e kendileri gitmez.
   grubun süzgecinde `403` alır. Testler: `AdminM3EndpointTests` (SQL'siz, on beş uç: `401`, iki çeşit yetkisiz kullanıcıya `403`
   ve hiçbir arayüzün çağrılmadığı, yöneticiye `200`) ve SQL'li `AdminAuthorizationTests` (bütün admin uçları).
 - Yetkiden sonraki sıra her uçta aynıdır: sorgu ve gövde biçimi → `400`; yoldaki kimlik → `404` (bozuk kimlik, olmayan hedef ve
-  bilinmeyen kullanıcı tek yanıttır); arayüzün uygulaması bu derlemede kayıtlı değilse `501 not_implemented` (geçiş dönemi için:
-  dalga 1 birleşince her arayüz kayıtlıdır); okuma ya da yazma; geçici arka uç hatası → `503` (hız sınırlı Warning satırı).
+  bilinmeyen kullanıcı tek yanıttır); arayüzün uygulaması bu derlemede kayıtlı değilse ya da kayıtlı olup çağrılan üyeyi henüz
+  yazmamışsa (arayüzün varsayılan gövdesi `NotSupportedException` atar; örneğin M2'nin `ChatCommands`'ı `m3-chat`'e kadar
+  `RemoveAsOrgAdminAsync`'i yazmaz) `501 not_implemented` ve bir Warning satırı (3903, yalnız yol şablonu) (geçiş dönemi için:
+  dalga 1 birleşince her üye yazılmıştır); okuma ya da yazma; geçici arka uç hatası → `503` (hız sınırlı Warning satırı).
 - Hata gövdesi M1'deki gibi RFC 9457 `application/problem+json`'dır. `detail` yalnız sabit İngilizce metindir (hangi parametrenin
   yanlış olduğu); hiçbir zaman bir kimlik, ad ya da depodan okunan bir değer taşımaz.
 - Özellik düzeyi (P19 (b)) yalnız düğümün duyurduğunu kapılar; bu uçlar hiçbir isteği özellik düzeyi yüzünden reddetmez.

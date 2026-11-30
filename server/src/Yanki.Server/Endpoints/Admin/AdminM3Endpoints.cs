@@ -25,7 +25,8 @@ namespace Yanki.Server.Endpoints.Admin;
 /// does. Ownership: routes, signatures, result unions and metadata frozen by m3-contracts-seams; the bodies,
 /// <see cref="AdminM3EndpointServices"/> and docs/admin-api.md are m3-admin-api's. Problems keep the admin API's body
 /// (RFC 9457, docs/admin-api.md). Order in every body: query and body format (400), then path ids (404), then the
-/// implementation (501 when it is not registered), then the read or write (503 on a transient failure). K11 (a): no
+/// implementation (501 when it is not registered, or registered without this member yet: the interface's default body
+/// throws NotSupportedException), then the read or write (503 on a transient failure). K11 (a): no
 /// answer carries message content, a channel's member list or a private channel's topic.
 /// </summary>
 public static class AdminM3Endpoints
@@ -187,6 +188,10 @@ public static class AdminM3Endpoints
         {
             return services.Unavailable("GET /api/v1/admin/search/status", ex);
         }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/search/status");
+        }
     }
 
     /// <summary>Query: <c>name</c> (repeatable, at least one), <c>from</c>, <c>to</c> (RFC 3339), <c>limit</c>.</summary>
@@ -229,6 +234,10 @@ public static class AdminM3Endpoints
         {
             return services.Unavailable("GET /api/v1/admin/metrics", ex);
         }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/metrics");
+        }
     }
 
     /// <summary>Query: <c>from</c>, <c>to</c>.</summary>
@@ -256,6 +265,10 @@ public static class AdminM3Endpoints
         catch (DataUnavailableException ex)
         {
             return services.Unavailable("GET /api/v1/admin/metrics/names", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/metrics/names");
         }
     }
 
@@ -307,6 +320,10 @@ public static class AdminM3Endpoints
         {
             return services.Unavailable("GET /api/v1/admin/client-errors", ex);
         }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/client-errors");
+        }
     }
 
     /// <summary>Query: <c>day</c> (<c>YYYY-MM-DD</c>, UTC).</summary>
@@ -342,6 +359,10 @@ public static class AdminM3Endpoints
         catch (DataUnavailableException ex)
         {
             return services.Unavailable("GET /api/v1/admin/loss-audit", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/loss-audit");
         }
     }
 
@@ -390,6 +411,10 @@ public static class AdminM3Endpoints
         {
             return services.Unavailable("GET /api/v1/admin/audit-log", ex);
         }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/audit-log");
+        }
     }
 
     /// <summary>Query: <c>state</c>, <c>limit</c>, <c>cursor</c>.</summary>
@@ -437,6 +462,10 @@ public static class AdminM3Endpoints
         {
             return services.Unavailable("GET /api/v1/admin/jobs", ex);
         }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/jobs");
+        }
     }
 
     /// <summary>Query: <c>limit</c>, <c>cursor</c>.</summary>
@@ -472,6 +501,10 @@ public static class AdminM3Endpoints
         catch (DataUnavailableException ex)
         {
             return services.Unavailable("GET /api/v1/admin/teams", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/teams");
         }
     }
 
@@ -518,6 +551,10 @@ public static class AdminM3Endpoints
         catch (DataUnavailableException ex)
         {
             return services.Unavailable("GET /api/v1/admin/teams/{teamId}/channels", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/teams/{teamId}/channels");
         }
     }
 
@@ -567,6 +604,10 @@ public static class AdminM3Endpoints
         {
             return services.Unavailable("PUT /api/v1/admin/channels/{id}/archived", ex);
         }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("PUT /api/v1/admin/channels/{id}/archived");
+        }
     }
 
     /// <summary>Removes a channel member.</summary>
@@ -597,6 +638,10 @@ public static class AdminM3Endpoints
         catch (DataUnavailableException ex)
         {
             return services.Unavailable("DELETE /api/v1/admin/channels/{id}/members/{userId}", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("DELETE /api/v1/admin/channels/{id}/members/{userId}");
         }
     }
 
@@ -629,6 +674,10 @@ public static class AdminM3Endpoints
         catch (DataUnavailableException ex)
         {
             return services.Unavailable("DELETE /api/v1/admin/teams/{teamId}/members/{userId}", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("DELETE /api/v1/admin/teams/{teamId}/members/{userId}");
         }
     }
 
@@ -673,6 +722,10 @@ public static class AdminM3Endpoints
         catch (DataUnavailableException ex)
         {
             return services.Unavailable("PUT /api/v1/admin/teams/{teamId}/owner", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("PUT /api/v1/admin/teams/{teamId}/owner");
         }
     }
 
@@ -721,6 +774,10 @@ public static class AdminM3Endpoints
         {
             return services.Unavailable("DELETE /api/v1/admin/conversations/{id}/messages/{messageId}", ex);
         }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("DELETE /api/v1/admin/conversations/{id}/messages/{messageId}");
+        }
     }
 
     /// <summary>Documents 401 and 403 (every admin endpoint), 503 and <paramref name="statusCodes"/> as problem responses.</summary>
@@ -744,8 +801,9 @@ public static class AdminM3Endpoints
 /// <summary>
 /// Everything the M3 admin bodies depend on (one parameter, so a new dependency never changes a frozen signature).
 /// Singleton. The data interfaces are written by other packages (m3-ops, m3-search-node, m3-teams, m3-chat) and are
-/// optional here: a route whose implementation is not registered answers <c>501 not_implemented</c> (after its own
-/// 400 checks), so a host without them starts and the gap is visible, never a 500 at resolution.
+/// optional here: a route whose implementation is not registered, or is registered but still has the interface's
+/// default body for the member the route calls, answers <c>501 not_implemented</c> (after its own 400 checks), so a
+/// host without them starts and the gap is visible, never a 500.
 /// </summary>
 public sealed class AdminM3EndpointServices(
     TimeProvider time,
@@ -792,6 +850,17 @@ public sealed class AdminM3EndpointServices(
     }
 
     /// <summary>
+    /// Answers a registered implementation that does not have this member yet (the interface's default body throws
+    /// <see cref="NotSupportedException"/> until its package lands): logs the route template and returns <c>501</c>, the
+    /// same answer as an unregistered interface, so the gap is visible and never a 500.
+    /// </summary>
+    internal ProblemHttpResult NotImplemented(string site)
+    {
+        Logger.RouteNotImplemented(site);
+        return AdminM3Http.NotImplemented();
+    }
+
+    /// <summary>
     /// Maps a moderation outcome onto the answer: changed or nothing to change → <c>200 {}</c>; no such target or an
     /// unknown user → <c>404</c> (one body); refused by the store's rule → <c>403</c>. The audit row is the store's,
     /// written in the write's own transaction (docs/data-model.md, <c>audit_logs</c>); nothing changed, no row.
@@ -833,6 +902,10 @@ internal static partial class AdminM3Log
     [LoggerMessage(EventId = YankiLogEventIds.AdminFirst + 1, Level = LogLevel.Warning,
         Message = "Admin node list: the registry failed ({ExceptionType}), answered 503.")]
     public static partial void NodeListFailed(this ILogger logger, string exceptionType);
+
+    [LoggerMessage(EventId = YankiLogEventIds.AdminFirst + 3, Level = LogLevel.Warning,
+        Message = "Admin route {Site}: its implementation does not have this member yet, answered 501.")]
+    public static partial void RouteNotImplemented(this ILogger logger, string site);
 }
 
 /// <summary>Services of the M3 admin endpoints; called once from <c>Modules.AddModules</c>.</summary>
