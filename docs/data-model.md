@@ -340,7 +340,7 @@ binary(16)` (yeni mesaj beslemesinin uyguladığı son mesaj kimliği), `change_
 `rebuild_document_count`, `updated_at` (SQL Server'ın saati). `CHECK (document_count >= 0)`.
 
 **`loss_audits`** (M3, T12) — Pilotun kayıp kanıtının kapsaması: sunucunun o gün gördüğü her (UTC gün, oturum) için bir
-satır ve istemcinin bildirdikleri. Çıkış kriteri 8: bir günün her satırı en az bir tamamlanmış denetim ve 0 uyuşmazlık taşır;
+satır ve istemcinin bildirdikleri (satırı kimin ne zaman eklediği ve günün tanımı aşağıda açık nokta olarak durur). Çıkış kriteri 8: bir günün her satırı en az bir tamamlanmış denetim ve 0 uyuşmazlık taşır;
 uyuşmazlığın kendisi istemci hata raporu olarak `client_errors`'a gelir. İstemci oturumdur (web istemcisinin `devices`
 satırı yoktur).
 - PK `(day date, session_id)` kümelenmiş: günlük sonuç ve saklama silmesi kümelenmiş aralıktır. `user_id`, `platform`
@@ -348,6 +348,13 @@ satırı yoktur).
   `last_completed_at`, `conversations_checked`, `mismatches`, `failed_operations` (istemcinin kalıcı hatada tuttuğu işlemler).
 - `IX (user_id, day) INCLUDE (requests)`: kullanıcı başına günlük istek bütçesi, kullanıcının o günkü satırlarının toplamıdır.
 - `CHECK` sayaçların negatif olmamasını ister. Saklama `client_errors` gibi gün aralığıyla süpürülür.
+- **Açık (lider kararı bekliyor): paydanın tanımı.** Çıkış kriteri 8'in sayabilmesi için satır, istemcinin özet isteyip
+  istemediğinden bağımsız eklenmelidir; yoksa hiç denetim istemeyen istemcinin satırı olmaz ve kapsama yanlışlıkla tam görünür.
+  Karar verilmemiş üç nokta: (1) satırı hangi yol ve ne zaman ekler (öneri: o günün ilk kimliği doğrulanmış teması, WS
+  bağlantısı ya da `/sync`, oturum-gün başına en çok bir ekleme; bağlantı yoluna dokunuyorsa ölçülerek); (2) raporun sayım birimi
+  (oturum mu, kullanıcı + platform mu; aynı gün iki kez giren kullanıcının kısa oturumu denetim yapmadan bitebilir, birden çok
+  güne yayılan oturum her gün yeni satır alır); (3) pilotun günü (UTC mi, yerel saat mi). Şema her üç seçimi de taşır;
+  satırı yazan paket bu karar verilmeden yazma yolunu seçmez.
 
 **`metrics_1m`** — PK `(bucket, node_id, name)` kümelenmiş. Zaman ilk kolondur, böylece hem panonun
 aralık sorgusu hem saklama silmesi kümelenmiş aralık taramasıdır. `IX (name, bucket)`. M3 (T11) burada şema değiştirmez:
@@ -821,7 +828,9 @@ işlemi olmadan yeniden yazılamaz. Bu yüzden:
    İhtiyaç bunu gerektirirse büyük tablo göçüdür: ayrı karar, `LargeTableMigrations` girdisi ve bakım penceresi.
 5. Göç sahada düğümler durmuşken `yanki migrate` ile uygulanır (P1); karışık sürümlü küme v1'den önce desteklenmez.
 6. Yeni tabloların sütunları anlamlarına göre boş bırakılamaz olabilir (yeniden yazılacak satır yoktur), ama varsayılan
-   kısıtı da taşımazlar: değeri her zaman yazan kod verir.
+   kısıtı da taşımazlar: değeri her zaman yazan kod verir. **Lider onayı bekliyor**: bu, T16'nın gerekçesine dayanan bir
+   okumadır; `docs/m3-plan.md` T16'nın metni "herhangi bir tabloya" der. Onaylanırsa T16 "var olan bir tabloya" diye
+   düzeltilir; onaylanmazsa yeni tabloların sütunları da boş bırakılabilir yapılır.
 7. Göçün testi bir önceki göçün verisi üzerinde ileri, geri, ileri koşar ve 2. ile 4. kuralı gerçek şema ve göçün SQL'i
    üzerinde denetler (`M3MigrationTests`).
 

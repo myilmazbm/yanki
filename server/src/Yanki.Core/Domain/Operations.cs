@@ -115,6 +115,8 @@ public sealed class SearchNode
 /// The loss audit of one client on one day (M3, T12): one row per (UTC day, session) that the server saw that day,
 /// with what the client reported. The pilot's evidence (exit criterion 8) is that every row of a day completed at
 /// least one audit with no mismatch. Mismatches themselves arrive as client error reports. Table <c>loss_audits</c>.
+/// Open (lead decision, docs/data-model.md): which path inserts the row and when (it must not depend on the client
+/// asking for a summary, or a silent client has no row), the unit the report counts and the pilot's day.
 /// </summary>
 public sealed class LossAudit
 {
