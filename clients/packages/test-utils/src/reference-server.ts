@@ -11,9 +11,10 @@ import type {
   MentionsJson,
   ServerFrameJson,
 } from '@yanki/protocol/v1';
+import { DEFAULT_CLOCK_START_MS } from './clock.js';
 import { findFixturesRoot } from './flow.js';
 import type { FlowFixture, FlowLimitKey, FlowSeedConversation, FlowSeedUserInfo } from './flow.js';
-import { testUuidV7 } from './frames.js';
+import { createIdSource } from './frames.js';
 
 /**
  * The minimal reference server of docs/protocol.md (M2 and M3, feature level 3).
@@ -24,9 +25,18 @@ import { testUuidV7 } from './frames.js';
  * literally. M3 adds threads, edits, reactions, mentions and counters, moderator delete,
  * archive, teams and channels, conversation settings, the user directory, a trivial search index
  * and the loss-audit digest. It is single-threaded and synchronous: a request's effects are
- * queued before the call returns, so a flow step can read them immediately. It is NOT the
- * stateful fake chat server of the client package and NOT a model of the real server's
- * concurrency. Hints are never coalesced (the TeamUpdated window is 0, "M3 ekleri").
+ * queued before the call returns, so a flow step can read them immediately. It is NOT a model of
+ * the real server's concurrency. Hints are never coalesced (the TeamUpdated window is 0, "M3
+ * ekleri"). It is deterministic: time comes from an injected clock (frozen by default) and every
+ * id from a seeded source, so the same calls produce the same frames, byte for byte. The fake
+ * chat server of the client package (`FakeChatServer`) puts this server behind in-process
+ * sockets and a fault injector.
+ *
+ * Not modelled (no flow or client rule observes them): the per-conversation send budget of large
+ * conversations (M2, "Sınırlar ve hız (T7)"), the connection's request queue, the per-user
+ * budgets whose values are only examples (reaction detail, directory, search, loss audit,
+ * MarkRead/Focus/PresenceSubscribe), the replay budget of Hello, TeamUpdated coalescing, and the
+ * search index's lag (the index is synchronous; `index-sync` is a no-op).
  */
 
 export interface ReferenceLimits {
@@ -60,6 +70,32 @@ export interface ReferenceLimits {
   /** M3 (P6): the per-user team and channel management bucket. */
   userManageBurst: number;
   userManagePerMinute: number;
+  /**
+   * `Yanki:Realtime:MaxFrameBytes`: an event a write would produce must fit one frame (M2 send
+   * step 2, M3 edit step 11, reaction step 8). UTF-8 bytes of the frame's JSON text.
+   */
+  maxFrameBytes: number;
+}
+
+/**
+ * Behaviour switches of the reference server that are not limits. Everything that varies between
+ * runs comes in here, so a run is reproducible: the server reads no wall clock and draws no
+ * unseeded random number.
+ */
+export interface ReferenceServerOptions {
+  /** Virtual time in epoch ms (createdAt, editedAt, deletedAt, buckets, the edit window). Default: frozen at {@link DEFAULT_CLOCK_START_MS}. */
+  now?: () => number;
+  /** Seed of the id source (message, conversation, team, user, session and frame ids). Default 1. */
+  seed?: number;
+  /**
+   * The feature level the node announces and implements (docs/protocol.md "Duyuru ve sürüm uyumu
+   * (T8)"). 3 = M3. Below 3 the server behaves as an M2 node: see {@link ReferenceServer.featureLevel}.
+   */
+  featureLevel?: number;
+  /** `Yanki:Chat:AllowDeleteOwnMessage` (default true). */
+  allowDeleteOwnMessage?: boolean;
+  /** `Yanki:Teams:CreateRestrictedToAdmins` (default false): only org admins create teams. */
+  createTeamsRestrictedToAdmins?: boolean;
 }
 
 export const DEFAULT_REFERENCE_LIMITS: Readonly<ReferenceLimits> = {
@@ -85,6 +121,7 @@ export const DEFAULT_REFERENCE_LIMITS: Readonly<ReferenceLimits> = {
   userCreatePerMinute: Number.POSITIVE_INFINITY,
   userManageBurst: 10,
   userManagePerMinute: 30,
+  maxFrameBytes: 65_536,
 };
 
 /** The feature level this server announces (docs/protocol.md "Duyuru ve sürüm uyumu (T8)"). */
@@ -433,12 +470,77 @@ export class ReferenceServer {
   private readonly buckets = new Map<string, { tokens: number; at: number }>();
   /** Users whose next request that reaches the store fails with UNAVAILABLE (test hook). */
   private readonly unavailable = new Set<string>();
+  /** Users whose next WebSocket request is answered with this error code (test hook). */
+  private readonly rejectNext = new Map<string, ErrorCodeJson | number>();
+  /** Org admins (`Yanki:Teams:CreateRestrictedToAdmins`). */
+  private readonly orgAdmins = new Set<string>();
   private nextConnectionId = 1;
   private joinCounter = 0;
   private draining = false;
+  /** The clock every timestamp and bucket reads (never the wall clock). */
+  readonly now: () => number;
+  /** The id source of everything this server mints. */
+  readonly newId: () => string;
+  /**
+   * The feature level this node announces and implements. 3 is M3. Below 3 the node is an M2 node
+   * (docs/protocol.md "Duyuru ve sürüm uyumu (T8)", "M3 sunucusu, M2 istemcisi" read backwards):
+   * Welcome carries no feature level and no M3 limit; EditMessage, AddReaction and RemoveReaction
+   * are unknown bodies (`INVALID_FRAME`, the connection stays open); a SendMessage's `parentId` and
+   * `mentions` are ignored (a root without mentions is written); deletion follows the M2 rule
+   * (sender only, no archive step); the M3 HTTP endpoints do not exist (404); no M3 field is
+   * written on a message, a sync row or a page, and no M3 hint is sent. The store keeps its M3
+   * state, so raising the level again shows it again. Change it with {@link setFeatureLevel}; a
+   * real node changes its level only by restarting, so callers drop the connections too.
+   */
+  featureLevel: number;
+  private readonly allowDeleteOwnMessage: boolean;
+  private readonly createTeamsRestrictedToAdmins: boolean;
 
-  constructor(limits: Partial<ReferenceLimits> = {}) {
+  constructor(limits: Partial<ReferenceLimits> = {}, options: ReferenceServerOptions = {}) {
     this.limits = { ...DEFAULT_REFERENCE_LIMITS, ...limits };
+    this.now = options.now ?? ((): number => DEFAULT_CLOCK_START_MS);
+    this.newId = createIdSource(options.seed ?? 1, this.now);
+    this.featureLevel = options.featureLevel ?? REFERENCE_FEATURE_LEVEL;
+    this.allowDeleteOwnMessage = options.allowDeleteOwnMessage ?? true;
+    this.createTeamsRestrictedToAdmins = options.createTeamsRestrictedToAdmins ?? false;
+  }
+
+  /** The node speaks M3 (feature level ≥ 3). The one switch every M3 behaviour checks. */
+  private get m3(): boolean {
+    return this.featureLevel >= REFERENCE_FEATURE_LEVEL;
+  }
+
+  /** Change the announced and implemented feature level (an upgrade or a rollback). */
+  setFeatureLevel(level: number): void {
+    if (!Number.isInteger(level) || level < 0) throw new Error('feature level must be >= 0');
+    this.featureLevel = level;
+  }
+
+  /**
+   * Test oracle: `userId`'s emojis on a message, in summary order (`[]` when none or when the
+   * message is unknown). No membership or visibility check: callers ask about what they listed.
+   */
+  ownReactions(userId: string, messageId: string): string[] {
+    for (const conversation of this.conversations.values()) {
+      const message = conversation.messages.find((m) => m.id === messageId);
+      if (message !== undefined) return this.ownEmojis(message, userId);
+    }
+    return [];
+  }
+
+  /** Make `userId` an org admin (it may create teams when creation is restricted). */
+  setOrgAdmin(userId: string, admin = true): void {
+    if (admin) this.orgAdmins.add(userId);
+    else this.orgAdmins.delete(userId);
+  }
+
+  /**
+   * The next WebSocket request of `userId` (one with a rid) is answered with `Error{code, rid}`
+   * without touching state. `code` may be a number no `ErrorCode` names: that is how an unknown
+   * error code (P1, "Bilinmeyen `ErrorCode`") reaches a client.
+   */
+  rejectNextRequest(userId: string, code: ErrorCodeJson | number): void {
+    this.rejectNext.set(userId, code);
   }
 
   /** Build a server configured with a flow's `limits`. */
@@ -455,7 +557,7 @@ export class ReferenceServer {
   // ---------------------------------------------------------------------------------------
 
   addUser(name: string, info?: FlowSeedUserInfo): string {
-    const id = testUuidV7();
+    const id = this.newId();
     const user: RefUser = {
       id,
       name,
@@ -470,7 +572,7 @@ export class ReferenceServer {
 
   /** A fresh session token for `userId` (each actor gets its own session). */
   issueToken(userId: string): string {
-    const token = `ref-${testUuidV7()}`;
+    const token = `ref-${this.newId()}`;
     this.sessions.set(token, { userId, revoked: false, pauseNextReplay: 'none' });
     return token;
   }
@@ -513,7 +615,7 @@ export class ReferenceServer {
     };
     for (const seedTeam of fixture.seed.teams) {
       const team: RefTeam = {
-        id: testUuidV7(),
+        id: this.newId(),
         name: seedTeam.name,
         members: new Map(),
         generalId: '',
@@ -581,11 +683,11 @@ export class ReferenceServer {
           options.parentId = root.id;
         }
         if (batch.ageSeconds !== undefined)
-          options.createdAt = Date.now() - batch.ageSeconds * 1000;
+          options.createdAt = this.now() - batch.ageSeconds * 1000;
         const message = this.appendMessage(
           conversation,
           userId(batch.sender),
-          testUuidV7(),
+          this.newId(),
           `seed ${seq.toString()}`,
           '',
           options,
@@ -619,7 +721,7 @@ export class ReferenceServer {
 
   private createConversation(type: ConversationType, title?: string): RefConversation {
     const conversation: RefConversation = {
-      id: testUuidV7(),
+      id: this.newId(),
       type,
       lastSeq: 0,
       lastRev: 0,
@@ -670,9 +772,9 @@ export class ReferenceServer {
     options: AppendOptions = {},
   ): RefMessage {
     conversation.lastSeq += 1;
-    const now = options.createdAt ?? Date.now();
+    const now = options.createdAt ?? this.now();
     const message: RefMessage = {
-      id: testUuidV7(),
+      id: this.newId(),
       conversationId: conversation.id,
       seq: conversation.lastSeq,
       rev: 0,
@@ -731,7 +833,7 @@ export class ReferenceServer {
     message.reactions = [];
     message.reactors = new Map();
     delete message.editedAt;
-    message.deletedAt = Date.now();
+    message.deletedAt = this.now();
     if (byModerator) message.deletedByModerator = true;
   }
 
@@ -744,7 +846,7 @@ export class ReferenceServer {
     this.nextRev(conversation, message);
     message.body = body;
     message.mentions = mentions;
-    message.editedAt = Date.now();
+    message.editedAt = this.now();
   }
 
   /** Add or remove one reaction and update the bounded summary ("Reaksiyon (T3)", Özet). */
@@ -756,29 +858,86 @@ export class ReferenceServer {
     add: boolean,
   ): void {
     this.nextRev(conversation, message);
+    message.reactions = this.reactionSummary(message, userId, emoji, add);
     const reactors = message.reactors.get(emoji) ?? [];
     if (add) {
-      let group = message.reactions.find((g) => g.emoji === emoji);
-      if (group === undefined) {
-        group = { emoji, count: 0, userIds: [] };
-        message.reactions.push(group);
-      }
-      const listed = message.reactions.reduce((n, g) => n + g.userIds.length, 0);
-      group.count += 1;
-      if (group.userIds.length < SUMMARY_IDS_PER_ENTRY && listed < SUMMARY_IDS_TOTAL)
-        group.userIds.push(userId);
       message.reactors.set(emoji, [...reactors, userId]);
     } else {
-      const group = message.reactions.find((g) => g.emoji === emoji);
-      if (group !== undefined) {
-        group.count -= 1;
-        group.userIds = group.userIds.filter((id) => id !== userId);
-        if (group.count <= 0) message.reactions = message.reactions.filter((g) => g !== group);
-      }
       const rest = reactors.filter((id) => id !== userId);
       if (rest.length === 0) message.reactors.delete(emoji);
       else message.reactors.set(emoji, rest);
     }
+  }
+
+  /**
+   * The summary after one change, computed from the summary and the change alone (T3): a new emoji
+   * goes last; an id is listed while its entry has fewer than 5 and the summary fewer than 20; a
+   * removed id leaves its place empty; an entry at count 0 leaves.
+   */
+  private reactionSummary(
+    message: RefMessage,
+    userId: string,
+    emoji: string,
+    add: boolean,
+  ): RefReactionGroup[] {
+    const groups = message.reactions.map((g) => ({ ...g, userIds: [...g.userIds] }));
+    if (add) {
+      let group = groups.find((g) => g.emoji === emoji);
+      if (group === undefined) {
+        group = { emoji, count: 0, userIds: [] };
+        groups.push(group);
+      }
+      const listed = groups.reduce((n, g) => n + g.userIds.length, 0);
+      group.count += 1;
+      if (group.userIds.length < SUMMARY_IDS_PER_ENTRY && listed < SUMMARY_IDS_TOTAL)
+        group.userIds.push(userId);
+      return groups;
+    }
+    const group = groups.find((g) => g.emoji === emoji);
+    if (group === undefined) return groups;
+    group.count -= 1;
+    group.userIds = group.userIds.filter((id) => id !== userId);
+    return group.count <= 0 ? groups.filter((g) => g !== group) : groups;
+  }
+
+  /** A message as a send would store it, for the size check before anything is allocated. */
+  private draftMessage(
+    senderId: string,
+    conversationId: string,
+    clientMsgId: string,
+    body: string,
+    metadata: string,
+    mentions: { userIds: string[]; everyone: boolean },
+  ): RefMessage {
+    return {
+      id: NIL,
+      conversationId,
+      seq: Number.MAX_SAFE_INTEGER,
+      rev: 0,
+      senderId,
+      clientMsgId,
+      body,
+      metadata,
+      createdAt: this.now(),
+      mentions,
+      reactions: [],
+      reactors: new Map(),
+      deletedByModerator: false,
+      replyCount: 0,
+      lastReplySeq: 0,
+    };
+  }
+
+  /**
+   * Whether the event of `message` fits one frame (`maxFrameBytes`), measured the largest way it
+   * is ever sent: read from the store (thread summary included) on the rebroadcast path.
+   */
+  private fitsFrame(kind: 'messageAppended' | 'messageChanged', message: RefMessage): boolean {
+    const text = JSON.stringify({
+      id: NIL,
+      [kind]: { message: this.messageJson(message, true), path: 'DELIVERY_PATH_REBROADCAST' },
+    });
+    return new TextEncoder().encode(text).length <= this.limits.maxFrameBytes;
   }
 
   /** The caller's emojis on a message, in summary order. */
@@ -850,7 +1009,7 @@ export class ReferenceServer {
 
   /** Validate a server frame against the schema and return its canonical proto3 JSON. */
   private canonical(frame: Json): ServerFrameJson {
-    const withId = { id: testUuidV7(), ...frame };
+    const withId = { id: this.newId(), ...frame };
     const message = fromJson(ServerFrameSchema, withId as JsonValue, {
       ignoreUnknownFields: false,
     });
@@ -974,7 +1133,7 @@ export class ReferenceServer {
       return;
     }
     if (frame.ping !== undefined) {
-      this.emit(connection, { pong: { ts: frame.ping.ts ?? '0', serverTime: iso(Date.now()) } });
+      this.emit(connection, { pong: { ts: frame.ping.ts ?? '0', serverTime: iso(this.now()) } });
       return;
     }
     if (frame.bye !== undefined) {
@@ -989,12 +1148,15 @@ export class ReferenceServer {
       this.typing(connection, frame.typing.conversationId);
       return;
     }
+    // An M2 node does not know the M3 request bodies: to it they are an unknown body ("Kodlama").
+    const m3Request =
+      frame.editMessage !== undefined ||
+      frame.addReaction !== undefined ||
+      frame.removeReaction !== undefined;
     const isRequest =
       frame.sendMessage !== undefined ||
       frame.deleteMessage !== undefined ||
-      frame.editMessage !== undefined ||
-      frame.addReaction !== undefined ||
-      frame.removeReaction !== undefined ||
+      (m3Request && this.m3) ||
       frame.markRead !== undefined ||
       frame.focus !== undefined ||
       frame.presenceSubscribe !== undefined;
@@ -1004,6 +1166,12 @@ export class ReferenceServer {
     }
     if (rid === undefined || rid === '') {
       this.error(connection, 'ERROR_CODE_INVALID_FRAME', undefined, 'A request needs a rid.');
+      return;
+    }
+    const rejected = this.rejectNext.get(connection.userId ?? '');
+    if (rejected !== undefined) {
+      this.rejectNext.delete(connection.userId ?? '');
+      this.error(connection, rejected as ErrorCodeJson, rid, 'Rejected by a test hook.');
       return;
     }
     try {
@@ -1045,9 +1213,12 @@ export class ReferenceServer {
     return null;
   }
 
-  /** A whole number for a uint32 limit field (0 = not announced). */
+  /**
+   * A rate as `Welcome.limits` announces it (P15 (c)): rounded up to a whole number, at least 1.
+   * An unbounded rate (no bucket) is not announced (0).
+   */
   private announced(value: number): number {
-    return Number.isFinite(value) ? Math.ceil(value) : 0;
+    return Number.isFinite(value) ? Math.max(1, Math.ceil(value)) : 0;
   }
 
   private handshake(connection: RefConnection, frame: ClientFrameJson): void {
@@ -1077,27 +1248,29 @@ export class ReferenceServer {
       maxFocus: this.limits.maxFocus,
       maxPresenceSubscriptions: this.limits.maxPresenceSubscriptions,
       maxResumeConversations: this.limits.maxResumeConversations,
-      // M3 ("Sınırlar ve hız (M3)"): a level-3 node fills every M3 limit.
-      maxMentionsPerMessage: this.limits.maxMentionsPerMessage,
-      maxReactionsPerMessage: this.limits.maxReactionsPerMessage,
-      editWindowSeconds: this.limits.editWindowSeconds,
-      everyoneMaxMembers: this.limits.everyoneMaxMembers,
-      reactionsPerSecond: this.announced(this.limits.userReactionPerSecond),
-      reactionBurst: this.announced(this.limits.userReactionBurst),
     };
+    if (this.m3) {
+      // "Sınırlar ve hız (M3)": a level-3 node fills every M3 limit.
+      limits.maxMentionsPerMessage = this.limits.maxMentionsPerMessage;
+      limits.maxReactionsPerMessage = this.limits.maxReactionsPerMessage;
+      limits.editWindowSeconds = this.limits.editWindowSeconds;
+      limits.everyoneMaxMembers = this.limits.everyoneMaxMembers;
+      limits.reactionsPerSecond = this.announced(this.limits.userReactionPerSecond);
+      limits.reactionBurst = this.announced(this.limits.userReactionBurst);
+    }
     if (this.limits.maxBodyLength > 0) limits.maxBodyLength = this.limits.maxBodyLength;
-    this.emit(connection, {
-      welcome: {
-        sessionId: testUuidV7(),
-        userId: session.userId,
-        nodeId: 'reference',
-        serverTime: iso(Date.now()),
-        heartbeatIntervalMs: 25_000,
-        serverVersion: 'reference',
-        limits,
-        featureLevel: REFERENCE_FEATURE_LEVEL,
-      },
-    });
+    const welcome: Json = {
+      sessionId: this.newId(),
+      userId: session.userId,
+      nodeId: 'reference',
+      serverTime: iso(this.now()),
+      heartbeatIntervalMs: 25_000,
+      serverVersion: 'reference',
+      limits,
+    };
+    // An M2 node has no featureLevel (0); a node between 0 and 3 announces its own value.
+    if (this.featureLevel > 0) welcome.featureLevel = this.featureLevel;
+    this.emit(connection, { welcome });
     if (!wasOnline) this.presenceTransition(session.userId, 'PRESENCE_STATUS_ONLINE');
     const since = hello.since ?? {};
     const sinceRev = hello.sinceRev ?? {};
@@ -1320,6 +1493,8 @@ export class ReferenceServer {
       createdAt: iso(message.createdAt),
     };
     if (message.deletedAt !== undefined) json.deletedAt = iso(message.deletedAt);
+    // An M2 node reads the columns it knows: the body an edit wrote, not the M3 fields.
+    if (!this.m3) return json;
     if (message.parentId !== undefined) json.parentId = message.parentId;
     if (message.editedAt !== undefined) json.editedAt = iso(message.editedAt);
     if (message.mentions.userIds.length > 0 || message.mentions.everyone) {
@@ -1418,7 +1593,7 @@ export class ReferenceServer {
   /** One token bucket per `key`; `perSecond` refills it. An infinite burst is no bucket. */
   private takeToken(key: string, burst: number, perSecond: number, message: string): void {
     if (!Number.isFinite(burst)) return;
-    const now = Date.now();
+    const now = this.now();
     const bucket = this.buckets.get(key) ?? { tokens: burst, at: now };
     bucket.tokens = Math.min(burst, bucket.tokens + ((now - bucket.at) / 1000) * perSecond);
     bucket.at = now;
@@ -1544,15 +1719,21 @@ export class ReferenceServer {
     if (body === '') throw badRequest('body must not be empty.');
     if (metadata !== '' && !isJsonObjectText(metadata))
       throw badRequest('metadata must be a JSON object.');
-    const rawParent = request.parentId ?? '';
+    // An M2 node ignores the fields it does not know: the message is a root without mentions.
+    const rawParent = this.m3 ? (request.parentId ?? '') : '';
     const parentId = rawParent === '' ? undefined : this.requireUuid(rawParent, 'parentId');
-    const mentions = this.parseMentions(request.mentions);
-    // 2. Size.
+    const mentions = this.m3
+      ? this.parseMentions(request.mentions)
+      : { userIds: [], everyone: false };
+    // 2. Size: the fields, then the event as one frame.
     if (this.limits.maxBodyLength > 0 && body.length > this.limits.maxBodyLength)
       throw limitExceeded('body is too long.');
     if (new TextEncoder().encode(metadata).length > this.limits.maxMetadataBytes)
       throw limitExceeded('metadata is too large.');
     this.checkMentionCount(mentions);
+    const draft = this.draftMessage(userId, conversationId, clientMsgId, body, metadata, mentions);
+    if (parentId !== undefined) draft.parentId = parentId;
+    if (!this.fitsFrame('messageAppended', draft)) throw limitExceeded('The message is too large.');
     // 3. Rate.
     this.takeSendToken(userId);
     // 4. Duplicate: the original wins (its parentId and mentions too).
@@ -1587,9 +1768,9 @@ export class ReferenceServer {
       if (root?.parentId !== undefined || root === undefined || root.seq < member.visibleFromSeq)
         throw notFound('Thread root not found.');
     }
-    // 7. Everyone. 8. Archive.
+    // 7. Everyone. 8. Archive (an M2 node has no archive).
     if (mentions.everyone) this.checkEveryone(conversation, userId);
-    if (conversation.archived) throw forbidden(ARCHIVED_MESSAGE);
+    if (this.m3 && conversation.archived) throw forbidden(ARCHIVED_MESSAGE);
     // 9. Write.
     const options: AppendOptions = { mentions };
     if (parentId !== undefined) options.parentId = parentId;
@@ -1612,16 +1793,21 @@ export class ReferenceServer {
     this.reachStore(userId);
     const { conversation, member } = this.memberConversation(userId, conversationId);
     const message = this.visibleMessage(conversation, member, messageId);
-    // "Silme (M3)": in a channel a member whose effective role is owner or admin moderates.
+    // "Silme (M3)": in a channel a member whose effective role is owner or admin moderates; an
+    // M2 node knows only the sender's delete.
     const role = this.effectiveRole(conversation, userId);
-    const moderator = conversation.type === 'channel' && (role === 'owner' || role === 'admin');
+    const moderator =
+      this.m3 && conversation.type === 'channel' && (role === 'owner' || role === 'admin');
     if (message.senderId !== userId && !moderator)
       throw forbidden('Only the sender may delete a message.');
+    // `AllowDeleteOwnMessage = false`: M2 refuses every delete, M3 only a non-moderator's.
+    if (!this.allowDeleteOwnMessage && !moderator)
+      throw forbidden('Deleting messages is not enabled.');
     if (message.deletedAt !== undefined) {
       this.emit(connection, { ack: { rid, id: message.id, rev: message.rev.toString() } });
       return;
     }
-    if (conversation.archived) throw forbidden(ARCHIVED_MESSAGE);
+    if (this.m3 && conversation.archived) throw forbidden(ARCHIVED_MESSAGE);
     this.deleteMessage(conversation, message, message.senderId !== userId);
     this.emit(connection, { ack: { rid, id: message.id, rev: message.rev.toString() } });
     this.publishMessage(conversation, message, 'changed');
@@ -1665,10 +1851,14 @@ export class ReferenceServer {
     if (conversation.archived) throw forbidden(ARCHIVED_MESSAGE);
     if (
       this.limits.editWindowSeconds > 0 &&
-      Date.now() > message.createdAt + this.limits.editWindowSeconds * 1000
+      this.now() > message.createdAt + this.limits.editWindowSeconds * 1000
     )
       throw forbidden('The edit window has passed.');
     if (mentions.everyone) this.checkEveryone(conversation, userId);
+    // 11. Fit: the edited state's MessageChanged, with the stored metadata and summary.
+    const edited: RefMessage = { ...message, body, mentions, editedAt: this.now() };
+    if (!this.fitsFrame('messageChanged', edited))
+      throw limitExceeded('The edited message is too large.');
     // 12. Write (counters and lastEveryoneSeq do not change).
     this.applyEdit(conversation, message, body, mentions);
     this.emit(connection, { ack: { rid, id: message.id, rev: message.rev.toString() } });
@@ -1708,6 +1898,13 @@ export class ReferenceServer {
       message.reactions.length >= this.limits.maxReactionsPerMessage
     )
       throw limitExceeded('Too many distinct reactions on this message.');
+    // 8. Fit: the new state's MessageChanged.
+    const reacted: RefMessage = {
+      ...message,
+      reactions: this.reactionSummary(message, userId, emoji, add),
+    };
+    if (!this.fitsFrame('messageChanged', reacted))
+      throw limitExceeded('The message with this reaction is too large.');
     // 9. Write.
     this.applyReaction(conversation, message, userId, emoji, add);
     this.emit(connection, { ack: { rid, id: message.id, rev: message.rev.toString() } });
@@ -1763,7 +1960,7 @@ export class ReferenceServer {
     if (conversationId === null || !connection.focus.has(conversationId)) return;
     const conversation = this.conversations.get(conversationId);
     if (conversation?.members.has(userId) !== true) return;
-    const now = Date.now();
+    const now = this.now();
     if (now - connection.lastTypingAt < 1000) return;
     connection.lastTypingAt = now;
     const frame = this.canonical({ typingIndicator: { conversationId, userId } });
@@ -1807,11 +2004,29 @@ export class ReferenceServer {
     path: string,
     body?: unknown,
   ): ReferenceHttpResponse {
+    return this.handleHttp(token, method, path, body, false);
+  }
+
+  /**
+   * A read through the HTTP API for a test oracle: the same answer as {@link http}, but it does not
+   * consume a pending `unavailable-next` of the user. Use it only with GET.
+   */
+  probe(token: string | undefined, path: string): ReferenceHttpResponse {
+    return this.handleHttp(token, 'GET', path, undefined, true);
+  }
+
+  private handleHttp(
+    token: string | undefined,
+    method: string,
+    path: string,
+    body: unknown,
+    probe: boolean,
+  ): ReferenceHttpResponse {
     try {
       const session = this.resolveToken(token);
       if (session === null)
         throw new RequestError('ERROR_CODE_UNAUTHENTICATED', 'Unauthenticated.');
-      return this.route(session.userId, method, path, body);
+      return this.route(session.userId, method, path, body, probe);
     } catch (caught) {
       if (!(caught instanceof RequestError)) throw caught;
       const mapped = HTTP_OF[caught.code] ?? {
@@ -1834,6 +2049,7 @@ export class ReferenceServer {
     method: string,
     rawPath: string,
     body: unknown,
+    probe: boolean,
   ): ReferenceHttpResponse {
     const url = new URL(rawPath, 'http://reference.invalid');
     const segments = url.pathname.split('/').filter((s) => s !== '');
@@ -1845,11 +2061,12 @@ export class ReferenceServer {
     });
     const [api, version, resource, ...rest] = segments;
     if (api !== 'api' || version !== 'v1') throw notFound('No such endpoint.');
-    this.reachStore(userId);
+    if (!probe) this.reachStore(userId);
     // `METHOD resource/*/sub/*/…`: ids sit at the even positions after the resource (the user
     // directory has none).
     const shape = rest.map((segment, i) => (i % 2 === 0 && resource !== 'users' ? '*' : segment));
     const route = `${method} ${[resource ?? '', ...shape].join('/')}`;
+    if (!this.m3 && isM3Route(resource, route)) throw notFound('No such endpoint.');
     const [a, , c] = rest;
     switch (route) {
       case 'GET sync':
@@ -1950,6 +2167,7 @@ export class ReferenceServer {
       row.dmPeerId = conversation.dmPeers.find((p) => p !== userId) ?? userId;
     if (conversation.lastMessageAt !== undefined)
       row.lastMessageAt = iso(conversation.lastMessageAt);
+    if (!this.m3) return row;
     // M3 fields, omitted at their defaults ("HTTP API (M3)").
     if (conversation.teamId !== undefined) {
       row.teamId = conversation.teamId;
@@ -1970,7 +2188,7 @@ export class ReferenceServer {
     const conversations = [...this.conversations.values()]
       .filter((c) => c.members.has(userId))
       .map((c) => this.syncRow(c, userId));
-    return { conversations, serverTime: iso(Date.now()) };
+    return { conversations, serverTime: iso(this.now()) };
   }
 
   private intParam(
@@ -2037,8 +2255,12 @@ export class ReferenceServer {
     };
   }
 
-  /** The `myReactions` envelope ("HTTP API (M3)"): only messages with an incomplete entry. */
-  private myReactions(messages: RefMessage[], userId: string): Json {
+  /**
+   * The `myReactions` envelope ("HTTP API (M3)"): only messages with an incomplete entry. An M2
+   * node has none (`undefined`, which JSON drops).
+   */
+  private myReactions(messages: RefMessage[], userId: string): Json | undefined {
+    if (!this.m3) return undefined;
     const envelope: Json = {};
     for (const message of messages) {
       if (message.reactions.some((g) => g.userIds.length < g.count))
@@ -2453,8 +2675,10 @@ export class ReferenceServer {
       (description !== undefined && codePointLength(description) > MAX_TEXT_LENGTH)
     )
       throw limitExceeded('name or description is too long.');
+    if (this.createTeamsRestrictedToAdmins && !this.orgAdmins.has(userId))
+      throw forbidden('Only administrators create teams.');
     this.takeCreateToken(userId);
-    const team: RefTeam = { id: testUuidV7(), name, members: new Map(), generalId: '' };
+    const team: RefTeam = { id: this.newId(), name, members: new Map(), generalId: '' };
     if (description !== undefined && description !== '') team.description = description;
     this.joinCounter += 1;
     team.members.set(userId, { role: 'owner', joinOrder: this.joinCounter });
@@ -2960,6 +3184,24 @@ export class ReferenceServer {
     if (offset + limit < hits.length) json.nextCursor = this.encodeCursor(key, offset + limit);
     return json;
   }
+}
+
+/** The endpoints M3 added ("Duyuru ve sürüm uyumu (T8)", M3 HTTP uçları); an M2 node has none. */
+const M3_CONVERSATION_ROUTES: ReadonlySet<string> = new Set([
+  'GET conversations/*/messages/*/reactions',
+  'GET conversations/*/threads/*',
+  'GET conversations/*/audit',
+  'PUT conversations/*/settings',
+]);
+
+function isM3Route(resource: string | undefined, route: string): boolean {
+  return (
+    resource === 'teams' ||
+    resource === 'channels' ||
+    resource === 'users' ||
+    resource === 'search' ||
+    M3_CONVERSATION_ROUTES.has(route)
+  );
 }
 
 interface AppendOptions {
