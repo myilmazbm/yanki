@@ -198,7 +198,8 @@ internal sealed class SeamCluster : IAsyncDisposable
         while (true)
         {
             ServerFrame frame = await client.ExpectFrameAsync(cancellationToken);
-            Assert.NotEqual(ServerFrame.BodyOneofCase.ResyncRequired, frame.BodyCase);
+            // The message carries the frame (scoped or full) and the time, for a failure that does not repeat.
+            Assert.True(frame.BodyCase != ServerFrame.BodyOneofCase.ResyncRequired, $"ResyncRequired at {DateTime.UtcNow:O}: {frame}");
             if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageAppended && frame.MessageAppended.Message.ConversationId == id)
             {
                 return frame.MessageAppended;
