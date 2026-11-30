@@ -1,5 +1,8 @@
 import { createHmac } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
 import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
@@ -78,6 +81,81 @@ function devSession(): Plugin {
   };
 }
 
+/**
+ * Where the production build puts the source maps (P17 (d)): beside `dist`, never in it. They
+ * are kept to decode client error reports; the published `web` folder and the MSI carry `dist`
+ * only, so the maps are never served. Emptied at the start of every build.
+ */
+const SOURCE_MAPS_DIR = fileURLToPath(new URL('./sourcemaps', import.meta.url));
+
+/** Text formats worth compressing; images and fonts are compressed already. */
+const COMPRESSIBLE = /\.(?:js|mjs|css|html|svg|json|txt|xml|webmanifest|wasm|ico)$/i;
+/** Smaller files are served as they are (the rule the MSI script's compression step used). */
+const MIN_COMPRESS_BYTES = 1024;
+
+/** `x.br` / `x.gz` beside `x` when the variant saves at least a tenth. */
+function compressed(raw: Buffer): { br: Buffer | null; gz: Buffer | null } {
+  const worth = (variant: Buffer): Buffer | null =>
+    variant.byteLength <= raw.byteLength * 0.9 ? variant : null;
+  const br = brotliCompressSync(raw, {
+    params: {
+      [zlibConstants.BROTLI_PARAM_QUALITY]: zlibConstants.BROTLI_MAX_QUALITY,
+      [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.byteLength,
+    },
+  });
+  const gz = gzipSync(raw, { level: 9 });
+  // The gzip header names the operating system that wrote it (byte 9: 10 on Windows, 3 on
+  // Linux); "unknown" makes the bytes the same on every build machine. No header CRC is written,
+  // so nothing else depends on it.
+  gz[9] = 255;
+  return { br: worth(br), gz: worth(gz) };
+}
+
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? filesUnder(path) : [path];
+  });
+}
+
+/**
+ * The production build's output rules (P17 (d), (e)): source maps move out of `dist`, then every
+ * compressible file of `dist` gets a `.br` and a `.gz` copy, the same bytes for the same input
+ * (fixed levels, no timestamps; the hosting serves them by `Accept-Encoding`).
+ */
+function buildOutput(): Plugin {
+  let outDir = '';
+  return {
+    name: 'yanki-build-output',
+    apply: 'build',
+    enforce: 'post',
+    configResolved(config) {
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    buildStart() {
+      rmSync(SOURCE_MAPS_DIR, { recursive: true, force: true });
+    },
+    writeBundle(_options, bundle) {
+      for (const fileName of Object.keys(bundle)) {
+        if (!fileName.endsWith('.map')) continue;
+        const target = join(SOURCE_MAPS_DIR, fileName);
+        mkdirSync(dirname(target), { recursive: true });
+        renameSync(join(outDir, fileName), target);
+      }
+    },
+    closeBundle() {
+      for (const path of filesUnder(outDir)) {
+        if (!COMPRESSIBLE.test(path)) continue;
+        const raw = readFileSync(path);
+        if (raw.byteLength < MIN_COMPRESS_BYTES) continue;
+        const { br, gz } = compressed(raw);
+        if (br !== null) writeFileSync(`${path}.br`, br);
+        if (gz !== null) writeFileSync(`${path}.gz`, gz);
+      }
+    },
+  };
+}
+
 const { version } = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
 ) as {
@@ -86,13 +164,20 @@ const { version } = JSON.parse(
 
 export default defineConfig({
   define: { __YANKI_WEB_VERSION__: JSON.stringify(version) },
-  plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss(), devSession()],
+  plugins: [
+    react(),
+    babel({ presets: [reactCompilerPreset()] }),
+    tailwindcss(),
+    devSession(),
+    buildOutput(),
+  ],
   build: {
     target: 'es2022',
     outDir: 'dist',
     // Every asset is a file: no data: URI the production CSP would have to allow.
     assetsInlineLimit: 0,
-    // Maps are written for decoding client error reports but not referenced from the bundles.
+    // Maps are written for decoding client error reports, not referenced from the bundles, and
+    // moved out of dist (buildOutput).
     sourcemap: 'hidden',
     rolldownOptions: {
       onwarn(warning, warn) {
