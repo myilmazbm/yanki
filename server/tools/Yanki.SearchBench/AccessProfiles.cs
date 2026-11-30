@@ -33,6 +33,8 @@ internal static class AccessProfiles
                 "member-100000" => ByMembers(corpus, name, 100_000, 16),
                 "quiet-20000" => Quiet(corpus, name, 20_000, 17),
                 "quiet-100000" => Quiet(corpus, name, 100_000, 18),
+                "sparse-20000" => Sparse(corpus, name, 20_000, 19),
+                "sparse-100000" => Sparse(corpus, name, 100_000, 20),
                 _ => throw new ArgumentException($"Unknown access profile '{name}'."),
             });
         }
@@ -40,7 +42,7 @@ internal static class AccessProfiles
         return profiles;
     }
 
-    public static readonly string[] Default = ["member-100", "member-1000", "heavy-1000", "quiet-1000", "member-20000", "member-100000", "quiet-20000", "quiet-100000"];
+    public static readonly string[] Default = ["member-100", "member-1000", "heavy-1000", "quiet-1000", "member-20000", "member-100000", "quiet-20000", "quiet-100000", "sparse-20000", "sparse-100000"];
 
     private static AccessProfile ByMembers(Corpus corpus, string name, int count, long salt)
     {
@@ -78,6 +80,26 @@ internal static class AccessProfiles
             .OrderBy(c => corpus.Weight[c])
             .Take(count)];
         return Build(corpus, name, chosen, salt);
+    }
+
+    private static AccessProfile Sparse(Corpus corpus, string name, int count, long salt)
+    {
+        // Many conversations, almost nothing visible: the 1,000 quietest conversations as in quiet-1000, plus
+        // member-weighted others whose bound lies past their last message (joined without history, or empty
+        // DMs). The share of quiet-1000 with the conversation count of P10's upper bound: the corner where the
+        // postings-driven form reads ~k / share postings and the filter-driven form pays for every conversation.
+        AccessProfile quiet = Quiet(corpus, name, 1_000, salt);
+        var quietSet = quiet.Conversations.ToHashSet();
+        var rng = SplitMix.For(corpus.Seed, 10, salt);
+        int[] others = [.. Enumerable.Range(0, corpus.ConversationIds.Length)
+            .Where(c => !quietSet.Contains(corpus.ConversationIds[c]))
+            .Select(c => (c, key: Math.Log(rng.NextOpenDouble()) / corpus.Members[c]))
+            .OrderByDescending(x => x.key)
+            .Take(count - quiet.Conversations.Length)
+            .Select(x => x.c)];
+        Guid[] ids = [.. quiet.Conversations, .. others.Select(c => corpus.ConversationIds[c])];
+        long[] from = [.. quiet.FromSeq, .. others.Select(c => (long)corpus.MessageCount[c] + 1)];
+        return new AccessProfile(name, ids, from, quiet.VisibleDocuments);
     }
 
     private static AccessProfile Build(Corpus corpus, string name, int[] chosen, long salt)
