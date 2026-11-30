@@ -138,7 +138,9 @@ public static class AdminM3Endpoints
         return group;
     }
 
-    /// <summary>Live nodes (heartbeat within <see cref="IClusterNodeRegistry.DefaultMaxAge"/>), by node id; bounded by the cluster size.</summary>
+    /// <summary>Live nodes.</summary>
+    // Heartbeat within IClusterNodeRegistry.DefaultMaxAge, by node id; bounded by the cluster size. (Summaries of the
+    // handlers are the frozen OpenAPI summaries: notes go in comments.)
     internal static async Task<Results<Ok<AdminNodesResponse>, ProblemHttpResult>> ListNodesAsync(
         [FromServices] AdminM3EndpointServices services,
         CancellationToken cancellationToken)
@@ -165,7 +167,8 @@ public static class AdminM3Endpoints
         }
     }
 
-    /// <summary>Search index state of every search node, by node id; bounded by the cluster size.</summary>
+    /// <summary>Search index state.</summary>
+    // Every search node, by node id; bounded by the cluster size.
     internal static async Task<Results<Ok<AdminSearchStatusResponse>, ProblemHttpResult>> GetSearchStatusAsync(
         [FromServices] AdminM3EndpointServices services,
         CancellationToken cancellationToken)
@@ -306,7 +309,8 @@ public static class AdminM3Endpoints
         }
     }
 
-    /// <summary>Query: <c>day</c> (<c>YYYY-MM-DD</c>, UTC; absent = today on the server's clock).</summary>
+    /// <summary>Query: <c>day</c> (<c>YYYY-MM-DD</c>, UTC).</summary>
+    // Absent day = today on the server's clock.
     internal static async Task<Results<Ok<AdminLossAuditResponse>, ProblemHttpResult>> ReadLossAuditAsync(
         string? day,
         [FromServices] AdminM3EndpointServices services,
@@ -341,7 +345,8 @@ public static class AdminM3Endpoints
         }
     }
 
-    /// <summary>Query: <c>action</c> (prefix), <c>targetType</c>, <c>targetId</c> (with <c>targetType</c>), <c>limit</c>, <c>cursor</c>.</summary>
+    /// <summary>Query: <c>action</c> (prefix), <c>targetType</c>, <c>targetId</c>, <c>limit</c>, <c>cursor</c>.</summary>
+    // targetId only with targetType.
     internal static async Task<Results<Ok<AdminAuditLogResponse>, ProblemHttpResult>> ReadAuditLogAsync(
         string? action,
         string? targetType,
@@ -434,7 +439,8 @@ public static class AdminM3Endpoints
         }
     }
 
-    /// <summary>Query: <c>limit</c> (1–200, default 100), <c>cursor</c>.</summary>
+    /// <summary>Query: <c>limit</c>, <c>cursor</c>.</summary>
+    // limit 1-200, default 100.
     internal static async Task<Results<Ok<AdminTeamsResponse>, ProblemHttpResult>> ListTeamsAsync(
         string? limit,
         string? cursor,
@@ -469,7 +475,8 @@ public static class AdminM3Endpoints
         }
     }
 
-    /// <summary>Query: <c>limit</c> (1–200, default 100), <c>cursor</c>. Never content and never a member list (K11 a).</summary>
+    /// <summary>Query: <c>limit</c>, <c>cursor</c>.</summary>
+    // limit 1-200, default 100. Never content and never a member list (K11 a).
     internal static async Task<Results<Ok<AdminChannelsResponse>, ProblemHttpResult>> ListTeamChannelsAsync(
         string teamId,
         string? limit,
@@ -514,7 +521,8 @@ public static class AdminM3Endpoints
         }
     }
 
-    /// <summary>Archives or unarchives a channel. Body: <c>{"archived": true | false}</c>.</summary>
+    /// <summary>Archives or unarchives a channel.</summary>
+    // Body: {"archived": true | false}.
     internal static async Task<Results<Ok<EmptyResponse>, ProblemHttpResult>> SetChannelArchivedAsync(
         string id,
         HttpContext context,
@@ -592,7 +600,8 @@ public static class AdminM3Endpoints
         }
     }
 
-    /// <summary>Removes a team member (and every channel membership of the team).</summary>
+    /// <summary>Removes a team member.</summary>
+    // And every channel membership of the team.
     internal static async Task<Results<Ok<EmptyResponse>, ProblemHttpResult>> RemoveTeamMemberAsync(
         string teamId,
         string userId,
@@ -623,7 +632,8 @@ public static class AdminM3Endpoints
         }
     }
 
-    /// <summary>Assigns a team owner. Body: <c>{"userId": "…"}</c>.</summary>
+    /// <summary>Assigns a team owner.</summary>
+    // Body: {"userId": "<id>"}.
     internal static async Task<Results<Ok<EmptyResponse>, ProblemHttpResult>> AssignTeamOwnerAsync(
         string teamId,
         HttpContext context,
@@ -666,7 +676,8 @@ public static class AdminM3Endpoints
         }
     }
 
-    /// <summary>Removes a message as the org admin (the use case writes the audit row; the answer is only the rev).</summary>
+    /// <summary>Removes a message.</summary>
+    // As the org admin: the use case writes the audit row; the answer is only the rev.
     internal static async Task<Results<Ok<AdminMessageRemovedResponse>, ProblemHttpResult>> RemoveMessageAsync(
         string id,
         string messageId,
