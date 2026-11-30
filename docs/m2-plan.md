@@ -12,8 +12,12 @@ paketi yazıldı, incelendi ve 2026-11-29'da `main`'e birleştirildi; paketlerin
 ilk parçası (araçlar ve 500M tohumlama) aynı gün yazıldı, incelendi ve birleştirildi; ikinci parçası (kayda geçen koşular) 2026-11-30'da
 birleştirildi. **Sonuç: çıkış kriterinin 3. ve 5. maddeleri sağlandı, 4. maddesi (kaos) sağlanmadı; M2 açıktır.** İki ürün bulgusu
 (düğümün ~1,7 sn'lik duraklaması; yeniden bağlanma dalgasında oturum araması zaman aşımı) `m2-stab` paketinin ilk adımıyla
-2026-11-30'da düzeltildi ve birleştirildi (§4, "`m2-stab` ilk adımının sonucu ve lider kararları"). Kalan: ikinci adım, yani
-düzeltilmiş yapıyla madde 3'ün ve madde 4'ün yeni kayıtlı kümeleri; kilometre taşı kararı ondan sonradır.
+2026-11-30'da düzeltildi ve birleştirildi (§4, "`m2-stab` ilk adımının sonucu ve lider kararları"). İkinci adım (düzeltilmiş yapıyla
+madde 3'ün ve madde 4'ün ikinci kümeleri) aynı gün kayda geçti: **yeniden bağlanma, `/sync`, 10 sn kuralı ve kayıp dokuz öldürmede
+sağlandı; send→ack p99 (üç yük koşusunun birinde 35,87 ms) ve pencere dışı boşluk doldurma payı (üç kaos koşusunun birinde %0,0109)
+sağlanmadı; M2 açıktır.** İkisinin nedeni aynı bulgudur (gönderim yolunda 0,3–0,7 sn'lik duraksama); ayrıca rampada `/sync` 503'leri
+görüldü. Kalan: üçüncü adım (iki bulgunun nedeni ve düzeltmesi), sonra dördüncü adım (üçüncü kümeler); kapanış kuralı §4'ün sonunda
+("İkinci adımın sonucu ve lider kararları").
 Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
 §4.1–§4.2, §6, §7 ve §9 (M2 satırı); bu belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi,
 kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
@@ -684,6 +688,64 @@ Kararlar:
 7. **İkinci adım:** düzeltilmiş yapıyla madde 3'ün yeni kümesi (en az üç geçerli koşu), sonra madde 4'ün provası ve yeni kümesi
    (aracın varsayılan maskeleri; bir önceki bloğun 5. kararı). Madde başına en çok altı kayıtlı deneme; üç geçerli koşuya ulaşılamazsa ya da bir ürün
    bulgusu çıkarsa küme durur ve lidere döner, koşular arasında ürün ayarlanmaz. Kayıt bir kez incelenir, bir kez düzeltilir.
+   ("Bir ürün bulgusu çıkarsa küme durur" sözü üçüncü blok kararı 4 ile kaldırıldı.)
+
+### İkinci adımın sonucu ve lider kararları (2026-11-30, üçüncü blok)
+
+İkinci kümeler koştu, kayıt yazıldı, yazmayan bir okuyucu tarafından incelendi (dokuz bulgu), bir kez düzeltildi ve `main`'e
+birleştirildi. Kayıt: `docs/m2-measurements.md`, "Madde 3: yük, tek düğüm, ikinci küme" ve "Madde 4: kaos, üç düğüm, ikinci küme";
+raporlar `docs/m2-runs/item3/set2-*` ve `docs/m2-runs/item4/set2-*`.
+
+- **Madde 4 (kaos), üç koşu, dokuz öldürme.** Sağlandı: yeniden bağlanma ≤ 5 sn (en kötü 4,41 sn), `/sync` ≤ 15 sn (en kötü
+  10,73 sn), 10 sn kuralı (geç teslim 0), kayıp (264–266M beklenen teslimde eksik, uyuşmazlık, hayalet 0). Geri çevrilen `Hello` 0,
+  503 alan kurtarma `/sync`'i 0, oturum araması zaman aşımı 0, `RATE_LIMITED` 0. **Sağlanmadı: pencere dışı canlılık**, chaos-2'de
+  boşluk doldurma payı %0,0109 (sınır %0,01); provada %0,0123.
+- **Madde 3 (yük), üç koşu.** Fan-out p99 en kötü 35,07 ms (sınır 150): sağlandı. **Send→ack p99 sağlanmadı**: load-1'de 35,87 ms
+  (sınır 30); load-2 10,49 ms, load-3 23,70 ms. load-1'de canlı yol dışı ilk geliş %0,0451 (sınır %0,01).
+- **İki aşımın nedeni aynı bulgudur (Bulgu 3: gönderim duraksaması).** Gönderim yolu 0,3–0,7 sn bekliyor (düğümün gönderim isteği
+  en çok 696 ms; sohbet gönderimleri de etkileniyor); sıcak kanalda gönderimler sırasız bitiyor, `seq` boşluğu açılıyor, düğüm
+  boşluğu SQL'den dolduruyor. Düğüm durmuyor (duruş algılayıcı 0, en uzun GC 102 ms) ve kayıp yok. Neden gösterilmedi: zaman uyumsuz
+  istatistik güncellemesiyle örtüşme görüldü, ama en büyük boşluk doldurma kümeleri görünen güncellemelerle örtüşmüyor.
+- **Yeni bulgu (Bulgu 4: rampada `/sync` 503).** chaos-3'ün rampasında 97 ilk `/sync` 503 aldı; 503'ler aynı milisaniyede 32'ye
+  varan patlamalar hâlinde geldi. Neden bilinmiyor; uç noktası nedeni loglamıyor. Bu 97 istemci kayıp denetiminin dışında kaldı.
+- İlk kümenin chaos-2'si yeni `RATE_LIMITED` kuralıyla beklendiği gibi **başarısız** çıktı.
+
+Kararlar:
+
+1. **Geçerlilik listesi nasıl okunur.** Ölçümün kendisine ait koşullar (ulaşılan hız, üretecin doygunluğu ya da duruşu, port
+   tükenmesi, aracın kusuru) tutmuyorsa koşu **geçersizdir**. Ürünün davranışına ait koşullar (canlı yol dışı pay, kuyruk taşması,
+   `ResyncRequired`) aşılmışsa koşu geçerlidir ve **başarısızdır**. Önce ölçüm koşulları yargılanır. Gerekçe: ürünün neden olduğu bir
+   aşımı geçersiz sayıp koşuyu tekrarlamak kusuru tekrar sayısıyla gizler. Bu okuma §1.3 madde 3'ün sözünden sıkıdır; araç ve
+   `docs/load-tools.md` zaten böyle yargılar ve aracın ayrımı kuraldır. Sonuç: load-1 geçerli ve başarısızdır; madde 3'ün ikinci
+   kümesi 3 geçerli / 0 geçersizdir; send→ack ve ürün koşulları satırı **sağlanmadı**, öteki üç satır sağlandı.
+2. **İlk `/sync`'i geri çevrilen istemci.** Sunucunun hata yanıtıyla biten ilk `/sync` ürünün başarısızlığıdır: kaos aracı bunu
+   büyüklüğü olmayan bir sayım olarak yargılar (ikinci blok kararı 4) ve koşu başarısız olur; istemcinin kendi nedeniyle hiç
+   karşılanmaması geçersizliktir. Kayıp ve 10 sn satırlarını yalnız denetimin bütün istemcileri kapsadığı koşular kapatır. chaos-3
+   dosyalarından bu kuralla yeniden yargılanır (beklenen: başarısız); o iki satır ikinci kümede iki koşuyla **açıktır**. Dördüncü
+   deneme yapılmaz: küme zaten bir satırda kaldı ve düzeltmeden sonra yeniden koşacak.
+3. **Bulgu 2 dalga için kapalıdır; Bulgu 4 ayrı bir bulgudur ve M2'yi tutar.** Dokuz öldürme ve provada dalga kırılmadı. Rampadaki
+   503'ün nedeni bulunur ve kaynağında düzeltilir. İlk adım: 503 dönen uç noktaları nedeni loglar (hız sınırlı; belirteç, bağlantı
+   dizesi ve kişisel veri olmadan). Neden birleştirilmiş oturum aramasına ya da havuza çıkarsa ikinci blok kararı 2 yeniden açılır.
+4. **Bir küme üç geçerli koşuya ya da altı denemeye kadar sürer; ürün bulgusu kümeyi durdurmaz.** Bulgunun ne sıklıkla görüldüğü de
+   kanıttır. İkinci blok kararı 7'deki "bir ürün bulgusu çıkarsa küme durur" sözü ortak görevle çelişiyordu ve benim hatamdı;
+   mühendisler görevi izledi, doğrusu oydu. Küme yalnız araç kusurunda ya da koşullar kurulamadığında durur ve lidere döner.
+5. **Karar 6'nın (ikinci blok) öteki gözlemleri M2'yi tutmaz**, M7'ye taşınır: GC duraklamaları (en uzun 81–102 ms, sınırların
+   altında); dalgada ana havuzun büyümesi (+4 … +170; Bulgu 4'ün nedeni havuza çıkarsa kapsamın içine girer); 2 çekirdekli düğümün
+   aldığı dalgaların 4,1–4,4 sn sürmesi (sınırın altında; desteklenen en küçük düğüm boyu M7'de yazılır); dalgalarda 1 sn'yi bulan
+   üye listesi yüklemeleri. Ack p99 düşüşü (25,6 → 13 ms) kararlı değildir (10,5 / 23,7 / 35,9 ms) ve gözlem olarak kapanır.
+6. **Üçüncü adım (`m2-stab`):** (a) gönderim duraksamasının nedeni zamana yerleştirilmiş kanıtla gösterilir ve kaynağında
+   düzeltilir; örtüşmeye dayanarak düzeltme yapılmaz; sıcak yol sayıları önce ve sonra yazılır. (b) Rampadaki 503'ün nedeni bulunur
+   ve düzeltilir. (c) Kaos aracı karar 2'yi uygular; kayıt karar 1 ve 2'ye göre tek kararla yazılır. Tek inceleme, tek düzeltme.
+   Ürünün varsayılanını, şemayı ya da protokolü değiştiren bir düzeltme önerisiyle birlikte lidere gelir; kararı lider verir.
+7. **Dördüncü adım:** lider birleştirdikten sonra madde 3'ün ve madde 4'ün üçüncü kümeleri, ikinci kümelerin koşullarıyla; madde 4'ün
+   düğüm ölçüleri de madde 3'teki gibi rapor dosyası olarak commit'lenir. Kayıt bir kez incelenir, bir kez düzeltilir.
+8. **Kapanış kuralı.** Üçüncü kümelerde bütün satırlar sağlanırsa M2 kapanır. Kayıp ya da yeniden bağlanma süresi tutmazsa M2 açık
+   kalır (K1). Yalnız gecikme ya da canlılık satırlarından biri yine tutmazsa lider beşinci bir adımı kendi başına açmaz: K1'e göre
+   bu "istisna değil kusurdur" ve K1 sahibindir; sayılarla birlikte sahibe gidilir (adlandırılmış kusur olarak M7'ye taşıyıp
+   kapatmak ya da sürdürmek).
+9. **M3 beklemez.** M3'ün planını lider bu adım sürerken yazar. M3'ün kod dalgası, zamanlı koşuların makineyi istemediği anda
+   başlar; M2'nin açık gecikme satırları M3'ün kapsamını değiştirmez (M0 kapanmadan M1'e başlanan düzenin aynısı; sahibe bildirilir).
+10. **Laboratuvar** değişmedi: 500M veritabanı ve düğüm VM'inin oturum açma kaydı M2 kapanana kadar durur.
 
 ## 5. İncelemecinin bakacağı noktalar
 

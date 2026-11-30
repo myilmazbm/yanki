@@ -395,12 +395,17 @@ her PASS 2026-11-26'daki son tam koşudandır (son sürücü ve son probe, boş 
 **M2 durumu (2026-11-30).** Kapsam yazıldı ve `main`'dedir; çıkış kriteri `docs/m2-plan.md` §1.3'teki açık yazımla ölçüldü
 (kayıt: `docs/m2-measurements.md`). Taş **açıktır**.
 - Sağlananlar: sözleşme ve özellik testleri (çok düğümlü yüz gönderen testi yedi koşuda bir kez `ResyncRequired` ile düştü;
-  nedeni `m2-stab`'da aranıyor); yük (tek düğüm, 15k bağlantı, 20 dk: fan-out p99 21,89 ms, send→ack p99 18,14 ms);
+  65 koşuda yeniden üretilemedi); yükte fan-out p99 (tek düğüm, 15k bağlantı, 20 dk: en kötü 35,07 ms, sınır 150);
   500M satırda geçmiş p99 11,04 ms (sıcak) ve 3,81 ms (soğuk), `/sync` p99 11,94 ms ve 5,03 ms. Yük geliştirme makinesinde, 500M
   ölçümü laboratuvarın SQL Server 2022'sinde yapıldı; sunucu donanımındaki sayılar M7'nin istisnasıdır.
-- Sağlanmayan: düğüm öldürme kaosu. Beş koşuda kayıp yoktur ve 15 öldürmenin 14'ünde yeniden bağlanma 5 sn'nin altındadır; ama
-  geçerli koşu yoktur ve iki ürün bulgusu açıktır (düğümün ~1,7 sn'lik duraklaması; yeniden bağlanma dalgasında oturum araması zaman
-  aşımı). Düzeltme ve yeniden ölçüm: `docs/m2-plan.md` §4, paket `m2-stab`.
+- İlk kümede sağlanmayan düğüm öldürme kaosunun iki ürün bulgusu (düğümün ~1,7 sn'lik duraklaması: SQL'in `messages`
+  istatistiklerini eşzamanlı güncellemesiydi; yeniden bağlanma dalgasında oturum araması) `m2-stab` ile düzeltildi. Yük ve kaos
+  düzeltilmiş yapıyla yeniden kayda geçti (ikinci kümeler): dokuz öldürmede yeniden bağlanma en çok 4,41 sn (sınır 5), `/sync`
+  10,73 sn (sınır 15), 10 sn kuralı ve kayıp denetimi temiz (koşu başına ~265M beklenen teslimde kayıp 0).
+- Sağlanmayan (ikinci kümeler): send→ack p99 üç yük koşusunun birinde 35,87 ms (sınır 30); pencere dışı boşluk doldurma payı üç
+  kaos koşusunun birinde %0,0109 (sınır %0,01). İkisinin nedeni aynı bulgudur: gönderim yolunda 0,3–0,7 sn'lik duraksama (kayıp
+  yok, neden henüz gösterilmedi). Ayrıca bir koşunun rampasında 97 `/sync` 503 aldı. Neden ve düzeltme `m2-stab`'ın üçüncü
+  adımıdır, ardından üçüncü kümeler; kapanış kuralı `docs/m2-plan.md` §4'ün sonundadır.
 
 ---
 
