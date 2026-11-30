@@ -9,22 +9,31 @@ namespace Yanki.SearchBench;
 
 internal static class Program
 {
+    /// <summary>The second step's population (the top of the plan's scale); the first step used 200,000 / 20,000.</summary>
+    public const int DefaultConversations = 500_000;
+
+    public const int DefaultUsers = 50_000;
+
     private const string Usage = """
         yanki-searchbench - search spike (docs/m3-plan.md section 4, m3-search-spike; not a product)
 
         Commands:
           sample  [--seed n] [--count n]                       Prints generated bodies and their token statistics.
           build   --layout <name> --index <dir> [--docs n] [--seed n] [--tail x] [--tail-flush n] [--ram-mb n]
-                  [--jitter n] [--edits x]
+                  [--jitter n] [--edits x] [--conversations n] [--users n] [--fields opts] [--max-merge-mb n]
+                  Fields: comma list of no-store, no-positions, no-stem, stem-positions, norms, no-key (default:
+                  stored body with positions, stem field with documents only, no norms, message id key).
                   Layouts: feed-log-nrt, feed-tiered-nrt, feed-sorted-nrt (tail 1), feed-log, feed-tiered,
                   feed-sorted, scan-tiered, scan-sorted (tail 0.01). --jitter moves each message's time by up to n
                   stream positions either way; --edits re-adds that share of earlier messages with their time.
-          query   --index <dir> [--docs n] [--seed n] [--profiles a,b] [--terms a,b] [--forms a,b] [--k n]
-                  [--warmup n] [--min n] [--max n] [--budget-ms n] [--out <file>]
+          query   --index <dir> [--docs n] [--seed n] [--conversations n] [--users n] [--profiles a,b] [--queries a,b]
+                  [--forms a,b] [--k n] [--warmup n] [--min n] [--max n] [--budget-ms n] [--pass x] [--out <file>]
+                  Forms: dv, dvn, bitset, conv (the reference form ref always runs first). Queries: the mix of
+                  QueryMix (names t10 ... gx2).
           clauses                                              Shows the BooleanQuery clause limit.
 
-        Defaults: --docs 30000000 --seed 1 --tail (layout's) --tail-flush 2000 --ram-mb 256 --jitter 0 --edits 0 --k 50 --warmup 3 --min 20
-                  --max 300 --budget-ms 3000; all profiles, terms picked by df (10 %, 1 %, 0.1 %, 0.01 %), all forms.
+        Defaults: --docs 30000000 --seed 1 --tail (layout's) --tail-flush 2000 --ram-mb 256 --conversations 500000 --users 50000 --jitter 0 --edits 0 --k 50 --warmup 3 --min 10
+                  --max 200 --budget-ms 1500 --pass a; all profiles, all queries, all forms.
         """;
 
     public static async Task<int> Main(string[] args)
@@ -73,7 +82,11 @@ internal static class Program
                         Int("--tail-flush", 2_000),
                         Int("--ram-mb", 256),
                         double.Parse(Get("--jitter", "0"), CultureInfo.InvariantCulture),
-                        double.Parse(Get("--edits", "0"), CultureInfo.InvariantCulture)),
+                        double.Parse(Get("--edits", "0"), CultureInfo.InvariantCulture),
+                        Int("--conversations", DefaultConversations),
+                        Int("--users", DefaultUsers),
+                        FieldOptions.Parse(Get("--fields", string.Empty)),
+                        double.Parse(Get("--max-merge-mb", "0"), CultureInfo.InvariantCulture)),
                     Console.Out,
                     cancel.Token).ConfigureAwait(false);
             case "query":
@@ -82,14 +95,17 @@ internal static class Program
                         Get("--index", string.Empty),
                         documents,
                         seed,
+                        Int("--conversations", DefaultConversations),
+                        Int("--users", DefaultUsers),
                         List("--profiles", AccessProfiles.Default),
-                        List("--terms", []),
+                        List("--queries", []),
                         List("--forms", QueryEngine.Forms),
                         Int("--k", 50),
                         Int("--warmup", 3),
-                        Int("--min", 20),
-                        Int("--max", 300),
-                        TimeSpan.FromMilliseconds(Int("--budget-ms", 3_000)),
+                        Int("--min", 10),
+                        Int("--max", 200),
+                        TimeSpan.FromMilliseconds(Int("--budget-ms", 1_500)),
+                        Get("--pass", "a"),
                         named.TryGetValue("--out", out string? output) ? output : null),
                     Console.Out,
                     cancel.Token).ConfigureAwait(false);
