@@ -223,6 +223,13 @@ internal static class LoadReport
         json.WriteNumber("connectFailures", s.ConnectFailures);
         json.WriteNumber("helloFailures", s.HelloFailures);
         json.WriteNumber("authFailures", s.AuthFailures);
+        json.WriteStartObject("neverWelcomedBy");
+        foreach ((string cause, long count) in s.NeverWelcomedBy.OrderBy(static p => p.Key, StringComparer.Ordinal))
+        {
+            json.WriteNumber(cause, count);
+        }
+
+        json.WriteEndObject();
         json.WriteNumber("evicted", s.Evicted);
         json.WriteNumber("uncontrolledCloses", s.UncontrolledCloses);
         json.WriteNumber("serverReconnects", s.ServerReconnects);

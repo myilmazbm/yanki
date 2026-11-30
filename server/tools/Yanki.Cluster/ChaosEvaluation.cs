@@ -168,6 +168,9 @@ internal sealed record ChaosRun
     /// </summary>
     public const string SeedReportFile = "seed-report.json";
 
+    /// <summary>SQL's connectivity ring buffer and error log of the run (raw; may name the local account; not committed).</summary>
+    public const string SqlConnectivityFile = "sql-connectivity.txt";
+
     public static string DumpFile(int node) => $"node-{node.ToString(System.Globalization.CultureInfo.InvariantCulture)}-dump.json";
 
     public List<KillRecord> KillRecords { get; init; } = [];
