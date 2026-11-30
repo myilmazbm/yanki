@@ -87,9 +87,23 @@ public sealed class ChatMessageParityTests
     [InlineData("ISPARTA", "isparta")]
     [InlineData("ılık şüphe ÖĞÜŞ", "ilik suphe ogus")]
     [InlineData("i̇", "i")]
+    [InlineData("C\u0327ag\u0306la", "cagla")] // decomposed: NFC first (the client's folding test has the same cases)
+    [InlineData("c\u0327", "c")]
+    [InlineData("S\u0327EN", "sen")]
+    [InlineData("I\u0307stanbul", "istanbul")]
+    [InlineData("O\u0308zgu\u0308r", "ozgur")]
+    [InlineData("e\u0301", "\u00e9")]
+    [InlineData("\u212b", "\u00e5")]
     public void Name_folding_follows_the_protocol(string text, string folded)
     {
         Assert.Equal(folded, NameFolding.Fold(text));
+    }
+
+    [Fact]
+    public void Name_folding_keeps_a_lone_surrogate_and_normalises_the_text_around_it()
+    {
+        Assert.Equal("\ud800c", NameFolding.Fold("\ud800c\u0327"));
+        Assert.Equal("s\udc00i", NameFolding.Fold("S\u0327\udc00I\u0307"));
     }
 
     private static void AssertSameFields(MessageDescriptor proto, Type dto)

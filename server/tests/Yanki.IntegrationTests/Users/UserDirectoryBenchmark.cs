@@ -96,7 +96,11 @@ public sealed partial class UserDirectoryBenchmark(YankiDatabaseFixture fixture,
             FROM OPENJSON(@ids) WITH (id uniqueidentifier '$') AS j
             JOIN dbo.users AS u ON u.id = j.id;
             """, ct, new SqlParameter("@ids", ids));
-        await MeasureAsync("probe", "SELECT COUNT_BIG(*), CHECKSUM_AGG(BINARY_CHECKSUM(id, display_name, upn, state)) FROM dbo.users;", ct);
+        await MeasureAsync("probe", SqlUserDirectory.ProbeSql, ct);
+        await MeasureAsync(
+            "for comparison: the earlier linear probe (cancels changes made together)",
+            "SELECT COUNT_BIG(*), CHECKSUM_AGG(BINARY_CHECKSUM(id, display_name, upn, state)) FROM dbo.users;",
+            ct);
         await MeasureAsync("reload rows", "SELECT id, display_name, upn FROM dbo.users WHERE state = 0;", ct);
         await MeasureAsync("for comparison: SQL prefix search without a name index", """
             SELECT TOP (20) id, display_name, upn FROM dbo.users

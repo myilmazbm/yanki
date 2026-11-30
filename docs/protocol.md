@@ -1245,9 +1245,11 @@ Oturum açmış her kullanıcı bütün kimlik kaynaklarındaki kullanıcıları
   var olan her kimlik için bir öğe, sırası tanımsız; bilinmeyen kimlik dönmez (hata değildir). Sıra: gövde biçimi, boş ya da 200'ü
   aşan liste → `400 bad_request`; dizin bütçesi → `429`; okuma.
 - `GET /api/v1/users/search?q=…&limit=…`: `q` 1–100 Unicode kod noktası (boşluklar kırpıldıktan sonra), `limit` 1–50 (varsayılan
-  20). Katlanmış `q`, katlanmış `displayName`'in ya da katlanmış `upn`'in önekiyse kullanıcı eşleşir; yalnız etkin kullanıcılar
-  döner. **Katlama**: her karakter değişmez kültürle küçültülür, sonra `ı`, `i̇` (U+0069 U+0307) → `i`, `ç` → `c`, `ğ` → `g`,
-  `ö` → `o`, `ş` → `s`, `ü` → `u` (böylece "cagla" ve "ÇAĞL" "Çağla"yı bulur). Yanıt `{"users": [Kullanıcı, …]}`, katlanmış
+  20). Katlanmış `q`, katlanmış `displayName`'in ya da katlanmış `upn`'in önekiyse kullanıcı eşleşir (`upn`'i olmayan kullanıcı
+  yalnız görünen adıyla bulunur); yalnız etkin kullanıcılar döner, botlar dönmez (`resolve` onları da döndürür). Arama her
+  düğümde veritabanının birkaç saniye gerisinde olabilir; `resolve` hiç gecikmez. **Katlama**: metin önce NFC'ye getirilir
+  (ayrışık saklanan ad, ör. `c` U+0327, `ç` gibi katlanır), her karakter değişmez kültürle küçültülür, sonra `ı`, `i̇`
+  (U+0069 U+0307) → `i`, `ç` → `c`, `ğ` → `g`, `ö` → `o`, `ş` → `s`, `ü` → `u` (böylece "cagla" ve "ÇAĞL" "Çağla"yı bulur). Yanıt `{"users": [Kullanıcı, …]}`, katlanmış
   `displayName`'in sıra (ordinal) karşılaştırmasına, eşitlikte kanonik kimlik dizgesine göre artan. Sıra: biçim → `400`; bütçe →
   `429`; okuma.
 

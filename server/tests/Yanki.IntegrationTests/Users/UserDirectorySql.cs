@@ -13,7 +13,8 @@ internal static class UserDirectorySql
     /// </summary>
     public sealed record Row(
         Guid Id, string DisplayName, string? Upn, byte State = 0,
-        string? Email = null, string? Sid = null, string? ExternalId = null, string? Title = null, string? Department = null);
+        string? Email = null, string? Sid = null, string? ExternalId = null, string? Title = null, string? Department = null,
+        bool IsBot = false);
 
     /// <summary>Inserts <paramref name="rows"/> with one bulk copy.</summary>
     public static async Task InsertAsync(YankiDatabaseFixture fixture, IReadOnlyList<Row> rows, CancellationToken cancellationToken)
@@ -42,7 +43,7 @@ internal static class UserDirectorySql
             table.Rows.Add(
                 row.Id, fixture.IdentitySourceId, "yanki.test", row.Id.ToString("N"), (object?)row.Upn ?? DBNull.Value,
                 row.DisplayName, Value(row.Email), Value(row.Sid), Value(row.ExternalId), Value(row.Title), Value(row.Department),
-                row.State, false, false, false, now, now);
+                row.State, row.IsBot, false, false, now, now);
         }
 
         await using SqlConnection connection = await fixture.OpenAsync(cancellationToken);
