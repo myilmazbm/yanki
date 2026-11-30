@@ -21,12 +21,17 @@ namespace Yanki.Data.Teams;
 /// <remarks>
 /// <para><b>Idempotency keys</b> (M2's group rule): a channel keeps its key in <c>conversations (created_by,
 /// create_request_id)</c> like a group; a team keeps it in its <c>slug</c> (the creator's and the request's ids, 64 hex
-/// characters, unique per home domain), since <c>teams</c> has no key column. A key that already names something else
+/// characters, unique per home domain), since <c>teams</c> has no key column (open for the lead: a key column, or the key on
+/// General's row, would free the slug for its documented use). A key that already names something else
 /// of the same creator (a group, a channel of another team) is answered as "not yours here" (404).</para>
 /// <para><b>Channel lists</b> (P5) are ordered by the folded title (<see cref="NameFolding"/>, one home with the
 /// directory), which SQL cannot compute: the list reads every visible channel's id, title and General flag of the team
 /// (a seek on <c>IX_conversations_team_id</c> and one key lookup per channel, at most the cap of 1,000 rows), sorts and
 /// pages in memory, then reads the channel objects (owner, member count, membership) of the page only.</para>
+/// <para><b>Team member lists</b> are ordered by the canonical id string (<see cref="TeamMembersPage"/>), which no index
+/// serves: every page reads and sorts all of the team's member rows (about 320 logical reads and 17 to 30 ms per page at
+/// 50,000 members on a developer's LocalDB). The primary key order <c>(team_id, user_id)</c> would make a page a seek of
+/// about ten reads; choosing it changes the order the seam documents (open for the lead).</para>
 /// </remarks>
 public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider timeProvider) : ITeamStore, ITeamAccessReader, ITeamModerationStore
 {
