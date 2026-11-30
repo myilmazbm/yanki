@@ -233,19 +233,19 @@ public enum ChatMessageKind
 public sealed class ChatMessageKindConverter() : JsonStringEnumConverter<ChatMessageKind>(namingPolicy: null, allowIntegerValues: false);
 
 /// <summary>M3 (T1): response of <c>GET /api/v1/conversations/{id}/threads/{rootId}</c>.</summary>
-/// <param name="Root">The root with its summary when visible to the caller; omitted otherwise (the client shows a placeholder).</param>
 /// <param name="Replies">Visible replies of the root, seq ascending.</param>
 /// <param name="RangeFrom">Authoritative for this root's replies only, as the history page's range.</param>
 /// <param name="RangeTo">Upper end.</param>
 /// <param name="HasMore">More replies beyond the page in the reading direction.</param>
-/// <param name="MyReactions">As <see cref="MessagePageResponse.MyReactions"/>.</param>
+/// <param name="MyReactions">As <see cref="MessagePageResponse.MyReactions"/>, always written (<c>{}</c> when no key applies).</param>
+/// <param name="Root">The root with its summary when visible to the caller; omitted otherwise (the client shows a placeholder).</param>
 public sealed record ThreadPageResponse(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChatMessageDto? Root,
     IReadOnlyList<ChatMessageDto> Replies,
     [property: JsonNumberHandling(ChatJson.LongAsString)] long RangeFrom,
     [property: JsonNumberHandling(ChatJson.LongAsString)] long RangeTo,
     bool HasMore,
-    IReadOnlyDictionary<Guid, IReadOnlyList<string>> MyReactions);
+    IReadOnlyDictionary<Guid, IReadOnlyList<string>> MyReactions,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChatMessageDto? Root = null);
 
 /// <summary>M3 (T3): response of <c>GET /api/v1/conversations/{id}/messages/{messageId}/reactions</c>.</summary>
 /// <param name="Emoji">The emoji asked for.</param>

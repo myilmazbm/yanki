@@ -19,18 +19,18 @@ public sealed record SearchResponse(
 /// <param name="Seq">Its seq.</param>
 /// <param name="SenderId">Its author.</param>
 /// <param name="CreatedAt">Its creation time.</param>
-/// <param name="ParentId">The thread root of a reply; omitted on a root.</param>
 /// <param name="Snippet">A fragment of the indexed raw body (at most 200 UTF-16 units, provisional); shown as plain text.</param>
 /// <param name="Highlights">[start, end) ranges in UTF-16 units of the snippet, ascending, not overlapping.</param>
+/// <param name="ParentId">The thread root of a reply; omitted on a root.</param>
 public sealed record SearchResultDto(
     Guid MessageId,
     Guid ConversationId,
     [property: JsonNumberHandling(ChatJson.LongAsString)] long Seq,
     Guid SenderId,
     [property: JsonConverter(typeof(ChatTimestampConverter))] DateTimeOffset CreatedAt,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ParentId,
     string Snippet,
-    IReadOnlyList<HighlightDto> Highlights)
+    IReadOnlyList<HighlightDto> Highlights,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ParentId = null)
 {
     /// <summary>Never the snippet.</summary>
     public override string ToString() => $"SearchResultDto {{ MessageId = {MessageId}, Seq = {Seq} }}";

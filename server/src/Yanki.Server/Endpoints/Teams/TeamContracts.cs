@@ -12,15 +12,15 @@ namespace Yanki.Server.Endpoints.Teams;
 /// <summary>A team as the caller sees it (the protocol's team object).</summary>
 /// <param name="Id">The team.</param>
 /// <param name="Name">1 to 100 code points.</param>
-/// <param name="Description">Omitted when none.</param>
 /// <param name="Role">The caller's team role: <c>member</c> or <c>owner</c>.</param>
 /// <param name="GeneralChannelId">The team's General channel.</param>
+/// <param name="Description">Omitted when none.</param>
 public sealed record TeamDto(
     Guid Id,
     string Name,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description,
     [property: JsonConverter(typeof(ChatEnumConverter<TeamMemberRole>))] TeamMemberRole Role,
-    Guid GeneralChannelId)
+    Guid GeneralChannelId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description = null)
 {
     /// <summary>Never the name or the description.</summary>
     public override string ToString() => $"TeamDto {{ Id = {Id}, Role = {Role} }}";
@@ -29,25 +29,25 @@ public sealed record TeamDto(
 /// <summary>A channel (the protocol's channel object); nothing specific to the caller's membership but <c>isMember</c>.</summary>
 /// <param name="Id">The channel (a conversation).</param>
 /// <param name="TeamId">Its team.</param>
+/// <param name="Visibility"><c>public</c> or <c>private</c>.</param>
+/// <param name="MemberCount">Members (a JSON number).</param>
+/// <param name="IsMember">Whether the caller is a member; always written.</param>
 /// <param name="Title">Omitted for General, present otherwise.</param>
 /// <param name="Topic">Omitted when none.</param>
-/// <param name="Visibility"><c>public</c> or <c>private</c>.</param>
 /// <param name="General">The team's General channel; omitted when false.</param>
 /// <param name="Archived">Omitted when false.</param>
 /// <param name="OwnerId">The stored owner; omitted for a memberless channel.</param>
-/// <param name="MemberCount">Members (a JSON number).</param>
-/// <param name="IsMember">Whether the caller is a member; always written.</param>
 public sealed record ChannelDto(
     Guid Id,
     Guid TeamId,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Title,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Topic,
     [property: JsonConverter(typeof(ChatEnumConverter<ChannelVisibility>))] ChannelVisibility Visibility,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool General,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Archived,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? OwnerId,
     [property: JsonNumberHandling(JsonNumberHandling.Strict)] int MemberCount,
-    bool IsMember)
+    bool IsMember,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Title = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Topic = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool General = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Archived = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? OwnerId = null)
 {
     /// <summary>Never the title or the topic.</summary>
     public override string ToString() => $"ChannelDto {{ Id = {Id}, TeamId = {TeamId}, Visibility = {Visibility} }}";

@@ -8,13 +8,13 @@ namespace Yanki.Server.Endpoints.Users;
 /// <summary>A user as the directory shows it.</summary>
 /// <param name="Id">The user.</param>
 /// <param name="DisplayName">The display name.</param>
-/// <param name="Upn">The user principal name; omitted when the source has none.</param>
 /// <param name="Active">Whether the user is active; always written.</param>
+/// <param name="Upn">The user principal name; omitted when the source has none.</param>
 public sealed record UserDto(
     Guid Id,
     string DisplayName,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Upn,
-    bool Active)
+    bool Active,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Upn = null)
 {
     /// <summary>Never the name or the UPN.</summary>
     public override string ToString() => $"UserDto {{ Id = {Id}, Active = {Active} }}";

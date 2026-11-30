@@ -44,7 +44,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Returns the current session. */
+    /** Returns the current session; a 401 for a session ended on purpose carries the reason. */
     get: operations['GetSession'];
     put?: never;
     post?: never;
@@ -377,6 +377,620 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/conversations/{id}/threads/{rootId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * M3 (T1): a thread page. Query: `beforeSeq` or `afterSeq` (at most one) and `limit` (1–100, default
+     *     50). Order of answers: docs/protocol.md "Okuma: thread sayfası". m3-chat fills the body.
+     */
+    get: operations['ChatGetThread'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/conversations/{id}/messages/{messageId}/reactions': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * M3 (T3): the reaction detail. Query: `emoji` (percent-encoded, required), `limit` (1–200, default 100),
+     *     `cursor`. Order of answers: docs/protocol.md "Ayrıntı ucu". m3-chat fills the body.
+     */
+    get: operations['ChatGetReactionUsers'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/conversations/{id}/audit': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * M3 (T12): the loss-audit digest. Query: `fromSeq`, `toSeq` (`1 ≤ fromSeq ≤ toSeq`, at most 1,000
+     *     seqs). Order of answers: docs/protocol.md "Kayıp denetimi özeti". The digest comes from
+     *     `Yanki.Core.Operations.LossAuditDigest`; a 200 is reported to `ILossAuditRecorder.DigestRequested`
+     *     when the loss audit is on. m3-chat fills the body.
+     */
+    get: operations['ChatGetAuditDigest'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/teams': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The caller's teams. */
+    get: operations['TeamsList'];
+    put?: never;
+    /** Creates a team (`201`), or answers the same key again (`200`). */
+    post: operations['TeamsCreate'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/teams/{teamId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One team. */
+    get: operations['TeamsGet'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Name and description (team owner). */
+    patch: operations['TeamsUpdate'];
+    trace?: never;
+  };
+  '/api/v1/teams/{teamId}/members': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The team's members. Query: `limit` (1–1,000, default 500), `cursor`. */
+    get: operations['TeamsListMembers'];
+    put?: never;
+    /** Adds users to the team. */
+    post: operations['TeamsAddMembers'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/teams/{teamId}/members/{userId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Removes a member, or leaves. */
+    delete: operations['TeamsRemoveMember'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/teams/{teamId}/members/{userId}/role': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Gives or takes the team owner role. */
+    put: operations['TeamsSetRole'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/teams/{teamId}/channels': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The team's channel list. Query: `limit` (1–200, default 100), `cursor`. */
+    get: operations['TeamsListChannels'];
+    put?: never;
+    /** Creates a channel (`201`), or answers the same key again (`200`). */
+    post: operations['TeamsCreateChannel'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/channels/{id}/join': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Joins a public channel. */
+    post: operations['ChannelsJoin'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/channels/{id}/leave': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Leaves a channel. */
+    post: operations['ChannelsLeave'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/channels/{id}/members': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Adds team members to a channel. */
+    post: operations['ChannelsAddMembers'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/channels/{id}/members/{userId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Removes a channel member, or leaves. */
+    delete: operations['ChannelsRemoveMember'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/channels/{id}/members/{userId}/role': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Sets a channel member's role. */
+    put: operations['ChannelsSetRole'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/channels/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Title, topic, archive state. */
+    patch: operations['ChannelsUpdate'];
+    trace?: never;
+  };
+  '/api/v1/conversations/{id}/settings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** The caller's own conversation settings. */
+    put: operations['ConversationsUpdateSettings'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/users/resolve': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Resolves ids to users. */
+    post: operations['UsersResolve'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/users/search': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Prefix search. Query: `q` (1–100 code points after trimming), `limit` (1–50, default 20). */
+    get: operations['UsersSearch'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/search': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Query: `q`, `from` (repeatable, at most 20), `in`, `after`, `before` (RFC 3339 with
+     *     `Z` or an offset), `limit` (1–50, default 20), `cursor`. Order of answers: docs/protocol.md
+     *     "Arama (M3)".
+     */
+    get: operations['Search'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/client-errors': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Accepts a report (`204`). Order: body size (413), shape and kind (400), bucket (429), accept. */
+    post: operations['ClientErrorsReport'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/nodes': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Live nodes. */
+    get: operations['AdminListNodes'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/search/status': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Search index state. */
+    get: operations['AdminGetSearchStatus'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/metrics': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Query: `name` (repeatable, at least one), `from`, `to` (RFC 3339), `limit`. */
+    get: operations['AdminReadMetrics'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/metrics/names': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Query: `from`, `to`. */
+    get: operations['AdminReadMetricNames'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/client-errors': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Query: `kind`, `from`, `to`, `limit`, `cursor`. */
+    get: operations['AdminReadClientErrors'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/loss-audit': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Query: `day` (`YYYY-MM-DD`, UTC). */
+    get: operations['AdminReadLossAudit'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/audit-log': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Query: `action` (prefix), `targetType`, `targetId`, `limit`, `cursor`. */
+    get: operations['AdminReadAuditLog'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/jobs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Query: `state`, `limit`, `cursor`. */
+    get: operations['AdminReadJobs'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/teams': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Query: `limit`, `cursor`. */
+    get: operations['AdminListTeams'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/teams/{teamId}/channels': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Query: `limit`, `cursor`. */
+    get: operations['AdminListTeamChannels'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/channels/{id}/archived': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Archives or unarchives a channel. */
+    put: operations['AdminSetChannelArchived'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/channels/{id}/members/{userId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Removes a channel member. */
+    delete: operations['AdminRemoveChannelMember'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/teams/{teamId}/members/{userId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Removes a team member. */
+    delete: operations['AdminRemoveTeamMember'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/teams/{teamId}/owner': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Assigns a team owner. */
+    put: operations['AdminAssignTeamOwner'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/conversations/{id}/messages/{messageId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Removes a message. */
+    delete: operations['AdminRemoveMessage'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -401,6 +1015,319 @@ export interface components {
       /** @description Users that became members. */
       added: string[];
     };
+    /** @description Body of `POST /api/v1/teams/{teamId}/members` and `POST /api/v1/channels/{id}/members`. */
+    AddUsersRequest: {
+      /** @description Users to add, at most 250 distinct; current members are ignored. */
+      userIds: string[];
+    };
+    /** @description Body of `PUT /api/v1/admin/teams/{teamId}/owner`. */
+    AdminAssignOwnerRequest: {
+      /** Format: uuid */
+      userId: string;
+    };
+    /** @description One audit log row. */
+    AdminAuditLogDto: {
+      /** Format: uuid */
+      id: string;
+      /** Format: date-time */
+      at: string;
+      action: string;
+      /** Format: uuid */
+      actorId?: null | string;
+      actorName?: null | string;
+      targetType?: null | string;
+      targetId?: null | string;
+      data?: null | string;
+    };
+    /** @description Response of `GET /api/v1/admin/audit-log`. */
+    AdminAuditLogResponse: {
+      rows: components['schemas']['AdminAuditLogDto'][];
+      nextCursor?: null | string;
+    };
+    /** @description Response of `GET /api/v1/admin/teams/{teamId}/channels`: every channel, private ones included (never content). */
+    AdminChannelsResponse: {
+      channels: components['schemas']['ChannelDto'][];
+      nextCursor?: null | string;
+    };
+    /** @description One stored client error report. */
+    AdminClientErrorDto: {
+      /** Format: uuid */
+      id: string;
+      /** Format: date-time */
+      occurredAt: string;
+      /** Format: date-time */
+      receivedAt: string;
+      platform: components['schemas']['DevicePlatform'];
+      kind: string;
+      message: string;
+      /** Format: uuid */
+      userId?: null | string;
+      appVersion?: null | string;
+      stack?: null | string;
+      context?: null | string;
+    };
+    /** @description Response of `GET /api/v1/admin/client-errors`. */
+    AdminClientErrorsResponse: {
+      errors: components['schemas']['AdminClientErrorDto'][];
+      nextCursor?: null | string;
+    };
+    /** @description One job (never its payload). */
+    AdminJobDto: {
+      /** Format: uuid */
+      id: string;
+      type: string;
+      state: components['schemas']['JobState'];
+      /** Format: int32 */
+      attempts: number | string;
+      /** Format: int32 */
+      maxAttempts: number | string;
+      /** Format: date-time */
+      runAt: string;
+      /** Format: date-time */
+      createdAt: string;
+      /** Format: date-time */
+      completedAt?: null | string;
+      lastError?: null | string;
+    };
+    /** @description Response of `GET /api/v1/admin/jobs`. */
+    AdminJobsResponse: {
+      jobs: components['schemas']['AdminJobDto'][];
+      nextCursor?: null | string;
+    };
+    /** @description Response of `GET /api/v1/admin/loss-audit?day=YYYY-MM-DD`. */
+    AdminLossAuditResponse: {
+      /** @description The UTC day. */
+      day: string;
+      /** @description Whether the loss audit is on on the answering node. */
+      enabled: boolean;
+      /** @description One per session seen that day. */
+      rows: components['schemas']['AdminLossAuditRowDto'][];
+    };
+    /** @description One (UTC day, session) row of the loss audit (P17 c, P18 a). */
+    AdminLossAuditRowDto: {
+      /**
+       * Format: uuid
+       * @description The session.
+       */
+      sessionId: string;
+      /**
+       * Format: uuid
+       * @description Its user.
+       */
+      userId: string;
+      /** @description The platform the completion report named; `unknown` before one. */
+      platform: components['schemas']['DevicePlatform'];
+      /**
+       * Format: date-time
+       * @description The session's first successful `/sync` that day.
+       */
+      firstSeenAt: string;
+      /**
+       * Format: date-time
+       * @description The latest write the row shows: a lower bound of the last sighting.
+       */
+      lastSeenAtLeast: string;
+      /**
+       * Format: int32
+       * @description Digest requests that day.
+       */
+      requests: number | string;
+      /**
+       * Format: int32
+       * @description Completion reports that day.
+       */
+      auditsCompleted: number | string;
+      /**
+       * Format: int32
+       * @description Conversations compared (sum of the reports).
+       */
+      conversationsChecked: number | string;
+      /**
+       * Format: int32
+       * @description Mismatches (sum of the reports).
+       */
+      mismatches: number | string;
+      /**
+       * Format: int32
+       * @description Operations in permanent failure (latest report).
+       */
+      failedOperations: number | string;
+      /** @description At least one completed audit and no mismatch (exit criterion 8). */
+      complete: boolean;
+      /** @description The client version, when reported. */
+      appVersion?: null | string;
+      /**
+       * Format: date-time
+       * @description The last completion report; omitted before one.
+       */
+      lastCompletedAt?: null | string;
+    };
+    /** @description Response of `DELETE /api/v1/admin/conversations/{id}/messages/{messageId}`. */
+    AdminMessageRemovedResponse: {
+      /**
+       * Format: int64
+       * @description The removal's rev (the existing one when the message was already deleted).
+       */
+      rev: string;
+    };
+    /** @description Response of `GET /api/v1/admin/metrics/names`. */
+    AdminMetricNamesResponse: {
+      names: string[];
+    };
+    /** @description One minute row of a series. */
+    AdminMetricRowDto: {
+      /** Format: date-time */
+      bucket: string;
+      nodeId: string;
+      name: string;
+      /** Format: int64 */
+      count: string;
+      /** Format: double */
+      sum: number | string;
+      /** Format: double */
+      min: number | string;
+      /** Format: double */
+      max: number | string;
+      /** Format: double */
+      p50?: null | number | string;
+      /** Format: double */
+      p95?: null | number | string;
+      /** Format: double */
+      p99?: null | number | string;
+    };
+    /** @description Response of `GET /api/v1/admin/metrics`. */
+    AdminMetricsResponse: {
+      rows: components['schemas']['AdminMetricRowDto'][];
+    };
+    /** @description One live node (`cluster_nodes`). */
+    AdminNodeDto: {
+      /** @description The node. */
+      nodeId: string;
+      /** @description The host name it registered. */
+      hostName: string;
+      /** @description yanki.exe version. */
+      version: string;
+      /** @description Its roles (`api`, `worker`, `search`, `push-relay`). */
+      roles: string[];
+      /**
+       * Format: date-time
+       * @description Process start.
+       */
+      startedAt: string;
+      /**
+       * Format: date-time
+       * @description Last heartbeat.
+       */
+      lastSeenAt: string;
+    };
+    /** @description Response of `GET /api/v1/admin/nodes`. */
+    AdminNodesResponse: {
+      nodes: components['schemas']['AdminNodeDto'][];
+    };
+    /** @description One search node's index state (`search_nodes`); optional fields are omitted when unknown. */
+    AdminSearchNodeDto: {
+      nodeId: string;
+      ready: boolean;
+      /** Format: int64 */
+      documentCount: string;
+      /** Format: int64 */
+      changeCursor: string;
+      /** Format: date-time */
+      updatedAt: string;
+      /** Format: uuid */
+      messageCursor?: null | string;
+      /** Format: int32 */
+      feedLagMs?: null | number | string;
+      /** Format: int64 */
+      indexBytes?: string;
+      /** Format: date-time */
+      rebuildStartedAt?: null | string;
+      /** Format: date-time */
+      rebuildCompletedAt?: null | string;
+      /** Format: int64 */
+      rebuildDocumentCount?: string;
+    };
+    /** @description Response of `GET /api/v1/admin/search/status`. */
+    AdminSearchStatusResponse: {
+      nodes: components['schemas']['AdminSearchNodeDto'][];
+    };
+    /** @description Body of `PUT /api/v1/admin/channels/{id}/archived`. */
+    AdminSetArchivedRequest: {
+      archived: boolean;
+    };
+    /** @description A team as the admin panel lists it. */
+    AdminTeamDto: {
+      /**
+       * Format: uuid
+       * @description The team.
+       */
+      id: string;
+      /** @description Its name. */
+      name: string;
+      /**
+       * Format: int32
+       * @description Owners; 0 marks an ownerless team (an owner can be assigned).
+       */
+      ownerCount: number | string;
+      /**
+       * Format: int32
+       * @description Members.
+       */
+      memberCount: number | string;
+      /**
+       * Format: uuid
+       * @description The General channel.
+       */
+      generalChannelId: string;
+    };
+    /** @description Response of `GET /api/v1/admin/teams`. */
+    AdminTeamsResponse: {
+      teams: components['schemas']['AdminTeamDto'][];
+      nextCursor?: null | string;
+    };
+    /** @description The counts of a finished loss audit (the client's completion report). */
+    AuditCompletionDto: {
+      /**
+       * Format: int32
+       * @description Conversations compared.
+       */
+      conversationsChecked: number;
+      /**
+       * Format: int32
+       * @description Conversations still differing after the one refill (each also reported as `audit_mismatch`).
+       */
+      mismatches: number;
+      /**
+       * Format: int32
+       * @description Operations held in a permanent failure.
+       */
+      failedOperations: number;
+    };
+    /** @description M3 (T12): response of `GET /api/v1/conversations/{id}/audit`. */
+    AuditDigestResponse: {
+      /**
+       * Format: int64
+       * @description The asked lower end.
+       */
+      fromSeq: string;
+      /**
+       * Format: int64
+       * @description `min(toSeq, lastSeq)`.
+       */
+      toSeq: string;
+      /**
+       * Format: int64
+       * @description The conversation's `lastRev` (`"0"` when nothing changed).
+       */
+      lastRev: string;
+      /**
+       * Format: int32
+       * @description Visible messages in the range (a JSON number).
+       */
+      count: number;
+      /** @description 64 lower-case hex digits (`LossAuditDigest`). */
+      digest: string;
+    };
     /** @description Response of `GET /api/v1/conversations/{id}/changes`: changed messages with the authoritative rev range. */
     ChangesPageResponse: {
       /** @description Current state, rev ascending; a message that changed twice appears once. */
@@ -417,7 +1344,63 @@ export interface components {
       rangeToRev: string;
       /** @description More changes above `rangeToRev`. */
       hasMore: boolean;
+      /** @description M3: as IReadOnlyDictionary&lt;Guid, IReadOnlyList&lt;string&gt;&gt;? MessagePageResponse.MyReactions. */
+      myReactions?: null | {
+        [key: string]: string[];
+      };
     };
+    /** @description A channel (the protocol's channel object); nothing specific to the caller's membership but `isMember`. */
+    ChannelDto: {
+      /**
+       * Format: uuid
+       * @description The channel (a conversation).
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @description Its team.
+       */
+      teamId: string;
+      /** @description `public` or `private`. */
+      visibility: components['schemas']['ChannelVisibility'];
+      /**
+       * Format: int32
+       * @description Members (a JSON number).
+       */
+      memberCount: number;
+      /** @description Whether the caller is a member; always written. */
+      isMember: boolean;
+      /** @description Omitted for General, present otherwise. */
+      title?: null | string;
+      /** @description Omitted when none. */
+      topic?: null | string;
+      /**
+       * @description The team's General channel; omitted when false.
+       * @default false
+       */
+      general: boolean;
+      /**
+       * @description Omitted when false.
+       * @default false
+       */
+      archived: boolean;
+      /**
+       * Format: uuid
+       * @description The stored owner; omitted for a memberless channel.
+       */
+      ownerId?: null | string;
+    };
+    /** @description Response of `PATCH /api/v1/channels/{id}`. */
+    ChannelResponse: {
+      channel: components['schemas']['ChannelDto'];
+    };
+    /** @description Response of `GET /api/v1/teams/{teamId}/channels` (paged: `limit` 1–200, default 100; `cursor`). */
+    ChannelsResponse: {
+      channels: components['schemas']['ChannelDto'][];
+      nextCursor?: null | string;
+    };
+    /** @enum {unknown} */
+    ChannelVisibility: 'public' | 'private' | null;
     /**
      * @description A message in its current state: the proto3 JSON of `yanki.v1.ChatMessage`, the same object as on
      *     the WebSocket. Empty fields are omitted (`rev` 0, no body or metadata, not deleted).
@@ -468,7 +1451,38 @@ export interface components {
        * @description Deletion time; omitted unless deleted.
        */
       deletedAt?: null | string;
+      /**
+       * Format: uuid
+       * @description M3 (T1): the thread root of a reply; omitted on a root.
+       */
+      parentId?: null | string;
+      /** @description M3 (T6): omitted for a text message (the only kind M3 produces). */
+      kind?: components['schemas']['ChatMessageKind'];
+      /**
+       * Format: date-time
+       * @description M3 (T2): time of the latest edit; omitted when never edited and once deleted.
+       */
+      editedAt?: null | string;
+      mentions?: null | components['schemas']['MentionsDto'];
+      /** @description M3 (T3): the bounded reaction summary; omitted when empty (no reaction, deleted). */
+      reactions?: null | components['schemas']['ReactionGroupDto'][];
+      thread?: null | components['schemas']['ThreadSummaryDto'];
+      /**
+       * @description M3 (K5): deleted by someone other than the sender; omitted when false.
+       * @default false
+       */
+      deletedByModerator: boolean;
     };
+    /**
+     * @description M3 (T6): `yanki.v1.MessageKind`, written with its proto3 JSON names; the text message is omitted.
+     * @default 0
+     * @enum {unknown}
+     */
+    ChatMessageKind:
+      | 'MESSAGE_KIND_UNSPECIFIED'
+      | 'MESSAGE_KIND_SYSTEM'
+      | 'MESSAGE_KIND_FILE'
+      | 'MESSAGE_KIND_CALL';
     /**
      * @description The chat problem body as documented in the OpenAPI document (docs/protocol.md "Hata eşlemesi"). The
      *     handlers write it through ChatProblems; this record only gives generated clients the
@@ -504,6 +1518,26 @@ export interface components {
       | 'rate_limited'
       | 'unavailable'
       | 'internal';
+    /** @description Body of `POST /api/v1/client-errors`: one report. */
+    ClientErrorRequest: {
+      /** @description One of `Yanki.Core.Operations.ClientErrorKinds` (`unhandled`, `ws_close`, `operation_failed`, `audit_mismatch`, `audit_completed`, `csp_violation`, `chunk_load`); anything else is 400. */
+      kind: string;
+      /** @description Short technical text without user content (the client keeps message bodies, names and tokens out; the server scrubs again). */
+      message: string;
+      /**
+       * Format: date-time
+       * @description The client's clock (never trusted for order).
+       */
+      occurredAt: string;
+      platform?: null | components['schemas']['DevicePlatform'];
+      /** @description The client version. */
+      appVersion?: null | string;
+      /** @description A stack trace, when any. */
+      stack?: null | string;
+      /** @description A JSON object of technical context (conversation ids, seqs, codes; never text a user wrote). */
+      context?: unknown;
+      audit?: null | components['schemas']['AuditCompletionDto'];
+    };
     /** @description Response of the DM and group creation endpoints (`201` created, `200` existing). */
     ConversationResponse: {
       /** @description The caller's sync row of the conversation. */
@@ -514,11 +1548,31 @@ export interface components {
      * @enum {unknown}
      */
     ConversationRole: 'member' | 'admin' | 'owner';
+    /** @description Body of `PUT /api/v1/conversations/{id}/settings`. */
+    ConversationSettingsRequest: {
+      /** @description The caller mutes or unmutes the conversation. */
+      muted?: null | boolean;
+      notifyLevel?: null | components['schemas']['NotifyLevel'];
+    };
     /**
      * @description Shape of a Conversation.
      * @enum {unknown}
      */
     ConversationType: 'dm' | 'group' | 'channel';
+    /** @description Body of `POST /api/v1/teams/{teamId}/channels`. */
+    CreateChannelRequest: {
+      /**
+       * Format: uuid
+       * @description Client-chosen idempotency key (UUID).
+       */
+      requestId: string;
+      /** @description Within the group title limit (`Yanki:Chat:MaxGroupTitleLength` code points). */
+      title: string;
+      /** @description `public` or `private`; fixed for the channel's life in v1. */
+      visibility: components['schemas']['ChannelVisibility'];
+      /** @description Optional, at most 1,000 code points. */
+      topic?: null | string;
+    };
     /** @description Body of `POST /api/v1/conversations/dm`. */
     CreateDmRequest: {
       /**
@@ -552,6 +1606,25 @@ export interface components {
       /** @description The kind-specific configuration object; secrets may be included and are stored protected. */
       config: unknown;
     };
+    /** @description Body of `POST /api/v1/teams`. */
+    CreateTeamRequest: {
+      /**
+       * Format: uuid
+       * @description Client-chosen idempotency key (UUID), the same on every retry.
+       */
+      requestId: string;
+      /** @description 1 to 100 code points. */
+      name: string;
+      /** @description Optional, at most 1,000 code points. */
+      description?: null | string;
+    };
+    /** @description Response of `POST /api/v1/teams` (`201` created, `200` the same key again). */
+    CreateTeamResponse: {
+      /** @description The team. */
+      team: components['schemas']['TeamDto'];
+      /** @description The caller's sync row of the General channel. */
+      general: components['schemas']['SyncConversationDto'];
+    };
     /** @description The current session as the client sees it. */
     CurrentSessionResponse: {
       /**
@@ -570,6 +1643,17 @@ export interface components {
       displayName: string;
       /** @description Whether the user holds org_admin. */
       isOrgAdmin: boolean;
+    };
+    /** @enum {unknown} */
+    DevicePlatform: 'unknown' | 'web' | 'windows' | 'mac-os' | 'linux' | 'android' | 'ios' | null;
+    /** @description M3: the empty object some writes answer with (`200 {}`). */
+    EmptyResponse: Record<string, unknown>;
+    /** @description A highlight range of a snippet: [Start, End) in UTF-16 units. */
+    HighlightDto: {
+      /** Format: int32 */
+      start: number;
+      /** Format: int32 */
+      end: number;
     };
     HttpValidationProblemDetails: {
       type?: null | string;
@@ -619,6 +1703,11 @@ export interface components {
        */
       updatedAt: string;
     };
+    /**
+     * @description Lifecycle of a Job.
+     * @enum {unknown}
+     */
+    JobState: 'pending' | 'running' | 'succeeded' | 'dead' | 'cancelled';
     /** @description Body of `POST /api/v1/auth/ldap` (`application/json` only). Any other member is ignored. */
     LdapSignInRequest: {
       /** @description User principal name, `user@suffix`; the suffix selects the configured identity source. */
@@ -646,6 +1735,24 @@ export interface components {
       /** @description Order undefined. */
       members: components['schemas']['MemberDto'][];
     };
+    /** @description Response of the channel member removal and role endpoints. */
+    MembersRevResponse: {
+      /**
+       * Format: int64
+       * @description The channel's member set version after the request.
+       */
+      membersRev: string;
+    };
+    /** @description M3 (T4): the typed mention list (`yanki.v1.Mentions`). */
+    MentionsDto: {
+      /** @description Mentioned users as the sender listed them; omitted when empty. */
+      userIds?: null | string[];
+      /**
+       * @description Mention of every member (K6); omitted when false.
+       * @default false
+       */
+      everyone: boolean;
+    };
     /** @description Response of `GET /api/v1/conversations/{id}/messages`: a page with its authoritative range. */
     MessagePageResponse: {
       /** @description Seq ascending. */
@@ -662,7 +1769,21 @@ export interface components {
       rangeTo: string;
       /** @description More messages beyond the page in the reading direction. */
       hasMore: boolean;
+      /**
+       * @description M3 (T3, docs/protocol.md "`myReactions` zarfı"): for every message of the page whose reaction summary has an
+       *     incomplete entry, the caller's complete emoji set on it, keyed by message id. Omitted while the server does not
+       *     read it (the M2 bytes); an M3 server writes it, `{}` when no key applies.
+       */
+      myReactions?: null | {
+        [key: string]: string[];
+      };
     };
+    /**
+     * @description Per-member notification preference.
+     * @default 0
+     * @enum {unknown}
+     */
+    NotifyLevel: 'all' | 'mentions' | 'none';
     OidcRedeemRequest: {
       code: null | string;
       codeVerifier: null | string;
@@ -694,6 +1815,27 @@ export interface components {
       detail?: null | string;
       instance?: null | string;
     };
+    /** @description M3 (T3, P7): one emoji of the reaction summary (`yanki.v1.ReactionGroup`). */
+    ReactionGroupDto: {
+      /** @description One fully-qualified standard emoji (K8). */
+      emoji: string;
+      /**
+       * Format: int32
+       * @description Users who reacted with it (a JSON number).
+       */
+      count: number;
+      /** @description At most 5 of them in the order they reacted; complete exactly when its length equals `count`; omitted when empty. */
+      userIds?: null | string[];
+    };
+    /** @description M3 (T3): response of `GET /api/v1/conversations/{id}/messages/{messageId}/reactions`. */
+    ReactionUsersResponse: {
+      /** @description The emoji asked for. */
+      emoji: string;
+      /** @description Users who reacted with it, a page in reaction order (empty for a deleted message). */
+      userIds: string[];
+      /** @description The next page's cursor; omitted on the last page. */
+      nextCursor?: null | string;
+    };
     /** @description Response of `DELETE /api/v1/conversations/{id}/members/{userId}`. */
     RemoveMemberResponse: {
       /**
@@ -702,12 +1844,69 @@ export interface components {
        */
       membersRev: string;
     };
+    /** @description Body of `POST /api/v1/users/resolve`. */
+    ResolveUsersRequest: {
+      /** @description 1 to 200 ids; duplicates count once. */
+      userIds: string[];
+    };
+    /** @description Response of `GET /api/v1/search`. */
+    SearchResponse: {
+      /** @description Hits in the server's order. */
+      results: components['schemas']['SearchResultDto'][];
+      /** @description Unpadded base64url continuation for the same query; omitted on the last page. */
+      nextCursor?: null | string;
+    };
+    /** @description One hit. */
+    SearchResultDto: {
+      /**
+       * Format: uuid
+       * @description The message.
+       */
+      messageId: string;
+      /**
+       * Format: uuid
+       * @description Its conversation.
+       */
+      conversationId: string;
+      /**
+       * Format: int64
+       * @description Its seq.
+       */
+      seq: string;
+      /**
+       * Format: uuid
+       * @description Its author.
+       */
+      senderId: string;
+      /**
+       * Format: date-time
+       * @description Its creation time.
+       */
+      createdAt: string;
+      /** @description A fragment of the indexed raw body (at most 200 UTF-16 units, provisional); shown as plain text. */
+      snippet: string;
+      /** @description [start, end) ranges in UTF-16 units of the snippet, ascending, not overlapping. */
+      highlights: components['schemas']['HighlightDto'][];
+      /**
+       * Format: uuid
+       * @description The thread root of a reply; omitted on a root.
+       */
+      parentId?: null | string;
+    };
     /**
      * @description How a Session was authenticated. Values are permanent and
      *     only ever appended.
      * @enum {unknown}
      */
     SessionAuthMethod: 'unknown' | 'kerberos' | 'ntlm' | 'ldap-bind' | 'oidc';
+    /**
+     * @description M3 (docs/m3-plan.md P18 b): the body of a `401` to `GET /api/v1/auth/session` when the presented session
+     *     exists and was ended on purpose. Every other 401 (expired, unknown, no credential) has no body.
+     */
+    SessionEndedResponse: {
+      /** @description From a closed set: `revoked` (signed out, or revoked by an administrator). */
+      reason: string;
+    };
     /** @description An active session as the admin API lists it. The token is never stored, so never shown. */
     SessionResponse: {
       /**
@@ -754,6 +1953,16 @@ export interface components {
        * @description Number of sessions this call revoked.
        */
       revoked: number | string;
+    };
+    /** @description Body of `PUT /api/v1/channels/{id}/members/{userId}/role`. */
+    SetChannelRoleRequest: {
+      /** @description `admin` or `member` (`owner` is a 400: ownership is never handed over by hand). */
+      role: components['schemas']['ConversationRole'];
+    };
+    /** @description Body of `PUT /api/v1/teams/{teamId}/members/{userId}/role`. */
+    SetTeamRoleRequest: {
+      /** @description `owner` or `member`. */
+      role: components['schemas']['TeamMemberRole'];
     };
     /** @description Body of a successful sign-in. */
     SignInResponse: {
@@ -828,6 +2037,42 @@ export interface components {
        * @description Time of the newest message; omitted when there is none.
        */
       lastMessageAt?: null | string;
+      /**
+       * Format: uuid
+       * @description M3 (T6): the channel's team; omitted when not a team channel.
+       */
+      teamId?: null | string;
+      visibility?: null | components['schemas']['ChannelVisibility'];
+      /**
+       * @description M3 (K4 b): the team's General channel (it has no `title`); omitted when false.
+       * @default false
+       */
+      general: boolean;
+      /** @description M3: the channel topic; omitted when none. */
+      topic?: null | string;
+      /**
+       * @description M3: archived (no write is accepted); omitted when false.
+       * @default false
+       */
+      archived: boolean;
+      /**
+       * Format: int32
+       * @description M3 (T4): the caller's mention counter (a JSON number); omitted when 0.
+       * @default 0
+       */
+      mentionCount: number;
+      /**
+       * Format: int64
+       * @description M3 (T4, K6): seq of the latest mention of everyone; omitted when there was none.
+       */
+      lastEveryoneSeq?: string;
+      /**
+       * @description M3: the caller muted the conversation; omitted when false.
+       * @default false
+       */
+      muted: boolean;
+      /** @description M3: `all`, `mentions` or `none`; omitted when `all`. */
+      notifyLevel?: components['schemas']['NotifyLevel'];
     };
     /** @description Response of `POST /api/v1/admin/identity-sources/{id}/sync`. */
     SyncRequestedResponse: {
@@ -847,6 +2092,103 @@ export interface components {
        */
       serverTime: string;
     };
+    /** @description A team as the caller sees it (the protocol's team object). */
+    TeamDto: {
+      /**
+       * Format: uuid
+       * @description The team.
+       */
+      id: string;
+      /** @description 1 to 100 code points. */
+      name: string;
+      /** @description The caller's team role: `member` or `owner`. */
+      role: components['schemas']['TeamMemberRole'];
+      /**
+       * Format: uuid
+       * @description The team's General channel.
+       */
+      generalChannelId: string;
+      /** @description Omitted when none. */
+      description?: null | string;
+    };
+    /** @description One team member. */
+    TeamMemberDto: {
+      /** Format: uuid */
+      userId: string;
+      role: components['schemas']['TeamMemberRole'];
+    };
+    /**
+     * @description Role inside a Team.
+     * @enum {unknown}
+     */
+    TeamMemberRole: 'member' | 'owner';
+    /** @description Response of `POST /api/v1/teams/{teamId}/members`. */
+    TeamMembersAddedResponse: {
+      /** @description Users that became team members. */
+      added: string[];
+    };
+    /** @description Response of `GET /api/v1/teams/{teamId}/members` (paged: `limit` 1–1,000, default 500; `cursor`). */
+    TeamMembersResponse: {
+      members: components['schemas']['TeamMemberDto'][];
+      nextCursor?: null | string;
+    };
+    /** @description Response of `GET` and `PATCH /api/v1/teams/{teamId}`. */
+    TeamResponse: {
+      team: components['schemas']['TeamDto'];
+    };
+    /** @description Response of `GET /api/v1/teams`. */
+    TeamsResponse: {
+      /** @description The caller's teams; order undefined. */
+      teams: components['schemas']['TeamDto'][];
+    };
+    /** @description M3 (T1): response of `GET /api/v1/conversations/{id}/threads/{rootId}`. */
+    ThreadPageResponse: {
+      /** @description Visible replies of the root, seq ascending. */
+      replies: components['schemas']['ChatMessageDto'][];
+      /**
+       * Format: int64
+       * @description Authoritative for this root's replies only, as the history page's range.
+       */
+      rangeFrom: string;
+      /**
+       * Format: int64
+       * @description Upper end.
+       */
+      rangeTo: string;
+      /** @description More replies beyond the page in the reading direction. */
+      hasMore: boolean;
+      /** @description As IReadOnlyDictionary&lt;Guid, IReadOnlyList&lt;string&gt;&gt;? MessagePageResponse.MyReactions, always written (`{}` when no key applies). */
+      myReactions: {
+        [key: string]: string[];
+      };
+      root?: null | components['schemas']['ChatMessageDto'];
+    };
+    /** @description M3 (T1): a root's thread summary (`yanki.v1.ThreadSummary`); `{}` = no replies. */
+    ThreadSummaryDto: {
+      /**
+       * Format: int32
+       * @description Replies, deleted ones included (a JSON number); omitted when 0.
+       * @default 0
+       */
+      replyCount: number;
+      /**
+       * Format: int64
+       * @description The highest reply seq, the merge key; omitted when 0.
+       * @default 0
+       */
+      lastReplySeq: string;
+      /**
+       * Format: date-time
+       * @description That reply's creation time; omitted when there is no reply.
+       */
+      lastReplyAt?: null | string;
+    };
+    /** @description Body of `PATCH /api/v1/channels/{id}`; an empty `topic` clears it; `visibility` is a 400. */
+    UpdateChannelRequest: {
+      title?: null | string;
+      topic?: null | string;
+      archived?: null | boolean;
+    };
     /** @description Body of `PUT /api/v1/admin/identity-sources/{id}`. Kind and home domain cannot change. */
     UpdateIdentitySourceRequest: {
       /** @description Operator-facing name, unique, at most 128 characters. */
@@ -858,6 +2200,30 @@ export interface components {
        *     value; a secret included replaces it.
        */
       config: unknown;
+    };
+    /** @description Body of `PATCH /api/v1/teams/{teamId}`; an empty `description` clears it. */
+    UpdateTeamRequest: {
+      name?: null | string;
+      description?: null | string;
+    };
+    /** @description A user as the directory shows it. */
+    UserDto: {
+      /**
+       * Format: uuid
+       * @description The user.
+       */
+      id: string;
+      /** @description The display name. */
+      displayName: string;
+      /** @description Whether the user is active; always written. */
+      active: boolean;
+      /** @description The user principal name; omitted when the source has none. */
+      upn?: null | string;
+    };
+    /** @description Response of `POST /api/v1/users/resolve` and `GET /api/v1/users/search`. */
+    UsersResponse: {
+      /** @description Resolve: every known id, order undefined. Search: by folded display name, then id. */
+      users: components['schemas']['UserDto'][];
     };
   };
   responses: never;
@@ -936,7 +2302,9 @@ export interface operations {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          'application/json': components['schemas']['SessionEndedResponse'];
+        };
       };
     };
   };
@@ -2263,6 +3631,2636 @@ export interface operations {
         };
         content: {
           'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChatGetThread: {
+    parameters: {
+      query?: {
+        beforeSeq?: string;
+        afterSeq?: string;
+        limit?: string;
+      };
+      header?: never;
+      path: {
+        id: string;
+        rootId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ThreadPageResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChatGetReactionUsers: {
+    parameters: {
+      query?: {
+        emoji?: string;
+        limit?: string;
+        cursor?: string;
+      };
+      header?: never;
+      path: {
+        id: string;
+        messageId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReactionUsersResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChatGetAuditDigest: {
+    parameters: {
+      query?: {
+        fromSeq?: string;
+        toSeq?: string;
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuditDigestResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  TeamsList: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TeamsResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  TeamsCreate: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateTeamRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CreateTeamResponse'];
+        };
+      };
+      /** @description Created */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CreateTeamResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  TeamsGet: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        teamId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TeamResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  TeamsUpdate: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        teamId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UpdateTeamRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TeamResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  TeamsListMembers: {
+    parameters: {
+      query?: {
+        limit?: string;
+        cursor?: string;
+      };
+      header?: never;
+      path: {
+        teamId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TeamMembersResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  TeamsAddMembers: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        teamId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AddUsersRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TeamMembersAddedResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  TeamsRemoveMember: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        teamId: string;
+        userId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['EmptyResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  TeamsSetRole: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        teamId: string;
+        userId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetTeamRoleRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['EmptyResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  TeamsListChannels: {
+    parameters: {
+      query?: {
+        limit?: string;
+        cursor?: string;
+      };
+      header?: never;
+      path: {
+        teamId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ChannelsResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  TeamsCreateChannel: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        teamId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateChannelRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConversationResponse'];
+        };
+      };
+      /** @description Created */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConversationResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChannelsJoin: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConversationResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChannelsLeave: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['EmptyResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChannelsAddMembers: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AddUsersRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AddMembersResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChannelsRemoveMember: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        userId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MembersRevResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChannelsSetRole: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        userId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetChannelRoleRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MembersRevResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ChannelsUpdate: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UpdateChannelRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ChannelResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ConversationsUpdateSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ConversationSettingsRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConversationResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  UsersResolve: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ResolveUsersRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UsersResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  UsersSearch: {
+    parameters: {
+      query?: {
+        q?: string;
+        limit?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UsersResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  Search: {
+    parameters: {
+      query?: {
+        q?: string;
+        from?: string[];
+        in?: string;
+        after?: string;
+        before?: string;
+        limit?: string;
+        cursor?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SearchResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  ClientErrorsReport: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ClientErrorRequest'];
+      };
+    };
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Payload Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  AdminListNodes: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminNodesResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminGetSearchStatus: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminSearchStatusResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminReadMetrics: {
+    parameters: {
+      query?: {
+        name?: string[];
+        from?: string;
+        to?: string;
+        limit?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminMetricsResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminReadMetricNames: {
+    parameters: {
+      query?: {
+        from?: string;
+        to?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminMetricNamesResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminReadClientErrors: {
+    parameters: {
+      query?: {
+        kind?: string;
+        from?: string;
+        to?: string;
+        limit?: string;
+        cursor?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminClientErrorsResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminReadLossAudit: {
+    parameters: {
+      query?: {
+        day?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminLossAuditResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminReadAuditLog: {
+    parameters: {
+      query?: {
+        action?: string;
+        targetType?: string;
+        targetId?: string;
+        limit?: string;
+        cursor?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminAuditLogResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminReadJobs: {
+    parameters: {
+      query?: {
+        state?: string;
+        limit?: string;
+        cursor?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminJobsResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminListTeams: {
+    parameters: {
+      query?: {
+        limit?: string;
+        cursor?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminTeamsResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminListTeamChannels: {
+    parameters: {
+      query?: {
+        limit?: string;
+        cursor?: string;
+      };
+      header?: never;
+      path: {
+        teamId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminChannelsResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminSetChannelArchived: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AdminSetArchivedRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['EmptyResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminRemoveChannelMember: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        userId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['EmptyResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminRemoveTeamMember: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        teamId: string;
+        userId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['EmptyResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminAssignTeamOwner: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        teamId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AdminAssignOwnerRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['EmptyResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminRemoveMessage: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        messageId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminMessageRemovedResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
         };
       };
     };
