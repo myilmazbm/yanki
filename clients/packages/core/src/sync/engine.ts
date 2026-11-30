@@ -935,14 +935,18 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   /**
    * An edit or a reaction was answered with `Ack{rev}` (T2): not a source of state. The operation
    * becomes the pending layer until the stored `rev` reaches the Ack's (or leaves at once when it
-   * already has); a reaction's Ack is a "my reaction" fact at that `rev` (source 4).
+   * already has, or when the message is not held); a reaction's Ack is a "my reaction" fact at
+   * that `rev` (source 4).
    */
   applyOperationAck(operation: StoredOperation, rev: bigint): Promise<void> {
     return this.enqueueOp(async (tx) => {
       const id = operation.messageId ?? '';
       await tx.load([id]);
       const stored = tx.message(id);
-      if (stored !== undefined && stored.rev >= rev) tx.deleteOperation(operation);
+      // Not held (evicted, or below a raised visibility frontier): there is nothing to lay the
+      // change over, and any state read later is at least as new as this Ack. Kept, it would
+      // wait for a state that may never come.
+      if (stored === undefined || stored.rev >= rev) tx.deleteOperation(operation);
       else tx.putOperation({ ...operation, state: 'acked', ackRev: rev });
       if (
         (operation.kind === 'addReaction' || operation.kind === 'removeReaction') &&
