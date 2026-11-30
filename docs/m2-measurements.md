@@ -433,11 +433,13 @@ yerleşik kurallarla **yeniden yargılandı**; aşağıdaki tablo o kararı yaza
 | chaos-5 (`chaos20261129220451`) | 0–3 / 4–7 | **başarısız** | pencere dışında 257 HTTP doldurma (bir bağlantının kuyruk taşması, aşağıda "Düğüm duraklamaları") | gecikme p99 9,40 ms, işlemci %44 / 8 |
 
 Üretecin duruşu her koşuda şöyle yargılandı. Beş koşunun olay dosyası 100 ms'lik dilim başına en büyük gecikmeyi taşımaz (alan
-bu paketle eklendi); kural bu yüzden her sürecin kararlı durum en büyük gecikmesiyle (raporun `schedulerLagMs.max`'ı, her saniyenin
+bu paketle eklendi); araç kuralı bu yüzden her sürecin kararlı durum en büyük gecikmesiyle (raporun `schedulerLagMs.max`'ı, her saniyenin
 ve her aralığın üst sınırı) uygulandı: üreteçte 238,7 / 237,1 / 515,5 / 559,9 / 569,8 ms, kanaryalarda 1,2–11,1 ms. Hiçbiri 1 sn'ye
 ulaşmadığı için (b)'ye göre hiçbir koşuda aralık dışında duruş yoktur. (c)'ye göre aralık içinde aşılan tek sınır chaos-2'nin öldürme
 1'idir: üreteçte aşım 2.041 ms, kanaryalarda 1.814 ms; süreçlerin en büyük gecikmesi (237,1 ve 1,7 ms) aşımdan küçüktür, aşım
-**başarısızlıktır**, üretecin duruşu onu açıklamaz. 181 başarısız `/sync` büyüklüğü olmayan aşımdır ve başarısızlıktır. chaos-2
+**başarısızlıktır**, üretecin duruşu onu açıklamaz. 181 başarısız `/sync` büyüklüğü olmayan aşımdır ve aracın uygulamasında
+başarısızlıktır (süreç başına yargı, aşımın ölçülüşü, büyüklüğü olmayan aşım ve eski dosyanın kuralı aracın seçimleridir, kararın
+metninde yoktur; `docs/load-tools.md` "Aracın uygulaması"). chaos-2
 yine de geçersizdir: `RATE_LIMITED` kuralı (2026-11-29 kararı 2) değişmedi. Lider kararı 1'e göre geçersiz koşuda görülen aşım
 sonuç sayılmaz ve nedeni bulunmadan kapatılmaz: chaos-2'nin 7,04 sn'si ve 181 `/sync`'i açık üründe bulgu olarak durur (karar 6b).
 

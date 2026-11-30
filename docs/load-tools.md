@@ -110,24 +110,31 @@ geçerlidir.
 Kaosta tel çiftleri her öldürme ve her yuvaya dönüş aralığında sayılır ve raporlanır, ölçüt değildir; bu aralıkların dışında madde
 3'teki gibi 0 olmalıdır, değilse koşu kalır.
 
-**Üretecin duruşu** (lider kararı 2, 2026-11-30). Madde 4'ün yargılanan sayıları saniyedir (5, 15, 10 sn); yavaş bir üreteç onları
-yalnız kötüleştirir ve sunulan yükü hız kuralı korur. Bu yüzden kaosta üretecin doygunluğu (zamanlayıcı gecikmesi p99 > 5 ms, işlemci
-> %80) yargılanmaz, üretecin duruşu yargılanır. Her istemci süreci (üreteç ve kanaryalar) kendi gecikmesiyle yargılanır:
+**Üretecin duruşu** (lider kararı 2, 2026-11-30; metni `docs/m2-plan.md` §4). Madde 4'ün yargılanan sayıları saniyedir (5, 15, 10
+sn); yavaş bir üreteç onları yalnız kötüleştirir ve sunulan yükü hız kuralı korur. Bu yüzden kaosta üretecin doygunluğu
+(zamanlayıcı gecikmesi p99 > 5 ms, işlemci > %80) yargılanmaz, üretecin duruşu yargılanır. Kararın kuralı:
 
-- (a) Gecikmenin p99'u, işlemcisi ve 5 ms üstündeki payı aralıklara dokunan ve dokunmayan dilimlerde, en büyük gecikmeyle
-  birlikte raporlanır; karar değildir.
-- (b) Öldürme ve yuvaya dönüş aralıklarının dışında üreteç durmuşsa koşu **geçersizdir**: kararlı durumun bir saniyesi (kararlı
-  durum başından sayılan tam saniye, 100 ms'lik dilimleriyle) hiçbir aralığa dokunmuyor ve o saniyenin en büyük zamanlayıcı
-  gecikmesi ≥ 1 sn.
-- (c) Bir aralığın içinde aşılan sınır (yeniden bağlanma 5 sn, `/sync` 15 sn; öldürme ve yuvaya dönüş) **başarısızlıktır**; ama
-  aşımı ölçen sürecin o aralıktaki en büyük gecikmesi aşımın kendisi (ölçülen en büyük değer − sınır) kadar ya da daha büyükse
-  koşu **geçersizdir** (aşım üretecin duruşundan ayrılamaz). Büyüklüğü olmayan aşım (eksik `Welcome`, `ReplayComplete` ya da
-  başarılı `/sync`, 10 sn kuralındaki geç teslim sayısı) gecikmeyle bağışlanmaz, başarısızlıktır.
+- (a) Gecikmenin p99'u ve 5 ms üstündeki payı raporlanır; karar değildir.
+- (b) Öldürme ve yuvaya dönüş aralıklarının dışında üretecin kendisi durmuşsa (bir saniyenin en büyük zamanlayıcı gecikmesi
+  ≥ 1 sn) koşu **geçersizdir**.
+- (c) Bir aralığın içinde aşılan sınır **başarısızlıktır**; o aralıkta üretecin en büyük gecikmesi aşımın kendisi kadar ya da daha
+  büyükse **geçersizliktir**.
 
-Kural geçersizi geçere çevirmek için değil, "karar verilemedi"yi karara çevirmek içindir. Dilim başına en büyük gecikme olay
-dosyasındadır (`schedulerLag.maxUs`); bu alanı taşımayan eski bir olay dosyasında süreç raporunun kararlı durum en büyüğü
-(`generator.schedulerLagMs.max`, bütün saniyelerin üst sınırı) kullanılır: o değer karşılaştırılan sayının (1 sn ya da aşım)
-altındaysa kural sağlanmıştır, değilse karar verilemez ve koşu geçersizdir.
+Kural geçersizi geçere çevirmek için değil, "karar verilemedi"yi karara çevirmek içindir.
+
+**Aracın uygulaması** (`chaos-verdict`; aşağıdakiler kararın metninde yoktur, aracın seçimleridir ve lidere listelendi):
+
+- Her istemci süreci (üreteç ve kanaryalar) kendi gecikmesiyle yargılanır; (b)'deki "saniye" kararlı durum başından sayılan tam
+  saniyedir (100 ms'lik dilimleriyle) ve hiçbir aralığa dokunmayan saniyeler bakılır. (a)'nın raporu aralıklara dokunan ve dokunmayan
+  dilimlere bölünür, işlemci ve en büyük gecikmeyle birlikte.
+- (c)'nin sınırları yeniden bağlanma 5 sn ve `/sync` 15 sn'dir (öldürme ve yuvaya dönüş aralıkları); "aşımın kendisi" ölçülen en
+  büyük değer − sınırdır ve aşımı ölçen sürecin o aralıktaki en büyük gecikmesiyle karşılaştırılır.
+- Büyüklüğü olmayan aşım (eksik `Welcome`, `ReplayComplete` ya da başarılı `/sync`) gecikmeyle bağışlanmaz, başarısızlıktır. 10 sn
+  kuralındaki geç teslim sayısı da araçta gecikmeden bağımsız başarısızlıktır; bunun (c)'ye girip girmediği **liderin açık
+  sorusudur** (beş kayıtlı koşuda geç teslim 0'dı, karara etkisi olmadı).
+- Dilim başına en büyük gecikme olay dosyasındadır (`schedulerLag.maxUs`). Bu alanı taşımayan eski bir olay dosyasında süreç
+  raporunun kararlı durum en büyüğü (`generator.schedulerLagMs.max`, bütün saniyelerin üst sınırı) kullanılır: o değer karşılaştırılan
+  sayının (1 sn ya da aşım) altındaysa kural sağlanmıştır, değilse karar verilemez ve koşu geçersizdir.
 
 ## §1.3 madde 5: veri
 
@@ -583,7 +590,7 @@ chaos-verdict --run <klasör>` koşuyu klasördeki dosyalardan yeniden değerlen
   kanaryaların hızı raporlanır, `judged: false`): akış başına `Ack` almış gönderimler ile gönderenin bağlantısı kopuk olduğu için
   atlananların toplamı, kararlı süreye bölününce hedefin %1'i içinde değilse koşu geçersizdir. `--min-steady` kaosta geçerlilik
   değildir.
-- **Üretecin duruşu** (lider kararı 2, 2026-11-30; yukarıda "§1.3 madde 4"): doygunluk raporlanır
+- **Üretecin duruşu** (lider kararı 2, 2026-11-30, ve aracın uygulaması; yukarıda "§1.3 madde 4"): doygunluk raporlanır
   (`generatorStops.saturationReported`), yargılanmaz. (b) Aralıkların dışında en büyük gecikmesi ≥ 1 sn olan kararlı saniye koşuyu
   geçersiz yapar (`generatorStops.processes.<süreç>.stopsOutsideIntervals`). (c) Öldürme ve yuvaya dönüş başına 5 sn ve 15 sn
   sınırının aşımı (`exceedancesInIntervals`: aralık, süreç, sınır, aşım, sürecin o aralıktaki en büyük gecikmesi) gecikme aşımdan
