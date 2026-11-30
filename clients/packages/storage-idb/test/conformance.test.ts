@@ -183,8 +183,12 @@ describe('IdbStorage upgrade and other tabs', () => {
     const holdOpen = async (version?: number): Promise<IDBDatabase> => {
       const request = indexedDB.open(NAME, version);
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error ?? new Error('open failed'));
+        request.onsuccess = () => {
+          resolve(request.result);
+        };
+        request.onerror = () => {
+          reject(request.error ?? new Error('open failed'));
+        };
       });
       db.onversionchange = () => undefined;
       return db;
