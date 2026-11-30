@@ -9,6 +9,8 @@
       * the administrative install succeeded (exit code 0);
       * the host executable and the harvested payload were laid down, without .pdb files
         and without msalruntime.dll (excluded: no redistribution grant in its licence);
+      * the web application was laid down in the folder web next to the host (index.html),
+        unless -SkipWeb says the package was built without it;
       * the MSI declares the "Yanki" service with delayed automatic start;
       * the recovery policy (restart after 5 s / 10 s / 30 s, reset after a day) comes from
         the deferred, non-impersonated custom action ConfigureServiceRecovery running
@@ -34,6 +36,9 @@
 .PARAMETER KeepWorkDir
     Leave the extracted tree in place for inspection.
 
+.PARAMETER SkipWeb
+    The MSI was built with Build-Msi.ps1 -SkipWeb: assert that it carries no web folder instead.
+
 .EXAMPLE
     .\Test-Msi.ps1 -Verbose
 
@@ -44,7 +49,8 @@
 param(
     [string] $MsiPath,
     [string] $WorkDir,
-    [switch] $KeepWorkDir
+    [switch] $KeepWorkDir,
+    [switch] $SkipWeb
 )
 
 Set-StrictMode -Version Latest
@@ -132,6 +138,13 @@ if ($PSCmdlet.ShouldProcess($WorkDir, 'Administrative install (msiexec /a) extra
     if ($exe) {
         Write-Host ('         host: {0} ({1:N1} MB) in {2}' -f $exe.Name, ($exe.Length / 1MB), $exe.DirectoryName)
         Assert-True (@(Get-ChildItem -LiteralPath $exe.DirectoryName -Filter '*.pdb').Count -eq 0) 'no .pdb files shipped'
+        $webIndex = Join-Path (Join-Path $exe.DirectoryName 'web') 'index.html'
+        if ($SkipWeb) {
+            Assert-True (-not (Test-Path -LiteralPath (Join-Path $exe.DirectoryName 'web'))) 'no web folder (built with -SkipWeb)'
+        }
+        else {
+            Assert-True (Test-Path -LiteralPath $webIndex) 'web application laid down next to the host (web\index.html)'
+        }
     }
     $appSettings = @(Get-ChildItem -LiteralPath $WorkDir -Recurse -Filter 'appsettings.json' -ErrorAction SilentlyContinue)
     Assert-True ($appSettings.Count -ge 1) 'appsettings.json laid down in the install folder'

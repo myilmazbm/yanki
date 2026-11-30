@@ -605,6 +605,13 @@ if (-not $ConfigOnly) {
         }
     }
 
+    # The web application's hashed files change names with every build: replace the folder as a whole
+    # so a previous build's files do not pile up next to the new ones.
+    $installedWeb = Join-Path $InstallDir 'web'
+    if ((Test-Path -LiteralPath $installedWeb) -and $PSCmdlet.ShouldProcess($installedWeb, 'Remove the previous web application')) {
+        Remove-Item -LiteralPath $installedWeb -Recurse -Force
+    }
+
     if ($PSCmdlet.ShouldProcess($InstallDir, "Copy payload from $SourceDir")) {
         Copy-Item -Path (Join-Path $SourceDir '*') -Destination $InstallDir -Recurse -Force
         Write-Host "copied   $SourceDir -> $InstallDir"

@@ -35,6 +35,39 @@
     <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
   </ItemGroup>
 
+  <!-- The web application (clients/apps/web, built by the @yanki/web package build script) is published as
+       the folder web next to yanki.exe, where WebAppHosting looks for it. Build output and tests never carry it.
+       YankiWeb: auto (default; included when the build output exists, a message otherwise), require (publishing
+       fails without it; Build-Msi.ps1 passes this), skip (an API-only publish).
+       YankiWebDist: the build output folder; defaults to clients/apps/web/dist of this repository. -->
+  <PropertyGroup>
+    <YankiWeb Condition="'$(YankiWeb)' == ''">auto</YankiWeb>
+    <YankiWebDist Condition="'$(YankiWebDist)' == ''">$(MSBuildThisFileDirectory)..\..\..\clients\apps\web\dist</YankiWebDist>
+  </PropertyGroup>
+
+  <Target Name="YankiPublishWebApp" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(YankiWeb)' != 'skip'">
+    <PropertyGroup>
+      <_YankiWebDist>$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetFullPath('$(YankiWebDist)'))))</_YankiWebDist>
+      <_YankiWebPresent>false</_YankiWebPresent>
+      <_YankiWebPresent Condition="Exists('$(_YankiWebDist)index.html')">true</_YankiWebPresent>
+    </PropertyGroup>
+
+    <Error Condition="'$(YankiWeb)' != 'auto' and '$(YankiWeb)' != 'require'"
+           Text="YankiWeb must be auto, require or skip (got '$(YankiWeb)')." />
+    <Error Condition="'$(YankiWeb)' == 'require' and '$(_YankiWebPresent)' != 'true'"
+           Text="No web application build at $(_YankiWebDist) (index.html missing). Build it first (pnpm -C clients --filter @yanki/web build), set YankiWebDist, or publish with -p:YankiWeb=skip." />
+    <Message Importance="high" Condition="'$(_YankiWebPresent)' != 'true'"
+             Text="No web application build at $(_YankiWebDist); publishing without the web folder (the node serves the API only)." />
+
+    <ItemGroup Condition="'$(_YankiWebPresent)' == 'true'">
+      <_YankiWebFile Include="$(_YankiWebDist)**\*" />
+      <ResolvedFileToPublish Include="@(_YankiWebFile)"
+                             RelativePath="web\%(_YankiWebFile.RecursiveDir)%(_YankiWebFile.Filename)%(_YankiWebFile.Extension)"
+                             CopyToPublishDirectory="PreserveNewest"
+                             ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Yanki.IntegrationTests" />
     <InternalsVisibleTo Include="Yanki.UnitTests" />
