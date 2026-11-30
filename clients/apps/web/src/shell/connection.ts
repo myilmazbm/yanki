@@ -2,10 +2,11 @@ import { useSyncExternalStore } from 'react';
 import type { NetworkMonitor } from '@yanki/core';
 
 /**
- * What the connection indicator shows. Until the chat client runs (m3-web-data), the browser's
- * network signal drives it; then the realtime client's state does, through
- * {@link setConnectionState} (`open` → online, `connecting`/`authenticating`/`reconnecting` →
- * connecting, no network → offline).
+ * What the connection indicator shows. Today the browser's network signal alone drives it
+ * ({@link trackNetwork}, started in `main.tsx`). The realtime client's state is meant to drive it
+ * through {@link setConnectionState} (`open` → online, `connecting`/`authenticating`/`reconnecting`
+ * → connecting, no network → offline), but how the network tracking is stopped when that happens
+ * is not decided yet: while both run, the network events overwrite the realtime state.
  */
 export type ConnectionState = 'online' | 'connecting' | 'offline';
 

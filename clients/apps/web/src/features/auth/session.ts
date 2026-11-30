@@ -5,8 +5,9 @@ import type { AppServices } from '../../platform/services.tsx';
 /**
  * Who is signed in, as the screens see it. The server's `GET /api/v1/auth/session` is the truth:
  * it is asked once per page load (and after each sign-in); the cookie itself is out of script's
- * reach. m3-web-data may fold this into its `session` slice; the router reads it only through
- * {@link ensureSession} and {@link useSession}.
+ * reach. The router reads it only through {@link ensureSession} and {@link useSession}. How the
+ * chat data layer attaches to sign-in and sign-out (this file, the guard in `router/roots.ts` or a
+ * registration point in `platform/`) is not decided yet.
  */
 export type SessionState =
   | { readonly status: 'unknown' }
