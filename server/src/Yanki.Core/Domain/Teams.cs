@@ -22,6 +22,12 @@ public sealed class Team
 
     public bool Archived { get; set; }
 
+    /// <summary>
+    /// The team's general channel (M3, K4 (b)), which everyone who joins the team joins too. Null only between the
+    /// insert of the team and the insert of that channel, inside the creating transaction.
+    /// </summary>
+    public Guid? GeneralConversationId { get; set; }
+
     public Guid? CreatedBy { get; set; }
 
     public DateTime CreatedAt { get; set; }

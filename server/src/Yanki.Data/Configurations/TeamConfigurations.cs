@@ -18,6 +18,16 @@ internal sealed class TeamConfiguration : IEntityTypeConfiguration<Team>
         builder.Property(x => x.Description).HasMaxLength(1024);
 
         builder.HasIndex(x => new { x.HomeDomain, x.Slug }).IsUnique();
+
+        // The general channel (K4 (b)). Restrict: the channel cannot be deleted while it is the team's general one.
+        // (conversations.team_id points the other way; SQL Server accepts the cycle because neither side cascades.)
+        builder.HasOne<Conversation>()
+            .WithMany()
+            .HasForeignKey(x => x.GeneralConversationId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(x => x.GeneralConversationId)
+            .IsUnique()
+            .HasFilter("[general_conversation_id] IS NOT NULL");
     }
 }
 

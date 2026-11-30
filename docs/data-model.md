@@ -4,7 +4,10 @@ Tek gerçek kaynak: `server/src/Yanki.Data`. Varlıklar (POCO) `Yanki.Core/Domai
 yapılandırmaları `Yanki.Data/Configurations` altındadır. Şema `Migrations/20260905131614_Init` ile
 oluşturulur; `Migrations/20261126133041_M1Identity` M1 kimlik kolonlarını ve iki tabloyu (`sign_in_handoffs`,
 `data_protection_keys`) ekler (yalnız ekleme, geri alınabilir); `Migrations/20261129071636_M2Chat` M2'nin sayaçlarını,
-görünürlük sınırını, grup anahtarını ve zaman sıralı mesaj kimliğini getirir (aşağıda "M2Chat göçünde elle yazılan adımlar").
+görünürlük sınırını, grup anahtarını ve zaman sıralı mesaj kimliğini getirir (aşağıda "M2Chat göçünde elle yazılan adımlar");
+`Migrations/20261130170356_M3Messaging` M3'ün sütun ve tablolarını ekler: reaksiyon özeti, mention listesi, moderatör silmesi,
+kanal görünürlüğü, herkese seslenme ve üye sayısı, takımın genel kanalı, değişiklik tablosu, arama düğümü durumu, kayıp denetimi
+(aşağıda "M3Messaging göçü"; yalnız ekleme, büyük tabloda yalnız meta veri değişikliği).
 
 Hedef: **SQL Server 2025** (üretimde Always On AG, geliştirmede `(localdb)\MSSQLLocalDB` 17.0).
 10.000–50.000 kullanıcı, tek `yanki.exe`, ayrı bir kuyruk/önbellek ürünü yok: iş kuyruğu da küme
@@ -34,6 +37,7 @@ identity_sources 1─────* users ─┬──* devices ──* sessions
 
 teams 1──* team_members *──1 users
 teams 1──* conversations            (yalnız type = channel)
+teams *──1 conversations            (general_conversation_id: takımın genel kanalı)
 
 conversations 1──1 dm_pairs         (yalnız type = dm, user_a < user_b)
 conversations 1──* conversation_members *──1 users
@@ -41,20 +45,22 @@ conversations 1──* messages         (FK yok; bkz. "messages ve yabancı anah
                        │
                        ├──* reactions          (message_id = messages.id)
                        ├──* attachments        (message_id = messages.id, yüklerken NULL)
-                       └──1 thread_meta        (root_message_id = messages.id)
+                       ├──1 thread_meta        (root_message_id = messages.id)
+                       └──* message_changes    (message_id = messages.id; düzenleme ve silme, M3)
 
 conversations 1──* calls 1──* call_participants
 
 users 1──* sign_in_handoffs          (tek kullanımlık giriş devri, K3)
 
 İşletim (uygulama grafiğinden bağımsız):
-jobs · cluster_nodes · metrics_1m · client_errors · audit_logs · federation_peers · data_protection_keys
+jobs · cluster_nodes · search_nodes · metrics_1m · client_errors · loss_audits · audit_logs · federation_peers ·
+data_protection_keys
 ```
 
 Yabancı anahtarlar yalnızca kimlik ve üyelik tablolarında vardır: `users → identity_sources`,
-`team_members → teams|users`, `conversations → teams`, `dm_pairs → conversations`,
+`team_members → teams|users`, `conversations → teams`, `teams → conversations` (genel kanal), `dm_pairs → conversations`,
 `conversation_members → conversations|users`, `devices → users`, `sessions → users|devices`, `sign_in_handoffs → users`.
-Mesaj kapsamındaki tablolar (`messages`, `reactions`, `attachments`, `thread_meta`) ve arama/çağrı
+Mesaj kapsamındaki tablolar (`messages`, `reactions`, `attachments`, `thread_meta`, `message_changes`) ve arama/çağrı
 geçmişi (`calls`, `call_participants`) bilinçli olarak FK taşımaz — gerekçe aşağıda.
 
 ## Tablolar
@@ -114,6 +120,13 @@ emekli bir anahtar, bir zamanlar koruduğunu çözmek için hâlâ gerekir. Yaln
 ### Takımlar
 
 **`teams`** — Kanal ve üyelik sahibi. `UQ (home_domain, slug)`.
+- `general_conversation_id uniqueidentifier NULL` (M3, K4 (b)): takımın "Genel" kanalı; takıma giren herkes ona da üye olur.
+  Yalnız takımı oluşturan transaction'ın içinde, takım satırı ile kanal satırı arasında boştur. `FK → conversations`
+  (`NO ACTION`: genel kanal silinemez; `conversations.team_id` ters yönü gösterir, iki yan da kaskad olmadığı için SQL Server
+  döngüyü kabul eder) ve `UQ (general_conversation_id) WHERE general_conversation_id IS NOT NULL`.
+- Takım başına kanal sınırı (P5) bir seçenektir, sütun değildir: kanal oluşturma takım satırını kilitledikten sonra takımın
+  kanallarını filtreli `IX_conversations_team_id` üzerinde sayar (en çok sınır kadar satır). `is_private` M3'te kullanılmaz
+  (K4'te özel takım yoktur).
 
 **`team_members`** — PK `(team_id, user_id)` kümelenmiş; `IX (user_id)` "hangi takımlardayım".
 
@@ -132,7 +145,16 @@ emekli bir anahtar, bir zamanlar koruduğunu çözmek için hâlâ gerekir. Yaln
 - `create_request_id uniqueidentifier NULL` + `UQ (created_by, create_request_id) WHERE create_request_id IS NOT NULL`
   (M2, T10): grup oluşturmanın idempotentlik anahtarı; grup var oldukça saklanır.
 - `UQ (team_id, slug) WHERE team_id IS NOT NULL AND slug IS NOT NULL`: kanal kısa adı takım içinde benzersiz.
-- `CHECK (last_seq >= 0)`, `CHECK (last_rev >= 0 AND members_rev >= 0)`.
+- `visibility tinyint NULL` (M3, T6, `ChannelVisibility`): kanalın görünürlüğü, 0 açık, 1 özel. DM ve grupta NULL; kanal
+  oluşturulurken yazılır.
+- `last_everyone_mention_seq bigint NULL` (M3, T4, K6): herkese seslenen son mesajın `seq`'i; hiç olmadıysa NULL. Gönderimin
+  bu satırda zaten yaptığı `UPDATE`'in içinde yazılır; üye satırlarına dokunulmaz, istemci okuma imleciyle karşılaştırır.
+- `member_count int NULL` (M3, T4, P9): üye sayısı. NULL "henüz sayılmadı" demektir: M3'ten önceki satırlar doldurulmaz.
+  Ona gerek duyan ilk yazma (eşiğin üstünde herkese seslenme denetimi, üye ekleme ya da çıkarma) konuşma kilidinin altında
+  bir kez sayar (`conversation_members`'ın kümelenmiş anahtarında aralık) ve yazar; sonra `members_rev`'i artıran her ifade
+  aynı `UPDATE`'te günceller.
+- `CHECK (last_seq >= 0)`, `CHECK (last_rev >= 0 AND members_rev >= 0)`. M3 sütunlarına kısıt yoktur: var olan bir tabloya
+  eklenen `CHECK` bütün satırları tarayarak doğrulanır (T16).
 
 **`dm_pairs`** — Bire bir konuşmanın benzersizlik indeksi: PK `conversation_id`,
 `UQ (user_a, user_b)`, `CHECK (user_a < user_b)`.
@@ -176,18 +198,105 @@ Karşılaştırma SQL Server'ın `uniqueidentifier` sıralamasına göredir (son
   akışı) onun üzerinde aralık taramasıdır. `CHECK (rev IS NULL OR rev > 0)`.
 - `deleted_at`: silme yumuşaktır, satır kalır — `seq` boşluksuz kalsın diye. Silme `body` ve `metadata`'yı boşaltır,
   yeni `rev` yazar (K5).
+- `deleted_by uniqueidentifier NULL` (M3, K5): silen kullanıcı. Gönderenden farklıysa mesaj moderatör tarafından
+  kaldırılmıştır ("yönetici tarafından kaldırıldı"). Silinmemiş mesajda ve M3'ten önce silinmiş satırlarda NULL (o silmeler
+  yalnız gönderenindi).
+- `mentions varbinary(321) NULL` (M3, T4): mention listesi, biçimi aşağıda "Mention listesi". Kimseyi anmayan mesajda NULL.
+- `reaction_summary varchar(2000) COLLATE Latin1_General_100_BIN2_UTF8 NULL` (M3, T3, P7): sınırlı reaksiyon özeti, biçimi
+  aşağıda "Reaksiyon özeti". Tepkisi olmayan ve silinmiş mesajda NULL.
+- M3 sütunları boş bırakılabilir, varsayılansız, kısıtsız ve indekssizdir: eklenmeleri tablonun boyutundan bağımsız olarak
+  yalnız meta veri değişikliğidir ve olağan ekleme fazladan hiçbir şey yazmaz (T16; ölçüm "M3Messaging göçü"nde). Sınırları
+  sütun tipleridir: daha uzun bir değer yazmak `2628` (kırpılacak veri) hatasıyla reddedilir, kırpılmaz.
 - `DATA_COMPRESSION = PAGE` (tüm indeksler).
 
 **`thread_meta`** — PK `root_message_id` (= `messages.id`). `reply_count`, `last_reply_seq`,
 `last_reply_at`, `participant_count` denormalize sayaçlardır; konu listesi için sayım yapılmaz.
-`IX (conversation_id, last_reply_at)`.
+`IX (conversation_id, last_reply_at)`. Katılımcı sayısı v1'de tutulmaz (T1): `participant_count` 0 yazılır.
 
 **`reactions`** — PK `(message_id, user_id, emoji)` kümelenmiş. Bir mesajın tepkileri fiziksel olarak
-bitişiktir; sayfa yükleme `message_id IN (...)` ile tek bir aralık taramasıdır.
+bitişiktir; sayfa yükleme `message_id IN (...)` ile tek bir aralık taramasıdır. "Benim tepkim" (T3) anahtarın
+`(message_id, user_id)` önekinde tek aramadır.
+- `emoji nvarchar(32) COLLATE Latin1_General_100_BIN2` (M3): standart Unicode emoji (K8, P11), kod noktasıyla karşılaştırılır.
+  Veritabanının varsayılan harmanlamasında (`SQL_Latin1_General_CP1_CI_AS`) farklı emojiler, bir emoji ile ten rengi
+  varyantı da, eşit sayılır (LocalDB 17.0'da denendi: 😀 = 😃, 👍 = 👍🏽); anahtar aynı kullanıcının ikinci, farklı tepkisini
+  reddederdi. Emoji karşılaştıran her ifade (özetin içindekiler dahil) ikili harmanlama kullanır.
+
+#### Mention listesi (`messages.mentions`)
+
+Gönderenin yazdığı liste, sunucu süzmeden saklar (T4); herkese aynı döner.
+
+| Bayt | İçerik |
+|---|---|
+| 0 | Bayraklar: bit 0 = herkese seslenme (`everyone`); öteki bitler 0 |
+| 1 + 16·i | i'inci kullanıcı kimliği (i = 0…19), SQL Server'ın `uniqueidentifier` bayt düzeninde (.NET `Guid.ToByteArray()`) |
+
+- Uzunluk `1 + 16·n`'dir, n en çok 20 (mesaj başına 20 kullanıcı, T4): en çok 321 bayt, sütun tipi bunu sınırlar. Yalnız
+  herkese seslenen mesaj tek bayttır (`0x01`). Hiçbir şey anmayan mesajda sütun NULL'dır, boş dizi değil.
+- Kimlikler gönderenin sırasıyladır. Kimlik bayt düzeni mesaj kimliğinin RFC sırası değildir: kullanıcı kimlikleri
+  `uniqueidentifier`'dır ve T-SQL bir kimliği `CAST(SUBSTRING(mentions, 2 + 16 * i, 16) AS uniqueidentifier)` ile okur
+  (`TOP`/`VALUES` ile 0–19 arası sayılar; tablo değişkeni gerekmez).
+- Düzenlemenin "değişiklik yok" denetimi (T2) aynı kodlayıcının ürettiği baytların eşitliğidir.
+
+#### Reaksiyon özeti (`messages.reaction_summary`)
+
+JSON dizisi; her öğe bir emojidir: `[emoji, sayı, kullanıcıKimliği…]`.
+
+```json
+[["👍",3,"0f8fad5b-d9cb-469f-a165-70867728950e","7c9e6679-7425-40de-944b-e07fc1f90ae7"],["🎉",1]]
+```
+
+- `emoji` standart emoji dizgesi; `sayı` o emojiyle tepki veren kullanıcı sayısı (≥ 1); ardından listelenen kullanıcı
+  kimlikleri, küçük harfli 36 karakterlik `D` biçimi. Öğeler emojinin ilk tepki sırasıyla, kimlikler öğe içinde eklenme
+  sırasıyla durur.
+- Sınırlar (T3, P7): en çok 20 öğe; bütün özette en çok 20 kimlik; öğedeki kimlik sayısı `sayı`'dan büyük olamaz. Liste
+  sayıya eşitse eksiksizdir; değilse eksik kullanıcılar yalnız sayıdadır (çıkarılan kimliğin yeri doldurulmaz).
+- Sayısı 0'a inen öğe diziden çıkar; tepkisi kalmayan mesajda sütun NULL'dır, asla `[]` değil. Silme sütunu NULL yapar.
+- Saklama UTF-8'dir (`varchar`, `_UTF8` harmanlaması, SQL Server 2019 ve sonrası): kimlikler ve JSON işaretleri bir bayt,
+  emoji dört bayt kadar. En kötü özet (20 öğe, her birinde en uzun standart dizi, 👩🏻‍❤️‍💋‍👨🏼: 15 UTF-16 birimi, 35
+  UTF-8 baytı; sayı `int` sınırında; 20 kimlik) 1.801 bayttır (LocalDB'de ölçüldü); sütun 2.000 baytta keser, yani saklanan
+  biçim her durumda 2 KB'ın altındadır. Aynı içerik `nvarchar`'da 2 KB'ı aşardı.
+- Dizgeler kaçışsız yazılır: emoji UTF-8 olarak olduğu gibi durur, yalnız JSON'un zorunlu kıldığı kaçışlar kullanılır (`\"`,
+  `\\`, denetim karakterleri). 1.801 baytlık en kötü durum buna dayanır: ASCII dışını `\uXXXX` ile kaçıran bir kodlayıcı (ör.
+  `System.Text.Json`'un varsayılanı) en uzun diziyi 90 bayta çıkarır ve 20 öğe sütunu aşar (`2628`). Özeti C#'ta kuran,
+  ASCII dışını kaçırmayan bir kodlayıcı kullanır; T-SQL'de `JSON_MODIFY` ve dizge birleştirme zaten kaçırmaz. Özeti yazan paket
+  (`m3-message-data`) en kötü durumu kendi yazma yolunda bir kez sabitler.
+- **Özet SQL Server'a yalnız `nvarchar` olarak ulaşır**: ya `nvarchar` girdiler üzerindeki T-SQL ifadeleriyle hesaplanır ya da
+  `nvarchar` parametreyle (`SqlDbType.NVarChar`) yazılır; sunucu UTF-8'e kendisi çevirir. `VarChar`/`AnsiString` parametresiyle
+  ve EF değişiklik izlemesiyle (sütun `IsUnicode(false)` eşlendiği için EF `AnsiString` gönderir) **yazılmaz**: SqlClient
+  `varchar` parametreyi sütunun UTF-8'inde değil veritabanının varsayılan kod sayfasında (CP1252) kodlar ve her emoji hatasız,
+  sessizce `??` olur.
+- T-SQL özeti `OPENJSON` ile açar ve `JSON_MODIFY` ya da dizge birleştirmeyle yeniden kurar (ikisi de `varchar` UTF-8
+  sütunuyla kayıpsız çalışır; denendi); kimlikler `OPENJSON ... WITH (u uniqueidentifier '$')` ile tipli okunur, emoji
+  karşılaştırması `COLLATE Latin1_General_100_BIN2` ister. Güncelleme yalnız eldeki özetten ve değişiklikten hesaplanır;
+  `reactions` sayılmaz (T3).
 
 **`attachments`** — Blob dosya deposunda, satır burada. `UQ (object_key)`, `IX (sha256)` (içerik
 adresli tekilleştirme), `IX (message_id) WHERE message_id IS NOT NULL` (mesaj oluşmadan önce yükleme
 başladığı için NULL olabilir), `IX (scan_status, created_at)` (virüs tarayıcı kuyruğu).
+
+**`message_changes`** (M3, T9) — Mesaj düzenlemelerinin ve silmelerinin (moderatör silmesi dahil) yalnız eklemeli kaydı; arama
+düğümleri indekslerini bununla günceller. Satır değişikliğin kendi transaction'ında, konuşma kilidinin altında yazılır;
+gönderim yoluna hiçbir şey eklenmez (yeni mesajlar `messages`'tan, M2'nin yakalama kalıbıyla okunur).
+- `id bigint IDENTITY` kümelenmiş PK; `conversation_id`, `seq`, `message_id binary(16)` (mesaj kimliği gösterimi), `rev`
+  (değişikliğin aldığı `rev`), `kind tinyint` (`MessageChangeKind`: 0 düzenleme, 1 silme), `changed_at` (SQL Server'ın saati,
+  `SYSUTCDATETIME()`). Gövde saklanmaz: okuyucu mesajın güncel hâlini `(conversation_id, seq)` ile okur.
+- Başka indeks yoktur. **Kimlik ekleme sırasıdır, commit sırası değildir**: daha küçük kimlikli bir satır, daha büyük kimlikli
+  satır commit olduktan sonra commit olabilir. "Kimliği imleçten büyük olanlar" okuması RCSI altında henüz commit olmamış
+  satırı görmez ve imleç onun üstünden geçerse satır kaçar. Kimlikte boşluk iki nedenle olur: henüz commit olmamış (uçuştaki)
+  bir ekleme ya da geri alınmış bir ekleme (kalıcıdır, kimlik yeniden verilmez). **Kural**: okuyucu imlecini ilk eksik kimliğin
+  ötesine, o boşluk SQL Server'ın saatine göre bir paydan eski olmadan taşımaz; boşluğun yaşı, onu izleyen ilk satırın
+  `changed_at`'i ile `SYSUTCDATETIME()` arasındaki farktır. Pay en uzun değişiklik transaction'ından büyüktür; dolduğunda
+  boşluk geri alınmış sayılır ve imleç geçer. Boşluğun ötesindeki satırlar beklerken de uygulanabilir (uygulama
+  `(conversation_id, seq)`'teki güncel hâli okuduğu için tekrar zararsızdır); kalıcı imleç yalnız boşluksuz önekte ilerler.
+  `READCOMMITTEDLOCK` ipucu eklenebilir ama payın yerine geçmez: kimlik değeri satır eklenip kilitlenmeden önce ayrılır (ekleme
+  kimlikli kümelenmiş anahtarın son sayfa mandalında bekleyebilir), o arada büyük kimlikli satır commit olabilir ve küçük
+  kimlikli satır henüz yoktur, beklenecek kilit de yoktur. Payın değeri ve testi `m3-search-node`'undur.
+- Tepkiler buraya yazılmaz (aramayı etkilemez). Tablo ileride sunucu tarafı `rev` yakalamasına kaynak olacaksa (T8) tepki türü
+  eklemeli bir enum değeri olarak gelir.
+- Saklama: `changed_at`'e göre, kümelenmiş anahtarın başından `DELETE TOP (n)` (kimlik sırası zamana yakındır, ek indeks
+  gerekmez). Süre, ölçülen en uzun yeniden kurma süresi ile izin verilen kesinti süresinin toplamından uzundur; süpürmek
+  `m3-search-node`'un, süreyi denetlemek `yanki doctor`'undur.
+- FK yoktur (mesaj kapsamındaki tabloların kuralı).
 
 ### Aramalar
 
@@ -223,8 +332,33 @@ v0'da `last_seen_at` yazan düğümün saatiyle yazılır ve okuyan düğümün 
 M2'de mesh bağlanırken canlılık karşılaştırması SQL Server saatine (`SYSUTCDATETIME()`) taşınacak.
 (İş kuyruğunun kilit zaman aşımları dakikalar mertebesinde olduğu için orada saat kayması önemsizdir.)
 
+**`search_nodes`** (M3, T9) — Her arama düğümünün indeks durumu; düğümün kendisi yazar, admin paneli ve
+`yanki search status` okur. PK `node_id nvarchar(128)` (`cluster_nodes.node_id` ile aynı değer), başka indeks yok (bir avuç
+satır). `ready` (düğüm sorgu alır: indeks kurulu, imleçleri saklama süresinin içinde), `document_count`, `message_cursor
+binary(16)` (yeni mesaj beslemesinin uyguladığı son mesaj kimliği), `change_cursor bigint` (`message_changes.id`), `feed_lag_ms`
+(commit'ten aranabilir olmaya son ölçülen gecikme), `index_bytes`, `rebuild_started_at`, `rebuild_completed_at`,
+`rebuild_document_count`, `updated_at` (SQL Server'ın saati). `CHECK (document_count >= 0)`.
+
+**`loss_audits`** (M3, T12) — Pilotun kayıp kanıtının kapsaması: sunucunun o gün gördüğü her (UTC gün, oturum) için bir
+satır ve istemcinin bildirdikleri (satırı kimin ne zaman eklediği ve günün tanımı aşağıda açık nokta olarak durur). Çıkış kriteri 8: bir günün her satırı en az bir tamamlanmış denetim ve 0 uyuşmazlık taşır;
+uyuşmazlığın kendisi istemci hata raporu olarak `client_errors`'a gelir. İstemci oturumdur (web istemcisinin `devices`
+satırı yoktur).
+- PK `(day date, session_id)` kümelenmiş: günlük sonuç ve saklama silmesi kümelenmiş aralıktır. `user_id`, `platform`
+  (`DevicePlatform`), `app_version`, `first_seen_at`, `requests` (o gün verilen özet istekleri), `audits_completed`,
+  `last_completed_at`, `conversations_checked`, `mismatches`, `failed_operations` (istemcinin kalıcı hatada tuttuğu işlemler).
+- `IX (user_id, day) INCLUDE (requests)`: kullanıcı başına günlük istek bütçesi, kullanıcının o günkü satırlarının toplamıdır.
+- `CHECK` sayaçların negatif olmamasını ister. Saklama `client_errors` gibi gün aralığıyla süpürülür.
+- **Açık (lider kararı bekliyor): paydanın tanımı.** Çıkış kriteri 8'in sayabilmesi için satır, istemcinin özet isteyip
+  istemediğinden bağımsız eklenmelidir; yoksa hiç denetim istemeyen istemcinin satırı olmaz ve kapsama yanlışlıkla tam görünür.
+  Karar verilmemiş üç nokta: (1) satırı hangi yol ve ne zaman ekler (öneri: o günün ilk kimliği doğrulanmış teması, WS
+  bağlantısı ya da `/sync`, oturum-gün başına en çok bir ekleme; bağlantı yoluna dokunuyorsa ölçülerek); (2) raporun sayım birimi
+  (oturum mu, kullanıcı + platform mu; aynı gün iki kez giren kullanıcının kısa oturumu denetim yapmadan bitebilir, birden çok
+  güne yayılan oturum her gün yeni satır alır); (3) pilotun günü (UTC mi, yerel saat mi). Şema her üç seçimi de taşır;
+  satırı yazan paket bu karar verilmeden yazma yolunu seçmez.
+
 **`metrics_1m`** — PK `(bucket, node_id, name)` kümelenmiş. Zaman ilk kolondur, böylece hem panonun
-aralık sorgusu hem saklama silmesi kümelenmiş aralık taramasıdır. `IX (name, bucket)`.
+aralık sorgusu hem saklama silmesi kümelenmiş aralık taramasıdır. `IX (name, bucket)`. M3 (T11) burada şema değiştirmez:
+`name nvarchar(64)` seri adını kapalı kümelerden gelen etiketleriyle taşır, saklama `bucket` boyunca süpürülür.
 
 **`client_errors`** — İstemcilerden gelen hata raporları. `occurred_at` istemci saatidir ve sıralama
 için asla güvenilmez; `received_at` sunucu saatidir ve indekslenir. `context` JSON + `ISJSON` kısıtı.
@@ -234,6 +368,18 @@ süpürmesi dışında satır silinmez. `actor_name` yazma anında kopyalanır k
 kayıt anlamlı kalsın. Sıralı GUID PK sayesinde ekleme kümelenmiş indeksin sonuna düşer.
 `IX (at)`, `IX (actor_id, at) WHERE actor_id IS NOT NULL`,
 `IX (target_type, target_id, at) WHERE target_id IS NOT NULL`.
+- M3'ün denetim eylemleri (T5, K5, K10, K11 (a)): moderatör silmesi ve kurum yöneticisinin her moderasyon işlemi işlemin
+  kendi transaction'ında yazılır. Eylem adları şema değişikliği gerektirmez (`action` metindir); adlar sabittir:
+
+  | `action` | `target_type` / `target_id` | Ne zaman |
+  |---|---|---|
+  | `message.moderator_delete` | `message` / mesaj kimliği | Gönderenden başkası mesajı siler (kanal sahibi ya da yöneticisi, takım sahibi, kurum yöneticisi) |
+  | `conversation.archive` | `conversation` / konuşma kimliği | Kurum yöneticisi kanalı arşivler (kanalın ya da takımın sahibi arşivlediğinde yazılmaz) |
+  | `conversation.member_remove` | `conversation` / konuşma kimliği | Kurum yöneticisi kanaldan üye çıkarır; `data` çıkarılanı taşır |
+  | `team.member_remove` | `team` / takım kimliği | Kurum yöneticisi takımdan üye çıkarır; `data` çıkarılanı taşır |
+  | `team.owner_assign` | `team` / takım kimliği | Kurum yöneticisi sahipsiz takıma sahip atar; `data` atananı taşır |
+
+  `data` kimlik taşır, mesaj gövdesi ya da başka kişisel veri taşımaz.
 
 **`federation_peers`** — v1.1 için şema yer tutucusu. v1'de hiçbir kod okumaz; federasyonu açan
 göçün tamamen ekleme (additive) olması için şimdiden vardır. `UQ (domain)`.
@@ -339,6 +485,11 @@ Her okuma tek ifadedir; RCSI altında satırlar, sayaçlar, üyelik ve görünü
   akışı `seq ≥ V` ister.
 - **Okundu** tek `UPDATE`'tir: `last_read_seq := max(last_read_seq, min(@seq, last_seq))`; `OUTPUT deleted/inserted`
   ilerleyip ilerlemediğini söyler.
+- **Kayıp denetimi özeti (M3, T12): `messages` üzerinde toplama yapmama kuralının tek istisnası.** Bir konuşmanın en çok
+  1.000 `seq`'lik aralığı için mesaj kimliklerinin ve `rev`'lerinin özeti tek ifadede, kümelenmiş anahtarda aralık okumasıyla
+  hesaplanır; üyelik ve görünürlük aynı ifadededir. Sınır istek başına aralıktır (tablo taranmaz); kullanıcı başına günlük
+  istek bütçesi `loss_audits`'tedir. Süresi, yazan paket (`m3-message-data`) tarafından ölçülüp buraya eklenir. Başka hiçbir
+  yol `messages` üzerinde sayım ya da toplama yapmaz.
 
 ## Neden sıralı GUID (ve neden `Guid.NewGuid()` değil)
 
@@ -458,6 +609,10 @@ sona ekleme yapılır (proto sözleşmelerindeki kuralın aynısı).
 | `JobState` | `jobs.state` | 0 Pending · 1 Running · 2 Succeeded · 3 Dead · 4 Cancelled |
 | `FederationPeerState` | `federation_peers.state` | 0 Pending · 1 Active · 2 Suspended · 3 Revoked |
 | `SessionAuthMethod` | `sessions.auth_method` | 0 Unknown · 1 Kerberos · 2 Ntlm · 3 LdapBind · 4 Oidc |
+| `ChannelVisibility` | `conversations.visibility` (NULL: DM, grup) | 0 Public · 1 Private |
+| `MessageChangeKind` | `message_changes.kind` | 0 Edit · 1 Delete |
+
+`loss_audits.platform` `DevicePlatform`'u kullanır.
 
 `cluster_nodes.roles` enum değil, `Yanki.Core.Hosting.NodeRole` bit maskesidir (`int`):
 1 Api · 2 Worker · 4 Search · 8 PushRelay.
@@ -491,7 +646,8 @@ Kurallar:
 - `attachments` silinmeden önce blob dosya deposundan kaldırılır; sıra tersine olursa yetim blob kalır.
 - Diğer tablolar zaman kolonlarının indeksi boyunca aynı `DELETE TOP (n)` kalıbıyla süpürülür:
   `sessions` (`expires_at`), `jobs` (`completed_at`), `metrics_1m` (`bucket`),
-  `client_errors` (`received_at`), `calls` (`started_at`).
+  `client_errors` (`received_at`), `calls` (`started_at`), `loss_audits` (`day`, kümelenmiş anahtarın ilk sütunu),
+  `message_changes` (`changed_at`, kümelenmiş anahtarın başından; süresi yukarıda).
 - `audit_logs` yalnız açık bir saklama politikasıyla ve ayrı bir onayla süpürülür; varsayılan
   davranış hiç silmemektir.
 
@@ -657,6 +813,55 @@ ve ileti açık adımı söyler (düğümleri durdur, `yanki migrate`, yeniden b
 sınırı uygulamaz; komut zaman aşımı 30 dakikadır, çok büyük bir tabloda bakım penceresi gerekir.
 `ChatMigrationTests` göçü M1 verisi olan bir veritabanında ileri, geri ve yeniden ileri uygular (kimlik baytları iki
 yönde, sıkıştırma) ve başlangıçta reddi sınar.
+
+### Göç kuralları (M3'ten itibaren, T16)
+
+Hedef sürümler arasında SQL Server Standard da vardır ve büyük tablolar (`messages`, `conversation_members`) çevrimiçi indeks
+işlemi olmadan yeniden yazılamaz. Bu yüzden:
+
+1. Göç eklemelidir: var olan sütun silinmez, daraltılmaz, anlamı değiştirilmez.
+2. Var olan bir tabloya eklenen her sütun **boş bırakılabilir ve varsayılansızdır**. Boş bırakılamayan varsayılanlı sütun
+   Standard'da bütün satırları yeniden yazar; boş bırakılabilir, varsayılansız sütun (sayfa sıkıştırmalı tabloda da) yalnız
+   meta veridir. Var olan satırlar NULL taşır ve NULL'un anlamı belgede yazılıdır ("henüz sayılmadı", "hiç olmadı").
+3. Var olan bir büyük tabloya `CHECK` ya da `FK` eklenmez (eklemek bütün satırları tarayarak doğrular); sınır sütun tipidir.
+4. `messages`'a indeks eklenmez ve var olan indeksi yeniden kurulmaz; `conversation_members`'ın indeksi yeniden kurulmaz.
+   İhtiyaç bunu gerektirirse büyük tablo göçüdür: ayrı karar, `LargeTableMigrations` girdisi ve bakım penceresi.
+5. Göç sahada düğümler durmuşken `yanki migrate` ile uygulanır (P1); karışık sürümlü küme v1'den önce desteklenmez.
+6. Yeni tabloların sütunları anlamlarına göre boş bırakılamaz olabilir (yeniden yazılacak satır yoktur), ama varsayılan
+   kısıtı da taşımazlar: değeri her zaman yazan kod verir. **Lider onayı bekliyor**: bu, T16'nın gerekçesine dayanan bir
+   okumadır; `docs/m3-plan.md` T16'nın metni "herhangi bir tabloya" der. Onaylanırsa T16 "var olan bir tabloya" diye
+   düzeltilir; onaylanmazsa yeni tabloların sütunları da boş bırakılabilir yapılır.
+7. Göçün testi bir önceki göçün verisi üzerinde ileri, geri, ileri koşar ve 2. ile 4. kuralı gerçek şema ve göçün SQL'i
+   üzerinde denetler (`M3MigrationTests`).
+
+Laboratuvarın 500M veritabanına M3 göçü uygulanmaz (M2 kapanana kadar M2'nindir).
+
+### `M3Messaging` göçü
+
+Eklenenler: `messages.deleted_by`, `messages.mentions`, `messages.reaction_summary`; `conversations.visibility`,
+`conversations.last_everyone_mention_seq`, `conversations.member_count`; `teams.general_conversation_id` (FK ve filtreli
+benzersiz indeksiyle; `teams` küçüktür); tablolar `message_changes`, `search_nodes`, `loss_audits`. `conversation_members`'a
+dokunulmaz (mention sayacı `mention_count`, `/sync`'in kapsayan indeksi M2'den beri vardır). Düzenleme geçmişi tablosu yoktur
+(K5); dizin grubundan takıma eşleme yoktur (K7); takım başına kanal sınırı seçenektir (P5). Üye sayısı doldurulmaz (P9).
+
+- **Yalnız meta veri.** `messages` ve `conversations`'a eklenen sütunlar satır yazmaz. Ölçüm (2026-11-30, LocalDB 17.0): 2M
+  satırlık sayfa sıkıştırmalı bir tabloya aynı üç `messages` sütununu eklemek 1 ms ve 2,5 KB log sürdü, sayfa sayısı değişmedi
+  (3.285 → 3.285). Göç bu yüzden `LargeTableMigrations`'ta değildir; `ALTER TABLE` yine de `messages` üzerinde kısa bir şema
+  kilidi ister, P1 gereği düğümler durmuşken uygulanır.
+- **Elle yazılan adım: `reactions.emoji` harmanlaması.** SQL Server anahtar sütununun harmanlamasını değiştirmez ve EF'in
+  `AlterColumn`'u anahtarı düşürmez: `Up()` `PK_reactions`'ı düşürür, sütuna bağlı ve bir indekse ait olmayan istatistikleri
+  (otomatik `_WA_Sys` ya da elle oluşturulmuş; onlar da harmanlama değişikliğini engeller, SQL Server gerektiğinde yeniden
+  oluşturur) düşürür, sütunu `Latin1_General_100_BIN2` yapar, anahtarı yeniden
+  kurar (tablo bugün boştur; M2'de tepki yazan kod yoktur). `Down()` önce eski harmanlamada çakışacak satırları (yalnız emojisi
+  farklı olanlar) siler, her grubun en eskisini tutar, sonra aynı adımlarla sütunu `DATABASE_DEFAULT`'a döndürür.
+  `M3MigrationTests` iki yönde de sütunda indeks dışı bir istatistik bırakarak bu adımı sınar.
+- `Down()` M3'ün sütunlarını ve tablolarını düşürür: özetler, mention listeleri, moderatör bilgisi ve değişiklik kaydı kaybolur
+  (M2'nin onları okuyan kodu yoktur). Sütun düşürmek de yalnız meta veridir.
+- `M3MigrationTests`: M2 verisi olan veritabanında ileri, geri, ileri; var olan tablolara tam olarak beklenen sütunların, boş
+  bırakılabilir ve varsayılansız eklendiği; M2 satırlarının değişmediği; `messages` ve `conversation_members` indekslerinin aynı
+  kaldığı; iki farklı emojinin aynı kullanıcıda iki anahtar olduğu; en kötü reaksiyon özetinin UTF-8 sütununda bayt kaybı olmadan
+  2.000 baytın altında kaldığı. İkinci test göçün iki yöndeki SQL'inde bu iki tabloda `CREATE INDEX`, `ALTER INDEX` ya da
+  `REBUILD` olmadığını denetler.
 
 ### Göçlerin uygulanması (çalışma zamanı)
 

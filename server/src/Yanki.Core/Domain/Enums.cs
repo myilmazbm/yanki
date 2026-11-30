@@ -200,3 +200,23 @@ public enum FederationPeerState
     Suspended = 2,
     Revoked = 3,
 }
+
+/// <summary>Who can see and join a channel (M3, T6, K4). Stored as <c>tinyint</c>; null for DMs and groups.</summary>
+public enum ChannelVisibility
+{
+    /// <summary>Listed to every team member; a team member joins by adding themself.</summary>
+    Public = 0,
+
+    /// <summary>Listed to its members (and to the team owner and org admins, by name only); joined by invitation.</summary>
+    Private = 1,
+}
+
+/// <summary>Kind of a <see cref="MessageChange"/>. Stored as <c>tinyint</c>.</summary>
+public enum MessageChangeKind
+{
+    /// <summary>The body or the mention list changed.</summary>
+    Edit = 0,
+
+    /// <summary>The message was deleted, by its sender or by a moderator.</summary>
+    Delete = 1,
+}

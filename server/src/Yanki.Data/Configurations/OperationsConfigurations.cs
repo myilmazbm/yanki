@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.ValueGeneration;
 using Yanki.Core.Domain;
+using Yanki.Data.Modeling;
 
 namespace Yanki.Data.Configurations;
 
@@ -51,6 +52,42 @@ internal sealed class ClusterNodeConfiguration : IEntityTypeConfiguration<Cluste
 
         // "who is alive right now" is the only query.
         builder.HasIndex(x => x.LastSeenAt);
+    }
+}
+
+internal sealed class SearchNodeConfiguration : IEntityTypeConfiguration<SearchNode>
+{
+    public void Configure(EntityTypeBuilder<SearchNode> builder)
+    {
+        builder.ToTable("search_nodes");
+
+        // A handful of rows, read whole by the admin panel and the api nodes; the key is the only index.
+        builder.HasKey(x => x.NodeId).IsClustered();
+        builder.Property(x => x.NodeId).HasMaxLength(128).ValueGeneratedNever();
+        builder.Property(x => x.MessageCursor).IsMessageId();
+
+        builder.ToTable(t => t.HasCheckConstraint("ck_search_nodes_counts", "[document_count] >= 0"));
+    }
+}
+
+internal sealed class LossAuditConfiguration : IEntityTypeConfiguration<LossAudit>
+{
+    public void Configure(EntityTypeBuilder<LossAudit> builder)
+    {
+        builder.ToTable("loss_audits");
+
+        // Day first: the admin panel's daily result and the retention sweep are both a clustered range.
+        builder.HasKey(x => new { x.Day, x.SessionId }).IsClustered();
+        builder.Property(x => x.Day).HasColumnType("date");
+        builder.Property(x => x.SessionId).ValueGeneratedNever();
+        builder.Property(x => x.AppVersion).HasMaxLength(64);
+
+        // The per-user daily request budget sums the user's rows of one day.
+        builder.HasIndex(x => new { x.UserId, x.Day }).IncludeProperties(x => x.Requests);
+
+        builder.ToTable(t => t.HasCheckConstraint(
+            "ck_loss_audits_counters",
+            "[requests] >= 0 AND [audits_completed] >= 0 AND [conversations_checked] >= 0 AND [mismatches] >= 0 AND [failed_operations] >= 0"));
     }
 }
 
