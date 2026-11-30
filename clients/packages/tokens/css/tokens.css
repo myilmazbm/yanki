@@ -184,6 +184,8 @@
   --color-overlay: var(--yk-color-overlay);
   --font-sans: var(--yk-font-sans);
   --font-mono: var(--yk-font-mono);
+  --default-font-family: var(--yk-font-sans);
+  --default-mono-font-family: var(--yk-font-mono);
   --text-xs: var(--yk-text-xs);
   --text-xs--line-height: var(--yk-text-xs-line-height);
   --text-sm: var(--yk-text-sm);

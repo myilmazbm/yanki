@@ -75,6 +75,9 @@ function themeBlock(): string[] {
     lines.push(`--color-${kebab(role)}: var(--yk-color-${kebab(role)});`);
   }
   for (const k of Object.keys(fontFamily)) lines.push(`--font-${k}: var(--yk-font-${k});`);
+  // Tailwind's preflight reads these for the page and for code elements.
+  lines.push('--default-font-family: var(--yk-font-sans);');
+  lines.push('--default-mono-font-family: var(--yk-font-mono);');
   for (const k of Object.keys(fontSize)) {
     lines.push(`--text-${k}: var(--yk-text-${k});`);
     lines.push(`--text-${k}--line-height: var(--yk-text-${k}-line-height);`);
