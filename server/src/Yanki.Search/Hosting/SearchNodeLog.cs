@@ -38,8 +38,8 @@ internal static partial class SearchNodeLog
     [LoggerMessage(EventId = 3609, Level = LogLevel.Information, Message = "Search index switched from {Previous} to {Current}.")]
     public static partial void Switched(ILogger logger, string previous, string current);
 
-    [LoggerMessage(EventId = 3610, Level = LogLevel.Warning, Message = "The old search index directory {Generation} could not be deleted yet; it is retried at the next start.")]
-    public static partial void DeleteFailed(ILogger logger, string generation, Exception exception);
+    [LoggerMessage(EventId = 3610, Level = LogLevel.Warning, Message = "The old search index directory {Generation} could not be deleted yet; it is retried at the next open or switch of the index, or the next rebuild.")]
+    public static partial void DeleteFailed(ILogger logger, string generation, Exception? exception);
 
     [LoggerMessage(EventId = 3611, Level = LogLevel.Information, Message = "Swept {Rows} message_changes row(s).")]
     public static partial void Swept(ILogger logger, int rows);

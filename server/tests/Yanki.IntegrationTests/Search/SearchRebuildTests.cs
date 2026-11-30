@@ -20,6 +20,8 @@ public sealed class SearchRebuildTests(YankiDatabaseFixture fixture) : IClassFix
 {
     private static readonly SearchFeedSettings Settings = new(TimeSpan.FromMilliseconds(300), 7);
 
+    private static readonly TimeSpan Retention = TimeSpan.FromHours(168);
+
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "yanki-search-test-" + Guid.NewGuid().ToString("N"));
 
     [RequiresSqlServerFact]
@@ -53,6 +55,7 @@ public sealed class SearchRebuildTests(YankiDatabaseFixture fixture) : IClassFix
                 root,
                 rebuildLock,
                 Settings,
+                Retention,
                 _ =>
                 {
                     if (!deletedDuringScan)
@@ -77,7 +80,7 @@ public sealed class SearchRebuildTests(YankiDatabaseFixture fixture) : IClassFix
         using (IDisposable rebuildLock = root.TryLockRebuild()!)
         {
             Assert.Null(root.TryLockRebuild());
-            RebuildResult second = await rebuilder.RebuildAsync(root, rebuildLock, Settings, null, CancellationToken.None);
+            RebuildResult second = await rebuilder.RebuildAsync(root, rebuildLock, Settings, Retention, null, CancellationToken.None);
             Assert.Equal(second.Generation, root.ReadCurrent());
         }
 
@@ -89,7 +92,17 @@ public sealed class SearchRebuildTests(YankiDatabaseFixture fixture) : IClassFix
         using (IDisposable rebuildLock = root.TryLockRebuild()!)
         {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                rebuilder.RebuildAsync(root, rebuildLock, Settings, _ => cancel.Cancel(), cancel.Token));
+                rebuilder.RebuildAsync(root, rebuildLock, Settings, Retention, _ => cancel.Cancel(), cancel.Token));
+        }
+
+        Assert.Equal(current, root.ReadCurrent());
+        Assert.Equal([current], Directory.GetDirectories(_directory).Select(Path.GetFileName));
+
+        // A rebuild that ran longer than the retention allows (changes made during its scan may be swept) is not swapped.
+        using (IDisposable rebuildLock = root.TryLockRebuild()!)
+        {
+            await Assert.ThrowsAsync<SearchRebuildExpiredException>(() =>
+                rebuilder.RebuildAsync(root, rebuildLock, Settings, TimeSpan.FromMilliseconds(1), null, CancellationToken.None));
         }
 
         Assert.Equal(current, root.ReadCurrent());
@@ -118,7 +131,7 @@ public sealed class SearchRebuildTests(YankiDatabaseFixture fixture) : IClassFix
             // yanki search rebuild, as another process would run it.
             using (IDisposable rebuildLock = root.TryLockRebuild()!)
             {
-                await NewRebuilder(engine).RebuildAsync(root, rebuildLock, Settings, null, CancellationToken.None);
+                await NewRebuilder(engine).RebuildAsync(root, rebuildLock, Settings, Retention, null, CancellationToken.None);
             }
 
             string secondGeneration = root.ReadCurrent()!;
@@ -136,6 +149,34 @@ public sealed class SearchRebuildTests(YankiDatabaseFixture fixture) : IClassFix
             await fixture.Resolve<ISearchNodeStatusStore>().ReadAllAsync(CancellationToken.None), r => r.NodeId == "search-node-test");
         Assert.False(row.Ready);
         Assert.True(row.DocumentCount > 0);
+
+        // While the service is stopped: a rebuild swaps, and an unfinished generation of a crashed rebuild stays behind.
+        var stoppedRoot = new SearchIndexRoot(_directory);
+        using (IDisposable rebuildLock = stoppedRoot.TryLockRebuild()!)
+        {
+            await NewRebuilder(engine).RebuildAsync(stoppedRoot, rebuildLock, Settings, Retention, null, CancellationToken.None);
+        }
+
+        string leftover = stoppedRoot.CreateGeneration(DateTime.UtcNow);
+        await File.WriteAllTextAsync(Path.Combine(stoppedRoot.GenerationPath(leftover), "segment"), "message text");
+
+        // The next start (a new process: another node id) deletes the leftover and the earlier process's status row.
+        await using ServiceProvider restarted = NodeServices(engine, "search-node-test-2");
+        SearchIndexHost second = restarted.GetRequiredService<SearchIndexHost>();
+        using var stopSecond = new CancellationTokenSource();
+        await second.StartAsync(stopSecond.Token);
+        try
+        {
+            await WaitAsync(() => second.IsReady, "the restarted node to become ready");
+            Assert.False(Directory.Exists(stoppedRoot.GenerationPath(leftover)));
+            Assert.DoesNotContain(
+                await fixture.Resolve<ISearchNodeStatusStore>().ReadAllAsync(CancellationToken.None), r => r.NodeId == "search-node-test");
+        }
+        finally
+        {
+            await stopSecond.CancelAsync();
+            await second.StopAsync(CancellationToken.None);
+        }
     }
 
     public void Dispose()

@@ -183,6 +183,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         }
 
         Serving serving = _serving;
+        DeleteLeftovers(root);
         long lastCommit = _time.GetTimestamp();
         long lastRetentionCheck = _time.GetTimestamp();
         long lastPointerCheck = _time.GetTimestamp();
@@ -199,6 +200,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
                 {
                     serving = _serving!;
                     stateWrittenAt = null;
+                    DeleteLeftovers(root);
                 }
             }
 
@@ -221,9 +223,8 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
 
             if (serving.Feed.HasUncommitted && _time.GetElapsedTime(lastCommit) >= CommitInterval)
             {
-                await serving.Feed.CommitAsync(cancellationToken);
+                await CommitAsync(root, serving, cancellationToken);
                 lastCommit = _time.GetTimestamp();
-                WriteFeedState(root, serving);
                 stateWrittenAt = serving.Feed.SafeAt;
             }
             else if (serving.Feed.SafeAt is { } safeAt && (stateWrittenAt is null || safeAt - stateWrittenAt.Value >= StatusInterval))
@@ -317,6 +318,18 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         }
     }
 
+    /// <summary>
+    /// Commits the feed. The feed state is written twice: before the index commit with the gaps found so far (and the
+    /// safe point of the previous commit), so that a crash right after the commit cannot lose a gap the committed cursor
+    /// has passed; and after it with the new safe point, which must not be persisted before the commit it describes.
+    /// </summary>
+    private async Task CommitAsync(SearchIndexRoot root, Serving serving, CancellationToken cancellationToken)
+    {
+        WriteFeedState(root, serving);
+        await serving.Feed.CommitAsync(cancellationToken);
+        WriteFeedState(root, serving);
+    }
+
     private void WriteFeedState(SearchIndexRoot root, Serving serving) =>
         root.WriteFeedState(serving.Generation, new FeedState(serving.Feed.SafeAt, _node.NodeId, serving.Feed.OpenGaps));
 
@@ -401,7 +414,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
             };
             try
             {
-                await rebuilder.RebuildAsync(root, rebuildLock, Settings, progress: null, cancellationToken);
+                await rebuilder.RebuildAsync(root, rebuildLock, Settings, Retention, progress: null, cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -446,8 +459,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         {
             if (commit && serving.Feed.HasUncommitted)
             {
-                await serving.Feed.CommitAsync(CancellationToken.None);
-                WriteFeedState(root, serving);
+                await CommitAsync(root, serving, CancellationToken.None);
             }
         }
         catch (Exception ex)
@@ -465,7 +477,36 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
     {
         if (!root.TryDeleteGeneration(generation))
         {
-            SearchNodeLog.DeleteFailed(_logger, generation, new IOException("The directory is still in use."));
+            SearchNodeLog.DeleteFailed(_logger, generation, null);
+        }
+    }
+
+    /// <summary>
+    /// Deletes every generation that is not current and not held open, after an open and after a switch: an unfinished
+    /// rebuild (a crash before its swap), or the old index of a swap the deleting step never reached (a crash after it, or
+    /// a <c>yanki search rebuild</c> that swapped while the service was stopped). Their files hold message text, including
+    /// text deleted since (T9). Done under the rebuild lock so that a running rebuild's files are never touched; when
+    /// another process holds the lock, that rebuild deletes the leftovers itself when it starts, and the next switch
+    /// here deletes what remains.
+    /// </summary>
+    private void DeleteLeftovers(SearchIndexRoot root)
+    {
+        try
+        {
+            using IDisposable? rebuildLock = root.TryLockRebuild();
+            if (rebuildLock is null)
+            {
+                return;
+            }
+
+            foreach (string generation in root.DeleteLeftovers(keep: null))
+            {
+                SearchNodeLog.DeleteFailed(_logger, generation, null);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SearchNodeLog.DeleteFailed(_logger, "(leftovers)", ex);
         }
     }
 

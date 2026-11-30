@@ -113,7 +113,12 @@ public sealed class SearchIndexDoctorCheck(INodeInfo node, IOptions<SearchOption
 /// rebuild plus the allowed outage (<see cref="AllowedOutage"/>), and every search node is ready. Read from
 /// <c>search_nodes</c>; runs on every node (the retention is a cluster setting).
 /// </summary>
-public sealed class SearchRetentionDoctorCheck(ISearchNodeStatusStore status, IOptions<SearchOptions> options, INodeInfo node) : IDoctorCheck
+/// <remarks>
+/// A row not written for longer than the retention is ignored in the readiness line (and named under "stale rows"): it
+/// belongs to a process that is gone (a node id that was not pinned, a removed node), no longer holds the sweep, and the
+/// node's next start deletes it if it opens that index.
+/// </remarks>
+public sealed class SearchRetentionDoctorCheck(ISearchNodeStatusStore status, IOptions<SearchOptions> options, INodeInfo node, TimeProvider time) : IDoctorCheck
 {
     /// <summary>How long a search node may be down and still catch up without a rebuild, as this check assumes it.</summary>
     public static readonly TimeSpan AllowedOutage = TimeSpan.FromHours(24);
@@ -145,12 +150,22 @@ public sealed class SearchRetentionDoctorCheck(ISearchNodeStatusStore status, IO
             .Select(row => row.RebuildCompletedAt!.Value - row.RebuildStartedAt!.Value)
             .DefaultIfEmpty(TimeSpan.Zero)
             .Max();
+
+        // Rows older than the retention belong to processes that are gone (the clock skew between this node and SQL
+        // Server is negligible against a retention of at least an hour).
+        DateTime staleBefore = time.GetUtcNow().UtcDateTime - retention;
+        List<SearchNodeStatus> stale = [.. rows.Where(row => row.UpdatedAt < staleBefore)];
+        rows = [.. rows.Where(row => row.UpdatedAt >= staleBefore)];
         var details = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["retention"] = Hours(retention),
             ["longest rebuild"] = longest > TimeSpan.Zero ? Hours(longest) : "not measured yet",
             ["search nodes"] = string.Create(CultureInfo.InvariantCulture, $"{rows.Count(row => row.Ready)} ready of {rows.Count}"),
         };
+        if (stale.Count > 0)
+        {
+            details["stale rows (ignored)"] = string.Join(", ", stale.Select(row => row.NodeId));
+        }
 
         if (longest > TimeSpan.Zero && retention <= longest)
         {

@@ -73,18 +73,27 @@ internal static class SearchCommand
             return ExitCode.InvalidConfiguration;
         }
 
+        // The service creates the directory on its first start, with an ACL for its own account. Created here it would get
+        // this (administrator) account's ACL instead, and the service could not open it.
+        if (!Directory.Exists(path))
+        {
+            await Console.Error.WriteLineAsync($"yanki search rebuild: the index directory {path} does not exist yet. Start the service once: it creates the directory for its own account and builds the first index itself.");
+            return ExitCode.Failure;
+        }
+
         var root = new SearchIndexRoot(path);
+        IDisposable? rebuildLock;
         try
         {
-            root.EnsureCreated();
+            rebuildLock = root.TryLockRebuild();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (UnauthorizedAccessException ex)
         {
             await Console.Error.WriteLineAsync($"yanki search rebuild: the index directory cannot be used by this account ({ex.GetType().Name}). Run it from an elevated prompt or as the service account.");
             return ExitCode.Failure;
         }
 
-        using IDisposable? rebuildLock = root.TryLockRebuild();
+        using IDisposable? heldLock = rebuildLock;
         if (rebuildLock is null)
         {
             await Console.Error.WriteLineAsync("yanki search rebuild: a rebuild is already running on this index directory (another 'yanki search rebuild' or the service itself).");
@@ -109,6 +118,7 @@ internal static class SearchCommand
                 root,
                 rebuildLock,
                 settings,
+                TimeSpan.FromHours(options.ChangeRetentionHours),
                 scanned =>
                 {
                     if (time.GetElapsedTime(lastReport) >= TimeSpan.FromSeconds(10))
@@ -133,6 +143,11 @@ internal static class SearchCommand
         catch (DataUnavailableException)
         {
             await Console.Error.WriteLineAsync("yanki search rebuild: SQL Server could not be reached; the previous index stays current. Run 'yanki doctor'.");
+            return ExitCode.Failure;
+        }
+        catch (SearchRebuildExpiredException ex)
+        {
+            await Console.Error.WriteLineAsync("yanki search rebuild: " + ex.Message);
             return ExitCode.Failure;
         }
     }
