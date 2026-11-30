@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>yanki-searchbench</AssemblyName>
+    <Description>Search spike (docs/m3-plan.md section 4, m3-search-spike): generates a chat corpus with a realistic word distribution, builds Lucene.NET indexes in several layouts and insertion orders, and measures newest-first top-k queries under a per-conversation access filter. Not a product.</Description>
+    <!-- Not invariant: Lucene.Net's TurkishLowerCaseFilter creates the "tr" culture in its static constructor and
+         throws CultureNotFoundException in globalization-invariant mode (seen with 4.8.0-beta00018). -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Lucene.Net" />
+    <PackageReference Include="Lucene.Net.Analysis.Common" />
+    <PackageReference Include="Lucene.Net.Misc" />
+    <PackageReference Include="Lucene.Net.Queries" />
+  </ItemGroup>
+
+  <!-- The seed's deterministic generator (SplitMix64), shared so the corpus is reproducible on any machine. -->
+  <ItemGroup>
+    <Compile Include="..\Yanki.Seed\SplitMix.cs" Link="Shared\SplitMix.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Words\*.txt" LogicalName="Yanki.SearchBench.Words.%(Filename).txt" />
+  </ItemGroup>
+
+</Project>

@@ -49,5 +49,13 @@
     <PackageVersion Include="FsCheck.Xunit" Version="3.6.0" />
     <PackageVersion Include="Grpc.AspNetCore.Server" Version="2.83.0" />
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.15" />
+    <!-- M3 (m3-search-spike, first step): appended, keep alphabetical inside this block. Lucene.NET 4.8 has
+         been a prerelease line for years; every Lucene.Net* package is pinned to the same prerelease. The
+         Lucene.Net.Analysis.Common "4.9.0" entry on nuget.org is an unrelated, dependency-less upload and is
+         not used. "Latest stable" queries return 3.0.3 for Lucene.Net and are wrong for this package. -->
+    <PackageVersion Include="Lucene.Net" Version="4.8.0-beta00018" />
+    <PackageVersion Include="Lucene.Net.Analysis.Common" Version="4.8.0-beta00018" />
+    <PackageVersion Include="Lucene.Net.Misc" Version="4.8.0-beta00018" />
+    <PackageVersion Include="Lucene.Net.Queries" Version="4.8.0-beta00018" />
   </ItemGroup>
 </Project>
