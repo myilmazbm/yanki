@@ -12,8 +12,8 @@ namespace Yanki.Server.Diagnostics;
 
 /// <summary>
 /// <c>mesh</c>: whether this node runs the mesh listener, and if so whether its certificate can serve both
-/// sides of a link (K4), whether the port is free and how the SQL pool is sized (the catch-up margin rests
-/// on it). The options themselves are checked by <c>config</c>.
+/// sides of a link (K4), whether the port is free and, on a node in the broadcast mesh, how the SQL pool is sized
+/// (the catch-up margin rests on it). The options themselves are checked by <c>config</c>.
 /// </summary>
 internal sealed class MeshDoctorCheck(
     HostingPlan plan,
@@ -36,14 +36,19 @@ internal sealed class MeshDoctorCheck(
         if (!plan.MeshListener)
         {
             var reason = cluster.Value.Enabled
-                ? "Yanki:Cluster:Enabled is true, but only api nodes join the mesh; this node opens no mesh port."
+                ? "Yanki:Cluster:Enabled is true, but only api and search nodes open the mesh port; this node opens none."
                 : "The mesh is off (Yanki:Cluster:Enabled is false): a single node, events reach local connections only.";
             return Task.FromResult(DoctorResult.Ok(reason, details));
         }
 
         details["meshPort"] = plan.MeshPort.ToString(CultureInfo.InvariantCulture);
-        details["pool"] = SqlConnectionPoolDefaults.Describe(database.Value.ConnectionString);
-        details["catchUpMarginMs"] = cluster.Value.CatchUpMarginMs.ToString(CultureInfo.InvariantCulture);
+        if (plan.JoinsBroadcast)
+        {
+            // The catch-up margin and the pool it rests on are the broadcast mesh's; a search-only node has neither.
+            details["pool"] = SqlConnectionPoolDefaults.Describe(database.Value.ConnectionString);
+            details["catchUpMarginMs"] = cluster.Value.CatchUpMarginMs.ToString(CultureInfo.InvariantCulture);
+        }
+
         details["allowedPeers"] = string.Create(
             CultureInfo.InvariantCulture,
             $"{cluster.Value.AllowedPeerThumbprints.Length} thumbprint(s), {cluster.Value.AllowedPeerSubjects.Length} subject(s)");

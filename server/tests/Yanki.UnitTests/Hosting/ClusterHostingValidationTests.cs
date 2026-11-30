@@ -1,4 +1,5 @@
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Hosting;
@@ -64,11 +65,29 @@ public sealed class ClusterHostingValidationTests
         Assert.True(Validate(new ClusterOptions { MeshPort = 8443 }, SqlConnectionPoolDefaults.Apply(Configured, meshNode: true)).Failed);
     }
 
-    private static ValidateOptionsResult Validate(ClusterOptions cluster, string connectionString)
+    [Fact]
+    public void A_search_only_node_runs_the_mesh_listener_without_the_broadcast_rules()
+    {
+        var plan = new HostingPlan(NodeRole.Search, MeshListener: true, ClusterOptions.DefaultMeshPort);
+        Assert.False(plan.JoinsBroadcast);
+        Assert.True(MeshNode.JoinsBroadcast);
+
+        // Neither the mesh pool defaults nor the catch-up margin: it publishes nothing and runs no catch-up.
+        var services = new ServiceCollection();
+        services.Configure<DatabaseOptions>(o => o.ConnectionString = Configured);
+        SqlConnectionPoolDefaults.AddServices(services, plan);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        var pooled = new SqlConnectionStringBuilder(provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.ConnectionString);
+        Assert.Equal(15, pooled.ConnectTimeout);
+        Assert.Equal(1, pooled.ConnectRetryCount);
+        Assert.True(Validate(new ClusterOptions(), Configured + ";Connect Timeout=15", plan).Succeeded);
+    }
+
+    private static ValidateOptionsResult Validate(ClusterOptions cluster, string connectionString, HostingPlan? plan = null)
     {
         cluster.Certificate = new CertificateOptions { Source = CertificateSource.Store, Thumbprint = new string('A', 40) };
         var validator = new ValidateClusterHosting(
-            MeshNode,
+            plan ?? MeshNode,
             Options.Create(new DatabaseOptions { ConnectionString = connectionString }),
             Options.Create(new ServerOptions { Urls = ["https://+:8443"] }));
         return validator.Validate(Options.DefaultName, cluster);

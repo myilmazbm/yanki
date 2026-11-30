@@ -34,6 +34,9 @@ internal sealed class MeshNode : IClusterBus, IDisposable
 
     private readonly ClusterOptions _options;
     private readonly INodeInfo _node;
+
+    // M3 (P1): the level announced in NodeHello and the floor a peer's must reach; 0 where no level is registered.
+    private readonly int _featureLevel;
     private readonly TimeProvider _time;
     private readonly MeshPeerCertificatePolicy _policy;
     private readonly ILogger<MeshNode> _logger;
@@ -63,6 +66,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         ArgumentNullException.ThrowIfNull(options);
         _options = options.Value;
         _node = node;
+        _featureLevel = (services.GetService(typeof(NodeFeatureLevel)) as NodeFeatureLevel)?.Level ?? 0;
         _time = timeProvider;
         _policy = policy;
         Metrics = metrics;
@@ -237,7 +241,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
             hello = requestStream.Current.Hello;
         }
 
-        string? reason = MeshHandshake.Validate(hello, _node, _options.ClusterId, expectedNodeId: null, out Guid incarnation);
+        string? reason = MeshHandshake.Validate(hello, _node, _featureLevel, _options.ClusterId, expectedNodeId: null, out Guid incarnation);
         if (reason is null && !MeshHandshake.IsDialer(hello.NodeId, _node.NodeId))
         {
             reason = "direction";
@@ -853,7 +857,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                     {
                         // The accepting side answers with its NodeHello as the first frame of the queue, and raises its
                         // catch-up only once the dialler's link is up too (the dialler's first frame, MeshLink.DeferLinkEvent).
-                        link.TryEnqueue(MeshHandshake.Hello(_node, _options.ClusterId, Incarnation, peer.LastLinkSeq), int.MaxValue);
+                        link.TryEnqueue(MeshHandshake.Hello(_node, _featureLevel, _options.ClusterId, Incarnation, peer.LastLinkSeq), int.MaxValue);
                         link.DeferLinkEvent(kind, bound);
                     }
 
@@ -982,7 +986,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                     ownLast = peer.LastLinkSeq;
                 }
 
-                await call.RequestStream.WriteAsync(MeshHandshake.Hello(_node, _options.ClusterId, Incarnation, ownLast), connectCts.Token);
+                await call.RequestStream.WriteAsync(MeshHandshake.Hello(_node, _featureLevel, _options.ClusterId, Incarnation, ownLast), connectCts.Token);
                 if (!await call.ResponseStream.MoveNext(connectCts.Token) ||
                     call.ResponseStream.Current.BodyCase != MeshFrame.BodyOneofCase.Hello)
                 {
@@ -992,7 +996,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                 peerHello = call.ResponseStream.Current.Hello;
             }
 
-            string? reason = MeshHandshake.Validate(peerHello, _node, _options.ClusterId, peer.NodeId, out Guid incarnation);
+            string? reason = MeshHandshake.Validate(peerHello, _node, _featureLevel, _options.ClusterId, peer.NodeId, out Guid incarnation);
             if (reason is not null)
             {
                 MeshLog.HandshakeRefused(_logger, peer.NodeId, reason);

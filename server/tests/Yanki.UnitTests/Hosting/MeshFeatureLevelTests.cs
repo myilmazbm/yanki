@@ -1,0 +1,51 @@
+using Yanki.Cluster.V1;
+using Yanki.Core.Hosting;
+using Yanki.Realtime.Cluster;
+
+namespace Yanki.UnitTests.Hosting;
+
+/// <summary>
+/// P1 between nodes (docs/protocol.md "Mesh (M3)"): <c>NodeHello</c> carries the node's feature level, a peer below the
+/// node's own level is refused like a <c>mesh_version</c> mismatch, a peer above it is accepted, and <c>mesh_version</c>
+/// stays 1.
+/// </summary>
+public sealed class MeshFeatureLevelTests
+{
+    private const string Cluster = "corp-example";
+
+    [Fact]
+    public void An_m3_node_refuses_a_peer_below_its_level_and_an_m2_node_refuses_nobody_for_it()
+    {
+        var self = new Node("node-a");
+        var peer = new Node("node-b");
+
+        NodeHello m3Hello = MeshHandshake.Hello(peer, NodeFeatureLevel.M3, Cluster, Guid.CreateVersion7().ToString("D"), 0).Hello;
+        NodeHello m2Hello = MeshHandshake.Hello(peer, 0, Cluster, Guid.CreateVersion7().ToString("D"), 0).Hello;
+        NodeHello aboveHello = MeshHandshake.Hello(peer, NodeFeatureLevel.M3 + 1, Cluster, Guid.CreateVersion7().ToString("D"), 0).Hello;
+
+        Assert.Equal(1u, m3Hello.MeshVersion);
+        Assert.Equal((uint)NodeFeatureLevel.M3, m3Hello.FeatureLevel);
+        Assert.Equal(0u, m2Hello.FeatureLevel); // absent on the wire, as an M2 node sends it
+
+        Assert.Equal("feature_level", MeshHandshake.Validate(m2Hello, self, NodeFeatureLevel.M3, Cluster, null, out _));
+        Assert.Null(MeshHandshake.Validate(m3Hello, self, NodeFeatureLevel.M3, Cluster, null, out _));
+        Assert.Null(MeshHandshake.Validate(aboveHello, self, NodeFeatureLevel.M3, Cluster, null, out _));
+
+        // Before the lead raises NodeFeatureLevel.Current the build announces 0 and links with both.
+        Assert.Null(MeshHandshake.Validate(m2Hello, self, 0, Cluster, null, out _));
+        Assert.Null(MeshHandshake.Validate(m3Hello, self, 0, Cluster, null, out _));
+    }
+
+    private sealed class Node(string nodeId) : INodeInfo
+    {
+        public string NodeId { get; } = nodeId;
+
+        public NodeRole Roles => NodeRole.Api;
+
+        public string Version => "0.1.0";
+
+        public string HostName => "127.0.0.1";
+
+        public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
+    }
+}

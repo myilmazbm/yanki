@@ -12,8 +12,10 @@ namespace Yanki.Server.Hosting;
 /// <remarks>
 /// <para>Endpoints by role: <c>/healthz</c>, <c>/readyz</c> and <c>/api/v1/ping</c> on every node;
 /// <c>/ws</c>, the identity endpoints (<c>/api/v1/auth</c>, <c>/api/v1/admin</c>) and the chat API on
-/// <see cref="NodeRole.Api"/>; the mesh gRPC service on its own port, on an <see cref="NodeRole.Api"/>
-/// node with <c>Yanki:Cluster:Enabled</c> (plan T9: only api nodes join the mesh in M2).</para>
+/// <see cref="NodeRole.Api"/>; the mesh listener on its own port, on an <see cref="NodeRole.Api"/> or
+/// <see cref="NodeRole.Search"/> node with <c>Yanki:Cluster:Enabled</c>. Only api nodes join the broadcast stream
+/// (plan T9); a search-only node serves the M3 search service there and refuses every
+/// <c>MeshService.Stream</c> (its mesh is never started; docs/protocol.md "Mesh (M3)", T10).</para>
 /// <para>Values that do not parse count as "no role" and "mesh off" here; the options validation
 /// rejects them at start with the real message.</para>
 /// </remarks>
@@ -24,6 +26,16 @@ internal sealed record HostingPlan(NodeRole Roles, bool MeshListener, int MeshPo
 {
     /// <summary>True when the node serves clients: <c>/ws</c>, sign-in, admin and chat endpoints.</summary>
     public bool ServesClients => (Roles & NodeRole.Api) == NodeRole.Api;
+
+    /// <summary>
+    /// True when the node joins the broadcast mesh (an api node with the mesh listener): it publishes chat events, runs
+    /// the catch-up and is bound by the margin, skew and pool rules made for it. A search-only node runs the listener
+    /// (<see cref="MeshListener"/>) but none of this.
+    /// </summary>
+    public bool JoinsBroadcast => MeshListener && ServesClients;
+
+    /// <summary>True when the node answers search requests (M3, T10): over the mesh listener, and in process on an api node.</summary>
+    public bool ServesSearch => (Roles & NodeRole.Search) == NodeRole.Search;
 
     /// <summary>Derives the plan from the assembled configuration.</summary>
     /// <param name="configuration">Configuration after every source, the command line included.</param>
@@ -49,7 +61,7 @@ internal sealed record HostingPlan(NodeRole Roles, bool MeshListener, int MeshPo
             ? configuredPort
             : ClusterOptions.DefaultMeshPort;
 
-        var meshListener = enabled && (roles & NodeRole.Api) == NodeRole.Api && port is >= 1 and <= 65_535;
+        var meshListener = enabled && (roles & (NodeRole.Api | NodeRole.Search)) != NodeRole.None && port is >= 1 and <= 65_535;
         return new HostingPlan(roles, meshListener, port);
     }
 }

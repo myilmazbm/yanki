@@ -411,9 +411,10 @@ internal static class YankiHostFactory
         {
             if (cluster.Enabled && app.Logger.IsEnabled(LogLevel.Information))
             {
-                // A shared configuration file may enable the mesh for every node; only api nodes join (T9).
+                // A shared configuration file may enable the mesh for every node; api nodes join the broadcast
+                // (T9) and search nodes answer search requests on the same listener (T10).
                 app.Logger.LogInformation(
-                    "Yanki:Cluster:Enabled is true but this node has no api role ({Roles}); it opens no mesh port.",
+                    "Yanki:Cluster:Enabled is true but this node has neither the api nor the search role ({Roles}); it opens no mesh port.",
                     NodeRoles.Format(plan.Roles));
             }
 
