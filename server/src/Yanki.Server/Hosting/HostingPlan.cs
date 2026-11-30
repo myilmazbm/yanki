@@ -27,6 +27,13 @@ internal sealed record HostingPlan(NodeRole Roles, bool MeshListener, int MeshPo
     /// <summary>True when the node serves clients: <c>/ws</c>, sign-in, admin and chat endpoints.</summary>
     public bool ServesClients => (Roles & NodeRole.Api) == NodeRole.Api;
 
+    /// <summary>
+    /// True when the node joins the broadcast mesh (an api node with the mesh listener): it publishes chat events, runs
+    /// the catch-up and is bound by the margin, skew and pool rules made for it. A search-only node runs the listener
+    /// (<see cref="MeshListener"/>) but none of this.
+    /// </summary>
+    public bool JoinsBroadcast => MeshListener && ServesClients;
+
     /// <summary>True when the node answers search requests (M3, T10): over the mesh listener, and in process on an api node.</summary>
     public bool ServesSearch => (Roles & NodeRole.Search) == NodeRole.Search;
 

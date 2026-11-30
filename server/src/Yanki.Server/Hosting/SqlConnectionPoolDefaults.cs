@@ -35,7 +35,8 @@ namespace Yanki.Server.Hosting;
 /// connection string that sets the retry keywords keeps them, and the window grows by them. The server never
 /// retries a write that made an id with the same id (a send whose write failed is answered UNAVAILABLE; the
 /// client's retry is a new write with a new id). A single node keeps SqlClient's defaults: it runs no catch-up,
-/// and M1 behaves as before.</para>
+/// and M1 behaves as before. So does a search-only node, which runs the mesh listener but publishes nothing and runs
+/// no catch-up (<see cref="HostingPlan.JoinsBroadcast"/>).</para>
 /// </remarks>
 internal static class SqlConnectionPoolDefaults
 {
@@ -50,7 +51,7 @@ internal static class SqlConnectionPoolDefaults
 
     /// <summary>Returns <paramref name="connectionString"/> with the defaults filled in, or unchanged when it does not parse.</summary>
     /// <param name="connectionString">The configured connection string.</param>
-    /// <param name="meshNode">True when the node runs the mesh listener.</param>
+    /// <param name="meshNode">True when the node joins the broadcast mesh (<see cref="HostingPlan.JoinsBroadcast"/>).</param>
     /// <returns>The effective connection string.</returns>
     public static string Apply(string connectionString, bool meshNode)
     {
@@ -126,7 +127,7 @@ internal static class SqlConnectionPoolDefaults
         ArgumentNullException.ThrowIfNull(plan);
 
         services.PostConfigure<DatabaseOptions>(options =>
-            options.ConnectionString = Apply(options.ConnectionString, plan.MeshListener));
+            options.ConnectionString = Apply(options.ConnectionString, plan.JoinsBroadcast));
     }
 
     /// <summary>One-line description for <c>doctor</c>.</summary>

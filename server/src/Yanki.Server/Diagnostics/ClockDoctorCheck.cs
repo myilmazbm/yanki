@@ -10,7 +10,8 @@ namespace Yanki.Server.Diagnostics;
 
 /// <summary>
 /// <c>clock</c>: the offset of this machine's clock from the SQL Server clock, the one clock every node
-/// shares (node liveness in <c>cluster_nodes</c> is judged by it). On a mesh node two nodes that are each
+/// shares (node liveness in <c>cluster_nodes</c> is judged by it). On a node in the broadcast mesh (an api node;
+/// <see cref="HostingPlan.JoinsBroadcast"/>) two nodes that are each
 /// within half of <c>Yanki:Cluster:MaxClockSkewMs</c> of SQL are within the whole of it of each other, so
 /// more than half is a warning and more than the whole an error; the mesh then widens its catch-up margin
 /// and logs an error (docs/protocol.md "Mesh (M2)"). Elsewhere only Kerberos' 5 minutes matter.
@@ -76,7 +77,7 @@ internal sealed class ClockDoctorCheck(
             return DoctorResult.Error(text + " Kerberos refuses more than 5 minutes; fix the time service.", details);
         }
 
-        if (!plan.MeshListener)
+        if (!plan.JoinsBroadcast)
         {
             return magnitude - uncertainty > TimeSpan.FromSeconds(60)
                 ? DoctorResult.Warning(text + " Check the time service.", details)

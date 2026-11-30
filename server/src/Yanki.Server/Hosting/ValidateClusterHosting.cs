@@ -37,7 +37,7 @@ internal sealed class ValidateClusterHosting(
         }
 
         var failures = new List<string>();
-        if (plan.ServesClients)
+        if (plan.JoinsBroadcast)
         {
             ValidateMargin(options, failures);
         }
