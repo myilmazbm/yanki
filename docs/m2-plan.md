@@ -11,8 +11,9 @@ paketi yazıldı, incelendi ve 2026-11-29'da `main`'e birleştirildi; paketlerin
 (M2 akışları SQL'li host'ta, dikiş testleri gerçek mesh ile, iki gerçek süreçle duman). Kalan tek paket `m2-e2e`'dir (iki parça, §4):
 ilk parçası (araçlar ve 500M tohumlama) aynı gün yazıldı, incelendi ve birleştirildi; ikinci parçası (kayda geçen koşular) 2026-11-30'da
 birleştirildi. **Sonuç: çıkış kriterinin 3. ve 5. maddeleri sağlandı, 4. maddesi (kaos) sağlanmadı; M2 açıktır.** İki ürün bulgusu
-(düğümün ~1,7 sn'lik duraklaması; yeniden bağlanma dalgasında oturum araması zaman aşımı) `m2-stab` paketiyle düzeltilecek ve madde 4
-yeniden ölçülecek (§4, "İkinci parçanın sonucu, lider kararları ve M2'nin durumu").
+(düğümün ~1,7 sn'lik duraklaması; yeniden bağlanma dalgasında oturum araması zaman aşımı) `m2-stab` paketinin ilk adımıyla
+2026-11-30'da düzeltildi ve birleştirildi (§4, "`m2-stab` ilk adımının sonucu ve lider kararları"). Kalan: ikinci adım, yani
+düzeltilmiş yapıyla madde 3'ün ve madde 4'ün yeni kayıtlı kümeleri; kilometre taşı kararı ondan sonradır.
 Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
 §4.1–§4.2, §6, §7 ve §9 (M2 satırı); bu belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi,
 kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
@@ -631,6 +632,58 @@ Kararlar:
 Sıradaki paket **`m2-stab`**, iki adımda: (1) ölçü aletleri ve karar 2'nin kuralı, duraklamanın ve dalganın tanısı ve düzeltmesi, tek
 inceleme, tek düzeltme; (2) lider sonucu okuduktan sonra kayda geçen koşular (madde 4'ün yeni kümesi; sıcak yol değiştiyse madde 3'ün
 de), kaydın incelemesi ve düzeltmesi.
+
+### `m2-stab` ilk adımının sonucu ve lider kararları (2026-11-30, ikinci blok)
+
+Paket yazıldı, yazmayan bir okuyucu tarafından incelendi, bulguları bir kez düzeltildi ve `main`'e birleştirildi. Ayrıntı
+`docs/m2-measurements.md`, "Madde 4'ten önce: bulguların nedeni ve düzeltmesi".
+
+- **Bulgu 1 (düğüm duraklaması): neden bulundu, düzeltildi.** Düğüm durmuyordu (çalışma zamanı izleyicisi: süreç duruşu yok, en uzun
+  GC 115 ms). Duran SQL'di: SQL Server `messages` istatistiklerini eşzamanlı güncelliyor, eşik aşıldıktan sonra derlenen ilk deyim beş
+  istatistiğin güncellenmesini bekliyordu (toplam 1,4–2,1 sn; 50M satırda 700 gönderim/sn ile yaklaşık 5 dakikada bir). Gönderimler
+  sırasız bitince `seq` boşluğu açılıyor, boşluğu dolduran okuma güncellemeyi bekleyip konuşmanın teslim hattını tutuyordu. Düzeltme:
+  `M2AsyncStatistics` göçü istatistikleri arka planda güncelletir; `yanki doctor` seçenek kapalıysa uyarır. Madde 3 koşullarında düğümün
+  en uzun fan-out'u 1.960 ms'den 91–95 ms'ye indi; işlemci ve bellek değişmedi.
+- **Bulgu 2 (dalgada oturum araması): mekanizma çıkarıldı, düzeltildi; chaos-2'deki kırılma yeniden üretilemedi.** Önbelleği kaçıran
+  her arama düğümün ana havuzundan kendi bağlantısını alıyordu; dalgada havuz yüzlerce yeni SQL oturumu açıyordu ve aramanın süresi
+  deyim değil bağlantı beklemesiydi (410 ms'nin 346'sı). Düzeltme: aynı anda bekleyen aramalar tek deyimde birleşir ve kendi küçük
+  havuzundan koşar; oturum sonu yoklaması da oradadır. chaos-2'nin maskeleriyle altı öldürmede geri çevrilen `Hello` 0, 503 alan
+  `/sync` 0, arama en çok 97 ms, yeniden bağlanma en çok 3,49 sn. Zaman aşımı, havuz boyu ve `Hello` sınırı değişmedi.
+- `MultiNodeSeamTests` yüz gönderen testi 65 koşuda yeniden üretilemedi; doğrulama iletisi artık hangi çerçevenin ne zaman geldiğini
+  söylüyor. "Yeniden üretilemedi" olarak kapatıldı; bir sonraki düşüş yolu gösterir.
+
+Kararlar:
+
+1. **İki veritabanı seçeneği ürünün varsayılanıdır** (`AUTO_UPDATE_STATISTICS_ASYNC` açık; SQL Server 2022 ve sonrasında
+   `ASYNC_STATS_UPDATE_WAIT_AT_LOW_PRIORITY` açık). Yankı veritabanının sahibidir; göç ayarlar, `yanki doctor` denetler. Bedeli: eşik
+   aşıldıktan sonraki birkaç saniye planlar eski istatistikle derlenir; sıcak deyimler anahtar aramasıdır.
+2. **Birleştirilmiş oturum araması olduğu gibi kabul edildi.** Bilinen bedeli: düğümde en çok iki deyim koşar, sıradaki arama
+   öndekileri de bekler; SQL bir arama deyimini 1 sn'den uzun sürede yanıtlarsa sıradaki aramalar 2 sn sınırını aşabilir (eskiden
+   sınır deyim başına 2 sn idi), ve hata veren bir deyim içindeki bütün aramaları "geçici olarak kullanılamıyor" yapar. Kabul nedeni:
+   bu durum aynı anda hem dalga hem 1 sn'yi aşan arama deyimi ister; eski kod aynı koşulda bağlantı açmada daha erken kırılıyordu;
+   zaman aşımları aşamasına göre sayılıyor (sıra, bağlantı, deyim). Sıra aşamasında bir zaman aşımı görülürse ya da M7'de sunucu
+   donanımında yeniden bakılır.
+3. **Kaosta aralık içindeki `RATE_LIMITED` raporlanır, yargılanmaz.** Öldürme ve yuvaya dönüş aralıkları hız kuralının zaten
+   dışındadır; o aralıkta yargılananlar yeniden bağlanma, `/sync`, 10 sn kuralı ve kayıptır. Aralık dışındaki `RATE_LIMITED` koşuyu
+   geçersiz kılmaya devam eder. Araç buna göre değişir ve chaos-2 yeniden yargılanır; beklenen sonuç **başarısız**dır (aşım 2.041 ms,
+   üretecin o aralıktaki en büyük gecikmesi 237 ms).
+4. **Aracın karar 2'yi uygularken yaptığı seçimler kuraldır:** her istemci süreci (üreteç, kanaryalar) kendi gecikmesiyle yargılanır;
+   aşım ölçülen en büyük değer eksi sınırdır; büyüklüğü olmayan sayımlar (süresi içinde gelmeyen `Welcome`, oynatma sonu ya da `/sync`,
+   başarısız kurtarma `/sync`'i, 10 sn kuralına göre geç teslim) gecikme ne olursa olsun başarısızlıktır; aralık başına en büyük
+   gecikme raporda durur, böyle bir koşuyu lider okur. Duruş algılayıcının eşiği 100 ms'dir ve izleyici yalnız döküm açıkken çalışır.
+5. **Bir satırı, o satırın ölçtüğü yola dokunan son değişiklikten sonra koşan küme kapatır.** İstatistik göçü SQL'in her yazma ve
+   derleme yolunu, birleştirilmiş arama `Hello`'yu değiştirdi. Bu yüzden: madde 4'ün beş koşusu önceki yapının koşularıdır, hiçbir
+   satırı kapatmaz (chaos-1, -3, -4'ün yeni kuralla "geçti" çıkması da); **madde 3 yeniden kayda geçirilir** (ilk kümenin koşullarıyla).
+   Madde 5 yeniden ölçülmez: sürücüleri yalnız okur (istatistik eşiği aşılmaz), oturum yolu yalnız önbellek kaçırmada değişti ve tek
+   düğümde önce/sonra çifti fark göstermedi (geçmiş p99 2,41 → 2,10 ms; `/sync` p99 4,51 → 4,52 ms).
+6. **M2'yi tutmayan açık gözlemler** (kayıtta durur; yeni kümede bir sınırı aşarlarsa bulgu olarak geri gelirler, yoksa M7'nin sunucu
+   donanımı ölçümüne taşınır): sıcak kanalda ~0,8 sn süren 0,25–0,39 sn'lik gönderim sıçraması (nedeni bulunamadı); 16 yığınlı sunucu
+   GC'sinin yaklaşık 30 sn'de bir 74–115 ms'lik duraklaması; dalgada oynatma ve `/sync`'in ana havuzu hâlâ büyütmesi (+3 ile +138
+   bağlantı); varsayılan maskelerde 4,00 sn süren tek bir dalga (fazlası oynatmada). Önce/sonra çiftinde görülen ack p99 düşüşü
+   (25,6 → 13 ms) gözlemdir, nedeni gösterilmedi; madde 3'ün yeni kümesi sayıyı söyler.
+7. **İkinci adım:** düzeltilmiş yapıyla madde 3'ün yeni kümesi (en az üç geçerli koşu), sonra madde 4'ün provası ve yeni kümesi
+   (aracın varsayılan maskeleri; bir önceki bloğun 5. kararı). Madde başına en çok altı kayıtlı deneme; üç geçerli koşuya ulaşılamazsa ya da bir ürün
+   bulgusu çıkarsa küme durur ve lidere döner, koşular arasında ürün ayarlanmaz. Kayıt bir kez incelenir, bir kez düzeltilir.
 
 ## 5. İncelemecinin bakacağı noktalar
 
