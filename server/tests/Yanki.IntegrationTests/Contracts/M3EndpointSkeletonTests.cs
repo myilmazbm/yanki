@@ -45,6 +45,29 @@ public sealed class M3EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "POST", "/api/v1/client-errors" },
     };
 
+    /// <summary>Client routes whose package filled the body: they keep the session requirement above, not the 501.</summary>
+    private static readonly HashSet<string> FilledClientRoutes = new(StringComparer.Ordinal)
+    {
+        "GET /api/v1/search?q=a", // m3-search-query
+    };
+
+    public static TheoryData<string, string> NotImplementedClientRoutes
+    {
+        get
+        {
+            var routes = new TheoryData<string, string>();
+            foreach (object[] row in ClientRoutes)
+            {
+                if (!FilledClientRoutes.Contains($"{row[0]} {row[1]}"))
+                {
+                    routes.Add((string)row[0], (string)row[1]);
+                }
+            }
+
+            return routes;
+        }
+    }
+
     public static TheoryData<string, string> AdminRoutes => new()
     {
         { "GET", "/api/v1/admin/nodes" },
@@ -78,7 +101,7 @@ public sealed class M3EndpointSkeletonTests(YankiApplicationFactory factory) : I
     }
 
     [Theory]
-    [MemberData(nameof(ClientRoutes))]
+    [MemberData(nameof(NotImplementedClientRoutes))]
     public async Task Every_m3_client_route_answers_not_implemented_until_its_package_fills_it(string method, string path)
     {
         using WebApplicationFactory<Yanki.Server.Program> withSession = WithSession();
