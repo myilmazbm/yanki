@@ -1,0 +1,1363 @@
+{
+ "tool": "extract of SQL Server DMV snapshots (sys.dm_os_wait_stats top 25 by wait time, sys.dm_db_stats_properties of dbo.messages)",
+ "note": "Read before each run (before the minute of machine load) and after the driver ended; outside the measured run. Values as read; wait times in ms; max_wait_time_ms is the instance-wide maximum since start. Statistics last_updated is the instance's local time (UTC+3 on the measuring machine).",
+ "runs": [
+  {
+   "run": "load-1",
+   "before": {
+    "takenUtc": "2026-11-30T13:29:18.8176615",
+    "waits": {
+     "SQLTRACE_INCREMENTAL_FLUSH_SLEEP": {
+      "waiting_tasks_count": 169,
+      "wait_time_ms": 673403,
+      "max_wait_time_ms": 4015
+     },
+     "BROKER_TASK_STOP": {
+      "waiting_tasks_count": 34,
+      "wait_time_ms": 308968,
+      "max_wait_time_ms": 10015
+     },
+     "SERVER_IDLE_CHECK": {
+      "waiting_tasks_count": 41,
+      "wait_time_ms": 100333,
+      "max_wait_time_ms": 20011
+     },
+     "PAGEIOLATCH_EX": {
+      "waiting_tasks_count": 1316534,
+      "wait_time_ms": 80488,
+      "max_wait_time_ms": 3
+     },
+     "MEMORY_ALLOCATION_EXT": {
+      "waiting_tasks_count": 8824844,
+      "wait_time_ms": 4967,
+      "max_wait_time_ms": 3
+     },
+     "PRINT_ROLLBACK_PROGRESS": {
+      "waiting_tasks_count": 1,
+      "wait_time_ms": 3003,
+      "max_wait_time_ms": 3003
+     },
+     "PREEMPTIVE_OS_WRITEFILEGATHER": {
+      "waiting_tasks_count": 531,
+      "wait_time_ms": 2012,
+      "max_wait_time_ms": 39
+     },
+     "ASYNC_NETWORK_IO": {
+      "waiting_tasks_count": 22430,
+      "wait_time_ms": 2007,
+      "max_wait_time_ms": 15
+     },
+     "RESERVED_MEMORY_ALLOCATION_EXT": {
+      "waiting_tasks_count": 857631,
+      "wait_time_ms": 1255,
+      "max_wait_time_ms": 0
+     },
+     "WRITELOG": {
+      "waiting_tasks_count": 11588,
+      "wait_time_ms": 838,
+      "max_wait_time_ms": 5
+     },
+     "PREEMPTIVE_OS_FILEOPS": {
+      "waiting_tasks_count": 853,
+      "wait_time_ms": 652,
+      "max_wait_time_ms": 3
+     },
+     "PAGEIOLATCH_SH": {
+      "waiting_tasks_count": 8479,
+      "wait_time_ms": 621,
+      "max_wait_time_ms": 17
+     },
+     "PWAIT_ALL_COMPONENTS_INITIALIZED": {
+      "waiting_tasks_count": 3,
+      "wait_time_ms": 557,
+      "max_wait_time_ms": 188
+     },
+     "SOS_SCHEDULER_YIELD": {
+      "waiting_tasks_count": 110221,
+      "wait_time_ms": 544,
+      "max_wait_time_ms": 0
+     },
+     "IO_COMPLETION": {
+      "waiting_tasks_count": 43911,
+      "wait_time_ms": 362,
+      "max_wait_time_ms": 3
+     },
+     "LCK_M_S": {
+      "waiting_tasks_count": 6,
+      "wait_time_ms": 196,
+      "max_wait_time_ms": 101
+     },
+     "PREEMPTIVE_OS_FLUSHFILEBUFFERS": {
+      "waiting_tasks_count": 254,
+      "wait_time_ms": 187,
+      "max_wait_time_ms": 1
+     },
+     "CHKPT": {
+      "waiting_tasks_count": 1,
+      "wait_time_ms": 113,
+      "max_wait_time_ms": 113
+     },
+     "ASYNC_IO_COMPLETION": {
+      "waiting_tasks_count": 2,
+      "wait_time_ms": 71,
+      "max_wait_time_ms": 36
+     },
+     "PREEMPTIVE_OS_GETDISKFREESPACE": {
+      "waiting_tasks_count": 521,
+      "wait_time_ms": 47,
+      "max_wait_time_ms": 0
+     },
+     "PREEMPTIVE_OS_QUERYREGISTRY": {
+      "waiting_tasks_count": 696,
+      "wait_time_ms": 30,
+      "max_wait_time_ms": 0
+     },
+     "PREEMPTIVE_OLEDBOPS": {
+      "waiting_tasks_count": 1084,
+      "wait_time_ms": 22,
+      "max_wait_time_ms": 0
+     },
+     "PREEMPTIVE_OS_WRITEFILE": {
+      "waiting_tasks_count": 119,
+      "wait_time_ms": 20,
+      "max_wait_time_ms": 0
+     },
+     "WAIT_XTP_HOST_WAIT": {
+      "waiting_tasks_count": 3,
+      "wait_time_ms": 18,
+      "max_wait_time_ms": 9
+     },
+     "PREEMPTIVE_OS_VERIFYTRUST": {
+      "waiting_tasks_count": 2,
+      "wait_time_ms": 15,
+      "max_wait_time_ms": 7
+     }
+    },
+    "messagesStatistics": [
+     {
+      "stat": "PK_messages",
+      "last_updated": "NULL",
+      "rows": "NULL",
+      "modification_counter": "NULL"
+     },
+     {
+      "stat": "IX_messages_id",
+      "last_updated": "2026-11-30T16:18:44.1266667",
+      "rows": "200000",
+      "modification_counter": "49800000"
+     },
+     {
+      "stat": "IX_messages_parent_id_seq",
+      "last_updated": "NULL",
+      "rows": "NULL",
+      "modification_counter": "NULL"
+     },
+     {
+      "stat": "IX_messages_sender_id_client_msg_id",
+      "last_updated": "2026-11-30T16:26:37.3400000",
+      "rows": "49444876",
+      "modification_counter": "555124"
+     },
+     {
+      "stat": "IX_messages_conversation_id_rev",
+      "last_updated": "NULL",
+      "rows": "NULL",
+      "modification_counter": "NULL"
+     }
+    ]
+   },
+   "after": {
+    "takenUtc": "2026-11-30T13:53:21.8517274",
+    "waits": {
+     "SQLTRACE_INCREMENTAL_FLUSH_SLEEP": {
+      "waiting_tasks_count": 529,
+      "wait_time_ms": 2116147,
+      "max_wait_time_ms": 4022
+     },
+     "BROKER_TASK_STOP": {
+      "waiting_tasks_count": 86,
+      "wait_time_ms": 809337,
+      "max_wait_time_ms": 10016
+     },
+     "PAGEIOLATCH_EX": {
+      "waiting_tasks_count": 2173682,
+      "wait_time_ms": 138158,
+      "max_wait_time_ms": 13
+     },
+     "SERVER_IDLE_CHECK": {
+      "waiting_tasks_count": 41,
+      "wait_time_ms": 100333,
+      "max_wait_time_ms": 20011
+     },
+     "PAGEIOLATCH_SH": {
+      "waiting_tasks_count": 630042,
+      "wait_time_ms": 71249,
+      "max_wait_time_ms": 18
+     },
+     "WRITELOG": {
+      "waiting_tasks_count": 935768,
+      "wait_time_ms": 52292,
+      "max_wait_time_ms": 15
+     },
+     "ASYNC_NETWORK_IO": {
+      "waiting_tasks_count": 25742,
+      "wait_time_ms": 31372,
+      "max_wait_time_ms": 87
+     },
+     "MEMORY_ALLOCATION_EXT": {
+      "waiting_tasks_count": 11732563,
+      "wait_time_ms": 7731,
+      "max_wait_time_ms": 3
+     },
+     "LCK_M_X": {
+      "waiting_tasks_count": 2220,
+      "wait_time_ms": 3973,
+      "max_wait_time_ms": 17
+     },
+     "PRINT_ROLLBACK_PROGRESS": {
+      "waiting_tasks_count": 1,
+      "wait_time_ms": 3003,
+      "max_wait_time_ms": 3003
+     },
+     "SOS_SCHEDULER_YIELD": {
+      "waiting_tasks_count": 115744,
+      "wait_time_ms": 2826,
+      "max_wait_time_ms": 27
+     },
+     "PREEMPTIVE_OS_WRITEFILEGATHER": {
+      "waiting_tasks_count": 541,
+      "wait_time_ms": 2069,
+      "max_wait_time_ms": 39
+     },
+     "LCK_M_S": {
+      "waiting_tasks_count": 90,
+      "wait_time_ms": 1680,
+      "max_wait_time_ms": 1142
+     },
+     "PAGELATCH_EX": {
+      "waiting_tasks_count": 3584,
+      "wait_time_ms": 1655,
+      "max_wait_time_ms": 14
+     },
+     "RESERVED_MEMORY_ALLOCATION_EXT": {
+      "waiting_tasks_count": 873389,
+      "wait_time_ms": 1260,
+      "max_wait_time_ms": 0
+     },
+     "PREEMPTIVE_OS_FILEOPS": {
+      "waiting_tasks_count": 927,
+      "wait_time_ms": 761,
+      "max_wait_time_ms": 3
+     },
+     "PWAIT_ALL_COMPONENTS_INITIALIZED": {
+      "waiting_tasks_count": 3,
+      "wait_time_ms": 557,
+      "max_wait_time_ms": 188
+     },
+     "PREEMPTIVE_OS_AUTHENTICATIONOPS": {
+      "waiting_tasks_count": 513,
+      "wait_time_ms": 387,
+      "max_wait_time_ms": 23
+     },
+     "IO_COMPLETION": {
+      "waiting_tasks_count": 43955,
+      "wait_time_ms": 365,
+      "max_wait_time_ms": 3
+     },
+     "PREEMPTIVE_OS_FLUSHFILEBUFFERS": {
+      "waiting_tasks_count": 268,
+      "wait_time_ms": 198,
+      "max_wait_time_ms": 1
+     },
+     "LATCH_EX": {
+      "waiting_tasks_count": 57,
+      "wait_time_ms": 178,
+      "max_wait_time_ms": 11
+     },
+     "PAGELATCH_SH": {
+      "waiting_tasks_count": 243,
+      "wait_time_ms": 116,
+      "max_wait_time_ms": 10
+     },
+     "CHKPT": {
+      "waiting_tasks_count": 1,
+      "wait_time_ms": 113,
+      "max_wait_time_ms": 113
+     },
+     "LOGMGR_FLUSH": {
+      "waiting_tasks_count": 716,
+      "wait_time_ms": 102,
+      "max_wait_time_ms": 15
+     },
+     "PREEMPTIVE_OS_QUERYREGISTRY": {
+      "waiting_tasks_count": 1668,
+      "wait_time_ms": 99,
+      "max_wait_time_ms": 18
+     }
+    },
+    "messagesStatistics": [
+     {
+      "stat": "PK_messages",
+      "last_updated": "2026-11-30T16:31:10.8566667",
+      "rows": "50005187",
+      "modification_counter": "918667"
+     },
+     {
+      "stat": "IX_messages_id",
+      "last_updated": "2026-11-30T16:31:03.9333333",
+      "rows": "50000220",
+      "modification_counter": "923513"
+     },
+     {
+      "stat": "IX_messages_parent_id_seq",
+      "last_updated": "NULL",
+      "rows": "NULL",
+      "modification_counter": "NULL"
+     },
+     {
+      "stat": "IX_messages_sender_id_client_msg_id",
+      "last_updated": "2026-11-30T16:31:06.1166667",
+      "rows": "50001687",
+      "modification_counter": "921984"
+     },
+     {
+      "stat": "IX_messages_conversation_id_rev",
+      "last_updated": "NULL",
+      "rows": "NULL",
+      "modification_counter": "NULL"
+     },
+     {
+      "stat": "_WA_Sys_00000009_70DDC3D8",
+      "last_updated": "2026-11-30T16:31:15.8500000",
+      "rows": "50008688",
+      "modification_counter": "915171"
+     }
+    ]
+   },
+   "difference": {
+    "SQLTRACE_INCREMENTAL_FLUSH_SLEEP": {
+     "waits": 360,
+     "ms": 1442744,
+     "maxSinceStartMs": 4022
+    },
+    "BROKER_TASK_STOP": {
+     "waits": 52,
+     "ms": 500369,
+     "maxSinceStartMs": 10016
+    },
+    "PAGEIOLATCH_EX": {
+     "waits": 857148,
+     "ms": 57670,
+     "maxSinceStartMs": 13
+    },
+    "SERVER_IDLE_CHECK": {
+     "waits": 0,
+     "ms": 0,
+     "maxSinceStartMs": 20011
+    },
+    "PAGEIOLATCH_SH": {
+     "waits": 621563,
+     "ms": 70628,
+     "maxSinceStartMs": 18
+    },
+    "WRITELOG": {
+     "waits": 924180,
+     "ms": 51454,
+     "maxSinceStartMs": 15
+    },
+    "ASYNC_NETWORK_IO": {
+     "waits": 3312,
+     "ms": 29365,
+     "maxSinceStartMs": 87
+    },
+    "MEMORY_ALLOCATION_EXT": {
+     "waits": 2907719,
+     "ms": 2764,
+     "maxSinceStartMs": 3
+    },
+    "PRINT_ROLLBACK_PROGRESS": {
+     "waits": 0,
+     "ms": 0,
+     "maxSinceStartMs": 3003
+    },
+    "SOS_SCHEDULER_YIELD": {
+     "waits": 5523,
+     "ms": 2282,
+     "maxSinceStartMs": 27
+    },
+    "PREEMPTIVE_OS_WRITEFILEGATHER": {
+     "waits": 10,
+     "ms": 57,
+     "maxSinceStartMs": 39
+    },
+    "LCK_M_S": {
+     "waits": 84,
+     "ms": 1484,
+     "maxSinceStartMs": 1142
+    },
+    "RESERVED_MEMORY_ALLOCATION_EXT": {
+     "waits": 15758,
+     "ms": 5,
+     "maxSinceStartMs": 0
+    },
+    "PREEMPTIVE_OS_FILEOPS": {
+     "waits": 74,
+     "ms": 109,
+     "maxSinceStartMs": 3
+    },
+    "PWAIT_ALL_COMPONENTS_INITIALIZED": {
+     "waits": 0,
+     "ms": 0,
+     "maxSinceStartMs": 188
+    },
+    "IO_COMPLETION": {
+     "waits": 44,
+     "ms": 3,
+     "maxSinceStartMs": 3
+    },
+    "PREEMPTIVE_OS_FLUSHFILEBUFFERS": {
+     "waits": 14,
+     "ms": 11,
+     "maxSinceStartMs": 1
+    },
+    "CHKPT": {
+     "waits": 0,
+     "ms": 0,
+     "maxSinceStartMs": 113
+    },
+    "PREEMPTIVE_OS_QUERYREGISTRY": {
+     "waits": 972,
+     "ms": 69,
+     "maxSinceStartMs": 18
+    }
+   }
+  },
+  {
+   "run": "load-2",
+   "before": {
+    "takenUtc": "2026-11-30T13:53:22.1365048",
+    "waits": {
+     "SQLTRACE_INCREMENTAL_FLUSH_SLEEP": {
+      "waiting_tasks_count": 529,
+      "wait_time_ms": 2116147,
+      "max_wait_time_ms": 4022
+     },
+     "BROKER_TASK_STOP": {
+      "waiting_tasks_count": 87,
+      "wait_time_ms": 809617,
+      "max_wait_time_ms": 10016
+     },
+     "PAGEIOLATCH_EX": {
+      "waiting_tasks_count": 2173683,
+      "wait_time_ms": 138158,
+      "max_wait_time_ms": 13
+     },
+     "SERVER_IDLE_CHECK": {
+      "waiting_tasks_count": 41,
+      "wait_time_ms": 100333,
+      "max_wait_time_ms": 20011
+     },
+     "PAGEIOLATCH_SH": {
+      "waiting_tasks_count": 630163,
+      "wait_time_ms": 71256,
+      "max_wait_time_ms": 18
+     },
+     "WRITELOG": {
+      "waiting_tasks_count": 935776,
+      "wait_time_ms": 52292,
+      "max_wait_time_ms": 15
+     },
+     "ASYNC_NETWORK_IO": {
+      "waiting_tasks_count": 25742,
+      "wait_time_ms": 31372,
+      "max_wait_time_ms": 87
+     },
+     "MEMORY_ALLOCATION_EXT": {
+      "waiting_tasks_count": 11733960,
+      "wait_time_ms": 7732,
+      "max_wait_time_ms": 3
+     },
+     "LCK_M_X": {
+      "waiting_tasks_count": 2220,
+      "wait_time_ms": 3973,
+      "max_wait_time_ms": 17
+     },
+     "PRINT_ROLLBACK_PROGRESS": {
+      "waiting_tasks_count": 1,
+      "wait_time_ms": 3003,
+      "max_wait_time_ms": 3003
+     },
+     "SOS_SCHEDULER_YIELD": {
+      "waiting_tasks_count": 115745,
+      "wait_time_ms": 2826,
+      "max_wait_time_ms": 27
+     },
+     "PREEMPTIVE_OS_WRITEFILEGATHER": {
+      "waiting_tasks_count": 542,
+      "wait_time_ms": 2069,
+      "max_wait_time_ms": 39
+     },
+     "LCK_M_S": {
+      "waiting_tasks_count": 90,
+      "wait_time_ms": 1680,
+      "max_wait_time_ms": 1142
+     },
+     "PAGELATCH_EX": {
+      "waiting_tasks_count": 3584,
+      "wait_time_ms": 1655,
+      "max_wait_time_ms": 14
+     },
+     "RESERVED_MEMORY_ALLOCATION_EXT": {
+      "waiting_tasks_count": 873393,
+      "wait_time_ms": 1260,
+      "max_wait_time_ms": 0
+     },
+     "PREEMPTIVE_OS_FILEOPS": {
+      "waiting_tasks_count": 956,
+      "wait_time_ms": 805,
+      "max_wait_time_ms": 3
+     },
+     "PWAIT_ALL_COMPONENTS_INITIALIZED": {
+      "waiting_tasks_count": 3,
+      "wait_time_ms": 557,
+      "max_wait_time_ms": 188
+     },
+     "PREEMPTIVE_OS_AUTHENTICATIONOPS": {
+      "waiting_tasks_count": 517,
+      "wait_time_ms": 387,
+      "max_wait_time_ms": 23
+     },
+     "IO_COMPLETION": {
+      "waiting_tasks_count": 43977,
+      "wait_time_ms": 366,
+      "max_wait_time_ms": 3
+     },
+     "PREEMPTIVE_OS_FLUSHFILEBUFFERS": {
+      "waiting_tasks_count": 271,
+      "wait_time_ms": 200,
+      "max_wait_time_ms": 1
+     },
+     "LATCH_EX": {
+      "waiting_tasks_count": 57,
+      "wait_time_ms": 178,
+      "max_wait_time_ms": 11
+     },
+     "PAGELATCH_SH": {
+      "waiting_tasks_count": 243,
+      "wait_time_ms": 116,
+      "max_wait_time_ms": 10
+     },
+     "CHKPT": {
+      "waiting_tasks_count": 1,
+      "wait_time_ms": 113,
+      "max_wait_time_ms": 113
+     },
+     "LOGMGR_FLUSH": {
+      "waiting_tasks_count": 716,
+      "wait_time_ms": 102,
+      "max_wait_time_ms": 15
+     },
+     "PREEMPTIVE_OS_QUERYREGISTRY": {
+      "waiting_tasks_count": 1729,
+      "wait_time_ms": 100,
+      "max_wait_time_ms": 18
+     }
+    },
+    "messagesStatistics": [
+     {
+      "stat": "PK_messages",
+      "last_updated": "2026-11-30T16:31:10.8566667",
+      "rows": "50005187",
+      "modification_counter": "918667"
+     },
+     {
+      "stat": "IX_messages_id",
+      "last_updated": "2026-11-30T16:31:03.9333333",
+      "rows": "50000220",
+      "modification_counter": "923513"
+     },
+     {
+      "stat": "IX_messages_parent_id_seq",
+      "last_updated": "NULL",
+      "rows": "NULL",
+      "modification_counter": "NULL"
+     },
+     {
+      "stat": "IX_messages_sender_id_client_msg_id",
+      "last_updated": "2026-11-30T16:31:06.1166667",
+      "rows": "50001687",
+      "modification_counter": "921984"
+     },
+     {
+      "stat": "IX_messages_conversation_id_rev",
+      "last_updated": "NULL",
+      "rows": "NULL",
+      "modification_counter": "NULL"
+     },
+     {
+      "stat": "_WA_Sys_00000009_70DDC3D8",
+      "last_updated": "2026-11-30T16:31:15.8500000",
+      "rows": "50008688",
+      "modification_counter": "915171"
+     }
+    ]
+   },
+   "after": {
+    "takenUtc": "2026-11-30T14:17:19.5257712",
+    "waits": {
+     "SQLTRACE_INCREMENTAL_FLUSH_SLEEP": {
+      "waiting_tasks_count": 888,
+      "wait_time_ms": 3555034,
+      "max_wait_time_ms": 4022
+     },
+     "BROKER_TASK_STOP": {
+      "waiting_tasks_count": 138,
+      "wait_time_ms": 1309973,
+      "max_wait_time_ms": 10016
+     },
+     "PAGEIOLATCH_EX": {
+      "waiting_tasks_count": 3068092,
+      "wait_time_ms": 198579,
+      "max_wait_time_ms": 13
+     },
+     "PAGEIOLATCH_SH": {
+      "waiting_tasks_count": 1262355,
+      "wait_time_ms": 158946,
+      "max_wait_time_ms": 20
+     },
+     "WRITELOG": {
+      "waiting_tasks_count": 1859925,
+      "wait_time_ms": 105462,
+      "max_wait_time_ms": 15
+     },
+     "SERVER_IDLE_CHECK": {
+      "waiting_tasks_count": 41,
+      "wait_time_ms": 100333,
+      "max_wait_time_ms": 20011
+     },
+     "ASYNC_NETWORK_IO": {
+      "waiting_tasks_count": 28939,
+      "wait_time_ms": 74248,
+      "max_wait_time_ms": 90
+     },
+     "MEMORY_ALLOCATION_EXT": {
+      "waiting_tasks_count": 14715875,
+      "wait_time_ms": 10649,
+      "max_wait_time_ms": 3
+     },
+     "LCK_M_X": {
+      "waiting_tasks_count": 4579,
+      "wait_time_ms": 8506,
+      "max_wait_time_ms": 17
+     },
+     "SOS_SCHEDULER_YIELD": {
+      "waiting_tasks_count": 121449,
+      "wait_time_ms": 4941,
+      "max_wait_time_ms": 36
+     },
+     "PAGELATCH_EX": {
+      "waiting_tasks_count": 7914,
+      "wait_time_ms": 3282,
+      "max_wait_time_ms": 14
+     },
+     "PRINT_ROLLBACK_PROGRESS": {
+      "waiting_tasks_count": 1,
+      "wait_time_ms": 3003,
+      "max_wait_time_ms": 3003
+     },
+     "LCK_M_S": {
+      "waiting_tasks_count": 92,
+      "wait_time_ms": 2894,
+      "max_wait_time_ms": 1151
+     },
+     "PREEMPTIVE_OS_WRITEFILEGATHER": {
+      "waiting_tasks_count": 552,
+      "wait_time_ms": 2128,
+      "max_wait_time_ms": 39
+     },
+     "RESERVED_MEMORY_ALLOCATION_EXT": {
+      "waiting_tasks_count": 885932,
+      "wait_time_ms": 1264,
+      "max_wait_time_ms": 0
+     },
+     "PREEMPTIVE_OS_FILEOPS": {
+      "waiting_tasks_count": 1028,
+      "wait_time_ms": 908,
+      "max_wait_time_ms": 3
+     },
+     "PREEMPTIVE_OS_AUTHENTICATIONOPS": {
+      "waiting_tasks_count": 1017,
+      "wait_time_ms": 606,
+      "max_wait_time_ms": 23
+     },
+     "PWAIT_ALL_COMPONENTS_INITIALIZED": {
+      "waiting_tasks_count": 3,
+      "wait_time_ms": 557,
+      "max_wait_time_ms": 188
+     },
+     "IO_COMPLETION": {
+      "waiting_tasks_count": 44027,
+      "wait_time_ms": 369,
+      "max_wait_time_ms": 3
+     },
+     "LATCH_EX": {
+      "waiting_tasks_count": 88,
+      "wait_time_ms": 317,
+      "max_wait_time_ms": 14
+     },
+     "LOGMGR_FLUSH": {
+      "waiting_tasks_count": 1311,
+      "wait_time_ms": 233,
+      "max_wait_time_ms": 15
+     },
+     "PAGELATCH_SH": {
+      "waiting_tasks_count": 440,
+      "wait_time_ms": 216,
+      "max_wait_time_ms": 10
+     },
+     "PREEMPTIVE_OS_FLUSHFILEBUFFERS": {
+      "waiting_tasks_count": 285,
+      "wait_time_ms": 210,
+      "max_wait_time_ms": 1
+     },
+     "PREEMPTIVE_OS_QUERYREGISTRY": {
+      "waiting_tasks_count": 2714,
+      "wait_time_ms": 151,
+      "max_wait_time_ms": 18
+     },
+     "PREEMPTIVE_OS_AUTHORIZATIONOPS": {
+      "waiting_tasks_count": 254,
+      "wait_time_ms": 145,
+      "max_wait_time_ms": 14
+     }
+    },
+    "messagesStatistics": [
+     {
+      "stat": "PK_messages",
+      "last_updated": "2026-11-30T16:55:17.7766667",
+      "rows": "50932787",
+      "modification_counter": "915076"
+     },
+     {
+      "stat": "IX_messages_id",
+      "last_updated": "2026-11-30T16:55:07.8500000",
+      "rows": "50925778",
+      "modification_counter": "922027"
+     },
+     {
+      "stat": "IX_messages_parent_id_seq",
+      "last_updated": "NULL",
+      "rows": "NULL",
+      "modification_counter": "NULL"
+     },
+     {
+      "stat": "IX_messages_sender_id_client_msg_id",
+      "last_updated": "2026-11-30T16:55:05.5366667",
+      "rows": "50924000",
+      "modification_counter": "923645"
+     },
+     {
+      "stat": "IX_messages_conversation_id_rev",
+      "last_updated": "NULL",
+      "rows": "NULL",
+      "modification_counter": "NULL"
+     },
+     {
+      "stat": "_WA_Sys_00000009_70DDC3D8",
+      "last_updated": "2026-11-30T16:55:12.7900000",
+      "rows": "50929280",
+      "modification_counter": "918566"
+     }
+    ]
+   },
+   "difference": {
+    "SQLTRACE_INCREMENTAL_FLUSH_SLEEP": {
+     "waits": 359,
+     "ms": 1438887,
+     "maxSinceStartMs": 4022
+    },
+    "BROKER_TASK_STOP": {
+     "waits": 51,
+     "ms": 500356,
+     "maxSinceStartMs": 10016
+    },
+    "PAGEIOLATCH_EX": {
+     "waits": 894409,
+     "ms": 60421,
+     "maxSinceStartMs": 13
+    },
+    "PAGEIOLATCH_SH": {
+     "waits": 632192,
+     "ms": 87690,
+     "maxSinceStartMs": 20
+    },
+    "WRITELOG": {
+     "waits": 924149,
+     "ms": 53170,
+     "maxSinceStartMs": 15
+    },
+    "SERVER_IDLE_CHECK": {
+     "waits": 0,
+     "ms": 0,
+     "maxSinceStartMs": 20011
+    },
+    "ASYNC_NETWORK_IO": {
+     "waits": 3197,
+     "ms": 42876,
+     "maxSinceStartMs": 90
+    },
+    "MEMORY_ALLOCATION_EXT": {
+     "waits": 2981915,
+     "ms": 2917,
+     "maxSinceStartMs": 3
+    },
+    "LCK_M_X": {
+     "waits": 2359,
+     "ms": 4533,
+     "maxSinceStartMs": 17
+    },
+    "SOS_SCHEDULER_YIELD": {
+     "waits": 5704,
+     "ms": 2115,
+     "maxSinceStartMs": 36
+    },
+    "PAGELATCH_EX": {
+     "waits": 4330,
+     "ms": 1627,
+     "maxSinceStartMs": 14
+    },
+    "PRINT_ROLLBACK_PROGRESS": {
+     "waits": 0,
+     "ms": 0,
+     "maxSinceStartMs": 3003
+    },
+    "LCK_M_S": {
+     "waits": 2,
+     "ms": 1214,
+     "maxSinceStartMs": 1151
+    },
+    "PREEMPTIVE_OS_WRITEFILEGATHER": {
+     "waits": 10,
+     "ms": 59,
+     "maxSinceStartMs": 39
+    },
+    "RESERVED_MEMORY_ALLOCATION_EXT": {
+     "waits": 12539,
+     "ms": 4,
+     "maxSinceStartMs": 0
+    },
+    "PREEMPTIVE_OS_FILEOPS": {
+     "waits": 72,
+     "ms": 103,
+     "maxSinceStartMs": 3
+    },
+    "PREEMPTIVE_OS_AUTHENTICATIONOPS": {
+     "waits": 500,
+     "ms": 219,
+     "maxSinceStartMs": 23
+    },
+    "PWAIT_ALL_COMPONENTS_INITIALIZED": {
+     "waits": 0,
+     "ms": 0,
+     "maxSinceStartMs": 188
+    },
+    "IO_COMPLETION": {
+     "waits": 50,
+     "ms": 3,
+     "maxSinceStartMs": 3
+    },
+    "LATCH_EX": {
+     "waits": 31,
+     "ms": 139,
+     "maxSinceStartMs": 14
+    },
+    "LOGMGR_FLUSH": {
+     "waits": 595,
+     "ms": 131,
+     "maxSinceStartMs": 15
+    },
+    "PAGELATCH_SH": {
+     "waits": 197,
+     "ms": 100,
+     "maxSinceStartMs": 10
+    },
+    "PREEMPTIVE_OS_FLUSHFILEBUFFERS": {
+     "waits": 14,
+     "ms": 10,
+     "maxSinceStartMs": 1
+    },
+    "PREEMPTIVE_OS_QUERYREGISTRY": {
+     "waits": 985,
+     "ms": 51,
+     "maxSinceStartMs": 18
+    }
+   }
+  },
+  {
+   "run": "load-3",
+   "before": {
+    "takenUtc": "2026-11-30T14:17:19.7477211",
+    "waits": {
+     "SQLTRACE_INCREMENTAL_FLUSH_SLEEP": {
+      "waiting_tasks_count": 888,
+      "wait_time_ms": 3555034,
+      "max_wait_time_ms": 4022
+     },
+     "BROKER_TASK_STOP": {
+      "waiting_tasks_count": 138,
+      "wait_time_ms": 1309973,
+      "max_wait_time_ms": 10016
+     },
+     "PAGEIOLATCH_EX": {
+      "waiting_tasks_count": 3068092,
+      "wait_time_ms": 198579,
+      "max_wait_time_ms": 13
+     },
+     "PAGEIOLATCH_SH": {
+      "waiting_tasks_count": 1262481,
+      "wait_time_ms": 158955,
+      "max_wait_time_ms": 20
+     },
+     "WRITELOG": {
+      "waiting_tasks_count": 1859925,
+      "wait_time_ms": 105462,
+      "max_wait_time_ms": 15
+     },
+     "SERVER_IDLE_CHECK": {
+      "waiting_tasks_count": 41,
+      "wait_time_ms": 100333,
+      "max_wait_time_ms": 20011
+     },
+     "ASYNC_NETWORK_IO": {
+      "waiting_tasks_count": 28939,
+      "wait_time_ms": 74248,
+      "max_wait_time_ms": 90
+     },
+     "MEMORY_ALLOCATION_EXT": {
+      "waiting_tasks_count": 14716121,
+      "wait_time_ms": 10649,
+      "max_wait_time_ms": 3
+     },
+     "LCK_M_X": {
+      "waiting_tasks_count": 4579,
+      "wait_time_ms": 8506,
+      "max_wait_time_ms": 17
+     },
+     "SOS_SCHEDULER_YIELD": {
+      "waiting_tasks_count": 121449,
+      "wait_time_ms": 4941,
+      "max_wait_time_ms": 36
+     },
+     "PAGELATCH_EX": {
+      "waiting_tasks_count": 7914,
+      "wait_time_ms": 3282,
+      "max_wait_time_ms": 14
+     },
+     "PRINT_ROLLBACK_PROGRESS": {
+      "waiting_tasks_count": 1,
+      "wait_time_ms": 3003,
+      "max_wait_time_ms": 3003
+     },
+     "LCK_M_S": {
+      "waiting_tasks_count": 92,
+      "wait_time_ms": 2894,
+      "max_wait_time_ms": 1151
+     },
+     "PREEMPTIVE_OS_WRITEFILEGATHER": {
+      "waiting_tasks_count": 552,
+      "wait_time_ms": 2128,
+      "max_wait_time_ms": 39
+     },
+     "RESERVED_MEMORY_ALLOCATION_EXT": {
+      "waiting_tasks_count": 885936,
+      "wait_time_ms": 1264,
+      "max_wait_time_ms": 0
+     },
+     "PREEMPTIVE_OS_FILEOPS": {
+      "waiting_tasks_count": 1028,
+      "wait_time_ms": 908,
+      "max_wait_time_ms": 3
+     },
+     "PREEMPTIVE_OS_AUTHENTICATIONOPS": {
+      "waiting_tasks_count": 1021,
+      "wait_time_ms": 607,
+      "max_wait_time_ms": 23
+     },
+     "PWAIT_ALL_COMPONENTS_INITIALIZED": {
+      "waiting_tasks_count": 3,
+      "wait_time_ms": 557,
+      "max_wait_time_ms": 188
+     },
+     "IO_COMPLETION": {
+      "waiting_tasks_count": 44027,
+      "wait_time_ms": 369,
+      "max_wait_time_ms": 3
+     },
+     "LATCH_EX": {
+      "waiting_tasks_count": 88,
+      "wait_time_ms": 317,
+      "max_wait_time_ms": 14
+     },
+     "LOGMGR_FLUSH": {
+      "waiting_tasks_count": 1311,
+      "wait_time_ms": 233,
+      "max_wait_time_ms": 15
+     },
+     "PAGELATCH_SH": {
+      "waiting_tasks_count": 440,
+      "wait_time_ms": 216,
+      "max_wait_time_ms": 10
+     },
+     "PREEMPTIVE_OS_FLUSHFILEBUFFERS": {
+      "waiting_tasks_count": 285,
+      "wait_time_ms": 210,
+      "max_wait_time_ms": 1
+     },
+     "PREEMPTIVE_OS_QUERYREGISTRY": {
+      "waiting_tasks_count": 2747,
+      "wait_time_ms": 152,
+      "max_wait_time_ms": 18
+     },
+     "PREEMPTIVE_OS_AUTHORIZATIONOPS": {
+      "waiting_tasks_count": 255,
+      "wait_time_ms": 145,
+      "max_wait_time_ms": 14
+     }
+    },
+    "messagesStatistics": [
+     {
+      "stat": "PK_messages",
+      "last_updated": "2026-11-30T16:55:17.7766667",
+      "rows": "50932787",
+      "modification_counter": "915076"
+     },
+     {
+      "stat": "IX_messages_id",
+      "last_updated": "2026-11-30T16:55:07.8500000",
+      "rows": "50925778",
+      "modification_counter": "922027"
+     },
+     {
+      "stat": "IX_messages_parent_id_seq",
+      "last_updated": "NULL",
+      "rows": "NULL",
+      "modification_counter": "NULL"
+     },
+     {
+      "stat": "IX_messages_sender_id_client_msg_id",
+      "last_updated": "2026-11-30T16:55:05.5366667",
+      "rows": "50924000",
+      "modification_counter": "923645"
+     },
+     {
+      "stat": "IX_messages_conversation_id_rev",
+      "last_updated": "NULL",
+      "rows": "NULL",
+      "modification_counter": "NULL"
+     },
+     {
+      "stat": "_WA_Sys_00000009_70DDC3D8",
+      "last_updated": "2026-11-30T16:55:12.7900000",
+      "rows": "50929280",
+      "modification_counter": "918566"
+     }
+    ]
+   },
+   "after": {
+    "takenUtc": "2026-11-30T14:41:21.7677544",
+    "waits": {
+     "SQLTRACE_INCREMENTAL_FLUSH_SLEEP": {
+      "waiting_tasks_count": 1247,
+      "wait_time_ms": 4993952,
+      "max_wait_time_ms": 4022
+     },
+     "BROKER_TASK_STOP": {
+      "waiting_tasks_count": 189,
+      "wait_time_ms": 1810318,
+      "max_wait_time_ms": 10017
+     },
+     "PAGEIOLATCH_EX": {
+      "waiting_tasks_count": 4182953,
+      "wait_time_ms": 273717,
+      "max_wait_time_ms": 13
+     },
+     "PAGEIOLATCH_SH": {
+      "waiting_tasks_count": 1912749,
+      "wait_time_ms": 254101,
+      "max_wait_time_ms": 27
+     },
+     "WRITELOG": {
+      "waiting_tasks_count": 2784064,
+      "wait_time_ms": 159547,
+      "max_wait_time_ms": 15
+     },
+     "ASYNC_NETWORK_IO": {
+      "waiting_tasks_count": 32553,
+      "wait_time_ms": 109882,
+      "max_wait_time_ms": 101
+     },
+     "SERVER_IDLE_CHECK": {
+      "waiting_tasks_count": 41,
+      "wait_time_ms": 100333,
+      "max_wait_time_ms": 20011
+     },
+     "LCK_M_X": {
+      "waiting_tasks_count": 6874,
+      "wait_time_ms": 14079,
+      "max_wait_time_ms": 17
+     },
+     "MEMORY_ALLOCATION_EXT": {
+      "waiting_tasks_count": 17979612,
+      "wait_time_ms": 13759,
+      "max_wait_time_ms": 3
+     },
+     "SOS_SCHEDULER_YIELD": {
+      "waiting_tasks_count": 127513,
+      "wait_time_ms": 8357,
+      "max_wait_time_ms": 45
+     },
+     "PAGELATCH_EX": {
+      "waiting_tasks_count": 12431,
+      "wait_time_ms": 5195,
+      "max_wait_time_ms": 14
+     },
+     "LCK_M_S": {
+      "waiting_tasks_count": 165,
+      "wait_time_ms": 4332,
+      "max_wait_time_ms": 1151
+     },
+     "PRINT_ROLLBACK_PROGRESS": {
+      "waiting_tasks_count": 1,
+      "wait_time_ms": 3003,
+      "max_wait_time_ms": 3003
+     },
+     "PREEMPTIVE_OS_WRITEFILEGATHER": {
+      "waiting_tasks_count": 563,
+      "wait_time_ms": 2232,
+      "max_wait_time_ms": 43
+     },
+     "RESERVED_MEMORY_ALLOCATION_EXT": {
+      "waiting_tasks_count": 898589,
+      "wait_time_ms": 1270,
+      "max_wait_time_ms": 0
+     },
+     "PREEMPTIVE_OS_FILEOPS": {
+      "waiting_tasks_count": 1099,
+      "wait_time_ms": 1010,
+      "max_wait_time_ms": 3
+     },
+     "PREEMPTIVE_OS_AUTHENTICATIONOPS": {
+      "waiting_tasks_count": 1525,
+      "wait_time_ms": 974,
+      "max_wait_time_ms": 31
+     },
+     "PWAIT_ALL_COMPONENTS_INITIALIZED": {
+      "waiting_tasks_count": 3,
+      "wait_time_ms": 557,
+      "max_wait_time_ms": 188
+     },
+     "LATCH_EX": {
+      "waiting_tasks_count": 110,
+      "wait_time_ms": 417,
+      "max_wait_time_ms": 14
+     },
+     "IO_COMPLETION": {
+      "waiting_tasks_count": 44081,
+      "wait_time_ms": 372,
+      "max_wait_time_ms": 3
+     },
+     "PAGELATCH_SH": {
+      "waiting_tasks_count": 680,
+      "wait_time_ms": 342,
+      "max_wait_time_ms": 10
+     },
+     "LOGMGR_FLUSH": {
+      "waiting_tasks_count": 1880,
+      "wait_time_ms": 336,
+      "max_wait_time_ms": 15
+     },
+     "PREEMPTIVE_OS_FLUSHFILEBUFFERS": {
+      "waiting_tasks_count": 300,
+      "wait_time_ms": 223,
+      "max_wait_time_ms": 1
+     },
+     "PREEMPTIVE_OS_AUTHORIZATIONOPS": {
+      "waiting_tasks_count": 381,
+      "wait_time_ms": 203,
+      "max_wait_time_ms": 14
+     },
+     "PREEMPTIVE_OS_QUERYREGISTRY": {
+      "waiting_tasks_count": 3702,
+      "wait_time_ms": 202,
+      "max_wait_time_ms": 18
+     }
+    },
+    "messagesStatistics": [
+     {
+      "stat": "PK_messages",
+      "last_updated": "2026-11-30T17:19:04.9366667",
+      "rows": "51848801",
+      "modification_counter": "923046"
+     },
+     {
+      "stat": "IX_messages_id",
+      "last_updated": "2026-11-30T17:19:10.0266667",
+      "rows": "51852309",
+      "modification_counter": "919483"
+     },
+     {
+      "stat": "IX_messages_parent_id_seq",
+      "last_updated": "NULL",
+      "rows": "NULL",
+      "modification_counter": "NULL"
+     },
+     {
+      "stat": "IX_messages_sender_id_client_msg_id",
+      "last_updated": "2026-11-30T17:19:04.2233333",
+      "rows": "51848000",
+      "modification_counter": "923546"
+     },
+     {
+      "stat": "IX_messages_conversation_id_rev",
+      "last_updated": "NULL",
+      "rows": "NULL",
+      "modification_counter": "NULL"
+     },
+     {
+      "stat": "_WA_Sys_00000009_70DDC3D8",
+      "last_updated": "2026-11-30T17:19:14.9666667",
+      "rows": "51855817",
+      "modification_counter": "916025"
+     }
+    ]
+   },
+   "difference": {
+    "SQLTRACE_INCREMENTAL_FLUSH_SLEEP": {
+     "waits": 359,
+     "ms": 1438918,
+     "maxSinceStartMs": 4022
+    },
+    "BROKER_TASK_STOP": {
+     "waits": 51,
+     "ms": 500345,
+     "maxSinceStartMs": 10017
+    },
+    "PAGEIOLATCH_EX": {
+     "waits": 1114861,
+     "ms": 75138,
+     "maxSinceStartMs": 13
+    },
+    "PAGEIOLATCH_SH": {
+     "waits": 650268,
+     "ms": 95146,
+     "maxSinceStartMs": 27
+    },
+    "WRITELOG": {
+     "waits": 924139,
+     "ms": 54085,
+     "maxSinceStartMs": 15
+    },
+    "ASYNC_NETWORK_IO": {
+     "waits": 3614,
+     "ms": 35634,
+     "maxSinceStartMs": 101
+    },
+    "SERVER_IDLE_CHECK": {
+     "waits": 0,
+     "ms": 0,
+     "maxSinceStartMs": 20011
+    },
+    "LCK_M_X": {
+     "waits": 2295,
+     "ms": 5573,
+     "maxSinceStartMs": 17
+    },
+    "MEMORY_ALLOCATION_EXT": {
+     "waits": 3263491,
+     "ms": 3110,
+     "maxSinceStartMs": 3
+    },
+    "SOS_SCHEDULER_YIELD": {
+     "waits": 6064,
+     "ms": 3416,
+     "maxSinceStartMs": 45
+    },
+    "PAGELATCH_EX": {
+     "waits": 4517,
+     "ms": 1913,
+     "maxSinceStartMs": 14
+    },
+    "LCK_M_S": {
+     "waits": 73,
+     "ms": 1438,
+     "maxSinceStartMs": 1151
+    },
+    "PRINT_ROLLBACK_PROGRESS": {
+     "waits": 0,
+     "ms": 0,
+     "maxSinceStartMs": 3003
+    },
+    "PREEMPTIVE_OS_WRITEFILEGATHER": {
+     "waits": 11,
+     "ms": 104,
+     "maxSinceStartMs": 43
+    },
+    "RESERVED_MEMORY_ALLOCATION_EXT": {
+     "waits": 12653,
+     "ms": 6,
+     "maxSinceStartMs": 0
+    },
+    "PREEMPTIVE_OS_FILEOPS": {
+     "waits": 71,
+     "ms": 102,
+     "maxSinceStartMs": 3
+    },
+    "PREEMPTIVE_OS_AUTHENTICATIONOPS": {
+     "waits": 504,
+     "ms": 367,
+     "maxSinceStartMs": 31
+    },
+    "PWAIT_ALL_COMPONENTS_INITIALIZED": {
+     "waits": 0,
+     "ms": 0,
+     "maxSinceStartMs": 188
+    },
+    "LATCH_EX": {
+     "waits": 22,
+     "ms": 100,
+     "maxSinceStartMs": 14
+    },
+    "IO_COMPLETION": {
+     "waits": 54,
+     "ms": 3,
+     "maxSinceStartMs": 3
+    },
+    "PAGELATCH_SH": {
+     "waits": 240,
+     "ms": 126,
+     "maxSinceStartMs": 10
+    },
+    "LOGMGR_FLUSH": {
+     "waits": 569,
+     "ms": 103,
+     "maxSinceStartMs": 15
+    },
+    "PREEMPTIVE_OS_FLUSHFILEBUFFERS": {
+     "waits": 15,
+     "ms": 13,
+     "maxSinceStartMs": 1
+    },
+    "PREEMPTIVE_OS_AUTHORIZATIONOPS": {
+     "waits": 126,
+     "ms": 58,
+     "maxSinceStartMs": 14
+    },
+    "PREEMPTIVE_OS_QUERYREGISTRY": {
+     "waits": 955,
+     "ms": 50,
+     "maxSinceStartMs": 18
+    }
+   }
+  }
+ ]
+}

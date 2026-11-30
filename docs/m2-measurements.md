@@ -318,10 +318,143 @@ olmaması (burada gönderen satırları sıcaktı: G/Ç bekleyişi ~0).
 sütunlar aynı biçime geçer. Gönderimin üyelik denetimi ile gönderenin okuma imleci, konuşma satırının kilidi içinde tek `UPDATE`'tedir
 (CursorUpdate biçimi).
 
-## Madde 3: yük, tek düğüm, ikinci küme (2026-11-30, düzeltilmiş yapı)
+## Madde 3: yük, tek düğüm, üçüncü küme (2026-11-30, `m2-step3` yapısı)
 
-Lider kararı 5'e göre (`docs/m2-plan.md` §4, "`m2-stab` ilk adımının sonucu ve lider kararları") madde 3'ün satırlarını bu küme
-kapatır; ilk küme aşağıda tarih olarak durur ("ilk küme, önceki yapı"). Ölçüt, tanımlar ve sürücü ilk kümeninkiyle aynıdır
+Dördüncü blok kararı 6'ya göre (`docs/m2-plan.md` §4, "Üçüncü adımın sonucu ve lider kararları") madde 3'ün satırlarını bu küme
+kapatır; ikinci küme ve ilk küme aşağıda tarih olarak durur ve hiçbir satırı kapatmaz. Ölçüt, tanımlar ve sürücü ikinci kümeninkiyle
+aynıdır (`docs/load-tools.md` "§1.3 madde 3"; `yanki-cluster load`). Raporlar `docs/m2-runs/item3/set3-load-N.json` (sürücü raporu),
+`set3-load-N.cpu.json` (işlemci örnekleyicisi), `set3-load-N.node.json` (düğüm dökümünden alınan ölçüler) ve `set3-sql-snapshots.json`.
+
+### Koşullar
+
+İkinci kümenin koşulları aynen tekrarlandı (aşağıda, "Madde 3: yük, tek düğüm, ikinci küme", Koşullar); bu kümenin sayıları:
+
+| Kalem | Değer |
+|---|---|
+| Yapı | Ürün kodu yerel etiket `m2-step3` (`3b05739`): Bulgu 3'ün düzeltmesi (gönderim partisinde tablo değişkeni yok), `Pool Blocking Period=NeverBlock` varsayılanı, olay 1091 ve 1092, yavaş ack listesi. Release, dalın `5d33f18` koduyla derlendi (`server/src` `m2-step3` ile aynı; fark yalnız kaos kararının `RateLimitRule`'u ve testidir, `yanki-cluster load`'a dokunmaz); koşular sırasında dalın ucu `9591616` (yalnız belge farkı) |
+| Makine | İkinci kümeninkiyle aynı makine; paylaşılan laboratuvarın VM'leri açık (7 VM işçi süreci), boş bellek ~32 GB |
+| Makinenin başka yükü | Her koşudan önce bir dakikalık toplam işlemci: ortalama %4,1 / %3,4 / %6,2, en çok %14,6 / %10,4 / %15,4 (bizden süreç yok; en çok işlemci alanlar masaüstü yardımcı süreçleri). Koşu boyunca toplam işlemci (5 sn'lik örnekler) ortalama %33,1–34,2, en çok %45,2–51,6 (32 mantıksal işlemcinin; bizim süreçlerimiz ~9,1 mantıksal) |
+| Düğüm, üreteç, SQL, maskeler | İkinci kümeninkiyle aynı: tek `yanki.exe`, `Production`, `api`, mesh kapalı, `ws`, `DrainSeconds=0`, ölçü aleti dökümü açık; maskeler düğüm `0xFFFF0000` (fiziksel 8–15), üreteç `0xFFF` (0–5), SQL `0xF000` (6–7); `yanki-wsload` sunucu GC, 15.000 istemci, rampa 500/sn (30,0–30,5 sn), 16 kaynak adresi, port `20000-44999`. SQL Server 2025 Express LocalDB 17.0.4025.3, kümenin kendi örneği; uyumluluk 170, RCSI, `SIMPLE`, `AUTO_UPDATE_STATISTICS_ASYNC` açık |
+| Veri | Yeni tohum, ikinci kümenin parametreleriyle (`yanki-seed`, tohum 1; 10,7 dk): 15.050 kullanıcı, 2.194.962 konuşma, 4.492.963 üyelik, **50.000.000 mesaj**; `messages` 12.974 MB kullanılan (`PK_messages` derinlik 4, %84,1 dolu, %31,2 parçalanma). Her koşu ~0,92M gönderim ekler (load-3'ten sonra ~51,9M) |
+| Trafik ve süreler | İkinci kümeninki: `load-1k-0`'a 200 msg/s (50 gönderen), sohbet 500 msg/s; ısınma 2 dk, kararlı durum 20 dk, `--settle` 10 sn; komut `yanki-cluster load --users 15000 --fanout-channel load-1k-0` |
+| Önbellek | Sıcak: koşular arasında soğutma yok; load-1 tohumlamadan sonraki ilk koşudur (arada yalnız iki kısa `chaos-verdict`, load-1'in bir dakikalık yük ölçümünden önce bitti; aşağıda "Kurallar") |
+| Ek kayıt (ürün ayarı değil) | Her koşunun başında (bir dakikalık makine yükü ölçümünden önce) ve sürücü bittikten sonra SQL'in bekleme ve istatistik DMV'leri `sqlcmd` ile bir kez okundu (~0,1 sn; ikinci kümede düzensizdi, bu kümede her koşuda aynı); iz, örnekleyici ya da kışkırtma yok. Yük sürücüsü `sql-connectivity.txt` yazmaz (onu kaos sürücüsü yazar) |
+
+### Sonuçlar
+
+Süreler ms; sütunlar ikinci kümeninki gibi (işlemci 5 sn'lik örneklerin ortalaması / p95'i, bir mantıksal işlemcinin yüzdesi).
+
+| Koşu | Karar | Bağlantı (en az) | Fan-out p50 / p99 / p99,9 / en çok | En yavaş alıcı p99 | Ack p99 fan-out / sohbet (en çok) | Sohbet teslim p99 | Hız fan-out / sohbet | Canlı dışı ilk geliş | Üreteç gecikme p99 / işlemci | Düğüm işlemci | SQL işlemci |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| load-1 (`load20261130133030`) | geçti | 15.000 | 1,53 / 6,64 / 54,1 / 92,1 | 9,71 | 4,34 / 6,29 (88,8 / 87,5) | 6,77 | 200,00 / 500,00 | 0 | 1,11 / %30,8 / 12 | %534 / %593 | %26 / %30 |
+| load-2 (`load20261130135433`) | geçti | 15.000 | 1,61 / **7,28** / 58,0 / 118,4 | **10,90** | **4,92** / **6,67** (115,9 / 105,8) | 8,31 | 200,00 / 500,00 | 0 | 1,19 / %29,1 / 12 | %527 / %593 | %27 / %31 |
+| load-3 (`load20261130141830`) | geçti | 15.000 | 1,59 / 6,26 / 56,7 / 91,8 | 9,69 | 4,18 / 5,83 (85,1 / 90,5) | 7,27 | 200,00 / 500,00 | 0 | 1,08 / %30,1 / 12 | %531 / %578 | %25 / %28 |
+
+Her koşuda: 0 `ResyncRequired`, 0 `RATE_LIMITED` (WS ve HTTP), 0 gönderim hatası, zaman aşımı ve atlanmış gönderim (fan-out 240.000,
+sohbet 600.000 gönderimin hepsi ack aldı), 0 tel çifti, 0 port tükenmesi (en çok 15.256 açık soket; bağlanma hatası 0, load-3'te bir
+`AddressAlreadyInUse` yeniden denemesi); bütün istemciler karşılandı ve ilk `/sync`'ini okudu (geri çevrilen ya da yanıtsız `Hello` 0,
+hata alan ilk `/sync` 0; ilk `/sync` en çok 574 / 453 / 439 ms); düğüm dökümünde 0 kuyruk taşması, 0 atılan çerçeve, 0
+`ResyncRequired`; kararlı pencerede bütün ilk gelişler canlı yoldandır (241,4–241,6M). `yanki-wsload` ve `yanki-cluster load` kararı
+**geçti**. Üreteç doymadı (gecikme p99 1,08–1,19 ms, işlemci %29–31), hız hedefin %1'i içinde. Geçerlilik: üç koşu da geçerlidir.
+
+**Üçüncü adımın düzeltmeleri kayıtlı koşullarda** (raporlardan; yavaş ack = 100 ms ve üstü, `streams.<akış>.slowAcks`, ısınma dahil;
+olay sayıları düğüm logunun koşu penceresinden):
+
+| Koşu | Yavaş ack fan-out / sohbet (kararlı pencerede) | En uzun ack, kararlı pencere (fan-out / sohbet) | En uzun ack, ısınma dahil | Olay 1092 | Olay 1091 | Canlı dışı pay | Boşluk doldurma | Başarısız ilk `/sync` / `Hello` |
+|---|---|---|---|---|---|---|---|---|
+| load-1 | 5 / 10 (0 / 0) | 88,8 / 87,5 | 315 (sohbet, ısınmanın ilk saniyesi) | 1 (ısınma) | 0 | 0 | 0 | 0 / 0 |
+| load-2 | 11 / 15 (2 / 2) | 115,9 / 105,8 | 127,7 | 0 | 0 | 0 | 0 | 0 / 0 |
+| load-3 | 0 / 0 (0 / 0) | 85,1 / 90,5 | < 100 | 0 | 0 | 0 | 0 | 0 / 0 |
+
+- **Yavaş ack'lerin hepsi düğümün GC duraklamalarıyla ya da trafiğin ilk saniyesiyle aynı andadır** (gösterildi, zaman damgalarıyla).
+  load-1'in sohbetteki 315 ms'lik ack'i trafiğin ilk gönderimlerindendir (amaçlanan an 13:31:03,247; trafik 13:31:03,240'ta başladı)
+  ve kümenin tek 1092 satırıdır: 13:31:03,250'de başlayan parti 311 ms, bağlantı beklemesi 0,05 ms, oturumun beklemeleri
+  `SOS_SCHEDULER_YIELD` 37 ms (65 bekleme), `MEMORY_ALLOCATION_EXT` 2 ms, `LCK_M_SCH_M` 1 ms; sürenin geri kalanı beklemede değil
+  çalışmadadır (derleme olduğu gösterilmedi). load-1'in öteki 14 yavaş ack'i 13:31:13,72–13:31:13,74'tedir, düğümün 13:31:13,722'deki
+  114,7 ms'lik 1. kuşak GC duraklamasıyla aynı an; load-2'nin ısınmasındaki 22'si 13:55:15,732–15,772'dedir, 13:55:15,734'teki 115,3 ms'lik
+  duraklamayla aynı an. load-2'nin kararlı penceredeki dört yavaş ack'i (101,7–115,9 ms) 14:16:02,524–528 ve 14:17:03,117'dedir,
+  düğümün 14:16:02,523'teki 84,5 ms'lik ve 14:17:03,118'deki 88,4 ms'lik duraklamalarıyla aynı an. Bulgu 3'ün duraksama eşiği (150 ms
+  ve üstü gönderim isteği, ya da bir saniyede 100 ms ve üstü on ack) kararlı pencerede hiçbir koşuda aşılmadı. Isınmada üç kez
+  aşıldı: load-1'in ilk saniyesindeki 311 ms'lik parti (gönderim isteği 315 ms), load-1'de 13:31:13,7'de 14 ve load-2'de 13:55:15,7'de
+  22 yavaş ack; son ikisi 115 ms'lik birer GC duraklamasıdır (en uzun ack 118 ve 128 ms; boşluk doldurma yok, 150 ms'yi aşan
+  gönderim isteği yok: load-1'in tek 1092 satırı ilk saniyenin partisidir ve aradakilerin sayısı 0'dır, load-2'de 1092 yoktur).
+- **Düğümün gönderim isteği** (çerçevenin okunmasından ack'in kuyruğa yazılışına) en çok 314,8 / 115,9 / 87,7 ms (load-1'inki ısınmadaki
+  1092'dir); ikinci kümede 696 / 245 / 496 ms idi. Bağlantı beklemesi p99 0,04 ms, en çok 74–86 ms.
+- **SQL'in bekleme sayaçları** (koşunun önceki ve sonraki okuması arasındaki fark; `set3-sql-snapshots.json`): `PAGELATCH_EX` load-2'de
+  4.330 bekleme (1,6 sn), load-3'te 4.517 (1,9 sn); load-1'de önceki okumanın ilk 25'inde yoktu, sonraki okumada 3.584 (1,7 sn; üst
+  sınır). İkinci kümede koşu başına ~1,3–1,4 milyon idi. `LCK_M_X` 2.220 (≤ 4,0 sn) / 2.359 (4,5 sn) / 2.295 (5,6 sn); `WRITELOG` ~924
+  bin bekleme, 51–54 sn (gönderim başına bir log yazımı, ikinci kümeyle aynı). SQL işlemcisi 4 mantıksal işlemcinin ~0,26'sı (ikinci
+  kümede ~0,65).
+- **Zaman uyumsuz istatistik güncellemesi** üç koşuda da ısınmanın ilk ~15 sn'sindedir (`messages`'ın beş istatistiği; eşiği load-1'de
+  tohumlamanın, sonrakilerde önceki koşunun ~0,92M değişikliği aşmıştı), kararlı pencerede yoktur. load-1'in ilk saniyesindeki 311 ms'lik
+  partiyle aynı saniyede başladı (istatistiklerin `last_updated`'i 13:31:03,9–15,9; parti 13:31:03,25); partinin ona bağlı olduğu gösterilmedi (partinin
+  beklemelerinde istatistik ya da kilit yoktur). 1 sn'yi aşan `LCK_M_S` beklemesi yine görüldü (ikinci kümedeki açık nokta): load-1'de bir tane, 1.142 ms; load-2'de bir tane, 1.151 ms (koşuda 2 bekleme, toplam 1.214 ms); load-3'te 73 bekleme, toplam
+  1.438 ms, en büyüğü sayaçtan okunamaz (sayaç örneğin başından beri en büyüğü tutar). Hangi ifadenin beklediği sayaçta yoktur; ölçülen
+  yollarda görünmedi (kararlı pencerede en uzun ack 116 ms, gönderim isteği en çok 116 ms).
+
+Düğümün kendi ölçüleri (döküm; süreler ms; `set3-load-N.node.json` ve raporun `server.runtime`'ı):
+
+| Koşu | Gönderim isteği p99 / en çok | Parti (`statement_duration`, `append`) p99 / en çok | Fan-out süresi p99 / en çok | Boşluk doldurma | Üye listesi yüklemesi en çok | En uzun GC duraklaması (5) | GC toplam duraklama | Duruş algılayıcı |
+|---|---|---|---|---|---|---|---|---|
+| load-1 | 1,83 / 314,8 | 1,83 / 311,5 | 1,54 / 115,0 | 0 | 114,9 | 114,7 / 83,8 / 82,1 / 79,7 / 77,4 | 9,18 sn | 1 (127 ms geç; 115 ms'lik GC, ısınma, 13:31:13,71) |
+| load-2 | 2,00 / 115,9 | 1,83 / 115,9 | 1,68 / 116,7 | 0 | 88,7 | 115,3 / 88,4 / 85,8 / 84,5 / 79,9 | 10,76 sn | 1 (103 ms geç; 115 ms'lik GC, ısınma, 13:55:15,73) |
+| load-3 | 2,00 / 87,7 | 1,83 / 87,2 | 1,54 / 80,0 | 0 | 76,6 | 91,2 / 88,4 / 84,7 / 82,4 / 80,6 | 10,54 sn | 0 |
+
+Düğüm GC'si her koşuda sunucu GC'si, 16 yığın; 1. kuşak 55–61, 2. kuşak 8–9 toplama. 100 ms'yi aşan iki duraklama (114,7 ve 115,3 ms)
+ısınmadadır ve duruş algılayıcının tek kaydıdır (tür `gc`); kararlı pencerede en uzunu 88,4 ms.
+
+### Karar
+
+Üçüncü blok kararı 1 ve dördüncü blok kararları 3–4'e göre önce ölçümün kendi koşulları (ulaşılan hız, üretecin doygunluğu, port
+tükenmesi, aracın kusuru) yargılanır, üçü de her koşuda sağlandı; ürün koşulları (canlı yol dışı pay, kuyruk taşması,
+`ResyncRequired`, `RATE_LIMITED` ve HTTP 429, geri çevrilen ya da yanıtsız `Hello` ve ilk `/sync`) her koşuda sağlandı. Küme üç
+denemede kapandı: 3 geçerli, 0 başarısız, 0 geçersiz.
+
+| Ölçüt satırı | Karar | En kötü geçerli koşu | Geçerli / başarısız / geçersiz |
+|---|---|---|---|
+| 15k bağlantı, ≥ 20 dk kararlı durum, tohumlanmış veritabanı (50M mesaj) | **sağlandı** | her koşuda kararlı durumda en az 15.000, 1.200 sn | 3 / 0 / 0 |
+| 1k üyeli kanala 200 msg/s ve arka planda sohbet | **sağlandı** | 200,00 / 500,00 msg/s, her koşu | 3 / 0 / 0 |
+| Fan-out p99 < 150 ms | **sağlandı** | load-2: 7,28 ms (en yavaş alıcı p99 10,90 ms) | 3 / 0 / 0 |
+| send→ack p99 < 30 ms | **sağlandı** | load-2: fan-out 4,92 ms, sohbet 6,67 ms | 3 / 0 / 0 |
+| Ürün koşulları (0 `ResyncRequired`, 0 kuyruk taşması, canlı dışı ≤ %0,01, 0 `RATE_LIMITED` ve HTTP 429; dördüncü blok kararı 4) | **sağlandı** | her koşuda hepsi 0 (canlı dışı ilk geliş 0) | 3 / 0 / 0 |
+
+Ölçüm koşulları (hız ±%1, üreteç doymamış, port tükenmesi 0, kararlı durum ≥ 20 dk) satır değil, geçerliliktir: üç koşuda da sağlandı.
+
+### Sayıyı ürün dışında ne sınırlıyor, ne sınırlamıyor
+
+- **Üreteç doymadı.** Gecikme p99 1,08–1,19 ms, işlemci ayrılan 12 mantıksal işlemcinin %29–31'i; zamanlayıcı gecikmesinin en büyüğü
+  53–80 ms (ack süresi amaçlanan andan ölçülür, bu gecikmeyi içerir).
+- **Düğüm ve SQL doymadı.** Düğüm 16 mantıksal işlemcinin ~5,3'ünü (p95 ~5,8–5,9), SQL 4 mantıksal işlemcinin ~0,26'sını (en çok 0,95)
+  kullandı.
+- **Kalan uç: düğümün GC'si.** Kararlı pencerede ack'in ve teslimin en büyükleri (85–116 ms) düğümün 1. kuşak GC duraklamalarıdır
+  (yukarıda, zaman damgalarıyla); p99'lar bunun çok altındadır (ack 4–7 ms, fan-out 6–7 ms).
+- **Yol.** İkinci kümeninki gibi: geri döngü üzerinden `ws`, ağ ve TLS maliyeti yok (M7 istisnası, K2).
+
+### M7'ye taşınan gözlemler (dördüncü blok kararı 7; yalnız sayı)
+
+- GC duraklamaları: en uzunu 114,7 / 115,3 / 91,2 ms (100 ms'yi aşan ikisi ısınmada), koşu başına toplam 9,2–10,8 sn.
+- Dalga başına havuz büyümesi: madde 3'te dalga yoktur (uygulanmaz; madde 4'ün kaydı).
+- Düğüm başına en uzun dalga (2 çekirdekli düğüm ayrı): madde 3'te dalga ve 2 çekirdekli düğüm yoktur (uygulanmaz; madde 4'ün kaydı).
+- En uzun üye listesi yüklemesi: 114,9 / 88,7 / 76,6 ms.
+
+### Kurallar (dördüncü blok kararları 3 ve 4) ve kayıttaki kararlar
+
+Kaos aracı dördüncü bloğun başında karar 4'e uyduruldu (`RateLimitRule`, `5d33f18`): aralık dışındaki WS `RATE_LIMITED`, her HTTP 429
+ve zamanı yerleştirilemeyen her `RATE_LIMITED` (olay dosyasının eşleyemediği WS yanıtı, yolcunun) artık koşuyu başarısız yapar, geçersiz
+değil; aralık içindekiler sayılır, yargılanmaz. Bir kez gösterildi: ikinci kümenin chaos-1'inin (`chaos20261130071649`, geçti)
+dosyalarının bir kopyasına kararlı durumda, son yuvaya dönüşten ~3 dk sonra tek bir `RATE_LIMITED` gönderimi eklendi (olay dosyası ve
+rapor sayacı); `chaos-verdict --run` kopyayı **başarısız** buldu (tek neden: aralık dışında 1 `RATE_LIMITED`), değiştirilmemiş kopyayı
+**geçti**. Karar 3 (yanıtsız `Hello` ve ilk `/sync` başarısızlıktır) araçta zaten böyleydi, kod değişmedi. Ham klasörü duran on bir
+kaos koşusunun (ilk ve ikinci küme, provalar dahil) dosyaları bu araçla yeniden yargılandı: hiçbirinin raporunda `RATE_LIMITED` ya da
+HTTP 429 satırı yoktur (`RATE_LIMITED` alan tek koşu, ilk kümenin `chaos20261129204901`'i, 216 WS yanıtının hepsini aralık içine
+yerleştirir ve zaten başarısızdır); bu iki kuralla kayıttaki hiçbir karar değişmez. Madde 3'ün kayıtlı koşularında `RATE_LIMITED` hiç
+olmadı.
+
+## Madde 3: yük, tek düğüm, ikinci küme (2026-11-30, `m2-step3`'ten önceki yapı)
+
+Bu küme Bulgu 3'ün ve Bulgu 4'ün düzeltmelerinden (`m2-step3`) önceki yapıyla koştu; dördüncü blok kararı 6'ya göre hiçbir satırı
+kapatmaz, tarih olarak durur (üçüncü küme yukarıda). Koştuğu sırada ikinci blok kararı 5'e göre satırları kapatan kümeydi; ilk küme
+aşağıda tarih olarak durur ("ilk küme, önceki yapı"). Ölçüt, tanımlar ve sürücü ilk kümeninkiyle aynıdır
 (`docs/load-tools.md` "§1.3 madde 3"; `yanki-cluster load`). Raporlar `docs/m2-runs/item3/set2-load-N.json` ve
 `set2-load-N.cpu.json`.
 

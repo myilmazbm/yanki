@@ -1,0 +1,2539 @@
+{
+  "tool": "yanki-cluster load",
+  "format": "yanki-e2e-load/1",
+  "criterion": "docs/m2-plan.md \u00A71.3 item 3 (docs/load-tools.md \u0022\u00A71.3 madde 3\u0022)",
+  "runId": "load20261130133030",
+  "generatedUtc": "2026-11-30T13:53:16.9136472Z",
+  "verdict": "passed",
+  "invalidReasons": [],
+  "failures": [],
+  "conditions": {
+    "machine": "16 physical cores / 32 logical processors, 127 GB memory",
+    "nodes": 1,
+    "mesh": false,
+    "transport": "ws (loopback)",
+    "processorMasks": {
+      "node": "0xFFFF0000",
+      "generator": "0xFFF",
+      "sql": "0xF000",
+      "note": "masks do not reserve cores; other work on the machine may run on them"
+    },
+    "sqlInstance": "LocalDB (own instance)",
+    "seed": {
+      "generatedUtc": "2026-11-30T13:28:45.519888Z",
+      "parameters": {
+        "seed": 1,
+        "users": 15050,
+        "dmMin": 100,
+        "dmMax": 2000,
+        "dmAlpha": 1.1,
+        "groups": 15000,
+        "groupMax": 250,
+        "channels": 200,
+        "channelMax": 2000,
+        "channels1k": 2,
+        "channels5k": 1,
+        "messages": 50000000,
+        "zipf": 0.9,
+        "maxPerConversation": 200000,
+        "days": 180,
+        "tailDays": 2,
+        "bodyMedian": 40,
+        "bodySigma": 1,
+        "metadataFraction": 0.03,
+        "unreadFraction": 0.2
+      },
+      "sql": {
+        "productVersion": "17.0.4025.3",
+        "productLevel": "RTM",
+        "edition": "Express Edition (64-bit)",
+        "engineEdition": 4,
+        "compatibilityLevel": 170,
+        "maxServerMemoryMb": 2147483647,
+        "readCommittedSnapshot": true,
+        "recoveryModel": "SIMPLE",
+        "autoUpdateStatisticsAsync": true
+      },
+      "plan": {
+        "users": 15050,
+        "conversations": {
+          "dm": 2179759,
+          "group": 15000,
+          "channel": 203
+        },
+        "memberships": 4492963,
+        "membershipsPerUser": {
+          "min": 169,
+          "p50": 245,
+          "p90": 462,
+          "p99": 946,
+          "max": 1138,
+          "mean": 298.54
+        },
+        "topDecileMembershipsFrom": 462,
+        "messages": 50000000,
+        "tailMessages": 555124,
+        "messagesPerConversation": {
+          "min": 2,
+          "p50": 5,
+          "p90": 24,
+          "p99": 204,
+          "max": 200000,
+          "mean": 22.78
+        }
+      },
+      "tables": [
+        {
+          "name": "conversation_members",
+          "rows": 4492963,
+          "reservedMb": 735.5,
+          "usedMb": 735.3
+        },
+        {
+          "name": "conversations",
+          "rows": 2194962,
+          "reservedMb": 374.9,
+          "usedMb": 374.5
+        },
+        {
+          "name": "dm_pairs",
+          "rows": 2179759,
+          "reservedMb": 309.8,
+          "usedMb": 309.7
+        },
+        {
+          "name": "messages",
+          "rows": 50000000,
+          "reservedMb": 13060.3,
+          "usedMb": 12974.1
+        },
+        {
+          "name": "sessions",
+          "rows": 15050,
+          "reservedMb": 8.2,
+          "usedMb": 7.4
+        },
+        {
+          "name": "users",
+          "rows": 15050,
+          "reservedMb": 4.2,
+          "usedMb": 4.1
+        }
+      ],
+      "indexes": [
+        {
+          "table": "messages",
+          "index": "PK_messages",
+          "depth": 4,
+          "leafPages": 1048993,
+          "avgPageFullPercent": 84.07,
+          "fragmentationPercent": 31.23,
+          "leafRecords": 49906000,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "messages",
+          "index": "IX_messages_id",
+          "depth": 4,
+          "leafPages": 235609,
+          "avgPageFullPercent": 99.77,
+          "fragmentationPercent": 0.23,
+          "leafRecords": 50043000,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "messages",
+          "index": "IX_messages_parent_id_seq",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "messages",
+          "index": "IX_messages_sender_id_client_msg_id",
+          "depth": 4,
+          "leafPages": 362703,
+          "avgPageFullPercent": 52.75,
+          "fragmentationPercent": 96.62,
+          "leafRecords": 50111300,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "messages",
+          "index": "IX_messages_conversation_id_rev",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "PAGE",
+          "disabled": false
+        },
+        {
+          "table": "conversation_members",
+          "index": "PK_conversation_members",
+          "depth": 4,
+          "leafPages": 51644,
+          "avgPageFullPercent": 99.94,
+          "fragmentationPercent": 0,
+          "leafRecords": 4480500,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversation_members",
+          "index": "IX_conversation_members_user_id",
+          "depth": 4,
+          "leafPages": 41991,
+          "avgPageFullPercent": 99.12,
+          "fragmentationPercent": 0,
+          "leafRecords": 4494000,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversations",
+          "index": "PK_conversations",
+          "depth": 3,
+          "leafPages": 47780,
+          "avgPageFullPercent": 98.3,
+          "fragmentationPercent": 0,
+          "leafRecords": 2194900,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversations",
+          "index": "IX_conversations_team_id",
+          "depth": 2,
+          "leafPages": 2,
+          "avgPageFullPercent": 65.18,
+          "fragmentationPercent": 50,
+          "leafRecords": 203,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversations",
+          "index": "IX_conversations_team_id_slug",
+          "depth": 2,
+          "leafPages": 2,
+          "avgPageFullPercent": 96.36,
+          "fragmentationPercent": 50,
+          "leafRecords": 203,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "conversations",
+          "index": "IX_conversations_created_by_create_request_id",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "dm_pairs",
+          "index": "PK_dm_pairs",
+          "depth": 3,
+          "leafPages": 21163,
+          "avgPageFullPercent": 99.23,
+          "fragmentationPercent": 0,
+          "leafRecords": 2183600,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "dm_pairs",
+          "index": "IX_dm_pairs_user_a_user_b",
+          "depth": 3,
+          "leafPages": 18318,
+          "avgPageFullPercent": 99.95,
+          "fragmentationPercent": 0,
+          "leafRecords": 2177700,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "PK_users",
+          "depth": 3,
+          "leafPages": 335,
+          "avgPageFullPercent": 98.77,
+          "fragmentationPercent": 0,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "IX_users_email",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "IX_users_home_domain_user_name",
+          "depth": 3,
+          "leafPages": 184,
+          "avgPageFullPercent": 99.01,
+          "fragmentationPercent": 0.54,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "IX_users_identity_source_id_external_id",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "users",
+          "index": "IX_users_sid",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "PK_sessions",
+          "depth": 3,
+          "leafPages": 419,
+          "avgPageFullPercent": 98.05,
+          "fragmentationPercent": 0.24,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_device_id",
+          "depth": 2,
+          "leafPages": 98,
+          "avgPageFullPercent": 98.64,
+          "fragmentationPercent": 1.02,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_expires_at",
+          "depth": 2,
+          "leafPages": 81,
+          "avgPageFullPercent": 98.68,
+          "fragmentationPercent": 1.23,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_token_hash",
+          "depth": 3,
+          "leafPages": 239,
+          "avgPageFullPercent": 99.56,
+          "fragmentationPercent": 0.42,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_user_id",
+          "depth": 2,
+          "leafPages": 98,
+          "avgPageFullPercent": 98.64,
+          "fragmentationPercent": 1.02,
+          "leafRecords": 15050,
+          "compression": "NONE",
+          "disabled": false
+        },
+        {
+          "table": "sessions",
+          "index": "IX_sessions_revoked_at",
+          "depth": 0,
+          "leafPages": 0,
+          "avgPageFullPercent": 0,
+          "fragmentationPercent": 0,
+          "leafRecords": 0,
+          "compression": "NONE",
+          "disabled": false
+        }
+      ]
+    }
+  },
+  "traffic": {
+    "users": 15000,
+    "rampPerSecond": 500,
+    "fanoutChannel": "load-1k-0",
+    "fanoutRate": 200,
+    "fanoutSenders": 50,
+    "chatRate": 500,
+    "warmupSeconds": 120,
+    "durationSeconds": 1200,
+    "settleSeconds": 10,
+    "sourceAddresses": 16,
+    "sourcePorts": "explicit 20000-44999 per source address"
+  },
+  "server": {
+    "present": true,
+    "framesDropped": 0,
+    "queueOverflows": 0,
+    "resyncRequired": 0,
+    "gapFills": 0,
+    "catchUpMessages": 0,
+    "meshFramesDropped": 0,
+    "runtime": {
+      "gcMode": "server",
+      "gcHeaps": 16,
+      "collections": {
+        "gen0": 196,
+        "gen1": 55,
+        "gen2": 9,
+        "note": "since the monitor started; a gen1 collection also counts in gen0, a gen2 one in gen1 and gen0 (GC.CollectionCount)"
+      },
+      "gcTotalPauseMs": 9179.514,
+      "gcPausesOverThreshold": 1,
+      "longestGcPauses": [
+        {
+          "utc": "2026-11-30T13:31:13.7221342Z",
+          "atSeconds": 42.489,
+          "ticks": 1115000534093,
+          "durationMs": 114.741,
+          "gcIndex": 37,
+          "generation": 1,
+          "reason": "AllocSmall",
+          "type": "blocking",
+          "blocking": true
+        },
+        {
+          "utc": "2026-11-30T13:47:17.2123623Z",
+          "atSeconds": 1005.979,
+          "ticks": 1124635436374,
+          "durationMs": 83.787,
+          "gcIndex": 151,
+          "generation": 1,
+          "reason": "AllocSmall",
+          "type": "blocking",
+          "blocking": true
+        },
+        {
+          "utc": "2026-11-30T13:30:51.0039187Z",
+          "atSeconds": 19.771,
+          "ticks": 1114773351938,
+          "durationMs": 82.11,
+          "gcIndex": 27,
+          "generation": 1,
+          "reason": "AllocSmall",
+          "type": "blocking",
+          "blocking": true
+        },
+        {
+          "utc": "2026-11-30T13:38:07.0596741Z",
+          "atSeconds": 455.827,
+          "ticks": 1119133909492,
+          "durationMs": 79.716,
+          "gcIndex": 77,
+          "generation": 1,
+          "reason": "AllocSmall",
+          "type": "blocking",
+          "blocking": true
+        },
+        {
+          "utc": "2026-11-30T13:33:39.6947656Z",
+          "atSeconds": 188.462,
+          "ticks": 1116460260407,
+          "durationMs": 77.38,
+          "gcIndex": 50,
+          "generation": 1,
+          "reason": "AllocSmall",
+          "type": "blocking",
+          "blocking": true
+        }
+      ],
+      "memory": {
+        "heapMb": 950.8,
+        "committedMb": 1098.9,
+        "fragmentedMb": 102.1,
+        "peakHeapMb": 976,
+        "peakCommittedMb": 1111.1,
+        "peakWorkingSetMb": 1277.6
+      },
+      "threadPool": {
+        "threads": 18,
+        "queued": 0,
+        "completed": 289619631,
+        "peakThreads": 40,
+        "peakQueued": 714
+      },
+      "pauseDetector": {
+        "thresholdMs": 100,
+        "dedicatedThread": {
+          "maxLatenessMs": 126.556,
+          "overThreshold": 1
+        },
+        "threadPoolTimer": {
+          "maxLatenessMs": 126.661,
+          "overThreshold": 1
+        }
+      }
+    },
+    "sessionLookups": [
+      {
+        "instrument": "yanki.identity.session_end_poll_duration",
+        "tags": {
+          "result": "ok"
+        },
+        "count": 5454,
+        "sum": 2010.3431999999978,
+        "min": 0.1573,
+        "max": 198.6488,
+        "p50": 0.2292510108011678,
+        "p99": 1.2968395546510096
+      },
+      {
+        "instrument": "yanki.identity.session_lookup_batch_duration",
+        "tags": {},
+        "count": 2243,
+        "sum": 4360.353700000005,
+        "min": 0.1246,
+        "max": 40.6046,
+        "p50": 0.25,
+        "p99": 24.675373206527052
+      },
+      {
+        "instrument": "yanki.identity.session_lookup_batch_size",
+        "tags": {},
+        "count": 2243,
+        "sum": 15000,
+        "min": 1,
+        "max": 256,
+        "p50": 1,
+        "p99": 90.50966799187809
+      },
+      {
+        "instrument": "yanki.identity.session_lookup_cache_misses",
+        "tags": {
+          "reason": "absent"
+        },
+        "count": 15000,
+        "sum": 15000
+      },
+      {
+        "instrument": "yanki.identity.session_lookup_concurrency",
+        "tags": {},
+        "count": 15000,
+        "sum": 789156,
+        "min": 1,
+        "max": 256,
+        "p50": 45.254833995939045,
+        "p99": 215.2694823049509
+      },
+      {
+        "instrument": "yanki.identity.session_lookup_connection_wait",
+        "tags": {},
+        "count": 2243,
+        "sum": 79.08830000000016,
+        "min": 0.0054,
+        "max": 26.3513,
+        "p50": 0.01703918332289465,
+        "p99": 0.0810524721656881
+      },
+      {
+        "instrument": "yanki.identity.session_lookup_duration",
+        "tags": {
+          "result": "found"
+        },
+        "count": 15000,
+        "sum": 155466.86420000013,
+        "min": 0.1379,
+        "max": 89.0103,
+        "p50": 7.33603234563737,
+        "p99": 64
+      }
+    ]
+  },
+  "generator": {
+    "tool": "yanki-wsload",
+    "format": "yanki-wsload-report/1",
+    "runId": "load20261130133030",
+    "startedUtc": "2026-11-30T13:30:32.2440266Z",
+    "trafficStartUtc": "2026-11-30T13:31:03.2398012Z",
+    "steadySeconds": 1200,
+    "config": {
+      "endpoints": 1,
+      "scheme": "ws",
+      "users": 15000,
+      "userOffset": 0,
+      "rampPerSecond": 500,
+      "warmupSeconds": 120,
+      "durationSeconds": 1200,
+      "fanoutRate": 200,
+      "fanoutSenders": 50,
+      "chatRate": 500,
+      "httpRate": 0,
+      "httpDistinct": false,
+      "sourceAddresses": 16
+    },
+    "generator": {
+      "schedulerLagMs": {
+        "count": 840000,
+        "p50": 0.106,
+        "p99": 1.106,
+        "p999": 7.415,
+        "max": 56.872
+      },
+      "cpuPercentOfAllotted": 30.843,
+      "allottedCores": 12,
+      "logicalProcessors": 12,
+      "highResolutionTimer": true,
+      "schedulerLagPerSecond": {
+        "seconds": 1200,
+        "secondsAtOrOver1000Ms": 0,
+        "secondsAtOrOver100Ms": 0,
+        "largest": [
+          {
+            "steadySecond": 705,
+            "maxMs": 56.873
+          },
+          {
+            "steadySecond": 708,
+            "maxMs": 26.239
+          },
+          {
+            "steadySecond": 39,
+            "maxMs": 25.913
+          },
+          {
+            "steadySecond": 236,
+            "maxMs": 23.837
+          },
+          {
+            "steadySecond": 1,
+            "maxMs": 20.158
+          },
+          {
+            "steadySecond": 38,
+            "maxMs": 20.081
+          },
+          {
+            "steadySecond": 51,
+            "maxMs": 20.038
+          },
+          {
+            "steadySecond": 715,
+            "maxMs": 19.788
+          },
+          {
+            "steadySecond": 56,
+            "maxMs": 19.384
+          },
+          {
+            "steadySecond": 5,
+            "maxMs": 19.009
+          }
+        ]
+      }
+    },
+    "runtime": {
+      "startedUtc": "2026-11-30T13:30:32.2354866Z",
+      "startedTicks": 1114585667700,
+      "frequency": 10000000,
+      "seconds": 1362.2,
+      "pauseThresholdMs": 100,
+      "processorCount": 12,
+      "gc": {
+        "mode": "server",
+        "heaps": 12,
+        "latencyMode": "Interactive",
+        "configuration": {
+          "ConcurrentGC": "True",
+          "GCConserveMem": "0",
+          "GCCpuGroup": "False",
+          "GCDGen0GrowthMaxFactor": "10000",
+          "GCDGen0GrowthMinFactor": "100",
+          "GCDGen0GrowthPercent": "100",
+          "GCDTargetTCP": "2",
+          "GCDynamicAdaptationMode": "1",
+          "GCGen0MaxBudget": "209715200",
+          "GCHeapAffinitizeMask": "0",
+          "GCHeapAffinitizeRanges": "",
+          "GCHeapHardLimit": "0",
+          "GCHeapHardLimitLOH": "0",
+          "GCHeapHardLimitLOHPercent": "0",
+          "GCHeapHardLimitPOH": "0",
+          "GCHeapHardLimitPOHPercent": "0",
+          "GCHeapHardLimitPercent": "0",
+          "GCHeapHardLimitSOH": "0",
+          "GCHeapHardLimitSOHPercent": "0",
+          "GCHighMemPercent": "96",
+          "GCLargePages": "False",
+          "GCName": "",
+          "GCPath": "",
+          "GCRegionRange": "274877906944",
+          "GCRegionSize": "0",
+          "HeapCount": "12",
+          "LOHThreshold": "85000",
+          "MaxHeapCount": "0",
+          "NoAffinitize": "False",
+          "RetainVM": "False",
+          "ServerGC": "True",
+          "UOHWaitBGCSizeIncPercent": "200"
+        },
+        "eventsSeen": true,
+        "collections": {
+          "gen0": 10675,
+          "gen1": 1824,
+          "gen2": 20,
+          "note": "since the monitor started; a gen1 collection also counts in gen0, a gen2 one in gen1 and gen0 (GC.CollectionCount)"
+        },
+        "totalPauseMs": 24972.855,
+        "pauses": 10694,
+        "pausesTotalMsFromEvents": 25158.719,
+        "pauseHistogramMs": {
+          "lt1": 27,
+          "lt5": 10202,
+          "lt10": 196,
+          "lt50": 269,
+          "lt100": 0,
+          "lt500": 0,
+          "lt1000": 0,
+          "ge1000": 0
+        },
+        "longestPauses": [
+          {
+            "utc": "2026-11-30T13:31:03.7824208Z",
+            "atSeconds": 31.547,
+            "ticks": 1114901137042,
+            "durationMs": 36.84,
+            "gcIndex": 58,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:53:13.5905536Z",
+            "atSeconds": 1361.355,
+            "ticks": 1128199218370,
+            "durationMs": 36.626,
+            "gcIndex": 10672,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:30:50.5844752Z",
+            "atSeconds": 18.349,
+            "ticks": 1114769157586,
+            "durationMs": 35.432,
+            "gcIndex": 44,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:30:41.4418263Z",
+            "atSeconds": 9.206,
+            "ticks": 1114677731097,
+            "durationMs": 27.098,
+            "gcIndex": 32,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:30:38.8908014Z",
+            "atSeconds": 6.655,
+            "ticks": 1114652220848,
+            "durationMs": 26.624,
+            "gcIndex": 28,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:44:51.2653307Z",
+            "atSeconds": 859.03,
+            "ticks": 1123175966141,
+            "durationMs": 26.456,
+            "gcIndex": 5625,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:33:42.5559493Z",
+            "atSeconds": 190.32,
+            "ticks": 1116488872327,
+            "durationMs": 25.601,
+            "gcIndex": 200,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:32:11.3161512Z",
+            "atSeconds": 99.081,
+            "ticks": 1115576474346,
+            "durationMs": 25.296,
+            "gcIndex": 114,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:30:55.5651127Z",
+            "atSeconds": 23.33,
+            "ticks": 1114818963961,
+            "durationMs": 24.192,
+            "gcIndex": 49,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:53:13.3827946Z",
+            "atSeconds": 1361.147,
+            "ticks": 1128197140780,
+            "durationMs": 23.711,
+            "gcIndex": 10671,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:53:13.9368552Z",
+            "atSeconds": 1361.701,
+            "ticks": 1128202681386,
+            "durationMs": 23.263,
+            "gcIndex": 10674,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:31:33.0311401Z",
+            "atSeconds": 60.796,
+            "ticks": 1115193624235,
+            "durationMs": 22.207,
+            "gcIndex": 78,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:30:52.5810441Z",
+            "atSeconds": 20.346,
+            "ticks": 1114789123275,
+            "durationMs": 21.961,
+            "gcIndex": 46,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:32:17.6877495Z",
+            "atSeconds": 105.452,
+            "ticks": 1115640190329,
+            "durationMs": 21.577,
+            "gcIndex": 120,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:30:43.4443555Z",
+            "atSeconds": 11.209,
+            "ticks": 1114697756389,
+            "durationMs": 21.275,
+            "gcIndex": 34,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:33:55.1464372Z",
+            "atSeconds": 202.911,
+            "ticks": 1116614777206,
+            "durationMs": 21.201,
+            "gcIndex": 212,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:32:43.221904Z",
+            "atSeconds": 130.986,
+            "ticks": 1115895531874,
+            "durationMs": 21.018,
+            "gcIndex": 144,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:33:41.5073075Z",
+            "atSeconds": 189.272,
+            "ticks": 1116478385909,
+            "durationMs": 20.412,
+            "gcIndex": 199,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:33:04.511387Z",
+            "atSeconds": 152.276,
+            "ticks": 1116108426704,
+            "durationMs": 20.402,
+            "gcIndex": 164,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-11-30T13:31:50.0572912Z",
+            "atSeconds": 77.822,
+            "ticks": 1115363885746,
+            "durationMs": 20.293,
+            "gcIndex": 94,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          }
+        ],
+        "pausesOverThreshold": [],
+        "memory": {
+          "heapMb": 2343.3,
+          "committedMb": 2612.7,
+          "fragmentedMb": 119,
+          "peakHeapMb": 2332.9,
+          "peakCommittedMb": 2551.6,
+          "peakWorkingSetMb": 2624.5
+        }
+      },
+      "threadPool": {
+        "threads": 15,
+        "queued": 0,
+        "completed": 268847676,
+        "peakThreads": 32,
+        "peakQueued": 33927
+      },
+      "timeline": {
+        "intervalSeconds": 10,
+        "columns": "atSeconds, heapMbMax, committedMbMax, workingSetMbMax, threadsMax, queuedMax (each the largest one-second sample of the interval)",
+        "rows": [
+          [
+            0,
+            652.3,
+            799,
+            840.1,
+            32,
+            489
+          ],
+          [
+            10,
+            1335,
+            1427.6,
+            1477.5,
+            32,
+            1
+          ],
+          [
+            20,
+            1840.5,
+            1995,
+            2051.2,
+            32,
+            357
+          ],
+          [
+            30,
+            1883.3,
+            2073.3,
+            2137.2,
+            32,
+            13
+          ],
+          [
+            40,
+            1882.8,
+            2073.3,
+            2131.3,
+            32,
+            2
+          ],
+          [
+            50,
+            1885.9,
+            2073.3,
+            2131.4,
+            29,
+            1
+          ],
+          [
+            60,
+            1853.8,
+            2060.6,
+            2120,
+            25,
+            13
+          ],
+          [
+            70,
+            1856.4,
+            1994.5,
+            2054.9,
+            19,
+            50
+          ],
+          [
+            80,
+            1860,
+            1942.6,
+            2003.1,
+            17,
+            4
+          ],
+          [
+            90,
+            1864.7,
+            1942.9,
+            2003.8,
+            17,
+            68
+          ],
+          [
+            100,
+            1872.1,
+            1942.9,
+            2002.4,
+            17,
+            12
+          ],
+          [
+            110,
+            1869.5,
+            1946.8,
+            2006.3,
+            16,
+            2
+          ],
+          [
+            120,
+            1871.2,
+            1948.6,
+            2008.2,
+            16,
+            10
+          ],
+          [
+            130,
+            1876.8,
+            1957.9,
+            2017.2,
+            16,
+            1
+          ],
+          [
+            140,
+            1877.1,
+            1961.9,
+            2021.2,
+            16,
+            1
+          ],
+          [
+            150,
+            1879.2,
+            1964.4,
+            2027.9,
+            16,
+            8
+          ],
+          [
+            160,
+            1881,
+            1969.9,
+            2032.6,
+            16,
+            46
+          ],
+          [
+            170,
+            1879.8,
+            1973.9,
+            2036.7,
+            16,
+            11
+          ],
+          [
+            180,
+            1883.5,
+            1981.9,
+            2045,
+            16,
+            9
+          ],
+          [
+            190,
+            1884.8,
+            1989.9,
+            2053.9,
+            16,
+            20
+          ],
+          [
+            200,
+            1885.5,
+            1991.7,
+            2055.6,
+            16,
+            12
+          ],
+          [
+            210,
+            1887.2,
+            1997.9,
+            2061.9,
+            16,
+            7
+          ],
+          [
+            220,
+            1889.4,
+            2001.9,
+            2065.9,
+            16,
+            14
+          ],
+          [
+            230,
+            1894.6,
+            2009.9,
+            2073.9,
+            16,
+            17
+          ],
+          [
+            240,
+            1893,
+            2013.9,
+            2076.6,
+            16,
+            16
+          ],
+          [
+            250,
+            1893,
+            2009.9,
+            2072.6,
+            16,
+            4
+          ],
+          [
+            260,
+            1897,
+            2005.9,
+            2068.6,
+            16,
+            13
+          ],
+          [
+            270,
+            1893.3,
+            2001.9,
+            2064.6,
+            16,
+            31
+          ],
+          [
+            280,
+            1900,
+            1993.9,
+            2056.6,
+            16,
+            13
+          ],
+          [
+            290,
+            1899,
+            1989.9,
+            2052.6,
+            16,
+            32
+          ],
+          [
+            300,
+            1903.5,
+            1977.9,
+            2040.8,
+            16,
+            13
+          ],
+          [
+            310,
+            1904.2,
+            1961.4,
+            2024.6,
+            16,
+            1
+          ],
+          [
+            320,
+            1905.8,
+            1953.6,
+            2019.9,
+            16,
+            7
+          ],
+          [
+            330,
+            1905.6,
+            1949.5,
+            2012.5,
+            16,
+            1
+          ],
+          [
+            340,
+            1906.8,
+            1953.1,
+            2016.4,
+            16,
+            86
+          ],
+          [
+            350,
+            1873.8,
+            1914.1,
+            1978.8,
+            16,
+            2
+          ],
+          [
+            360,
+            1874.2,
+            1916.5,
+            1982.3,
+            16,
+            11
+          ],
+          [
+            370,
+            1876.7,
+            1914.2,
+            1978.9,
+            16,
+            6
+          ],
+          [
+            380,
+            1884.4,
+            2087.7,
+            2153.1,
+            16,
+            12
+          ],
+          [
+            390,
+            1886.8,
+            2094.2,
+            2159.4,
+            16,
+            9
+          ],
+          [
+            400,
+            1892.6,
+            1937.7,
+            2002.7,
+            16,
+            14
+          ],
+          [
+            410,
+            1893,
+            1940.7,
+            2007.3,
+            16,
+            1
+          ],
+          [
+            420,
+            1900.4,
+            1934.8,
+            2000,
+            16,
+            10
+          ],
+          [
+            430,
+            1905,
+            1945.2,
+            2009.8,
+            16,
+            1
+          ],
+          [
+            440,
+            1911.8,
+            1948.3,
+            2013.3,
+            16,
+            15
+          ],
+          [
+            450,
+            1856.8,
+            1898.6,
+            1966.7,
+            16,
+            12
+          ],
+          [
+            460,
+            1860.5,
+            1903.8,
+            1971.7,
+            16,
+            11
+          ],
+          [
+            470,
+            1859.5,
+            1908.7,
+            1977,
+            16,
+            6
+          ],
+          [
+            480,
+            1861.6,
+            1905.6,
+            1973.9,
+            16,
+            25
+          ],
+          [
+            490,
+            1865.2,
+            1910.3,
+            1978.6,
+            16,
+            10
+          ],
+          [
+            500,
+            1867,
+            1913.2,
+            1981.1,
+            16,
+            5
+          ],
+          [
+            510,
+            1875.3,
+            1912.5,
+            1980.7,
+            16,
+            1
+          ],
+          [
+            520,
+            1876.8,
+            1927,
+            1994.7,
+            16,
+            13
+          ],
+          [
+            530,
+            1881.3,
+            1928.8,
+            1996.3,
+            16,
+            1
+          ],
+          [
+            540,
+            1891.7,
+            1928.8,
+            1996.9,
+            16,
+            15
+          ],
+          [
+            550,
+            1892.2,
+            1935.7,
+            2003.2,
+            16,
+            1
+          ],
+          [
+            560,
+            1896.3,
+            1943.8,
+            2011.6,
+            16,
+            2
+          ],
+          [
+            570,
+            1903.1,
+            1946.6,
+            2014.9,
+            16,
+            2
+          ],
+          [
+            580,
+            1901,
+            1948.6,
+            2017.5,
+            16,
+            1
+          ],
+          [
+            590,
+            1911.7,
+            1950.3,
+            2019.8,
+            16,
+            1
+          ],
+          [
+            600,
+            1914,
+            1954.1,
+            2022.4,
+            16,
+            66
+          ],
+          [
+            610,
+            1916.3,
+            1964.5,
+            2032.8,
+            16,
+            13
+          ],
+          [
+            620,
+            1921.1,
+            1964.6,
+            2032.1,
+            16,
+            10
+          ],
+          [
+            630,
+            1927.3,
+            1970.7,
+            2039,
+            16,
+            11
+          ],
+          [
+            640,
+            1935,
+            1985.2,
+            2053.6,
+            16,
+            19
+          ],
+          [
+            650,
+            1934.8,
+            1981.9,
+            2050.2,
+            16,
+            10
+          ],
+          [
+            660,
+            1941.2,
+            1990.1,
+            2058.3,
+            16,
+            3
+          ],
+          [
+            670,
+            1946.7,
+            1988.8,
+            2057,
+            15,
+            13
+          ],
+          [
+            680,
+            1950.8,
+            1996.7,
+            2065.9,
+            15,
+            1
+          ],
+          [
+            690,
+            1950.5,
+            1996.3,
+            2064.4,
+            15,
+            4
+          ],
+          [
+            700,
+            1959.8,
+            2005.1,
+            2073.5,
+            15,
+            28
+          ],
+          [
+            710,
+            1964.1,
+            2004.2,
+            2072.4,
+            15,
+            9
+          ],
+          [
+            720,
+            1967.3,
+            2013.5,
+            2081.4,
+            15,
+            14
+          ],
+          [
+            730,
+            1970.3,
+            2017.1,
+            2085.5,
+            15,
+            3
+          ],
+          [
+            740,
+            1979.8,
+            2017,
+            2084.9,
+            15,
+            3
+          ],
+          [
+            750,
+            1984.2,
+            2032.7,
+            2100.3,
+            15,
+            1
+          ],
+          [
+            760,
+            1984,
+            2030,
+            2098.2,
+            15,
+            7
+          ],
+          [
+            770,
+            1990.7,
+            2033.8,
+            2103.7,
+            15,
+            21
+          ],
+          [
+            780,
+            1992.3,
+            2040.3,
+            2108,
+            15,
+            77
+          ],
+          [
+            790,
+            1999.5,
+            2045.4,
+            2114.8,
+            15,
+            1
+          ],
+          [
+            800,
+            2006.5,
+            2044.6,
+            2112.3,
+            15,
+            1
+          ],
+          [
+            810,
+            2003.4,
+            2056,
+            2123.5,
+            15,
+            7
+          ],
+          [
+            820,
+            2014,
+            2055.9,
+            2123.4,
+            15,
+            1
+          ],
+          [
+            830,
+            2015.3,
+            2062.7,
+            2130.8,
+            15,
+            11
+          ],
+          [
+            840,
+            2024.2,
+            2062.5,
+            2130.7,
+            15,
+            5
+          ],
+          [
+            850,
+            2080.5,
+            2371.2,
+            2443.8,
+            15,
+            6
+          ],
+          [
+            860,
+            2076.4,
+            2371.6,
+            2443.8,
+            15,
+            7
+          ],
+          [
+            870,
+            2076.7,
+            2140.9,
+            2213.2,
+            15,
+            12
+          ],
+          [
+            880,
+            2083.2,
+            2149.6,
+            2221.7,
+            15,
+            18
+          ],
+          [
+            890,
+            2090.4,
+            2155.4,
+            2227.1,
+            15,
+            0
+          ],
+          [
+            900,
+            2091.4,
+            2153.8,
+            2225.8,
+            15,
+            7
+          ],
+          [
+            910,
+            2096.4,
+            2153.5,
+            2225.7,
+            15,
+            1
+          ],
+          [
+            920,
+            2101.5,
+            2163,
+            2234.7,
+            15,
+            17
+          ],
+          [
+            930,
+            2105.4,
+            2168.9,
+            2241.2,
+            15,
+            33
+          ],
+          [
+            940,
+            2111.4,
+            2165.8,
+            2238.2,
+            15,
+            7
+          ],
+          [
+            950,
+            2113.8,
+            2172.5,
+            2244.5,
+            15,
+            13
+          ],
+          [
+            960,
+            2119.5,
+            2180.1,
+            2251.2,
+            15,
+            5
+          ],
+          [
+            970,
+            2127.1,
+            2174.3,
+            2245.8,
+            15,
+            5
+          ],
+          [
+            980,
+            2132.2,
+            2172.2,
+            2244.5,
+            15,
+            12
+          ],
+          [
+            990,
+            2131.7,
+            2171.8,
+            2244.1,
+            15,
+            2
+          ],
+          [
+            1000,
+            2136.9,
+            2180.3,
+            2251.6,
+            15,
+            2
+          ],
+          [
+            1010,
+            2140.9,
+            2182.8,
+            2254.5,
+            15,
+            4
+          ],
+          [
+            1020,
+            2146.3,
+            2182.2,
+            2258.8,
+            15,
+            24
+          ],
+          [
+            1030,
+            2152,
+            2190,
+            2261.8,
+            15,
+            8
+          ],
+          [
+            1040,
+            2155,
+            2199,
+            2270.9,
+            15,
+            1
+          ],
+          [
+            1050,
+            2164.5,
+            2199.6,
+            2271.5,
+            15,
+            1
+          ],
+          [
+            1060,
+            2162.8,
+            2205.7,
+            2279.5,
+            15,
+            4
+          ],
+          [
+            1070,
+            2172,
+            2211.5,
+            2283.8,
+            15,
+            13
+          ],
+          [
+            1080,
+            2174,
+            2212.6,
+            2284.8,
+            15,
+            1
+          ],
+          [
+            1090,
+            2176.3,
+            2221.2,
+            2293.4,
+            15,
+            6
+          ],
+          [
+            1100,
+            2183.5,
+            2213.4,
+            2285.6,
+            15,
+            7
+          ],
+          [
+            1110,
+            2185.5,
+            2228.7,
+            2300.7,
+            15,
+            1
+          ],
+          [
+            1120,
+            2193.6,
+            2231,
+            2305,
+            15,
+            1
+          ],
+          [
+            1130,
+            2195.9,
+            2234.5,
+            2306.5,
+            15,
+            6
+          ],
+          [
+            1140,
+            2203.1,
+            2239.4,
+            2310.8,
+            15,
+            11
+          ],
+          [
+            1150,
+            2203.8,
+            2243.1,
+            2315.4,
+            15,
+            28
+          ],
+          [
+            1160,
+            2207.1,
+            2251.7,
+            2324,
+            15,
+            3
+          ],
+          [
+            1170,
+            2212.7,
+            2256.2,
+            2327.5,
+            15,
+            2
+          ],
+          [
+            1180,
+            2218,
+            2257.4,
+            2329.7,
+            15,
+            11
+          ],
+          [
+            1190,
+            2221.4,
+            2262.6,
+            2334.8,
+            15,
+            3
+          ],
+          [
+            1200,
+            2226,
+            2264.2,
+            2338.9,
+            15,
+            2
+          ],
+          [
+            1210,
+            2228,
+            2271.9,
+            2344.2,
+            15,
+            12
+          ],
+          [
+            1220,
+            2237.4,
+            2282.1,
+            2354,
+            15,
+            13
+          ],
+          [
+            1230,
+            2248,
+            2284.1,
+            2356,
+            15,
+            12
+          ],
+          [
+            1240,
+            2245.9,
+            2283.7,
+            2355.9,
+            15,
+            1
+          ],
+          [
+            1250,
+            2248.2,
+            2290.5,
+            2362.2,
+            15,
+            13
+          ],
+          [
+            1260,
+            2253.3,
+            2295.4,
+            2367,
+            15,
+            19
+          ],
+          [
+            1270,
+            2258.7,
+            2290.6,
+            2362.9,
+            15,
+            6
+          ],
+          [
+            1280,
+            2260.6,
+            2302,
+            2373.8,
+            15,
+            14
+          ],
+          [
+            1290,
+            2263.4,
+            2311.3,
+            2383.4,
+            15,
+            19
+          ],
+          [
+            1300,
+            2272,
+            2313.1,
+            2384.5,
+            15,
+            1
+          ],
+          [
+            1310,
+            2275.3,
+            2316.5,
+            2388.7,
+            15,
+            7
+          ],
+          [
+            1320,
+            2280.5,
+            2320.1,
+            2392.1,
+            15,
+            5
+          ],
+          [
+            1330,
+            2283.5,
+            2324.7,
+            2396.8,
+            15,
+            10
+          ],
+          [
+            1340,
+            2287.4,
+            2332.3,
+            2404.6,
+            15,
+            13
+          ],
+          [
+            1350,
+            2288.2,
+            2327.9,
+            2399.8,
+            15,
+            1
+          ],
+          [
+            1360,
+            2332.9,
+            2551.6,
+            2624.5,
+            15,
+            33927
+          ]
+        ]
+      },
+      "pauseDetector": {
+        "intervalMs": 50,
+        "thresholdMs": 100,
+        "note": "lateness = how much later than its interval a sleeper woke. dedicatedThread late: the whole process (or the machine) did not run, a blocking collection included; threadPoolTimer late with the dedicated thread on time: the thread pool did not get to its queue",
+        "dedicatedThread": {
+          "maxLatenessMs": 0,
+          "overThreshold": 0,
+          "notKept": 0,
+          "events": []
+        },
+        "threadPoolTimer": {
+          "maxLatenessMs": 0,
+          "overThreshold": 0,
+          "notKept": 0,
+          "events": []
+        },
+        "pausesLogged": 0,
+        "pausesNotKept": 0
+      }
+    },
+    "connections": {
+      "target": 15000,
+      "everWelcomed": 15000,
+      "synced": 15000,
+      "minSteady": 15000,
+      "maxSteady": 15000,
+      "avgSteady": 15000,
+      "connectFailures": 0,
+      "helloFailures": 0,
+      "authFailures": 0,
+      "neverWelcomedBy": {},
+      "evicted": 0,
+      "uncontrolledCloses": 0,
+      "serverReconnects": 0,
+      "initialSyncMs": {
+        "count": 15000,
+        "p50": 14.863,
+        "p99": 340.223,
+        "p999": 561.151,
+        "max": 574.416
+      }
+    },
+    "ports": {
+      "connects": 15256,
+      "connectFailures": 0,
+      "addressInUseRetries": 0,
+      "portSelection": "explicit 20000-44999 per source address",
+      "explicitPortSkips": 0,
+      "portExhaustionErrors": 0,
+      "peakOpenSockets": 15256,
+      "distinctLocalEndpoints": 15256,
+      "connectFailureSeconds": [],
+      "connectFailuresByError": {},
+      "perSourceAddress": [
+        {
+          "index": 0,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 1,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 2,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 3,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 4,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 5,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 6,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 7,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 8,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 9,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 10,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 11,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 12,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 13,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 14,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 15,
+          "peakOpenSockets": 953
+        }
+      ]
+    },
+    "streams": {
+      "fanout": {
+        "targetRate": 200,
+        "achievedRate": 200,
+        "scheduled": 240000,
+        "sent": 240000,
+        "acked": 240000,
+        "rateLimited": 0,
+        "errors": 0,
+        "timeouts": 0,
+        "skippedDisconnected": 0,
+        "ackMs": {
+          "count": 240000,
+          "p50": 0.564,
+          "p99": 4.343,
+          "p999": 51.807,
+          "max": 88.772
+        },
+        "liveDeliveryMs": {
+          "count": 239760000,
+          "p50": 1.527,
+          "p99": 6.635,
+          "p999": 54.143,
+          "max": 92.07
+        },
+        "slowestRecipientMs": {
+          "count": 240000,
+          "p50": 2.497,
+          "p99": 9.711,
+          "p999": 57.727,
+          "max": 92.07
+        },
+        "slowAcks": {
+          "limitMs": 100,
+          "count": 5,
+          "kept": 5,
+          "entries": [
+            [
+              "2026-11-30T13:31:13.724Z",
+              116.3
+            ],
+            [
+              "2026-11-30T13:31:13.729Z",
+              118
+            ],
+            [
+              "2026-11-30T13:31:13.734Z",
+              112.5
+            ],
+            [
+              "2026-11-30T13:31:13.739Z",
+              104.2
+            ],
+            [
+              "2026-11-30T13:31:13.744Z",
+              101.1
+            ]
+          ]
+        }
+      },
+      "chat": {
+        "targetRate": 500,
+        "achievedRate": 500,
+        "scheduled": 600000,
+        "sent": 600000,
+        "acked": 600000,
+        "rateLimited": 0,
+        "errors": 0,
+        "timeouts": 0,
+        "skippedDisconnected": 0,
+        "ackMs": {
+          "count": 600000,
+          "p50": 0.944,
+          "p99": 6.291,
+          "p999": 51.167,
+          "max": 87.465
+        },
+        "liveDeliveryMs": {
+          "count": 1619094,
+          "p50": 1.064,
+          "p99": 6.771,
+          "p999": 52.799,
+          "max": 94.993
+        },
+        "slowAcks": {
+          "limitMs": 100,
+          "count": 10,
+          "kept": 10,
+          "entries": [
+            [
+              "2026-11-30T13:31:03.247Z",
+              315
+            ],
+            [
+              "2026-11-30T13:31:13.723Z",
+              115.3
+            ],
+            [
+              "2026-11-30T13:31:13.725Z",
+              113.8
+            ],
+            [
+              "2026-11-30T13:31:13.727Z",
+              115.4
+            ],
+            [
+              "2026-11-30T13:31:13.729Z",
+              109.5
+            ],
+            [
+              "2026-11-30T13:31:13.731Z",
+              107.3
+            ],
+            [
+              "2026-11-30T13:31:13.733Z",
+              105.3
+            ],
+            [
+              "2026-11-30T13:31:13.735Z",
+              106.6
+            ],
+            [
+              "2026-11-30T13:31:13.737Z",
+              106.4
+            ],
+            [
+              "2026-11-30T13:31:13.739Z",
+              100
+            ]
+          ]
+        }
+      }
+    },
+    "delivery": {
+      "firstArrivals": {
+        "live": 265517967,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "steadyFirstArrivals": {
+        "live": 241379094,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "duplicates": {
+        "live": 0,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "serverDuplicates": {
+        "live": 0,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "latencyByPathMs": {
+        "live": {
+          "count": 241379094,
+          "p50": 1.525,
+          "p99": 6.635,
+          "p999": 54.143,
+          "max": 94.993
+        }
+      },
+      "idMismatches": 0,
+      "httpFillRequests": 0,
+      "httpFillErrors": 0,
+      "httpFillTruncated": 0,
+      "recoverySyncFailures": 0
+    },
+    "resyncRequired": {
+      "full": 0,
+      "scoped": 0,
+      "conversations": 0
+    },
+    "errors": {
+      "wsRateLimited": 0,
+      "httpRateLimited": 0
+    },
+    "serverQueueOverflow": "not measured by the generator; see the server dump (docs/load-tools.md)",
+    "checks": [
+      {
+        "name": "connections.minSteady",
+        "value": 15000,
+        "limit": 15000,
+        "passed": true
+      },
+      {
+        "name": "connections.synced",
+        "value": 15000,
+        "limit": 15000,
+        "passed": true
+      },
+      {
+        "name": "fanout.liveDelivery.p99Ms",
+        "value": 6.635,
+        "limit": 150,
+        "passed": true
+      },
+      {
+        "name": "fanout.ack.p99Ms",
+        "value": 4.343,
+        "limit": 30,
+        "passed": true
+      },
+      {
+        "name": "fanout.errors",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "fanout.timeouts",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "fanout.skippedDisconnected",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "chat.ack.p99Ms",
+        "value": 6.291,
+        "limit": 30,
+        "passed": true
+      },
+      {
+        "name": "chat.errors",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "chat.timeouts",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "chat.skippedDisconnected",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "recovery.syncFailures",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.live",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.liveDuringReplay",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.gapFill",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.catchUp",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.replay",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.rebroadcast",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.unknown",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "delivery.unknownPath",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "resyncRequired",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "delivery.steadyOffLiveShare",
+        "value": 0,
+        "limit": 0.0001,
+        "passed": true
+      },
+      {
+        "name": "rateLimited",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "idMismatches",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      }
+    ],
+    "invalidReasons": [],
+    "valid": true,
+    "passed": true
+  }
+}
