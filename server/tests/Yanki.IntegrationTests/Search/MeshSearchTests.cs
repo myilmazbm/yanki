@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Xunit.Abstractions;
 using Yanki.Cluster.V1;
 using Yanki.Core.Configuration;
 using Yanki.Core.Data;
@@ -30,7 +31,7 @@ namespace Yanki.IntegrationTests.Search;
 /// skips a node that says it is not ready, leaves a slow one within its share of the deadline, and never hangs when none
 /// answers. <c>cluster_nodes</c> and <c>search_nodes</c> are in memory (discovery is not what is tested here).
 /// </summary>
-public sealed class MeshSearchTests : IAsyncLifetime
+public sealed class MeshSearchTests(ITestOutputHelper output) : IAsyncLifetime
 {
     private const int QueryTimeoutMs = 1_500;
 
@@ -199,16 +200,63 @@ public sealed class MeshSearchTests : IAsyncLifetime
         Assert.Equal(budget / 2, SearchMeshClient.Share(budget / 2, 4, 5));
     }
 
+    /// <summary>
+    /// The scope-limit request (P10) end to end between two nodes over loopback mutual TLS: build, encode, transfer, the
+    /// search node's parse and check, an empty answer. A measurement, not a check (<c>YANKI_SEARCH_MEASURE=1</c>); the
+    /// allocation figure counts both sides (one process).
+    /// </summary>
+    [SearchMeasurementFact]
+    public async Task A_request_at_the_scope_limit_over_the_mesh_costs()
+    {
+        SearchNodeHost node = await StartSearchNodeAsync("s1");
+        _status.SetReady(node.NodeId, true);
+        _api = BuildApi(NodeRole.Api, localIndex: null, queryTimeoutMs: 60_000);
+        ISearchMeshClient client = _api.GetRequiredService<ISearchMeshClient>();
+        var scopes = new CoreSearchScope[SearchOptions.MaxScopes];
+        for (int i = 0; i < scopes.Length; i++)
+        {
+            scopes[i] = new CoreSearchScope(Guid.CreateVersion7(), 1 + (i % 500), 1_000 + i);
+        }
+
+        var query = new SearchIndexQuery("toplantı notları", scopes, [], null, null, 20, ReadOnlyMemory<byte>.Empty);
+        var small = new SearchIndexQuery("toplantı notları", scopes[..1], [], null, null, 20, ReadOnlyMemory<byte>.Empty);
+        var runs = new List<double>();
+        var smallRuns = new List<double>();
+        long allocated = 0;
+        for (int i = 0; i < 8; i++)
+        {
+            long before = GC.GetTotalAllocatedBytes(precise: true);
+            var watch = Stopwatch.StartNew();
+            Assert.Equal(SearchCallStatus.Ok, (await client.SearchAsync(query, CancellationToken.None)).Status);
+            runs.Add(watch.Elapsed.TotalMilliseconds);
+            allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+
+            watch.Restart();
+            Assert.Equal(SearchCallStatus.Ok, (await client.SearchAsync(small, CancellationToken.None)).Status);
+            smallRuns.Add(watch.Elapsed.TotalMilliseconds);
+        }
+
+        Assert.Equal(8, node.Index.Queries.Count(static q => q.Scopes.Count == SearchOptions.MaxScopes));
+        List<double> warm = [.. runs.Skip(1).Order()];
+        List<double> smallWarm = [.. smallRuns.Skip(1).Order()];
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{SearchOptions.MaxScopes:N0} scopes, api node to search node over loopback mTLS: first {runs[0]:F1} ms, warm median {warm[warm.Count / 2]:F1} ms, warm max {warm[^1]:F1} ms"));
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"1 scope, same path: warm median {smallWarm[smallWarm.Count / 2]:F1} ms, warm max {smallWarm[^1]:F1} ms"));
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"allocated per request at the limit, both sides: {allocated / 1024.0 / 1024.0:F1} MiB"));
+    }
+
     private ISearchMeshClient ApiClient()
     {
         _api ??= BuildApi(NodeRole.Api, localIndex: null);
         return _api.GetRequiredService<ISearchMeshClient>();
     }
 
-    private ServiceProvider BuildApi(NodeRole roles, FakeSearchIndex? localIndex)
+    private ServiceProvider BuildApi(NodeRole roles, FakeSearchIndex? localIndex, int queryTimeoutMs = QueryTimeoutMs)
     {
         var services = new ServiceCollection();
-        IConfiguration configuration = Configuration(port: MeshTestCluster.FreePort(), QueryTimeoutMs);
+        IConfiguration configuration = Configuration(port: MeshTestCluster.FreePort(), queryTimeoutMs);
         services.AddLogging();
         services.AddMetrics();
         services.AddSingleton(TimeProvider.System);
