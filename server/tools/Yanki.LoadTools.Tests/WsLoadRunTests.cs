@@ -122,6 +122,15 @@ public sealed class WsLoadRunTests
         Assert.True(OffLiveCheck(fine with { SteadyFirstArrivals = Arrivals(1) }).Passed);
         Assert.False(OffLiveCheck(fine with { SteadyFirstArrivals = Arrivals(2) }).Passed);
 
+        // The report prints a failed share as it is, not rounded to 0.
+        RunSummary failing = fine with { SteadyFirstArrivals = Arrivals(2) };
+        using var report = new MemoryStream();
+        LoadReport.Write(failing, options, LoadReport.Evaluate(failing, options), report);
+        using var document = System.Text.Json.JsonDocument.Parse(report.ToArray());
+        System.Text.Json.JsonElement written = document.RootElement.GetProperty("checks").EnumerateArray()
+            .Single(c => c.GetProperty("name").GetString() == "delivery.steadyOffLiveShare");
+        Assert.Equal(0.0002, written.GetProperty("value").GetDouble(), 10);
+
         Check OffLiveCheck(RunSummary summary) =>
             LoadReport.Evaluate(summary, options).Checks.Single(c => c.Name == "delivery.steadyOffLiveShare");
     }
