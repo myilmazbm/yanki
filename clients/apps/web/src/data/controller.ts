@@ -336,12 +336,10 @@ export class DataLayer {
     let client: ChatClient | null = null;
     let storage: Storage | null = null;
     try {
-      try {
-        await this.deps.ready?.();
-      } catch (error) {
-        // The engine's chunk did not load (a new version replaced it, or no network).
-        throw stepError('engine code could not be loaded', 'storageFailed', error);
-      }
+      // When the engine's chunk does not load (a new version replaced it, or no network), its
+      // error goes out as it is, so the error screen offers the shell's reload
+      // (`isChunkLoadError`); a retry of the step loads it again.
+      await this.deps.ready?.();
       const name = databaseName(session.userId);
       // The page load's clean-up (it never throws) finishes before this start deletes or opens
       // anything, so it cannot delete the store this start opens.

@@ -19,6 +19,7 @@ import { appOrigin, browserFetch, browserNetwork, consoleLogger } from '../platf
 import { TabLock } from './activeTab.ts';
 import type { ChannelLike, LockManagerLike } from './activeTab.ts';
 import { DataLayer } from './controller.ts';
+import type * as EngineModuleNs from './engine.ts';
 import { DataGate } from './Gate.tsx';
 import { LocalData } from './localData.ts';
 import type { SmallStore } from './localData.ts';
@@ -61,15 +62,28 @@ function memoryKv(): KvStore {
 
 // The engine and the IndexedDB adapter: a chunk of its own, fetched from the start (in parallel
 // with the session check) and awaited by the sign-in step.
-const engine = import('./engine.ts');
-// A failed load is the sign-in step's to report (it says so); not an unhandled rejection at load.
-engine.catch(() => undefined);
-let loaded: Awaited<typeof engine> | null = null;
-const ready = (): Promise<void> =>
-  engine.then((module) => {
-    loaded = module;
-  });
-function engineModule(): Awaited<typeof engine> {
+type EngineModule = typeof EngineModuleNs;
+let loaded: EngineModule | null = null;
+let loading: Promise<void> | null = null;
+function load(): Promise<void> {
+  const attempt = import('./engine.ts').then(
+    (module) => {
+      loaded = module;
+    },
+    (error: unknown) => {
+      // The next `ready()` tries again (the network may be back); the step that awaited this
+      // one reports it (a chunk error gets the shell's reload offer).
+      if (loading === attempt) loading = null;
+      throw error;
+    },
+  );
+  loading = attempt;
+  return attempt;
+}
+// A failed load is the sign-in step's to report; not an unhandled rejection at load.
+load().catch(() => undefined);
+const ready = (): Promise<void> => loading ?? (loaded === null ? load() : Promise.resolve());
+function engineModule(): EngineModule {
   if (loaded === null) throw new Error('the engine chunk is not loaded yet');
   return loaded;
 }
