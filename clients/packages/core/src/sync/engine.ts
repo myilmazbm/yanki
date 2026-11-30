@@ -241,6 +241,14 @@ function frameConversations(frames: readonly { frame: ServerFrame }[]): Set<stri
   return ids;
 }
 
+/** A write asked of a disposed engine (after `ChatClient.stop` or `shutdown`); nothing was written. */
+class SyncEngineDisposedError extends Error {
+  override readonly name = 'SyncEngineDisposedError';
+  constructor() {
+    super('the sync engine is disposed');
+  }
+}
+
 function seqCursor(c: StoredConversation): Cursor {
   return cursorOf(c.seqWatermark, c.seqApplied);
 }
@@ -403,6 +411,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   private readonly tasks: Task[] = [];
   private draining = false;
+  /** {@link flush} callers waiting for the queue to drain. */
+  private readonly drained: (() => void)[] = [];
 
   // Resume
   private lastResume: ConnectionResume | null = null;
@@ -515,11 +525,15 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   }
 
   /**
-   * Resolves once every task queued so far is committed (or failed) and no write is in flight;
-   * what a caller queues later is not waited for. `ChatClient.shutdown` uses it.
+   * Resolves once the task queue is empty and no write is in flight. After {@link dispose} no new
+   * task is accepted, so it then resolves once what was queued before is committed (or failed).
+   * `ChatClient.shutdown` uses it.
    */
   flush(): Promise<void> {
-    return this.enqueueOp(() => undefined).catch(() => undefined);
+    if (!this.draining && this.tasks.length === 0) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      this.drained.push(resolve);
+    });
   }
 
   /** The signed-in user, once the store is open (`open`), as confirmed by every `Welcome`. */
@@ -1261,6 +1275,9 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   // ---------------------------------------------------------------------------------------
 
   private enqueueOp(run: (tx: Transaction) => Promise<void> | void): Promise<void> {
+    // After dispose nothing new is written: a late HTTP page or Ack must not write into a store
+    // the app may be deleting (`ChatClient.shutdown`, T13). What was queued before still runs.
+    if (this.disposed) return Promise.reject(new SyncEngineDisposedError());
     return new Promise<void>((resolve, reject) => {
       this.tasks.push({
         kind: 'op',
@@ -1325,6 +1342,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       }
     } finally {
       this.draining = false;
+      for (const resolve of this.drained.splice(0)) resolve();
     }
   }
 
@@ -1945,6 +1963,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       const targets = scope === 'full' ? [...this.mirror.keys()] : [...scope];
       for (const id of targets) this.checkHoles(id, true);
     } catch (error) {
+      if (this.isDisposed()) return;
       this.syncFailures += 1;
       this.logger.warn('reconciliation failed; retrying', { attempt: this.syncFailures });
       this.emitSafe('error', error);
@@ -2090,7 +2109,9 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       await this.fillRev(id);
       state.attempt = 0;
     } catch (error) {
-      if (isYankiApiError(error) && error.status === 404) {
+      if (this.isDisposed()) {
+        // Stopped meanwhile: the late page was refused, nothing to retry or report.
+      } else if (isYankiApiError(error) && error.status === 404) {
         // Not a member any more: the reconciliation removes the conversation.
         this.requestSync(0);
       } else {

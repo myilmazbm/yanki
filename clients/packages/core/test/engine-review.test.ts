@@ -274,4 +274,41 @@ describe('sync engine (review fixes)', () => {
     expect(await t.storage.listOutbox()).toEqual([]);
     t.engine.dispose();
   });
+
+  it('writes nothing after dispose: a late page is refused and flush waits only for the queue', async () => {
+    const storage = new FlakyStorage();
+    const t = setup(0n, storage);
+    await t.engine.open(USER);
+    await t.engine.applySync({ conversations: [row(10n)], serverTime: 0 }, new Map());
+    let release = (): void => undefined;
+    storage.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // A write in flight when the app shuts down, then a page that answers afterwards.
+    const inFlight = t.engine.applyHistoryPage(CONV, { beforeSeq: 11n, limit: 10 }, {
+      messages: [message(10n)],
+      rangeFrom: 10n,
+      rangeTo: 10n,
+      hasMore: true,
+    });
+    t.engine.dispose();
+    let flushed = false;
+    const flush = t.engine.flush().then(() => {
+      flushed = true;
+    });
+    await t.settle();
+    expect(flushed).toBe(false);
+    release();
+    storage.hold = null;
+    await inFlight;
+    await flush;
+    const late = t.engine.applyHistoryPage(CONV, { beforeSeq: 10n, limit: 10 }, {
+      messages: [message(9n)],
+      rangeFrom: 9n,
+      rangeTo: 9n,
+      hasMore: true,
+    });
+    await expect(late).rejects.toThrow('disposed');
+    expect(await t.seqs()).toEqual([10n]);
+  });
 });
