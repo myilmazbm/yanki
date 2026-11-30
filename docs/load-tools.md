@@ -122,19 +122,35 @@ sn); yavaş bir üreteç onları yalnız kötüleştirir ve sunulan yükü hız 
 
 Kural geçersizi geçere çevirmek için değil, "karar verilemedi"yi karara çevirmek içindir.
 
-**Aracın uygulaması** (`chaos-verdict`; aşağıdakiler kararın metninde yoktur, aracın seçimleridir ve lidere listelendi):
+**Kuralın uygulaması** (lider kararı 4, `docs/m2-plan.md` §4, "`m2-stab` ilk adımının sonucu ve lider kararları"; araç bunları
+uygularken seçmişti, karar onları kural yaptı):
 
 - Her istemci süreci (üreteç ve kanaryalar) kendi gecikmesiyle yargılanır; (b)'deki "saniye" kararlı durum başından sayılan tam
   saniyedir (100 ms'lik dilimleriyle) ve hiçbir aralığa dokunmayan saniyeler bakılır. (a)'nın raporu aralıklara dokunan ve dokunmayan
   dilimlere bölünür, işlemci ve en büyük gecikmeyle birlikte.
 - (c)'nin sınırları yeniden bağlanma 5 sn ve `/sync` 15 sn'dir (öldürme ve yuvaya dönüş aralıkları); "aşımın kendisi" ölçülen en
   büyük değer − sınırdır ve aşımı ölçen sürecin o aralıktaki en büyük gecikmesiyle karşılaştırılır.
-- Büyüklüğü olmayan aşım (eksik `Welcome`, `ReplayComplete` ya da başarılı `/sync`) gecikmeyle bağışlanmaz, başarısızlıktır. 10 sn
-  kuralındaki geç teslim sayısı da araçta gecikmeden bağımsız başarısızlıktır; bunun (c)'ye girip girmediği **liderin açık
-  sorusudur** (beş kayıtlı koşuda geç teslim 0'dı, karara etkisi olmadı).
+- Büyüklüğü olmayan sayımlar gecikme ne olursa olsun başarısızlıktır: süresi içinde gelmeyen `Welcome`, oynatma sonu
+  (`ReplayComplete`) ya da `/sync`, başarısız kurtarma `/sync`'i ve 10 sn kuralına göre geç teslim. Aralık başına en büyük gecikme
+  raporda durur; böyle bir koşuyu lider okur.
 - Dilim başına en büyük gecikme olay dosyasındadır (`schedulerLag.maxUs`). Bu alanı taşımayan eski bir olay dosyasında süreç
   raporunun kararlı durum en büyüğü (`generator.schedulerLagMs.max`, bütün saniyelerin üst sınırı) kullanılır: o değer karşılaştırılan
   sayının (1 sn ya da aşım) altındaysa kural sağlanmıştır, değilse karar verilemez ve koşu geçersizdir.
+- Duruş algılayıcının eşiği 100 ms'dir ve izleyici yalnız ölçü aleti dökümü açıkken çalışır (`docs/realtime.md` "Ölçü aleti
+  dökümü").
+
+**Aralık içindeki `RATE_LIMITED`** (lider kararı 3, aynı blok). Öldürme ve yuvaya dönüş aralıkları hız kuralının zaten dışındadır;
+orada yargılananlar yeniden bağlanma, `/sync`, 10 sn kuralı ve kayıptır. Bu yüzden kaosta:
+
+- Bir öldürme aralığındaki WS `RATE_LIMITED` (her istemcinin; öldürme her düğüme dokunur) ve bir yuvaya dönüş aralığındaki WS
+  `RATE_LIMITED` (yalnız o aralığın taşıdığı istemcilerin, öteki yuvaya dönüş kurallarındaki kapsamla) aralık başına sayılır ve
+  raporlanır (`inInterval.rateLimitedSends`), yargılanmaz. Bir gönderim, başarısız gönderimlerle aynı kuralla bir aralığa düşer
+  (aşağıda, "Üretecin denetimleri").
+- Aralıkların dışındaki WS `RATE_LIMITED` koşuyu **geçersiz** kılmaya devam eder (`outsideIntervals.rateLimitedSends`).
+- Aracın seçimi (lidere listelendi): zamanı yerleştirilemeyen `RATE_LIMITED` aralık içinde gösterilemez ve geçersizdir. Bunlar: olay
+  dosyasının bir gönderime eşleyemediği WS yanıtları (`generatorChecks.<süreç>.wsRateLimited` −
+  `wsRateLimitedPlaced`), her HTTP 429 (olay dosyası doldurmaların zamanını taşımaz; `httpRateLimited`) ve yolcuların
+  `RATE_LIMITED`'i (yolcu raporu zaman taşımaz).
 
 ## §1.3 madde 5: veri
 
@@ -585,8 +601,10 @@ chaos-verdict --run <klasör>` koşuyu klasördeki dosyalardan yeniden değerlen
   başladığında yanıtsızdır; başka bir istemcinin aynı andaki hatası aralık dışındaymış gibi koşuyu bırakır. Aralıkların içindekiler
   öldürme ve yuvaya dönüş başına raporlanır (`inInterval`). Bilinmeyen yoldan teslim ve etkilenen kümelerin dışındaki bir istemcinin
   kurtarma `/sync` hatası (o istemcinin bir öldürme aralığı içinde değilse) koşuyu bırakır; yuvaya dönen istemcinin kurtarma `/sync`
-  hatası da bırakır (hiçbir şey öldürülmedi; `outsideIntervals.recoverySyncFailuresOfRehomedClients`). Koşunun herhangi bir yerinde
-  `RATE_LIMITED` (WS ya da HTTP, yolcular dahil) ya da kırpılmış HTTP doldurma varsa koşu geçersizdir. Hız (yalnız üreteç süreci;
+  hatası da bırakır (hiçbir şey öldürülmedi; `outsideIntervals.recoverySyncFailuresOfRehomedClients`). `RATE_LIMITED` alan WS
+  gönderimi aynı kuralla bir aralığa düşer: aralık içindekiler aralık başına sayılır (`inInterval.rateLimitedSends`), yargılanmaz;
+  aralık dışındakiler, yerleştirilemeyen WS yanıtları, her HTTP 429 ve yolcuların `RATE_LIMITED`'i koşuyu geçersiz yapar (lider kararı
+  3, yukarıda "Aralık içindeki `RATE_LIMITED`"). Kırpılmış HTTP doldurma varsa koşu geçersizdir. Hız (yalnız üreteç süreci;
   kanaryaların hızı raporlanır, `judged: false`): akış başına `Ack` almış gönderimler ile gönderenin bağlantısı kopuk olduğu için
   atlananların toplamı, kararlı süreye bölününce hedefin %1'i içinde değilse koşu geçersizdir. `--min-steady` kaosta geçerlilik
   değildir.
