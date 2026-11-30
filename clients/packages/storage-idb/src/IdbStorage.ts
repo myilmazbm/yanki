@@ -64,7 +64,20 @@ export interface IdbStorageOptions {
    * browser-process crash check pass (test:browser, docs/client-core.md); an OS crash is not tested.
    */
   durability?: IdbDurability;
+  /**
+   * Called when `open` (an upgrade) or `destroy` has to wait for another connection to the
+   * database that has not closed yet (IndexedDB's `blocked` event). The call keeps waiting and
+   * resolves once that connection closes; it is not rejected. A tab running this adapter closes
+   * itself on the request (see {@link IdbStorage}), so a lasting block means a tab whose code
+   * does not run (frozen, hung) or does not close: the app shows the user to close the other
+   * Yankı tabs. A cooperating tab with a transaction still running can cause one short block, so
+   * the app shows that hint only while the call is still pending, not on the event alone.
+   */
+  onBlocked?: (operation: IdbBlockedOperation) => void;
 }
+
+/** What waits on another connection when {@link IdbStorageOptions.onBlocked} is called. */
+export type IdbBlockedOperation = 'open' | 'destroy';
 
 /**
  * Schema version 1 (M2, storage contract v1). Kept as written: Dexie needs every version line to
@@ -231,7 +244,10 @@ async function upgradeV1ToV2(tx: Transaction): Promise<void> {
  * The old tab sees its next `write` or read reject (the database is closed; nothing of it was
  * applied) and, if its code calls `open()` again, a refusal: its schema is older than the one on
  * disk (the v1 adapter refuses a newer database, as this one does). A reload loads the new code.
- * `destroy` uses the same path (a delete request), so open tabs do not block it either.
+ * `destroy` uses the same path (a delete request), so open tabs do not block it either. A
+ * connection that does not close (a frozen tab, or code with its own `versionchange` handler)
+ * keeps `open()` and `destroy()` waiting until it does; `onBlocked` tells the app so it can ask
+ * the user to close the other tabs.
  */
 export class IdbStorage implements Storage {
   private readonly db: Dexie;
@@ -244,6 +260,8 @@ export class IdbStorage implements Storage {
   private readonly messageLocals: Table<MessageLocalRow, string>;
   private readonly operations: Table<OperationRow, string>;
   private readonly activity: Table<ActivityRow, string>;
+  /** The call that issued the open or delete request IndexedDB may report as blocked. */
+  private pending: IdbBlockedOperation = 'open';
 
   constructor(options: IdbStorageOptions = {}) {
     this.name = options.name ?? 'yanki';
@@ -261,6 +279,12 @@ export class IdbStorage implements Storage {
     });
     this.db.version(1).stores(SCHEMA_V1);
     this.db.version(2).stores(SCHEMA_V2).upgrade(upgradeV1ToV2);
+    const onBlocked = options.onBlocked;
+    if (onBlocked !== undefined) {
+      this.db.on('blocked', () => {
+        onBlocked(this.pending);
+      });
+    }
     this.kvTable = this.db.table('kv');
     this.conversations = this.db.table('conversations');
     this.messages = this.db.table('messages');
@@ -310,6 +334,7 @@ export class IdbStorage implements Storage {
       const installed = (await this.factory.databases()).find((d) => d.name === this.name);
       if ((installed?.version ?? 0) > SCHEMA_VERSION * 10) throw refuse();
     }
+    this.pending = 'open';
     await this.db.open();
     if (this.db.backendDB().version > SCHEMA_VERSION * 10) {
       this.db.close();
@@ -332,9 +357,11 @@ export class IdbStorage implements Storage {
   /**
    * Closes this connection and deletes the database (`indexedDB.deleteDatabase`), `kv` included.
    * Other open connections close themselves on the delete request (see the class comment);
-   * IndexedDB resolves the delete once they did. A later {@link open} creates an empty database.
+   * IndexedDB resolves the delete once they did; one that does not close keeps it waiting (see
+   * {@link IdbStorageOptions.onBlocked}). A later {@link open} creates an empty database.
    */
   async destroy(): Promise<void> {
+    this.pending = 'destroy';
     await this.db.delete({ disableAutoOpen: true });
   }
 

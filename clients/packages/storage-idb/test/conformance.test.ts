@@ -175,4 +175,51 @@ describe('IdbStorage upgrade and other tabs', () => {
     expect((await indexedDB.databases()).map((d) => d.name)).not.toContain(NAME);
     await expect(otherTab.listConversations()).rejects.toThrow();
   });
+
+  it('a connection that does not close keeps open and destroy waiting and is reported', async () => {
+    const indexedDB = new IDBFactory();
+    await writeV1On(indexedDB, V1_CONTENT);
+    // A tab whose code does not close on the request (frozen, or its own versionchange handler).
+    const holdOpen = async (version?: number): Promise<IDBDatabase> => {
+      const request = indexedDB.open(NAME, version);
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error ?? new Error('open failed'));
+      });
+      db.onversionchange = () => undefined;
+      return db;
+    };
+    const blocked: string[] = [];
+    const storage = new IdbStorage({
+      name: NAME,
+      indexedDB,
+      IDBKeyRange,
+      onBlocked: (operation) => blocked.push(operation),
+    });
+
+    let stuck = await holdOpen();
+    let settled = false;
+    const opening = storage.open().then(() => (settled = true));
+    await waitFor(() => blocked.length > 0);
+    expect([blocked, settled]).toEqual([['open'], false]);
+    stuck.close();
+    await opening; // the upgrade runs once the other connection closed
+    expect(await storage.getMessages(['m1'])).toEqual([undefined]);
+
+    stuck = await holdOpen(20);
+    const destroying = storage.destroy();
+    await waitFor(() => blocked.length > 1);
+    expect(blocked).toEqual(['open', 'destroy']);
+    stuck.close();
+    await destroying;
+    expect((await indexedDB.databases()).map((d) => d.name)).not.toContain(NAME);
+  });
 });
+
+/** Polls `condition` on the macrotask queue (IndexedDB events are tasks); fails after 2 s. */
+async function waitFor(condition: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !condition(); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  if (!condition()) throw new Error('condition not met');
+}
