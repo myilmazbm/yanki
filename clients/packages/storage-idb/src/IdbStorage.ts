@@ -1,4 +1,5 @@
 import { Dexie, type Table } from 'dexie';
+import { YankiNotImplementedError } from '@yanki/core';
 import type {
   KvStore,
   MessageQuery,
@@ -6,6 +7,8 @@ import type {
   Storage,
   StoredConversation,
   StoredMessage,
+  StoredMessageLocal,
+  StoredOperation,
   WriteBatch,
 } from '@yanki/core';
 import {
@@ -129,6 +132,9 @@ function prepare(batch: WriteBatch): PreparedBatch {
  * - Messages are read through the unique `[conversationId+seqKey]` index, so a window query is a
  *   bounded cursor over one conversation, never a scan.
  */
+/** The package that brings this adapter to storage contract v2 (docs/m3-plan.md §4). */
+const V2_OWNER = 'm3-client-model';
+
 export class IdbStorage implements Storage {
   private readonly db: Dexie;
   private readonly kvTable: Table<KvRow, string>;
@@ -191,9 +197,22 @@ export class IdbStorage implements Storage {
     });
   }
 
+  /** Storage contract v2 (m3-contracts-seams stub; `m3-client-model` fills it). */
+  destroy(): Promise<void> {
+    return Promise.reject(new YankiNotImplementedError('IdbStorage.destroy', V2_OWNER));
+  }
+
   write(batch: WriteBatch): Promise<void> {
     let prepared: PreparedBatch;
     try {
+      if (
+        batch.putMessageLocals !== undefined ||
+        batch.deleteMessageLocals !== undefined ||
+        batch.putOperations !== undefined ||
+        batch.deleteOperations !== undefined
+      ) {
+        throw new YankiNotImplementedError('IdbStorage.write (v2 records)', V2_OWNER);
+      }
       prepared = prepare(batch);
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
@@ -306,5 +325,24 @@ export class IdbStorage implements Storage {
 
   async listOutbox(): Promise<OutboxEntry[]> {
     return (await this.outbox.orderBy('order').toArray()).map(rowToOutbox);
+  }
+
+  /** Storage contract v2 (m3-contracts-seams stub; `m3-client-model` fills it). */
+  listThread(
+    _conversationId: string,
+    _rootId: string,
+    _query: MessageQuery,
+  ): Promise<StoredMessage[]> {
+    return Promise.reject(new YankiNotImplementedError('IdbStorage.listThread', V2_OWNER));
+  }
+
+  /** Storage contract v2 (m3-contracts-seams stub; `m3-client-model` fills it). */
+  getMessageLocals(_ids: readonly string[]): Promise<(StoredMessageLocal | undefined)[]> {
+    return Promise.reject(new YankiNotImplementedError('IdbStorage.getMessageLocals', V2_OWNER));
+  }
+
+  /** Storage contract v2 (m3-contracts-seams stub; `m3-client-model` fills it). */
+  listOperations(): Promise<StoredOperation[]> {
+    return Promise.reject(new YankiNotImplementedError('IdbStorage.listOperations', V2_OWNER));
   }
 }

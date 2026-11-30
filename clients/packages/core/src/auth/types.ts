@@ -34,3 +34,19 @@ export interface SignedInSession {
  * and the WebSocket authenticates with the cookie.
  */
 export type SessionDelivery = 'bearer' | 'cookie';
+
+/**
+ * Why the server ended a session the app was using (docs/m3-plan.md T13, K11 (d), P18 (b)):
+ * `revoked` (signed out elsewhere, an administrator, a disabled user) or `expired` (also: no
+ * reason given).
+ */
+export type SessionEndReason = 'revoked' | 'expired';
+
+/**
+ * The answer to "is there a session?" (`GET /api/v1/auth/session`). `none` carries the 401's
+ * reason when the server knew the presented session was ended deliberately (`revoked`, P18 b);
+ * without one (expired, no cookie, an unknown reason) the field is absent. The web app deletes
+ * local data at once on `revoked`; otherwise it keeps it until the next sign-in (K11 (d)).
+ */
+export type SessionCheck =
+  { status: 'active'; session: CurrentSessionResponse } | { status: 'none'; reason?: 'revoked' };

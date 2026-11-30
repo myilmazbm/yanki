@@ -28,7 +28,21 @@ export type {
 
 // The chat client: sync engine (single write path), outbox, store, HTTP API
 export { createChatClient } from './sync/chat.js';
-export type { ChatClient, ChatClientOptions } from './sync/chat.js';
+export type {
+  ChatClient,
+  ChatClientEvents,
+  ChatClientOptions,
+  NewChannel,
+  ThreadLoad,
+} from './sync/chat.js';
+export { CLIENT_FEATURE_LEVEL, FEATURE_LEVEL_M3 } from './sync/featureLevel.js';
+export { auditDigest, auditDigestText, DEFAULT_LOSS_AUDIT_BUDGET } from './sync/lossAudit.js';
+export type {
+  AuditDigestRow,
+  LossAuditBudget,
+  LossAuditOptions,
+  LossAuditResult,
+} from './sync/lossAudit.js';
 export { DEFAULT_SYNC_TUNING, SyncEngine } from './sync/engine.js';
 export type {
   PresenceChange,
@@ -39,26 +53,97 @@ export type {
 } from './sync/engine.js';
 export { Outbox } from './outbox/outbox.js';
 export type { OutboxEvents, OutboxOptions } from './outbox/outbox.js';
-export { DEFAULT_SEND_LIMITS, isYankiSendError, YankiSendError } from './outbox/validate.js';
-export type { SendLimits, YankiSendErrorReason } from './outbox/validate.js';
+export {
+  DEFAULT_MESSAGE_LIMITS,
+  DEFAULT_SEND_LIMITS,
+  isYankiSendError,
+  YankiSendError,
+} from './outbox/validate.js';
+export type { MessageLimits, SendLimits, YankiSendErrorReason } from './outbox/validate.js';
+export type {
+  MessageRef,
+  OperationFailure,
+  OperationKind,
+  SendExtras,
+} from './outbox/operations.js';
 export { createChatStore } from './store/store.js';
-export type { ChatState, ChatStore, ChatStoreOptions, ConversationView } from './store/store.js';
+export type {
+  ChatState,
+  ChatStore,
+  ChatStoreOptions,
+  ConversationView,
+  MessageView,
+  MyReactionState,
+  TeamView,
+} from './store/store.js';
 export { createChatApi } from './api/client.js';
-export type { ChatApi, ChatApiOptions } from './api/client.js';
+export type { ApiOptions, ChatApi, ChatApiOptions } from './api/client.js';
+export { createTeamsApi } from './api/teams.js';
+export type { TeamsApi } from './api/teams.js';
+export { createDirectoryApi } from './api/directory.js';
+export type { DirectoryApi } from './api/directory.js';
+export { createSearchApi, parseSearchInput } from './api/search.js';
+export type {
+  ParsedSearchInput,
+  SearchApi,
+  SearchFilterName,
+  SearchInputResolvers,
+} from './api/search.js';
+export { createOpsApi } from './api/ops.js';
+export type { OpsApi } from './api/ops.js';
+export { createAdminApi } from './api/admin.js';
+export type { AdminApi } from './api/admin.js';
+export { foldName } from './text/foldName.js';
 export { isYankiApiError, YankiApiError } from './api/errors.js';
 export type { ChatProblemCode, YankiApiErrorInit, YankiApiErrorReason } from './api/errors.js';
 export type {
   AddMembersResult,
+  AdminAuditLogEntry,
+  AdminClientError,
+  AdminJob,
+  AdminJobState,
+  AdminLossAudit,
+  AdminLossAuditRow,
+  AdminMetricRow,
+  AdminNode,
+  AdminSearchNode,
+  AdminTeam,
+  AdminTimeRange,
+  AuditCompletion,
+  AuditDigest,
   ChangesPage,
+  Channel,
   ChatMessageRecord,
+  ClientErrorKind,
+  ClientErrorReport,
   ConversationMember,
+  ConversationSettings,
+  CreateChannelRequest,
   CreatedConversation,
+  CreatedTeam,
   CreateGroupRequest,
+  CreateTeamRequest,
+  DirectoryUser,
   HistoryQuery,
   MembersResult,
   MessagePage,
+  MyReactionsByMessage,
+  Page,
+  PageQuery,
+  ReactionUsersPage,
+  SearchHighlight,
+  SearchPage,
+  SearchQuery,
+  SearchResult,
   SyncConversation,
   SyncResult,
+  Team,
+  TeamMember,
+  TeamRole,
+  ThreadPage,
+  ThreadQuery,
+  UpdateChannelRequest,
+  UpdateTeamRequest,
 } from './api/types.js';
 
 // HTTP sign-in, session and sign-out
@@ -71,7 +156,9 @@ export type {
   CurrentSessionResponse,
   LdapSignInRequest,
   ProblemDetails,
+  SessionCheck,
   SessionDelivery,
+  SessionEndReason,
   SignedInSession,
   SignInResponse,
 } from './auth/types.js';
@@ -104,6 +191,7 @@ export type { DedupeKeyable, FrameDeduper } from './ws/dedupe.js';
 // Errors and events
 export { isYankiWsError, YankiWsError } from './errors.js';
 export type { YankiWsErrorInit, YankiWsErrorReason } from './errors.js';
+export { isYankiNotImplementedError, YankiNotImplementedError } from './notImplemented.js';
 export { createEmitter } from './events.js';
 export type { Emitter, EventMap, EventSubscriber, Listener } from './events.js';
 
@@ -117,16 +205,27 @@ export type { Logger, LogFields } from './logger.js';
 
 // Persistence and host contracts
 export { MemoryStorage } from './storage/MemoryStorage.js';
+export { STORAGE_SCHEMA_VERSION } from './storage/Storage.js';
 export type {
+  ChannelVisibility,
   ConversationRole,
   ConversationType,
   KvStore,
+  MessageMentions,
   MessageQuery,
+  MyReactionFact,
+  NotifyLevel,
   OutboxEntry,
   OutboxState,
+  ReactionGroup,
   Storage,
   StoredConversation,
   StoredMessage,
+  StoredMessageLocal,
+  StoredOperation,
+  StoredOperationKind,
+  StoredOperationState,
+  ThreadSummary,
   ValueSpan,
   WriteBatch,
 } from './storage/Storage.js';

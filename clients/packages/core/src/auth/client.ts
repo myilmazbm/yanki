@@ -5,6 +5,7 @@ import type { HttpFetch, HttpResponseLike } from './http.js';
 import type {
   CurrentSessionResponse,
   LdapSignInRequest,
+  SessionCheck,
   SessionDelivery,
   SignedInSession,
   SignInResponse,
@@ -64,9 +65,21 @@ export interface AuthClient {
   signInWithWindows(): Promise<SignedInSession>;
   /**
    * The server's view of the current session, or `null` when there is none (the stored session
-   * is then forgotten).
+   * is then forgotten). The same request as {@link AuthClient.checkSession}, without the reason.
    */
   getSession(): Promise<CurrentSessionResponse | null>;
+  /**
+   * The server's view of the current session with the reason of a `401` (P18 b): `revoked` when
+   * the server knows the presented session was ended deliberately. A `401` forgets the stored
+   * session. Other statuses reject with a {@link YankiAuthError}.
+   */
+  checkSession(): Promise<SessionCheck>;
+  /**
+   * The answer of the latest completed {@link AuthClient.getSession} or
+   * {@link AuthClient.checkSession} call, `undefined` before the first: a caller that did not ask
+   * (the web data layer, after the app asked at load) reads the reason here.
+   */
+  lastSessionCheck(): SessionCheck | undefined;
   /**
    * Ends the session on the server (all its WebSocket connections close within a second) and
    * forgets it locally. A session the server no longer knows is forgotten too.
@@ -91,6 +104,7 @@ export function createAuthClient(options: AuthClientOptions): AuthClient {
   const credentials = delivery === 'cookie' ? 'include' : 'omit';
 
   let cached: StoredSession | null | undefined;
+  let lastCheck: SessionCheck | undefined;
 
   async function load(): Promise<StoredSession | null> {
     if (cached !== undefined) return cached;
@@ -159,6 +173,27 @@ export function createAuthClient(options: AuthClientOptions): AuthClient {
     return token === undefined ? {} : { Authorization: `Bearer ${token}` };
   }
 
+  async function checkSession(): Promise<SessionCheck> {
+    const response = await send(PATHS.session, 'GET', await authHeaders(), undefined, credentials);
+    if (response.status === 401) {
+      const reason = await endReason(response);
+      await forget();
+      lastCheck = reason === undefined ? { status: 'none' } : { status: 'none', reason };
+      return lastCheck;
+    }
+    if (response.status !== 200) throw await errorFrom(response, PATHS.session);
+    const body = await readJson(response, PATHS.session);
+    if (!isCurrentSession(body)) {
+      throw new YankiAuthError({
+        reason: 'protocol',
+        status: response.status,
+        message: `${PATHS.session} returned a body that is not a CurrentSessionResponse`,
+      });
+    }
+    lastCheck = { status: 'active', session: body };
+    return lastCheck;
+  }
+
   return {
     async signInWithPassword(userName, password) {
       // The server's 403 https_required would arrive only after the password crossed the network.
@@ -186,28 +221,13 @@ export function createAuthClient(options: AuthClientOptions): AuthClient {
     },
 
     async getSession() {
-      const response = await send(
-        PATHS.session,
-        'GET',
-        await authHeaders(),
-        undefined,
-        credentials,
-      );
-      if (response.status === 401) {
-        await forget();
-        return null;
-      }
-      if (response.status !== 200) throw await errorFrom(response, PATHS.session);
-      const body = await readJson(response, PATHS.session);
-      if (!isCurrentSession(body)) {
-        throw new YankiAuthError({
-          reason: 'protocol',
-          status: response.status,
-          message: `${PATHS.session} returned a body that is not a CurrentSessionResponse`,
-        });
-      }
-      return body;
+      const check = await checkSession();
+      return check.status === 'active' ? check.session : null;
     },
+
+    checkSession,
+
+    lastSessionCheck: () => lastCheck,
 
     async signOut() {
       const response = await send(
@@ -284,6 +304,19 @@ function parseStored(text: string): StoredSession | null {
   const delivery = value.delivery;
   if (delivery !== 'bearer' && delivery !== 'cookie') return null;
   return parseSignIn(value, delivery) ?? null;
+}
+
+/**
+ * The closed-set reason of a session `401` (`{"reason":"revoked"}`, P18 b). An absent or
+ * unreadable body, or a reason outside the set, is no reason.
+ */
+async function endReason(response: HttpResponseLike): Promise<'revoked' | undefined> {
+  try {
+    const body: unknown = JSON.parse(await response.text());
+    return isRecord(body) && body.reason === 'revoked' ? 'revoked' : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function isCurrentSession(body: unknown): body is CurrentSessionResponse {

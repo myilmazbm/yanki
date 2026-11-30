@@ -7,17 +7,44 @@ import {
   TypingSchema,
 } from '@yanki/protocol/v1';
 import type { HttpFetch } from '../auth/http.js';
+import type { SessionCheck, SessionEndReason } from '../auth/types.js';
 import { createChatApi } from '../api/client.js';
-import type { ChatApi } from '../api/client.js';
-import type { AddMembersResult, CreatedConversation, MembersResult } from '../api/types.js';
+import type { ApiOptions, ChatApi } from '../api/client.js';
+import { createDirectoryApi } from '../api/directory.js';
+import type { DirectoryApi } from '../api/directory.js';
+import { createOpsApi } from '../api/ops.js';
+import type { OpsApi } from '../api/ops.js';
+import { createSearchApi } from '../api/search.js';
+import type { SearchApi } from '../api/search.js';
+import { createTeamsApi } from '../api/teams.js';
+import type { TeamsApi } from '../api/teams.js';
+import type {
+  AddMembersResult,
+  ConversationSettings,
+  CreatedConversation,
+  CreatedTeam,
+  MembersResult,
+  SyncConversation,
+  ThreadQuery,
+} from '../api/types.js';
+import { createEmitter } from '../events.js';
+import type { EventSubscriber } from '../events.js';
 import type { Logger } from '../logger.js';
 import { noopLogger } from '../logger.js';
+import { notImplemented, notImplementedAsync } from '../notImplemented.js';
+import type { MessageRef, OperationFailure, SendExtras } from '../outbox/operations.js';
 import { Outbox } from '../outbox/outbox.js';
 import type { SendLimits } from '../outbox/validate.js';
 import { DEFAULT_SEND_LIMITS } from '../outbox/validate.js';
-import type { MessageQuery, Storage, StoredMessage } from '../storage/Storage.js';
+import type {
+  ChannelVisibility,
+  MessageMentions,
+  MessageQuery,
+  Storage,
+  StoredMessage,
+} from '../storage/Storage.js';
 import { createChatStore } from '../store/store.js';
-import type { ChatStore } from '../store/store.js';
+import type { ChatStore, MessageView } from '../store/store.js';
 import { systemTimerHost } from '../time.js';
 import type { TimerHost } from '../time.js';
 import { createUuidV7 } from '../uuid.js';
@@ -25,8 +52,12 @@ import { createWsClient } from '../ws/client.js';
 import type { ClientDescriptor, WsClient, WsClientOptions } from '../ws/types.js';
 import type { WebSocketFactory } from '../ws/WebSocketLike.js';
 import { SyncEngine } from './engine.js';
+import type { LossAuditOptions, LossAuditResult } from './lossAudit.js';
 import { OneShotTimer } from './timer.js';
 import type { SyncTuning } from './engine.js';
+
+/** The package that fills the M3 members of the chat client (docs/m3-plan.md §4). */
+const ENGINE_OWNER = 'm3-client-engine';
 
 /** Options for {@link createChatClient}. */
 export interface ChatClientOptions {
@@ -58,29 +89,111 @@ export interface ChatClientOptions {
     WsClientOptions,
     'requestTimeoutMs' | 'pongTimeoutMs' | 'backoff' | 'retryOnAuthFailure'
   >;
+  /**
+   * M3: asks the server whether the session still exists (`AuthClient.checkSession`). When the
+   * realtime connection is refused or closed as unauthenticated, the client asks it to tell a
+   * revoked session from an expired one for {@link ChatClientEvents.sessionEnded}; without it
+   * the reason is `expired`.
+   */
+  checkSession?: () => Promise<SessionCheck>;
+}
+
+/** Events of a {@link ChatClient} (M3). */
+export interface ChatClientEvents extends Record<string, unknown[]> {
+  /**
+   * The server ended the session this client runs on (T13, K11 (d)): the client has stopped. The
+   * app handles its local data by the reason (`revoked`: delete at once) and leaves the shell.
+   */
+  sessionEnded: [reason: SessionEndReason];
+  /** An operation failed permanently ("İşlem kuyruğu (T14)" rule 5): tell the user. */
+  operationFailed: [failure: OperationFailure];
+}
+
+/** A new channel's fields (`TeamsApi.createChannel` without the idempotency key). */
+export interface NewChannel {
+  title: string;
+  visibility: ChannelVisibility;
+  topic?: string;
+}
+
+/** What a thread page read left in the store (the page moves no watermark). */
+export interface ThreadLoad {
+  /** More replies exist beyond the page in the direction read. */
+  hasMore: boolean;
+  /** `false`: the root is below the caller's visibility; show a placeholder in its place. */
+  rootVisible: boolean;
 }
 
 /**
  * The Yanki client: one WebSocket session, the chat HTTP API, the sync engine (the single write
  * path), the durable outbox and the subscribable store, wired together.
  */
-export interface ChatClient {
+export interface ChatClient extends EventSubscriber<ChatClientEvents> {
+  /**
+   * The realtime client. Its `state` and `stateChange` event are the connection state an app
+   * shows (`connecting`/`authenticating`/`reconnecting` = connecting, `open` = online).
+   */
   readonly ws: WsClient;
   readonly api: ChatApi;
   readonly engine: SyncEngine;
   readonly outbox: Outbox;
   readonly store: ChatStore;
+  /** M3 HTTP modules, on the same origin, fetch and credentials as {@link ChatClient.api}. */
+  readonly teamsApi: TeamsApi;
+  readonly directoryApi: DirectoryApi;
+  readonly searchApi: SearchApi;
+  readonly opsApi: OpsApi;
   /** Open the store, resume the outbox and connect. */
   start(): Promise<void>;
   /** Close the session (Bye) and stop every timer. The store keeps what was committed. */
   stop(): void;
+  /**
+   * M3: {@link ChatClient.stop}, then resolves once no storage write of this client is in flight,
+   * so the app may delete the database (`Storage.destroy`, sign-out and revoked session, T13).
+   */
+  shutdown(): Promise<void>;
+  /**
+   * The operation queue holds something not answered by the server (a send, edit, delete or
+   * reaction, pending or failed): signing out now would lose it (T13 warns).
+   */
+  hasPendingOperations(): boolean;
 
-  /** Queue a message; resolves with its `clientMsgId` once durable. */
-  send(conversationId: string, body: string, metadata?: string): Promise<string>;
+  /**
+   * Queue a message; resolves with its `clientMsgId` once durable. `extras` (M3: a reply's root,
+   * mentions) make it an M3 request, held in the queue while the connection's level is below 3.
+   *
+   * @throws {YankiSendError} when the server would reject it permanently.
+   */
+  send(
+    conversationId: string,
+    body: string,
+    metadata?: string,
+    extras?: SendExtras,
+  ): Promise<string>;
   retrySend(clientMsgId: string): Promise<void>;
   discardSend(clientMsgId: string): Promise<void>;
-  /** Delete an own message (K5). Rejects with the server's error. */
-  deleteMessage(conversationId: string, messageId: string): Promise<void>;
+  /**
+   * Delete a message (an own one, or as a moderator in a channel, K5). M2: sent at once and
+   * rejected with the server's error. M3: a queued operation ("İşlem kuyruğu (T14)"); a
+   * {@link MessageRef} names a send not acknowledged yet.
+   */
+  deleteMessage(conversationId: string, message: string | MessageRef): Promise<void>;
+  /**
+   * M3: queue an edit of an own message (the full new mention list; absent = empty). Resolves
+   * once durable; shown as a pending layer until its state arrives (rule 7).
+   *
+   * @throws {YankiSendError} when the server would reject it permanently.
+   */
+  editMessage(
+    conversationId: string,
+    message: MessageRef,
+    body: string,
+    mentions?: MessageMentions,
+  ): Promise<void>;
+  /** M3: queue an own reaction (idempotent on the server). Resolves once durable. */
+  addReaction(conversationId: string, message: MessageRef, emoji: string): Promise<void>;
+  /** M3: queue the removal of an own reaction. Resolves once durable. */
+  removeReaction(conversationId: string, message: MessageRef, emoji: string): Promise<void>;
   /** Move the read cursor; sent at most once a second per conversation. */
   markRead(conversationId: string, seq: bigint): void;
   /** Replace the connection's focus set (re-sent after every reconnect). */
@@ -96,6 +209,46 @@ export interface ChatClient {
   loadOlder(conversationId: string, limit?: number): Promise<boolean>;
   /** `/sync` now and fill every hole. */
   reconcile(): Promise<void>;
+
+  /**
+   * M3: the message views of a window (the {@link MessageQuery} rules over stored messages),
+   * with the pending layer, the thread summary and "my reaction" ("İstemci görünümünün sözlüğü").
+   * Sends not acknowledged yet are in `ConversationView.outbox` (or {@link ChatClient.messageView}).
+   */
+  messageViews(conversationId: string, query: MessageQuery): Promise<MessageView[]>;
+  /** M3: one message's view, by id or by the `clientMsgId` of a send; `undefined` when unknown. */
+  messageView(conversationId: string, message: MessageRef): Promise<MessageView | undefined>;
+  /** M3: the views of a root's replies held here, `seq` ascending ({@link MessageQuery} rules). */
+  threadViews(conversationId: string, rootId: string, query: MessageQuery): Promise<MessageView[]>;
+  /**
+   * M3: read a thread page and store what it carries by the rev rule; no watermark moves and the
+   * thread panel sends no `MarkRead` ("Thread (T1)").
+   */
+  loadThread(conversationId: string, rootId: string, query?: ThreadQuery): Promise<ThreadLoad>;
+
+  /** M3: read `GET /api/v1/teams` now (also done with every `/sync`, "İpuçları (M3)"). */
+  refreshTeams(): Promise<void>;
+  /** M3: `requestId` makes a retry return the same team; generated when absent. */
+  createTeam(name: string, description?: string, requestId?: string): Promise<CreatedTeam>;
+  /** M3: `requestId` makes a retry return the same channel; generated when absent. */
+  createChannel(
+    teamId: string,
+    channel: NewChannel,
+    requestId?: string,
+  ): Promise<CreatedConversation>;
+  /** M3: join an open channel; its sync row is applied before this resolves. */
+  joinChannel(channelId: string): Promise<SyncConversation>;
+  /** M3: the caller's `muted` / `notifyLevel`; the returned row is applied before this resolves. */
+  updateConversationSettings(
+    conversationId: string,
+    settings: ConversationSettings,
+  ): Promise<SyncConversation>;
+
+  /**
+   * M3: run the loss audit (T12) over the conversations changed since the last completed run,
+   * within the day's budget, and report mismatches and completion through the client error intake.
+   */
+  runLossAudit(options?: LossAuditOptions): Promise<LossAuditResult>;
 
   createDm(userId: string): Promise<CreatedConversation>;
   /** `requestId` makes a retry return the same group; generated when absent. */
@@ -165,6 +318,14 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     limits: () => limits,
   });
   const store = createChatStore({ engine, outbox, ws, timers });
+  const apiOptions: ApiOptions = {
+    baseUrl: options.baseUrl,
+    fetch: options.fetch,
+    getToken: options.getToken,
+    ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+  };
+  // M3: the client's events; m3-client-engine emits them.
+  const events = createEmitter<ChatClientEvents>();
 
   // Connection-scoped state the client re-establishes after every reconnect.
   let focusSet: string[] = [];
@@ -262,6 +423,17 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     engine,
     outbox,
     store,
+    teamsApi: createTeamsApi(apiOptions),
+    directoryApi: createDirectoryApi(apiOptions),
+    searchApi: createSearchApi(apiOptions),
+    opsApi: createOpsApi(apiOptions),
+
+    on: (event, listener) => events.on(event, listener),
+    once: (event, listener) => events.once(event, listener),
+    off: (event, listener) => {
+      events.off(event, listener);
+    },
+    listenerCount: (event) => events.listenerCount(event),
 
     async start() {
       const entries = await engine.open(options.userId);
@@ -278,20 +450,35 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
       reads.clear();
     },
 
-    send: (conversationId, body, metadata = '') =>
-      outbox.send(lower(conversationId), body, metadata),
+    shutdown: () => notImplementedAsync('ChatClient.shutdown', ENGINE_OWNER),
+
+    // The M2 queue is the outbox (pending and failed sends); m3-client-engine adds the operations.
+    hasPendingOperations: () => outbox.list().length > 0,
+
+    send(conversationId, body, metadata = '', extras) {
+      if (extras?.parentId !== undefined || extras?.mentions !== undefined) {
+        return notImplementedAsync('ChatClient.send (M3 extras)', ENGINE_OWNER);
+      }
+      return outbox.send(lower(conversationId), body, metadata);
+    },
     retrySend: (clientMsgId) => outbox.retry(clientMsgId),
     discardSend: (clientMsgId) => outbox.discard(clientMsgId),
 
-    async deleteMessage(conversationId, messageId) {
+    async deleteMessage(conversationId, message) {
+      if (typeof message !== 'string')
+        notImplemented('ChatClient.deleteMessage (M3)', ENGINE_OWNER);
       const cid = lower(conversationId);
-      const mid = lower(messageId);
+      const mid = lower(message);
       const ack = await ws.request({
         case: 'deleteMessage',
         value: create(DeleteMessageSchema, { conversationId: cid, messageId: mid }),
       });
       await engine.applyDeleteAck(cid, mid, ack.rev);
     },
+
+    editMessage: () => notImplementedAsync('ChatClient.editMessage', ENGINE_OWNER),
+    addReaction: () => notImplementedAsync('ChatClient.addReaction', ENGINE_OWNER),
+    removeReaction: () => notImplementedAsync('ChatClient.removeReaction', ENGINE_OWNER),
 
     markRead(conversationId, seq) {
       const cid = lower(conversationId);
@@ -336,6 +523,20 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     listMessages: (conversationId, query) => engine.listMessages(lower(conversationId), query),
     loadOlder: (conversationId, limit) => engine.loadOlder(lower(conversationId), limit),
     reconcile: () => engine.reconcile(),
+
+    messageViews: () => notImplementedAsync('ChatClient.messageViews', ENGINE_OWNER),
+    messageView: () => notImplementedAsync('ChatClient.messageView', ENGINE_OWNER),
+    threadViews: () => notImplementedAsync('ChatClient.threadViews', ENGINE_OWNER),
+    loadThread: () => notImplementedAsync('ChatClient.loadThread', ENGINE_OWNER),
+
+    refreshTeams: () => notImplementedAsync('ChatClient.refreshTeams', ENGINE_OWNER),
+    createTeam: () => notImplementedAsync('ChatClient.createTeam', ENGINE_OWNER),
+    createChannel: () => notImplementedAsync('ChatClient.createChannel', ENGINE_OWNER),
+    joinChannel: () => notImplementedAsync('ChatClient.joinChannel', ENGINE_OWNER),
+    updateConversationSettings: () =>
+      notImplementedAsync('ChatClient.updateConversationSettings', ENGINE_OWNER),
+
+    runLossAudit: () => notImplementedAsync('ChatClient.runLossAudit', ENGINE_OWNER),
 
     async createDm(userId) {
       const result = await api.createDm(lower(userId));

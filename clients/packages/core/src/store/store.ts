@@ -1,10 +1,18 @@
 import type { ServerFrame } from '@yanki/protocol/v1';
+import type { Team } from '../api/types.js';
+import type { OperationKind } from '../outbox/operations.js';
 import type { Outbox } from '../outbox/outbox.js';
 import type {
+  ChannelVisibility,
   ConversationRole,
   ConversationType,
+  MessageMentions,
+  NotifyLevel,
   OutboxEntry,
+  ReactionGroup,
   StoredConversation,
+  StoredMessage,
+  ThreadSummary,
 } from '../storage/Storage.js';
 import type { PresenceChange, SyncChange, SyncEngine } from '../sync/engine.js';
 import type { TimerHandle, TimerHost } from '../time.js';
@@ -29,6 +37,80 @@ export interface ConversationView {
   messagesVersion: number;
   /** Sends of this conversation not stored as messages yet (pending or failed), send order. */
   outbox: readonly OutboxEntry[];
+
+  // ---- M3 (docs/protocol.md "HTTP API (M3)", "Mention ve sayaçlar (T4)", "Thread (T1)")
+  teamId?: string;
+  visibility?: ChannelVisibility;
+  general?: boolean;
+  topic?: string;
+  archived?: boolean;
+  muted?: boolean;
+  notifyLevel?: NotifyLevel;
+  /**
+   * The effective role in a team channel: the stored role, or `owner` when the caller owns the
+   * team (P4). Absent outside team channels and before the teams are read.
+   */
+  effectiveRole?: ConversationRole;
+  /**
+   * The mention counter by the client's formula `B + |marked above Bs|` (T4). 0 below feature
+   * level 3, where no message carries mentions.
+   */
+  mentionCount: number;
+  /**
+   * The everyone indicator: `E > lastReadSeq`, unless the message at `E` is the caller's own.
+   * `false` below feature level 3.
+   */
+  everyoneMention: boolean;
+}
+
+/**
+ * The caller's "my reaction" state for one emoji ("Benim tepkim"): `unknown` when no source said
+ * anything yet; the app shows it as not reacted (pressing sends an idempotent `AddReaction`).
+ */
+export type MyReactionState = 'yes' | 'no' | 'unknown';
+
+/**
+ * A message as the UI shows it (docs/protocol.md "İstemci görünümünün sözlüğü"): the stored state
+ * (rev rule applied, no layer) plus what the client derives and the pending layer (rule 7).
+ */
+export interface MessageView {
+  conversationId: string;
+  clientMsgId: string;
+  /** Absent for a send whose `Ack` has not arrived (the message is the outbox entry). */
+  id?: string;
+  /** Absent for a send whose `Ack` has not arrived. */
+  seq?: bigint;
+  /** The stored state; absent for a send whose `Ack` has not arrived. */
+  stored?: StoredMessage;
+  /** The body with the pending layer applied (an edit in the queue or awaiting its state). */
+  displayBody: string;
+  /** The mention list with the pending layer applied. */
+  displayMentions?: MessageMentions;
+  /** The reaction summary with the pending layer applied (added or removed own reactions). */
+  displayReactions: readonly ReactionGroup[];
+  /** "My reaction" per emoji of `displayReactions` and of the layer. */
+  myReactions: ReadonlyMap<string, MyReactionState>;
+  /**
+   * A root's shown thread summary ("Thread (T1)" rule 3); absent without a base. When
+   * `threadStale`, it is the base alone (`b < H`): read the root or the thread page when shown.
+   */
+  thread?: ThreadSummary;
+  threadStale?: boolean;
+  /** Kinds of the operations on this message in the queue or awaiting their state, in order. */
+  pending: readonly OperationKind[];
+  /** The send or an operation on this message failed permanently. */
+  failed: boolean;
+}
+
+/**
+ * A team with the channels the caller is a member of (the sidebar's team tree): General first,
+ * then by folded title (`foldName`), ties by id. Channels the caller is not in are read with
+ * `TeamsApi.channels` when the channel browser opens (P5).
+ */
+export interface TeamView {
+  team: Team;
+  /** Conversation ids of {@link ConversationView}s with this `teamId`. */
+  channelIds: readonly string[];
 }
 
 /** One immutable snapshot of the client state. A new object after every change. */
@@ -41,6 +123,13 @@ export interface ChatState {
   typing: ReadonlyMap<string, readonly string[]>;
   /** `userId → online`, for the subscribed users. */
   presence: ReadonlyMap<string, boolean>;
+  /**
+   * `featureLevel` of the latest `Welcome` (0 before the first and from an M2 node). M3 views and
+   * actions are open only at `FEATURE_LEVEL_M3` or above (T8).
+   */
+  featureLevel: number;
+  /** The caller's teams (`GET /api/v1/teams`); empty below feature level 3. */
+  teams: readonly TeamView[];
 }
 
 /**
@@ -92,6 +181,8 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
     conversations: [],
     typing: new Map(),
     presence: new Map(),
+    featureLevel: 0,
+    teams: [],
   };
 
   function viewOf(c: StoredConversation): ConversationView {
@@ -104,6 +195,9 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
       membersStale: c.membersStale,
       messagesVersion: versions.get(c.id) ?? 0,
       outbox: outboxByConversation.get(c.id) ?? [],
+      // No message carries a mention below feature level 3; m3-client-engine derives both (T4).
+      mentionCount: 0,
+      everyoneMention: false,
     };
     if (c.type !== undefined) view.type = c.type;
     if (c.role !== undefined) view.role = c.role;
@@ -221,6 +315,10 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
     ws.on('frame', onFrame),
     ws.on('stateChange', (connection) => {
       publish({ connection });
+    }),
+    ws.on('welcome', (welcome) => {
+      if (welcome.featureLevel !== state.featureLevel)
+        publish({ featureLevel: welcome.featureLevel });
     }),
   ];
   onOutbox();

@@ -1,5 +1,9 @@
 /**
- * Local persistence contract, version 1 (docs/client-core.md "Depolama sözleşmesi v1").
+ * Local persistence contract, version 2 (docs/client-core.md "Depolama sözleşmesi v1";
+ * docs/protocol.md "Depolama sürümü v2", docs/m3-plan.md T14). Version 2 adds optional fields
+ * (absent means the protocol's default), the message-local records, thread reads and the
+ * operation queue; an adapter that opens a version-1 store upgrades it by the rule of
+ * {@link STORAGE_SCHEMA_VERSION}.
  *
  * The sync engine is the only writer. Every state change it makes reaches the store as ONE
  * {@link WriteBatch} through {@link Storage.write}, which an adapter applies atomically: either
@@ -29,11 +33,60 @@ export interface KvStore {
   keys(prefix?: string): Promise<string[]>;
 }
 
+/**
+ * The schema version this contract describes. Upgrade rule (docs/protocol.md "Depolama sürümü
+ * v2"), applied by the adapter inside {@link Storage.open} as ONE atomic store operation (an
+ * interrupted upgrade starts over at the next open): every stored message, every
+ * {@link StoredMessageLocal} and every hole record is deleted, and every conversation's `H`, `W`
+ * and `Wr` are reset as on a first load (`historyFrontier`, `seqWatermark`, `revWatermark` back
+ * to the initial values, `seqApplied`/`revApplied` empty); the conversation rows (the last
+ * `/sync` rows), the outbox, the operations and the {@link KvStore} stay. Every later version
+ * that adds a field to message state follows the same rule.
+ */
+export const STORAGE_SCHEMA_VERSION = 2;
+
 /** `dm`, `group` or `channel` (docs/protocol.md "HTTP API (M2)"). */
 export type ConversationType = 'dm' | 'group' | 'channel';
 
 /** The caller's role in a conversation. */
 export type ConversationRole = 'member' | 'admin' | 'owner';
+
+/** A channel's visibility (docs/protocol.md "Takımlar ve kanallar"). */
+export type ChannelVisibility = 'public' | 'private';
+
+/** A member's notification level; it never changes the counters. */
+export type NotifyLevel = 'all' | 'mentions' | 'none';
+
+/**
+ * `mentions{userIds, everyone}` of a message (docs/protocol.md "Mention ve sayaçlar (T4)"): the
+ * list as the sender wrote it, never filtered by the server. Ids are canonical (lowercase).
+ */
+export interface MessageMentions {
+  userIds: string[];
+  everyone: boolean;
+}
+
+/**
+ * One entry of a message's reaction summary (docs/protocol.md "Reaksiyon (T3)"). `userIds` is a
+ * subset in insertion order; the entry is complete exactly when `userIds.length === count`.
+ */
+export interface ReactionGroup {
+  emoji: string;
+  count: number;
+  userIds: string[];
+}
+
+/**
+ * A root's thread summary (docs/protocol.md "Thread (T1)"). Not part of the `rev` state: it merges
+ * by its own rule (the higher `lastReplySeq` wins). `{}` on the wire is
+ * `{replyCount: 0, lastReplySeq: 0n}`.
+ */
+export interface ThreadSummary {
+  replyCount: number;
+  lastReplySeq: bigint;
+  /** Server time of the reply at `lastReplySeq`, when known. */
+  lastReplyAt?: number;
+}
 
 /** An inclusive range `from ≤ value ≤ to` of `seq` or `rev` values. */
 export interface ValueSpan {
@@ -93,6 +146,42 @@ export interface StoredConversation {
   lastReceivedAt?: number;
   /** A membership hint arrived whose `membersRev` is newer than the member list last read. */
   membersStale: boolean;
+
+  // ---- v2: the M3 fields of the `/sync` row (docs/protocol.md "HTTP API (M3)"); absent = default.
+  /** The channel's team; absent when not a team channel. */
+  teamId?: string;
+  /** Team channels only. */
+  visibility?: ChannelVisibility;
+  /** `true`: the team's General channel (no stored title; the app shows its catalog name). */
+  general?: boolean;
+  topic?: string;
+  /** `true`: archived; no writes are accepted. */
+  archived?: boolean;
+  /** The server's `mentionCount` of the last `/sync` row; absent = 0. */
+  mentionCount?: number;
+  /** The server's `lastEveryoneSeq` of the last `/sync` row; absent = none. */
+  lastEveryoneSeq?: bigint;
+  muted?: boolean;
+  /** Absent = `all`. */
+  notifyLevel?: NotifyLevel;
+
+  // ---- v2: the client's counter state (docs/protocol.md "Mention ve sayaçlar (T4)").
+  /**
+   * The mention base `(B, Bs)`: from the `/sync` row `(mentionCount, lastSeq)` or a reset point
+   * `(0, r)`, whichever has the larger second component (equal: `/sync`). Absent = `(0, 0)`.
+   */
+  mentionBase?: { count: number; seq: bigint };
+  /**
+   * `seq` of every message marked "mentions me" (first applied at `rev = 0`, lists this user, sent
+   * by someone else) above the base's `seq`, ascending. The shown count is
+   * `B + |{s ∈ mentionSeqs : s > Bs}|`; entries at or below `Bs` may be pruned.
+   */
+  mentionSeqs?: bigint[];
+  /**
+   * The client's part of the everyone indicator `E`: the highest `seq` first applied at `rev = 0`
+   * with `everyone: true` and not sent by this user. `E = max(lastEveryoneSeq, everyoneSeq)`.
+   */
+  everyoneSeq?: bigint;
 }
 
 /** A message in its current state (the stored form of `yanki.v1.ChatMessage`). */
@@ -113,6 +202,46 @@ export interface StoredMessage {
   createdAt: number;
   /** Set once the message is deleted (K5). */
   deletedAt?: number;
+
+  // ---- v2: the M3 fields (docs/protocol.md "Mesaj nesnesinin M3 alanları"); absent = default.
+  /** The thread root's id when this message is a reply. Never changes. */
+  parentId?: string;
+  /** `yanki.v1.MessageKind` value; absent (or 0) = a text message. An unknown value is kept. */
+  kind?: number;
+  /** Time of the last edit ("edited", K5). */
+  editedAt?: number;
+  mentions?: MessageMentions;
+  /** The reaction summary; absent or empty = no reactions. */
+  reactions?: ReactionGroup[];
+  /** `true`: deleted by someone other than the sender (K5). */
+  deletedByModerator?: boolean;
+}
+
+/**
+ * "My reaction" for one emoji (docs/protocol.md "Benim tepkim"): whether the caller has reacted
+ * with it, and the `rev` the fact holds at. The fact with the highest `rev` wins per emoji.
+ */
+export interface MyReactionFact {
+  emoji: string;
+  reacted: boolean;
+  rev: bigint;
+}
+
+/**
+ * What this device knows about one message beyond its stored state, kept whether or not the
+ * message itself is held (a hint or a page may name a message the store does not hold). Deleted
+ * with its conversation and by the v2 upgrade.
+ */
+export interface StoredMessageLocal {
+  /** The message id. */
+  id: string;
+  conversationId: string;
+  /** Thread base `S` of a root ("Thread (T1)" rule 1); absent = no base. */
+  threadBase?: ThreadSummary;
+  /** "My reaction" facts, one per emoji; absent or empty = unknown for every emoji. */
+  myReactions?: MyReactionFact[];
+  /** The highest `rev` this device has seen for the message from any source. */
+  seenRev?: bigint;
 }
 
 /** Delivery state of an outbox entry. */
@@ -137,16 +266,70 @@ export interface OutboxEntry {
   state: OutboxState;
   /** `yanki.v1.ErrorCode` name of the permanent error, when `failed`. */
   error?: string;
+
+  // ---- v2 (docs/protocol.md "İşlem kuyruğu (T14)")
+  /** The thread root when the send is a reply (an M3 request). */
+  parentId?: string;
+  /** The mention list; a non-empty one makes the send an M3 request. */
+  mentions?: MessageMentions;
+  /**
+   * `true` once the frame was written to a socket (rule 3): an edit or delete made before that
+   * rewrites or removes this entry; after it, a separate operation is queued.
+   */
+  transmitted?: boolean;
+}
+
+/** An operation of the queue other than a send (docs/protocol.md "İşlem kuyruğu (T14)"). */
+export type StoredOperationKind = 'edit' | 'delete' | 'addReaction' | 'removeReaction';
+
+/**
+ * `pending`: queued, not answered yet. `acked`: an edit or reaction answered with `Ack{rev}` whose
+ * state has not arrived; it is the pending layer (rule 7) until the stored `rev` reaches `ackRev`.
+ * `failed`: a permanent error; the layer is gone and the user is told (rule 5).
+ */
+export type StoredOperationState = 'pending' | 'acked' | 'failed';
+
+/**
+ * An edit, delete or reaction in the operation queue. Survives restarts like an outbox entry.
+ * Exactly one of `messageId` and `clientMsgId` is set: an operation on a send not acknowledged
+ * yet names it by its `clientMsgId` until the send's `Ack` gives the id (rule 3).
+ */
+export interface StoredOperation {
+  /** Local id (UUIDv7), generated once. */
+  opId: string;
+  kind: StoredOperationKind;
+  conversationId: string;
+  messageId?: string;
+  clientMsgId?: string;
+  /** `edit`: the new body. */
+  body?: string;
+  /** `edit`: the full new mention list (absent = the list becomes empty). */
+  mentions?: MessageMentions;
+  /** `addReaction`, `removeReaction`. */
+  emoji?: string;
+  /** Local time the user made the change. */
+  createdAt: number;
+  /** Queue order; drawn from the same increasing sequence as {@link OutboxEntry.order}. */
+  order: number;
+  state: StoredOperationState;
+  /** `acked`: the `rev` of the operation's `Ack`. */
+  ackRev?: bigint;
+  /** `failed`: the `yanki.v1.ErrorCode` name. */
+  error?: string;
 }
 
 /**
  * One atomic write. Operations are applied in this order: `deleteConversations`,
- * `putConversations`, `putMessages`, `deleteOutbox`, `putOutbox`. A batch that would violate a
- * constraint (two messages with the same `(conversationId, seq)` but different ids) is rejected
- * as a whole and changes nothing.
+ * `putConversations`, `putMessages`, `deleteMessageLocals`, `putMessageLocals`, `deleteOutbox`,
+ * `putOutbox`, `deleteOperations`, `putOperations`. A batch that would violate a constraint (two
+ * messages with the same `(conversationId, seq)` but different ids) is rejected as a whole and
+ * changes nothing.
  */
 export interface WriteBatch {
-  /** Removes the conversations and every message of theirs. Unknown ids are ignored. */
+  /**
+   * Removes the conversations, every message of theirs and every {@link StoredMessageLocal} of
+   * theirs. Outbox entries and operations stay. Unknown ids are ignored.
+   */
   deleteConversations?: readonly string[];
   /** Inserts or replaces by `id`. */
   putConversations?: readonly StoredConversation[];
@@ -156,6 +339,14 @@ export interface WriteBatch {
   deleteOutbox?: readonly string[];
   /** Inserts or replaces by `clientMsgId`. */
   putOutbox?: readonly OutboxEntry[];
+  /** v2. Removes by message id. Unknown ids are ignored. */
+  deleteMessageLocals?: readonly string[];
+  /** v2. Inserts or replaces by message id. */
+  putMessageLocals?: readonly StoredMessageLocal[];
+  /** v2. Removes by `opId`. Unknown ids are ignored. */
+  deleteOperations?: readonly string[];
+  /** v2. Inserts or replaces by `opId`. */
+  putOperations?: readonly StoredOperation[];
 }
 
 /**
@@ -209,10 +400,17 @@ export interface Storage {
   open(): Promise<void>;
   close(): Promise<void>;
   /**
-   * Drop every conversation, message and outbox entry, atomically (another user signed in).
-   * The {@link KvStore} area is left alone: the signed-in session and the device id live there.
+   * Drop every conversation, message, message-local record, outbox entry and operation,
+   * atomically (another user signed in). The {@link KvStore} area is left alone: the signed-in
+   * session and the device id live there.
    */
   clear(): Promise<void>;
+  /**
+   * v2. Close the store and delete the underlying database with everything in it, the
+   * {@link KvStore} area included (sign-out, a revoked session: docs/m3-plan.md T13, P18 b).
+   * Resolves once the data is gone; a later {@link Storage.open} creates an empty store.
+   */
+  destroy(): Promise<void>;
 
   /** Apply one batch atomically. */
   write(batch: WriteBatch): Promise<void>;
@@ -225,4 +423,14 @@ export interface Storage {
   listMessages(conversationId: string, query: MessageQuery): Promise<StoredMessage[]>;
   /** Every outbox entry, `order` ascending. */
   listOutbox(): Promise<OutboxEntry[]>;
+
+  /**
+   * v2. The replies of a thread root held here (`parentId === rootId`), with the
+   * {@link MessageQuery} window rules applied to those replies only; `seq` ascending.
+   */
+  listThread(conversationId: string, rootId: string, query: MessageQuery): Promise<StoredMessage[]>;
+  /** v2. The records with these message ids, in the same order; `undefined` where none is stored. */
+  getMessageLocals(ids: readonly string[]): Promise<(StoredMessageLocal | undefined)[]>;
+  /** v2. Every operation, `order` ascending. */
+  listOperations(): Promise<StoredOperation[]>;
 }
