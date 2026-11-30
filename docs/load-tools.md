@@ -312,6 +312,12 @@ isteği imleçsiz son sayfa ya da (`--http-before-share`) rastgele `beforeSeq`'l
 geçmiş isteğini daha önce dokunulmamış bir konuşmaya yollar (soğuk önbellek, §6; SQL tarafındaki adım koşudan önce elle,
 `deploy/lab/Clear-YankiSqlCache.ps1`). `/sync` ayrıca üyelik sayısı en yüksek onda birlik istemci dilimi için raporlanır.
 
+**Yavaş ack'ler** (m2-stab3, Bulgu 3). Dağılım kaç gönderimin yavaş olduğunu söyler, ne zaman olduğunu söylemez. Rapor her akış
+için 100 ms ve üstü süren her ack'i amaçlanan anıyla (UTC, ms) ve süresiyle yazar: `streams.<akış>.slowAcks` = `limitMs`, `count`,
+`kept` (en çok 20.000) ve `entries` (`[amaçlanan an, ms]`, zamana göre sıralı). Isınma dahildir (pencere raporun zaman alanlarından
+okunur); karar bunu okumaz. Düğümün aynı eşikteki karşılığı olay 1092'dir (`docs/realtime.md`): ikisi ve SQL'in izi tek zaman
+çizgisine konabilir.
+
 **Rapor ve karar.** `--report` JSON'u: yapılandırma (adres ve belirteç yok), üreteç (zamanlayıcı gecikmesi, işlemci), bağlantılar
 (saniyede bir örneklenen kararlı durum en küçüğü, hatalar), portlar, akışlar (hedef ve ulaşılan hız, ack ve teslim dağılımları),
 yollara göre teslim, `ResyncRequired`, hata kodları, HTTP ve yeniden bağlanma bölümleri, `checks` ve `invalidReasons`. Geçersizlik:

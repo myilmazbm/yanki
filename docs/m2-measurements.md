@@ -1135,6 +1135,110 @@ rampadaki 503'lerle başarısız, denetimi 14.933 / 15.030 istemci) ve madde 3'�
 - **4,00 sn'lik dalga.** Tek örnek değildir: 2 çekirdekli n2'nin aldığı üç dalga 4,09–4,41 sn, öteki altısı 2,34–3,56 sn; fark
   oynatmadadır.
 
+### Bulgu 3: gönderim duraksaması (2026-11-30, üçüncü adım)
+
+**Gözlenen.** Madde 3'ün ikinci kümesinde gönderim yolu ara sıra 0,3–0,7 sn bekledi (load-1: düğümün gönderim isteği en çok 696 ms,
+ack en çok 676 / 701 ms, 14 boşluk doldurma; load-3: en çok 496 ms), sohbet gönderimleri de sıcak kanal da; düğüm durmadı. Kayıtlar
+ack ve teslimi yalnız dağılım olarak tuttuğu için yavaş bir gönderim zamana yerleştirilemiyordu.
+
+**Ölçü aleti (kalır).** Düğüm her gönderimde bağlantı ve parti süresini ayrı ölçer (`yanki.data.connection_wait`,
+`yanki.data.statement_duration`, `operation = append`); 100 ms'yi bulan gönderim olay **1092** ile loglanır: başlangıcı (UTC), iki
+aşama ve partinin kendi SQL oturumunun beklemeleri (`sys.dm_exec_session_wait_stats`), saniyede en çok bir satır, aradakilerin sayısı
+ve en yavaşının başlangıcıyla (`docs/realtime.md`). Üreteç raporu her akışta 100 ms ve üstü her ack'i amaçlanan anıyla yazar
+(`streams.<akış>.slowAcks`, `docs/load-tools.md`). Sıcak yolun bedeli: gönderim başına iki zaman damgası ve iki histogram kaydı
+(dinleyici yoksa kayıt yok); bekleme okuması aynı bağlantıda bir gidiş-dönüştür, yalnız zaten yavaş olan ve loglanan gönderimde
+(saniyede en çok bir) yapılır. Aşağıdaki sonra koşusunda gönderim isteği p99'u 1,83 ms'dir; ölçü aletinin payı bundan ayrı ölçülmedi.
+
+**Koşullar (tanı koşuları).** Kümenin kendi örneği (SQL Server 2025 Express LocalDB 17.0.4025.3), madde 3'ün koşulları: tek düğüm
+(Release, `api`, mesh kapalı, `ws`, ölçü aleti dökümü açık), maskeler üreteç fiziksel 0–5 / SQL 6–7 / düğüm 8–15, 15.000 bağlantı,
+`load-1k-0`'a 200 msg/s (50 gönderen) ve sohbet 500 msg/s, ısınma 2 dk; veritabanı madde 3'ün parametreleriyle yeniden tohumlandı
+(50M mesaj, 15.050 kullanıcı, 12 dk), her koşu ~0,9M gönderim ekler. Dört koşu: **d1** (kararlı 20 dk, SQL izi ve engelleme
+örnekleyicisi açık, kışkırtma yok), **p1** (kararlı 8 dk, iz açık, sekiz kışkırtma), **b1** ve **a1** (önce ve sonra: kararlı 20 dk,
+iz yok, aynı sekiz kışkırtma). İz: Genişletilmiş Olaylar (40 ms ve üstü beklemeler kaynaklarıyla, 40 ms ve üstü kilit ve mandal
+beklemeleri sayfa numarasıyla, 100 ms ve üstü ifadeler, istatistik, yeniden derleme, dosya büyümesi, denetim noktası); engelleme
+örnekleyicisi 50 ms'de bir 30 ms ve üstü bekleyen görevleri, bekledikleri kaynağı, engelleyeni ve onun ifadesini okudu. Kışkırtma
+kümenin örneğinde ayrı bir oturumdan, sabit anlarda: `CHECKPOINT` (1,2–1,6 sn sürdü), `UPDATE STATISTICS dbo.messages` (varsayılan
+örnekleme, zaman uyumsuz işin yaptığının aynısı, sonra planlar geçersizleşir; 1,3–1,7 sn), p1'de ayrıca log dosyasının 64 MB
+büyütülmesi (otomatik büyüme adımı). Her koşudan önce 30 sn'lik toplam işlemci ortalama %3,8–5,1, en çok %7,6–11,8 (bizden süreç
+yok; en çok işlemci alan masaüstü yardımcı süreçleri); laboratuvar VM'leri açık (7 işçi süreci), boş bellek ~31–32 GB.
+
+**Neden: gönderim partisinin her çalışmada tempdb'de oluşturduğu tablo değişkeni (gösterildi).** Parti `DECLARE @alloc TABLE (…)`
+ile başlıyor ve konuşma satırını `UPDATE … OUTPUT inserted.last_seq, inserted.members_rev INTO @alloc` ile güncelliyordu. Tablo
+değişkeni bir tempdb nesnesidir: parametreli bir partide (`sp_executesql`) her çalışmada tempdb'nin sistem tablolarına yazılarak
+oluşturulur ve silinir, ilk satırı yazılınca ona bir sayfa ayrılır; burada saniyede ~700 kez, ve `OUTPUT … INTO` konuşma satırının
+kilidi alındıktan sonra, transaction'ın içinde. Olağan anda bunların her biri mikrosaniyelerdir. SQL bir an yavaşlayınca (bir
+denetim noktasının yazma patlaması, bir istatistik güncellemesi ve ardından gelen yeniden derlemeler) aynı anda uçan parti sayısı
+artar, hepsi tempdb'nin aynı meta veri sayfalarının mandalında sıraya girer; sıcak kanalın satır kilidini tutan gönderim de onların
+arasındadır, kanalın öteki gönderenleri bu kilidin arkasında bekler. Böylece birkaç milisaniyelik bir yavaşlama 0,2–0,5 sn'lik bir
+duraksamaya büyür, sohbet gönderimleri de mandal sırasında etkilenir. Kanıt, standardın üç adımıyla:
+
+- *Zamana yerleştirildi ve adlandırıldı* (d1, kışkırtma yok). 11:03:57,716–58,871'de 474 ack 100 ms'yi aştı (178 fan-out, 296
+  sohbet; en çok 484,5 ms). Aynı aralıkta engelleme örnekleyicisi sıcak kanalın konuşma satırında (`keylock`, aynı satır) bir örnekte 46'ya varan
+  `LCK_M_X` bekleyeni (30 ms ve üstü) gösterdi; sıranın başındaki oturum her örnekte `UPDATE dbo.conversations` ifadesinde, çalışıyor ve
+  `PAGELATCH_EX` bekliyordu, baş her ~50 ms'de değişiyordu (her kilit sahibi ~40–60 ms tuttu). İz, 11:03:58,56–58,72'de 48 `PAGELATCH_EX`
+  beklemesini (en uzunu 184 ms) aynı sayfada gösterdi: tempdb `2:1:189`, `sys.dm_db_page_info`'ya göre tempdb'nin `sysallocunits`
+  sistem tablosu; bekleyenler partinin başındaydı (tablo değişkeninin oluşturulması) ya da `UPDATE … OUTPUT INTO @alloc`'taydı.
+  Düğümün iki 1092 satırı aynı şeyi söyler: parti 130 ve 409 ms; oturumun beklemeleri `PAGELATCH_EX` 85 ms (10 bekleme) ve 149 ms
+  (15), `LCK_M_X` 37 ve 223 ms. Isınmadaki daha büyük duraksama (10:56:24,9–25,5; 302 ack, en çok 716 ms) bir istatistik
+  güncellemesiyle aynı anda başladı ve partinin başındaki oturumların tek bir `ACCESS_METHODS_HOBT_VIRTUAL_ROOT` mandalında ~0,5 sn
+  beklemesiydi (76 bekleme ≥ 40 ms, en uzunu 495 ms); o mandalın hangi B-ağacına ait olduğu izde yoktur (gösterilmedi). d1'in kararlı
+  durumunda zaman uyumsuz istatistik güncellemesi olmadı; 11:03:57,61'de bir denetim noktası ve 12 ms'lik bir log büyümesi vardı.
+- *Kışkırtıldı.* b1'de (önce, iz yok) sekiz kışkırtmanın altısından hemen sonra bir yavaş ack kümesi başladı: dört `CHECKPOINT`'in
+  üçü (391, 437, 410 ack; en çok 325, 307, 329 ms; küme kışkırtmanın başlangıcından 0,1–0,4 sn sonra), dört istatistik
+  güncellemesinin üçü (40, 176, 46 ack; en çok 164, 220, 184 ms; güncellemenin bitişine doğru). Kışkırtmasız kümeler küçüktür (9, 3
+  ve 4 ack; en çok 144 ms). p1'de (iz açık) iki `CHECKPOINT`'ten biri (768 ack, en çok 424 ms), üç istatistik güncellemesinden ikisi
+  (29 ve 489 ack, en çok 177 ve 227 ms) küme verdi; üç log büyütmesi vermedi. Kümelerin izdeki imzası d1'inkidir: sıcak satırda
+  `LCK_M_X` kuyruğu, başı `UPDATE dbo.conversations`'ta `PAGELATCH_EX`; partinin başında tempdb sayfaları (`2:1:116`, `2:1:97`) ve
+  `HOBT_VIRTUAL_ROOT` mandalı. Tek bir dosyadan (b1'in olay 1092'si ve raporu, iz yok) okunan örnek: 11:45:56,990 `CHECKPOINT`;
+  11:45:57,095–58,261 437 yavaş ack (en çok 307 ms); 1092 11:45:57,148'de başlayan 109 ms'lik parti, `PAGELATCH_EX` 99 ms (11 bekleme),
+  11:45:58,168'de 103 ms, `LCK_M_X` 52 ms; aradaki en yavaşı 268 ms, 11:45:57,658'de başlamış.
+- *Kaldırıldı.* Aynı kışkırtmalar (sekizi de çalıştı, süreleri öncekiyle aynı) düzeltmeden sonra a1'de **hiçbir** yavaş ack üretmedi:
+  100 ms'yi aşan ack 0 (ısınma dahil), olay 1092 satırı 0, boşluk doldurma 0. SQL'in bekleme sayaçlarında koşu boyunca
+  `PAGELATCH_EX` 1.361.403 beklemeden (310 sn) 4.624'e (1,5 sn), `PAGELATCH_SH` 990.503'ten (99,6 sn) 261'e indi: önce gönderim başına
+  ~1,5 sayfa mandalı beklemesi vardı, tablo değişkeniyle birlikte gitti.
+
+**Düzeltme.** Konuşma satırının güncellenmesi yeni `seq` ve `members_rev`'i aynı ifadede değişkenlere yazar (`SET @seq = last_seq =
+last_seq + 1, @members_rev = members_rev`; tek satır, birincil anahtarla); tablo değişkeni ve `OUTPUT … INTO` kalktı
+(`SqlChatMessageWriter`, `docs/data-model.md` "Gönderim partisi"). Partinin sırası, kilidi, transaction'ı ve sonuçları aynıdır:
+`seq` yine konuşma satırının kilidi altında `last_seq + 1`'dir, üye olmayanda geri alınır (seq harcanmaz), tekrar gönderim özgün
+`id` ve `seq`'i alır; bunları koruyan testler değişmeden geçer. Varsayılan, şema, protokol ya da ayar değişmedi. Yeni bir birim testi
+partide tablo değişkeni, geçici tablo ve `OUTPUT … INTO` olmadığını sabitler (işlevsel testler bunu göremez).
+
+**Önce ve sonra** (madde 3'ün koşulları, yukarıda; ikisi de aynı sekiz kışkırtmayla; süreler ms; işlemci 5 sn'lik örneklerin
+ortalaması / p95'i, bir mantıksal işlemcinin yüzdesi; SQL beklemeleri koşudan önceki ve sonraki okuma arasındaki fark):
+
+| Koşu | Ack p99 fan-out / sohbet | Ack p99,9 / en çok (fan-out) | 100 ms ve üstü ack | Canlı teslim p99 / p99,9 / en çok | En yavaş alıcı p99 | Canlı dışı ilk geliş | Düğüm gönderim isteği p99 / en çok | Parti p99 / en çok | Boşluk doldurma | Kışkırtmadan sonra küme | `PAGELATCH_EX` beklemesi | `LCK_M_X` beklemesi | Düğüm işlemci | SQL işlemci | Karar |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| b1 (önce) | 29,61 / 27,52 | 159,1 / 328,8 | 1.516 | 31,15 / 164,0 / 329,5 | 33,98 | 18.981 (%0,0079) | 13,45 / 328,1 | 12,34 / 327,1 | 7 | 6 / 8 | 1.361.403 (310,1 sn) | 2.674 (32,5 sn) | %537 / %580 | %63 / %70 | geçti |
+| a1 (sonra) | 4,04 / 5,73 | 53,5 / 81,4 | 0 | 6,04 / 55,7 / 90,0 | 8,94 | 0 | 1,83 / 96,5 | 1,83 / 96,5 | 0 | 0 / 8 | 4.624 (1,5 sn) | 2.192 (6,4 sn) | %497 / %538 | %28 / %37 | geçti |
+
+İki koşuda da 15.000 bağlantı, 200,00 / 500,00 msg/s, 0 hata, 0 zaman aşımı, 0 `RATE_LIMITED`, 0 `ResyncRequired`, 0 kuyruk taşması;
+üreteç gecikmesi p99 1,14 / 0,98 ms, işlemcisi %30,3 / %29,5. `WRITELOG` iki koşuda aynıdır (~924 bin bekleme, 58 / 54 sn). Bağlantı
+beklemesi en çok 85 / 77 ms. Düğümde en uzun GC duraklaması 86 / 87 ms, ayrı iş parçacığı hiç geç kalmadı. b1 sınırların altında
+kaldı (ack p99 29,6 ms, sınır 30); kayıttaki load-1 aynı mekanizmayla 35,9 ms'ye çıkmıştı.
+
+**Eşik.** Duraksama sayılan: düğümde 150 ms ve üstü bir gönderim isteği, ya da bir saniye içinde 100 ms ve üstü on ack. Gerekçe:
+düğümün 16 yığınlı sunucu GC'si ~30 sn'de bir 73–102 ms'lik bloklayan duraklama yapar ve o an uçan her gönderimi sırasını
+bozmadan bu kadar geciktirir (a1'deki en büyük gönderim isteği 96,5 ms ve ack 84 ms budur); 150 ms onun üstünde, b1'in en küçük
+kışkırtılmış kümesinin en büyüğünün (164 ms) altındadır. Ack ve teslim p99'u bu eşikten bağımsız olarak yukarıdadır.
+
+**Ortam mı, ürün mü.** Neden üründedir (partinin kendisi); kışkırtıcılar her SQL Server'da olur (denetim noktası, istatistik
+güncellemesi). tempdb meta verisinin mandal sırası her baskıda vardır; üretimde tempdb'nin birden çok veri dosyası ayırma sayfalarının
+(PFS, GAM, SGAM) sırasını azaltır, `sysallocunits` gibi sistem tablosu sayfalarınınkini azaltmaz; SQL Server 2019+'un bellek için
+iyileştirilmiş tempdb meta verisi varsayılan olarak kapalıdır. Tam bir SQL Server'da ölçülmedi. LocalDB'nin 4 çekirdeği ve aynı
+NVMe'yi paylaşan denetim noktası tetiği büyütmüş olabilir (gösterilmedi). Düzeltme ürünü tempdb'den bağımsız kıldığı için işletmeciye
+bir ayar, bir `doctor` denetimi ya da önkoşul gerekmez.
+
+**Kayıttaki koşular için** (izsiz): load-1 ve load-3'ün duraksamaları zaman uyumsuz istatistik güncellemesiyle aynı koşulardadır
+ve ikinci kümenin SQL sayaçları (load-2/3'te koşu başına 1,3–1,4 milyon `PAGELATCH_EX`, `LATCH_SH`/`LATCH_EX` en uzun 165–180 ms)
+bu mekanizmayla tutarlıdır; o koşuların her duraksaması için **gösterilmedi**. Bulgu 1'in açık kalanı (1) (after-1'de zaman uyumsuz
+istatistik işiyle örtüşen 0,25–0,39 sn'lik gönderimler) de aynı imzadır, o da gösterilmedi.
+
+**Açık kalan.** (1) Isınmadaki `HOBT_VIRTUAL_ROOT` mandalının sahibi bulunmadı; a1'in ısınmasında 100 ms'yi aşan ack yoktur.
+(2) Silme partisi (`DeleteAsync`) ve üye ekleme (`SqlConversationWriter`) hâlâ tablo değişkeni kullanır; ikisi de seyrek yollardır,
+değiştirilmedi. (3) GC duraklamaları (73–102 ms) M7'ye taşınmış gözlemdir; a1'deki en büyük ack'ler (81–84 ms) onlardır. (4) Önce/sonra
+çifti birer koşudur; dördüncü adımın kümeleri sayıyı kışkırtmasız verir.
+
 ### Bulgu 4: rampada `/sync` 503 (2026-11-30, üçüncü adım)
 
 **Gözlenen.** Madde 4'ün ikinci kümesinin chaos-3'ünde rampada (15.000 istemci, 500 bağlantı/sn, üç taze düğüm) 97 ilk `/sync`
