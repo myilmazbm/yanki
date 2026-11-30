@@ -16,6 +16,24 @@ export interface FlowSeedMember {
   user: string;
   visibleFromSeq?: number;
   role?: 'member' | 'admin' | 'owner';
+  /** M3. */
+  muted?: boolean;
+  /** M3. */
+  notifyLevel?: 'all' | 'mentions' | 'none';
+}
+
+/** One batch of seeded messages (docs/protocol.md "M3 ekleri", Tohum). */
+export interface FlowSeedMessageBatch {
+  sender: string;
+  count: number;
+  /** M3: the seq of an earlier seeded root; the batch's messages are its replies. */
+  parent?: number;
+  /** M3: user names listed in `mentions.userIds`. */
+  mentions?: string[];
+  /** M3: `mentions.everyone`. */
+  everyone?: boolean;
+  /** M3: `createdAt` this many seconds before seeding. */
+  ageSeconds?: number;
 }
 
 export interface FlowSeedConversation {
@@ -25,15 +43,45 @@ export interface FlowSeedConversation {
   title?: string;
   members: FlowSeedMember[];
   /** Appended in order; body `seed <seq>`. */
-  messages: { sender: string; count: number }[];
+  messages: FlowSeedMessageBatch[];
   /** Seqs deleted after the messages, in this order; each takes the next rev. */
   deleted: number[];
   /** Read cursors, applied with MarkRead semantics. */
   lastRead: Record<string, number>;
+  /** M3: the channel's team (seed team name). */
+  team?: string;
+  /** M3: the team's General channel. */
+  general?: boolean;
+  /** M3: channel visibility; `public` when absent on a channel. */
+  visibility?: 'public' | 'private';
+  topic?: string;
+  /** M3: archived after every other seed step. */
+  archived?: boolean;
+  /** M3: added after the messages, in order; each takes the next rev. */
+  reactions: { seq: number; user: string; emoji: string }[];
+  /** M3: applied after the reactions, in order, as the sender's edit; each takes the next rev. */
+  edits: { seq: number; body: string }[];
+}
+
+/** M3: a seeded user's directory entry. */
+export interface FlowSeedUserInfo {
+  displayName: string;
+  upn: string;
+  active: boolean;
+}
+
+/** M3: a seeded team. */
+export interface FlowSeedTeam {
+  name: string;
+  members: { user: string; role: 'member' | 'owner' }[];
 }
 
 export interface FlowSeed {
   users: string[];
+  /** M3: directory entries of every user (defaults when the seed names a plain string). */
+  userInfo: Record<string, FlowSeedUserInfo>;
+  /** M3. */
+  teams: FlowSeedTeam[];
   conversations: FlowSeedConversation[];
 }
 
@@ -57,8 +105,18 @@ export interface FlowHttpResponse {
   headers?: Record<string, string>;
 }
 
+/** M3: `client-expect.view` (docs/protocol.md "M3 ekleri", İstemci görünümünün sözlüğü). */
+export interface FlowClientView {
+  conversation: string;
+  seq?: number;
+  clientMsgId?: string;
+  expect: Record<string, unknown>;
+}
+
 export type FlowStep =
-  | { dir: 'c2s'; actor: string; json: Record<string, unknown> }
+  | { dir: 'c2s'; actor: string; json: Record<string, unknown>; queued?: boolean }
+  | { dir: 'client-action'; actor: string; json: Record<string, unknown> }
+  | { dir: 'client-expect'; actor: string; quiet?: boolean; view?: FlowClientView }
   | {
       dir: 's2c';
       actor: string;
@@ -73,9 +131,16 @@ export type FlowStep =
   | { dir: 'server-action'; action: FlowServerAction; actor?: string };
 
 export type FlowServerAction =
-  'drain' | 'revoke-session' | 'pause-replay' | 'pause-replay-after-bound' | 'resume-replay';
+  | 'drain'
+  | 'revoke-session'
+  | 'pause-replay'
+  | 'pause-replay-after-bound'
+  | 'resume-replay'
+  | 'unavailable-next'
+  | 'lose-next-live'
+  | 'index-sync';
 
-/** Fixture knobs a runner maps onto its own options (docs/protocol.md, "Kök"). */
+/** Fixture knobs a runner maps onto its own options (docs/protocol.md, "Kök", "M3 ekleri"). */
 export const FLOW_LIMIT_KEYS = [
   'userSendBurst',
   'userSendPerSecond',
@@ -84,6 +149,14 @@ export const FLOW_LIMIT_KEYS = [
   'maxFocus',
   'maxPresenceSubscriptions',
   'maxGroupMembers',
+  'maxMentionsPerMessage',
+  'maxReactionsPerMessage',
+  'editWindowSeconds',
+  'everyoneMaxMembers',
+  'userReactionBurst',
+  'userReactionPerSecond',
+  'userCreateBurst',
+  'userCreatePerMinute',
 ] as const;
 export type FlowLimitKey = (typeof FLOW_LIMIT_KEYS)[number];
 
@@ -100,6 +173,10 @@ export interface FlowFixture {
   limits: Partial<Record<FlowLimitKey, number>>;
   /** The actor a client runner may replay; absent means "server-side only". */
   clientActor?: string;
+  /** M3: the feature level the flow needs (absent = an M2 flow, 0). */
+  featureLevel: number;
+  /** M3: `false` = only the client runner replays the flow. */
+  serverReplay: boolean;
   steps: FlowStep[];
 }
 
@@ -109,18 +186,32 @@ const SERVER_ACTIONS: ReadonlySet<string> = new Set([
   'pause-replay',
   'pause-replay-after-bound',
   'resume-replay',
+  'unavailable-next',
+  'lose-next-live',
+  'index-sync',
 ]);
 const ACTOR_ACTIONS: ReadonlySet<string> = new Set([
   'revoke-session',
   'pause-replay',
   'pause-replay-after-bound',
   'resume-replay',
+  'unavailable-next',
+  'lose-next-live',
 ]);
 
 /** `{{kind:arg[:arg]}}` inside any string. */
 const TOKEN_PATTERN = /\{\{([^{}]*)\}\}/g;
-const PRODUCER_KINDS: ReadonlySet<string> = new Set(['user', 'conv', 'msg', 'token', 'ref']);
+const PRODUCER_KINDS: ReadonlySet<string> = new Set([
+  'user',
+  'conv',
+  'msg',
+  'token',
+  'ref',
+  'team',
+]);
 const MATCHER_KINDS: ReadonlySet<string> = new Set(['bind', 'absent', 'unordered']);
+/** The key of an expected object that forbids keys the expectation does not name. */
+export const EXACT_KEY = '{{exact}}';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -153,14 +244,78 @@ function parseClose(value: unknown, where: string): WsFixtureClose {
   return close;
 }
 
-function parseSeed(raw: unknown, where: string): FlowSeed {
-  if (raw === undefined) return { users: [], conversations: [] };
-  if (!isPlainObject(raw)) fail(where, '"seed" must be an object');
-  const usersRaw = raw.users ?? [];
+function optionalBoolean(value: unknown, where: string, field: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') fail(where, `"${field}" must be a boolean`);
+  return value;
+}
+
+function parseSeedUsers(
+  raw: unknown,
+  where: string,
+): { users: string[]; userInfo: Record<string, FlowSeedUserInfo> } {
+  const usersRaw = raw ?? [];
   if (!Array.isArray(usersRaw)) fail(where, '"seed.users" must be an array');
-  const users = usersRaw.map((u, i) => requireString(u, where, `seed.users[${i.toString()}]`));
+  const users: string[] = [];
+  const userInfo: Record<string, FlowSeedUserInfo> = {};
+  usersRaw.forEach((u, i) => {
+    const at = `seed.users[${i.toString()}]`;
+    if (typeof u === 'string') {
+      const name = requireString(u, where, at);
+      users.push(name);
+      userInfo[name] = { displayName: name, upn: `${name}@corp.example`, active: true };
+      return;
+    }
+    if (!isPlainObject(u)) fail(where, `"${at}" must be a name or an object`);
+    const name = requireString(u.name, where, `${at}.name`);
+    users.push(name);
+    userInfo[name] = {
+      displayName:
+        u.displayName === undefined
+          ? name
+          : requireString(u.displayName, where, `${at}.displayName`),
+      upn: u.upn === undefined ? `${name}@corp.example` : requireString(u.upn, where, `${at}.upn`),
+      active: optionalBoolean(u.active, where, `${at}.active`) ?? true,
+    };
+  });
   if (new Set(users).size !== users.length) fail(where, 'duplicate seed user');
+  return { users, userInfo };
+}
+
+function parseSeedTeams(raw: unknown, where: string, userSet: ReadonlySet<string>): FlowSeedTeam[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) fail(where, '"seed.teams" must be an array');
+  const names = new Set<string>();
+  return raw.map((t, index) => {
+    const at = `${where}: seed.teams[${index.toString()}]`;
+    if (!isPlainObject(t)) fail(at, 'must be an object');
+    const name = requireString(t.name, at, 'name');
+    if (names.has(name)) fail(at, `duplicate team name "${name}"`);
+    names.add(name);
+    if (!Array.isArray(t.members) || t.members.length === 0)
+      fail(at, '"members" must be a non-empty array');
+    const members = t.members.map((m, mi) => {
+      const mat = `${at}.members[${mi.toString()}]`;
+      const user = typeof m === 'string' ? m : isPlainObject(m) ? m.user : undefined;
+      const role = isPlainObject(m) ? (m.role ?? 'member') : 'member';
+      if (typeof user !== 'string' || !userSet.has(user))
+        fail(mat, `unknown user "${String(user)}"`);
+      if (role !== 'member' && role !== 'owner') fail(mat, '"role" must be "member" or "owner"');
+      const member: FlowSeedTeam['members'][number] = { user, role };
+      return member;
+    });
+    if (new Set(members.map((m) => m.user)).size !== members.length) fail(at, 'duplicate member');
+    if (!members.some((m) => m.role === 'owner')) fail(at, 'a team needs at least one owner');
+    return { name, members };
+  });
+}
+
+function parseSeed(raw: unknown, where: string): FlowSeed {
+  if (raw === undefined) return { users: [], userInfo: {}, teams: [], conversations: [] };
+  if (!isPlainObject(raw)) fail(where, '"seed" must be an object');
+  const { users, userInfo } = parseSeedUsers(raw.users, where);
   const userSet = new Set(users);
+  const teams = parseSeedTeams(raw.teams, where, userSet);
   const conversationsRaw = raw.conversations ?? [];
   if (!Array.isArray(conversationsRaw)) fail(where, '"seed.conversations" must be an array');
   const names = new Set<string>();
@@ -194,6 +349,13 @@ function parseSeed(raw: unknown, where: string): FlowSeed {
         }
         member.role = m.role;
       }
+      const muted = optionalBoolean(m.muted, mat, 'muted');
+      if (muted !== undefined) member.muted = muted;
+      if (m.notifyLevel !== undefined) {
+        if (m.notifyLevel !== 'all' && m.notifyLevel !== 'mentions' && m.notifyLevel !== 'none')
+          fail(mat, '"notifyLevel" must be "all", "mentions" or "none"');
+        member.notifyLevel = m.notifyLevel;
+      }
       return member;
     });
     const memberUsers = new Set(members.map((m) => m.user));
@@ -205,6 +367,8 @@ function parseSeed(raw: unknown, where: string): FlowSeed {
       messages: [],
       deleted: [],
       lastRead: {},
+      reactions: [],
+      edits: [],
     };
     if (type === 'dm') {
       if (members.length !== 2) fail(at, 'a dm has exactly two members');
@@ -217,17 +381,65 @@ function parseSeed(raw: unknown, where: string): FlowSeed {
       fail(at, 'a group needs an "owner"');
     }
     if (c.title !== undefined) conversation.title = requireString(c.title, at, 'title');
+    // M3: teams and channels.
+    if (c.team !== undefined) {
+      if (type !== 'channel') fail(at, '"team" is only for a channel');
+      const team = teams.find((t) => t.name === c.team);
+      if (team === undefined) fail(at, `unknown team ${JSON.stringify(c.team)}`);
+      conversation.team = team.name;
+      const teamUsers = new Set(team.members.map((m) => m.user));
+      for (const member of members)
+        if (!teamUsers.has(member.user))
+          fail(at, `channel member "${member.user}" is not in the team`);
+    }
+    const general = optionalBoolean(c.general, at, 'general');
+    if (general === true) {
+      if (conversation.team === undefined) fail(at, 'a General channel needs a "team"');
+      if (conversation.title !== undefined) fail(at, 'the General channel has no title');
+      if (c.visibility === 'private') fail(at, 'the General channel is public');
+      conversation.general = true;
+    }
+    if (c.visibility !== undefined) {
+      if (type !== 'channel') fail(at, '"visibility" is only for a channel');
+      if (c.visibility !== 'public' && c.visibility !== 'private')
+        fail(at, '"visibility" must be "public" or "private"');
+      conversation.visibility = c.visibility;
+    }
+    if (c.topic !== undefined) conversation.topic = requireString(c.topic, at, 'topic');
+    const archived = optionalBoolean(c.archived, at, 'archived');
+    if (archived === true) conversation.archived = true;
     const messagesRaw = c.messages ?? [];
     if (!Array.isArray(messagesRaw)) fail(at, '"messages" must be an array');
     let total = 0;
+    const replies = new Set<number>();
     conversation.messages = messagesRaw.map((m, mi) => {
       const mat = `${at}.messages[${mi.toString()}]`;
       if (!isPlainObject(m)) fail(mat, 'must be an object');
       const sender = requireString(m.sender, mat, 'sender');
       if (!memberUsers.has(sender)) fail(mat, `sender "${sender}" is not a member`);
       const count = requirePositiveInt(m.count, mat, 'count');
+      const batch: FlowSeedMessageBatch = { sender, count };
+      if (m.parent !== undefined) {
+        const parent = requirePositiveInt(m.parent, mat, 'parent');
+        if (parent > total) fail(mat, '"parent" must be an earlier seeded message');
+        if (replies.has(parent)) fail(mat, '"parent" must not be a reply');
+        batch.parent = parent;
+      }
+      if (m.mentions !== undefined) {
+        if (!Array.isArray(m.mentions)) fail(mat, '"mentions" must be an array of user names');
+        batch.mentions = m.mentions.map((u, ui) => {
+          const user = requireString(u, mat, `mentions[${ui.toString()}]`);
+          if (!userSet.has(user)) fail(mat, `unknown user "${user}" in mentions`);
+          return user;
+        });
+      }
+      const everyone = optionalBoolean(m.everyone, mat, 'everyone');
+      if (everyone === true) batch.everyone = true;
+      if (m.ageSeconds !== undefined)
+        batch.ageSeconds = requirePositiveInt(m.ageSeconds, mat, 'ageSeconds');
+      for (let i = 1; i <= count; i += 1) if (batch.parent !== undefined) replies.add(total + i);
       total += count;
-      return { sender, count };
+      return batch;
     });
     const deletedRaw = c.deleted ?? [];
     if (!Array.isArray(deletedRaw)) fail(at, '"deleted" must be an array');
@@ -240,6 +452,26 @@ function parseSeed(raw: unknown, where: string): FlowSeed {
     if (new Set(conversation.deleted).size !== conversation.deleted.length) {
       fail(at, 'a seq is deleted twice');
     }
+    const reactionsRaw = c.reactions ?? [];
+    if (!Array.isArray(reactionsRaw)) fail(at, '"reactions" must be an array');
+    conversation.reactions = reactionsRaw.map((r, ri) => {
+      const rat = `${at}.reactions[${ri.toString()}]`;
+      if (!isPlainObject(r)) fail(rat, 'must be an object');
+      const seq = requirePositiveInt(r.seq, rat, 'seq');
+      if (seq > total) fail(rat, '"seq" is beyond the seeded messages');
+      const user = requireString(r.user, rat, 'user');
+      if (!memberUsers.has(user)) fail(rat, `"${user}" is not a member`);
+      return { seq, user, emoji: requireString(r.emoji, rat, 'emoji') };
+    });
+    const editsRaw = c.edits ?? [];
+    if (!Array.isArray(editsRaw)) fail(at, '"edits" must be an array');
+    conversation.edits = editsRaw.map((e, ei) => {
+      const eat = `${at}.edits[${ei.toString()}]`;
+      if (!isPlainObject(e)) fail(eat, 'must be an object');
+      const seq = requirePositiveInt(e.seq, eat, 'seq');
+      if (seq > total) fail(eat, '"seq" is beyond the seeded messages');
+      return { seq, body: requireString(e.body, eat, 'body') };
+    });
     const lastReadRaw = c.lastRead ?? {};
     if (!isPlainObject(lastReadRaw)) fail(at, '"lastRead" must be an object');
     for (const [user, seq] of Object.entries(lastReadRaw)) {
@@ -253,7 +485,16 @@ function parseSeed(raw: unknown, where: string): FlowSeed {
     }
     return conversation;
   });
-  return { users, conversations };
+  for (const team of teams) {
+    const generals = conversations.filter((c) => c.team === team.name && c.general === true);
+    if (generals.length !== 1) fail(where, `team "${team.name}" needs exactly one General channel`);
+    const general = generals[0];
+    const teamUsers = team.members.map((m) => m.user).sort();
+    const generalUsers = (general?.members ?? []).map((m) => m.user).sort();
+    if (teamUsers.join('|') !== generalUsers.join('|'))
+      fail(where, `the General channel of "${team.name}" must have exactly the team's members`);
+  }
+  return { users, userInfo, teams, conversations };
 }
 
 function parseActors(
@@ -261,11 +502,13 @@ function parseActors(
   seed: FlowSeed,
   where: string,
 ): Record<string, { user?: string }> {
+  // An inactive user is neither a default actor nor an actor at all (M3 ekleri, Tohum).
+  const active = seed.users.filter((user) => seed.userInfo[user]?.active !== false);
   if (raw === undefined) {
-    return Object.fromEntries(seed.users.map((user) => [user, { user }]));
+    return Object.fromEntries(active.map((user) => [user, { user }]));
   }
   if (!isPlainObject(raw)) fail(where, '"actors" must be an object');
-  const users = new Set(seed.users);
+  const users = new Set(active);
   const actors: Record<string, { user?: string }> = {};
   for (const [name, value] of Object.entries(raw)) {
     if (!isPlainObject(value)) fail(where, `actor "${name}" must be an object`);
@@ -304,8 +547,38 @@ function parseStep(raw: unknown, where: string, actors: Record<string, unknown>)
     return actor;
   };
   switch (dir) {
-    case 'c2s':
+    case 'c2s': {
+      const step: Extract<FlowStep, { dir: 'c2s' }> = {
+        dir,
+        actor: actorOf(),
+        json: requireObject(raw.json, where, 'json'),
+      };
+      const queued = optionalBoolean(raw.queued, where, 'queued');
+      if (queued === true) step.queued = true;
+      return step;
+    }
+    case 'client-action':
       return { dir, actor: actorOf(), json: requireObject(raw.json, where, 'json') };
+    case 'client-expect': {
+      const step: Extract<FlowStep, { dir: 'client-expect' }> = { dir, actor: actorOf() };
+      if (raw.quiet === true) step.quiet = true;
+      if (raw.view !== undefined) {
+        const view = requireObject(raw.view, where, 'view');
+        const parsed: FlowClientView = {
+          conversation: requireString(view.conversation, where, 'view.conversation'),
+          expect: requireObject(view.expect, where, 'view.expect'),
+        };
+        if (view.seq !== undefined) parsed.seq = requirePositiveInt(view.seq, where, 'view.seq');
+        if (view.clientMsgId !== undefined)
+          parsed.clientMsgId = requireString(view.clientMsgId, where, 'view.clientMsgId');
+        if (parsed.seq !== undefined && parsed.clientMsgId !== undefined)
+          fail(where, '"view" names a seq or a clientMsgId, not both');
+        step.view = parsed;
+      }
+      if ((step.quiet === true) === (step.view !== undefined))
+        fail(where, 'a client-expect step needs exactly one of "quiet: true" and "view"');
+      return step;
+    }
     case 's2c': {
       const step: Extract<FlowStep, { dir: 's2c' }> = { dir, actor: actorOf() };
       let forms = 0;
@@ -391,12 +664,16 @@ function parseStep(raw: unknown, where: string, actors: Record<string, unknown>)
       return step;
     }
     default:
-      fail(where, '"dir" must be c2s, s2c, http, barrier, drop or server-action');
+      fail(
+        where,
+        '"dir" must be c2s, s2c, http, barrier, drop, server-action, client-action or client-expect',
+      );
   }
 }
 
 interface ReferenceContext {
   users: ReadonlySet<string>;
+  teams: ReadonlySet<string>;
   actors: ReadonlySet<string>;
   conversations: ReadonlyMap<string, number>;
   bound: Set<string>;
@@ -437,6 +714,9 @@ function checkTokens(
         case 'token':
           if (!context.actors.has(arg)) fail(where, `"${match[0]}" names an unknown actor`);
           break;
+        case 'team':
+          if (!context.teams.has(arg)) fail(where, `"${match[0]}" names an unknown team`);
+          break;
         case 'conv':
           if (!context.conversations.has(arg))
             fail(where, `"${match[0]}" names an unknown conversation`);
@@ -469,6 +749,11 @@ function checkTokens(
   }
   if (isPlainObject(value)) {
     for (const [key, child] of Object.entries(value)) {
+      if (key === EXACT_KEY) {
+        if (!expectation) fail(where, `"${EXACT_KEY}" may only appear in an expectation`);
+        if (child !== true) fail(where, `"${EXACT_KEY}" must be true`);
+        continue;
+      }
       checkTokens(key, where, context, false);
       checkTokens(child, where, context, expectation);
     }
@@ -478,6 +763,7 @@ function checkTokens(
 function validateReferences(fixture: FlowFixture): void {
   const context: ReferenceContext = {
     users: new Set(fixture.seed.users),
+    teams: new Set(fixture.seed.teams.map((t) => t.name)),
     actors: new Set(Object.keys(fixture.actors)),
     conversations: new Map(
       fixture.seed.conversations.map((c) => [c.name, c.messages.reduce((n, m) => n + m.count, 0)]),
@@ -488,7 +774,19 @@ function validateReferences(fixture: FlowFixture): void {
     const where = `${fixture.file}: steps[${index.toString()}]`;
     switch (step.dir) {
       case 'c2s':
+      case 'client-action':
         checkTokens(step.json, where, context, false);
+        if (step.dir === 'client-action' && step.actor !== fixture.clientActor)
+          fail(where, 'a client-action belongs to the clientActor');
+        break;
+      case 'client-expect':
+        if (step.actor !== fixture.clientActor)
+          fail(where, 'a client-expect belongs to the clientActor');
+        if (step.view !== undefined) {
+          if (!context.conversations.has(step.view.conversation))
+            fail(where, `unknown conversation "${step.view.conversation}"`);
+          checkTokens(step.view.expect, where, context, true);
+        }
         break;
       case 's2c':
         if (step.json !== undefined) checkTokens(step.json, where, context, true);
@@ -521,6 +819,13 @@ function validateReferences(fixture: FlowFixture): void {
 }
 
 /** Parse one v2 file (`api/fixtures/chat/*.json`). Throws with the file and the step on error. */
+function parseFeatureLevel(value: unknown, where: string): number {
+  if (value === undefined) return 0;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0)
+    fail(where, '"featureLevel" must be a non-negative integer');
+  return value;
+}
+
 export function parseFlowFixture(file: string): FlowFixture {
   const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
   if (!isPlainObject(parsed)) fail(file, 'fixture root must be an object');
@@ -542,6 +847,8 @@ export function parseFlowFixture(file: string): FlowFixture {
     seed,
     actors,
     limits: parseLimits(parsed.limits, file),
+    featureLevel: parseFeatureLevel(parsed.featureLevel, file),
+    serverReplay: optionalBoolean(parsed.serverReplay, file, 'serverReplay') ?? true,
     steps,
   };
   if (parsed.clientActor !== undefined) {
@@ -575,9 +882,11 @@ export function flowFromWsFixture(fixture: WsFixture): FlowFixture {
     file: fixture.file,
     format: 1,
     description: fixture.description ?? '',
-    seed: { users: [], conversations: [] },
+    seed: { users: [], userInfo: {}, teams: [], conversations: [] },
     actors: { [V1_ACTOR]: {} },
     limits: {},
+    featureLevel: 0,
+    serverReplay: true,
     steps,
   };
   if (fixture.clientReplay) flow.clientActor = V1_ACTOR;

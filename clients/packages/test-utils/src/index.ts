@@ -76,6 +76,7 @@ export type {
 } from './types.js';
 
 export {
+  EXACT_KEY,
   FLOW_LIMIT_KEYS,
   V1_ACTOR,
   findFixturesRoot,
@@ -89,9 +90,13 @@ export type {
   FlowHttpResponse,
   FlowLimitKey,
   FlowMessagesExpectation,
+  FlowClientView,
   FlowSeed,
   FlowSeedConversation,
   FlowSeedMember,
+  FlowSeedMessageBatch,
+  FlowSeedTeam,
+  FlowSeedUserInfo,
   FlowServerAction,
   FlowStep,
 } from './flow.js';

@@ -132,6 +132,88 @@ describe('v2 flow parser', () => {
       /exactly two/,
     ],
     ['a missing format', { description: 'x', steps: [] }, /"format" must be 2/],
+    [
+      'a negative featureLevel',
+      { ...base, featureLevel: -1, steps: [{ actor: 'alice', dir: 'barrier' }] },
+      /featureLevel/,
+    ],
+    [
+      'a team without its General channel',
+      {
+        ...base,
+        seed: { ...base.seed, teams: [{ name: 't', members: [{ user: 'alice', role: 'owner' }] }] },
+        steps: [{ actor: 'alice', dir: 'barrier' }],
+      },
+      /General/,
+    ],
+    [
+      'a team without an owner',
+      {
+        ...base,
+        seed: { ...base.seed, teams: [{ name: 't', members: ['alice'] }] },
+        steps: [{ actor: 'alice', dir: 'barrier' }],
+      },
+      /owner/,
+    ],
+    [
+      'an unknown team placeholder',
+      { ...base, steps: [{ actor: 'alice', dir: 'c2s', json: { x: '{{team:zz}}' } }] },
+      /unknown team/,
+    ],
+    [
+      '{{exact}} in a sent frame',
+      { ...base, steps: [{ actor: 'alice', dir: 'c2s', json: { '{{exact}}': true } }] },
+      /only appear in an expectation/,
+    ],
+    [
+      'a client-expect with both quiet and view',
+      {
+        ...base,
+        clientActor: 'alice',
+        steps: [
+          {
+            actor: 'alice',
+            dir: 'client-expect',
+            quiet: true,
+            view: { conversation: 'c1', expect: {} },
+          },
+        ],
+      },
+      /exactly one/,
+    ],
+    [
+      'a client-action of another actor',
+      {
+        ...base,
+        clientActor: 'alice',
+        steps: [{ actor: 'bob', dir: 'client-action', json: { sendMessage: {} } }],
+      },
+      /belongs to the clientActor/,
+    ],
+    [
+      'a reply to a reply',
+      {
+        ...base,
+        seed: {
+          users: ['alice', 'bob'],
+          conversations: [
+            {
+              name: 'c1',
+              type: 'group',
+              owner: 'alice',
+              members: ['alice', 'bob'],
+              messages: [
+                { sender: 'alice', count: 1 },
+                { sender: 'bob', count: 1, parent: 1 },
+                { sender: 'bob', count: 1, parent: 2 },
+              ],
+            },
+          ],
+        },
+        steps: [{ actor: 'alice', dir: 'barrier' }],
+      },
+      /parent/,
+    ],
   ])('rejects %s', (_label, body, error) => {
     expect(() => parseFlowFixture(write('bad', body))).toThrow(error);
   });
@@ -157,8 +239,9 @@ describe('v2 flow parser', () => {
 describe('flow matcher', () => {
   const values = (): FlowValues => ({
     users: new Map([['alice', 'u-a']]),
+    teams: new Map([['t', 't-1']]),
     conversations: new Map(),
-    messages: new Map(),
+    messages: new Map([['c1:1', 'm-1']]),
     tokens: new Map(),
     bound: new Map(),
   });
@@ -182,6 +265,16 @@ describe('flow matcher', () => {
     expect(matchFlow({ a: '{{absent}}' }, { a: 0 }, v)).not.toBeNull();
     expect(matchFlow(['{{unordered}}', '{{user:alice}}', 'b'], ['b', 'u-a'], v)).toBeNull();
     expect(matchFlow(['{{unordered}}', 'a', 'a'], ['a', 'b'], v)).not.toBeNull();
+  });
+
+  it('fills producer placeholders in keys and honours {{exact}}', () => {
+    const v = values();
+    expect(matchFlow({ '{{msg:c1:1}}': ['x'] }, { 'm-1': ['x'] }, v)).toBeNull();
+    expect(matchFlow({ id: '{{team:t}}' }, { id: 't-1' }, v)).toBeNull();
+    expect(matchFlow({ '{{exact}}': true, a: 1 }, { a: 1, b: null }, v)).toBeNull();
+    expect(matchFlow({ '{{exact}}': true, a: 1 }, { a: 1, b: 2 }, v)).toMatch(/unexpected keys b/);
+    expect(matchFlow({ '{{exact}}': true }, {}, v)).toBeNull();
+    expect(matchFlow({ '{{exact}}': true }, { a: 0 }, v)).not.toBeNull();
   });
 });
 

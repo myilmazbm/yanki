@@ -7,6 +7,8 @@
 export interface FlowValues {
   /** seed user name → user id */
   users: ReadonlyMap<string, string>;
+  /** seed team name → team id */
+  teams: ReadonlyMap<string, string>;
   /** seed conversation name → conversation id */
   conversations: ReadonlyMap<string, string>;
   /** `${conversation}:${seq}` → message id, for seeded messages */
@@ -21,6 +23,7 @@ const TOKEN_PATTERN = /\{\{([^{}]*)\}\}/g;
 const WILDCARDS: ReadonlySet<string> = new Set(['…', '...']);
 const ABSENT = '{{absent}}';
 const UNORDERED = '{{unordered}}';
+const EXACT = '{{exact}}';
 const BIND_PATTERN = /^\{\{bind:(.+)\}\}$/;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -39,6 +42,8 @@ function produce(token: string, values: FlowValues): string {
       return lookup(values.users, args.join(':'));
     case 'conv':
       return lookup(values.conversations, args.join(':'));
+    case 'team':
+      return lookup(values.teams, args.join(':'));
     case 'msg':
       return lookup(values.messages, args.join(':'));
     case 'token':
@@ -63,7 +68,9 @@ export function substitute(value: unknown, values: FlowValues): unknown {
   if (Array.isArray(value)) return value.map((item) => substitute(item, values));
   if (isPlainObject(value)) {
     return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [substituteString(k, values), substitute(v, values)]),
+      Object.entries(value)
+        .filter(([k]) => k !== EXACT)
+        .map(([k, v]) => [substituteString(k, values), substitute(v, values)]),
     );
   }
   return value;
@@ -152,9 +159,19 @@ function matchInto(
   }
   if (isPlainObject(expected)) {
     if (!isPlainObject(actual)) return `${path}: expected an object, got ${typeName(actual)}`;
-    for (const [key, value] of Object.entries(expected)) {
+    const exact = expected[EXACT] === true;
+    const seen = new Set<string>();
+    for (const [rawKey, value] of Object.entries(expected)) {
+      if (rawKey === EXACT) continue;
+      const key = substituteString(rawKey, values);
+      seen.add(key);
       const mismatch = matchInto(value, actual[key], values, `${path}.${key}`);
       if (mismatch !== null) return mismatch;
+    }
+    if (exact) {
+      // An exact object carries no key besides the expected ones; null counts as absent.
+      const extra = Object.keys(actual).filter((k) => !seen.has(k) && actual[k] != null);
+      if (extra.length > 0) return `${path}: unexpected keys ${extra.join(', ')}`;
     }
     return null;
   }
