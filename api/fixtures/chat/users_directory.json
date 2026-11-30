@@ -7,7 +7,7 @@
       "alice",
       { "name": "bob", "displayName": "Bora Kaya" },
       { "name": "carol", "displayName": "Carol Demir" },
-      { "name": "cagla", "displayName": "Çağla Yılmaz", "upn": "cagla.yilmaz@corp.example" },
+      { "name": "cagla", "displayName": "Çağla Şen", "upn": "cagla.sen@corp.example" },
       { "name": "dave", "displayName": "Cavit Er", "active": false }
     ]
   },
@@ -46,7 +46,7 @@
         "json": {
           "users": [
             { "id": "{{user:carol}}", "displayName": "Carol Demir" },
-            { "id": "{{user:cagla}}", "displayName": "Çağla Yılmaz", "upn": "cagla.yilmaz@corp.example" }
+            { "id": "{{user:cagla}}", "displayName": "Çağla Şen", "upn": "cagla.sen@corp.example" }
           ]
         }
       }
@@ -60,7 +60,7 @@
     {
       "actor": "alice",
       "dir": "http",
-      "request": { "method": "GET", "path": "/api/v1/users/search?q=cagla.y" },
+      "request": { "method": "GET", "path": "/api/v1/users/search?q=cagla.s" },
       "response": { "status": 200, "json": { "users": [{ "id": "{{user:cagla}}" }] } }
     },
     {

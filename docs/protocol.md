@@ -825,8 +825,9 @@ kuralının parçası değildir. Sunucu kuralı:
 1. İstemci R için bir **taban** özet `S` tutar. Gelen bir özet `S'` yalnız `S' .lastReplySeq > S.lastReplySeq` ise (ya da taban
    yoksa) tabanın yerine geçer; eşitse ikisi aynıdır. `thread` taşımayan bir çerçeve tabanı değiştirmez ve silmez. Bu kural `rev`
    kuralından bağımsızdır: `rev` kuralının yok saydığı eski bir durumun taşıdığı özet de bu kuralla birleşir.
-2. İstemci R'yi canlı yoldan `rev = 0` ile ya da kendi gönderiminin ack'inden ilk kez uyguladığında ve tabanı yoksa taban
-   `{replyCount: 0, lastReplySeq: 0}` olur.
+2. İstemci R'yi `path`'siz (canlı yoldan) bir `MessageAppended` ile `rev = 0` olarak ya da kendi gönderiminin ack'inden ilk kez
+   uyguladığında ve tabanı yoksa taban `{replyCount: 0, lastReplySeq: 0}` olur (yeni bir kökün o anda yanıtı yoktur; ondan önce
+   gelmiş yanıtlar kural 3'le sayılır).
 3. **Gösterilen özet** tabandan türetilir: `b = max(S.lastReplySeq, seq(R))`. `b ≥ H` ise (H, konuşmanın tarihçe sınırı)
    `replyCount = S.replyCount + |Y|`, `lastReplySeq = max(S.lastReplySeq, max seq(Y))`, `lastReplyAt` o `seq`'in zamanı; burada
    `Y`, istemcinin tuttuğu, `parentId = R` olan ve `b < seq ≤ W` olan yanıtlardır. Türetme sıra bozulmasına dayanıklıdır: `W`'nin
@@ -993,7 +994,9 @@ değil **ve moderatör değil** (`FORBIDDEN`); çağıran gönderense ve `Yanki:
 değilse `FORBIDDEN` (M2'de bu ayar her `DeleteMessage`'ı reddediyordu; M3'te moderatör silmesi ayardan etkilenmez) → mesaj zaten
 silinmiş: `Ack{id, rev}` mevcut `rev` ile → **arşiv** (`FORBIDDEN`) → silme: yeni `rev`; "Mesaj nesnesinin M3 alanları"ndaki
 alanlar boşalır; silen gönderen değilse `deletedByModerator: true` ve aynı transaction'da denetim kaydı. Yanıt ve olay M2'deki
-gibidir.
+gibidir. `Ack{id, rev}`'ten kurulan durum (M2: silinmiş, o `rev`) M3'te ayrıca `deletedByModerator: true` taşır, silen istemci
+mesajın göndereni değilse; `deletedAt` olarak istemci ack'i aldığı anı yazar ve sunucunun değeri sonraki bir durum kaynağıyla gelir
+(aynı `rev`'li durum kaynağı uygulanır, "Olayları uygulama").
 
 ### Mention ve sayaçlar (T4)
 
@@ -1051,8 +1054,8 @@ Gövde düz metin olarak saklanır ve taşınır; sunucu onu değiştirmez ve (a
 `teamId`), üyeleri açık `conversation_members` satırlarıdır, görünürlüğü `public` ya da `private`'tır; kanal üyeleri bütün geçmişi
 görür (`visibleFromSeq = 1`, K7). Her takımın tam bir **Genel** kanalı (`general: true`, açık) vardır; takıma giren herkes ona
 üye olur, takımdan çıkan herkes her kanalından çıkar. Öteki açık kanallar takım üyelerinin kanal listesinde görünür ve isteyen
-katılır; özel kanala kanal sahibi, kanal yöneticisi ya da takım sahibi ekler. Takımı her kullanıcı oluşturur
-(`Yanki:Teams:CreateRestrictedToAdmins = true` ise yalnız kurum yöneticisi; değilse `403 forbidden`).
+katılır; özel kanala kanal sahibi, kanal yöneticisi ya da takım sahibi ekler. Takımı her kullanıcı oluşturur;
+`Yanki:Teams:CreateRestrictedToAdmins = true` iken yalnız kurum yöneticisi oluşturur, ötekiler `403 forbidden` alır.
 
 **Yetki** (tek kural tablosu `Authz`'tadır; yazma partisi gereken rolü parametre olarak alır, T5). Kanalda **etkin rol**, kanal
 rolü ile takım rolünden büyüğüdür: takım sahibi takımın bütün kanallarında kanal sahibidir (`owner`). Takım sahibi, üyesi
@@ -1110,8 +1113,11 @@ Oturum açmış her kullanıcı bütün kimlik kaynaklarındaki kullanıcıları
   var olan her kimlik için bir öğe, sırası tanımsız; bilinmeyen kimlik dönmez (hata değildir). Sıra: gövde biçimi, boş ya da 200'ü
   aşan liste → `400 bad_request`; dizin bütçesi → `429`; okuma.
 - `GET /api/v1/users/search?q=…&limit=…`: `q` 1–100 Unicode kod noktası (boşluklar kırpıldıktan sonra), `limit` 1–50 (varsayılan
-  20). `displayName`'in ya da `upn`'in büyük/küçük harf ve Türkçe harf duyarsız öneki eşleşir; yalnız etkin kullanıcılar döner.
-  Yanıt `{"users": [Kullanıcı, …]}`, `displayName`'e göre artan. Sıra: biçim → `400`; bütçe → `429`; okuma.
+  20). Katlanmış `q`, katlanmış `displayName`'in ya da katlanmış `upn`'in önekiyse kullanıcı eşleşir; yalnız etkin kullanıcılar
+  döner. **Katlama**: her karakter değişmez kültürle küçültülür, sonra `ı`, `i̇` (U+0069 U+0307) → `i`, `ç` → `c`, `ğ` → `g`,
+  `ö` → `o`, `ş` → `s`, `ü` → `u` (böylece "cagla" ve "ÇAĞL" "Çağla"yı bulur). Yanıt `{"users": [Kullanıcı, …]}`, katlanmış
+  `displayName`'in sıra (ordinal) karşılaştırmasına, eşitlikte kanonik kimlik dizgesine göre artan. Sıra: biçim → `400`; bütçe →
+  `429`; okuma.
 
 ### HTTP API (M3)
 
@@ -1172,6 +1178,9 @@ yoktur. İmleç yalnız aynı uç ve aynı sorgu için geçerlidir; geçersiz im
   …/conversations/{id}/members`) kanalda M2'deki gibi `400 bad_request` döner; kanal üyeliği yalnız kanal uçlarındandır.
 - Takım ve kanal oluşturmanın idempotentliği M2'nin grup kuralıdır (`requestId`, "`POST /api/v1/conversations/group`").
 - Kanal başlığı sınırı grup başlığınınkidir (`Yanki:Chat:MaxGroupTitleLength`); kanal ve takım üye sayısına üst sınır yoktur.
+- Kanalın görünürlüğü oluşturmada seçilir ve v1'de değişmez: `PATCH` gövdesinde `visibility` varsa `400 bad_request`.
+- Takımı olmayan kanal (M2 tohumlarında var olabilir) `teamId`, `visibility` ve `general` taşımaz ve kanal uçlarında "kanal yok"
+  sayılır; M3 böyle kanal oluşturmaz.
 - Thread sayfası "Thread (T1)"de, reaksiyon ayrıntısı "Reaksiyon"da, dizin "Kullanıcı dizini"nde, arama "Arama (M3)"te, kayıp
   denetimi "Kayıp denetimi özeti (T12)"dedir.
 
@@ -1314,7 +1323,8 @@ raporun biçimi işletim sözleşmesindedir).
 - **Arama hizmeti.** `SearchService.Search` mesh'in dinleyicisinde, aynı karşılıklı TLS izin listesiyle çalışan ayrı bir
   istek/yanıt hizmetidir. `search` rolündeki düğümler `cluster_nodes`'a rolleriyle yazılır ama `MeshService.Stream` açmaz ve kabul
   etmez (yayın akışına katılmaz, yalnız istek hedefidir); `--role all` süreç içinden aynı iletilerle çağırır. `api` düğümü hazır
-  bir arama düğümü seçer; `UNAVAILABLE` ya da süre aşımında öteki hazır düğüme gider (en çok bir kez her düğüme, kendi süresi
+  bir arama düğümü seçer (adayları `cluster_nodes`'tan, hazır olup olmadıklarını arama düğümlerinin SQL'e yazdığı durum
+  satırından, T9); `UNAVAILABLE` ya da süre aşımında öteki hazır düğüme gider (en çok bir kez her düğüme, kendi süresi
   içinde). Hazır olmayan düğüm (imleci değişiklik tablosunun saklama süresinden eski, ya da indeksi yok) sorgu almaz ve sorgu
   gelirse `UNAVAILABLE` döner (T9). Ayrıntılar `mesh.proto`'nun yorumlarındadır.
 
