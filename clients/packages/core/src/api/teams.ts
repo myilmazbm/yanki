@@ -1,6 +1,18 @@
-import { notImplementedAsync } from '../notImplemented.js';
-import { API_OWNER } from './client.js';
 import type { ApiOptions } from './client.js';
+import type { components } from './gen/openapi.js';
+import { createHttpCaller, segment, withQuery } from './http.js';
+import {
+  nextCursor,
+  parseChannel,
+  parseConversation,
+  parseIds,
+  parseTeam,
+  parseTeamRole,
+  requireArray,
+  requireId,
+  requireInt64,
+  requireRecord,
+} from './parse.js';
 import type {
   AddMembersResult,
   Channel,
@@ -64,29 +76,184 @@ export interface TeamsApi {
   updateSettings(conversationId: string, settings: ConversationSettings): Promise<SyncConversation>;
 }
 
-/** Creates a {@link TeamsApi}. (Stub: every call rejects until `m3-client-model`.) */
-export function createTeamsApi(_options: ApiOptions): TeamsApi {
-  const stub =
-    <T>(name: string) =>
-    (): Promise<T> =>
-      notImplementedAsync(`TeamsApi.${name}`, API_OWNER);
+type Schemas = components['schemas'];
+
+/** Creates a {@link TeamsApi}. */
+export function createTeamsApi(options: ApiOptions): TeamsApi {
+  const http = createHttpCaller(options);
+  const teamPath = (teamId: string): string => `/api/v1/teams/${segment(teamId)}`;
+  const channelPath = (channelId: string): string => `/api/v1/channels/${segment(channelId)}`;
+  const membersRev = (body: Record<string, unknown>): { membersRev: bigint } => ({
+    membersRev: requireInt64(body, 'membersRev'),
+  });
+
   return {
-    list: stub('list'),
-    create: stub('create'),
-    get: stub('get'),
-    update: stub('update'),
-    members: stub('members'),
-    addMembers: stub('addMembers'),
-    removeMember: stub('removeMember'),
-    setRole: stub('setRole'),
-    channels: stub('channels'),
-    createChannel: stub('createChannel'),
-    joinChannel: stub('joinChannel'),
-    leaveChannel: stub('leaveChannel'),
-    addChannelMembers: stub('addChannelMembers'),
-    removeChannelMember: stub('removeChannelMember'),
-    setChannelRole: stub('setChannelRole'),
-    updateChannel: stub('updateChannel'),
-    updateSettings: stub('updateSettings'),
+    list: () =>
+      http.object('GET', '/api/v1/teams', [200], (body) =>
+        requireArray(body, 'teams').map(parseTeam),
+      ),
+
+    create: (request) => {
+      const wire: Schemas['CreateTeamRequest'] = {
+        requestId: request.requestId,
+        name: request.name,
+        ...(request.description === undefined ? {} : { description: request.description }),
+      };
+      return http.object(
+        'POST',
+        '/api/v1/teams',
+        [200, 201],
+        (body, status) => ({
+          created: status === 201,
+          team: parseTeam(body.team),
+          general: parseConversation(body.general),
+        }),
+        wire,
+      );
+    },
+
+    get: (teamId) => http.object('GET', teamPath(teamId), [200], (body) => parseTeam(body.team)),
+
+    update: (teamId, request) => {
+      const wire: Schemas['UpdateTeamRequest'] = {
+        ...(request.name === undefined ? {} : { name: request.name }),
+        ...(request.description === undefined ? {} : { description: request.description }),
+      };
+      return http.object('PATCH', teamPath(teamId), [200], (body) => parseTeam(body.team), wire);
+    },
+
+    members: (teamId, page = {}) =>
+      http.object(
+        'GET',
+        withQuery(`${teamPath(teamId)}/members`, { limit: page.limit, cursor: page.cursor }),
+        [200],
+        (body) => {
+          const items = requireArray(body, 'members').map((raw) => {
+            const member = requireRecord(raw, 'a member');
+            return { userId: requireId(member, 'userId'), role: parseTeamRole(member.role) };
+          });
+          const cursor = nextCursor(body);
+          return cursor === undefined ? { items } : { items, nextCursor: cursor };
+        },
+      ),
+
+    addMembers: (teamId, userIds) => {
+      const wire: Schemas['AddUsersRequest'] = { userIds: [...userIds] };
+      return http.object(
+        'POST',
+        `${teamPath(teamId)}/members`,
+        [200],
+        (body) => parseIds(requireArray(body, 'added')),
+        wire,
+      );
+    },
+
+    removeMember: (teamId, userId) =>
+      http.none('DELETE', `${teamPath(teamId)}/members/${segment(userId)}`, [200]),
+
+    setRole: (teamId, userId, role) => {
+      const wire: Schemas['SetTeamRoleRequest'] = { role };
+      return http.none('PUT', `${teamPath(teamId)}/members/${segment(userId)}/role`, [200], wire);
+    },
+
+    channels: (teamId, page = {}) =>
+      http.object(
+        'GET',
+        withQuery(`${teamPath(teamId)}/channels`, { limit: page.limit, cursor: page.cursor }),
+        [200],
+        (body) => {
+          const items = requireArray(body, 'channels').map(parseChannel);
+          const cursor = nextCursor(body);
+          return cursor === undefined ? { items } : { items, nextCursor: cursor };
+        },
+      ),
+
+    createChannel: (teamId, request) => {
+      const wire: Schemas['CreateChannelRequest'] = {
+        requestId: request.requestId,
+        title: request.title,
+        visibility: request.visibility,
+        ...(request.topic === undefined ? {} : { topic: request.topic }),
+      };
+      return http.object(
+        'POST',
+        `${teamPath(teamId)}/channels`,
+        [200, 201],
+        (body, status) => ({
+          created: status === 201,
+          conversation: parseConversation(body.conversation),
+        }),
+        wire,
+      );
+    },
+
+    joinChannel: (channelId) =>
+      http.object('POST', `${channelPath(channelId)}/join`, [200], (body) =>
+        parseConversation(body.conversation),
+      ),
+
+    leaveChannel: (channelId) => http.none('POST', `${channelPath(channelId)}/leave`, [200]),
+
+    addChannelMembers: (channelId, userIds) => {
+      const wire: Schemas['AddUsersRequest'] = { userIds: [...userIds] };
+      return http.object(
+        'POST',
+        `${channelPath(channelId)}/members`,
+        [200],
+        (body) => ({
+          membersRev: requireInt64(body, 'membersRev'),
+          added: parseIds(requireArray(body, 'added')),
+        }),
+        wire,
+      );
+    },
+
+    removeChannelMember: (channelId, userId) =>
+      http.object(
+        'DELETE',
+        `${channelPath(channelId)}/members/${segment(userId)}`,
+        [200],
+        membersRev,
+      ),
+
+    setChannelRole: (channelId, userId, role) => {
+      const wire: Schemas['SetChannelRoleRequest'] = { role };
+      return http.object(
+        'PUT',
+        `${channelPath(channelId)}/members/${segment(userId)}/role`,
+        [200],
+        membersRev,
+        wire,
+      );
+    },
+
+    updateChannel: (channelId, request) => {
+      const wire: Schemas['UpdateChannelRequest'] = {
+        ...(request.title === undefined ? {} : { title: request.title }),
+        ...(request.topic === undefined ? {} : { topic: request.topic }),
+        ...(request.archived === undefined ? {} : { archived: request.archived }),
+      };
+      return http.object(
+        'PATCH',
+        channelPath(channelId),
+        [200],
+        (body) => parseChannel(body.channel),
+        wire,
+      );
+    },
+
+    updateSettings: (conversationId, settings) => {
+      const wire: Schemas['ConversationSettingsRequest'] = {
+        ...(settings.muted === undefined ? {} : { muted: settings.muted }),
+        ...(settings.notifyLevel === undefined ? {} : { notifyLevel: settings.notifyLevel }),
+      };
+      return http.object(
+        'PUT',
+        `/api/v1/conversations/${segment(conversationId)}/settings`,
+        [200],
+        (body) => parseConversation(body.conversation),
+        wire,
+      );
+    },
   };
 }

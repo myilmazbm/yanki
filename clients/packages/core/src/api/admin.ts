@@ -1,6 +1,14 @@
-import { notImplementedAsync } from '../notImplemented.js';
-import { API_OWNER } from './client.js';
 import type { ApiOptions } from './client.js';
+import type { components } from './gen/openapi.js';
+import { createHttpCaller, segment, withQuery } from './http.js';
+import {
+  BodyError,
+  nextCursor,
+  parseChannel,
+  requireArray,
+  requireInt64,
+  requireRecord,
+} from './parse.js';
 import type {
   AdminAuditLogEntry,
   AdminClientError,
@@ -9,6 +17,7 @@ import type {
   AdminJob,
   AdminJobState,
   AdminLossAudit,
+  AdminLossAuditRow,
   AdminMetricRow,
   AdminNode,
   AdminSearchNode,
@@ -76,36 +85,205 @@ export interface AdminApi {
   revokeSession(sessionId: string): Promise<void>;
 }
 
-/** Creates an {@link AdminApi}. (Stub: every call rejects until `m3-client-model`.) */
-export function createAdminApi(_options: ApiOptions): AdminApi {
-  const stub =
+type Schemas = components['schemas'];
+
+/**
+ * Creates an {@link AdminApi}. The reads hand back the generated wire shapes after checking the
+ * envelope (the list is a list, each item an object); their fields are the panel's to format.
+ * `int64` values stay decimal strings there, times RFC 3339 strings. The moderation results that
+ * the core itself reads (`removeMessage`'s `rev`) and the channel objects are parsed.
+ */
+export function createAdminApi(options: ApiOptions): AdminApi {
+  const http = createHttpCaller(options);
+  const iso = (ms: number | undefined): string | undefined =>
+    ms === undefined ? undefined : new Date(ms).toISOString();
+  /** The list under `name`, each item an object, as the generated type. */
+  const list =
     <T>(name: string) =>
-    (): Promise<T> =>
-      notImplementedAsync(`AdminApi.${name}`, API_OWNER);
+    (body: Record<string, unknown>): T[] =>
+      requireArray(body, name).map((item) => requireRecord(item, name) as T);
+  const page =
+    <T>(name: string) =>
+    (body: Record<string, unknown>): Page<T> => {
+      const items = list<T>(name)(body);
+      const cursor = nextCursor(body);
+      return cursor === undefined ? { items } : { items, nextCursor: cursor };
+    };
+  const bare = <T>(body: unknown[]): T[] => body.map((item) => requireRecord(item, 'an item') as T);
+  const sourcePath = (id: string): string => `/api/v1/admin/identity-sources/${segment(id)}`;
+
   return {
-    nodes: stub('nodes'),
-    searchStatus: stub('searchStatus'),
-    metrics: stub('metrics'),
-    metricNames: stub('metricNames'),
-    clientErrors: stub('clientErrors'),
-    lossAudit: stub('lossAudit'),
-    auditLog: stub('auditLog'),
-    jobs: stub('jobs'),
-    teams: stub('teams'),
-    teamChannels: stub('teamChannels'),
-    setChannelArchived: stub('setChannelArchived'),
-    removeChannelMember: stub('removeChannelMember'),
-    removeTeamMember: stub('removeTeamMember'),
-    assignTeamOwner: stub('assignTeamOwner'),
-    removeMessage: stub('removeMessage'),
-    identitySources: stub('identitySources'),
-    identitySource: stub('identitySource'),
-    createIdentitySource: stub('createIdentitySource'),
-    updateIdentitySource: stub('updateIdentitySource'),
-    deleteIdentitySource: stub('deleteIdentitySource'),
-    syncIdentitySource: stub('syncIdentitySource'),
-    userSessions: stub('userSessions'),
-    revokeUserSessions: stub('revokeUserSessions'),
-    revokeSession: stub('revokeSession'),
+    nodes: () => http.object('GET', '/api/v1/admin/nodes', [200], list<AdminNode>('nodes')),
+
+    searchStatus: () =>
+      http.object('GET', '/api/v1/admin/search/status', [200], list<AdminSearchNode>('nodes')),
+
+    metrics: (name, range, limit) =>
+      http.object(
+        'GET',
+        withQuery('/api/v1/admin/metrics', {
+          name,
+          from: iso(range.from),
+          to: iso(range.to),
+          limit,
+        }),
+        [200],
+        list<AdminMetricRow>('rows'),
+      ),
+
+    metricNames: (range) =>
+      http.object(
+        'GET',
+        withQuery('/api/v1/admin/metrics/names', { from: iso(range.from), to: iso(range.to) }),
+        [200],
+        (body) =>
+          requireArray(body, 'names').map((name) => {
+            if (typeof name !== 'string') throw new BodyError('a metric name is not a string');
+            return name;
+          }),
+      ),
+
+    clientErrors: (query) =>
+      http.object(
+        'GET',
+        withQuery('/api/v1/admin/client-errors', {
+          kind: query.kind,
+          from: iso(query.from),
+          to: iso(query.to),
+          limit: query.limit,
+          cursor: query.cursor,
+        }),
+        [200],
+        page<AdminClientError>('errors'),
+      ),
+
+    lossAudit: (day) =>
+      http.object('GET', withQuery('/api/v1/admin/loss-audit', { day }), [200], (body) => {
+        list<AdminLossAuditRow>('rows')(body);
+        return body as AdminLossAudit;
+      }),
+
+    auditLog: (query) =>
+      http.object(
+        'GET',
+        withQuery('/api/v1/admin/audit-log', {
+          action: query.action,
+          targetType: query.targetType,
+          targetId: query.targetId,
+          limit: query.limit,
+          cursor: query.cursor,
+        }),
+        [200],
+        page<AdminAuditLogEntry>('rows'),
+      ),
+
+    jobs: (query) =>
+      http.object(
+        'GET',
+        withQuery('/api/v1/admin/jobs', {
+          state: query.state ?? undefined,
+          limit: query.limit,
+          cursor: query.cursor,
+        }),
+        [200],
+        page<AdminJob>('jobs'),
+      ),
+
+    teams: (query = {}) =>
+      http.object(
+        'GET',
+        withQuery('/api/v1/admin/teams', { limit: query.limit, cursor: query.cursor }),
+        [200],
+        page<AdminTeam>('teams'),
+      ),
+
+    teamChannels: (teamId, query = {}) =>
+      http.object(
+        'GET',
+        withQuery(`/api/v1/admin/teams/${segment(teamId)}/channels`, {
+          limit: query.limit,
+          cursor: query.cursor,
+        }),
+        [200],
+        (body): Page<Channel> => {
+          const items = requireArray(body, 'channels').map(parseChannel);
+          const cursor = nextCursor(body);
+          return cursor === undefined ? { items } : { items, nextCursor: cursor };
+        },
+      ),
+
+    setChannelArchived: (channelId, archived) => {
+      const wire: Schemas['AdminSetArchivedRequest'] = { archived };
+      return http.none('PUT', `/api/v1/admin/channels/${segment(channelId)}/archived`, [200], wire);
+    },
+
+    removeChannelMember: (channelId, userId) =>
+      http.none(
+        'DELETE',
+        `/api/v1/admin/channels/${segment(channelId)}/members/${segment(userId)}`,
+        [200],
+      ),
+
+    removeTeamMember: (teamId, userId) =>
+      http.none(
+        'DELETE',
+        `/api/v1/admin/teams/${segment(teamId)}/members/${segment(userId)}`,
+        [200],
+      ),
+
+    assignTeamOwner: (teamId, userId) => {
+      const wire: Schemas['AdminAssignOwnerRequest'] = { userId };
+      return http.none('PUT', `/api/v1/admin/teams/${segment(teamId)}/owner`, [200], wire);
+    },
+
+    removeMessage: (conversationId, messageId) =>
+      http.object(
+        'DELETE',
+        `/api/v1/admin/conversations/${segment(conversationId)}/messages/${segment(messageId)}`,
+        [200],
+        (body) => ({ rev: requireInt64(body, 'rev') }),
+      ),
+
+    identitySources: () =>
+      http.array('GET', '/api/v1/admin/identity-sources', [200], bare<AdminIdentitySource>),
+
+    identitySource: (id) =>
+      http.object('GET', sourcePath(id), [200], (body) => body as AdminIdentitySource),
+
+    createIdentitySource: (request) =>
+      http.object(
+        'POST',
+        '/api/v1/admin/identity-sources',
+        [201],
+        (body) => body as AdminIdentitySource,
+        request,
+      ),
+
+    updateIdentitySource: (id, request) =>
+      http.object('PUT', sourcePath(id), [200], (body) => body as AdminIdentitySource, request),
+
+    deleteIdentitySource: (id) => http.none('DELETE', sourcePath(id), [204]),
+
+    syncIdentitySource: (id) =>
+      http.object('POST', `${sourcePath(id)}/sync`, [202], (body) => body as AdminSyncRequested),
+
+    userSessions: (userId) =>
+      http.array(
+        'GET',
+        `/api/v1/admin/users/${segment(userId)}/sessions`,
+        [200],
+        bare<AdminSession>,
+      ),
+
+    revokeUserSessions: (userId) =>
+      http.object(
+        'DELETE',
+        `/api/v1/admin/users/${segment(userId)}/sessions`,
+        [200],
+        (body) => body as AdminSessionsRevoked,
+      ),
+
+    revokeSession: (sessionId) =>
+      http.none('DELETE', `/api/v1/admin/sessions/${segment(sessionId)}`, [204]),
   };
 }

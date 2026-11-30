@@ -1,5 +1,5 @@
-import { Dexie, type Table } from 'dexie';
-import { YankiNotImplementedError } from '@yanki/core';
+import { Dexie, type Table, type Transaction } from 'dexie';
+import { ACTIVITY_LOG_LIMIT } from '@yanki/core';
 import type {
   ActivityQuery,
   KvStore,
@@ -12,21 +12,33 @@ import type {
   StoredMessageLocal,
   StoredOperation,
   WriteBatch,
+  STORAGE_SCHEMA_VERSION,
 } from '@yanki/core';
 import {
+  type ActivityRow,
   type ConversationRow,
   type KvRow,
+  type MessageLocalRow,
   type MessageRow,
+  type OperationRow,
   type OutboxRow,
   MAX_SEQ_KEY,
   MIN_SEQ_KEY,
+  ROOT_THREAD_KEY,
+  activityToRow,
   conversationToRow,
+  messageLocalToRow,
   messageToRow,
+  operationToRow,
   outboxToRow,
+  rowToActivity,
   rowToConversation,
   rowToMessage,
+  rowToMessageLocal,
+  rowToOperation,
   rowToOutbox,
   seqKeyBound,
+  upgradeConversationRowToV2,
 } from './encoding.js';
 
 /** IndexedDB transaction durability hint (`IDBTransactionOptions.durability`). */
@@ -52,11 +64,25 @@ export interface IdbStorageOptions {
    * browser-process crash check pass (test:browser, docs/client-core.md); an OS crash is not tested.
    */
   durability?: IdbDurability;
+  /**
+   * Called when `open` (an upgrade) or `destroy` has to wait for another connection to the
+   * database that has not closed yet (IndexedDB's `blocked` event). The call keeps waiting and
+   * resolves once that connection closes; it is not rejected. A tab running this adapter closes
+   * itself on the request (see {@link IdbStorage}), so a lasting block means a tab whose code
+   * does not run (frozen, hung) or does not close: the app shows the user to close the other
+   * Yankı tabs. A cooperating tab with a transaction still running can cause one short block, so
+   * the app shows that hint only while the call is still pending, not on the event alone.
+   */
+  onBlocked?: (operation: IdbBlockedOperation) => void;
 }
 
+/** What waits on another connection when {@link IdbStorageOptions.onBlocked} is called. */
+export type IdbBlockedOperation = 'open' | 'destroy';
+
 /**
- * Schema version 1. A new version is a new `db.version(n)` line with its upgrade, never an edit,
- * and raises {@link SCHEMA_VERSION}.
+ * Schema version 1 (M2, storage contract v1). Kept as written: Dexie needs every version line to
+ * upgrade an old database. A new version is a new `db.version(n)` line with its upgrade, never an
+ * edit.
  */
 const SCHEMA_V1 = {
   kv: 'key',
@@ -68,10 +94,37 @@ const SCHEMA_V1 = {
   outbox: 'clientMsgId, order',
 } as const;
 
-/** The newest schema this code declares; Dexie stores it as native version `SCHEMA_VERSION * 10`. */
-const SCHEMA_VERSION = 1;
+/**
+ * Schema version 2 (storage contract v2, M3). What each index serves:
+ * - `messages [conversationId+seqKey]` (unique): every `listMessages` window, the span deletes
+ *   and the cascade of a conversation delete — a bounded key range of one conversation;
+ * - `messages [conversationId+threadKey+seqKey]`: `listMessages({roots: true})` (`threadKey` is
+ *   the empty string for a message without `parentId`) and `listThread` (`threadKey` = the root);
+ *   a window over the roots or over one thread is a bounded key range too, never a filter over
+ *   the conversation;
+ * - `messageLocals conversationId`, `activity conversationId`: the cascade of a conversation
+ *   delete;
+ * - `operations order`, `outbox order`: the queue in order;
+ * - `activity order`: the Activity page (`order` descending, below a bound) and the log bound.
+ */
+const SCHEMA_V2 = {
+  kv: 'key',
+  conversations: 'id',
+  messages: 'id, &[conversationId+seqKey], [conversationId+threadKey+seqKey]',
+  outbox: 'clientMsgId, order',
+  messageLocals: 'id, conversationId',
+  operations: 'opId, order',
+  activity: 'messageId, order, conversationId',
+} as const;
+
+/**
+ * The newest schema this code declares; Dexie stores it as native version `SCHEMA_VERSION * 10`.
+ * Typed as the contract's version, so the two cannot drift apart.
+ */
+const SCHEMA_VERSION: typeof STORAGE_SCHEMA_VERSION = 2;
 
 const SEQ_INDEX = '[conversationId+seqKey]';
+const THREAD_INDEX = '[conversationId+threadKey+seqKey]';
 
 const INT64_MIN = -(2n ** 63n);
 const INT64_MAX = 2n ** 63n - 1n;
@@ -79,13 +132,21 @@ const INT64_MAX = 2n ** 63n - 1n;
 /** A batch converted to rows and checked for in-batch conflicts, before any transaction opens. */
 interface PreparedBatch {
   deleteConversations: string[];
+  /** `[conversationId, fromKey, toKey]` of each non-empty span. */
+  deleteSpans: [string, string, string][];
   conversations: ConversationRow[];
   messages: MessageRow[];
   /** `[conversationId, seqKey]` → the id the batch puts there. */
   slots: Map<string, string>;
   slotKeys: [string, string][];
+  deleteMessageLocals: string[];
+  messageLocals: MessageLocalRow[];
   deleteOutbox: string[];
   outbox: OutboxRow[];
+  deleteOperations: string[];
+  operations: OperationRow[];
+  deleteActivity: string[];
+  activity: ActivityRow[];
 }
 
 function slotId(conversationId: string, seqKey: string): string {
@@ -106,46 +167,106 @@ function prepare(batch: WriteBatch): PreparedBatch {
       throw new Error('write rejected: two messages share (conversationId, seq)');
     }
   }
+  const deleteSpans: [string, string, string][] = [];
+  for (const span of batch.deleteMessageSpans ?? []) {
+    if (span.from > span.to || span.to < INT64_MIN || span.from > INT64_MAX) continue;
+    deleteSpans.push([span.conversationId, seqKeyBound(span.from), seqKeyBound(span.to)]);
+  }
   return {
     deleteConversations: [...(batch.deleteConversations ?? [])],
+    deleteSpans,
     conversations: (batch.putConversations ?? []).map(conversationToRow),
     messages,
     slots,
     slotKeys,
+    deleteMessageLocals: [...(batch.deleteMessageLocals ?? [])],
+    messageLocals: (batch.putMessageLocals ?? []).map(messageLocalToRow),
     deleteOutbox: [...(batch.deleteOutbox ?? [])],
     outbox: (batch.putOutbox ?? []).map(outboxToRow),
+    deleteOperations: [...(batch.deleteOperations ?? [])],
+    operations: (batch.putOperations ?? []).map(operationToRow),
+    deleteActivity: [...(batch.deleteActivity ?? [])],
+    activity: (batch.putActivity ?? []).map(activityToRow),
   };
 }
 
 /**
- * {@link Storage} on IndexedDB, written with Dexie (docs/m2-plan.md T11).
+ * The v1 → v2 upgrade (docs/protocol.md "Depolama sürümü v2", T14). It runs inside IndexedDB's
+ * `versionchange` transaction, so it is one atomic store operation: if the tab dies or anything
+ * fails half way, IndexedDB aborts it, the database stays at version 1 with its v1 data, and the
+ * next open runs the upgrade again from the start.
  *
- * - One `write` is one `readwrite` transaction over `conversations`, `messages` and `outbox`.
- *   Every request of the batch runs inside it, and nothing but IndexedDB requests is awaited in
- *   it, so the transaction cannot auto-commit half way. Any failure (a slot conflict found by the
- *   adapter, a request error, a quota error) aborts it: the database is unchanged and the promise
- *   rejects.
+ * Deleted: every stored message (v1 rows lack the M3 fields, so a later change at the same `rev`
+ * would never fill them) and with them the hole records (the applied spans of the conversations).
+ * Reset: every conversation's `H`, `W`, `Wr` as on a first load ({@link upgradeConversationRowToV2}).
+ * Kept: the conversation rows themselves (the last `/sync` rows), the outbox and the key/value
+ * area. Every outbox entry is marked `transmitted: true`: a v1 client may have written its frame
+ * to a socket before the restart, so an edit or delete of it must become its own operation (rule
+ * 3). The v2 tables (message locals, operations, Activity) start empty: v1 had none of them.
+ */
+async function upgradeV1ToV2(tx: Transaction): Promise<void> {
+  await tx.table('messages').clear();
+  await tx
+    .table<ConversationRow, string>('conversations')
+    .toCollection()
+    .modify((row, ref) => {
+      ref.value = upgradeConversationRowToV2(row);
+    });
+  await tx
+    .table<OutboxRow, string>('outbox')
+    .toCollection()
+    .modify((row) => {
+      row.transmitted = true;
+    });
+}
+
+/**
+ * {@link Storage} on IndexedDB, written with Dexie (docs/m2-plan.md T11, docs/m3-plan.md T14).
+ *
+ * - One `write` is one `readwrite` transaction over every table but `kv`. Every request of the
+ *   batch runs inside it, in the contract's order, and nothing but IndexedDB requests is awaited
+ *   in it, so the transaction cannot auto-commit half way. Any failure (a slot conflict found by
+ *   the adapter, a request error, a quota error) aborts it: the database is unchanged and the
+ *   promise rejects.
  * - Writes take effect in call order: IndexedDB runs `readwrite` transactions with overlapping
  *   scopes in the order they were created, and `write` creates its transaction synchronously once
  *   the database is open. A read sees every write that resolved before it was issued, since a
  *   write resolves on the transaction's `complete` event.
  * - Rows are converted field by field in both directions (see `encoding.ts`), so values are
  *   copied in and out, `bigint` survives exactly and absent optionals stay absent.
- * - Messages are read through the unique `[conversationId+seqKey]` index, so a window query is a
- *   bounded cursor over one conversation, never a scan.
+ * - Every read is a key lookup or a bounded key range of one index (see the schema).
+ *
+ * Several tabs. The upgrade needs every other connection to the database closed. Each connection
+ * this adapter opens (the v1 adapter of M2 included, which declared no handler of its own) answers
+ * another tab's upgrade or delete request with Dexie's default `versionchange` handler: it closes
+ * the database once its running transactions finish. So a tab still open on the old version does
+ * not block the new tab: the new tab's `open()` waits only for that close, upgrades and resolves.
+ * The old tab sees its next `write` or read reject (the database is closed; nothing of it was
+ * applied) and, if its code calls `open()` again, a refusal: its schema is older than the one on
+ * disk (the v1 adapter refuses a newer database, as this one does). A reload loads the new code.
+ * `destroy` uses the same path (a delete request), so open tabs do not block it either. A
+ * connection that does not close (a frozen tab, or code with its own `versionchange` handler)
+ * keeps `open()` and `destroy()` waiting until it does; `onBlocked` tells the app so it can ask
+ * the user to close the other tabs.
  */
-/** The package that brings this adapter to storage contract v2 (docs/m3-plan.md §4). */
-const V2_OWNER = 'm3-client-model';
-
 export class IdbStorage implements Storage {
   private readonly db: Dexie;
+  private readonly name: string;
+  private readonly factory: IDBFactory | undefined;
   private readonly kvTable: Table<KvRow, string>;
   private readonly conversations: Table<ConversationRow, string>;
   private readonly messages: Table<MessageRow, string>;
   private readonly outbox: Table<OutboxRow, string>;
+  private readonly messageLocals: Table<MessageLocalRow, string>;
+  private readonly operations: Table<OperationRow, string>;
+  private readonly activity: Table<ActivityRow, string>;
+  /** The call that issued the open or delete request IndexedDB may report as blocked. */
+  private pending: IdbBlockedOperation = 'open';
 
   constructor(options: IdbStorageOptions = {}) {
-    this.db = new Dexie(options.name ?? 'yanki', {
+    this.name = options.name ?? 'yanki';
+    this.factory = options.indexedDB ?? (typeof indexedDB === 'undefined' ? undefined : indexedDB);
+    this.db = new Dexie(this.name, {
       addons: [],
       autoOpen: false,
       // The adapter never uses liveQuery; the optimistic cache would only cost memory.
@@ -156,11 +277,21 @@ export class IdbStorage implements Storage {
         ? { chromeTransactionDurability: options.durability }
         : {}),
     });
-    this.db.version(SCHEMA_VERSION).stores(SCHEMA_V1);
+    this.db.version(1).stores(SCHEMA_V1);
+    this.db.version(2).stores(SCHEMA_V2).upgrade(upgradeV1ToV2);
+    const onBlocked = options.onBlocked;
+    if (onBlocked !== undefined) {
+      this.db.on('blocked', () => {
+        onBlocked(this.pending);
+      });
+    }
     this.kvTable = this.db.table('kv');
     this.conversations = this.db.table('conversations');
     this.messages = this.db.table('messages');
     this.outbox = this.db.table('outbox');
+    this.messageLocals = this.db.table('messageLocals');
+    this.operations = this.db.table('operations');
+    this.activity = this.db.table('activity');
   }
 
   readonly kv: KvStore = {
@@ -175,15 +306,39 @@ export class IdbStorage implements Storage {
         : this.kvTable.where(':id').startsWith(prefix).primaryKeys(),
   };
 
+  /** Every table a batch or `clear` touches, in one transaction scope. */
+  private get rowTables(): Table[] {
+    return [
+      this.conversations,
+      this.messages,
+      this.outbox,
+      this.messageLocals,
+      this.operations,
+      this.activity,
+    ];
+  }
+
+  /**
+   * Refuses a database that a newer schema already upgraded (a rolled-back client): this code
+   * would read new-shape rows with the v2 converters and write v2-shape rows into the new schema.
+   * Dexie 4 opens such a database at its installed version without an error, and before that
+   * "patches" it (adds the tables and indexes this schema declares that it lacks), so the version
+   * is read first through `indexedDB.databases()` where the engine has it (every engine this
+   * adapter targets has); the check after the open stays as the backstop.
+   */
   async open(): Promise<void> {
     if (this.db.isOpen()) return;
+    const refuse = (): Error =>
+      new Error('storage open rejected: the local schema is newer than this client');
+    if (typeof this.factory?.databases === 'function') {
+      const installed = (await this.factory.databases()).find((d) => d.name === this.name);
+      if ((installed?.version ?? 0) > SCHEMA_VERSION * 10) throw refuse();
+    }
+    this.pending = 'open';
     await this.db.open();
-    // Dexie 4 opens a database that a newer schema already upgraded at the installed version,
-    // without an error. This code would then read new-shape rows with the v1 converters and
-    // write v1-shape rows into the new schema, so it refuses instead (a rolled-back client).
     if (this.db.backendDB().version > SCHEMA_VERSION * 10) {
       this.db.close();
-      throw new Error('storage open rejected: the local schema is newer than this client');
+      throw refuse();
     }
   }
 
@@ -194,63 +349,83 @@ export class IdbStorage implements Storage {
 
   /** One transaction over the same scope as `write`, so it is ordered with the writes. */
   clear(): Promise<void> {
-    return this.db.transaction('rw', [this.conversations, this.messages, this.outbox], async () => {
-      await Promise.all([this.conversations.clear(), this.messages.clear(), this.outbox.clear()]);
+    return this.db.transaction('rw', this.rowTables, async () => {
+      await Promise.all(this.rowTables.map((table) => table.clear()));
     });
   }
 
-  /** Storage contract v2 (m3-contracts-seams stub; `m3-client-model` fills it). */
-  destroy(): Promise<void> {
-    return Promise.reject(new YankiNotImplementedError('IdbStorage.destroy', V2_OWNER));
+  /**
+   * Closes this connection and deletes the database (`indexedDB.deleteDatabase`), `kv` included.
+   * Other open connections close themselves on the delete request (see the class comment);
+   * IndexedDB resolves the delete once they did; one that does not close keeps it waiting (see
+   * {@link IdbStorageOptions.onBlocked}). A later {@link open} creates an empty database.
+   */
+  async destroy(): Promise<void> {
+    this.pending = 'destroy';
+    await this.db.delete({ disableAutoOpen: true });
   }
 
   write(batch: WriteBatch): Promise<void> {
     let prepared: PreparedBatch;
     try {
-      if (
-        batch.putMessageLocals !== undefined ||
-        batch.deleteMessageLocals !== undefined ||
-        batch.putOperations !== undefined ||
-        batch.deleteOperations !== undefined ||
-        batch.deleteMessageSpans !== undefined ||
-        batch.putActivity !== undefined ||
-        batch.deleteActivity !== undefined
-      ) {
-        throw new YankiNotImplementedError('IdbStorage.write (v2 records)', V2_OWNER);
-      }
       prepared = prepare(batch);
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
-    return this.db.transaction('rw', [this.conversations, this.messages, this.outbox], () =>
-      this.apply(prepared),
-    );
+    return this.db.transaction('rw', this.rowTables, () => this.apply(prepared));
   }
 
-  /** Runs inside the batch transaction; awaits IndexedDB requests only. */
+  /** Runs inside the batch transaction; awaits IndexedDB requests only, in the contract's order. */
   private async apply(batch: PreparedBatch): Promise<void> {
     if (batch.deleteConversations.length > 0) {
+      const ids = batch.deleteConversations;
       await Promise.all([
-        this.conversations.bulkDelete(batch.deleteConversations),
-        ...batch.deleteConversations.map((id) =>
+        this.conversations.bulkDelete(ids),
+        ...ids.map((id) =>
           this.messages
             .where(SEQ_INDEX)
             .between([id, MIN_SEQ_KEY], [id, MAX_SEQ_KEY], true, true)
             .delete(),
         ),
+        this.messageLocals.where('conversationId').anyOf(ids).delete(),
+        this.activity.where('conversationId').anyOf(ids).delete(),
       ]);
+    }
+    if (batch.deleteSpans.length > 0) {
+      await Promise.all(
+        batch.deleteSpans.map(([id, from, to]) =>
+          this.messages.where(SEQ_INDEX).between([id, from], [id, to], true, true).delete(),
+        ),
+      );
     }
     if (batch.conversations.length > 0) await this.conversations.bulkPut(batch.conversations);
     if (batch.messages.length > 0) await this.putMessages(batch);
+    if (batch.deleteMessageLocals.length > 0) {
+      await this.messageLocals.bulkDelete(batch.deleteMessageLocals);
+    }
+    if (batch.messageLocals.length > 0) await this.messageLocals.bulkPut(batch.messageLocals);
     if (batch.deleteOutbox.length > 0) await this.outbox.bulkDelete(batch.deleteOutbox);
     if (batch.outbox.length > 0) await this.outbox.bulkPut(batch.outbox);
+    if (batch.deleteOperations.length > 0) await this.operations.bulkDelete(batch.deleteOperations);
+    if (batch.operations.length > 0) await this.operations.bulkPut(batch.operations);
+    if (batch.deleteActivity.length > 0) await this.activity.bulkDelete(batch.deleteActivity);
+    if (batch.activity.length > 0) {
+      await this.activity.bulkPut(batch.activity);
+      // The bound: only puts can exceed it. The table holds at most LIMIT + one batch of rows.
+      const excess = (await this.activity.count()) - ACTIVITY_LOG_LIMIT;
+      if (excess > 0) {
+        await this.activity.bulkDelete(
+          await this.activity.orderBy('order').limit(excess).primaryKeys(),
+        );
+      }
+    }
   }
 
   /**
-   * The slot rule of the contract, against the stored rows (after this batch's conversation
-   * deletes): a slot the batch targets may be held by the same message, or by a message this batch
-   * puts as well (it moves away); any other holder rejects the batch. A holder that moves away is
-   * deleted first, so the unique index never sees two rows in one slot.
+   * The slot rule of the contract, against the stored rows (after this batch's conversation and
+   * span deletes): a slot the batch targets may be held by the same message, or by a message this
+   * batch puts as well (it moves away); any other holder rejects the batch. A holder that moves
+   * away is deleted first, so the unique index never sees two rows in one slot.
    */
   private async putMessages(batch: PreparedBatch): Promise<void> {
     const putIds = new Set(batch.messages.map((row) => row.id));
@@ -288,24 +463,43 @@ export class IdbStorage implements Storage {
     return rows.map((row) => (row === undefined ? undefined : rowToMessage(row)));
   }
 
-  async listMessages(conversationId: string, query: MessageQuery): Promise<StoredMessage[]> {
-    if (query.roots !== undefined) {
-      throw new YankiNotImplementedError('IdbStorage.listMessages (roots)', V2_OWNER);
-    }
+  listMessages(conversationId: string, query: MessageQuery): Promise<StoredMessage[]> {
+    return query.roots === true
+      ? this.window(THREAD_INDEX, [conversationId, ROOT_THREAD_KEY], query)
+      : this.window(SEQ_INDEX, [conversationId], query);
+  }
+
+  listThread(
+    conversationId: string,
+    rootId: string,
+    query: MessageQuery,
+  ): Promise<StoredMessage[]> {
+    return this.window(THREAD_INDEX, [conversationId, rootId], query);
+  }
+
+  /**
+   * A {@link MessageQuery} window as one bounded cursor over `index`, whose key is `prefix`
+   * followed by the `seqKey`: at most `limit` rows are read, whatever the store holds.
+   */
+  private async window(
+    index: string,
+    prefix: readonly string[],
+    query: MessageQuery,
+  ): Promise<StoredMessage[]> {
     const { afterSeq, beforeSeq } = query;
     if (afterSeq !== undefined && beforeSeq !== undefined) {
       throw new RangeError('listMessages: afterSeq and beforeSeq are exclusive');
     }
     const limit = Math.max(0, Math.floor(query.limit));
     if (limit === 0) return [];
-    const index = this.messages.where(SEQ_INDEX);
+    const where = this.messages.where(index);
     if (afterSeq !== undefined) {
       if (afterSeq >= INT64_MAX) return [];
       const lowerOpen = afterSeq >= INT64_MIN;
-      const rows = await index
+      const rows = await where
         .between(
-          [conversationId, lowerOpen ? seqKeyBound(afterSeq) : MIN_SEQ_KEY],
-          [conversationId, MAX_SEQ_KEY],
+          [...prefix, lowerOpen ? seqKeyBound(afterSeq) : MIN_SEQ_KEY],
+          [...prefix, MAX_SEQ_KEY],
           !lowerOpen,
           true,
         )
@@ -322,8 +516,8 @@ export class IdbStorage implements Storage {
         upperOpen = true;
       }
     }
-    const rows = await index
-      .between([conversationId, MIN_SEQ_KEY], [conversationId, upperKey], true, !upperOpen)
+    const rows = await where
+      .between([...prefix, MIN_SEQ_KEY], [...prefix, upperKey], true, !upperOpen)
       .reverse()
       .limit(limit)
       .toArray();
@@ -335,27 +529,23 @@ export class IdbStorage implements Storage {
     return (await this.outbox.orderBy('order').toArray()).map(rowToOutbox);
   }
 
-  /** Storage contract v2 (m3-contracts-seams stub; `m3-client-model` fills it). */
-  listThread(
-    _conversationId: string,
-    _rootId: string,
-    _query: MessageQuery,
-  ): Promise<StoredMessage[]> {
-    return Promise.reject(new YankiNotImplementedError('IdbStorage.listThread', V2_OWNER));
+  async getMessageLocals(ids: readonly string[]): Promise<(StoredMessageLocal | undefined)[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.messageLocals.bulkGet([...ids]);
+    return rows.map((row) => (row === undefined ? undefined : rowToMessageLocal(row)));
   }
 
-  /** Storage contract v2 (m3-contracts-seams stub; `m3-client-model` fills it). */
-  getMessageLocals(_ids: readonly string[]): Promise<(StoredMessageLocal | undefined)[]> {
-    return Promise.reject(new YankiNotImplementedError('IdbStorage.getMessageLocals', V2_OWNER));
+  async listOperations(): Promise<StoredOperation[]> {
+    return (await this.operations.orderBy('order').toArray()).map(rowToOperation);
   }
 
-  /** Storage contract v2 (m3-contracts-seams stub; `m3-client-model` fills it). */
-  listOperations(): Promise<StoredOperation[]> {
-    return Promise.reject(new YankiNotImplementedError('IdbStorage.listOperations', V2_OWNER));
-  }
-
-  /** Storage contract v2 (m3-contracts-seams stub; `m3-client-model` fills it). */
-  listActivity(_query: ActivityQuery): Promise<StoredActivity[]> {
-    return Promise.reject(new YankiNotImplementedError('IdbStorage.listActivity', V2_OWNER));
+  async listActivity(query: ActivityQuery): Promise<StoredActivity[]> {
+    const limit = Math.max(0, Math.floor(query.limit));
+    if (limit === 0) return [];
+    const range =
+      query.beforeOrder === undefined
+        ? this.activity.orderBy('order')
+        : this.activity.where('order').below(query.beforeOrder);
+    return (await range.reverse().limit(limit).toArray()).map(rowToActivity);
   }
 }

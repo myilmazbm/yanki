@@ -1,9 +1,20 @@
 import type {
+  ActivityKind,
+  ChannelVisibility,
   ConversationRole,
   ConversationType,
+  MessageMentions,
+  NotifyLevel,
   OutboxEntry,
+  OutboxState,
+  ReactionGroup,
+  StoredActivity,
   StoredConversation,
   StoredMessage,
+  StoredMessageLocal,
+  StoredOperation,
+  StoredOperationKind,
+  StoredOperationState,
   ValueSpan,
 } from '@yanki/core';
 
@@ -14,12 +25,13 @@ import type {
  * something every engine this adapter targets (Chromium webview, WebKit, Gecko) has shipped for
  * the same length of time. So no `bigint` is stored as such:
  * - `seq` becomes {@link encodeSeqKey}: fixed-width hex of the value biased by 2^63, whose string
- *   order is the numeric order over the whole `int64` range. It is the second half of the unique
- *   `[conversationId+seqKey]` index that answers every message window query;
+ *   order is the numeric order over the whole `int64` range. It is the last part of the unique
+ *   `[conversationId+seqKey]` index that answers every message window query, and of the
+ *   `[conversationId+threadKey+seqKey]` index that answers the root and thread windows;
  * - every other `bigint` is a decimal string (never compared inside the database).
  *
  * The converters build every row field by field, so an absent optional field stays absent and
- * nothing the caller holds is shared with the store.
+ * nothing the caller holds is shared with the store (nested arrays are copied too).
  */
 
 const INT64_MIN = -(2n ** 63n);
@@ -47,8 +59,25 @@ export function seqKeyBound(value: bigint): string {
 export const MIN_SEQ_KEY = encodeSeqKey(INT64_MIN);
 export const MAX_SEQ_KEY = encodeSeqKey(INT64_MAX);
 
+/**
+ * `threadKey` of a message row: the empty string for a message without `parentId` (a root or a
+ * plain message), the root's id for a reply. Ids are never empty, so the two never collide.
+ */
+export const ROOT_THREAD_KEY = '';
+
 /** A span as `[from, to]` decimal strings. */
 type SpanRow = [string, string];
+
+interface MentionsRow {
+  userIds: string[];
+  everyone: boolean;
+}
+
+interface DetachedRangeRow {
+  from: string;
+  to: string;
+  usedAt: number;
+}
 
 export interface ConversationRow {
   id: string;
@@ -70,12 +99,28 @@ export interface ConversationRow {
   revApplied: SpanRow[];
   lastReceivedAt?: number;
   membersStale: boolean;
+  // v2
+  teamId?: string;
+  visibility?: ChannelVisibility;
+  general?: boolean;
+  topic?: string;
+  archived?: boolean;
+  mentionCount?: number;
+  lastEveryoneSeq?: string;
+  muted?: boolean;
+  notifyLevel?: NotifyLevel;
+  mentionBase?: { count: number; seq: string };
+  mentionSeqs?: string[];
+  everyoneSeq?: string;
+  detachedRanges?: DetachedRangeRow[];
 }
 
 export interface MessageRow {
   id: string;
   conversationId: string;
   seqKey: string;
+  /** v2: {@link ROOT_THREAD_KEY} or `parentId`; derived, never read back. */
+  threadKey: string;
   rev: string;
   senderId: string;
   clientMsgId: string;
@@ -83,10 +128,64 @@ export interface MessageRow {
   metadata: string;
   createdAt: number;
   deletedAt?: number;
+  // v2
+  parentId?: string;
+  kind?: number;
+  editedAt?: number;
+  mentions?: MentionsRow;
+  reactions?: ReactionGroup[];
+  deletedByModerator?: boolean;
 }
 
-/** Outbox rows carry no `bigint`; the row is a field-by-field copy of the entry. */
-export type OutboxRow = OutboxEntry;
+export interface MessageLocalRow {
+  id: string;
+  conversationId: string;
+  threadBase?: { replyCount: number; lastReplySeq: string; lastReplyAt?: number };
+  myReactions?: { emoji: string; reacted: boolean; rev: string }[];
+  seenRev?: string;
+}
+
+export interface OutboxRow {
+  clientMsgId: string;
+  conversationId: string;
+  body: string;
+  metadata: string;
+  createdAt: number;
+  order: number;
+  state: OutboxState;
+  error?: string;
+  // v2
+  parentId?: string;
+  mentions?: MentionsRow;
+  transmitted?: boolean;
+}
+
+export interface OperationRow {
+  opId: string;
+  kind: StoredOperationKind;
+  conversationId: string;
+  messageId?: string;
+  clientMsgId?: string;
+  body?: string;
+  mentions?: MentionsRow;
+  emoji?: string;
+  createdAt: number;
+  order: number;
+  state: StoredOperationState;
+  ackRev?: string;
+  error?: string;
+}
+
+export interface ActivityRow {
+  messageId: string;
+  conversationId: string;
+  seq: string;
+  kind: ActivityKind;
+  parentId?: string;
+  senderId: string;
+  createdAt: number;
+  order: number;
+}
 
 export interface KvRow {
   key: string;
@@ -99,6 +198,14 @@ function spansToRows(spans: readonly ValueSpan[]): SpanRow[] {
 
 function rowsToSpans(rows: readonly SpanRow[]): ValueSpan[] {
   return rows.map(([from, to]) => ({ from: BigInt(from), to: BigInt(to) }));
+}
+
+function copyMentions(m: MessageMentions | MentionsRow): MentionsRow {
+  return { userIds: [...m.userIds], everyone: m.everyone };
+}
+
+function copyReactions(groups: readonly ReactionGroup[]): ReactionGroup[] {
+  return groups.map((g) => ({ emoji: g.emoji, count: g.count, userIds: [...g.userIds] }));
 }
 
 export function conversationToRow(c: StoredConversation): ConversationRow {
@@ -123,6 +230,27 @@ export function conversationToRow(c: StoredConversation): ConversationRow {
   if (c.dmPeerId !== undefined) row.dmPeerId = c.dmPeerId;
   if (c.lastMessageAt !== undefined) row.lastMessageAt = c.lastMessageAt;
   if (c.lastReceivedAt !== undefined) row.lastReceivedAt = c.lastReceivedAt;
+  if (c.teamId !== undefined) row.teamId = c.teamId;
+  if (c.visibility !== undefined) row.visibility = c.visibility;
+  if (c.general !== undefined) row.general = c.general;
+  if (c.topic !== undefined) row.topic = c.topic;
+  if (c.archived !== undefined) row.archived = c.archived;
+  if (c.mentionCount !== undefined) row.mentionCount = c.mentionCount;
+  if (c.lastEveryoneSeq !== undefined) row.lastEveryoneSeq = c.lastEveryoneSeq.toString();
+  if (c.muted !== undefined) row.muted = c.muted;
+  if (c.notifyLevel !== undefined) row.notifyLevel = c.notifyLevel;
+  if (c.mentionBase !== undefined) {
+    row.mentionBase = { count: c.mentionBase.count, seq: c.mentionBase.seq.toString() };
+  }
+  if (c.mentionSeqs !== undefined) row.mentionSeqs = c.mentionSeqs.map((s) => s.toString());
+  if (c.everyoneSeq !== undefined) row.everyoneSeq = c.everyoneSeq.toString();
+  if (c.detachedRanges !== undefined) {
+    row.detachedRanges = c.detachedRanges.map((r) => ({
+      from: r.from.toString(),
+      to: r.to.toString(),
+      usedAt: r.usedAt,
+    }));
+  }
   return row;
 }
 
@@ -148,6 +276,27 @@ export function rowToConversation(row: ConversationRow): StoredConversation {
   if (row.dmPeerId !== undefined) c.dmPeerId = row.dmPeerId;
   if (row.lastMessageAt !== undefined) c.lastMessageAt = row.lastMessageAt;
   if (row.lastReceivedAt !== undefined) c.lastReceivedAt = row.lastReceivedAt;
+  if (row.teamId !== undefined) c.teamId = row.teamId;
+  if (row.visibility !== undefined) c.visibility = row.visibility;
+  if (row.general !== undefined) c.general = row.general;
+  if (row.topic !== undefined) c.topic = row.topic;
+  if (row.archived !== undefined) c.archived = row.archived;
+  if (row.mentionCount !== undefined) c.mentionCount = row.mentionCount;
+  if (row.lastEveryoneSeq !== undefined) c.lastEveryoneSeq = BigInt(row.lastEveryoneSeq);
+  if (row.muted !== undefined) c.muted = row.muted;
+  if (row.notifyLevel !== undefined) c.notifyLevel = row.notifyLevel;
+  if (row.mentionBase !== undefined) {
+    c.mentionBase = { count: row.mentionBase.count, seq: BigInt(row.mentionBase.seq) };
+  }
+  if (row.mentionSeqs !== undefined) c.mentionSeqs = row.mentionSeqs.map((s) => BigInt(s));
+  if (row.everyoneSeq !== undefined) c.everyoneSeq = BigInt(row.everyoneSeq);
+  if (row.detachedRanges !== undefined) {
+    c.detachedRanges = row.detachedRanges.map((r) => ({
+      from: BigInt(r.from),
+      to: BigInt(r.to),
+      usedAt: r.usedAt,
+    }));
+  }
   return c;
 }
 
@@ -156,6 +305,7 @@ export function messageToRow(m: StoredMessage): MessageRow {
     id: m.id,
     conversationId: m.conversationId,
     seqKey: encodeSeqKey(m.seq),
+    threadKey: m.parentId ?? ROOT_THREAD_KEY,
     rev: m.rev.toString(),
     senderId: m.senderId,
     clientMsgId: m.clientMsgId,
@@ -164,6 +314,12 @@ export function messageToRow(m: StoredMessage): MessageRow {
     createdAt: m.createdAt,
   };
   if (m.deletedAt !== undefined) row.deletedAt = m.deletedAt;
+  if (m.parentId !== undefined) row.parentId = m.parentId;
+  if (m.kind !== undefined) row.kind = m.kind;
+  if (m.editedAt !== undefined) row.editedAt = m.editedAt;
+  if (m.mentions !== undefined) row.mentions = copyMentions(m.mentions);
+  if (m.reactions !== undefined) row.reactions = copyReactions(m.reactions);
+  if (m.deletedByModerator !== undefined) row.deletedByModerator = m.deletedByModerator;
   return row;
 }
 
@@ -180,10 +336,61 @@ export function rowToMessage(row: MessageRow): StoredMessage {
     createdAt: row.createdAt,
   };
   if (row.deletedAt !== undefined) m.deletedAt = row.deletedAt;
+  if (row.parentId !== undefined) m.parentId = row.parentId;
+  if (row.kind !== undefined) m.kind = row.kind;
+  if (row.editedAt !== undefined) m.editedAt = row.editedAt;
+  if (row.mentions !== undefined) m.mentions = copyMentions(row.mentions);
+  if (row.reactions !== undefined) m.reactions = copyReactions(row.reactions);
+  if (row.deletedByModerator !== undefined) m.deletedByModerator = row.deletedByModerator;
   return m;
 }
 
-export function outboxToRow(e: OutboxEntry): OutboxRow {
+export function messageLocalToRow(l: StoredMessageLocal): MessageLocalRow {
+  const row: MessageLocalRow = { id: l.id, conversationId: l.conversationId };
+  if (l.threadBase !== undefined) {
+    row.threadBase = {
+      replyCount: l.threadBase.replyCount,
+      lastReplySeq: l.threadBase.lastReplySeq.toString(),
+    };
+    if (l.threadBase.lastReplyAt !== undefined) {
+      row.threadBase.lastReplyAt = l.threadBase.lastReplyAt;
+    }
+  }
+  if (l.myReactions !== undefined) {
+    row.myReactions = l.myReactions.map((f) => ({
+      emoji: f.emoji,
+      reacted: f.reacted,
+      rev: f.rev.toString(),
+    }));
+  }
+  if (l.seenRev !== undefined) row.seenRev = l.seenRev.toString();
+  return row;
+}
+
+export function rowToMessageLocal(row: MessageLocalRow): StoredMessageLocal {
+  const l: StoredMessageLocal = { id: row.id, conversationId: row.conversationId };
+  if (row.threadBase !== undefined) {
+    l.threadBase = {
+      replyCount: row.threadBase.replyCount,
+      lastReplySeq: BigInt(row.threadBase.lastReplySeq),
+    };
+    if (row.threadBase.lastReplyAt !== undefined) {
+      l.threadBase.lastReplyAt = row.threadBase.lastReplyAt;
+    }
+  }
+  if (row.myReactions !== undefined) {
+    l.myReactions = row.myReactions.map((f) => ({
+      emoji: f.emoji,
+      reacted: f.reacted,
+      rev: BigInt(f.rev),
+    }));
+  }
+  if (row.seenRev !== undefined) l.seenRev = BigInt(row.seenRev);
+  return l;
+}
+
+/** Outbox rows carry no `bigint`; the row is a field-by-field copy of the entry. */
+export function outboxToRow(e: OutboxEntry | OutboxRow): OutboxRow {
   const row: OutboxRow = {
     clientMsgId: e.clientMsgId,
     conversationId: e.conversationId,
@@ -194,8 +401,99 @@ export function outboxToRow(e: OutboxEntry): OutboxRow {
     state: e.state,
   };
   if (e.error !== undefined) row.error = e.error;
+  if (e.parentId !== undefined) row.parentId = e.parentId;
+  if (e.mentions !== undefined) row.mentions = copyMentions(e.mentions);
+  if (e.transmitted !== undefined) row.transmitted = e.transmitted;
   return row;
 }
 
 /** Rows come out of IndexedDB as fresh structured clones; the copy drops any stray key. */
 export const rowToOutbox: (row: OutboxRow) => OutboxEntry = outboxToRow;
+
+export function operationToRow(o: StoredOperation): OperationRow {
+  const row: OperationRow = {
+    opId: o.opId,
+    kind: o.kind,
+    conversationId: o.conversationId,
+    createdAt: o.createdAt,
+    order: o.order,
+    state: o.state,
+  };
+  if (o.messageId !== undefined) row.messageId = o.messageId;
+  if (o.clientMsgId !== undefined) row.clientMsgId = o.clientMsgId;
+  if (o.body !== undefined) row.body = o.body;
+  if (o.mentions !== undefined) row.mentions = copyMentions(o.mentions);
+  if (o.emoji !== undefined) row.emoji = o.emoji;
+  if (o.ackRev !== undefined) row.ackRev = o.ackRev.toString();
+  if (o.error !== undefined) row.error = o.error;
+  return row;
+}
+
+export function rowToOperation(row: OperationRow): StoredOperation {
+  const o: StoredOperation = {
+    opId: row.opId,
+    kind: row.kind,
+    conversationId: row.conversationId,
+    createdAt: row.createdAt,
+    order: row.order,
+    state: row.state,
+  };
+  if (row.messageId !== undefined) o.messageId = row.messageId;
+  if (row.clientMsgId !== undefined) o.clientMsgId = row.clientMsgId;
+  if (row.body !== undefined) o.body = row.body;
+  if (row.mentions !== undefined) o.mentions = copyMentions(row.mentions);
+  if (row.emoji !== undefined) o.emoji = row.emoji;
+  if (row.ackRev !== undefined) o.ackRev = BigInt(row.ackRev);
+  if (row.error !== undefined) o.error = row.error;
+  return o;
+}
+
+export function activityToRow(a: StoredActivity): ActivityRow {
+  const row: ActivityRow = {
+    messageId: a.messageId,
+    conversationId: a.conversationId,
+    seq: a.seq.toString(),
+    kind: a.kind,
+    senderId: a.senderId,
+    createdAt: a.createdAt,
+    order: a.order,
+  };
+  if (a.parentId !== undefined) row.parentId = a.parentId;
+  return row;
+}
+
+export function rowToActivity(row: ActivityRow): StoredActivity {
+  const a: StoredActivity = {
+    messageId: row.messageId,
+    conversationId: row.conversationId,
+    seq: BigInt(row.seq),
+    kind: row.kind,
+    senderId: row.senderId,
+    createdAt: row.createdAt,
+    order: row.order,
+  };
+  if (row.parentId !== undefined) a.parentId = row.parentId;
+  return a;
+}
+
+/**
+ * The v1 → v2 upgrade of one conversation row (docs/protocol.md "Depolama sürümü v2"): the
+ * cursors start as on a first load. A synced row gets `H = W = lastSeq` and `Wr = lastRev` (what
+ * the engine writes for a fresh `/sync` row: nothing held, so the history below `H` is fetched by
+ * the ordinary `loadOlder`, and the first reconciliation brings everything above); a stub claims
+ * nothing (`0`). The applied spans (the hole records) are emptied; every other field stays.
+ */
+export function upgradeConversationRowToV2(row: ConversationRow): ConversationRow {
+  const next: ConversationRow = { ...row, seqApplied: [], revApplied: [] };
+  if (row.synced) {
+    next.historyFrontier = row.lastSeq;
+    next.seqWatermark = row.lastSeq;
+    next.revWatermark = row.lastRev;
+  } else {
+    next.historyFrontier = '0';
+    next.seqWatermark = '0';
+    next.revWatermark = '0';
+  }
+  delete next.detachedRanges;
+  return next;
+}

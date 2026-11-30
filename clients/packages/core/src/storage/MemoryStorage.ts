@@ -1,30 +1,35 @@
-import { notImplemented, notImplementedAsync } from '../notImplemented.js';
-import type {
-  ActivityQuery,
-  KvStore,
-  MessageQuery,
-  OutboxEntry,
-  Storage,
-  StoredConversation,
-  StoredActivity,
-  StoredMessage,
-  StoredMessageLocal,
-  StoredOperation,
-  ValueSpan,
-  WriteBatch,
+import {
+  ACTIVITY_LOG_LIMIT,
+  type ActivityQuery,
+  type DetachedRange,
+  type KvStore,
+  type MessageMentions,
+  type MessageQuery,
+  type MessageSpan,
+  type OutboxEntry,
+  type ReactionGroup,
+  type Storage,
+  type StoredActivity,
+  type StoredConversation,
+  type StoredMessage,
+  type StoredMessageLocal,
+  type StoredOperation,
+  type ValueSpan,
+  type WriteBatch,
 } from './Storage.js';
 
-/** The package that brings this adapter to storage contract v2 (docs/m3-plan.md §4). */
-const V2_OWNER = 'm3-client-model';
-
 /**
- * In-memory {@link Storage}: the reference adapter of storage contract v1 and the store the
- * unit tests use. The v2 members are stubs that refuse (`m3-client-model` fills them). Zero dependencies, no platform API.
+ * In-memory {@link Storage}: the reference adapter of storage contract v2 and the store the unit
+ * tests use. Zero dependencies, no platform API.
  *
  * A batch is validated first and then applied synchronously, so it is atomic and writes take
  * effect in call order. Rows are copied in and out. Nothing survives the process: `close()` and
  * `open()` keep the data of this instance, which is what a crash test needs (a new client on the
- * same instance sees exactly what was committed).
+ * same instance sees exactly what was committed). For the same reason there is no schema upgrade
+ * here: a memory store never holds data written by an older version.
+ *
+ * Reads scan the conversation's messages; this adapter is for tests and holds small stores. The
+ * IndexedDB adapter answers the same reads from indexes.
  */
 export class MemoryStorage implements Storage {
   private readonly kvData = new Map<string, string>();
@@ -33,6 +38,9 @@ export class MemoryStorage implements Storage {
   /** `conversationId → seq (decimal) → message id`. */
   private readonly seqIndex = new Map<string, Map<string, string>>();
   private readonly outboxData = new Map<string, OutboxEntry>();
+  private readonly localData = new Map<string, StoredMessageLocal>();
+  private readonly operationData = new Map<string, StoredOperation>();
+  private readonly activityData = new Map<string, StoredActivity>();
 
   readonly kv: KvStore = {
     get: (key) => Promise.resolve(this.kvData.get(key)),
@@ -63,37 +71,26 @@ export class MemoryStorage implements Storage {
     this.messageData.clear();
     this.seqIndex.clear();
     this.outboxData.clear();
+    this.localData.clear();
+    this.operationData.clear();
+    this.activityData.clear();
     return Promise.resolve();
   }
 
-  destroy(): Promise<void> {
-    return notImplementedAsync('MemoryStorage.destroy', V2_OWNER);
+  /** Everything goes, the key/value area included; the instance stays usable (empty). */
+  async destroy(): Promise<void> {
+    await this.clear();
+    this.kvData.clear();
   }
 
   write(batch: WriteBatch): Promise<void> {
     try {
-      if (
-        batch.putMessageLocals !== undefined ||
-        batch.deleteMessageLocals !== undefined ||
-        batch.putOperations !== undefined ||
-        batch.deleteOperations !== undefined ||
-        batch.deleteMessageSpans !== undefined ||
-        batch.putActivity !== undefined ||
-        batch.deleteActivity !== undefined
-      ) {
-        notImplemented('MemoryStorage.write (v2 records)', V2_OWNER);
-      }
       this.validate(batch);
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
-    for (const id of batch.deleteConversations ?? []) {
-      this.conversationData.delete(id);
-      const index = this.seqIndex.get(id);
-      if (index === undefined) continue;
-      for (const messageId of index.values()) this.messageData.delete(messageId);
-      this.seqIndex.delete(id);
-    }
+    for (const id of batch.deleteConversations ?? []) this.deleteConversation(id);
+    for (const span of batch.deleteMessageSpans ?? []) this.deleteSpan(span);
     for (const conversation of batch.putConversations ?? []) {
       this.conversationData.set(conversation.id, copyConversation(conversation));
     }
@@ -103,10 +100,23 @@ export class MemoryStorage implements Storage {
       this.messageData.set(message.id, copyMessage(message));
       this.index(message);
     }
+    for (const id of batch.deleteMessageLocals ?? []) this.localData.delete(id);
+    for (const local of batch.putMessageLocals ?? []) {
+      this.localData.set(local.id, copyMessageLocal(local));
+    }
     for (const clientMsgId of batch.deleteOutbox ?? []) this.outboxData.delete(clientMsgId);
     for (const entry of batch.putOutbox ?? []) {
-      this.outboxData.set(entry.clientMsgId, { ...entry });
+      this.outboxData.set(entry.clientMsgId, copyOutboxEntry(entry));
     }
+    for (const opId of batch.deleteOperations ?? []) this.operationData.delete(opId);
+    for (const operation of batch.putOperations ?? []) {
+      this.operationData.set(operation.opId, copyOperation(operation));
+    }
+    for (const messageId of batch.deleteActivity ?? []) this.activityData.delete(messageId);
+    for (const item of batch.putActivity ?? []) {
+      this.activityData.set(item.messageId, { ...item });
+    }
+    this.boundActivity();
     return Promise.resolve();
   }
 
@@ -129,9 +139,60 @@ export class MemoryStorage implements Storage {
   }
 
   listMessages(conversationId: string, query: MessageQuery): Promise<StoredMessage[]> {
-    if (query.roots !== undefined) {
-      return notImplementedAsync('MemoryStorage.listMessages (roots)', V2_OWNER);
-    }
+    return this.window(
+      conversationId,
+      query,
+      query.roots === true ? (row) => row.parentId === undefined : () => true,
+    );
+  }
+
+  listOutbox(): Promise<OutboxEntry[]> {
+    return Promise.resolve(
+      [...this.outboxData.values()].map(copyOutboxEntry).sort((a, b) => a.order - b.order),
+    );
+  }
+
+  listThread(
+    conversationId: string,
+    rootId: string,
+    query: MessageQuery,
+  ): Promise<StoredMessage[]> {
+    return this.window(conversationId, query, (row) => row.parentId === rootId);
+  }
+
+  getMessageLocals(ids: readonly string[]): Promise<(StoredMessageLocal | undefined)[]> {
+    return Promise.resolve(
+      ids.map((id) => {
+        const row = this.localData.get(id);
+        return row === undefined ? undefined : copyMessageLocal(row);
+      }),
+    );
+  }
+
+  listOperations(): Promise<StoredOperation[]> {
+    return Promise.resolve(
+      [...this.operationData.values()].map(copyOperation).sort((a, b) => a.order - b.order),
+    );
+  }
+
+  listActivity(query: ActivityQuery): Promise<StoredActivity[]> {
+    const limit = Math.max(0, Math.floor(query.limit));
+    const { beforeOrder } = query;
+    return Promise.resolve(
+      [...this.activityData.values()]
+        .filter((item) => beforeOrder === undefined || item.order < beforeOrder)
+        .sort((a, b) => b.order - a.order)
+        .slice(0, limit)
+        .map((item) => ({ ...item })),
+    );
+  }
+
+  /** The window rules of {@link MessageQuery} over the messages `include` accepts. */
+  private window(
+    conversationId: string,
+    query: MessageQuery,
+    include: (row: StoredMessage) => boolean,
+  ): Promise<StoredMessage[]> {
     if (query.afterSeq !== undefined && query.beforeSeq !== undefined) {
       return Promise.reject(new RangeError('listMessages: afterSeq and beforeSeq are exclusive'));
     }
@@ -140,13 +201,13 @@ export class MemoryStorage implements Storage {
     const rows: StoredMessage[] = [];
     for (const id of index.values()) {
       const row = this.messageData.get(id);
-      if (row === undefined) continue;
+      if (row === undefined || !include(row)) continue;
       if (query.afterSeq !== undefined && row.seq <= query.afterSeq) continue;
       if (query.beforeSeq !== undefined && row.seq >= query.beforeSeq) continue;
       rows.push(row);
     }
     rows.sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0));
-    const limit = Math.max(0, query.limit);
+    const limit = Math.max(0, Math.floor(query.limit));
     const window =
       query.afterSeq !== undefined
         ? rows.slice(0, limit)
@@ -154,35 +215,47 @@ export class MemoryStorage implements Storage {
     return Promise.resolve(window.map(copyMessage));
   }
 
-  listOutbox(): Promise<OutboxEntry[]> {
-    return Promise.resolve(
-      [...this.outboxData.values()].map((row) => ({ ...row })).sort((a, b) => a.order - b.order),
-    );
+  private deleteConversation(id: string): void {
+    this.conversationData.delete(id);
+    const index = this.seqIndex.get(id);
+    if (index !== undefined) {
+      for (const messageId of index.values()) this.messageData.delete(messageId);
+      this.seqIndex.delete(id);
+    }
+    for (const [messageId, local] of this.localData) {
+      if (local.conversationId === id) this.localData.delete(messageId);
+    }
+    for (const [messageId, item] of this.activityData) {
+      if (item.conversationId === id) this.activityData.delete(messageId);
+    }
   }
 
-  listThread(
-    _conversationId: string,
-    _rootId: string,
-    _query: MessageQuery,
-  ): Promise<StoredMessage[]> {
-    return notImplementedAsync('MemoryStorage.listThread', V2_OWNER);
+  private deleteSpan(span: MessageSpan): void {
+    const index = this.seqIndex.get(span.conversationId);
+    if (index === undefined) return;
+    for (const [seqText, messageId] of index) {
+      const seq = BigInt(seqText);
+      if (seq < span.from || seq > span.to) continue;
+      index.delete(seqText);
+      this.messageData.delete(messageId);
+    }
   }
 
-  getMessageLocals(_ids: readonly string[]): Promise<(StoredMessageLocal | undefined)[]> {
-    return notImplementedAsync('MemoryStorage.getMessageLocals', V2_OWNER);
+  /** Keeps the {@link ACTIVITY_LOG_LIMIT} items with the highest `order`. */
+  private boundActivity(): void {
+    const excess = this.activityData.size - ACTIVITY_LOG_LIMIT;
+    if (excess <= 0) return;
+    const oldest = [...this.activityData.values()].sort((a, b) => a.order - b.order);
+    for (const item of oldest.slice(0, excess)) this.activityData.delete(item.messageId);
   }
 
-  listOperations(): Promise<StoredOperation[]> {
-    return notImplementedAsync('MemoryStorage.listOperations', V2_OWNER);
-  }
-
-  listActivity(_query: ActivityQuery): Promise<StoredActivity[]> {
-    return notImplementedAsync('MemoryStorage.listActivity', V2_OWNER);
-  }
-
-  /** Throws when applying `batch` would break the `(conversationId, seq)` uniqueness. */
+  /**
+   * Throws when applying `batch` would break the `(conversationId, seq)` uniqueness, against the
+   * state the batch's deletes leave behind (deleted conversations and spans free their slots).
+   */
   private validate(batch: WriteBatch): void {
     const deleted = new Set(batch.deleteConversations ?? []);
+    const spans = batch.deleteMessageSpans ?? [];
     const owner = new Map<string, string>(); // `${conversationId}|${seq}` → message id
     const replaced = new Set<string>();
     for (const message of batch.putMessages ?? []) replaced.add(message.id);
@@ -194,6 +267,16 @@ export class MemoryStorage implements Storage {
       }
       owner.set(key, message.id);
       if (deleted.has(message.conversationId)) continue;
+      if (
+        spans.some(
+          (span) =>
+            span.conversationId === message.conversationId &&
+            span.from <= message.seq &&
+            message.seq <= span.to,
+        )
+      ) {
+        continue;
+      }
       const existing = this.seqIndex.get(message.conversationId)?.get(message.seq.toString());
       // An existing row keeps its slot unless this batch moves that very row elsewhere.
       if (existing !== undefined && existing !== message.id && !replaced.has(existing)) {
@@ -221,11 +304,53 @@ function copySpans(spans: readonly ValueSpan[]): ValueSpan[] {
   return spans.map((span) => ({ from: span.from, to: span.to }));
 }
 
-/** A deep copy: the span arrays are the only nested values. */
+function copyMentions(mentions: MessageMentions): MessageMentions {
+  return { userIds: [...mentions.userIds], everyone: mentions.everyone };
+}
+
+function copyRanges(ranges: readonly DetachedRange[]): DetachedRange[] {
+  return ranges.map((range) => ({ ...range }));
+}
+
+/** A deep copy of every nested value. */
 export function copyConversation(row: StoredConversation): StoredConversation {
-  return { ...row, seqApplied: copySpans(row.seqApplied), revApplied: copySpans(row.revApplied) };
+  const copy: StoredConversation = {
+    ...row,
+    seqApplied: copySpans(row.seqApplied),
+    revApplied: copySpans(row.revApplied),
+  };
+  if (row.mentionBase !== undefined) copy.mentionBase = { ...row.mentionBase };
+  if (row.mentionSeqs !== undefined) copy.mentionSeqs = [...row.mentionSeqs];
+  if (row.detachedRanges !== undefined) copy.detachedRanges = copyRanges(row.detachedRanges);
+  return copy;
+}
+
+function copyReactions(groups: readonly ReactionGroup[]): ReactionGroup[] {
+  return groups.map((group) => ({ ...group, userIds: [...group.userIds] }));
 }
 
 export function copyMessage(row: StoredMessage): StoredMessage {
-  return { ...row };
+  const copy: StoredMessage = { ...row };
+  if (row.mentions !== undefined) copy.mentions = copyMentions(row.mentions);
+  if (row.reactions !== undefined) copy.reactions = copyReactions(row.reactions);
+  return copy;
+}
+
+function copyMessageLocal(row: StoredMessageLocal): StoredMessageLocal {
+  const copy: StoredMessageLocal = { ...row };
+  if (row.threadBase !== undefined) copy.threadBase = { ...row.threadBase };
+  if (row.myReactions !== undefined) copy.myReactions = row.myReactions.map((f) => ({ ...f }));
+  return copy;
+}
+
+function copyOutboxEntry(row: OutboxEntry): OutboxEntry {
+  const copy: OutboxEntry = { ...row };
+  if (row.mentions !== undefined) copy.mentions = copyMentions(row.mentions);
+  return copy;
+}
+
+function copyOperation(row: StoredOperation): StoredOperation {
+  const copy: StoredOperation = { ...row };
+  if (row.mentions !== undefined) copy.mentions = copyMentions(row.mentions);
+  return copy;
 }

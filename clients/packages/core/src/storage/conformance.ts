@@ -1,13 +1,17 @@
+import { ACTIVITY_LOG_LIMIT } from './Storage.js';
 import type {
   OutboxEntry,
   Storage,
+  StoredActivity,
   StoredConversation,
   StoredMessage,
+  StoredMessageLocal,
+  StoredOperation,
   WriteBatch,
 } from './Storage.js';
 
 /**
- * Conformance suite of storage contract v1. Every adapter runs it from its own test file:
+ * Conformance suite of storage contract v2. Every adapter runs it from its own test file:
  *
  * ```ts
  * import { describe, it } from 'vitest';
@@ -35,6 +39,20 @@ export interface StorageConformanceOptions {
   reopen?(storage: Storage): Promise<Storage>;
   /** Release a store after a test (delete the database). */
   dispose?(storage: Storage): Promise<void>;
+  /**
+   * A fresh store that holds `content` as an adapter of storage contract v1 (M2) left it, not
+   * opened yet. When given, the suite checks the v1 → v2 upgrade rule on the first `open()`. An
+   * adapter that never persists across versions (the memory one) has no upgrade and leaves it out.
+   */
+  createV1?(content: StorageV1Content): Promise<Storage>;
+}
+
+/** What a v1 store held: the v1 records (no v2 field set) and the key/value area. */
+export interface StorageV1Content {
+  conversations: StoredConversation[];
+  messages: StoredMessage[];
+  outbox: OutboxEntry[];
+  kv: Readonly<Record<string, string>>;
 }
 
 /** Largest `int64`: bigints must round-trip beyond `Number.MAX_SAFE_INTEGER`. */
@@ -97,6 +115,41 @@ export function conformanceOutboxEntry(
     createdAt: 1_725_540_000_000 + order,
     order,
     state: 'pending',
+    ...overrides,
+  };
+}
+
+export function conformanceOperation(
+  opId: string,
+  order: number,
+  overrides: Partial<StoredOperation> = {},
+): StoredOperation {
+  return {
+    opId,
+    kind: 'addReaction',
+    conversationId: 'c1',
+    messageId: 'm1',
+    emoji: '👍',
+    createdAt: 1_725_540_000_000 + order,
+    order,
+    state: 'pending',
+    ...overrides,
+  };
+}
+
+export function conformanceActivity(
+  messageId: string,
+  order: number,
+  overrides: Partial<StoredActivity> = {},
+): StoredActivity {
+  return {
+    messageId,
+    conversationId: 'c1',
+    seq: BigInt(order),
+    kind: 'mention',
+    senderId: 'u-sender',
+    createdAt: 1_725_540_000_000 + order,
+    order,
     ...overrides,
   };
 }
@@ -175,6 +228,20 @@ async function snapshot(storage: Storage, conversationIds: readonly string[]): P
   return { conversations, messages, outbox: await storage.listOutbox() };
 }
 
+/** {@link snapshot} plus the v2 records (locals of `localIds`, operations, Activity). */
+async function snapshotV2(
+  storage: Storage,
+  conversationIds: readonly string[],
+  localIds: readonly string[],
+): Promise<unknown> {
+  return {
+    v1: await snapshot(storage, conversationIds),
+    locals: await storage.getMessageLocals(localIds),
+    operations: await storage.listOperations(),
+    activity: await storage.listActivity({ limit: ACTIVITY_LOG_LIMIT }),
+  };
+}
+
 /** Register the suite with the given test runner. */
 export function runStorageConformance(
   api: ConformanceTestApi,
@@ -194,7 +261,7 @@ export function runStorageConformance(
     });
   };
 
-  api.describe(`storage contract v1: ${adapterName}`, () => {
+  api.describe(`storage contract v2: ${adapterName}`, () => {
     test('starts empty', async (storage) => {
       assertEqual(await storage.listConversations(), [], 'conversations');
       assertEqual(await storage.listOutbox(), [], 'outbox');
@@ -497,6 +564,10 @@ export function runStorageConformance(
       assertEqual(await storage.listOutbox(), [], 'outbox after write, clear, write');
     });
 
+    registerV2Tests(test);
+    registerDestroyTests(api, options);
+    if (options.createV1 !== undefined) registerUpgradeTests(api, options);
+
     if (options.reopen !== undefined) {
       const reopen = (storage: Storage): Promise<Storage> =>
         options.reopen?.(storage) ?? Promise.resolve(storage);
@@ -520,4 +591,580 @@ export function runStorageConformance(
       });
     }
   });
+}
+
+type StorageTest = (name: string, body: (storage: Storage) => Promise<void>) => void;
+
+const seqsOf = (rows: readonly StoredMessage[]): bigint[] => rows.map((m) => m.seq);
+
+function registerV2Tests(test: StorageTest): void {
+  test('v2: round-trips the M3 fields and the v2 records exactly, copied in and out', async (storage) => {
+    const conversation = conformanceConversation('c1', {
+      type: 'channel',
+      teamId: 't1',
+      visibility: 'private',
+      general: false,
+      topic: 'Konu',
+      archived: true,
+      mentionCount: 7,
+      lastEveryoneSeq: INT64_MAX,
+      muted: true,
+      notifyLevel: 'mentions',
+      mentionBase: { count: 2, seq: 9_007_199_254_740_993n },
+      mentionSeqs: [9_007_199_254_740_995n, INT64_MAX],
+      everyoneSeq: 12n,
+      detachedRanges: [
+        { from: 3n, to: 5n, usedAt: 1_725_540_000_001 },
+        { from: 9n, to: INT64_MAX - 1n, usedAt: 1_725_540_000_002 },
+      ],
+    });
+    const reply = conformanceMessage('m2', 'c1', 2n, {
+      parentId: 'm1',
+      kind: 7,
+      editedAt: 1_725_540_000_500,
+      mentions: { userIds: ['u-a', 'u-b'], everyone: true },
+      reactions: [
+        { emoji: '👍', count: 9, userIds: ['u-a', 'u-b'] },
+        { emoji: '👨‍👩‍👧', count: 1, userIds: ['u-c'] },
+      ],
+      deletedByModerator: true,
+    });
+    const local: StoredMessageLocal = {
+      id: 'm1',
+      conversationId: 'c1',
+      threadBase: { replyCount: 3, lastReplySeq: INT64_MAX, lastReplyAt: 1_725_540_000_600 },
+      myReactions: [
+        { emoji: '👍', reacted: true, rev: INT64_MAX },
+        { emoji: '🎉', reacted: false, rev: 4n },
+      ],
+      seenRev: 9_007_199_254_740_993n,
+    };
+    const bareLocal: StoredMessageLocal = { id: 'gone', conversationId: 'c1' };
+    const outbox = conformanceOutboxEntry('o1', 1, {
+      parentId: 'm1',
+      mentions: { userIds: ['u-a'], everyone: false },
+      transmitted: false,
+    });
+    const edit: StoredOperation = {
+      opId: 'op1',
+      kind: 'edit',
+      conversationId: 'c1',
+      messageId: 'm2',
+      body: 'yeni',
+      mentions: { userIds: ['u-b'], everyone: false },
+      createdAt: 1_725_540_000_002,
+      order: 2,
+      state: 'acked',
+      ackRev: INT64_MAX,
+    };
+    const byClientMsgId: StoredOperation = {
+      opId: 'op2',
+      kind: 'delete',
+      conversationId: 'c1',
+      clientMsgId: 'o1',
+      createdAt: 1_725_540_000_003,
+      order: 3,
+      state: 'failed',
+      error: 'ERROR_CODE_FORBIDDEN',
+    };
+    const activity = conformanceActivity('m2', 4, {
+      kind: 'threadReply',
+      parentId: 'm1',
+      seq: INT64_MAX,
+    });
+    await storage.write({
+      putConversations: [conversation],
+      putMessages: [reply],
+      putMessageLocals: [local, bareLocal],
+      putOutbox: [outbox],
+      putOperations: [edit, byClientMsgId],
+      putActivity: [activity],
+    });
+    assertEqual(await storage.getConversation('c1'), conversation, 'conversation');
+    assertEqual(await storage.getMessages(['m2']), [reply], 'message');
+    assertEqual(
+      await storage.getMessageLocals(['m1', 'nope', 'gone']),
+      [local, undefined, bareLocal],
+      'message locals',
+    );
+    assertEqual(await storage.listOutbox(), [outbox], 'outbox');
+    assertEqual(await storage.listOperations(), [edit, byClientMsgId], 'operations');
+    assertEqual(await storage.listActivity({ limit: 10 }), [activity], 'activity');
+
+    // Copied in: mutate the arguments after the write.
+    conversation.mentionSeqs?.push(1n);
+    if (conversation.detachedRanges?.[0] !== undefined) conversation.detachedRanges[0].to = 99n;
+    reply.mentions?.userIds.push('u-x');
+    if (reply.reactions?.[0] !== undefined) reply.reactions[0].userIds.push('u-x');
+    local.myReactions?.push({ emoji: '😀', reacted: true, rev: 1n });
+    if (local.threadBase !== undefined) local.threadBase.replyCount = 99;
+    outbox.mentions?.userIds.push('u-x');
+    edit.mentions?.userIds.push('u-x');
+    const c = await storage.getConversation('c1');
+    assertEqual(c?.mentionSeqs, [9_007_199_254_740_995n, INT64_MAX], 'mentionSeqs copied on write');
+    assertEqual(c?.detachedRanges?.[0]?.to, 5n, 'detachedRanges copied on write');
+    const [m] = await storage.getMessages(['m2']);
+    assertEqual(m?.mentions?.userIds, ['u-a', 'u-b'], 'mentions copied on write');
+    assertEqual(m?.reactions?.[0]?.userIds, ['u-a', 'u-b'], 'reactions copied on write');
+    const [l] = await storage.getMessageLocals(['m1']);
+    assertEqual(l?.myReactions?.length, 2, 'myReactions copied on write');
+    assertEqual(l?.threadBase?.replyCount, 3, 'threadBase copied on write');
+    assertEqual((await storage.listOutbox())[0]?.mentions?.userIds, ['u-a'], 'outbox copied');
+    assertEqual((await storage.listOperations())[0]?.mentions?.userIds, ['u-b'], 'op copied');
+
+    // Copied out: mutate the results.
+    m?.reactions?.[0]?.userIds.push('u-y');
+    l?.myReactions?.pop();
+    if (c?.mentionBase !== undefined) c.mentionBase.count = 99;
+    assertEqual(
+      (await storage.getMessages(['m2']))[0]?.reactions?.[0]?.userIds,
+      ['u-a', 'u-b'],
+      'reactions copied on read',
+    );
+    assertEqual(
+      (await storage.getMessageLocals(['m1']))[0]?.myReactions?.length,
+      2,
+      'myReactions copied on read',
+    );
+    assertEqual(
+      (await storage.getConversation('c1'))?.mentionBase?.count,
+      2,
+      'mentionBase copied on read',
+    );
+  });
+
+  test('v2: applies the parts of one batch in the contract order', async (storage) => {
+    await storage.write({
+      putConversations: [conformanceConversation('c1')],
+      putMessages: [conformanceMessage('m1', 'c1', 1n), conformanceMessage('m2', 'c1', 2n)],
+      putMessageLocals: [{ id: 'm1', conversationId: 'c1', seenRev: 1n }],
+      putActivity: [conformanceActivity('m1', 1)],
+    });
+    // deleteConversations runs first: the puts of the same batch survive it.
+    await storage.write({
+      deleteConversations: ['c1'],
+      putConversations: [conformanceConversation('c1', { seqWatermark: 3n })],
+      putMessages: [conformanceMessage('m3', 'c1', 1n)],
+      putMessageLocals: [{ id: 'm3', conversationId: 'c1', seenRev: 3n }],
+      putActivity: [conformanceActivity('m3', 3)],
+    });
+    assertEqual(
+      (await storage.getConversation('c1'))?.seqWatermark,
+      3n,
+      'conversation put after delete',
+    );
+    assertEqual(
+      (await storage.listMessages('c1', { limit: 10 })).map((x) => x.id),
+      ['m3'],
+      'message put after delete',
+    );
+    assertEqual(
+      await storage.getMessageLocals(['m1', 'm3']),
+      [undefined, { id: 'm3', conversationId: 'c1', seenRev: 3n }],
+      'locals: cascade, then put',
+    );
+    assertEqual(
+      (await storage.listActivity({ limit: 10 })).map((a) => a.messageId),
+      ['m3'],
+      'activity: cascade, then put',
+    );
+    // deleteMessageSpans runs before putMessages: the freed slot takes another message.
+    await storage.write({
+      deleteMessageSpans: [{ conversationId: 'c1', from: 1n, to: 1n }],
+      putMessages: [conformanceMessage('m4', 'c1', 1n)],
+    });
+    assertEqual(
+      await storage.getMessages(['m3', 'm4']),
+      [undefined, conformanceMessage('m4', 'c1', 1n)],
+      'span delete, then put into the freed slot',
+    );
+    // Each delete runs before the put of its own kind: a put of the same key wins.
+    await storage.write({
+      putOutbox: [conformanceOutboxEntry('o1', 1)],
+      putOperations: [conformanceOperation('op1', 2)],
+    });
+    await storage.write({
+      deleteMessageLocals: ['m3'],
+      putMessageLocals: [{ id: 'm3', conversationId: 'c1', seenRev: 4n }],
+      deleteOutbox: ['o1'],
+      putOutbox: [conformanceOutboxEntry('o1', 1, { transmitted: true })],
+      deleteOperations: ['op1'],
+      putOperations: [conformanceOperation('op1', 2, { state: 'acked', ackRev: 5n })],
+      deleteActivity: ['m3'],
+      putActivity: [conformanceActivity('m3', 3, { kind: 'everyone' })],
+    });
+    assertEqual((await storage.getMessageLocals(['m3']))[0]?.seenRev, 4n, 'local put wins');
+    assertEqual((await storage.listOutbox())[0]?.transmitted, true, 'outbox put wins');
+    assertEqual((await storage.listOperations())[0]?.ackRev, 5n, 'operation put wins');
+    assertEqual(
+      (await storage.listActivity({ limit: 1 }))[0]?.kind,
+      'everyone',
+      'activity put wins',
+    );
+    // And the deletes alone.
+    await storage.write({
+      deleteMessageLocals: ['m3', 'unknown'],
+      deleteOperations: ['op1', 'unknown'],
+      deleteActivity: ['m3', 'unknown'],
+    });
+    assertEqual(await storage.getMessageLocals(['m3']), [undefined], 'local deleted');
+    assertEqual(await storage.listOperations(), [], 'operation deleted');
+    assertEqual(await storage.listActivity({ limit: 10 }), [], 'activity deleted');
+  });
+
+  test('v2: a rejected batch changes none of its parts', async (storage) => {
+    await storage.write({
+      putConversations: [conformanceConversation('c1')],
+      putMessages: [conformanceMessage('m1', 'c1', 1n), conformanceMessage('m2', 'c1', 2n)],
+      putMessageLocals: [{ id: 'm1', conversationId: 'c1', seenRev: 1n }],
+      putOutbox: [conformanceOutboxEntry('o1', 1)],
+      putOperations: [conformanceOperation('op1', 2)],
+      putActivity: [conformanceActivity('m1', 1)],
+    });
+    const before = await snapshotV2(storage, ['c1'], ['m1', 'm9']);
+    await assertRejects(
+      storage.write({
+        deleteMessageSpans: [{ conversationId: 'c1', from: 2n, to: 2n }],
+        putConversations: [conformanceConversation('c1', { seqWatermark: 9n })],
+        // m9 takes m1's slot: m1 is neither deleted by the span nor moved by the batch.
+        putMessages: [conformanceMessage('m9', 'c1', 1n)],
+        deleteMessageLocals: ['m1'],
+        putMessageLocals: [{ id: 'm9', conversationId: 'c1' }],
+        deleteOutbox: ['o1'],
+        deleteOperations: ['op1'],
+        putOperations: [conformanceOperation('op9', 9)],
+        deleteActivity: ['m1'],
+        putActivity: [conformanceActivity('m9', 9)],
+      }),
+      'slot conflict in a batch with every v2 part',
+    );
+    assertEqual(
+      await snapshotV2(storage, ['c1'], ['m1', 'm9']),
+      before,
+      'state after a rejected batch',
+    );
+  });
+
+  test('v2: deleting a conversation cascades to its locals and Activity only', async (storage) => {
+    await storage.write({
+      putConversations: [conformanceConversation('c1'), conformanceConversation('c2')],
+      putMessages: [conformanceMessage('m1', 'c1', 1n), conformanceMessage('m2', 'c2', 1n)],
+      putMessageLocals: [
+        { id: 'm1', conversationId: 'c1', seenRev: 1n },
+        // A local of a message the store does not hold belongs to its conversation too.
+        { id: 'x1', conversationId: 'c1', seenRev: 2n },
+        { id: 'm2', conversationId: 'c2', seenRev: 1n },
+      ],
+      putOutbox: [conformanceOutboxEntry('o1', 1, { conversationId: 'c1' })],
+      putOperations: [conformanceOperation('op1', 2, { conversationId: 'c1' })],
+      putActivity: [
+        conformanceActivity('m1', 1, { conversationId: 'c1' }),
+        conformanceActivity('m2', 2, { conversationId: 'c2' }),
+      ],
+    });
+    await storage.write({ deleteConversations: ['c1'] });
+    assertEqual(
+      (await storage.getMessageLocals(['m1', 'x1', 'm2'])).map((l) => l?.id),
+      [undefined, undefined, 'm2'],
+      'locals',
+    );
+    assertEqual(
+      (await storage.listActivity({ limit: 10 })).map((a) => a.messageId),
+      ['m2'],
+      'activity',
+    );
+    assertEqual((await storage.listOutbox()).length, 1, 'outbox stays');
+    assertEqual((await storage.listOperations()).length, 1, 'operations stay');
+  });
+
+  test('v2: span deletes remove the messages of the span only', async (storage) => {
+    const messages: StoredMessage[] = [];
+    for (let seq = 1n; seq <= 6n; seq += 1n) {
+      messages.push(conformanceMessage(`a${seq.toString()}`, 'c1', seq));
+      messages.push(conformanceMessage(`b${seq.toString()}`, 'c2', seq));
+    }
+    await storage.write({
+      putMessages: messages,
+      putMessageLocals: [{ id: 'a3', conversationId: 'c1', seenRev: 1n }],
+      putActivity: [conformanceActivity('a3', 3)],
+    });
+    await storage.write({
+      deleteMessageSpans: [
+        { conversationId: 'c1', from: 2n, to: 3n },
+        { conversationId: 'c1', from: 5n, to: 5n },
+        { conversationId: 'c1', from: 100n, to: 200n },
+        { conversationId: 'none', from: 1n, to: 9n },
+      ],
+    });
+    assertEqual(seqsOf(await storage.listMessages('c1', { limit: 10 })), [1n, 4n, 6n], 'c1');
+    assertEqual((await storage.listMessages('c2', { limit: 10 })).length, 6, 'c2 untouched');
+    assertEqual((await storage.getMessageLocals(['a3']))[0]?.id, 'a3', 'local stays');
+    assertEqual((await storage.listActivity({ limit: 1 }))[0]?.messageId, 'a3', 'activity stays');
+  });
+
+  test('v2: root and thread windows', async (storage) => {
+    // Roots r1 (seq 1), r4 (4), r7 (7); replies of r1 at 2, 3, 5, 8; of r4 at 6.
+    const messages: StoredMessage[] = [
+      conformanceMessage('r1', 'c1', 1n),
+      conformanceMessage('t2', 'c1', 2n, { parentId: 'r1' }),
+      conformanceMessage('t3', 'c1', 3n, { parentId: 'r1' }),
+      conformanceMessage('r4', 'c1', 4n),
+      conformanceMessage('t5', 'c1', 5n, { parentId: 'r1' }),
+      conformanceMessage('u6', 'c1', 6n, { parentId: 'r4' }),
+      conformanceMessage('r7', 'c1', 7n),
+      conformanceMessage('t8', 'c1', 8n, { parentId: 'r1' }),
+      conformanceMessage('o1', 'c2', 1n),
+      conformanceMessage('o2', 'c2', 2n, { parentId: 'r1' }),
+    ];
+    await storage.write({ putMessages: messages });
+    const roots = async (
+      q: Omit<Parameters<Storage['listMessages']>[1], 'roots'>,
+    ): Promise<bigint[]> => seqsOf(await storage.listMessages('c1', { ...q, roots: true }));
+    const thread = async (
+      root: string,
+      q: Parameters<Storage['listThread']>[2],
+    ): Promise<bigint[]> => seqsOf(await storage.listThread('c1', root, q));
+    assertEqual(await roots({ limit: 10 }), [1n, 4n, 7n], 'roots');
+    assertEqual(await roots({ limit: 2 }), [4n, 7n], 'newest roots');
+    assertEqual(await roots({ afterSeq: 1n, limit: 1 }), [4n], 'roots after');
+    assertEqual(await roots({ beforeSeq: 7n, limit: 5 }), [1n, 4n], 'roots before');
+    assertEqual(
+      seqsOf(await storage.listMessages('c1', { limit: 3, roots: false })),
+      [6n, 7n, 8n],
+      'roots: false is the whole timeline',
+    );
+    assertEqual(await thread('r1', { limit: 10 }), [2n, 3n, 5n, 8n], 'thread r1');
+    assertEqual(await thread('r1', { limit: 2 }), [5n, 8n], 'newest replies');
+    assertEqual(await thread('r1', { afterSeq: 3n, limit: 1 }), [5n], 'replies after');
+    assertEqual(await thread('r1', { beforeSeq: 5n, limit: 1 }), [3n], 'replies before');
+    assertEqual(await thread('r4', { limit: 10 }), [6n], 'thread r4');
+    assertEqual(await thread('r7', { limit: 10 }), [], 'a root without replies');
+    assertEqual(
+      seqsOf(await storage.listThread('c2', 'r1', { limit: 10 })),
+      [2n],
+      'a thread is read within its conversation',
+    );
+    // A message never changes its parent; a rewrite of the same message keeps it in its thread.
+    await storage.write({
+      putMessages: [conformanceMessage('t3', 'c1', 3n, { parentId: 'r1', rev: 2n, body: '' })],
+    });
+    assertEqual(await thread('r1', { limit: 10 }), [2n, 3n, 5n, 8n], 'thread after a rewrite');
+  });
+
+  test('v2: operations in queue order', async (storage) => {
+    await storage.write({
+      putOperations: [
+        conformanceOperation('b', 20),
+        conformanceOperation('a', 10),
+        conformanceOperation('c', 30),
+      ],
+    });
+    assertEqual(
+      (await storage.listOperations()).map((o) => o.opId),
+      ['a', 'b', 'c'],
+      'order',
+    );
+  });
+
+  test('v2: Activity pages newest first and keeps the newest items only', async (storage) => {
+    const items = (from: number, to: number): StoredActivity[] => {
+      const list: StoredActivity[] = [];
+      for (let order = from; order <= to; order++)
+        list.push(conformanceActivity(`m${order.toString()}`, order));
+      return list;
+    };
+    await storage.write({ putActivity: items(1, 10) });
+    const orders = async (query: Parameters<Storage['listActivity']>[0]): Promise<number[]> =>
+      (await storage.listActivity(query)).map((a) => a.order);
+    assertEqual(await orders({ limit: 3 }), [10, 9, 8], 'first page');
+    assertEqual(await orders({ beforeOrder: 8, limit: 3 }), [7, 6, 5], 'next page');
+    assertEqual(await orders({ beforeOrder: 2, limit: 3 }), [1], 'last page');
+    assertEqual(await orders({ beforeOrder: 1, limit: 3 }), [], 'past the end');
+    // The bound: a batch that crosses the limit drops the lowest orders in the same write.
+    await storage.write({ putActivity: items(11, ACTIVITY_LOG_LIMIT + 5) });
+    const all = await orders({ limit: ACTIVITY_LOG_LIMIT + 10 });
+    assertEqual(all.length, ACTIVITY_LOG_LIMIT, 'bounded');
+    assertEqual([all[0], all.at(-1)], [ACTIVITY_LOG_LIMIT + 5, 6], 'the newest stay');
+    // Re-putting an item does not count twice; replacing one does not evict another.
+    await storage.write({ putActivity: [conformanceActivity('m6', 6, { kind: 'everyone' })] });
+    assertEqual(
+      (await orders({ limit: ACTIVITY_LOG_LIMIT + 10 })).length,
+      ACTIVITY_LOG_LIMIT,
+      'same size',
+    );
+  });
+
+  test('v2: clear drops the v2 records and keeps the key/value area', async (storage) => {
+    await storage.kv.set('session', 'v');
+    await storage.write({
+      putMessageLocals: [{ id: 'm1', conversationId: 'c1', seenRev: 1n }],
+      putOperations: [conformanceOperation('op1', 1)],
+      putActivity: [conformanceActivity('m1', 1)],
+    });
+    await storage.clear();
+    assertEqual(
+      await snapshotV2(storage, ['c1'], ['m1']),
+      {
+        v1: { conversations: [], messages: [], outbox: [] },
+        locals: [undefined],
+        operations: [],
+        activity: [],
+      },
+      'after clear',
+    );
+    assert((await storage.kv.get('session')) === 'v', 'kv after clear');
+  });
+}
+
+async function fill(storage: Storage): Promise<void> {
+  await storage.kv.set('session', 'v');
+  await storage.write({
+    putConversations: [conformanceConversation('c1')],
+    putMessages: [conformanceMessage('m1', 'c1', 1n)],
+    putMessageLocals: [{ id: 'm1', conversationId: 'c1', seenRev: 1n }],
+    putOutbox: [conformanceOutboxEntry('o1', 1)],
+    putOperations: [conformanceOperation('op1', 2)],
+    putActivity: [conformanceActivity('m1', 1)],
+  });
+}
+
+const EMPTY = {
+  v1: { conversations: [], messages: [], outbox: [] },
+  locals: [undefined],
+  operations: [],
+  activity: [],
+};
+
+function registerDestroyTests(api: ConformanceTestApi, options: StorageConformanceOptions): void {
+  api.it('v2: destroy removes everything, the key/value area included', async () => {
+    const storage = await options.create();
+    await storage.open();
+    try {
+      await fill(storage);
+      await storage.destroy();
+      await storage.open();
+      assertEqual(await snapshotV2(storage, ['c1'], ['m1']), EMPTY, 'after destroy and open');
+      assertEqual(await storage.kv.keys(), [], 'kv after destroy');
+      // The store works again after a destroy.
+      await storage.write({ putConversations: [conformanceConversation('c2')] });
+      assertEqual((await storage.listConversations()).length, 1, 'usable after destroy');
+      if (options.reopen !== undefined) {
+        await storage.destroy();
+        const again = await options.reopen(storage);
+        await again.open();
+        assertEqual(
+          await snapshotV2(again, ['c2'], ['m1']),
+          EMPTY,
+          'another instance after destroy',
+        );
+        assertEqual(await again.kv.keys(), [], 'kv of another instance after destroy');
+        await again.close();
+        await storage.open();
+      }
+    } finally {
+      await storage.close();
+      await options.dispose?.(storage);
+    }
+  });
+}
+
+function registerUpgradeTests(api: ConformanceTestApi, options: StorageConformanceOptions): void {
+  const createV1 = (content: StorageV1Content): Promise<Storage> => {
+    if (options.createV1 === undefined) throw new Error('no v1 store');
+    return options.createV1(content);
+  };
+  api.it(
+    'v2: the upgrade from v1 clears message state, resets the cursors, keeps the rest',
+    async () => {
+      const synced = conformanceConversation('c1', {
+        type: 'dm',
+        dmPeerId: 'u-peer',
+        lastSeq: 9_007_199_254_740_993n,
+        lastRev: 40n,
+        lastReadSeq: 30n,
+        visibleFromSeq: 6n,
+        membersRev: 3n,
+        lastMessageAt: 1_725_540_000_123,
+        lastReceivedAt: 1_725_540_000_456,
+        historyFrontier: 10n,
+        seqWatermark: 20n,
+        revWatermark: 15n,
+        seqApplied: [{ from: 22n, to: 25n }],
+        revApplied: [{ from: 17n, to: 17n }],
+        membersStale: true,
+      });
+      const stub: StoredConversation = {
+        ...conformanceConversation('c2', { synced: false, lastSeq: 8n, lastRev: 2n }),
+        seqApplied: [{ from: 8n, to: 8n }],
+        revApplied: [{ from: 2n, to: 2n }],
+      };
+      delete stub.type;
+      delete stub.role;
+      const pending = conformanceOutboxEntry('o1', 1);
+      const failed = conformanceOutboxEntry('o2', 2, {
+        state: 'failed',
+        error: 'ERROR_CODE_FORBIDDEN',
+      });
+      const storage = await createV1({
+        conversations: [synced, stub],
+        messages: [conformanceMessage('m1', 'c1', 21n), conformanceMessage('m2', 'c2', 8n)],
+        outbox: [pending, failed],
+        kv: { session: 'token', 'device:id': 'd1' },
+      });
+      await storage.open();
+      try {
+        assertEqual(
+          await storage.getConversation('c1'),
+          {
+            ...synced,
+            historyFrontier: synced.lastSeq,
+            seqWatermark: synced.lastSeq,
+            revWatermark: synced.lastRev,
+            seqApplied: [],
+            revApplied: [],
+          },
+          'synced row: cursors as on a first load, the rest kept',
+        );
+        assertEqual(
+          await storage.getConversation('c2'),
+          {
+            ...stub,
+            historyFrontier: 0n,
+            seqWatermark: 0n,
+            revWatermark: 0n,
+            seqApplied: [],
+            revApplied: [],
+          },
+          'stub row: claims nothing',
+        );
+        assertEqual(await storage.getMessages(['m1', 'm2']), [undefined, undefined], 'messages');
+        assertEqual(await storage.listMessages('c1', { limit: 10 }), [], 'message window');
+        assertEqual(
+          await storage.listOutbox(),
+          [
+            { ...pending, transmitted: true },
+            { ...failed, transmitted: true },
+          ],
+          'outbox kept, every entry counted as transmitted',
+        );
+        assertEqual(await storage.listOperations(), [], 'operations');
+        assertEqual(await storage.listActivity({ limit: 10 }), [], 'activity');
+        assertEqual(await storage.getMessageLocals(['m1']), [undefined], 'locals');
+        assert((await storage.kv.get('session')) === 'token', 'kv kept');
+        assert((await storage.kv.get('device:id')) === 'd1', 'kv kept');
+        // The freed slots take new messages; a second open does not upgrade again.
+        await storage.write({ putMessages: [conformanceMessage('m9', 'c1', 21n)] });
+        await storage.close();
+        await storage.open();
+        assertEqual(
+          (await storage.listMessages('c1', { limit: 10 })).map((m) => m.id),
+          ['m9'],
+          'a v2 store opens without a second upgrade',
+        );
+      } finally {
+        await storage.close();
+        await options.dispose?.(storage);
+      }
+    },
+  );
 }
