@@ -375,7 +375,8 @@ olay sayıları düğüm logunun koşu penceresinden):
   olduğu gösterilmedi). load-1'in öteki 14 yavaş ack'i 13:31:13,72–13:31:13,74'tedir, düğümün 13:31:13,722'deki
   114,7 ms'lik 1. kuşak GC duraklamasıyla aynı an; load-2'nin ısınmasındaki 22'si 13:55:15,732–15,772'dedir, 13:55:15,734'teki 115,3 ms'lik
   duraklamayla aynı an. load-2'nin kararlı penceredeki dört yavaş ack'i (101,7–115,9 ms) 14:16:02,524–528 ve 14:17:03,117'dedir,
-  düğümün 14:16:02,523'teki 84,5 ms'lik ve 14:17:03,118'deki 88,4 ms'lik duraklamalarıyla aynı an. Bulgu 3'ün duraksama eşiği (150 ms
+  düğümün 14:16:02,523'teki 84,5 ms'lik ve 14:17:03,118'deki 88,4 ms'lik duraklamalarıyla aynı an (ack'ler duraklamadan 17–28 ms
+  uzundur; fark gösterilmedi). Bulgu 3'ün duraksama eşiği (150 ms
   ve üstü gönderim isteği, ya da bir saniyede 100 ms ve üstü on ack) kararlı pencerede hiçbir koşuda aşılmadı. Isınmada üç kez
   aşıldı: load-1'in ilk saniyesindeki 311 ms'lik parti (gönderim isteği 315 ms), load-1'de 13:31:13,7'de 14 ve load-2'de 13:55:15,7'de
   22 yavaş ack; son ikisi 115 ms'lik birer GC duraklamasıdır (en uzun ack 118 ve 128 ms; boşluk doldurma yok, 150 ms'yi aşan
@@ -428,8 +429,11 @@ denemede kapandı: 3 geçerli, 0 başarısız, 0 geçersiz.
   53–80 ms (ack süresi amaçlanan andan ölçülür, bu gecikmeyi içerir).
 - **Düğüm ve SQL doymadı.** Düğüm 16 mantıksal işlemcinin ~5,3'ünü (p95 ~5,8–5,9), SQL 4 mantıksal işlemcinin ~0,26'sını (en çok 0,95)
   kullandı.
-- **Kalan uç: düğümün GC'si.** Kararlı pencerede ack'in ve teslimin en büyükleri (85–116 ms) düğümün 1. kuşak GC duraklamalarıdır
-  (yukarıda, zaman damgalarıyla); p99'lar bunun çok altındadır (ack 4–7 ms, fan-out 6–7 ms).
+- **Kalan uç: büyük olasılıkla düğümün GC'si (kısmen yerleştirildi).** load-2'nin kararlı penceredeki dört yavaş ack'i (101,7–115,9
+  ms) düğümün 84,5 ve 88,4 ms'lik 1. kuşak GC duraklamalarıyla aynı andadır; ack'ler duraklamadan 17–28 ms uzundur ve farkı
+  gösterilmedi. load-1 ve load-3'ün kararlı penceredeki en büyük ack'leri (85–91 ms) zamana yerleştirilmedi (yavaş ack listesi
+  100 ms'den başlar); teslimin en büyükleri (fan-out en çok 91,8–118,4 ms) de yerleştirilmedi (raporda teslim için zaman listesi
+  yoktur). p99'lar bunun çok altındadır (ack 4–7 ms, fan-out 6–7 ms).
 - **Yol.** İkinci kümeninki gibi: geri döngü üzerinden `ws`, ağ ve TLS maliyeti yok (M7 istisnası, K2).
 
 ### M7'ye taşınan gözlemler (dördüncü blok kararı 7; yalnız sayı)
