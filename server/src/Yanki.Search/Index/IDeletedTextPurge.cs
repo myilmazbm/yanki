@@ -19,7 +19,9 @@ internal interface IDeletedTextPurge
     /// <summary>
     /// Rewrites every segment that holds deleted documents and commits: the text of the documents deleted before the
     /// call is gone from the files once no query still reads the old segments. Runs beside the feed and the queries;
-    /// one at a time (false when one already runs, or when the handle is disposed meanwhile, which aborts it).
+    /// one at a time. False when one already runs, when the handle is disposed meanwhile (which aborts it), or when a
+    /// segment that held deletions at the start was still not rewritten after a few rounds (natural merges kept taking
+    /// it); <see cref="DeletedTextSince"/> then keeps its old value, so the node tries again at its next check.
     /// </summary>
     Task<bool> PurgeDeletedTextAsync(CancellationToken cancellationToken);
 }

@@ -13,7 +13,7 @@ namespace Yanki.Search.Index;
 
 /// <summary>
 /// One open index directory (<see cref="ISearchIndexHandle"/>). Writes go through one <see cref="IndexWriter"/>
-/// (<see cref="LogByteSizeMergePolicy"/>: only adjacent segments merge, so doc id order stays close to the order of
+/// (<see cref="TimeOrderMergePolicy"/>: only adjacent segments merge, so doc id order stays close to the order of
 /// addition, P18 (e)); queries read a near-real-time reader that is refreshed after every applied batch, so a batch is
 /// searchable when <see cref="ApplyAsync"/> returns and durable once <see cref="CommitAsync"/> returns. Readers are
 /// reference counted: a query holds its reader until its page is built, a refresh never closes a reader in use.
@@ -32,6 +32,9 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     private const string ChangeKey = "yanki.feed.change";
     private const string DeletedSinceKey = "yanki.deleted.since";
     private const string PurgeDurationKey = "yanki.purge.ms";
+
+    /// <summary>Rounds of one purge pass (see <see cref="PurgeDeletedTextAsync"/>).</summary>
+    private const int PurgeRounds = 3;
 
     private readonly LuceneDirectory _directory;
     private readonly IndexWriter _writer;
@@ -116,7 +119,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
             var config = new IndexWriterConfig(TextAnalysis.Version, TextAnalysis.Indexing)
             {
                 OpenMode = OpenMode.CREATE_OR_APPEND,
-                MergePolicy = new LogByteSizeMergePolicy(),
+                MergePolicy = new TimeOrderMergePolicy(),
             };
             writer = new IndexWriter(directory, config);
             SearchFeedPosition? position = null;
@@ -218,36 +221,83 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         {
             long started = _time.GetTimestamp();
             long startedAt = _time.GetUtcNow().UtcTicks;
+            long since = Interlocked.Read(ref _deletedSince);
             if (!TryEnter())
             {
                 return false;
             }
 
-            Task merge;
+            HashSet<string> before;
             try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                // LogByteSizeMergePolicy merges runs of adjacent segments that hold deletions (at most MergeFactor at a
-                // time): doc id order inside the merged segment is the old order, so the time order the early stop
-                // reads (LeafTimeInfo) is kept. New segments and the feed's writes go on meanwhile; deletions that reach
-                // a segment under merge are carried into the merged one and wait for the next pass.
-                merge = Task.Run(() => _writer.ForceMergeDeletes(doWait: true), CancellationToken.None);
-                Volatile.Write(ref _merge, merge);
+                before = SegmentsWithDeletions();
             }
             finally
             {
-                // Not held while the merge runs: disposal aborts the merge instead of waiting hours for it.
                 Exit();
             }
 
-            try
+            // A segment that a natural merge holds when the pass selects is skipped by the writer; its deletions would
+            // then wait a whole period more. So each round first lets running merges end, and a segment that held
+            // deletions at the start and still exists unrewritten afterwards sends the pass round again.
+            HashSet<string> left = before;
+            for (int round = 0; round < PurgeRounds && left.Count > 0; round++)
             {
-                await merge.ConfigureAwait(false);
-            }
-            catch (Exception) when (Volatile.Read(ref _disposed) != 0)
-            {
-                return false;
+                if (!TryEnter())
+                {
+                    return false;
+                }
+
+                Task merge;
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    // TimeOrderMergePolicy rewrites each segment that holds deletions on its own: doc id order inside it
+                    // is the old order, so the time order the early stop reads (LeafTimeInfo) is kept, and no segment
+                    // grows. New segments and the feed's writes go on meanwhile; deletions that reach a segment under
+                    // rewrite are carried into the new one and wait for the next pass.
+                    merge = Task.Run(
+                        () =>
+                        {
+                            _writer.WaitForMerges();
+                            _writer.ForceMergeDeletes(doWait: true);
+                        },
+                        CancellationToken.None);
+                    Volatile.Write(ref _merge, merge);
+                }
+                finally
+                {
+                    // Not held while the merge runs: disposal aborts the merge instead of waiting hours for it.
+                    Exit();
+                }
+
+                try
+                {
+                    await merge.ConfigureAwait(false);
+                }
+                catch (Exception) when (Volatile.Read(ref _disposed) != 0)
+                {
+                    return false;
+                }
+
+                if (!TryEnter())
+                {
+                    return false;
+                }
+
+                try
+                {
+                    // Queries move to the rewritten segments; the old files go once no reader holds them (a query still
+                    // running on them keeps them until it ends, the next commit deletes them).
+                    _readers.MaybeRefreshBlocking();
+                    left = SegmentsWithDeletions();
+                    left.IntersectWith(before);
+                }
+                finally
+                {
+                    Exit();
+                }
             }
 
             if (!TryEnter())
@@ -257,18 +307,18 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
 
             try
             {
-                // Queries move to the merged segments; the old files go once no reader holds them (a query still
-                // running on them keeps them until it ends, the next commit deletes them).
-                _readers.MaybeRefreshBlocking();
                 lock (_commitGate)
                 {
                     Interlocked.Exchange(ref _lastPurgeMs, (long)_time.GetElapsedTime(started).TotalMilliseconds);
-                    Interlocked.Exchange(ref _deletedSince, HasDeletions() ? startedAt : 0);
+
+                    // Every deletion still in the files reached the index after the pass began, unless a segment was
+                    // never rewritten: then the old clock stays and the node tries again at its next check.
+                    Interlocked.Exchange(ref _deletedSince, left.Count > 0 && since > 0 ? since : HasDeletions() ? startedAt : 0);
                     CommitLocked(_committed);
                 }
 
                 _writer.DeleteUnusedFiles();
-                return true;
+                return left.Count == 0;
             }
             finally
             {
@@ -460,6 +510,29 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         {
             Interlocked.CompareExchange(ref _deletedSince, _time.GetUtcNow().UtcTicks, 0);
         }
+    }
+
+    /// <summary>Names of the current reader's segments that hold deleted documents. Hold <see cref="Enter"/>.</summary>
+    private HashSet<string> SegmentsWithDeletions()
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        DirectoryReader reader = _readers.Acquire();
+        try
+        {
+            foreach (AtomicReaderContext leaf in reader.Leaves)
+            {
+                if (leaf.AtomicReader is SegmentReader segment && segment.NumDeletedDocs > 0)
+                {
+                    names.Add(segment.SegmentName);
+                }
+            }
+        }
+        finally
+        {
+            _readers.Release(reader);
+        }
+
+        return names;
     }
 
     private bool HasDeletions()
