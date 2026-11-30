@@ -72,8 +72,20 @@ internal sealed class MeshMetrics
     };
 
     /// <summary>
+    /// The <c>kind</c> tag of an event this node publishes (the tag of its sent and dropped frames): an M3 hint by the
+    /// frame type its encoded frame already knows, so nothing is read from the payload; any other event by its kind.
+    /// </summary>
+    public static string KindTag(ClusterEvent clusterEvent)
+    {
+        ArgumentNullException.ThrowIfNull(clusterEvent);
+        return clusterEvent.Kind is EventKind.UserHint or EventKind.ConversationHint
+            ? HintKindTag(clusterEvent.Frame.TypeTag)
+            : KindTag(clusterEvent.Kind);
+    }
+
+    /// <summary>
     /// The <c>kind</c> tag of an event kind (closed set). The M3 hint kinds carry several frame types and are
-    /// <c>control</c> here; <see cref="KindTag(MeshFrame)"/> tags them by frame type.
+    /// <c>control</c> here; <see cref="KindTag(MeshFrame)"/> and <see cref="KindTag(ClusterEvent)"/> tag them by frame type.
     /// </summary>
     public static string KindTag(EventKind kind) => kind switch
     {

@@ -86,6 +86,11 @@ public sealed class ChatFramesM3Tests
         Assert.Equal("conversationUpdated", ChatFrames.HintTypeTag(EncodedFrame.Encode(conversation).Utf8.Span));
         Assert.Equal("teamUpdated", ChatFrames.HintTypeTag(EncodedFrame.Encode(team).Utf8.Span));
         Assert.Equal("teamUpdated", EncodedFrame.Encode(team).TypeTag);
+
+        // The mesh tags a published hint (sent and dropped frames) by its frame type, not as control.
+        var published = new ClusterEvent(Yanki.Cluster.V1.EventKind.UserHint, Message, Conversation, 0, 0, 0, [Bob], null,
+            EncodedFrame.Encode(team, ephemeral: true));
+        Assert.Equal("team_updated", Yanki.Realtime.Cluster.MeshMetrics.KindTag(published));
     }
 
     /// <summary>
