@@ -550,6 +550,109 @@ durumu"):
   çekirdekleri hiçbir koşuda değişmedi.
 - **Madde 4 iki bulgu düzeltilmeden yeniden koşulmaz** (karar 6).
 
+## Madde 4'ten önce: bulguların nedeni ve düzeltmesi
+
+Bu bölümün sayıları tanı sayılarıdır, çıkış kriterinin sonucu değildir (`docs/m2-plan.md` §4, karar 6; kayda geçen koşular liderin
+okumasından sonradır).
+
+### Bulgu 1: düğüm duraklaması (~1,7 sn) (2026-11-30)
+
+**Gözlenen.** Madde 3'ün load-1'inde canlı teslimin en çoğu 1.699 ms (gönderim→ack en çok 304 ms; düğüm bir kez boşluk doldurdu,
+doldurulanların gecikmesi ~1,7 sn), provada boşluk doldurma patlamaları, chaos-5'te bir düğümün 5.000 istemcisine teslim ~1,7 sn
+durdu, sonra 100 ms'de 117.785 teslim geldi ve bir bağlantının konuşma kuyruğu taştı (yukarıda). Duraklamada düğümün işlemcisi düştü.
+
+**Koşullar (tanı koşuları).** Madde 3'ün kayıtlı koşulları: tek düğüm (Release, `api`, mesh kapalı, `ws`, ölçü aleti dökümü açık),
+maskeler üreteç fiziksel 0–5 / SQL 6–7 / düğüm 8–15 (düğüm 16 mantıksal işlemci görür), 15.000 bağlantı, `load-1k-0`'a 200 msg/s
+ve sohbet 500 msg/s, ısınma 2 dk, kararlı durum 20 dk; veritabanı madde 3'ünkiyle aynı parametrelerle yeniden tohumlandı (50M mesaj,
+15.050 kullanıcı, 11,4 dk), her koşu ~0,92M gönderim ekler (son koşuda ~53,7M). SQL Server 2025 Express LocalDB 17.0.4025.3, kümenin
+kendi örneği. Her koşudan önce bir dakikalık toplam işlemci ortalama %2,9–3,9, en çok %9,3–12,2 (bizden süreç yok; en çok işlemci
+alan masaüstü yardımcı süreçleri); laboratuvar VM'leri açık. SQL'de ek olarak bir Genişletilmiş Olaylar oturumu çalıştı (150 ms ve
+üstü ifadeler, istatistik olayları, yeniden derlemeler, dosya büyümesi); before-1'de buna her bekleme olayı da eklenmişti ve SQL'i
+yavaşlattı, o koşunun gecikme sayıları karşılaştırmaya alınmaz.
+
+**Kanıt: duraklama süreç ya da GC değil.** Yeni çalışma zamanı ölçüleri dört koşunun hiçbirinde süreç duruşu göstermedi: ayrı iş
+parçacığının en büyük gecikmesi 0–110 ms, en uzun GC duraklaması 93–115 ms (1. kuşak, bloklayan; sunucu GC, 16 yığın, yığın
+~0,94–1,0 GB). İş parçacığı havuzu zamanlayıcısı bir kez 106–126 ms geç kaldı, o da bir GC'nin içindeydi. Üye listesi yüklemeleri
+(yeni ölçü, `member_load_duration`) en çok 216 ms sürdü. Oysa düğümün kendi ölçüsünde fan-out süresinin (olayın kabulünden son
+kuyruğa yazılışına) en çoğu 1.960–1.987 ms'ydi: düğüm çalışıyordu, bir konuşmanın teslimi bir şeyi bekliyordu.
+
+**Kanıt: bekleyen şey SQL'in eşzamanlı istatistik güncellemesi.** SQL izi her duraklamada aynı sırayı gösterdi: `messages`'ın beş
+istatistiği (`PK_messages`, `IX_messages_id`, `IX_messages_sender_id_client_msg_id` ve iki otomatik istatistik) eşzamanlı (`async =
+false`) ve art arda güncellendi, her biri 193–636 ms, toplam 1,4–2,1 sn; güncellemeyi tetikleyen ifade bitene kadar bekledi. Tetikleyen
+ifade dört duraklamanın dördünde (kararlı durumda) sıralayıcının boşluk doldurma okumasıydı (`ReadForwardAsync`: 1.447, 1.928, 1.614
+ve 1.815 ms), ısınmadaki birinde düğümün ilk gönderim derlemesiydi (2.077 ms). Aynı anlarda yüzlerce gönderim 0,15–0,56 sn bekledi;
+gönderimler farklı sırayla bitince sıcak kanalda `seq` boşluğu açıldı, 50 ms sonra boşluk doldurma okuması derlendi, güncellemeye
+takıldı ve konuşmanın hattı (T2, konuşma başına seri) okumanın sonuna kadar her olayı tuttu; sonra biriken olaylar bir anda
+yollandı. Eşik `sqrt(1000 × satır)` değişikliktir (50M satırda ~224 bin ekleme, bu trafikte ~5,3 dk); güncelleme ancak eşikten sonra
+bir ifade derlenince olur, bu yüzden duraklama her eşikte değil, eşikten sonraki ilk boşluk doldurmada (ya da ilk derlemede) görülür:
+before-1'de 4 kez (ısınmada 1, kararlı durumda 3; 00:10:11, 00:15:37, 00:21:27, aralar 5,4–5,8 dk), before-2'de 1 kez. Bu da kayıttaki
+seyrekliği açıklar (load-1'de bir boşluk doldurma, load-2/3'te boşluk doldurma kararlı pencerede yok). Düğümün işlemcisinin düşmesi
+de buna uyar: düğüm SQL'i bekliyordu.
+
+Aynı ölçüm doğrudan da yapıldı (koşulardan sonra, aynı veritabanında, istatistikler ~980 bin değişiklikle eskiyken): eşzamanlı
+ayarda bir gönderim aramasının derlenmesi tek bir istatistiğin güncellemesini 384 ms bekledi; zaman uyumsuz ayarda iki eski
+istatistiğe ihtiyaç duyan bir boşluk doldurma okuması 3 ms'de döndü ve iki istatistik arka planda 5 sn içinde güncellendi.
+
+Kayıttaki koşular için (iz yoktu): load-1'in imzası (gönderim en çok 304 ms, teslim 1.699 ms, tek boşluk doldurma ~1,7 sn) ve chaos-5'in
+düğüm dökümü (gönderim isteği en çok 568 ms, fan-out en çok 1.515 ms, 33 boşluk doldurma) aynı mekanizmayla tutarlıdır; üç düğüm aynı
+veritabanını paylaştığı için chaos-5'te hangi düğümlerin aynı anda beklediği o kayıtlardan ayrılamaz.
+
+**Düzeltme.** Göç `M2AsyncStatistics`: `AUTO_UPDATE_STATISTICS_ASYNC ON` ve `ASYNC_STATS_UPDATE_WAIT_AT_LOW_PRIORITY = ON`
+(`docs/data-model.md` "İstatistikler"). Eşiği aşmış istatistiğe ihtiyaç duyan ifade elindeki istatistikle derlenir; güncelleme arka
+plan işidir. `yanki doctor` ayar kapalıysa uyarır. Uygulama kodu değişmedi; teslim yolundaki yeni ölçü (`member_load_duration`,
+olay 1108) tanı içindir.
+
+**Önce ve sonra** (madde 3'ün koşulları, yukarıda; süreler ms; işlemci 5 sn'lik örneklerin ortalaması / p95'i, bir mantıksal
+çekirdeğin yüzdesi; bellek düğümün çalışma kümesi, kararlı pencerenin başı → sonu):
+
+| Koşu | Ayar | Canlı teslim p99 / p99,9 / en çok | En yavaş alıcı p99 | Ack p99 fan-out / sohbet, en çok | Kararlı pencerede canlı dışı | Düğüm fan-out süresi en çok | Eşzamanlı güncelleme zinciri (en uzun bekleme) | Düğüm işlemci | Düğüm bellek | Karar |
+|---|---|---|---|---|---|---|---|---|---|---|
+| before-1 (ağır iz) | eşzamanlı | 45,44 / 1.592 / 2.352 | 47,94 | 42,66 / 39,84, 642 | 41.958 (%0,017) | 1.987 | 4 (2.077) | %537 / %569 | 1.053 → 1.241 MB | kaldı (ack p99, canlı dışı) |
+| before-2 | eşzamanlı | 28,32 / 1.090 / 2.260 | 31,46 | 25,63 / 24,53, 334 | 3.996 (%0,0017) | 1.960 | 1 (1.815) | %531 / %564 | 1.042 → 1.221 MB | geçti |
+| after-1 | zaman uyumsuz | 15,21 / 105,3 / 410,5 | 18,03 | 13,54 / 12,96, 401 | 11.988 (%0,0050) | 95 | 0 (2 arka plan güncellemesi, ifade beklemedi) | %544 / %578 | 1.045 → 1.260 MB | geçti |
+| after-2 | zaman uyumsuz | 14,78 / 72,8 / 114,1 | 17,95 | 12,98 / 12,53, 111 | 0 | 91 | 0 (güncelleme tetiklenmedi) | %529 / %562 | 989 → 1.266 MB | geçti |
+
+Dört koşuda da 0 kuyruk taşması, 0 atılan çerçeve, 0 `ResyncRequired`, 0 `RATE_LIMITED`, 0 gönderim hatası; üreteç gecikmesi p99
+0,88–1,10 ms (%30–31 işlemci). SQL ortalama 0,67–0,70 mantıksal çekirdek. Düğüm boşluk doldurmaları: 8, 1, 4, 0.
+
+**Eşik ve sonuç.** Duraklama için eşik: düğümün fan-out süresi ≥ 1 sn ya da duruş algılayıcının ≥ 100 ms'lik bir süreç duruşu.
+Düzeltmeden sonra iki koşuda (40 dk kararlı durum) fan-out süresi en çok 95 ms, ayrı iş parçacığı hiç geç kalmadı; after-1'de iki
+istatistik güncellemesi (ısınmada ve kararlı durumda) zaman uyumsuz yapıldı ve tetikleyen ifadeler beklemedi; after-2'de eşik
+geçildiği halde (sonradan ~980 bin değişiklik) güncellemeyi tetikleyen bir derleme olmadı. Düzeltmeden önce iki koşuda beş duraklama
+vardı, beşi de eşzamanlı güncelleme zinciriydi. Önce/sonra farkının p99'lardaki kısmı (ack p99 25,6 → 13,0–13,5 ms) aynı nedenin
+gönderim tarafıdır: eşzamanlı güncellemede gönderimler de 0,15–0,56 sn bekliyordu.
+
+**16 ve üstü mantıksal işlemci.** Düğüm bu koşularda 16 mantıksal işlemci gördü (ölçüldü). Düzeltme SQL'in bir veritabanı ayarıdır ve
+düğümün işlemci sayısına bağlı değildir; SQL tarafında davranış belgelenmiş davranıştır (ölçülmedi): zaman uyumsuz ayarda sorgu
+güncellemeyi beklemez, eşik satır sayısından gelir, güncellemenin süresi örneklenen satırla büyür (500M satırda daha uzun), yani
+gerçek bir sunucuda eşzamanlı ayarın beklemesi kısalmaz, büyük tabloda uzar.
+
+**Açık kalan.** (1) after-1'de bir kez ~0,8 sn boyunca sıcak kanalın gönderimleri 0,25–0,39 sn sürdü (istatistikle ilgisiz: arka plan
+güncellemesi bundan sonra kuyruğa girdi; o anda düğümde GC duraklaması yok, 12 ms'lik bir dosya büyümesi var); canlı teslimin en çoğu
+410 ms bundandır. Benzer gönderim uçları düzeltmeden önce de vardı (kayıtta ack en çok 304 ms). Nedeni bulunmadı. (2) Düğümde her
+~30 sn'de bir 74–115 ms'lik bloklayan 1. kuşak GC duraklaması var (24 dk'da ~9–11 sn toplam duraklama); canlı teslimin ~100 ms'lik
+uçlarını (kayıttaki load-2/3'ün en çoğu ~106 ms) bu açıklar, ölçütlerin altındadır, düzeltilmedi. (3) Kaos kümesinde (üç düğüm,
+dalgalar, yakalama okumaları da `messages` üzerinde derlenir) etki madde 4'ün yeni kümesinde görülecek.
+
+### `MultiNodeSeamTests` yüz gönderen testi (karar 7)
+
+**Gözlenen.** Bir tam tümleşik test koşusunda (341 test, 30 sn, test sınıfları paralel) bir gözlemci bağlantısı 500 mesajı toplarken
+`ResyncRequired` aldı; gönderimlerin ack'leri boşluksuzdu. Logu yoktur (test kümesinin klasörü test sonunda silinir).
+
+**Yeniden üretme: yapılamadı.** Aynı test tek başına 30 kez, tek başına 2 mantıksal işlemciye sıkıştırılmış süreçte 10 kez, tam tümleşik
+koşuda 15 kez ve tam tümleşik koşu 4 mantıksal işlemciye sıkıştırılmışken 10 kez koştu (toplam 65): hiç düşmedi. Son durumda başka
+zamanlamaya duyarlı testler düştü (4 koşuda birer test), bu test düşmedi. Bilgi düzeyinde loglanan tek başına iki koşuda hiçbir
+düğümde kuyruk taşması ya da boşluk doldurma uyarısı yoktu.
+
+**Bulgu 1 ile aynı neden mi: gösterilemedi, olası değil.** Test sınıfı kendi boş veritabanını kurar; `messages` test boyunca birkaç
+yüz satırdır, eşzamanlı bir istatistik güncellemesi orada tabloyu saniyelerce taramaz (ölçülmedi). Gözlemcinin `ResyncRequired`
+alabileceği yollar üçtür: gözlemcinin kendi kuyruğunun taşması (256 çerçeve; okuyucusu ya da düğümün yazıcısı durmalı), boşluk
+doldurmanın başarısızlığı ya da sınırı aşması, üye listesinin okunamaması (bu testte bağlantı zaman aşımı 3 sn, yeniden deneme yok,
+komut zaman aşımı 5 sn; paralel bir test koşusu aynı LocalDB örneğini yüklerken). Hangisinin olduğu elimizdeki tek kayıttan
+ayrılamaz. Testin bir özelliği not edilir: gönderen bağlantılar beşinci ack'ten sonra okumayı bırakır, konuşmanın kalan çerçeveleri
+onların kuyruğunda birikir; bu yalnız o bağlantının kendi kuyruğunu taşırabilir, gözlemcileri etkilemez. Testin hata iletisi artık
+gelen çerçeveyi (kapsamlı ya da tam resync) ve zamanı yazar; bir sonraki düşüşte yol oradan ayrılır. Ürün değiştirilmedi.
+
 ## 500M tohumlama (2026-11-29, laboratuvar)
 
 Madde 5'in veritabanı bir kez tohumlandı ve yedeklendi (`m2-e2e-seed`); madde 5'in bütün koşuları bu veritabanındadır (aşağıda).
