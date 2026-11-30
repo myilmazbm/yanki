@@ -3,9 +3,8 @@
 Durum: taslak, bağımsız inceleme işlendi (2026-11-30: beş okuyucu, 59 bulgu; her bulgu ikinci bir okuyucu tarafından koda karşı
 denetlendi, 58'i tümüyle ya da kısmen doğrulandı ve bu metne işlendi). Lider yazdı; sekiz okuyucunun bugünkü kod üzerine çıkardığı
 haritaya dayanır (veri modeli, tel sözleşmesi, hub, sohbet alanı ve yetki, istemci çekirdeği, web, arama, işletim). **Sahip
-2026-11-30'da K1–K12'yi önerildiği gibi kabul etti** (§2); liderin tasarım kararları §3'tedir (T1–T16). M2 açıktır
-(`docs/m2-plan.md`; düzeltme adımı birleşti, son kümeleri koşuyor): M3'ün kodu M2'nin zamanlı koşularıyla aynı makineyi paylaşır
-(§4, "Sıra, paralellik ve makine takvimi"). Kapsamın kaynağı `docs/plan-v1.md` §3.3–§3.5.2, §3.10, §4.1–§4.2, §4.5, §5–§7 ve §9 (M3 satırı); bu
+2026-11-30'da K1–K12'yi önerildiği gibi kabul etti** (§2); liderin tasarım kararları §3'tedir (T1–T16). M2
+2026-11-30'da kapandı (`docs/m2-plan.md` §4'ün son bloğu); kapanışından M3'e geçen işler P14'tedir. Kapsamın kaynağı `docs/plan-v1.md` §3.3–§3.5.2, §3.10, §4.1–§4.2, §4.5, §5–§7 ve §9 (M3 satırı); bu
 belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi, kısıtı ve doğrulamayı alır; yöntemi
 yazan seçer.
 
@@ -434,6 +433,15 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   depolama v2 yükseltmesinin normatif metni (mesaj durumu, `rev` kayıtları, thread tabanları ve "benim tepkim" bilgileri silinir, su
   işaretleri ilk yükleme gibi sıfırlanır, işlem kuyruğu ve anahtar-değer kayıtları kalır); eksik akışlar ve yalnız yakınsama
   özellik testinin kanıtlayabildiği kuralların listesi.
+- **P14. M2'nin kapanışından M3'e geçen işler (2026-11-30; `docs/m2-plan.md` §4, beşinci blok).** (a) *`ResyncRequired` her
+  gönderimde sayılır ve yerleştirilebilir* (`m3-hub`): düğüm her `ResyncRequired` gönderimini nedeniyle sayar (oynatma planının
+  sınırı, kapı tamponu, terk, oynatma bütçesi, gelen çerçeve yolu, kuyruk taşması, boşluk doldurma hatası, bin `seq`'i aşan boşluk);
+  adı geçip hiç üretilmeyen neden etiketleri ya üretilir ya kaldırılır; bin `seq`'i aşan boşluk Information düzeyinde ve hız sınırlı
+  loga yazılır (bugün yalnız Debug'dadır: öldürülen bir sürecin dökümü olmadığı için iz bırakmaz). Sayaçlar mesaj başına değil
+  resync başına artar; sıcak yola iş eklemez. (b) *Üreteç her `ResyncRequired`'ın anını ve kapsamını olay dosyasına yazar*
+  (`m3-measure`). (c) *Kural:* kayıtlı her kaos kümesinde öldürme ve yuvaya dönüş aralıklarının dışındaki `ResyncRequired` geçerli
+  koşuyu başarısız yapar; araç bunu (b)'den yargılar. (d) *Küme aracı* kendi LocalDB veritabanını `AUTO_CLOSE OFF` ile kurar ve
+  kayıt önbellek durumunu dosyadan yazar (`m3-measure`): M2'nin üçüncü kümelerinde veritabanı koşular arasında kapanıyordu.
 
 ## 4. İş paketleri
 

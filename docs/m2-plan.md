@@ -1,6 +1,7 @@
 # M2 Gerçek zamanlı çekirdek — iş paketi planı
 
-Durum: taslak, bağımsız inceleme işlendi (2026-11-28: dört okuyucu, 66 bulgu; 49'u koda karşı doğrulandı ve bu metne işlendi; yeniden yazılan metin
+Durum: **M2 2026-11-30'da kapandı** (§4'ün son bloğu, "Dördüncü adımın sonucu ve M2'nin kapanışı"). Geçmişi: taslak, bağımsız
+inceleme işlendi (2026-11-28: dört okuyucu, 66 bulgu; 49'u koda karşı doğrulandı ve bu metne işlendi; yeniden yazılan metin
 ayrıca denetlendi ve 14 düzeltme daha işlendi). Sahibin
 kararları bekleniyor (§2, K1–K10). Liderin tasarım kararları §3'tedir (T1–T14). Sahip 2026-11-29'da devam kararı verdi: K1 ve K4–K9
 önerildiği gibi kabul edildi (liderin okuması). Aynı gün: K10 kabul (4.000 karakter); K3: kurulum yok, 500M ölçümü laboratuvarın
@@ -18,7 +19,8 @@ sağlandı; send→ack p99 (üç yük koşusunun birinde 35,87 ms) ve pencere d�
 sağlanmadı; M2 açıktır.** İkisinin nedeni aynı bulgudur (gönderim yolunda 0,3–0,7 sn'lik duraksama); ayrıca rampada `/sync` 503'leri
 görüldü. Üçüncü adım aynı gün birleştirildi: duraksamanın nedeni gösterildi ve kaldırıldı (gönderim partisinin tablo değişkeni;
 kışkırtmalı çiftte ack p99 ~30 → ~5 ms), 503'ün yükselticisi kaldırıldı, ilk hatası bulunamadı (§4, "Üçüncü adımın sonucu ve lider
-kararları"). Kalan: dördüncü adım (üçüncü kümeler); kapanış kuralı §4'ün sonunda ("İkinci adımın sonucu ve lider kararları", karar 8).
+kararları"). Dördüncü adım (üçüncü kümeler) aynı gün kayda geçti, incelendi ve birleştirildi: **§1.3'ün bütün satırları sağlandı ve M2 kapandı**
+(§4, "Dördüncü adımın sonucu ve M2'nin kapanışı").
 Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
 §4.1–§4.2, §6, §7 ve §9 (M2 satırı); bu belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi,
 kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
@@ -810,6 +812,55 @@ Kararlar:
 8. **Öteki açık noktalar M2'yi tutmaz:** açılışında geçici olmayan bir SQL hatası alan `/sync` 500 döner (yapılandırma hatasıdır,
    doğrusu budur); 500 işleyicisi sağlayıcının mesajını loglar (servis hesabının ve sunucunun adı geçebilir; M7'nin log gözden
    geçirmesine); ısınmadaki 0,5 sn'lik tek mandal kuyruğunun sahibi bulunamadı (düzeltmeden sonra ısınmada yavaş ack yok).
+
+### Dördüncü adımın sonucu ve M2'nin kapanışı (2026-11-30, beşinci blok)
+
+Üçüncü kümeler `m2-step3`'ün ürün koduyla koştu, kayıt yazıldı, yazmayan bir okuyucu tarafından incelendi (sekiz bulgu), bir kez
+düzeltildi ve `main`'e birleştirildi. Kayıt: `docs/m2-measurements.md`, "Madde 3: yük, tek düğüm, üçüncü küme", "Madde 4: kaos, üç
+düğüm, üçüncü küme" ve sondaki satır başına tablo; raporlar `docs/m2-runs/item3/set3-*` ve `docs/m2-runs/item4/set3-*`.
+
+- **Madde 3 (yük): üç deneme, üç geçerli koşu.** Fan-out p99 en kötü 7,28 ms (sınır 150); send→ack p99 en kötü 4,92 ms (fan-out) ve
+  6,67 ms (sohbet) (sınır 30); canlı yol dışı ilk geliş 0, boşluk doldurma 0, `ResyncRequired` 0, kuyruk taşması 0, `RATE_LIMITED` 0,
+  olay 1091 0. Kararlı pencerede 100 ms'yi aşan dört ack (tek koşuda, 102–116 ms) düğümün 84–88 ms'lik GC duraklamalarına denk
+  gelir. İkinci kümeye göre tempdb sayfa mandalı beklemesi koşu başına ~1,3M'den ~4,5k'ya, SQL işlemcisi 0,65'ten 0,26 mantıksal
+  işlemciye indi.
+- **Madde 4 (kaos): üç deneme, üç geçerli koşu, dokuz öldürme.** Yeniden bağlanma en geç 4,15 sn (sınır 5; 2 çekirdekli düğümde),
+  `/sync` en geç 10,86 sn (sınır 15), geç teslim 0, kayıp 0 (koşu başına ~266M beklenen teslim; denetim her koşuda 15.030 / 15.030
+  istemci), pencere dışı boşluk doldurma payı en çok %0,0016 (sınır %0,01), yakalama ve HTTP 0. Geri çevrilen ya da yanıtsız `Hello`
+  ve ilk `/sync` 0, olay 1091 0, SQL'in bağlantı kaydında hata yok, `RATE_LIMITED` 0.
+- **Araç:** kaos aracı dördüncü blok kararı 4'ü uygular (`RateLimitRule`: aralık dışı ya da yerleştirilemeyen `RATE_LIMITED` ve HTTP
+  429 koşuyu başarısız yapar); `sql-connectivity.txt` LocalDB'nin hata günlüğünü dosyasından okur.
+
+Kararlar:
+
+1. **M2 kapanmıştır.** §1.3'ün bütün satırları sağlandı: madde 1 ve 2 `main`'deki testlerle, madde 3 ve 4 üçüncü kümelerle, madde 5
+   500M ölçümüyle (kayıtlı sapmalarıyla); kapanış kuralının ilk yolu (üçüncü blok kararı 8). Sayılar geliştirme makinesinindir;
+   sunucu donanımındaki sayılar M7'nin adlandırılmış istisnasıdır (§1.3).
+2. **Bulgu 4 kapanır: "yükseltici kaldırıldı, ilk hata yeniden üretilemedi"** (dördüncü blok kararı 5). Üç kayıtlı koşuda, iki
+   provada ve dokuz dalgada geri çevrilen ilk `/sync` görülmedi. M7'nin izleme listesine geçer; yeniden görülürse olay 1091 ve SQL'in
+   bağlantı kaydı adlandırır.
+3. **`ResyncRequired` kaosta: bu kümede raporlanır, bundan sonra yargılanır.** İnceleme, üretecin saydığı konuşma kapsamlı
+   resync'lerin (365 / 344 / 0) zamana yerleştirilmediğini buldu. §1.3 madde 4 pencere dışını teslim yoluyla yargılar (o satır
+   ölçüldü ve sağlandı) ve aralık içindeki kapsamlı resync tasarlanmış kurtarma yoludur; üç koşunun kararı bu yüzden değişmez.
+   Dosyalar sonradan bu soruyla okundu: yeniden bağlanırken doğan nedenler aralık dışında doğamaz (aralık dışında bağlanma 0); loga
+   yazılan nedenler aralık dışında 0'dır; loga yazılmayan tek neden (bin `seq`'i aşan boşluk) için üst sınır koşu başına 20 ve 24
+   istektir, resync'in hiç olmadığı koşudaki 26 istek bunların yolcu trafiği olduğunu düşündürür. Doğrudan gösterilemeyen budur ve
+   kayıtta böyle yazılıdır. **Kural (sonraki kayıtlı kaos kümeleri):** öldürme ve yuvaya dönüş aralıklarının dışındaki her
+   `ResyncRequired` geçerli koşuyu başarısız yapar. Gereken alet M3'tedir (`docs/m3-plan.md`, P14).
+4. **SQL bağlantı kaydı en iyi çabadır** (`3d14d27`'nin kuralı onaylandı): yazılamaması koşuyu geçersiz yapmaz. Karar bu dosyayı
+   okumaz; başarısız bir koşuyu geçersiz sayıp tekrarlatmak kusuru gizlerdi. Yazılamayan koşu kayıtta adıyla belirtilir.
+5. **Önbellek koşulu.** Kümenin LocalDB veritabanı koşular arasında kapanıyor (büyük olasılıkla Express'in `AUTO_CLOSE`
+   varsayılanı): her koşu boş plan önbelleğiyle başladı. Ölçüt satırları kararlı pencereden okunduğu için etkilenmez; rampa ve ilk
+   saniye sayıları soğuk başlangıç sayılarıdır. Sonraki kümelerde küme aracı veritabanını `AUTO_CLOSE OFF` ile kurar (P14).
+6. **M7'nin izleme listesine geçenler** (hiçbiri M2'yi tutmadı): Bulgu 4'ün ilk hatası; 2 çekirdekli düğümün aldığı dalgaların
+   4,1–4,4 sn sürmesi (desteklenen en küçük düğüm boyu) ve provada o düğümde dalga içinde görülen beş kuyruk taşması; GC
+   duraklamaları (en uzun 115 ms, ısınmada) ve kararlı pencerede onlara denk gelen 100 ms üstü ack'ler; koşu başına bir kez görülen,
+   ifadesi bilinmeyen ~1 sn'lik `LCK_M_S` beklemesi; bir koşuda geri basınçla atılan tek mesh çerçevesi; dalgada havuzun büyümesi
+   (+2 … +162); `NeverBlock`'un SQL gerçekten dururkenki bedeli; 500 işleyicisinin logladığı sağlayıcı mesajı; üretecin kaostaki
+   zamanlayıcı gecikmesi (p99 6–10 ms; kaosta yargılanmaz).
+7. **Laboratuvar temizlenir** (üçüncü blok kararı 10): 500M veritabanı ve düğüm VM'inin oturum açma kaydı silinir, temizlik
+   betiğiyle doğrulanır, sahibe bildirilir.
+8. **Yerel etiket `m2-step3`** kayıtlı kümelerin ürün kodunu gösterir; yerelde kalır, itilmez.
 
 ## 5. İncelemecinin bakacağı noktalar
 

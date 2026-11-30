@@ -676,8 +676,8 @@ ve hata günlüğü; Bulgu 4): bir açılış hatasını düğümün olay 1091'i
 `xp_readerrorlog`'u reddettiği için ("Failed to open loopback connection") hata günlüğü, örneğin adlandırdığı dosyadan
 (`SERVERPROPERTY('ErrorLogFileName')`, aynı makine) koşu başından itibaren okunur. Ham dosyadır, yerel hesabın adını taşıyabilir,
 commit'lenmez; karar onu okumaz: yazılamazsa rapor nedenini `remarks`'ta söyler, koşu bundan geçersiz olmaz (dördüncü adımda
-`3d14d27` ile; önceden geçersizdi. Kural liderin onayını bekliyor: `docs/m2-measurements.md`, madde 4'ün üçüncü kümesi, "Lidere
-açık noktalar").
+`3d14d27` ile; önceden geçersizdi. Lider onayladı: `docs/m2-measurements.md`, madde 4'ün üçüncü kümesi, "İnceleme turundan çıkan
+noktalar: liderin kararları" 2). Kayıtlı bir kümede dosyası yazılamayan koşu kayıtta adıyla belirtilir.
 
 ### `data` (§1.3 madde 5)
 

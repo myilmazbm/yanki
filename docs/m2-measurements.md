@@ -679,7 +679,7 @@ Aşağıdaki koşullar, yalnız kararlı durum 10 dk.
   (`6f56967`): hata günlüğü örneğin adlandırdığı dosyadan (`SERVERPROPERTY('ErrorLogFileName')`) okunur. (2) Kaydedilemeyen bu dosya
   sürücünün notlarına yazılıyordu ve her not geçersizlik nedenidir; oysa dosya en iyi çabadır ve karar onu okumaz
   (`docs/load-tools.md`). Düzeltme (`3d14d27`): böyle bir adım raporda `remarks`'a yazılır, yargılanmaz. Bu ikincisi bir kusur
-  düzeltmesinden çoktur, bir geçerlilik kuralını değiştirir ve lider karar vermedi ("Lidere açık noktalar" 2). İkisi de yalnız araçtadır;
+  düzeltmesinden çoktur, bir geçerlilik kuralını değiştirir; lider onayladı ("Liderin kararları" 2, aşağıda). İkisi de yalnız araçtadır;
   `server/src`'ye dokunulmadı.
 - **Prova 2** (`chaos20261130152058`, dalın `3d14d27` yapısı): iki düzeltme bir kez gösterildi (`sql-connectivity.txt` iki bölümüyle
   yazıldı, `remarks` boş). Karar **geçti**: pencere dışı boşluk doldurma payı %0,0043, yeniden bağlanma en geç 4,05 sn, `/sync` en geç
@@ -797,14 +797,30 @@ bu yüzden "koşuda resync yok" demek değildir.
 Düğümlerin GC'si sunucu GC'si; döküm başına toplam duraklama 1,97–6,02 sn, en uzunu 67,8–95,5 ms, 100 ms'yi aşan yok.
 
 - **`ResyncRequired`, üretecin saydığı:** 365 / 344 / 0 konuşma kapsamlı resync (tam 0; kanaryalar 0; provalarda 391 ve 250).
-  Üreteç resync'in anını kaydetmez (raporda yalnız sayı, olay dosyasında yok). chaos-1'de bütün dökümler 0 gösterir, yani 365'in
-  hepsi öldürülen başlatmalardandır (n1'in ilk iki başlatması, n2'nin ilk başlatması) ve nedenleri bilinmez. chaos-2'de dökümlerde
-  5 `replay_buffer` resync'i vardır (n2'nin öldürme 2'den sonraki başlatması; bu başlatma yuvaya dönüş 2'yi, kararlı durumu ve
-  öldürme 3'ün dalgasını kapsar, döküm zaman taşımaz); en az 339'u öldürülen başlatmalardandır. Bu resync'lerin öldürme ya da yuvaya
-  dönüş aralığının içinde olduğu **gösterilmedi**. Dolaylı kanıt: resync alan istemci `/sync` yapar ve geride kalan konuşmayı HTTP
-  ile doldurur; aralıklar dışında HTTP doldurma ve yakalama her koşuda 0, kurtarma `/sync` hatası 0. Bu, aralık dışında eksik
-  bırakan bir resync olmadığını gösterir, resync'in kendisinin aralık dışında olmadığını göstermez. Kararda yargılanmadı (araç
-  kaosta `ResyncRequired`'ı yargılamaz); lidere açıktır ("Lidere açık noktalar", aşağıda).
+  Üreteç resync'in anını kaydetmez ve nedenlerin çoğu sayılmaz; yine de dosyalar bunları büyük ölçüde yerleştirir (inceleme turundan
+  sonra liderin isteğiyle yapılan okuma: ürün kodundaki bütün gönderim yolları, öldürülen başlatmalarınkiler dahil bütün düğüm
+  logları, olay dosyaları):
+  - *Yalnız yeniden bağlanırken doğan nedenler* (oynatma planının sınırı, kapı tamponu, terk, oynatma bütçesi) `since` taşıyan bir
+    `Hello` ister. Olay dosyalarına göre her yeniden bağlanmanın `Welcome`'u bir öldürme ya da yuvaya dönüş aralığındadır (koşu başına
+    30.060); aralık dışında bağlanma ve kopma 0'dır. Bu nedenler aralık dışında doğamaz.
+  - *Her an doğabilen nedenlerden* kuyruk taşması (olay 1100), boşluk doldurma hatası (1101) ve üye listesi hatası (1102) loga
+    yazılır: bütün başlatmalarda tek satırlar prova 1'in öldürme 1'indeki 5 taşmadır. Bin `seq`'i aşan boşluk (düğüm doldurmaktan
+    vazgeçer ve konuşmanın yerel üyelerine resync yollar) loga yalnız Debug düzeyinde yazılır (olay 1106) ve dosyalarda yoktur;
+    sayacı var olan dökümlerde 0'dır, öldürülen başlatmalarda bilinmez. **Bu neden doğrudan gösterilemez.**
+  - *Nedenden bağımsız iz:* resync alan istemci 1 sn içinde bir `/sync` yapar ve düğüm logu her isteği yazar. Aralıkların içindeki
+    `/sync` sayısı yeniden bağlanmalarınkinden (30.060) 391 / 369 / 16 fazladır (provalarda 417 / 270); resync sayısını aşan 26 / 25 /
+    16 (provalarda 26 / 20) yolcuların istekleridir. Fazlalık, öldürme başına, dalgayı alan düğümdedir (chaos-1: +249 / +11 / +122;
+    chaos-2: +243 / +12 / +109; chaos-3: +5 / 0 / +6); yuvaya dönüş aralıklarında 0–6'dır. Aralıkların dışında, trafik başladıktan
+    sonra 20 / 24 / 26 `/sync` satırı vardır (provalarda 2 ve 7).
+  Gösterilen: aralık dışına düşmüş olabilecek resync en çok 20 (chaos-1) ve 24'tür (chaos-2). Çıkarım: 0'dır; resync'in hiç olmadığı
+  chaos-3'te de aralık dışında 26 `/sync` vardır ve hepsi aynı biçimdedir (yeni bir HTTP bağlantısından gelen tekil istek; üreteç
+  bağlantılarını havuzda tutar), yani yolcuların trafiğidir. Öteki dolaylı kanıt aynı yöndedir: aralıklar dışında HTTP doldurma ve
+  yakalama her koşuda 0, kurtarma `/sync` hatası 0. Resync'lerin çoğu büyük olasılıkla oynatma planının sınırındandır (çıkarım):
+  yalnız bazı istemcilerin 3 sn'den geç bağlandığı öldürmelerde görülür (200 msg/s'de 2,5 sn, 500 çerçevelik oynatma sınırıdır); üç
+  öldürmesinde de herkesin 3,0 sn içinde bağlandığı chaos-3'te 0'dır. Dökümdeki "resync 0" resync olmadığını göstermez: oynatma
+  planı sınırından, terkten ve gelen çerçeve yolundan doğan resync'ler sayılmaz ve loga yazılmaz (chaos-1'de öldürme 3'ün dalgasını
+  alan başlatmanın dökümü 0 gösterir, o aralıkta +122 istek vardır). Kararda yargılanmadı; gerekçesi ve sonraki kümelerin kuralı
+  "Liderin kararları" 1'dedir (aşağıda).
 - **Mesh çerçevesi atılması:** `meshFramesDropped` 0 / 1 / 0: chaos-2'de n2'nin öldürme 2'den sonraki başlatmasında 1 (tür
   `message_appended`; peer kuyruğunun geri basıncıyla atılan çerçeve). Döküm zaman taşımadığı için zamana yerleştirilmedi. İkinci
   kümenin üç koşusunda ve provasında 0'dı. Aynı başlatmanın dökümü 5 boşluk doldurma ve 5 `replay_buffer` resync'i de gösterir;
@@ -817,10 +833,9 @@ Dalgayı alan sürecin oynatma süresi (dökümler) en çok 1.033 / 1.255 / 905 
 Önce ölçümün kendi koşulları (sayılan öldürme, yerleşim, port tükenmesi, üretecin aralık dışı duruşu, hız, kırpılma, yolcular) yargılandı:
 üç koşuda da sağlandı. Ürün koşulları (pencere dışı canlılık, aralık dışı `RATE_LIMITED` ve HTTP 429, geri çevrilen ya da yanıtsız
 `Hello` ve ilk `/sync`, büyüklüğü olmayan sayımlar) her koşuda sağlandı. Küme üç denemede kapandı: 3 geçerli, 0 başarısız, 0 geçersiz;
-kayıp denetimi üç koşuda da bütün istemcileri kapsar. Üretecin aldığı `ResyncRequired` (365 / 344 / 0) bu kararda yargılanmadı:
-anı yerleştirilemez ve araç kaosta onu yargılamaz. Yerleştirilemeyen `ResyncRequired`'ın yerleştirilemeyen `RATE_LIMITED` gibi
-başarısızlık mı sayılacağı, yoksa yalnız raporlanacağı liderin kararıdır ("Lidere açık noktalar", aşağıda); başarısızlık sayılırsa
-chaos-1 ve chaos-2 başarısız olur (chaos-3'te 0). Aşağıdaki tablo bu kural yokken verilen karardır.
+kayıp denetimi üç koşuda da bütün istemcileri kapsar. Üretecin aldığı `ResyncRequired` (365 / 344 / 0) bu kararda yargılanmaz:
+§1.3 madde 4 pencere dışını teslim yoluyla yargılar ve araç kaosta `ResyncRequired`'ı yargılamaz ("Liderin kararları" 1, aşağıda).
+Dosyalar bunları aralıkların içine yerleştirir; doğrudan gösterilemeyen tek neden için üst sınır 20 / 24'tür (yukarıda).
 
 | Ölçüt satırı | Karar | En kötü geçerli koşu | Geçerli / başarısız / geçersiz |
 |---|---|---|---|
@@ -831,23 +846,27 @@ chaos-1 ve chaos-2 başarısız olur (chaos-3'te 0). Aşağıdaki tablo bu kural
 | Kayıp ölçütü (eksik, uyuşmazlık, hayalet, çift 0) | **sağlandı** | her koşuda 0 eksik, 0 kimlik uyuşmazlığı, 0 hayalet (265,7–265,8M beklenen teslim, 15.030 / 15.030 istemci); ölçütün "çift"i (alıcıda aynı `seq`'te ikinci `id`) uyuşmazlıkta sayılır, 0. Tel çiftleri (sunucunun aynı `seq`'i iki kez yollaması; ölçüt değil, aralık dışında 0 olmalı) 263 / 218 / 173, hepsi öldürme ve yuvaya dönüş aralıklarında, aralık dışında 0 | 3 / 0 / 0; denetimi tam 3 |
 | Pencere dışı canlılık (yakalama 0, HTTP 0, boşluk doldurma ≤ %0,01) | **sağlandı** | chaos-2: boşluk doldurma payı %0,0016 (3.671 / 227,9M ilk geliş); yakalama ve HTTP her koşuda 0 | 3 / 0 / 0 |
 
-### Lidere açık noktalar (inceleme turundan)
+### İnceleme turundan çıkan noktalar: liderin kararları (2026-11-30)
 
-1. **Yerleştirilemeyen `ResyncRequired` kaosta nasıl yargılanır.** Üçüncü blok kararı 1 `ResyncRequired`'ı ürün koşulu sayar;
-   dördüncü blok kararı 4 yerleştirilemeyen `RATE_LIMITED`'i başarısızlık sayar, çünkü bir aralığın içinde olduğu gösterilemez.
-   `ResyncRequired` için böyle bir kural yoktur ve araç kaosta onu yargılamaz. Sayılar: üreteç 365 / 344 / 0 kapsamlı resync (provalar
-   391 ve 250); hiçbirinin anı bilinmez (üreteç anı kaydetmez, öldürülen başlatmaların dökümü yoktur, `replay_buffer` ve benzeri
-   nedenler loga yazılmaz). Dolaylı kanıt: aralıklar dışında HTTP doldurma ve yakalama 0. Seçenekler: (a) yalnız raporlanır (bu
-   kaydın kararı böyle verildi); (b) `RATE_LIMITED` gibi başarısızlık sayılır (chaos-1 ve chaos-2 başarısız olur); (c) aletle
-   yerleştirilir (üretecin resync anını olay dosyasına yazması: yalnız araç değişikliği) ve aralık dışındaki başarısızlık sayılır;
-   bu kümeye uygulanamaz, yeni koşu ister.
-2. **SQL bağlantı kaydının kaydedilememesi geçerliliği etkiler mi** (`3d14d27`, araç düzeltmesi olarak yapıldı ama bir geçerlilik
-   kuralını değiştirir). Önceden kaydedilemeyen `sql-connectivity.txt` kaos koşusunu geçersiz yapıyordu; şimdi `remarks`'a yazılır ve
-   koşu geçerli kalır. Dördüncü blok kararı 6 bu kaydın her koşu için yazılmasını ister; karar 5 Bulgu 4'ün ilk hatası yeniden
-   görülürse onu olay 1091 ile bu kaydın adlandırmasına dayanır. Kayıttaki hiçbir karar değişmez: üç koşu da dosyayı kaydetti
-   (geçersiz sayılan tek koşu, prova 1, kayda sayılmaz). Seçenekler: (a) `remarks` kalır (en iyi çaba); (b) eski kural geri gelir
-   (kaydedilemezse geçersiz); (c) yalnız adlandırılacak bir şey olan koşuda geçersiz: 503, `UNAVAILABLE`, oynatma okuması hatası ya da
-   başarısız ilk `/sync` varsa ve kayıt yoksa.
+1. **`ResyncRequired` kaosta bu kümede raporlanır, yargılanmaz; sonraki kümelerde yargılanır.** §1.3 madde 4 öldürme pencerelerinin
+   dışını teslim yoluyla tanımlar (yakalama 0, HTTP doldurma 0, boşluk doldurma ≤ %0,01); o satır ölçüldü ve sağlandı. Aralıkların
+   içinde konuşma kapsamlı resync tasarlanmış kurtarma yoludur (oynatma sınırını aşan konuşma HTTP ile doldurulur). Yerleştirilemeyen
+   `RATE_LIMITED`'den farkı: orada çerçevenin kendisi ürün koşuludur ve yerini gösterecek başka ölçü yoktur; burada resync'in aralık
+   dışındaki sonucu (HTTP doldurma) ölçütün kendi satırıdır ve 0'dır, ayrıca dosyalar resync'leri aralıklara yerleştirir (yukarıda:
+   doğrudan gösterilemeyen tek neden için üst sınır 20 / 24, çıkarım 0). Üç koşunun kararı değişmez. **Kural (sonraki kayıtlı kaos
+   kümeleri):** öldürme ve yuvaya dönüş aralıklarının dışındaki her `ResyncRequired` geçerli koşuyu başarısız yapar (madde 3'teki
+   0 `ResyncRequired` koşulunun kaostaki karşılığı). Gereken alet M3'te yapılır (`docs/m3-plan.md`, P14): üreteç her resync'in anını
+   olay dosyasına yazar; düğüm her resync gönderimini nedeniyle sayar ve bin `seq`'i aşan boşluğu loga yazar. M2 için yeni koşu
+   yapılmaz.
+2. **SQL bağlantı kaydı en iyi çabadır; yazılamaması koşuyu geçersiz yapmaz** (`3d14d27`'nin kuralı onaylandı). Karar bu dosyayı
+   okumaz. Yazılamadı diye koşuyu geçersiz saymak, başarısız bir koşunun tekrarlanıp kusurun gizlenmesine yol açabilirdi (üçüncü blok
+   kararı 1'in gerekçesi). Bir açılış hatasını düğümün olay 1091'i adlandırır; bu dosya sunucu tarafındaki ikinci tanıktır. Kayıtlı
+   bir kümede dosyası yazılamayan koşu kayıtta adıyla belirtilir (dördüncü blok kararı 6'nın "her koşu için yazılır" sözü kaydı
+   yazanın görevidir, geçerlilik koşulu değildir).
+3. **Önbellek koşulu.** Kümenin LocalDB veritabanı koşular arasında kapanıyor (büyük olasılıkla Express'in `AUTO_CLOSE`
+   varsayılanı): her koşu boş plan önbelleğiyle ve atılmış sayfalarla başladı. Ölçüt satırlarını etkilemez (kararlı pencere rampadan
+   ve 2 dk'lık ısınmadan sonradır) ve koşulu kolaylaştırmaz, zorlaştırır. Sonraki kümelerde küme aracı veritabanını `AUTO_CLOSE OFF`
+   ile kurar ve kayıt önbellek durumunu dosyadan yazar (P14).
 
 ### Sayıyı ürün dışında ne sınırlıyor, ne sınırlamıyor
 
@@ -1724,7 +1743,8 @@ sayıyordu. İki kümede de aralık dışı, yerleştirilemeyen ya da HTTP `RATE
 `/sync` ve `Hello` 0; üç düğüm logunda olay 1091 0; `sql-connectivity.txt`'de (ilk provada yazılamadı, araç düzeltildi: "Madde 4: kaos,
 üç düğüm, üçüncü küme", Provalar) SQL'in bağlantı halka tamponunda koşu başından beri kayıt yok, hata günlüğünde yalnız veritabanının
 açılış satırları. İlk başarısız açılış bu kümede görülmedi; adlandırılacak bir neden yoktur (dördüncü blok kararı 5'in "hiç görülmezse"
-yolu; kapanış lider kararıdır).
+yolu). Lider 2026-11-30'da kapattı: "yükseltici kaldırıldı, ilk hata yeniden üretilemedi"; M7'nin izleme listesindedir
+(`docs/m2-plan.md` §4, "Dördüncü adımın sonucu ve M2'nin kapanışı", karar 2).
 
 ## 500M tohumlama (2026-11-29, laboratuvar)
 
@@ -1887,7 +1907,8 @@ istisnasıdır.
 
 ## Çıkış kriteri §1.3 madde 3–5: satır başına durum (2026-11-30)
 
-Kilometre taşı kararı burada verilmez (lider; kapanış kuralı üçüncü blok kararı 8, dördüncü blok kararı 5'teki eklemeyle). Madde 3 ve
+Kilometre taşı kararı liderindir (kapanış kuralı üçüncü blok kararı 8, dördüncü blok kararı 5'teki eklemeyle): **lider 2026-11-30'da bu
+tabloyla M2'yi kapattı** (`docs/m2-plan.md` §4, "Dördüncü adımın sonucu ve M2'nin kapanışı"). Madde 3 ve
 4'ün satırlarını `m2-step3` yapısının üçüncü kümeleri kapatır (dördüncü blok kararı 6); ikinci ve ilk kümeler tarih olarak yukarıda
 durur. "En kötü" bir koşu kümesinin geçerli koşularının en kötüsüdür (lider kararı 1). Satır başına tek karar, üçüncü blok kararı 1 ve
 2'ye ve dördüncü blok kararları 3 ve 4'e göre: ürün koşulunun aşılması geçerli bir koşuyu başarısız yapar, geçersiz yapmaz; kayıp ve

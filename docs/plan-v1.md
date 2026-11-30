@@ -393,7 +393,7 @@ her PASS 2026-11-26'daki son tam koşudandır (son sürücü ve son probe, boş 
   değeri: `Yanki:Identity:Ldap:MaxAttemptsPerClientAddress=500`.
 
 **M2 durumu (2026-11-30).** Kapsam yazıldı ve `main`'dedir; çıkış kriteri `docs/m2-plan.md` §1.3'teki açık yazımla ölçüldü
-(kayıt: `docs/m2-measurements.md`). Taş **açıktır**.
+(kayıt: `docs/m2-measurements.md`). Taş **2026-11-30'da kapandı**: §1.3'ün bütün satırları sağlandı (son madde aşağıda).
 - Sağlananlar: sözleşme ve özellik testleri (çok düğümlü yüz gönderen testi yedi koşuda bir kez `ResyncRequired` ile düştü;
   65 koşuda yeniden üretilemedi); yükte fan-out p99 (tek düğüm, 15k bağlantı, 20 dk: en kötü 35,07 ms, sınır 150);
   500M satırda geçmiş p99 11,04 ms (sıcak) ve 3,81 ms (soğuk), `/sync` p99 11,94 ms ve 5,03 ms. Yük geliştirme makinesinde, 500M
@@ -408,7 +408,12 @@ her PASS 2026-11-26'daki son tam koşudandır (son sürücü ve son probe, boş 
 - `m2-stab`'ın üçüncü adımı (birleştirildi): duraksamanın nedeni gösterildi ve kaldırıldı (gönderim partisi her gönderimde
   tempdb'de bir tablo değişkeni kuruyordu; kışkırtmalı önce/sonra çiftinde ack p99 ~30 → ~5 ms, canlı yol dışı ilk geliş
   18.981 → 0). 503'ün yükselticisi (SqlClient havuzunun engelleme süresi) kaldırıldı; ilk başarısız açılış 30 rampada yeniden
-  üretilemedi. Kalan: üçüncü kümeler (madde 3 ve 4); kapanış kuralı `docs/m2-plan.md` §4'tedir.
+  üretilemedi.
+- Üçüncü kümeler (düzeltilmiş yapı, maddelerin her birinde üç geçerli koşu): yükte fan-out p99 en kötü 7,28 ms (sınır 150),
+  send→ack p99 6,67 ms (sınır 30), canlı yol dışı ilk geliş 0; kaosta dokuz öldürmede yeniden bağlanma en geç 4,15 sn (sınır 5),
+  `/sync` 10,86 sn (sınır 15), geç teslim 0, kayıp 0 (koşu başına ~266M beklenen teslim), pencere dışı boşluk doldurma payı en çok
+  %0,0016 (sınır %0,01); geri çevrilen ilk `/sync` görülmedi. Sayılar geliştirme makinesinindir; sunucu donanımı M7'nin
+  istisnasıdır. M7'nin izleme listesine geçenler `docs/m2-plan.md` §4'ün son bloğundadır.
 
 ---
 
