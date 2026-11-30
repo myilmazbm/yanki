@@ -5,14 +5,15 @@
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
-  "description": "Typed message catalogs of the Yanki clients (Turkish is the source, English follows) over the platform's Intl APIs; no external library. Skeleton; filled by m3-ui-kit.",
+  "description": "Typed message catalogs of the Yanki clients (Turkish is the source, English follows) over the platform's Intl APIs; no external library. The root has no DOM (web, desktop, mobile); the browser's language choice sits behind its own entry point.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./web": "./src/web/locale.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.src.json --noEmit && tsc -p src/web/tsconfig.json --noEmit",
     "lint": "eslint .",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",

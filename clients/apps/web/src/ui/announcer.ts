@@ -1,0 +1,60 @@
+/**
+ * Screen reader announcements through two live regions that exist for the page's lifetime:
+ * `polite` waits for the reader to finish ("3 new messages", "Saved"); `assertive` interrupts
+ * and is for what the user must hear now ("Connection lost"). Callable from any code, React or
+ * not. The regions are created by `initUi()`, before the first announcement: a region inserted
+ * together with its text is often not read.
+ */
+
+export type Politeness = 'polite' | 'assertive';
+
+interface Region {
+  readonly element: HTMLElement;
+  timer: ReturnType<typeof setTimeout> | undefined;
+}
+
+let regions: Readonly<Record<Politeness, Region>> | undefined;
+
+function createRegion(politeness: Politeness): Region {
+  const element = document.createElement('div');
+  element.setAttribute('aria-live', politeness);
+  element.setAttribute('aria-atomic', 'true');
+  if (politeness === 'polite') element.setAttribute('role', 'status');
+  element.dataset.announcer = politeness;
+  // Visually hidden, still read. Inline style: the regions do not depend on the stylesheet.
+  Object.assign(element.style, {
+    position: 'absolute',
+    width: '1px',
+    height: '1px',
+    margin: '-1px',
+    padding: '0',
+    overflow: 'hidden',
+    clipPath: 'inset(50%)',
+    whiteSpace: 'nowrap',
+    border: '0',
+  });
+  document.body.append(element);
+  return { element, timer: undefined };
+}
+
+/** Creates the live regions once. */
+export function mountAnnouncer(): void {
+  if (regions?.polite.element.isConnected === true) return;
+  regions = { polite: createRegion('polite'), assertive: createRegion('assertive') };
+}
+
+/**
+ * Announces `message`. The region is emptied first and filled a moment later, so the same text
+ * twice in a row is read twice; a newer message replaces one not yet placed.
+ */
+export function announce(message: string, politeness: Politeness = 'polite'): void {
+  mountAnnouncer();
+  if (regions === undefined) return;
+  const region = regions[politeness];
+  clearTimeout(region.timer);
+  region.element.textContent = '';
+  region.timer = setTimeout(() => {
+    region.element.textContent = message;
+    region.timer = undefined;
+  }, 50);
+}

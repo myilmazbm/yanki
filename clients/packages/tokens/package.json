@@ -4,19 +4,24 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "sideEffects": false,
-  "description": "Design tokens of the Yanki clients: colours and sizes for the light and dark themes, from one place. Skeleton; filled by m3-ui-kit.",
+  "sideEffects": [
+    "*.css"
+  ],
+  "description": "Design tokens of the Yanki clients: colours, spacing, radii, type, z-order and motion for the light and dark themes, from one place. Typed data at the root (web, desktop, mobile); the web stylesheet and the browser theme switch behind their own entry points.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./web": "./src/web/theme.ts",
+    "./tokens.css": "./css/tokens.css"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.src.json --noEmit && tsc -p src/web/tsconfig.json --noEmit",
     "lint": "eslint .",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",
     "@yanki/config": "workspace:*",
+    "prettier": "^3.9.6",
     "eslint": "^9.39.5",
     "typescript": "^5.9.3",
     "vitest": "^4.1.11"
