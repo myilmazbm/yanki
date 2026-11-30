@@ -790,8 +790,9 @@ kuralını değiştirdiği her yerde M2 kuralının yanında "**M3 değişikliğ
 - `rev`'i değiştiren işlemler M3'te: silme (M2), moderatör silmesi, düzenleme, reaksiyon ekleme ve kaldırma. Her biri konuşmanın
   `rev` sayacından tam bir değer alır ve bir `MessageChanged` üretir; değişiklik yapmayan tekrar `rev` almaz, olay üretmez.
 - **Ack'in anlamı.** `DeleteMessage`'ın `Ack{id, rev}`'i M2'deki gibi `rev` kuralının kaynağıdır (silinmiş durum ack'ten
-  kurulabilir), M3'te yalnız saklanan `rev` ack'tekinden kesin küçükken ("Olayları uygulama", "Silme (M3)"). `EditMessage`, `AddReaction` ve `RemoveReaction`'ın `Ack{id, rev}`'i **değildir** (T2): mesajın sunucudaki hâli
-  ack'ten kurulamaz (öteki reaksiyonlar, eşzamanlı düzenleme). İstemci kendi değişikliğini bekleyen bir katman olarak gösterir;
+  kurulabilir), M3'te yalnız saklanan `rev` ack'tekinden kesin küçükken ("Olayları uygulama", "Silme (M3)"). `EditMessage`,
+  `AddReaction` ve `RemoveReaction`'ın `Ack{id, rev}`'i **değildir** (T2): mesajın sunucudaki hâli ack'ten kurulamaz (öteki
+  reaksiyonlar, eşzamanlı düzenleme). İstemci kendi değişikliğini bekleyen bir katman olarak gösterir;
   mesajın saklanan durumunu ve `Wr`'yi ancak `rev`'i en az ack'teki `rev` olan bir `MessageChanged`, değişiklik sayfası ya da
   başka bir durum kaynağı gelince ilerletir; o an katman kalkar ("İşlem kuyruğu (T14)"). Ack'teki `rev`, değişiklik yapmayan
   tekrarda mesajın o anki `rev`'idir (hiç değişmemiş mesajda 0, JSON'da yok).
@@ -825,7 +826,8 @@ kuralını değiştirdiği her yerde M2 kuralının yanında "**M3 değişikliğ
   bağlanmaz), `MessageKind`'da yukarıdaki yer tutucudur, `ErrorCode`'da aşağıdaki kuraldır.
 - **Bilinmeyen `ErrorCode`** (P1). Sunucu, N düzeyinde tanımlı bir isteğe N'den sonra tanımlanmış bir hata koduyla yanıt vermez
   (M3'ün istekleri yalnız "Hata eşlemesi" tablosundaki kodları alır). İstemci yine de `rid`'li bir `Error`'daki tanımadığı kodu
-  **o istek için kalıcı** hata sayar: işlem kuyruktan çıkar ve kullanıcıya gösterilir ("İşlem kuyruğu (T14)" kural 5). Geçici
+  **o istek için kalıcı** hata sayar: işlem öteki kalıcı hatalar gibi bir daha gönderilmez ve kullanıcıya gösterilir ("İşlem
+  kuyruğu (T14)" kural 5). Geçici
   saymak, gönderimler konuşma başına sıralı olduğu için o konuşmanın bütün sırasını durdurabilirdi. `rid`'siz bir `Error`'daki
   tanınmayan kod hiçbir isteği düşürmez; bağlantının ne yapacağını M2'deki gibi kapatma kodu belirler ("Kapatma kodları").
 - **M3 sunucusu, M2 istemcisi.** Sunucu bir olayı bir kez kodlar ve alıcının sürümüne göre seçim yapmaz: M2 istemcisi yanıtları
@@ -1030,7 +1032,8 @@ kullanıcıyı atlatabilir ya da iki kez gösterebilir.
 
 **M3 değişikliği** (M2 "Silme"): M2'de yalnız gönderen siler. M3'te **moderatör silmesi** eklenir: kanalda (`type = channel`)
 kanal sahibi, kanal yöneticisi (`role: admin`) ve kanalın takımının sahibi, kanal üyesiyse başkasının mesajını da siler. Grupta ve
-DM'de yalnız gönderen siler. Kurum yöneticisinin kaldırması admin API'sindendir (`docs/admin-api.md`) ve telde aynı sonucu üretir.
+DM'de yalnız gönderen siler. Takım rolü konuşma kilidinin altında kilitsiz okunur; silme partisi `teams`'i kilitlemez ("Takımlar ve
+kanallar", Kilit sırası). Kurum yöneticisinin kaldırması admin API'sindendir (`docs/admin-api.md`) ve telde aynı sonucu üretir.
 M3 sırası (M2 sırasına eklenenler işaretli):
 
 çerçeve → hız → üyelik (`NOT_FOUND`) → konuşma başına bütçe → mesaj yok ya da görünürlük dışında (`NOT_FOUND`) → çağıran gönderen
@@ -1067,8 +1070,8 @@ sonra alırsa ack'inkinin üzerine uygular; iki durumda da `deletedByModerator` 
   `lastEveryoneSeq`) aynı `UPDATE`'te yazar; değer gönderenin kendi mesajını da kapsar. **Yetki** kilit altında, konuşma
   satırında tutulan üye sayısından (P9: sütunun boş değeri "henüz sayılmadı" demektir; ona gerek duyan ilk yazma konuşma kilidinin
   altında bir kez sayıp yazar, sonra `membersRev`'i artıran ifadeler günceller; telde gözlenmez) ve gönderenin rolünden
-  denetlenir: üye sayısı `everyoneMaxMembers`'ı (100) aşmıyorsa her üye
-  seslenebilir; aşıyorsa yalnız rolü `owner` ya da `admin` olan (kanalda etkin rol: takım sahibi dahil; grupta grup rolü);
+  denetlenir: üye sayısı `everyoneMaxMembers`'ı (100) aşmıyorsa her üye seslenebilir; aşıyorsa yalnız rolü `owner` ya da `admin`
+  olan (kanalda etkin rol: takım sahibi dahil, takım rolü konuşma kilidinin altında kilitsiz okunur, P3; grupta grup rolü);
   değilse `FORBIDDEN` (`message`: "Mentioning everyone is not allowed here.").
 - **`/sync`** her satırda `mentionCount`, `lastEveryoneSeq`, `muted` ve `notifyLevel`'ı döndürür ("HTTP API (M3)"); doğrusu odur.
   Ayrı bir mention olayı yoktur.
@@ -1355,8 +1358,9 @@ ekleme, tepki kaldırma. Kuyruk kalıcıdır: çevrimdışı yapılan işlem kay
    hata) bekleyerek gönderilir. **Ayrı mesajların işlemleri birbirini bekletmez**; gönderim sırasını da bekletmez.
 3. Gönderimi henüz ack almamış bir mesaja bağlı işlem, mesajın kimliği (ack'teki `id`) bilinene kadar bekler ve mesajı
    `clientMsgId`'si ile anar. Gönderim **iletilmeden** (çerçevesi hiç bir sokete yazılmadan) önce yapılan düzenleme outbox kaydının
-   gövdesini değiştirebilir ve silme kaydı kaldırabilir; gönderim bir kez iletildiyse sonraki değişiklik outbox kaydını yeniden
-   yazmaz, ayrı bir düzenleme ya da silme işlemi olarak sıraya girer.
+   gövdesini ve mention listesini değiştirir (ayrı bir `EditMessage` gönderilmez) ve silme kaydı kaldırır (mesaj hiç gönderilmez);
+   gönderim bir kez iletildiyse sonraki değişiklik outbox kaydını yeniden yazmaz, ayrı bir düzenleme ya da silme işlemi olarak
+   sıraya girer. Tepki işlemleri her durumda ayrı işlemdir.
 4. Gönderimi **kalıcı hataya** düşen mesaja bağlı işlemler onunla birlikte düşer (ayrıca gönderilmez, ayrı hata gösterilmez).
 5. **Geçici ve kalıcı hatalar** M2'nin tablosuyla ayrılır: `RATE_LIMITED` (en erken `retryAfterMs` sonra), `UNAVAILABLE`,
    `INTERNAL`, zaman aşımı, bağlantı kopması geçicidir ve aynı işlem yeniden gönderilir (düzenleme, tepki ve silme idempotenttir;
