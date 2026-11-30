@@ -1,0 +1,4168 @@
+{
+ "tool": "extract of the yanki.exe instrument dumps (every clean node start of the run, in the order they stopped)",
+ "runId": "chaos20261130162423",
+ "note": "Instruments and the runtime section copied unchanged from the node dumps of this run; durations in ms. A killed start writes no dump; each dump covers its whole start (ramp or restart, waves, rehomes, steady state).",
+ "starts": [
+  {
+   "node": "n0",
+   "order": 1,
+   "runtime": {
+    "startedUtc": "2026-11-30T16:24:24.3180759Z",
+    "startedTicks": 1218907310733,
+    "frequency": 10000000,
+    "seconds": 1366.5,
+    "pauseThresholdMs": 100,
+    "processorCount": 6,
+    "gc": {
+     "mode": "server",
+     "heaps": 6,
+     "latencyMode": "Interactive",
+     "configuration": {
+      "ConcurrentGC": "True",
+      "GCConserveMem": "0",
+      "GCCpuGroup": "False",
+      "GCDGen0GrowthMaxFactor": "10000",
+      "GCDGen0GrowthMinFactor": "100",
+      "GCDGen0GrowthPercent": "100",
+      "GCDTargetTCP": "2",
+      "GCDynamicAdaptationMode": "1",
+      "GCGen0MaxBudget": "209715200",
+      "GCHeapAffinitizeMask": "0",
+      "GCHeapAffinitizeRanges": "",
+      "GCHeapHardLimit": "0",
+      "GCHeapHardLimitLOH": "0",
+      "GCHeapHardLimitLOHPercent": "0",
+      "GCHeapHardLimitPOH": "0",
+      "GCHeapHardLimitPOHPercent": "0",
+      "GCHeapHardLimitPercent": "0",
+      "GCHeapHardLimitSOH": "0",
+      "GCHeapHardLimitSOHPercent": "0",
+      "GCHighMemPercent": "96",
+      "GCLargePages": "False",
+      "GCName": "",
+      "GCPath": "",
+      "GCRegionRange": "274877906944",
+      "GCRegionSize": "0",
+      "HeapCount": "6",
+      "LOHThreshold": "85000",
+      "MaxHeapCount": "0",
+      "NoAffinitize": "False",
+      "RetainVM": "False",
+      "ServerGC": "True",
+      "UOHWaitBGCSizeIncPercent": "200"
+     },
+     "eventsSeen": true,
+     "collections": {
+      "gen0": 138,
+      "gen1": 35,
+      "gen2": 9,
+      "note": "since the monitor started; a gen1 collection also counts in gen0, a gen2 one in gen1 and gen0 (GC.CollectionCount)"
+     },
+     "totalPauseMs": 4222.003,
+     "pauses": 140,
+     "pausesTotalMsFromEvents": 4226.236,
+     "pauseHistogramMs": {
+      "lt1": 2,
+      "lt5": 7,
+      "lt10": 7,
+      "lt50": 105,
+      "lt100": 19,
+      "lt500": 0,
+      "lt1000": 0,
+      "ge1000": 0
+     },
+     "longestPauses": [
+      {
+       "utc": "2026-11-30T16:24:35.5038834Z",
+       "atSeconds": 11.186,
+       "ticks": 1219019168808,
+       "durationMs": 70.471,
+       "gcIndex": 13,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:25:03.4017598Z",
+       "atSeconds": 39.084,
+       "ticks": 1219298147572,
+       "durationMs": 67.954,
+       "gcIndex": 29,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:26:19.8998461Z",
+       "atSeconds": 115.582,
+       "ticks": 1220063128435,
+       "durationMs": 67.668,
+       "gcIndex": 42,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:25:28.3164137Z",
+       "atSeconds": 63.998,
+       "ticks": 1219547294111,
+       "durationMs": 66.76,
+       "gcIndex": 34,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:28:03.4752431Z",
+       "atSeconds": 219.157,
+       "ticks": 1221098882405,
+       "durationMs": 65.93,
+       "gcIndex": 58,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:28:55.6611124Z",
+       "atSeconds": 271.343,
+       "ticks": 1221620741098,
+       "durationMs": 63.094,
+       "gcIndex": 68,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:28:57.2794848Z",
+       "atSeconds": 272.961,
+       "ticks": 1221636924822,
+       "durationMs": 62.566,
+       "gcIndex": 77,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:30:32.4683646Z",
+       "atSeconds": 368.15,
+       "ticks": 1222588813619,
+       "durationMs": 62.252,
+       "gcIndex": 87,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:30:33.2232234Z",
+       "atSeconds": 368.905,
+       "ticks": 1222596362208,
+       "durationMs": 61.785,
+       "gcIndex": 89,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:26:45.624431Z",
+       "atSeconds": 141.306,
+       "ticks": 1220320374283,
+       "durationMs": 61.236,
+       "gcIndex": 46,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:43:51.0840008Z",
+       "atSeconds": 1166.766,
+       "ticks": 1230574969982,
+       "durationMs": 60.613,
+       "gcIndex": 130,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:27:11.5700385Z",
+       "atSeconds": 167.252,
+       "ticks": 1220579830359,
+       "durationMs": 59.911,
+       "gcIndex": 50,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:27:37.51389Z",
+       "atSeconds": 193.196,
+       "ticks": 1220839268874,
+       "durationMs": 59.581,
+       "gcIndex": 54,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:28:29.2797808Z",
+       "atSeconds": 244.962,
+       "ticks": 1221356927782,
+       "durationMs": 59.465,
+       "gcIndex": 62,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:45:26.6625656Z",
+       "atSeconds": 1262.344,
+       "ticks": 1231530755630,
+       "durationMs": 59.435,
+       "gcIndex": 135,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:25:54.1197244Z",
+       "atSeconds": 89.802,
+       "ticks": 1219805327218,
+       "durationMs": 55.828,
+       "gcIndex": 38,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:40:20.3471503Z",
+       "atSeconds": 956.029,
+       "ticks": 1228467601477,
+       "durationMs": 54.059,
+       "gcIndex": 119,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:41:57.0739047Z",
+       "atSeconds": 1052.756,
+       "ticks": 1229434869021,
+       "durationMs": 53.969,
+       "gcIndex": 124,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:24:42.6234387Z",
+       "atSeconds": 18.305,
+       "ticks": 1219090364361,
+       "durationMs": 50.557,
+       "gcIndex": 18,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:24:51.5902582Z",
+       "atSeconds": 27.272,
+       "ticks": 1219180032556,
+       "durationMs": 49.321,
+       "gcIndex": 25,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      }
+     ],
+     "pausesOverThreshold": [],
+     "memory": {
+      "heapMb": 717.6,
+      "committedMb": 938.3,
+      "fragmentedMb": 346.5,
+      "peakHeapMb": 896.3,
+      "peakCommittedMb": 1164.3,
+      "peakWorkingSetMb": 1319.2
+     }
+    },
+    "threadPool": {
+     "threads": 9,
+     "queued": 0,
+     "completed": 106291582,
+     "peakThreads": 26,
+     "peakQueued": 914
+    },
+    "timeline": {
+     "intervalSeconds": 10,
+     "columns": "atSeconds, heapMbMax, committedMbMax, workingSetMbMax, threadsMax, queuedMax (each the largest one-second sample of the interval)",
+     "rows": [
+      [
+       0,
+       88.4,
+       140.9,
+       271.4,
+       26,
+       22
+      ],
+      [
+       10,
+       129.7,
+       198.7,
+       322.7,
+       26,
+       6
+      ],
+      [
+       20,
+       195,
+       251.6,
+       381.1,
+       26,
+       6
+      ],
+      [
+       30,
+       215.8,
+       284.4,
+       418.4,
+       25,
+       81
+      ],
+      [
+       40,
+       221.8,
+       285.1,
+       418.7,
+       20,
+       118
+      ],
+      [
+       50,
+       231.6,
+       292,
+       424.8,
+       16,
+       221
+      ],
+      [
+       60,
+       231.6,
+       295.9,
+       429.7,
+       16,
+       72
+      ],
+      [
+       70,
+       240.7,
+       306.4,
+       438.3,
+       11,
+       3
+      ],
+      [
+       80,
+       244.5,
+       310.4,
+       443,
+       9,
+       82
+      ],
+      [
+       90,
+       250.3,
+       314.4,
+       447,
+       9,
+       6
+      ],
+      [
+       100,
+       257.4,
+       322.4,
+       455,
+       8,
+       114
+      ],
+      [
+       110,
+       259.4,
+       326.4,
+       459.2,
+       8,
+       109
+      ],
+      [
+       120,
+       266.9,
+       330.7,
+       463.2,
+       8,
+       20
+      ],
+      [
+       130,
+       270.6,
+       334.7,
+       467.6,
+       8,
+       28
+      ],
+      [
+       140,
+       276.1,
+       338.7,
+       472.3,
+       8,
+       126
+      ],
+      [
+       150,
+       279.8,
+       342.7,
+       478.6,
+       8,
+       7
+      ],
+      [
+       160,
+       285.5,
+       350.9,
+       482.7,
+       8,
+       78
+      ],
+      [
+       170,
+       289.1,
+       350.9,
+       482.7,
+       8,
+       84
+      ],
+      [
+       180,
+       296.4,
+       358.9,
+       490.7,
+       8,
+       70
+      ],
+      [
+       190,
+       298.3,
+       362.9,
+       494.8,
+       8,
+       198
+      ],
+      [
+       200,
+       305.6,
+       367,
+       498.7,
+       8,
+       19
+      ],
+      [
+       210,
+       311.2,
+       375,
+       506.7,
+       8,
+       4
+      ],
+      [
+       220,
+       314.7,
+       379,
+       510.7,
+       8,
+       208
+      ],
+      [
+       230,
+       321.8,
+       387,
+       518.9,
+       8,
+       6
+      ],
+      [
+       240,
+       323.9,
+       391,
+       522.9,
+       8,
+       80
+      ],
+      [
+       250,
+       331,
+       395,
+       526.9,
+       8,
+       6
+      ],
+      [
+       260,
+       334.6,
+       399,
+       530.9,
+       8,
+       4
+      ],
+      [
+       270,
+       527,
+       799.8,
+       959.7,
+       8,
+       481
+      ],
+      [
+       280,
+       484.5,
+       824.2,
+       978.1,
+       8,
+       3
+      ],
+      [
+       290,
+       484.5,
+       824.2,
+       977.1,
+       8,
+       406
+      ],
+      [
+       300,
+       496.5,
+       824.2,
+       979.9,
+       8,
+       320
+      ],
+      [
+       310,
+       496.5,
+       824.2,
+       976.9,
+       8,
+       240
+      ],
+      [
+       320,
+       496.5,
+       824.2,
+       979.4,
+       8,
+       135
+      ],
+      [
+       330,
+       510.9,
+       828.4,
+       981.9,
+       8,
+       134
+      ],
+      [
+       340,
+       510.9,
+       828.4,
+       981.9,
+       8,
+       6
+      ],
+      [
+       350,
+       510.9,
+       828.4,
+       986.6,
+       8,
+       113
+      ],
+      [
+       360,
+       713.1,
+       1021.2,
+       1176.4,
+       8,
+       914
+      ],
+      [
+       370,
+       713.1,
+       1054,
+       1209.4,
+       8,
+       458
+      ],
+      [
+       380,
+       710,
+       1054,
+       1209.3,
+       8,
+       467
+      ],
+      [
+       390,
+       719.7,
+       1058,
+       1210.3,
+       8,
+       291
+      ],
+      [
+       400,
+       719.7,
+       1058,
+       1210.7,
+       8,
+       386
+      ],
+      [
+       410,
+       733.5,
+       1062.2,
+       1215.6,
+       8,
+       276
+      ],
+      [
+       420,
+       733.5,
+       1062.2,
+       1215.8,
+       8,
+       216
+      ],
+      [
+       430,
+       733.5,
+       1062.2,
+       1215.8,
+       8,
+       179
+      ],
+      [
+       440,
+       748.6,
+       1070.2,
+       1223.5,
+       8,
+       7
+      ],
+      [
+       450,
+       748.6,
+       1070.2,
+       1223.6,
+       8,
+       233
+      ],
+      [
+       460,
+       748.6,
+       1070.2,
+       1223.6,
+       8,
+       83
+      ],
+      [
+       470,
+       765.1,
+       1089.9,
+       1243.4,
+       8,
+       76
+      ],
+      [
+       480,
+       765.1,
+       1089.9,
+       1243.4,
+       8,
+       200
+      ],
+      [
+       490,
+       765.1,
+       1089.9,
+       1243.4,
+       8,
+       23
+      ],
+      [
+       500,
+       765.1,
+       1092,
+       1255.3,
+       8,
+       187
+      ],
+      [
+       510,
+       763.8,
+       1092,
+       1248.5,
+       8,
+       149
+      ],
+      [
+       520,
+       763.8,
+       1092,
+       1248.4,
+       8,
+       57
+      ],
+      [
+       530,
+       763.8,
+       1092,
+       1264.3,
+       8,
+       67
+      ],
+      [
+       540,
+       698.5,
+       1115.3,
+       1270.1,
+       8,
+       119
+      ],
+      [
+       550,
+       698.5,
+       1115.3,
+       1270.1,
+       8,
+       54
+      ],
+      [
+       560,
+       711.6,
+       1115.3,
+       1270.1,
+       8,
+       5
+      ],
+      [
+       570,
+       711.6,
+       1115.3,
+       1270.2,
+       8,
+       71
+      ],
+      [
+       580,
+       711.6,
+       1115.3,
+       1270.2,
+       8,
+       77
+      ],
+      [
+       590,
+       724.9,
+       1115.3,
+       1270.2,
+       8,
+       68
+      ],
+      [
+       600,
+       724.9,
+       1115.3,
+       1270.2,
+       8,
+       6
+      ],
+      [
+       610,
+       740.4,
+       1115.3,
+       1270.2,
+       8,
+       59
+      ],
+      [
+       620,
+       740.4,
+       1115.3,
+       1270.3,
+       8,
+       5
+      ],
+      [
+       630,
+       740.4,
+       1115.3,
+       1270.2,
+       8,
+       113
+      ],
+      [
+       640,
+       751.4,
+       1115.3,
+       1270.3,
+       8,
+       189
+      ],
+      [
+       650,
+       751.4,
+       1115.3,
+       1270.3,
+       8,
+       290
+      ],
+      [
+       660,
+       764.6,
+       1115.3,
+       1270.3,
+       8,
+       138
+      ],
+      [
+       670,
+       764.6,
+       1115.3,
+       1270.3,
+       8,
+       67
+      ],
+      [
+       680,
+       764.6,
+       1115.3,
+       1270.3,
+       8,
+       3
+      ],
+      [
+       690,
+       777.9,
+       1115.3,
+       1270.3,
+       8,
+       6
+      ],
+      [
+       700,
+       777.9,
+       1115.3,
+       1270.3,
+       8,
+       60
+      ],
+      [
+       710,
+       790.9,
+       1115.3,
+       1270.3,
+       8,
+       59
+      ],
+      [
+       720,
+       790.9,
+       1115.3,
+       1270.3,
+       8,
+       6
+      ],
+      [
+       730,
+       790.9,
+       1115.3,
+       1270.3,
+       8,
+       92
+      ],
+      [
+       740,
+       804.1,
+       1115.3,
+       1270.3,
+       8,
+       6
+      ],
+      [
+       750,
+       804.1,
+       1115.3,
+       1270.3,
+       8,
+       40
+      ],
+      [
+       760,
+       817.2,
+       1115.3,
+       1270.3,
+       8,
+       6
+      ],
+      [
+       770,
+       817.2,
+       1115.3,
+       1270.3,
+       8,
+       29
+      ],
+      [
+       780,
+       817.2,
+       1115.3,
+       1270.3,
+       8,
+       94
+      ],
+      [
+       790,
+       830.4,
+       1115.3,
+       1270.3,
+       8,
+       25
+      ],
+      [
+       800,
+       830.4,
+       1115.3,
+       1270.3,
+       8,
+       46
+      ],
+      [
+       810,
+       830.4,
+       1115.3,
+       1270.3,
+       8,
+       2
+      ],
+      [
+       820,
+       843.6,
+       1115.3,
+       1270.3,
+       8,
+       78
+      ],
+      [
+       830,
+       843.6,
+       1115.3,
+       1270.3,
+       8,
+       147
+      ],
+      [
+       840,
+       856.8,
+       1126,
+       1280.9,
+       8,
+       3
+      ],
+      [
+       850,
+       856.8,
+       1126,
+       1280.9,
+       8,
+       9
+      ],
+      [
+       860,
+       856.8,
+       1126,
+       1281,
+       8,
+       148
+      ],
+      [
+       870,
+       869.9,
+       1126.5,
+       1281.4,
+       8,
+       273
+      ],
+      [
+       880,
+       869.9,
+       1126.5,
+       1281.4,
+       8,
+       142
+      ],
+      [
+       890,
+       883.1,
+       1144.3,
+       1299.2,
+       8,
+       82
+      ],
+      [
+       900,
+       883.1,
+       1144.3,
+       1299.2,
+       8,
+       118
+      ],
+      [
+       910,
+       883.1,
+       1144.3,
+       1304.1,
+       8,
+       104
+      ],
+      [
+       920,
+       896.3,
+       1164.3,
+       1319.2,
+       8,
+       109
+      ],
+      [
+       930,
+       896.3,
+       1164.3,
+       1319.2,
+       8,
+       70
+      ],
+      [
+       940,
+       890,
+       1149.7,
+       1311.7,
+       8,
+       129
+      ],
+      [
+       950,
+       890,
+       1149.7,
+       1311.7,
+       8,
+       37
+      ],
+      [
+       960,
+       676.6,
+       1097.9,
+       1259.5,
+       8,
+       67
+      ],
+      [
+       970,
+       686.9,
+       1097.9,
+       1259.5,
+       8,
+       6
+      ],
+      [
+       980,
+       686.9,
+       1097.9,
+       1259.5,
+       8,
+       113
+      ],
+      [
+       990,
+       697,
+       1097.9,
+       1259.5,
+       8,
+       214
+      ],
+      [
+       1000,
+       697,
+       1097.9,
+       1259.5,
+       8,
+       5
+      ],
+      [
+       1010,
+       707.3,
+       1097.9,
+       1259.5,
+       8,
+       82
+      ],
+      [
+       1020,
+       707.3,
+       1097.9,
+       1259.5,
+       8,
+       116
+      ],
+      [
+       1030,
+       717.4,
+       1097.9,
+       1259.5,
+       8,
+       4
+      ],
+      [
+       1040,
+       717.4,
+       1097.9,
+       1259.5,
+       8,
+       80
+      ],
+      [
+       1050,
+       717.4,
+       1097.9,
+       1259.5,
+       8,
+       43
+      ],
+      [
+       1060,
+       676.8,
+       1073.9,
+       1235.3,
+       8,
+       60
+      ],
+      [
+       1070,
+       686.9,
+       1073.9,
+       1235.3,
+       8,
+       76
+      ],
+      [
+       1080,
+       686.9,
+       1073.9,
+       1235.3,
+       8,
+       74
+      ],
+      [
+       1090,
+       697.2,
+       1073.9,
+       1235.3,
+       8,
+       222
+      ],
+      [
+       1100,
+       697.2,
+       1073.9,
+       1235.3,
+       8,
+       3
+      ],
+      [
+       1110,
+       707.2,
+       1073.9,
+       1235.3,
+       8,
+       18
+      ],
+      [
+       1120,
+       707.2,
+       1073.9,
+       1235.3,
+       8,
+       2
+      ],
+      [
+       1130,
+       717.4,
+       1073.9,
+       1236,
+       8,
+       10
+      ],
+      [
+       1140,
+       727,
+       1074.2,
+       1236.5,
+       8,
+       126
+      ],
+      [
+       1150,
+       727,
+       1074.2,
+       1234.3,
+       8,
+       159
+      ],
+      [
+       1160,
+       727,
+       1074.2,
+       1235,
+       8,
+       194
+      ],
+      [
+       1170,
+       676.9,
+       1074.2,
+       1235.1,
+       8,
+       135
+      ],
+      [
+       1180,
+       687.1,
+       1074.3,
+       1235.1,
+       8,
+       152
+      ],
+      [
+       1190,
+       687.1,
+       1074.3,
+       1235.1,
+       8,
+       124
+      ],
+      [
+       1200,
+       697.2,
+       1074.3,
+       1235.2,
+       8,
+       172
+      ],
+      [
+       1210,
+       697.2,
+       1074.3,
+       1235.2,
+       8,
+       119
+      ],
+      [
+       1220,
+       707.1,
+       1074.3,
+       1235.2,
+       8,
+       199
+      ],
+      [
+       1230,
+       707.1,
+       1074.3,
+       1235.2,
+       8,
+       153
+      ],
+      [
+       1240,
+       717.3,
+       1074.3,
+       1235.2,
+       8,
+       99
+      ],
+      [
+       1250,
+       717.3,
+       1074.3,
+       1235.2,
+       8,
+       126
+      ],
+      [
+       1260,
+       717.3,
+       1074.3,
+       1235.2,
+       8,
+       56
+      ],
+      [
+       1270,
+       677,
+       1062.3,
+       1223.3,
+       8,
+       143
+      ],
+      [
+       1280,
+       687.2,
+       1062.3,
+       1223.3,
+       8,
+       2
+      ],
+      [
+       1290,
+       687.2,
+       1062.3,
+       1223.3,
+       8,
+       6
+      ],
+      [
+       1300,
+       697.3,
+       1062.3,
+       1223.3,
+       9,
+       266
+      ],
+      [
+       1310,
+       697.3,
+       1050.3,
+       1211.3,
+       9,
+       51
+      ],
+      [
+       1320,
+       707.4,
+       1034.3,
+       1195.2,
+       9,
+       57
+      ],
+      [
+       1330,
+       717.6,
+       1034.3,
+       1195.2,
+       9,
+       105
+      ],
+      [
+       1340,
+       717.6,
+       938.3,
+       1098.5,
+       9,
+       114
+      ],
+      [
+       1350,
+       717.6,
+       938.3,
+       1098.5,
+       9,
+       75
+      ],
+      [
+       1360,
+       717.6,
+       938.3,
+       1102.2,
+       9,
+       1
+      ]
+     ]
+    },
+    "pauseDetector": {
+     "intervalMs": 50,
+     "thresholdMs": 100,
+     "note": "lateness = how much later than its interval a sleeper woke. dedicatedThread late: the whole process (or the machine) did not run, a blocking collection included; threadPoolTimer late with the dedicated thread on time: the thread pool did not get to its queue",
+     "dedicatedThread": {
+      "maxLatenessMs": 0,
+      "overThreshold": 0,
+      "notKept": 0,
+      "events": []
+     },
+     "threadPoolTimer": {
+      "maxLatenessMs": 0,
+      "overThreshold": 0,
+      "notKept": 0,
+      "events": []
+     },
+     "pausesLogged": 0,
+     "pausesNotKept": 0
+    }
+   },
+   "instruments": [
+    {
+     "instrument": "yanki.data.connection_wait",
+     "tags": {
+      "operation": "append"
+     },
+     "count": 336603,
+     "sum": 7162.169200004069,
+     "min": 0.005,
+     "max": 46.0759,
+     "p50": 0.01703918332289465,
+     "p99": 0.04052623608284405
+    },
+    {
+     "instrument": "yanki.data.statement_duration",
+     "tags": {
+      "operation": "append"
+     },
+     "count": 336603,
+     "sum": 228760.37799999813,
+     "min": 0.224,
+     "max": 83.1424,
+     "p50": 0.5452538663326288,
+     "p99": 3.0844216508158815
+    },
+    {
+     "instrument": "yanki.identity.session_end_poll_duration",
+     "tags": {
+      "result": "ok"
+     },
+     "count": 5458,
+     "sum": 1983.480199999998,
+     "min": 0.1415,
+     "max": 57.0145,
+     "p50": 0.25,
+     "p99": 2
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_batch_duration",
+     "tags": {},
+     "count": 2147,
+     "sum": 7704.864999999995,
+     "min": 0.1469,
+     "max": 72.1357,
+     "p50": 1.4142135623730951,
+     "p99": 38.05462768008707
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_batch_size",
+     "tags": {},
+     "count": 2147,
+     "sum": 15073,
+     "min": 1,
+     "max": 192,
+     "p50": 1,
+     "p99": 98.70149282610821
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_cache_misses",
+     "tags": {
+      "reason": "absent"
+     },
+     "count": 15073,
+     "sum": 15073
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_concurrency",
+     "tags": {},
+     "count": 15073,
+     "sum": 764999,
+     "min": 1,
+     "max": 256,
+     "p50": 34.896247445288246,
+     "p99": 256
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_connection_wait",
+     "tags": {},
+     "count": 2147,
+     "sum": 56.51310000000019,
+     "min": 0.0065,
+     "max": 5.9204,
+     "p50": 0.018581361171917516,
+     "p99": 0.07432544468767006
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_duration",
+     "tags": {
+      "result": "found"
+     },
+     "count": 15073,
+     "sum": 213968.12770000173,
+     "min": 0.157,
+     "max": 77.4355,
+     "p50": 11.313708498984761,
+     "p99": 69.79249489057649
+    },
+    {
+     "instrument": "yanki.realtime.connections",
+     "tags": {},
+     "count": 30088,
+     "sum": 0
+    },
+    {
+     "instrument": "yanki.realtime.delivery.catch_up_messages",
+     "tags": {},
+     "count": 93,
+     "sum": 44631
+    },
+    {
+     "instrument": "yanki.realtime.delivery.catch_up_runs",
+     "tags": {
+      "trigger": "link_established"
+     },
+     "count": 5,
+     "sum": 5
+    },
+    {
+     "instrument": "yanki.realtime.delivery.catch_up_runs",
+     "tags": {
+      "trigger": "link_lost"
+     },
+     "count": 3,
+     "sum": 3
+    },
+    {
+     "instrument": "yanki.realtime.delivery.deliveries",
+     "tags": {
+      "kind": "message_appended",
+      "path": "catch_up"
+     },
+     "count": 6,
+     "sum": 326
+    },
+    {
+     "instrument": "yanki.realtime.delivery.deliveries",
+     "tags": {
+      "kind": "message_appended",
+      "path": "gap_fill"
+     },
+     "count": 91,
+     "sum": 29211
+    },
+    {
+     "instrument": "yanki.realtime.delivery.deliveries",
+     "tags": {
+      "kind": "message_appended",
+      "path": "live"
+     },
+     "count": 670437,
+     "sum": 90916029
+    },
+    {
+     "instrument": "yanki.realtime.delivery.encodes",
+     "tags": {
+      "kind": "message_appended"
+     },
+     "count": 336707,
+     "sum": 336707
+    },
+    {
+     "instrument": "yanki.realtime.delivery.fanout_duration",
+     "tags": {
+      "kind": "message_appended"
+     },
+     "count": 938870,
+     "sum": 270538.30500000395,
+     "min": 0.002,
+     "max": 117.4327,
+     "p50": 0.1767766952966369,
+     "p99": 2.1810154653305154
+    },
+    {
+     "instrument": "yanki.realtime.delivery.gap_fills",
+     "tags": {
+      "result": "ok"
+     },
+     "count": 23,
+     "sum": 23
+    },
+    {
+     "instrument": "yanki.realtime.delivery.member_cache_loads",
+     "tags": {
+      "trigger": "expired"
+     },
+     "count": 116942,
+     "sum": 116942
+    },
+    {
+     "instrument": "yanki.realtime.delivery.member_cache_loads",
+     "tags": {
+      "trigger": "miss"
+     },
+     "count": 429459,
+     "sum": 429459
+    },
+    {
+     "instrument": "yanki.realtime.delivery.member_load_duration",
+     "tags": {
+      "trigger": "expired"
+     },
+     "count": 116942,
+     "sum": 24094.82999999916,
+     "min": 0.089,
+     "max": 72.8651,
+     "p50": 0.14865088937534013,
+     "p99": 1.4142135623730951
+    },
+    {
+     "instrument": "yanki.realtime.delivery.member_load_duration",
+     "tags": {
+      "trigger": "miss"
+     },
+     "count": 429459,
+     "sum": 86405.4150999983,
+     "min": 0.0881,
+     "max": 86.5841,
+     "p50": 0.14865088937534013,
+     "p99": 1.4142135623730951
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "in",
+      "type": "bye"
+     },
+     "count": 15044,
+     "sum": 15044
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "in",
+      "type": "hello"
+     },
+     "count": 15044,
+     "sum": 15044
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "in",
+      "type": "ping"
+     },
+     "count": 278835,
+     "sum": 278835
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "in",
+      "type": "sendMessage"
+     },
+     "count": 336603,
+     "sum": 336603
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "ack"
+     },
+     "count": 336603,
+     "sum": 336603
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "messageAppended"
+     },
+     "count": 91094218,
+     "sum": 91094218
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "pong"
+     },
+     "count": 278835,
+     "sum": 278835
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "replayComplete"
+     },
+     "count": 10027,
+     "sum": 10027
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "welcome"
+     },
+     "count": 15044,
+     "sum": 15044
+    },
+    {
+     "instrument": "yanki.realtime.handshake_duration",
+     "tags": {},
+     "count": 15044,
+     "sum": 613130.7160999984,
+     "min": 0.3381,
+     "max": 554.876,
+     "p50": 26.908685288118864,
+     "p99": 279.16997956230597
+    },
+    {
+     "instrument": "yanki.realtime.inbound.concurrency_wait",
+     "tags": {},
+     "count": 26494,
+     "sum": 634700.2891997481,
+     "min": 0,
+     "max": 217.7395,
+     "p50": 0.0009765625,
+     "p99": 215.2694823049509
+    },
+    {
+     "instrument": "yanki.realtime.inbound.replay_duration",
+     "tags": {},
+     "count": 10027,
+     "sum": 735359.599000007,
+     "min": 0.801,
+     "max": 512.5306,
+     "p50": 38.05462768008707,
+     "p99": 394.80597130443283
+    },
+    {
+     "instrument": "yanki.realtime.inbound.replay_frames",
+     "tags": {
+      "kind": "message_appended"
+     },
+     "count": 1497,
+     "sum": 164805
+    },
+    {
+     "instrument": "yanki.realtime.inbound.replay_round_trips",
+     "tags": {},
+     "count": 10027,
+     "sum": 11450,
+     "min": 1,
+     "max": 2,
+     "p50": 1,
+     "p99": 2
+    },
+    {
+     "instrument": "yanki.realtime.inbound.request_duration",
+     "tags": {
+      "type": "sendMessage"
+     },
+     "count": 336603,
+     "sum": 267853.1776000109,
+     "min": 0.2601,
+     "max": 83.1857,
+     "p50": 0.6484197773255048,
+     "p99": 3.363585661014858
+    },
+    {
+     "instrument": "yanki.realtime.inbound.requests",
+     "tags": {
+      "type": "sendMessage",
+      "code": "ok"
+     },
+     "count": 336603,
+     "sum": 336603
+    }
+   ]
+  },
+  {
+   "node": "n2",
+   "order": 2,
+   "runtime": {
+    "startedUtc": "2026-11-30T16:30:32.1893147Z",
+    "startedTicks": 1222586052176,
+    "frequency": 10000000,
+    "seconds": 998.6,
+    "pauseThresholdMs": 100,
+    "processorCount": 4,
+    "gc": {
+     "mode": "server",
+     "heaps": 4,
+     "latencyMode": "Interactive",
+     "configuration": {
+      "ConcurrentGC": "True",
+      "GCConserveMem": "0",
+      "GCCpuGroup": "False",
+      "GCDGen0GrowthMaxFactor": "10000",
+      "GCDGen0GrowthMinFactor": "100",
+      "GCDGen0GrowthPercent": "100",
+      "GCDTargetTCP": "2",
+      "GCDynamicAdaptationMode": "1",
+      "GCGen0MaxBudget": "209715200",
+      "GCHeapAffinitizeMask": "0",
+      "GCHeapAffinitizeRanges": "",
+      "GCHeapHardLimit": "0",
+      "GCHeapHardLimitLOH": "0",
+      "GCHeapHardLimitLOHPercent": "0",
+      "GCHeapHardLimitPOH": "0",
+      "GCHeapHardLimitPOHPercent": "0",
+      "GCHeapHardLimitPercent": "0",
+      "GCHeapHardLimitSOH": "0",
+      "GCHeapHardLimitSOHPercent": "0",
+      "GCHighMemPercent": "96",
+      "GCLargePages": "False",
+      "GCName": "",
+      "GCPath": "",
+      "GCRegionRange": "274877906944",
+      "GCRegionSize": "0",
+      "HeapCount": "4",
+      "LOHThreshold": "85000",
+      "MaxHeapCount": "0",
+      "NoAffinitize": "False",
+      "RetainVM": "False",
+      "ServerGC": "True",
+      "UOHWaitBGCSizeIncPercent": "200"
+     },
+     "eventsSeen": true,
+     "collections": {
+      "gen0": 178,
+      "gen1": 51,
+      "gen2": 12,
+      "note": "since the monitor started; a gen1 collection also counts in gen0, a gen2 one in gen1 and gen0 (GC.CollectionCount)"
+     },
+     "totalPauseMs": 6022.834,
+     "pauses": 179,
+     "pausesTotalMsFromEvents": 6032.235,
+     "pauseHistogramMs": {
+      "lt1": 1,
+      "lt5": 9,
+      "lt10": 12,
+      "lt50": 128,
+      "lt100": 29,
+      "lt500": 0,
+      "lt1000": 0,
+      "ge1000": 0
+     },
+     "longestPauses": [
+      {
+       "utc": "2026-11-30T16:43:24.2048805Z",
+       "atSeconds": 772.016,
+       "ticks": 1230306207834,
+       "durationMs": 85.024,
+       "gcIndex": 166,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:39:07.1248806Z",
+       "atSeconds": 514.936,
+       "ticks": 1227735407835,
+       "durationMs": 73.41,
+       "gcIndex": 120,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:43:01.3385457Z",
+       "atSeconds": 749.149,
+       "ticks": 1230077544486,
+       "durationMs": 71.628,
+       "gcIndex": 154,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:34:38.2701141Z",
+       "atSeconds": 246.081,
+       "ticks": 1225046860170,
+       "durationMs": 68.145,
+       "gcIndex": 80,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:32:17.2694816Z",
+       "atSeconds": 105.08,
+       "ticks": 1223636853845,
+       "durationMs": 68.019,
+       "gcIndex": 60,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:40:04.0300171Z",
+       "atSeconds": 571.841,
+       "ticks": 1228304459199,
+       "durationMs": 67.894,
+       "gcIndex": 128,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:35:13.5823134Z",
+       "atSeconds": 281.393,
+       "ticks": 1225399982163,
+       "durationMs": 66.658,
+       "gcIndex": 86,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:39:35.5401899Z",
+       "atSeconds": 543.351,
+       "ticks": 1228019560928,
+       "durationMs": 65.44,
+       "gcIndex": 124,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:41:57.5893593Z",
+       "atSeconds": 685.4,
+       "ticks": 1229440052622,
+       "durationMs": 64.667,
+       "gcIndex": 144,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:34:10.0717112Z",
+       "atSeconds": 217.882,
+       "ticks": 1224764876141,
+       "durationMs": 64.451,
+       "gcIndex": 76,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:41:00.9345225Z",
+       "atSeconds": 628.745,
+       "ticks": 1228873504254,
+       "durationMs": 64.381,
+       "gcIndex": 136,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:42:25.9829241Z",
+       "atSeconds": 713.794,
+       "ticks": 1229723988270,
+       "durationMs": 64.292,
+       "gcIndex": 148,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:43:22.0308696Z",
+       "atSeconds": 769.842,
+       "ticks": 1230284467725,
+       "durationMs": 64.286,
+       "gcIndex": 158,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:45:11.3892352Z",
+       "atSeconds": 879.2,
+       "ticks": 1231378051381,
+       "durationMs": 63.64,
+       "gcIndex": 176,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:41:29.2053013Z",
+       "atSeconds": 657.016,
+       "ticks": 1229156212041,
+       "durationMs": 63.583,
+       "gcIndex": 140,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:40:32.3533781Z",
+       "atSeconds": 600.164,
+       "ticks": 1228587692810,
+       "durationMs": 63.204,
+       "gcIndex": 132,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:38:03.2576644Z",
+       "atSeconds": 451.068,
+       "ticks": 1227096735673,
+       "durationMs": 62.782,
+       "gcIndex": 110,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:35:41.9324689Z",
+       "atSeconds": 309.743,
+       "ticks": 1225683483718,
+       "durationMs": 62.719,
+       "gcIndex": 90,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:31:26.3768371Z",
+       "atSeconds": 54.188,
+       "ticks": 1223127927400,
+       "durationMs": 62.319,
+       "gcIndex": 41,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:37:06.5146934Z",
+       "atSeconds": 394.325,
+       "ticks": 1226529305963,
+       "durationMs": 62.022,
+       "gcIndex": 102,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      }
+     ],
+     "pausesOverThreshold": [],
+     "memory": {
+      "heapMb": 563.3,
+      "committedMb": 882.6,
+      "fragmentedMb": 34.9,
+      "peakHeapMb": 573,
+      "peakCommittedMb": 882.6,
+      "peakWorkingSetMb": 1025.9
+     }
+    },
+    "threadPool": {
+     "threads": 6,
+     "queued": 0,
+     "completed": 78079832,
+     "peakThreads": 11,
+     "peakQueued": 643
+    },
+    "timeline": {
+     "intervalSeconds": 10,
+     "columns": "atSeconds, heapMbMax, committedMbMax, workingSetMbMax, threadsMax, queuedMax (each the largest one-second sample of the interval)",
+     "rows": [
+      [
+       0,
+       7.5,
+       23,
+       125.9,
+       8,
+       0
+      ],
+      [
+       10,
+       35.4,
+       94.4,
+       214.7,
+       11,
+       2
+      ],
+      [
+       20,
+       79.3,
+       140.9,
+       258.8,
+       11,
+       2
+      ],
+      [
+       30,
+       119.4,
+       183.2,
+       303.1,
+       11,
+       5
+      ],
+      [
+       40,
+       155.7,
+       219.5,
+       339.9,
+       8,
+       5
+      ],
+      [
+       50,
+       198.1,
+       258.2,
+       381.2,
+       7,
+       84
+      ],
+      [
+       60,
+       241.2,
+       306.8,
+       431,
+       6,
+       124
+      ],
+      [
+       70,
+       254.6,
+       315.2,
+       440.2,
+       6,
+       17
+      ],
+      [
+       80,
+       250.8,
+       315.2,
+       438.2,
+       6,
+       89
+      ],
+      [
+       90,
+       258.7,
+       323.2,
+       446.9,
+       6,
+       187
+      ],
+      [
+       100,
+       260.5,
+       327.2,
+       451.1,
+       6,
+       273
+      ],
+      [
+       110,
+       268.4,
+       331.2,
+       455.2,
+       6,
+       170
+      ],
+      [
+       120,
+       272.2,
+       335.2,
+       459.1,
+       6,
+       151
+      ],
+      [
+       130,
+       274.2,
+       339.2,
+       463.5,
+       6,
+       104
+      ],
+      [
+       140,
+       282.3,
+       343.6,
+       467.4,
+       6,
+       137
+      ],
+      [
+       150,
+       286.2,
+       347.6,
+       474.8,
+       6,
+       191
+      ],
+      [
+       160,
+       292.1,
+       355.6,
+       478.8,
+       6,
+       176
+      ],
+      [
+       170,
+       296,
+       359.6,
+       482.8,
+       6,
+       176
+      ],
+      [
+       180,
+       299.8,
+       363.6,
+       486.9,
+       6,
+       41
+      ],
+      [
+       190,
+       305.8,
+       367.6,
+       490.8,
+       6,
+       177
+      ],
+      [
+       200,
+       309.7,
+       371.6,
+       494.8,
+       6,
+       265
+      ],
+      [
+       210,
+       315.5,
+       379.6,
+       502.9,
+       6,
+       217
+      ],
+      [
+       220,
+       319.7,
+       383.7,
+       506.9,
+       6,
+       155
+      ],
+      [
+       230,
+       327.4,
+       391.7,
+       515.1,
+       6,
+       85
+      ],
+      [
+       240,
+       329.4,
+       395.7,
+       519.1,
+       6,
+       170
+      ],
+      [
+       250,
+       333.3,
+       395.7,
+       519.1,
+       6,
+       193
+      ],
+      [
+       260,
+       340.9,
+       403.7,
+       527.1,
+       6,
+       5
+      ],
+      [
+       270,
+       346.1,
+       407.7,
+       531.9,
+       6,
+       35
+      ],
+      [
+       280,
+       346.1,
+       408.4,
+       533.3,
+       6,
+       6
+      ],
+      [
+       290,
+       337,
+       408.4,
+       533.6,
+       6,
+       128
+      ],
+      [
+       300,
+       340.8,
+       408.4,
+       536.1,
+       6,
+       197
+      ],
+      [
+       310,
+       333.2,
+       408.4,
+       534.6,
+       6,
+       102
+      ],
+      [
+       320,
+       337,
+       408.4,
+       534.6,
+       6,
+       52
+      ],
+      [
+       330,
+       340.8,
+       408.4,
+       534.6,
+       6,
+       145
+      ],
+      [
+       340,
+       333.2,
+       408.4,
+       534.5,
+       6,
+       209
+      ],
+      [
+       350,
+       340.8,
+       408.4,
+       534.6,
+       6,
+       50
+      ],
+      [
+       360,
+       340.8,
+       408.4,
+       534.6,
+       6,
+       135
+      ],
+      [
+       370,
+       333.2,
+       408.4,
+       534.6,
+       6,
+       227
+      ],
+      [
+       380,
+       340.8,
+       408.4,
+       534.6,
+       6,
+       305
+      ],
+      [
+       390,
+       340.8,
+       408.4,
+       535.8,
+       6,
+       117
+      ],
+      [
+       400,
+       337,
+       408.4,
+       535.8,
+       6,
+       15
+      ],
+      [
+       410,
+       340.8,
+       408.4,
+       534.4,
+       6,
+       259
+      ],
+      [
+       420,
+       340.8,
+       410.4,
+       536.9,
+       6,
+       149
+      ],
+      [
+       430,
+       339.5,
+       410.4,
+       536.9,
+       6,
+       125
+      ],
+      [
+       440,
+       343.4,
+       410.4,
+       536.9,
+       6,
+       67
+      ],
+      [
+       450,
+       348.5,
+       411.7,
+       538.2,
+       6,
+       291
+      ],
+      [
+       460,
+       352.5,
+       415.7,
+       542.2,
+       6,
+       97
+      ],
+      [
+       470,
+       357.5,
+       423.7,
+       550.2,
+       6,
+       6
+      ],
+      [
+       480,
+       361.4,
+       423.7,
+       550.1,
+       6,
+       59
+      ],
+      [
+       490,
+       365.4,
+       427.7,
+       554.1,
+       6,
+       108
+      ],
+      [
+       500,
+       373.3,
+       435.7,
+       562.2,
+       6,
+       136
+      ],
+      [
+       510,
+       373.3,
+       436.1,
+       562.9,
+       6,
+       92
+      ],
+      [
+       520,
+       364.1,
+       436.1,
+       562.9,
+       6,
+       313
+      ],
+      [
+       530,
+       368,
+       436.1,
+       562.9,
+       6,
+       91
+      ],
+      [
+       540,
+       368,
+       436.1,
+       562.9,
+       6,
+       126
+      ],
+      [
+       550,
+       364.1,
+       436.1,
+       562.9,
+       6,
+       226
+      ],
+      [
+       560,
+       368,
+       436.1,
+       562.9,
+       6,
+       131
+      ],
+      [
+       570,
+       368,
+       436.1,
+       562.9,
+       6,
+       137
+      ],
+      [
+       580,
+       364,
+       436.1,
+       563,
+       6,
+       14
+      ],
+      [
+       590,
+       368,
+       436.1,
+       563,
+       6,
+       69
+      ],
+      [
+       600,
+       360.1,
+       436.1,
+       563.1,
+       6,
+       162
+      ],
+      [
+       610,
+       364.1,
+       436.1,
+       563,
+       6,
+       41
+      ],
+      [
+       620,
+       368,
+       436.1,
+       563,
+       6,
+       112
+      ],
+      [
+       630,
+       360.1,
+       436.1,
+       563.1,
+       6,
+       280
+      ],
+      [
+       640,
+       364,
+       436.1,
+       563,
+       6,
+       302
+      ],
+      [
+       650,
+       367.9,
+       436.1,
+       563.1,
+       6,
+       163
+      ],
+      [
+       660,
+       360,
+       436.1,
+       563.1,
+       6,
+       148
+      ],
+      [
+       670,
+       367.9,
+       436.1,
+       563,
+       6,
+       5
+      ],
+      [
+       680,
+       367.9,
+       436.1,
+       563,
+       6,
+       5
+      ],
+      [
+       690,
+       360.2,
+       436.1,
+       563,
+       6,
+       300
+      ],
+      [
+       700,
+       368,
+       436.1,
+       563,
+       6,
+       123
+      ],
+      [
+       710,
+       368,
+       437.6,
+       564.5,
+       6,
+       72
+      ],
+      [
+       720,
+       366.3,
+       437.6,
+       564.5,
+       6,
+       132
+      ],
+      [
+       730,
+       370.2,
+       437.6,
+       564.5,
+       6,
+       204
+      ],
+      [
+       740,
+       374.1,
+       437.6,
+       564.5,
+       6,
+       218
+      ],
+      [
+       750,
+       360.7,
+       436.9,
+       563.8,
+       6,
+       133
+      ],
+      [
+       760,
+       364.7,
+       436.9,
+       563.9,
+       6,
+       165
+      ],
+      [
+       770,
+       573,
+       882.6,
+       1025.9,
+       6,
+       643
+      ],
+      [
+       780,
+       500.2,
+       882.6,
+       1022.9,
+       6,
+       598
+      ],
+      [
+       790,
+       500.2,
+       882.6,
+       1021.3,
+       6,
+       382
+      ],
+      [
+       800,
+       511.2,
+       882.6,
+       1022.5,
+       6,
+       321
+      ],
+      [
+       810,
+       511.2,
+       882.6,
+       1022.5,
+       6,
+       390
+      ],
+      [
+       820,
+       523.8,
+       882.6,
+       1023.3,
+       6,
+       159
+      ],
+      [
+       830,
+       523.8,
+       882.6,
+       1023.4,
+       6,
+       303
+      ],
+      [
+       840,
+       523.8,
+       882.6,
+       1023.4,
+       6,
+       194
+      ],
+      [
+       850,
+       537.6,
+       882.6,
+       1024,
+       6,
+       119
+      ],
+      [
+       860,
+       537.6,
+       882.6,
+       1024,
+       6,
+       5
+      ],
+      [
+       870,
+       537.6,
+       882.6,
+       1024,
+       6,
+       175
+      ],
+      [
+       880,
+       519.6,
+       882.6,
+       1019.1,
+       6,
+       140
+      ],
+      [
+       890,
+       519.6,
+       882.6,
+       1019.1,
+       6,
+       103
+      ],
+      [
+       900,
+       534.2,
+       882.6,
+       1022.7,
+       6,
+       145
+      ],
+      [
+       910,
+       534.2,
+       882.6,
+       1019.1,
+       6,
+       127
+      ],
+      [
+       920,
+       534.2,
+       882.6,
+       1019,
+       6,
+       127
+      ],
+      [
+       930,
+       548.8,
+       882.6,
+       1020.4,
+       6,
+       175
+      ],
+      [
+       940,
+       548.8,
+       882.6,
+       1020.4,
+       6,
+       305
+      ],
+      [
+       950,
+       548.8,
+       882.6,
+       1020.4,
+       6,
+       233
+      ],
+      [
+       960,
+       563.3,
+       882.6,
+       1020.4,
+       6,
+       148
+      ],
+      [
+       970,
+       563.3,
+       882.6,
+       1020.4,
+       6,
+       4
+      ],
+      [
+       980,
+       563.3,
+       882.6,
+       1020.4,
+       6,
+       63
+      ],
+      [
+       990,
+       563.3,
+       882.6,
+       1021.1,
+       6,
+       1
+      ]
+     ]
+    },
+    "pauseDetector": {
+     "intervalMs": 50,
+     "thresholdMs": 100,
+     "note": "lateness = how much later than its interval a sleeper woke. dedicatedThread late: the whole process (or the machine) did not run, a blocking collection included; threadPoolTimer late with the dedicated thread on time: the thread pool did not get to its queue",
+     "dedicatedThread": {
+      "maxLatenessMs": 0,
+      "overThreshold": 0,
+      "notKept": 0,
+      "events": []
+     },
+     "threadPoolTimer": {
+      "maxLatenessMs": 0,
+      "overThreshold": 0,
+      "notKept": 0,
+      "events": []
+     },
+     "pausesLogged": 0,
+     "pausesNotKept": 0
+    }
+   },
+   "instruments": [
+    {
+     "instrument": "yanki.data.connection_wait",
+     "tags": {
+      "operation": "append"
+     },
+     "count": 232018,
+     "sum": 8676.022600000466,
+     "min": 0.005,
+     "max": 68.7923,
+     "p50": 0.015625,
+     "p99": 0.04052623608284405
+    },
+    {
+     "instrument": "yanki.data.statement_duration",
+     "tags": {
+      "operation": "append"
+     },
+     "count": 232018,
+     "sum": 184832.23999999973,
+     "min": 0.2243,
+     "max": 75.382,
+     "p50": 0.5452538663326288,
+     "p99": 4.362030930661031
+    },
+    {
+     "instrument": "yanki.identity.session_end_poll_duration",
+     "tags": {
+      "result": "ok"
+     },
+     "count": 3987,
+     "sum": 1497.7557999999976,
+     "min": 0.157,
+     "max": 39.463,
+     "p50": 0.2292510108011678,
+     "p99": 2.5936791093020193
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_batch_duration",
+     "tags": {},
+     "count": 4853,
+     "sum": 4568.848900000004,
+     "min": 0.1232,
+     "max": 120.491,
+     "p50": 0.2292510108011678,
+     "p99": 17.448123722644123
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_batch_size",
+     "tags": {},
+     "count": 4853,
+     "sum": 10026,
+     "min": 1,
+     "max": 154,
+     "p50": 1,
+     "p99": 41.49886574883231
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_cache_misses",
+     "tags": {
+      "reason": "absent"
+     },
+     "count": 10026,
+     "sum": 10026
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_concurrency",
+     "tags": {},
+     "count": 10026,
+     "sum": 566609,
+     "min": 1,
+     "max": 256,
+     "p50": 4,
+     "p99": 256
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_connection_wait",
+     "tags": {},
+     "count": 4853,
+     "sum": 156.862,
+     "min": 0.0068,
+     "max": 10.4578,
+     "p50": 0.03125,
+     "p99": 0.05731275270029195
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_duration",
+     "tags": {
+      "result": "found"
+     },
+     "count": 10026,
+     "sum": 198447.71959999966,
+     "min": 0.1344,
+     "max": 150.5343,
+     "p50": 4,
+     "p99": 128
+    },
+    {
+     "instrument": "yanki.realtime.connections",
+     "tags": {},
+     "count": 20052,
+     "sum": 0
+    },
+    {
+     "instrument": "yanki.realtime.delivery.catch_up_messages",
+     "tags": {},
+     "count": 65,
+     "sum": 31483
+    },
+    {
+     "instrument": "yanki.realtime.delivery.catch_up_runs",
+     "tags": {
+      "trigger": "link_established"
+     },
+     "count": 3,
+     "sum": 3
+    },
+    {
+     "instrument": "yanki.realtime.delivery.catch_up_runs",
+     "tags": {
+      "trigger": "link_lost"
+     },
+     "count": 1,
+     "sum": 1
+    },
+    {
+     "instrument": "yanki.realtime.delivery.deliveries",
+     "tags": {
+      "kind": "message_appended",
+      "path": "catch_up"
+     },
+     "count": 2,
+     "sum": 680
+    },
+    {
+     "instrument": "yanki.realtime.delivery.deliveries",
+     "tags": {
+      "kind": "message_appended",
+      "path": "gap_fill"
+     },
+     "count": 1,
+     "sum": 346
+    },
+    {
+     "instrument": "yanki.realtime.delivery.deliveries",
+     "tags": {
+      "kind": "message_appended",
+      "path": "live"
+     },
+     "count": 475447,
+     "sum": 68239322
+    },
+    {
+     "instrument": "yanki.realtime.delivery.encodes",
+     "tags": {
+      "kind": "message_appended"
+     },
+     "count": 232021,
+     "sum": 232021
+    },
+    {
+     "instrument": "yanki.realtime.delivery.fanout_duration",
+     "tags": {
+      "kind": "message_appended"
+     },
+     "count": 692199,
+     "sum": 240416.85769999892,
+     "min": 0.0019,
+     "max": 145.7761,
+     "p50": 0.1767766952966369,
+     "p99": 3.668016172818685
+    },
+    {
+     "instrument": "yanki.realtime.delivery.gap_fills",
+     "tags": {
+      "result": "ok"
+     },
+     "count": 1,
+     "sum": 1
+    },
+    {
+     "instrument": "yanki.realtime.delivery.member_cache_loads",
+     "tags": {
+      "trigger": "expired"
+     },
+     "count": 85243,
+     "sum": 85243
+    },
+    {
+     "instrument": "yanki.realtime.delivery.member_cache_loads",
+     "tags": {
+      "trigger": "miss"
+     },
+     "count": 317926,
+     "sum": 317926
+    },
+    {
+     "instrument": "yanki.realtime.delivery.member_load_duration",
+     "tags": {
+      "trigger": "expired"
+     },
+     "count": 85243,
+     "sum": 22147.877699999775,
+     "min": 0.0861,
+     "max": 90.403,
+     "p50": 0.14865088937534013,
+     "p99": 2.378414230005442
+    },
+    {
+     "instrument": "yanki.realtime.delivery.member_load_duration",
+     "tags": {
+      "trigger": "miss"
+     },
+     "count": 317926,
+     "sum": 80334.79720000098,
+     "min": 0.0802,
+     "max": 98.9822,
+     "p50": 0.14865088937534013,
+     "p99": 2.378414230005442
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "in",
+      "type": "bye"
+     },
+     "count": 10024,
+     "sum": 10024
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "in",
+      "type": "hello"
+     },
+     "count": 10026,
+     "sum": 10026
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "in",
+      "type": "ping"
+     },
+     "count": 194077,
+     "sum": 194077
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "in",
+      "type": "sendMessage"
+     },
+     "count": 232018,
+     "sum": 232018
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "ack"
+     },
+     "count": 232018,
+     "sum": 232018
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "messageAppended"
+     },
+     "count": 68302778,
+     "sum": 68302778
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "pong"
+     },
+     "count": 194077,
+     "sum": 194077
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "replayComplete"
+     },
+     "count": 10026,
+     "sum": 10026
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "welcome"
+     },
+     "count": 10026,
+     "sum": 10026
+    },
+    {
+     "instrument": "yanki.realtime.handshake_duration",
+     "tags": {},
+     "count": 10026,
+     "sum": 449676.2310000014,
+     "min": 0.4954,
+     "max": 206.1445,
+     "p50": 22.627416997969522,
+     "p99": 181.01933598375618
+    },
+    {
+     "instrument": "yanki.realtime.inbound.concurrency_wait",
+     "tags": {},
+     "count": 21016,
+     "sum": 869757.5349000049,
+     "min": 0,
+     "max": 473.4482,
+     "p50": 0.0009765625,
+     "p99": 430.5389646099018
+    },
+    {
+     "instrument": "yanki.realtime.inbound.replay_duration",
+     "tags": {},
+     "count": 10026,
+     "sum": 964082.6913000001,
+     "min": 0.7414,
+     "max": 905.1526,
+     "p50": 5.187358218604039,
+     "p99": 789.6119426088657
+    },
+    {
+     "instrument": "yanki.realtime.inbound.replay_frames",
+     "tags": {
+      "kind": "message_appended"
+     },
+     "count": 1014,
+     "sum": 83154
+    },
+    {
+     "instrument": "yanki.realtime.inbound.replay_round_trips",
+     "tags": {},
+     "count": 10026,
+     "sum": 10990,
+     "min": 1,
+     "max": 2,
+     "p50": 1,
+     "p99": 2
+    },
+    {
+     "instrument": "yanki.realtime.inbound.request_duration",
+     "tags": {
+      "type": "sendMessage"
+     },
+     "count": 232018,
+     "sum": 228559.29550000312,
+     "min": 0.2611,
+     "max": 112.6976,
+     "p50": 0.6484197773255048,
+     "p99": 5.187358218604039
+    },
+    {
+     "instrument": "yanki.realtime.inbound.requests",
+     "tags": {
+      "type": "sendMessage",
+      "code": "ok"
+     },
+     "count": 232018,
+     "sum": 232018
+    }
+   ]
+  },
+  {
+   "node": "n1",
+   "order": 3,
+   "runtime": {
+    "startedUtc": "2026-11-30T16:43:22.5908254Z",
+    "startedTicks": 1230290127876,
+    "frequency": 10000000,
+    "seconds": 228.2,
+    "pauseThresholdMs": 100,
+    "processorCount": 6,
+    "gc": {
+     "mode": "server",
+     "heaps": 6,
+     "latencyMode": "Interactive",
+     "configuration": {
+      "ConcurrentGC": "True",
+      "GCConserveMem": "0",
+      "GCCpuGroup": "False",
+      "GCDGen0GrowthMaxFactor": "10000",
+      "GCDGen0GrowthMinFactor": "100",
+      "GCDGen0GrowthPercent": "100",
+      "GCDTargetTCP": "2",
+      "GCDynamicAdaptationMode": "1",
+      "GCGen0MaxBudget": "209715200",
+      "GCHeapAffinitizeMask": "0",
+      "GCHeapAffinitizeRanges": "",
+      "GCHeapHardLimit": "0",
+      "GCHeapHardLimitLOH": "0",
+      "GCHeapHardLimitLOHPercent": "0",
+      "GCHeapHardLimitPOH": "0",
+      "GCHeapHardLimitPOHPercent": "0",
+      "GCHeapHardLimitPercent": "0",
+      "GCHeapHardLimitSOH": "0",
+      "GCHeapHardLimitSOHPercent": "0",
+      "GCHighMemPercent": "96",
+      "GCLargePages": "False",
+      "GCName": "",
+      "GCPath": "",
+      "GCRegionRange": "274877906944",
+      "GCRegionSize": "0",
+      "HeapCount": "6",
+      "LOHThreshold": "85000",
+      "MaxHeapCount": "0",
+      "NoAffinitize": "False",
+      "RetainVM": "False",
+      "ServerGC": "True",
+      "UOHWaitBGCSizeIncPercent": "200"
+     },
+     "eventsSeen": true,
+     "collections": {
+      "gen0": 77,
+      "gen1": 24,
+      "gen2": 7,
+      "note": "since the monitor started; a gen1 collection also counts in gen0, a gen2 one in gen1 and gen0 (GC.CollectionCount)"
+     },
+     "totalPauseMs": 1972.218,
+     "pauses": 77,
+     "pausesTotalMsFromEvents": 1973.195,
+     "pauseHistogramMs": {
+      "lt1": 1,
+      "lt5": 7,
+      "lt10": 6,
+      "lt50": 55,
+      "lt100": 8,
+      "lt500": 0,
+      "lt1000": 0,
+      "ge1000": 0
+     },
+     "longestPauses": [
+      {
+       "utc": "2026-11-30T16:45:03.9805922Z",
+       "atSeconds": 101.39,
+       "ticks": 1231304025544,
+       "durationMs": 80.306,
+       "gcIndex": 60,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:47:06.0263956Z",
+       "atSeconds": 223.436,
+       "ticks": 1232524483578,
+       "durationMs": 76.149,
+       "gcIndex": 78,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:46:05.3867626Z",
+       "atSeconds": 162.796,
+       "ticks": 1231918087247,
+       "durationMs": 69.586,
+       "gcIndex": 70,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:45:38.1436825Z",
+       "atSeconds": 135.553,
+       "ticks": 1231645656447,
+       "durationMs": 67.755,
+       "gcIndex": 66,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:46:32.6687492Z",
+       "atSeconds": 190.078,
+       "ticks": 1232190907114,
+       "durationMs": 64.649,
+       "gcIndex": 74,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:43:47.9581681Z",
+       "atSeconds": 25.367,
+       "ticks": 1230543801303,
+       "durationMs": 56.31,
+       "gcIndex": 19,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:44:23.4683953Z",
+       "atSeconds": 60.878,
+       "ticks": 1230898903575,
+       "durationMs": 53.741,
+       "gcIndex": 47,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:44:34.6514992Z",
+       "atSeconds": 72.061,
+       "ticks": 1231010734614,
+       "durationMs": 51.09,
+       "gcIndex": 55,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:43:55.1659602Z",
+       "atSeconds": 32.575,
+       "ticks": 1230615879224,
+       "durationMs": 47.64,
+       "gcIndex": 25,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:44:28.6815617Z",
+       "atSeconds": 66.091,
+       "ticks": 1230951035239,
+       "durationMs": 46.67,
+       "gcIndex": 51,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:44:00.878235Z",
+       "atSeconds": 38.287,
+       "ticks": 1230673001972,
+       "durationMs": 45.819,
+       "gcIndex": 29,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:44:12.3418789Z",
+       "atSeconds": 49.751,
+       "ticks": 1230787638411,
+       "durationMs": 45.717,
+       "gcIndex": 38,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:46:53.1107202Z",
+       "atSeconds": 210.52,
+       "ticks": 1232395326824,
+       "durationMs": 43.99,
+       "gcIndex": 77,
+       "generation": 0,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:44:06.6237899Z",
+       "atSeconds": 44.033,
+       "ticks": 1230730457521,
+       "durationMs": 42.163,
+       "gcIndex": 34,
+       "generation": 1,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:45:31.3366271Z",
+       "atSeconds": 128.746,
+       "ticks": 1231577585893,
+       "durationMs": 40.234,
+       "gcIndex": 65,
+       "generation": 0,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:45:24.4269164Z",
+       "atSeconds": 121.836,
+       "ticks": 1231508488786,
+       "durationMs": 39.299,
+       "gcIndex": 63,
+       "generation": 0,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:46:46.2485156Z",
+       "atSeconds": 203.658,
+       "ticks": 1232326704778,
+       "durationMs": 39.043,
+       "gcIndex": 76,
+       "generation": 0,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:45:58.5929985Z",
+       "atSeconds": 156.002,
+       "ticks": 1231850149607,
+       "durationMs": 38.718,
+       "gcIndex": 69,
+       "generation": 0,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:45:51.7403729Z",
+       "atSeconds": 149.15,
+       "ticks": 1231781623350,
+       "durationMs": 38.59,
+       "gcIndex": 68,
+       "generation": 0,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      },
+      {
+       "utc": "2026-11-30T16:46:18.9622077Z",
+       "atSeconds": 176.371,
+       "ticks": 1232053841699,
+       "durationMs": 38.547,
+       "gcIndex": 72,
+       "generation": 0,
+       "reason": "AllocSmall",
+       "type": "blocking",
+       "blocking": true
+      }
+     ],
+     "pausesOverThreshold": [],
+     "memory": {
+      "heapMb": 296.6,
+      "committedMb": 363.6,
+      "fragmentedMb": 14.9,
+      "peakHeapMb": 297.6,
+      "peakCommittedMb": 363.6,
+      "peakWorkingSetMb": 494.4
+     }
+    },
+    "threadPool": {
+     "threads": 8,
+     "queued": 0,
+     "completed": 14066769,
+     "peakThreads": 10,
+     "peakQueued": 224
+    },
+    "timeline": {
+     "intervalSeconds": 10,
+     "columns": "atSeconds, heapMbMax, committedMbMax, workingSetMbMax, threadsMax, queuedMax (each the largest one-second sample of the interval)",
+     "rows": [
+      [
+       0,
+       9.8,
+       21.4,
+       130.2,
+       7,
+       2
+      ],
+      [
+       10,
+       42.5,
+       101.7,
+       230.2,
+       10,
+       11
+      ],
+      [
+       20,
+       80.7,
+       139.7,
+       265.9,
+       10,
+       3
+      ],
+      [
+       30,
+       119.4,
+       180.3,
+       310.6,
+       10,
+       61
+      ],
+      [
+       40,
+       159.9,
+       222,
+       349.1,
+       10,
+       78
+      ],
+      [
+       50,
+       209.1,
+       264,
+       393.3,
+       9,
+       96
+      ],
+      [
+       60,
+       238.6,
+       299.1,
+       429.8,
+       8,
+       116
+      ],
+      [
+       70,
+       248.1,
+       311.1,
+       441.8,
+       8,
+       143
+      ],
+      [
+       80,
+       255.3,
+       319,
+       450.4,
+       8,
+       38
+      ],
+      [
+       90,
+       259.1,
+       323,
+       454.4,
+       8,
+       149
+      ],
+      [
+       100,
+       264.8,
+       327.3,
+       456.4,
+       8,
+       176
+      ],
+      [
+       110,
+       268.6,
+       331.3,
+       463.4,
+       8,
+       218
+      ],
+      [
+       120,
+       277.8,
+       337.4,
+       467.5,
+       8,
+       133
+      ],
+      [
+       130,
+       277.8,
+       341.9,
+       472.3,
+       8,
+       72
+      ],
+      [
+       140,
+       270.8,
+       341.9,
+       472.3,
+       8,
+       187
+      ],
+      [
+       150,
+       274.5,
+       341.9,
+       475.9,
+       8,
+       126
+      ],
+      [
+       160,
+       274.5,
+       343.4,
+       473.3,
+       8,
+       224
+      ],
+      [
+       170,
+       281.6,
+       343.4,
+       473.5,
+       8,
+       113
+      ],
+      [
+       180,
+       285.4,
+       347.5,
+       477.5,
+       8,
+       156
+      ],
+      [
+       190,
+       290.2,
+       351.5,
+       482.7,
+       8,
+       104
+      ],
+      [
+       200,
+       293.9,
+       355.5,
+       485.4,
+       8,
+       223
+      ],
+      [
+       210,
+       297.6,
+       359.5,
+       489.4,
+       8,
+       102
+      ],
+      [
+       220,
+       297.6,
+       363.6,
+       494.4,
+       8,
+       2
+      ]
+     ]
+    },
+    "pauseDetector": {
+     "intervalMs": 50,
+     "thresholdMs": 100,
+     "note": "lateness = how much later than its interval a sleeper woke. dedicatedThread late: the whole process (or the machine) did not run, a blocking collection included; threadPoolTimer late with the dedicated thread on time: the thread pool did not get to its queue",
+     "dedicatedThread": {
+      "maxLatenessMs": 0,
+      "overThreshold": 0,
+      "notKept": 0,
+      "events": []
+     },
+     "threadPoolTimer": {
+      "maxLatenessMs": 0,
+      "overThreshold": 0,
+      "notKept": 0,
+      "events": []
+     },
+     "pausesLogged": 0,
+     "pausesNotKept": 0
+    }
+   },
+   "instruments": [
+    {
+     "instrument": "yanki.data.connection_wait",
+     "tags": {
+      "operation": "append"
+     },
+     "count": 39829,
+     "sum": 769.4616999999879,
+     "min": 0.0058,
+     "max": 23.6332,
+     "p50": 0.015625,
+     "p99": 0.03716272234383503
+    },
+    {
+     "instrument": "yanki.data.statement_duration",
+     "tags": {
+      "operation": "append"
+     },
+     "count": 39829,
+     "sum": 25209.820399999986,
+     "min": 0.2337,
+     "max": 80.7597,
+     "p50": 0.5946035575013605,
+     "p99": 2.1810154653305154
+    },
+    {
+     "instrument": "yanki.identity.session_end_poll_duration",
+     "tags": {
+      "result": "ok"
+     },
+     "count": 905,
+     "sum": 279.3389000000001,
+     "min": 0.1571,
+     "max": 10.7655,
+     "p50": 0.25,
+     "p99": 1.2968395546510096
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_batch_duration",
+     "tags": {},
+     "count": 4713,
+     "sum": 1649.0118999999988,
+     "min": 0.132,
+     "max": 49.8506,
+     "p50": 0.2292510108011678,
+     "p99": 1.5422108254079407
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_batch_size",
+     "tags": {},
+     "count": 4713,
+     "sum": 5010,
+     "min": 1,
+     "max": 15,
+     "p50": 1,
+     "p99": 2
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_cache_misses",
+     "tags": {
+      "reason": "absent"
+     },
+     "count": 5010,
+     "sum": 5010
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_concurrency",
+     "tags": {},
+     "count": 5010,
+     "sum": 6974,
+     "min": 1,
+     "max": 16,
+     "p50": 1,
+     "p99": 4
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_connection_wait",
+     "tags": {},
+     "count": 4713,
+     "sum": 171.7032000000004,
+     "min": 0.0064,
+     "max": 40.2438,
+     "p50": 0.03125,
+     "p99": 0.04819408829399815
+    },
+    {
+     "instrument": "yanki.identity.session_lookup_duration",
+     "tags": {
+      "result": "found"
+     },
+     "count": 5010,
+     "sum": 2649.5153,
+     "min": 0.14,
+     "max": 50.5876,
+     "p50": 0.2726269331663144,
+     "p99": 2.1810154653305154
+    },
+    {
+     "instrument": "yanki.realtime.connections",
+     "tags": {},
+     "count": 10020,
+     "sum": 0
+    },
+    {
+     "instrument": "yanki.realtime.delivery.catch_up_messages",
+     "tags": {},
+     "count": 34,
+     "sum": 16372
+    },
+    {
+     "instrument": "yanki.realtime.delivery.catch_up_runs",
+     "tags": {
+      "trigger": "link_established"
+     },
+     "count": 2,
+     "sum": 2
+    },
+    {
+     "instrument": "yanki.realtime.delivery.deliveries",
+     "tags": {
+      "kind": "message_appended",
+      "path": "live"
+     },
+     "count": 91173,
+     "sum": 11642955
+    },
+    {
+     "instrument": "yanki.realtime.delivery.encodes",
+     "tags": {
+      "kind": "message_appended"
+     },
+     "count": 39829,
+     "sum": 39829
+    },
+    {
+     "instrument": "yanki.realtime.delivery.fanout_duration",
+     "tags": {
+      "kind": "message_appended"
+     },
+     "count": 144332,
+     "sum": 32927.90569999961,
+     "min": 0.0022,
+     "max": 69.8403,
+     "p50": 0.1767766952966369,
+     "p99": 1.5422108254079407
+    },
+    {
+     "instrument": "yanki.realtime.delivery.member_cache_loads",
+     "tags": {
+      "trigger": "expired"
+     },
+     "count": 14534,
+     "sum": 14534
+    },
+    {
+     "instrument": "yanki.realtime.delivery.member_cache_loads",
+     "tags": {
+      "trigger": "miss"
+     },
+     "count": 70280,
+     "sum": 70280
+    },
+    {
+     "instrument": "yanki.realtime.delivery.member_load_duration",
+     "tags": {
+      "trigger": "expired"
+     },
+     "count": 14534,
+     "sum": 2751.1142999999956,
+     "min": 0.0955,
+     "max": 52.2623,
+     "p50": 0.14865088937534013,
+     "p99": 1.0905077326652577
+    },
+    {
+     "instrument": "yanki.realtime.delivery.member_load_duration",
+     "tags": {
+      "trigger": "miss"
+     },
+     "count": 70280,
+     "sum": 13359.23629999988,
+     "min": 0.0892,
+     "max": 56.5866,
+     "p50": 0.14865088937534013,
+     "p99": 1.0905077326652577
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "in",
+      "type": "bye"
+     },
+     "count": 5010,
+     "sum": 5010
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "in",
+      "type": "hello"
+     },
+     "count": 5010,
+     "sum": 5010
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "in",
+      "type": "ping"
+     },
+     "count": 34263,
+     "sum": 34263
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "in",
+      "type": "sendMessage"
+     },
+     "count": 39829,
+     "sum": 39829
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "ack"
+     },
+     "count": 39829,
+     "sum": 39829
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "messageAppended"
+     },
+     "count": 11643260,
+     "sum": 11643260
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "pong"
+     },
+     "count": 34263,
+     "sum": 34263
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "replayComplete"
+     },
+     "count": 5010,
+     "sum": 5010
+    },
+    {
+     "instrument": "yanki.realtime.frames",
+     "tags": {
+      "direction": "out",
+      "type": "welcome"
+     },
+     "count": 5010,
+     "sum": 5010
+    },
+    {
+     "instrument": "yanki.realtime.handshake_duration",
+     "tags": {},
+     "count": 5010,
+     "sum": 6870.645700000004,
+     "min": 0.5035,
+     "max": 127.9681,
+     "p50": 0.9170040432046712,
+     "p99": 6.168843301631763
+    },
+    {
+     "instrument": "yanki.realtime.inbound.concurrency_wait",
+     "tags": {},
+     "count": 10331,
+     "sum": 2.886400000000231,
+     "min": 0,
+     "max": 0.0121,
+     "p50": 0.0009765625,
+     "p99": 0.0011613350732448448
+    },
+    {
+     "instrument": "yanki.realtime.inbound.replay_duration",
+     "tags": {},
+     "count": 5010,
+     "sum": 6856.287299999991,
+     "min": 0.7617,
+     "max": 48.8907,
+     "p50": 1.189207115002721,
+     "p99": 3.668016172818685
+    },
+    {
+     "instrument": "yanki.realtime.inbound.replay_frames",
+     "tags": {
+      "kind": "message_appended"
+     },
+     "count": 311,
+     "sum": 399
+    },
+    {
+     "instrument": "yanki.realtime.inbound.replay_round_trips",
+     "tags": {},
+     "count": 5010,
+     "sum": 5321,
+     "min": 1,
+     "max": 2,
+     "p50": 1,
+     "p99": 2
+    },
+    {
+     "instrument": "yanki.realtime.inbound.request_duration",
+     "tags": {
+      "type": "sendMessage"
+     },
+     "count": 39829,
+     "sum": 29129.40879999984,
+     "min": 0.2829,
+     "max": 80.8558,
+     "p50": 0.6484197773255048,
+     "p99": 2.378414230005442
+    },
+    {
+     "instrument": "yanki.realtime.inbound.requests",
+     "tags": {
+      "type": "sendMessage",
+      "code": "ok"
+     },
+     "count": 39829,
+     "sum": 39829
+    }
+   ]
+  }
+ ]
+}
