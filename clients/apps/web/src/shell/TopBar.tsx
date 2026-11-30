@@ -1,53 +1,45 @@
-import { useNavigate } from '@tanstack/react-router';
 import type { CurrentSessionResponse } from '@yanki/core';
-import { useState } from 'react';
-import { signOut } from '../features/auth/session.ts';
-import { useMessages } from '../platform/i18n.tsx';
-import { useServices } from '../platform/services.tsx';
+import { brand } from '@yanki/tokens';
+import { ChevronDown, LogOut } from 'lucide-react';
+import { Avatar, Button, Logo, Menu, MenuItem, Spinner, useT } from '../ui/index.ts';
 import { ConnectionStatus } from './ConnectionStatus.tsx';
-import { shellMessages } from './i18n.ts';
+import { shellMessages } from './messages.ts';
+import { useSignOut } from './useSignOut.ts';
 
-/** Product name, connection state, the signed-in user and sign-out. */
+/** Product, connection state and the account menu (the signed-in user, sign-out). */
 export function TopBar({ session }: { session: CurrentSessionResponse }) {
-  const t = useMessages(shellMessages);
-  const services = useServices();
-  const navigate = useNavigate();
-  const [busy, setBusy] = useState(false);
-
-  // Once the sign-out steps ran (engine stopped, local data deleted), the app leaves the shell
-  // whatever the server answered; the sign-in page says when the server could not confirm it.
-  async function onSignOut() {
-    if (busy) return;
-    setBusy(true);
-    const result = await signOut(services);
-    if (result.outcome === 'cancelled') {
-      setBusy(false);
-      return;
-    }
-    await navigate({
-      to: '/signin',
-      search: result.outcome === 'unconfirmed' ? { signout: 'unconfirmed' } : {},
-      replace: true,
-    });
-  }
+  const t = useT(shellMessages);
+  const { busy, signOut } = useSignOut();
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-4 border-b border-neutral-200 bg-white px-4 dark:border-neutral-800 dark:bg-neutral-950">
-      <span className="font-semibold">{t.appName}</span>
-      <div className="flex-1">
+    <header className="flex h-12 shrink-0 items-center gap-4 border-b border-line bg-surface px-3">
+      <div className="flex items-center gap-2">
+        <Logo decorative className="size-(--yk-size-avatar-sm)" />
+        <span className="text-lg font-semibold">{brand.name}</span>
+      </div>
+      <div className="min-w-0 flex-1">
         <ConnectionStatus />
       </div>
-      <span aria-label={t.account(session.displayName)} className="text-sm">
-        {session.displayName}
-      </span>
-      <button
-        type="button"
-        aria-disabled={busy}
-        onClick={() => void onSignOut()}
-        className="rounded border border-neutral-300 px-2 py-1 text-sm hover:bg-neutral-100 aria-disabled:opacity-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
+      {busy ? <Spinner size="sm" label={t('signingOut')} /> : null}
+      <Menu
+        align="end"
+        trigger={
+          <Button
+            variant="ghost"
+            aria-label={t('account', { name: session.displayName })}
+            aria-disabled={busy}
+            className="max-w-64 px-1.5 aria-disabled:opacity-60"
+          >
+            <Avatar name={session.displayName} size="sm" />
+            <span className="truncate text-md font-medium">{session.displayName}</span>
+            <ChevronDown aria-hidden className="size-(--yk-size-icon-sm) shrink-0 text-fg-muted" />
+          </Button>
+        }
       >
-        {busy ? t.signingOut : t.signOut}
-      </button>
+        <MenuItem icon={<LogOut aria-hidden />} disabled={busy} onSelect={() => void signOut()}>
+          {t('signOut')}
+        </MenuItem>
+      </Menu>
     </header>
   );
 }

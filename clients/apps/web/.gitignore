@@ -1,0 +1,2 @@
+# Source maps of the production build (vite.config.ts): kept beside dist, never published.
+/sourcemaps/

@@ -1,26 +1,18 @@
 import { RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
-import { LocaleProvider } from '../platform/i18n.tsx';
-import type { Locale } from '../platform/locale.ts';
 import { ServicesProvider } from '../platform/services.tsx';
 import type { AppServices } from '../platform/services.tsx';
+import { UiProvider } from '../ui/index.ts';
 import type { AppRouter } from './router.ts';
 
-export function App({
-  services,
-  locale,
-  router,
-}: {
-  services: AppServices;
-  locale: Locale;
-  router: AppRouter;
-}) {
+/** The whole app. `initUi()` has run before it renders (`main.tsx`). */
+export function App({ services, router }: { services: AppServices; router: AppRouter }) {
   return (
     <StrictMode>
       <ServicesProvider services={services}>
-        <LocaleProvider locale={locale}>
+        <UiProvider>
           <RouterProvider router={router} />
-        </LocaleProvider>
+        </UiProvider>
       </ServicesProvider>
     </StrictMode>
   );

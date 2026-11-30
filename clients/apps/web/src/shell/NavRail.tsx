@@ -1,39 +1,48 @@
 import { Link } from '@tanstack/react-router';
-import { useMessages } from '../platform/i18n.tsx';
-import { shellMessages } from './i18n.ts';
+import { useT } from '../ui/index.ts';
+import { shellMessages } from './messages.ts';
 import { navEntries } from './nav.ts';
 
-/** The narrow rail on the left. */
+const entryClass =
+  'flex w-full flex-col items-center gap-1 rounded-md px-1 py-2 text-xs [&_svg]:size-(--yk-size-icon-md)';
+
+/**
+ * The narrow rail on the left: icon and name of each section. Its links are ordinary tab stops
+ * (a handful of them, as in the products users know); the current one is marked for screen
+ * readers (`aria-current`) and drawn with the selected fill and a bar, not by colour alone.
+ */
 export function NavRail({ isOrgAdmin }: { isOrgAdmin: boolean }) {
-  const t = useMessages(shellMessages);
+  const t = useT(shellMessages);
   const entries = navEntries.filter((entry) => entry.adminOnly !== true || isOrgAdmin);
   return (
     <nav
-      aria-label={t.navLabel}
-      className="w-20 shrink-0 border-r border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900"
+      aria-label={t('navLabel')}
+      className="w-(--yk-layout-rail) shrink-0 border-e border-line bg-sunken"
     >
-      <ul className="flex flex-col gap-1 p-2">
-        {entries.map((entry) => (
-          <li key={entry.id}>
-            {entry.to === undefined ? (
-              <span
-                aria-disabled="true"
-                title={t.comingSoon}
-                className="block rounded px-1 py-2 text-center text-xs text-neutral-400 dark:text-neutral-600"
-              >
-                {entry.label(t)}
-              </span>
-            ) : (
-              <Link
-                to={entry.to}
-                activeOptions={{ exact: entry.to === '/' }}
-                className="block rounded px-1 py-2 text-center text-xs text-neutral-700 hover:bg-neutral-200 data-[status=active]:bg-indigo-100 data-[status=active]:font-semibold data-[status=active]:text-indigo-800 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:data-[status=active]:bg-indigo-950 dark:data-[status=active]:text-indigo-200"
-              >
-                {entry.label(t)}
-              </Link>
-            )}
-          </li>
-        ))}
+      <ul className="flex flex-col gap-1 p-1.5">
+        {entries.map((entry) => {
+          const Icon = entry.icon;
+          return (
+            <li key={entry.id}>
+              {entry.to === undefined ? (
+                <span className={`${entryClass} text-fg-muted opacity-60`}>
+                  <Icon aria-hidden />
+                  {t(entry.label)}
+                  <span className="sr-only">, {t('comingSoon')}</span>
+                </span>
+              ) : (
+                <Link
+                  to={entry.to}
+                  activeOptions={{ exact: entry.to === '/' }}
+                  className={`${entryClass} text-fg hover:bg-hover data-[status=active]:font-semibold data-[status=active]:text-accent-fg data-[status=active]:selected-row`}
+                >
+                  <Icon aria-hidden />
+                  {t(entry.label)}
+                </Link>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </nav>
   );

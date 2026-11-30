@@ -6,12 +6,12 @@ da köken istisnası eklenmez.
 
 ## Komutlar (`clients/` içinden)
 
-| Komut                            | Ne yapar                                                                                                         |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `pnpm --filter @yanki/web dev`   | Geliştirme sunucusu, `http://localhost:5173`                                                                     |
-| `pnpm --filter @yanki/web build` | Üretim derlemesi `dist/`'e (özetli adlar `assets/` altında; kaynak haritaları yazılır ama paketlerden bağlanmaz) |
-| `pnpm --filter @yanki/web size`  | Derlemenin ilk yükleme parçaları, gzip; bütçe 250 kB, aşımda sıfır olmayan çıkış                                 |
-| `pnpm --filter @yanki/web test`  | Bileşen testleri (jsdom; tarayıcı indirilmez)                                                                    |
+| Komut                            | Ne yapar                                                                                                                                                               |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm --filter @yanki/web dev`   | Geliştirme sunucusu, `http://localhost:5173`                                                                                                                           |
+| `pnpm --filter @yanki/web build` | Üretim derlemesi `dist/`'e (özetli adlar `assets/` altında; her sıkıştırılabilir dosyanın yanında `.br` ve `.gz`); kaynak haritaları `dist`'in dışına, `sourcemaps/`'e |
+| `pnpm --filter @yanki/web size`  | Derlemenin ilk yükleme parçaları, gzip; bütçe 250 kB, aşımda sıfır olmayan çıkış                                                                                       |
+| `pnpm --filter @yanki/web test`  | Bileşen testleri (jsdom; tarayıcı indirilmez)                                                                                                                          |
 
 ## Geliştirme döngüsü
 
@@ -28,10 +28,35 @@ da köken istisnası eklenmez.
 ## Yapı
 
 - `src/platform/`: web `Platform`'u (`createWebPlatform`; IndexedDB deposunu tek etkin sekme koruması verir), HTTP
-  hizmetleri, dil seçimi ve metin katalogları.
+  hizmetleri, oturum durumu (`session.ts`), bağlantı durumu (`connection.ts`) ve uygulamanın yaşam döngüsü kaydı
+  (`lifecycle.ts`, aşağıda).
 - `src/router/`: yönlendirici yalnız toplar. Özellikler yollarını `features/<x>/routes.ts`'te `rootRoute`'a (açık sayfalar)
-  ya da `appRoute`'a (oturum gerektiren, kabuğun içi) bağlar. `/admin` tembel bir parçadır.
-- `src/shell/`: kabuk (üst çubuk, gezinme şeridi, bağlantı durumu, tembel parça yüklenemezse yeniden yükleme önerisi) ve
-  bölümlerin üç bölmeli düzeni (`SectionLayout`).
-- `src/features/<x>/`: her özellik kendi klasöründedir ve başka bir özelliğin dosyasını içe aktarmaz (ESLint). Metinleri
-  `i18n.tr.ts` (kaynak ve tip) ve `i18n.en.ts`'tedir; eksik anahtar tip denetiminde kırar.
+  ya da `appRoute`'a (oturum gerektiren, kabuğun içi) bağlar ve `router/routes.ts`'e bir satır ekler. `/admin` tembel bir
+  parçadır.
+- `src/shell/`: kabuk (üst çubuk, gezinme şeridi, bağlantı durumu, tembel parça yüklenemezse yeniden yükleme önerisi),
+  bölümlerin üç bölmeli düzeni (`SectionLayout`) ve "başka sekmede açık" ekranı (`OtherTabScreen`).
+- `src/features/<x>/`: her özellik kendi klasöründedir ve başka bir özelliğin dosyasını içe aktarmaz (ESLint). Ekranlar
+  bileşen paketinden (`src/ui`, `index.ts`'teki kurallar) kurulur; metinler `i18n.tr.ts` (kaynak, `defineCatalog`) ve
+  `i18n.en.ts`'tedir (`satisfies TranslationOf`), `messages.ts`'te `defineMessages` ile bağlanır, `useT` ile okunur.
+  Büyük-küçük harf ve sıralama `@yanki/i18n`'den geçer (ESLint çıplak `toUpperCase`, `toLowerCase`, `localeCompare` ve
+  karşılaştırıcısız `sort`'u reddeder).
+
+## Veri katmanının bağlanması (P17 (g))
+
+`main.tsx`, varsa `src/data/attach.ts`'i ilk çizimden önce içe aktarır; o modül `platform/lifecycle.ts` üzerinden kaydolur
+(her kayıt kendini kaldıran bir işlev döndürür):
+
+- `registerSignInStep(({ session, services, signal }) => …)`: oturum açılınca, kabuk görünmeden bir kez koşar. Hata
+  atarsa uygulama "yeniden dene" ve "oturumu kapat" sunan bir hata ekranı gösterir; kullanıcıya nedeni söylenebilecek
+  bir hata `new SignInStepError('<tanı>', (locale) => createTranslator(dataMessages, locale)('<anahtar>'))` ile atılır,
+  ekran o metni gösterir. Adım sürerken `endSession` çağrılırsa adımın hatası yok sayılır, giriş sayfası açılır.
+- `registerSignOutStep(() => …'continue' | 'cancel')`: sunucu oturumu kapanmadan önce koşar. `'cancel'` oturum
+  kapatmayı sessizce durdurur (yalnız henüz hiçbir adım hata atmadıysa). Hata atan bir adımdan sonraki adımlar yine
+  koşar, sunucu oturumu yine kapanır ve giriş sayfası işin bu tarayıcıda tamamlanmadığını söyler.
+- `registerShellGate(Gate)`: kabuğu saran bileşen; yerine kendi ekranını (`OtherTabScreen`) gösterebilir, bağlam verebilir.
+- `registerConnectionSource({ getState, subscribe })`: bağlantı göstergesini tarayıcının ağ işaretinden devralır.
+- `endSession('revoked' | 'expired')`: sunucu oturumu bitirdi; uygulama oturum açma sayfasına geçer, nedenini söyler ve
+  yeniden girişten sonra aynı sayfaya döner.
+- `subscribeSession(listener)` ve `getSessionState()`: oturum durumunun her değişimi; hiçbir adımın görmediği durum da
+  dahil: sayfa açıldı ve sunucu oturum tanımıyor (`signed-out`, `ended` yok). Böyle bir açılışta bulunan yerel deponun
+  hemen mi yoksa yalnız sonraki girişte mi silineceği henüz kararlaştırılmadı (T13 / K11 (d) okuması, liderde).
