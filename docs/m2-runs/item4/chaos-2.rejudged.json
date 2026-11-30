@@ -1,18 +1,60 @@
 {
   "tool": "yanki-cluster chaos-verdict",
   "format": "yanki-e2e-chaos-rejudged/1",
-  "note": "chaos-2 judged again from its recorded run folder under the settled rules (docs/m2-plan.md section 4, decisions of 2026-11-30, 2; docs/load-tools.md \"Üretecin duruşu\"); extract of the full report: verdict, reasons, the generator-stop rule and the lag split",
+  "note": "chaos-2 judged again from its recorded run folder under the settled rules (docs/m2-plan.md section 4: decision 2 of 2026-11-30, and decisions 3 and 4 of the second block of 2026-11-30; docs/load-tools.md \"Üretecin duruşu\" and \"Aralık içindeki RATE_LIMITED\"); extract of the full report: verdict, reasons, RATE_LIMITED per interval, the generator-stop rule and the lag split. Replaces the extract judged before decision 3 (verdict then: invalid, 216 RATE_LIMITED)",
   "runId": "chaos20261129204901",
-  "generatedUtc": "2026-11-29T23:17:39.4950912Z",
-  "verdict": "invalid",
-  "invalidReasons": [
-    "generator: 216 RATE_LIMITED answers (WebSocket and HTTP)"
-  ],
+  "generatedUtc": "2026-11-30T05:20:21.723338Z",
+  "verdict": "failed",
+  "invalidReasons": [],
   "failures": [
     "kill 1 generator: 1574 reconnects over 5 s, 0 without Welcome, 0 without ReplayComplete (max 7041 ms)",
     "kill 1 generator: 0 /sync over 15 s, 181 without a successful /sync (max 12957 ms)",
     "kill 1 canaries: 6 reconnects over 5 s, 0 without Welcome, 0 without ReplayComplete (max 6814 ms)"
   ],
+  "rateLimitedSends": {
+    "rule": "lead decision 3 of the second block of 2026-11-30: WebSocket RATE_LIMITED inside a kill interval (any client) or a rehome interval (its moved clients) is counted, not judged; outside every interval, unplaced, HTTP 429 and the passengers' make the run invalid",
+    "intervals": [
+      {
+        "interval": "kill 1",
+        "rateLimitedSends": 215
+      },
+      {
+        "interval": "kill 2",
+        "rateLimitedSends": 0
+      },
+      {
+        "interval": "kill 3",
+        "rateLimitedSends": 1
+      },
+      {
+        "interval": "rehome 1",
+        "rateLimitedSends": 0
+      },
+      {
+        "interval": "rehome 2",
+        "rateLimitedSends": 0
+      },
+      {
+        "interval": "rehome 3",
+        "rateLimitedSends": 0
+      }
+    ],
+    "outsideIntervals": 0,
+    "generatorChecks": {
+      "generator": {
+        "rateLimited": 216,
+        "wsRateLimited": 216,
+        "wsRateLimitedPlaced": 216,
+        "httpRateLimited": 0
+      },
+      "canaries": {
+        "rateLimited": 0,
+        "wsRateLimited": 0,
+        "wsRateLimitedPlaced": 0,
+        "httpRateLimited": 0
+      }
+    }
+  },
   "generatorStops": {
     "rule": "lead decision 2 of 2026-11-30: saturation is reported, not judged; (b) a steady second touching no kill or rehome interval whose largest scheduler lag is >= 1 s makes the run invalid; (c) a bound exceeded inside an interval fails the run, invalid when the measuring process's largest lag in that interval is >= the overshoot; each process on its own lag",
     "saturationReported": [

@@ -335,7 +335,9 @@ internal static class LoadReport
         {
             json.WriteStartObject();
             json.WriteString("name", check.Name);
-            WriteNumber(json, "value", check.Value);
+
+            // Unrounded: a share such as delivery.steadyOffLiveShare (limit 0.0001) would round to 0 on a failed check.
+            WriteNumber(json, "value", check.Value, round: false);
             json.WriteNumber("limit", check.Limit);
             json.WriteBoolean("passed", check.Passed);
             json.WriteEndObject();
@@ -402,7 +404,7 @@ internal static class LoadReport
         json.WriteEndObject();
     }
 
-    private static void WriteNumber(Utf8JsonWriter json, string name, double value)
+    private static void WriteNumber(Utf8JsonWriter json, string name, double value, bool round = true)
     {
         if (double.IsNaN(value) || double.IsInfinity(value))
         {
@@ -410,7 +412,7 @@ internal static class LoadReport
         }
         else
         {
-            json.WriteNumber(name, Math.Round(value, 3));
+            json.WriteNumber(name, round ? Math.Round(value, 3) : value);
         }
     }
 

@@ -1,0 +1,71 @@
+{
+  "tool": "extract of the yanki.exe instrument dump (node n0, written at the end of the run)",
+  "runId": "load20261130054543",
+  "note": "Instruments copied unchanged from the node dump of this run; durations in ms. The dump covers the node's whole start: ramp, warm-up, steady state, settle.",
+  "instruments": [
+    {
+      "instrument": "yanki.realtime.delivery.fanout_duration",
+      "tags": {
+        "kind": "message_appended"
+      },
+      "count": 924000,
+      "sum": 341891.8153000295,
+      "min": 0.0098,
+      "max": 80.7667,
+      "p50": 0.1927763531759926,
+      "p99": 1.5422108254079407
+    },
+    {
+      "instrument": "yanki.realtime.delivery.member_cache_loads",
+      "tags": {
+        "trigger": "expired"
+      },
+      "count": 111557,
+      "sum": 111557
+    },
+    {
+      "instrument": "yanki.realtime.delivery.member_cache_loads",
+      "tags": {
+        "trigger": "miss"
+      },
+      "count": 437240,
+      "sum": 437240
+    },
+    {
+      "instrument": "yanki.realtime.delivery.member_load_duration",
+      "tags": {
+        "trigger": "expired"
+      },
+      "count": 111557,
+      "sum": 19660.968799998896,
+      "min": 0.0893,
+      "max": 75.1827,
+      "p50": 0.14865088937534013,
+      "p99": 0.8408964152537145
+    },
+    {
+      "instrument": "yanki.realtime.delivery.member_load_duration",
+      "tags": {
+        "trigger": "miss"
+      },
+      "count": 437240,
+      "sum": 75230.67999999213,
+      "min": 0.0864,
+      "max": 80.7324,
+      "p50": 0.14865088937534013,
+      "p99": 0.7711054127039704
+    },
+    {
+      "instrument": "yanki.realtime.inbound.request_duration",
+      "tags": {
+        "type": "sendMessage"
+      },
+      "count": 924000,
+      "sum": 1266666.0396999838,
+      "min": 0.706,
+      "max": 245.3277,
+      "p50": 1.0905077326652577,
+      "p99": 7.33603234563737
+    }
+  ]
+}

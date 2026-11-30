@@ -660,9 +660,12 @@ internal static class ChaosCommand
                 stops.Add(new GeneratorStops(events, r.LagMaxMs));
             }
 
-            if (r.RateLimited > 0)
+            // WebSocket RATE_LIMITED is judged below from the events files, by interval (lead decision 3 of the second
+            // block of 2026-11-30). HTTP 429 carries no time in the events file (fills), so it cannot be placed in an
+            // interval and keeps making the run invalid wherever it happened.
+            if (r.HttpRateLimited > 0)
             {
-                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {r.RateLimited} RATE_LIMITED answers (WebSocket and HTTP)"));
+                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {r.HttpRateLimited} HTTP 429 answers (not placed in time: invalid wherever they happen)"));
             }
 
             if (r.FillTruncated > 0)
@@ -809,9 +812,22 @@ internal static class ChaosCommand
                 failures.Add(string.Create(CultureInfo.InvariantCulture, $"{checks.SyncFailuresRehomed} recovery /sync failures of rehomed clients (nothing was killed)"));
             }
 
-            if (checks.RateLimitedSends > 0 && !invalid.Any(r => r.Contains("RATE_LIMITED", StringComparison.Ordinal)))
+            // Lead decision 3 of the second block of 2026-11-30: a WebSocket RATE_LIMITED inside a kill interval (any
+            // client) or a rehome interval (its moved clients) is counted per interval and not judged; outside every
+            // interval it keeps making the run invalid. One the events file cannot place (no pending send matched it)
+            // cannot be shown to be inside, so it is invalid too.
+            if (checks.RateLimitedOutside > 0)
             {
-                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{checks.RateLimitedSends} sends answered RATE_LIMITED"));
+                invalid.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill intervals and the moved clients of the rehome intervals: {checks.RateLimitedOutside} sends answered RATE_LIMITED"));
+            }
+
+            foreach ((string role, GeneratorReport r) in generatorChecks)
+            {
+                long unplaced = r.WsRateLimited - checks.RateLimitedPlaced.GetValueOrDefault(role == "canaries" ? "canary" : role);
+                if (unplaced > 0)
+                {
+                    invalid.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {unplaced} WebSocket RATE_LIMITED answers the events file does not place in time (invalid wherever they happen)"));
+                }
             }
 
             if (checks.SyncFailuresOutside > 0)
@@ -1067,17 +1083,21 @@ internal static class ChaosCommand
                 json.WriteStartObject("outsideIntervals");
                 json.WriteNumber("sendErrors", checks.ErrorsOutside);
                 json.WriteNumber("sendTimeouts", checks.TimeoutsOutside);
+                json.WriteNumber("rateLimitedSends", checks.RateLimitedOutside);
                 json.WriteNumber("recoverySyncFailures", checks.SyncFailuresOutside);
                 json.WriteNumber("recoverySyncFailuresOfRehomedClients", checks.SyncFailuresRehomed);
                 json.WriteNumber("wireDuplicates", checks.WireDuplicatesOutside);
-                json.WriteString("scope", "send errors and timeouts: outside kill intervals and, inside rehome intervals, of clients not moved; wire duplicates: outside every interval");
+                json.WriteString("scope", "send errors, timeouts and RATE_LIMITED sends: outside kill intervals and, inside rehome intervals, of clients not moved; wire duplicates: outside every interval");
                 json.WriteEndObject();
 
                 json.WriteStartObject("generatorChecks");
                 foreach ((string role, GeneratorReport r) in generatorChecks)
                 {
                     json.WriteStartObject(role);
-                    json.WriteNumber("rateLimited", r.RateLimited);
+                    json.WriteNumber("rateLimited", r.WsRateLimited + r.HttpRateLimited);
+                    json.WriteNumber("wsRateLimited", r.WsRateLimited);
+                    json.WriteNumber("wsRateLimitedPlaced", checks.RateLimitedPlaced.GetValueOrDefault(role == "canaries" ? "canary" : role));
+                    json.WriteNumber("httpRateLimited", r.HttpRateLimited);
                     json.WriteNumber("httpFillTruncated", r.FillTruncated);
                     json.WriteNumber("unknownPath", r.UnknownPath);
                     json.WriteStartObject("rates");
@@ -1223,10 +1243,11 @@ internal static class ChaosCommand
 
     private static void WriteInside(Utf8JsonWriter json, IntervalChecks checks, string name)
     {
-        (long errors, long timeouts, long duplicates, long syncs) = checks.Inside.GetValueOrDefault(name);
+        (long errors, long timeouts, long duplicates, long syncs, long rateLimited) = checks.Inside.GetValueOrDefault(name);
         json.WriteStartObject("inInterval");
         json.WriteNumber("sendErrors", errors);
         json.WriteNumber("sendTimeouts", timeouts);
+        json.WriteNumber("rateLimitedSends", rateLimited);
         json.WriteNumber("recoverySyncFailures", syncs);
         json.WriteNumber("wireDuplicates", duplicates);
         json.WriteEndObject();
@@ -1256,7 +1277,7 @@ internal static class ChaosCommand
     }
 
     /// <summary>What the chaos verdict reads from a client process's wsload report (lead decision 2).</summary>
-    private sealed record GeneratorReport(long RateLimited, long FillTruncated, long UnknownPath, List<(string Stream, double Target, double Reached)> Rates)
+    private sealed record GeneratorReport(long WsRateLimited, long HttpRateLimited, long FillTruncated, long UnknownPath, List<(string Stream, double Target, double Reached)> Rates)
     {
         /// <summary>Steady-state scheduler lag: largest, p99 (ms) and the process CPU share of its cores (saturation, reported in chaos).</summary>
         public double LagMaxMs { get; init; }
@@ -1288,7 +1309,8 @@ internal static class ChaosCommand
             JsonElement lag = root.GetProperty("generator").GetProperty("schedulerLagMs");
             static double Number(JsonElement e, string name) => e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
             return new GeneratorReport(
-                errors.GetProperty("wsRateLimited").GetInt64() + errors.GetProperty("httpRateLimited").GetInt64(),
+                errors.GetProperty("wsRateLimited").GetInt64(),
+                errors.GetProperty("httpRateLimited").GetInt64(),
                 delivery.GetProperty("httpFillTruncated").GetInt64(),
                 delivery.GetProperty("firstArrivals").GetProperty("unknown").GetInt64() + delivery.GetProperty("duplicates").GetProperty("unknown").GetInt64(),
                 rates)

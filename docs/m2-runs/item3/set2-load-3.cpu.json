@@ -1,0 +1,28 @@
+{
+  "runId": "load20261130060945",
+  "source": "5 s samples of each process's CPU time over the whole sampling window (ramp to shutdown); values in logical processors (1.00 = one logical processor fully busy)",
+  "machineTotalCpuMinuteBeforeRun": {
+    "avgPct": 5.7,
+    "maxPct": 12.9
+  },
+  "processes": {
+    "sql": {
+      "samples": 272,
+      "mean": 0.64,
+      "p95": 0.73,
+      "max": 1.04
+    },
+    "generator": {
+      "samples": 270,
+      "mean": 3.53,
+      "p95": 3.89,
+      "max": 4.46
+    },
+    "node": {
+      "samples": 270,
+      "mean": 5.37,
+      "p95": 6.07,
+      "max": 8.11
+    }
+  }
+}

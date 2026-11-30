@@ -1,0 +1,79 @@
+{
+  "tool": "extract of the yanki.exe instrument dump (node n0, written at the end of the run)",
+  "runId": "load20261130060945",
+  "note": "Instruments copied unchanged from the node dump of this run; durations in ms. The dump covers the node's whole start: ramp, warm-up, steady state, settle.",
+  "instruments": [
+    {
+      "instrument": "yanki.realtime.delivery.fanout_duration",
+      "tags": {
+        "kind": "message_appended"
+      },
+      "count": 924000,
+      "sum": 384450.08420002245,
+      "min": 0.0087,
+      "max": 101.8857,
+      "p50": 0.1927763531759926,
+      "p99": 1.681792830507429
+    },
+    {
+      "instrument": "yanki.realtime.delivery.gap_fills",
+      "tags": {
+        "result": "ok"
+      },
+      "count": 2,
+      "sum": 2
+    },
+    {
+      "instrument": "yanki.realtime.delivery.member_cache_loads",
+      "tags": {
+        "trigger": "expired"
+      },
+      "count": 114694,
+      "sum": 114694
+    },
+    {
+      "instrument": "yanki.realtime.delivery.member_cache_loads",
+      "tags": {
+        "trigger": "miss"
+      },
+      "count": 431541,
+      "sum": 431541
+    },
+    {
+      "instrument": "yanki.realtime.delivery.member_load_duration",
+      "tags": {
+        "trigger": "expired"
+      },
+      "count": 114694,
+      "sum": 22670.60679999939,
+      "min": 0.0863,
+      "max": 90.0785,
+      "p50": 0.14865088937534013,
+      "p99": 1
+    },
+    {
+      "instrument": "yanki.realtime.delivery.member_load_duration",
+      "tags": {
+        "trigger": "miss"
+      },
+      "count": 431541,
+      "sum": 83040.34069999182,
+      "min": 0.0742,
+      "max": 95.8771,
+      "p50": 0.14865088937534013,
+      "p99": 1
+    },
+    {
+      "instrument": "yanki.realtime.inbound.request_duration",
+      "tags": {
+        "type": "sendMessage"
+      },
+      "count": 924000,
+      "sum": 1483644.6083000058,
+      "min": 0.6826,
+      "max": 495.5797,
+      "p50": 1.189207115002721,
+      "p99": 12.337686603263526
+    }
+  ]
+}
