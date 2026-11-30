@@ -356,8 +356,21 @@ kaldı (depoda değil); bu belgedeki tablolar onlardan üretildi.
    politikası `LogByteSizeMergePolicy`; canlı besleme zaman sıralı mesaj kimliği sırasıyla ekler; yeniden kurma da zaman sırasıyla
    ekler (sıralama birleştirme politikası ve sıralama geçişi kullanılmaz). Alanlar: gövde (konumlarla, saklanan), konuşma kimliği
    doc values olarak, `seq` ve zaman doc values olarak; süzgeçle sürülen biçim için konuşma kimliği terim olarak da.
-3. **Sorgu arayüzü**: arama düğümüne giden istek erişim listesini (konuşma, `visible_from_seq`) ve her konuşmanın görünür mesaj
-   sayısını (ya da son `seq`'ini) taşır; bu, düğümün iki süzgeç biçiminden birini seçmesi için gereklidir ve `api` düğümünün zaten
-   okuduğu satırdan gelir. Bu, T10'un "konuşmalar ve görünürlük sınırları" listesine bir alan ekler: lider kararıdır. Sıralama K9 (a): yeniden eskiye; sonuç sayfası k = 50 ve imleç (en eski sonucun zamanı ve kimliği).
-4. **Sabitlenmeyecekler**: posting başına denetimin doc values biçimi (iki yarı mı, yoğun numara mı), pencere boyları ve iki biçim
-   arasındaki eşik `m3-search-index`'in iç ayrıntısıdır ve ikinci adımın sayılarıyla ayarlanır.
+3. **Sorgu arayüzü**: arama düğümüne giden istek erişim listesini (konuşma, `visible_from_seq`) taşır (T10). Sıralama K9 (a):
+   yeniden eskiye; sonuç sayfası k = 50 ve imleç (en eski sonucun zamanı ve kimliği). Süzgeç biçimini seçmek için düğümün her
+   konuşmanın görünür belge sayısını bilmesi gerekir. Bunun iki yolu var; seçim **liderindir** ve `m3-contracts-seams` isteği
+   dondurmadan önce T10'a ya da P kararlarına yazılmalıdır, bu kayıt birini seçmez:
+   - (a) İstek her konuşmanın görünür mesaj sayısını (ya da son `seq`'ini) da taşır; `api` düğümünün zaten okuduğu satırdan gelir.
+     `seq` sınırını kesin hesaba katar; T10'un "konuşmalar ve görünürlük sınırları" listesine bir alan, tele ve `api` düğümünün
+     sözleşmesine bir veri ekler.
+   - (b) Tel değişmez: arama düğümü konuşma başına belge sayısını kendisi bilir (indekslenmiş `conv` teriminin df'i, ya da beslemenin
+     bellekte tuttuğu sayaç). `visible_from_seq` > 1 olan konuşmada bu sayı yalnız bir üst sınırdır (sınır onu ancak düşürür; df
+     silinmiş belgeleri birleştirmeye kadar sayar). Seçim kuralı yalnız büyüklük sırasına baktığı için yetmesi beklenir; ölçülmedi.
+4. **Sabitlenmeyecekler**: posting başına denetimin doc values biçimi (iki yarı mı, yoğun numara mı), pencere ve blok boyları ve iki
+   biçim arasındaki eşik `m3-search-index`'in iç ayrıntısıdır ve ikinci adımın sayılarıyla ayarlanır. Eşik (§1.7) bu adımın
+   verisine uydurulmuş geçici bir değerdir.
+5. **Kapsam: yalnız tek terimli sorgu.** Bu adım tek terimli sorguyu ölçtü. Şunlar ölçülmedi ve posting başına maliyeti ya da durma
+   anını değiştirir: çok terimli VE (P10: en çok 16 terim), tırnaklı öbek denetimi (konumlar), K9 (a)'nın aynı tarihli sonuçlar
+   arasında tam eşleşmeyi öne alması (k'ıncı sonucun günü bitene kadar okumak demektir), kök bulma ve yazım toleranslı ikinci sorgu
+   (K9), imleçle ikinci ve sonraki sayfalar. İkinci adım bunları `m3-search-index` sorgu döngüsünü sabitlemeden önce ölçer; o zamana
+   kadar madde 2–3'teki biçim tek terim için kanıtlanmış bir başlangıçtır, `m3-search-index`'in donmuş arayüzü değildir.
