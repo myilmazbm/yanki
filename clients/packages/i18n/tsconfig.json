@@ -1,0 +1,5 @@
+{
+  // Platform-agnostic like @yanki/core: the web, desktop and mobile apps all read it.
+  "extends": "@yanki/config/tsconfig/core.json",
+  "include": ["src/**/*.ts", "test/**/*.ts", "*.ts"]
+}

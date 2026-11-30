@@ -1,0 +1,9 @@
+{
+  // The app runs in the browser only: no Node types in scope.
+  "extends": "@yanki/config/tsconfig/react.json",
+  "compilerOptions": {
+    "types": ["vite/client"],
+    "allowImportingTsExtensions": true
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
+}

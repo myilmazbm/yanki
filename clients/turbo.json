@@ -20,7 +20,7 @@
       "outputs": ["dist/**"]
     },
     "size": {
-      "dependsOn": ["^gen", "gen"],
+      "dependsOn": ["^gen", "gen", "build"],
       "outputs": []
     }
   }

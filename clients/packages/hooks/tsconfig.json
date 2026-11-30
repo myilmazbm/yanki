@@ -1,0 +1,8 @@
+{
+  // React only: the web, desktop and mobile apps share these hooks, so no DOM and no Node in src.
+  "extends": "@yanki/config/tsconfig/core.json",
+  "compilerOptions": {
+    "jsx": "react-jsx"
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "test/**/*.tsx", "*.ts"]
+}
