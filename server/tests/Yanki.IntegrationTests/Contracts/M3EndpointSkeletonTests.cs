@@ -84,6 +84,21 @@ public sealed class M3EndpointSkeletonTests(YankiApplicationFactory factory) : I
         $"/api/v1/conversations/{Id}/threads/{Id}",
         $"/api/v1/conversations/{Id}/messages/{Id}/reactions?emoji=%F0%9F%91%8D",
         $"/api/v1/conversations/{Id}/audit?fromSeq=1&toSeq=2",
+
+        // m3-teams
+        $"/api/v1/conversations/{Id}/settings",
+        "/api/v1/teams",
+        $"/api/v1/teams/{Id}",
+        $"/api/v1/teams/{Id}/members",
+        $"/api/v1/teams/{Id}/members/{Id}",
+        $"/api/v1/teams/{Id}/members/{Id}/role",
+        $"/api/v1/teams/{Id}/channels",
+        $"/api/v1/channels/{Id}/join",
+        $"/api/v1/channels/{Id}/leave",
+        $"/api/v1/channels/{Id}/members",
+        $"/api/v1/channels/{Id}/members/{Id}",
+        $"/api/v1/channels/{Id}/members/{Id}/role",
+        $"/api/v1/channels/{Id}",
     ];
 
     [Theory]

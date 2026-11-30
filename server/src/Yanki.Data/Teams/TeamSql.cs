@@ -26,8 +26,9 @@ namespace Yanki.Data.Teams;
 /// one and keeps <c>member_count</c>: counted once under the lock when it is still NULL, otherwise moved by the change.
 /// A channel created here starts with <c>member_count</c> 1. Ownership passes to the oldest member (ties: the smallest
 /// canonical id string), as in M2's groups.</para>
+/// <para>Public only so that a test can run <see cref="Permits"/> against the C# comparison; nothing else uses it.</para>
 /// </remarks>
-internal static class TeamSql
+public static class TeamSql
 {
     /// <summary>Canonical lower-case id string order (the protocol's tie-break), for <c>ORDER BY</c>.</summary>
     public static string CanonicalOrder(string column) => $"LOWER(CONVERT(nchar(36), {column})) COLLATE Latin1_General_BIN2";
