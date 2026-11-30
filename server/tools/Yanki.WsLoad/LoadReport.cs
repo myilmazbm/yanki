@@ -251,6 +251,22 @@ internal static class LoadReport
                 WriteDist(json, "slowestRecipientMs", stream.SlowestRecipient);
             }
 
+            // When acks were slow (warm-up included), by intended time in UTC: [time, ms].
+            json.WriteStartObject("slowAcks");
+            json.WriteNumber("limitMs", SlowAcks.LimitMs);
+            json.WriteNumber("count", stream.SlowAckCount);
+            json.WriteNumber("kept", stream.SlowAcks.Count);
+            json.WriteStartArray("entries");
+            foreach ((DateTime intendedUtc, double ms) in stream.SlowAcks)
+            {
+                json.WriteStartArray();
+                json.WriteStringValue(intendedUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture));
+                json.WriteNumberValue(Math.Round(ms, 1));
+                json.WriteEndArray();
+            }
+
+            json.WriteEndArray();
+            json.WriteEndObject();
             json.WriteEndObject();
         }
 

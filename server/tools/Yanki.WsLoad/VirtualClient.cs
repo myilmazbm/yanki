@@ -1197,12 +1197,15 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             record.Steady = metrics.InSteady(pending.Intended);
         }
 
+        StreamMetrics stream = metrics.Streams[(int)pending.Stream];
         if (metrics.InSteady(pending.Intended))
         {
-            StreamMetrics stream = metrics.Streams[(int)pending.Stream];
             stream.AckLatency.RecordTicks(now - pending.Intended);
             Interlocked.Increment(ref stream.Acked);
         }
+
+        // Warm-up and steady state alike: a slow acknowledgement is placed in time (finding 3).
+        stream.SlowAcks.Add(pending.Intended, now - pending.Intended);
     }
 
     private void OnError(ServerFrameView frame, TaskCompletionSource<bool> welcome)

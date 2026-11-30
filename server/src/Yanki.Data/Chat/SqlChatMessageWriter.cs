@@ -1,5 +1,7 @@
 using System.Data;
+using System.Diagnostics;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging;
 using Yanki.Core.Conversations;
 using Yanki.Core.Data;
 using Yanki.Core.Ids;
@@ -32,8 +34,14 @@ namespace Yanki.Data.Chat;
 /// roll the transaction back on the server, so the row lock is never left behind on a pooled connection.
 /// </para>
 /// </remarks>
-public sealed class SqlChatMessageWriter(SqlConnectionSource connections, UuidV7 ids, TimeProvider timeProvider) : IChatMessageWriter
+public sealed class SqlChatMessageWriter(
+    SqlConnectionSource connections,
+    UuidV7 ids,
+    TimeProvider timeProvider,
+    ILogger<SqlChatMessageWriter>? logger = null) : IChatMessageWriter
 {
+    private readonly AppendDiagnostics _diagnostics = new(logger, timeProvider);
+
     /// <summary>Length of <c>messages.body</c> (<c>nvarchar(4000)</c>, K10).</summary>
     private const int MaxBodyLength = 4000;
 
@@ -251,19 +259,27 @@ public sealed class SqlChatMessageWriter(SqlConnectionSource connections, UuidV7
 
         Guid id = ids.Next();
         DateTime createdAt = SqlTime.UtcNow(timeProvider);
+        long started = Stopwatch.GetTimestamp();
+        long opened = 0;
 
         return ChatSql.RunAsync(
             connections,
             AppendSql,
             command =>
             {
+                opened = AppendDiagnostics.ConnectionOpened(started);
                 AddKeyParameters(command, request);
                 MessageIdStorage.AddParameter(command, "@id", id);
                 command.Parameters.Add("@body", SqlDbType.NVarChar, MaxBodyLength).Value = request.Body;
                 command.Parameters.Add("@metadata", SqlDbType.NVarChar, -1).Value = (object?)request.Metadata ?? DBNull.Value;
                 SqlTime.AddTimestamp(command, "@created_at", createdAt);
             },
-            (command, ct) => ReadResultAsync(command, request, id, createdAt, ct),
+            async (command, ct) =>
+            {
+                AppendResult result = await ReadResultAsync(command, request, id, createdAt, ct);
+                await _diagnostics.BatchFinishedAsync(command.Connection, started, opened, ct);
+                return result;
+            },
             cancellationToken);
     }
 

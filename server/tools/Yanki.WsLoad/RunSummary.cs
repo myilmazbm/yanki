@@ -39,6 +39,11 @@ internal sealed record StreamSummary
     public Dist LiveDelivery { get; init; } = Dist.Empty;
 
     public Dist SlowestRecipient { get; init; } = Dist.Empty;
+
+    /// <summary>Acks at or above <see cref="SlowAcks.LimitMs"/>, warm-up included: how many, and the kept ones by intended time.</summary>
+    public long SlowAckCount { get; init; }
+
+    public IReadOnlyList<(DateTime IntendedUtc, double Ms)> SlowAcks { get; init; } = [];
 }
 
 /// <summary>
@@ -290,6 +295,8 @@ internal sealed record RunSummary
             Ack = Dist.Of(s.AckLatency),
             LiveDelivery = Dist.Of(s.LiveDelivery),
             SlowestRecipient = isFanout ? Dist.Of(slowest) : Dist.Empty,
+            SlowAckCount = s.SlowAcks.Count,
+            SlowAcks = [.. s.SlowAcks.Snapshot().Select(e => (metrics.ToUtc(e.Intended), e.LatencyTicks * 1000.0 / Stopwatch.Frequency))],
         };
     }
 

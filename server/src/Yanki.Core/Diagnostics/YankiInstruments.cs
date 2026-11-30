@@ -172,6 +172,12 @@ public static class YankiInstruments
     {
         /// <summary>Histogram, <c>ms</c>: one data call. Tags <see cref="Tags.Operation"/>, <see cref="Tags.Result"/>.</summary>
         public const string CallDuration = "yanki.data.call_duration";
+
+        /// <summary>Histogram, <c>ms</c>: of one data call, the time to get an open connection. Tag <see cref="Tags.Operation"/> (so far <c>append</c>).</summary>
+        public const string ConnectionWait = "yanki.data.connection_wait";
+
+        /// <summary>Histogram, <c>ms</c>: of one data call, its batch on the open connection, reading the result included. Tag <see cref="Tags.Operation"/> (so far <c>append</c>).</summary>
+        public const string StatementDuration = "yanki.data.statement_duration";
     }
 
     /// <summary>Tag keys and their closed value sets.</summary>
