@@ -49,6 +49,11 @@ internal static class SessionsRegistration
         services.TryAddSingleton<SqlSessionStore>();
         services.AddMetrics();
         services.TryAddSingleton<SessionLookupMetrics>();
+        services.TryAddSingleton(sp => new SessionLookupBatcher(
+            sp.GetRequiredService<SqlSessionStore>(),
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<SessionOptions>>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<SessionLookupMetrics>()));
         services.TryAddSingleton<SessionCache>();
         services.TryAddSingleton<SessionActivityQueue>();
         services.TryAddSingleton<SessionEndDispatcher>();
@@ -60,7 +65,7 @@ internal static class SessionsRegistration
             ? services.LastOrDefault(static d => d.ServiceType == typeof(ISessionAuthenticator) && !d.IsKeyedService)
             : null;
         services.AddSingleton<ISessionAuthenticator>(sp => new SessionAuthenticator(
-            sp.GetRequiredService<SqlSessionStore>(),
+            sp.GetRequiredService<SessionLookupBatcher>(),
             sp.GetRequiredService<SessionCache>(),
             sp.GetRequiredService<SessionActivityQueue>(),
             sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<SessionOptions>>(),

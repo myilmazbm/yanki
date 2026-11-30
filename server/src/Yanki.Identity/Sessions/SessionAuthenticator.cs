@@ -1,4 +1,3 @@
-using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Sessions;
 
@@ -6,7 +5,7 @@ namespace Yanki.Identity.Sessions;
 
 /// <summary>
 /// The real <see cref="ISessionAuthenticator"/>: token shape check, node-local cache, one bounded SQL
-/// lookup. It judges the token only; the caller has already applied the Origin rule to a cookie.
+/// lookup (batched with the lookups waiting at the same moment, <see cref="SessionLookupBatcher"/>). It judges the token only; the caller has already applied the Origin rule to a cookie.
 /// </summary>
 /// <remarks>
 /// <para>Every token that cannot be used takes one of two paths, and neither tells an outsider more
@@ -28,7 +27,7 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
     /// <summary>Prefix of development tokens (<c>Yanki.Realtime.Sessions.DevTokenSessionAuthenticator</c>).</summary>
     internal const string DevelopmentTokenPrefix = "dev:";
 
-    private readonly SqlSessionStore _store;
+    private readonly SessionLookupBatcher _lookups;
     private readonly SessionCache _cache;
     private readonly SessionActivityQueue _activity;
     private readonly SessionOptions _options;
@@ -37,7 +36,7 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
     private readonly SessionLookupMetrics? _metrics;
 
     public SessionAuthenticator(
-        SqlSessionStore store,
+        SessionLookupBatcher lookups,
         SessionCache cache,
         SessionActivityQueue activity,
         IOptions<SessionOptions> options,
@@ -46,7 +45,7 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
         SessionLookupMetrics? metrics = null)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _store = store;
+        _lookups = lookups;
         _cache = cache;
         _activity = activity;
         _options = options.Value;
@@ -92,7 +91,7 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
 
         _metrics?.CacheMiss(untrusted: !_cache.IsTrusted);
         long epoch = _cache.Epoch;
-        ActiveSessionRow? row = await LookupAsync(hash, now, cancellationToken);
+        ActiveSessionRow? row = await _lookups.FindAsync(hash.ToStoredForm(), cancellationToken);
         if (row is null)
         {
             return null;
@@ -107,30 +106,5 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
 
         _cache.Add(hash, entry, epoch);
         return principal;
-    }
-
-    private async Task<ActiveSessionRow?> LookupAsync(TokenHash hash, DateTime now, CancellationToken cancellationToken)
-    {
-        using var timeout = new CancellationTokenSource(_options.LookupTimeout, _timeProvider);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
-        SessionLookupMetrics.Lookup? timing = _metrics?.Start();
-        string result = "failed";
-        try
-        {
-            ActiveSessionRow? row = await _store.FindActiveAsync(hash.ToStoredForm(), now, now - _options.AbsoluteLifetime, linked.Token, timing);
-            result = row is null ? "none" : "found";
-            return row;
-        }
-        catch (Exception ex) when ((ex is OperationCanceledException or SqlException) && timeout.IsCancellationRequested)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            result = "timeout";
-            throw new TimeoutException(
-                $"The session lookup did not complete within {_options.LookupTimeoutMs} ms.", ex);
-        }
-        finally
-        {
-            timing?.Finished(result);
-        }
     }
 }

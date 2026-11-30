@@ -25,13 +25,26 @@ Doğrulayıcı yalnız token'a bakar; çerezin Origin kararı çağıranındır 
 3. İlk yoklama: düğümün oturum sonu yoklaması bir kez başarılı olmadan biçimi doğru token SQL'de aranmaz ve önbelleğe girmez;
    çağrı `InvalidOperationException` atar (geçici hata: HTTP 503, WS'te yeniden denenebilir kapanış). Böylece düğümün kabul
    ettiği her oturum ilk yoklama penceresi başladıktan sonra okunmuştur ve iptali o pencerelerden birinde görülür.
-4. SQL: tek ifade, `token_hash` UQ indeksi. Bilinmeyen, iptal edilmiş, süresi (kayan veya mutlak) dolmuş ve kullanıcısı
-   etkin olmayan oturumların hepsini aynı `WHERE` eler: aynı yol, aynı "satır yok", yazma yok. Dışarıdan bilinmeyenle iptal
-   edilmiş ayırt edilemez.
-5. Süre sınırı: bağlantı + sorgu `LookupTimeoutMs` (2 sn) ile sınırlı (enjekte edilen `TimeProvider` ile); aşılırsa `TimeoutException`, SQL hatası istisna olarak
-   çıkar. Geçici hata asla `null` (ret) değildir: WS'te yeniden denenebilir kapanış, HTTP'de 503. Önbellek kaçırılınca her arama
-   `Yanki.Identity` ölçümüne süresini (sonucuyla), bağlantının açılma süresini, sınırı aşıp aşmadığını (bağlantı ya da ifade
-   aşamasında) ve o an uçuşta olan arama sayısını yazar (tanı içindir; adlar `docs/realtime.md` "Ölçü aleti dökümü").
+4. SQL: önbelleği kaçıran aramalar o an bekleyen öteki aramalarla **tek ifadede** toplanır (`SessionLookupBatcher`): ifade
+   token özetlerini `OPENJSON` ile alır ve her biri için `token_hash` UQ indeksinde bir arama yapar (iç içe döngü). Bilinmeyen,
+   iptal edilmiş, süresi (kayan veya mutlak) dolmuş ve kullanıcısı etkin olmayan oturumların hepsini aynı `WHERE` eler: aynı
+   yol, aynı "satır yok", yazma yok. Dışarıdan bilinmeyenle iptal edilmiş ayırt edilemez. Yalnız bir arama varsa hemen kendi
+   ifadesini koşar (bekleme yoktur); düğümde en çok iki ifade aynı anda uçar, uçarken gelen aramalar bellekte bekler ve sıradaki
+   ifade hepsini alır (ifade başına en çok 256 ayrı token; aynı token için bekleyenler tek sonucu paylaşır). İfadeler ve oturum
+   sonu yoklaması **ayrı bir bağlantı havuzundan** açılır: bağlantı dizesinin aynısı, `Application Name`'i farklı (yoksa
+   `Yanki session check`, varsa sonuna ` (session check)` eklenir); SqlClient havuzu bağlantı dizesiyle ayırdığından düğümün
+   ana havuzundaki bir yığılma (yeniden bağlanma dalgasının oynatmaları, gönderimleri, `/sync`'leri) bunları bağlantı
+   kuyruğunda bekletmez. Bu havuzda düğüm başına en çok üç bağlantı olur (iki ifade, bir yoklama). Neden: dalgada her arama bir
+   bağlantı istiyordu ve havuz yüzlerce yeni fiziksel bağlantı (her biri bir SQL girişi) açmak zorunda kalıyordu
+   (`docs/m2-measurements.md` "Bulgu 2").
+5. Süre sınırı: her arama, bellekteki bekleme dahil, çağrısından itibaren `LookupTimeoutMs` (2 sn) ile sınırlı (enjekte edilen
+   `TimeProvider` ile); aşılırsa `TimeoutException`, SQL hatası istisna olarak çıkar. Her ifade de aynı sınırla koşar; aşan ya da
+   hata alan ifade içindeki bütün aramaları geçici hatayla bitirir. Geçici hata asla `null` (ret) değildir: WS'te yeniden
+   denenebilir kapanış, HTTP'de 503. `Yanki.Identity` ölçümü (tanı içindir; adlar `docs/realtime.md` "Ölçü aleti dökümü"):
+   arama başına süre (sonucuyla), sınırı aşanlar ve hangi aşamada (`queue`, `connection`, `statement`), o an uçuşta olan arama
+   sayısı ve önbelleğin neden cevap vermediği (`absent`: önbellekte yok; `untrusted`: son başarılı yoklamanın başlangıcı
+   `CacheTrustWindowMs`'ten eski olduğu için önbellek kullanılmıyor); ifade başına token sayısı, bağlantının açılma süresi ve
+   toplam süre; her yoklamanın süresi (sonucuyla).
 
 Reddedilen token önbelleğe, etkinlik kuyruğuna veya loga girmez.
 

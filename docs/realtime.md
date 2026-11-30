@@ -220,8 +220,10 @@ toplamanın kuşağı, nedeni ve bloklayıp bloklamadığı. İzleyici yalnız d
 | Enstrüman | Tür | Etiketler |
 |---|---|---|
 | `yanki.identity.session_lookup_duration` | Histogram (ms) | `result` = `found` \| `none` \| `timeout` \| `failed` |
-| `yanki.identity.session_lookup_connection_wait` | Histogram (ms) | — (bağlantının açılması: havuzdan ya da havuzda boşta yoksa yeni fiziksel bağlantı; SqlClient ikisini ayırmaz) |
-| `yanki.identity.session_lookup_timeouts` | Counter | `stage` = `connection` (bağlantı daha açılmamıştı) \| `statement` |
+| `yanki.identity.session_lookup_connection_wait` | Histogram (ms) | — (ifade başına: oturum denetimi havuzundan bağlantının açılması; havuzdan ya da boşta yoksa yeni fiziksel bağlantı, SqlClient ikisini ayırmaz) |
+| `yanki.identity.session_lookup_timeouts` | Counter | `stage` = `queue` (bellekte bir ifadeyi bekliyordu) \| `connection` (ifadesi bağlantıyı daha açmamıştı) \| `statement` |
+| `yanki.identity.session_lookup_batch_size` | Histogram | — (bir arama ifadesinin baktığı ayrı token sayısı, en çok 256) |
+| `yanki.identity.session_lookup_batch_duration` | Histogram (ms) | — (bir arama ifadesi, bağlantı ve ifade) |
 | `yanki.identity.session_lookup_concurrency` | Histogram | — (bir arama başlarken düğümde uçuşta olan aramalar, kendisi dahil) |
 | `yanki.identity.session_lookup_cache_misses` | Counter | `reason` = `absent` (önbellekte yok ya da süresi doldu) \| `untrusted` (son başarılı oturum sonu yoklamasının başlangıcı `CacheTrustWindowMs`'ten eski: önbellek kullanılmıyor, her arama SQL'e gider) |
 | `yanki.identity.session_end_poll_duration` | Histogram (ms) | `result` = `ok` \| `failed` (bir oturum sonu yoklaması, bağlantı ve ifade; ~750 ms'yi aşan yoklama önbelleğe güveni o süre için düşürür) |

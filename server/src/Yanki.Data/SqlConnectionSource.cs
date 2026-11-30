@@ -33,7 +33,20 @@ public sealed class SqlConnectionSource
             ConnectRetryCount = 0,
             Pooling = false,
         }.ConnectionString;
+
+        // SqlClient keys its pools by connection string: a different application name is a pool of its own.
+        var sessionCheck = new SqlConnectionStringBuilder(_options.ConnectionString);
+        sessionCheck.ApplicationName = sessionCheck.ShouldSerialize("Application Name")
+            ? sessionCheck.ApplicationName + SessionCheckApplicationSuffix
+            : SessionCheckApplicationName;
+        SessionCheckConnectionString = sessionCheck.ConnectionString;
     }
+
+    /// <summary><c>Application Name</c> of the session-check pool when the configured string sets none.</summary>
+    public const string SessionCheckApplicationName = "Yanki session check";
+
+    /// <summary>Appended to a configured <c>Application Name</c> for the session-check pool.</summary>
+    public const string SessionCheckApplicationSuffix = " (session check)";
 
     /// <summary>Initial catalog of the configured connection string.</summary>
     public string DatabaseName { get; }
@@ -44,12 +57,25 @@ public sealed class SqlConnectionSource
     /// <summary>The Yanki database without connect retries or pooling, for one-shot diagnostics.</summary>
     private string ProbeConnectionString { get; }
 
+    /// <summary>The configured string with the session-check application name (<see cref="OpenSessionCheckAsync"/>).</summary>
+    private string SessionCheckConnectionString { get; }
+
     /// <summary>Command timeout, in seconds, from <see cref="DatabaseOptions.CommandTimeoutSeconds"/>.</summary>
     public int CommandTimeoutSeconds => _options.CommandTimeoutSeconds;
 
     /// <summary>Opens a connection to the Yanki database.</summary>
     public Task<SqlConnection> OpenAsync(CancellationToken cancellationToken) =>
         OpenAsync(_options.ConnectionString, cancellationToken);
+
+    /// <summary>
+    /// Opens a connection to the Yanki database from the session-check pool: the same settings as
+    /// <see cref="OpenAsync(CancellationToken)"/> on a pool of their own, used only by the session lookup batches and the
+    /// session end poll. Those are few and bounded (a handful of connections per node), and every request and every
+    /// Hello waits on them; on their own pool a burst on the main pool (a reconnect wave's replays, sends and
+    /// <c>/sync</c>) cannot make them queue for a connection.
+    /// </summary>
+    public Task<SqlConnection> OpenSessionCheckAsync(CancellationToken cancellationToken) =>
+        OpenAsync(SessionCheckConnectionString, cancellationToken);
 
     /// <summary>
     /// Opens an unpooled connection to the Yanki database that does not retry at open, so a

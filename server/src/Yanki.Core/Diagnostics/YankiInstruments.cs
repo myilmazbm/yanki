@@ -38,17 +38,16 @@ public static class YankiInstruments
     /// <summary>Instruments of <see cref="Meters.Identity"/>: the SQL session lookup on a cache miss (m2-stab).</summary>
     public static class Identity
     {
-        /// <summary>Histogram, <c>ms</c>: one session lookup, connection and statement, under its time limit. Tag <see cref="Tags.Result"/> (<c>found</c>, <c>none</c>, <c>timeout</c>, <c>failed</c>).</summary>
+        /// <summary>Histogram, <c>ms</c>: one session lookup, queue, connection and statement, under its time limit. Tag <see cref="Tags.Result"/> (<c>found</c>, <c>none</c>, <c>timeout</c>, <c>failed</c>).</summary>
         public const string SessionLookupDuration = "yanki.identity.session_lookup_duration";
 
         /// <summary>
-        /// Histogram, <c>ms</c>: of a lookup, the time to get an open connection (a pooled one, or a new physical one when
-        /// the pool had none idle and was under its maximum; SqlClient does not tell the two apart). Recorded once the
-        /// connection is open.
+        /// Histogram, <c>ms</c>: of a lookup batch, the time to get an open connection of the session-check pool (a pooled
+        /// one, or a new physical one; SqlClient does not tell the two apart). Recorded once the connection is open.
         /// </summary>
         public const string SessionLookupConnectionWait = "yanki.identity.session_lookup_connection_wait";
 
-        /// <summary>Counter, <c>{lookup}</c>: lookups that did not finish within <c>LookupTimeoutMs</c>. Tag <see cref="Tags.Stage"/>.</summary>
+        /// <summary>Counter, <c>{lookup}</c>: lookups that did not finish within <c>LookupTimeoutMs</c>. Tag <see cref="Tags.Stage"/> (<c>queue</c>, <c>connection</c>, <c>statement</c>).</summary>
         public const string SessionLookupTimeouts = "yanki.identity.session_lookup_timeouts";
 
         /// <summary>Histogram, <c>{lookup}</c>: lookups in flight on the node when one starts, itself included.</summary>
@@ -63,6 +62,12 @@ public static class YankiInstruments
 
         /// <summary>Histogram, <c>ms</c>: one session end poll, connection and statement. Tag <see cref="Tags.Result"/> (<c>ok</c>, <c>failed</c>).</summary>
         public const string SessionEndPollDuration = "yanki.identity.session_end_poll_duration";
+
+        /// <summary>Histogram, <c>{token}</c>: distinct tokens one lookup statement (batch) looked up.</summary>
+        public const string SessionLookupBatchSize = "yanki.identity.session_lookup_batch_size";
+
+        /// <summary>Histogram, <c>ms</c>: one lookup batch, connection and statement.</summary>
+        public const string SessionLookupBatchDuration = "yanki.identity.session_lookup_batch_duration";
     }
 
     /// <summary>Instruments of <see cref="Meters.Realtime"/> owned by m2-hub-delivery.</summary>
@@ -187,7 +192,7 @@ public static class YankiInstruments
         /// <summary>Result: <c>ok</c>, <c>failed</c>; session lookup <c>found</c>, <c>none</c>, <c>timeout</c>, <c>failed</c>.</summary>
         public const string Result = "result";
 
-        /// <summary>Where a session lookup was when its time limit came: <c>connection</c> (still opening), <c>statement</c>.</summary>
+        /// <summary>Where a session lookup was when its time limit came: <c>queue</c> (waiting for a batch), <c>connection</c> (its batch still opening), <c>statement</c>.</summary>
         public const string Stage = "stage";
 
         /// <summary>
