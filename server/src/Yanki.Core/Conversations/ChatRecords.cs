@@ -30,9 +30,10 @@ namespace Yanki.Core.Conversations;
 /// <param name="Thread">
 /// M3 (T1, P8): the thread summary of a root. Null means "not carried" (a reply, or a live frame that does not carry
 /// it), never "no replies": every root read from SQL carries a summary, <see cref="ThreadSummaryRecord.Empty"/> when it
-/// has no reply. Open for the lead (seams review S1): that sentence makes M2 data answer <c>"thread":{}</c> on history,
-/// changes and replay, which the "M2 bytes unchanged" rule forbids; whether it applies from the first wave-1 merge or
-/// only once the node announces M3 is not decided yet. Do not settle it in an implementation.
+/// has no reply. That holds from the commit whose code fills it, independent of the announced feature level (docs/m3-plan.md
+/// P19 a): M2 data then answers <c>"thread":{}</c> on its roots, so the answer bytes of M2 data change once.
+/// m3-message-data re-pins the byte test (<c>M2AnswerBytesTests</c>) in that commit; m3-integration adds the byte check
+/// of the SQL reader over seeded M2 data. Until then (this package) it stays absent.
 /// </param>
 /// <param name="DeletedByModerator">M3 (K5): deleted by someone other than the sender.</param>
 /// <remarks>

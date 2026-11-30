@@ -300,7 +300,7 @@ Bütün kovalar düğüm başınadır. Aralık dışı değer açılışı durdu
 | `Yanki:Chat:EditWindowSeconds` | int | `0` | 0–31.536.000 | m3-chat | Düzenleme süresi (K5); 0 = sınırsız; `editWindowSeconds` |
 | `Yanki:Chat:EveryoneMaxMembers` | int | `100` | 2–1.000.000 | m3-chat | Bu üye sayısına kadar herkes herkese seslenebilir (K6); `everyoneMaxMembers` |
 | `Yanki:Chat:ReactionDetailRequestsPerMinute`, `ReactionDetailBurst` | double, int | `60`, `20` | 0,1–100.000; 1–100.000 | m3-chat | Reaksiyon ayrıntısı kovası |
-| `Yanki:Chat:LossAuditRequestsPerDay` | int | `2000` | 1–1.000.000 | m3-chat | Kayıp denetimi özeti kovası (kullanıcı başına, günde) |
+| `Yanki:Chat:LossAuditRequestsPerDay` | int | `2000` | 1–1.000.000 | m3-chat | Kayıp denetimi özeti kovası (kullanıcı başına, günde; düğüm başına bellekte, yaklaşık: birden çok düğümde etkin sınır düğüm sayısıyla çarpılır, yeniden başlatma doldurur; `loss_audits.requests` rapor içindir, P19 (d)) |
 | `Yanki:Chat:ConversationCreatesPerMinute` | double (M2'de int) | `10` | 0,01–10.000 | m2/m3-chat, m3-teams | M2'nin oluşturma kovası; M3'te takım ve kanal oluşturma da buradan düşer |
 | `Yanki:Chat:ConversationCreateBurst` | int? | yok (= hız, M2 kuralı) | 1–10.000 | m2/m3-chat, m3-teams | Oluşturma kovasının anlık değeri; yazılmazsa hızın yukarı yuvarlanmışıdır (M2'deki gibi) |
 | `Yanki:Realtime:UserReactionPerSecond`, `UserReactionBurst` | double, int | `5`, `20` | 0,001–10.000; 1–100.000 | m3-hub | Kullanıcı başına reaksiyon bütçesi (gönderim bütçesinden ayrı); `reactionsPerSecond`, `reactionBurst` |
@@ -328,7 +328,8 @@ Bütün kovalar düğüm başınadır. Aralık dışı değer açılışı durdu
 
 **Özellik düzeyi bir seçenek değildir** (P1). Düğümün duyurduğu düzey koddaki tek bir sabittir
 (`Yanki.Core.Hosting.NodeFeatureLevel.Current`); dalga 1 birleşince lider onu tek bir commit'te 3 yapar. Testler test
-host'unda kendi değerini kaydeder.
+host'unda kendi değerini kaydeder. Düzey yalnız duyuruyu kapılar (P19 (b)): düğüm uyguladığı her isteği kabul eder, üründe hiçbir
+istek düzey yüzünden reddedilmez.
 
 ---
 

@@ -150,9 +150,9 @@ public sealed class ChatOptions
 
     /// <summary>
     /// M3 (T12): loss audit digest requests (<c>GET …/audit</c>) a user may make per UTC day on a node (token bucket that
-    /// refills at this many per day, full at the start); <c>429</c> above it. Open for the lead (seams review S7): the
-    /// protocol says per user per day and docs/data-model.md counts the user's rows of the day in SQL, which this per-node
-    /// bucket does not (N api nodes allow N times the budget); the key stays, its enforcement is not decided.
+    /// refills at this many per day, full at the start); <c>429</c> above it. Per node, in memory, per user, approximate by
+    /// design (docs/m3-plan.md P19 d): with N api nodes the effective limit is up to N times this, and a restart refills
+    /// the bucket. The request count in <c>loss_audits</c> is for the report; it does not enforce the limit.
     /// </summary>
     [Range(1, 1_000_000)]
     public int LossAuditRequestsPerDay { get; set; } = 2_000;

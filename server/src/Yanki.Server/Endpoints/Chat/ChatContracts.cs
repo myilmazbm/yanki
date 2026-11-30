@@ -121,8 +121,9 @@ public sealed record SyncResponse(
 /// <param name="MyReactions">
 /// M3 (T3, docs/protocol.md "<c>myReactions</c> zarfı"): for every message of the page whose reaction summary has an
 /// incomplete entry, the caller's complete emoji set on it, keyed by message id. Omitted while the reader returns null
-/// (the M2 bytes); written, <c>{}</c> when no key applies, when it returns a map. When the reader starts returning a map
-/// for M2 data (from the first wave-1 merge, or only once the node announces M3) is open for the lead (seams review S1).
+/// (the M2 bytes); written, <c>{}</c> when no key applies, when it returns a map. The reader returns a map from the commit
+/// that fills it, independent of the announced feature level (docs/m3-plan.md P19 a); m3-message-data re-pins the byte
+/// test in that commit and m3-integration adds the byte check over seeded M2 data.
 /// </param>
 public sealed record MessagePageResponse(
     IReadOnlyList<ChatMessageDto> Messages,

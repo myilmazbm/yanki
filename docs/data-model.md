@@ -346,7 +346,10 @@ satırı yoktur).
 - PK `(day date, session_id)` kümelenmiş: günlük sonuç ve saklama silmesi kümelenmiş aralıktır. `user_id`, `platform`
   (`DevicePlatform`), `app_version`, `first_seen_at`, `requests` (o gün verilen özet istekleri), `audits_completed`,
   `last_completed_at`, `conversations_checked`, `mismatches`, `failed_operations` (istemcinin kalıcı hatada tuttuğu işlemler).
-- `IX (user_id, day) INCLUDE (requests)`: kullanıcı başına günlük istek bütçesi, kullanıcının o günkü satırlarının toplamıdır.
+- `IX (user_id, day) INCLUDE (requests)`: raporun kullanıcı başına günlük okuması. `requests` rapor içindir; özet isteklerinin
+  sınırını o uygulamaz (`docs/m3-plan.md` P19 (d)). Bütçe düğüm başına bellekte tutulan, kullanıcı başına günlük bir kovadır
+  (`Yanki:Chat:LossAuditRequestsPerDay`); yaklaşıktır: birden çok `api` düğümünde etkin sınır düğüm sayısıyla çarpılır,
+  yeniden başlatma kovayı doldurur.
 - `CHECK` sayaçların negatif olmamasını ister. Saklama `client_errors` gibi gün aralığıyla süpürülür.
 - **Paydanın tanımı (lider kararı, `docs/m3-plan.md` P17 (c)).** Çıkış kriteri 8'in sayabilmesi için satır, istemcinin özet
   isteyip istemediğinden bağımsız eklenir; yoksa hiç denetim istemeyen istemcinin satırı olmaz ve kapsama yanlışlıkla tam

@@ -57,6 +57,11 @@ public interface IConversationReader
     /// not a root of this conversation, or the root is invisible and no reply of the whole thread is visible). The
     /// range follows <see cref="HistoryPage"/>'s table counting only visible replies of this root. Implemented by
     /// m3-message-data; the default refuses loudly until then.
+    /// <para>The three combined reads (this, <see cref="ReadReactionUsersAsync"/> and <see cref="ReadAuditRangeAsync"/>)
+    /// take parsed input and answer membership, visibility and data together, so the endpoint's order is the protocol's
+    /// (docs/m3-plan.md P19 c): format and range (<c>400</c>) and the budget (<c>429</c>, where the route has one) are
+    /// checked before the call, then this one statement gives <c>404</c> (null) or <c>200</c>. No separate membership
+    /// check precedes them.</para>
     /// </summary>
     Task<ThreadPage?> ReadThreadAsync(Guid conversationId, Guid userId, Guid rootId, HistoryQuery query, CancellationToken cancellationToken) =>
         throw new NotSupportedException("The thread page is not implemented yet (m3-message-data).");
@@ -65,11 +70,9 @@ public interface IConversationReader
     /// M3 (T3, docs/protocol.md "Ayrıntı ucu"): one page of the users who reacted to a message with one emoji, in a
     /// stable order, after the opaque <paramref name="after"/> position (null for the first page). Null when the
     /// conversation does not exist, the caller is not a member, or the message is missing or outside the caller's
-    /// visibility; an empty page for a deleted message. Implemented by m3-message-data.
-    /// Open for the lead (seams review S3, also <see cref="ReadThreadAsync"/> and <see cref="ReadAuditRangeAsync"/>): these
-    /// combined reads take parsed input, so the protocol's order (404 before 400 and the bucket) needs an extra
-    /// <see cref="IsMemberAsync"/> or a new visibility check; whether the protocol order changes (format, 404, bucket,
-    /// read) or this interface gains a check is not decided.
+    /// visibility; an empty page for a deleted message. Membership, visibility and the page come from one statement,
+    /// called after the format checks and the detail budget (see <see cref="ReadThreadAsync"/>). Implemented by
+    /// m3-message-data.
     /// </summary>
     Task<ReactionUsersPage?> ReadReactionUsersAsync(
         Guid conversationId,
@@ -87,7 +90,8 @@ public interface IConversationReader
     /// <c>last_seq</c> and <c>last_rev</c> from one statement (the one named exception to "no aggregation over
     /// <c>messages</c>", docs/data-model.md). Returns the rows, not the digest: the formula has one home
     /// (<c>Yanki.Core.Operations.LossAuditDigest</c>). Null when not a member or no such conversation. The caller
-    /// checked <c>1 ≤ fromSeq ≤ toSeq</c> and <c>toSeq − fromSeq + 1 ≤ 1,000</c>. Implemented by m3-message-data.
+    /// checked <c>1 ≤ fromSeq ≤ toSeq</c> and <c>toSeq − fromSeq + 1 ≤ 1,000</c> and took the request from the loss-audit
+    /// budget before the call (see <see cref="ReadThreadAsync"/>). Implemented by m3-message-data.
     /// </summary>
     Task<AuditRange?> ReadAuditRangeAsync(Guid conversationId, Guid userId, long fromSeq, long toSeq, CancellationToken cancellationToken) =>
         throw new NotSupportedException("The loss-audit read is not implemented yet (m3-message-data).");
@@ -174,9 +178,11 @@ public readonly record struct HistoryQuery(HistoryDirection Direction, long Curs
 /// <param name="MyReactions">
 /// M3 (T3, docs/protocol.md "<c>myReactions</c> zarfı"): for every message of the page whose reaction summary has an
 /// incomplete entry, the caller's complete emoji set on it (empty when none), in the page's snapshot; no key for a
-/// message whose summary is complete. Null = not read (an M2 reader): the envelope then writes nothing. Open for the
-/// lead (seams review S1): the protocol has M3 pages always carry <c>myReactions</c> (<c>{}</c> when empty), which changes
-/// M2's bytes; whether that holds from the first wave-1 merge or only once the node announces M3 is not decided yet.
+/// message whose summary is complete. Null = not read (an M2 reader): the envelope then writes nothing. Pages carry
+/// <c>myReactions</c> (<c>{}</c> when empty) from the commit whose reader fills it, independent of the announced feature
+/// level (docs/m3-plan.md P19 a), so M2's answer bytes change once: m3-message-data re-pins the byte test
+/// (<c>M2AnswerBytesTests</c>) in that commit and m3-integration adds the byte check over seeded M2 data. Until then
+/// (this package) the readers return null.
 /// </param>
 public sealed record HistoryPage(
     IReadOnlyList<ChatMessageRecord> Messages,

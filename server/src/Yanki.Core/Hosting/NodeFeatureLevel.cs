@@ -9,10 +9,11 @@ namespace Yanki.Core.Hosting;
 /// lead raises <see cref="Current"/> in one commit when wave 1 of M3 is merged.
 /// </summary>
 /// <remarks>
-/// Open for the lead (seams review S5): P1 ties announcing a level to accepting its writes, but whether a node below
-/// <see cref="M3"/> also refuses M3 requests (WebSocket <c>INVALID_FRAME</c> for an M3 body, M3 HTTP routes <c>404</c>)
-/// or only the announcement is gated is not decided. A package that needs the answer asks; none gates acceptance on
-/// <see cref="AnnouncesM3"/> in its own way meanwhile.
+/// The level gates the announcement only (docs/m3-plan.md P19 b): a node accepts every request it implements, and
+/// nothing in the product refuses a request because of the level (no <c>INVALID_FRAME</c> for an M3 body, no <c>404</c>
+/// on an M3 route below <see cref="M3"/>). Packages do not gate on <see cref="AnnouncesM3"/>; its readers are the
+/// announcement (<c>Welcome</c>, <c>NodeHello</c>) and the mesh's refusal of a peer below <see cref="M3"/> (P1). A
+/// mixed-version cluster does not exist before v1; an older node's behaviour is imitated only by the reference server.
 /// </remarks>
 /// <param name="Level">The announced level; 0 announces nothing (an M2 node: the fields stay absent on the wire).</param>
 public sealed record NodeFeatureLevel(int Level)

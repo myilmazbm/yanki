@@ -19,9 +19,10 @@ namespace Yanki.IntegrationTests.Contracts;
 /// </summary>
 /// <remarks>
 /// It replaces <see cref="IConversationReader"/> with a fake, so it says nothing about what the SQL reader returns for
-/// M2 data: once m3-message-data fills <c>thread</c> and <c>myReactions</c> these bytes can change while this test stays
-/// green. Whether they may (seams review S1) is the lead's decision; a check of the real SQL reader over seeded M2 data
-/// belongs to m3-integration.
+/// M2 data. The bytes change once, by decision (docs/m3-plan.md P19 a): <c>thread: {}</c> on roots and <c>myReactions: {}</c>
+/// on pages are written from the commit whose code fills them, independent of the announced feature level;
+/// m3-message-data re-pins the expected texts here in that commit, and m3-integration adds the byte check of the real
+/// SQL reader over seeded M2 data.
 /// </remarks>
 public sealed class M2AnswerBytesTests(YankiApplicationFactory factory) : IClassFixture<YankiApplicationFactory>
 {
