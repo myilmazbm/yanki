@@ -21,7 +21,11 @@ public sealed class SqlOperationsReader(SqlConnectionSource connections) : IOper
     /// <summary>The most series names <see cref="ReadMetricNamesAsync"/> returns.</summary>
     public const int MaxNames = 512;
 
-    /// <summary>The most rows of one loss audit day.</summary>
+    /// <summary>
+    /// The most rows of one loss audit day. The frozen interface has neither paging nor a truncation flag, so a day with
+    /// more rows fails the read (<see cref="InvalidOperationException"/>) instead of returning a cut list that would read
+    /// as the whole day (docs/operations.md 12.3).
+    /// </summary>
     public const int MaxLossAuditRows = 100_000;
 
     /// <inheritdoc />
@@ -197,7 +201,7 @@ public sealed class SqlOperationsReader(SqlConnectionSource connections) : IOper
             Sql,
             command =>
             {
-                command.Parameters.Add("@max", SqlDbType.Int).Value = MaxLossAuditRows;
+                command.Parameters.Add("@max", SqlDbType.Int).Value = MaxLossAuditRows + 1;
                 command.Parameters.Add("@day", SqlDbType.Date).Value = day.ToDateTime(TimeOnly.MinValue);
             },
             static async (command, ct) =>
@@ -222,6 +226,12 @@ public sealed class SqlOperationsReader(SqlConnectionSource connections) : IOper
                         reader.GetInt32(9),
                         reader.GetInt32(10),
                         reader.GetInt32(11)));
+                }
+
+                if (rows.Count > MaxLossAuditRows)
+                {
+                    throw new InvalidOperationException(
+                        $"The loss audit day has more than {MaxLossAuditRows} rows; a cut list would read as the whole day, so none is returned.");
                 }
 
                 return rows;
