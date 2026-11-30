@@ -70,8 +70,11 @@ için, `Queries` `TermsFilter` için. `server/Yanki.slnx`'e `tools/Yanki.SearchB
 
 **Araç**: `server/tools/Yanki.SearchBench` (`yanki-searchbench`; ürün değildir). Komutlar: `sample` (üretecin çıktısı ve terim
 istatistiği), `build` (bir düzende indeks kurar), `query` (sorgu ızgarasını koşar, TSV yazar), `clauses` (madde sınırı).
-Yeniden koşmak için: `yanki-searchbench build --layout <ad> --index <dizin> --docs 30000000 [--tail 1]`, sonra
-`yanki-searchbench query --index <dizin> --docs 30000000 --out <dosya>`.
+Yeniden koşmak için, aşağıdaki tablonun her satırı için: `yanki-searchbench build --layout <düzen> --index <kök>/<düzen> --docs
+30000000`, sonra `yanki-searchbench query --index <kök>/<düzen> --docs 30000000 --out <dosya>`. Dizinin adı düzenin adı olmalıdır:
+sorgu TSV'si düzen adını dizin adından alır. `-nrt` düzenleri bütün akışı canlı besleme gibi ekler (`--tail 1` varsayılanlarıdır); ilk
+koşuda adları yoktu ve `--layout feed-log --tail 1` (Tiered ve Sorting için de aynı biçimde) ile kuruldular, bu aynı indekstir.
+§1.10'un karışık besleme indeksleri ayrıca `--jitter 1000 --edits 0.01` alır.
 
 **Derlem** (tohum 1, 30M mesaj): nüfus M2 şema spike'ının biçimidir (`docs/m2-measurements.md` §1.2): 200.000 konuşma (150.000 DM,
 45.000 grup 3–50 üye, 5.000 kanal 20–400 üye; 20'si 1.000, 2'si 5.000 üyeli), etkinlik ağırlığı log-normal (σ = 1,5, kanallar ×3,
