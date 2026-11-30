@@ -157,7 +157,12 @@ kaydına bakar; kapatıcı kaydeder, tam bariyer, sonra indekse bakar. Çerçeve
 | Uç | Yöntem | Ne yapar |
 |---|---|---|
 | `/signout` | POST, `RequireSession` | Geçerli oturumu iptal eder (`SignOut`), çerezi aynı özniteliklerle siler, 204 |
-| `/session` | GET, `RequireSession` | Geçerli oturum: `sessionId`, `userId`, `homeDomain`, `displayName`, `isOrgAdmin` |
+| `/session` | GET, `RequireSession` | Geçerli oturum: `sessionId`, `userId`, `homeDomain`, `displayName`, `isOrgAdmin`. Ret 401'dir; sunulan oturum var ve bilerek sonlandırılmışsa (satırında `revoked_at` var: çıkış ya da yönetici iptali) gövde `{"reason":"revoked"}`'dur, öteki her 401'de (süre dolmuş, bilinmeyen, kimlik bilgisi yok) neden yoktur (M3, `docs/m3-plan.md` P18 (b)) |
+
+**Oturum sorusunun nedeni (M3, P18 (b)).** Web istemcisi `revoked` nedenini görünce yerel veriyi hemen siler; neden yoksa veri
+bir sonraki oturum açmaya kadar durur (K11 (d)). Neden yalnız o oturumun kendi belirtecini sunana verilir: 401 yolunda sunulan,
+biçimi doğru belirtecin özetiyle tek bir indeks aramasıdır (`IX_sessions_token_hash`), başka bir oturum hakkında bir şey söylemez.
+Yalnız bu uçta yapılır; arama başarısız olursa yanıt nedensiz 401'dir. Süpürülmüş (silinmiş) bir oturum bilinmeyen sayılır.
 
 ## Süpürme
 

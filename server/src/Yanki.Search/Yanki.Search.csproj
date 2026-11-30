@@ -1,11 +1,23 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>The search role: the embedded Lucene.NET index (m3-search-index) and the search node's feed, rebuild and hosting (m3-search-node).</Description>
+  </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Yanki.Core\Yanki.Core.csproj" />
     <ProjectReference Include="..\Yanki.Data\Yanki.Data.csproj" />
   </ItemGroup>
 
-  <PropertyGroup>
-  </PropertyGroup>
+  <!-- docs/m3-plan.md P18 (e): the product references Lucene.Net and Lucene.Net.Analysis.Common only, at the one
+       prerelease line pinned in Directory.Packages.props; Queries and Misc stay in the search bench tool. -->
+  <ItemGroup>
+    <PackageReference Include="Lucene.Net" />
+    <PackageReference Include="Lucene.Net.Analysis.Common" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Yanki.Search.Tests" />
+  </ItemGroup>
 
 </Project>

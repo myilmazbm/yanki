@@ -89,6 +89,22 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
     }
 
     /// <summary>
+    /// M3 (docs/m3-plan.md P18 b): whether the session behind <paramref name="tokenHash"/> exists and was ended on
+    /// purpose (its row has <c>revoked_at</c>: a sign-out or a revocation). One seek on <c>IX_sessions_token_hash</c>.
+    /// Asked only on a rejected <c>GET /api/v1/auth/session</c>, for the token its holder presented, so the answer
+    /// tells nobody anything about another session. An expired, unknown or already swept session is false.
+    /// </summary>
+    public async Task<bool> IsRevokedAsync(string tokenHash, CancellationToken cancellationToken)
+    {
+        await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
+        await using SqlCommand command = Command(
+            "SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM sessions WHERE token_hash = @hash AND revoked_at IS NOT NULL) THEN 1 ELSE 0 END AS bit);",
+            connection);
+        command.Parameters.Add("@hash", SqlDbType.NVarChar, 88).Value = tokenHash;
+        return await command.ExecuteScalarAsync(cancellationToken) is true;
+    }
+
+    /// <summary>
     /// The sessions behind several token hashes that can be used now, in one statement on one connection of the
     /// session-check pool (<see cref="SessionLookupBatcher"/>): one seek on <c>IX_sessions_token_hash</c> per hash.
     /// Unknown, revoked, expired (sliding or absolute) and disabled-user sessions are all filtered by the same

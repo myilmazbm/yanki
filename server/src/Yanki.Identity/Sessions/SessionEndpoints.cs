@@ -19,6 +19,17 @@ public sealed record CurrentSessionResponse(Guid SessionId, Guid UserId, string 
         $"CurrentSessionResponse {{ SessionId = {SessionId}, UserId = {UserId}, IsOrgAdmin = {IsOrgAdmin} }}";
 }
 
+/// <summary>
+/// M3 (docs/m3-plan.md P18 b): the body of a <c>401</c> to <c>GET /api/v1/auth/session</c> when the presented session
+/// exists and was ended on purpose. Every other 401 (expired, unknown, no credential) has no body.
+/// </summary>
+/// <param name="Reason">From a closed set: <c>revoked</c> (signed out, or revoked by an administrator).</param>
+public sealed record SessionEndedResponse(string Reason)
+{
+    /// <summary>The one reason: the session was ended on purpose.</summary>
+    public static SessionEndedResponse Revoked { get; } = new("revoked");
+}
+
 /// <summary>Session endpoints under <c>/api/v1/auth</c>.</summary>
 internal static class SessionEndpoints
 {
@@ -42,9 +53,9 @@ internal static class SessionEndpoints
             .RequireSession()
             .WithName("GetSession")
             .WithTags("auth")
-            .WithSummary("Returns the current session.")
+            .WithSummary("Returns the current session; a 401 for a session ended on purpose carries the reason.")
             .Produces<CurrentSessionResponse>()
-            .Produces(StatusCodes.Status401Unauthorized);
+            .Produces<SessionEndedResponse>(StatusCodes.Status401Unauthorized);
     }
 
     private static async Task<IResult> SignOutAsync(
