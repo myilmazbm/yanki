@@ -6,7 +6,7 @@
     "users": ["alice", "bob", "carol", "dave"],
     "teams": [{ "name": "t1", "members": [{ "user": "alice", "role": "owner" }, "bob", "carol"] }],
     "conversations": [
-      { "name": "general", "type": "channel", "team": "t1", "general": true, "title": "Genel", "members": ["alice", "bob", "carol"] },
+      { "name": "general", "type": "channel", "team": "t1", "general": true, "members": ["alice", "bob", "carol"] },
       {
         "name": "ch1",
         "type": "channel",
@@ -129,7 +129,12 @@
     {
       "actor": "bob",
       "dir": "client-expect",
-      "view": { "conversation": "ch1", "seq": 1, "expect": { "deleted": true, "rev": "1" } }
+      "view": { "conversation": "ch1", "seq": 1, "expect": { "deleted": true, "deletedByModerator": true, "rev": "1" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "client-expect",
+      "view": { "conversation": "ch1", "seq": 3, "expect": { "deleted": true, "deletedByModerator": false, "rev": "3" } }
     }
   ]
 }

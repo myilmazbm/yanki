@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "description": "DRAFT (M3, T1 unread count, T4 client counter rule). The client's unread count is the server's upper bound minus the held thread replies and own messages above the read cursor; its mention count is the /sync base plus the held messages after the base's lastSeq that mention it, were sent by someone else and were first applied at rev 0 (a message first seen at rev > 0 is not counted); everyone mentions light the indicator; a read cursor reaching the end resets count and indicator. Client-only: the s2c frames and the /sync answer fix the numbers.",
+  "description": "DRAFT (M3, T1 unread count, T4 client counter rule). The client's unread count is the server's upper bound minus the held thread replies and own messages above the read cursor; its mention count is the /sync base plus the held messages after the base's lastSeq that mention it, were sent by someone else and were first applied at rev 0 (a message first seen at rev > 0, here seq 9 filled from SQL after an edit with path GAP_FILL, is not counted); everyone mentions light the indicator; a read cursor reaching the end resets count and indicator. Client-only: the s2c frames and the /sync answer fix the numbers.",
   "serverReplay": false,
   "clientActor": "alice",
   "seed": {
@@ -118,7 +118,8 @@
       "json": {
         "id": "…",
         "messageAppended": {
-          "message": { "id": "0190f0a1-0000-7000-8000-500000000909", "conversationId": "{{conv:c1}}", "seq": "9", "rev": "1", "senderId": "{{user:bob}}", "body": "<@{{user:alice}}> duzenlendi", "mentions": { "userIds": ["{{user:alice}}"] }, "createdAt": "…", "editedAt": "…" }
+          "message": { "id": "0190f0a1-0000-7000-8000-500000000909", "conversationId": "{{conv:c1}}", "seq": "9", "rev": "1", "senderId": "{{user:bob}}", "body": "<@{{user:alice}}> duzenlendi", "mentions": { "userIds": ["{{user:alice}}"] }, "createdAt": "…", "editedAt": "…" },
+          "path": "DELIVERY_PATH_GAP_FILL"
         }
       }
     },

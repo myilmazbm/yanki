@@ -1615,8 +1615,8 @@ Sunucunun iç ayrıntısını sınayan akışların adı `internal_` ile başlar
   "member" | "owner"}`; en az bir `owner`. Takımın Genel kanalı ayrıca `conversations`'ta, `team` ve `general: true` ile yazılır;
   her takımın tam bir Genel kanalı olmalıdır ve üyeleri takımın üyeleriyle aynı olmalıdır (ayrıştırıcı denetler).
 - `conversations[]`'ın yeni alanları: `team` (yalnız `type: channel`; kanalın üyeleri takımın üyesi olmalıdır), `general`
-  (`true`: Genel kanal, açık), `visibility` (`"public"` | `"private"`, yalnız kanal; varsayılan `"public"`), `topic`, `archived`
-  (`true`: bütün tohum adımlarından sonra arşivlenir).
+  (`true`: Genel kanal, açık; `title` taşıyamaz, "Takımlar ve kanallar"), `visibility` (`"public"` | `"private"`, yalnız kanal;
+  varsayılan `"public"`), `topic`, `archived` (`true`: bütün tohum adımlarından sonra arşivlenir).
 - Üye nesnesinin yeni alanları: `muted` (`true`), `notifyLevel` (`"all"` | `"mentions"` | `"none"`).
 - `messages[]` öğesinin yeni alanları (öğedeki her mesaja uygulanır): `parent` (kökün `seq`'i: daha önce tohumlanmış, kendisi yanıt
   olmayan bir mesaj; öğedeki mesajlar o kökün yanıtlarıdır), `mentions` (kullanıcı adları; `mentions.userIds` olur), `everyone`
@@ -1641,9 +1641,9 @@ düzenlenmiş mesaj için gövde beklentisi `{{absent}}` ya da düzenlemenin gö
 | `dir` | Biçim | Anlamı |
 |---|---|---|
 | `c2s` | `{actor, json, queued: true}` | Sunucu koşucusu için olağan `c2s`'tir. İstemci koşucusu bu çerçeveyi tetiklemez: daha önceki bir `client-action`'ın ürettiği, istemcinin göndereceği sıradaki çerçeve olarak bekler ve alt küme olarak eşler. |
-| `client-action` | `{actor, json}` | Yalnız istemci koşucusu: `json` bir `ClientFrame` gövdesidir (`{"editMessage": {…}}`); koşucu ona karşılık gelen uygulama eylemini `c2s`'teki eşlemeyle çağırır ama bir çerçeve **beklemez**. Sunucu koşucusu atlar. |
+| `client-action` | `{actor, json}` | Yalnız istemci koşucusu: `json` bir `ClientFrame` gövdesidir (`{"editMessage": {…}}`, `{"sendMessage": {…}}`); koşucu ona karşılık gelen uygulama eylemini `c2s`'teki eşlemeyle çağırır ama bir çerçeve **beklemez**. Henüz ack almamış bir gönderime bağlı işlemde `messageId` yerine o gönderimin fixture'daki `clientMsgId` literali yazılır; koşucu onu istemcinin o gönderim için tuttuğu kayda eşler ("İşlem kuyruğu (T14)" kural 3). Sunucu koşucusu atlar. |
 | `client-expect` | `{actor, quiet: true}` | Yalnız istemci koşucusu: istemci bu noktada gönderilmemiş bir çerçeveyi sokete yazmamış olmalıdır (koşucu bekleyen mikro görevleri boşalttıktan sonra bakar). Sunucu koşucusu atlar. |
-| `client-expect` | `{actor, view: {conversation, seq?, expect}}` | Yalnız istemci koşucusu: istemcinin görünümü `expect`'le alt küme olarak eşleşmeli (aşağıdaki sözlük; eşleşme ve yer tutucular `s2c`'deki gibi). `seq` yoksa konuşma görünümü, varsa o mesajın görünümüdür. Sunucu koşucusu atlar. |
+| `client-expect` | `{actor, view: {conversation, seq?, clientMsgId?, expect}}` | Yalnız istemci koşucusu: istemcinin görünümü `expect`'le alt küme olarak eşleşmeli (aşağıdaki sözlük; eşleşme ve yer tutucular `s2c`'deki gibi). `seq` ve `clientMsgId` yoksa konuşma görünümü; `seq` varsa o mesajın, `clientMsgId` (fixture literali) varsa henüz `seq`'i olmayan o gönderimin mesaj görünümüdür. Sunucu koşucusu atlar. |
 | `server-action` | `{action: "unavailable-next", actor}` | Aktörün kullanıcısının depoya ulaşan **sonraki** isteği (WS ya da HTTP) depoya dokunmadan geçici arka uç hatası alır: WS'te `Error{UNAVAILABLE, rid}`, HTTP'de `503 unavailable`. Sonraki istekler olağandır. |
 | `server-action` | `{action: "lose-next-live", actor}` | İç ayrıntı (T15): aktörün bağlantısının bulunduğu düğüme canlı yoldan gelecek sonraki `MessageAppended` olayı, düğümün sıralayıcısına ulaşmadan kaybolur (kaybolan bir mesh çerçevesinin taklidi). |
 | `server-action` | `{action: "index-sync"}` | Host'taki her arama indeksi, eylemden önce commit edilmiş her değişikliği uygulayana kadar bekler. |
@@ -1659,6 +1659,7 @@ değerler dizge ya da sayı olarak eşleşir.
 | konuşma | `mentionCount`, `everyoneMention` | "Mention ve sayaçlar (T4)"teki formül ve gösterge |
 | mesaj | `id`, `rev`, `body`, `parentId`, `editedAt`, `reactions`, `mentions` | saklanan durum (`rev` kuralından sonra; bekleyen katman hariç) |
 | mesaj | `deleted` | saklanan durumda `deletedAt` var mı |
+| mesaj | `deletedByModerator` | saklanan durumun `deletedByModerator`'ı (`true` \| `false`) |
 | mesaj | `displayBody` | bekleyen katman uygulanmış gövde |
 | mesaj | `thread` | "Thread (T1)" istemci kuralı 3'ün gösterdiği `{replyCount, lastReplySeq}`; taban yoksa `{{absent}}` |
 | mesaj | `myReactions` | `{"<emoji>": "yes" \| "no" \| "unknown"}` ("Benim tepkim"); yalnız yazılan emojiler denetlenir |
@@ -1666,6 +1667,21 @@ değerler dizge ya da sayı olarak eşleşir.
 | mesaj | `failed` | mesajın gönderimi ya da bir işlemi kalıcı hataya düştü mü |
 
 **Koşucuların M3 sorumlulukları.** Sunucu koşucusu yeni tohum alanlarını ve `server-action`'ları uygular, `client-action`,
-`client-expect` adımlarını ve `serverReplay: false` akışlarını atlar. İstemci koşucusu `editMessage`, `addReaction`,
-`removeReaction` ve `parentId`/`mentions` taşıyan `sendMessage` çerçevelerini uygulama eylemleriyle tetikler (M2'deki
-`sendMessage` gibi), yeni HTTP uçlarını istemcinin API modülleriyle çağırır ve `client-action`, `client-expect`, `queued`'u uygular.
+`client-expect` adımlarını ve `serverReplay: false` akışlarını atlar; `TeamUpdated`'in birleştirme penceresini 0 yapar (her ipucu
+hemen gider; birleştirme bir iç ayrıntıdır ve uygulamanın kendi testleriyle sınanır, T15). İstemci koşucusu `editMessage`,
+`addReaction`, `removeReaction` ve `parentId`/`mentions` taşıyan `sendMessage` çerçevelerini uygulama eylemleriyle tetikler
+(M2'deki `sendMessage` gibi), yeni HTTP uçlarını istemcinin API modülleriyle çağırır ve `client-action`, `client-expect`,
+`queued`'u uygular. İstemci aktörünün hiç `Hello`'su yoksa (yalnız `http` adımları) istemci koşucusu istemciyi WS bağlantısı
+açmadan kurar ve yalnız HTTP adımlarını oynatır (M2 akışlarına sonradan eklenen istemci aktörleri için, P12).
+
+**Yalnız yakınsama özellik testinin kanıtladığı istemci kuralları.** Şu kurallar bir akışla gösterilemez (istemci koşucusu tek bir
+sıralamayı oynatır ve süreç yeniden başlatmayı taklit etmez); onları `@yanki/core`'un yakınsama özellik testi kanıtlar ve bir
+motor değişikliği o testi yeni olay türleriyle koşar (T14):
+
+- çevrimdışı yapılan işlemin süreç yeniden başlayınca kaybolmaması ("İşlem kuyruğu (T14)");
+- depolama sürümü v2'ye yükseltme ("Depolama sürümü v2");
+- kayıp denetimi özetinin değeri ve "yalnız yetiştiğinde karşılaştır" kuralı ("Kayıp denetimi özeti (T12)"; akış yalnız biçimi
+  denetler);
+- thread istemci kuralı 3'ün `b < H` dalı ("Thread (T1)");
+- "benim tepkim"in ve mention sayacının herhangi bir olay sıralamasında sunucuyla aynı sonuca yakınsaması (akışlar birer
+  sıralamayı sabitler).

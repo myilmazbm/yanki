@@ -1,12 +1,12 @@
 {
   "format": 2,
-  "description": "DRAFT (M3, T6). Archiving a channel (effective role owner: here the team owner) answers the sync row with archived true and sends ConversationUpdated to the channel's members and, the channel being public, TeamUpdated to General's members. An archived conversation refuses every write (send, edit, delete, reaction: FORBIDDEN, no seq or rev spent) but still accepts MarkRead and reads; /sync shows archived. General cannot be archived and a plain member cannot change the topic (403).",
+  "description": "DRAFT (M3, T6, P4, P5). Archiving a channel (effective role owner: here the team owner) answers the channel object with archived true and sends ConversationUpdated to the channel's members and to nobody else (no TeamUpdated: the channel list is read when shown). An archived conversation refuses every write (send, edit, delete, reaction: FORBIDDEN, no seq or rev spent) but still accepts MarkRead and reads; /sync shows archived. General cannot be archived and a plain member cannot change the topic (403).",
   "clientActor": "bob",
   "seed": {
     "users": ["alice", "bob"],
     "teams": [{ "name": "t1", "members": [{ "user": "alice", "role": "owner" }, "bob"] }],
     "conversations": [
-      { "name": "general", "type": "channel", "team": "t1", "general": true, "title": "Genel", "members": ["alice", "bob"] },
+      { "name": "general", "type": "channel", "team": "t1", "general": true, "members": ["alice", "bob"] },
       { "name": "ch", "type": "channel", "team": "t1", "title": "Eski proje", "members": ["alice", "bob"], "messages": [{ "sender": "bob", "count": 1 }, { "sender": "alice", "count": 1 }] }
     ]
   },
@@ -41,24 +41,11 @@
       "actor": "alice",
       "dir": "http",
       "request": { "method": "PATCH", "path": "/api/v1/channels/{{conv:ch}}", "json": { "archived": true } },
-      "response": { "status": 200, "json": { "conversation": { "id": "{{conv:ch}}", "archived": true, "teamId": "{{team:t1}}" } } }
+      "response": { "status": 200, "json": { "channel": { "id": "{{conv:ch}}", "archived": true, "teamId": "{{team:t1}}", "title": "Eski proje", "isMember": true } } }
     },
-    {
-      "actor": "alice",
-      "dir": "s2c",
-      "unordered": [
-        { "id": "{{bind:cu}}", "conversationUpdated": { "conversationId": "{{conv:ch}}" } },
-        { "id": "{{bind:tu}}", "teamUpdated": { "teamId": "{{team:t1}}" } }
-      ]
-    },
-    {
-      "actor": "bob",
-      "dir": "s2c",
-      "unordered": [
-        { "id": "{{ref:cu}}", "conversationUpdated": { "conversationId": "{{conv:ch}}" } },
-        { "id": "{{ref:tu}}", "teamUpdated": { "teamId": "{{team:t1}}" } }
-      ]
-    },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "{{bind:cu}}", "conversationUpdated": { "conversationId": "{{conv:ch}}" } } },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "{{ref:cu}}", "conversationUpdated": { "conversationId": "{{conv:ch}}" } } },
+    { "actor": "alice", "dir": "barrier" },
     {
       "actor": "bob",
       "dir": "c2s",

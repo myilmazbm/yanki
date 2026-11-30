@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "description": "DRAFT (M3, T8, T14 rule 6). On a connection whose Welcome does not announce M3 (an M2 node: no featureLevel) the client does not send an M3 request: an edit waits in the operation queue as a transient state (shown as a pending layer, no failure) while a plain root send still goes out; after a reconnect to a node with featureLevel 3 the queued edit is sent, its Ack does not change the stored state, the MessageChanged carrying that rev does and removes the layer. Client-only: the s2c frames emulate an M2 node.",
+  "description": "DRAFT (M3, T8 as changed by P1, T14 rule 6). On a connection whose Welcome announces a lower feature level (an M2 cluster: no featureLevel) the client does not send an M3 request: an edit waits in the operation queue as a transient state (shown as a pending layer, no failure) while a plain root send still goes out; the M2 node's history page carries no M3 field and the client reads the missing fields as their defaults; after the cluster was upgraded and the client reconnects to a node with featureLevel 3 the queued edit is sent, its Ack does not change the stored state, the MessageChanged carrying that rev does and removes the layer. Client-only: the s2c frames emulate an M2 node.",
   "serverReplay": false,
   "clientActor": "alice",
   "seed": {
@@ -57,15 +57,19 @@
         "status": 200,
         "json": {
           "messages": [
-            { "seq": "1", "id": "{{msg:c1:1}}", "senderId": "{{user:alice}}", "body": "seed 1", "thread": {} },
-            { "seq": "2", "id": "{{msg:c1:2}}", "senderId": "{{user:alice}}", "body": "seed 2", "thread": {} }
+            { "seq": "1", "id": "{{msg:c1:1}}", "senderId": "{{user:alice}}", "body": "seed 1" },
+            { "seq": "2", "id": "{{msg:c1:2}}", "senderId": "{{user:alice}}", "body": "seed 2" }
           ],
           "rangeFrom": "1",
           "rangeTo": "2",
-          "hasMore": false,
-          "myReactions": {}
+          "hasMore": false
         }
       }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "0", "parentId": "{{absent}}", "reactions": [], "mentions": "{{absent}}", "thread": "{{absent}}" } }
     },
     {
       "actor": "alice",

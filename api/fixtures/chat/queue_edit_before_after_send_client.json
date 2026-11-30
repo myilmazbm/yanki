@@ -1,0 +1,132 @@
+{
+  "format": 2,
+  "description": "DRAFT (M3, T14 rule 3). An edit of a send that has not been transmitted yet (it waits behind another send of the same conversation, rule 1) rewrites the outbox record: no EditMessage is sent and the send carries the edited body. An edit of a send that was transmitted but not acked waits until the Ack names the message's id and then goes out as a separate EditMessage; its pending layer stays until the MessageChanged of its rev. Client-only: the s2c frames fix the order of Acks.",
+  "serverReplay": false,
+  "clientActor": "alice",
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [
+      { "name": "c1", "type": "group", "owner": "alice", "members": ["alice", "bob"], "messages": [{ "sender": "bob", "count": 2 }] }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000003100",
+        "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33", "since": { "{{conv:c1}}": "2" } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "replayComplete": { "cursors": [{ "conversationId": "{{conv:c1}}", "throughSeq": "2" }] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000003101",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000003101", "body": "bir" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-action",
+      "json": { "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000003102", "body": "iki" } }
+    },
+    { "actor": "alice", "dir": "client-expect", "quiet": true },
+    {
+      "actor": "alice",
+      "dir": "client-action",
+      "json": { "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "0190f0a1-0000-7000-8000-400000003102", "body": "iki duzeltildi" } }
+    },
+    { "actor": "alice", "dir": "client-expect", "quiet": true },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "clientMsgId": "0190f0a1-0000-7000-8000-400000003102", "expect": { "displayBody": "iki duzeltildi", "pending": ["send"], "failed": false } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000003101", "id": "0190f0a1-0000-7000-8000-500000003101", "seq": "3", "createdAt": "…" } },
+        {
+          "id": "…",
+          "messageAppended": {
+            "message": { "id": "0190f0a1-0000-7000-8000-500000003101", "conversationId": "{{conv:c1}}", "seq": "3", "senderId": "{{user:alice}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000003101", "body": "bir", "createdAt": "…" }
+          }
+        }
+      ]
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "queued": true,
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000003102",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000003102", "body": "iki duzeltildi" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-action",
+      "json": { "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "0190f0a1-0000-7000-8000-400000003102", "body": "iki son" } }
+    },
+    { "actor": "alice", "dir": "client-expect", "quiet": true },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000003102", "id": "0190f0a1-0000-7000-8000-500000003102", "seq": "4", "createdAt": "…" } },
+        {
+          "id": "…",
+          "messageAppended": {
+            "message": { "id": "0190f0a1-0000-7000-8000-500000003102", "conversationId": "{{conv:c1}}", "seq": "4", "senderId": "{{user:alice}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000003102", "body": "iki duzeltildi", "createdAt": "…" }
+          }
+        }
+      ]
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "queued": true,
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000003103",
+        "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "0190f0a1-0000-7000-8000-500000003102", "body": "iki son" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 4, "expect": { "rev": "0", "body": "iki duzeltildi", "displayBody": "iki son", "pending": ["edit"] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000003103", "id": "0190f0a1-0000-7000-8000-500000003102", "rev": "1" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageChanged": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000003102", "conversationId": "{{conv:c1}}", "seq": "4", "rev": "1", "senderId": "{{user:alice}}", "body": "iki son", "createdAt": "…", "editedAt": "…" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 4, "expect": { "rev": "1", "body": "iki son", "displayBody": "iki son", "editedAt": "…", "pending": [] } }
+    }
+  ]
+}

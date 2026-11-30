@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "description": "DRAFT (M3, T10; matching and ranking wait for K9, so only one unique word is searched). GET /api/v1/search returns hits with messageId, conversationId, seq, senderId, createdAt, a raw-text snippet and highlight ranges, only from the caller's current conversations; `in` naming a conversation the caller is not in is 404 (same as missing); no query and no filter, a limit out of range or a time without offset is 400. Needs the host's search role; index-sync waits until the index holds every commit made before it.",
+  "description": "DRAFT (M3, T10; matching and ranking wait for K9, so only one unique word is searched). GET /api/v1/search returns hits with messageId, conversationId, seq, senderId, createdAt, a raw-text snippet and highlight ranges, only from the caller's current conversations; `in` naming a conversation the caller is not in is 404 (same as missing); no query and no filter, a limit out of range or a time without offset is 400; seventeen terms (a quoted phrase counts each of its words) is 422; a cursor that is not base64url is refused by the api node and one the search node cannot parse by the search node, both 400. Needs the host's search role; index-sync waits until the index holds every commit made before it.",
   "clientActor": "alice",
   "seed": {
     "users": ["alice", "bob", "carol"],
@@ -102,6 +102,24 @@
       "actor": "alice",
       "dir": "http",
       "request": { "method": "GET", "path": "/api/v1/search?q=zurafa&after=2026-01-01T00:00:00" },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=a%20b%20c%20d%20e%20f%20g%20h%20%22i%20j%20k%20l%22%20m%20n%20o%20p%20q" },
+      "response": { "status": 422, "json": { "title": "…", "status": 422, "code": "limit_exceeded" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=zurafa&cursor=%21%21%21" },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=zurafa&cursor=AAAA" },
       "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
     }
   ]

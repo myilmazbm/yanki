@@ -1,0 +1,135 @@
+{
+  "format": 2,
+  "description": "DRAFT (M3, T14 rules 4 and 5, T8 unknown ErrorCode). Operations on a send that has no Ack yet wait for its id; when the send fails permanently they drop with it (never sent, no error of their own) and the message shows failed with no pending layer; the next send of the conversation still goes out. A permanently failed edit of an existing message leaves the queue and its pending layer disappears. An Error whose code the client does not know is a permanent failure of that request: no retry, the queue moves on. Client-only: the s2c frames choose the errors.",
+  "serverReplay": false,
+  "clientActor": "alice",
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [
+      { "name": "c1", "type": "group", "owner": "alice", "members": ["alice", "bob"], "messages": [{ "sender": "alice", "count": 2 }] }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000003200",
+        "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33", "since": { "{{conv:c1}}": "2" } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "replayComplete": { "cursors": [{ "conversationId": "{{conv:c1}}", "throughSeq": "2" }] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages" },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            { "seq": "1", "id": "{{msg:c1:1}}", "senderId": "{{user:alice}}", "body": "seed 1", "thread": {} },
+            { "seq": "2", "id": "{{msg:c1:2}}", "senderId": "{{user:alice}}", "body": "seed 2", "thread": {} }
+          ],
+          "rangeFrom": "1",
+          "rangeTo": "2",
+          "hasMore": false,
+          "myReactions": {}
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000003201",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000003201", "body": "bir" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-action",
+      "json": { "addReaction": { "conversationId": "{{conv:c1}}", "messageId": "0190f0a1-0000-7000-8000-400000003201", "emoji": "👍" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-action",
+      "json": { "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "0190f0a1-0000-7000-8000-400000003201", "body": "bir duzeltildi" } }
+    },
+    { "actor": "alice", "dir": "client-expect", "quiet": true },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "clientMsgId": "0190f0a1-0000-7000-8000-400000003201", "expect": { "displayBody": "bir duzeltildi", "pending": ["send", "addReaction", "edit"], "failed": false } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000003201", "code": "ERROR_CODE_FORBIDDEN", "message": "The conversation is archived." } }
+    },
+    { "actor": "alice", "dir": "client-expect", "quiet": true },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "clientMsgId": "0190f0a1-0000-7000-8000-400000003201", "expect": { "displayBody": "bir", "pending": [], "failed": true } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000003202",
+        "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:2}}", "body": "iki duzeltildi" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 2, "expect": { "rev": "0", "body": "seed 2", "displayBody": "iki duzeltildi", "pending": ["edit"], "failed": false } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000003202", "code": "ERROR_CODE_FORBIDDEN", "message": "The conversation is archived." } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 2, "expect": { "rev": "0", "body": "seed 2", "displayBody": "seed 2", "pending": [], "failed": true } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000003203",
+        "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "body": "bir duzeltildi" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000003203", "code": 99, "message": "A code added after feature level 3." } }
+    },
+    { "actor": "alice", "dir": "client-expect", "quiet": true },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "body": "seed 1", "displayBody": "seed 1", "pending": [], "failed": true } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000003204",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000003204", "body": "uc" }
+      }
+    }
+  ]
+}

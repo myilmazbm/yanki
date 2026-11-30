@@ -1,0 +1,143 @@
+{
+  "format": 2,
+  "description": "DRAFT (M3, T3 'my reaction', client merge). With an incomplete summary entry the client does not know its own reaction (unknown, shown as not reacted); the Ack of its AddReaction and its OwnReactionsUpdated make it yes at that rev; later states whose entry is still incomplete say nothing about it and do not erase the fact; a complete entry without the user is a no at its rev; an OwnReactionsUpdated of a higher rev (the user removed the reaction on another device) overrides the earlier yes; a stale page carrying the old yes at a lower rev changes nothing. Client-only: the s2c frames fix one order of events.",
+  "serverReplay": false,
+  "clientActor": "alice",
+  "seed": {
+    "users": ["alice", "bob", "carol", "dave", "erin", "frank"],
+    "conversations": [
+      { "name": "c1", "type": "group", "owner": "bob", "members": ["alice", "bob", "carol", "dave", "erin", "frank"], "messages": [{ "sender": "bob", "count": 1 }] }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000003300",
+        "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33", "since": { "{{conv:c1}}": "0" } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": {
+            "id": "{{msg:c1:1}}", "conversationId": "{{conv:c1}}", "seq": "1", "rev": "1", "senderId": "{{user:bob}}", "body": "seed 1", "createdAt": "…", "thread": {},
+            "reactions": [{ "emoji": "👍", "count": 6, "userIds": ["{{user:bob}}", "{{user:carol}}", "{{user:dave}}", "{{user:erin}}", "{{user:frank}}"] }]
+          },
+          "path": "DELIVERY_PATH_REPLAY"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "replayComplete": { "cursors": [{ "conversationId": "{{conv:c1}}", "throughSeq": "1" }] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "1", "myReactions": { "👍": "unknown" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000003301", "addReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "emoji": "👍" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000003301", "id": "{{msg:c1:1}}", "rev": "2" } },
+        { "id": "…", "ownReactionsUpdated": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "rev": "2", "emojis": ["👍"] } }
+      ]
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "1", "myReactions": { "👍": "yes" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageChanged": {
+          "message": {
+            "id": "{{msg:c1:1}}", "conversationId": "{{conv:c1}}", "seq": "1", "rev": "2", "senderId": "{{user:bob}}", "body": "seed 1", "createdAt": "…",
+            "reactions": [{ "emoji": "👍", "count": 7, "userIds": ["{{user:bob}}", "{{user:carol}}", "{{user:dave}}", "{{user:erin}}", "{{user:frank}}"] }]
+          }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "2", "pending": [], "myReactions": { "👍": "yes" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageChanged": {
+          "message": {
+            "id": "{{msg:c1:1}}", "conversationId": "{{conv:c1}}", "seq": "1", "rev": "3", "senderId": "{{user:bob}}", "body": "seed 1", "createdAt": "…",
+            "reactions": [
+              { "emoji": "👍", "count": 7, "userIds": ["{{user:bob}}", "{{user:carol}}", "{{user:dave}}", "{{user:erin}}", "{{user:frank}}"] },
+              { "emoji": "🎉", "count": 1, "userIds": ["{{user:carol}}"] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "3", "myReactions": { "👍": "yes", "🎉": "no" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "ownReactionsUpdated": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "rev": "4", "emojis": [] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "3", "myReactions": { "👍": "no", "🎉": "no" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages" },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            {
+              "seq": "1", "id": "{{msg:c1:1}}", "rev": "2", "senderId": "{{user:bob}}", "body": "seed 1", "thread": {},
+              "reactions": [{ "emoji": "👍", "count": 7, "userIds": ["{{user:bob}}", "{{user:carol}}", "{{user:dave}}", "{{user:erin}}", "{{user:frank}}"] }]
+            }
+          ],
+          "rangeFrom": "1",
+          "rangeTo": "1",
+          "hasMore": false,
+          "myReactions": { "{{msg:c1:1}}": ["👍"] }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "3", "myReactions": { "👍": "no", "🎉": "no" } } }
+    }
+  ]
+}
