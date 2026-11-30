@@ -15,7 +15,11 @@
  *   the store) and may provide context to everything in the shell (the chat client's store);
  * - {@link registerConnectionSource}: takes the connection indicator over from the browser's
  *   network signal;
- * - {@link endSession}: the server ended the session (revoked, expired); the app leaves the shell.
+ * - {@link endSession}: the server ended the session (revoked, expired); the app leaves the shell;
+ * - {@link SignInStepError}: what a sign-in step throws when the user can be told why it failed;
+ * - {@link subscribeSession} with {@link getSessionState}: every change of the session state, also
+ *   the one no step sees: the page loaded and the server knows no session (`signed-out` without
+ *   `ended`).
  *
  * Every registration returns a function that removes it.
  */
@@ -24,8 +28,21 @@ import { useSyncExternalStore } from 'react';
 
 export { registerConnectionSource } from './connection.ts';
 export type { ConnectionSource, ConnectionState } from './connection.ts';
-export { endSession, registerSignInStep, registerSignOutStep } from './session.ts';
-export type { SessionEndReason, SignInContext, SignInStep, SignOutStep } from './session.ts';
+export {
+  endSession,
+  getSessionState,
+  registerSignInStep,
+  registerSignOutStep,
+  SignInStepError,
+  subscribeSession,
+} from './session.ts';
+export type {
+  SessionEndReason,
+  SessionState,
+  SignInContext,
+  SignInStep,
+  SignOutStep,
+} from './session.ts';
 
 /**
  * Wraps the shell of a signed-in session. Renders `children` (the shell) when the app may be used,

@@ -41,5 +41,7 @@ export default {
   signOutUnconfirmed:
     'The sign-out request did not reach the server; your session may still be active there.',
   retrySignOut: 'Try signing out again',
+  signOutIncomplete:
+    'Some steps of the sign-out did not finish in this browser; local data may not have been deleted. If this is a shared computer, tell your administrator.',
   signOutDone: 'Signed out.',
 } satisfies TranslationOf<typeof tr>;

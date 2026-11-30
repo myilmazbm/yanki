@@ -36,5 +36,7 @@ export default defineCatalog({
   signOutUnconfirmed:
     'Oturumu kapatma isteği sunucuya ulaşmadı; oturumunuz sunucuda hâlâ açık olabilir.',
   retrySignOut: 'Oturumu kapatmayı yeniden dene',
+  signOutIncomplete:
+    'Oturum kapatılırken bu tarayıcıdaki bazı işlemler tamamlanamadı; yerel veriler silinmemiş olabilir. Ortak bir bilgisayardaysanız yöneticinize haber verin.',
   signOutDone: 'Oturum kapatıldı.',
 });

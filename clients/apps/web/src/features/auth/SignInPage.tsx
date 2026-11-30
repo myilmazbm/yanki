@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SubmitEvent } from 'react';
 import { refreshSession, useSession } from '../../platform/session.ts';
 import { useServices } from '../../platform/services.tsx';
+import { requestShellFocus } from '../../shell/focus.ts';
 import { Banner, Button, Logo, TextField, useT } from '../../ui/index.ts';
 import { passwordSignInError } from './errors.ts';
 import { authMessages } from './messages.ts';
@@ -24,8 +25,13 @@ const UPN = /^[^@\s]+@[^@\s]+$/;
 export interface SignInPageProps {
   /** Where to go after signing in (the guard puts the requested page here). */
   readonly redirect: string | undefined;
-  /** The shell's sign-out could not reach the server: say so and offer to ask again. */
-  readonly signOutUnconfirmed?: boolean;
+  /**
+   * How the shell's sign-out ended: `done` (say so), `unconfirmed` (the server could not be
+   * reached: say so and offer to ask again).
+   */
+  readonly signOut?: 'done' | 'unconfirmed' | undefined;
+  /** A sign-out step failed: something may be left in this browser (T13). */
+  readonly cleanupIncomplete?: boolean;
   /** The code the server's OIDC callback came back with (`/signin?error=<code>`). */
   readonly oidcError?: string | undefined;
 }
@@ -48,7 +54,12 @@ interface AttemptError {
  * organisation's OIDC buttons and the LDAP form (decision K3 of M1: the server is the relying
  * party; no OIDC library in the client).
  */
-export function SignInPage({ redirect, signOutUnconfirmed = false, oidcError }: SignInPageProps) {
+export function SignInPage({
+  redirect,
+  signOut,
+  cleanupIncomplete = false,
+  oidcError,
+}: SignInPageProps) {
   const t = useT(authMessages);
   const services = useServices();
   const navigate = useNavigate();
@@ -60,8 +71,10 @@ export function SignInPage({ redirect, signOutUnconfirmed = false, oidcError }: 
   const [oidcFailure] = useState(() =>
     oidcError === undefined ? null : oidcReturnError(oidcError),
   );
-  // The user just chose a method (or was sent here by the server): no silent attempt then.
-  const arrivedWithNotice = oidcFailure !== null || signOutUnconfirmed || ended !== undefined;
+  // The user just chose a method, signed out or was sent here by the server: no silent attempt
+  // then, and reading starts at the heading.
+  const arrivedWithNotice =
+    oidcFailure !== null || signOut !== undefined || cleanupIncomplete || ended !== undefined;
   const [trying, setTrying] = useState<'windows' | 'password' | null>(() =>
     !arrivedWithNotice && mayTrySilentWindowsSignIn() ? 'windows' : null,
   );
@@ -71,7 +84,7 @@ export function SignInPage({ redirect, signOutUnconfirmed = false, oidcError }: 
   const [userName, setUserName] = useState('');
   const [password, setPassword] = useState('');
   const [signOutNotice, setSignOutNotice] = useState<'unconfirmed' | 'retrying' | 'done' | null>(
-    () => (signOutUnconfirmed ? 'unconfirmed' : null),
+    () => signOut ?? null,
   );
   const headingRef = useRef<HTMLHeadingElement>(null);
   const userNameRef = useRef<HTMLInputElement>(null);
@@ -79,7 +92,10 @@ export function SignInPage({ redirect, signOutUnconfirmed = false, oidcError }: 
 
   const signedIn = session.status === 'signed-in';
   useEffect(() => {
-    if (signedIn) void navigate({ href: returnPath, replace: true });
+    if (!signedIn) return;
+    // The focused button or field disappears with this page: the shell takes the focus over.
+    requestShellFocus();
+    void navigate({ href: returnPath, replace: true });
   }, [signedIn, navigate, returnPath]);
 
   // Arriving after an action elsewhere (sign-out, a failed OIDC return, an ended session): start
@@ -255,6 +271,8 @@ export function SignInPage({ redirect, signOutUnconfirmed = false, oidcError }: 
           </Banner>
         ) : null}
 
+        {cleanupIncomplete ? <Banner tone="warning">{t('signOutIncomplete')}</Banner> : null}
+
         {error === null ? null : (
           <Banner key={error.attempt} tone="danger">
             {error.text}
@@ -344,7 +362,8 @@ export function SignInRoute() {
   return (
     <SignInPage
       redirect={search.redirect}
-      signOutUnconfirmed={search.signout === 'unconfirmed'}
+      signOut={search.signout}
+      cleanupIncomplete={search.cleanup === 'incomplete'}
       oidcError={search.error}
     />
   );

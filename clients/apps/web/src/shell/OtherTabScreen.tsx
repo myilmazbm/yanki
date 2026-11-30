@@ -1,6 +1,7 @@
 import { brand } from '@yanki/tokens';
 import { useEffect, useRef } from 'react';
 import { Button, Logo, useT } from '../ui/index.ts';
+import { requestShellFocus } from './focus.ts';
 import { shellMessages } from './messages.ts';
 
 export interface OtherTabScreenProps {
@@ -34,7 +35,10 @@ export function OtherTabScreen({ onUseHere, busy = false }: OtherTabScreenProps)
           aria-disabled={busy}
           className="aria-disabled:opacity-60"
           onClick={() => {
-            if (!busy) onUseHere();
+            if (busy) return;
+            // The shell replaces this screen when the takeover succeeds: it takes the focus over.
+            requestShellFocus();
+            onUseHere();
           }}
         >
           {busy ? t('takingOver') : t('useHere')}

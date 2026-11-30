@@ -13,6 +13,8 @@ import {
   registerConnectionSource,
   registerShellGate,
   registerSignInStep,
+  registerSignOutStep,
+  SignInStepError,
 } from '../src/platform/lifecycle.ts';
 import type { ConnectionState, SignInContext } from '../src/platform/lifecycle.ts';
 import { resetSession } from '../src/platform/session.ts';
@@ -73,7 +75,7 @@ test('sign-in steps, a gate in place of the shell, the connection source and the
     'GET /api/v1/auth/session': [() => respond(200, SESSION)],
     'GET /api/v1/auth/oidc/sources': [() => respond(200, [])],
   });
-  renderApp(node.fetch, '/');
+  const router = renderApp(node.fetch, '/admin');
 
   // The gate shows its screen instead of the shell and takes the focus.
   const heading = await screen.findByRole('heading', {
@@ -85,6 +87,8 @@ test('sign-in steps, a gate in place of the shell, the connection source and the
 
   await user.click(screen.getByRole('button', { name: shell('useHere') }));
   expect(await screen.findByRole('navigation', { name: shell('navLabel') })).toBeTruthy();
+  // The screen that held the focus is gone: the shell's main pane takes it over.
+  expect(document.activeElement?.id).toBe('main');
 
   // The registered source drives the indicator; removing it hands it back.
   expect(screen.getByText(shell('connecting'))).toBeTruthy();
@@ -95,7 +99,7 @@ test('sign-in steps, a gate in place of the shell, the connection source and the
   expect(screen.queryByText(shell('connecting'))).toBeNull();
 
   // The server ended the session: the steps' signal aborts, the app leaves for the sign-in page
-  // and says why, without a silent Windows sign-in.
+  // and says why, without a silent Windows sign-in, and comes back to the same page afterwards.
   act(() => {
     endSession('revoked');
   });
@@ -103,4 +107,84 @@ test('sign-in steps, a gate in place of the shell, the connection source and the
   expect(contexts[0]?.signal.aborted).toBe(true);
   expect(node.calls).not.toContain('POST /api/v1/auth/negotiate');
   expect(contexts).toHaveLength(1);
+  expect(router.state.location.search).toEqual({ redirect: '/admin' });
+});
+
+test('a session that ends while a sign-in step runs leads to the sign-in page, not an error', async () => {
+  let started!: () => void;
+  const running = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  cleanups.push(
+    registerSignInStep(
+      ({ signal }) =>
+        new Promise<void>((_resolve, reject) => {
+          started();
+          signal.addEventListener('abort', () => {
+            reject(signal.reason as Error);
+          });
+        }),
+    ),
+  );
+  const node = fakeNode({
+    'GET /api/v1/auth/session': [() => respond(200, SESSION)],
+    'GET /api/v1/auth/oidc/sources': [() => respond(200, [])],
+  });
+  renderApp(node.fetch, '/');
+
+  await running;
+  act(() => {
+    endSession('expired');
+  });
+  expect(await screen.findByText(auth('sessionExpired'))).toBeTruthy();
+  expect(screen.queryByText(shell('routeError'))).toBeNull();
+});
+
+test("a failed sign-in step shows the step's text and lets the user sign out", async () => {
+  const user = userEvent.setup();
+  cleanups.push(
+    registerSignInStep(() =>
+      Promise.reject(new SignInStepError('storage blocked', () => 'Yerel depo açılamadı.')),
+    ),
+  );
+  const node = fakeNode({
+    'GET /api/v1/auth/session': [() => respond(200, SESSION)],
+    'POST /api/v1/auth/signout': [() => respond(204)],
+    'GET /api/v1/auth/oidc/sources': [() => respond(200, [])],
+  });
+  renderApp(node.fetch, '/');
+
+  expect((await screen.findByRole('alert')).textContent).toContain('Yerel depo açılamadı.');
+  await user.click(screen.getByRole('button', { name: shell('signOut') }));
+  expect(await screen.findByText(auth('signOutDone'))).toBeTruthy();
+  expect(node.calls).toContain('POST /api/v1/auth/signout');
+});
+
+test('a failed sign-out step does not skip the later ones, and the sign-in page warns', async () => {
+  const user = userEvent.setup();
+  const ran: string[] = [];
+  cleanups.push(
+    registerSignOutStep(() => {
+      ran.push('stop');
+      return Promise.reject(new Error('stop failed'));
+    }),
+    registerSignOutStep(() => {
+      ran.push('delete');
+      return Promise.resolve('continue');
+    }),
+  );
+  const node = fakeNode({
+    'GET /api/v1/auth/session': [() => respond(200, SESSION)],
+    'POST /api/v1/auth/signout': [() => respond(204)],
+    'GET /api/v1/auth/oidc/sources': [() => respond(200, [])],
+  });
+  renderApp(node.fetch, '/');
+
+  await user.click(
+    await screen.findByRole('button', { name: shell('account', { name: SESSION.displayName }) }),
+  );
+  await user.click(await screen.findByRole('menuitem', { name: shell('signOut') }));
+  expect(await screen.findByText(auth('signOutIncomplete'))).toBeTruthy();
+  expect(ran).toEqual(['stop', 'delete']);
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: auth('title') }));
 });

@@ -1,6 +1,8 @@
 import { Outlet } from '@tanstack/react-router';
 import type { CurrentSessionResponse } from '@yanki/core';
+import { useEffect } from 'react';
 import { useT } from '../ui/index.ts';
+import { takeShellFocusRequest } from './focus.ts';
 import { shellMessages } from './messages.ts';
 import { NavRail } from './NavRail.tsx';
 import { ReloadPrompt } from './ReloadPrompt.tsx';
@@ -10,6 +12,11 @@ import { TopBar } from './TopBar.tsx';
 /** The frame of the signed-in app: top bar, rail and the current section. */
 export function Shell({ session }: { session: CurrentSessionResponse }) {
   const t = useT(shellMessages);
+  useEffect(() => {
+    if (!takeShellFocusRequest()) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body) document.getElementById(MAIN_ID)?.focus();
+  }, []);
   return (
     <div className="flex h-dvh flex-col bg-canvas text-fg">
       <a

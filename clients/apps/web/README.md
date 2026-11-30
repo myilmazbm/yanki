@@ -46,8 +46,17 @@ da köken istisnası eklenmez.
 `main.tsx`, varsa `src/data/attach.ts`'i ilk çizimden önce içe aktarır; o modül `platform/lifecycle.ts` üzerinden kaydolur
 (her kayıt kendini kaldıran bir işlev döndürür):
 
-- `registerSignInStep(({ session, services, signal }) => …)`: oturum açılınca, kabuk görünmeden bir kez koşar.
-- `registerSignOutStep(() => …'continue' | 'cancel')`: sunucu oturumu kapanmadan önce koşar.
+- `registerSignInStep(({ session, services, signal }) => …)`: oturum açılınca, kabuk görünmeden bir kez koşar. Hata
+  atarsa uygulama "yeniden dene" ve "oturumu kapat" sunan bir hata ekranı gösterir; kullanıcıya nedeni söylenebilecek
+  bir hata `new SignInStepError('<tanı>', (locale) => createTranslator(dataMessages, locale)('<anahtar>'))` ile atılır,
+  ekran o metni gösterir. Adım sürerken `endSession` çağrılırsa adımın hatası yok sayılır, giriş sayfası açılır.
+- `registerSignOutStep(() => …'continue' | 'cancel')`: sunucu oturumu kapanmadan önce koşar. `'cancel'` oturum
+  kapatmayı sessizce durdurur (yalnız henüz hiçbir adım hata atmadıysa). Hata atan bir adımdan sonraki adımlar yine
+  koşar, sunucu oturumu yine kapanır ve giriş sayfası işin bu tarayıcıda tamamlanmadığını söyler.
 - `registerShellGate(Gate)`: kabuğu saran bileşen; yerine kendi ekranını (`OtherTabScreen`) gösterebilir, bağlam verebilir.
 - `registerConnectionSource({ getState, subscribe })`: bağlantı göstergesini tarayıcının ağ işaretinden devralır.
-- `endSession('revoked' | 'expired')`: sunucu oturumu bitirdi; uygulama oturum açma sayfasına geçer ve nedenini söyler.
+- `endSession('revoked' | 'expired')`: sunucu oturumu bitirdi; uygulama oturum açma sayfasına geçer, nedenini söyler ve
+  yeniden girişten sonra aynı sayfaya döner.
+- `subscribeSession(listener)` ve `getSessionState()`: oturum durumunun her değişimi; hiçbir adımın görmediği durum da
+  dahil: sayfa açıldı ve sunucu oturum tanımıyor (`signed-out`, `ended` yok). Böyle bir açılışta bulunan yerel deponun
+  hemen mi yoksa yalnız sonraki girişte mi silineceği henüz kararlaştırılmadı (T13 / K11 (d) okuması, liderde).
