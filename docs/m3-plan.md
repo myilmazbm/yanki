@@ -628,6 +628,25 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   *`m3-search-join`* (dalga 1'e eklenen paket): indeks, düğüm ve sorgu paketlerini ilk kez birlikte çalıştırır: uçtan uca testler
   (erişim, düzenleme ve silme gecikmesi, sorgular sürerken kuşak değişimi, biçim uyuşmazlığında yeniden kurma, hazır olmayan
   düğümde 503), (ab), (w)–(aa) ve (ae). Süzgeç biçimini seçen sabitler arama ölçümünün ikinci adımı bitince yeniden ele alınır.
+  *`m3-message-data`* (birleşti; `m3-chat` aynı pencerede ardından birleşti): (ag) Paketin önce/sonra çifti geçersiz kaldı (altı
+  koşunun beşinde üreteç gecikti: makine on paketle paylaşılıyordu) ve en kötü p99 yeni kodda daha yüksek göründü (gönderim 58'e
+  karşı 45 ms). §6'nın "paket durur" kuralı burada birleştirmeyi durdurmaz, çünkü ölçüm bir şey söylemiyor; yerine dalga 1'in
+  bütün sıcak yol değişiklikleri (mesaj verisi, sohbet kuralları, hub) birleşince makine boşken **tek** bir önce/sonra çifti
+  koşulur: M2'nin kapanış yapısı ile dalga 1 sonrası `main`, üçer geçerli koşu, hem M2 biçimli veriyle hem her mesajında
+  eksik tepki özeti olan uç veriyle. Geçmiş sayfasının ortancası kayarsa ilk bakılacak yer satır başına "benim tepkim"
+  aramasıdır. (ah) Düzenleme ve tepki sonucu satırı COMMIT'ten önce, tutulan kilidin altında okunur (eşzamanlı yazar araya
+  giremez); okuyucu partinin sonuna kadar tüketilmeden sonuç geçerli sayılmaz. (ai) Düzenlemenin "değişiklik yok" denetimi
+  protokoldeki gibi `userIds`'i küme olarak karşılaştırır (`docs/data-model.md` düzeltildi). (aj) Silme, mesajın tepki
+  satırlarını da siler; silinmiş mesajın tepki ayrıntısı boş sayfadır. (ak) Üye sayısının (P9) güncel tutulması üye kümesini
+  değiştiren her ifadenin işidir (`m3-teams` yapıyor); "üyelik değişikliğinden sonra herkesi anma" testi `m3-integration`'dadır.
+  *`m3-web-data`* (bitti): (al) Web'de çevrimdışı açılış M3'te yoktur (sayfayı sunan sunucuya ulaşılamıyorsa sayfa da
+  yüklenmez; servis işçisi yok); aynı kullanıcının yerel verisi K11 (d) gereği durur, çevrimdışı açılış masaüstü uygulamasının
+  kilometre taşında ele alınır. (am) Kabuğa üç küçük ek (istemci motoru birleşince tek küçük pakette, `m3-web-followups`):
+  oturum denetiminin sonucu veri katmanına verilir (ikinci istek kalkar); silinemeyen yerel veri oturum açma sayfasında
+  söylenir; kendi hata bileşeni olan rotalardaki çizim hataları da raporlanır. Aynı paket, motorun gelmesiyle gereksizleşen iki
+  geçici çözümü kaldırır. (an) İlk yükleme 162,5 kB (sınır 250); motor, IndexedDB ve hata bildirimi açılışta koşut yüklenen
+  ayrı bir parçadır (81 kB). Tek etkin sekme: kilit hiç çalınmaz; "burada kullan" sıraya girer, etkin sekme motoru durdurup
+  depoyu kapatınca devralır; oturum kapatılırken kilit sunucudaki oturum kapanana kadar bırakılmaz.
 
 ## 4. İş paketleri
 
