@@ -679,7 +679,7 @@ Kesimin içindeki sıra korunur, kesimler büyümez; besleme ve sorgular geçiş
 sonraki geçişi bekler. Eski kesimin dosyaları, onu okuyan son sorgu bitince silinir. Yeniden kurma da metni temizler: eski
 kuşak yer değiştirmeden sonra silinir. Kapalı kalan düğümde süre işler, açılışta geçiş hemen başlar.
 
-Maliyet (tanı amaçlı, paylaşılan geliştirme makinesi, NVMe, `docs/m3-measurements.md`'deki üreteç metni; belgelerin %1'i
+Maliyet (tanı amaçlı, paylaşılan geliştirme makinesi, yerel disk, Türkçe kök ve eklerden üretilmiş metin; belgelerin %1'i
 silinmiş): geçiş yalnız silme taşıyan kesimleri okuyup yazar, süre onların boyutuyla doğrusal büyür. Silmeler bütün geçmişe
 dağılmışken (her kesimde silme var) 1M belgede (197 MB) 5,5 sn, 3M belgede (560 MB) 19,8 sn, yani yaklaşık 28–35 MB/sn;
 silmeler yalnız en yeni %5'teyken 3M belgede 2,0 sn (34 MB yeniden yazıldı). Geçiş sırasında bir sorgunun p50'si değişmedi
