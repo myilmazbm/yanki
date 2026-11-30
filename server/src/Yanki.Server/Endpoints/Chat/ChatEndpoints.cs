@@ -126,9 +126,7 @@ public static class ChatEndpoints
 
     /// <summary>
     /// M3 (T1): a thread page. Query: <c>beforeSeq</c> or <c>afterSeq</c> (at most one) and <c>limit</c> (1–100, default
-    /// 50). Order of answers (docs/protocol.md "Okuma: thread sayfası", P19 c): the query's format and range → <c>400</c>
-    /// (it looks at the request only, so it leaks nothing); no budget; then one statement for membership, the root's
-    /// visibility and the replies → <c>404</c> or <c>200</c>. A malformed path id is answered like an unknown one.
+    /// 50). Order of answers: docs/protocol.md "Okuma: thread sayfası". m3-chat fills the body.
     /// </summary>
     internal static async Task<Results<Ok<ThreadPageResponse>, ProblemHttpResult>> GetThreadAsync(
         string id,
@@ -145,6 +143,9 @@ public static class ChatEndpoints
             return ChatProblems.Unauthenticated();
         }
 
+        // P19 (c): the query's format and range → 400 (it looks at the request only, so it leaks nothing); no budget;
+        // then one statement for membership, the root's visibility and the replies → 404 or 200. A malformed path id is
+        // answered like an unknown one.
         if (!ChatHttp.TryParseHistoryQuery(beforeSeq, afterSeq, limit, ChatOptions.ThreadDefaultLimit, out HistoryQuery query))
         {
             return ChatProblems.BadRequest();
@@ -176,10 +177,7 @@ public static class ChatEndpoints
 
     /// <summary>
     /// M3 (T3): the reaction detail. Query: <c>emoji</c> (percent-encoded, required), <c>limit</c> (1–200, default 100),
-    /// <c>cursor</c>. Order of answers (docs/protocol.md "Ayrıntı ucu", P19 c): <c>emoji</c> missing or outside the
-    /// standard set, <c>limit</c> out of range, an invalid cursor → <c>400</c>; the detail budget → <c>429</c>, spent by
-    /// every request that got this far (a non-member's and a malformed path id's too, so their answers stay the same);
-    /// then one statement for membership, visibility and the page → <c>404</c> or <c>200</c>.
+    /// <c>cursor</c>. Order of answers: docs/protocol.md "Ayrıntı ucu". m3-chat fills the body.
     /// </summary>
     internal static async Task<Results<Ok<ReactionUsersResponse>, ProblemHttpResult>> GetReactionUsersAsync(
         string id,
@@ -196,6 +194,9 @@ public static class ChatEndpoints
             return ChatProblems.Unauthenticated();
         }
 
+        // P19 (c): emoji missing or outside the standard set, limit out of range, an invalid cursor → 400; the detail
+        // budget → 429, spent by every request that got this far (a non-member's and a malformed path id's too, so their
+        // answers stay the same); then one statement for membership, visibility and the page → 404 or 200.
         ReactionUsersCursor? after = null;
         if (emoji is null
             || !Yanki.Core.Text.EmojiSet.Contains(emoji)
@@ -233,11 +234,9 @@ public static class ChatEndpoints
 
     /// <summary>
     /// M3 (T12): the loss-audit digest. Query: <c>fromSeq</c>, <c>toSeq</c> (<c>1 ≤ fromSeq ≤ toSeq</c>, at most 1,000
-    /// seqs). Order of answers (docs/protocol.md "Kayıp denetimi özeti", P19 c): format and range → <c>400</c>; the
-    /// per-node daily budget → <c>429</c> (P19 d; spent like the reaction detail's); then one statement for membership,
-    /// visibility, <c>lastSeq</c>, <c>lastRev</c> and the rows → <c>404</c> or <c>200</c>. The digest comes from
-    /// <c>Yanki.Core.Operations.LossAuditDigest</c>; a 200 is reported to <c>ILossAuditRecorder.DigestRequested</c> only
-    /// while the loss audit is on (otherwise nothing is called).
+    /// seqs). Order of answers: docs/protocol.md "Kayıp denetimi özeti". The digest comes from
+    /// <c>Yanki.Core.Operations.LossAuditDigest</c>; a 200 is reported to <c>ILossAuditRecorder.DigestRequested</c>
+    /// when the loss audit is on. m3-chat fills the body.
     /// </summary>
     internal static async Task<Results<Ok<AuditDigestResponse>, ProblemHttpResult>> GetAuditDigestAsync(
         string id,
@@ -252,6 +251,9 @@ public static class ChatEndpoints
             return ChatProblems.Unauthenticated();
         }
 
+        // P19 (c): format and range → 400; the per-node daily budget → 429 (P19 d; spent like the reaction detail's);
+        // then one statement for membership, visibility, lastSeq, lastRev and the rows → 404 or 200. The recorder is
+        // called only while the loss audit is on.
         if (!ChatHttp.TryParseCursor(fromSeq, out long from)
             || !ChatHttp.TryParseCursor(toSeq, out long to)
             || from < 1
