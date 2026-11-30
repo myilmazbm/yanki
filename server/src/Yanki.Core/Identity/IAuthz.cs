@@ -112,12 +112,29 @@ public interface IAuthz
 
 /// <summary>
 /// M3 (T5): the least conversation role an action needs, per conversation type; <see langword="null"/> = nobody may on
-/// that type. A batch reads the entry of the conversation's type under the lock.
+/// that type. A batch reads the entry of the conversation's type under the lock. The whole rule of an action is this
+/// record: the batches (m3-teams, m3-message-data) apply it as written here and hard-code no exemption of their own.
 /// </summary>
 /// <param name="Dm">In a DM.</param>
 /// <param name="Group">In a group.</param>
-/// <param name="Channel">In a channel (effective role: the team owner counts as owner).</param>
-public sealed record ConversationRoleRequirement(ConversationRole? Dm, ConversationRole? Group, ConversationRole? Channel)
+/// <param name="Channel">
+/// In a channel, compared with the caller's <b>effective role</b> (docs/protocol.md "Takımlar ve kanallar"): the stored
+/// channel role of a member, raised to <c>owner</c> when the caller is the team's owner (the team role read under the
+/// conversation lock without locking <c>teams</c> in a message batch, P3, or under the <c>teams</c> lock taken first in a
+/// team or channel write). A caller who is not a channel member has no effective role, unless
+/// <paramref name="TeamOwnerWithoutMembership"/> lets the team owner act as <c>owner</c> without membership.
+/// </param>
+/// <param name="TeamOwnerWithoutMembership">
+/// Channels only: the team's owner may perform the action without being a member of the channel, with the effective
+/// role <c>owner</c> (protocol table: "takım sahibi için üyelik gerekmez"; m3-chat sets it for
+/// <see cref="ConversationAction.UpdateChannel"/> only). False: channel membership is required, and a non-member team
+/// owner is refused as the protocol orders (<c>403</c> where it sees the channel, otherwise <c>404</c>).
+/// </param>
+public sealed record ConversationRoleRequirement(
+    ConversationRole? Dm,
+    ConversationRole? Group,
+    ConversationRole? Channel,
+    bool TeamOwnerWithoutMembership = false)
 {
     /// <summary>Nobody may, on any type (default deny).</summary>
     public static ConversationRoleRequirement Nobody { get; } = new(null, null, null);
@@ -175,7 +192,7 @@ public enum ConversationAction
     /// </summary>
     MentionEveryone = 5,
 
-    /// <summary>M3: change a channel's title, topic or archive state (the team owner without membership too).</summary>
+    /// <summary>M3: change a channel's title, topic or archive state (the team owner without membership too: <see cref="ConversationRoleRequirement.TeamOwnerWithoutMembership"/>).</summary>
     UpdateChannel = 6,
 
     /// <summary>M3: add members to a channel, or remove another member (the caller must be a channel member).</summary>

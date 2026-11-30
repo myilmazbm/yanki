@@ -18,9 +18,14 @@ namespace Yanki.Core.Data;
 /// row first (the mode is m3-teams' choice), then <c>conversations</c> rows (several: in id order), then
 /// <c>conversation_members</c>. No method here is called from a message batch; message batches never lock
 /// <c>teams</c>.</item>
+/// <item>Channel methods are keyed by the channel id only. A channel's <c>team_id</c> never changes: read it without a
+/// lock (and without <c>UPDLOCK</c> on <c>conversations</c>), then lock <c>teams</c>, then the conversation row, and
+/// re-check under that lock that the row is still a channel of that team (otherwise "not found"). Never lock the
+/// conversation row to find the team.</item>
 /// <item>Rules come in as parameters (T5): the least role is the caller's answer from <c>IAuthz.RequiredTeamRole</c> or
 /// <c>IAuthz.RequiredRoles</c>; SQL compares it with the committed role under the lock. In a channel the effective
-/// role is the stored channel role, or <c>owner</c> for the team's owner.</item>
+/// role and the team owner's exemption from membership are exactly as <see cref="ConversationRoleRequirement"/> states
+/// (its <c>TeamOwnerWithoutMembership</c>); no method hard-codes either.</item>
 /// <item>"Not found" covers no such team or channel, a conversation that is not a team channel, and a caller the
 /// protocol answers 404 (the same answer, no existence leak); the caller maps statuses to the protocol order.</item>
 /// <item>Every write that changes a member set increments <c>members_rev</c> and keeps <c>member_count</c> (P9) in the
@@ -112,7 +117,10 @@ public interface ITeamStore
     Task<ChannelMemberChangeResult> SetChannelRoleAsync(Guid channelId, Guid actorId, Guid targetUserId, ConversationRole role, ConversationRoleRequirement required, CancellationToken cancellationToken) =>
         throw Pending();
 
-    /// <summary>Title, topic (<c>""</c> clears it) and archive state; the team owner may without membership.</summary>
+    /// <summary>
+    /// Title, topic (<c>""</c> clears it) and archive state; whether the team owner may without membership comes from the
+    /// request's requirement (<see cref="ConversationRoleRequirement.TeamOwnerWithoutMembership"/>).
+    /// </summary>
     Task<ChannelWriteResult> UpdateChannelAsync(ChannelUpdateRequest request, CancellationToken cancellationToken) => throw Pending();
 
     /// <summary>The caller's own <c>muted</c> and <c>notify_level</c>, in any conversation type.</summary>
