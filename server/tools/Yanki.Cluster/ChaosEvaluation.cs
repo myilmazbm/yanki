@@ -565,13 +565,20 @@ internal sealed record Interval(string Kind, int Number, long From, long To, int
 /// </summary>
 internal sealed class IntervalChecks
 {
-    public Dictionary<string, (long Errors, long Timeouts, long WireDuplicates, long SyncFailures)> Inside { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, (long Errors, long Timeouts, long WireDuplicates, long SyncFailures, long RateLimited)> Inside { get; } = new(StringComparer.Ordinal);
 
     public long ErrorsOutside { get; private set; }
 
     public long TimeoutsOutside { get; private set; }
 
-    public long RateLimitedSends { get; private set; }
+    /// <summary>
+    /// Sends answered <c>RATE_LIMITED</c> outside every interval, placed like the other send failures: they keep making
+    /// the run invalid (lead decision 3 of the second block of 2026-11-30). The ones inside are counted per interval.
+    /// </summary>
+    public long RateLimitedOutside { get; private set; }
+
+    /// <summary>Sends answered <c>RATE_LIMITED</c> the events files hold, per client process role, inside or outside.</summary>
+    public Dictionary<string, long> RateLimitedPlaced { get; } = new(StringComparer.Ordinal);
 
     public long WireDuplicatesOutside { get; private set; }
 
@@ -596,13 +603,13 @@ internal sealed class IntervalChecks
         var result = new IntervalChecks();
         foreach (Interval interval in intervals)
         {
-            result.Inside[interval.Name] = (0, 0, 0, 0);
+            result.Inside[interval.Name] = (0, 0, 0, 0, 0);
         }
 
-        void AddInside(Interval interval, long errors = 0, long timeouts = 0, long duplicates = 0, long syncs = 0)
+        void AddInside(Interval interval, long errors = 0, long timeouts = 0, long duplicates = 0, long syncs = 0, long rateLimited = 0)
         {
-            (long e, long t, long d, long s) = result.Inside[interval.Name];
-            result.Inside[interval.Name] = (e + errors, t + timeouts, d + duplicates, s + syncs);
+            (long e, long t, long d, long s, long r) = result.Inside[interval.Name];
+            result.Inside[interval.Name] = (e + errors, t + timeouts, d + duplicates, s + syncs, r + rateLimited);
         }
 
         foreach (EventsFile file in files)
@@ -611,13 +618,26 @@ internal sealed class IntervalChecks
             {
                 foreach (SendFailure failure in client.SendFailures)
                 {
+                    // RATE_LIMITED (kind 2) is placed with the same scope as the other failures: inside a kill interval
+                    // for any client, inside a rehome interval for the clients it moved. Inside it is counted, not
+                    // judged; outside it makes the run invalid (lead decision 3 of the second block of 2026-11-30).
+                    Interval? interval = Of(intervals, file.Role, client.Ordinal, failure);
                     if (failure.Kind == 2)
                     {
-                        result.RateLimitedSends++;
+                        result.RateLimitedPlaced[file.Role] = result.RateLimitedPlaced.GetValueOrDefault(file.Role) + 1;
+                        if (interval is not null)
+                        {
+                            AddInside(interval, rateLimited: 1);
+                        }
+                        else
+                        {
+                            result.RateLimitedOutside++;
+                        }
+
                         continue;
                     }
 
-                    if (Of(intervals, file.Role, client.Ordinal, failure) is { } interval)
+                    if (interval is not null)
                     {
                         AddInside(interval, errors: failure.Kind == 0 ? 1 : 0, timeouts: failure.Kind == 1 ? 1 : 0);
                     }
