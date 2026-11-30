@@ -2,10 +2,10 @@
 
 Durum: taslak, bağımsız inceleme işlendi (2026-11-30: beş okuyucu, 59 bulgu; her bulgu ikinci bir okuyucu tarafından koda karşı
 denetlendi, 58'i tümüyle ya da kısmen doğrulandı ve bu metne işlendi). Lider yazdı; sekiz okuyucunun bugünkü kod üzerine çıkardığı
-haritaya dayanır (veri modeli, tel sözleşmesi, hub, sohbet alanı ve yetki, istemci çekirdeği, web, arama, işletim). Sahibin kararları
-bekleniyor (§2, K1–K12); liderin tasarım kararları §3'tedir (T1–T16). M2 açıktır (`docs/m2-plan.md`): M3'ün kodu M2'nin zamanlı
-koşularıyla aynı makineyi paylaşır ve gönderim yoluna dokunan paketler `m2-stab`'ın üçüncü adımı `main`'e girmeden başlamaz (§4, "Sıra,
-paralellik ve makine takvimi"). Kapsamın kaynağı `docs/plan-v1.md` §3.3–§3.5.2, §3.10, §4.1–§4.2, §4.5, §5–§7 ve §9 (M3 satırı); bu
+haritaya dayanır (veri modeli, tel sözleşmesi, hub, sohbet alanı ve yetki, istemci çekirdeği, web, arama, işletim). **Sahip
+2026-11-30'da K1–K12'yi önerildiği gibi kabul etti** (§2); liderin tasarım kararları §3'tedir (T1–T16). M2 açıktır
+(`docs/m2-plan.md`; düzeltme adımı birleşti, son kümeleri koşuyor): M3'ün kodu M2'nin zamanlı koşularıyla aynı makineyi paylaşır
+(§4, "Sıra, paralellik ve makine takvimi"). Kapsamın kaynağı `docs/plan-v1.md` §3.3–§3.5.2, §3.10, §4.1–§4.2, §4.5, §5–§7 ve §9 (M3 satırı); bu
 belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi, kısıtı ve doğrulamayı alır; yöntemi
 yazan seçer.
 
@@ -94,11 +94,13 @@ yazan seçer.
 9. **Admin paneli v1**: K10'daki ekranlar gerçek veriyle çalışır.
 10. **Kayıt**: her sayı `docs/m3-measurements.md`'de ölçüm koşullarıyla durur.
 
-## 2. Sahibin vermesi gereken kararlar
+## 2. Sahibin kararları (2026-11-30'da kabul edildi)
 
-Her birinde öneri yazılıdır; "öneriler kabul" demek hepsini önerildiği gibi kapatır. Görünüşü, pilotu ve takım modelini belirleyen
-üçü (K2, K3, K4) ürünün nasıl kullanılacağını söyler; onlara ayrıca bakılması iyi olur. Dalga 0'ın protokol paketi K4, K5, K6, K8
-ve K12'ye bağlıdır.
+**Sahip 2026-11-30'da "öneriler kabul" dedi: K1–K12'nin hepsi aşağıda yazılı öneriyle kapandı.** Seçenekli olanların okunuşu: K2'de
+(a) hedeflenir, takvim tutmazsa (b) ile kapanır (pilotun yeri, katılımcıları ve tarayıcıları dalga 2 başlarken sahibe sorulur); K9'da
+sıralama (a)'dır (yeniden eskiye), kesin biçim arama ön çalışmasından sonra yazılır; K11 (d)'de süresi dolan oturumun yerel verisi
+aynı kullanıcı yeniden girene kadar durur. K3'ün görünüşü ilk ekranlar gösterildiğinde yeniden konuşulur. Aşağıdaki metin kararların
+gerekçesi olarak durur.
 
 **K1. M3 hangi kriterle kapanır?** — Öneri: §1.3'teki açık yazım. Plan §9'dan üç farkı var: (a) arama 500M belgede ölçülür; indeks
 geliştirme makinesinde üreteçten kurulur (laboratuvarın 500M veritabanı rastgele harf taşıyor ve M2 kapanınca silinecek), yeniden
@@ -371,7 +373,7 @@ Loglar M2'nin kurallarına uyar (gövde, belirteç, kişisel veri, kullanıcı�
   kadarı.
 - **Dosyalar**: `api/proto/**`, `docs/protocol.md`, `api/fixtures/chat/**` (yalnız yeni dosya), `clients/packages/protocol/**`,
   `clients/packages/test-utils/src/{flow,flow-runner,flow-match,reference-server}.ts`, `server/tests/Yanki.ContractTests/Flows/**`.
-- **Bağımlılık**: K4, K5, K6, K8, K12. **Doğrulama**: `buf lint` ve `buf breaking`; `pnpm gen` farksız; her akış başvuru sunucusunda geçer.
+- **Bağımlılık**: K4, K5, K6, K8, K12 (kabul edildi). **Doğrulama**: `buf lint` ve `buf breaking`; `pnpm gen` farksız; her akış başvuru sunucusunda geçer.
 
 **`m3-schema`** (paralel)
 - **Amaç**: M3'ün tek göçü. **Yapar**: T3, T4, T6, T9, T11, T12'nin sütun ve tabloları: reaksiyon özeti ve mention listesi
