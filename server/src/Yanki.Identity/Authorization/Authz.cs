@@ -21,8 +21,14 @@ namespace Yanki.Identity.Authorization;
 /// so the extra indexed read is cheap.</para>
 /// <para>M3 (T5): the conversation and team rule tables live here once, in <see cref="ConversationRules"/> and
 /// <see cref="TeamRules"/> (docs/protocol.md "Takımlar ve kanallar", the table, P4, P13 (a)). The write batches take the
-/// entry as a parameter and compare it with the committed role under their lock; <see cref="Permits"/> is the comparison
-/// they apply, written out for the tests and for <see cref="IsAllowedAsync(SessionPrincipal, ConversationAction, Guid, CancellationToken)"/>.</para>
+/// entry as a parameter and compare it with the committed role under their lock. <see cref="Permits"/> is that
+/// comparison, written out for the tests and for <see cref="IsAllowedAsync(SessionPrincipal, ConversationAction, Guid, CancellationToken)"/>;
+/// it is internal to this assembly, so the batches (Yanki.Data, mostly SQL) and the team code restate it and must keep
+/// its three rules: (1) a caller with no stored role is permitted only with
+/// <see cref="ConversationRoleRequirement.TeamOwnerWithoutMembership"/> and only as the channel's team owner; (2) the
+/// team owner is raised to <c>owner</c> only in a channel; (3) roles compare by their order
+/// <c>member &lt; admin &lt; owner</c> (the stored tinyint order). Only the table is shared; the rows of
+/// <c>ConversationRuleTableTests</c> are the oracle a restatement is checked against.</para>
 /// </remarks>
 internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership memberships) : IAuthz
 {
