@@ -13,7 +13,10 @@ import type {
 export const SELF = '0193a2b4-0000-7000-8000-00000000000a';
 export const OTHER = '0193a2b4-0000-7000-8000-00000000000b';
 
-export function conversationView(id: string, patch: Partial<ConversationView> = {}): ConversationView {
+export function conversationView(
+  id: string,
+  patch: Partial<ConversationView> = {},
+): ConversationView {
   return {
     id,
     synced: true,
@@ -44,7 +47,11 @@ export function message(conversationId: string, seq: number, senderId = OTHER): 
   };
 }
 
-export function outboxEntry(conversationId: string, clientMsgId: string, order: number): OutboxEntry {
+export function outboxEntry(
+  conversationId: string,
+  clientMsgId: string,
+  order: number,
+): OutboxEntry {
   return {
     clientMsgId,
     conversationId,
@@ -131,7 +138,10 @@ export class FakeChat {
     const all = this.stored.get(id) ?? [];
     if (query.afterSeq !== undefined) {
       const after = query.afterSeq;
-      return all.filter((m) => m.seq > after).slice(0, query.limit).map((m) => ({ ...m }));
+      return all
+        .filter((m) => m.seq > after)
+        .slice(0, query.limit)
+        .map((m) => ({ ...m }));
     }
     const below =
       query.beforeSeq === undefined ? all : all.filter((m) => m.seq < (query.beforeSeq ?? 0n));

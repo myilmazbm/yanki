@@ -87,7 +87,12 @@ describe('directory cache', () => {
     const answers: (() => Promise<DirectoryUser[]>)[] = [
       () =>
         Promise.reject(
-          new YankiApiError({ reason: 'http', status: 429, message: 'rate limited', retryAfterMs: 5_000 }),
+          new YankiApiError({
+            reason: 'http',
+            status: 429,
+            message: 'rate limited',
+            retryAfterMs: 5_000,
+          }),
         ),
       () => Promise.resolve([{ id: 'u1', displayName: 'One', active: true }]),
     ];

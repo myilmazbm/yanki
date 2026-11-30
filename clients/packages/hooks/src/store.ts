@@ -82,7 +82,8 @@ export function useConversation(conversationId: string | undefined): Conversatio
 
 const unreadConversations = (state: ChatState): number =>
   state.conversations.reduce(
-    (count, conversation) => (conversation.unread > 0n && conversation.muted !== true ? count + 1 : count),
+    (count, conversation) =>
+      conversation.unread > 0n && conversation.muted !== true ? count + 1 : count,
     0,
   );
 

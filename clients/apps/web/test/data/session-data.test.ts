@@ -1,0 +1,178 @@
+// The engine's life against every way a session ends, and what is on disk afterwards (T13,
+// K11 (d), P18 (b)); the single active tab under a takeover, a crash and a race.
+import { waitFor } from '@testing-library/react';
+import { describe, expect, test } from 'vitest';
+import { databaseName } from '../../src/data/localData.ts';
+import { SignInStepError } from '../../src/platform/session.ts';
+import { ALICE, BOB, signIn, tab, world } from './fakes.ts';
+
+const aliceDb = databaseName(ALICE);
+const bobDb = databaseName(BOB);
+
+describe('local data and the session', () => {
+  test("another user's data goes before the engine starts; the same user's stays", async () => {
+    const w = world();
+    w.dbs.existing.add(aliceDb).add(bobDb);
+    const t = tab(w, 'A');
+    await signIn(t, ALICE);
+    expect(t.layer.state.getState().phase).toBe('active');
+    expect([...w.dbs.existing]).toEqual([aliceDb]);
+    // Bob's database was gone before Alice's store opened.
+    expect(w.dbs.log).toEqual(['A:open']);
+  });
+
+  test('sign-out: a queue warning that is cancelled keeps everything; confirmed, the engine stops and the data goes', async () => {
+    const w = world();
+    const t = tab(w, 'A');
+    await signIn(t, ALICE);
+    const client = t.clients[0];
+    if (client === undefined) throw new Error('no client');
+    client.pending = true;
+    t.confirm = false;
+    expect(await t.layer.confirmStep()).toBe('cancel');
+    expect(t.layer.state.getState().phase).toBe('active');
+    expect(w.dbs.existing.has(aliceDb)).toBe(true);
+
+    t.confirm = true;
+    expect(await t.layer.confirmStep()).toBe('continue');
+    expect(await t.layer.teardownStep()).toBe('continue');
+    expect(client.stopped).toBe(true);
+    expect(w.dbs.log).toEqual(['A:open', 'A:close']);
+    expect(w.dbs.existing.size).toBe(0);
+    expect(t.layer.state.getState().phase).toBe('idle');
+  });
+
+  test('revoked while connected: deleted at once and the app leaves; expired: kept for the next sign-in', async () => {
+    const w = world();
+    const revoked = tab(w, 'A');
+    await signIn(revoked, ALICE);
+    revoked.clients[0]?.emit('sessionEnded', 'revoked');
+    await waitFor(() => {
+      expect(revoked.ended).toEqual(['revoked']);
+    });
+    expect(w.dbs.existing.size).toBe(0);
+
+    const expired = tab(w, 'B');
+    await signIn(expired, ALICE);
+    // Before the engine emits `sessionEnded` (m3-client-engine), the closed realtime client and
+    // the server's answer tell it.
+    expired.check = { status: 'none' };
+    expired.clients[0]?.setWsState('closed');
+    await waitFor(() => {
+      expect(expired.ended).toEqual(['expired']);
+    });
+    expect(expired.clients[0]?.stopped).toBe(true);
+    expect([...w.dbs.existing]).toEqual([aliceDb]);
+  });
+
+  test('page load without a session: revoked deletes, no reason keeps', async () => {
+    const w = world();
+    w.dbs.existing.add(aliceDb);
+    const kept = tab(w, 'A');
+    kept.check = { status: 'none' };
+    kept.layer.onSessionState({ status: 'signed-out' });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect([...w.dbs.existing]).toEqual([aliceDb]);
+
+    const cleared = tab(w, 'B');
+    cleared.check = { status: 'none', reason: 'revoked' };
+    cleared.layer.onSessionState({ status: 'signed-out' });
+    await waitFor(() => {
+      expect(w.dbs.existing.size).toBe(0);
+    });
+  });
+
+  test('a deletion a frozen tab blocks is owed: sign-out says so, the next sign-in pays it or fails visibly', async () => {
+    const w = world();
+    const t = tab(w, 'A');
+    await signIn(t, ALICE);
+    w.dbs.blockDelete = aliceDb;
+    await expect(t.layer.teardownStep()).rejects.toThrow();
+    expect(w.store.get('yanki.data.owedDeletions')).toContain(aliceDb);
+
+    // The same user signs in again: the owed deletion runs first and is still blocked.
+    const next = tab(w, 'B');
+    const error: unknown = await signIn(next, ALICE).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SignInStepError);
+    expect((error as SignInStepError).text('en')).toContain('another tab');
+    expect(next.clients).toHaveLength(0);
+
+    // The other tab is closed: the retry deletes, then starts on an empty store.
+    w.dbs.unblock();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await signIn(next, ALICE);
+    expect(next.layer.state.getState().phase).toBe('active');
+    expect(JSON.parse(w.store.get('yanki.data.owedDeletions') ?? '[]')).toEqual([]);
+  });
+
+  test('a failed sign-in step leaves the data as it was and says why', async () => {
+    const w = world();
+    w.dbs.existing.add(aliceDb);
+    const t = tab(w, 'A', { startFails: true });
+    const error: unknown = await signIn(t, ALICE).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SignInStepError);
+    expect([...w.dbs.existing]).toEqual([aliceDb]);
+    expect(t.layer.state.getState().phase).toBe('idle');
+  });
+});
+
+describe('one active tab', () => {
+  test('"use here" opens the store only after the active tab closed it; the old tab shows the screen', async () => {
+    const w = world();
+    const a = tab(w, 'A');
+    const b = tab(w, 'B');
+    await signIn(a, ALICE);
+    await signIn(b, ALICE);
+    expect(b.layer.state.getState().phase).toBe('other-tab');
+    expect(b.clients).toHaveLength(0);
+
+    b.layer.takeOver();
+    await waitFor(() => {
+      expect(b.layer.state.getState().phase).toBe('active');
+    });
+    expect(w.dbs.log).toEqual(['A:open', 'A:close', 'B:open']);
+    expect(a.layer.state.getState().phase).toBe('other-tab');
+    expect(a.clients[0]?.stopped).toBe(true);
+    expect(w.dbs.maxOpen).toBe(1);
+  });
+
+  test('a frozen active tab: the screen says to close it; once the tab is gone, the waiting tab takes over', async () => {
+    const w = world();
+    const a = tab(w, 'A');
+    const b = tab(w, 'B');
+    await signIn(a, ALICE);
+    await signIn(b, ALICE);
+    a.freeze();
+    b.layer.takeOver();
+    await waitFor(() => {
+      expect(b.layer.state.getState().takeoverWaiting).toBe(true);
+    });
+    // Never stolen: B waits while A holds the lock.
+    expect(b.layer.state.getState().phase).toBe('taking-over');
+    expect(b.clients).toHaveLength(0);
+    // The user closes A (or it crashes): the browser releases its lock.
+    w.locks.crash();
+    await waitFor(() => {
+      expect(b.layer.state.getState().phase).toBe('active');
+    });
+    expect(b.layer.state.getState().takeoverWaiting).toBe(false);
+  });
+
+  test('two tabs press "use here" at once: one after the other, never two engines', async () => {
+    const w = world();
+    const a = tab(w, 'A');
+    const b = tab(w, 'B');
+    const c = tab(w, 'C');
+    await signIn(a, ALICE);
+    await signIn(b, ALICE);
+    await signIn(c, ALICE);
+    b.layer.takeOver();
+    c.layer.takeOver();
+    await waitFor(() => {
+      const phases = [a, b, c].map((x) => x.layer.state.getState().phase);
+      expect(phases.filter((phase) => phase === 'active')).toHaveLength(1);
+      expect(phases.filter((phase) => phase === 'other-tab')).toHaveLength(2);
+    });
+    expect(w.dbs.maxOpen).toBe(1);
+  });
+});
