@@ -12,7 +12,7 @@
     "./testing/convergence": "./test/convergence.ts"
   },
   "scripts": {
-    "gen": "openapi-typescript ../../../api/openapi/yanki.v1.json -o src/api/gen/openapi.ts --empty-objects-unknown && prettier --write --log-level warn src/api/gen/openapi.ts",
+    "gen": "openapi-typescript ../../../api/openapi/yanki.v1.json -o src/api/gen/openapi.ts --empty-objects-unknown --default-non-nullable false && prettier --write --log-level warn src/api/gen/openapi.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.src.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",

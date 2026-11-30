@@ -1003,7 +1003,7 @@ export interface components {
        * @description Whether the added users see earlier messages (K7). Default false.
        * @default false
        */
-      includeHistory: boolean;
+      includeHistory?: boolean;
     };
     /** @description Response of `POST /api/v1/conversations/{id}/members`. */
     AddMembersResponse: {
@@ -1378,12 +1378,12 @@ export interface components {
        * @description The team's General channel; omitted when false.
        * @default false
        */
-      general: boolean;
+      general?: boolean;
       /**
        * @description Omitted when false.
        * @default false
        */
-      archived: boolean;
+      archived?: boolean;
       /**
        * Format: uuid
        * @description The stored owner; omitted for a memberless channel.
@@ -1441,7 +1441,7 @@ export interface components {
        * @description Rev of the latest change; omitted when 0.
        * @default 0
        */
-      rev: string;
+      rev?: string;
       /** @description Text; omitted once deleted. */
       body?: null | string;
       /** @description JSON object text; omitted when none or once deleted. */
@@ -1471,7 +1471,7 @@ export interface components {
        * @description M3 (K5): deleted by someone other than the sender; omitted when false.
        * @default false
        */
-      deletedByModerator: boolean;
+      deletedByModerator?: boolean;
     };
     /**
      * @description M3 (T6): `yanki.v1.MessageKind`, written with its proto3 JSON names; the text message is omitted.
@@ -1751,7 +1751,7 @@ export interface components {
        * @description Mention of every member (K6); omitted when false.
        * @default false
        */
-      everyone: boolean;
+      everyone?: boolean;
     };
     /** @description Response of `GET /api/v1/conversations/{id}/messages`: a page with its authoritative range. */
     MessagePageResponse: {
@@ -2049,20 +2049,20 @@ export interface components {
        * @description M3 (K4 b): the team's General channel (it has no `title`); omitted when false.
        * @default false
        */
-      general: boolean;
+      general?: boolean;
       /** @description M3: the channel topic; omitted when none. */
       topic?: null | string;
       /**
        * @description M3: archived (no write is accepted); omitted when false.
        * @default false
        */
-      archived: boolean;
+      archived?: boolean;
       /**
        * Format: int32
        * @description M3 (T4): the caller's mention counter (a JSON number); omitted when 0.
        * @default 0
        */
-      mentionCount: number;
+      mentionCount?: number;
       /**
        * Format: int64
        * @description M3 (T4, K6): seq of the latest mention of everyone; omitted when there was none.
@@ -2072,7 +2072,7 @@ export interface components {
        * @description M3: the caller muted the conversation; omitted when false.
        * @default false
        */
-      muted: boolean;
+      muted?: boolean;
       /** @description M3: `all`, `mentions` or `none`; omitted when `all`. */
       notifyLevel?: components['schemas']['NotifyLevel'];
     };
@@ -2172,13 +2172,13 @@ export interface components {
        * @description Replies, deleted ones included (a JSON number); omitted when 0.
        * @default 0
        */
-      replyCount: number;
+      replyCount?: number;
       /**
        * Format: int64
        * @description The highest reply seq, the merge key; omitted when 0.
        * @default 0
        */
-      lastReplySeq: string;
+      lastReplySeq?: string;
       /**
        * Format: date-time
        * @description That reply's creation time; omitted when there is no reply.
