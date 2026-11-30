@@ -1320,6 +1320,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   private async commit(tx: Transaction): Promise<void> {
     await this.decideActivity(tx);
+    // A conversation removed or reset drops the layers of its acknowledged operations: the server
+    // holds their change, and the state that ends the layer may never be read again here.
+    for (const id of tx.deleted) {
+      for (const op of this.operationsOf(tx, id)) if (op.state === 'acked') tx.deleteOperation(op);
+    }
     if (tx.empty) {
       if (tx.needSync) this.requestSync(this.random() * this.tuning.membershipSyncJitterMs);
       if (tx.needTeams) this.requestTeams(this.random() * this.tuning.teamsJitterMs);
