@@ -216,6 +216,38 @@ const MATCHER_KINDS: ReadonlySet<string> = new Set(['bind', 'absent', 'unordered
 /** The key of an expected object that forbids keys the expectation does not name. */
 export const EXACT_KEY = '{{exact}}';
 
+/**
+ * "İstemci görünümünün sözlüğü" (docs/protocol.md "M3 ekleri"): the keys a
+ * `client-expect.view.expect` may use, for a conversation view and for a message view.
+ */
+export const CLIENT_VIEW_KEYS = {
+  conversation: [
+    'seqWatermark',
+    'revWatermark',
+    'historyFrontier',
+    'lastReadSeq',
+    'unread',
+    'mentionCount',
+    'everyoneMention',
+  ],
+  message: [
+    'id',
+    'rev',
+    'body',
+    'parentId',
+    'editedAt',
+    'reactions',
+    'mentions',
+    'deleted',
+    'deletedByModerator',
+    'displayBody',
+    'thread',
+    'myReactions',
+    'pending',
+    'failed',
+  ],
+} as const;
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -821,6 +853,16 @@ function validateReferences(fixture: FlowFixture): void {
         if (step.view !== undefined) {
           if (!context.conversations.has(step.view.conversation))
             fail(where, `unknown conversation "${step.view.conversation}"`);
+          const ofMessage = step.view.seq !== undefined || step.view.clientMsgId !== undefined;
+          const allowed: readonly string[] = ofMessage
+            ? CLIENT_VIEW_KEYS.message
+            : CLIENT_VIEW_KEYS.conversation;
+          for (const key of Object.keys(step.view.expect))
+            if (!allowed.includes(key))
+              fail(
+                where,
+                `"${key}" is not a key of the ${ofMessage ? 'message' : 'conversation'} view`,
+              );
           checkTokens(step.view.expect, where, context, true);
         }
         break;

@@ -6,10 +6,13 @@
  * - {@link createFakeClock} — virtual `TimerHost`, so hours of backoff pass instantly.
  * - {@link loadWsFixtures} / {@link replayFixture} — the `api/fixtures/ws/*.json` golden runner.
  * - {@link startFakeChatServer} — the stateful fake chat server (the reference server behind
- *   in-process sockets and a `fetch`, with live-path faults) for client correctness tests.
+ *   in-process sockets and a `fetch`, with live-path faults, hint classes, unknown frames and a
+ *   feature-level switch) for client correctness tests; reproducible from a seed.
  * - {@link loadFlowFixtures} / {@link runFlow} / {@link ReferenceServer} — the v2 flow parser
  *   (`api/fixtures/ws` normalised + `api/fixtures/chat`), the server-side flow runner and the
- *   minimal reference server every M2 flow is executed against once.
+ *   reference server (feature level 3) every server-replayable flow is executed against once.
+ * - {@link seedClientFlow} / {@link ClientFlowValues} / {@link clientFlowSteps} /
+ *   {@link clientFlowGate} — the harness side of the client flow runner.
  *
  * This package deliberately does not depend on `@yanki/core`; see `src/types.ts`.
  */
@@ -20,10 +23,12 @@ export type { FakeClock } from './clock.js';
 export {
   ackFrame,
   clientFrameCase,
+  createIdSource,
   errorFrame,
   pongFrame,
   reconnectFrame,
   resyncRequiredFrame,
+  seededRandom,
   testUuidV7,
   timestampJson,
   welcomeFrame,
@@ -76,6 +81,16 @@ export type {
 } from './types.js';
 
 export {
+  CLIENT_FLOW_WAITING_PACKAGE,
+  ClientFlowValues,
+  clientFlowGate,
+  clientFlowSteps,
+  seedClientFlow,
+} from './client-flow.js';
+export type { ClientFlowGate, ClientFlowSeed, ClientFlowStep } from './client-flow.js';
+
+export {
+  CLIENT_VIEW_KEYS,
   EXACT_KEY,
   FLOW_LIMIT_KEYS,
   V1_ACTOR,
@@ -120,21 +135,36 @@ export type {
   FlowTarget,
 } from './flow-runner.js';
 
-export { DEFAULT_REFERENCE_LIMITS, ReferenceServer } from './reference-server.js';
+export {
+  DEFAULT_REFERENCE_LIMITS,
+  REFERENCE_FEATURE_LEVEL,
+  ReferenceServer,
+} from './reference-server.js';
 export type {
   ReferenceHttpResponse,
   ReferenceLimits,
   ReferenceOutbound,
   ReferenceSeedIds,
+  ReferenceServerOptions,
+  RequestKind,
 } from './reference-server.js';
 
-export { FakeChatActor, FakeChatServer, startFakeChatServer } from './fake-chat-server.js';
+export {
+  allowedMyReaction,
+  FakeChatActor,
+  FakeChatRefusal,
+  FakeChatServer,
+  startFakeChatServer,
+} from './fake-chat-server.js';
 export type {
   FakeChatChaos,
+  FakeChatEvent,
   FakeChatServerOptions,
   FakeChatStats,
   FakeHttpInit,
   FakeHttpResponse,
   FakeMessageJson,
+  FakeSendOptions,
   FakeTruth,
+  MyReactionState,
 } from './fake-chat-server.js';

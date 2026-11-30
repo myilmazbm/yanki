@@ -41,6 +41,53 @@ export function testUuidV7(nowMs: number = Date.now()): string {
   ].join('-');
 }
 
+/**
+ * Deterministic PRNG (mulberry32): uniform in `[0, 1)`. The servers of this package draw every
+ * fault decision and every id bit from one of these, so a seed reproduces a run exactly.
+ */
+export function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+/**
+ * A deterministic, monotonic UUIDv7 source: the timestamp comes from `now` (a virtual clock), the
+ * counter and the random bits from a PRNG seeded with `seed`. Ids keep increasing when the clock
+ * stands still (the counter rolls over into the next millisecond), so they sort in creation order
+ * like the server's ids do.
+ */
+export function createIdSource(seed: number, now: () => number): () => string {
+  const random = seededRandom(seed);
+  let lastMs = -1;
+  let counter = 0;
+  const hex = (value: number, digits: number): string => value.toString(16).padStart(digits, '0');
+  return () => {
+    const ms = Math.max(0, Math.trunc(now()));
+    if (ms > lastMs) {
+      lastMs = ms;
+      counter = Math.floor(random() * 0x800);
+    } else {
+      counter += 1;
+      if (counter > 0xfff) {
+        lastMs += 1;
+        counter = 0;
+      }
+    }
+    return [
+      hex(Math.floor(lastMs / 0x10000), 8),
+      hex(lastMs % 0x10000, 4),
+      `7${hex(counter, 3)}`,
+      hex(0x8000 | Math.floor(random() * 0x4000), 4),
+      hex(Math.floor(random() * 0x1000000), 6) + hex(Math.floor(random() * 0x1000000), 6),
+    ].join('-');
+  };
+}
+
 /** RFC 3339 timestamp as proto3 JSON encodes `google.protobuf.Timestamp`. */
 export function timestampJson(epochMs: number): string {
   return new Date(epochMs).toISOString().replace(/\.(\d{3})Z$/, '.$1000000Z');
