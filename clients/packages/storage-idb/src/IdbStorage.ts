@@ -247,8 +247,7 @@ export class IdbStorage implements Storage {
 
   constructor(options: IdbStorageOptions = {}) {
     this.name = options.name ?? 'yanki';
-    this.factory =
-      options.indexedDB ?? (typeof indexedDB === 'undefined' ? undefined : indexedDB);
+    this.factory = options.indexedDB ?? (typeof indexedDB === 'undefined' ? undefined : indexedDB);
     this.db = new Dexie(this.name, {
       addons: [],
       autoOpen: false,

@@ -9,8 +9,8 @@ import {
   runStorageConformance,
 } from '@yanki/core/storage-conformance';
 import type { StorageV1Content } from '@yanki/core/storage-conformance';
-import { conversationToRow, messageToRow, outboxToRow } from '../src/encoding.js';
 import { IdbStorage } from '../src/index.js';
+import { v1Database, writeV1 } from './v1-store.js';
 
 /** Each store gets its own fake IndexedDB; `reopen` opens the same database again. */
 const factories = new WeakMap<Storage, IDBFactory>();
@@ -23,32 +23,10 @@ function storageOn(indexedDB: IDBFactory): IdbStorage {
   return storage;
 }
 
-/** The M2 adapter's database: schema version 1 exactly as M2 declared it, default handlers. */
-function v1Database(indexedDB: IDBFactory): Dexie {
-  const db = new Dexie(NAME, { indexedDB, IDBKeyRange, autoOpen: false, cache: 'disabled' });
-  db.version(1).stores({
-    kv: 'key',
-    conversations: 'id',
-    messages: 'id, &[conversationId+seqKey]',
-    outbox: 'clientMsgId, order',
-  });
-  return db;
-}
+const v1On = (indexedDB: IDBFactory): Dexie => v1Database(NAME, { indexedDB, IDBKeyRange });
 
-/** Writes `content` the way the v1 adapter stored it (v1 rows have no v2 field). */
-async function writeV1(indexedDB: IDBFactory, content: StorageV1Content): Promise<void> {
-  const db = v1Database(indexedDB);
-  await db.open();
-  await db.table('conversations').bulkPut(content.conversations.map(conversationToRow));
-  await db.table('messages').bulkPut(
-    content.messages.map((m) => {
-      const { threadKey: _derived, ...v1Row } = messageToRow(m);
-      return v1Row;
-    }),
-  );
-  await db.table('outbox').bulkPut(content.outbox.map(outboxToRow));
-  await db.table('kv').bulkPut(Object.entries(content.kv).map(([key, value]) => ({ key, value })));
-  db.close();
+async function writeV1On(indexedDB: IDBFactory, content: StorageV1Content): Promise<void> {
+  await writeV1(v1On(indexedDB), content);
 }
 
 runStorageConformance({ describe, it }, 'IndexedDB (Dexie, fake-indexeddb)', {
@@ -60,7 +38,7 @@ runStorageConformance({ describe, it }, 'IndexedDB (Dexie, fake-indexeddb)', {
   },
   createV1: async (content) => {
     const indexedDB = new IDBFactory();
-    await writeV1(indexedDB, content);
+    await writeV1On(indexedDB, content);
     return storageOn(indexedDB);
   },
 });
@@ -117,9 +95,9 @@ describe('IdbStorage transaction traps', () => {
 describe('IdbStorage upgrade and other tabs', () => {
   it('upgrades while a tab of the old version holds the database open', async () => {
     const indexedDB = new IDBFactory();
-    await writeV1(indexedDB, V1_CONTENT);
+    await writeV1On(indexedDB, V1_CONTENT);
     // The old tab: the M2 adapter's database, open, with a write in flight.
-    const oldTab = v1Database(indexedDB);
+    const oldTab = v1On(indexedDB);
     await oldTab.open();
     const inFlight = oldTab.table('kv').put({ key: 'old-tab', value: 'wrote' });
 
@@ -144,7 +122,7 @@ describe('IdbStorage upgrade and other tabs', () => {
 
   it('an interrupted upgrade leaves the v1 database as it was and runs again', async () => {
     const indexedDB = new IDBFactory();
-    await writeV1(indexedDB, V1_CONTENT);
+    await writeV1On(indexedDB, V1_CONTENT);
     // Abort the upgrade transaction the moment it reaches the outbox: the messages are cleared
     // and the conversations rewritten by then, inside the same versionchange transaction.
     const interrupting = new Proxy(indexedDB, {
@@ -168,7 +146,7 @@ describe('IdbStorage upgrade and other tabs', () => {
     const interrupted = new IdbStorage({ name: NAME, indexedDB: interrupting, IDBKeyRange });
     await expect(interrupted.open()).rejects.toThrow();
 
-    const check = v1Database(indexedDB);
+    const check = v1On(indexedDB);
     await check.open();
     expect(check.backendDB().version).toBe(10);
     expect(await check.table('messages').count()).toBe(1);

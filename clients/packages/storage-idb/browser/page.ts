@@ -1,6 +1,6 @@
 // Runs inside a real browser engine (Edge or Chrome), served and driven by ./run.ts. Not part of
 // the adapter. Three phases, chosen by `?phase=`:
-// - `suite`: the storage conformance suite on the browser's own IndexedDB;
+// - `suite`: the storage conformance suite on the browser's own IndexedDB, the v1 upgrade included;
 // - `crash-write`: writes batches and kv values in a strict sequence and reports each resolved
 //   call, until the driver kills the browser process tree;
 // - `crash-check`: after a new browser process opened the same profile, reads what survived.
@@ -11,6 +11,7 @@ import {
   runStorageConformance,
 } from '@yanki/core/storage-conformance';
 import { IdbStorage } from '../src/index.js';
+import { v1Database, writeV1 } from '../test/v1-store.js';
 
 interface BrandVersion {
   brand: string;
@@ -82,6 +83,11 @@ async function suite(): Promise<void> {
       create: () => Promise.resolve(open(`yanki-conformance-${(next++).toString()}`)),
       reopen: (storage) => Promise.resolve(open(names.get(storage) ?? '')),
       dispose: (storage) => deleteDatabase(names.get(storage) ?? ''),
+      createV1: async (content) => {
+        const name = `yanki-conformance-${(next++).toString()}`;
+        await writeV1(v1Database(name), content);
+        return open(name);
+      },
     },
   );
   const results: { name: string; ok: boolean; error?: string }[] = [];
