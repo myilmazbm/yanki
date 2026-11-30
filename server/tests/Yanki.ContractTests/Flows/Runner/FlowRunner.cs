@@ -81,6 +81,10 @@ internal sealed class FlowRunner
                 Assert.True(
                     pong.BodyCase == ServerFrame.BodyOneofCase.Pong && pong.Pong.Ts == ts,
                     $"barrier: expected the Pong of the barrier but got {FrameCodec.ToJson(pong)}");
+
+                // A paused replay runs detached: the barrier also waits until it stands at its pause point, so what
+                // the fixture does next happens after the reads before that point (resume_live_gate_after_bound).
+                await _host.Pauses.WaitAtPausePointAsync(UserOf(step.Actor!), TimeSpan.FromSeconds(10), cancellationToken);
                 break;
 
             case "drop":

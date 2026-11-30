@@ -132,6 +132,33 @@ internal sealed class FlowReplayPauses : IReplayPausePoints
         }
     }
 
+    /// <summary>
+    /// Waits until the replay paused for <paramref name="userId"/> stands at its pause point (a <c>barrier</c> of that
+    /// actor): the Pong of a barrier only says the read loop is past the Hello, while the replay runs detached and may not
+    /// have made its reads yet. Returns at once when no pause is armed or running for the user, and after
+    /// <paramref name="limit"/> if the replay never gets there (the fixture's next expectations then fail on their own).
+    /// </summary>
+    public async Task WaitAtPausePointAsync(Guid userId, TimeSpan limit, CancellationToken cancellationToken)
+    {
+        Pause? pause;
+        lock (_gate)
+        {
+            if (!_running.TryGetValue(userId, out pause) && !_armed.TryGetValue(userId, out pause))
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            await pause.Reached.WaitAsync(limit, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            // No replay reached the point (a Hello without a resume set, say); the fixture's expectations decide.
+        }
+    }
+
     public IReplayPause? OnReplayStarting(IRealtimeConnection connection)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -150,13 +177,22 @@ internal sealed class FlowReplayPauses : IReplayPausePoints
     private sealed class Pause(bool afterBound) : IReplayPause
     {
         private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public void Release() => _released.TrySetResult();
+        /// <summary>Completes when the replay stands at this pause's point.</summary>
+        public Task Reached => _reached.Task;
+
+        public void Release()
+        {
+            _reached.TrySetResult();
+            _released.TrySetResult();
+        }
 
         public async ValueTask BeforeFirstReadAsync(CancellationToken cancellationToken)
         {
             if (!afterBound)
             {
+                _reached.TrySetResult();
                 await _released.Task.WaitAsync(cancellationToken);
             }
         }
@@ -165,6 +201,7 @@ internal sealed class FlowReplayPauses : IReplayPausePoints
         {
             if (afterBound)
             {
+                _reached.TrySetResult();
                 await _released.Task.WaitAsync(cancellationToken);
             }
         }
