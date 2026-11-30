@@ -9,9 +9,11 @@ namespace Yanki.Search.Query;
 /// The typo-tolerant alternatives of a query (K9: tolerance only when results are few; P10: the server chooses it and
 /// a term's expansion is bounded). Each single-token clause whose stem is long enough expands to the most frequent
 /// stems of the index within one edit (two for long stems), with the same first letter; phrases and quoted words do not expand.
-/// Bounds and lengths are <see cref="QueryPolicy"/>'s and provisional until the K9 box is written. Open for the lead:
-/// candidates and their frequency ranking are taken from the whole index, conversations the caller cannot read included,
-/// and are recomputed from the current reader on every page of a typo list, so they can change between pages.
+/// The bounds are <see cref="QueryPolicy"/>'s and are the K9 box's of docs/protocol.md. Decided (P20 (y)): candidates
+/// and their frequency ranking come from the whole index, conversations the caller cannot read included, so that real
+/// words win over other people's typos; every result still passes the authorization filter, so the choice reveals at
+/// most which spellings exist somewhere, never a hit. They are recomputed from the current reader on every page of a
+/// typo list, so the alternatives can change between pages.
 /// </summary>
 internal static class TypoExpansion
 {

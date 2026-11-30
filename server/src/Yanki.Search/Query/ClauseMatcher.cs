@@ -9,8 +9,9 @@ namespace Yanki.Search.Query;
 /// Decides how one document of a segment matches the query's text (<see cref="MatchClass"/>). Holds one forward
 /// iterator per term it needs, so documents must be offered in ascending doc id order; the walk makes a new matcher
 /// for every window. A single-token clause matches exactly (<see cref="IndexFields.Exact"/>), by stem
-/// (<see cref="IndexFields.Stem"/>) or by a typo-tolerant expansion of the stem; a phrase clause matches its tokens at
-/// adjacent positions, exactly or by stem (no typo expansion inside phrases).
+/// (<see cref="IndexFields.Stem"/>) or by a typo-tolerant expansion of the stem; a quoted single word matches exactly
+/// only (K9 box: no stem, no typo); a phrase clause matches its tokens at adjacent positions, exactly or by stem (no
+/// typo expansion inside phrases).
 /// </summary>
 internal sealed class ClauseMatcher
 {
@@ -31,7 +32,7 @@ internal sealed class ClauseMatcher
                     [.. clause.Tokens.Select(t => stemTerms.Positions(t.Stem))])
                 : new TokenProbe(
                     exactTerms.Docs(clause.Tokens[0].Exact),
-                    stemTerms.Docs(clause.Tokens[0].Stem),
+                    clause.Quoted ? null : stemTerms.Docs(clause.Tokens[0].Stem),
                     DocUnion.Of([.. query.TypoAlternatives(i).Select(stemTerms.Docs)]));
         }
     }

@@ -66,8 +66,9 @@ internal sealed class QueryText
 /// <summary>One clause: a single token, or a phrase whose tokens match at adjacent positions.</summary>
 /// <param name="Tokens">The analyzed tokens.</param>
 /// <param name="Quoted">
-/// Written between double quotes, even when it is a single token: a quoted word asks for that word, so it is never
-/// expanded by typo tolerance. Whether quoting also turns off stemming is the K9 box's (not decided here).
+/// Written between double quotes, even when it is a single token: a quoted single word asks for that word, so it
+/// matches its exact (folded) form only, never its stem or a typo-tolerant expansion (K9 box, P20 (x)). A quoted phrase
+/// of several tokens matches them adjacent, exactly or by stem, like an unquoted one the analyzer splits.
 /// </param>
 internal sealed record QueryClause(IReadOnlyList<QueryToken> Tokens, bool Quoted)
 {
