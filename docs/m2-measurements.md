@@ -678,7 +678,8 @@ Aşağıdaki koşullar, yalnız kararlı durum 10 dk.
   connection", "Error log location not found"; elle yeniden üretildi), dosya halka tamponu bölümünden sonra kesildi. Düzeltme
   (`6f56967`): hata günlüğü örneğin adlandırdığı dosyadan (`SERVERPROPERTY('ErrorLogFileName')`) okunur. (2) Kaydedilemeyen bu dosya
   sürücünün notlarına yazılıyordu ve her not geçersizlik nedenidir; oysa dosya en iyi çabadır ve karar onu okumaz
-  (`docs/load-tools.md`). Düzeltme (`3d14d27`): böyle bir adım raporda `remarks`'a yazılır, yargılanmaz. İkisi de yalnız araçtadır;
+  (`docs/load-tools.md`). Düzeltme (`3d14d27`): böyle bir adım raporda `remarks`'a yazılır, yargılanmaz. Bu ikincisi bir kusur
+  düzeltmesinden çoktur, bir geçerlilik kuralını değiştirir ve lider karar vermedi ("Lidere açık noktalar" 2). İkisi de yalnız araçtadır;
   `server/src`'ye dokunulmadı.
 - **Prova 2** (`chaos20261130152058`, dalın `3d14d27` yapısı): iki düzeltme bir kez gösterildi (`sql-connectivity.txt` iki bölümüyle
   yazıldı, `remarks` boş). Karar **geçti**: pencere dışı boşluk doldurma payı %0,0043, yeniden bağlanma en geç 4,05 sn, `/sync` en geç
@@ -840,6 +841,13 @@ chaos-1 ve chaos-2 başarısız olur (chaos-3'te 0). Aşağıdaki tablo bu kural
    kaydın kararı böyle verildi); (b) `RATE_LIMITED` gibi başarısızlık sayılır (chaos-1 ve chaos-2 başarısız olur); (c) aletle
    yerleştirilir (üretecin resync anını olay dosyasına yazması: yalnız araç değişikliği) ve aralık dışındaki başarısızlık sayılır;
    bu kümeye uygulanamaz, yeni koşu ister.
+2. **SQL bağlantı kaydının kaydedilememesi geçerliliği etkiler mi** (`3d14d27`, araç düzeltmesi olarak yapıldı ama bir geçerlilik
+   kuralını değiştirir). Önceden kaydedilemeyen `sql-connectivity.txt` kaos koşusunu geçersiz yapıyordu; şimdi `remarks`'a yazılır ve
+   koşu geçerli kalır. Dördüncü blok kararı 6 bu kaydın her koşu için yazılmasını ister; karar 5 Bulgu 4'ün ilk hatası yeniden
+   görülürse onu olay 1091 ile bu kaydın adlandırmasına dayanır. Kayıttaki hiçbir karar değişmez: üç koşu da dosyayı kaydetti
+   (geçersiz sayılan tek koşu, prova 1, kayda sayılmaz). Seçenekler: (a) `remarks` kalır (en iyi çaba); (b) eski kural geri gelir
+   (kaydedilemezse geçersiz); (c) yalnız adlandırılacak bir şey olan koşuda geçersiz: 503, `UNAVAILABLE`, oynatma okuması hatası ya da
+   başarısız ilk `/sync` varsa ve kayıt yoksa.
 
 ### Sayıyı ürün dışında ne sınırlıyor, ne sınırlamıyor
 
