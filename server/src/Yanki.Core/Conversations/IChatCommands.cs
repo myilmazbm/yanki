@@ -24,10 +24,12 @@ public interface IChatCommands
     ValueTask<SendOutcome> SendAsync(SendCommand command, CancellationToken cancellationToken);
 
     /// <summary>
-    /// "Silme" after the per-user budget: membership, per-conversation budget, message, sender, already
-    /// deleted, delete. K5: the sender may delete their own message; with <c>ChatOptions.AllowDeleteOwnMessage</c> false the
-    /// outcome is always <see cref="ChatCommandStatus.Forbidden"/> with
-    /// <see cref="DeleteOutcome.DeletionDisabled"/> set.
+    /// "Silme (M3)" after the per-user budget: membership, per-conversation budget, message, sender or moderator,
+    /// already deleted, archive, delete. K5: <c>ChatOptions.AllowDeleteOwnMessage</c> applies only to a caller who is
+    /// not a moderator, and only after the message check; then the outcome is
+    /// <see cref="ChatCommandStatus.Forbidden"/> with <see cref="DeleteOutcome.DeletionDisabled"/> set. A caller of
+    /// this method never short-circuits on the option: a moderator's delete and the answer a non-member gets depend
+    /// on the order above.
     /// </summary>
     ValueTask<DeleteOutcome> DeleteAsync(DeleteCommand command, CancellationToken cancellationToken);
 

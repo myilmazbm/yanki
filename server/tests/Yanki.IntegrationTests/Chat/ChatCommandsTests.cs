@@ -118,6 +118,7 @@ public sealed class ChatCommandsTests
         var services = new ServiceCollection();
         services.AddSingleton<TimeProvider>(_time);
         ChatHostFixture.UseStore(services, _store);
+        services.AddSingleton<IAuthz>(new Yanki.Identity.Authorization.Authz(new NoOrgAdmins(), _store));
         services.AddYankiChat(new ConfigurationBuilder().Build());
         services.Configure(configure);
         return services.BuildServiceProvider();

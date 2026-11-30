@@ -103,8 +103,7 @@ public static class ChatEndpoints
             .WithSummary("Removes a member, or leaves when the target is the caller.")
             .Problems(StatusCodes.Status400BadRequest, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound);
 
-        // M3 (m3-contracts-seams): signatures frozen with the OpenAPI document; the bodies are m3-chat's and answer
-        // 501 not_implemented until then.
+        // M3 (m3-contracts-seams): signatures frozen with the OpenAPI document; the bodies are m3-chat's.
         group.MapGet("/conversations/{id}/threads/{rootId}", GetThreadAsync)
             .WithName("ChatGetThread")
             .WithSummary("M3: a thread page: the root (when visible) and its visible replies with their authoritative range.")
@@ -129,7 +128,7 @@ public static class ChatEndpoints
     /// M3 (T1): a thread page. Query: <c>beforeSeq</c> or <c>afterSeq</c> (at most one) and <c>limit</c> (1–100, default
     /// 50). Order of answers: docs/protocol.md "Okuma: thread sayfası". m3-chat fills the body.
     /// </summary>
-    internal static Task<Results<Ok<ThreadPageResponse>, ProblemHttpResult>> GetThreadAsync(
+    internal static async Task<Results<Ok<ThreadPageResponse>, ProblemHttpResult>> GetThreadAsync(
         string id,
         string rootId,
         string? beforeSeq,
@@ -137,14 +136,50 @@ public static class ChatEndpoints
         string? limit,
         HttpContext context,
         [FromServices] ChatEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Ok<ThreadPageResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        // P19 (c): the query's format and range → 400 (it looks at the request only, so it leaks nothing); no budget;
+        // then one statement for membership, the root's visibility and the replies → 404 or 200. A malformed path id is
+        // answered like an unknown one.
+        if (!ChatHttp.TryParseHistoryQuery(beforeSeq, afterSeq, limit, ChatOptions.ThreadDefaultLimit, out HistoryQuery query))
+        {
+            return ChatProblems.BadRequest();
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid conversationId) || !ChatHttp.TryParseId(rootId, out Guid root))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        try
+        {
+            ThreadPage? page = await services.Reader.ReadThreadAsync(conversationId, principal.UserId, root, query, cancellationToken);
+            return page is null
+                ? ChatProblems.NotFound()
+                : TypedResults.Ok(new ThreadPageResponse(
+                    ChatHttp.ToDtos(page.Replies),
+                    page.RangeFrom,
+                    page.RangeTo,
+                    page.HasMore,
+                    page.MyReactions ?? ChatHttp.NoReactions,
+                    page.Root is { } visibleRoot ? ChatHttp.ToDto(visibleRoot) : null));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/conversations/{id}/threads/{rootId}", ex);
+        }
+    }
 
     /// <summary>
     /// M3 (T3): the reaction detail. Query: <c>emoji</c> (percent-encoded, required), <c>limit</c> (1–200, default 100),
     /// <c>cursor</c>. Order of answers: docs/protocol.md "Ayrıntı ucu". m3-chat fills the body.
     /// </summary>
-    internal static Task<Results<Ok<ReactionUsersResponse>, ProblemHttpResult>> GetReactionUsersAsync(
+    internal static async Task<Results<Ok<ReactionUsersResponse>, ProblemHttpResult>> GetReactionUsersAsync(
         string id,
         string messageId,
         string? emoji,
@@ -152,8 +187,50 @@ public static class ChatEndpoints
         string? cursor,
         HttpContext context,
         [FromServices] ChatEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Ok<ReactionUsersResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        // P19 (c): emoji missing or outside the standard set, limit out of range, an invalid cursor → 400; the detail
+        // budget → 429, spent by every request that got this far (a non-member's and a malformed path id's too, so their
+        // answers stay the same); then one statement for membership, visibility and the page → 404 or 200.
+        ReactionUsersCursor? after = null;
+        if (emoji is null
+            || !Yanki.Core.Text.EmojiSet.Contains(emoji)
+            || !ChatHttp.TryParseLimit(limit, ChatOptions.ReactionDetailDefaultLimit, ChatOptions.ReactionDetailMaxLimit, out int pageSize)
+            || (cursor is not null && !ReactionCursor.TryDecode(cursor, messageId, emoji, out after)))
+        {
+            return ChatProblems.BadRequest();
+        }
+
+        if (!services.Budgets.TryTakeReactionDetail(principal.UserId, out TimeSpan retryAfter))
+        {
+            return ChatProblems.RateLimited(context, retryAfter);
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid conversationId) || !ChatHttp.TryParseId(messageId, out Guid message))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        try
+        {
+            ReactionUsersPage? page = await services.Reader.ReadReactionUsersAsync(conversationId, principal.UserId, message, emoji, after, pageSize, cancellationToken);
+            return page is null
+                ? ChatProblems.NotFound()
+                : TypedResults.Ok(new ReactionUsersResponse(
+                    emoji,
+                    page.UserIds,
+                    page.Next is { } next ? ReactionCursor.Encode(next, messageId, emoji) : null));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/conversations/{id}/messages/{messageId}/reactions", ex);
+        }
+    }
 
     /// <summary>
     /// M3 (T12): the loss-audit digest. Query: <c>fromSeq</c>, <c>toSeq</c> (<c>1 ≤ fromSeq ≤ toSeq</c>, at most 1,000
@@ -161,14 +238,61 @@ public static class ChatEndpoints
     /// <c>Yanki.Core.Operations.LossAuditDigest</c>; a 200 is reported to <c>ILossAuditRecorder.DigestRequested</c>
     /// when the loss audit is on. m3-chat fills the body.
     /// </summary>
-    internal static Task<Results<Ok<AuditDigestResponse>, ProblemHttpResult>> GetAuditDigestAsync(
+    internal static async Task<Results<Ok<AuditDigestResponse>, ProblemHttpResult>> GetAuditDigestAsync(
         string id,
         string? fromSeq,
         string? toSeq,
         HttpContext context,
         [FromServices] ChatEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Ok<AuditDigestResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        // P19 (c): format and range → 400; the per-node daily budget → 429 (P19 d; spent like the reaction detail's);
+        // then one statement for membership, visibility, lastSeq, lastRev and the rows → 404 or 200. The recorder is
+        // called only while the loss audit is on.
+        if (!ChatHttp.TryParseCursor(fromSeq, out long from)
+            || !ChatHttp.TryParseCursor(toSeq, out long to)
+            || from < 1
+            || from > to
+            || to - from + 1 > ChatOptions.MaxAuditRange)
+        {
+            return ChatProblems.BadRequest();
+        }
+
+        if (!services.Budgets.TryTakeLossAudit(principal.UserId, out TimeSpan retryAfter))
+        {
+            return ChatProblems.RateLimited(context, retryAfter);
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid conversationId))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        try
+        {
+            AuditRange? range = await services.Reader.ReadAuditRangeAsync(conversationId, principal.UserId, from, to, cancellationToken);
+            if (range is null)
+            {
+                return ChatProblems.NotFound();
+            }
+
+            if (services.LossAudit.Enabled)
+            {
+                services.LossAudit.DigestRequested(new LossAuditSighting(principal.SessionId, principal.UserId, services.Time.GetUtcNow().UtcDateTime));
+            }
+
+            return TypedResults.Ok(new AuditDigestResponse(range.FromSeq, range.ToSeq, range.LastRev, range.Rows.Count, LossAuditDigest.Compute(range.Rows)));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/conversations/{id}/audit", ex);
+        }
+    }
 
     /// <summary>Every current membership of the caller with its counters (unpaged).</summary>
     internal static async Task<Results<Ok<SyncResponse>, ProblemHttpResult>> GetSyncAsync(
@@ -226,23 +350,7 @@ public static class ChatEndpoints
         }
 
         // The query is checked before the conversation, so its answer is the same for any path id.
-        HistoryDirection direction = HistoryDirection.Latest;
-        long cursor = 0;
-        if (beforeSeq is not null && afterSeq is not null)
-        {
-            return ChatProblems.BadRequest();
-        }
-
-        if (beforeSeq is not null || afterSeq is not null)
-        {
-            direction = beforeSeq is not null ? HistoryDirection.Before : HistoryDirection.After;
-            if (!ChatHttp.TryParseCursor(beforeSeq ?? afterSeq, out cursor))
-            {
-                return ChatProblems.BadRequest();
-            }
-        }
-
-        if (!ChatHttp.TryParseLimit(limit, services.Options.HistoryDefaultLimit, ChatOptions.MaxPageLimit, out int pageSize))
+        if (!ChatHttp.TryParseHistoryQuery(beforeSeq, afterSeq, limit, services.Options.HistoryDefaultLimit, out HistoryQuery query))
         {
             return ChatProblems.BadRequest();
         }
@@ -254,14 +362,10 @@ public static class ChatEndpoints
 
         try
         {
-            HistoryPage? page = await services.Reader.ReadHistoryAsync(
-                conversationId,
-                principal.UserId,
-                new HistoryQuery(direction, cursor, pageSize),
-                cancellationToken);
+            HistoryPage? page = await services.Reader.ReadHistoryAsync(conversationId, principal.UserId, query, cancellationToken);
             return page is null
                 ? ChatProblems.NotFound()
-                : TypedResults.Ok(new MessagePageResponse(ChatHttp.ToDtos(page.Messages), page.RangeFrom, page.RangeTo, page.HasMore));
+                : TypedResults.Ok(new MessagePageResponse(ChatHttp.ToDtos(page.Messages), page.RangeFrom, page.RangeTo, page.HasMore, page.MyReactions));
         }
         catch (DataUnavailableException ex)
         {
@@ -302,7 +406,7 @@ public static class ChatEndpoints
             ChangesPage? page = await services.Reader.ReadChangesAsync(conversationId, principal.UserId, since, pageSize, cancellationToken);
             return page is null
                 ? ChatProblems.NotFound()
-                : TypedResults.Ok(new ChangesPageResponse(ChatHttp.ToDtos(page.Changes), page.RangeFromRev, page.RangeToRev, page.HasMore));
+                : TypedResults.Ok(new ChangesPageResponse(ChatHttp.ToDtos(page.Changes), page.RangeFromRev, page.RangeToRev, page.HasMore, page.MyReactions));
         }
         catch (DataUnavailableException ex)
         {

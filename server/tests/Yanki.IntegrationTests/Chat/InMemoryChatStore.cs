@@ -396,6 +396,57 @@ internal sealed class InMemoryChatStore :
         }
     }
 
+    /// <summary>
+    /// M3 ("Silme (M3)"): the M2 delete plus the moderator rule of the request (the stored role against the entry of the
+    /// conversation's type; this store knows no teams and no archive) and the K5 option for non-moderators.
+    /// </summary>
+    public Task<DeleteResult> DeleteAsync(MessageDeleteRequest request, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            ThrowIfUnavailable();
+            if (!TryMember(request.ConversationId, request.ActorId, out Conversation? c, out Member? member))
+            {
+                return Task.FromResult(new DeleteResult(DeleteStatus.NotMember, null, 0));
+            }
+
+            int index = c.Messages.FindIndex(m => m.Id == request.MessageId);
+            if (index < 0 || c.Messages[index].Seq < member.VisibleFromSeq)
+            {
+                return Task.FromResult(new DeleteResult(DeleteStatus.MessageNotFound, null, 0));
+            }
+
+            ChatMessageRecord message = c.Messages[index];
+            bool moderator = request.Moderator.For(c.Type) is { } least && member.Role >= least;
+            if (message.SenderId != request.ActorId && !moderator)
+            {
+                return Task.FromResult(new DeleteResult(DeleteStatus.NotSender, null, 0));
+            }
+
+            if (message.SenderId == request.ActorId && !request.AllowOwn && !moderator)
+            {
+                return Task.FromResult(new DeleteResult(DeleteStatus.OwnDeletionDisabled, null, 0));
+            }
+
+            if (message.IsDeleted)
+            {
+                return Task.FromResult(new DeleteResult(DeleteStatus.AlreadyDeleted, message, 0));
+            }
+
+            c.LastRev++;
+            ChatMessageRecord deleted = message with
+            {
+                Rev = c.LastRev,
+                Body = null,
+                Metadata = null,
+                DeletedAt = Tick(),
+                DeletedByModerator = message.SenderId != request.ActorId,
+            };
+            c.Messages[index] = deleted;
+            return Task.FromResult(new DeleteResult(DeleteStatus.Deleted, deleted, c.MembersRev));
+        }
+    }
+
     // ---- IReadCursorWriter ----
 
     public Task<MarkReadResult> MarkReadAsync(Guid conversationId, Guid userId, long seq, CancellationToken cancellationToken)

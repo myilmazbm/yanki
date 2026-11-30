@@ -6,15 +6,22 @@ namespace Yanki.Core.Chat;
 /// <summary>
 /// The chat budgets the business rules own (docs/protocol.md "Sınırlar ve hız"; plan T7, K9): the
 /// per-conversation send budget of large conversations and the per-user HTTP buckets for creating
-/// conversations and adding members. All per node. The per-user send budget and the request queue are the
-/// inbound pipeline's (m2-hub-inbound). Singleton, thread-safe.
+/// conversations and adding members; M3 ("Sınırlar ve hız (M3)"): the per-user reaction detail bucket and the per-user
+/// daily loss-audit bucket (P19 d). All per node. The per-user send and reaction budgets and the request queue are the
+/// inbound pipeline's. Singleton, thread-safe.
 /// </summary>
+/// <remarks>
+/// Rates are real numbers (P15 c): a bucket refills at the configured rate however small, and a burst below one token
+/// is raised to one. Nothing here is announced in <c>Welcome.limits</c>.
+/// </remarks>
 public sealed class ChatBudgets
 {
     private readonly ChatOptions _options;
     private readonly TokenBucketSet<Guid> _conversations;
     private readonly TokenBucketSet<Guid> _creates;
     private readonly TokenBucketSet<Guid> _adds;
+    private readonly TokenBucketSet<Guid> _reactionDetails;
+    private readonly TokenBucketSet<Guid> _lossAudits;
 
     public ChatBudgets(IOptions<ChatOptions> options, TimeProvider time)
     {
@@ -24,6 +31,8 @@ public sealed class ChatBudgets
         _conversations = new TokenBucketSet<Guid>(time);
         _creates = new TokenBucketSet<Guid>(time);
         _adds = new TokenBucketSet<Guid>(time);
+        _reactionDetails = new TokenBucketSet<Guid>(time);
+        _lossAudits = new TokenBucketSet<Guid>(time);
     }
 
     /// <summary>
@@ -66,6 +75,24 @@ public sealed class ChatBudgets
     /// <summary>Gives back a member-add token when the caller turned out not to be a member after all (a race).</summary>
     public void RefundMemberAdd(Guid userId) =>
         _adds.Refund(userId, _options.MemberAddsPerMinute / 60d, _options.MemberAddsPerMinute);
+
+    /// <summary>
+    /// M3 (T3): takes one reaction detail read from the user's bucket (<c>ReactionDetailRequestsPerMinute</c>, a real
+    /// number, burst <c>ReactionDetailBurst</c>). Every request that passed the format checks spends it, a non-member's
+    /// too (docs/m3-plan.md P19 c: the answer is the same, nothing leaks), and nothing gives it back.
+    /// </summary>
+    public bool TryTakeReactionDetail(Guid userId, out TimeSpan retryAfter) =>
+        _reactionDetails.TryTake(userId, _options.ReactionDetailRequestsPerMinute / 60d, _options.ReactionDetailBurst, out retryAfter);
+
+    /// <summary>
+    /// M3 (T12, P19 d): takes one loss-audit digest from the user's bucket on this node: <c>LossAuditRequestsPerDay</c>
+    /// tokens, full at the start, refilled evenly over a day. Approximate by design (with N nodes the effective limit is up
+    /// to N times the option; a restart refills it). Spent like <see cref="TryTakeReactionDetail"/>.
+    /// </summary>
+    public bool TryTakeLossAudit(Guid userId, out TimeSpan retryAfter) =>
+        _lossAudits.TryTake(userId, _options.LossAuditRequestsPerDay / SecondsPerDay, _options.LossAuditRequestsPerDay, out retryAfter);
+
+    private const double SecondsPerDay = 86_400d;
 
     private (double Rate, double Burst) ConversationRate(int memberCount)
     {

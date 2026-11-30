@@ -112,6 +112,10 @@ public sealed class SendPathMeasurement(YankiDatabaseFixture fixture, ITestOutpu
         services.AddYankiChat(configuration);
         services.AddYankiRealtime(configuration);
 
+        // M3: the chat use cases read the rule table (T5) from IAuthz; the identity module is not composed here.
+        services.AddSingleton<Yanki.Core.Identity.IAuthz>(static sp =>
+            new Yanki.Identity.Authorization.Authz(new NoOrgAdmins(), sp.GetRequiredService<Yanki.Core.Conversations.IConversationMembership>()));
+
         // Delivery is not measured here: events go nowhere.
         services.AddSingleton<IChatEventSink, NullSink>();
         return services.BuildServiceProvider();
@@ -122,6 +126,11 @@ public sealed class SendPathMeasurement(YankiDatabaseFixture fixture, ITestOutpu
         double[] sorted = values.Order().ToArray();
         int rank = (int)Math.Ceiling(p * sorted.Length) - 1;
         return sorted[Math.Clamp(rank, 0, sorted.Length - 1)];
+    }
+
+    private sealed class NoOrgAdmins : Yanki.Identity.Authorization.IOrgAdminLookup
+    {
+        public ValueTask<bool> IsEffectiveOrgAdminAsync(Guid userId, CancellationToken cancellationToken) => ValueTask.FromResult(false);
     }
 
     private sealed class NullSink : IChatEventSink

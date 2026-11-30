@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Yanki.Core.Conversations;
+using Yanki.Core.Data;
 
 namespace Yanki.Server.Endpoints.Chat;
 
@@ -38,6 +39,42 @@ internal static class ChatHttp
 
         return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out limit) && limit >= 1 && limit <= max;
     }
+
+    /// <summary>
+    /// The query of a history or thread page: <c>beforeSeq</c> or <c>afterSeq</c> (at most one, int64 ≥ 0) and
+    /// <c>limit</c> (1–100, absent → <paramref name="defaultLimit"/>). False for every <c>400</c> of the protocol.
+    /// </summary>
+    public static bool TryParseHistoryQuery(string? beforeSeq, string? afterSeq, string? limit, int defaultLimit, out HistoryQuery query)
+    {
+        query = default;
+        if (beforeSeq is not null && afterSeq is not null)
+        {
+            return false;
+        }
+
+        HistoryDirection direction = HistoryDirection.Latest;
+        long cursor = 0;
+        if (beforeSeq is not null || afterSeq is not null)
+        {
+            direction = beforeSeq is not null ? HistoryDirection.Before : HistoryDirection.After;
+            if (!TryParseCursor(beforeSeq ?? afterSeq, out cursor))
+            {
+                return false;
+            }
+        }
+
+        if (!TryParseLimit(limit, defaultLimit, Yanki.Core.Configuration.ChatOptions.MaxPageLimit, out int pageSize))
+        {
+            return false;
+        }
+
+        query = new HistoryQuery(direction, cursor, pageSize);
+        return true;
+    }
+
+    /// <summary>The <c>myReactions</c> envelope with no key (<c>{}</c>).</summary>
+    public static IReadOnlyDictionary<Guid, IReadOnlyList<string>> NoReactions { get; } =
+        System.Collections.Frozen.FrozenDictionary<Guid, IReadOnlyList<string>>.Empty;
 
     /// <summary>The request body as a JSON object (see <see cref="RequestBody"/>).</summary>
     public static async Task<RequestBody> ReadObjectAsync(HttpRequest request, CancellationToken cancellationToken)

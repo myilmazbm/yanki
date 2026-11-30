@@ -16,8 +16,8 @@ namespace Yanki.IntegrationTests.Contracts;
 /// <c>/sync</c>, the history page and the change page, plus the one change P19 (a) allows. The expected texts were taken
 /// from the M2 build (commit 8990a4b) running this same test; m3-message-data re-pinned them when its reader began to fill
 /// the M3 fields: every root message gained <c>,"thread":{}</c> before its closing brace (P8), and nothing else changed.
-/// The pages' <c>myReactions</c> envelope is <c>{}</c> in the reader too, but the history and change endpoints do not
-/// write it yet (their mapping is m3-chat's); their bytes gain <c>,"myReactions":{}</c> when it does.
+/// The pages' <c>myReactions</c> envelope is written too: an M2 page, where no message has reactions, ends with
+/// <c>,"myReactions":{}</c> (re-pinned when m3-message-data and m3-chat met on main, P19 (a)).
 /// The WebSocket frames' bytes are pinned the same way by <c>Yanki.UnitTests.Contracts.ChatFramesTests</c>.
 /// </summary>
 /// <remarks>
@@ -61,12 +61,12 @@ public sealed class M2AnswerBytesTests(YankiApplicationFactory factory) : IClass
 
         Assert.Equal(200, history.Status);
         Assert.Equal(
-            """{"messages":[{"id":"0190f0a1-0000-7000-8000-000000000003","conversationId":"0190f0a1-0000-7000-8000-000000000001","seq":"1","senderId":"0190f0a1-0000-7000-8000-00000000000a","clientMsgId":"0190f0a1-0000-7000-8000-200000000001","createdAt":"2026-11-28T09:00:00.123Z","body":"merhaba","metadata":"{\"k\":1}","thread":{}},{"id":"0190f0a1-0000-7000-8000-000000000004","conversationId":"0190f0a1-0000-7000-8000-000000000001","seq":"2","senderId":"0190f0a1-0000-7000-8000-00000000000b","clientMsgId":"0190f0a1-0000-7000-8000-200000000002","createdAt":"2026-11-28T09:00:00.123Z","rev":"1","deletedAt":"2026-11-28T09:00:01.123Z","thread":{}}],"rangeFrom":"1","rangeTo":"2","hasMore":false}""",
+            """{"messages":[{"id":"0190f0a1-0000-7000-8000-000000000003","conversationId":"0190f0a1-0000-7000-8000-000000000001","seq":"1","senderId":"0190f0a1-0000-7000-8000-00000000000a","clientMsgId":"0190f0a1-0000-7000-8000-200000000001","createdAt":"2026-11-28T09:00:00.123Z","body":"merhaba","metadata":"{\"k\":1}","thread":{}},{"id":"0190f0a1-0000-7000-8000-000000000004","conversationId":"0190f0a1-0000-7000-8000-000000000001","seq":"2","senderId":"0190f0a1-0000-7000-8000-00000000000b","clientMsgId":"0190f0a1-0000-7000-8000-200000000002","createdAt":"2026-11-28T09:00:00.123Z","rev":"1","deletedAt":"2026-11-28T09:00:01.123Z","thread":{}}],"rangeFrom":"1","rangeTo":"2","hasMore":false,"myReactions":{}}""",
             history.Body);
 
         Assert.Equal(200, changes.Status);
         Assert.Equal(
-            """{"changes":[{"id":"0190f0a1-0000-7000-8000-000000000004","conversationId":"0190f0a1-0000-7000-8000-000000000001","seq":"2","senderId":"0190f0a1-0000-7000-8000-00000000000b","clientMsgId":"0190f0a1-0000-7000-8000-200000000002","createdAt":"2026-11-28T09:00:00.123Z","rev":"1","deletedAt":"2026-11-28T09:00:01.123Z","thread":{}}],"rangeFromRev":"1","rangeToRev":"1","hasMore":false}""",
+            """{"changes":[{"id":"0190f0a1-0000-7000-8000-000000000004","conversationId":"0190f0a1-0000-7000-8000-000000000001","seq":"2","senderId":"0190f0a1-0000-7000-8000-00000000000b","clientMsgId":"0190f0a1-0000-7000-8000-200000000002","createdAt":"2026-11-28T09:00:00.123Z","rev":"1","deletedAt":"2026-11-28T09:00:01.123Z","thread":{}}],"rangeFromRev":"1","rangeToRev":"1","hasMore":false,"myReactions":{}}""",
             changes.Body);
     }
 
