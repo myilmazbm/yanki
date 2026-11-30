@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import type { FlowSeed } from './flow.js';
+
 /**
  * Placeholder substitution and structural matching for v2 flows
  * (docs/protocol.md, "Yer tutucular").
@@ -17,6 +20,63 @@ export interface FlowValues {
   tokens: ReadonlyMap<string, string>;
   /** `{{bind:x}}` results */
   bound: Map<string, string>;
+  /** The flow's seed, for `{{audit:…}}`; absent where no such placeholder is produced. */
+  seed?: FlowSeed;
+}
+
+/** One line of the loss-audit digest (docs/protocol.md "Kayıp denetimi özeti (T12)"). */
+export interface AuditRow {
+  seq: string;
+  /** Canonical form: lowercase, hyphenated, 36 characters. */
+  id: string;
+  rev: string;
+}
+
+/** The digest's input text: one `<seq>:<id>:<rev>
+` line per row, the last one included. */
+export function auditDigestText(rows: readonly AuditRow[]): string {
+  return rows
+    .map(
+      (r) => `${r.seq}:${r.id}:${r.rev}
+`,
+    )
+    .join('');
+}
+
+/** Lowercase hex SHA-256 of the UTF-8 digest text. */
+export function auditDigest(rows: readonly AuditRow[]): string {
+  return createHash('sha256').update(auditDigestText(rows), 'utf8').digest('hex');
+}
+
+/**
+ * The rows of a seeded conversation as `user` sees them in [fromSeq, toSeq], from the seed alone
+ * (docs/protocol.md "M3 ekleri", `{{audit:…}}`): revs follow the seed order (reactions, edits,
+ * deleted), a message's rev is that of its last seeded change, 0 when none.
+ */
+export function seedAuditRows(
+  seed: FlowSeed,
+  messages: ReadonlyMap<string, string>,
+  conversation: string,
+  user: string,
+  fromSeq: number,
+  toSeq: number,
+): AuditRow[] {
+  const c = seed.conversations.find((x) => x.name === conversation);
+  if (c === undefined) throw new Error(`unknown conversation ${conversation}`);
+  const total = c.messages.reduce((n, m) => n + m.count, 0);
+  const visibleFrom = c.members.find((m) => m.user === user)?.visibleFromSeq ?? 1;
+  const revs = new Map<number, number>();
+  let rev = 0;
+  for (const r of c.reactions) revs.set(r.seq, (rev += 1));
+  for (const e of c.edits) revs.set(e.seq, (rev += 1));
+  for (const d of c.deleted) revs.set(d, (rev += 1));
+  const rows: AuditRow[] = [];
+  for (let seq = Math.max(fromSeq, visibleFrom); seq <= Math.min(toSeq, total); seq += 1) {
+    const id = messages.get(`${conversation}:${seq.toString()}`);
+    if (id === undefined) throw new Error(`no id for ${conversation}:${seq.toString()}`);
+    rows.push({ seq: seq.toString(), id: id.toLowerCase(), rev: (revs.get(seq) ?? 0).toString() });
+  }
+  return rows;
 }
 
 const TOKEN_PATTERN = /\{\{([^{}]*)\}\}/g;
@@ -44,6 +104,13 @@ function produce(token: string, values: FlowValues): string {
       return lookup(values.conversations, args.join(':'));
     case 'team':
       return lookup(values.teams, args.join(':'));
+    case 'audit': {
+      if (values.seed === undefined) throw new Error(`placeholder "{{${token}}}" needs the seed`);
+      const [conversation = '', user = '', from = '', to = ''] = args;
+      return auditDigest(
+        seedAuditRows(values.seed, values.messages, conversation, user, Number(from), Number(to)),
+      );
+    }
     case 'msg':
       return lookup(values.messages, args.join(':'));
     case 'token':

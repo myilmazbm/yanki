@@ -2728,20 +2728,17 @@ export class ReferenceServer {
     const found = this.teamChannel(rawId);
     const teamRole = found?.team.members.get(userId)?.role;
     const isMember = found?.channel.members.has(userId) === true;
-    const isPrivate = found?.channel.visibility === 'private';
-    if (
-      found === null ||
-      teamRole === undefined ||
-      (isPrivate && teamRole !== 'owner' && !isMember)
-    )
-      throw notFound();
+    if (found === null || teamRole === undefined) throw notFound();
     const { channel } = found;
-    if (isPrivate && !isMember)
-      throw forbidden('A team owner cannot add itself to a private channel.');
-    if (!isMember) {
-      this.takeManageToken(userId);
-      this.addChannelMemberRows(channel, [userId], 'member');
+    // Already a member (public or private): 200, no event, no management budget spent.
+    if (isMember) return { conversation: this.syncRow(channel, userId) };
+    if (channel.visibility === 'private') {
+      if (teamRole === 'owner')
+        throw forbidden('A team owner cannot add itself to a private channel.');
+      throw notFound();
     }
+    this.takeManageToken(userId);
+    this.addChannelMemberRows(channel, [userId], 'member');
     return { conversation: this.syncRow(channel, userId) };
   }
 
@@ -2783,6 +2780,9 @@ export class ReferenceServer {
     if (channel.general) throw forbidden('Nobody is removed from the General channel.');
     const role = this.effectiveRole(channel, userId);
     if (role !== 'owner' && role !== 'admin') throw forbidden('The role is not enough.');
+    // The channel's stored owner goes by leaving, by leaving the team or through the admin panel.
+    if (channel.members.get(target)?.role === 'owner')
+      throw forbidden("The channel's owner cannot be removed.");
     this.takeManageToken(userId);
     this.dropMember(channel, target);
     return { membersRev: channel.membersRev.toString() };

@@ -5,12 +5,16 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   findFixturesRoot,
   loadFlowFixtures,
+  auditDigest,
+  auditDigestText,
   matchFlow,
   parseFlowFixture,
   referenceFlowTarget,
   runFlow,
+  seedAuditRows,
+  substitute,
 } from '../src/index.js';
-import type { FlowValues } from '../src/index.js';
+import type { FlowSeed, FlowValues } from '../src/index.js';
 
 /**
  * The v2 parser rejects what a runner could only misread, and the runner fails loudly on the
@@ -214,8 +218,111 @@ describe('v2 flow parser', () => {
       },
       /parent/,
     ],
+    [
+      'a fractional ageSeconds',
+      {
+        ...base,
+        seed: {
+          users: ['alice', 'bob'],
+          conversations: [
+            {
+              name: 'c1',
+              type: 'group',
+              owner: 'alice',
+              members: ['alice', 'bob'],
+              messages: [{ sender: 'alice', count: 1, ageSeconds: 1.5 }],
+            },
+          ],
+        },
+        steps: [{ actor: 'alice', dir: 'barrier' }],
+      },
+      /ageSeconds/,
+    ],
+    [
+      'a client-action with two bodies',
+      {
+        ...base,
+        clientActor: 'alice',
+        steps: [
+          { actor: 'alice', dir: 'client-action', json: { sendMessage: {}, editMessage: {} } },
+        ],
+      },
+      /exactly one ClientFrame body/,
+    ],
+    [
+      'a client-action without a body',
+      {
+        ...base,
+        clientActor: 'alice',
+        steps: [{ actor: 'alice', dir: 'client-action', json: {} }],
+      },
+      /exactly one ClientFrame body/,
+    ],
+    [
+      'a fractional burst',
+      { ...base, limits: { userManageBurst: 1.5 }, steps: [{ actor: 'alice', dir: 'barrier' }] },
+      /must be an integer/,
+    ],
+    [
+      '{{audit}} in a sent frame',
+      { ...base, steps: [{ actor: 'alice', dir: 'c2s', json: { x: '{{audit:c1:alice:1:2}}' } }] },
+      /only appear in an expectation/,
+    ],
+    [
+      '{{audit}} for a non-member',
+      {
+        ...base,
+        seed: { ...base.seed, users: ['alice', 'bob', 'carol'] },
+        steps: [{ actor: 'alice', dir: 's2c', json: { x: '{{audit:c1:carol:1:2}}' } }],
+      },
+      /not a member/,
+    ],
+    [
+      '{{audit}} with fromSeq above toSeq',
+      { ...base, steps: [{ actor: 'alice', dir: 's2c', json: { x: '{{audit:c1:alice:3:2}}' } }] },
+      /fromSeq <= toSeq/,
+    ],
+    [
+      '{{audit}} of an unknown conversation',
+      { ...base, steps: [{ actor: 'alice', dir: 's2c', json: { x: '{{audit:zz:alice:1:2}}' } }] },
+      /unknown conversation/,
+    ],
   ])('rejects %s', (_label, body, error) => {
     expect(() => parseFlowFixture(write('bad', body))).toThrow(error);
+  });
+
+  it('reads featureLevel, ageSeconds 0, the management knobs and real rates', () => {
+    const plain = parseFlowFixture(
+      write('m2', { ...base, steps: [{ actor: 'alice', dir: 'barrier' }] }),
+    );
+    expect(plain.featureLevel).toBe(0);
+    const flow = parseFlowFixture(
+      write('m3', {
+        ...base,
+        featureLevel: 3,
+        limits: { userManageBurst: 1, userManagePerMinute: 0.5, userReactionPerSecond: 0.001 },
+        seed: {
+          users: ['alice', 'bob'],
+          conversations: [
+            {
+              name: 'c1',
+              type: 'group',
+              owner: 'alice',
+              members: ['alice', 'bob'],
+              messages: [{ sender: 'alice', count: 2, ageSeconds: 0 }],
+            },
+          ],
+        },
+        steps: [{ actor: 'alice', dir: 's2c', json: { digest: '{{audit:c1:bob:1:9}}' } }],
+      }),
+    );
+    expect(flow.featureLevel).toBe(3);
+    expect(flow.limits).toEqual({
+      userManageBurst: 1,
+      userManagePerMinute: 0.5,
+      userReactionPerSecond: 0.001,
+    });
+    expect(flow.seed.conversations[0]?.messages[0]?.ageSeconds).toBe(0);
   });
 
   it('reads v1 and v2 directories side by side', () => {
@@ -265,6 +372,41 @@ describe('flow matcher', () => {
     expect(matchFlow({ a: '{{absent}}' }, { a: 0 }, v)).not.toBeNull();
     expect(matchFlow(['{{unordered}}', '{{user:alice}}', 'b'], ['b', 'u-a'], v)).toBeNull();
     expect(matchFlow(['{{unordered}}', 'a', 'a'], ['a', 'b'], v)).not.toBeNull();
+  });
+
+  it('computes {{audit}} from the seed: seed revs, visibility, deleted rows', () => {
+    const seed: FlowSeed = {
+      users: ['alice', 'bob'],
+      userInfo: {},
+      teams: [],
+      conversations: [
+        {
+          name: 'c1',
+          type: 'group',
+          owner: 'alice',
+          members: [{ user: 'alice' }, { user: 'bob', visibleFromSeq: 2 }],
+          messages: [{ sender: 'alice', count: 3 }],
+          deleted: [3],
+          lastRead: {},
+          reactions: [{ seq: 2, user: 'alice', emoji: '👍' }],
+          edits: [{ seq: 2, body: 'x' }],
+        },
+      ],
+    };
+    const ids = new Map([
+      ['c1:1', '0190F0A1-0000-7000-8000-A00000000001'],
+      ['c1:2', '0190f0a1-0000-7000-8000-a00000000002'],
+      ['c1:3', '0190f0a1-0000-7000-8000-a00000000003'],
+    ]);
+    const rows = seedAuditRows(seed, ids, 'c1', 'bob', 1, 10);
+    expect(auditDigestText(rows)).toBe(
+      '2:0190f0a1-0000-7000-8000-a00000000002:2\n3:0190f0a1-0000-7000-8000-a00000000003:3\n',
+    );
+    const v = { ...values(), messages: ids, seed };
+    expect(substitute('{{audit:c1:bob:1:10}}', v)).toBe(auditDigest(rows));
+    expect(auditDigestText(seedAuditRows(seed, ids, 'c1', 'alice', 1, 1))).toBe(
+      '1:0190f0a1-0000-7000-8000-a00000000001:0\n',
+    );
   });
 
   it('fills producer placeholders in keys and honours {{exact}}', () => {

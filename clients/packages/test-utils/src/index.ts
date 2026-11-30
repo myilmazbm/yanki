@@ -101,8 +101,14 @@ export type {
   FlowStep,
 } from './flow.js';
 
-export { matchFlow, substitute } from './flow-match.js';
-export type { FlowValues } from './flow-match.js';
+export {
+  auditDigest,
+  auditDigestText,
+  matchFlow,
+  seedAuditRows,
+  substitute,
+} from './flow-match.js';
+export type { AuditRow, FlowValues } from './flow-match.js';
 
 export { referenceFlowTarget, runFlow } from './flow-runner.js';
 export type {

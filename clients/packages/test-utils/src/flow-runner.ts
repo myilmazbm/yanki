@@ -81,6 +81,7 @@ export async function runFlow(fixture: FlowFixture, target: FlowTarget): Promise
     messages: ids.messages,
     tokens,
     bound: new Map(),
+    seed: fixture.seed,
   };
   const connections = new Map<string, FlowConnection>();
   let barrierCounter = 0;

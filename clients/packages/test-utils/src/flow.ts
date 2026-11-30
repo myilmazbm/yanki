@@ -157,6 +157,8 @@ export const FLOW_LIMIT_KEYS = [
   'userReactionPerSecond',
   'userCreateBurst',
   'userCreatePerMinute',
+  'userManageBurst',
+  'userManagePerMinute',
 ] as const;
 export type FlowLimitKey = (typeof FLOW_LIMIT_KEYS)[number];
 
@@ -208,6 +210,7 @@ const PRODUCER_KINDS: ReadonlySet<string> = new Set([
   'token',
   'ref',
   'team',
+  'audit',
 ]);
 const MATCHER_KINDS: ReadonlySet<string> = new Set(['bind', 'absent', 'unordered']);
 /** The key of an expected object that forbids keys the expectation does not name. */
@@ -436,7 +439,7 @@ function parseSeed(raw: unknown, where: string): FlowSeed {
       const everyone = optionalBoolean(m.everyone, mat, 'everyone');
       if (everyone === true) batch.everyone = true;
       if (m.ageSeconds !== undefined)
-        batch.ageSeconds = requirePositiveInt(m.ageSeconds, mat, 'ageSeconds');
+        batch.ageSeconds = requirePositiveInt(m.ageSeconds, mat, 'ageSeconds', 0);
       for (let i = 1; i <= count; i += 1) if (batch.parent !== undefined) replies.add(total + i);
       total += count;
       return batch;
@@ -528,6 +531,9 @@ function parseLimits(raw: unknown, where: string): Partial<Record<FlowLimitKey, 
       fail(where, `unknown limit "${key}"`);
     if (typeof value !== 'number' || !(value > 0))
       fail(where, `limit "${key}" must be a positive number`);
+    // Burst knobs count tokens; rate knobs (…PerSecond, …PerMinute) are real numbers.
+    if (key.endsWith('Burst') && !Number.isInteger(value))
+      fail(where, `limit "${key}" must be an integer`);
     limits[key as FlowLimitKey] = value;
   }
   return limits;
@@ -557,8 +563,13 @@ function parseStep(raw: unknown, where: string, actors: Record<string, unknown>)
       if (queued === true) step.queued = true;
       return step;
     }
-    case 'client-action':
-      return { dir, actor: actorOf(), json: requireObject(raw.json, where, 'json') };
+    case 'client-action': {
+      const json = requireObject(raw.json, where, 'json');
+      // A ClientFrame body: exactly one member (`{"editMessage": {…}}`), no rid.
+      if (Object.keys(json).length !== 1)
+        fail(where, 'a client-action json must have exactly one ClientFrame body member');
+      return { dir, actor: actorOf(), json };
+    }
     case 'client-expect': {
       const step: Extract<FlowStep, { dir: 'client-expect' }> = { dir, actor: actorOf() };
       if (raw.quiet === true) step.quiet = true;
@@ -676,6 +687,8 @@ interface ReferenceContext {
   teams: ReadonlySet<string>;
   actors: ReadonlySet<string>;
   conversations: ReadonlyMap<string, number>;
+  /** conversation → its seeded member user names */
+  members: ReadonlyMap<string, ReadonlySet<string>>;
   bound: Set<string>;
 }
 
@@ -729,6 +742,26 @@ function checkTokens(
           }
           break;
         }
+        case 'audit': {
+          if (!expectation) fail(where, `"${match[0]}" may only appear in an expectation`);
+          const [conv = '', user = '', from = '', to = '', ...extra] = args;
+          const fromSeq = Number(from);
+          const toSeq = Number(to);
+          if (extra.length > 0 || args.length !== 4)
+            fail(where, '"{{audit:…}}" must be {{audit:<conv>:<user>:<fromSeq>:<toSeq>}}');
+          if (!context.conversations.has(conv))
+            fail(where, `"${match[0]}" names an unknown conversation`);
+          if (context.members.get(conv)?.has(user) !== true)
+            fail(where, `"${match[0]}" names a user who is not a member`);
+          if (
+            !Number.isInteger(fromSeq) ||
+            !Number.isInteger(toSeq) ||
+            fromSeq < 1 ||
+            fromSeq > toSeq
+          )
+            fail(where, `"${match[0]}" needs 1 <= fromSeq <= toSeq`);
+          break;
+        }
         case 'ref':
           if (!context.bound.has(args.join(':')))
             fail(where, `"${match[0]}" is used before its bind`);
@@ -767,6 +800,9 @@ function validateReferences(fixture: FlowFixture): void {
     actors: new Set(Object.keys(fixture.actors)),
     conversations: new Map(
       fixture.seed.conversations.map((c) => [c.name, c.messages.reduce((n, m) => n + m.count, 0)]),
+    ),
+    members: new Map(
+      fixture.seed.conversations.map((c) => [c.name, new Set(c.members.map((m) => m.user))]),
     ),
     bound: new Set(),
   };
