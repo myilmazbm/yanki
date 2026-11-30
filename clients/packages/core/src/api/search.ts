@@ -51,7 +51,8 @@ export interface ParsedSearchInput {
  * client core parses `from:`, `in:`, `before:`, `after:` and maps them to the parameters, names to
  * ids through `resolvers`, a local date to an instant in the host's local time zone). Text that is
  * not a filter stays in `q` as typed (the wire never parses filters). `now` (epoch ms) anchors
- * relative dates. (Stub until `m3-client-model`.)
+ * relative dates. It does not count terms or length: the server's rule (P10,
+ * `Yanki.Core.Search.SearchQueryText`) answers `422`. (Stub until `m3-client-model`.)
  */
 export function parseSearchInput(
   _input: string,

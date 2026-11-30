@@ -115,7 +115,11 @@ public readonly record struct SearchScope(Guid ConversationId, long VisibleFromS
 /// One query as the search node receives it (the mesh <c>SearchRequest</c> without its transport fields). The api
 /// node built it from the HTTP request and the user's scopes read from SQL for this query.
 /// </summary>
-/// <param name="Text">The free text (<c>q</c>): plain terms and double-quoted phrases, at most 16 terms (P10); may be empty when a filter is given.</param>
+/// <param name="Text">
+/// The free text (<c>q</c>) as the user sent it: plain terms and double-quoted phrases (P10). The api node checked it
+/// with <see cref="SearchQueryText.TryParse"/> (<see cref="SearchQueryTextStatus.Ok"/>, or <see cref="SearchQueryTextStatus.Empty"/>
+/// when a filter is given); the index reads its terms with the same method and never counts them another way.
+/// </param>
 /// <param name="Scopes">At most 100,000; never empty (the api node answers without asking when nothing is visible).</param>
 /// <param name="SenderIds"><c>from</c>: only these senders; empty = any.</param>
 /// <param name="After"><c>after ≤ createdAt</c>, UTC; null = no bound.</param>
@@ -144,7 +148,12 @@ public enum SearchIndexStatus
     /// <summary>The cursor cannot be parsed, exceeds its bounds or belongs to another query (mesh <c>INVALID_ARGUMENT</c>, HTTP 400).</summary>
     InvalidCursor = 1,
 
-    /// <summary>The request is outside the bounds above (mesh <c>INVALID_ARGUMENT</c>; the api node should never send it).</summary>
+    /// <summary>
+    /// The request is outside the bounds above, or its text is not <see cref="SearchQueryTextStatus.Ok"/>/<see cref="SearchQueryTextStatus.Empty"/>
+    /// by <see cref="SearchQueryText.TryParse"/> (mesh <c>INVALID_ARGUMENT</c>; the api node answers <c>400 bad_request</c>
+    /// as mesh.proto says). Both sides check with the same code, so it is a defect or a version skew, never a user's
+    /// query the endpoint accepted.
+    /// </summary>
     InvalidQuery = 2,
 }
 
