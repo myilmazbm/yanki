@@ -84,6 +84,9 @@ public static class YankiInstruments
 
         /// <summary>Counter, <c>{reload}</c>: member cache loads. Tag <see cref="Tags.Trigger"/> (<c>miss</c>, <c>expired</c>, <c>members_rev</c>, <c>hint</c>).</summary>
         public const string MemberCacheLoads = "yanki.realtime.delivery.member_cache_loads";
+
+        /// <summary>Histogram, <c>ms</c>: one member cache load (the SQL read included). Tag <see cref="Tags.Trigger"/>.</summary>
+        public const string MemberLoadDuration = "yanki.realtime.delivery.member_load_duration";
     }
 
     /// <summary>Instruments of <see cref="Meters.Realtime"/> owned by m2-hub-inbound.</summary>

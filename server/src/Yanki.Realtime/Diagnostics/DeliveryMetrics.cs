@@ -24,6 +24,7 @@ public sealed class DeliveryMetrics : IDisposable
     private readonly Counter<long> _catchUpRuns;
     private readonly Counter<long> _catchUpMessages;
     private readonly Counter<long> _memberCacheLoads;
+    private readonly Histogram<double> _memberLoadDuration;
 
     /// <summary>Creates the instruments from the host's meter factory.</summary>
     public DeliveryMetrics(IMeterFactory meterFactory)
@@ -49,6 +50,8 @@ public sealed class DeliveryMetrics : IDisposable
             "Messages read by catch-up.");
         _memberCacheLoads = _meter.CreateCounter<long>(YankiInstruments.Delivery.MemberCacheLoads, "{reload}",
             "Member cache loads.");
+        _memberLoadDuration = _meter.CreateHistogram<double>(YankiInstruments.Delivery.MemberLoadDuration, "ms",
+            "One member cache load, the SQL read included.");
     }
 
     /// <summary>One event frame was encoded.</summary>
@@ -96,6 +99,10 @@ public sealed class DeliveryMetrics : IDisposable
 
     /// <summary>A member cache load started.</summary>
     public void MemberCacheLoad(string trigger) => _memberCacheLoads.Add(1, Tag(YankiInstruments.Tags.Trigger, trigger));
+
+    /// <summary>A member cache load took <paramref name="milliseconds"/>.</summary>
+    public void MemberLoadFinished(string trigger, double milliseconds) =>
+        _memberLoadDuration.Record(milliseconds, Tag(YankiInstruments.Tags.Trigger, trigger));
 
     /// <inheritdoc />
     public void Dispose() => _meter.Dispose();

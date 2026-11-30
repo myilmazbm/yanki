@@ -224,6 +224,11 @@ toplamanın kuşağı, nedeni ve bloklayıp bloklamadığı. İzleyici yalnız d
 | `yanki.identity.session_lookup_timeouts` | Counter | `stage` = `connection` (bağlantı daha açılmamıştı) \| `statement` |
 | `yanki.identity.session_lookup_concurrency` | Histogram | — (bir arama başlarken düğümde uçuşta olan aramalar, kendisi dahil) |
 
+Üye önbelleği (m2-stab, `Yanki.Realtime`): `yanki.realtime.delivery.member_load_duration` (Histogram, ms; `trigger` = `miss` \|
+`expired` \| `members_rev` \| `hint`) bir üye listesi yüklemesinin süresidir, SQL okuması dahil; yükleme başına bir kayıt, mesaj
+başına değil. 250 ms ve üstü süren bir yükleme bir kez loglanır (olay **1108**, Warning: süre, tetik, üye sayısı; konuşma ya da
+kullanıcı kimliği yok): o konuşmanın sonraki olayları yüklemenin arkasında beklemiştir.
+
 ## Altın fixture'lar
 
 `api/fixtures/ws/*.json` biçimi `docs/protocol.md`'de tanımlıdır. Sunucu tarafı sözleşme testleri

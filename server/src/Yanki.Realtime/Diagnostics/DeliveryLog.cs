@@ -39,4 +39,8 @@ internal static partial class DeliveryLog
     [LoggerMessage(EventId = 1107, Level = LogLevel.Error,
         Message = "Unhandled failure in the delivery sweep.")]
     public static partial void SweepFailure(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 1108, Level = LogLevel.Warning,
+        Message = "A conversation's member list took {DurationMs:F0} ms to load ({Trigger}, {Members} members); the conversation's later events waited behind it.")]
+    public static partial void SlowMemberLoad(ILogger logger, double durationMs, string trigger, int members);
 }
