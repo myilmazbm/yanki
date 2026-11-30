@@ -124,6 +124,9 @@ export class MemoryStorage implements Storage {
   }
 
   listMessages(conversationId: string, query: MessageQuery): Promise<StoredMessage[]> {
+    if (query.roots !== undefined) {
+      return notImplementedAsync('MemoryStorage.listMessages (roots)', V2_OWNER);
+    }
     if (query.afterSeq !== undefined && query.beforeSeq !== undefined) {
       return Promise.reject(new RangeError('listMessages: afterSeq and beforeSeq are exclusive'));
     }

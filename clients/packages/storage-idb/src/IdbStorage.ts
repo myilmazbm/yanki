@@ -284,6 +284,9 @@ export class IdbStorage implements Storage {
   }
 
   async listMessages(conversationId: string, query: MessageQuery): Promise<StoredMessage[]> {
+    if (query.roots !== undefined) {
+      throw new YankiNotImplementedError('IdbStorage.listMessages (roots)', V2_OWNER);
+    }
     const { afterSeq, beforeSeq } = query;
     if (afterSeq !== undefined && beforeSeq !== undefined) {
       throw new RangeError('listMessages: afterSeq and beforeSeq are exclusive');

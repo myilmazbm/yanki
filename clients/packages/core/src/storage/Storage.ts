@@ -363,6 +363,11 @@ export interface MessageQuery {
   afterSeq?: bigint;
   beforeSeq?: bigint;
   limit: number;
+  /**
+   * v2: only messages without `parentId` (thread roots and plain messages), with the window rules
+   * applied to those: the main timeline shows replies under their root ("Thread (T1)").
+   */
+  roots?: boolean;
 }
 
 /**
