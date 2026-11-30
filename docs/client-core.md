@@ -581,6 +581,25 @@ alan uygulamaya sync motoru girmez). Tüm genel API satırları bilgi içindir. 
 aşıldığında sıfırdan farklı kodla çıkar. "Bağımlılıklar dahil" satırındaki fark protobuf-es çalışma
 zamanıdır ve uygulamada `@yanki/protocol` ile paylaşılır.
 
+## M3 dikişleri (`m3-contracts-seams`)
+
+M3'ün istemci yüzeyi tip ve imza olarak donmuştur; gövdeleri dalga 1 paketleri doldurur. Doldurulmamış bir üye çağrılırsa
+`YankiNotImplementedError` (`seam`, `owner`) ile reddeder; boş bir başarı döndürmez. Web paketleri yalnız `@yanki/core`'un
+`index.ts`'inden içe aktarır.
+
+| Yüzey | Yer | Dolduran |
+|---|---|---|
+| Depolama sözleşmesi v2: `STORAGE_SCHEMA_VERSION`, mesaj ve konuşmanın M3 alanları, `StoredMessageLocal` (thread tabanı, "benim tepkim", görülen `rev`), `StoredOperation`, `listThread`, `getMessageLocals`, `listOperations`, `destroy` | `src/storage/Storage.ts` | `m3-client-model` (`MemoryStorage`, `IdbStorage`, uygunluk paketi) |
+| HTTP modülleri: `ChatApi.thread/reactionUsers/auditDigest`, `TeamsApi`, `DirectoryApi`, `SearchApi` + `parseSearchInput`, `OpsApi`, `AdminApi`; ayrıştırılmış tipler `src/api/types.ts`'te | `src/api/**` | `m3-client-model` |
+| `ChatClient`'ın M3 yöntemleri ve olayları (`sessionEnded`, `operationFailed`), `MessageView`, `TeamView`, işlem kuyruğu, kayıp denetimi koşusu, `CLIENT_FEATURE_LEVEL` | `src/{sync,outbox,store}/**` | `m3-client-engine` |
+| Tek evli yardımcılar (uygulanmış): `auditDigest` (ortak vektörler), `foldName` (sunucunun `NameFolding`'i), `AuthClient.checkSession` (401'in nedeni, P18 b) | `src/sync/lossAudit.ts`, `src/text/foldName.ts`, `src/auth/client.ts` | — |
+
+Web veri katmanının yaşam döngüsüne bağlanması: motor `createChatClient({ storage, … })`, `start()`, `shutdown()` ile
+başlar ve durur; bağlantı durumu `client.ws.state` ve `client.ws.on('stateChange')`'dir (ya da `ChatState.connection`);
+oturum kapatma uyarısı `hasPendingOperations()`'a bakar; yerel veritabanı `Storage.destroy()` ile silinir; sunucunun
+sonlandırdığı oturum `client.on('sessionEnded', reason)` ile gelir (`checkSession` seçeneğiyle `revoked` ayırt edilir);
+oturumsuz açılışta nedeni `AuthClient.lastSessionCheck()` verir.
+
 ## Sonra
 
 - **Ağ farkındalığı:** `Platform.network` bağlanınca çevrimdışıyken boşuna deneme yapılmaz.
