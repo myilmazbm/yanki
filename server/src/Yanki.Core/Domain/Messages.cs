@@ -89,8 +89,11 @@ public sealed class Message
 public sealed class MessageChange
 {
     /// <summary>
-    /// Clustered primary key, an identity: increasing in insert order, which is not commit order (a reader that must
-    /// not skip a row still in flight reads with <c>READCOMMITTEDLOCK</c> or keeps a margin; docs/data-model.md).
+    /// Clustered primary key, an identity: increasing in insert order, which is not commit order. A reader never moves
+    /// its cursor past the first missing id until that gap is older than a margin on SQL Server's clock (the next
+    /// row's <see cref="ChangedAt"/> against <c>SYSUTCDATETIME()</c>); only then is the gap taken as a rollback.
+    /// <c>READCOMMITTEDLOCK</c> alone does not close it: the id is allocated before the row exists and is locked
+    /// (docs/data-model.md).
     /// </summary>
     public long Id { get; set; }
 

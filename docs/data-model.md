@@ -282,9 +282,15 @@ gönderim yoluna hiçbir şey eklenmez (yeni mesajlar `messages`'tan, M2'nin yak
   `SYSUTCDATETIME()`). Gövde saklanmaz: okuyucu mesajın güncel hâlini `(conversation_id, seq)` ile okur.
 - Başka indeks yoktur. **Kimlik ekleme sırasıdır, commit sırası değildir**: daha küçük kimlikli bir satır, daha büyük kimlikli
   satır commit olduktan sonra commit olabilir. "Kimliği imleçten büyük olanlar" okuması RCSI altında henüz commit olmamış
-  satırı görmez ve imleç onun üstünden geçerse satır kaçar. Okuyucu ya `READCOMMITTEDLOCK` ipucuyla okur (uçuştaki satırın
-  kilidini bekler; değişiklik transaction'ları kısadır) ya da SQL saatine göre bir payın gerisinden ilerler; seçim
-  `m3-search-node`'undur ve testle gösterilir.
+  satırı görmez ve imleç onun üstünden geçerse satır kaçar. Kimlikte boşluk iki nedenle olur: henüz commit olmamış (uçuştaki)
+  bir ekleme ya da geri alınmış bir ekleme (kalıcıdır, kimlik yeniden verilmez). **Kural**: okuyucu imlecini ilk eksik kimliğin
+  ötesine, o boşluk SQL Server'ın saatine göre bir paydan eski olmadan taşımaz; boşluğun yaşı, onu izleyen ilk satırın
+  `changed_at`'i ile `SYSUTCDATETIME()` arasındaki farktır. Pay en uzun değişiklik transaction'ından büyüktür; dolduğunda
+  boşluk geri alınmış sayılır ve imleç geçer. Boşluğun ötesindeki satırlar beklerken de uygulanabilir (uygulama
+  `(conversation_id, seq)`'teki güncel hâli okuduğu için tekrar zararsızdır); kalıcı imleç yalnız boşluksuz önekte ilerler.
+  `READCOMMITTEDLOCK` ipucu eklenebilir ama payın yerine geçmez: kimlik değeri satır eklenip kilitlenmeden önce ayrılır (ekleme
+  kimlikli kümelenmiş anahtarın son sayfa mandalında bekleyebilir), o arada büyük kimlikli satır commit olabilir ve küçük
+  kimlikli satır henüz yoktur, beklenecek kilit de yoktur. Payın değeri ve testi `m3-search-node`'undur.
 - Tepkiler buraya yazılmaz (aramayı etkilemez). Tablo ileride sunucu tarafı `rev` yakalamasına kaynak olacaksa (T8) tepki türü
   eklemeli bir enum değeri olarak gelir.
 - Saklama: `changed_at`'e göre, kümelenmiş anahtarın başından `DELETE TOP (n)` (kimlik sırası zamana yakındır, ek indeks
