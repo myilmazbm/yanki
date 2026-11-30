@@ -6,7 +6,7 @@ haritaya dayanır (veri modeli, tel sözleşmesi, hub, sohbet alanı ve yetki, i
 2026-11-30'da K1–K12'yi önerildiği gibi kabul etti** (§2); liderin tasarım kararları §3'tedir (T1–T16). M2
 2026-11-30'da kapandı (`docs/m2-plan.md` §4'ün son bloğu); kapanışından M3'e geçen işler P14'tedir. Dalga 0'dan `main`'de olan:
 tel sözleşmesi (`m3-contracts-protocol`; kararları P1–P13 ve P15), göç, web iskeleti, web'in sunulması ve bileşen paketi (P16, P17);
-dalga 1'den `m3-client-fakes`. Sürenler: arama ön çalışmasının ilk adımı, `m3-web-shell` ve `m3-wave0-server` (P17), sonra `m3-contracts-seams`. Kapsamın kaynağı `docs/plan-v1.md` §3.3–§3.5.2, §3.10, §4.1–§4.2, §4.5, §5–§7 ve §9 (M3 satırı); bu
+dalga 1'den `m3-client-fakes`. Arama ön çalışmasının ilk adımı, `m3-web-shell` ve `m3-wave0-server` de birleşti (P18). Süren: `m3-contracts-seams`; ardından dalga 1. Kapsamın kaynağı `docs/plan-v1.md` §3.3–§3.5.2, §3.10, §4.1–§4.2, §4.5, §5–§7 ve §9 (M3 satırı); bu
 belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi, kısıtı ve doğrulamayı alır; yöntemi
 yazan seçer.
 
@@ -497,6 +497,33 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   P16 (e)'deki `m3-web-adopt-kit`'in adı ve kapsamı budur) ve `m3-wave0-server` (sunucu). İkisi `m3-contracts-seams`'ten önce
   birleşir. Birleştirmeden sonra `main`'de iki web testi kırmızıdır (iskeletin ekranları henüz bileşen paketinin katalog ve değer
   kurallarına uymuyor); `m3-web-shell` ekranları taşıyarak kapatır, testler gevşetilmez.
+- **P18. Dalga 0'ın kapanışında verilen kararlar (2026-12-01).** `m3-web-shell`, `m3-wave0-server` ve arama ön çalışmasının ilk
+  adımı yazıldı, birer kez incelendi, birer kez düzeltildi ve birleşti; `main`'de bütün testler yeşildir (iki web testi dahil).
+  Dalga 0'dan geriye `m3-contracts-seams` kaldı. (a) *Kayıp denetiminde "son görülme"* ayrı sütun değildir: rapor satırın ilk
+  görülme anını ve satıra yapılan son yazımın anını (özet isteği ya da bitirme bildirimi) gösterir; bu, son görülmenin alt sınırıdır
+  (P17 (c)'nin sözü böyle okunur). Göç değişmez. (b) *Oturumsuz açılışta yerel veri (K11 (d)):* oturum sorusunun 401 yanıtı, sunulan
+  oturumun bilerek sonlandırıldığını bilebildiğinde (yönetici ya da kullanıcı iptal etmişse) kapalı kümeden bir neden taşır
+  (`revoked`); web istemcisi bu nedeni görünce yerel veriyi hemen siler. Neden yoksa (süre dolmuş, çerez yok) veri bir sonraki
+  oturum açmaya kadar durur: aynı kullanıcı sürdürür, başka kullanıcı girerse motor başlamadan silinir. Sunucu yanı
+  `m3-contracts-seams`'in tek davranış istisnasıdır; istemci yanı `m3-web-data`'dadır. (c) P16 (c)'nin yasağı ortak React kodunu da
+  kapsar (`@yanki/hooks`); `@yanki/i18n` muaftır (uygulandı). (d) *`yanki.exe` `InvariantGlobalization`'ı açmaz:* Lucene.NET'in
+  Türkçe küçük harf süzgeci `tr` kültürünü ister. (e) *Arama, ön çalışmanın ilk adımından (`docs/m3-measurements.md` §1):*
+  Lucene.NET 4.8.0-beta00018 net10.0'da uyarısız derlenir; `Yanki.Search` yalnız `Lucene.Net` ve `Lucene.Net.Analysis.Common`'a
+  başvurur (`Queries` ve `Misc` araçta kalır). İndeks zaman sırasıyla beslenir ve log birleştirme politikasıyla tutulur; yeniden
+  kurma da zaman sırasıyla ekler (tarama sırasıyla kurulan indeks erken duramaz; SQL'i zaman sırasıyla okumanın maliyeti ikinci
+  adımda ölçülür). Sorgu yeniden eskiye yürür ve k'ıncı sonuç kalan belgelerin hepsinden yeni olduğunda durur; bu sınama sırası
+  bozuk beslemede de kesindir. (f) *Yetki süzgecinin biçimi sorgu başına seçilir* ve üç biçim vardır: terimin kayıtlarından yürüyen
+  (görünür pay büyükken), süzgeçten yürüyen (konuşma sayısı azken) ve konuşmaların kayıtlarından yürüyen (görünür belge toplamı
+  küçükken). Üçüncüsü ön çalışmanın "çok konuşma, çok az görünür mesaj" köşesi için zorunludur: öteki iki biçim orada 30M belgede
+  170–270 ms ve üstüdür, indeks bütçesi 60 ms'dir. Seçim için arama düğümüne giden istek her konuşma kapsamında görünürlük sınırıyla
+  birlikte konuşmanın son `seq`'ini de taşır (mesh arama isteğine bir alan eklenir; dondurulmuş proto'da onaylı tek değişikliktir ve
+  `m3-contracts-seams` yapar); `api` düğümü hiç görünür mesajı olmayan kapsamları isteğe koymaz. P10'un sınırları değişmez; köşe
+  ikinci adımda 500M'de ölçülür, tutmazsa P10'un 422 eşiği yeniden ele alınır. (g) *Tek terimin ötesi ölçülmedi:* çok terimli sorgu,
+  öbek, aynı gündeki tam eşleşmenin öne alınması (K9), kök bulma, hatalı yazım için ikinci sorgu ve imleçle sonraki sayfa ikinci
+  adımın işidir; `m3-search-index` sorgu döngüsünü bunlar ölçülmeden dondurmaz, arayüzünü dar tutar. (h) *Protokolde açık iki
+  cümle* (sahte sunucu paketinden): oynatma sırasında çıkış kuyruğunun tümü taşarsa `ReplayComplete` gelir mi ve hangi imleçlerle;
+  boşaltılan kuyruk sıradaki yanıtları (`Ack`, `Error`) da atar mı. `m3-hub` düğümün bugün ne yaptığını raporlar; lider cümleyi
+  protokole ve sahte sunucuya yazar.
 
 ## 4. İş paketleri
 
