@@ -363,14 +363,10 @@ satırı yoktur).
   - *Güncelleyenler:* özet isteği (`requests`) ve istemcinin "denetimi bitirdim" bildirimi (`audits_completed`,
     `last_completed_at`, `conversations_checked`, `mismatches`, `failed_operations`) aynı satırı günceller. Hiç denetim yapmayan
     istemcinin satırı raporda **tamamlanmamış** olarak görünür.
-  - *Rapor* oturumun o günkü ilk ve son görülme anını da gösterir (birkaç saniye yaşamış bir oturum öyle okunur). İlk görülme
-    `first_seen_at`'tir. **Açık (lider kararı bekliyor): son görülmenin tanımı.** Göçte bir son görülme sütunu yoktur ve
-    yukarıdaki yazma kuralı (oturum-gün başına düğüm başına en çok bir ekleme, ilk `/sync`'ten) onu doldurmaz: aynı
-    eklemeyle yazılan bir sütun yalnız son düğümün ilk görülmesini tutardı. Seçenekler: (1) sütun eklenmez, son görülme
-    satırın yazım anlarının en geçidir (`first_seen_at`, özet isteği, `last_completed_at`) ve rapor onu alt sınır diye
-    gösterir; (2) göçe bir sütun eklenir ve sonraki `/sync` yanıtlarından seyreltilmiş ikinci bir yazma (ör. oturum-gün
-    başına düğüm başına saatte en çok bir) izin alır; bu sıcak yol değişikliğidir, ölçülerek yapılır. Yazıcı ve rapor bu
-    karar verilmeden son görülmeyi tanımlamaz.
+  - *Rapor* oturumun o günkü ilk ve son görülme anını da gösterir (birkaç saniye yaşamış bir oturum öyle okunur). Son
+    görülme ayrı bir sütun değildir, göç değişmez (`docs/m3-plan.md` P18 (a)): rapor satırın ilk görülme anını
+    (`first_seen_at`) ve satıra yapılan son yazımın anını (özet isteği ya da bitirme bildirimi) gösterir. Bu, oturumun son
+    görüldüğü anın alt sınırıdır.
   - *Seçenek:* kayıp denetimi bir seçenektir, **varsayılanı kapalıdır** ve pilotta açılır. Kapalıyken hiçbir yola iş eklemez
     (`/sync` satır doğurmaz, tabloya yazılmaz).
   - *Kim yazar:* dikişi `m3-contracts-seams` tanımlar; yazıcı `m3-ops`'tadır, `/sync` ucu onu çağırır. Bu belge yalnız kuralı

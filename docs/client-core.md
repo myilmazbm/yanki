@@ -629,9 +629,10 @@ pencerede `loadOlder`). Depolama `m3-client-model`, motor `m3-client-engine`, ku
 **Etkinlik** (P19 (h)). İstemcide tutulan, sınırlı bir günlüktür: en çok `ACTIVITY_LOG_LIMIT` (500) öğe, yeniden eskiye;
 sunucu ucu yoktur, yerel veriyle birlikte silinir (`clear`, `destroy`; konuşma silinince onun öğeleri de). Öğeyi yalnız
 motorun tek yazma yolu ekler: bir mesaj cihaza **ilk kez** saklandığında, o an `seq`'i konuşmanın okundu imlecinin
-üstündeyse ve göndereni kullanıcı değilse, şu sırayla ilk uyan türle tek öğe: (1) `mention`: beni adımla anıyor; (2)
-`everyone`: herkesi anıyor ve konuşmanın bildirim düzeyi buna izin veriyor (`all` ya da `mentions`; `none` eklemez;
-sessize alma etkilemez; K6); (3) `threadReply`: kökü benim olan ya da içinde benim yanıtım tutulan bir thread'e yanıt.
+üstündeyse ve göndereni kullanıcı değilse, şu sırayla ilk uyan türle tek öğe: (1) `mention`: beni adımla anıyor; sessize
+alma ve bildirim düzeyi ne olursa olsun her zaman; (2) `everyone`: herkesi anıyor (K6), yalnız bildirim düzeyim o konuşmada
+`all` ya da `mentions` **ve** konuşma sessize alınmamışken; (3) `threadReply`: kökü benim olan ya da içinde benim yanıtım
+tutulan bir thread'e yanıt, yalnız konuşma sessize alınmamış ve bildirim düzeyim `none` değilken.
 Öğe mesaj durumu taşımaz; görünüm (`ChatClient.activityViews`, `ActivityView`) mesajın güncel hâlini okur ve
 `ChatState.activityVersion` büyüdükçe yeniden okunur. Öğe, yazma partisinde mesajla birlikte yazılır
 (`WriteBatch.putActivity`); sınır yazmanın sonunda uygulanır. Depolama `m3-client-model`, motor `m3-client-engine`, ekran

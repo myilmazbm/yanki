@@ -364,8 +364,8 @@ export interface StoredOperation {
 
 /**
  * Kinds of an Activity item (docs/m3-plan.md P19 h): a message that mentions the user by name,
- * one that mentions everyone in a conversation whose notification level allows it (K6), or a
- * reply in a thread whose root is the user's or that holds a reply of the user's.
+ * one that mentions everyone (K6), or a reply in a thread whose root is the user's or that holds a
+ * reply of the user's. Which of them `muted` and `notifyLevel` allow: {@link StoredActivity}.
  */
 export type ActivityKind = 'mention' | 'everyone' | 'threadReply';
 
@@ -379,11 +379,12 @@ export const ACTIVITY_LOG_LIMIT = 500;
  * before; a later state of a held message never adds one), when at that moment the message's `seq`
  * is above the conversation's read cursor, its sender is not the user, and one of the kinds
  * applies, checked in this order (one item per message, the first kind that applies):
- * 1. `mention`: `mentions.userIds` lists the user;
- * 2. `everyone`: `mentions.everyone` and the conversation's `notifyLevel` is `all` or `mentions`
- *    (absent = `all`; `none` adds nothing; `muted` does not matter);
+ * 1. `mention`: `mentions.userIds` lists the user; always, whatever `muted` and `notifyLevel`;
+ * 2. `everyone`: `mentions.everyone`, the conversation's `notifyLevel` is `all` or `mentions`
+ *    (absent = `all`) AND the conversation is not `muted`;
  * 3. `threadReply`: the message is a reply (`parentId`) and the root held here is the user's, or a
- *    reply of the user's to the same root is held here.
+ *    reply of the user's to the same root is held here; only when the conversation is not `muted`
+ *    and its `notifyLevel` is not `none`.
  * The item keeps no message state: a view reads the message's current state (edited, deleted)
  * when it shows the item.
  */

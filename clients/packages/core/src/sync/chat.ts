@@ -304,7 +304,10 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
   /**
    * M3 (docs/m3-plan.md P19 h): a page of the Activity view, newest first (`StoredActivity`: at
    * most `ACTIVITY_LOG_LIMIT` items on the device, added by the engine's single write path by the
-   * rule written there; no server endpoint; deleted with the local data). Re-read when
+   * rule written there: a mention by name always adds an item; an everyone-mention only at
+   * `notifyLevel` `all` or `mentions` in a conversation that is not muted; a thread reply only in a
+   * conversation that is not muted and whose `notifyLevel` is not `none`; no server endpoint;
+   * deleted with the local data). Re-read when
    * `ChatState.activityVersion` grows. Storage: `m3-client-model`; engine: `m3-client-engine`;
    * screen: `m3-web-features`.
    */
