@@ -1257,7 +1257,8 @@ getirdi (beklenen: canlı yol), ya da c2'nin `seq` 2'si c1'in `seq` 3'ünden ön
 olabilir; fikstür alice'in gönderiminden önce sınırların okunduğunu varsayıyordu. Ürünün iki davranışı da protokole uygundur (sınırdan
 önce yazılan oynatılır, sonra yazılan kapıdan canlı geçer). Düzeltme yalnız test koşucusundadır: bir oynatması duraklatılmış aktörün
 `barrier`'ı oynatma duraklama noktasına varana kadar (en çok 10 sn) bekler (`FlowReplayPauses.WaitAtPausePointAsync`); fikstür ve ürün
-değişmedi. Sonra: üç duraklatma fikstürü üç kez birlikte ve `resume_live_gate_after_bound` 50 kez tek başına koştu, sonuç aşağıda.
+değişmedi. Sonra: üç duraklatma fikstürü üç kez birlikte (3 / 3 geçti) ve `resume_live_gate_after_bound` 50 kez tek başına koştu,
+50 / 50 geçti; tam test koşusu da geçti.
 
 ### Bulgu 4: rampada `/sync` 503 (2026-11-30, üçüncü adım)
 
