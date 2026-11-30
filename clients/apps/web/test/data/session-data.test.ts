@@ -4,7 +4,7 @@ import { waitFor } from '@testing-library/react';
 import { describe, expect, test } from 'vitest';
 import { databaseName } from '../../src/data/localData.ts';
 import { SignInStepError } from '../../src/platform/session.ts';
-import { ALICE, BOB, signIn, tab, world } from './fakes.ts';
+import { ALICE, BOB, session, signIn, tab, world } from './fakes.ts';
 
 const aliceDb = databaseName(ALICE);
 const bobDb = databaseName(BOB);
@@ -134,6 +134,28 @@ describe('one active tab', () => {
     expect(a.layer.state.getState().phase).toBe('other-tab');
     expect(a.clients[0]?.stopped).toBe(true);
     expect(w.dbs.maxOpen).toBe(1);
+  });
+
+  test('"use here" after another user signed in elsewhere starts nothing and leaves', async () => {
+    const w = world();
+    const a = tab(w, 'A');
+    const b = tab(w, 'B');
+    await signIn(a, ALICE);
+    await signIn(b, ALICE);
+    // In tab A, Alice signs out and Bob signs in (the cookie is shared with B).
+    await a.layer.teardownStep();
+    a.layer.onSessionState({ status: 'signed-out' });
+    await signIn(a, BOB);
+    b.check = { status: 'active', session: session(BOB) };
+
+    b.layer.takeOver();
+    await waitFor(() => {
+      expect(b.ended).toEqual(['expired']);
+    });
+    expect(b.clients).toHaveLength(0);
+    expect(b.layer.state.getState().phase).toBe('idle');
+    // Bob's database (and its queue) is untouched; Alice's name was never kept for it.
+    expect(w.dbs.existing.has(bobDb)).toBe(true);
   });
 
   test('a frozen active tab: the screen says to close it; once the tab is gone, the waiting tab takes over', async () => {

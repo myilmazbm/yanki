@@ -262,6 +262,14 @@ export class DataLayer {
           await this.leave(check.reason ?? 'expired', true);
           return;
         }
+        // The cookie is shared: another user may have signed in in another tab meanwhile. This
+        // tab's session is over then; nothing starts under it (its purge would keep the wrong
+        // user's database and delete the signed-in user's). The sign-in page asks again.
+        if (check !== null && check.session.sessionId !== session.sessionId) {
+          this.deps.lock.release();
+          await this.leave('expired', true);
+          return;
+        }
         this.starting = this.activate(session, services, controller.signal);
         await this.starting;
       } catch (error) {
