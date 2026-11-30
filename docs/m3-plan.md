@@ -19,7 +19,7 @@ yazan seçer.
 | Tel sözleşmesi | M2 çerçeveleri ve sekiz sohbet HTTP ucu. Düzenleme, reaksiyon, thread, mention, takım ve kanal, arama, kullanıcı dizini için çerçeve, uç ya da fixture yok. `rev` düzeneği yalnız silmeyle kanıtlı | `api/proto/yanki/v1/frames.proto`, `docs/protocol.md`, `api/openapi/yanki.v1.json` |
 | Fixture'lar | 9 `ws` + 22 `chat` akışı, iki koşucuda (xUnit SQL'li host, Vitest). Dondurma düzeneği yok (yalnız 9 `ws` adı silinmeye karşı korunuyor). 5 akışın istemci aktörü yok; `UNAVAILABLE`, HTTP 429, boşluk doldurma ve kanal akışları eksik | `api/fixtures/**`, `server/tests/Yanki.ContractTests`, `clients/packages/test-utils` |
 | Hub ve dağıtım | Olay bir kez kodlanır; konuşma başına seri hat; sıralayıcı yalnız `MessageAppended` içindir. `MessageChanged` durum tabanlıdır ve M3 için hazırdır; kullanıcıya özel ipucu yolu vardır (`ReadUpdated` kalıbı). Kanal ya da takım olayı, takım kitlesine yönlendirme yok; bilinmeyen küme olay türü sessizce atılır | `server/src/Yanki.Realtime/Hub/**` |
-| Mesh | Yalnız `api` rolü katılır; tek itme akışı vardır, istek/yanıt yoktur. `search` rolündeki düğüm keşfedilemez. `buf breaking` küme sözleşmesini hâlâ yok sayıyor; `mesh_version` okunmuyor | `api/proto/yanki/cluster/v1/mesh.proto`, `MeshHandshake.cs`, `api/proto/buf.yaml` |
+| Mesh | Yalnız `api` rolü katılır; tek itme akışı vardır, istek/yanıt yoktur. `search` rolündeki düğüm keşfedilemez. `buf breaking` küme sözleşmesini hâlâ yok sayıyor; el sıkışma `mesh_version`'ı 1 olmayan eşi geri çeviriyor (ilk taslak "okunmuyor" diyordu; düzeltildi) | `api/proto/yanki/cluster/v1/mesh.proto`, `MeshHandshake.cs`, `api/proto/buf.yaml` |
 | Sohbet alanı ve yetki | DM, grup, üye ekleme/çıkarma, gönderim, kendi mesajını silme, okundu. `Authz` yalnız `org_admin`'in beş eylemini ve bir konuşma eylem tablosunu biliyor; yazma kuralları T-SQL partilerinde ikinci kez yazılı. Takım rolü, kanal işlemi, moderasyon yok | `server/src/Yanki.Core/Chat/**`, `server/src/Yanki.Identity/Authorization/Authz.cs` |
 | Kullanıcı dizini | Uç yok; olaylar yalnız `sender_id` taşır, arayüz ad gösteremez | — |
 | Arama | `Yanki.Search` boş proje; `search` rolü yalnız bayrak. Lucene.NET paketi depoda ve yerel önbellekte yok (çevrimdışı doğrulanamadı). İş kuyruğu her işi tek işçiye verir; plandaki "jobs → indeks" ile "her düğüm kendi indeksini kurar" birbiriyle çelişir. 500M tohumunun gövdeleri rastgele harftir, arama ölçümüne uygun değildir | `server/src/Yanki.Search`, `SqlJobQueue.cs`, `server/tools/Yanki.Seed/TextGenerator.cs` |
@@ -203,8 +203,8 @@ ack'ten kurulamaz): istemci kendi değişikliğini bekleyen bir katman olarak g�
 
 **T3. Reaksiyon.** Mesajın durumudur ve `rev` ile taşınır: `AddReaction` / `RemoveReaction{conversationId, messageId, emoji}` idempotenttir,
 yeni `rev` alır, `MessageChanged` mesajın güncel hâlini reaksiyon özetiyle taşır.
-- *Özet* alıcıya özel alan taşımaz: mesaj başına en çok 20 ayrı emoji; emoji başına sayı ve en çok 5 kullanıcı kimliği; kodlanmış
-  boyutu en çok 2 KB (olağan mesajda satırın içinde kalır). Liste sayıya eşitse eksiksizdir. Özet mesaj satırında saklanır (yeni, boş
+- *Özet* alıcıya özel alan taşımaz: mesaj başına en çok 20 ayrı emoji; emoji başına sayı ve en çok 5 kullanıcı kimliği, özetin
+  tamamında en çok 20 kimlik (P7); kodlanmış boyutu en çok 2 KB (olağan mesajda satırın içinde kalır). Liste sayıya eşitse eksiksizdir. Özet mesaj satırında saklanır (yeni, boş
   bırakılabilir sütun); mesaj okuyan yollar özeti satırdan alır. Özetin güncellenmesi kilit altında sınırlı iştir: özetten ve
   değişiklikten hesaplanır, mesajın bütün reaksiyonları sayılmaz. Emoji sunucuda doğrulanır (K8). Silinen mesajın özeti boşalır.
 - *"Benim tepkim".* Liste eksiksizse istemci listeden bilir. Eksikse üç kaynaktan öğrenir: kendi isteğinin ack'i; HTTP sayfaları
@@ -224,7 +224,8 @@ listeyi süzmez (gönderenin yazdığı saklanır ve herkese aynı döner; böyl
 yalnız o an üye olanlarda artar. Liste mesaj satırında, sınırlı bir sütunda saklanır.
 - *Sayaç.* Gönderimin transaction'ında, yalnız mention varsa, anılan üyelerin `mention_count`'u artar (sütun ve `/sync`'in kapsayan
   indeksi bugün vardır; üye tablosuna sütun ya da indeks eklenmez). Okundu işareti imleç konuşmanın son `seq`'ine ulaştığında sayacı
-  aynı `UPDATE`'te sıfırlar; kısmi okumada sayaç kalır. Düzenleme sayacı değiştirmez.
+  sıfırlar; kısmi okumada sayaç kalır; sıfırlama imlecin üstündeki bir mention'ı asla silmez (yarışın kuralı P2'dedir). Düzenleme
+  sayacı değiştirmez.
 - *Herkese seslenme* (K6) üye satırlarına dokunmaz: konuşma satırındaki tek bir sütuna son seslenmenin `seq`'i yazılır (gönderimin
   zaten yaptığı `UPDATE`'in içinde) ve istemci okuma imleciyle karşılaştırır. Kimin seslenebileceği kilit altında, gönderenin
   rolünden ve konuşma satırında tutulan üye sayısından denetlenir (T5); üye sayısı, `members_rev`'i artıran ifadelerde güncellenir.
@@ -237,8 +238,9 @@ C#'ta, `Authz`'da yazılır (eylem × konuşma türü → gereken rol; takım sa
 kararı yine SQL partisi verir, çünkü üyeliği ve rolü commit edilmiş hâliyle yalnız kilit altındaki ifade görür; ama parti kuralı
 kendisi bilmez, gereken rolü parametre olarak alır. Böylece kural iki yerde yazılmaz. `ConversationRole.Admin` kanal yöneticisidir
 (moderatör). Moderatör silmesi ve kurum yöneticisinin işlemleri denetim kaydına aynı transaction'da yazılır. Kilit sırası genişler:
-takım kapsamlı her yazma ve takım rolüne dayanan her karar önce `teams` satırını kilitler; sonra `conversations` (birden çoksa
-kimlik sırasıyla), sonra `conversation_members`. Takımdan ayrılma kanal üyeliklerini bu sırayla kaldırır.
+takım üyeliğini ya da rolünü denetleyen ya da değiştiren her HTTP işlemi önce `teams` satırını kilitler; sonra `conversations`
+(birden çoksa kimlik sırasıyla), sonra `conversation_members`. Mesaj partileri `teams`'i kilitlemez (P3). Takımdan ayrılma kanal
+üyeliklerini bu sırayla kaldırır.
 
 **T6. Takım ve kanal.** Kanal üyeleri açık `conversation_members` satırlarıdır (M2 T10). Açık kanala katılmak üyenin kendini
 eklemesidir ve takım üyeliği ister; özel kanala kanal sahibi ya da yöneticisi ekler. Konuşmaya görünürlük alanı eklenir (açık, özel).
@@ -253,8 +255,8 @@ yerelde saklar. Avatar M4'te dosyalarla gelir; M3 baş harfleri gösterir.
 
 **T8. Dağıtım ve sürüm uyumu.** Thread, düzenleme ve reaksiyon var olan iki olayla (`MessageAppended`, `MessageChanged`) taşınır; yeni
 sunucu çerçeveleri yalnız ipuçlarıdır ve oynatma kapısından, sıralayıcıdan geçmez. Küme sözleşmesine yeni olay türleri eklenir;
-`yanki/cluster` `buf breaking` denetimine alınır ve `mesh_version` okunur (bir alt sürümlük fark kuralı karışık sürümlü kümede
-böyle denetlenir). İstemci tanımadığı sunucu çerçevesini sessizce yok sayar (bugün hata olayı üretiyor). İstemci M3 isteklerini
+`yanki/cluster` `buf breaking` denetimine alınır; düğüm özellik düzeyini eşlerine de duyurur ve karışık sürümlü küme v1'den önce
+desteklenmez (P1; ilk taslaktaki "bir alt sürümlük fark" kuralı kalktı). İstemci tanımadığı sunucu çerçevesini sessizce yok sayar (bugün hata olayı üretiyor). İstemci M3 isteklerini
 (düzenleme, reaksiyon, yanıt, mention) yalnız `Welcome` M3'ü duyurduysa gönderir (yeni sınır alanlarıyla); duyurmayan, yani eski
 sürümdeki bir düğüme bağlıyken bu işlemler kuyrukta geçici olarak bekler: kademeli yükseltmede kalıcı hataya düşmezler. Mesh
 kopmasından sonra yayınlanamamış `rev` değişiklikleri istemci uzlaşmasıyla gelir (M2 T3 (iii)); değişiklik tablosu (T9) ileride
@@ -346,6 +348,82 @@ tablo değişkeni, geçici tablo ve `OUTPUT … INTO` kullanılmaz: her biri tem
 yavaşlamasında gönderimleri konuşmanın satır kilidi altında sıraya dizer (`docs/m2-measurements.md`, "Bulgu 3"). `seq` ve `rev`
 ayırması gönderim partisinin bugünkü biçimiyle, aynı `UPDATE` içinde değişkene alınarak yapılır. `m3-message-data` silme
 partisindeki tablo değişkenini de kaldırır; partinin tempdb nesnesi yaratmadığını M2'deki gibi bir birim testi sabitler.
+
+### Protokol metninin okunmasından çıkan lider kararları (2026-11-30)
+
+`m3-contracts-protocol`'ün ilk adımı (sözleşmenin metni: `docs/protocol.md`'nin M3 bölümleri, proto dosyaları, 30 akış taslağı)
+yazıldı ve üç bağımsız okuyucu tarafından okundu (çekirdeğin değişmezleri; istemcinin yakınsaması; uyumluluk ve güvenlik: 26 bulgu).
+Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadır. Yukarıdaki T metinleriyle çelişen yerde bu kararlar geçerlidir.
+
+- **P1. Karışık sürüm (T8'i değiştirir).** v1 yayımlanana kadar taş yapıları yükseltme kaynağı değildir: bir kümenin bütün düğümleri
+  aynı yapıyı koşar ve M3 göçü düğümler durmuşken uygulanır (sahada M2 kurulumu yoktur). Tek bir sayı vardır, **özellik düzeyi**
+  (M3 = 3): düğüm onu istemciye `Welcome`'da, eşlerine mesh el sıkışmasında duyurur (`mesh_version` 1 kalır; yazarın `mesh_minor`
+  alanı bu anlamı taşır). M3 düğümü düzeyi 3'ün altındaki eşi geri çevirir; böylece M2 ile M3 düğümleri sessizce birlikte çalışamaz.
+  Okuyucuların bulduğu sorun (eski düğümün yeni alanları atarak okuması ve yeni kuralları uygulamadan yazması, istemcide kalıcı
+  sapma) v1'den sonraki her düzey için geçerlidir ve ilkesi şimdiden yazılır: bir küme N düzeyini ancak yaşayan bütün düğümleri N'yi
+  destekliyorsa açar (duyurur ve N'nin yazmalarını kabul eder); düzeneği ve tatbikatı M7'nin kademeli yükseltme işidir. İstemcinin
+  kuralı kalır: sunucunun duyurduğundan yüksek düzey isteyen işlemler kuyrukta bekler. Sunucu, N düzeyinde tanımlı bir isteğe N'den
+  sonra tanımlanmış bir hata koduyla yanıt vermez; istemci yine de tanımadığı kodu o istek için kalıcı hata sayar (kuyruğu
+  kilitlememek için; geçici saymak bir konuşmanın bütün sırasını durdurabiliyordu).
+- **P2. Okundu ile mention sayacının yarışı (T4).** Sıfırlama kararı üye satırının kilidi alındıktan sonra verilir: okundu partisi
+  önce imleci yazar; satırın sayacı sıfır değilse aynı transaction'ın sonraki ifadesinde `conversations.last_seq`'i okur ve imleç
+  ona ulaşmışsa sayacı sıfırlar. Böylece araya giren gönderim ya üye satırını bekler (sıfırlamadan sonra artırır) ya da commit etmiş
+  olur (yeni `last_seq` görülür, sıfırlanmaz). Okundu, konuşma satırını kilitlemez (sıcak kanalda gönderimle çekişirdi) ve sayacı
+  sıfır olan olağan durumda tek ifade kalır. Değer tablo değişkenine değil değişkene alınır (mesaj başına partilerin kuralı).
+  Gönderenin kök gönderimi sayacı kendi `UPDATE`'inde sıfırlar (konuşma kilidi altındadır, yarış yoktur).
+- **P3. `teams` kilidini kim alır (T5).** Takım üyeliğini ya da rolünü denetleyen ya da değiştiren her HTTP işlemi (kanala katılma,
+  kanala üye ekleme ve çıkarma, kanal oluşturma, takım sahibinin kanal değişikliği, takım üyesi ekleme, çıkarma, rol verme) önce
+  `teams` satırını kilitler; kilidin kipini `m3-teams` seçer. WebSocket'in mesaj partileri (gönderim, düzenleme, silme, reaksiyon)
+  `teams`'i hiç kilitlemez: takım rolü gereken iki durumda (takım sahibinin moderatör silmesi, eşiğin üstünde herkese seslenme) rolü
+  konuşma kilidinin altında kilitsiz okur; o sırada alınan bir rol geri alımı zararsızdır. Sıra tersine dönmez.
+- **P4. Takım sahibi ve özel kanal (K4 (c)'nin okunuşu; K11 (a) ile aynı ilke).** Özel kanalın içeriğini yalnız üyeleri okur ve
+  üyeyi yalnız kanalın üye olan sahibi ya da yöneticisi ekler. Üyesi olmayan takım sahibi özel kanalı listede görür (ad, konu,
+  sahip, üye sayısı, arşiv durumu), adını ve konusunu değiştirebilir, arşivleyebilir; kendini ya da başkasını ekleyemez, üye
+  listesini okuyamaz (403). Sahipsiz kalan kanalda sahiplik en eski üyeye geçer. Açık kanallarda takım sahibi kanal sahibinin
+  yetkisini taşır; mesaj kaldırmak için kanalın üyesi olması gerekir. Daha geniş bir yetki istenirse (denetim kaydına yazılan
+  kendini ekleme) eklemeli bir değişikliktir. `PATCH /channels/{id}` sync satırı değil kanal nesnesi döndürür; `/sync` satırındaki
+  `role` saklanan roldür, istemci etkin rolü takım rolünden türetir.
+- **P5. Takım ve kanal ipuçlarının yayılımı (T6).** `TeamUpdated` yalnız takımın kendisi (ad, açıklama, arşiv) ve alıcının kendi takım
+  üyeliği ya da rolü değiştiğinde gider; sunucu takım başına birleştirir (2 sn'de en çok bir) ve istemci yeniden okumayı [0, 10 sn]
+  içinde rastgele geciktirir. Kanal listesindeki değişiklikler (yeni açık kanal, ad, konu, arşiv) takıma yayılmaz: kanalın üyeleri
+  `ConversationUpdated` alır, öteki herkes listeyi kanal tarayıcısını açtığında okur (açıkken dakikada bir yeniler). Kanal listesi
+  sayfalıdır (sayfa 1–200, varsayılan 100, ada göre sıralı); takım başına kanal sayısı sınırlıdır (varsayılan 1.000, ayarlanabilir).
+  `/sync` satırında bilinmeyen bir takım kimliği gören istemci takımlarını yeniden okur. İpuçlarının çıkış kuyruğundaki sınıfı:
+  `ConversationUpdated` ve `OwnReactionsUpdated` kalıcıdır ve taşma konuşmasına göre kapsamlanır; `TeamUpdated` geçici çerçeve gibi
+  düşürülebilir (yeniden bağlanma ve dönemsel okuma kapatır).
+- **P6. Yönetim yazmalarının bütçesi.** Takım ve kanal yönetim yazmalarının hepsi (ad, konu, arşiv, rol, üye ekleme ve çıkarma,
+  katılma, ayrılma, kişisel ayarlar) kullanıcı başına tek bir adlandırılmış hız politikasını paylaşır: varsayılan dakikada 30,
+  patlama 10 (ayarlanabilir); aşım M2'nin oluşturma uçlarındaki gibi 429 ve `Retry-After` ile yanıtlanır. Takım ve kanal oluşturma
+  M2'nin oluşturma politikasını kullanır.
+- **P7. Reaksiyon özetinin sınırı (T3'ü değiştirir).** "20 emoji, emoji başına 5 kimlik, 2 KB" birlikte sığmıyordu (100 kimlik tek
+  başına 1,6 KB). Özetin tamamında en çok 20 kullanıcı kimliği listelenir (eklenme sırasıyla, çıkarılanın yeri doldurulmaz);
+  kalanlar yalnız sayıdır. Saklanan biçim 2 KB'ın altında kalır; biçimi `m3-schema` seçer.
+- **P8. Kökün özeti her zaman taşınır (T1).** SQL'den okunan her kök mesaj özetini taşır; yanıtı yoksa boş özet (`{}`). Böylece
+  "yanıt yok" ile "bu çerçeve özet taşımıyor" ayrılır. `m3-message-data`'nın kuralıdır.
+- **P9. Üye sayısı sütunu (T4, T16).** `conversations`'taki üye sayısı boş bırakılabilir ve var olan satırlarda boştur: boş, "henüz
+  sayılmadı" demektir. Ona gerek duyan ilk yazma (herkese seslenme denetimi, üye ekleme ve çıkarma) konuşma kilidinin altında bir
+  kez sayar ve yazar; sonra `members_rev`'i artıran ifadeler günceller. Büyük tabloda toplu doldurma yapılmaz.
+- **P10. Arama isteğinin sınırları (T10).** `q` bir sorgu dili değildir: düz terimler ve çift tırnaklı öbekler; işleçler, joker,
+  bulanık ve düzenli ifade sözdizimi yorumlanmaz; en çok 16 terim. Yazım toleransını sunucu seçer ve genişlemesi sınırlıdır. İmleç
+  istemciden geldiği için güvenilmez girdidir: arama düğümü ayrıştırmayı sınırlar, bozuk imleç 400'dür. Bir istekte en çok 100.000
+  konuşma kapsamı taşınır (arama hizmetinin ileti boyutu buna göre açıkça ayarlanır); daha çok üyeliği olan kullanıcının `in`
+  süzgeçsiz araması 422 alır.
+- **P11. Emoji kümesi tek bir veri dosyasıdır (K8).** Standart küme (Unicode Emoji 15.1, tam nitelikli diziler) depoda tek bir
+  dosyada durur (`api/emoji/`); C# ve TypeScript aynı dosyadan okur ve bayt bayt karşılaştırır. Dosya, sürümü sabitlenmiş bir npm
+  veri paketinden depodaki bir betikle üretilir (elle indirme yok); kaynağı ve lisansı yanında yazılır ve üçüncü taraf bildirimlerine
+  girer. Daha yeni bir Unicode sürümü yeni bir özellik düzeyidir.
+- **P12. M2 akışlarına istemci aktörü (T15).** `dm_create_idempotent`, `group_lifecycle`, `history_and_changes_http` ve
+  `nonmember_same_as_missing` akışlarına istemci aktörü eklenmesi onaylandı: ayrı ve adı açık bir commit'te, sunucu beklentileri
+  değişmeden. `resume_over_conversation_limit` yalnız sunucu akışı kalır (uyumlu bir istemci o çerçeveyi üretmez). Bu, v1 dondurma
+  listesi yazılmadan önce yapılır.
+- **Düzeltme olarak kabul edilenler** (karar gerektirmez, metne işlenir): düzenleme ve reaksiyonda kodlanmış olayın çerçeve sınırına
+  sığma denetimi; ack'ten kurulan durumun yalnız saklanan `rev` kesin küçükse uygulanması; kayıp denetimi yanıtında `lastRev` ve
+  istemcinin yalnız yetiştiğinde karşılaştırması; görünürlük sınırının altındaki kökün thread sayfasında yokmuş gibi yanıtlanması;
+  gövde biçiminin açık kalan durumları (e-posta bağlantıları, bağlantı başlığı, kaçışlı ve büyük harfli belirteç; `<@everyone>`
+  yalnız tipli listede varsa mention olarak çizilir); kendi kök gönderiminin ack'inde istemcinin mention tabanını sıfırlaması;
+  depolama v2 yükseltmesinin normatif metni (mesaj durumu, `rev` kayıtları, thread tabanları ve "benim tepkim" bilgileri silinir, su
+  işaretleri ilk yükleme gibi sıfırlanır, işlem kuyruğu ve anahtar-değer kayıtları kalır); eksik akışlar ve yalnız yakınsama
+  özellik testinin kanıtlayabildiği kuralların listesi.
 
 ## 4. İş paketleri
 
