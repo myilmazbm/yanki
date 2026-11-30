@@ -1,6 +1,7 @@
 {
   "format": 2,
   "description": "Creating a direct message is idempotent (T10): the first call creates it (201) and both users get MembershipChanged{membersRev 1}, the reverse call returns the same conversation (200) with no event; a DM with oneself is 400, with an unknown user 404, and members cannot be added to a DM.",
+  "clientActor": "bob",
   "seed": {
     "users": [
       "alice",
