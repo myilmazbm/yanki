@@ -49,8 +49,12 @@ internal sealed class CostFilterFormSelector : IFilterFormSelector
     /// <summary>Estimated postings below which the term-driven form is taken outright (~4 ms at 0.2 µs).</summary>
     public const long TermDrivenPostings = 20_000;
 
-    /// <summary>Cost of one term seek relative to one posting (dictionary lookup and enum set-up).</summary>
-    public const long SeekCost = 8;
+    /// <summary>
+    /// Cost of one conversation term seek relative to one posting (dictionary lookup and enum set-up). A diagnostic run
+    /// of this package (1M documents, 19 segments, warm) put a seek at about 1.5 postings; 518 quiet scopes cost 5–6 ms
+    /// in the filter- and conversation-driven forms against 25–30 ms term-driven.
+    /// </summary>
+    public const long SeekCost = 2;
 
     /// <summary>Scopes above which the filter-driven form is not considered (§1.10: 20,000 scopes already cost 30–230 ms).</summary>
     public const int FilterDrivenMaxScopes = 1_000;

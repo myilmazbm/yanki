@@ -106,6 +106,11 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
     {
         ArgumentNullException.ThrowIfNull(batch);
         cancellationToken.ThrowIfCancellationRequested();
+        if (batch.Upserts.Count == 0 && batch.Deletions.Count == 0)
+        {
+            return ValueTask.CompletedTask;
+        }
+
         Enter();
         try
         {
