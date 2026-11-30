@@ -140,7 +140,7 @@ export interface paths {
     };
     /**
      * The redirect URI registered at the identity provider; not called by clients directly.
-     * @description A browser ends with the session cookie and a 303 to its return path; a native client is redirected to its redirect URI with a one-time hand-over code, or with error=access_denied.
+     * @description A browser ends with the session cookie and a 303 to its return path; where the node serves the web application, a failed sign-in ends with a 303 to its /signin?error=<code> page (a fixed code, docs/identity-oidc.md) instead of a problem answer. A native client is redirected to its redirect URI with a one-time hand-over code, or with error=access_denied.
      */
     get: operations['OidcCallback'];
     put?: never;

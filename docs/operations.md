@@ -514,11 +514,17 @@ katılımcı bağlar, ardından `--duration` kadar bekler).
 
 **Yerleşim.** Web uygulamasının derleme çıktısı (`clients/apps/web/dist`) yayında yanki.exe'nin yanındaki `web`
 klasörüdür (`<InstallDir>\web`). `Build-Msi.ps1` önce uygulamanın derlenmiş olmasını ister
-(`pnpm -C clients --filter @yanki/web build`; başka bir klasör için `-WebDist`), onu yayına alır, `web` içindeki
-1 KiB'tan büyük metin dosyalarının yanına önceden sıkıştırılmış `.br` (PowerShell 7) ve `.gz` kopyalarını yazar;
-MSI ve `Install-Yanki.ps1` klasörü olduğu gibi kurar. Yükseltmede klasör bütünüyle değişir (MSI eski ürünü önce
-kaldırır, betik eski `web` klasörünü siler): eski derlemenin dosyaları birikmez. API'ye özel paket için
-`Build-Msi.ps1 -SkipWeb`. Klasörün yeri `Yanki:Web:RootPath` ile değiştirilebilir (`docs/configuration.md`).
+(`pnpm -C clients --filter @yanki/web build`; başka bir klasör için `-WebDist`) ve onu yayına alır. **Önceden
+sıkıştırma web derlemesinin işidir** (P17 (e)): derleme her dosyanın yanına `.br` ve `.gz` kopyasını yazar; yayın,
+MSI ve `Install-Yanki.ps1` klasörü derlemenin bıraktığı gibi taşır, kendileri sıkıştırmaz. Böylece düz bir
+`dotnet publish`, MSI ve betikle kurulan düğüm aynı dosyaları sunar (önceden yalnız MSI sıkıştırıyordu). Kopyalar
+yoksa düğüm dosyaları sıkıştırmadan gönderir; `Build-Msi.ps1` bunu uyarır, `Test-Msi.ps1` iki kodlamanın kopyalarını
+arar. **Kaynak haritaları (`*.map`) dağıtılmaz ve sunulmaz** (P17 (d)): bir harita uygulamanın kaynak kodunu dışarı
+verir. Web derlemesi haritaları `dist`'in dışına yazar (istemci hata raporlarını çözmek için saklanır); yayın
+`web` klasörüne harita almaz, `Build-Msi.ps1` haritalı bir yayın klasörünü reddeder, `Test-Msi.ps1` pakette harita
+olmadığını denetler ve düğüm klasörde unutulmuş bir haritaya da 404 döner. Yükseltmede klasör bütünüyle değişir (MSI
+eski ürünü önce kaldırır, betik eski `web` klasörünü siler): eski derlemenin dosyaları birikmez. API'ye özel paket
+için `Build-Msi.ps1 -SkipWeb`. Klasörün yeri `Yanki:Web:RootPath` ile değiştirilebilir (`docs/configuration.md`).
 
 **`PublicUrl` gerekir.** Tarayıcı oturum çerezi yalnız `Yanki:Server:PublicUrl`'in kökeninden kabul edilir ve OIDC
 girişi onu ister; ayarlı değilse sayfa açılır ama hiçbir tarayıcı giriş yapamaz. `Install-Yanki.ps1 -PublicUrl
@@ -527,11 +533,19 @@ sunduğunda açılışta bir Warning loglar.
 
 **Hangi düğüm sunar.** Yalnız `api` rolündeki düğüm (uygulama `/api` ve `/ws` ile aynı kökende olmalı). `worker`,
 `search`, `push-relay` düğümleri sunmaz. `web\index.html` yoksa `api` düğümü yine açılır ve yalnız API'yi sunar;
-açılış logunda klasörü adlandıran bir Warning vardır. Yük dengeleyicinin arkasındaki bütün `api` düğümleri aynı sürümü
-taşımalıdır: yuvarlanan yükseltme sırasında ve yükseltmeden önce açılmış sekmelerde eski sürümün sayfası bir
-parçayı (yeni düğümde artık olmayan) isteyip 404 alabilir; bütün düğümler yükseltildikten sonra sayfayı yeniden
-yüklemek yeni sürümü getirir. Önceki derlemenin dosyalarının bir sürüm daha tutulup tutulmayacağı ve uygulamanın bu
-durumda kendiliğinden yeniden yükleme önerip önermeyeceği henüz karara bağlanmadı.
+açılış logunda klasörü adlandıran bir Warning vardır.
+
+**Yükseltmede operatörün yaptığı** (P17 (f), P1). v1'den önce sürümler arası karışık küme desteklenmez ve önceki
+derlemenin dosyaları tutulmaz:
+1. Bütün `api` düğümleri **aynı bakım penceresinde** yükseltilir; yük dengeleyicinin arkasında hiçbir an iki farklı
+   sürüm birlikte trafik almaz. Pratikte: hepsi durdurulur, şema göçü bir kez uygulanır (`yanki migrate`, düğümler
+   dururken), hepsi yeni sürümle başlatılır (§6'daki komutlar düğüm başına aynıdır, ama düğümler sırayla değil
+   birlikte durur). Öteki rollerdeki düğümler de aynı pencerede yükseltilir.
+2. Kullanıcılara bir şey yaptırılmaz. Yükseltmeden önce açılmış bir sekme, henüz yüklemediği bir parçayı (yeni
+   sürümde artık olmayan, adı içerik özetli dosya) istediğinde 404 alır; uygulama bunu yakalar ve kullanıcıya
+   sayfayı yeniden yüklemeyi önerir (iskelette vardır). Yeniden yükleme yeni sürümü getirir; `index.html` her
+   kullanımda yeniden doğrulandığı için eski sayfa önbellekten gelmez.
+3. Pencereden sonra `/readyz` ve `yanki doctor` her düğümde denetlenir (§6, 6. adım).
 
 **Sunum kuralları.**
 - `assets/` altındaki dosyaların adı içerik özetini taşır: `Cache-Control: public, max-age=31536000, immutable`.
@@ -564,7 +578,7 @@ Uygulamanın yanıtlarında (dosyalar, `index.html`, yönlendirme) ayrıca:
 
 | Başlık | Değer | Neden |
 |---|---|---|
-| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://<PublicUrl'in adı>; media-src 'self' blob:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` | Betik yalnız kökenden; `unsafe-inline` ve `unsafe-eval` yok, satır içi betik ya da `eval` enjekte edilse çalışmaz. Satır içi stil serbest: bileşen ve düzenleyici kitaplıkları çalışma anında stil ekler (T13). `connect-src` WebSocket kökenini de açıkça adlandırır (`'self'`'i ws şemalarına eşlemeyen tarayıcılar için; `PublicUrl` yoksa yalnız `'self'`). `form-action 'self'`: OIDC girişi form gönderimiyle değil bağlantıyla başlatılmalıdır (tarayıcı form yönlendirmesini de denetler). `frame-ancestors 'none'`: tıklama hilesine karşı. |
+| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; font-src 'self'; connect-src 'self' wss://<PublicUrl'in adı>; media-src 'self' blob:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` | Betik yalnız kökenden; `unsafe-inline` ve `unsafe-eval` yok, satır içi betik ya da `eval` enjekte edilse çalışmaz. Satır içi stil serbest: bileşen ve düzenleyici kitaplıkları çalışma anında stil ekler (T13). **`data:` hiçbir yönergede yoktur** (P17 (d)): bir mesajın ya da enjekte edilmiş biçimlemenin `data:` adresiyle görsel, yazı tipi ya da SVG yüklemesine kapı açılmaz; web derlemesi her varlığı dosya olarak yazar (satır içine almaz), uygulamanın kendi ürettiği görseller `blob:`'dur. `connect-src` WebSocket kökenini de açıkça adlandırır (`'self'`'i ws şemalarına eşlemeyen tarayıcılar için; `PublicUrl` yoksa yalnız `'self'`). `form-action 'self'`: OIDC girişi form gönderimiyle değil bağlantıyla başlatılmalıdır (tarayıcı form yönlendirmesini de denetler). `frame-ancestors 'none'`: tıklama hilesine karşı. |
 | `Cross-Origin-Opener-Policy` | `same-origin` | Uygulamanın açtığı ya da onu açan başka kökenden bir pencere onun `window`'una ulaşamaz. Giriş akışları tam sayfa yönlendirmedir, açılır pencere kullanmaz. |
 | `Cross-Origin-Resource-Policy` | `same-origin` | Uygulamanın dosyaları başka bir siteye gömülemez. API yanıtlarına konmaz (M4 masaüstü istemcisi başka bir kökenden yükleyebilir). |
 | `Permissions-Policy` | `camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()` | Aramalar (M5) yalnız kendi kökeninde kamera, mikrofon ve ekran paylaşımı ister; gerisi kapalı. |
@@ -575,6 +589,14 @@ konmayanlar: `Cross-Origin-Embedder-Policy` (paylaşılan bellek kullanılmıyor
 Trusted Types (seçilen düzenleyici kitaplığıyla denenmeden açılmaz), CSP rapor adresi (istemci hata raporu ucu M3'te
 gelince değerlendirilir). Çerezin kendisi (`HttpOnly`, `Secure`, `SameSite`) ve yazma isteklerindeki `Origin` denetimi
 `docs/identity-sessions.md`'dedir.
+
+Başlıklar istemci portunun `/api/v1/sync` ve geçmiş dahil her yanıtında yazılır (API yanıtında dört başlık; değerler
+açılışta bir kez kurulur).
+
+**OIDC dönüşünde hata** (P17 (i)). Uygulamayı `PublicUrl` ile sunan düğümde, OIDC geri çağrısında başarısız olan bir
+tarayıcı JSON yanıtında kalmaz: `PublicUrl`'in kökenindeki `/signin?error=<kod>` sayfasına 303 ile gönderilir. Kodlar
+kapalı bir kümedir (`docs/identity-oidc.md`); yönlendirmede sağlayıcının yanıtından ya da istekten hiçbir şey taşınmaz.
+Uygulama sunulmuyorsa ya da `PublicUrl` yoksa geri çağrı eskisi gibi hata yanıtı döner.
 
 ---
 
@@ -603,6 +625,10 @@ gelince değerlendirilir). Çerezin kendisi (`HttpOnly`, `Secure`, `SameSite`) v
 
 Amaç: kullanıcı bir toplantıdan düşmez, mesaj kaybolmaz, yeniden bağlanma dalgası tek bir
 düğüme yığılmaz.
+
+> **v1'den önce bu bölümün düğüm düğüm sırası uygulanmaz** (`docs/m3-plan.md` P1, P17 (f)): sürümler arası karışık
+> küme desteklenmez; bütün düğümler aynı pencerede durdurulur, göç düğümler dururken bir kez uygulanır, hepsi yeni
+> sürümle başlatılır (§4.4 "Yükseltmede operatörün yaptığı"). Aşağıdaki adımlar ve komutlar her düğüm için aynıdır.
 
 Düğüm başına sıra (aynı anda **tek** düğüm):
 

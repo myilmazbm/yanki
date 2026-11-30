@@ -8,9 +8,11 @@
 
     The web application is part of the package: the publish takes the build output of clients/apps/web
     (clients/apps/web/dist, or -WebDist) into the folder web next to yanki.exe and fails when it is missing;
-    build it first (pnpm -C clients --filter @yanki/web build). Text files of 1 KiB or more in that folder
-    get precompressed .br (PowerShell 7) and .gz variants, which the node serves to clients that accept
-    them. -SkipWeb builds an API-only package.
+    build it first (pnpm -C clients --filter @yanki/web build). The package carries that folder as the web
+    build made it, its precompressed .br and .gz copies included: compression is the web build's work, so a
+    plain publish, the MSI and Install-Yanki.ps1 carry the same files. Source maps never ship (the publish
+    leaves them out, and this script refuses a publish folder that has one). -SkipWeb builds an API-only
+    package.
 
     Everything is written under <repo>/artifacts, which is git-ignored.
 
@@ -98,61 +100,6 @@ if (-not $Version) {
 if (-not $PublishDir) { $PublishDir = Join-Path $RepoRoot 'artifacts\publish' }
 if (-not $OutputDir) { $OutputDir = Join-Path $RepoRoot 'artifacts' }
 
-function Compress-WebFolder {
-    <#
-        Writes x.br (when this PowerShell has BrotliStream, i.e. PowerShell 7) and x.gz next to every
-        compressible file of at least 1 KiB, keeping a variant only when it saves at least a tenth.
-        A variant newer than its file is kept as is.
-    #>
-    param([Parameter(Mandatory)][string] $Path)
-
-    $extensions = @('.js', '.mjs', '.css', '.html', '.svg', '.json', '.map', '.txt', '.xml', '.webmanifest', '.wasm', '.ico')
-    $brotliType = 'System.IO.Compression.BrotliStream' -as [type]
-    if (-not $brotliType) {
-        Write-Warning 'BrotliStream is not available in this PowerShell; writing .gz variants only (use PowerShell 7 for .br).'
-    }
-    $level = if ([enum]::IsDefined([System.IO.Compression.CompressionLevel], 'SmallestSize')) {
-        [System.IO.Compression.CompressionLevel]::SmallestSize
-    }
-    else {
-        [System.IO.Compression.CompressionLevel]::Optimal
-    }
-
-    $written = 0
-    $files = Get-ChildItem -LiteralPath $Path -Recurse -File |
-        Where-Object { $extensions -contains $_.Extension.ToLowerInvariant() -and $_.Length -ge 1KB }
-    foreach ($file in $files) {
-        $bytes = $null
-        foreach ($suffix in @('.br', '.gz')) {
-            if ($suffix -eq '.br' -and -not $brotliType) { continue }
-            $target = $file.FullName + $suffix
-            if ((Test-Path -LiteralPath $target) -and (Get-Item -LiteralPath $target).LastWriteTimeUtc -ge $file.LastWriteTimeUtc) {
-                continue
-            }
-            if ($null -eq $bytes) { $bytes = [System.IO.File]::ReadAllBytes($file.FullName) }
-
-            $buffer = New-Object System.IO.MemoryStream
-            $stream = if ($suffix -eq '.br') {
-                New-Object System.IO.Compression.BrotliStream($buffer, $level, $true)
-            }
-            else {
-                New-Object System.IO.Compression.GZipStream($buffer, $level, $true)
-            }
-            $stream.Write($bytes, 0, $bytes.Length)
-            $stream.Dispose()
-            $compressed = $buffer.ToArray()
-            $buffer.Dispose()
-
-            if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
-            if ($compressed.Length -le $bytes.Length * 0.9) {
-                [System.IO.File]::WriteAllBytes($target, $compressed)
-                $written++
-            }
-        }
-    }
-    Write-Verbose "Precompressed variants written: $written"
-}
-
 if (-not $SkipPublish) {
     # The web folder is rebuilt by every publish: a previous build's hashed files must not ship again.
     $publishedWeb = Join-Path $PublishDir 'web'
@@ -203,9 +150,18 @@ else {
     if (-not (Test-Path -LiteralPath (Join-Path $publishedWeb 'index.html'))) {
         throw "The web application is missing from $PublishDir (web\index.html). Build clients/apps/web, or pass -SkipWeb."
     }
-    if ($PSCmdlet.ShouldProcess($publishedWeb, 'Precompress the web application (.br, .gz)')) {
-        Compress-WebFolder -Path $publishedWeb
+    # A source map would hand out the application's source; the publish leaves them out, so one here is a
+    # publish folder made some other way (-SkipPublish).
+    # A precompressed copy of a map (x.map.br, x.map.gz) carries the same source.
+    $maps = @(Get-ChildItem -LiteralPath $publishedWeb -Recurse -File | Where-Object { $_.Name -match '\.map(\.(br|gz))?$' })
+    if ($maps.Count -gt 0) {
+        throw "Source maps must not ship, but $($maps.Count) were found under $publishedWeb (first: $($maps[0].FullName)). Publish again without -SkipPublish."
     }
+    $variants = @(Get-ChildItem -LiteralPath $publishedWeb -Recurse -File | Where-Object { $_.Extension -in '.br', '.gz' })
+    if ($variants.Count -eq 0) {
+        Write-Warning "The web application has no precompressed .br or .gz copies; the node will send every file uncompressed. Check the web build."
+    }
+    Write-Verbose "Web application: $(@(Get-ChildItem -LiteralPath $publishedWeb -Recurse -File).Count) files, $($variants.Count) precompressed copies."
 }
 
 if (-not (Test-Path -LiteralPath $OutputDir)) {

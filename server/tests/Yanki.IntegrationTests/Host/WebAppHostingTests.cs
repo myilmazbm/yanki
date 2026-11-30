@@ -46,6 +46,9 @@ public sealed class WebAppHostingTests : IDisposable
         }
 
         File.WriteAllBytes(Path.Combine(_webRoot, "assets", "app-3f9a1c2b.js.br"), _assetBrotli);
+
+        // A source map that reached the folder anyway (P17 (d)): it must never be served.
+        File.WriteAllText(Path.Combine(_webRoot, "assets", "app-3f9a1c2b.js.map"), "{\"version\":3,\"sources\":[\"secret.ts\"]}");
     }
 
     public void Dispose()
@@ -129,7 +132,8 @@ public sealed class WebAppHostingTests : IDisposable
         [
             "/api/v1/does-not-exist", "/api", "/API/v1/x", "/ws/anything", "/healthz/x", "/readyz/x", "/openapi/v1.json",
             "/yanki.cluster.v1.MeshService/Push", "/.well-known/security.txt",
-            "/assets/app-00000000.js", "/assets/route-without-dot", "/missing.png", Asset + ".br",
+            "/assets/app-00000000.js", "/assets/route-without-dot", "/missing.png", Asset + ".br", Asset + ".map",
+            Asset.ToUpperInvariant() + ".MAP",
         ];
         foreach (var path in paths)
         {
@@ -174,6 +178,13 @@ public sealed class WebAppHostingTests : IDisposable
         using var atPublicOrigin = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, atPublicOrigin.StatusCode);
         Assert.Contains("connect-src 'self' ws://yanki.corp.example;", Single(atPublicOrigin, "Content-Security-Policy"), StringComparison.Ordinal);
+
+        // A failed OIDC return (here: OIDC is off on this node) lands on the application's sign-in page with a fixed
+        // code; nothing of the request travels (P17 (i)).
+        using var callback = await client.GetAsync(
+            new Uri("/api/v1/auth/oidc/callback?state=x&error=https%3A%2F%2Fevil.example%2F", UriKind.Relative));
+        Assert.Equal(HttpStatusCode.SeeOther, callback.StatusCode);
+        Assert.Equal(new Uri("http://yanki.corp.example/signin?error=oidc_unavailable"), callback.Headers.Location);
     }
 
     [Theory]
@@ -182,14 +193,22 @@ public sealed class WebAppHostingTests : IDisposable
     public async Task A_node_without_the_application_serves_the_api_alone(string roles, bool withFolder)
     {
         string[] settings = withFolder ? [] : [$"{WebAppHosting.RootPathKey}={Path.Combine(_dataDirectory, "missing")}"];
-        await using var app = await StartAsync(roles, settings);
-        using var client = new HttpClient { BaseAddress = RoleHost.ClientAddress(app) };
+        await using var app = await StartAsync(roles, ["Yanki:Server:PublicUrl=http://yanki.corp.example", .. settings]);
+        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+        {
+            BaseAddress = RoleHost.ClientAddress(app),
+        };
 
         using var root = await client.GetAsync(new Uri("/", UriKind.Relative));
         Assert.Equal(HttpStatusCode.NotFound, root.StatusCode);
 
         using var ping = await client.GetAsync(new Uri("/api/v1/ping", UriKind.Relative));
         Assert.Equal(HttpStatusCode.OK, ping.StatusCode);
+
+        // No application, no sign-in page to send a browser to: the OIDC callback keeps its problem answer.
+        using var callback = await client.GetAsync(new Uri("/api/v1/auth/oidc/callback?state=x", UriKind.Relative));
+        Assert.Null(callback.Headers.Location);
+        Assert.Equal("application/problem+json", callback.Content.Headers.ContentType?.MediaType);
     }
 
     private static void AssertApplicationHeaders(HttpResponseMessage response)
@@ -198,6 +217,7 @@ public sealed class WebAppHostingTests : IDisposable
         Assert.Equal(SecurityHeaders.ApplicationPolicy(publicOrigin: null), policy);
         var script = policy.Split(';').Select(part => part.Trim()).Single(part => part.StartsWith("script-src ", StringComparison.Ordinal));
         Assert.DoesNotContain("unsafe", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("data:", policy, StringComparison.Ordinal);
         Assert.Contains("frame-ancestors 'none'", policy, StringComparison.Ordinal);
         Assert.Equal("nosniff", Single(response, "X-Content-Type-Options"));
         Assert.Equal("DENY", Single(response, "X-Frame-Options"));

@@ -29,7 +29,8 @@ internal static class SecurityHeaders
     /// <summary>
     /// The application's content security policy. Scripts only from the origin (no <c>unsafe-inline</c>, no
     /// <c>unsafe-eval</c>); inline styles allowed, because the component and editor libraries set styles at run time;
-    /// no plugins, no <c>&lt;base&gt;</c>, forms post to the origin only, never framed.
+    /// no plugins, no <c>&lt;base&gt;</c>, forms post to the origin only, never framed. No <c>data:</c> source anywhere
+    /// (P17 (d)): images and fonts come from the origin or, for images the application makes itself, <c>blob:</c>.
     /// <c>connect-src 'self'</c> covers the same-origin WebSocket in current browsers; when <c>PublicUrl</c> is set
     /// its <c>ws(s)</c> origin is named too, for browsers that do not map <c>'self'</c> to WebSocket schemes.
     /// </summary>
@@ -47,8 +48,8 @@ internal static class SecurityHeaders
         return "default-src 'self'; " +
                "script-src 'self'; " +
                "style-src 'self' 'unsafe-inline'; " +
-               "img-src 'self' data: blob:; " +
-               "font-src 'self' data:; " +
+               "img-src 'self' blob:; " +
+               "font-src 'self'; " +
                $"connect-src {connect}; " +
                "media-src 'self' blob:; " +
                "worker-src 'self'; " +

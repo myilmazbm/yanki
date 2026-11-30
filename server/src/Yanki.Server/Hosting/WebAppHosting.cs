@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using Yanki.Core.Configuration;
+using Yanki.Identity.SignIn.Oidc;
 
 namespace Yanki.Server.Hosting;
 
@@ -22,8 +23,10 @@ namespace Yanki.Server.Hosting;
 /// <para>The folder is <c>Yanki:Web:RootPath</c>, relative to the content root (the directory of yanki.exe) unless
 /// absolute; the default is <c>web</c>, where publishing puts the build output. Its layout is Vite's: content-hashed
 /// files under <c>assets/</c> (cached for a year, immutable), everything else (<c>index.html</c>, icons, the manifest)
-/// revalidated on every use. A file <c>x.br</c> or <c>x.gz</c> next to <c>x</c> is served in its place to a client
-/// that accepts that encoding.</para>
+/// revalidated on every use. A file <c>x.br</c> or <c>x.gz</c> next to <c>x</c> (the web build writes them) is served
+/// in its place to a client that accepts that encoding. A source map (<c>*.map</c>) is never served.</para>
+/// <para>With <c>PublicUrl</c> set, the node also turns on <see cref="OidcWebSignInPage"/>: a browser whose OIDC
+/// return fails is sent to the application's <c>/signin</c> page with a fixed error code.</para>
 /// <para>The SPA fallback answers <c>index.html</c> only for a GET or HEAD that no endpoint matched, outside the
 /// server's own paths (<c>/api</c>, <c>/ws</c> and the configured realtime path, <c>/healthz</c>, <c>/readyz</c>,
 /// <c>/openapi</c>, and any path whose first segment contains a dot, such as gRPC service paths and
@@ -104,6 +107,11 @@ internal static class WebAppHosting
                 "The web application is served but {PublicUrlKey} is not set: browsers can load it but cannot sign in or keep a session (no cookie origin is allowed). Set it to the address users open.",
                 "Yanki:Server:PublicUrl");
         }
+        else
+        {
+            // A browser whose OIDC return fails lands on the application's sign-in page, not on a JSON answer.
+            app.Services.GetService<OidcWebSignInPage>()?.Enable(publicOrigin);
+        }
 
         var site = new Site(new PhysicalFileProvider(root), ServerPathsOf(app.Configuration), publicOrigin);
         app.UseWhen(site.IsCandidate, branch =>
@@ -158,6 +166,7 @@ internal static class WebAppHosting
     {
         private const string BrotliSuffix = ".br";
         private const string GzipSuffix = ".gz";
+        private const string SourceMapSuffix = ".map";
 
         /// <summary>Request item carrying the <see cref="Selection"/> from <see cref="SelectAsync"/> to the static file response.</summary>
         private static readonly object SelectionKey = new();
@@ -217,9 +226,12 @@ internal static class WebAppHosting
                 return false;
             }
 
-            // A precompressed variant is reached only through content negotiation, never by its own name.
+            // A precompressed variant is reached only through content negotiation, never by its own name. A source map
+            // is never served (P17 (d)): it would hand out the application's source; the build keeps maps out of the
+            // output and the publish leaves them out, this is the lock behind both.
             return !value.EndsWith(BrotliSuffix, StringComparison.OrdinalIgnoreCase) &&
-                   !value.EndsWith(GzipSuffix, StringComparison.OrdinalIgnoreCase);
+                   !value.EndsWith(GzipSuffix, StringComparison.OrdinalIgnoreCase) &&
+                   !value.EndsWith(SourceMapSuffix, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -405,7 +417,7 @@ internal static class WebAppHosting
             provider.Mappings[".css"] = "text/css; charset=utf-8";
             provider.Mappings[".html"] = "text/html; charset=utf-8";
             provider.Mappings[".json"] = "application/json; charset=utf-8";
-            provider.Mappings[".map"] = "application/json; charset=utf-8";
+            provider.Mappings.Remove(".map"); // Never served (P17 (d)); an unknown type is refused as well.
             provider.Mappings[".webmanifest"] = "application/manifest+json; charset=utf-8";
             provider.Mappings[".svg"] = "image/svg+xml";
             provider.Mappings[".woff2"] = "font/woff2";

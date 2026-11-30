@@ -9,8 +9,9 @@
       * the administrative install succeeded (exit code 0);
       * the host executable and the harvested payload were laid down, without .pdb files
         and without msalruntime.dll (excluded: no redistribution grant in its licence);
-      * the web application was laid down in the folder web next to the host (index.html),
-        unless -SkipWeb says the package was built without it;
+      * the web application was laid down in the folder web next to the host (index.html), with
+        the web build's precompressed .br and .gz copies and without any source map, unless
+        -SkipWeb says the package was built without it;
       * the MSI declares the "Yanki" service with delayed automatic start;
       * the recovery policy (restart after 5 s / 10 s / 30 s, reset after a day) comes from
         the deferred, non-impersonated custom action ConfigureServiceRecovery running
@@ -144,6 +145,14 @@ if ($PSCmdlet.ShouldProcess($WorkDir, 'Administrative install (msiexec /a) extra
         }
         else {
             Assert-True (Test-Path -LiteralPath $webIndex) 'web application laid down next to the host (web\index.html)'
+            $webFiles = @(Get-ChildItem -LiteralPath (Join-Path $exe.DirectoryName 'web') -Recurse -File -ErrorAction SilentlyContinue)
+            # A precompressed copy of a map (x.map.br, x.map.gz) carries the same source.
+            $mapCount = @($webFiles | Where-Object { $_.Name -match '\.map(\.(br|gz))?$' }).Count
+            Assert-True ($mapCount -eq 0) "no source maps shipped (actual: $mapCount)"
+            # Compression is the web build's work (P17 (e)): the package must carry its copies, both encodings.
+            $brCount = @($webFiles | Where-Object { $_.Extension -eq '.br' }).Count
+            $gzCount = @($webFiles | Where-Object { $_.Extension -eq '.gz' }).Count
+            Assert-True ($brCount -gt 0 -and $gzCount -gt 0) "the web build's precompressed copies are carried (.br: $brCount, .gz: $gzCount)"
         }
     }
     $appSettings = @(Get-ChildItem -LiteralPath $WorkDir -Recurse -Filter 'appsettings.json' -ErrorAction SilentlyContinue)

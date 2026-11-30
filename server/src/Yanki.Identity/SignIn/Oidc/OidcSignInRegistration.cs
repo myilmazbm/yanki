@@ -70,6 +70,7 @@ internal static class OidcSignInRegistration
         services.TryAddSingleton<OidcMetadataCache>();
         services.TryAddSingleton<OidcTokenService>();
         services.TryAddSingleton<OidcSourceStore>();
+        services.TryAddSingleton<OidcWebSignInPage>();
 
         services.AddSingleton<IIdentitySourceConfigHandler, OidcSourceConfigHandler>();
         services.AddSingleton<IDoctorCheck, OidcDoctorCheck>();

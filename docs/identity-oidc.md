@@ -32,7 +32,7 @@ yerel istemci ──POST redeem {code, codeVerifier}──► Yankı ──► o
 |---|---|
 | `GET sources` | Etkin OIDC kaynaklarının `id` ve `name`'i (giriş sayfası için). |
 | `GET {sourceId}/start` | Akışı başlatır. Tarayıcı: isteğe bağlı `return_path` (yalnız yerel yol: `/` ile başlar, `//` veya `/\` değil). Yerel istemci: `redirect_uri` (yapılandırmadakiyle **birebir**), `code_challenge` (43 karakter), `code_challenge_method=S256`, isteğe bağlı `state` (≤256 görünür ASCII). Geçersiz istek 400, çerez yazılmaz. |
-| `GET callback` | Sağlayıcıya kayıtlı yönlendirme URI'si. Tüm ret nedenleri istemciye tek tip yanıt verir (tarayıcı 400, yerel istemci `error=access_denied`). |
+| `GET callback` | Sağlayıcıya kayıtlı yönlendirme URI'si. `state`'i okunabilen yerel istemci her retti `error=access_denied` ile uygulamasına döner (OIDC kapalıyken ve `state` geçersizken sunucu istemciyi ayırt edemez, aşağıya bkz.). Tarayıcı, düğüm web uygulamasını `PublicUrl` ile sunuyorsa uygulamanın giriş sayfasına sabit bir hata koduyla 303 alır (aşağıda "Tarayıcıda hata kodları"); sunmuyorsa tek tip hata yanıtı (400, geçici hatada ve OIDC kapalıyken 503). |
 | `POST redeem` | `{ "code": "...", "codeVerifier": "..." }` → oturum. Her ret 400 ve aynı ileti. |
 
 Uçlar şimdilik OpenAPI belgesinden hariçtir (`ExcludeFromDescription`); bkz. "Açık noktalar".
@@ -113,7 +113,8 @@ bozulurdu. Bu yüzden OIDC girişi şu durumlarda **hiç açılmaz**: uçlar 503
    kullanıcı **reddedilir, oluşturulmaz**; etkin olmayan kullanıcı reddedilir.
 9. Yerel istemciye devir kodu, tarayıcıya çerez. Audit (`sign_in.oidc`): `success` (tarayıcıda yalnız oturum çerezi
    görüldükten sonra; görülmezse `refused:CookieNotSet`), `refused:<neden>`, ya da geçici bir hatada (dizin, SQL,
-   metadata) `error:<istisna türü>`; bu son durumda yerel istemci `error=access_denied` ile uygulamaya döner, tarayıcı 503 alır.
+   metadata) `error:<istisna türü>`; bu son durumda yerel istemci `error=access_denied` ile uygulamaya döner, tarayıcı 503 alır
+   (web uygulaması sunuluyorsa `oidc_unavailable` koduyla giriş sayfasına gider).
    Durum harcandıktan sonraki her audit yazımı en iyi çabadır: yazım düşerse olay 2313 (yalnız istisna türü) loglanır ve yanıt
    değişmez; verilmiş oturumun çerezi tarayıcıya yine ulaşır, ret yine ret olarak (yerel istemciye `access_denied`) döner
    (`A_failed_audit_write_neither_undoes_a_browser_sign_in_nor_turns_a_refusal_into_a_500`). Satır kullanıcıyı kimliğiyle
@@ -122,6 +123,31 @@ bozulurdu. Bu yüzden OIDC girişi şu durumlarda **hiç açılmaz**: uçlar 503
 `redeem` kullanıcıyı kodun bağlı olduğu `users` satırının `(identity_source_id, external_id)`'si ile dizinden **yeniden**
 çözer: callback ile redeem arasında devre dışı bırakılan kullanıcı oturum almaz. Audit: `sign_in.oidc_redeem`; bilinmeyen, süresi geçmiş, kullanılmış veya başka istemciye bağlı kod `refused:InvalidCode`,
 biçimsiz istek `refused:MalformedRequest` olarak hedefsiz (kaynak yok, istemci adresiyle) yazılır.
+
+### Tarayıcıda hata kodları (M3, P17 (i))
+
+Web uygulamasını sunan ve `Yanki:Server:PublicUrl`'i ayarlı düğümde (`docs/operations.md` §4.4) başarısız bir tarayıcı
+dönüşü JSON yanıtında kalmaz: `<PublicUrl'in kökeni>/signin?error=<kod>` adresine **303** alır (`Cache-Control:
+no-store`, `Referrer-Policy: no-referrer`, gövde yok). Adres her kod için açılışta bir kez kurulur: sağlayıcının
+yanıtından (`error`, `error_description`) ya da istekten (sorgu, `return_path`, `Host`) hiçbir şey taşınmaz, açık
+yönlendirmeye dönüşemez. Korelasyon çerezi yine harcanır, audit satırı değişmez. `state`'i okunabilen yerel
+istemci bu sayfaya gönderilmez, her retti `error=access_denied` ile kendi yönlendirme URI'sine döner. Sunucunun kime ait
+olduğunu bilemediği dönüş (OIDC kapalı: `oidc_unavailable`; geçersiz ya da eksik `state`: `oidc_expired`) yapanı kim
+olursa olsun giriş sayfasına gider; yerel istemcinin sistem tarayıcısı da. Uygulama sunulmuyorsa ya da `PublicUrl` yoksa yukarıdaki hata yanıtları aynen kalır. Hız sınırının 429'u
+uçtan önce döner ve yönlendirilmez.
+
+Kodlar kapalı bir kümedir; giriş sayfası her biri için bir ileti gösterir, tanımadığı bir değeri `oidc_failed` sayar:
+
+| Kod | Ne zaman | Kullanıcıya anlamı |
+|---|---|---|
+| `oidc_expired` | `state` bizim değil, süresi geçmiş, başka tarayıcıda başlatılmış ya da daha önce kullanılmış (`InvalidState`, `StateExpired`, `CorrelationMismatch`, `StateReplayed`) | Giriş denemesi geçerliliğini yitirdi; yeniden başlatın. |
+| `oidc_provider` | Sağlayıcı hata ile ya da kodsuz döndü (`ProviderError`; kullanıcı vazgeçti ya da sağlayıcı reddetti) | Giriş kimlik sağlayıcısında tamamlanmadı. |
+| `oidc_account` | Sağlayıcı kullanıcıyı tanıdı ama hesap Yankı'da yok ya da etkin değil (`UnknownUser`, `InactiveUser`) | Hesabınız Yankı'yı kullanamıyor; yöneticinize başvurun. |
+| `oidc_unavailable` | OIDC bu düğümde kapalı, kaynak ya da sağlayıcı kullanılamıyor (`SourceUnavailable`, `MetadataUnavailable`, `TokenEndpointError`) ya da geçici bir hata | Şu an bu yolla giriş yapılamıyor; biraz sonra deneyin ya da başka bir yol seçin. |
+| `oidc_failed` | Geri kalan her ret: token doğrulaması, `nonce`, eksik kullanıcı talebi, oturum çerezi yazılmadı (`CookieNotSet`) | Giriş başarısız oldu; sürerse yöneticinize başvurun. |
+
+`oidc_account` ile ötekiler arasındaki fark yalnız sağlayıcıda kimliğini kanıtlamış kullanıcıya görünür; hesap
+numaralandırmaya kapı açmaz. Ayrıntılı neden yalnız sunucu logunda ve audit satırındadır.
 
 Süresi dolan devir kodlarını `OidcHandoffPurgeService` `HandoffPurgeInterval`'da bir siler (`docs/identity.md` "Açık
 noktalar" maddesi).
