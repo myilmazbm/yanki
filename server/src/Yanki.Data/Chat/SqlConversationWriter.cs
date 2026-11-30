@@ -13,7 +13,9 @@ namespace Yanki.Data.Chat;
 /// gets a unique violation, rolls back and returns the winner. Member writes take the conversation row lock first
 /// (<c>UPDLOCK</c>, the same lock a send takes) and run every check as a fresh statement under it, so the member
 /// set they check is the one they change, and they serialize with sends (lock order conversations →
-/// conversation_members).
+/// conversation_members). M3 (P9): a member write keeps <c>conversations.member_count</c> in the statement that moves
+/// <c>members_rev</c> (counted once under the lock while it is still NULL); creation leaves it NULL as M2 did. Team
+/// channels are written by <c>Yanki.Data.Teams.SqlTeamStore</c>.
 /// </summary>
 public sealed class SqlConversationWriter(SqlConnectionSource connections, TimeProvider timeProvider) : IConversationWriter
 {
@@ -227,8 +229,9 @@ public sealed class SqlConversationWriter(SqlConnectionSource connections, TimeP
             END
             ELSE
             BEGIN
+                -- M3 (P9): the statement that moves members_rev keeps member_count (counted above).
                 UPDATE dbo.conversations
-                   SET members_rev = members_rev + 1, updated_at = @now
+                   SET members_rev = members_rev + 1, member_count = @count + @new, updated_at = @now
                  WHERE id = @conversation_id;
                 SET @members_rev = @members_rev + 1;
 
@@ -285,8 +288,13 @@ public sealed class SqlConversationWriter(SqlConnectionSource connections, TimeP
             END
             ELSE
             BEGIN
+                -- M3 (P9): the statement that moves members_rev keeps member_count; counted once while still NULL.
                 UPDATE dbo.conversations
-                   SET members_rev = members_rev + 1, updated_at = @now
+                   SET members_rev = members_rev + 1,
+                       member_count = CASE WHEN member_count IS NULL
+                                           THEN (SELECT COUNT(*) FROM dbo.conversation_members WHERE conversation_id = @conversation_id) - 1
+                                           ELSE member_count - 1 END,
+                       updated_at = @now
                  WHERE id = @conversation_id;
                 SET @members_rev = @members_rev + 1;
 
