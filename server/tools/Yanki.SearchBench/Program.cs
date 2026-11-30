@@ -15,12 +15,15 @@ internal static class Program
         Commands:
           sample  [--seed n] [--count n]                       Prints generated bodies and their token statistics.
           build   --layout <name> --index <dir> [--docs n] [--seed n] [--tail x] [--tail-flush n] [--ram-mb n]
-                  Layouts: feed-log, feed-tiered, feed-sorted, scan-tiered, scan-sorted.
+                  [--jitter n] [--edits x]
+                  Layouts: feed-log-nrt, feed-tiered-nrt, feed-sorted-nrt (tail 1), feed-log, feed-tiered,
+                  feed-sorted, scan-tiered, scan-sorted (tail 0.01). --jitter moves each message's time by up to n
+                  stream positions either way; --edits re-adds that share of earlier messages with their time.
           query   --index <dir> [--docs n] [--seed n] [--profiles a,b] [--terms a,b] [--forms a,b] [--k n]
                   [--warmup n] [--min n] [--max n] [--budget-ms n] [--out <file>]
           clauses                                              Shows the BooleanQuery clause limit.
 
-        Defaults: --docs 30000000 --seed 1 --tail 0.01 --tail-flush 2000 --ram-mb 256 --k 50 --warmup 3 --min 20
+        Defaults: --docs 30000000 --seed 1 --tail (layout's) --tail-flush 2000 --ram-mb 256 --jitter 0 --edits 0 --k 50 --warmup 3 --min 20
                   --max 300 --budget-ms 3000; all profiles, terms picked by df (10 %, 1 %, 0.1 %, 0.01 %), all forms.
         """;
 
@@ -66,9 +69,11 @@ internal static class Program
                         Get("--index", string.Empty),
                         documents,
                         seed,
-                        double.Parse(Get("--tail", "0.01"), CultureInfo.InvariantCulture),
+                        named.TryGetValue("--tail", out string? tail) ? double.Parse(tail, CultureInfo.InvariantCulture) : null,
                         Int("--tail-flush", 2_000),
-                        Int("--ram-mb", 256)),
+                        Int("--ram-mb", 256),
+                        double.Parse(Get("--jitter", "0"), CultureInfo.InvariantCulture),
+                        double.Parse(Get("--edits", "0"), CultureInfo.InvariantCulture)),
                     Console.Out,
                     cancel.Token).ConfigureAwait(false);
             case "query":

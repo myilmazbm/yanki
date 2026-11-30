@@ -12,11 +12,12 @@ namespace Yanki.SearchBench;
 /// <item><c>dv</c>: the term's postings drive; each posting is checked against the access list through doc values
 /// (conversation id as two 64-bit halves, seq) and a hash map built per query. Segments are visited newest first
 /// by their time range and skipped when they cannot beat the k-th result; inside a newest-first segment the scan
-/// stops at the first posting older than the k-th result; an oldest-first segment (doc id order = time order) is
-/// read in windows from its end backwards, so it stops early too.</item>
+/// stops at the first posting older than the k-th result; any other segment is read in windows from its end
+/// backwards and stops once nothing before the window can be newer than the k-th result (exact for any order,
+/// early when the order is close to time order).</item>
 /// <item><c>bitset</c>: the access list drives: a <see cref="TermsFilter"/> over the conversation term gives a bit
-/// set per segment, intersected with the term's postings by leapfrog; the seq bound through doc values; the same
-/// segment order and stops.</item>
+/// set per segment (always over the whole segment), intersected with the term's postings by leapfrog; the seq
+/// bound through doc values; the same segment order, windows and stops as <c>dv</c>.</item>
 /// <item><c>dv-full</c>: <c>dv</c> without any stop or skip (what the layouts' order buys is the difference).</item>
 /// <item><c>builtin</c>: Lucene's own sorted search, <see cref="IndexSearcher.Search(Query, Filter, int, Sort)"/>
 /// with a FilteredQuery(TermQuery, TermsFilter) and a sort on time; it cannot express the seq bound, so it is a
@@ -55,33 +56,49 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
             counters.Leaves++;
             AtomicReader leaf = reader.Leaves[info.Ord].AtomicReader;
             var scan = new LeafScan(leaf, acl, top, counters);
-            if (!early || !info.OldestFirst || DocFreq(leaf, text) <= SmallPostings)
+            if (!early)
             {
-                scan.Range(text, 0, leaf.MaxDoc, stopWhenOlder: early && info.NewestFirst, skipOlder: early);
+                scan.Range(text, 0, leaf.MaxDoc, stopWhenOlder: false, skipOlder: false);
                 continue;
             }
 
-            // Oldest-first segment (doc id order = time order): read windows from the end backwards. Each window
-            // seeks the postings again and jumps to its start with the skip list; the walk stops once the k-th
-            // result is newer than everything before the window.
-            int end = leaf.MaxDoc;
-            int window = Math.Max(4_096, leaf.MaxDoc / 4_096);
-            while (end > 0)
-            {
-                int start = Math.Max(0, end - window);
-                counters.Windows++;
-                scan.Range(text, start, end, stopWhenOlder: false, skipOlder: true);
-                if (top.Full && scan.Time.Get(start) <= top.Min)
-                {
-                    break;
-                }
-
-                end = start;
-                window = (int)Math.Min(2L * window, int.MaxValue);
-            }
+            Walk(info, leaf, text, top, counters, (from, to, stopWhenOlder) => scan.Range(text, from, to, stopWhenOlder, skipOlder: true));
         }
 
         return new QueryResult(top.Sorted(), counters);
+    }
+
+    /// <summary>
+    /// The early-stopping walk over one segment, shared by both exact forms. A newest-first segment (or one where
+    /// the term has few postings) is read forward once; a newest-first read stops at the first posting older than
+    /// the k-th result. Any other segment is read in windows from its end backwards: each window seeks the
+    /// postings again and jumps to its start with the skip list, and the walk stops once the k-th result is at
+    /// least as new as the largest time before the window (<see cref="LeafInfo.MaxTimeBefore"/>). That test is
+    /// exact for any order inside the segment; how early it fires depends on how close the order is to time order.
+    /// </summary>
+    private static void Walk(LeafInfo info, AtomicReader leaf, BytesRef text, TopTimes top, Counters counters, Action<int, int, bool> range)
+    {
+        if (info.NewestFirst || DocFreq(leaf, text) <= SmallPostings)
+        {
+            range(0, leaf.MaxDoc, info.NewestFirst);
+            return;
+        }
+
+        int end = leaf.MaxDoc;
+        long window = Math.Max(4_096, leaf.MaxDoc / 4_096);
+        while (end > 0)
+        {
+            int start = (int)Math.Max(0, (end - window) / LeafInfo.Block * LeafInfo.Block);
+            counters.Windows++;
+            range(start, end, false);
+            if (top.Full && info.MaxTimeBefore(start) <= top.Min)
+            {
+                break;
+            }
+
+            end = start;
+            window = Math.Min(2 * window, int.MaxValue);
+        }
     }
 
     /// <summary>Reads one segment's postings of a term over a doc id range and offers accepted documents.</summary>
@@ -90,8 +107,7 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
         private readonly NumericDocValues _high = leaf.GetNumericDocValues(Fields.ConversationHigh);
         private readonly NumericDocValues _low = leaf.GetNumericDocValues(Fields.ConversationLow);
         private readonly NumericDocValues _seq = leaf.GetNumericDocValues(Fields.Seq);
-
-        public NumericDocValues Time { get; } = leaf.GetNumericDocValues(Fields.Time);
+        private readonly NumericDocValues _time = leaf.GetNumericDocValues(Fields.Time);
 
         public void Range(BytesRef text, int from, int to, bool stopWhenOlder, bool skipOlder)
         {
@@ -105,7 +121,7 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
             for (; doc < to; doc = docs.NextDoc())
             {
                 counters.Postings++;
-                long t = Time.Get(doc);
+                long t = _time.Get(doc);
                 if (skipOlder && top.Full && t <= top.Min)
                 {
                     if (stopWhenOlder)
@@ -144,33 +160,54 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
             counters.Leaves++;
             AtomicReaderContext context = reader.Leaves[info.Ord];
             AtomicReader leaf = context.AtomicReader;
+            if (Docs(leaf, text) is null)
+            {
+                continue;
+            }
+
+            // The filter's bit set covers the whole segment (TermsFilter cannot build part of one); the walk then
+            // reads it window by window like the dv form.
+            DocIdSet? allowedSet = filter.GetDocIdSet(context, leaf.LiveDocs);
+            if (allowedSet is null)
+            {
+                continue;
+            }
+
+            var scan = new BitsetScan(leaf, allowedSet, acl, top, counters);
+            Walk(info, leaf, text, top, counters, (from, to, stopWhenOlder) => scan.Range(text, from, to, stopWhenOlder));
+        }
+
+        return new QueryResult(top.Sorted(), counters);
+    }
+
+    /// <summary>Leapfrogs one segment's postings of a term with the filter's bit set over a doc id range.</summary>
+    private sealed class BitsetScan(AtomicReader leaf, DocIdSet allowedSet, Dictionary<(long, long), long> acl, TopTimes top, Counters counters)
+    {
+        private readonly NumericDocValues _high = leaf.GetNumericDocValues(Fields.ConversationHigh);
+        private readonly NumericDocValues _low = leaf.GetNumericDocValues(Fields.ConversationLow);
+        private readonly NumericDocValues _seq = leaf.GetNumericDocValues(Fields.Seq);
+        private readonly NumericDocValues _time = leaf.GetNumericDocValues(Fields.Time);
+
+        public void Range(BytesRef text, int from, int to, bool stopWhenOlder)
+        {
             DocsEnum? docs = Docs(leaf, text);
-            if (docs is null)
+            DocIdSetIterator? allowed = allowedSet.GetIterator();
+            if (docs is null || allowed is null)
             {
-                continue;
+                return;
             }
 
-            DocIdSetIterator? allowed = filter.GetDocIdSet(context, leaf.LiveDocs)?.GetIterator();
-            if (allowed is null)
-            {
-                continue;
-            }
-
-            NumericDocValues time = leaf.GetNumericDocValues(Fields.Time);
-            NumericDocValues high = leaf.GetNumericDocValues(Fields.ConversationHigh);
-            NumericDocValues low = leaf.GetNumericDocValues(Fields.ConversationLow);
-            NumericDocValues seq = leaf.GetNumericDocValues(Fields.Seq);
-            int doc = docs.NextDoc();
+            int doc = from == 0 ? docs.NextDoc() : docs.Advance(from);
             int other = -1;
-            while (doc != DocIdSetIterator.NO_MORE_DOCS)
+            while (doc < to)
             {
                 counters.Postings++;
                 if (other < doc)
                 {
                     other = allowed.Advance(doc);
-                    if (other == DocIdSetIterator.NO_MORE_DOCS)
+                    if (other >= to)
                     {
-                        break;
+                        return;
                     }
                 }
 
@@ -180,19 +217,19 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
                     continue;
                 }
 
-                long t = time.Get(doc);
+                long t = _time.Get(doc);
                 if (top.Full && t <= top.Min)
                 {
-                    if (info.NewestFirst)
+                    if (stopWhenOlder)
                     {
-                        break;
+                        return;
                     }
 
                     doc = docs.NextDoc();
                     continue;
                 }
 
-                if (acl.TryGetValue((high.Get(doc), low.Get(doc)), out long from) && seq.Get(doc) >= from)
+                if (acl.TryGetValue((_high.Get(doc), _low.Get(doc)), out long bound) && _seq.Get(doc) >= bound)
                 {
                     counters.Accepted++;
                     top.Offer(t);
@@ -201,8 +238,6 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
                 doc = docs.NextDoc();
             }
         }
-
-        return new QueryResult(top.Sorted(), counters);
     }
 
     private QueryResult Builtin(string term, AccessProfile access, int k)

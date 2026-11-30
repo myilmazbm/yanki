@@ -105,6 +105,48 @@ internal sealed class Corpus
 
     public long TimeOf(long i) => TimeOf(i, Documents);
 
+    /// <summary>
+    /// The time a message carries when the feed is disordered: its stream position moved by up to
+    /// <paramref name="jitter"/> positions either way (uniform, fixed per position). The live feed adds documents
+    /// in commit order, but <c>created_at</c> is the sending node's clock taken before the row lock
+    /// (docs/data-model.md), so commit order and time order differ by clock skew and lock waits. The skew is
+    /// expressed in positions, not milliseconds, because the corpus spreads its messages over two years (about
+    /// one every 2 s at 30M) while the product's peak is hundreds per second. Zero gives <see cref="TimeOf(long)"/>.
+    /// </summary>
+    public long FeedTime(long i, double jitter)
+    {
+        if (jitter <= 0)
+        {
+            return TimeOf(i);
+        }
+
+        double shift = ((SplitMix.For(Seed, 6, i).NextDouble() * 2) - 1) * jitter;
+        return StartMs + (long)((i + shift) * ((double)SpanMs / Documents));
+    }
+
+    /// <summary>
+    /// The earlier position the message at stream position <paramref name="i"/> edits right after it is sent, or
+    /// -1 (a share <paramref name="edits"/> of positions edit one). The distance is log-uniform between 1 and i:
+    /// most edits are of recent messages, some of old ones. An edit re-adds the edited document with its original
+    /// time and seq and a new body.
+    /// </summary>
+    public long EditOf(long i, double edits)
+    {
+        if (edits <= 0 || i < 1)
+        {
+            return -1;
+        }
+
+        SplitMix rng = SplitMix.For(Seed, 7, i);
+        if (rng.NextDouble() >= edits)
+        {
+            return -1;
+        }
+
+        long lag = Math.Clamp((long)Math.Exp(rng.NextDouble() * Math.Log(i)), 1, i);
+        return i - lag;
+    }
+
     /// <summary>The message id of stream position i (random bytes; the index only stores it).</summary>
     public Guid MessageId(long i) => SplitMix.For(Seed, 3, i).NextGuid();
 

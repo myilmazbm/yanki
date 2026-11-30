@@ -31,6 +31,8 @@ internal static class AccessProfiles
                 "quiet-1000" => Quiet(corpus, name, 1_000, 14),
                 "member-20000" => ByMembers(corpus, name, 20_000, 15),
                 "member-100000" => ByMembers(corpus, name, 100_000, 16),
+                "quiet-20000" => Quiet(corpus, name, 20_000, 17),
+                "quiet-100000" => Quiet(corpus, name, 100_000, 18),
                 _ => throw new ArgumentException($"Unknown access profile '{name}'."),
             });
         }
@@ -38,7 +40,7 @@ internal static class AccessProfiles
         return profiles;
     }
 
-    public static readonly string[] Default = ["member-100", "member-1000", "heavy-1000", "quiet-1000", "member-20000", "member-100000"];
+    public static readonly string[] Default = ["member-100", "member-1000", "heavy-1000", "quiet-1000", "member-20000", "member-100000", "quiet-20000", "quiet-100000"];
 
     private static AccessProfile ByMembers(Corpus corpus, string name, int count, long salt)
     {
@@ -69,7 +71,8 @@ internal static class AccessProfiles
     private static AccessProfile Quiet(Corpus corpus, string name, int count, long salt)
     {
         // The quietest conversations that have at least one message: the worst case for a query driven by the
-        // term's postings, since almost no posting belongs to the user.
+        // term's postings, since almost no posting belongs to the user. With 20,000 or 100,000 of them (P10 allows
+        // up to 100,000 conversations), also the worst case for the filter-driven form.
         int[] chosen = [.. Enumerable.Range(0, corpus.ConversationIds.Length)
             .Where(c => corpus.MessageCount[c] > 0)
             .OrderBy(c => corpus.Weight[c])

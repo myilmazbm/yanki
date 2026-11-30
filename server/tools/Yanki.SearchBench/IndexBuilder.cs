@@ -26,6 +26,12 @@ internal static class IndexBuilder
     public static async Task<int> RunAsync(BuildOptions options, TextWriter output, CancellationToken cancellationToken)
     {
         IndexLayout layout = IndexLayout.Find(options.Layout);
+        if (options.Edits > 0 && layout.ScanOrder)
+        {
+            await output.WriteLineAsync("Edits need time-order insertion (an edited document must already be in the index).").ConfigureAwait(false);
+            return 2;
+        }
+
         System.IO.Directory.CreateDirectory(options.IndexPath);
         if (System.IO.Directory.EnumerateFileSystemEntries(options.IndexPath).Any())
         {
@@ -35,11 +41,20 @@ internal static class IndexBuilder
 
         var total = Stopwatch.StartNew();
         Corpus corpus = Corpus.Create(options.Seed, options.Documents);
-        int tailStart = (int)(options.Documents * (1 - options.TailFraction));
+        int tailStart = (int)(options.Documents * (1 - (options.TailFraction ?? layout.Tail)));
         int[] bulk = layout.ScanOrder ? corpus.ScanOrder(tailStart) : [.. Enumerable.Range(0, tailStart)];
         await output.WriteLineAsync($"corpus ready in {total.Elapsed.TotalSeconds:F1} s: {options.Documents:N0} documents, bulk {tailStart:N0}, tail {options.Documents - tailStart:N0}").ConfigureAwait(false);
 
-        var report = new BuildReport { Layout = layout.Name, Description = layout.Description, Documents = options.Documents, Seed = options.Seed };
+        var report = new BuildReport
+        {
+            Layout = layout.Name,
+            Description = layout.Description,
+            Documents = options.Documents,
+            Seed = options.Seed,
+            TailFraction = options.TailFraction ?? layout.Tail,
+            JitterPositions = options.JitterPositions,
+            EditShare = options.Edits,
+        };
         using LuceneDirectory directory = new MMapDirectory(new DirectoryInfo(options.IndexPath));
         var phase = Stopwatch.StartNew();
         if (layout.SortPassSegments > 0)
@@ -51,7 +66,7 @@ internal static class IndexBuilder
             {
                 using (var bulkWriter = new IndexWriter(bulkDirectory, Config(options, new TieredMergePolicy())))
                 {
-                    await AddAsync(bulkWriter, corpus, bulk, null, output, cancellationToken).ConfigureAwait(false);
+                    await AddAsync(bulkWriter, corpus, bulk, null, options, output, cancellationToken).ConfigureAwait(false);
                     bulkWriter.Commit();
                 }
 
@@ -76,14 +91,14 @@ internal static class IndexBuilder
         {
             if (layout.SortPassSegments == 0)
             {
-                await AddAsync(writer, corpus, bulk, null, output, cancellationToken).ConfigureAwait(false);
+                await AddAsync(writer, corpus, bulk, null, options, output, cancellationToken).ConfigureAwait(false);
                 writer.Commit();
                 report.BulkSeconds = phase.Elapsed.TotalSeconds;
             }
 
             phase.Restart();
             int[] tail = [.. Enumerable.Range(tailStart, options.Documents - tailStart)];
-            await AddAsync(writer, corpus, tail, options.TailFlushDocuments, output, cancellationToken).ConfigureAwait(false);
+            await AddAsync(writer, corpus, tail, options.TailFlushDocuments, options, output, cancellationToken).ConfigureAwait(false);
             writer.Commit();
             report.TailSeconds = phase.Elapsed.TotalSeconds;
             phase.Restart();
@@ -93,6 +108,7 @@ internal static class IndexBuilder
         report.Bytes = new DirectoryInfo(options.IndexPath).EnumerateFiles().Sum(f => f.Length);
         using (DirectoryReader reader = DirectoryReader.Open(directory))
         {
+            report.DeletedDocuments = reader.NumDeletedDocs;
             report.Segments = [.. LeafInfo.Describe(reader).Select(l => l.ToString())];
         }
 
@@ -136,12 +152,15 @@ internal static class IndexBuilder
         return groups;
     }
 
-    private static async Task AddAsync(IndexWriter writer, Corpus corpus, int[] order, int? reopenEvery, TextWriter output, CancellationToken cancellationToken)
+    private static async Task AddAsync(IndexWriter writer, Corpus corpus, int[] order, int? reopenEvery, BuildOptions options, TextWriter output, CancellationToken cancellationToken)
     {
-        // Producers generate text for fixed blocks of the order; the single consumer adds them in order.
+        // Producers generate text for fixed blocks of the order; the single consumer adds them in order. With
+        // edits on, a position may be followed by the re-add of an earlier document (its original time and seq,
+        // a new body), keyed by a "key" term so the old version is deleted.
         const int Block = 4_096;
         int blocks = (order.Length + Block - 1) / Block;
-        var channel = Channel.CreateBounded<Task<(int Position, string Body)[]>>(Environment.ProcessorCount * 2);
+        bool edits = options.Edits > 0;
+        var channel = Channel.CreateBounded<Task<Generated[]>>(Environment.ProcessorCount * 2);
         var text = new RealisticText();
         Task producer = Task.Run(async () =>
         {
@@ -149,11 +168,20 @@ internal static class IndexBuilder
             {
                 int from = b * Block;
                 int to = Math.Min(order.Length, from + Block);
-                Task<(int, string)[]> work = Task.Run(() => Enumerable.Range(from, to - from).Select(k =>
+                Task<Generated[]> work = Task.Run(() => Enumerable.Range(from, to - from).Select(k =>
                 {
                     int position = order[k];
                     SplitMix rng = SplitMix.For(corpus.Seed, 5, position);
-                    return (position, text.Body(ref rng));
+                    string bodyText = text.Body(ref rng);
+                    int edited = (int)corpus.EditOf(position, options.Edits);
+                    string? editBody = null;
+                    if (edited >= 0)
+                    {
+                        SplitMix editRng = SplitMix.For(corpus.Seed, 8, position);
+                        editBody = text.Body(ref editRng);
+                    }
+
+                    return new Generated(position, bodyText, edited, editBody);
                 }).ToArray(), cancellationToken);
                 await channel.Writer.WriteAsync(work, cancellationToken).ConfigureAwait(false);
             }
@@ -170,6 +198,7 @@ internal static class IndexBuilder
         var seq = new NumericDocValuesField(Fields.Seq, 0);
         var time = new NumericDocValuesField(Fields.Time, 0);
         var id = new StoredField(Fields.Id, new byte[16]);
+        var key = new StringField(Fields.Key, string.Empty, Field.Store.NO);
         document.Add(body);
         document.Add(conversation);
         document.Add(sender);
@@ -178,27 +207,44 @@ internal static class IndexBuilder
         document.Add(seq);
         document.Add(time);
         document.Add(id);
+        if (edits)
+        {
+            document.Add(key);
+        }
+
         byte[] idBytes = new byte[16];
         string[] conversationHex = [.. corpus.ConversationIds.Select(Fields.Hex)];
         (long High, long Low)[] conversationHalves = [.. corpus.ConversationIds.Select(Fields.Split)];
 
         long added = 0;
         var clock = Stopwatch.StartNew();
-        await foreach (Task<(int Position, string Body)[]> work in channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        void Set(int position, string bodyText)
         {
-            foreach ((int position, string bodyText) in await work.ConfigureAwait(false))
+            int c = corpus.DocConversation[position];
+            body.SetStringValue(bodyText);
+            conversation.SetStringValue(conversationHex[c]);
+            sender.SetStringValue(corpus.SenderOf(position).ToString("x5", CultureInfo.InvariantCulture));
+            high.SetInt64Value(conversationHalves[c].High);
+            low.SetInt64Value(conversationHalves[c].Low);
+            seq.SetInt64Value(corpus.DocSeq[position]);
+            time.SetInt64Value(corpus.FeedTime(position, options.JitterPositions));
+            corpus.MessageId(position).TryWriteBytes(idBytes);
+            id.SetBytesValue(idBytes);
+            key.SetStringValue(Fields.KeyOf(position));
+        }
+
+        await foreach (Task<Generated[]> work in channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        {
+            foreach (Generated g in await work.ConfigureAwait(false))
             {
-                int c = corpus.DocConversation[position];
-                body.SetStringValue(bodyText);
-                conversation.SetStringValue(conversationHex[c]);
-                sender.SetStringValue(corpus.SenderOf(position).ToString("x5", CultureInfo.InvariantCulture));
-                high.SetInt64Value(conversationHalves[c].High);
-                low.SetInt64Value(conversationHalves[c].Low);
-                seq.SetInt64Value(corpus.DocSeq[position]);
-                time.SetInt64Value(corpus.TimeOf(position));
-                corpus.MessageId(position).TryWriteBytes(idBytes);
-                id.SetBytesValue(idBytes);
+                Set(g.Position, g.Body);
                 writer.AddDocument(document);
+                if (g.EditBody is { } editBody)
+                {
+                    Set(g.Edited, editBody);
+                    writer.UpdateDocument(new Term(Fields.Key, Fields.KeyOf(g.Edited)), document);
+                }
+
                 added++;
                 if (reopenEvery is { } every && added % every == 0)
                 {
@@ -216,7 +262,9 @@ internal static class IndexBuilder
     }
 }
 
-internal sealed record BuildOptions(string Layout, string IndexPath, int Documents, ulong Seed, double TailFraction, int TailFlushDocuments, double RamBufferMb);
+internal sealed record BuildOptions(string Layout, string IndexPath, int Documents, ulong Seed, double? TailFraction, int TailFlushDocuments, double RamBufferMb, double JitterPositions, double Edits);
+
+internal sealed record Generated(int Position, string Body, int Edited, string? EditBody);
 
 internal sealed class BuildReport
 {
@@ -227,6 +275,14 @@ internal sealed class BuildReport
     public int Documents { get; set; }
 
     public ulong Seed { get; set; }
+
+    public double TailFraction { get; set; }
+
+    public double JitterPositions { get; set; }
+
+    public double EditShare { get; set; }
+
+    public int DeletedDocuments { get; set; }
 
     public double BulkSeconds { get; set; }
 
