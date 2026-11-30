@@ -6,7 +6,8 @@ namespace Yanki.Core.Text;
 /// The one folding of names the protocol defines (docs/protocol.md "Kullanıcı dizini", "Katlama"): every character
 /// lower-cased with the invariant culture, then <c>ı</c> and <c>i̇</c> (U+0069 U+0307) become <c>i</c>, <c>ç</c> → <c>c</c>,
 /// <c>ğ</c> → <c>g</c>, <c>ö</c> → <c>o</c>, <c>ş</c> → <c>s</c>, <c>ü</c> → <c>u</c>, so "cagla" and "ÇAĞL" find
-/// "Çağla". Used by the directory search (m3-users: query and stored names alike) and the channel list order
+/// "Çağla". <c>İ</c> (U+0130) also becomes <c>i</c>: .NET's invariant lower-casing leaves it as it is, while the
+/// protocol's text (and JavaScript's <c>toLowerCase</c>, which gives <c>i̇</c>) ends at <c>i</c>. Used by the directory search (m3-users: query and stored names alike) and the channel list order
 /// (m3-teams: folded title, ordinal). One home, so the two orders and the two matches never differ. Pure, culture
 /// independent (never the current culture), thread-safe.
 /// </summary>
@@ -31,6 +32,7 @@ public static class NameFolding
                     i++;
                     break;
                 case 'ı': // ı
+                case 'İ': // İ: .NET's invariant lower-casing keeps it; JavaScript's gives "i̇", which folds to i
                     folded.Append('i');
                     break;
                 case 'ç': // ç
