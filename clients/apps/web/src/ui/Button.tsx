@@ -56,6 +56,20 @@ const iconSizes: Record<ButtonSize, string> = {
   md: 'size-(--yk-size-control-md) [&_svg]:size-(--yk-size-icon-md)',
 };
 
+interface TooltipTargetProps extends ComponentPropsWithRef<'button'> {
+  /** The caller's own description, if any. */
+  readonly describedBy: string | undefined;
+}
+
+/**
+ * The button under an icon button's tooltip. Radix adds the open tooltip to the trigger's
+ * `aria-describedby`; that tooltip repeats the button's name, so screen readers would read the
+ * label twice. Only the caller's own description is kept.
+ */
+function TooltipTarget({ describedBy, ...props }: TooltipTargetProps) {
+  return <button {...props} type={props.type ?? 'button'} aria-describedby={describedBy} />;
+}
+
 /** Square button with an icon only. The label is its name for screen readers and the tooltip. */
 export function IconButton({
   label,
@@ -65,17 +79,34 @@ export function IconButton({
   size = 'md',
   type = 'button',
   className,
+  'aria-describedby': describedBy,
   ...rest
 }: IconButtonProps) {
-  const button = (
-    <button
-      type={type}
-      aria-label={label}
-      className={cx(base, variants[variant], iconSizes[size], 'px-0', className)}
-      {...rest}
-    >
-      {icon}
-    </button>
+  const classes = cx(base, variants[variant], iconSizes[size], 'px-0', className);
+  if (!tooltip) {
+    return (
+      <button
+        type={type}
+        aria-label={label}
+        aria-describedby={describedBy}
+        className={classes}
+        {...rest}
+      >
+        {icon}
+      </button>
+    );
+  }
+  return (
+    <Tooltip content={label}>
+      <TooltipTarget
+        type={type}
+        aria-label={label}
+        describedBy={describedBy}
+        className={classes}
+        {...rest}
+      >
+        {icon}
+      </TooltipTarget>
+    </Tooltip>
   );
-  return tooltip ? <Tooltip content={label}>{button}</Tooltip> : button;
 }

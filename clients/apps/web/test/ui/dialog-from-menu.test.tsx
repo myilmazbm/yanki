@@ -12,7 +12,7 @@ function Example() {
   const [open, setOpen] = useState(false);
   return (
     <UiProvider>
-      <Menu trigger={<IconButton label="More" icon={<span aria-hidden />} tooltip={false} />}>
+      <Menu trigger={<IconButton label="More" icon={<span aria-hidden />} />}>
         <MenuItem
           onSelect={() => {
             setOpen(true);
