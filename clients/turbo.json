@@ -2,7 +2,13 @@
   "$schema": "https://turbo.build/schema.json",
   "tasks": {
     "gen": {
-      "inputs": ["../../../api/proto/**/*.proto", "buf.gen.yaml"],
+      "inputs": [
+        "../../../api/proto/**/*.proto",
+        "buf.gen.yaml",
+        "scripts/**",
+        "package.json",
+        "../../../api/emoji/**"
+      ],
       "outputs": ["src/gen/**"]
     },
     "typecheck": {

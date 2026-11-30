@@ -10,6 +10,7 @@
 // Usage: node scripts/gen-emoji.mjs [--check]   (--check fails when the committed file differs)
 
 import { readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import components from '@unicode/unicode-15.1.0/Binary_Property/Emoji_Component/code-points.mjs';
@@ -18,6 +19,13 @@ import rgi from '@unicode/unicode-15.1.0/Sequence_Property/RGI_Emoji/index.mjs';
 
 const PACKAGE = '@unicode/unicode-15.1.0';
 const PACKAGE_VERSION = '2.1.0';
+// The installed package must be the pinned one: the header names it as the source.
+const installed = JSON.parse(
+  readFileSync(createRequire(import.meta.url).resolve(`${PACKAGE}/package.json`), 'utf8'),
+).version;
+if (installed !== PACKAGE_VERSION) {
+  throw new Error(`${PACKAGE} ${installed} is installed; the generator expects ${PACKAGE_VERSION}`);
+}
 const FULLY_QUALIFIED_COUNT = 3773; // emoji-test.txt 15.1, "# fully-qualified : 3773"
 
 const componentSet = new Set(components);

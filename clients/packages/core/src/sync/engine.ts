@@ -565,8 +565,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
           })),
         );
         return;
-      // M3 events (featureLevel 3): handled by m3-client-engine; ignored until then, like any
-      // frame a feature-level-2 client does not know.
+      // PLACEHOLDER (m3-contracts-protocol): the M3 events are ignored, like any frame a feature-level-2
+      // client does not know, only so the switch covers the regenerated union; m3-client-engine replaces these cases.
       case 'ownReactionsUpdated':
       case 'conversationUpdated':
       case 'teamUpdated':
@@ -971,8 +971,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
           if (live) this.endReplay();
           break;
         }
-        // M3 events (featureLevel 3): handled by m3-client-engine; ignored until then, like any
-        // frame a feature-level-2 client does not know.
+        // PLACEHOLDER (m3-contracts-protocol): the M3 events are ignored, like any frame a feature-level-2
+        // client does not know, only so the switch covers the regenerated union; m3-client-engine replaces these cases.
         case 'ownReactionsUpdated':
         case 'conversationUpdated':
         case 'teamUpdated':
