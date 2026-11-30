@@ -17,6 +17,9 @@ namespace Yanki.Search.Index;
 /// addition, P18 (e)); queries read a near-real-time reader that is refreshed after every applied batch, so a batch is
 /// searchable when <see cref="ApplyAsync"/> returns and durable once <see cref="CommitAsync"/> returns. Readers are
 /// reference counted: a query holds its reader until its page is built, a refresh never closes a reader in use.
+/// A deleted or updated message's stored body stays in its segment's files until that segment is merged; a segment
+/// above the merge policy's size limit is not merged again, so there is no bound short of a rebuild yet (T9 asks for a
+/// documented bound: open for the lead).
 /// </summary>
 internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
 {
@@ -58,7 +61,26 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
     public string Directory { get; }
 
     /// <inheritdoc />
-    public long DocumentCount => Volatile.Read(ref _disposed) == 0 ? _writer.NumDocs : 0;
+    public long DocumentCount
+    {
+        get
+        {
+            // Held like a query so a concurrent DisposeAsync cannot close the writer under the read; 0 once disposed.
+            if (!TryEnter())
+            {
+                return 0;
+            }
+
+            try
+            {
+                return _writer.NumDocs;
+            }
+            finally
+            {
+                Exit();
+            }
+        }
+    }
 
     /// <inheritdoc />
     public SearchFeedPosition? CommittedPosition => _committed;
@@ -324,13 +346,24 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
 
     private void Enter()
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ObjectDisposedException.ThrowIf(!TryEnter(), this);
+    }
+
+    private bool TryEnter()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return false;
+        }
+
         Interlocked.Increment(ref _active);
         if (Volatile.Read(ref _disposed) != 0)
         {
             Exit();
-            throw new ObjectDisposedException(nameof(LuceneSearchIndexHandle));
+            return false;
         }
+
+        return true;
     }
 
     private void Exit()
