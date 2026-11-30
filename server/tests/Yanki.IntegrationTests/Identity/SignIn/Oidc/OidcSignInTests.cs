@@ -1,6 +1,8 @@
 using System.Net;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
 using Yanki.Core.Domain;
+using Yanki.Identity.SignIn.Oidc;
 using Yanki.IntegrationTests.Data;
 
 namespace Yanki.IntegrationTests.Identity.SignIn.Oidc;
@@ -369,6 +371,60 @@ public sealed class OidcSignInTests(YankiDatabaseFixture fixture) : IClassFixtur
 
         Assert.Equal(["sign_in.oidc|refused:CookieNotSet"], await scenario.AuditOutcomesAsync(ct));
         scenario.AssertNothingSecretLogged();
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Where_the_web_application_is_served_a_failed_browser_return_lands_on_its_sign_in_page_with_a_fixed_code()
+    {
+        CancellationToken ct = Timeout;
+        await using OidcScenario scenario = await OidcScenario.CreateAsync(fixture);
+        await scenario.SeedAsync(ct);
+        scenario.Node.Services.GetRequiredService<OidcWebSignInPage>().Enable(new Uri(OidcTestHost.PublicUrl));
+
+        // A forged return carrying markup and an outside address: nothing of the request travels.
+        var forged = new Uri(
+            "https://yanki.test/api/v1/auth/oidc/callback?code=x&state=%3Cscript%3E&error=https%3A%2F%2Fevil.example%2F");
+        using (HttpResponseMessage response = await scenario.CallbackAsync(scenario.Node, new TestCookies(), forged, ct))
+        {
+            await AssertSignInPageAsync(response, "oidc_expired", ct);
+        }
+
+        scenario.Provider.Subject = Guid.NewGuid().ToString("D");
+        (HttpResponseMessage unknown, _) = await scenario.SignInAsync(new TestCookies(), null, ct);
+        using (unknown)
+        {
+            await AssertSignInPageAsync(unknown, "oidc_account", ct);
+        }
+
+        scenario.Provider.Subject = scenario.ExternalId;
+        scenario.Node.Directory.Failure = new InvalidOperationException("directory unavailable");
+        (HttpResponseMessage transient, _) = await scenario.SignInAsync(new TestCookies(), null, ct);
+        using (transient)
+        {
+            await AssertSignInPageAsync(transient, "oidc_unavailable", ct);
+        }
+
+        scenario.Node.Directory.Failure = null;
+        scenario.Node.Completer.SetCookieForBrowser = false;
+        var browser = new TestCookies();
+        (HttpResponseMessage noCookie, _) = await scenario.SignInAsync(browser, null, ct);
+        using (noCookie)
+        {
+            await AssertSignInPageAsync(noCookie, "oidc_failed", ct);
+            Assert.DoesNotContain(browser.All.Keys, static name => name.StartsWith("__Host-yanki_", StringComparison.Ordinal));
+        }
+
+        Assert.Equal(
+            ["sign_in.oidc|refused:UnknownUser", "sign_in.oidc|error:InvalidOperationException", "sign_in.oidc|refused:CookieNotSet"],
+            await scenario.AuditOutcomesAsync(ct));
+
+        static async Task AssertSignInPageAsync(HttpResponseMessage response, string code, CancellationToken ct)
+        {
+            Assert.Equal(HttpStatusCode.SeeOther, response.StatusCode);
+            Assert.Equal(new Uri("https://yanki.test/signin?error=" + code), response.Headers.Location);
+            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+            Assert.Empty(await response.Content.ReadAsByteArrayAsync(ct));
+        }
     }
 
     [RequiresSqlServerFact]

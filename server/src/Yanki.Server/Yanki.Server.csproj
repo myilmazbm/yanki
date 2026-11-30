@@ -39,7 +39,9 @@
        the folder web next to yanki.exe, where WebAppHosting looks for it. Build output and tests never carry it.
        YankiWeb: auto (default; included when the build output exists, a message otherwise), require (publishing
        fails without it; Build-Msi.ps1 passes this), skip (an API-only publish).
-       YankiWebDist: the build output folder; defaults to clients/apps/web/dist of this repository. -->
+       YankiWebDist: the build output folder; defaults to clients/apps/web/dist of this repository.
+       The folder is taken as the web build made it, precompressed .br and .gz copies included (P17 (e)): a plain
+       publish, the MSI and Install-Yanki.ps1 carry the same files. -->
   <PropertyGroup>
     <YankiWeb Condition="'$(YankiWeb)' == ''">auto</YankiWeb>
     <YankiWebDist Condition="'$(YankiWebDist)' == ''">$(MSBuildThisFileDirectory)..\..\..\clients\apps\web\dist</YankiWebDist>
@@ -60,7 +62,8 @@
              Text="No web application build at $(_YankiWebDist); publishing without the web folder (the node serves the API only)." />
 
     <ItemGroup Condition="'$(_YankiWebPresent)' == 'true'">
-      <_YankiWebFile Include="$(_YankiWebDist)**\*" />
+      <!-- Source maps never ship (P17 (d)): the web build writes them outside its output, this keeps a stray one out. -->
+      <_YankiWebFile Include="$(_YankiWebDist)**\*" Exclude="$(_YankiWebDist)**\*.map" />
       <ResolvedFileToPublish Include="@(_YankiWebFile)"
                              RelativePath="web\%(_YankiWebFile.RecursiveDir)%(_YankiWebFile.Filename)%(_YankiWebFile.Extension)"
                              CopyToPublishDirectory="PreserveNewest"

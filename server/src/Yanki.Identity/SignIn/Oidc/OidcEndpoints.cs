@@ -75,8 +75,10 @@ internal static class OidcEndpoints
             .WithName("OidcCallback")
             .WithSummary("The redirect URI registered at the identity provider; not called by clients directly.")
             .WithDescription(
-                "A browser ends with the session cookie and a 303 to its return path; a native client is redirected " +
-                "to its redirect URI with a one-time hand-over code, or with error=access_denied.")
+                "A browser ends with the session cookie and a 303 to its return path; where the node serves the web " +
+                "application, a failed sign-in ends with a 303 to its /signin?error=<code> page (a fixed code, " +
+                "docs/identity-oidc.md) instead of a problem answer. A native client is redirected to its redirect " +
+                "URI with a one-time hand-over code, or with error=access_denied.")
             .Produces(StatusCodes.Status302Found)
             .Produces(StatusCodes.Status303SeeOther)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -214,6 +216,7 @@ internal static class OidcEndpoints
         [FromServices] OidcStateReplayGuard replayGuard,
         [FromServices] ISecretProtector secrets,
         [FromServices] ISignInHandoffStore handoffs,
+        [FromServices] OidcWebSignInPage signInPage,
         [FromServices] IOptions<OidcOptions> options,
         [FromServices] TimeProvider timeProvider,
         [FromServices] ILogger<OidcAvailability> logger,
@@ -223,7 +226,7 @@ internal static class OidcEndpoints
         if (await availability.GetProblemAsync(cancellationToken) is { } problem)
         {
             LogDisabled(availability, logger, problem);
-            return Unavailable();
+            return ToSignInPage(signInPage, OidcReturnError.Unavailable) ?? Unavailable();
         }
 
         // Resolved only once the area is known to be available: before the directory and sessions areas
@@ -239,7 +242,8 @@ internal static class OidcEndpoints
             await store.AuditAsync(
                 OidcSourceStore.SignInAuditAction, null, null, "refused:" + OidcFailure.InvalidState,
                 context.Connection.RemoteIpAddress, cancellationToken);
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: SignInFailed);
+            return ToSignInPage(signInPage, OidcWebSignInPage.Classify(OidcFailure.InvalidState)) ??
+                   Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: SignInFailed);
         }
 
         // From here the state is genuine; whatever happens, its correlation cookie is spent.
@@ -314,6 +318,7 @@ internal static class OidcEndpoints
             return new CookieThenRedirectResult(
                 completed,
                 state.ReturnPath ?? options.Value.BrowserReturnPath,
+                signInPage.LocationOf(OidcReturnError.Failed),
                 signedIn.UserId,
                 logger,
                 (cookieSet, ct) => store.AuditAsync(
@@ -338,7 +343,7 @@ internal static class OidcEndpoints
                 OidcLog.AuditFailed(logger, OidcSourceStore.SignInAuditAction, auditEx.GetType().Name);
             }
 
-            return Refused(state);
+            return Refused(state, signInPage, OidcWebSignInPage.Classify(ex.Failure));
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -359,14 +364,22 @@ internal static class OidcEndpoints
 
             return state.IsNative
                 ? new SilentRedirectResult(NativeRedirect(state, "error", "access_denied"))
-                : Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: SignInFailed);
+                : ToSignInPage(signInPage, OidcReturnError.Unavailable) ??
+                  Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: SignInFailed);
         }
     }
 
-    private static IResult Refused(OidcState state) =>
+    private static IResult Refused(OidcState state, OidcWebSignInPage signInPage, OidcReturnError error) =>
         state.IsNative
             ? new SilentRedirectResult(NativeRedirect(state, "error", "access_denied"))
-            : Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: SignInFailed);
+            : ToSignInPage(signInPage, error) ?? Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: SignInFailed);
+
+    /// <summary>
+    /// A browser's failed return: a 303 to the web application's sign-in page with the fixed code, or null where the
+    /// node serves no web application (the caller keeps its problem answer).
+    /// </summary>
+    private static SilentRedirectResult? ToSignInPage(OidcWebSignInPage signInPage, OidcReturnError error) =>
+        signInPage.LocationOf(error) is { } location ? new SilentRedirectResult(location, StatusCodes.Status303SeeOther) : null;
 
     private static async Task<IResult> RedeemAsync(
         [FromBody] OidcRedeemRequest? request,
@@ -504,11 +517,11 @@ internal static class OidcEndpoints
     /// A 302 that does not log its target. The framework's redirect result logs the url at Information,
     /// and these urls carry the protected state, the nonce and the hand-over code.
     /// </summary>
-    private sealed class SilentRedirectResult(string location) : IResult
+    private sealed class SilentRedirectResult(string location, int statusCode = StatusCodes.Status302Found) : IResult
     {
         public Task ExecuteAsync(HttpContext httpContext)
         {
-            httpContext.Response.StatusCode = StatusCodes.Status302Found;
+            httpContext.Response.StatusCode = statusCode;
             httpContext.Response.Headers.Location = location;
             return Task.CompletedTask;
         }
@@ -519,11 +532,13 @@ internal static class OidcEndpoints
     /// sends the browser to its return path. The completer owns the cookie; this only changes where the
     /// browser goes next. If the completer did not set the session cookie the sign-in is not completed:
     /// a body could carry the token, and a browser page must never show it. The audit entry is written
-    /// here, after the cookie is known: "success" or "refused:CookieNotSet".
+    /// here, after the cookie is known: "success" or "refused:CookieNotSet". Without the cookie the browser goes to
+    /// the web application's sign-in page (<c>failureLocation</c>) where one is served, or gets a 500.
     /// </summary>
     private sealed class CookieThenRedirectResult(
         IResult inner,
         string location,
+        string? failureLocation,
         Guid userId,
         ILogger logger,
         Func<bool, CancellationToken, Task> audit,
@@ -568,6 +583,13 @@ internal static class OidcEndpoints
             response.Headers.SetCookie = response.Headers.SetCookie
                 .Where(static header => header is not null && !header.StartsWith(SessionCookie.Name + "=", StringComparison.Ordinal))
                 .ToArray();
+            if (failureLocation is not null)
+            {
+                response.StatusCode = StatusCodes.Status303SeeOther;
+                response.Headers.Location = failureLocation;
+                return;
+            }
+
             response.StatusCode = StatusCodes.Status500InternalServerError;
         }
 
