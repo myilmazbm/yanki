@@ -573,6 +573,43 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   uçları özellik düzeyi kapısının dışındadır (P19 (g)'ye ek): hata bildirimi ilk `Welcome`'dan önce de gerekebilir, admin paneli
   olmayan bir uca 404 ya da 501 alır ve bunu gösterir. (h) Başka bir sekme veritabanını tuttuğu için bekleyen açma ya da silme
   çağrıyı yapana bildirilir; web veri katmanı kullanıcıya öteki sekmeleri kapatmasını söyler.
+  *`m3-search-query`* (birleşti): (i) 100.000 kapsam sınırı (P10) ret sınırı olarak kalır. Ölçüm (tanı amaçlı, paylaşılan
+  makine): sınırdaki bir istek indeks çalışmadan önce yaklaşık 300 ms tutar (SQL'den yetki okuması 160 ms, mesh üzerinden istek
+  141 ms; kapsam başına yaklaşık 3 µs), 1.000 üyelikte yaklaşık 3 ms. Çıkış ölçütünün p99'u üretecin üyelik dağılımıyla ölçülür;
+  yaklaşık 10 bin üyeliğin üstündeki kullanıcı ölçütün "en üst üyelik dilimi ayrı raporlanır" sözüyle ayrı satırda raporlanır
+  (`m3-measure`). Kapsam kimliklerinin mesh iletisinde ikili gönderilmesi o rapora göre sonra karar verilir; M3'te yapılmaz.
+  (j) Onaylanan gözlenebilir seçimler: boş `cursor=` imleç yok sayılır; yinelenen `from` değerleri atılır ama 422 gönderilen
+  sayıyı sayar; `after` ve `before` milisaniyeye yukarı yuvarlanır; sınır üyelikleri sayar; hazır arama düğümü yoksa 503 yetki
+  okumasından sonra `QueryTimeoutMs` içinde gelir. (k) Mesh dinleyicisi api ya da search rolünde açılır; yayın ağına katılmak
+  (`JoinsBroadcast`) ayrı kavramdır ve yalnız api düğümünündür. Özellik düzeyi kuralı "kendi düzeyinin altındaki eşi reddet"tir;
+  sabit 3 olunca protokolün sözüyle aynıdır.
+  *`m3-chat`* (bitti; `m3-message-data`'dan sonra aynı pencerede birleşir, çünkü silme o paketin partisini çağırır): (l) Kurum
+  yöneticisinin mesaj kaldırması arşivlenmiş kanalda da çalışır (arşiv, uyum amaçlı kaldırmayı engellemez); protokolün cümlesi
+  ve partinin koşulu `m3-admin-followups`'ta. (m) Tepki ayrıntısı ve denetim özeti uçlarında bozuk yol kimliği bütçeyi harcar ve
+  bilinmeyen kimlik gibi 404 alır (P19 (c)'ye ek). (n) Tepki ayrıntısının imleci mesaja ve emojiye bağlıdır; başkasıyla 400.
+  (o) Herkesi anmak her konuşma türünde admin rolü ister. (p) `IChatCommands.DeleteAsync`'in dondurulmuş açıklaması M3 sırasına
+  göre düzeltilir (birleştirmede lider): K5 seçeneği yalnız moderatör olmayana ve mesaj denetiminden sonra uygulanır; hub
+  seçeneğe bakıp kısa devre yapmaz. (q) Rol karşılaştırmasının üç kuralı `Authz`'un açıklamasındadır ve SQL partileri onu yeniden
+  yazar (hakem `ConversationRuleTableTests`); C#'ta ikinci bir kopya gerekirse karşılaştırma Core'a, gereksinim kaydının yanına
+  taşınır.
+  *`m3-users`* (birleşti): (r) Kişi araması her düğümde bellekteki dizinden yanıtlanır (50 bin kullanıcıda tuş başına p99
+  yaklaşık 0,1 ms; SQL'e en çok 5 sn'de bir denetim sorgusu, değişiklik varsa yeniden yükleme). Arama SQL'in en çok birkaç saniye
+  gerisinde olabilir, `resolve` hiç gecikmez; protokole yazılır. Denetim başarısız olursa arama 503 döner (1 sn geri çekilme);
+  doğrulanmamış dizinden yanıt verilmez. (s) Ad katlamadan önce NFC uygulanır (sunucunun `NameFolding`'i, istemcinin `foldName`'i,
+  protokolün cümlesi, iki yanın eşlik testi). (t) Botlar kişi aramasında çıkmaz; `resolve` onları döndürür. (u) `upn`'i olmayan
+  yerel hesap oturum adıyla aranmaz, yalnız görünen adıyla. (v) `m3-integration`'ın tohumlayıcısı kullanıcı yazdıktan sonra
+  `SqlUserDirectory.Invalidate()` çağırır. (s) ve (t) küçük bir işle hemen yapılır.
+  *`m3-search-index`* (bitti): (w) Silinen ya da düzenlenen mesajın eski metni indeks dosyalarından en geç 7 günde çıkar (T9'un
+  istediği sınır; varsayılan, seçenekle değişir): arama düğümü silme içeren kesimleri belirli aralıkla yeniden yazar (zaman
+  sırasını bozmayan birleştirme), `docs/operations.md`'ye yazılır, maliyeti ölçülür. (x) K9'un kutusu: "gün" UTC günüdür; "tam
+  eşleşme" katlanmış biçimin eşitliğidir; yazım hatası toleransı yalnız kısa kalan ilk sayfada denenir (1 düzeltme, 8 ve daha çok
+  harfli köklerde 2, ilk harf aynı, en çok 8 seçenek); tırnak içindeki tek sözcük yalnız tam biçimiyle eşleşir (kök ve yazım
+  hatası yok); alıntı 200 birimdir ve ilk vurgudan 40 birim önce başlar. (y) Yazım hatası seçenekleri bütün indeksin sözcük
+  sıklığına göre seçilir (başkalarının yazım hataları yerine gerçek sözcükler gelsin diye); sonuçlar her zaman erişim süzgecinden
+  geçtiği için kabul edilir; seçenekler her sayfada yeniden hesaplanır. (z) Arama imleci `q`, `from`, `after` ve `before`'a
+  bağlıdır, `in`'e bağlı değildir; protokolün cümlesi buna göre daraltılır. (aa) Sorgu süresi ölçüsüne `failed` sonucu eklenir
+  (Core'a ek); biçimi uyuşmayan indeks yeniden kurulur. (w)–(aa) ve süzgeç biçimini seçen sabitler, arama ölçümünün ikinci adımı
+  bitince tek pakette yapılır (`m3-search-followups`).
 
 ## 4. İş paketleri
 
