@@ -8,8 +8,10 @@ namespace Yanki.Search.Query;
 /// <summary>
 /// The typo-tolerant alternatives of a query (K9: tolerance only when results are few; P10: the server chooses it and
 /// a term's expansion is bounded). Each single-token clause whose stem is long enough expands to the most frequent
-/// stems of the index within one edit (two for long stems), with the same first letter; phrases do not expand.
-/// Bounds and lengths are <see cref="QueryPolicy"/>'s and provisional until the K9 box is written.
+/// stems of the index within one edit (two for long stems), with the same first letter; phrases and quoted words do not expand.
+/// Bounds and lengths are <see cref="QueryPolicy"/>'s and provisional until the K9 box is written. Open for the lead:
+/// candidates and their frequency ranking are taken from the whole index, conversations the caller cannot read included,
+/// and are recomputed from the current reader on every page of a typo list, so they can change between pages.
 /// </summary>
 internal static class TypoExpansion
 {
@@ -22,7 +24,7 @@ internal static class TypoExpansion
         {
             QueryClause clause = query.Text.Clauses[i];
             string stem = clause.Tokens[0].Stem;
-            result[i] = terms is null || clause.IsPhrase || stem.Length < policy.TypoMinLength
+            result[i] = terms is null || clause.IsPhrase || clause.Quoted || stem.Length < policy.TypoMinLength
                 ? []
                 : Candidates(terms, stem, policy);
         }

@@ -98,8 +98,11 @@ public sealed class TurkishCorpusTests
 
         SearchIndexPage typo = await index.SearchAsync("istnbul", [TestIndex.Scope(conversation)]);
         SearchIndexPage exact = await index.SearchAsync("istanbul", [TestIndex.Scope(conversation)], limit: 1);
+        SearchIndexPage quoted = await index.SearchAsync("\"istnbul\"", [TestIndex.Scope(conversation)]);
 
         Assert.Equal(["m3", "m4"], typo.Hits.Select(h => labels[h.MessageId]).Order(StringComparer.Ordinal));
+        // A quoted word asks for that word: never typo-expanded, even when it is a single token.
+        Assert.Empty(quoted.Hits);
         // A full first page is not retried: the strict list continues through its cursor.
         Assert.Single(exact.Hits);
         Assert.False(exact.NextCursor.IsEmpty);

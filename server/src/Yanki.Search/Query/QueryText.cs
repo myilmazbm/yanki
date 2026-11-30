@@ -55,7 +55,7 @@ internal sealed class QueryText
 
             if (tokens.Count > 0)
             {
-                clauses.Add(new QueryClause(tokens));
+                clauses.Add(new QueryClause(tokens, clause.IsPhrase));
             }
         }
 
@@ -64,7 +64,12 @@ internal sealed class QueryText
 }
 
 /// <summary>One clause: a single token, or a phrase whose tokens match at adjacent positions.</summary>
-internal sealed record QueryClause(IReadOnlyList<QueryToken> Tokens)
+/// <param name="Tokens">The analyzed tokens.</param>
+/// <param name="Quoted">
+/// Written between double quotes, even when it is a single token: a quoted word asks for that word, so it is never
+/// expanded by typo tolerance. Whether quoting also turns off stemming is the K9 box's (not decided here).
+/// </param>
+internal sealed record QueryClause(IReadOnlyList<QueryToken> Tokens, bool Quoted)
 {
     /// <summary>More than one token: matched by position.</summary>
     public bool IsPhrase => Tokens.Count > 1;
