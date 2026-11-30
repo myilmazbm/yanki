@@ -1,0 +1,212 @@
+/* Generated from packages/tokens/src by test/css.test.ts. Do not edit:
+   change the tokens, then run `YANKI_UPDATE_TOKENS=1 pnpm --filter @yanki/tokens test`. */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --yk-color-canvas: #f4f5f7;
+  --yk-color-surface: #ffffff;
+  --yk-color-raised: #ffffff;
+  --yk-color-sunken: #e9ebef;
+  --yk-color-hover: #ebedf1;
+  --yk-color-selected: #e3e8fb;
+  --yk-color-line: #dcdfe4;
+  --yk-color-line-strong: #7a808b;
+  --yk-color-fg: #1a1c21;
+  --yk-color-fg-muted: #555b66;
+  --yk-color-fg-on-accent: #ffffff;
+  --yk-color-accent: #3b55ce;
+  --yk-color-accent-hover: #3149b8;
+  --yk-color-accent-active: #2a3fa0;
+  --yk-color-accent-fg: #3149b8;
+  --yk-color-focus: #3149b8;
+  --yk-color-danger: #c0262d;
+  --yk-color-danger-hover: #a81f26;
+  --yk-color-danger-fg: #b0222a;
+  --yk-color-fg-on-danger: #ffffff;
+  --yk-color-success: #1e7b3b;
+  --yk-color-warning: #a86a00;
+  --yk-color-overlay: rgba(15, 17, 21, 0.45);
+}
+
+:root {
+  --yk-space-unit: 0.25rem;
+  --yk-radius-sm: 4px;
+  --yk-radius-md: 6px;
+  --yk-radius-lg: 8px;
+  --yk-radius-xl: 12px;
+  --yk-radius-full: 9999px;
+  --yk-text-xs: 0.75rem;
+  --yk-text-xs-line-height: 1rem;
+  --yk-text-sm: 0.8125rem;
+  --yk-text-sm-line-height: 1.125rem;
+  --yk-text-md: 0.875rem;
+  --yk-text-md-line-height: 1.25rem;
+  --yk-text-lg: 1rem;
+  --yk-text-lg-line-height: 1.375rem;
+  --yk-text-xl: 1.25rem;
+  --yk-text-xl-line-height: 1.75rem;
+  --yk-text-2xl: 1.5rem;
+  --yk-text-2xl-line-height: 2rem;
+  --yk-font-weight-regular: 400;
+  --yk-font-weight-medium: 500;
+  --yk-font-weight-semibold: 600;
+  --yk-font-weight-bold: 700;
+  --yk-font-sans:
+    'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', 'Noto Sans',
+    Arial, sans-serif, 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji';
+  --yk-font-mono:
+    'Cascadia Mono', Consolas, ui-monospace, 'SF Mono', Menlo, 'Liberation Mono', monospace;
+  --yk-z-sticky: 10;
+  --yk-z-dialog: 40;
+  --yk-z-popover: 50;
+  --yk-z-toast: 60;
+  --yk-z-tooltip: 70;
+  --yk-duration-fast: 100ms;
+  --yk-duration-normal: 160ms;
+  --yk-duration-slow: 240ms;
+  --yk-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --yk-ease-exit: cubic-bezier(0.3, 0, 1, 1);
+  --yk-size-control-sm: 1.75rem;
+  --yk-size-control-md: 2rem;
+  --yk-size-control-lg: 2.5rem;
+  --yk-size-icon-sm: 1rem;
+  --yk-size-icon-md: 1.25rem;
+  --yk-size-avatar-sm: 1.5rem;
+  --yk-size-avatar-md: 2rem;
+  --yk-size-avatar-lg: 2.5rem;
+  --yk-size-focus-width: 2px;
+  --yk-size-focus-offset: 2px;
+  --yk-layout-rail: 4.25rem;
+  --yk-layout-list: 20rem;
+  --yk-layout-panel: 25rem;
+  --yk-layout-dialog-sm: 25rem;
+  --yk-layout-dialog-md: 35rem;
+  --yk-shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.16);
+  --yk-shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.28);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --yk-color-canvas: #121317;
+    --yk-color-surface: #1a1c21;
+    --yk-color-raised: #24272d;
+    --yk-color-sunken: #0d0e11;
+    --yk-color-hover: #2a2d34;
+    --yk-color-selected: #283255;
+    --yk-color-line: #30333a;
+    --yk-color-line-strong: #777d89;
+    --yk-color-fg: #e8e9ed;
+    --yk-color-fg-muted: #a2a7b1;
+    --yk-color-fg-on-accent: #0b1020;
+    --yk-color-accent: #8ca2f5;
+    --yk-color-accent-hover: #a3b4f7;
+    --yk-color-accent-active: #b8c6f9;
+    --yk-color-accent-fg: #a3b4f7;
+    --yk-color-focus: #a3b4f7;
+    --yk-color-danger: #f2777f;
+    --yk-color-danger-hover: #f58f95;
+    --yk-color-danger-fg: #f58f95;
+    --yk-color-fg-on-danger: #1a0507;
+    --yk-color-success: #52c47e;
+    --yk-color-warning: #e3b341;
+    --yk-color-overlay: rgba(0, 0, 0, 0.6);
+  }
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --yk-color-canvas: #121317;
+  --yk-color-surface: #1a1c21;
+  --yk-color-raised: #24272d;
+  --yk-color-sunken: #0d0e11;
+  --yk-color-hover: #2a2d34;
+  --yk-color-selected: #283255;
+  --yk-color-line: #30333a;
+  --yk-color-line-strong: #777d89;
+  --yk-color-fg: #e8e9ed;
+  --yk-color-fg-muted: #a2a7b1;
+  --yk-color-fg-on-accent: #0b1020;
+  --yk-color-accent: #8ca2f5;
+  --yk-color-accent-hover: #a3b4f7;
+  --yk-color-accent-active: #b8c6f9;
+  --yk-color-accent-fg: #a3b4f7;
+  --yk-color-focus: #a3b4f7;
+  --yk-color-danger: #f2777f;
+  --yk-color-danger-hover: #f58f95;
+  --yk-color-danger-fg: #f58f95;
+  --yk-color-fg-on-danger: #1a0507;
+  --yk-color-success: #52c47e;
+  --yk-color-warning: #e3b341;
+  --yk-color-overlay: rgba(0, 0, 0, 0.6);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --yk-duration-fast: 0ms;
+    --yk-duration-normal: 0ms;
+    --yk-duration-slow: 0ms;
+  }
+}
+
+@theme inline {
+  --color-*: initial;
+  --font-*: initial;
+  --text-*: initial;
+  --font-weight-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --ease-*: initial;
+  --spacing: var(--yk-space-unit);
+  --color-canvas: var(--yk-color-canvas);
+  --color-surface: var(--yk-color-surface);
+  --color-raised: var(--yk-color-raised);
+  --color-sunken: var(--yk-color-sunken);
+  --color-hover: var(--yk-color-hover);
+  --color-selected: var(--yk-color-selected);
+  --color-line: var(--yk-color-line);
+  --color-line-strong: var(--yk-color-line-strong);
+  --color-fg: var(--yk-color-fg);
+  --color-fg-muted: var(--yk-color-fg-muted);
+  --color-fg-on-accent: var(--yk-color-fg-on-accent);
+  --color-accent: var(--yk-color-accent);
+  --color-accent-hover: var(--yk-color-accent-hover);
+  --color-accent-active: var(--yk-color-accent-active);
+  --color-accent-fg: var(--yk-color-accent-fg);
+  --color-focus: var(--yk-color-focus);
+  --color-danger: var(--yk-color-danger);
+  --color-danger-hover: var(--yk-color-danger-hover);
+  --color-danger-fg: var(--yk-color-danger-fg);
+  --color-fg-on-danger: var(--yk-color-fg-on-danger);
+  --color-success: var(--yk-color-success);
+  --color-warning: var(--yk-color-warning);
+  --color-overlay: var(--yk-color-overlay);
+  --font-sans: var(--yk-font-sans);
+  --font-mono: var(--yk-font-mono);
+  --text-xs: var(--yk-text-xs);
+  --text-xs--line-height: var(--yk-text-xs-line-height);
+  --text-sm: var(--yk-text-sm);
+  --text-sm--line-height: var(--yk-text-sm-line-height);
+  --text-md: var(--yk-text-md);
+  --text-md--line-height: var(--yk-text-md-line-height);
+  --text-lg: var(--yk-text-lg);
+  --text-lg--line-height: var(--yk-text-lg-line-height);
+  --text-xl: var(--yk-text-xl);
+  --text-xl--line-height: var(--yk-text-xl-line-height);
+  --text-2xl: var(--yk-text-2xl);
+  --text-2xl--line-height: var(--yk-text-2xl-line-height);
+  --font-weight-regular: var(--yk-font-weight-regular);
+  --font-weight-medium: var(--yk-font-weight-medium);
+  --font-weight-semibold: var(--yk-font-weight-semibold);
+  --font-weight-bold: var(--yk-font-weight-bold);
+  --radius-sm: var(--yk-radius-sm);
+  --radius-md: var(--yk-radius-md);
+  --radius-lg: var(--yk-radius-lg);
+  --radius-xl: var(--yk-radius-xl);
+  --radius-full: var(--yk-radius-full);
+  --shadow-popover: var(--yk-shadow-popover);
+  --shadow-dialog: var(--yk-shadow-dialog);
+  --ease-standard: var(--yk-ease-standard);
+  --ease-exit: var(--yk-ease-exit);
+}

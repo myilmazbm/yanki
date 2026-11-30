@@ -1,5 +1,11 @@
 {
-  // Platform-agnostic like @yanki/core: the web, desktop and mobile apps all read it.
-  "extends": "@yanki/config/tsconfig/core.json",
-  "include": ["src/**/*.ts", "test/**/*.ts", "*.ts"]
+  // Everything in the package with Node types (tests write the generated stylesheet).
+  // tsconfig.src.json re-checks src/** with neither DOM nor Node; src/web/tsconfig.json checks the
+  // browser-only entry src/web/**.
+  "extends": "@yanki/config/tsconfig/node.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "*.ts"],
+  "exclude": ["src/web/**"]
 }
