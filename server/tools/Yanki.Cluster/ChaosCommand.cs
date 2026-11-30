@@ -174,7 +174,7 @@ internal static class ChaosCommand
             }
             catch (Exception ex) when (ex is SqlException or InvalidOperationException or IOException)
             {
-                run.Notes.Add($"SQL connectivity not saved: {ex.GetType().Name}");
+                run.Remarks.Add($"SQL connectivity not saved: {ex.GetType().Name}");
             }
         }
 
@@ -989,6 +989,7 @@ internal static class ChaosCommand
                 json.WriteString("verdict", verdict);
                 RunSupport.WriteStrings(json, "invalidReasons", invalid);
                 RunSupport.WriteStrings(json, "failures", failures);
+                RunSupport.WriteStrings(json, "remarks", run.Remarks);
                 string seedCopy = Path.Combine(folder, ChaosRun.SeedReportFile);
                 RunSupport.WriteConditions(json, cluster, run.NodeMasks, run.SqlMask, cluster.Nodes.Count, mesh: true, run.GeneratorMask, seedCopy);
                 if (!File.Exists(seedCopy))

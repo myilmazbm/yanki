@@ -177,7 +177,11 @@ internal sealed record ChaosRun
 
     public List<RehomeRecord> Rehomes { get; init; } = [];
 
+    /// <summary>What went wrong in the run itself (each one makes the run invalid).</summary>
     public List<string> Notes { get; init; } = [];
+
+    /// <summary>What a best-effort step of the driver could not do (the SQL connectivity record, say): reported, never judged.</summary>
+    public List<string> Remarks { get; init; } = [];
 
     public List<string> LoopFailures { get; init; } = [];
 

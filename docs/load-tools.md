@@ -672,8 +672,10 @@ gecikmeleri; oturum araması ve oturum sonu yoklaması ölçüleri, `sessionLook
 raporu (`seed-report.json`) koşu klasörüne kopyalanır, maskeler `driver.json`'a yazılır: `chaos-verdict` koşullar ve sunucu
 toplamları için bunları okur, kümenin o anki hâlini değil (dosya yoksa rapor bunu yazar). Kümenin kendi LocalDB örneğinde koşu
 klasörüne SQL'in kendi kaydı da yazılır (`sql-connectivity.txt`: koşu başından beri bağlantı halka tamponu `RING_BUFFER_CONNECTIVITY`
-ve hata günlüğü; Bulgu 4): bir açılış hatasını düğümün olay 1091'i istemci tarafından, bu dosya sunucu tarafından adlandırır. Ham
-dosyadır, yerel hesabın adını taşıyabilir, commit'lenmez; karar onu okumaz.
+ve hata günlüğü; Bulgu 4): bir açılış hatasını düğümün olay 1091'i istemci tarafından, bu dosya sunucu tarafından adlandırır. LocalDB
+`xp_readerrorlog`'u reddettiği için ("Failed to open loopback connection") hata günlüğü, örneğin adlandırdığı dosyadan
+(`SERVERPROPERTY('ErrorLogFileName')`, aynı makine) koşu başından itibaren okunur. Ham dosyadır, yerel hesabın adını taşıyabilir,
+commit'lenmez; karar onu okumaz: yazılamazsa rapor nedenini `remarks`'ta söyler, koşu bundan geçersiz olmaz.
 
 ### `data` (§1.3 madde 5)
 
