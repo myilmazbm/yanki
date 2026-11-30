@@ -1,0 +1,681 @@
+{
+  "tool": "extract of SQL Server DMV snapshots (sys.dm_os_wait_stats top 25 by wait time, sys.dm_db_stats_properties of dbo.messages)",
+  "note": "Values as read; wait times in ms. max_wait_time_ms is the instance-wide maximum since start, so a new maximum shows only when it exceeds the earlier one. Statistics last_updated is the instance's local time (UTC+3 on the measuring machine).",
+  "snapshots": [
+    {
+      "takenUtc": "2026-11-30T05:46:15.8728707",
+      "when": "Taken 32 s into load-2 (ramp). Counters are cumulative since the instance started: they include the seed (10.6 min), load-1 and the first 32 s of load-2. No snapshot was taken before load-1.",
+      "waits": [
+        {
+          "wait_type": "SQLTRACE_INCREMENTAL_FLUSH_SLEEP",
+          "waiting_tasks_count": 551,
+          "wait_time_ms": 2204434,
+          "max_wait_time_ms": 4015,
+          "signal_wait_time_ms": 1
+        },
+        {
+          "wait_type": "BROKER_TASK_STOP",
+          "waiting_tasks_count": 86,
+          "wait_time_ms": 809228,
+          "max_wait_time_ms": 10016,
+          "signal_wait_time_ms": 20
+        },
+        {
+          "wait_type": "PAGELATCH_EX",
+          "waiting_tasks_count": 1445363,
+          "wait_time_ms": 447781,
+          "max_wait_time_ms": 47,
+          "signal_wait_time_ms": 25853
+        },
+        {
+          "wait_type": "PAGELATCH_SH",
+          "waiting_tasks_count": 1015607,
+          "wait_time_ms": 190259,
+          "max_wait_time_ms": 45,
+          "signal_wait_time_ms": 20195
+        },
+        {
+          "wait_type": "PAGEIOLATCH_EX",
+          "waiting_tasks_count": 2205320,
+          "wait_time_ms": 144793,
+          "max_wait_time_ms": 12,
+          "signal_wait_time_ms": 3202
+        },
+        {
+          "wait_type": "PAGEIOLATCH_SH",
+          "waiting_tasks_count": 662443,
+          "wait_time_ms": 121459,
+          "max_wait_time_ms": 30,
+          "signal_wait_time_ms": 42989
+        },
+        {
+          "wait_type": "SERVER_IDLE_CHECK",
+          "waiting_tasks_count": 41,
+          "wait_time_ms": 100334,
+          "max_wait_time_ms": 20009,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "ASYNC_NETWORK_IO",
+          "waiting_tasks_count": 29346,
+          "wait_time_ms": 83786,
+          "max_wait_time_ms": 93,
+          "signal_wait_time_ms": 12783
+        },
+        {
+          "wait_type": "LATCH_SH",
+          "waiting_tasks_count": 6433,
+          "wait_time_ms": 63548,
+          "max_wait_time_ms": 180,
+          "signal_wait_time_ms": 2296
+        },
+        {
+          "wait_type": "LCK_M_X",
+          "waiting_tasks_count": 2812,
+          "wait_time_ms": 61794,
+          "max_wait_time_ms": 549,
+          "signal_wait_time_ms": 334
+        },
+        {
+          "wait_type": "WRITELOG",
+          "waiting_tasks_count": 936434,
+          "wait_time_ms": 57041,
+          "max_wait_time_ms": 17,
+          "signal_wait_time_ms": 13625
+        },
+        {
+          "wait_type": "LATCH_EX",
+          "waiting_tasks_count": 789,
+          "wait_time_ms": 17959,
+          "max_wait_time_ms": 165,
+          "signal_wait_time_ms": 154
+        },
+        {
+          "wait_type": "MEMORY_ALLOCATION_EXT",
+          "waiting_tasks_count": 27951802,
+          "wait_time_ms": 15060,
+          "max_wait_time_ms": 12,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "SOS_SCHEDULER_YIELD",
+          "waiting_tasks_count": 117101,
+          "wait_time_ms": 6504,
+          "max_wait_time_ms": 38,
+          "signal_wait_time_ms": 6459
+        },
+        {
+          "wait_type": "PRINT_ROLLBACK_PROGRESS",
+          "waiting_tasks_count": 1,
+          "wait_time_ms": 3014,
+          "max_wait_time_ms": 3014,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "LCK_M_S",
+          "waiting_tasks_count": 282,
+          "wait_time_ms": 2784,
+          "max_wait_time_ms": 1166,
+          "signal_wait_time_ms": 242
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_WRITEFILEGATHER",
+          "waiting_tasks_count": 551,
+          "wait_time_ms": 1888,
+          "max_wait_time_ms": 38,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "RESERVED_MEMORY_ALLOCATION_EXT",
+          "waiting_tasks_count": 897730,
+          "wait_time_ms": 1248,
+          "max_wait_time_ms": 0,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_AUTHENTICATIONOPS",
+          "waiting_tasks_count": 1749,
+          "wait_time_ms": 926,
+          "max_wait_time_ms": 23,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_FILEOPS",
+          "waiting_tasks_count": 957,
+          "wait_time_ms": 811,
+          "max_wait_time_ms": 5,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PWAIT_ALL_COMPONENTS_INITIALIZED",
+          "waiting_tasks_count": 3,
+          "wait_time_ms": 516,
+          "max_wait_time_ms": 174,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "IO_COMPLETION",
+          "waiting_tasks_count": 43095,
+          "wait_time_ms": 359,
+          "max_wait_time_ms": 5,
+          "signal_wait_time_ms": 100
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_AUTHORIZATIONOPS",
+          "waiting_tasks_count": 437,
+          "wait_time_ms": 356,
+          "max_wait_time_ms": 30,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_LOOKUPACCOUNTSID",
+          "waiting_tasks_count": 438,
+          "wait_time_ms": 332,
+          "max_wait_time_ms": 14,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_REVERTTOSELF",
+          "waiting_tasks_count": 437,
+          "wait_time_ms": 285,
+          "max_wait_time_ms": 30,
+          "signal_wait_time_ms": 0
+        }
+      ],
+      "messagesStatistics": [
+        {
+          "stat": "PK_messages",
+          "last_updated": "2026-11-30T08:40:35.9033333",
+          "rows": 50768042,
+          "modification_counter": 155841
+        },
+        {
+          "stat": "IX_messages_id",
+          "last_updated": "2026-11-30T08:40:25.9733333",
+          "rows": 50761028,
+          "modification_counter": 162793
+        },
+        {
+          "stat": "IX_messages_parent_id_seq",
+          "last_updated": null,
+          "rows": null,
+          "modification_counter": null
+        },
+        {
+          "stat": "IX_messages_sender_id_client_msg_id",
+          "last_updated": "2026-11-30T08:40:21.2200000",
+          "rows": 50757486,
+          "modification_counter": 166122
+        },
+        {
+          "stat": "IX_messages_conversation_id_rev",
+          "last_updated": null,
+          "rows": null,
+          "modification_counter": null
+        },
+        {
+          "stat": "_WA_Sys_00000002_70DDC3D8",
+          "last_updated": "2026-11-30T08:40:19.9266667",
+          "rows": 50756789,
+          "modification_counter": 167127
+        },
+        {
+          "stat": "_WA_Sys_00000009_70DDC3D8",
+          "last_updated": "2026-11-30T08:40:30.9700000",
+          "rows": 50764531,
+          "modification_counter": 159297
+        }
+      ]
+    },
+    {
+      "takenUtc": "2026-11-30T06:09:45.2491596",
+      "when": "Taken before load-3 (after load-2 ended). The difference to the snapshot above covers load-2 from its 32nd second on.",
+      "waits": [
+        {
+          "wait_type": "SQLTRACE_INCREMENTAL_FLUSH_SLEEP",
+          "waiting_tasks_count": 903,
+          "wait_time_ms": 3615236,
+          "max_wait_time_ms": 4015,
+          "signal_wait_time_ms": 1
+        },
+        {
+          "wait_type": "BROKER_TASK_STOP",
+          "waiting_tasks_count": 136,
+          "wait_time_ms": 1289517,
+          "max_wait_time_ms": 10016,
+          "signal_wait_time_ms": 21
+        },
+        {
+          "wait_type": "PAGELATCH_EX",
+          "waiting_tasks_count": 2736961,
+          "wait_time_ms": 567965,
+          "max_wait_time_ms": 47,
+          "signal_wait_time_ms": 38120
+        },
+        {
+          "wait_type": "PAGEIOLATCH_EX",
+          "waiting_tasks_count": 3116419,
+          "wait_time_ms": 208748,
+          "max_wait_time_ms": 12,
+          "signal_wait_time_ms": 4718
+        },
+        {
+          "wait_type": "PAGELATCH_SH",
+          "waiting_tasks_count": 1979622,
+          "wait_time_ms": 205864,
+          "max_wait_time_ms": 45,
+          "signal_wait_time_ms": 24937
+        },
+        {
+          "wait_type": "PAGEIOLATCH_SH",
+          "waiting_tasks_count": 1265971,
+          "wait_time_ms": 168654,
+          "max_wait_time_ms": 30,
+          "signal_wait_time_ms": 44183
+        },
+        {
+          "wait_type": "WRITELOG",
+          "waiting_tasks_count": 1860848,
+          "wait_time_ms": 115077,
+          "max_wait_time_ms": 17,
+          "signal_wait_time_ms": 24758
+        },
+        {
+          "wait_type": "SERVER_IDLE_CHECK",
+          "waiting_tasks_count": 41,
+          "wait_time_ms": 100334,
+          "max_wait_time_ms": 20009,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "ASYNC_NETWORK_IO",
+          "waiting_tasks_count": 29490,
+          "wait_time_ms": 83793,
+          "max_wait_time_ms": 93,
+          "signal_wait_time_ms": 12785
+        },
+        {
+          "wait_type": "LCK_M_X",
+          "waiting_tasks_count": 4739,
+          "wait_time_ms": 71519,
+          "max_wait_time_ms": 549,
+          "signal_wait_time_ms": 494
+        },
+        {
+          "wait_type": "LATCH_SH",
+          "waiting_tasks_count": 7190,
+          "wait_time_ms": 64359,
+          "max_wait_time_ms": 180,
+          "signal_wait_time_ms": 2383
+        },
+        {
+          "wait_type": "MEMORY_ALLOCATION_EXT",
+          "waiting_tasks_count": 46587700,
+          "wait_time_ms": 24255,
+          "max_wait_time_ms": 12,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "LATCH_EX",
+          "waiting_tasks_count": 955,
+          "wait_time_ms": 18330,
+          "max_wait_time_ms": 165,
+          "signal_wait_time_ms": 182
+        },
+        {
+          "wait_type": "SOS_SCHEDULER_YIELD",
+          "waiting_tasks_count": 123069,
+          "wait_time_ms": 6707,
+          "max_wait_time_ms": 38,
+          "signal_wait_time_ms": 6657
+        },
+        {
+          "wait_type": "LCK_M_S",
+          "waiting_tasks_count": 403,
+          "wait_time_ms": 5531,
+          "max_wait_time_ms": 1171,
+          "signal_wait_time_ms": 390
+        },
+        {
+          "wait_type": "PRINT_ROLLBACK_PROGRESS",
+          "waiting_tasks_count": 1,
+          "wait_time_ms": 3014,
+          "max_wait_time_ms": 3014,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_WRITEFILEGATHER",
+          "waiting_tasks_count": 559,
+          "wait_time_ms": 1938,
+          "max_wait_time_ms": 38,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "RESOURCE_SEMAPHORE_QUERY_COMPILE",
+          "waiting_tasks_count": 92,
+          "wait_time_ms": 1411,
+          "max_wait_time_ms": 32,
+          "signal_wait_time_ms": 53
+        },
+        {
+          "wait_type": "RESERVED_MEMORY_ALLOCATION_EXT",
+          "waiting_tasks_count": 897734,
+          "wait_time_ms": 1248,
+          "max_wait_time_ms": 0,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_AUTHENTICATIONOPS",
+          "waiting_tasks_count": 1853,
+          "wait_time_ms": 960,
+          "max_wait_time_ms": 23,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_FILEOPS",
+          "waiting_tasks_count": 999,
+          "wait_time_ms": 872,
+          "max_wait_time_ms": 5,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PWAIT_ALL_COMPONENTS_INITIALIZED",
+          "waiting_tasks_count": 3,
+          "wait_time_ms": 516,
+          "max_wait_time_ms": 174,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_AUTHORIZATIONOPS",
+          "waiting_tasks_count": 463,
+          "wait_time_ms": 373,
+          "max_wait_time_ms": 30,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "IO_COMPLETION",
+          "waiting_tasks_count": 43123,
+          "wait_time_ms": 361,
+          "max_wait_time_ms": 5,
+          "signal_wait_time_ms": 100
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_LOOKUPACCOUNTSID",
+          "waiting_tasks_count": 464,
+          "wait_time_ms": 344,
+          "max_wait_time_ms": 14,
+          "signal_wait_time_ms": 0
+        }
+      ],
+      "messagesStatistics": [
+        {
+          "stat": "PK_messages",
+          "last_updated": "2026-11-30T08:40:35.9033333",
+          "rows": 50768042,
+          "modification_counter": 1079824
+        },
+        {
+          "stat": "IX_messages_id",
+          "last_updated": "2026-11-30T08:40:25.9733333",
+          "rows": 50761028,
+          "modification_counter": 1086776
+        },
+        {
+          "stat": "IX_messages_parent_id_seq",
+          "last_updated": null,
+          "rows": null,
+          "modification_counter": null
+        },
+        {
+          "stat": "IX_messages_sender_id_client_msg_id",
+          "last_updated": "2026-11-30T08:40:21.2200000",
+          "rows": 50757486,
+          "modification_counter": 1090104
+        },
+        {
+          "stat": "IX_messages_conversation_id_rev",
+          "last_updated": null,
+          "rows": null,
+          "modification_counter": null
+        },
+        {
+          "stat": "_WA_Sys_00000002_70DDC3D8",
+          "last_updated": "2026-11-30T08:40:19.9266667",
+          "rows": 50756789,
+          "modification_counter": 1091109
+        },
+        {
+          "stat": "_WA_Sys_00000009_70DDC3D8",
+          "last_updated": "2026-11-30T08:40:30.9700000",
+          "rows": 50764531,
+          "modification_counter": 1083279
+        }
+      ]
+    },
+    {
+      "takenUtc": "2026-11-30T06:32:32.4567781",
+      "when": "Taken after load-3. The difference to the snapshot above covers load-3.",
+      "waits": [
+        {
+          "wait_type": "SQLTRACE_INCREMENTAL_FLUSH_SLEEP",
+          "waiting_tasks_count": 1244,
+          "wait_time_ms": 4981844,
+          "max_wait_time_ms": 4015,
+          "signal_wait_time_ms": 2
+        },
+        {
+          "wait_type": "BROKER_TASK_STOP",
+          "waiting_tasks_count": 186,
+          "wait_time_ms": 1751669,
+          "max_wait_time_ms": 10016,
+          "signal_wait_time_ms": 24
+        },
+        {
+          "wait_type": "PAGELATCH_EX",
+          "waiting_tasks_count": 4063815,
+          "wait_time_ms": 783616,
+          "max_wait_time_ms": 47,
+          "signal_wait_time_ms": 55741
+        },
+        {
+          "wait_type": "PAGEIOLATCH_EX",
+          "waiting_tasks_count": 4261331,
+          "wait_time_ms": 289515,
+          "max_wait_time_ms": 12,
+          "signal_wait_time_ms": 7148
+        },
+        {
+          "wait_type": "PAGEIOLATCH_SH",
+          "waiting_tasks_count": 1918386,
+          "wait_time_ms": 266035,
+          "max_wait_time_ms": 30,
+          "signal_wait_time_ms": 72003
+        },
+        {
+          "wait_type": "PAGELATCH_SH",
+          "waiting_tasks_count": 2957464,
+          "wait_time_ms": 241886,
+          "max_wait_time_ms": 45,
+          "signal_wait_time_ms": 32266
+        },
+        {
+          "wait_type": "WRITELOG",
+          "waiting_tasks_count": 2785338,
+          "wait_time_ms": 173289,
+          "max_wait_time_ms": 17,
+          "signal_wait_time_ms": 36899
+        },
+        {
+          "wait_type": "ASYNC_NETWORK_IO",
+          "waiting_tasks_count": 32540,
+          "wait_time_ms": 126391,
+          "max_wait_time_ms": 93,
+          "signal_wait_time_ms": 20368
+        },
+        {
+          "wait_type": "SERVER_IDLE_CHECK",
+          "waiting_tasks_count": 41,
+          "wait_time_ms": 100334,
+          "max_wait_time_ms": 20009,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "LCK_M_X",
+          "waiting_tasks_count": 7389,
+          "wait_time_ms": 96805,
+          "max_wait_time_ms": 549,
+          "signal_wait_time_ms": 744
+        },
+        {
+          "wait_type": "LATCH_SH",
+          "waiting_tasks_count": 9259,
+          "wait_time_ms": 72041,
+          "max_wait_time_ms": 180,
+          "signal_wait_time_ms": 2986
+        },
+        {
+          "wait_type": "MEMORY_ALLOCATION_EXT",
+          "waiting_tasks_count": 65768133,
+          "wait_time_ms": 33958,
+          "max_wait_time_ms": 12,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "LATCH_EX",
+          "waiting_tasks_count": 1334,
+          "wait_time_ms": 19759,
+          "max_wait_time_ms": 165,
+          "signal_wait_time_ms": 220
+        },
+        {
+          "wait_type": "SOS_SCHEDULER_YIELD",
+          "waiting_tasks_count": 130550,
+          "wait_time_ms": 10941,
+          "max_wait_time_ms": 43,
+          "signal_wait_time_ms": 10884
+        },
+        {
+          "wait_type": "LCK_M_S",
+          "waiting_tasks_count": 405,
+          "wait_time_ms": 7185,
+          "max_wait_time_ms": 1171,
+          "signal_wait_time_ms": 390
+        },
+        {
+          "wait_type": "PRINT_ROLLBACK_PROGRESS",
+          "waiting_tasks_count": 1,
+          "wait_time_ms": 3014,
+          "max_wait_time_ms": 3014,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_WRITEFILEGATHER",
+          "waiting_tasks_count": 572,
+          "wait_time_ms": 2011,
+          "max_wait_time_ms": 38,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_AUTHENTICATIONOPS",
+          "waiting_tasks_count": 2681,
+          "wait_time_ms": 1464,
+          "max_wait_time_ms": 29,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "RESOURCE_SEMAPHORE_QUERY_COMPILE",
+          "waiting_tasks_count": 96,
+          "wait_time_ms": 1462,
+          "max_wait_time_ms": 32,
+          "signal_wait_time_ms": 53
+        },
+        {
+          "wait_type": "RESERVED_MEMORY_ALLOCATION_EXT",
+          "waiting_tasks_count": 927472,
+          "wait_time_ms": 1262,
+          "max_wait_time_ms": 0,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_FILEOPS",
+          "waiting_tasks_count": 1074,
+          "wait_time_ms": 978,
+          "max_wait_time_ms": 5,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_AUTHORIZATIONOPS",
+          "waiting_tasks_count": 670,
+          "wait_time_ms": 551,
+          "max_wait_time_ms": 30,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PWAIT_ALL_COMPONENTS_INITIALIZED",
+          "waiting_tasks_count": 3,
+          "wait_time_ms": 516,
+          "max_wait_time_ms": 174,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_LOOKUPACCOUNTSID",
+          "waiting_tasks_count": 671,
+          "wait_time_ms": 485,
+          "max_wait_time_ms": 17,
+          "signal_wait_time_ms": 0
+        },
+        {
+          "wait_type": "PREEMPTIVE_OS_REVERTTOSELF",
+          "waiting_tasks_count": 670,
+          "wait_time_ms": 410,
+          "max_wait_time_ms": 30,
+          "signal_wait_time_ms": 0
+        }
+      ],
+      "messagesStatistics": [
+        {
+          "stat": "PK_messages",
+          "last_updated": "2026-11-30T09:21:56.5266667",
+          "rows": 52336515,
+          "modification_counter": 435212
+        },
+        {
+          "stat": "IX_messages_id",
+          "last_updated": "2026-11-30T09:22:04.5166667",
+          "rows": 52342195,
+          "modification_counter": 429605
+        },
+        {
+          "stat": "IX_messages_parent_id_seq",
+          "last_updated": null,
+          "rows": null,
+          "modification_counter": null
+        },
+        {
+          "stat": "IX_messages_sender_id_client_msg_id",
+          "last_updated": "2026-11-30T09:21:59.7133333",
+          "rows": 52338691,
+          "modification_counter": 432967
+        },
+        {
+          "stat": "IX_messages_conversation_id_rev",
+          "last_updated": null,
+          "rows": null,
+          "modification_counter": null
+        },
+        {
+          "stat": "_WA_Sys_00000002_70DDC3D8",
+          "last_updated": "2026-11-30T09:22:14.4400000",
+          "rows": 52349203,
+          "modification_counter": 422660
+        },
+        {
+          "stat": "_WA_Sys_00000009_70DDC3D8",
+          "last_updated": "2026-11-30T09:22:09.4900000",
+          "rows": 52345702,
+          "modification_counter": 426125
+        }
+      ]
+    }
+  ]
+}

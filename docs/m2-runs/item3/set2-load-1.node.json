@@ -1,0 +1,79 @@
+{
+  "tool": "extract of the yanki.exe instrument dump (node n0, written at the end of the run)",
+  "runId": "load20261130052146",
+  "note": "Instruments copied unchanged from the node dump of this run; durations in ms. The dump covers the node's whole start: ramp, warm-up, steady state, settle.",
+  "instruments": [
+    {
+      "instrument": "yanki.realtime.delivery.fanout_duration",
+      "tags": {
+        "kind": "message_appended"
+      },
+      "count": 924000,
+      "sum": 381699.9200000246,
+      "min": 0.009,
+      "max": 316.9609,
+      "p50": 0.1927763531759926,
+      "p99": 1.5422108254079407
+    },
+    {
+      "instrument": "yanki.realtime.delivery.gap_fills",
+      "tags": {
+        "result": "ok"
+      },
+      "count": 14,
+      "sum": 14
+    },
+    {
+      "instrument": "yanki.realtime.delivery.member_cache_loads",
+      "tags": {
+        "trigger": "expired"
+      },
+      "count": 105723,
+      "sum": 105723
+    },
+    {
+      "instrument": "yanki.realtime.delivery.member_cache_loads",
+      "tags": {
+        "trigger": "miss"
+      },
+      "count": 453436,
+      "sum": 453436
+    },
+    {
+      "instrument": "yanki.realtime.delivery.member_load_duration",
+      "tags": {
+        "trigger": "expired"
+      },
+      "count": 105723,
+      "sum": 21044.091399999394,
+      "min": 0.0895,
+      "max": 152.7379,
+      "p50": 0.14865088937534013,
+      "p99": 0.9170040432046712
+    },
+    {
+      "instrument": "yanki.realtime.delivery.member_load_duration",
+      "tags": {
+        "trigger": "miss"
+      },
+      "count": 453436,
+      "sum": 84943.80859999193,
+      "min": 0.0899,
+      "max": 132.2095,
+      "p50": 0.14865088937534013,
+      "p99": 0.8408964152537145
+    },
+    {
+      "instrument": "yanki.realtime.inbound.request_duration",
+      "tags": {
+        "type": "sendMessage"
+      },
+      "count": 924000,
+      "sum": 2043146.2234999523,
+      "min": 0.6956,
+      "max": 696.2028,
+      "p50": 1.189207115002721,
+      "p99": 14.67206469127474
+    }
+  ]
+}
