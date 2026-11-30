@@ -252,6 +252,7 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
       return;
     }
     const op = await this.operation(conversationId, ref, 'edit');
+    if (op === null) return;
     op.body = body;
     if (list !== undefined) op.mentions = list;
     await this.queue(op);
@@ -265,7 +266,8 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
       await this.discard(entry.clientMsgId);
       return;
     }
-    await this.queue(await this.operation(conversationId, ref, 'delete'));
+    const op = await this.operation(conversationId, ref, 'delete');
+    if (op !== null) await this.queue(op);
   }
 
   /** Queue an own reaction's addition or removal (always an operation of its own). */
@@ -274,6 +276,7 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
       throw new YankiSendError('invalid-emoji', 'not an emoji of the standard set');
     }
     const op = await this.operation(conversationId, ref, add ? 'addReaction' : 'removeReaction');
+    if (op === null) return;
     op.emoji = emoji;
     await this.queue(op);
   }
@@ -365,12 +368,17 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     return order;
   }
 
-  /** A new operation on `ref`, named by the message id once it is known (rule 3). */
+  /**
+   * A new operation on `ref`, named by the message id once it is known (rule 3). `null` when `ref`
+   * is the `clientMsgId` of an acknowledged send this client cannot find among the recent
+   * messages: the operation cannot be sent, so it fails like a refused one, through `failed`
+   * with `ERROR_CODE_NOT_FOUND` (the call itself rejects only when nothing could be queued).
+   */
   private async operation(
     conversationId: string,
     ref: MessageRef,
     kind: StoredOperationKind,
-  ): Promise<StoredOperation> {
+  ): Promise<StoredOperation | null> {
     const op: StoredOperation = {
       opId: this.options.newId(),
       kind,
@@ -383,22 +391,28 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
       op.messageId = ref.messageId.toLowerCase();
     } else {
       const clientMsgId = ref.clientMsgId.toLowerCase();
-      if (this.entries.has(clientMsgId)) op.clientMsgId = clientMsgId;
-      else op.messageId = await this.resolve(conversationId, clientMsgId);
+      if (this.entries.has(clientMsgId)) {
+        op.clientMsgId = clientMsgId;
+      } else {
+        const messageId = await this.resolve(conversationId, clientMsgId);
+        if (messageId === undefined) {
+          this.report({ kind, conversationId, clientMsgId, code: codeName(ErrorCode.NOT_FOUND) });
+          return null;
+        }
+        op.messageId = messageId;
+      }
     }
     op.order = this.takeOrder();
     return op;
   }
 
   /** The id of an own message whose send is already acknowledged. */
-  private async resolve(conversationId: string, clientMsgId: string): Promise<string> {
+  private async resolve(conversationId: string, clientMsgId: string): Promise<string | undefined> {
     for (const op of this.options.engine.operations()) {
       if (op.clientMsgId === clientMsgId && op.messageId !== undefined) return op.messageId;
     }
     const recent = await this.options.engine.listMessages(conversationId, { limit: RESOLVE_SCAN });
-    const found = recent.find((m) => m.clientMsgId === clientMsgId);
-    if (found === undefined) throw new Error('no message with this clientMsgId is known');
-    return found.id;
+    return recent.find((m) => m.clientMsgId === clientMsgId)?.id;
   }
 
   private async queue(op: StoredOperation): Promise<void> {

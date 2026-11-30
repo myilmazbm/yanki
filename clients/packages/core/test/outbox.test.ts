@@ -212,6 +212,19 @@ describe('outbox', () => {
     client.stop();
   });
 
+  it('reports an operation on an own message it cannot find through operationFailed', async () => {
+    const s = await setup(() => 'ack');
+    const client = s.client();
+    const failures: unknown[] = [];
+    client.on('operationFailed', (failure) => failures.push(failure));
+    const unknown = '0190f0a1-0000-7000-8000-00000000dead';
+    await expect(client.editMessage(C1, { clientMsgId: unknown }, 'x')).resolves.toBeUndefined();
+    expect(failures).toEqual([
+      { kind: 'edit', conversationId: C1, clientMsgId: unknown, code: 'ERROR_CODE_NOT_FOUND' },
+    ]);
+    client.stop();
+  });
+
   it('resumes after a crash with the same clientMsgId and stores the message once', async () => {
     let answer = false;
     const s = await setup(() => (answer ? 'ack' : 'hold'));
