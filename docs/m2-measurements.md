@@ -810,8 +810,7 @@ Düğümlerin GC'si sunucu GC'si; döküm başına toplam duraklama 1,97–6,02 
   kümenin üç koşusunda ve provasında 0'dı. Aynı başlatmanın dökümü 5 boşluk doldurma ve 5 `replay_buffer` resync'i de gösterir;
   aralarında bağ olup olmadığı gösterilmedi.
 
-Dalgayı alan sürecin oynatma süresi (dökümler) en çok
-1.033 / 1.255 / 905 ms (n2, öldürme 2'den sonraki başlatma), `Hello` sınırında bekleme en çok 560 / 637 / 473 ms.
+Dalgayı alan sürecin oynatma süresi (dökümler) en çok 1.033 / 1.255 / 905 ms (n2, öldürme 2'den sonraki başlatma), `Hello` sınırında bekleme en çok 560 / 637 / 473 ms.
 
 ### Karar
 
