@@ -501,7 +501,7 @@ internal sealed class MeshLink
             }
         }
 
-        EncodedFrame frame = EncodedFrame.FromUtf8(publish.Payload.Memory, TypeTag(publish.Kind), publish.Ephemeral);
+        EncodedFrame frame = EncodedFrame.FromUtf8(publish.Payload.Memory, TypeTag(publish), publish.Ephemeral);
         clusterEvent = new ClusterEvent(
             publish.Kind,
             eventId,
@@ -526,14 +526,19 @@ internal sealed class MeshLink
         return Guid.TryParse(value, out id);
     }
 
-    /// <summary>The <c>ServerFrames.TypeTag</c> of the frame an event kind carries (the receiver never decodes it).</summary>
-    private static string TypeTag(EventKind kind) => kind switch
+    /// <summary>
+    /// The <c>ServerFrames.TypeTag</c> of the frame a publish carries (the receiver never decodes it). One M3 hint kind
+    /// carries several frame types, so for those the tag is read from the payload's first bytes
+    /// (<see cref="ChatFrames.HintTypeTag"/>); a kind this build does not know is <c>none</c>.
+    /// </summary>
+    private static string TypeTag(Publish publish) => publish.Kind switch
     {
         EventKind.MessageAppended => "messageAppended",
         EventKind.MessageChanged => "messageChanged",
         EventKind.MembershipChanged => "membershipChanged",
         EventKind.ReadUpdated => "readUpdated",
         EventKind.Typing => "typingIndicator",
+        EventKind.UserHint or EventKind.ConversationHint => ChatFrames.HintTypeTag(publish.Payload.Span),
         _ => "none",
     };
 

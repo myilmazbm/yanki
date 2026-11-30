@@ -94,8 +94,10 @@ internal sealed class ReplayGate : IReplayGate, IOutboundResyncObserver
                 // The overflowing conversation loses its buffered events and this one, and its gate opens.
                 _buffer.RemoveAll(b => b.ConversationId == conversationId);
                 Lose(conversationId);
-                _connection.Enqueue(ConversationResync(conversationId), Guid.Empty, ephemeral: false);
-                _metrics.Resync(DeliveryMetrics.Values.ReplayBuffer);
+                if (_connection.Enqueue(ConversationResync(conversationId), Guid.Empty, ephemeral: false))
+                {
+                    _metrics.Resync(DeliveryMetrics.Values.ReplayBuffer);
+                }
                 return true;
             }
 
@@ -171,7 +173,10 @@ internal sealed class ReplayGate : IReplayGate, IOutboundResyncObserver
 
             _buffer.RemoveAll(b => b.ConversationId == conversationId);
             Lose(conversationId);
-            _connection.Enqueue(ConversationResync(conversationId), Guid.Empty, ephemeral: false);
+            if (_connection.Enqueue(ConversationResync(conversationId), Guid.Empty, ephemeral: false))
+            {
+                _metrics.Resync(DeliveryMetrics.Values.ReplayAbandoned);
+            }
         }
     }
 
