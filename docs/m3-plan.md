@@ -598,7 +598,11 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   doğrulanmamış dizinden yanıt verilmez. (s) Ad katlamadan önce NFC uygulanır (sunucunun `NameFolding`'i, istemcinin `foldName`'i,
   protokolün cümlesi, iki yanın eşlik testi). (t) Botlar kişi aramasında çıkmaz; `resolve` onları döndürür. (u) `upn`'i olmayan
   yerel hesap oturum adıyla aranmaz, yalnız görünen adıyla. (v) `m3-integration`'ın tohumlayıcısı kullanıcı yazdıktan sonra
-  `SqlUserDirectory.Invalidate()` çağırır. (s) ve (t) küçük bir işle hemen yapılır.
+  `SqlUserDirectory.Invalidate()` çağırır. (s) ve (t) küçük bir işle yapıldı (birleşti). O iş denetim sorgusunda bir açık buldu:
+  eski parmak izi doğrusaldı, aynı denetim aralığında yapılan iki değişiklik (örneğin birlikte devre dışı bırakılan iki kullanıcı)
+  birbirini götürüyordu. Yeni parmak izi satır başına gerçek bir özetin toplamıdır (şema değişmedi); bedeli 50 bin kullanıcıda
+  denetim başına yaklaşık 90–100 ms'dir (önce 12 ms; düğüm başına en çok 5 sn'de bir, yalnız arama gelirken). Kişi seçicide
+  takılma görülürse denetim arka plana alınır (arama o sırada eldeki dizinden yanıtlanır).
   *`m3-search-index`* (bitti): (w) Silinen ya da düzenlenen mesajın eski metni indeks dosyalarından en geç 7 günde çıkar (T9'un
   istediği sınır; varsayılan, seçenekle değişir): arama düğümü silme içeren kesimleri belirli aralıkla yeniden yazar (zaman
   sırasını bozmayan birleştirme), `docs/operations.md`'ye yazılır, maliyeti ölçülür. (x) K9'un kutusu: "gün" UTC günüdür; "tam
