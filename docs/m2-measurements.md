@@ -728,7 +728,9 @@ düğümde en çok iki ifade aynı anda uçar, uçarken gelenler bellekte bekler
 aramaları böylece düğüm başına en çok iki bağlantı ister, havuzu büyütmez. (2) Arama ifadeleri ve oturum sonu yoklaması ayrı bir
 havuzdan açılır (aynı bağlantı dizesi, farklı `Application Name`): ana havuzdaki bir yığılma ne aramayı ne yoklamayı bekletir, önbelleğe
 güven dalgada düşmez. Zaman aşımı, havuz boyutu ve Hello sınırı değişmedi; her arama yine çağrısından itibaren 2 sn ile sınırlıdır ve
-aşan arama yine geçici hatadır. Protokol ve istemci kuralları değişmedi.
+aşan arama yine geçici hatadır. Ama aramanın dayanabildiği ifade süresi değişti: sınır bellekteki beklemeyi de içerir, iki ifade
+uçarken gelen bir arama önündekini ve kendi ifadesini bekler, yani SQL'in bir ifadeyi en kötü ~1 sn'de yanıtlaması gerekir (eskiden
+2 sn); hata alan bir ifade de içindeki bütün aramaları düşürür ("Açık kalan" (4)). Protokol ve istemci kuralları değişmedi.
 
 **Önce ve sonra, aynı maske (üreteç 0–5 / SQL 6–7), altışar öldürme.** Süreler `t_kill`'den saniye; "yeniden bağlanma" `Welcome` +
 `ReplayComplete`; "SQL oturumu" dalgayı alan düğüm sürecinin SQL oturumları, öldürmeden hemen önce → sonraki 12 sn'de en çok.
@@ -787,7 +789,12 @@ parçacığı tutmaz). Ürün varsayılanı değişmedi.
 chaos-2'nin olay dosyası ve ayrı açılış ölçümüdür, düzeltmenin o aşımı kaldırdığı gösterilmedi. (2) chaos-2'nin 1.534 geç oynatmasının aynı havuz yığılmasından gelmesi olasıdır (oynatma
 okuması da ana havuzdan bağlantı alır), gösterilmedi; bu oturumun dört koşusunda yeniden bağlanma en çok 4,00 sn oldu. Oynatma ve
 `/sync` dalgada ana havuzu hâlâ +3…+138 bağlantı büyütüyor; ölçütü bozduğu görülmedi, düzeltilmedi. (3) Hello sınırı doluyken bekleme (`inbound.concurrency_wait`)
-2 çekirdekli düğümde en çok 362 ms'dir; ölçütün altındadır.
+2 çekirdekli düğümde en çok 362 ms'dir; ölçütün altındadır. (4) **Lidere:** SQL yavaş ama ayaktayken (ifade 1–2 sn) toplu arama tek tek
+aramadan önce zaman aşımına düşer ve düğüm geri çevirip istemciyi uç değiştirmeye iter, karar 6b'nin istemediği döngü; tek bir
+ifadenin hatası en çok 256 `Hello`'yu birlikte düşürür. Bu durum hiçbir koşuda ölçülmedi. Önerilen değişiklik: sıradaki aramaların
+kalan süresi uçan ifadelerin arkasında dolacaksa yeni bir ifade başlatmak (düğüm başına bağlantı sayısı o an ikiyi aşar) ya da her
+ifadeyi üyelerinin en erken kalan süresiyle sınırlamak; ikisi de `Hello` yolunu değiştirir ve önce/sonra çifti ister. Kod
+değiştirilmedi; bedel `docs/identity-sessions.md` "Doğrulama" 5'te yazılı.
 
 ## 500M tohumlama (2026-11-29, laboratuvar)
 

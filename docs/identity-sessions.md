@@ -40,7 +40,12 @@ Doğrulayıcı yalnız token'a bakar; çerezin Origin kararı çağıranındır 
 5. Süre sınırı: her arama, bellekteki bekleme dahil, çağrısından itibaren `LookupTimeoutMs` (2 sn) ile sınırlı (enjekte edilen
    `TimeProvider` ile); aşılırsa `TimeoutException`, SQL hatası istisna olarak çıkar. Her ifade de aynı sınırla koşar; aşan ya da
    hata alan ifade içindeki bütün aramaları geçici hatayla bitirir. Geçici hata asla `null` (ret) değildir: WS'te yeniden
-   denenebilir kapanış, HTTP'de 503. `Yanki.Identity` ölçümü (tanı içindir; adlar `docs/realtime.md` "Ölçü aleti dökümü"):
+   denenebilir kapanış, HTTP'de 503. **Bedeli (ölçülmedi, lidere):** sıradaki arama önündeki ifadelerin
+   bitmesini de bekler. SQL bir ifadeyi L sürede yanıtlıyorsa, iki ifade uçarken gelen bir arama en kötü ~2L bekler; tek tek
+   aramada 2 sn'ye kadar yavaş bir SQL'e dayanılırdı, toplu aramada en kötü durumda ~1 sn'ye kadar. SQL yavaş ama ayaktayken
+   (disk duraklaması, işlemci doygunluğu) ifadeler 1–2 sn sürerse sıradaki aramaların çoğu zaman aşımına düşer ve düğüm geçici
+   hata verir. Hata alan bir ifade (örneğin SQL yeniden başladıktan sonra havuzdaki kopmuş bir bağlantı) içindeki bütün
+   aramaları, en çok 256 `Hello`'yu, birlikte düşürür; tek tek aramada yalnız biri düşerdi. `Yanki.Identity` ölçümü (tanı içindir; adlar `docs/realtime.md` "Ölçü aleti dökümü"):
    arama başına süre (sonucuyla), sınırı aşanlar ve hangi aşamada (`queue`, `connection`, `statement`), o an uçuşta olan arama
    sayısı ve önbelleğin neden cevap vermediği (`absent`: önbellekte yok; `untrusted`: son başarılı yoklamanın başlangıcı
    `CacheTrustWindowMs`'ten eski olduğu için önbellek kullanılmıyor); ifade başına token sayısı, bağlantının açılma süresi ve

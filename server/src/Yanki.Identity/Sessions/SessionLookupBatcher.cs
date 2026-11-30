@@ -22,6 +22,10 @@ namespace Yanki.Identity.Sessions;
 /// <para>Every caller keeps its own bound: it waits at most <see cref="SessionOptions.LookupTimeout"/> from its call,
 /// queue included, and gets <see cref="TimeoutException"/> after that (temporarily unavailable, never a rejection).
 /// A batch is bounded by the same time; a batch that fails or times out fails every lookup in it.</para>
+/// <para>Cost (not measured; docs/identity-sessions.md, "Doğrulama" 5): a queued lookup also waits for the batches
+/// ahead of it, so when SQL answers a statement in L, a lookup that arrives just after both runners started needs about
+/// 2L. One statement per lookup tolerated a statement of up to the full timeout; here the worst case tolerates about
+/// half of it.</para>
 /// </remarks>
 internal sealed class SessionLookupBatcher
 {
