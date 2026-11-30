@@ -185,9 +185,9 @@ public sealed partial class YankiModelTests
         [
             "attachments", "audit_logs", "call_participants", "calls", "client_errors",
             "cluster_nodes", "conversation_members", "conversations", "data_protection_keys",
-            "devices", "dm_pairs", "federation_peers", "identity_sources", "jobs", "messages",
-            "metrics_1m", "reactions", "sessions", "sign_in_handoffs", "team_members", "teams",
-            "thread_meta", "users",
+            "devices", "dm_pairs", "federation_peers", "identity_sources", "jobs", "loss_audits",
+            "message_changes", "messages", "metrics_1m", "reactions", "search_nodes", "sessions",
+            "sign_in_handoffs", "team_members", "teams", "thread_meta", "users",
         ];
 
         var actual = Model.GetEntityTypes().Select(e => e.GetTableName()!).OrderBy(x => x, StringComparer.Ordinal);
