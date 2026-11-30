@@ -219,6 +219,9 @@ Kurallar (istemci):
 
 `Hello.since[C] = W` ve `Hello.sinceRev[C] = Wr` bu değerleri taşır.
 
+**M3 ekleri**: M2 deposundan M3'e geçişte su işaretleri ilk yükleme gibi sıfırlanır ("İşlem kuyruğu (T14)", "Depolama sürümü
+v2"); thread sayfası hiçbir su işaretini ilerletmez ("Thread (T1)").
+
 ### Abonelik ve teslim (T5)
 
 - Mesaj olayları (`MessageAppended`, `MessageChanged`) kullanıcının üyesi olduğu **her** konuşma için o kullanıcının **her**
@@ -787,7 +790,7 @@ kuralını değiştirdiği her yerde M2 kuralının yanında "**M3 değişikliğ
 - `rev`'i değiştiren işlemler M3'te: silme (M2), moderatör silmesi, düzenleme, reaksiyon ekleme ve kaldırma. Her biri konuşmanın
   `rev` sayacından tam bir değer alır ve bir `MessageChanged` üretir; değişiklik yapmayan tekrar `rev` almaz, olay üretmez.
 - **Ack'in anlamı.** `DeleteMessage`'ın `Ack{id, rev}`'i M2'deki gibi `rev` kuralının kaynağıdır (silinmiş durum ack'ten
-  kurulabilir). `EditMessage`, `AddReaction` ve `RemoveReaction`'ın `Ack{id, rev}`'i **değildir** (T2): mesajın sunucudaki hâli
+  kurulabilir), M3'te yalnız saklanan `rev` ack'tekinden kesin küçükken ("Olayları uygulama", "Silme (M3)"). `EditMessage`, `AddReaction` ve `RemoveReaction`'ın `Ack{id, rev}`'i **değildir** (T2): mesajın sunucudaki hâli
   ack'ten kurulamaz (öteki reaksiyonlar, eşzamanlı düzenleme). İstemci kendi değişikliğini bekleyen bir katman olarak gösterir;
   mesajın saklanan durumunu ve `Wr`'yi ancak `rev`'i en az ack'teki `rev` olan bir `MessageChanged`, değişiklik sayfası ya da
   başka bir durum kaynağı gelince ilerletir; o an katman kalkar ("İşlem kuyruğu (T14)"). Ack'teki `rev`, değişiklik yapmayan
@@ -871,8 +874,11 @@ kuralının parçası değildir. Sunucu kuralı:
 ```
 
 - Sıra: konuşma yok ya da çağıran üye değil → `404 not_found` ("Üye olmayana yanıt"); `rootId` bu konuşmanın bir mesajı değil ya
-  da kendisi bir yanıt → `404 not_found`; sorgu biçimi → `400 bad_request`; okuma. Kök, üyelik, görünürlük ve yanıtlar tek ifadede
-  okunur.
+  da kendisi bir yanıt (görünürlüğe bakılmaksızın) → `404 not_found`; kök çağıranın görünürlüğü dışında **ve** çağıranın
+  görünürlüğünde o kökün hiç yanıtı yok (sayfanın değil, bütün thread'in) → `404 not_found` (K7: görünürlük sınırının altındaki
+  bir kimlik, var olmayanla aynı yanıtı alır); sorgu biçimi → `400 bad_request`; okuma. Kök, üyelik, görünürlük ve yanıtlar tek
+  ifadede okunur. Böylece kökü olmayan bir `200` yalnız en az bir görünür yanıt varken döner ve o yanıtın `parentId`'si kökün
+  kimliğini zaten gösterir.
 - `replies` yalnız `parentId = rootId` olan, çağıranın görünürlüğündeki yanıtlardır, `seq` artan. Aralık ve `hasMore` geçmiş
   sayfasının tablosuyla birebir aynıdır ("`GET …/messages`": `rangeTo`, `rangeFrom` ve `hasMore` sütunları, `V` ve `lastSeq`
   dahil); tek fark, "seçilen" ve "görünür mesaj var mı" ifadelerinin yalnız `parentId = rootId` olan görünür yanıtları
@@ -945,7 +951,10 @@ Gönderen kendi mesajının gövdesini ve mention listesinin **tamamını** değ
 9. **Süre**: `editWindowSeconds > 0` ve sunucu saatinde `şimdi > createdAt + editWindowSeconds` → `FORBIDDEN` (`message`: "The
    edit window has passed.").
 10. **Herkese seslenme yetkisi** (`mentions.everyone` ise; T4'teki kural) → `FORBIDDEN`.
-11. **Yazma**: yeni `rev`, gövde ve liste yazılır, `editedAt` = sunucu saati. Mention sayaçları ve herkese seslenmenin `seq`'i
+11. **Sığma**: düzenlenmiş hâlin `MessageChanged` olayı (saklanan `metadata` ve reaksiyon özeti dahil) kodlanmış olarak
+    `MaxFrameBytes`'a sığmıyorsa → `LIMIT_EXCEEDED`; `rev` harcanmaz. M2 gönderim adım 2'nin kuralıdır: sunucu, her alıcıya tek
+    çerçevede iletemeyeceği bir durumu kabul etmez. Denetim kilit altında, saklanan hâlle yapılır.
+12. **Yazma**: yeni `rev`, gövde ve liste yazılır, `editedAt` = sunucu saati. Mention sayaçları ve herkese seslenmenin `seq`'i
     **değişmez** (T4). Yanıt `Ack{rid, id, rev}`, ardından `MessageChanged` (güncel hâl) her üyeye (görünürlüğe göre).
 
 Düzenleme silmenin yolundan geçer (konuşma satırı kilidi, `last_rev + 1`). Kalıcı hatalar M2'deki gibi kalıcıdır.
@@ -957,7 +966,10 @@ Düzenleme silmenin yolundan geçer (konuşma satırı kilidi, `last_rev + 1`). 
 ```
 
 `emoji` K8'e göre tek bir standart Unicode emojisidir: Unicode Emoji 15.1'in `emoji-test.txt` dosyasında `fully-qualified`
-durumundaki bir dizi (cilt tonlu biçimler dahil), birebir karşılaştırılır; sunucu biçim dönüştürmez. Sıra:
+durumundaki bir dizi (cilt tonlu biçimler dahil), birebir karşılaştırılır; sunucu biçim dönüştürmez. Küme depoda tek bir veri
+dosyasıdır (`api/emoji/`, P11): sürümü sabitlenmiş bir veri paketinden depodaki bir betikle üretilir (kaynağı ve lisansı yanında
+yazılır); C# ve TypeScript aynı dosyayı okur ve bayt bayt karşılaştırır. Daha yeni bir Unicode sürümü yeni bir özellik düzeyidir
+("Duyuru ve sürüm uyumu (T8)"). Sıra:
 
 1. **Çerçeve**: kimlikler geçerli; `emoji` bu kümenin bir öğesi değil → `INVALID_FRAME`.
 2. **Hız**: kullanıcı başına **reaksiyon** bütçesi (gönderim bütçesini tüketmez; `Welcome.limits.reactionsPerSecond`,
@@ -968,7 +980,10 @@ durumundaki bir dizi (cilt tonlu biçimler dahil), birebir karşılaştırılır
    o anki `rev`'iyle; yeni `rev`, olay ve ipucu yok.
 6. **Arşiv** → `FORBIDDEN`.
 7. **Sınır** (yalnız ekleme): emoji özette yoksa ve özette zaten `maxReactionsPerMessage` ayrı emoji varsa → `LIMIT_EXCEEDED`.
-8. **Yazma**: yeni `rev`, tepki satırı eklenir ya da silinir, özet güncellenir. Yanıt `Ack{rid, id, rev}`; ardından
+8. **Sığma**: yeni hâlin `MessageChanged` olayı (gövde, `metadata`, mention listesi ve yeni özet) kodlanmış olarak
+   `MaxFrameBytes`'a sığmıyorsa → `LIMIT_EXCEEDED`; `rev` harcanmaz (düzenleme adım 11'in kuralı; kaldırma hâli küçültür, pratikte
+   takılmaz).
+9. **Yazma**: yeni `rev`, tepki satırı eklenir ya da silinir, özet güncellenir. Yanıt `Ack{rid, id, rev}`; ardından
    `MessageChanged` (güncel hâl, özet dahil) her üyeye ve `OwnReactionsUpdated{conversationId, messageId, rev, emojis}` çağıranın
    **her** bağlantısına (isteği gönderen dahil; `Ack` ile arasında sıra garantisi yoktur).
 
@@ -982,7 +997,8 @@ bütün tepkileri sayılmaz):
   kullanıcı listedeyse listeden çıkar; yerine kimse eklenmez. Bu yüzden liste `count`'tan kısa olabilir; **`userIds`'in uzunluğu
   `count`'a eşitse liste o emoji için eksiksizdir**, değilse eksiktir ve listede olmamak bir şey söylemez.
 - Silinen mesajın özeti boşalır.
-- Boyut: emoji en çok 20, kimlik en çok 20 olduğundan özetin saklanan hâli sınırlıdır (T3'ün 2 KB'si, `docs/data-model.md`).
+- Boyut (P7): emoji en çok 20, özetin tamamında kimlik en çok 20 olduğundan özetin saklanan hâli 2 KB'ın altında kalır; saklanan
+  biçimi `m3-schema` seçer (`docs/data-model.md`).
 
 **"Benim tepkim" (istemci).** İstemci her mesaj ve emoji için "çağıranın bu emojiyle tepkisi var mı" bilgisini, bilginin geçerli
 olduğu `rev`'le tutar. Kaynaklar:
@@ -1023,37 +1039,56 @@ değilse `FORBIDDEN` (M2'de bu ayar her `DeleteMessage`'ı reddediyordu; M3'te m
 silinmiş: `Ack{id, rev}` mevcut `rev` ile → **arşiv** (`FORBIDDEN`) → silme: yeni `rev`; "Mesaj nesnesinin M3 alanları"ndaki
 alanlar boşalır; silen gönderen değilse `deletedByModerator: true` ve aynı transaction'da denetim kaydı. Yanıt ve olay M2'deki
 gibidir. `Ack{id, rev}`'ten kurulan durum (M2: silinmiş, o `rev`) M3'te ayrıca `deletedByModerator: true` taşır, silen istemci
-mesajın göndereni değilse; `deletedAt` olarak istemci ack'i aldığı anı yazar ve sunucunun değeri sonraki bir durum kaynağıyla gelir
-(aynı `rev`'li durum kaynağı uygulanır, "Olayları uygulama").
+mesajın göndereni değilse; `deletedAt` olarak istemci ack'i aldığı anı yazar. Bu iki değer tahmindir: ack'ten kurulan durum
+yalnız saklanan `rev` `Ack.rev`'den kesin küçükse uygulanır ve aynı `rev`'li gerçek bir durum kaynağı, önce ya da sonra gelsin,
+kazanır ("Olayları uygulama", M3 değişikliği). Örnek: gönderen `rev` 5'te siler, moderatörün eşzamanlı silmesi "zaten silinmiş"
+yolundan `Ack{rev: 5}` alır; moderatörün istemcisi `MessageChanged` `rev` 5'i önce uyguladıysa ack'in durumunu uygulamaz,
+sonra alırsa ack'inkinin üzerine uygular; iki durumda da `deletedByModerator` sunucununkidir (yok).
 
 ### Mention ve sayaçlar (T4)
 
 - **Belirteç.** Gövdede bir kullanıcının anıldığı yer `<@` + kanonik (küçük harfli) kullanıcı kimliği + `>`, herkese seslenme
   `<@everyone>` ile yazılır. Sunucu gövdeyi ayrıştırmaz. **Sayaçları ve bildirimi yalnız tipli liste belirler**
   (`mentions{userIds, everyone}`); listede olup gövdede belirteci olmayan kullanıcı yine anılmıştır, belirteci olup listede
-  olmayan anılmamıştır (istemci belirteci yine adla çizer).
+  olmayan anılmamıştır. Belirtecin nasıl çizildiği (listede olmayan belirteç düz metindir): "Mesaj gövdesinin biçimi (K12)".
 - **Sunucu listeyi süzmez**: gönderenin yazdığı (yinelenensiz) liste saklanır ve herkese aynı döner; üye olmayan ya da var olmayan
   kimlik de listede kalır. Böylece ack'ten kurulan durum sunucununkiyle aynıdır.
 - **Sayaç** (`conversation_members.mention_count`). Gönderimin transaction'ında, yalnız liste doluysa: `userIds`'teki, o an
   konuşmanın üyesi olan ve gönderen olmayan her kullanıcının sayacı 1 artar. Bir üyenin okuma imleci konuşmanın `lastSeq`'ine
-  ulaştığında (`MarkRead` ya da kök gönderimi) sayaç aynı `UPDATE`'te 0 olur; kısmi okumada kalır. Düzenleme ve silme sayacı
-  değiştirmez.
+  ulaştığında (`MarkRead` ya da kök gönderimi) sayaç 0 olur; kısmi okumada kalır. Düzenleme ve silme sayacı değiştirmez.
+- **Sıfırlama ile eşzamanlı mention** (P2). Gözlenebilir kural: sıfırlama, okuma imlecinin üstündeki bir mention'ı **asla**
+  silmez. Kullanıcıyı `seq = s` ile anan bir gönderim ile `lastReadSeq`'i `s`'nin altında bırakan bir `MarkRead` ikisi de commit
+  edildikten sonra sayaç o mention'ı içerir. `MarkRead`'in sıfırlama kararı üye satırının kilidi alındıktan sonra, o anda commit
+  edilmiş `lastSeq`'e göre verilir; böylece araya giren gönderim ya üye satırını bekler (sıfırlamadan sonra artırır) ya da commit
+  etmiş olur (yeni `lastSeq` görülür, sayaç sıfırlanmaz). Düzenek ve ifadeler `docs/m3-plan.md` P2'dedir (`m3-message-data`):
+  `MarkRead` konuşma satırını kilitlemez ve sayacı zaten 0 olan olağan durumda tek ifade kalır. Kök gönderimi sayacı kendi
+  `UPDATE`'inde, konuşma kilidinin altında sıfırlar; orada yarış yoktur.
 - **Herkese seslenme** (K6) üye satırlarına dokunmaz: gönderim konuşma satırındaki son seslenmenin `seq`'ini (`/sync`
   `lastEveryoneSeq`) aynı `UPDATE`'te yazar; değer gönderenin kendi mesajını da kapsar. **Yetki** kilit altında, konuşma
-  satırında tutulan üye sayısından ve gönderenin rolünden denetlenir: üye sayısı `everyoneMaxMembers`'ı (100) aşmıyorsa her üye
+  satırında tutulan üye sayısından (P9: sütunun boş değeri "henüz sayılmadı" demektir; ona gerek duyan ilk yazma konuşma kilidinin
+  altında bir kez sayıp yazar, sonra `membersRev`'i artıran ifadeler günceller; telde gözlenmez) ve gönderenin rolünden
+  denetlenir: üye sayısı `everyoneMaxMembers`'ı (100) aşmıyorsa her üye
   seslenebilir; aşıyorsa yalnız rolü `owner` ya da `admin` olan (kanalda etkin rol: takım sahibi dahil; grupta grup rolü);
   değilse `FORBIDDEN` (`message`: "Mentioning everyone is not allowed here.").
 - **`/sync`** her satırda `mentionCount`, `lastEveryoneSeq`, `muted` ve `notifyLevel`'ı döndürür ("HTTP API (M3)"); doğrusu odur.
   Ayrı bir mention olayı yoktur.
-- **İstemcinin formülü.** Konuşma başına bir taban `(B, Bs)` = son `/sync` satırının `(mentionCount, lastSeq)`'i. İstemci bir
+- **İstemcinin formülü.** Konuşma başına bir taban `(B, Bs)` (aşağıda). İstemci bir
   mesajı **ilk kez** uyguladığında, uyguladığı durumun `rev`'i 0 ise ve `mentions.userIds` kendisini içeriyorsa ve `senderId`
   kendisi değilse mesajı "beni anıyor" diye işaretler ve bu kararı saklar (sonraki düzenleme ya da silme kararı değiştirmez; ilk
-  kez `rev > 0` ile görülen mesaj işaretlenmez). Gösterilen sayı `B + |{işaretli m : seq(m) > Bs}|`'dir. İstemcinin okuma imleci
-  `max(/sync lastSeq, W)`'ye ulaşınca (`MarkRead` ack'i, `ReadUpdated`, kendi kök gönderimi) taban `(0, o değer)` olur. Her
-  `/sync` tabanı yeniden kurar. Formül iki `/sync` arasında bir tahmindir; istemci `/sync`'le aynı sayıya yakınsar.
+  kez `rev > 0` ile görülen mesaj işaretlenmez). Gösterilen sayı `B + |{işaretli m : seq(m) > Bs}|`'dir. Taban iki kaynaktan gelir
+  ve ikinci bileşeni büyük olan geçerlidir (eşitse `/sync`'inki):
+  1. `/sync` satırı: `(mentionCount, lastSeq)`.
+  2. Bilinen bir **sıfırlama noktası** `r`: taban `(0, r)`. (a) İstemcinin okuma imleci `max(/sync lastSeq, W)`'ye ulaşınca
+     (`MarkRead` ack'i, `ReadUpdated`): `r` o değerdir. (b) Kendi **kök** gönderimi `seq = s` ile: kendi `SendMessage` ack'i ya da
+     öteki cihazında gönderilmiş, `senderId`'si kendisi olan ve `parentId` taşımayan bir `MessageAppended`: `r = s`, `W`'ye
+     bakılmadan. Sunucu sayacı tam o gönderimde sıfırlar ve sonraki mention'ları sayar; ack, `seq`'i daha büyük canlı çerçevelerden
+     sonra gelebileceği için (b) imlecin `W`'ye ulaşmasını beklemez. İstemci aynı anda `lastReadSeq := max(lastReadSeq, s)` yapar
+     (M2: gönderenin imleci kök gönderiminde `seq`'e ilerler). Kendi yanıtı sıfırlama noktası değildir.
+  Formül iki `/sync` arasında bir tahmindir; istemci `/sync`'le aynı sayıya yakınsar.
 - **Herkese seslenme göstergesi**: `E = max(/sync lastEveryoneSeq, ilk kez rev = 0 ile uygulanan, everyone: true taşıyan ve
   senderId'si kendisi olmayan mesajların seq'i)`; gösterge `E > lastReadSeq` iken yanar, ama istemci `seq = E` olan mesajı tutuyor
-  ve onun göndereni kendisiyse yanmaz.
+  ve onun göndereni kendisiyse yanmaz. Kendi kök gönderimi `lastReadSeq`'i `s`'ye taşıdığından gösterge aynı anda, sunucununkiyle
+  aynı noktada söner.
 - `muted` ve `notifyLevel` yalnız istemcinin bildirim ve görünüm davranışını belirler; sayaçları değiştirmez.
 
 ### Mesaj gövdesinin biçimi (K12)
@@ -1062,18 +1097,26 @@ Gövde düz metin olarak saklanır ve taşınır; sunucu onu değiştirmez ve (a
 0.31.2'dir, şu farklarla:
 
 - **Açık yapılar**: vurgu (`*x*`, `_x_`), kalın (`**x**`, `__x__`), üstü çizili (`~~x~~`, GFM), satır içi kod, çitli kod bloğu
-  (`` ``` `` ya da `~~~`; bilgi dizgesinin ilk sözcüğü yalnız dil ipucudur), satır içi bağlantı `[metin](hedef)`, otomatik bağlantı
-  `<https://…>` ve çıplak `http://`/`https://` adresi (GFM otomatik bağlantı uzantısının bu iki şeması), madde ve numaralı liste,
-  alıntı (`>`), ters bölü kaçışları.
-- **Kapalı yapılar düz metin olarak gösterilir**: başlıklar, yatay çizgi, tablolar, resimler (`![…](…)` metin olarak), ham HTML
-  (satır içi ve blok), referans bağlantıları ve tanımları, girintili kod bloğu (girinti metindir), HTML varlık ve sayısal karakter
-  referansları (çözülmez).
+  (`` ``` `` ya da `~~~`; bilgi dizgesinin ilk sözcüğü yalnız dil ipucudur), satır içi bağlantı `[metin](hedef)`, şeması `http`
+  ya da `https` olan URI otomatik bağlantısı (`<https://…>`) ve çıplak `http://`/`https://` adresi (GFM otomatik bağlantı
+  uzantısının yalnız bu iki şeması), madde ve numaralı liste, alıntı (`>`), ters bölü kaçışları.
+- **Kapalı yapılar düz metin olarak gösterilir** (kaynak metni olduğu gibi, açılı ayraçlar dahil): başlıklar, yatay çizgi,
+  tablolar, resimler (`![…](…)` metin olarak), ham HTML (satır içi ve blok), referans bağlantıları ve tanımları, girintili kod
+  bloğu (girinti metindir), HTML varlık ve sayısal karakter referansları (çözülmez); açılı ayraç içindeki e-posta otomatik
+  bağlantısı (`<a@corp.example>`) ve şeması `http`/`https` olmayan URI otomatik bağlantısı (`<mailto:…>` dahil); GFM'nin
+  `www.` ve çıplak e-posta otomatik bağlantıları. Bir `mailto` bağlantısı yalnız satır içi bağlantı olarak yazılır:
+  `[metin](mailto:a@corp.example)`.
+- **Bağlantı başlığı** (`[x](https://a "başlık")`) ayrıştırılır ama çizilmez (araç ipucu da yoktur).
 - **Satır sonu**: paragraf içindeki her satır sonu katı satır sonudur (sohbet alışkanlığı; CommonMark'ın yumuşak satır sonundan farklı).
-- **Bağlantı şemaları**: hedefin şeması büyük/küçük harf duyarsız `http`, `https` ya da `mailto` değilse bağlantı kurulmaz, yalnız
-  metni gösterilir. Çizim `rel="noopener noreferrer"` ile yapılır; içerik HTML olarak basılmaz (T13).
-- **Mention belirteçleri** (`<@kimlik>`, `<@everyone>`) kod dışındaki metin düğümlerinde tanınır (CommonMark için bunlar ne otomatik
-  bağlantı ne HTML'dir, metindir); bağlantı metninin içinde de tanınır, kodda tanınmaz. `<@everyone>` arayüzde "@kanal" olarak
-  çizilir (dil kataloğundan).
+- **Bağlantı şemaları**: satır içi bağlantının hedefinin şeması büyük/küçük harf duyarsız `http`, `https` ya da `mailto` değilse
+  bağlantı kurulmaz, yalnız metni gösterilir. Çizim `rel="noopener noreferrer"` ile yapılır; içerik HTML olarak basılmaz (T13).
+- **Mention belirteçleri** (`<@kimlik>`, `<@everyone>`) yalnız **kaçışsız kaynak metinde** ve yalnız **kanonik biçimde** tanınır:
+  `<@` + küçük harfli kanonik kullanıcı kimliği (`8-4-4-4-12`) + `>` ya da tam `<@everyone>`. Ters bölüyle kaçışlanmış (`\<@…>`),
+  büyük harf içeren ya da başka biçimdeki dizi belirteç değildir, düz metindir. Kod dışındaki metin düğümlerinde tanınır
+  (CommonMark için bunlar ne otomatik bağlantı ne HTML'dir, metindir); bağlantı metninin içinde de tanınır, kodda tanınmaz.
+- **Belirtecin çizimi** tipli listeye bağlıdır: `<@everyone>` yalnız `mentions.everyone` `true` ise mention olarak ("@kanal", dil
+  kataloğundan), `<@kimlik>` yalnız o kimlik `mentions.userIds`'te ise mention olarak (kullanıcının adıyla) çizilir; değilse
+  ikisi de kaynak metni olarak, düz metin çizilir. Böylece yetkisi olmayan bir üye herkese seslenme görünümünü taklit edemez.
 - Biçim v1 ile donar; yeni bir yapı ancak eklemeli olarak ve bu bölümde gelir.
 
 ### Takımlar ve kanallar (T5, T6, K4)
@@ -1268,7 +1311,10 @@ ekleme, tepki kaldırma. Kuyruk kalıcıdır: çevrimdışı yapılan işlem kay
 4. Gönderimi **kalıcı hataya** düşen mesaja bağlı işlemler onunla birlikte düşer (ayrıca gönderilmez, ayrı hata gösterilmez).
 5. **Geçici ve kalıcı hatalar** M2'nin tablosuyla ayrılır: `RATE_LIMITED` (en erken `retryAfterMs` sonra), `UNAVAILABLE`,
    `INTERNAL`, zaman aşımı, bağlantı kopması geçicidir ve aynı işlem yeniden gönderilir (düzenleme, tepki ve silme idempotenttir;
-   gönderim aynı `clientMsgId` ile). Kalıcı hatada işlem kuyruktan çıkar, kullanıcıya bildirilir, bekleyen katmanı kalkar.
+   gönderim aynı `clientMsgId` ile). Tanınmayan bir `ErrorCode` kalıcıdır ("Duyuru ve sürüm uyumu (T8)"). Kalıcı hatada işlem bir
+   daha gönderilmez ve kullanıcıya bildirilir: düzenleme, silme ve tepki işlemi kuyruktan çıkar ve bekleyen katmanı kalkar;
+   gönderimin kaydı M2'deki gibi silinmez, "gönderilemedi" olarak kalır ("Outbox kuralları") ve ona bağlı işlemler kural 4'le
+   düşer.
 6. **M3 işlemleri** `featureLevel < 3` olan bağlantıda gönderilmez ve bekler ("Duyuru ve sürüm uyumu"). M3 işlemi olan bir
    gönderim (yanıt, mention) bu yüzden beklerken, kural 1 gereği aynı konuşmadaki sonraki gönderimler de bekler.
 7. **Bekleyen katman.** Kuyruktaki ya da ack'i alınmış ama durumu henüz gelmemiş bir düzenleme ve tepki, mesajın saklanan durumu
@@ -1278,6 +1324,15 @@ ekleme, tepki kaldırma. Kuyruk kalıcıdır: çevrimdışı yapılan işlem kay
    ve kaldırma çifti birbirini götürebilir. Bu birleştirmeler sonucu değiştirmez ve isteğe bağlıdır.
 9. Kuyruk kaydı, ack'in sonucu yerel depoya aynı atomik yazımda uygulandıktan sonra silinir (M2 kuralı; düzenleme ve tepkide sonuç,
    katmanın ack `rev`'idir).
+
+**Depolama sürümü v2** (T14; `docs/client-core.md`'nin depolama sözleşmesi). M3 istemcisi M2'nin yerel deposunu ilk açışta v2'ye
+yükseltir. M2 istemcisinin sakladığı mesajlar M3 alanlarını taşımaz ama su işaretleri onları eksiksiz sayar; yükseltme bu yüzden
+şunları **siler**: saklanan mesaj durumları, mesaj başına `rev` kayıtları ("gördüğü en yüksek `rev`", elde olmayan mesajlarınki
+dahil), thread tabanları, "beni anıyor" işaretleri ve "benim tepkim" bilgileri. Her konuşmanın `H`, `W` ve `Wr`'sini ilk yükleme
+gibi sıfırlar (konuşma "İstemcinin imleçleri"ndeki ilk yüklemeyle yeniden dolar; delik kayıtları da silinir). **Kalanlar**: işlem
+kuyruğu (outbox kayıtları dahil), anahtar-değer kayıtları ve konuşma listesi (`/sync`'in son satırları; ilk uzlaşma onları
+yeniler). Yükseltme tek bir atomik depo işlemidir: yarıda kalırsa bir sonraki açılışta baştan yapılır. Mesaj durumuna alan ekleyen
+her sonraki depolama sürümü aynı kuralı izler.
 
 ### Arama (M3, T10)
 
@@ -1327,12 +1382,19 @@ Yanıt:
 ### Kayıp denetimi özeti (T12)
 
 `GET /api/v1/conversations/{id}/audit?fromSeq=A&toSeq=B` (`1 ≤ A ≤ B`, `B − A + 1 ≤ 1.000`). Yanıt `{"fromSeq": "A", "toSeq":
-"B'", "count": n, "digest": "<64 küçük onaltılık>"}`; `B' = min(B, lastSeq)`, `B' < A` ise `count` 0 ve `digest` boş girdinin
-özetidir. Özet: çağıranın görünürlüğündeki, `A ≤ seq ≤ B'` olan her mesaj için `seq` artan sırayla `"<seq>:<kanonik id>:<rev>\n"`
-satırları (`seq` ve `rev` ondalık, hiç değişmemiş mesajda `rev` 0), UTF-8, SHA-256. `count` bu satırların sayısıdır. Üyelik,
-görünürlük ve okuma tek ifadededir. Sıra: üye değil → `404`; biçim ve aralık → `400`; bütçe → `429`. İstemci aynı özeti yerel
-deposunun `(H, W]` içindeki bir aralığı için hesaplar; fark ve sonuç istemci hata raporuyla bildirilir (`docs/m3-plan.md` T12;
-raporun biçimi işletim sözleşmesindedir).
+"B'", "lastRev": "R", "count": n, "digest": "<64 küçük onaltılık>"}`; `B' = min(B, lastSeq)`, `B' < A` ise `count` 0 ve `digest`
+boş girdinin özetidir; `R` konuşmanın `lastRev`'idir (hiç değişiklik yoksa `"0"`; M2'nin `/sync` `lastRev`'i gibi görünürlükten
+bağımsız). Özet: çağıranın görünürlüğündeki, `A ≤ seq ≤ B'` olan her mesaj için `seq` artan sırayla
+`"<seq>:<kanonik id>:<rev>\n"` satırları (`seq` ve `rev` ondalık, hiç değişmemiş mesajda `rev` 0), UTF-8, SHA-256. `count` bu
+satırların sayısıdır. Üyelik, görünürlük, `lastSeq`, `lastRev` ve okuma tek ifadededir (aynı anlık görüntü). Sıra: üye değil →
+`404`; biçim ve aralık → `400`; bütçe → `429`.
+
+İstemci (kayıp kararı yalnız yetiştiğinde verilir): aynı özeti yerel deposunun `(H, W]` içindeki `[A, B']` aralığı için
+hesaplar ve yalnız şu üçü birlikte doğruyken karşılaştırır: `W ≥ B'`, `[A, B']` içinde açık `seq` deliği yok ve `Wr ≥ R`. Değilse
+önce olağan doldurmayı yapar (`afterSeq` ve `sinceRev` sayfaları, "İstemcinin imleçleri" kural 4) ve aynı aralığı **bir kez**
+yeniden ister; yalnız bu ikinci denetimde de süren farkı bildirir. Fark ve sonuç istemci hata raporuyla bildirilir
+(`docs/m3-plan.md` T12; raporun biçimi işletim sözleşmesindedir). Akışlar yalnız yanıtın biçimini denetler; özetin değerini
+yakınsama özellik testi kanıtlar ("M3 ekleri").
 
 ### Mesh (M3)
 
