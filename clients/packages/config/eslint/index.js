@@ -86,6 +86,35 @@ export const forbiddenSharedReactImports = [
 ];
 
 /**
+ * Text operations that ignore the user's language (P16 (c)). Turkish has a dotted and a dotless
+ * i, so `'i'.toUpperCase()` is `I`, not `İ`, and the default `sort` orders by code unit (`Ç` after
+ * `Z`). Casing and ordering of what users read go through `@yanki/i18n` (`toUpper`, `toLower`,
+ * `nameCollator`, `sortByText`). A comparison of protocol tokens that really is ASCII-only says so
+ * in an `eslint-disable-next-line` comment with its reason.
+ */
+export const localeBlindText = [
+  {
+    selector: 'CallExpression[callee.property.name=/^to(Upper|Lower)Case$/][arguments.length=0]',
+    message: "Casing depends on the language: use toUpper/toLower from '@yanki/i18n'.",
+  },
+  {
+    selector:
+      'CallExpression[callee.property.name=/^toLocale(Upper|Lower)Case$/][arguments.length=0]',
+    message:
+      "Without a locale this uses the browser's language: use toUpper/toLower from '@yanki/i18n'.",
+  },
+  {
+    selector: "CallExpression[callee.property.name='localeCompare']",
+    message: "Compare text with nameCollator(locale) or sortByText from '@yanki/i18n'.",
+  },
+  {
+    selector: 'CallExpression[callee.property.name=/^(sort|toSorted)$/][arguments.length=0]',
+    message:
+      "A sort without a comparator orders by code unit: pass a comparator, or use sortByText from '@yanki/i18n' for text.",
+  },
+];
+
+/**
  * React rules: the hooks rules and the React Compiler's diagnostics (`eslint-plugin-react-hooks`
  * 7 ships them in `recommended`). All are errors: a component the compiler skips is a silent
  * performance regression.
@@ -206,6 +235,7 @@ export function yankiConfig({
                   languageOptions: { globals: globals.browser },
                   rules: {
                     'no-restricted-imports': ['error', { patterns: forbiddenReactImports }],
+                    'no-restricted-syntax': ['error', ...localeBlindText],
                   },
                 },
               ]
