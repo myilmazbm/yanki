@@ -53,13 +53,16 @@ public sealed partial class HostExitMonitor(
         }
     }
 
-    /// <summary>The name of a background service whose execute task faulted; null when none did.</summary>
+    /// <summary>
+    /// The name of a background service whose execute task ended other than successfully (faulted, or cancelled before
+    /// any stop: this runs as the stop begins, before the host cancels its services); null when none did.
+    /// </summary>
     internal string? FindFailedService()
     {
         foreach (IHostedService hosted in services.GetServices<IHostedService>())
         {
             BackgroundService? background = hosted as BackgroundService ?? Inner(hosted);
-            if (background?.ExecuteTask is { IsFaulted: true })
+            if (background?.ExecuteTask is { IsCompleted: true, IsCompletedSuccessfully: false })
             {
                 return background.GetType().Name;
             }

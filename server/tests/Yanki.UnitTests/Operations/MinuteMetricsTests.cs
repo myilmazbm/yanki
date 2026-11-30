@@ -74,17 +74,21 @@ public sealed class MinuteMetricsTests
     [Fact]
     public async Task A_failed_background_service_turns_into_a_non_zero_exit_code()
     {
-        Assert.Equal(ExitCode.Success, await ExitCodeAfterStopAsync(fail: false));
-        Assert.Equal(ExitCode.ServiceFailed, await ExitCodeAfterStopAsync(fail: true));
+        Assert.Equal(ExitCode.Success, await ExitCodeAfterStopAsync(fault: null));
+        Assert.Equal(ExitCode.ServiceFailed, await ExitCodeAfterStopAsync(new InvalidOperationException("broken on purpose")));
+
+        // A cancellation nobody asked for ends the task Canceled, not Faulted; the gate stops the host for it all the same.
+        Assert.Equal(ExitCode.ServiceFailed, await ExitCodeAfterStopAsync(new OperationCanceledException("cancelled on purpose")));
     }
 
-    private static async Task<int> ExitCodeAfterStopAsync(bool fail)
+    private static async Task<int> ExitCodeAfterStopAsync(Exception? fault)
     {
+        bool fail = fault is not null;
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IHostApplicationLifetime, TestLifetime>();
         services.AddSingleton<INodeInfo>(new TestNode());
-        services.AddSingleton(new Failing(fail));
+        services.AddSingleton(new Failing(fault));
         services.AddHostedServiceForRole<Failing>(NodeRole.Api);
         services.AddSingleton<HostExitMonitor>();
         services.AddSingleton<IHostedService>(static sp => sp.GetRequiredService<HostExitMonitor>());
@@ -112,14 +116,14 @@ public sealed class MinuteMetricsTests
         return provider.GetRequiredService<HostExitMonitor>().ExitCode;
     }
 
-    private sealed class Failing(bool fail) : BackgroundService
+    private sealed class Failing(Exception? fault) : BackgroundService
     {
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             await Task.Yield();
-            if (fail)
+            if (fault is not null)
             {
-                throw new InvalidOperationException("broken on purpose");
+                throw fault;
             }
 
             await Task.Delay(Timeout.Infinite, stoppingToken);
