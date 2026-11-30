@@ -1,10 +1,12 @@
 import { notImplemented, notImplementedAsync } from '../notImplemented.js';
 import type {
+  ActivityQuery,
   KvStore,
   MessageQuery,
   OutboxEntry,
   Storage,
   StoredConversation,
+  StoredActivity,
   StoredMessage,
   StoredMessageLocal,
   StoredOperation,
@@ -74,7 +76,10 @@ export class MemoryStorage implements Storage {
         batch.putMessageLocals !== undefined ||
         batch.deleteMessageLocals !== undefined ||
         batch.putOperations !== undefined ||
-        batch.deleteOperations !== undefined
+        batch.deleteOperations !== undefined ||
+        batch.deleteMessageSpans !== undefined ||
+        batch.putActivity !== undefined ||
+        batch.deleteActivity !== undefined
       ) {
         notImplemented('MemoryStorage.write (v2 records)', V2_OWNER);
       }
@@ -169,6 +174,10 @@ export class MemoryStorage implements Storage {
 
   listOperations(): Promise<StoredOperation[]> {
     return notImplementedAsync('MemoryStorage.listOperations', V2_OWNER);
+  }
+
+  listActivity(_query: ActivityQuery): Promise<StoredActivity[]> {
+    return notImplementedAsync('MemoryStorage.listActivity', V2_OWNER);
   }
 
   /** Throws when applying `batch` would break the `(conversationId, seq)` uniqueness. */

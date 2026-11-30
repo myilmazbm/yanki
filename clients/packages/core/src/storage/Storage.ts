@@ -1,8 +1,9 @@
 /**
  * Local persistence contract, version 2 (docs/client-core.md "Depolama sözleşmesi v1";
  * docs/protocol.md "Depolama sürümü v2", docs/m3-plan.md T14). Version 2 adds optional fields
- * (absent means the protocol's default), the message-local records, thread reads and the
- * operation queue; an adapter that opens a version-1 store upgrades it by the rule of
+ * (absent means the protocol's default), the message-local records, thread reads, the
+ * operation queue, detached ranges (jump to a `seq`) and the Activity log (docs/m3-plan.md
+ * P19 f, h); an adapter that opens a version-1 store upgrades it by the rule of
  * {@link STORAGE_SCHEMA_VERSION}.
  *
  * The sync engine is the only writer. Every state change it makes reaches the store as ONE
@@ -95,6 +96,36 @@ export interface ValueSpan {
 }
 
 /**
+ * The most detached ranges kept per conversation (docs/m3-plan.md P19 f). When a new range would
+ * exceed it, the engine evicts the least recently used one in the same batch
+ * ({@link WriteBatch.deleteMessageSpans} and the conversation row without it).
+ */
+export const MAX_DETACHED_RANGES = 8;
+
+/**
+ * A detached range (docs/m3-plan.md P19 f; `ChatClient.loadAround`): an authoritative `seq` range
+ * read around a jump target (a search result, a reply to an old root, an Activity item) that does
+ * not touch the live window. Every visible message with `from ≤ seq ≤ to` is held, exactly as for
+ * the live window. It lies below the history frontier `H` (`to < H`; a target above `H` belongs to
+ * the live window and records no range) and is not part of the contiguous watermark: it moves
+ * neither `H`, `W`, `Wr` nor `seqApplied`, neither the read cursor nor the unread count.
+ *
+ * Its edges grow by pages in both directions (`ChatClient.loadAround` with the edge, newer and
+ * older). Two ranges that touch or overlap (`a.to + 1 ≥ b.from`) are merged into one in the same
+ * write. A range that reaches the live window (`to ≥ H`, by its own growth or because `loadOlder`
+ * lowered `H`) is merged into it in that write: `H` becomes `min(H, from − 1)` and the range is
+ * removed (every visible `seq` between is held, so `H < seq ≤ W` stays gapless).
+ */
+export interface DetachedRange {
+  /** Lowest `seq` of the authoritative range. */
+  from: bigint;
+  /** Highest `seq`; `from ≤ to`. */
+  to: bigint;
+  /** Local time the range was last read or extended; the least recent one is evicted first. */
+  usedAt: number;
+}
+
+/**
  * A conversation as this device knows it: the server's view (from `GET /api/v1/sync`, merged
  * with the live hints) and the client's own cursors (docs/protocol.md "İstemcinin imleçleri:
  * bitişik su işareti").
@@ -182,6 +213,14 @@ export interface StoredConversation {
    * with `everyone: true` and not sent by this user. `E = max(lastEveryoneSeq, everyoneSeq)`.
    */
   everyoneSeq?: bigint;
+
+  // ---- v2: jump to a `seq` (docs/m3-plan.md P19 f).
+  /**
+   * The detached ranges, sorted by `from`, disjoint and non-touching, at most
+   * {@link MAX_DETACHED_RANGES}; absent = none. Written only by the engine in the batch that stores
+   * or evicts their messages. The v2 upgrade drops them with the messages.
+   */
+  detachedRanges?: DetachedRange[];
 }
 
 /** A message in its current state (the stored form of `yanki.v1.ChatMessage`). */
@@ -324,18 +363,83 @@ export interface StoredOperation {
 }
 
 /**
+ * Kinds of an Activity item (docs/m3-plan.md P19 h): a message that mentions the user by name,
+ * one that mentions everyone in a conversation whose notification level allows it (K6), or a
+ * reply in a thread whose root is the user's or that holds a reply of the user's.
+ */
+export type ActivityKind = 'mention' | 'everyone' | 'threadReply';
+
+/** The most Activity items kept on the device (P19 h); older items are dropped by the write. */
+export const ACTIVITY_LOG_LIMIT = 500;
+
+/**
+ * One item of the Activity log (docs/m3-plan.md P19 h): a client-side, bounded log with no server
+ * endpoint, deleted with the local data. The engine's single write path adds an item in the batch
+ * that stores a message on this device for the FIRST time (no message with its id was held
+ * before; a later state of a held message never adds one), when at that moment the message's `seq`
+ * is above the conversation's read cursor, its sender is not the user, and one of the kinds
+ * applies, checked in this order (one item per message, the first kind that applies):
+ * 1. `mention`: `mentions.userIds` lists the user;
+ * 2. `everyone`: `mentions.everyone` and the conversation's `notifyLevel` is `all` or `mentions`
+ *    (absent = `all`; `none` adds nothing; `muted` does not matter);
+ * 3. `threadReply`: the message is a reply (`parentId`) and the root held here is the user's, or a
+ *    reply of the user's to the same root is held here.
+ * The item keeps no message state: a view reads the message's current state (edited, deleted)
+ * when it shows the item.
+ */
+export interface StoredActivity {
+  /** The message id; one item per message. */
+  messageId: string;
+  conversationId: string;
+  seq: bigint;
+  kind: ActivityKind;
+  /** The thread root of a `threadReply` (and of a mention inside a thread). */
+  parentId?: string;
+  senderId: string;
+  /** The message's server creation time. */
+  createdAt: number;
+  /**
+   * Log order: unique and increasing in the order items were added (the engine draws it like
+   * {@link OutboxEntry.order}). Newest first = highest `order` first.
+   */
+  order: number;
+}
+
+/** A page of the Activity log, newest first: the `limit` items with `order < beforeOrder`. */
+export interface ActivityQuery {
+  /** Absent: from the newest item. */
+  beforeOrder?: number;
+  /** A positive integer. */
+  limit: number;
+}
+
+/** Removes the stored messages of one conversation with `from ≤ seq ≤ to`. */
+export interface MessageSpan {
+  conversationId: string;
+  from: bigint;
+  to: bigint;
+}
+
+/**
  * One atomic write. Operations are applied in this order: `deleteConversations`,
- * `putConversations`, `putMessages`, `deleteMessageLocals`, `putMessageLocals`, `deleteOutbox`,
- * `putOutbox`, `deleteOperations`, `putOperations`. A batch that would violate a constraint (two
+ * `deleteMessageSpans`, `putConversations`, `putMessages`, `deleteMessageLocals`,
+ * `putMessageLocals`, `deleteOutbox`, `putOutbox`, `deleteOperations`, `putOperations`,
+ * `deleteActivity`, `putActivity`, then the Activity bound (only the {@link ACTIVITY_LOG_LIMIT}
+ * items with the highest `order` stay). A batch that would violate a constraint (two
  * messages with the same `(conversationId, seq)` but different ids) is rejected as a whole and
  * changes nothing.
  */
 export interface WriteBatch {
   /**
-   * Removes the conversations, every message of theirs and every {@link StoredMessageLocal} of
-   * theirs. Outbox entries and operations stay. Unknown ids are ignored.
+   * Removes the conversations, every message of theirs, every {@link StoredMessageLocal} of
+   * theirs and their Activity items. Outbox entries and operations stay. Unknown ids are ignored.
    */
   deleteConversations?: readonly string[];
+  /**
+   * v2. Removes the messages in these spans (an evicted detached range, P19 f); their
+   * {@link StoredMessageLocal} records and Activity items stay. Spans that hold nothing are ignored.
+   */
+  deleteMessageSpans?: readonly MessageSpan[];
   /** Inserts or replaces by `id`. */
   putConversations?: readonly StoredConversation[];
   /** Inserts or replaces by `id`. */
@@ -352,6 +456,10 @@ export interface WriteBatch {
   deleteOperations?: readonly string[];
   /** v2. Inserts or replaces by `opId`. */
   putOperations?: readonly StoredOperation[];
+  /** v2. Removes Activity items by message id. Unknown ids are ignored. */
+  deleteActivity?: readonly string[];
+  /** v2. Inserts or replaces Activity items by message id (P19 h). */
+  putActivity?: readonly StoredActivity[];
 }
 
 /**
@@ -410,8 +518,8 @@ export interface Storage {
   open(): Promise<void>;
   close(): Promise<void>;
   /**
-   * Drop every conversation, message, message-local record, outbox entry and operation,
-   * atomically (another user signed in). The {@link KvStore} area is left alone: the signed-in
+   * Drop every conversation, message, message-local record, outbox entry, operation and Activity
+   * item, atomically (another user signed in). The {@link KvStore} area is left alone: the signed-in
    * session and the device id live there.
    */
   clear(): Promise<void>;
@@ -443,4 +551,6 @@ export interface Storage {
   getMessageLocals(ids: readonly string[]): Promise<(StoredMessageLocal | undefined)[]>;
   /** v2. Every operation, `order` ascending. */
   listOperations(): Promise<StoredOperation[]>;
+  /** v2. A page of the Activity log, `order` descending (newest first, P19 h). */
+  listActivity(query: ActivityQuery): Promise<StoredActivity[]>;
 }

@@ -23,7 +23,8 @@ import type {
  * The team and channel calls of the HTTP API (docs/protocol.md "HTTP API (M3)", "Takımlar ve
  * kanallar"). No retry and no state, like {@link ChatApi}: a call that returns a sync row does not
  * apply it; `ChatClient` wraps the ones whose result the engine must apply. Every call needs
- * feature level 3 (the caller checks the latest `Welcome`).
+ * feature level 3: `ChatClient.teamsApi` rejects with `YankiFeatureLevelError` while
+ * `ChatState.featureLevel` is below 3 (the core's one gate, docs/m3-plan.md P19 g).
  *
  * Errors: {@link YankiApiError} with the protocol's status and `code` (`404` for a team or channel
  * the caller may not see, `403` for a role that is not enough, `422` for a length or count limit,

@@ -10,15 +10,18 @@ import type {
   NotifyLevel,
   OutboxEntry,
   ReactionGroup,
+  StoredActivity,
   StoredConversation,
   StoredMessage,
   ThreadSummary,
+  ValueSpan,
 } from '../storage/Storage.js';
 import type { PresenceChange, SyncChange, SyncEngine } from '../sync/engine.js';
 import type { TimerHandle, TimerHost } from '../time.js';
 import type { WsClient, WsClientState } from '../ws/types.js';
 import type { MessageLimits } from '../outbox/validate.js';
 import { DEFAULT_MESSAGE_LIMITS, messageLimitsFrom } from '../outbox/validate.js';
+import { CLIENT_FEATURE_LEVEL, effectiveFeatureLevel } from '../sync/featureLevel.js';
 
 /** A conversation as the UI shows it. */
 export interface ConversationView {
@@ -73,6 +76,12 @@ export interface ConversationView {
    * `false` below feature level 3.
    */
   everyoneMention: boolean;
+  /**
+   * The detached ranges held for this conversation (`StoredConversation.detachedRanges`, P19 f),
+   * sorted by `from`, as plain spans; empty when none. They are below the live window, which the
+   * history frontier and `lastSeq` bound. `m3-client-engine` fills it; empty until then.
+   */
+  detachedRanges: readonly ValueSpan[];
 }
 
 /**
@@ -115,6 +124,34 @@ export interface MessageView {
 }
 
 /**
+ * One item of a timeline read (`ChatClient.timelineViews`, docs/m3-plan.md P19 f), `seq`
+ * ascending: a message, or a gap between two held ranges (the live window and the detached
+ * ranges) whose messages this device does not hold. Scrolling into a gap fills it from both
+ * sides: `ChatClient.loadAround(conversationId, gap.from − 1, 'newer')` from below,
+ * `loadAround(conversationId, gap.to + 1, 'older')` (or `loadOlder` when the upper side is the
+ * live window) from above; ranges that come to touch are merged by the engine and the gap is
+ * gone at the next read. A gap is never reported below `visibleFromSeq` or inside a held range.
+ */
+export type TimelineItem =
+  | { kind: 'message'; view: MessageView }
+  | {
+      kind: 'gap';
+      /** Lowest `seq` not held (the seq after the range below). */
+      from: bigint;
+      /** Highest `seq` not held (the seq before the range above). */
+      to: bigint;
+    };
+
+/**
+ * An item of the Activity view (docs/m3-plan.md P19 h): the stored item and its message's current
+ * view when the message is still held (absent once evicted or when its conversation is gone).
+ */
+export interface ActivityView {
+  item: StoredActivity;
+  message?: MessageView;
+}
+
+/**
  * A team with the channels the caller is a member of (the sidebar's team tree): General first,
  * then by folded title (`foldName`), ties by id. Channels the caller is not in are read with
  * `TeamsApi.channels` when the channel browser opens (P5).
@@ -136,10 +173,13 @@ export interface ChatState {
   /** `userId → online`, for the subscribed users. */
   presence: ReadonlyMap<string, boolean>;
   /**
-   * `featureLevel` of the latest `Welcome` (0 before the first and from an M2 node). M3 views and
-   * actions are open only at `FEATURE_LEVEL_M3` or above (T8). Open for the lead (seams review C8):
-   * whether this becomes the effective level `min(Welcome, CLIENT_FEATURE_LEVEL)`, which one gate
-   * the web packages share, and whether the user directory waits for the level raise.
+   * The effective feature level (docs/m3-plan.md P19 g): `min(latest Welcome.featureLevel, the
+   * level this client supports)`; 0 before the first `Welcome` and from an M2 node. M3 views and
+   * actions are open only at `FEATURE_LEVEL_M3` or above (T8). The core holds the one gate: the
+   * modules of the M3 HTTP routes on `ChatClient` (teams and channels, the user directory, search,
+   * the thread page, the reaction detail, the loss audit) reject with `YankiFeatureLevelError`
+   * while this is below 3, without sending. Web packages read this field to show a view closed or
+   * empty; they do not gate calls themselves.
    */
   featureLevel: number;
   /**
@@ -150,6 +190,11 @@ export interface ChatState {
   limits: Readonly<MessageLimits>;
   /** The caller's teams (`GET /api/v1/teams`); empty below feature level 3. */
   teams: readonly TeamView[];
+  /**
+   * Grows whenever the Activity log changes (P19 h); `ChatClient.activityViews` is pull-only:
+   * re-read it when this grows. `m3-client-engine` raises it from its write path; 0 until then.
+   */
+  activityVersion: number;
 }
 
 /**
@@ -173,6 +218,8 @@ export interface ChatStoreOptions {
   timers: TimerHost;
   /** A typing indicator disappears this long after the last one (docs/protocol.md). Default 5 s. */
   typingTtlMs?: number;
+  /** The level this client supports, for {@link ChatState.featureLevel}. Default `CLIENT_FEATURE_LEVEL`. */
+  supportedFeatureLevel?: number;
 }
 
 const TYPING_TTL_MS = 5_000;
@@ -188,6 +235,7 @@ function compareViews(a: ConversationView, b: ConversationView): number {
 export function createChatStore(options: ChatStoreOptions): ChatStore {
   const { engine, outbox, ws, timers } = options;
   const typingTtlMs = options.typingTtlMs ?? TYPING_TTL_MS;
+  const supportedFeatureLevel = options.supportedFeatureLevel ?? CLIENT_FEATURE_LEVEL;
   const listeners = new Set<() => void>();
   const versions = new Map<string, number>();
   const views = new Map<string, ConversationView>();
@@ -204,6 +252,7 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
     featureLevel: 0,
     limits: DEFAULT_MESSAGE_LIMITS,
     teams: [],
+    activityVersion: 0,
   };
 
   function viewOf(c: StoredConversation): ConversationView {
@@ -219,6 +268,8 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
       // No message carries a mention below feature level 3; m3-client-engine derives both (T4).
       mentionCount: 0,
       everyoneMention: false,
+      // m3-client-engine maps the stored detached ranges (P19 f).
+      detachedRanges: [],
     };
     if (c.type !== undefined) view.type = c.type;
     if (c.role !== undefined) view.role = c.role;
@@ -342,8 +393,9 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
       const same = (Object.keys(limits) as (keyof MessageLimits)[]).every(
         (key) => limits[key] === state.limits[key],
       );
-      if (welcome.featureLevel !== state.featureLevel || !same)
-        publish({ featureLevel: welcome.featureLevel, limits: same ? state.limits : limits });
+      const featureLevel = effectiveFeatureLevel(welcome.featureLevel, supportedFeatureLevel);
+      if (featureLevel !== state.featureLevel || !same)
+        publish({ featureLevel, limits: same ? state.limits : limits });
     }),
   ];
   onOutbox();

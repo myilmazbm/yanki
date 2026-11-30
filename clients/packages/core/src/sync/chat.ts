@@ -38,14 +38,16 @@ import { Outbox } from '../outbox/outbox.js';
 import type { SendLimits } from '../outbox/validate.js';
 import { DEFAULT_SEND_LIMITS, messageLimitsFrom } from '../outbox/validate.js';
 import type {
+  ActivityQuery,
   ChannelVisibility,
   MessageMentions,
   MessageQuery,
   Storage,
   StoredMessage,
+  ValueSpan,
 } from '../storage/Storage.js';
 import { createChatStore } from '../store/store.js';
-import type { ChatStore, MessageView } from '../store/store.js';
+import type { ActivityView, ChatStore, MessageView, TimelineItem } from '../store/store.js';
 import { systemTimerHost } from '../time.js';
 import type { TimerHost } from '../time.js';
 import { createUuidV7 } from '../uuid.js';
@@ -53,6 +55,7 @@ import { createWsClient } from '../ws/client.js';
 import type { ClientDescriptor, WsClient, WsClientOptions } from '../ws/types.js';
 import type { WebSocketFactory } from '../ws/WebSocketLike.js';
 import { SyncEngine } from './engine.js';
+import { CLIENT_FEATURE_LEVEL, gateFeatureLevel } from './featureLevel.js';
 import type { LossAuditOptions, LossAuditResult } from './lossAudit.js';
 import { OneShotTimer } from './timer.js';
 import type { SyncTuning } from './engine.js';
@@ -97,6 +100,13 @@ export interface ChatClientOptions {
    * the reason is `expired`.
    */
   checkSession?: () => Promise<SessionCheck>;
+  /**
+   * M3 (docs/m3-plan.md P19 g): the feature level this client supports, the upper bound of the
+   * effective level `ChatState.featureLevel`. Default `CLIENT_FEATURE_LEVEL`. The product never
+   * sets it; tests of other packages set 3 to open the M3 routes against a server that announces 3
+   * before `m3-client-engine` raises the constant.
+   */
+  supportedFeatureLevel?: number;
 }
 
 /** Events of a {@link ChatClient} (M3). */
@@ -123,6 +133,25 @@ export interface ThreadLoad {
   hasMore: boolean;
   /** `false`: the root is below the caller's visibility; show a placeholder in its place. */
   rootVisible: boolean;
+}
+
+/**
+ * Which page {@link ChatClient.loadAround} reads (P19 f): `around` the target (default), or the
+ * page `older` than / `newer` than it, to grow a detached range from its edge.
+ */
+export type AroundDirection = 'around' | 'older' | 'newer';
+
+/** What a {@link ChatClient.loadAround} left in the store. */
+export interface AroundLoad {
+  /**
+   * The detached range that now holds the target, after merging; absent when the target belongs
+   * to the live window (above the history frontier, or merged into it by this read).
+   */
+  range?: ValueSpan;
+  /** Visible messages exist below the range (not below `visibleFromSeq`). */
+  hasOlder: boolean;
+  /** Visible messages exist between the range and the next held range or the live window. */
+  hasNewer: boolean;
 }
 
 /**
@@ -235,6 +264,52 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
    */
   loadThread(conversationId: string, rootId: string, query?: ThreadQuery): Promise<ThreadLoad>;
 
+  /**
+   * M3 (docs/m3-plan.md P19 f): jump to a `seq` (a search result, a reply to an old root, an
+   * Activity item). Reads the history page around `seq` (`around`: `beforeSeq = seq + 1` and
+   * `afterSeq = seq`, half of `limit` each, default 50 in all; `older`: `beforeSeq = seq`;
+   * `newer`: `afterSeq = seq`) and stores it through the single write path by the rev rule.
+   *
+   * - A target at or below the history frontier `H` is stored as a detached range
+   *   (`StoredConversation.detachedRanges`, `DetachedRange`): its authoritative range is the
+   *   union of the pages' ranges. A target above `H` belongs to the live window: the page fills
+   *   that window's holes and no range is recorded.
+   * - A detached range is not part of the contiguous watermark: `H`, `W`, `Wr` and `seqApplied`
+   *   do not move, the read cursor and the unread count do not change, and no `MarkRead` is sent.
+   * - Ranges that touch or overlap merge into one; a range that reaches the live window merges
+   *   into it (`H` drops to its lower end).
+   * - At most `MAX_DETACHED_RANGES` per conversation: storing one more evicts the least recently
+   *   used (`usedAt`) in the same write, messages included; the range just read is never evicted.
+   * - Views: {@link ChatClient.timelineViews} gives the held ranges with a gap item between them;
+   *   a gap is filled from both sides (`newer` from the range below, `older` or `loadOlder` from
+   *   above).
+   *
+   * Storage: `m3-client-model`; engine: `m3-client-engine`; use: `m3-web-chat`.
+   */
+  loadAround(
+    conversationId: string,
+    seq: bigint,
+    direction?: AroundDirection,
+    limit?: number,
+  ): Promise<AroundLoad>;
+  /**
+   * M3 (P19 f): the timeline of a conversation over every held range (the live window and the
+   * detached ranges): the {@link MessageQuery} window rules over the held messages (with `roots`,
+   * the main timeline), `seq` ascending, with a gap item ({@link TimelineItem}) wherever two held
+   * ranges inside the window do not touch. Pull-only like `messageViews`: re-read when
+   * `ConversationView.messagesVersion` grows.
+   */
+  timelineViews(conversationId: string, query: MessageQuery): Promise<TimelineItem[]>;
+
+  /**
+   * M3 (docs/m3-plan.md P19 h): a page of the Activity view, newest first (`StoredActivity`: at
+   * most `ACTIVITY_LOG_LIMIT` items on the device, added by the engine's single write path by the
+   * rule written there; no server endpoint; deleted with the local data). Re-read when
+   * `ChatState.activityVersion` grows. Storage: `m3-client-model`; engine: `m3-client-engine`;
+   * screen: `m3-web-features`.
+   */
+  activityViews(query: ActivityQuery): Promise<ActivityView[]>;
+
   /** M3: read `GET /api/v1/teams` now (also done with every `/sync`, "İpuçları (M3)"). */
   refreshTeams(): Promise<void>;
   /** M3: `requestId` makes a retry return the same team; generated when absent. */
@@ -286,12 +361,19 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   const newId = createUuidV7({ now: () => timers.now(), random });
   const lower = (id: string): string => id.toLowerCase();
 
-  const api = createChatApi({
-    baseUrl: options.baseUrl,
-    fetch: options.fetch,
-    getToken: options.getToken,
-    ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
-  });
+  // The M3 members of the chat API (thread page, reaction detail, loss audit) behind the one gate
+  // (P19 g; `effectiveLevel` below): the engine and the app see the same gated object.
+  const api = gateFeatureLevel(
+    createChatApi({
+      baseUrl: options.baseUrl,
+      fetch: options.fetch,
+      getToken: options.getToken,
+      ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+    }),
+    'ChatApi',
+    () => effectiveLevel(),
+    ['thread', 'reactionUsers', 'auditDigest'],
+  );
   // `engine` is created before the WebSocket client reads its resume cursors (on socket open).
   const engine = new SyncEngine({
     storage: options.storage,
@@ -326,7 +408,16 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     newId,
     limits: () => limits,
   });
-  const store = createChatStore({ engine, outbox, ws, timers });
+  const store = createChatStore({
+    engine,
+    outbox,
+    ws,
+    timers,
+    supportedFeatureLevel: options.supportedFeatureLevel ?? CLIENT_FEATURE_LEVEL,
+  });
+  // The one gate (docs/m3-plan.md P19 g): the modules of the M3 HTTP routes refuse locally while
+  // the effective level is below 3. The M2 members of `api` are passed through unchanged.
+  const effectiveLevel = (): number => store.getState().featureLevel;
   const apiOptions: ApiOptions = {
     baseUrl: options.baseUrl,
     fetch: options.fetch,
@@ -426,9 +517,9 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     engine,
     outbox,
     store,
-    teamsApi: createTeamsApi(apiOptions),
-    directoryApi: createDirectoryApi(apiOptions),
-    searchApi: createSearchApi(apiOptions),
+    teamsApi: gateFeatureLevel(createTeamsApi(apiOptions), 'TeamsApi', effectiveLevel),
+    directoryApi: gateFeatureLevel(createDirectoryApi(apiOptions), 'DirectoryApi', effectiveLevel),
+    searchApi: gateFeatureLevel(createSearchApi(apiOptions), 'SearchApi', effectiveLevel),
     opsApi: createOpsApi(apiOptions),
 
     on: (event, listener) => events.on(event, listener),
@@ -531,6 +622,9 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     messageView: () => notImplementedAsync('ChatClient.messageView', ENGINE_OWNER),
     threadViews: () => notImplementedAsync('ChatClient.threadViews', ENGINE_OWNER),
     loadThread: () => notImplementedAsync('ChatClient.loadThread', ENGINE_OWNER),
+    loadAround: () => notImplementedAsync('ChatClient.loadAround', ENGINE_OWNER),
+    timelineViews: () => notImplementedAsync('ChatClient.timelineViews', ENGINE_OWNER),
+    activityViews: () => notImplementedAsync('ChatClient.activityViews', ENGINE_OWNER),
 
     refreshTeams: () => notImplementedAsync('ChatClient.refreshTeams', ENGINE_OWNER),
     createTeam: () => notImplementedAsync('ChatClient.createTeam', ENGINE_OWNER),

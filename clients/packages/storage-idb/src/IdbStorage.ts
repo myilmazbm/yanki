@@ -1,10 +1,12 @@
 import { Dexie, type Table } from 'dexie';
 import { YankiNotImplementedError } from '@yanki/core';
 import type {
+  ActivityQuery,
   KvStore,
   MessageQuery,
   OutboxEntry,
   Storage,
+  StoredActivity,
   StoredConversation,
   StoredMessage,
   StoredMessageLocal,
@@ -209,7 +211,10 @@ export class IdbStorage implements Storage {
         batch.putMessageLocals !== undefined ||
         batch.deleteMessageLocals !== undefined ||
         batch.putOperations !== undefined ||
-        batch.deleteOperations !== undefined
+        batch.deleteOperations !== undefined ||
+        batch.deleteMessageSpans !== undefined ||
+        batch.putActivity !== undefined ||
+        batch.deleteActivity !== undefined
       ) {
         throw new YankiNotImplementedError('IdbStorage.write (v2 records)', V2_OWNER);
       }
@@ -347,5 +352,10 @@ export class IdbStorage implements Storage {
   /** Storage contract v2 (m3-contracts-seams stub; `m3-client-model` fills it). */
   listOperations(): Promise<StoredOperation[]> {
     return Promise.reject(new YankiNotImplementedError('IdbStorage.listOperations', V2_OWNER));
+  }
+
+  /** Storage contract v2 (m3-contracts-seams stub; `m3-client-model` fills it). */
+  listActivity(_query: ActivityQuery): Promise<StoredActivity[]> {
+    return Promise.reject(new YankiNotImplementedError('IdbStorage.listActivity', V2_OWNER));
   }
 }

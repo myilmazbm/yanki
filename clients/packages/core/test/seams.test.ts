@@ -6,8 +6,12 @@ import { describe, expect, it } from 'vitest';
 import {
   auditDigest,
   auditDigestText,
+  CLIENT_FEATURE_LEVEL,
+  effectiveFeatureLevel,
   foldName,
+  gateFeatureLevel,
   isStandardEmoji,
+  isYankiFeatureLevelError,
   STANDARD_EMOJI,
 } from '../src/index.js';
 import type { AuditDigestRow } from '../src/index.js';
@@ -87,5 +91,37 @@ describe('standard emoji set', () => {
     expect(isStandardEmoji('#️⃣')).toBe(true);
     expect(isStandardEmoji('🏽')).toBe(false);
     expect(isStandardEmoji('a')).toBe(false);
+  });
+});
+
+describe('feature level gate (P19 g)', () => {
+  it('is the minimum of the announced and the supported level', () => {
+    expect(effectiveFeatureLevel(3, CLIENT_FEATURE_LEVEL)).toBe(Math.min(3, CLIENT_FEATURE_LEVEL));
+    expect(effectiveFeatureLevel(0, 3)).toBe(0);
+    expect(effectiveFeatureLevel(3, 3)).toBe(3);
+  });
+
+  it('refuses the gated members below 3 without calling them, and passes the others', async () => {
+    let level = 2;
+    const calls: string[] = [];
+    const api = {
+      m2: (x: number): Promise<number> => {
+        calls.push('m2');
+        return Promise.resolve(x);
+      },
+      m3: (x: number): Promise<number> => {
+        calls.push('m3');
+        return Promise.resolve(x + 1);
+      },
+    };
+    const gated = gateFeatureLevel(api, 'TestApi', () => level, ['m3']);
+    expect(gated.m2).toBe(api.m2);
+    const refused: unknown = await gated.m3(1).catch((error: unknown) => error);
+    expect(isYankiFeatureLevelError(refused)).toBe(true);
+    expect(refused).toMatchObject({ seam: 'TestApi.m3', required: 3, effective: 2 });
+    expect(calls).toEqual([]);
+    level = 3;
+    await expect(gated.m3(1)).resolves.toBe(2);
+    expect(calls).toEqual(['m3']);
   });
 });

@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { platform } from 'node:os';
 import { createChatClient, defaultWebSocketFactory, MemoryStorage } from '@yanki/core';
 import type {
+  ActivityQuery,
   ChatClient,
   HttpFetch,
   Logger,
   MessageQuery,
   OutboxEntry,
   Storage,
+  StoredActivity,
   StoredConversation,
   StoredMessage,
   StoredMessageLocal,
@@ -128,6 +130,10 @@ class LossyStorage implements Storage {
 
   listOperations(): Promise<StoredOperation[]> {
     return this.inner.listOperations();
+  }
+
+  listActivity(query: ActivityQuery): Promise<StoredActivity[]> {
+    return this.inner.listActivity(query);
   }
 }
 

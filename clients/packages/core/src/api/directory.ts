@@ -6,7 +6,9 @@ import type { DirectoryUser } from './types.js';
 /**
  * The user directory (docs/protocol.md "Kullanıcı dizini (T7, K11 b)"): every signed-in user may
  * resolve and search the users of every identity source. Both calls share one per-user budget
- * (`429` with `retryAfterMs`). No cache here: the app keeps what it resolved (T7).
+ * (`429` with `retryAfterMs`). No cache here: the app keeps what it resolved (T7). An M3 route
+ * like the others: `ChatClient.directoryApi` is behind the core's one gate and refuses below
+ * feature level 3 (docs/m3-plan.md P19 g).
  */
 export interface DirectoryApi {
   /**

@@ -29,13 +29,22 @@ export type {
 // The chat client: sync engine (single write path), outbox, store, HTTP API
 export { createChatClient } from './sync/chat.js';
 export type {
+  AroundDirection,
+  AroundLoad,
   ChatClient,
   ChatClientEvents,
   ChatClientOptions,
   NewChannel,
   ThreadLoad,
 } from './sync/chat.js';
-export { CLIENT_FEATURE_LEVEL, FEATURE_LEVEL_M3 } from './sync/featureLevel.js';
+export {
+  CLIENT_FEATURE_LEVEL,
+  effectiveFeatureLevel,
+  FEATURE_LEVEL_M3,
+  gateFeatureLevel,
+  isYankiFeatureLevelError,
+  YankiFeatureLevelError,
+} from './sync/featureLevel.js';
 export { auditDigest, auditDigestText, DEFAULT_LOSS_AUDIT_BUDGET } from './sync/lossAudit.js';
 export type {
   AuditDigestRow,
@@ -70,11 +79,13 @@ export type {
 export { isM3Send } from './outbox/operations.js';
 export { createChatStore } from './store/store.js';
 export type {
+  ActivityView,
   ChatState,
   ChatStore,
   ChatStoreOptions,
   ConversationView,
   MessageView,
+  TimelineItem,
   MyReactionState,
   TeamView,
 } from './store/store.js';
@@ -214,20 +225,29 @@ export type { Logger, LogFields } from './logger.js';
 
 // Persistence and host contracts
 export { MemoryStorage } from './storage/MemoryStorage.js';
-export { STORAGE_SCHEMA_VERSION } from './storage/Storage.js';
+export {
+  ACTIVITY_LOG_LIMIT,
+  MAX_DETACHED_RANGES,
+  STORAGE_SCHEMA_VERSION,
+} from './storage/Storage.js';
 export type {
+  ActivityKind,
+  ActivityQuery,
   ChannelVisibility,
   ConversationRole,
   ConversationType,
+  DetachedRange,
   KvStore,
   MessageMentions,
   MessageQuery,
+  MessageSpan,
   MyReactionFact,
   NotifyLevel,
   OutboxEntry,
   OutboxState,
   ReactionGroup,
   Storage,
+  StoredActivity,
   StoredConversation,
   StoredMessage,
   StoredMessageLocal,

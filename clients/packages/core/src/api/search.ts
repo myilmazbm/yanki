@@ -5,7 +5,8 @@ import type { SearchPage, SearchQuery } from './types.js';
 
 /**
  * Message search (docs/protocol.md "Arama (M3, T10)"). Results are not sync state (T14): the app
- * shows them in the server's order and, on a click, reads the message the usual way (history page).
+ * shows them in the server's order and, on a click, jumps to the message (`ChatClient.loadAround`,
+ * P19 f). Feature level 3: `ChatClient.searchApi` is behind the core's one gate (P19 g).
  */
 export interface SearchApi {
   /**

@@ -65,7 +65,8 @@ export interface ChatApi {
   ): Promise<AddMembersResult>;
   removeMember(conversationId: string, userId: string): Promise<{ membersRev: bigint }>;
 
-  // M3 (feature level 3; the caller checks the latest `Welcome`, "Duyuru ve sürüm uyumu (T8)").
+  // M3 (feature level 3, "Duyuru ve sürüm uyumu (T8)"): `ChatClient.api` gates these three with
+  // `gateFeatureLevel` (docs/m3-plan.md P19 g); this module itself does not check the level.
   /** `GET …/threads/{rootId}` ("Thread (T1)"). */
   thread(conversationId: string, rootId: string, query?: ThreadQuery): Promise<ThreadPage>;
   /** `GET …/messages/{messageId}/reactions?emoji=` ("Reaksiyon (T3)", detail endpoint). */
