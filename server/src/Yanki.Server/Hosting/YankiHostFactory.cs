@@ -528,6 +528,7 @@ internal static class YankiHostFactory
         }
 
         app.UseSerilogRequestLogging(options => options.GetLevel = YankiRequestLogging.GetLevel);
+        WebAppHosting.Use(app);
 
         // Identity slots (M1). Explicit, so they run after forwarded headers (scheme and client
         // address are final) and inside request logging (401 and 429 are logged). The services
