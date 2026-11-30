@@ -23,7 +23,7 @@
     },
     "build": {
       "dependsOn": ["^build", "gen"],
-      "outputs": ["dist/**"]
+      "outputs": ["dist/**", "sourcemaps/**"]
     },
     "size": {
       "dependsOn": ["^gen", "gen", "build"],
