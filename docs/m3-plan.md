@@ -4,7 +4,8 @@ Durum: taslak, bağımsız inceleme işlendi (2026-11-30: beş okuyucu, 59 bulgu
 denetlendi, 58'i tümüyle ya da kısmen doğrulandı ve bu metne işlendi). Lider yazdı; sekiz okuyucunun bugünkü kod üzerine çıkardığı
 haritaya dayanır (veri modeli, tel sözleşmesi, hub, sohbet alanı ve yetki, istemci çekirdeği, web, arama, işletim). **Sahip
 2026-11-30'da K1–K12'yi önerildiği gibi kabul etti** (§2); liderin tasarım kararları §3'tedir (T1–T16). M2
-2026-11-30'da kapandı (`docs/m2-plan.md` §4'ün son bloğu); kapanışından M3'e geçen işler P14'tedir. Kapsamın kaynağı `docs/plan-v1.md` §3.3–§3.5.2, §3.10, §4.1–§4.2, §4.5, §5–§7 ve §9 (M3 satırı); bu
+2026-11-30'da kapandı (`docs/m2-plan.md` §4'ün son bloğu); kapanışından M3'e geçen işler P14'tedir. Dalga 0'dan `main`'de olan:
+tel sözleşmesi (`m3-contracts-protocol`; kararları P1–P13 ve P15). Kapsamın kaynağı `docs/plan-v1.md` §3.3–§3.5.2, §3.10, §4.1–§4.2, §4.5, §5–§7 ve §9 (M3 satırı); bu
 belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi, kısıtı ve doğrulamayı alır; yöntemi
 yazan seçer.
 
@@ -442,6 +443,33 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   (`m3-measure`). (c) *Kural:* kayıtlı her kaos kümesinde öldürme ve yuvaya dönüş aralıklarının dışındaki `ResyncRequired` geçerli
   koşuyu başarısız yapar; araç bunu (b)'den yargılar. (d) *Küme aracı* kendi LocalDB veritabanını `AUTO_CLOSE OFF` ile kurar ve
   kayıt önbellek durumunu dosyadan yazar (`m3-measure`): M2'nin üçüncü kümelerinde veritabanı koşular arasında kapanıyordu.
+- **P15. Protokolün çalıştırılan kısmının okunmasından çıkan kararlar (2026-11-30).** Paket iki adımda yazıldı (metin, sonra
+  çalıştırılan kısım), toplam beş okuyucudan geçti ve `main`'e birleşti. (a) Kanalın kayıtlı sahibi üye çıkarma ucuyla hiç kimse
+  tarafından çıkarılamaz (403; rol ucundaki kuralın aynısı, takım sahibi için de). Sahip kendisi ayrılır, takımdan çıkarılır ya da
+  admin panelinden değiştirilir; her birinde en eski üyeye geçme kuralı işler. (b) Özel kanalda katılma isteğinin sırası: çağıran
+  zaten üyeyse 200 (olay yok, yönetim bütçesi harcanmaz); değilse ve takım sahibiyse 403 (P4); değilse 404. (c) Hız seçenekleri
+  gerçek sayıdır; `Welcome.limits` hızı yukarı yuvarlanmış tam sayı olarak (en az 1) duyurur. Duyurulan değer istemcinin temposu
+  için üst sınırdır; bağlayıcı olan `RATE_LIMITED` ve bekleme süresidir. (d) Kayıp denetimi özetinin formülü ortak bir vektör
+  dosyasıyla (`api/fixtures/audit/`) iki dilde sınanır; akış koşucuları özeti kendi tohumlarından hesaplar. (e) Kanala katılan ya
+  da eklenen üyenin okundu imleci o andaki son `seq`'te başlar (M2'nin gruba ekleme kuralıyla aynı; kanalı kuran 0'da başlar);
+  kendi kanal üyeliğini silmek ayrılmaktır; boş konu ya da açıklama alanı temizler; takımın son sahibi ayrılınca mirasçı
+  `TeamUpdated` alır; aramada bütün terimler eşleşmelidir ve sonuçlar yeniden eskiyedir, kesit uzunluğu arama ön çalışmasına kadar
+  geçicidir (T10). (f) Üçüncü taraf bildirimleri `THIRD-PARTY-NOTICES.md`'de başladı (ilk girdi emoji verisi, Unicode License v3);
+  `m3-pilot` tamamlar. (g) `clients/packages/core/src`'deki yer tutucular (yeni olayların yok sayılması) `m3-client-engine` ile
+  değişir; bilinmeyen çerçeve o pakette sessizce yok sayılır (T8). (h) Emoji dosyasının üreteçten sapması CI'da denetlenir
+  (`gen-emoji.mjs --check`; `m3-contracts-seams` ekler). **Akış listesi onaylandı:** `api/fixtures/chat` altındaki M3 akışları
+  (sunucuda yeniden oynatılabilenler ve yalnız istemci akışları) M3'ün sözleşmesidir; .NET host'ta `m3-integration`'ı, istemci
+  koşucusunda `m3-client-engine`'i bekler. v1 dondurma listesini lider `m3-integration`'da seçer (T15).
+- **P16. Arayüz bileşenleri paketinden çıkan kararlar (2026-11-30).** (a) K3'ün "tek dosya" sözünün kapsamı marka renkleri,
+  uygulama içi logo ve uygulamanın gösterdiği ürün adıdır (`clients/packages/tokens/src/brand.ts`). Sekme simgesi, sayfa başlığı,
+  kurulum ve masaüstü simgeleri ayrı dosyalardır; listesi pilot kılavuzuna yazılır (`m3-pilot`). (b) Mobilde (React Native) çoğul,
+  göreli zaman ve liste biçimlerinin istediği `Intl` parçaları mobil kilometre taşında karara bağlanır (hazır parça ya da iki dil
+  için gömülü kural); web etkilenmez, düz çeviri bu parçalara dokunmaz. (c) Web uygulamasında çıplak `toUpperCase`,
+  `toLowerCase`, `localeCompare` ve karşılaştırıcısız `sort` ortak ESLint ön ayarında yasaklanır: Türkçe büyük-küçük harf ve
+  sıralama `@yanki/i18n`'den geçer. (d) Klavyeyle gezinilen listeler (`useListNavigation`) liste öğesine `getListProps()`'u yayar;
+  bir denetimin üstündeki ipucu `IconButton` üzerinden verilir (ad ile açıklama iki kez okunmasın). (e) İskeletin oturum açma
+  ekranları ve kabuğu bileşen paketine, `main.tsx` de `initUi()` ve `UiProvider`'a ayrı küçük bir pakette taşınır
+  (`m3-web-adopt-kit`; dalga 1'in web paketlerinden önce).
 
 ## 4. İş paketleri
 
