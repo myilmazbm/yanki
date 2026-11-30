@@ -32,7 +32,7 @@ yerel istemci ──POST redeem {code, codeVerifier}──► Yankı ──► o
 |---|---|
 | `GET sources` | Etkin OIDC kaynaklarının `id` ve `name`'i (giriş sayfası için). |
 | `GET {sourceId}/start` | Akışı başlatır. Tarayıcı: isteğe bağlı `return_path` (yalnız yerel yol: `/` ile başlar, `//` veya `/\` değil). Yerel istemci: `redirect_uri` (yapılandırmadakiyle **birebir**), `code_challenge` (43 karakter), `code_challenge_method=S256`, isteğe bağlı `state` (≤256 görünür ASCII). Geçersiz istek 400, çerez yazılmaz. |
-| `GET callback` | Sağlayıcıya kayıtlı yönlendirme URI'si. Yerel istemci her retti `error=access_denied` ile uygulamasına döner. Tarayıcı, düğüm web uygulamasını `PublicUrl` ile sunuyorsa uygulamanın giriş sayfasına sabit bir hata koduyla 303 alır (aşağıda "Tarayıcıda hata kodları"); sunmuyorsa tek tip hata yanıtı (400, geçici hatada ve OIDC kapalıyken 503). |
+| `GET callback` | Sağlayıcıya kayıtlı yönlendirme URI'si. `state`'i okunabilen yerel istemci her retti `error=access_denied` ile uygulamasına döner (OIDC kapalıyken ve `state` geçersizken sunucu istemciyi ayırt edemez, aşağıya bkz.). Tarayıcı, düğüm web uygulamasını `PublicUrl` ile sunuyorsa uygulamanın giriş sayfasına sabit bir hata koduyla 303 alır (aşağıda "Tarayıcıda hata kodları"); sunmuyorsa tek tip hata yanıtı (400, geçici hatada ve OIDC kapalıyken 503). |
 | `POST redeem` | `{ "code": "...", "codeVerifier": "..." }` → oturum. Her ret 400 ve aynı ileti. |
 
 Uçlar şimdilik OpenAPI belgesinden hariçtir (`ExcludeFromDescription`); bkz. "Açık noktalar".
@@ -130,8 +130,10 @@ Web uygulamasını sunan ve `Yanki:Server:PublicUrl`'i ayarlı düğümde (`docs
 dönüşü JSON yanıtında kalmaz: `<PublicUrl'in kökeni>/signin?error=<kod>` adresine **303** alır (`Cache-Control:
 no-store`, `Referrer-Policy: no-referrer`, gövde yok). Adres her kod için açılışta bir kez kurulur: sağlayıcının
 yanıtından (`error`, `error_description`) ya da istekten (sorgu, `return_path`, `Host`) hiçbir şey taşınmaz, açık
-yönlendirmeye dönüşemez. Korelasyon çerezi yine harcanır, audit satırı değişmez. Yerel istemci bu sayfaya hiç
-gönderilmez. Uygulama sunulmuyorsa ya da `PublicUrl` yoksa yukarıdaki hata yanıtları aynen kalır. Hız sınırının 429'u
+yönlendirmeye dönüşemez. Korelasyon çerezi yine harcanır, audit satırı değişmez. `state`'i okunabilen yerel
+istemci bu sayfaya gönderilmez, her retti `error=access_denied` ile kendi yönlendirme URI'sine döner. Sunucunun kime ait
+olduğunu bilemediği dönüş (OIDC kapalı: `oidc_unavailable`; geçersiz ya da eksik `state`: `oidc_expired`) yapanı kim
+olursa olsun giriş sayfasına gider; yerel istemcinin sistem tarayıcısı da. Uygulama sunulmuyorsa ya da `PublicUrl` yoksa yukarıdaki hata yanıtları aynen kalır. Hız sınırının 429'u
 uçtan önce döner ve yönlendirilmez.
 
 Kodlar kapalı bir kümedir; giriş sayfası her biri için bir ileti gösterir, tanımadığı bir değeri `oidc_failed` sayar:

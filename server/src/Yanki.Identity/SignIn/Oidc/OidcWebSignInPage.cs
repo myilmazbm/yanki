@@ -26,7 +26,9 @@ internal enum OidcReturnError
 /// The web application's sign-in page, where the OIDC callback sends a browser whose sign-in failed instead of leaving
 /// it on a JSON answer (plan M3 P17 (i); <c>docs/identity-oidc.md</c>). Off until the host enables it, which it does
 /// only on a node that serves the web application under <c>Yanki:Server:PublicUrl</c>; while off, the callback keeps
-/// its problem answers. A native client is never sent here: it returns to its own redirect URI as before.
+/// its problem answers. A native client whose state was read is never sent here: it returns to its own redirect URI with
+/// error=access_denied as before. A return the callback cannot attribute (OIDC off, an invalid or missing state) comes here
+/// whoever made it, a native client's system browser included.
 /// </summary>
 /// <remarks>
 /// Every location is built once, from the public origin and a fixed code, when the page is enabled: nothing from the
