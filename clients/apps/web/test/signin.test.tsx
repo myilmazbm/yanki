@@ -147,6 +147,8 @@ describe('sign-in', () => {
       'https://evil.example',
       'x',
       '/a\nb',
+      // Longer than the server's 512-character limit for the OIDC return_path.
+      `/search?q=${'a'.repeat(600)}`,
     ]) {
       expect(safeReturnPath(unsafe)).toBe('/');
     }

@@ -42,19 +42,23 @@ export function oidcStartHref(source: OidcSource, returnPath: string): string {
   return `/api/v1/auth/oidc/${encodeURIComponent(source.id)}/start?return_path=${encodeURIComponent(returnPath)}`;
 }
 
+/** The server's longest accepted OIDC `return_path` (`OidcEndpoints.MaxReturnPathLength`). */
+const MAX_RETURN_PATH_LENGTH = 512;
+
 /**
- * A return path that stays on this origin: a local path (`/` then not `/` or `\`), not the sign-in
- * page itself and without control characters. Anything else becomes `/`. The server applies the
- * same rule to the OIDC `return_path`; this one also guards the app's own navigation after sign-in.
+ * A return path that stays on this origin and that the server accepts as the OIDC `return_path`
+ * (`OidcEndpoints.IsLocalPath`): 1 to 512 characters, starting with `/` but not `//`, only
+ * printable ASCII without space or `\`, and not the sign-in page itself. Anything else becomes
+ * `/`, so a long or unusual deep link costs the user the deep link, never the sign-in. This one
+ * also guards the app's own navigation after sign-in.
  */
 export function safeReturnPath(candidate: unknown): string {
   if (typeof candidate !== 'string') return '/';
-  if (!candidate.startsWith('/') || candidate.startsWith('//') || candidate.startsWith('/\\')) {
-    return '/';
-  }
+  if (candidate.length > MAX_RETURN_PATH_LENGTH) return '/';
+  if (!candidate.startsWith('/') || candidate.startsWith('//')) return '/';
   for (let i = 0; i < candidate.length; i++) {
     const code = candidate.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return '/';
+    if (code <= 0x20 || code >= 0x7f || code === 0x5c) return '/';
   }
   if (
     candidate === '/signin' ||
