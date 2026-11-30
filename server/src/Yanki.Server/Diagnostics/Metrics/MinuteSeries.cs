@@ -1,0 +1,163 @@
+using Yanki.Core.Diagnostics;
+
+namespace Yanki.Server.Diagnostics.Metrics;
+
+/// <summary>How a series turns measurements into a minute row (<c>metrics_1m</c>: count, sum, min, max, p50, p95, p99).</summary>
+public enum MinuteSeriesKind
+{
+    /// <summary>A histogram: count, sum, min, max of the values and the three percentiles.</summary>
+    Distribution,
+
+    /// <summary>A counter: <c>sum</c> is the minute's total of the added values, <c>count</c> the number of additions.</summary>
+    Total,
+
+    /// <summary>
+    /// Occurrences of a histogram's measurements (the value is ignored): <c>sum</c> = <c>count</c> = the number in the
+    /// minute.
+    /// </summary>
+    Occurrences,
+
+    /// <summary>
+    /// An up-down counter read as a level: <c>sum</c> is the level at the end of the minute, <c>min</c> and <c>max</c>
+    /// its range during the minute, <c>count</c> the changes. Written every minute, also without changes.
+    /// </summary>
+    Level,
+
+    /// <summary>An observable gauge or up-down counter, read once at the end of the minute: <c>sum</c> = <c>min</c> = <c>max</c> = its value.</summary>
+    Gauge,
+
+    /// <summary>An observable counter (a running total), read once at the end of the minute: <c>sum</c> is the increase since the previous minute.</summary>
+    Increase,
+}
+
+/// <summary>
+/// One series of <c>metrics_1m</c>: which instrument it reads, which of its measurements (an optional filter on one tag
+/// from a closed set), how they are folded, and why an operator would look at it. The name carries the tag it filters
+/// on, so a name is the whole identity of a row and stays within the column's 64 characters.
+/// </summary>
+/// <param name="Name">The row's <c>name</c>: ASCII, at most 64 characters, unique.</param>
+/// <param name="Meter">The meter's name.</param>
+/// <param name="Instrument">The instrument's name.</param>
+/// <param name="Kind">How measurements are folded.</param>
+/// <param name="Reason">What the series answers (the operator's table in docs/operations.md).</param>
+/// <param name="TagKey">The tag the filter reads; null = every measurement.</param>
+/// <param name="TagFilter">True for the measurements to count (receives the tag's value, null when absent).</param>
+/// <param name="Scale">Multiplies each value (seconds to milliseconds: 1000).</param>
+public sealed record MinuteSeries(
+    string Name,
+    string Meter,
+    string Instrument,
+    MinuteSeriesKind Kind,
+    string Reason,
+    string? TagKey = null,
+    Func<object?, bool>? TagFilter = null,
+    double Scale = 1d);
+
+/// <summary>
+/// The chosen series (T11: not every instrument times every tag). Each is one row per node and minute, so the table
+/// grows by at most <see cref="All"/>.Count rows per node per minute and the names form a closed set. No series
+/// carries a user, a session, a conversation or any other id: every filter reads a tag whose values are a closed set
+/// (<see cref="YankiInstruments.Tags"/>, the HTTP status code, the GC generation).
+/// </summary>
+public static class MinuteSeriesCatalog
+{
+    /// <summary>The meter of ASP.NET Core's request metrics.</summary>
+    public const string AspNetCoreHostingMeter = "Microsoft.AspNetCore.Hosting";
+
+    /// <summary>The meter of the .NET runtime's metrics.</summary>
+    public const string RuntimeMeter = "System.Runtime";
+
+    /// <summary>The longest name <c>metrics_1m.name</c> holds.</summary>
+    public const int MaxNameLength = 64;
+
+    /// <summary>Every series, in the order the operator's table lists them.</summary>
+    public static IReadOnlyList<MinuteSeries> All { get; } =
+    [
+        // The hot paths (§1.3 item 3).
+        Request("sendMessage", "Server side of send->ack: socket read to Ack queued, SQL included (p99 budget 30 ms end to end)."),
+        Request("editMessage", "The same for edits (rev traffic)."),
+        Request("addReaction", "The same for reactions (rev traffic)."),
+        new("ws.request_errors", YankiInstruments.Meters.Realtime, YankiInstruments.Inbound.Requests, MinuteSeriesKind.Total,
+            "WebSocket requests answered with an error (any code but ok).", YankiInstruments.Tags.Code, static v => !Is(v, "ok")),
+        new("ws.rate_limited", YankiInstruments.Meters.Realtime, YankiInstruments.Inbound.RateLimited, MinuteSeriesKind.Total,
+            "RATE_LIMITED answers: clients pushing faster than their budget."),
+        new("ws.connections", YankiInstruments.Meters.Realtime, "yanki.realtime.connections", MinuteSeriesKind.Level,
+            "Open WebSocket connections on the node (load balance, reconnect waves)."),
+        new("ws.frames_dropped", YankiInstruments.Meters.Realtime, "yanki.realtime.frames", MinuteSeriesKind.Total,
+            "Frames dropped by backpressure (should be 0).", "direction", static v => Is(v, "dropped")),
+        new("ws.replay_ms", YankiInstruments.Meters.Realtime, YankiInstruments.Inbound.ReplayDuration, MinuteSeriesKind.Distribution,
+            "Welcome to ReplayComplete: how long a reconnect takes to catch up."),
+        FanOut("message_appended", "Fan-out of a new message to local connections (p99 budget 150 ms end to end)."),
+        FanOut("message_changed", "Fan-out of an edit, reaction or delete."),
+        new("delivery.frames", YankiInstruments.Meters.Realtime, YankiInstruments.Delivery.Deliveries, MinuteSeriesKind.Total,
+            "Event frames queued to connections: the node's delivery volume."),
+        new("delivery.queue_overflows", YankiInstruments.Meters.Realtime, YankiInstruments.Delivery.QueueOverflows, MinuteSeriesKind.Total,
+            "Outbound queue overflows (should be 0; each forces a resync)."),
+        new("delivery.resyncs", YankiInstruments.Meters.Realtime, YankiInstruments.Delivery.ResyncRequired, MinuteSeriesKind.Total,
+            "ResyncRequired frames sent (clients forced to reload)."),
+        new("delivery.gap_fills", YankiInstruments.Meters.Realtime, YankiInstruments.Delivery.GapFills, MinuteSeriesKind.Total,
+            "Sequencer gaps filled from SQL (events arriving out of order)."),
+        new("sql.append_wait_ms{operation=append}", YankiInstruments.Meters.Data, YankiInstruments.Data.ConnectionWait, MinuteSeriesKind.Distribution,
+            "Of a send, the wait for an open SQL connection (pool pressure).", YankiInstruments.Tags.Operation, static v => Is(v, "append")),
+        new("sql.statement_ms{operation=append}", YankiInstruments.Meters.Data, YankiInstruments.Data.StatementDuration, MinuteSeriesKind.Distribution,
+            "Of a send, the SQL batch itself (SQL Server's share of send->ack).", YankiInstruments.Tags.Operation, static v => Is(v, "append")),
+        new("session.lookup_ms", YankiInstruments.Meters.Identity, YankiInstruments.Identity.SessionLookupDuration, MinuteSeriesKind.Distribution,
+            "Session lookups that missed the cache (every Hello and HTTP request may wait for one)."),
+        new("session.lookup_timeouts", YankiInstruments.Meters.Identity, YankiInstruments.Identity.SessionLookupTimeouts, MinuteSeriesKind.Total,
+            "Session lookups over their time limit (requests refused as unavailable)."),
+
+        // The mesh.
+        new("mesh.links", YankiInstruments.Meters.Cluster, YankiInstruments.Cluster.Links, MinuteSeriesKind.Level,
+            "Established links to peer nodes (should equal the peers)."),
+        new("mesh.frames_dropped", YankiInstruments.Meters.Cluster, YankiInstruments.Cluster.FramesDropped, MinuteSeriesKind.Total,
+            "Mesh frames dropped by backpressure (recovered by catch-up)."),
+        new("mesh.round_trip_ms", YankiInstruments.Meters.Cluster, YankiInstruments.Cluster.RoundTrip, MinuteSeriesKind.Distribution,
+            "Heartbeat round trip between nodes (network health)."),
+        new("mesh.clock_skew_ms", YankiInstruments.Meters.Cluster, YankiInstruments.Cluster.ClockSkew, MinuteSeriesKind.Distribution,
+            "Clock difference to peers (time service health)."),
+
+        // HTTP API (ASP.NET Core's own instrument, in seconds).
+        new("http.request_ms", AspNetCoreHostingMeter, "http.server.request.duration", MinuteSeriesKind.Distribution,
+            "Every HTTP request (sync, history, search, admin), the host's view.", Scale: 1000d),
+        new("http.5xx", AspNetCoreHostingMeter, "http.server.request.duration", MinuteSeriesKind.Occurrences,
+            "HTTP answers 500-599 (unavailable SQL, bugs).", "http.response.status_code", static v => v is int code && code >= 500),
+
+        // Search.
+        new("search.request_ms", YankiInstruments.Meters.Search, YankiInstruments.Search.RequestDuration, MinuteSeriesKind.Distribution,
+            "A search on the api node, authorization read and failover included (p99 budget 100 ms)."),
+        new("search.failovers", YankiInstruments.Meters.Search, YankiInstruments.Search.Failovers, MinuteSeriesKind.Total,
+            "Searches sent on to another search node (a search node is unwell)."),
+        new("search.feed_lag_ms", YankiInstruments.Meters.Search, YankiInstruments.Search.FeedLag, MinuteSeriesKind.Distribution,
+            "Commit to searchable (budget 2 s)."),
+        new("search.index_documents", YankiInstruments.Meters.Search, YankiInstruments.Search.IndexDocuments, MinuteSeriesKind.Gauge,
+            "Documents in the serving index of a search node."),
+
+        // Operations.
+        new("ops.client_errors", YankiInstruments.Meters.Operations, YankiInstruments.Operations.ClientErrors, MinuteSeriesKind.Total,
+            "Client error reports stored (a client release gone wrong shows here first).", YankiInstruments.Tags.Result, static v => Is(v, "stored")),
+
+        // The process (the .NET runtime's own instruments).
+        new("process.cpu_ms", RuntimeMeter, "dotnet.process.cpu.time", MinuteSeriesKind.Increase,
+            "CPU time the process used in the minute (60,000 = one core busy).", Scale: 1000d),
+        new("process.working_set_bytes", RuntimeMeter, "dotnet.process.memory.working_set", MinuteSeriesKind.Gauge,
+            "Physical memory of the process."),
+        new("gc.pause_ms", RuntimeMeter, "dotnet.gc.pause.time", MinuteSeriesKind.Increase,
+            "Time the GC paused the process in the minute (latency spikes).", Scale: 1000d),
+        new("gc.collections{generation=gen2}", RuntimeMeter, "dotnet.gc.collections", MinuteSeriesKind.Increase,
+            "Full collections in the minute (memory pressure).", "gc.heap.generation", static v => Is(v, "gen2")),
+        new("gc.allocated_bytes", RuntimeMeter, "dotnet.gc.heap.total_allocated", MinuteSeriesKind.Increase,
+            "Bytes allocated in the minute (allocation rate)."),
+        new("threadpool.queue_length", RuntimeMeter, "dotnet.thread_pool.queue.length", MinuteSeriesKind.Gauge,
+            "Work items waiting for a thread (thread pool starvation)."),
+    ];
+
+    private static MinuteSeries Request(string type, string reason) =>
+        new($"ws.request_ms{{type={type}}}", YankiInstruments.Meters.Realtime, YankiInstruments.Inbound.RequestDuration,
+            MinuteSeriesKind.Distribution, reason, YankiInstruments.Tags.Type, v => Is(v, type));
+
+    private static MinuteSeries FanOut(string kind, string reason) =>
+        new($"delivery.fanout_ms{{kind={kind}}}", YankiInstruments.Meters.Realtime, YankiInstruments.Delivery.FanOutDuration,
+            MinuteSeriesKind.Distribution, reason, YankiInstruments.Tags.Kind, v => Is(v, kind));
+
+    private static bool Is(object? value, string expected) => value is string text && string.Equals(text, expected, StringComparison.Ordinal);
+}

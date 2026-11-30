@@ -42,7 +42,6 @@ public sealed class M3EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "POST", "/api/v1/users/resolve" },
         { "GET", "/api/v1/users/search?q=a" },
         { "GET", "/api/v1/search?q=a" },
-        { "POST", "/api/v1/client-errors" },
     };
 
     public static TheoryData<string, string> AdminRoutes => new()
