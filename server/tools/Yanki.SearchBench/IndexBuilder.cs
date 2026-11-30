@@ -97,7 +97,7 @@ internal static class IndexBuilder
         }
 
         string json = JsonSerializer.Serialize(report, BenchJson.Options);
-        await File.WriteAllTextAsync(Path.Combine(options.IndexPath, "..", $"{layout.Name}.build.json"), json, cancellationToken).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(options.IndexPath, "..", $"{Path.GetFileName(options.IndexPath.TrimEnd('\\', '/'))}.build.json"), json, cancellationToken).ConfigureAwait(false);
         await output.WriteLineAsync(json).ConfigureAwait(false);
         return 0;
     }
