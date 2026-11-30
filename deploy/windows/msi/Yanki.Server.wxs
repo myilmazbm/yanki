@@ -173,7 +173,8 @@
       <Files Include="$(var.PublishDir)\**">
         <Exclude Files="$(var.PublishDir)\$(var.ExeName)" />
         <Exclude Files="$(var.PublishDir)\**\*.pdb" />
-        <Exclude Files="$(var.PublishDir)\**\*.xml" />
+        <!-- XML documentation files sit next to the host only; the web folder ships whole. -->
+        <Exclude Files="$(var.PublishDir)\*.xml" />
         <Exclude Files="$(var.PublishDir)\**\appsettings.Development.json" />
         <Exclude Files="$(var.PublishDir)\**\msalruntime.dll" />
       </Files>
