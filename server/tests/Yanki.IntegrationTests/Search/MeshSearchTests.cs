@@ -1,0 +1,312 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
+using Grpc.Core;
+using Grpc.Net.Client;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Yanki.Cluster.V1;
+using Yanki.Core.Configuration;
+using Yanki.Core.Data;
+using Yanki.Core.Hosting;
+using Yanki.Core.Search;
+using Yanki.IntegrationTests.Cluster;
+using Yanki.Realtime.Cluster;
+using CoreSearchScope = Yanki.Core.Search.SearchScope;
+using WireSearchScope = Yanki.Cluster.V1.SearchScope;
+
+namespace Yanki.IntegrationTests.Search;
+
+/// <summary>
+/// The search request between nodes over real loopback mutual TLS (docs/protocol.md "Mesh (M3)"): search-only nodes
+/// register in <c>cluster_nodes</c> with their role and refuse the broadcast stream; the api node finds the ready ones,
+/// skips a node that says it is not ready, leaves a slow one within its share of the deadline, and never hangs when none
+/// answers. <c>cluster_nodes</c> and <c>search_nodes</c> are in memory (discovery is not what is tested here).
+/// </summary>
+public sealed class MeshSearchTests : IAsyncLifetime
+{
+    private const int QueryTimeoutMs = 1_500;
+
+    private readonly FakeClusterRegistry _registry = new();
+    private readonly FakeSearchNodeStatusStore _status = new();
+    private readonly Dictionary<string, X509Certificate2> _certificates = new(StringComparer.Ordinal);
+    private readonly List<SearchNodeHost> _nodes = [];
+    private ServiceProvider? _api;
+
+    public Task InitializeAsync()
+    {
+        foreach (string name in new[] { "api", "s1", "s2", "s3", "stranger" })
+        {
+            _certificates[name] = MeshTestCluster.CreateCertificate(name);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task DisposeAsync()
+    {
+        foreach (SearchNodeHost node in _nodes)
+        {
+            await node.DisposeAsync();
+        }
+
+        if (_api is not null)
+        {
+            await _api.DisposeAsync();
+        }
+
+        foreach (X509Certificate2 certificate in _certificates.Values)
+        {
+            certificate.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task The_api_node_skips_a_not_ready_and_a_slow_node_and_gets_its_page_from_a_healthy_one()
+    {
+        SearchNodeHost notReady = await StartSearchNodeAsync("s1");
+        SearchNodeHost slow = await StartSearchNodeAsync("s2");
+        SearchNodeHost healthy = await StartSearchNodeAsync("s3");
+        notReady.Index.Ready = false; // its search_nodes row still says ready: the node itself answers UNAVAILABLE
+        slow.Index.Delay = TimeSpan.FromSeconds(30);
+        Guid conversation = Guid.CreateVersion7();
+        Guid hitId = Guid.CreateVersion7();
+        healthy.Index.Answer = q => new SearchIndexPage(
+            SearchIndexStatus.Ok,
+            [new SearchHitRecord(hitId, q.Scopes[0].ConversationId, 7, Guid.CreateVersion7(), DateTime.UtcNow, null, "snippet", [])],
+            new byte[] { 9 });
+
+        // Search-only nodes are in cluster_nodes with their role and mesh port, from their own heartbeat.
+        foreach (SearchNodeHost node in _nodes)
+        {
+            Assert.True(_registry.Contains(node.NodeId, out ClusterNodeInfo? row));
+            Assert.Equal(NodeRole.Search, row!.Roles);
+            Assert.Equal(node.Port, row.GrpcPort);
+            _status.SetReady(node.NodeId, true);
+        }
+
+        ISearchMeshClient client = ApiClient();
+        var query = new SearchIndexQuery("a", [new CoreSearchScope(conversation, 1, 9)], [], null, null, 20, ReadOnlyMemory<byte>.Empty);
+
+        // Every rotation of the start node: the answer comes from the healthy one, within the deadline.
+        for (int i = 0; i < 4; i++)
+        {
+            var watch = Stopwatch.StartNew();
+            SearchCallResult result = await client.SearchAsync(query, CancellationToken.None);
+            Assert.Equal(SearchCallStatus.Ok, result.Status);
+            Assert.Equal(hitId, Assert.Single(result.Hits).MessageId);
+            Assert.Equal([9], result.NextCursor.ToArray());
+            Assert.True(watch.ElapsedMilliseconds < QueryTimeoutMs + 1_000, $"took {watch.ElapsedMilliseconds} ms");
+        }
+
+        Assert.Equal([conversation], healthy.Index.Queries.Last().Scopes.Select(static s => s.ConversationId));
+        Assert.Empty(notReady.Index.Queries);
+    }
+
+    [Fact]
+    public async Task With_no_node_answering_the_request_ends_unavailable_within_the_deadline()
+    {
+        SearchNodeHost slow = await StartSearchNodeAsync("s1");
+        SearchNodeHost gone = await StartSearchNodeAsync("s2");
+        slow.Index.Delay = TimeSpan.FromSeconds(30);
+        _status.SetReady(slow.NodeId, true);
+        _status.SetReady(gone.NodeId, true);
+        ISearchMeshClient client = ApiClient();
+        var query = new SearchIndexQuery("a", [new CoreSearchScope(Guid.CreateVersion7(), 1, 1)], [], null, null, 20, ReadOnlyMemory<byte>.Empty);
+        Assert.Equal(SearchCallStatus.Ok, (await client.SearchAsync(query, CancellationToken.None)).Status);
+
+        // Killed: its row stays until it ages out; the call is refused at once and the slow node takes the rest.
+        await gone.DisposeAsync();
+        await _registry.UpsertHeartbeatAsync(gone.NodeId, "127.0.0.1", gone.Port, "0.1.0", NodeRole.Search);
+        var watch = Stopwatch.StartNew();
+        SearchCallResult result = await client.SearchAsync(query, CancellationToken.None);
+        Assert.Equal(SearchCallStatus.Unavailable, result.Status);
+        Assert.InRange(watch.ElapsedMilliseconds, QueryTimeoutMs / 2, QueryTimeoutMs + 1_000);
+    }
+
+    [Fact]
+    public async Task A_search_node_refuses_the_broadcast_stream_and_a_caller_outside_the_allow_list()
+    {
+        SearchNodeHost node = await StartSearchNodeAsync("s1");
+
+        using (GrpcChannel channel = Channel(_certificates["api"], node.Port))
+        {
+            var mesh = new MeshService.MeshServiceClient(channel);
+            using AsyncDuplexStreamingCall<MeshFrame, MeshFrame> stream = mesh.Stream();
+            RpcException refused = await Assert.ThrowsAsync<RpcException>(() => stream.ResponseStream.MoveNext(CancellationToken.None));
+            Assert.Equal(StatusCode.Unavailable, refused.StatusCode);
+
+            // The search service itself answers an allowed peer.
+            var search = new SearchService.SearchServiceClient(channel);
+            SearchResponse response = await search.SearchAsync(new SearchRequest
+            {
+                RequestId = Guid.CreateVersion7().ToString("D"),
+                Query = "a",
+                Limit = 5,
+                Scopes = { new WireSearchScope { ConversationId = Guid.CreateVersion7().ToString("D"), VisibleFromSeq = 1, LastSeq = 1 } },
+            });
+            Assert.Empty(response.Hits);
+
+            // Out of bounds: INVALID_ARGUMENT (the api node answers 400 and does not fail over).
+            RpcException invalid = await Assert.ThrowsAsync<RpcException>(async () => await search.SearchAsync(new SearchRequest { Query = "a", Limit = 5 }));
+            Assert.Equal(StatusCode.InvalidArgument, invalid.StatusCode);
+        }
+
+        using (GrpcChannel stranger = Channel(_certificates["stranger"], node.Port))
+        {
+            RpcException refused = await Assert.ThrowsAsync<RpcException>(async () =>
+                await new SearchService.SearchServiceClient(stranger).SearchAsync(new SearchRequest { Query = "a", Limit = 5 }));
+            Assert.Equal(StatusCode.Unauthenticated, refused.StatusCode);
+        }
+
+    }
+
+    private ISearchMeshClient ApiClient()
+    {
+        _api ??= BuildApi();
+        return _api.GetRequiredService<ISearchMeshClient>();
+    }
+
+    private ServiceProvider BuildApi()
+    {
+        var services = new ServiceCollection();
+        IConfiguration configuration = Configuration(port: MeshTestCluster.FreePort(), QueryTimeoutMs);
+        services.AddLogging();
+        services.AddMetrics();
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<INodeInfo>(new TestNodeInfo("api", NodeRole.Api));
+        services.AddSingleton<IClusterNodeRegistry>(_registry);
+        services.AddSingleton<ISearchNodeStatusStore>(_status);
+        services.AddSingleton<IMeshCertificateProvider>(new FixedCertificate(_certificates["api"]));
+        services.AddYankiClusterOptions(configuration);
+        services.AddYankiSearchOptions(configuration);
+        services.AddRealtimeCluster(configuration);
+        return services.BuildServiceProvider();
+    }
+
+    private async Task<SearchNodeHost> StartSearchNodeAsync(string name)
+    {
+        int port = MeshTestCluster.FreePort();
+        X509Certificate2 certificate = _certificates[name];
+        WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Logging.ClearProviders();
+        builder.Configuration.AddConfiguration(Configuration(port, QueryTimeoutMs));
+        builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, port, listen =>
+        {
+            listen.Protocols = HttpProtocols.Http2;
+            listen.UseHttps(new HttpsConnectionAdapterOptions
+            {
+                ServerCertificate = certificate,
+                ClientCertificateMode = ClientCertificateMode.RequireCertificate,
+
+                // The service applies the allow-list itself (what is tested here), as the mesh stream does.
+                ClientCertificateValidation = static (_, _, _) => true,
+            });
+        }));
+
+        var index = new FakeSearchIndex();
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddMetrics();
+        builder.Services.AddSingleton<INodeInfo>(new TestNodeInfo(name, NodeRole.Search));
+        builder.Services.AddSingleton<IClusterNodeRegistry>(_registry);
+        builder.Services.AddSingleton<IMeshCertificateProvider>(new FixedCertificate(certificate));
+        builder.Services.AddSingleton<ISearchIndexProvider>(index);
+        builder.Services.AddYankiClusterOptions(builder.Configuration);
+        builder.Services.AddYankiSearchOptions(builder.Configuration);
+        builder.Services.AddRealtimeCluster(builder.Configuration);
+
+        WebApplication app = builder.Build();
+        app.MapYankiMesh();
+        app.MapYankiSearchService();
+        await app.StartAsync();
+        var host = new SearchNodeHost(app, name, port, index);
+        _nodes.Add(host);
+        return host;
+    }
+
+    private IConfiguration Configuration(int port, int queryTimeoutMs)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["Yanki:Cluster:Enabled"] = "true",
+            ["Yanki:Cluster:ClusterId"] = "search-tests",
+            ["Yanki:Cluster:MeshPort"] = port.ToString(CultureInfo.InvariantCulture),
+            ["Yanki:Cluster:Certificate:Source"] = "Store",
+            ["Yanki:Cluster:ConnectTimeoutMs"] = "1000",
+            ["Yanki:Search:QueryTimeoutMs"] = queryTimeoutMs.ToString(CultureInfo.InvariantCulture),
+        };
+        int i = 0;
+        foreach (string name in new[] { "api", "s1", "s2", "s3" })
+        {
+            settings[$"Yanki:Cluster:AllowedPeerThumbprints:{i++}"] = _certificates[name].Thumbprint;
+        }
+
+        return new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+    }
+
+    private GrpcChannel Channel(X509Certificate2 clientCertificate, int port)
+    {
+        string serverThumbprints = string.Join(',', _certificates.Values.Select(static c => c.Thumbprint));
+        var handler = new SocketsHttpHandler
+        {
+            SslOptions = new SslClientAuthenticationOptions
+            {
+                ClientCertificates = [clientCertificate],
+                RemoteCertificateValidationCallback = (_, presented, _, _) =>
+                    presented is not null && serverThumbprints.Contains(presented.GetCertHashString(), StringComparison.OrdinalIgnoreCase),
+            },
+        };
+        return GrpcChannel.ForAddress(new Uri($"https://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}"), new GrpcChannelOptions
+        {
+            HttpHandler = handler,
+            DisposeHttpClient = true,
+        });
+    }
+
+    private sealed class SearchNodeHost(WebApplication app, string nodeId, int port, FakeSearchIndex index) : IAsyncDisposable
+    {
+        private bool _disposed;
+
+        public string NodeId { get; } = nodeId;
+
+        public int Port { get; } = port;
+
+        public FakeSearchIndex Index { get; } = index;
+
+        public async ValueTask DisposeAsync()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            await app.DisposeAsync();
+        }
+    }
+
+    private sealed class TestNodeInfo(string nodeId, NodeRole roles) : INodeInfo
+    {
+        public string NodeId { get; } = nodeId;
+
+        public NodeRole Roles { get; } = roles;
+
+        public string Version => "0.1.0";
+
+        public string HostName => "127.0.0.1";
+
+        public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
+    }
+
+    private sealed class FixedCertificate(X509Certificate2 certificate) : IMeshCertificateProvider
+    {
+        public X509Certificate2 GetCertificate() => certificate;
+    }
+}
