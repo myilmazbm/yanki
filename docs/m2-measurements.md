@@ -393,7 +393,7 @@ geçerli ve başarısızdır; küme 3 geçerli / 0 geçersizdir.
 | 1k üyeli kanala 200 msg/s ve arka planda sohbet | **sağlandı** | 200,00 / 500,00 msg/s, her koşu | 3 / 0 |
 | Fan-out p99 < 150 ms | **sağlandı** | load-1: 35,07 ms (en yavaş alıcı p99 37,95 ms) | 3 / 0 |
 | send→ack p99 < 30 ms | **sağlanmadı** | load-1: fan-out 35,87 ms, sohbet 34,85 ms (Bulgu 3) | 3 / 0 |
-| Ürün koşulları (0 `ResyncRequired`, 0 kuyruk taşması, 0 `RATE_LIMITED`, canlı dışı ≤ %0,01) | **sağlanmadı** | load-1: canlı dışı ilk geliş %0,0451 (Bulgu 3); öteki koşullar her koşuda sağlandı | 3 / 0 |
+| Ürün koşulları (karar 1: 0 `ResyncRequired`, 0 kuyruk taşması, canlı dışı ≤ %0,01; `RATE_LIMITED` 0, aracın denetimi, yeri lidere açık, Bulgu 4 "Açık kalan" (6)) | **sağlanmadı** | load-1: canlı dışı ilk geliş %0,0451 (Bulgu 3); öteki koşullar her koşuda sağlandı | 3 / 0 |
 
 Ölçüm koşulları (hız ±%1, üreteç doymamış, port tükenmesi 0, kararlı durum ≥ 20 dk) satır değil, geçerliliktir: üç koşuda da
 sağlandı. Küme üç denemede kapandı (üç geçerli koşu); üçüncü blok kararı 4'e göre bir ürün bulgusu kümeyi durdurmaz.
@@ -1142,12 +1142,21 @@ ack en çok 676 / 701 ms, 14 boşluk doldurma; load-3: en çok 496 ms), sohbet g
 ack ve teslimi yalnız dağılım olarak tuttuğu için yavaş bir gönderim zamana yerleştirilemiyordu.
 
 **Ölçü aleti (kalır).** Düğüm her gönderimde bağlantı ve parti süresini ayrı ölçer (`yanki.data.connection_wait`,
-`yanki.data.statement_duration`, `operation = append`); 100 ms'yi bulan gönderim olay **1092** ile loglanır: başlangıcı (UTC), iki
+`yanki.data.statement_duration`, `operation = append`); 150 ms'yi bulan gönderim olay **1092** ile loglanır: başlangıcı (UTC), iki
 aşama ve partinin kendi SQL oturumunun beklemeleri (`sys.dm_exec_session_wait_stats`), saniyede en çok bir satır, aradakilerin sayısı
 ve en yavaşının başlangıcıyla (`docs/realtime.md`). Üreteç raporu her akışta 100 ms ve üstü her ack'i amaçlanan anıyla yazar
-(`streams.<akış>.slowAcks`, `docs/load-tools.md`). Sıcak yolun bedeli: gönderim başına iki zaman damgası ve iki histogram kaydı
-(dinleyici yoksa kayıt yok); bekleme okuması aynı bağlantıda bir gidiş-dönüştür, yalnız zaten yavaş olan ve loglanan gönderimde
-(saniyede en çok bir) yapılır. Aşağıdaki sonra koşusunda gönderim isteği p99'u 1,83 ms'dir; ölçü aletinin payı bundan ayrı ölçülmedi.
+(`streams.<akış>.slowAcks`, `docs/load-tools.md`). Sıcak yolun bedeli: gönderim başına bir zaman damgası (öteki ikisini `ChatSql`
+zaten alır) ve iki histogram kaydı (dinleyici yoksa kayıt yok); bekleme okuması aynı bağlantıda bir gidiş-dönüştür, yalnız zaten
+yavaş olan ve loglanan gönderimde (saniyede en çok bir) ve gönderimin sonucu döndükten sonra yapılır, yanıtı geciktirmez.
+
+*Aşağıdaki koşular bu ölçü aletinin ilk hâliyle koştu* (inceleme bulguları F3 ve F6, düzeltme turu): eşik 100 ms idi ve bekleme
+okuması sonuç dönmeden, yanıtın yolunda yapılıyordu (komut zaman aşımı 2 sn); gönderimin gövdesi ayrıca bir `async` sarmalayıcı ve
+bir kapanış taşıyordu. Düzeltmeden sonra eşik 150 ms (aşağıdaki "Eşik"in duraksama tanımı; 100 ms düğümün kendi GC duraklamalarının
+altındaydı ve olağan işletmede Warning satırı üretirdi), okuma yanıtın yolunun dışında (1 sn), sarmalayıcı kalktı. Bu yüzden b1 ve
+a1'in 1092 satırları 100 ms eşiğiyle yazıldı ve ack'lerin en büyükleri, okumanın yapıldığı saniyelerde, okumanın bir gidiş-dönüşünü
+içerebilir (a1'de 1092 satırı yoktur, okuma hiç yapılmadı; b1'de saniyede en çok bir gönderim). Ölçü aletinin gönderim başına payı
+ne ilk ne son hâliyle ayrı ölçüldü: b1 de a1 de onu taşır, dalın öncesiyle karşılaştırma koşusu **yapılamadı** (bu turda yeni koşu
+yok); son hâlinin payı ilkinden azdır (sarmalayıcı ve kapanış yok, bir zaman damgası az). Dördüncü adımın kümeleri son hâliyle koşar.
 
 **Koşullar (tanı koşuları).** Kümenin kendi örneği (SQL Server 2025 Express LocalDB 17.0.4025.3), madde 3'ün koşulları: tek düğüm
 (Release, `api`, mesh kapalı, `ws`, ölçü aleti dökümü açık), maskeler üreteç fiziksel 0–5 / SQL 6–7 / düğüm 8–15, 15.000 bağlantı,
@@ -1237,7 +1246,18 @@ istatistik işiyle örtüşen 0,25–0,39 sn'lik gönderimler) de aynı imzadır
 **Açık kalan.** (1) Isınmadaki `HOBT_VIRTUAL_ROOT` mandalının sahibi bulunmadı; a1'in ısınmasında 100 ms'yi aşan ack yoktur.
 (2) Silme partisi (`DeleteAsync`) ve üye ekleme (`SqlConversationWriter`) hâlâ tablo değişkeni kullanır; ikisi de seyrek yollardır,
 değiştirilmedi. (3) GC duraklamaları (73–102 ms) M7'ye taşınmış gözlemdir; a1'deki en büyük ack'ler (81–84 ms) onlardır. (4) Önce/sonra
-çifti birer koşudur; dördüncü adımın kümeleri sayıyı kışkırtmasız verir.
+çifti birer koşudur; dördüncü adımın kümeleri sayıyı kışkırtmasız verir. (5) Ölçü aletinin gönderim başına payı ölçülmedi (yukarıda).
+
+**Sözleşme testi `resume_live_gate_after_bound`** (inceleme bulgusu F8). Bu adımın ilk tam test koşusunda bir kez düşmüştü, iletisi
+alınmamıştı. Düzeltme turunda iletisiyle yeniden üretildi, ve dalın da kusuru değildir: dalın tabanında (`0cdc223`, `main`) dört
+koşuda dört, dalın ucunda altı koşuda altı kez düştü. İleti iki biçimdedir: bob'un oynatması c1'in `seq` 4'ünü oynatma yoluyla
+getirdi (beklenen: canlı yol), ya da c2'nin `seq` 2'si c1'in `seq` 3'ünden önce geldi. İkisi de oynatmanın plan okumasının alice'in
+`seq` 4'ü yazıldıktan sonra yapıldığını söyler (c1 için n = 2, c2 ile eşit, sıra kimliğe kalır). Neden testin eşzamanlamasıdır: bob'un
+`barrier`'ı yalnız okuma döngüsünün `Hello`'yu geçtiğini söyler (`Pong`), oynatma ise ayrı koşar ve okumalarını henüz yapmamış
+olabilir; fikstür alice'in gönderiminden önce sınırların okunduğunu varsayıyordu. Ürünün iki davranışı da protokole uygundur (sınırdan
+önce yazılan oynatılır, sonra yazılan kapıdan canlı geçer). Düzeltme yalnız test koşucusundadır: bir oynatması duraklatılmış aktörün
+`barrier`'ı oynatma duraklama noktasına varana kadar (en çok 10 sn) bekler (`FlowReplayPauses.WaitAtPausePointAsync`); fikstür ve ürün
+değişmedi. Sonra: üç duraklatma fikstürü üç kez birlikte ve `resume_live_gate_after_bound` 50 kez tek başına koştu, sonuç aşağıda.
 
 ### Bulgu 4: rampada `/sync` 503 (2026-11-30, üçüncü adım)
 
@@ -1253,13 +1273,20 @@ Düğümün havuzu o anda hâlâ büyüyordu (n0'ın SQL oturumları 78 → 79 �
 `ChatSql.RunAsync`), istekler arasında paylaşılan tek şey düğümün ana bağlantı havuzudur. SQL'de o aralıkta kilitlenme ya da hata
 olayı yoktur (`system_health`, inceleme). Kalan aday (a): havuzun hatası.
 
-**Neden: SqlClient havuzunun engelleme süresi (gösterildi); onu tetikleyen ilk başarısız açılış (bulunamadı).** SqlClient
+**Neden, ne kadarı gösterildi.** Üç parça vardır ve kanıtları farklıdır (düzeltme turunda, inceleme bulgusu F2 ile yeniden yazıldı):
+(i) *Yükseltici, SqlClient havuzunun engelleme süresi: kışkırtmada gösterildi ve kaldırıldı.* (ii) *chaos-3'teki rolü: imzadan
+çıkarıldı, gösterilmedi*; o koşuda hiçbir neden loglanmadı. (iii) *Onu tetikleyen ilk başarısız açılış: bulunamadı.* SqlClient
 (`Pool Blocking Period=Auto`, Azure SQL dışındaki sunucuda engelleme açık) bir fiziksel bağlantı açılışı başarısız olunca hatayı
 havuzda tutar: o an yeni bağlantı bekleyen her istek aynı hatayı birlikte alır ve sonraki 5 sn (art arda hatalarda 60 sn'ye kadar
 ikiye katlanır) yeni bağlantı gereken her istek SQL'e gitmeden aynı hatayla döner; boşta bağlantı bulan istek etkilenmez. chaos-3'ün
-imzası budur: bekleyenlerin ortak patlaması (~21 ms), sonra 5 sn boyunca milisaniyenin altında dönen patlamalar ve ardından hiçbir
-şey. Kanıt, kümenin kendi LocalDB örneğinde tek bir yeni fiziksel girişi reddeden bir oturum açma tetikleyicisiyle (havuzdan yeniden
-kullanılan bağlantıların girişi sayılmaz, `EVENTDATA` `IsPooled`; tetikleyici her denemeden sonra kaldırıldı):
+zaman imzası buna uyar: bekleyenlerin ortak patlaması (~21 ms), sonra 5 sn boyunca milisaniyenin altında dönen patlamalar ve ardından
+hiçbir şey; ama uyum bir zaman imzasıdır, chaos-3'ün kendi kaydı değil. **İki düğümlü rastlantı:** n0 ve n1 ayrı süreçlerdir, ayrı
+havuzları vardır; ikisinin ilk hatası 11 ms arayla geldi (n1 31,708, n0 31,719). Havuzun engellemesi bir düğümün içinde yayar, iki
+düğümü birlikte düşüremez: iki havuzda neredeyse aynı anda bir açılış başarısız oldu. Bu, istemcinin değil sunucunun (SQL ya da
+makine) tarafında ortak bir olayı gösterir, ve böyle bir olay `NeverBlock`'ta da her düğümde aynı anda birden çok açılışı
+düşürebilirdi. Kışkırtma kanıtı, kümenin kendi LocalDB örneğinde tek bir yeni fiziksel girişi reddeden bir oturum açma
+tetikleyicisiyle (havuzdan yeniden kullanılan bağlantıların girişi sayılmaz, `EVENTDATA` `IsPooled`; tetikleyici her denemeden sonra
+kaldırıldı):
 
 - *Tek başına havuz* (ayrı bir istemci süreci, aynı SqlClient 6.1.7, saniyede bir 167 eşzamanlı istek, soğuk havuz, ilk yeni giriş
   reddedildi): `Auto`'da beş denemede de ilk saniyenin 166–167 isteği aynı hatayı 7–68 ms'de birlikte aldı ve sonraki dört saniyenin
@@ -1276,14 +1303,25 @@ kullanılan bağlantıların girişi sayılmaz, `EVENTDATA` `IsPooled`; tetikley
 çakışmasıyla geçersizdir, ürünle ilgisi yoktur). İlk hatanın ne olduğu (adlandırılmış kanal, giriş, sunucu) **gösterilmedi**;
 bir sonraki seferde düğüm onu adlandırır: 503 veren her uç nokta, WebSocket isteği ve oynatma okuması nedeni olay 1091 ile loglar
 (aşama `connection`/`statement`, tür, SQL hata numarası ve sınıfı, süre; saniyede bir satır, aradakilerin sayısı;
-`docs/operations.md` "Sorun giderme"). Bağlantı aşamasında 1 ms'nin altında süren hata havuzun tuttuğu hatadır.
+`docs/operations.md` "Sorun giderme"). Bağlantı aşamasında 1 ms'nin altında süren hata havuzun tuttuğu hatadır. Sunucu tarafını
+düzeltme turundan beri kaos aracının kendisi saklar: kümenin kendi LocalDB örneğindeki her kaos koşusu SQL'in bağlantı halka
+tamponunu ve hata günlüğünü koşu klasörüne yazar (`sql-connectivity.txt`, `docs/load-tools.md`); ilk turun rampalarında bunu yalnız
+ayrı bir betik okuyordu. Bir sonraki sefer iki tarafta da adlandırılır.
 
 **Düzeltme.** Host, bağlantı dizesinde yazılı değilse `Pool Blocking Period=NeverBlock` koyar (`SqlConnectionPoolDefaults`; ana
-havuz ve oturum denetimi havuzu ikisi de; `docs/configuration.md`). Bir açılış hatası artık yalnız kendi isteğini düşürür; kaynağı
-ilk hata olan 1 istek dışındaki 96 isteğin nedeni ortadan kalkar. Oturum denetimi havuzu için de önemlidir: orada tek bir başarısız
-açılış 5 sn boyunca her toplu aramayı, yani dalgadaki her `Hello`'yu düşürebilirdi (ikinci blok kararı 2'nin aradığı kırılma); bu
-ölçülmedi. Zaman aşımı, havuz boyutu ve yeniden deneme değişmedi. Bedel: SQL gerçekten erişilemezken her istek kendi açılışını dener
-ve hatayı `Connect Timeout` içinde (mesh düğümünde 4 sn) alır, engellemede hemen alırdı. Sıcak yol: ayar yalnız SqlClient'ın açılış
+havuz ve oturum denetimi havuzu ikisi de; `docs/configuration.md`). Bir açılış hatası artık yalnız kendi isteğini düşürür:
+kışkırtmada 224 / 243 / 133 → 1 / 1 / 1 / 1 / 1. chaos-3'te bunun ne kadarını kaldırdığı **gösterilmedi**: yükselticinin orada
+çalıştığı çıkarımdır, ve iki düğüm kendi ilk hatasını aldığı için düzeltmeyle en az iki istek kalırdı; yukarıdaki ortak olay her
+düğümde birden çok açılışı düşürdüyse daha fazlası. Bulgu 4 bu yüzden **açıktır** ve karar 6(b)'nin "503 alan `/sync` olmamalı"
+sözü sağlanmadı; üçüncü kümeler 503'ü yeniden görürse olay 1091 ve `sql-connectivity.txt` nedeni adlandırır. Oturum denetimi havuzu
+için de önemlidir: orada tek bir başarısız açılış 5 sn boyunca her toplu aramayı, yani dalgadaki her `Hello`'yu düşürebilirdi (ikinci
+blok kararı 2'nin aradığı kırılma); bu ölçülmedi. Zaman aşımı, havuz boyutu ve yeniden deneme değişmedi. **Bedel** (lider kararı;
+ölçülmedi, düzeltme turunda yeni koşu yapılmadı): SQL gerçekten erişilemezken her istek kendi açılışını dener ve hatayı
+`Connect Timeout` içinde alır, engellemede hemen alırdı: mesh düğümünde 4 sn, **tek düğümde SqlClient'ın 15 sn'si** (tek düğüm
+`Connect Timeout`'u doldurmaz). SqlClient bir havuzun yeni bağlantılarını birer birer açar: yeni bağlantı gereken istekler bu
+açılışların arkasında sıraya girer ve her biri en çok `Connect Timeout` bekleyip 503 alır; düğüm başına bekleyen istek sayısı bu
+sürede birikir, oturum denetimi havuzunun `Hello` aramaları da aynı sırada bekler. Bunun "yavaşlar, kırılmaz" sayılıp sayılmadığı
+ölçülmedi (SQL durdurulmuş tek ve mesh düğümünde bekleyen istek ve `Hello` davranışı). Sıcak yol: ayar yalnız SqlClient'ın açılış
 hatası yolunda okunur, hatasız çalışmada davranış aynıdır; bu yüzden madde 3'ün önce/sonra çifti **koşulmadı** (gerekirse dördüncü
 adımın kümesi sayıyı verir).
 
@@ -1296,9 +1334,26 @@ istemcisi 500/sn (rampa 29,5–29,6 sn), 30 kanarya, ısınma 5 sn, kararlı 20 
 aralık arasında döndü). Her rampadan önce 15 sn'lik toplam işlemci ortalama %2,3–7,3, en çok %13,2 (bizden süreç yok); laboratuvar
 VM'leri açık.
 
-**Açık kalan.** (1) İlk başarısız açılışın nedeni (olay 1091 bir sonraki seferde adlandırır). (2) `/sync`, açılışında geçici olmayan
-bir SQL hatası alırsa 500 döner (deneylerdeki 17892); ürün davranışı değişmedi. (3) Bir koşunun tek bir başarısız açılışı yine bir
-`/sync`'i düşürür; karar 6(b)'nin "503 alan `/sync` olmamalı" sözü için bu tek isteğin de kalkması ilk hatanın nedenine bağlıdır.
+**Açık kalan.** (1) **Bulgu 4 açıktır** (liderin listesinde kalır): ilk başarısız açılışın nedeni ve iki düğümü 11 ms arayla
+düşüren ortak olay bulunamadı (olay 1091 ve `sql-connectivity.txt` bir sonraki seferde adlandırır). (2) `/sync`, açılışında geçici
+olmayan bir SQL hatası alırsa 500 döner (deneylerdeki 17892); ürün davranışı değişmedi. (3) Bir koşunun her başarısız açılışı yine
+bir `/sync`'i düşürür; karar 6(b)'nin "503 alan `/sync` olmamalı" sözü sağlanmadı, kalkması ilk hatanın nedenine bağlıdır.
+(4) *Lider kararı:* `NeverBlock` varsayılanı ve yukarıdaki bedeli (tek düğümde 15 sn'lik sıra). (5) *Lider kararı, kaos aracının
+kuralı* (inceleme bulgusu F1): araç ilk turda karşılanmayan her istemciyi ve yanıtsız her ilk `/sync`'i geçersiz sayıyordu; bu,
+sunucunun geri çevirdiği ya da yanıtlamadığı `Hello` ve ilk `/sync`'i de geçersizliğe koyuyor, geçersizlik de aynı koşudaki gerçek
+bir başarısızlığın önüne geçiyordu. Düzeltme turunda üreteç nedeni yazar ve araç nedene göre yargılar (`docs/load-tools.md`, "İlk
+`/sync` ve denetimin kapsamı"): sunucunun hata yanıtı başarısızlık, bağlanma, taşıma ve `UNAUTHENTICATED` geçersizlik. Liderin
+onayına kalan seçim: istemcinin 30 sn'si içinde yanıtlanmayan `Hello` ve ilk `/sync` **başarısızlık** sayıldı (öneri; gerekçe: düğüm
+bağlantıyı kabul etti ve 30 sn, 5 sn'lik yeniden bağlanma ve 15 sn'lik `/sync` sınırlarının üstündedir; üretecin kendi duruşu ayrıca
+geçersizliktir). Reddedilen seçenekler: hepsini geçersiz saymak (ilk tur; ürünün kırılmasını tekrarla gizler), hepsini başarısız
+saymak (üretecin port çakışmasını ürüne yazar; m2-stab3'ün bir rampasında 13 ilk `/sync` böyle bitti). Kayıttaki dört kaos koşusunun
+kararı değişmez: hiçbirinde karşılanmayan istemci, geri çevrilen `Hello` ya da yanıtsız ilk `/sync` yoktur; chaos-3'ün 97 503'ü iki
+kuralda da başarısızlıktır. (6) *Lider kararı, `RATE_LIMITED`'in yeri* (inceleme bulgusu F4): üçüncü blok kararı 1 ürün koşulu olarak
+canlı yol dışı payı, kuyruk taşmasını ve `ResyncRequired`'ı sayar; `RATE_LIMITED`'i saymaz. Araçlar onu farklı yargılar: madde 3'te
+(`yanki-wsload`) başarısız denetim, kaosta aralık dışındaysa ya da HTTP 429 ise geçersizlik (ikinci blok kararı 3). `docs/load-tools.md`
+genel kuralı düzeltme turunda kararın listesine döndü ve bu farkı yazar. Öneri: `RATE_LIMITED`'i ürün tarafına almak (aşırı yükte
+sunucunun bir isteği geri çevirmesidir) ve kaos aracını buna uydurmak; karar verilene kadar araçlar olduğu gibi kalır. İki kümede de
+`RATE_LIMITED` aralık dışında 0 olduğu için kayıttaki hiçbir karar değişmez.
 
 ## 500M tohumlama (2026-11-29, laboratuvar)
 
@@ -1472,7 +1527,7 @@ yapmaz; kayıp ve 10 sn satırlarını yalnız denetimi bütün istemcileri kaps
 | 3 | 1k üyeli kanala 200 msg/s ve arka planda sohbet | sağlandı | 200,00 / 500,00 msg/s | 3 / 0 | aynı yer |
 | 3 | Fan-out p99 < 150 ms | sağlandı | 35,07 ms (load-1; en yavaş alıcı p99 37,95 ms) | 3 / 0 | aynı yer |
 | 3 | send→ack p99 < 30 ms | **sağlanmadı** | 35,87 ms (load-1, fan-out; sohbet 34,85 ms; Bulgu 3) | 3 / 0 | aynı yer |
-| 3 | Ürün koşulları: 0 `ResyncRequired`, 0 kuyruk taşması, 0 `RATE_LIMITED`, canlı yol dışı ilk geliş ≤ %0,01 (ölçüm koşulları, hız ±%1 ve üreteç doymamış, geçerliliktir: her koşuda sağlandı) | **sağlanmadı** | canlı dışı %0,0451 (load-1; Bulgu 3); öteki koşullar her koşuda sağlandı | 3 / 0 | aynı yer |
+| 3 | Ürün koşulları (karar 1): 0 `ResyncRequired`, 0 kuyruk taşması, canlı yol dışı ilk geliş ≤ %0,01; `RATE_LIMITED` 0 (aracın denetimi, yeri lidere açık) (ölçüm koşulları, hız ±%1 ve üreteç doymamış, geçerliliktir: her koşuda sağlandı) | **sağlanmadı** | canlı dışı %0,0451 (load-1; Bulgu 3); öteki koşullar her koşuda sağlandı | 3 / 0 | aynı yer |
 | 4 | Üç düğüm, 15k bağlantı üçe dağılmış, madde 3'ün trafiği, ≥ 3 öldürme, kanarya ve sıcak gönderen yerleşimi | sağlandı | her koşuda 3 sayılan öldürme, dağılım 5.000/5.000/5.000, yerleşim sağlandı | 3 / 0 | "Madde 4: kaos, üç düğüm, ikinci küme", Karar |
 | 4 | Her öldürmede `Welcome` + oynatma ≤ 5 sn | sağlandı | 4,41 sn (chaos-2, öldürme 1); geri çevrilen `Hello` 0 | 3 / 0 | aynı yer |
 | 4 | `/sync` uzlaşması ≤ 15 sn | sağlandı | 10,73 sn (chaos-2, öldürme 3); başarısız kurtarma `/sync`'i 0 | 3 / 0 | aynı yer |

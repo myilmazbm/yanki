@@ -42,7 +42,10 @@ internal sealed class SlowAcks
     /// <summary>Most entries kept per stream (a 0.7 s stall at 700 sends/s is ~500).</summary>
     public const int Capacity = 20_000;
 
-    /// <summary>The limit: the node logs an append at or above the same 100 ms (event 1092).</summary>
+    /// <summary>
+    /// The limit (the record's "ten acks of 100 ms or more within one second" stall rule); the node logs an append from
+    /// 150 ms (event 1092).
+    /// </summary>
     public const double LimitMs = 100;
 
     private static readonly long LimitTicks = (long)(LimitMs * Stopwatch.Frequency / 1000);

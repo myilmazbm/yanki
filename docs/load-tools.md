@@ -25,10 +25,14 @@ sayılar `docs/m2-measurements.md`'ye yazılır. Tanımlar burada bir kez yazıl
   içinde, kararlı durum maddenin süresinden kısa değil (yukarıda).
 - **Geçerlilik ile başarısızlık nasıl ayrılır** (lider kararı 1, `docs/m2-plan.md` §4, "İkinci adımın sonucu ve lider kararları
   (üçüncü blok)"). Önce ölçümün kendi koşulları yargılanır: ulaşılan hız, üretecin doygunluğu ya da duruşu, port tükenmesi, aracın
-  kusuru. Biri tutmuyorsa koşu **geçersizdir**. Tutuyorsa koşu geçerlidir, ve ürünün davranışına ait bir koşulun aşılması (canlı yol
-  dışı pay, kuyruk taşması, `ResyncRequired`, `RATE_LIMITED`, sunucunun hata yanıtıyla biten bir istek) koşuyu **başarısız** yapar,
-  geçersiz değil. §1.3 madde 3'ün "koşu ancak şunlarla geçerlidir" listesi böyle okunur: ürünün neden olduğu bir aşımı geçersiz sayıp
-  koşuyu tekrarlamak kusuru tekrar sayısıyla gizlerdi. Araçlar bu ayrımla yargılar.
+  kusuru. Biri tutmuyorsa koşu **geçersizdir**. Tutuyorsa koşu geçerlidir, ve ürünün davranışına ait bir koşulun aşılması (kararın
+  saydıkları: canlı yol dışı pay, kuyruk taşması, `ResyncRequired`) koşuyu **başarısız** yapar, geçersiz değil. §1.3 madde 3'ün "koşu
+  ancak şunlarla geçerlidir" listesi böyle okunur: ürünün neden olduğu bir aşımı geçersiz sayıp koşuyu tekrarlamak kusuru tekrar
+  sayısıyla gizlerdi. Kararın saymadığı iki koşulu araçlar bugün farklı yargılar (lider için açık nokta, `docs/m2-measurements.md`
+  "Bulgu 4", "Açık kalan"): `RATE_LIMITED` ve HTTP 429 `yanki-wsload`'da (madde 3 ve 5) başarısız bir denetimdir (`rateLimited`),
+  kaosta aralık dışındaysa ya da HTTP 429 ise **geçersizliktir** (ikinci blok kararı 3, "Aralık içindeki `RATE_LIMITED`"); sunucunun
+  hata yanıtıyla biten bir istek `yanki-wsload`'da başarısız denetimdir (`http.errors`, gönderim hataları), kaosta ilk `/sync` ve
+  `Hello` için "İlk `/sync` ve denetimin kapsamı"nın kuralıyla yargılanır.
 - **Üreteç doygunluğu.** Zamanlayıcı gecikmesi = gerçek gönderim anı − `t_intended`. p99'u 5 ms'yi aşarsa ya da üreteç süreci
   işlemcisinin ortalaması kendisine ayrılan çekirdeklerin %80'ini aşarsa üreteç doymuştur. Bu kural madde 3 ve 5'indir (orada
   yargılanan sayılar milisaniyedir); madde 4'te doygunluk raporlanır, yargılanmaz, yargılanan üretecin duruşudur (lider kararı 2,
@@ -315,8 +319,8 @@ geçmiş isteğini daha önce dokunulmamış bir konuşmaya yollar (soğuk önbe
 **Yavaş ack'ler** (m2-stab3, Bulgu 3). Dağılım kaç gönderimin yavaş olduğunu söyler, ne zaman olduğunu söylemez. Rapor her akış
 için 100 ms ve üstü süren her ack'i amaçlanan anıyla (UTC, ms) ve süresiyle yazar: `streams.<akış>.slowAcks` = `limitMs`, `count`,
 `kept` (en çok 20.000) ve `entries` (`[amaçlanan an, ms]`, zamana göre sıralı). Isınma dahildir (pencere raporun zaman alanlarından
-okunur); karar bunu okumaz. Düğümün aynı eşikteki karşılığı olay 1092'dir (`docs/realtime.md`): ikisi ve SQL'in izi tek zaman
-çizgisine konabilir.
+okunur); karar bunu okumaz. Düğümün karşılığı olay 1092'dir (`docs/realtime.md`; eşiği 150 ms, m2-stab3'ün tanı koşularında
+100 ms idi): ikisi ve SQL'in izi tek zaman çizgisine konabilir.
 
 **Rapor ve karar.** `--report` JSON'u: yapılandırma (adres ve belirteç yok), üreteç (zamanlayıcı gecikmesi, işlemci), bağlantılar
 (saniyede bir örneklenen kararlı durum en küçüğü, hatalar), portlar, akışlar (hedef ve ulaşılan hız, ack ve teslim dağılımları),
@@ -627,11 +631,19 @@ chaos-verdict --run <klasör>` koşuyu klasördeki dosyalardan yeniden değerlen
   küçükse başarısızlık, değilse geçersizliktir; aynı istemcilerin eksik `Welcome`, `ReplayComplete` ya da `/sync`'i varsa
   başarısızlıktır. Aralık başına en büyük gecikme `generatorStops.processes.<süreç>.intervals`'tadır; `source` dilim başına olay
   dosyasından mı, raporun kararlı durum en büyüğünden mi okunduğunu söyler.
-- **İlk `/sync` ve denetimin kapsamı** (lider kararı 2, üçüncü blok). Sunucunun hata yanıtıyla (HTTP durum kodu) biten bir ilk
-  `/sync` ürünün başarısızlığıdır: büyüklüğü olmayan bir sayım gibi gecikme ne olursa olsun koşuyu bırakır (raporun `failures`'ı,
-  durum koduyla). Hiç karşılanmayan istemci (`connections.target` − `everWelcomed`, istemcinin kendi nedeni: bağlanma, port)
-  koşuyu **geçersiz** yapar. Hiç yanıt almayan ilk `/sync` (durum 0: istemcinin taşıması mı sunucu mu, ayrılamaz) aracın seçimiyle
-  geçersizdir. Kayıt defteri bir istemciyi ancak karşılanmış ve ilk `/sync`'ini okumuşsa denetime alır; rapor denetimin kaç
+- **İlk `/sync` ve denetimin kapsamı** (lider kararı 2, üçüncü blok; kural `ClientStartRule`, nedene göre). Üreteç hiç
+  karşılanmayan istemcinin son denemesinin nedenini (`connections.neverWelcomedBy`) ve ilk `/sync` hatasını (`errors.initialSync:<durum>`)
+  yazar. **Başarısızlık** (sunucunun yanıtı ya da yanıtsızlığı; büyüklüğü olmayan sayım gibi gecikme ne olursa olsun koşuyu bırakır):
+  HTTP durum koduyla biten ilk `/sync`; istemcinin 30 sn'si içinde yanıt almayan ilk `/sync` (`initialSync:timeout`); hata çerçevesiyle
+  geri çevrilen `Hello` (`errors.hello:<kod>`, `UNAUTHENTICATED` dışında; karşılanmayan istemcide de sonradan karşılanan istemcide de:
+  "geri çevrilen `Hello` olmamalı", ilk blok kararı 6(b)) ve açık soket üzerinde 30 sn'de `Welcome` almayan istemci
+  (`helloUnanswered`). **Geçersizlik** (istemcinin kendi nedeni ya da aracın ayıramadığı): bağlanamayan istemci (`connect`: kendi
+  portu, taşıması ya da dinleyen yok), yanıttan önce kapanan soket (`helloClosed`), `UNAUTHENTICATED` (`auth`: aracın belirteci mi
+  sunucunun oturum denetimi mi, ayrılamaz), taşıması biten ilk `/sync` (`initialSync:0`; m2-stab3'ün bir rampasında üretecin port
+  çakışması, `AddressAlreadyInUse`) ve nedeni yazılmamış eski rapor. Bu sınıflama lider kararı 2'nin aracın elindeki ayrımla
+  uygulanışıdır; yanıtsızlığı (30 sn) başarısızlığa koymak lidere açık noktadır (`docs/m2-measurements.md` "Bulgu 4", "Açık
+  kalan"). Geçersizlik başarısızlığın önüne geçer ama ikisinin nedenleri de raporda durur. Kayıt defteri bir istemciyi ancak
+  karşılanmış ve ilk `/sync`'ini okumuşsa denetime alır; rapor denetimin kaç
   istemciyi kapsadığını yazar (`lossAuditCoverage`: `clientsCovered` / `clientsInLedgers`, `complete`) ve kayıp ile 10 sn satırları
   yalnız denetimi bütün istemcileri kapsayan koşuda "sağlandı" olabilir (`lossLineMet`, `deadlineLineMet`). Denetimin dışında kalıp
   istemci raporlarının açıklamadığı istemci varsa koşu geçersizdir.
@@ -651,7 +663,10 @@ kayıp denetiminin tamamı; yolcu raporu; düğüm başına son başlatmanın d�
 toplama kipi, sayıları, toplam duraklama ve en uzun beş duraklama, bellek, iş parçacığı havuzu, duruş algılayıcının en büyük
 gecikmeleri; oturum araması ve oturum sonu yoklaması ölçüleri, `sessionLookups`: adı `yanki.identity.session_` ile başlayan her seri); iki üretecin raporları. Koşu biterken her düğümün son dökümü (`node-<i>-dump.json`) ve tohumlama
 raporu (`seed-report.json`) koşu klasörüne kopyalanır, maskeler `driver.json`'a yazılır: `chaos-verdict` koşullar ve sunucu
-toplamları için bunları okur, kümenin o anki hâlini değil (dosya yoksa rapor bunu yazar).
+toplamları için bunları okur, kümenin o anki hâlini değil (dosya yoksa rapor bunu yazar). Kümenin kendi LocalDB örneğinde koşu
+klasörüne SQL'in kendi kaydı da yazılır (`sql-connectivity.txt`: koşu başından beri bağlantı halka tamponu `RING_BUFFER_CONNECTIVITY`
+ve hata günlüğü; Bulgu 4): bir açılış hatasını düğümün olay 1091'i istemci tarafından, bu dosya sunucu tarafından adlandırır. Ham
+dosyadır, yerel hesabın adını taşıyabilir, commit'lenmez; karar onu okumaz.
 
 ### `data` (§1.3 madde 5)
 
