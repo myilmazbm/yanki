@@ -604,7 +604,7 @@ sayılmadığı, dağılım, yerleşim (yolcular dahil), istemci dağılımları
 aralıklar dışı sayılar; üretecin denetimleri; pencere dışı canlılık; gecikmenin aralıklara göre bölünmesi ve üretecin duruşu;
 kayıp denetiminin tamamı; yolcu raporu; düğüm başına son başlatmanın döküm toplamları (çalışma zamanı özeti, `runtime`: çöp
 toplama kipi, sayıları, toplam duraklama ve en uzun beş duraklama, bellek, iş parçacığı havuzu, duruş algılayıcının en büyük
-gecikmeleri; oturum araması ölçüleri, `sessionLookups`); iki üretecin raporları. Koşu biterken her düğümün son dökümü (`node-<i>-dump.json`) ve tohumlama
+gecikmeleri; oturum araması ve oturum sonu yoklaması ölçüleri, `sessionLookups`: adı `yanki.identity.session_` ile başlayan her seri); iki üretecin raporları. Koşu biterken her düğümün son dökümü (`node-<i>-dump.json`) ve tohumlama
 raporu (`seed-report.json`) koşu klasörüne kopyalanır, maskeler `driver.json`'a yazılır: `chaos-verdict` koşullar ve sunucu
 toplamları için bunları okur, kümenin o anki hâlini değil (dosya yoksa rapor bunu yazar).
 

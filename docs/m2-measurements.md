@@ -522,7 +522,7 @@ oturum araması `m2-stab` paketinin işidir (karar 6).
   verdiğinin de altında kaldı; yeniden bağlanma her öldürmede ≤ 3,8 sn. Maske değişikliği bu yüzden bir koşul değişikliğidir. Lidere
   bulgu: 5.000 istemcilik bir dalgada 2 sn'lik oturum arama süresi aşılabiliyor ve aşılınca istemcinin uç değiştirmesi yeniden bağlanmayı
   5 sn'nin üstüne taşıyor; nedeni (SQL'in o anki yükü, bağlantı havuzu, düğümün kendisi) bu kayıtlardan ayrılamaz. Varsayılan
-  değiştirilmedi.
+  değiştirilmedi. Nedeni ve düzeltmesi sonradan bulundu: aşağıda "Bulgu 2" (bağlantı havuzunun dalgadaki büyümesi).
 - **LocalDB'nin sınırları.** 4 çekirdek ve ~1,4 GB arabellek: dalga anlarında SQL'in işlemcisi 5 sn'lik örneklerde en çok 3,08–3,98
   mantıksal çekirdeğe çıktı (yukarıda); bütün pencerede ortalama 0,78–0,82 mantıksal çekirdek. Üç düğüm, SQL, üreteç ve kanaryalar tek makinededir; düğümlerin 3/3/2 çekirdeği sunucu
   donanımı değildir (M7 istisnası, K2).
@@ -652,6 +652,123 @@ komut zaman aşımı 5 sn; paralel bir test koşusu aynı LocalDB örneğini yü
 ayrılamaz. Testin bir özelliği not edilir: gönderen bağlantılar beşinci ack'ten sonra okumayı bırakır, konuşmanın kalan çerçeveleri
 onların kuyruğunda birikir; bu yalnız o bağlantının kendi kuyruğunu taşırabilir, gözlemcileri etkilemez. Testin hata iletisi artık
 gelen çerçeveyi (kapsamlı ya da tam resync) ve zamanı yazar; bir sonraki düşüşte yol oradan ayrılır. Ürün değiştirilmedi.
+
+### Bulgu 2: yeniden bağlanma dalgasında oturum araması (2026-11-30)
+
+**Gözlenen.** chaos-2'nin öldürme 1'inde (SQL fiziksel çekirdek 6–7'de, 4 mantıksal) n0'ın 5.000 istemcisi sıradaki uca, n1'e
+döndü. Olay dosyasından yeniden kuruldu: 4.796'sı n1'de `Welcome` aldı (0,07–3,50 sn), 204'ünün `Hello`'su n1'de oturum araması
+2.000 ms'de bitmediği için çerçevesiz kapandı, bu istemciler geri çekilmeyle n2'ye gitti ve `Welcome`'ı 3,81–5,29 sn'de aldı (40'ı
+5 sn'nin üstünde). n1'de `Welcome` almış 181 istemcinin kurtarma `/sync`'i 3,99–4,93 sn'de 503 döndü. 5 sn'yi aşan 1.574 üreteç
+istemcisinin 1.534'ü n1'de zamanında `Welcome` alıp oynatmayı geç bitirenlerdi (en geç 7,04 sn), 40'ı n2'ye geçenlerdi.
+
+**Koşullar (tanı koşuları).** chaos-2'ninkiler: üç düğüm (Release, `api`, mesh açık, `ws`, ölçü aleti dökümü açık), maskeler
+üreteç fiziksel 0–5 / SQL 6–7 / düğümler 8–10, 11–13, 14–15; 15.000 üreteç istemcisi ve 30 kanarya, madde 3'ün trafiği; ısınma 2 dk,
+kararlı durum 20 dk, `--kills 6`, öteki seçenekler aracın varsayılanı. Yolcular koşmadı (`chat-probe` bu çalışma ağacında
+derlenmemişti; 20 istemcidir). Veritabanı yeniden tohumlandı (50M mesaj, 15.050 kullanıcı, 10,7 dk). Her koşudan önce bir dakikalık
+toplam işlemci ortalama %3,3–3,6, en çok %9,3–13,6 (bizden süreç yok; en çok işlemci alan masaüstü yardımcı süreçleri);
+laboratuvar VM'leri açık. Üreteç her iki koşuda da madde 4'ün kayıtlı koşularındaki gibi doydu (gecikme p99 9,57 ve 8,15 ms);
+koşular tanı içindir, kayda geçmez. SQL tarafında ayrı bir örnekleyici saniyede bir süreç başına SQL oturumlarını, çalışan ve
+bekleyen istekleri, 5 sn'de bir `sys.dm_exec_query_stats`'ı okudu.
+
+**Yeniden üretme: altı öldürmede olmadı.** Düzeltmeden önceki koşuda (before) altı öldürmenin hiçbirinde `Hello` geri çevrilmedi,
+`/sync` 503 almadı, `RATE_LIMITED` yoktu; yeniden bağlanma en çok 4,38 sn, `/sync` en çok 10,98 sn. Ölçü aletleri en kötüsünde
+şunu gösterdi (iki dalga alan, 2 çekirdekli n2; dökümü son başlatmasından, öldürme 3 ve 6'nın dalgaları):
+
+- **İki saniye nereye gidiyor: bağlantı beklemesine.** Oturum araması p99 362 ms, en çok 410 ms; bunun bağlantıyı almak olan kısmı
+  p99 332 ms, en çok 346 ms. Uçuşta en çok 256 arama (Hello sınırının kendisi). SQL'de aramanın ifadesi dalga başına 5.010 kez koştu,
+  ortalama 0,03 ms CPU ve 0,03–0,09 ms süre: ifade ve SQL içindeki bekleme aramanın binde birini bile tutmuyor; düğüm durmadı (duruş algılayıcının
+  dalgalardaki en uzun duruşu 102–135 ms).
+- **Bağlantı neden bekletiyor: havuz dalgada yüzlerce yeni fiziksel bağlantı açıyor.** Dalgayı alan düğümün SQL oturumları öldürmeden
+  sonraki birkaç saniyede 79 → 336, 28 → 386, 26 → 211, 34 → 270 (+185…+358) oldu; her yeni fiziksel bağlantı bir SQL girişidir. Tek
+  istisna öldürme 5'tir: aynı düğüm bir önceki dalgadan kalan 211 boşta bağlantıyla dalgayı aldı (+2) ve en geç yeniden bağlanma
+  3,04 sn oldu. Aynı mekanizma ayrıca ölçüldü (koşulardan sonra, aynı LocalDB örneği, kendi havuzuyla, `SELECT 1`): soğuk bir havuzda
+  aynı anda 256 açılış SQL boştayken en geç 329 ms'de, SQL'in işlemcisi on iki işçiyle doldurulmuşken en geç 1.376 ms'de bitti; havuzda
+  256 boşta bağlantı varken aynı 256 açılış SQL doluyken de 27 ms'de bitti. Yani aramanın süresi SQL'in yüküyle büyüyen giriş
+  maliyetidir, ifade değil; SQL tavanına değince (chaos-2'de 4 mantıksal çekirdeğin 3,98'i) 2 sn'yi aşar.
+- **Öldürmeden sonra SQL'i ne dolduruyor** (öldürmeden sonraki 10–12 sn, `sys.dm_exec_query_stats`; girişler bu sayıda yoktur): ifadeler
+  toplam 14,0–16,0 sn CPU (öldürmeden önceki aynı süre 2,0–3,1 sn). Bunun 6,2–8,3 sn'si kurtarma `/sync`'i (4.010–5.263 çalışma, ortalama
+  1,5 ms CPU), 2,3–5,3 sn'si oynatma okuması (1.421–6.125 çalışma, 0,9–1,6 ms), 0,14–0,18 sn'si oturum araması (5.010 çalışma). SQL
+  sürecinin işlemcisi (5 sn'lik örnekler) dalgada 2,43–3,33 mantıksal çekirdeğe çıktı (maskenin izni 4); ifadelerin CPU'su ile süreçinki
+  arasındaki fark girişleri de içerir, ayrı ölçülemedi.
+- **Geri çevrilen istemci ne yapıyor, ne pahalıya geliyor** (chaos-2'den, yukarıda). Aramanın 2 sn'si dolunca bağlantı çerçevesiz
+  kapanır (`internal error`, 1001); istemci olağan geri çekilmeyle (0,5 sn ±%20) listedeki sonraki uca gider, orada da önbelleği soğuk
+  olduğundan yeni bir arama, yeni bir WS bağlantısı ve yeni bir oynatma yapar. İlk düğümde SQL'in işi (bağlantının girişi dahil)
+  yapılmış ve boşa gitmiştir; ikinci deneme aynı dalganın daha yüklü anına düşer. 204 istemci 3,81–5,29 sn'de geri geldi. 181 `/sync`
+  503'ü ise `Hello`'su aynı düğümde başarılı olmuş istemcilerdedir: o oturum önbellektedir, `/sync`'in SQL'e gitmesinin bu koşuda tek
+  yolu önbelleğe güvenin düşmesidir (son başarılı oturum sonu yoklamasının başlangıcı 1 sn'den eski; yoklama ~750 ms'yi aşınca olur).
+  Yoklama aynı havuzdan bağlantı alıyordu. chaos-2'de bunu doğrudan gösteren ölçü yoktu; bu nedenle önbelleğin neden kaçırıldığı
+  (`absent`, `untrusted`) ve yoklamanın süresi düğümün dökümüne eklendi (`docs/realtime.md`). Bu bir döngüdür: dalga havuzu yığar,
+  yığılma yoklamayı geciktirir, önbellek kullanılmaz olur, bağlı istemcilerin istekleri de SQL'e gider ve yığılmayı büyütür.
+
+**Neden.** Önbelleği kaçıran her oturum araması kendi bağlantısını ana havuzdan istiyordu. Dalgada bir düğüme saniyeler içinde 5.000
+`Hello` gelir, aynı anda 256'sı arama yapar (Hello sınırı); havuzda o kadar boşta bağlantı yoksa havuz eksik kalanları yeni fiziksel
+bağlantıyla, yani SQL girişleriyle açar. Girişin maliyeti SQL'in işlemcisinden gelir ve dalgada SQL `/sync` ve oynatmayla zaten
+doludur; bekleme böylece ifadenin yüz katlarına çıkar ve `LookupTimeoutMs`'i aşar. Aynı havuzda bekleyen oturum sonu yoklaması
+gecikince önbellek kullanılmaz olur.
+
+**Düzeltme** (`docs/identity-sessions.md` "Doğrulama"). (1) Önbelleği kaçıran aramalar o an bekleyen öteki aramalarla tek ifadede
+toplanır (`SessionLookupBatcher`, `OPENJSON` ile token özeti başına bir indeks araması): tek arama beklemeden kendi ifadesini koşar,
+düğümde en çok iki ifade aynı anda uçar, uçarken gelenler bellekte bekler ve sıradaki ifade hepsini alır (en çok 256). Dalganın
+aramaları böylece düğüm başına en çok iki bağlantı ister, havuzu büyütmez. (2) Arama ifadeleri ve oturum sonu yoklaması ayrı bir
+havuzdan açılır (aynı bağlantı dizesi, farklı `Application Name`): ana havuzdaki bir yığılma ne aramayı ne yoklamayı bekletir, önbelleğe
+güven dalgada düşmez. Zaman aşımı, havuz boyutu ve Hello sınırı değişmedi; her arama yine çağrısından itibaren 2 sn ile sınırlıdır ve
+aşan arama yine geçici hatadır. Protokol ve istemci kuralları değişmedi.
+
+**Önce ve sonra, aynı maske (üreteç 0–5 / SQL 6–7), altışar öldürme.** Süreler `t_kill`'den saniye; "yeniden bağlanma" `Welcome` +
+`ReplayComplete`; "SQL oturumu" dalgayı alan düğüm sürecinin SQL oturumları, öldürmeden hemen önce → sonraki 12 sn'de en çok.
+
+| Koşu | Geri çevrilen `Hello` / 503 `/sync` / `RATE_LIMITED` | Yeniden bağlanma p99 / en geç | `/sync` en geç | Arama en çok (bağlantı beklemesi) | Arama ifadesi dalga başına | SQL oturumu artışı | SQL işlemci tepe |
+|---|---|---|---|---|---|---|---|
+| before | 0 / 0 / 0 | 2,63–4,33 / 4,38 | 10,98 | 410 ms (346 ms) | 5.010 | +2 … +358 (en çok 28 → 386) | 2,43–3,33 |
+| after | 0 / 0 / 0 | 2,35–3,45 / 3,49 | 10,74 | 97 ms (10,5 ms) | 154–543 | +3 … +87 (en çok 67 → 154) | 2,50–3,03 |
+
+Sonraki koşuda (after) her öldürmede 5.000 istemcinin hepsi ilk denemede geri geldi; önbelleğin güvensiz olduğu için kaçırılan arama 0
+(`untrusted` 0), oturum sonu yoklaması en çok 92 ms. Dalga başına arama ifadesi 5.010'dan 154–543'e indi (CPU 0,14–0,18 sn'den
+0,06–0,10 sn'ye); bir ifade en çok 161 token aldı, en uzunu 72 ms sürdü. n2'de arama p99 90,5 ms'dir ve bunun çoğu bellekteki
+beklemedir (ifade p99 19 ms). Sayılar 5 ve 15 sn'nin altında kaldığı için SQL tavanının sınır olup olmadığı bu maskede sorulmadı;
+SQL'in 5 sn'lik tepesi 4 mantıksal çekirdeğin en çok 3,03'üdür. İki koşunun öteki sonuçları: before `chaos-verdict`'te pencere dışı
+boşluk doldurma payıyla (%0,0146 > %0,01) kaldı, after geçti (ikisi de yolcusuz, üreteç doymuş; kayda geçmez).
+
+**Varsayılan maske (üreteç 0–3 / SQL 4–7), düzeltmeden sonra, iki koşuda altı öldürme** (aynı küme ve veritabanı, `--kills 3`,
+kararlı 12 dk; önceki dakikanın toplam işlemcisi ortalama %3,4–3,5). Karşılaştırma madde 4'ün aynı maskedeki dokuz kayıtlı
+öldürmesidir (chaos-3–5): yeniden bağlanma en geç 2,40–3,79 sn, `/sync` en geç 10,6–11,1 sn.
+
+| Öldürme (dalgayı alan düğüm) | 1 (n2) | 2 (n0) | 3 (n1) | 4 (n0) | 5 (n2) | 6 (n1) |
+|---|---|---|---|---|---|---|
+| `Welcome` en geç | 2,78 | 2,33 | 2,62 | 2,35 | 2,68 | 2,29 |
+| Yeniden bağlanma p99 / en geç | 3,96 / **4,00** | 2,41 / 2,49 | 2,48 / 2,63 | 2,60 / 2,72 | 3,04 / 3,14 | 2,20 / 2,31 |
+| `/sync` en geç | 10,76 | 10,31 | 10,41 | 10,27 | 10,66 | 10,19 |
+
+Geri çevrilen `Hello` 0, 503 `/sync` 0, `RATE_LIMITED` 0; `/sync` kayıttakinden kötü değil. Yeniden bağlanmada bir öldürme kaydın en
+kötüsünü 0,21 sn aştı (4,00 > 3,79 sn; ikisi de 2 çekirdekli n2'nin aldığı dalga, kayıtta n2 dalgaları 3,30–3,79 sn). Aşım oynatma
+kısmındadır: o dalgada `Welcome` en geç 2,78 sn'dir (kayıtta 2,32–3,21), arama bu kısımdadır; SQL'de o saniyelerde bekleyen isteklerin
+çoğu `ASYNC_NETWORK_IO` (84 istek, SQL sonucu düğümün okumasını bekliyor) ve `LATCH_SH` (88) idi, yani 2 çekirdekli düğüm ve SQL içi
+bekleme; ana havuz +138 büyüdü (oynatma ve `/sync`). Değişiklik oynatma yoluna dokunmadığı ve aynı düğümün öteki dalgası 3,14 sn olduğu için bu,
+düzeltmenin sonucu sayılmadı; ama "kötü değil" de denemez: tek örnektir, nedeni ayrılamadı.
+
+**HTTP: `/sync` ve geçmiş yavaşlamadı.** Her HTTP isteği aynı aramadan geçer. Tek düğüm (n0, aynı veritabanı), 15.000 bağlantı,
+`yanki-cluster data` ile ısınma 30 sn, kararlı 2 dk, 16 kaynak adresi; önce ve sonra aynı komut (ms):
+
+| Koşu | Geçmiş (500 istek/sn) p50 / p99 / p99,9 / en çok | `/sync` (625 istek/sn) p50 / p99 / p99,9 / en çok | Arama p50 / p99 (SQL'e giden 78,6 bin arama) |
+|---|---|---|---|
+| before | 0,764 / 2,405 / 15,98 / 45,9 | 1,420 / 4,511 / 7,16 / 32,1 | 0,16 / 32 |
+| after | 0,786 / 2,099 / 5,40 / 27,3 | 1,452 / 4,515 / 7,53 / 31,2 | 0,25 / 35 |
+
+İki koşu da geçti, hata 0. Önbelleği kaçıran tek bir arama ~0,09 ms uzadı (ifadeye bir iş parçacığı geçişi ve `OPENJSON`); istek
+süresinde fark gürültünün içindedir. **Değişikliğin yolları:** `Hello` ve her HTTP isteğinin önbellek kaçağı, oturum sonu yoklaması.
+Gönderim, fan-out, tarihçe okuması ve oynatma bu yolda değildir (WS isteği oturumu bağlantıda bir kez doğrular); madde 3'ün çifti
+bu yüzden koşulmadı.
+
+**Gerçek bir sunucuda.** Mekanizma çekirdek sayısına bağlı değildir: dalgada bağlantı ihtiyacı Hello sınırından (256) gelir, giriş
+maliyeti SQL'in yükünden ve uzaklığından (ayrı makinede ağ gidiş-dönüşü, TLS ve Kerberos ile daha pahalıdır, ölçülmedi). Toplu ifade bu
+ihtiyacı düğüm başına iki bağlantıya indirir. Ayrı havuz düğüm başına en çok üç bağlantı ekler (sunucuda üç oturum; boşta bağlantı iş
+parçacığı tutmaz). Ürün varsayılanı değişmedi.
+
+**Açık kalan.** (1) chaos-2'nin 2 sn'yi aşması bu oturumda yeniden üretilmedi; nedenin kanıtı önce koşusunun ölçüleri, chaos-2'nin
+olay dosyası ve ayrı açılış ölçümüdür. (2) chaos-2'nin 1.534 geç oynatmasının aynı havuz yığılmasından gelmesi olasıdır (oynatma
+okuması da ana havuzdan bağlantı alır), gösterilmedi; bu oturumun dört koşusunda yeniden bağlanma en çok 4,00 sn oldu. Oynatma ve
+`/sync` dalgada ana havuzu hâlâ +3…+138 bağlantı büyütüyor; ölçütü bozduğu görülmedi, düzeltilmedi. (3) Hello sınırı doluyken bekleme (`inbound.concurrency_wait`)
+2 çekirdekli düğümde en çok 362 ms'dir; ölçütün altındadır.
 
 ## 500M tohumlama (2026-11-29, laboratuvar)
 
@@ -825,8 +942,8 @@ madde 4'te geçersiz koşuların sayıları gözlem olarak ayrıca yazılır.
 | 3 | send→ack p99 < 30 ms | sağlandı | 18,14 ms (load-1, fan-out) | 3 / 0 | "Madde 3", Karar |
 | 3 | Geçerlilik: 0 `ResyncRequired`, 0 kuyruk taşması, 0 `RATE_LIMITED`, hız ±%1, üreteç doymamış, canlı yol dışı ilk geliş ≤ %0,01 | sağlandı | canlı dışı %0,0033 (load-1); diğerleri 0 | 3 / 0 | "Madde 3", Karar |
 | 4 | Üç düğüm, 15k bağlantı üçe dağılmış, madde 3'ün trafiği, ≥ 3 öldürme, kanarya ve sıcak gönderen yerleşimi | açık (karar 6: yeni küme) | her koşuda 3 sayılan öldürme, yerleşim sağlandı | 4 / 1 | "Madde 4", Sonuçlar ve Karar |
-| 4 | Her öldürmede `Welcome` + oynatma ≤ 5 sn | açık (karar 6) | geçerli koşularda 4,44 sn (chaos-1); geçersiz chaos-2'de 7,04 sn (açık bulgu, karar 6b) | 4 / 1 | "Madde 4", Karar |
-| 4 | `/sync` uzlaşması ≤ 15 sn | açık (karar 6) | geçerli koşularda 11,13 sn (chaos-5), başarısız 0; geçersiz chaos-2'de 181 kurtarma `/sync`'i 503 (açık bulgu, karar 6b) | 4 / 1 | "Madde 4", Karar |
+| 4 | Her öldürmede `Welcome` + oynatma ≤ 5 sn | açık (karar 6) | geçerli koşularda 4,44 sn (chaos-1); geçersiz chaos-2'de 7,04 sn (açık bulgu, karar 6b; nedeni ve düzeltmesi "Bulgu 2", yeni kümede ölçülecek) | 4 / 1 | "Madde 4", Karar |
+| 4 | `/sync` uzlaşması ≤ 15 sn | açık (karar 6) | geçerli koşularda 11,13 sn (chaos-5), başarısız 0; geçersiz chaos-2'de 181 kurtarma `/sync`'i 503 (açık bulgu, karar 6b; nedeni ve düzeltmesi "Bulgu 2", yeni kümede ölçülecek) | 4 / 1 | "Madde 4", Karar |
 | 4 | Öldürmeden sonraki 10 sn içinde her `seq` her alıcıya | açık (karar 6) | 0 geç teslim (beş koşu) | 4 / 1 | "Madde 4", Karar |
 | 4 | Kayıp ölçütü (SQL'e karşı eksik, uyuşmazlık, hayalet, çift 0) | açık (karar 6) | beş koşunun hepsinde 0 eksik, 0 uyuşmazlık, 0 hayalet (~265,5–265,8M beklenen teslim; geçersiz koşununki gözlem, karar 1) | 4 / 1 | "Madde 4", Karar |
 | 4 | Pencere dışı canlılık (yakalama 0, HTTP 0, boşluk doldurma ≤ %0,01) | **sağlanmadı** | chaos-5 (geçerli): 257 HTTP doldurma (karar 6a) | 4 / 1 | "Madde 4", Karar |
