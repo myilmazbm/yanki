@@ -230,7 +230,7 @@ taşır (`Yanki.Core.Diagnostics.RuntimeMonitor`): çöp toplama (kip ve yığı
 duraklama zamanı, kuşağı, nedeni ve bloklayıp bloklamadığıyla, eşiği aşan her duraklama, duraklama histogramı, yığın ve ayrılmış
 belleğin tepe değerleri), iş parçacığı havuzu (iş parçacığı ve kuyruk; tepe ve 10 sn'lik zaman çizelgesi) ve duruş algılayıcı
 (ayrı bir iş parçacığı ile bir havuz zamanlayıcısı 50 ms uyur ve ne kadar geç uyandığını ölçer; 100 ms ve üstü her gecikme zamanıyla
-tutulur). Ayrı iş parçacığının gecikmesi sürecin (ya da makinenin) bütünüyle durduğunu söyler, bloklayan bir çöp toplamanın
+tutulur, en çok 5.000 tane; üreteç duraklamaları loglamaz). Ayrı iş parçacığının gecikmesi sürecin (ya da makinenin) bütünüyle durduğunu söyler, bloklayan bir çöp toplamanın
 askıya alması dahil; yalnız havuz zamanlayıcısının gecikmesi havuzun kuyruğuna yetişemediğini söyler. Alanların tamamı
 `docs/realtime.md` "Ölçü aleti dökümü"ndedir.
 

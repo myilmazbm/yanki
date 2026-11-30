@@ -52,6 +52,12 @@ internal sealed partial class InstrumentDumpService(IOptions<RealtimeOptions> op
             await _pauseLog.ConfigureAwait(false);
         }
 
+        if (_runtime is not null)
+        {
+            // The last SettleDelay's pauses, which the poll did not take yet: logged once, before the dump is written.
+            LogPauses(_runtime.TakePauses(all: true));
+        }
+
         try
         {
             // Written next to the target first, then moved over it: a reader never sees half a dump.
@@ -80,15 +86,20 @@ internal sealed partial class InstrumentDumpService(IOptions<RealtimeOptions> op
         {
             while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
-                foreach (RuntimeMonitor.Pause pause in runtime.TakePauses())
-                {
-                    LogPause(logger, Math.Round(pause.DurationMs), pause.Utc, pause.Kind, Math.Round(pause.DedicatedLatenessMs), Math.Round(pause.ThreadPoolLatenessMs), Math.Round(pause.GcPauseMs), pause.GcGeneration, pause.GcReason ?? "none", pause.GcBlocking);
-                }
+                LogPauses(runtime.TakePauses());
             }
         }
         catch (OperationCanceledException)
         {
             // Stopping.
+        }
+    }
+
+    private void LogPauses(IReadOnlyList<RuntimeMonitor.Pause> pauses)
+    {
+        foreach (RuntimeMonitor.Pause pause in pauses)
+        {
+            LogPause(logger, Math.Round(pause.DurationMs), pause.Utc, pause.Kind, Math.Round(pause.DedicatedLatenessMs), Math.Round(pause.ThreadPoolLatenessMs), Math.Round(pause.GcPauseMs), pause.GcGeneration, pause.GcReason ?? "none", pause.GcBlocking);
         }
     }
 

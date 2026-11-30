@@ -213,7 +213,9 @@ zamanındaysa iş parçacığı havuzu kuyruğuna yetişememiştir. Örtüşen g
 ve düğüm her birini bir kez loglar (olay **1582**, Warning, olaydan ~2 sn sonra; mesaj başına değil, duraklama başına bir satır):
 süre, başlangıç zamanı, tür (`gc`: bloklayan bir toplamanın askıya alması duraklamanın en az yarısını kaplıyor; `process`: ayrı iş
 parçacığı da geç, açıklayan toplama yok; `thread_pool`: yalnız havuz zamanlayıcısı geç), iki uyuyucunun gecikmesi ve en uzun
-toplamanın kuşağı, nedeni ve bloklayıp bloklamadığı. İzleyici yalnız döküm açıkken çalışır; üretim varsayılanında yoktur.
+toplamanın kuşağı, nedeni ve bloklayıp bloklamadığı. Düğüm düzgün dururken henüz ~2 sn'yi doldurmamış duraklamalar da dökümden önce
+bir kez loglanır; loglanmayı bekleyenler en çok 5.000'dir, fazlası `pauseDetector.pausesNotKept`'te sayılır (loglananlar
+`pausesLogged`). İzleyici yalnız döküm açıkken çalışır; üretim varsayılanında yoktur.
 
 `Yanki.Identity` (oturum araması; önbellek isabetinde hiçbir şey yazılmaz, `docs/identity-sessions.md`):
 

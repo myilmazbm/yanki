@@ -22,7 +22,8 @@ namespace Yanki.Core.Diagnostics;
 /// <para>Each lateness at or above <see cref="RuntimeMonitorOptions.PauseThresholdMs"/> and each collection pause at or
 /// above it is kept with its time and length. <see cref="TakePauses"/> joins the ones that overlap into one pause, once
 /// they are <see cref="SettleDelay"/> old (the runtime's events arrive a little after the fact), so that a caller can log
-/// one line per pause. Thread-safe.</para>
+/// one line per pause; at most <c>MaxKept</c> wait to be taken (a process that never takes them, such as the load
+/// generator, keeps the first ones and counts the rest). Thread-safe.</para>
 /// </remarks>
 public sealed class RuntimeMonitor : IDisposable
 {
@@ -55,6 +56,7 @@ public sealed class RuntimeMonitor : IDisposable
     private readonly List<Sample> _timeline = [];
     private readonly List<Pause> _pending = [];
     private long _dedicatedDropped;
+    private long _pendingDropped;
     private long _poolDropped;
     private long _gcPauseCount;
     private double _gcPauseTotalMs;
@@ -98,10 +100,10 @@ public sealed class RuntimeMonitor : IDisposable
     /// Pauses at or above the threshold that are at least <see cref="SettleDelay"/> old and were not taken before, each
     /// lateness and collection pause that overlaps another joined into one. For a log line per pause.
     /// </summary>
-    public IReadOnlyList<Pause> TakePauses()
+    /// <param name="all">Takes every pause that is waiting, settled or not (once, when the caller stops).</param>
+    public IReadOnlyList<Pause> TakePauses(bool all = false)
     {
-        long now = _time.GetTimestamp();
-        long settled = now - Ticks(SettleDelay.TotalMilliseconds);
+        long settled = all ? long.MaxValue : _time.GetTimestamp() - Ticks(SettleDelay.TotalMilliseconds);
         lock (_gate)
         {
             var ready = new List<Pause>();
@@ -241,6 +243,7 @@ public sealed class RuntimeMonitor : IDisposable
             WriteLateness(json, "dedicatedThread", _dedicated, _dedicatedMaxMs, _dedicatedDropped);
             WriteLateness(json, "threadPoolTimer", _pool, _poolMaxMs, _poolDropped);
             json.WriteNumber("pausesLogged", _pausesReported);
+            json.WriteNumber("pausesNotKept", _pendingDropped);
             json.WriteEndObject();
         }
     }
@@ -376,9 +379,22 @@ public sealed class RuntimeMonitor : IDisposable
             }
 
             long end = start + Ticks(ms);
-            _pending.Add(dedicated
+            AddPending(dedicated
                 ? new Pause { StartTicks = start, EndTicks = end, DedicatedLatenessMs = ms }
                 : new Pause { StartTicks = start, EndTicks = end, ThreadPoolLatenessMs = ms });
+        }
+    }
+
+    // Under _gate.
+    private void AddPending(Pause pause)
+    {
+        if (_pending.Count < MaxKept)
+        {
+            _pending.Add(pause);
+        }
+        else
+        {
+            _pendingDropped++;
         }
     }
 
@@ -418,7 +434,7 @@ public sealed class RuntimeMonitor : IDisposable
                     _gcPausesOverThreshold.Add(pause);
                 }
 
-                _pending.Add(new Pause
+                AddPending(new Pause
                 {
                     StartTicks = pause.StartTicks,
                     EndTicks = pause.StartTicks + Ticks(pause.DurationMs),
