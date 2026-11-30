@@ -1,0 +1,218 @@
+{
+  "format": 2,
+  "featureLevel": 3,
+  "description": "DRAFT (M3, T2). The sender edits its own message: Ack{id, rev} with a new rev and one MessageChanged to every member with the current state (new body, the complete new mention list, editedAt); a repeat with the same body and mentions acks the current rev with no event; a different mention list alone is a change; editing someone else's message is FORBIDDEN, a deleted or unknown message NOT_FOUND, an empty body or a duplicate mention id INVALID_FRAME, a body over maxBodyLength LIMIT_EXCEEDED; the change page and /sync show the result.",
+  "clientActor": "alice",
+  "limits": { "maxBodyLength": 30 },
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": ["alice", "bob"],
+        "messages": [
+          { "sender": "alice", "count": 2 },
+          { "sender": "bob", "count": 1 }
+        ],
+        "deleted": [2]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001001", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001002", "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:bob}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages" },
+      "response": { "status": 200, "json": { "rangeFrom": "1", "rangeTo": "3", "hasMore": false } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000001003",
+        "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "body": "duzeltildi **kalin**", "mentions": { "userIds": ["{{user:bob}}"] } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001003", "id": "{{msg:c1:1}}", "rev": "2", "seq": "{{absent}}" } },
+        {
+          "id": "{{bind:ev2}}",
+          "messageChanged": {
+            "message": { "id": "{{msg:c1:1}}", "conversationId": "{{conv:c1}}", "seq": "1", "rev": "2", "senderId": "{{user:alice}}", "body": "duzeltildi **kalin**", "mentions": { "userIds": ["{{user:bob}}"] }, "editedAt": "…", "deletedAt": "{{absent}}" },
+            "path": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "{{ref:ev2}}",
+        "messageChanged": {
+          "message": { "id": "{{msg:c1:1}}", "seq": "1", "rev": "2", "body": "duzeltildi **kalin**", "mentions": { "userIds": ["{{user:bob}}"] }, "editedAt": "…" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000001004",
+        "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "body": "duzeltildi **kalin**", "mentions": { "userIds": ["{{user:bob}}"] } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001004", "id": "{{msg:c1:1}}", "rev": "2" } }
+    },
+    { "actor": "alice", "dir": "barrier" },
+    { "actor": "bob", "dir": "barrier" },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000001005",
+        "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "body": "duzeltildi **kalin**" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001005", "id": "{{msg:c1:1}}", "rev": "3" } },
+        { "id": "…", "messageChanged": { "message": { "id": "{{msg:c1:1}}", "rev": "3", "body": "duzeltildi **kalin**", "mentions": "{{absent}}", "editedAt": "…" } } }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "…", "messageChanged": { "message": { "id": "{{msg:c1:1}}", "rev": "3", "mentions": "{{absent}}" } } }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001006", "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "body": "bob yazdi" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000001006", "code": "ERROR_CODE_FORBIDDEN", "message": "…" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001007", "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:2}}", "body": "silinmisi" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000001007", "code": "ERROR_CODE_NOT_FOUND", "message": "…" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001008", "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "0190f0a1-0000-7000-8000-0000000010ff", "body": "yok" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000001008", "code": "ERROR_CODE_NOT_FOUND", "message": "…" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001009", "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:3}}", "body": "bobunku" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000001009", "code": "ERROR_CODE_FORBIDDEN", "message": "…" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001010", "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "body": "" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000001010", "code": "ERROR_CODE_INVALID_FRAME", "message": "…" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000001011",
+        "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "body": "otuz bir karakterlik bir govde!" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000001011", "code": "ERROR_CODE_LIMIT_EXCEEDED", "message": "…" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000001012",
+        "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "body": "iki kez", "mentions": { "userIds": ["{{user:bob}}", "{{user:bob}}"] } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000001012", "code": "ERROR_CODE_INVALID_FRAME", "message": "…" } }
+    },
+    { "actor": "alice", "dir": "barrier" },
+    { "actor": "bob", "dir": "barrier" },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/changes?sinceRev=1" },
+      "response": {
+        "status": 200,
+        "json": {
+          "changes": [{ "id": "{{msg:c1:1}}", "seq": "1", "rev": "3", "body": "duzeltildi **kalin**", "editedAt": "…", "mentions": "{{absent}}" }],
+          "rangeFromRev": "2",
+          "rangeToRev": "3",
+          "hasMore": false,
+          "myReactions": {}
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": { "status": 200, "json": { "conversations": [{ "id": "{{conv:c1}}", "lastSeq": "3", "lastRev": "3", "mentionCount": "{{absent}}" }] } }
+    }
+  ]
+}

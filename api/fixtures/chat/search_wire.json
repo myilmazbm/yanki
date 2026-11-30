@@ -1,0 +1,135 @@
+{
+  "format": 2,
+  "featureLevel": 3,
+  "description": "DRAFT (M3, T10; matching and ranking wait for K9, so only one unique word is searched). GET /api/v1/search returns hits with messageId, conversationId, seq, senderId, createdAt, a raw-text snippet and highlight ranges, only from the caller's current conversations and within the caller's visibility (alice sees c3 from seq 3: of four seeded messages only seq 3 and 4 are found); `in` naming a conversation the caller is not in is 404 (same as missing); no query and no filter, a limit out of range or a time without offset is 400; seventeen terms (a quoted phrase counts each of its words) is 422; a cursor that is not base64url is refused by the api node and one the search node cannot parse by the search node, both 400. Needs the host's search role; index-sync waits until the index holds every commit made before it.",
+  "clientActor": "alice",
+  "seed": {
+    "users": ["alice", "bob", "carol"],
+    "conversations": [
+      { "name": "c1", "type": "group", "owner": "alice", "members": ["alice"] },
+      { "name": "c2", "type": "group", "owner": "bob", "members": ["bob", "carol"] },
+      {
+        "name": "c3",
+        "type": "group",
+        "owner": "bob",
+        "members": ["bob", { "user": "alice", "visibleFromSeq": 3 }],
+        "messages": [{ "sender": "bob", "count": 4 }]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000002501", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000002502", "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:bob}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000002503", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000002501", "body": "zurafa toplantisi yarin" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000002503", "id": "{{bind:m1}}", "seq": "1", "createdAt": "…" } },
+        { "id": "…", "messageAppended": { "message": { "id": "{{bind:m1}}", "seq": "1" } } }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000002504", "sendMessage": { "conversationId": "{{conv:c2}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000002502", "body": "zurafa gizli" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000002504", "id": "…", "seq": "1", "createdAt": "…" } },
+        { "id": "…", "messageAppended": { "message": { "seq": "1" } } }
+      ]
+    },
+    { "dir": "server-action", "action": "index-sync" },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=zurafa" },
+      "response": {
+        "status": 200,
+        "json": {
+          "results": [
+            {
+              "messageId": "{{ref:m1}}",
+              "conversationId": "{{conv:c1}}",
+              "seq": "1",
+              "senderId": "{{user:alice}}",
+              "createdAt": "…",
+              "parentId": "{{absent}}",
+              "snippet": "…",
+              "highlights": "…"
+            }
+          ],
+          "nextCursor": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=zurafa&in={{conv:c2}}" },
+      "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
+    },
+    { "actor": "alice", "dir": "http", "request": { "method": "GET", "path": "/api/v1/search?q=seed&in={{conv:c3}}" }, "response": { "status": 200, "json": { "results": ["{{unordered}}",{ "messageId": "{{msg:c3:3}}", "conversationId": "{{conv:c3}}", "seq": "3" },{ "messageId": "{{msg:c3:4}}", "conversationId": "{{conv:c3}}", "seq": "4" }]}}},
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search" },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=zurafa&limit=51" },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=zurafa&after=2026-01-01T00:00:00" },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=a%20b%20c%20d%20e%20f%20g%20h%20%22i%20j%20k%20l%22%20m%20n%20o%20p%20q" },
+      "response": { "status": 422, "json": { "title": "…", "status": 422, "code": "limit_exceeded" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=zurafa&cursor=%21%21%21" },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=zurafa&cursor=AAAA" },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    }
+  ]
+}

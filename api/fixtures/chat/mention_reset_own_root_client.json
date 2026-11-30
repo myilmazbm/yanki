@@ -1,0 +1,130 @@
+{
+  "format": 2,
+  "featureLevel": 3,
+  "description": "DRAFT (M3, T4 client formula). The client's own root send is a reset point of the mention counter at its seq, as on the server: when the Ack of seq 4 arrives after a live mention at seq 5, the base becomes (0, 4) without waiting for W, so the count is 1, not 3; the everyone indicator goes out with lastReadSeq moving to 4. A root the user sent from another device (its own senderId, no parentId) resets the same way; its own reply does not. Client-only: the s2c frames fix the order (Ack after a higher live seq).",
+  "serverReplay": false,
+  "clientActor": "alice",
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [
+      { "name": "c1", "type": "group", "owner": "bob", "members": ["alice", "bob"], "messages": [{ "sender": "bob", "count": 3 }] }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000003400",
+        "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33", "since": { "{{conv:c1}}": "3" } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "replayComplete": { "cursors": [{ "conversationId": "{{conv:c1}}", "throughSeq": "3" }] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": {
+        "status": 200,
+        "json": { "conversations": [{ "id": "{{conv:c1}}", "type": "group", "lastSeq": "3", "lastReadSeq": "1", "mentionCount": 2, "lastEveryoneSeq": "3" }] }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "lastReadSeq": "1", "mentionCount": 2, "everyoneMention": true } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000003401",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000003401", "body": "tamam" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000003405", "conversationId": "{{conv:c1}}", "seq": "5", "senderId": "{{user:bob}}", "body": "<@{{user:alice}}> bak", "mentions": { "userIds": ["{{user:alice}}"] }, "createdAt": "…" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "seqWatermark": "3", "mentionCount": 3, "everyoneMention": true } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000003401", "id": "0190f0a1-0000-7000-8000-500000003404", "seq": "4", "createdAt": "…" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000003404", "conversationId": "{{conv:c1}}", "seq": "4", "senderId": "{{user:alice}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000003401", "body": "tamam", "createdAt": "…" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "seqWatermark": "5", "lastReadSeq": "4", "mentionCount": 1, "everyoneMention": false } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000003406", "conversationId": "{{conv:c1}}", "seq": "6", "senderId": "{{user:alice}}", "body": "obur cihazdan", "createdAt": "…" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "lastReadSeq": "6", "mentionCount": 0 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000003408", "conversationId": "{{conv:c1}}", "seq": "8", "senderId": "{{user:bob}}", "body": "<@{{user:alice}}> yine", "mentions": { "userIds": ["{{user:alice}}"] }, "createdAt": "…" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000003407", "conversationId": "{{conv:c1}}", "seq": "7", "senderId": "{{user:alice}}", "parentId": "0190f0a1-0000-7000-8000-500000003405", "body": "yanitim", "createdAt": "…" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "seqWatermark": "8", "lastReadSeq": "6", "mentionCount": 1 } }
+    }
+  ]
+}

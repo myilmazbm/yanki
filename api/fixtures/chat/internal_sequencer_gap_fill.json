@@ -1,0 +1,61 @@
+{
+  "format": 2,
+  "description": "DRAFT, INTERNAL (T15: tests a server detail, not the contract; not for the freeze list; M2 gap named in docs/m3-plan.md section 0). When a node's live MessageAppended for seq n is lost before its sequencer (lose-next-live), the next seq on the live path reveals the gap and the node fills n from SQL: every connection on the node gets n with path DELIVERY_PATH_GAP_FILL, then n + 1 from the live path, in seq order. Seq 1 is delivered live first: the node's sequencer for the conversation starts with its first live event, so the lost event must not be the first one.",
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [{ "name": "c1", "type": "group", "owner": "alice", "members": ["alice", "bob"] }]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000003001", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000 } } },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000003002", "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:bob}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000 } } },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000003005", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000003005", "body": "ilk" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000003005", "id": "{{bind:m0}}", "seq": "1", "createdAt": "…" } },
+        { "id": "…", "messageAppended": { "message": { "id": "{{bind:m0}}", "seq": "1" }, "path": "{{absent}}" } }
+      ]
+    },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "…", "messageAppended": { "message": { "id": "{{ref:m0}}", "seq": "1" }, "path": "{{absent}}" } } },
+    { "dir": "server-action", "action": "lose-next-live", "actor": "bob" },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000003003", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000003001", "body": "kaybolacak" } }
+    },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000003003", "id": "{{bind:m1}}", "seq": "2", "createdAt": "…" } } },
+    { "actor": "alice", "dir": "barrier" },
+    { "actor": "bob", "dir": "barrier" },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000003004", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000003002", "body": "ortaya cikaran" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000003004", "id": "{{bind:m2}}", "seq": "3", "createdAt": "…" } },
+        { "id": "…", "messageAppended": { "message": { "id": "{{ref:m1}}", "seq": "2", "body": "kaybolacak" }, "path": "DELIVERY_PATH_GAP_FILL" } },
+        { "id": "…", "messageAppended": { "message": { "id": "{{bind:m2}}", "seq": "3" }, "path": "{{absent}}" } }
+      ]
+    },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "…", "messageAppended": { "message": { "id": "{{ref:m1}}", "seq": "2" }, "path": "DELIVERY_PATH_GAP_FILL" } } },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "…", "messageAppended": { "message": { "id": "{{ref:m2}}", "seq": "3" }, "path": "{{absent}}" } } }
+  ]
+}

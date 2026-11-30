@@ -8,7 +8,12 @@ import type { FlowRun } from './flow-client-runner.js';
  * The M2 flows (`api/fixtures/chat`) replayed by the real chat client as each flow's
  * `clientActor`. Flows without one are server-side only and listed as skipped. After a flow,
  * a few of them also pin the state the client must have reached.
+ *
+ * Flows of a higher `featureLevel` (docs/protocol.md "M3 ekleri") wait for the client package
+ * that supports that level and are listed as skipped with its name.
  */
+const CLIENT_FEATURE_LEVEL = 2;
+const WAITING_PACKAGE = 'm3-client-engine';
 const flows = loadFlowFixtures(findFixturesRoot()).filter((flow) => flow.format === 2);
 
 async function conversation(run: FlowRun, name: string): Promise<StoredConversation> {
@@ -74,6 +79,10 @@ const inspections: Record<string, (run: FlowRun) => Promise<void>> = {
 
 describe('M2 flows, client side', () => {
   for (const flow of flows) {
+    if (flow.featureLevel > CLIENT_FEATURE_LEVEL) {
+      it.skip(`${flow.name} (waiting for ${WAITING_PACKAGE})`, () => undefined);
+      continue;
+    }
     if (flow.clientActor === undefined) {
       it.skip(`${flow.name} (server-side only)`, () => undefined);
       continue;
@@ -85,8 +94,10 @@ describe('M2 flows, client side', () => {
   }
 
   it('finds the flows', () => {
-    expect(flows.filter((flow) => flow.clientActor !== undefined).length).toBeGreaterThanOrEqual(
-      15,
-    );
+    expect(
+      flows.filter(
+        (flow) => flow.clientActor !== undefined && flow.featureLevel <= CLIENT_FEATURE_LEVEL,
+      ).length,
+    ).toBeGreaterThanOrEqual(15);
   });
 });

@@ -1,6 +1,7 @@
 {
   "format": 2,
   "description": "K7 and K9 (any member adds anyone, the group has an upper bound, only the owner removes others, a member added without history sees messages from the moment of adding). Create a group with a client-chosen requestId (creator is owner), a retry with the same requestId returns the same group (200, the retry's body ignored, no MembershipChanged, T10) and a request without requestId is 400, add a member (MembershipChanged to every member and the added user), the cap answers 422 and adds nobody, a non-owner cannot remove others (403), adding an existing member changes nothing, the owner leaves and ownership passes to the earliest member, a removed user can no longer send or see the group, a member leaves.",
+  "clientActor": "bob",
   "limits": {
     "maxGroupMembers": 3
   },

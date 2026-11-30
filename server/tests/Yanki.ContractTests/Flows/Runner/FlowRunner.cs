@@ -33,11 +33,17 @@ internal sealed class FlowRunner
     {
         ArgumentNullException.ThrowIfNull(fixture);
         ArgumentNullException.ThrowIfNull(createHost);
+        if (FlowServerSupport.WhyNotRun(fixture) is { } reason)
+        {
+            throw new InvalidOperationException($"{fixture.Name}: the server runner does not run this flow ({reason}).");
+        }
+
         await using IFlowHost host = await createHost(fixture);
         var runner = new FlowRunner(fixture, host);
         try
         {
             runner._world = await host.PrepareAsync(fixture, cancellationToken);
+            runner._world.Seed = fixture.Seed;
             int index = 0;
             foreach (FlowStep step in fixture.Steps)
             {
@@ -102,6 +108,10 @@ internal sealed class FlowRunner
                 await ServerActionAsync(step, cancellationToken);
                 break;
 
+            case "client-action" or "client-expect":
+                // Client runner only ("M3 ekleri"); a queued c2s is an ordinary c2s here.
+                break;
+
             default:
                 throw new InvalidOperationException($"Unknown step direction '{step.Dir}'.");
         }
@@ -154,18 +164,26 @@ internal sealed class FlowRunner
         FlowSeedConversation seed = _fixture.Seed.Conversations.Single(c => c.Name == conversation);
         string kind = messages.TryGetProperty("event", out JsonElement e) ? e.GetString()! : "messageAppended";
         string? path = messages.TryGetProperty("path", out JsonElement p) ? p.GetString() : null;
-        List<string> senders = [.. seed.Messages.SelectMany(batch => Enumerable.Repeat(batch.Sender, batch.Count))];
+        List<FlowSeedMessages> batches = [.. seed.Messages.SelectMany(batch => Enumerable.Repeat(batch, batch.Count))];
         for (long seq = messages.GetProperty("fromSeq").GetInt64(); seq <= messages.GetProperty("toSeq").GetInt64(); seq++)
         {
             string seqText = seq.ToString(CultureInfo.InvariantCulture);
+            FlowSeedMessages batch = batches[(int)seq - 1];
+            FlowSeedEdit? edit = seed.Edits.LastOrDefault(e => e.Seq == seq);
             var message = new Dictionary<string, object?>
             {
                 ["id"] = _world.Messages[(conversation, seq)].ToString("D"),
                 ["conversationId"] = _world.Conversations[conversation].ToString("D"),
                 ["seq"] = seqText,
-                ["senderId"] = _world.Users[senders[(int)seq - 1]].ToString("D"),
-                ["body"] = seed.Deleted.Contains(seq) ? FlowMatcher.Absent : $"seed {seqText}",
+                ["senderId"] = _world.Users[batch.Sender].ToString("D"),
+                ["body"] = seed.Deleted.Contains(seq) ? FlowMatcher.Absent : edit?.Body ?? $"seed {seqText}",
             };
+
+            // "M3 ekleri": a seeded reply also carries its root's id.
+            if (batch.Parent is { } parent)
+            {
+                message["parentId"] = _world.Messages[(conversation, parent)].ToString("D");
+            }
             var body = new Dictionary<string, object?> { ["message"] = message };
             if (path is not null)
             {
@@ -234,6 +252,15 @@ internal sealed class FlowRunner
             case "resume-replay":
                 _host.Pauses.Resume(UserOf(step.Actor!));
                 break;
+            case "unavailable-next":
+                _host.Faults.ArmUnavailable(UserOf(step.Actor!));
+                break;
+            case "lose-next-live":
+                // One node per host: the actor's node is the host.
+                _host.Faults.ArmLoseNextLive();
+                break;
+            case "index-sync":
+                throw new NotSupportedException("index-sync needs the search index on the host (m3-integration).");
             default:
                 throw new InvalidOperationException($"Unknown server action '{step.Action}'.");
         }
@@ -287,7 +314,8 @@ internal sealed class FlowRunner
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                     await client.CloseAsync(timeout.Token);
                 }
-                catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or OperationCanceledException or InvalidOperationException)
+                catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or OperationCanceledException or InvalidOperationException
+                    or IOException or ObjectDisposedException)
                 {
                     // The server closed it already.
                 }
@@ -303,6 +331,29 @@ internal sealed class FlowRunner
 
         /// <summary><c>Welcome.sessionId</c> of the current connection (the server's connection id).</summary>
         public Guid? ConnectionId { get; set; }
+    }
+}
+
+/// <summary>
+/// Which flows a server runner runs (docs/protocol.md "M3 ekleri"): a client-only flow (<c>serverReplay: false</c>)
+/// never; a flow above the feature level the server under test supports waits for the package that turns it on.
+/// </summary>
+internal static class FlowServerSupport
+{
+    /// <summary>The highest <c>featureLevel</c> the server under test supports today.</summary>
+    public const int SupportedFeatureLevel = FlowFixture.M2FeatureLevel;
+
+    public const string ClientOnlyReason = "client-only flow (serverReplay: false): no server runner runs it";
+
+    public const string WaitsForM3IntegrationReason = "featureLevel 3: waits for m3-integration, the package that turns on the product's M3 behaviour";
+
+    /// <summary>Why a server runner does not run <paramref name="fixture"/>, or null when it runs it.</summary>
+    public static string? WhyNotRun(FlowFixture fixture)
+    {
+        ArgumentNullException.ThrowIfNull(fixture);
+        return !fixture.ServerReplay ? ClientOnlyReason
+            : fixture.FeatureLevel > SupportedFeatureLevel ? WaitsForM3IntegrationReason
+            : null;
     }
 }
 

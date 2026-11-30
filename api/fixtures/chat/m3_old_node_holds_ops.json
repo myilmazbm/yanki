@@ -1,0 +1,200 @@
+{
+  "format": 2,
+  "featureLevel": 3,
+  "description": "DRAFT (M3, T8 as changed by P1, T14 rules 1 and 6). On a connection whose Welcome announces a lower feature level (an M2 cluster: no featureLevel) the client does not send an M3 request: an edit waits in the operation queue as a transient state (shown as a pending layer, no failure) while a plain root send still goes out; the M2 node's history page carries no M3 field and the client reads the missing fields as their defaults; after the cluster was upgraded and the client reconnects to a node with featureLevel 3 the queued edit is sent, its Ack does not change the stored state, the MessageChanged carrying that rev does and removes the layer. Client-only: the s2c frames emulate an M2 node. Later the client reaches an M2 node again (a rollback): a reply (an M3 send) waits, and a plain root sent after it waits behind it in the same conversation (one send in flight per conversation); on the next level-3 connection the reply goes first, then the root.",
+  "serverReplay": false,
+  "clientActor": "alice",
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": ["alice", "bob"],
+        "messages": [{ "sender": "alice", "count": 2 }]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000201",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33",
+          "since": { "{{conv:c1}}": "2" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000,
+          "limits": { "maxBodyLength": 4000, "maxMetadataBytes": 4096, "maxFocus": 5, "maxPresenceSubscriptions": 200, "maxResumeConversations": 50 }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "replayComplete": { "cursors": [{ "conversationId": "{{conv:c1}}", "throughSeq": "2" }] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages" },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            { "seq": "1", "id": "{{msg:c1:1}}", "senderId": "{{user:alice}}", "body": "seed 1" },
+            { "seq": "2", "id": "{{msg:c1:2}}", "senderId": "{{user:alice}}", "body": "seed 2" }
+          ],
+          "rangeFrom": "1",
+          "rangeTo": "2",
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "0", "parentId": "{{absent}}", "reactions": [], "mentions": "{{absent}}", "thread": "{{absent}}" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-action",
+      "json": { "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "body": "duzeltildi" } }
+    },
+    { "actor": "alice", "dir": "client-expect", "quiet": true },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "0", "body": "seed 1", "displayBody": "duzeltildi", "pending": ["edit"], "failed": false } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000202",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000201", "body": "kok" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000000202", "id": "0190f0a1-0000-7000-8000-500000000201", "seq": "3", "createdAt": "…" } },
+        {
+          "id": "…",
+          "messageAppended": {
+            "message": { "id": "0190f0a1-0000-7000-8000-500000000201", "conversationId": "{{conv:c1}}", "seq": "3", "senderId": "{{user:alice}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000201", "body": "kok", "createdAt": "…" }
+          }
+        }
+      ]
+    },
+    { "actor": "alice", "dir": "client-expect", "quiet": true },
+    { "actor": "alice", "dir": "drop" },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000203",
+        "hello": { "protoVersion": 1, "token": "{{token:alice}}", "since": { "{{conv:c1}}": "3" } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000,
+          "featureLevel": 3,
+          "limits": { "maxBodyLength": 4000, "maxMetadataBytes": 4096, "maxFocus": 5, "maxPresenceSubscriptions": 200, "maxResumeConversations": 50, "maxMentionsPerMessage": 20, "maxReactionsPerMessage": 20, "everyoneMaxMembers": 100, "reactionsPerSecond": 5, "reactionBurst": 20 }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "replayComplete": { "cursors": [{ "conversationId": "{{conv:c1}}", "throughSeq": "3" }] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "queued": true,
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000204",
+        "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "body": "duzeltildi" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000000204", "id": "{{msg:c1:1}}", "rev": "1" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "0", "body": "seed 1", "displayBody": "duzeltildi", "pending": ["edit"] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "revWatermark": "0" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageChanged": {
+          "message": { "id": "{{msg:c1:1}}", "conversationId": "{{conv:c1}}", "seq": "1", "rev": "1", "senderId": "{{user:alice}}", "body": "duzeltildi", "createdAt": "…", "editedAt": "…" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "1", "body": "duzeltildi", "displayBody": "duzeltildi", "editedAt": "…", "pending": [] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "revWatermark": "1" } }
+    },
+    { "actor": "alice", "dir": "drop" },
+    { "actor": "alice", "dir": "c2s", "json": { "rid": "0190f0a1-0000-7000-8000-300000000205", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "since": { "{{conv:c1}}": "3" }}}},
+    { "actor": "alice", "dir": "s2c", "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "limits": { "maxBodyLength": 4000, "maxMetadataBytes": 4096, "maxFocus": 5, "maxPresenceSubscriptions": 200, "maxResumeConversations": 50}}}},
+    { "actor": "alice", "dir": "s2c", "json": { "id": "…", "replayComplete": { "cursors": [{ "conversationId": "{{conv:c1}}", "throughSeq": "3" }]}}},
+    { "actor": "alice", "dir": "client-action", "json": { "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000202", "body": "yanit", "parentId": "{{msg:c1:1}}" }}},
+    { "actor": "alice", "dir": "client-expect", "quiet": true},
+    { "actor": "alice", "dir": "client-action", "json": { "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000203", "body": "sonraki kok" }}},
+    { "actor": "alice", "dir": "client-expect", "quiet": true},
+    { "actor": "alice", "dir": "drop" },
+    { "actor": "alice", "dir": "c2s", "json": { "rid": "0190f0a1-0000-7000-8000-300000000206", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "since": { "{{conv:c1}}": "3" }}}},
+    { "actor": "alice", "dir": "s2c", "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3, "limits": { "maxBodyLength": 4000, "maxMetadataBytes": 4096, "maxFocus": 5, "maxPresenceSubscriptions": 200, "maxResumeConversations": 50, "maxMentionsPerMessage": 20, "maxReactionsPerMessage": 20, "everyoneMaxMembers": 100, "reactionsPerSecond": 5, "reactionBurst": 20}}}},
+    { "actor": "alice", "dir": "s2c", "json": { "id": "…", "replayComplete": { "cursors": [{ "conversationId": "{{conv:c1}}", "throughSeq": "3" }]}}},
+    { "actor": "alice", "dir": "c2s", "queued": true, "json": { "rid": "0190f0a1-0000-7000-8000-300000000207", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000202", "body": "yanit", "parentId": "{{msg:c1:1}}" }}},
+    { "actor": "alice", "dir": "s2c", "unordered": [{ "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000000207", "id": "0190f0a1-0000-7000-8000-500000000202", "seq": "4", "createdAt": "…" }},{ "id": "…", "messageAppended": { "message": { "id": "0190f0a1-0000-7000-8000-500000000202", "conversationId": "{{conv:c1}}", "seq": "4", "senderId": "{{user:alice}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000202", "body": "yanit", "createdAt": "…", "parentId": "{{msg:c1:1}}" }}}]},
+    { "actor": "alice", "dir": "c2s", "queued": true, "json": { "rid": "0190f0a1-0000-7000-8000-300000000208", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000203", "body": "sonraki kok" }}},
+    { "actor": "alice", "dir": "s2c", "unordered": [{ "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000000208", "id": "0190f0a1-0000-7000-8000-500000000203", "seq": "5", "createdAt": "…" }},{ "id": "…", "messageAppended": { "message": { "id": "0190f0a1-0000-7000-8000-500000000203", "conversationId": "{{conv:c1}}", "seq": "5", "senderId": "{{user:alice}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000203", "body": "sonraki kok", "createdAt": "…" }}}]},
+    { "actor": "alice", "dir": "client-expect", "quiet": true}
+  ]
+}

@@ -1,0 +1,111 @@
+{
+  "format": 2,
+  "featureLevel": 3,
+  "description": "DRAFT (M3, T1, K7). Visibility is per message seq: a member whose frontier is above the root sees the replies at or above the frontier but not the root; the thread page returns those replies without a root field (also when the page itself is empty, past the last reply: the 404 rule looks at the whole thread, not the page), while the thread page of an invisible root without any visible reply is 404 like a missing id; the history page holds only the visible replies; the same member cannot reply to the invisible root (NOT_FOUND, no seq spent); a member who sees the root reads it with its summary.",
+  "clientActor": "carol",
+  "seed": {
+    "users": ["alice", "bob", "carol"],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": ["alice", "bob", { "user": "carol", "visibleFromSeq": 3 }],
+        "messages": [
+          { "sender": "alice", "count": 2 },
+          { "sender": "bob", "count": 2, "parent": 1 }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000000601", "hello": { "protoVersion": 1, "token": "{{token:carol}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:carol}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/threads/{{msg:c1:1}}" },
+      "response": {
+        "status": 200,
+        "json": {
+          "root": "{{absent}}",
+          "replies": [
+            { "seq": "3", "id": "{{msg:c1:3}}", "parentId": "{{msg:c1:1}}" },
+            { "seq": "4", "id": "{{msg:c1:4}}", "parentId": "{{msg:c1:1}}" }
+          ],
+          "rangeFrom": "3",
+          "rangeTo": "4",
+          "hasMore": false,
+          "myReactions": {}
+        }
+      }
+    },
+    { "actor": "carol", "dir": "http", "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/threads/{{msg:c1:1}}?afterSeq=4" }, "response": { "status": 200, "json": { "root": "{{absent}}", "replies": [], "rangeFrom": "5", "rangeTo": "4", "hasMore": false}}},
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/threads/{{msg:c1:2}}" },
+      "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages" },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            { "seq": "3", "parentId": "{{msg:c1:1}}" },
+            { "seq": "4", "parentId": "{{msg:c1:1}}" }
+          ],
+          "rangeFrom": "3",
+          "rangeTo": "4",
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000602",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000601", "body": "gorunmeyen koke", "parentId": "{{msg:c1:1}}" }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000000602", "code": "ERROR_CODE_NOT_FOUND", "message": "…" } }
+    },
+    { "actor": "carol", "dir": "barrier" },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/threads/{{msg:c1:1}}" },
+      "response": {
+        "status": 200,
+        "json": {
+          "root": { "id": "{{msg:c1:1}}", "body": "seed 1", "thread": { "replyCount": 2, "lastReplySeq": "4", "lastReplyAt": "…" } },
+          "replies": [{ "seq": "3" }, { "seq": "4" }],
+          "rangeFrom": "1",
+          "rangeTo": "4",
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": { "status": 200, "json": { "conversations": [{ "id": "{{conv:c1}}", "lastSeq": "4" }] } }
+    }
+  ]
+}

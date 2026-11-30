@@ -10,6 +10,11 @@
 //   {"id":"0190...","welcome":{"sessionId":"...","heartbeatIntervalMs":25000}}
 // Binary protobuf encoding is reserved for a later version and needs no schema change.
 //
+// M3 (messaging completion) adds threads, edits, reactions, mentions, teams and channels, again
+// additively: protoVersion stays 1. A node announces M3 with Welcome.feature_level = 3; a client
+// sends an M3 request only on a connection whose Welcome announced it (docs/protocol.md
+// "Duyuru ve sürüm uyumu (T8)"). A client ignores a server frame whose body it does not know.
+//
 // Rules (see docs/protocol.md):
 //   * Only additive changes inside a major version. Never renumber or reuse field numbers.
 //   * Every client→server frame that expects a reply carries `rid`; the server answers with
@@ -46,6 +51,10 @@ message ClientFrame {
     // Fire-and-forget: no rid, no reply.
     Typing typing = 17;
     PresenceSubscribe presence_subscribe = 18;
+    // M3. Sent only when Welcome.feature_level >= 3. Each gets exactly one Ack or Error.
+    EditMessage edit_message = 19;
+    AddReaction add_reaction = 20;
+    RemoveReaction remove_reaction = 21;
   }
 }
 
@@ -69,6 +78,11 @@ message ServerFrame {
     TypingIndicator typing_indicator = 20;
     PresenceUpdate presence_update = 21;
     ReplayComplete replay_complete = 22;
+    // M3 hints. Not ordered, not replayed, never pass the replay gate or the sequencer; the truth
+    // is the HTTP read each names. A client that does not know a body ignores the frame.
+    OwnReactionsUpdated own_reactions_updated = 23;
+    ConversationUpdated conversation_updated = 24;
+    TeamUpdated team_updated = 25;
   }
 }
 
@@ -116,6 +130,14 @@ message Welcome {
   string server_version = 6;
   // M2. The limits this node enforces, so a client can reject an oversized request locally.
   ServerLimits limits = 7;
+  // M3. Feature level of this node (the same number it announces to its mesh peers): absent (0)
+  // on an M2 node, 3 on an M3 node; every node of a cluster runs the same level. A node with
+  // feature_level >= 3 fills every M3 field of `limits`. A client sends EditMessage,
+  // AddReaction, RemoveReaction, and a SendMessage with parent_id or mentions, only on a
+  // connection whose Welcome carried feature_level >= 3, and calls the HTTP routes M3 adds only
+  // after such a Welcome; otherwise those operations wait in its queue (docs/protocol.md
+  // "Duyuru ve sürüm uyumu (T8)").
+  uint32 feature_level = 8;
 }
 
 // M2. Static request limits of the node. A value of 0 means "not announced".
@@ -131,6 +153,21 @@ message ServerLimits {
   uint32 max_presence_subscriptions = 4;
   // Distinct conversations in Hello.since ∪ Hello.since_rev.
   uint32 max_resume_conversations = 5;
+  // M3. User ids in one Mentions list (SendMessage, EditMessage); 20 by default.
+  uint32 max_mentions_per_message = 6;
+  // M3. Distinct emojis in one message's reaction summary; 20 by default.
+  uint32 max_reactions_per_message = 7;
+  // M3. Seconds after created_at during which the sender may edit. Exception to the "0 means not
+  // announced" rule: on a node with Welcome.feature_level >= 3, 0 means "no limit" (the default, K5).
+  uint32 edit_window_seconds = 8;
+  // M3. A conversation with at most this many members accepts mentions.everyone from any member;
+  // above it only from a channel owner or admin or the team's owner; 100 by default (K6).
+  uint32 everyone_max_members = 9;
+  // M3. The per-user reaction budget of this node (token bucket): refill per second and burst.
+  // The node's refill rate is a real number; it is announced rounded up to a whole number, at least 1:
+  // an upper bound for the client's pacing. RATE_LIMITED with retry_after_ms is what counts.
+  uint32 reactions_per_second = 10;
+  uint32 reaction_burst = 11;
 }
 
 message Ping {
@@ -154,6 +191,8 @@ message Ack {
   // Per-conversation sequence assigned to the created entity, when applicable.
   int64 seq = 3;
   // M2. Rev the request stamped on an existing entity (DeleteMessage), when applicable.
+  // M3: also EditMessage, AddReaction, RemoveReaction; a repeat that changed nothing carries the
+  // message's current rev. Only DeleteMessage's Ack is a source of the rev rule.
   int64 rev = 4;
   // M2. Server time the entity was created (SendMessage), so the sender can apply its own
   // message from the Ack alone.
@@ -170,6 +209,9 @@ message Error {
   uint32 retry_after_ms = 4;
 }
 
+// M3: a server never answers a request defined at feature level N with a code added after N; a
+// client still treats a code it does not know, in an Error with a rid, as a permanent failure of
+// that request (docs/protocol.md "Duyuru ve sürüm uyumu (T8)").
 enum ErrorCode {
   ERROR_CODE_UNSPECIFIED = 0;
   ERROR_CODE_UNAUTHENTICATED = 1;
@@ -229,6 +271,59 @@ message ChatMessage {
   google.protobuf.Timestamp created_at = 9;
   // Set once the message is deleted (K5).
   google.protobuf.Timestamp deleted_at = 10;
+  // M3 (T1). Id of the thread root when this message is a reply; absent on a root. Never changes.
+  string parent_id = 11;
+  // M3 (T6). Absent (MESSAGE_KIND_UNSPECIFIED) is a text message; M3 produces nothing else.
+  MessageKind kind = 12;
+  // M3 (T2). Set by the latest edit; cleared when the message is deleted.
+  google.protobuf.Timestamp edited_at = 13;
+  // M3 (T4). The mentions the sender listed, stored and returned unfiltered; absent = none.
+  // Emptied when the message is deleted.
+  Mentions mentions = 14;
+  // M3 (T3). Bounded reaction summary; part of the message state (rev rule). Empty = none.
+  // Emptied when the message is deleted.
+  repeated ReactionGroup reactions = 15;
+  // M3 (T1). Thread summary of a root. NOT part of the rev rule and merged on its own; absent
+  // means "not carried by this frame", never "no replies".
+  ThreadSummary thread = 16;
+  // M3 (K5). The message was deleted by someone other than its sender (a moderator).
+  bool deleted_by_moderator = 17;
+}
+
+// M3 (T6). messages.kind. The zero value is the text message.
+enum MessageKind {
+  // A text message (the only kind M3 produces). Omitted on the wire.
+  MESSAGE_KIND_UNSPECIFIED = 0;
+  MESSAGE_KIND_SYSTEM = 1;
+  MESSAGE_KIND_FILE = 2;
+  MESSAGE_KIND_CALL = 3;
+}
+
+// M3 (T4). The typed mention list. The body holds the tokens `<@user-id>` and `<@everyone>`
+// only to place them; counters follow this list, never the body.
+message Mentions {
+  // At most Welcome.limits.max_mentions_per_message ids, canonical, no duplicates.
+  repeated string user_ids = 1;
+  // Mention of every member (K6); who may set it is checked under the conversation lock.
+  bool everyone = 2;
+}
+
+// M3 (T3). One emoji of a message's reaction summary. The summary carries no recipient-specific
+// field: user_ids lists at most 5 users who reacted with this emoji (at most 20 ids over the
+// whole summary); the list is complete exactly when its length equals count.
+message ReactionGroup {
+  // One fully-qualified RGI emoji sequence (K8).
+  string emoji = 1;
+  uint32 count = 2;
+  repeated string user_ids = 3;
+}
+
+// M3 (T1). thread_meta of a root. A deleted reply still counts.
+message ThreadSummary {
+  uint32 reply_count = 1;
+  // The highest seq among the root's replies; the merge key (higher wins).
+  int64 last_reply_seq = 2;
+  google.protobuf.Timestamp last_reply_at = 3;
 }
 
 // How a message event reached the client. Diagnostics and measurement only: a client MUST NOT
@@ -254,12 +349,45 @@ message SendMessage {
   string body = 3;
   // Optional JSON object text.
   string metadata = 4;
+  // M3 (T1). Makes the message a reply: the id of a root of the same conversation that is not
+  // itself a reply and is visible to the sender. Only when Welcome.feature_level >= 3.
+  string parent_id = 5;
+  // M3 (T4). Only when Welcome.feature_level >= 3.
+  Mentions mentions = 6;
 }
 
-// Client → server. K5: the sender deletes their own message. Reply: Ack{id, rev} or Error.
+// Client → server. K5: the sender deletes their own message; M3: a channel owner or admin, or
+// the team's owner, also deletes another member's message in a channel (moderator delete).
+// Reply: Ack{id, rev} or Error.
 message DeleteMessage {
   string conversation_id = 1;
   string message_id = 2;
+}
+
+// M3 (T2). Client → server. The sender replaces the body and the mention list of their message
+// (metadata and parent_id do not change). Reply: Ack{id, rev} or Error. The Ack is NOT a source
+// of the rev rule: the client shows its edit as a pending layer until a MessageChanged or a
+// change page carries that rev.
+message EditMessage {
+  string conversation_id = 1;
+  string message_id = 2;
+  string body = 3;
+  // The complete new list; absent = no mentions.
+  Mentions mentions = 4;
+}
+
+// M3 (T3). Client → server, idempotent. Reply: Ack{id, rev} or Error; not a source of the rev rule.
+message AddReaction {
+  string conversation_id = 1;
+  string message_id = 2;
+  string emoji = 3;
+}
+
+// M3 (T3). Client → server, idempotent. Reply: Ack{id, rev} or Error; not a source of the rev rule.
+message RemoveReaction {
+  string conversation_id = 1;
+  string message_id = 2;
+  string emoji = 3;
 }
 
 // Client → server. Moves the caller's read cursor forward (never back). Reply: Ack or Error.
@@ -293,7 +421,7 @@ message MessageAppended {
   DeliveryPath path = 2;
 }
 
-// Server → client: an existing message changed (M2: deleted). Carries the current state and
+// Server → client: an existing message changed (M2: deleted; M3: edited, reacted to). Carries the current state and
 // the new rev. Advances the rev watermark.
 message MessageChanged {
   ChatMessage message = 1;
@@ -356,4 +484,36 @@ message ReplayCursor {
   optional int64 through_seq = 2;
   // Present when the conversation was in Hello.since_rev.
   optional int64 through_rev = 3;
+}
+
+// ---------------------------------------------------------------------------
+// M3: hints (docs/protocol.md "İpuçları (M3)")
+// ---------------------------------------------------------------------------
+
+// M3 (T3). Server → every connection of the user whose own reactions on a message changed (the
+// requesting connection included), after the change commits; never for a repeat that changed
+// nothing. `emojis` is the complete set of that user's emojis on the message as of `rev`. It
+// exists because MessageChanged carries no recipient-specific field.
+message OwnReactionsUpdated {
+  string conversation_id = 1;
+  string message_id = 2;
+  int64 rev = 3;
+  repeated string emojis = 4;
+}
+
+// M3 (T6). Server → every member of the conversation when its title, topic or archived state
+// changed; and → every connection of one member when that member's own settings (muted,
+// notify_level) changed. A hint: the client re-reads GET /api/v1/sync.
+message ConversationUpdated {
+  string conversation_id = 1;
+}
+
+// M3 (T6). Server → every member of the team when the team itself changed (name, description),
+// and → every connection of a user whose own membership or role in the team changed (the
+// creator of a new team, an added, removed or departing member, a member whose role changed).
+// Coalesced per team (at most one per 2 s) and droppable like an ephemeral frame. A hint: the
+// client re-reads GET /api/v1/teams after a random delay in [0, 10 s]. Changes of the channel
+// list do not produce it (docs/protocol.md "İpuçları (M3)").
+message TeamUpdated {
+  string team_id = 1;
 }

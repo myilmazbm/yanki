@@ -2,8 +2,8 @@
 
 Tek gerçek kaynak: `api/proto/yanki/v1/frames.proto`. Bu belge proto'da ifade edilemeyen
 davranış kurallarını tanımlar. Sunucu (`Yanki.Realtime`) ve istemci (`@yanki/core`) bu kurallara
-uyar; `api/fixtures/ws/*.json` (v1, oturum katmanı) ve `api/fixtures/chat/*.json` (v2, M2 akışları) altın akışları her iki
-tarafın testlerinde çalıştırılır. HTTP uçlarının gövde biçimleri de (M2) burada normatiftir; OpenAPI belgesi onları izler.
+uyar; `api/fixtures/ws/*.json` (v1, oturum katmanı) ve `api/fixtures/chat/*.json` (v2, M2 ve M3 akışları) altın akışları her iki
+tarafın testlerinde çalıştırılır. HTTP uçlarının gövde biçimleri de (M2, M3) burada normatiftir; OpenAPI belgesi onları izler.
 
 ## Uç nokta
 
@@ -34,6 +34,8 @@ tarafın testlerinde çalıştırılır. HTTP uçlarının gövde biçimleri de 
 - Bilinmeyen veya boş `oneof` gövdesi: `Welcome`'dan önce her Hello-dışı çerçeve gibi `Error{HELLO_REQUIRED}` + 1008;
   `Welcome`'dan sonra `Error{INVALID_FRAME, rid}` ve bağlantı **açık kalır** (eski düğümde yeni istemci için ileri
   uyumluluk). Ayrıştırılamayan JSON ve binary çerçeve `Error{INVALID_FRAME}` + 1003.
+- İstemci tarafında bilinmeyen ya da boş gövdeli sunucu çerçevesi sessizce yok sayılır (**M3 değişikliği**, "Duyuru ve sürüm
+  uyumu (T8)").
 - Azami çerçeve boyutu varsayılan 64 KiB (`Yanki:Realtime:MaxFrameBytes`); aşılırsa `Error{INVALID_FRAME}` ve kapatma kodu 1009.
 
 ## El sıkışma
@@ -139,7 +141,8 @@ sonra **1 sn** içinde o oturumun hiçbir düğümde açık bağlantısı kalmaz
 
 - Yanıt bekleyen her istemci çerçevesi benzersiz `rid` (UUIDv7) taşır. Sunucu **tam olarak bir** `Ack` veya `Error` döndürür.
   Yanıt bekleyen çerçeveler: `Hello` (yanıtı `Welcome` ya da `Error`), `SendMessage`, `DeleteMessage`, `MarkRead`, `Focus`,
-  `PresenceSubscribe`. Bunlardan biri `rid`'siz gelirse yanıt `rid`'siz `Error{INVALID_FRAME}`'dir, bağlantı açık kalır.
+  `PresenceSubscribe`; M3'te ayrıca `EditMessage`, `AddReaction`, `RemoveReaction`. Bunlardan biri `rid`'siz gelirse yanıt
+  `rid`'siz `Error{INVALID_FRAME}`'dir, bağlantı açık kalır.
 - İstemci 15 s içinde yanıt almazsa isteği zaman aşımına düşürür; gönderim istekleri idempotent olduğu için (`clientMsgId`) güvenle yineler.
 - `rid` boş olan çerçeveler (Ping, Bye, `Typing`) yanıt beklemez; `Typing` bir `rid` taşırsa `rid` yok sayılır.
 - Bir bağlantının yanıt bekleyen istekleri (Hello dışında) geldikleri sırayla işlenir ve yanıtları o sırayla gelir. `Ping`,
@@ -216,6 +219,9 @@ Kurallar (istemci):
 
 `Hello.since[C] = W` ve `Hello.sinceRev[C] = Wr` bu değerleri taşır.
 
+**M3 ekleri**: M2 deposundan M3'e geçişte su işaretleri ilk yükleme gibi sıfırlanır ("İşlem kuyruğu (T14)", "Depolama sürümü
+v2"); thread sayfası hiçbir su işaretini ilerletmez ("Thread (T1)").
+
 ### Abonelik ve teslim (T5)
 
 - Mesaj olayları (`MessageAppended`, `MessageChanged`) kullanıcının üyesi olduğu **her** konuşma için o kullanıcının **her**
@@ -267,12 +273,16 @@ Sunucu isteği şu sırayla değerlendirir; ilk başarısız adımın yanıtı d
 6. **Yazma**: yeni `seq` atanır, mesaj yazılır, gönderenin okuma imleci aynı transaction'da `lastReadSeq := seq`'e ilerler; yanıt
    `Ack{rid, id, seq, createdAt}`, ardından olay herkese gider.
 
+**M3 değişikliği**: M3 bu sıraya kök, herkese seslenme ve arşiv adımlarını ekler ve adım 6'yı yanıtlar için değiştirir (yanıt
+gönderenin okuma imlecini ilerletmez; kök gönderimi imleçle birlikte mention sayacını da sıfırlar): "Gönderim (M3)".
+
 Kurallar:
 
 - Gönderenin bağlantısında `Ack` ile o mesajın `MessageAppended`'ı arasında sıra garantisi **yoktur**. İstemci kendi mesajını
   `Ack`'ten uygular (gövdeyi kendisi bilir; `id`, `seq`, `createdAt` ack'tedir) ve olayı `(conversationId, seq)` ile tekilleştirir.
 - Gönderenin okuma imlecinin ilerlemesi için ayrı bir `ReadUpdated` gönderilmez. Gönderenin diğer cihazları kuralı kendileri
-  uygular: `senderId` kendileri olan bir `MessageAppended` gelince `lastReadSeq := max(lastReadSeq, seq)`.
+  uygular: `senderId` kendileri olan bir `MessageAppended` gelince `lastReadSeq := max(lastReadSeq, seq)`. (**M3 değişikliği**:
+  yalnız `parentId` taşımayan mesajda; "Thread (T1)", Okundu.)
 - `CONFLICT`, `LIMIT_EXCEEDED`, `INVALID_FRAME`, `NOT_FOUND`, `FORBIDDEN` kalıcıdır: aynı istek aynı yanıtı alır. `RATE_LIMITED`,
   `UNAVAILABLE`, `INTERNAL`, zaman aşımı ve bağlantı kopması geçicidir: istemci aynı `clientMsgId` ile yeniden dener
   ("Outbox kuralları").
@@ -281,6 +291,7 @@ Kurallar:
 
 K5: gönderen kendi mesajını siler; M2'de uygulanır. (`Yanki:Chat:AllowDeleteOwnMessage = false` ile kapatılmış bir sunucu her
 `DeleteMessage`'a kalıcı `Error{FORBIDDEN, rid}` döner; `message`: "Deleting messages is not enabled."; istemci yeniden denemez.)
+**M3 değişikliği**: moderatör silmesi, ayarın yalnız moderatör olmayana uygulanması ve arşiv adımı: "Silme (M3)".
 
 ```json
 {"rid":"…","deleteMessage":{"conversationId":"…","messageId":"…"}}
@@ -301,9 +312,16 @@ mesaj zaten silinmiş: `Ack{id, rev}` mevcut `rev` ile, yeni `rev` ve olay **yok
   (mesajın bütün alanları ve `rev`) depoya yazar; mesaj sonradan geçmiş sayfasıyla gelirse `rev` kuralı uygulanır.
 - **`rev` kuralı** (her kaynak için aynı): istemci her mesaj kimliği için gördüğü en yüksek `rev`'i tutar, mesajı tutsun ya da
   tutmasın. Mesaj durumunu hangi kaynaktan gelirse gelsin (`MessageAppended`, `MessageChanged`, geçmiş sayfası, değişiklik
-  sayfası, `DeleteMessage`'ın `Ack{id, rev}`'i) yalnız taşıdığı `rev` saklanan `rev`'den küçük değilse uygular; küçükse durum
+  sayfası, `DeleteMessage`'ın `Ack{id, rev}`'i; M3'te ayrıca thread sayfası) yalnız taşıdığı `rev` saklanan `rev`'den küçük değilse
+  uygular (M3: `EditMessage`, `AddReaction`, `RemoveReaction` ack'leri durum kaynağı değildir; `thread` özeti bu kuralın dışında
+  ayrı birleşir: "Mesaj nesnesinin M3 alanları"); küçükse durum
   yok sayılır (`seq` su işareti yine işlenir). Böylece eski bir anlık görüntüden okunmuş bir sayfa, yeniden yayın ya da yakalama
   çerçevesi daha yeni bir değişikliği (ör. silmeyi) geri alamaz; tekrar ve sıra bozulması zararsızdır.
+- **M3 değişikliği** (ack'ten kurulan durum): `DeleteMessage`'ın `Ack{id, rev}`'inden kurulan durum yalnız saklanan `rev`
+  `Ack.rev`'den **kesin küçükse** uygulanır (M2: küçük değilse). Aynı `rev`'i taşıyan gerçek bir durum kaynağı (olay ya da sayfa),
+  ack'ten önce ya da sonra gelsin, kazanır: önce geldiyse ack'in durumu uygulanmaz, sonra geldiyse eşit `rev`'le uygulanır.
+  Gerekçe: M3'te ack'ten kurulan durum `deletedByModerator`'ı ve `deletedAt`'i tahmin eder ("Silme (M3)"); eşzamanlı iki silmede
+  ack, başkasının yaptığı silmenin `rev`'ini taşıyabilir.
 - `MessageAppended`'ın taşıdığı `rev` `Wr`'yi ilerletmez; `MessageChanged`'ın taşıdığı `seq` `W`'yi ilerletmez.
 - Tutulmayan bir tarihçe mesajının (`seq ≤ H`) `MessageAppended` durumu saklanmaz; güncel hâli geçmiş sayfasıyla gelir.
 
@@ -376,7 +394,9 @@ ya da `ResyncRequired` vereceği her konuşma (adım 2'den sonra kalanlar, kanon
 ```
 
 Sıra: çerçeve → hız → üyelik (`NOT_FOUND`) → `lastReadSeq := max(lastReadSeq, min(seq, lastSeq))` (geri gitmez; `lastSeq`'in
-ötesi kırpılır). Yanıt `Ack{rid}`. Değer gerçekten arttıysa kullanıcının **her** bağlantısına (isteği gönderen dahil)
+ötesi kırpılır; **M3**: imleç konuşmanın son `seq`'ine ulaştıysa `mentionCount` sıfırlanır; sıfırlama imlecin üstündeki bir
+mention'ı asla silmez, "Mention ve sayaçlar (T4)"). Yanıt `Ack{rid}`. Arşivlenmiş
+konuşmada da kabul edilir. Değer gerçekten arttıysa kullanıcının **her** bağlantısına (isteği gönderen dahil)
 `ReadUpdated{conversationId, lastReadSeq}` gider; artmadıysa olay yoktur. İsteği gönderen bağlantıda `Ack` ile
 `ReadUpdated` arasında sıra garantisi yoktur. Okunmamış sayısı `lastSeq − lastReadSeq`'tir.
 İstemci aynı konuşma için en çok saniyede bir `MarkRead` gönderir. Başka üyelere okundu bilgisi (görüldü) M2'de yoktur.
@@ -391,6 +411,11 @@ her kullanıcıya. Oluşturma `membersRev = 1` ve bütün ilk üyeler `addedUser
 İstemci: kendisi `added` ya da `removed` içindeyse veya konuşmayı tanımıyorsa `/sync` çağırır (birleştirilmiş, `[0, 2 sn]`
 jitter'lı); kendisi çıkarıldıysa konuşmayı listesinden kaldırır (sunucu ona o konuşma için artık hiçbir şey vermez). Diğer
 durumlarda yalnız üye listesini eskimiş sayar.
+
+**M3 değişikliği**: kanalda bir üyenin rolü değişince (kanal yöneticisi rolü, "HTTP API (M3)") de `membersRev` 1 artar ve
+`addedUserIds`/`removedUserIds` boş bir `MembershipChanged` her üyeye gider. Böyle bir çerçeveyi alan istemci üye listesini
+eskimiş sayar ve ayrıca `/sync` çağırır (aynı birleştirme ve `[0, 2 sn]` jitter'la), çünkü kendi `role`'ü değişmiş olabilir
+(rol değişikliği seyrektir).
 
 ## Odak ve typing (`Focus`, `Typing`)
 
@@ -439,6 +464,8 @@ bağlantıyı değil isteği reddeder; bağlantı hiçbir sınır yüzünden kap
 | `maxResumeConversations` | 50 | `since ∪ sinceRev` |
 | oynatma | konuşma başına 500, Hello başına 2.000 çerçeve | "Resume (M2)" |
 
+M3'ün statik sınırları ve bütçeleri: "Sınırlar ve hız (M3)".
+
 **Hız sınırları** (`RATE_LIMITED` + `retryAfterMs`; HTTP'de 429 + `Retry-After`). Hepsi **düğüm başınadır**: aynı kullanıcının iki
 düğümdeki bağlantıları ayrı bütçe kullanır; bu bilinçli bir sınırdır. Değerler ve anahtar adları seçenek sınıfının
 (`m2-contracts-seams`) işidir; davranış buradadır.
@@ -472,6 +499,8 @@ imlecini `ReplayComplete`'ten uygulamadan önce `ResyncRequired`'ı görür ("İ
 | `UNAVAILABLE` | 503 | `unavailable` | geçici arka uç sorunu, drain | geri çekilmeyle yeniden |
 | `INTERNAL` | 500 | `internal` | beklenmeyen hata | geri çekilmeyle yeniden |
 
+M3'ün eklediği durumlar (yeni kod yok): "Hata eşlemesi (M3)".
+
 HTTP hata gövdeleri M1'deki gibi RFC 9457'dir (`application/problem+json`): `{"title":…,"status":…,"code":…}`, 429'da ayrıca
 `"retryAfterMs"` ve `Retry-After` başlığı (saniye, yukarı yuvarlanmış). Aynı `code` için gövde bayt bayt aynıdır. `Error.message`
 ve `title` İngilizcedir, tanı içindir, kullanıcı verisi ve kimlik taşımaz; istemci `code`'u çevirir. Konuşma uçlarında
@@ -483,7 +512,10 @@ ve `title` İngilizcedir, tanı içindir, kullanıcı verisi ve kimlik taşımaz
 Var olan ama çağıranın üyesi olmadığı bir konuşmaya yapılan her istek, **var olmayan** bir konuşmaya yapılanla aynı yanıtı alır:
 WS'te aynı `Error{NOT_FOUND}` (aynı `message`), HTTP'de aynı `404` gövdesi, `since`/`sinceRev`'de aynı sessiz atlama. Bu, gönderim,
 silme, okundu, odak, geçmiş, değişiklikler, üye listesi, üye ekleme ve çıkarma için geçerlidir. Üyelik denetimi ve okuma aynı
-SQL ifadesindedir; denetim ile okuma arasında pencere yoktur. Çıkarılmış üye de "üye değil"dir (K7 (d)).
+SQL ifadesindedir; denetim ile okuma arasında pencere yoktur. Çıkarılmış üye de "üye değil"dir (K7 (d)). M3'te de bu kural
+konuşma uçlarının ve WS isteklerinin hepsinde, üye listesi dahil, konuşmanın türüne bakmadan geçerlidir (P13 (d)). M3'ün **kanal**
+uçları (`/api/v1/channels/…`) ayrıca takım sahibini tanır: kanalı listede gördüğü için kanal nesnesine yazabilir, üyelik
+yazmaları ise ona `403` verir ("Takımlar ve kanallar").
 
 ## Görünürlük (K7)
 
@@ -522,7 +554,8 @@ Kullanıcının **şu anki** üyeliklerinin tam listesi; sayfalama yoktur. Liste
 ```
 
 `title` yalnız grup/kanalda (yoksa alan yok), `dmPeerId` yalnız DM'de (karşı taraf), `lastMessageAt` mesaj yoksa yok. Okunmamış
-= `lastSeq − lastReadSeq`. Sorgu `messages`'a dokunmaz.
+= `lastSeq − lastReadSeq`. Sorgu `messages`'a dokunmaz. M3'ün eklediği alanlar (`teamId`, `visibility`, `general`, `topic`,
+`archived`, `mentionCount`, `lastEveryoneSeq`, `muted`, `notifyLevel`) ve istemcinin okunmamış sayısı: "HTTP API (M3)", "Thread (T1)".
 
 ### `GET /api/v1/conversations/{id}/messages`
 
@@ -559,6 +592,8 @@ yalnız son `rev`'iyle bir kez görünür.
 ### `GET /api/v1/conversations/{id}/members`
 
 `{"membersRev": "4", "members": [{"userId": "…", "role": "owner"}, …]}`, üye listesi ve sürümü tek ifadeden.
+M3: kanalda `role` saklanan kanal rolüdür (takım sahibi için de, "Takımlar ve kanallar"); üye olmayan herkes, takım sahibi
+dahil, M2'deki gibi `404` alır (P13 (d)).
 
 ### `POST /api/v1/conversations/dm`
 
@@ -648,12 +683,14 @@ M2'de uç listesi istemcinin yapılandırmasından gelir; sunucu uç listesi duy
 - Outbox kaydı ancak ack'in sonucu (mesaj `id`, `seq`) yerel depoya aynı atomik yazımda uygulandıktan sonra silinir.
 - Kalıcı hatada kayıt silinmez; kullanıcıya "gönderilemedi" olarak gösterilir (sıradaki gönderim devam eder). Ayrıntılı politika
   `docs/client-core.md`'dedir.
+- M3'te outbox sıralı işlem kuyruğuna genişler: "İşlem kuyruğu (T14)".
 
 ## Mesh (M2)
 
 Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; istemciler onu görmez. Kurallar (T9, T3 i):
 
 - Mesh'e M2'de yalnız `api` rolündeki düğümler katılır. Çift başına tek akış; her olay her peer'e yayınlanır, alıcı süzer.
+  (M3: yayın akışına yine yalnız `api` düğümleri katılır; arama hizmeti, özellik düzeyi ve yeni olay türleri: "Mesh (M3)".)
 - Yük, istemciye gidecek **kodlanmış `ServerFrame`** ile bir yönlendirme başlığıdır (`kind`, `conversationId`, `seq`/`rev`,
   `membersRev`, `ephemeral`, `userIds`, `senderUserId`). Alıcı düğüm çerçeveyi yeniden kodlamaz. `MESSAGE_CHANGED` de değişen
   mesajın `seq`'ini taşır; alan düğüm görünürlük sınırını (K7) peer'den gelen değişikliğe yereldekiyle aynı biçimde uygular.
@@ -726,6 +763,769 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   olay hata olarak kaydedilir (T3 i). `event_id`'ye ve `incarnation`'a dayanan sınırlar iki düğüm arasındaki kaymadan
   etkilenmez; yazan düğümün saatinin geri adımından ise yukarıdaki monoton kimlik saati korur.
 - Kimlik taşıma katmanındandır (K4: karşılıklı TLS, yerel yapılandırmadaki parmak izi ya da özne izin listesi). Mesh TLS'siz çalışmaz; kimliği doğrulanmamış peer'den hiçbir çerçeve kabul edilmez.
+
+## M3: kavramlar
+
+Bu bölümden "Mesh (M3)" bölümünün sonuna kadarki kurallar M3'ün mesajlaşma tamamlamasıdır (`docs/m3-plan.md` T1–T10, T12, T14;
+sahibin kararları K4–K6, K8, K9, K11, K12 `(Kn)` ile anılır). Çerçeveler ve alanlar `frames.proto`'ya ve `mesh.proto`'ya eklemeli
+olarak girdi; `protoVersion` 1, `mesh_version` 1 kalır. Ortak ilke: M2'nin çekirdeğine (konuşma başına tek `seq` akışı, `rev`
+kuralı, iki bitişik su işareti, resume) üçüncü bir akış ya da imleç eklenmez. Thread, düzenleme ve reaksiyon var olan iki olayla
+(`MessageAppended`, `MessageChanged`) taşınır; M3'ün yeni sunucu çerçeveleri yalnız ipuçlarıdır ("İpuçları (M3)"). M3'ün bir M2
+kuralını değiştirdiği her yerde M2 kuralının yanında "**M3 değişikliği**" notu eski ve yeni hâli adlandırır.
+
+### Mesaj nesnesinin M3 alanları
+
+| Alan | Anlamı | `rev` durumunun parçası mı? | Silinmiş mesajda |
+|---|---|---|---|
+| `parentId` | Yanıtsa thread kökünün kimliği; kökte yok. Hiç değişmez. | — (değişmez) | kalır |
+| `kind` | `MessageKind`; yoksa metin mesajı. M3 yalnız metin üretir. | — (değişmez) | kalır |
+| `editedAt` | Son düzenlemenin zamanı ("düzenlendi", K5) | evet | yok |
+| `mentions` | `{userIds, everyone}`: gönderenin yazdığı liste, süzülmeden (T4) | evet | yok |
+| `reactions` | Sınırlı reaksiyon özeti (T3); boş dizi = tepki yok | evet | yok (boş) |
+| `thread` | Kökün thread özeti (T1) | **hayır**, ayrı birleşir | kalır |
+| `deletedByModerator` | Mesajı göndereninden başkası sildi (K5) | evet | var olabilir |
+
+- **`rev` durumu** `thread` dışındaki bütün alanlardır: M2'nin `rev` kuralı ("Olayları uygulama") bu durumu bir bütün olarak
+  uygular ya da yok sayar. `thread` hangi kaynaktan gelirse gelsin, `rev` kuralı çerçevenin durumunu yok saysa bile, "Thread
+  (T1)"deki birleştirme kuralıyla ayrıca işlenir.
+- Silme `body`, `metadata`, `mentions`, `reactions` ve `editedAt`'i boşaltır; `parentId`, `kind`, `thread`, `createdAt`,
+  `deletedAt` ve `deletedByModerator` kalır.
+- İstemci tanımadığı bir `kind` değerini taşıyan mesajı "desteklenmeyen mesaj" yer tutucusuyla gösterir; mesaj `seq`'ini ve su
+  işareti kurallarındaki yerini korur.
+- `rev`'i değiştiren işlemler M3'te: silme (M2), moderatör silmesi, düzenleme, reaksiyon ekleme ve kaldırma. Her biri konuşmanın
+  `rev` sayacından tam bir değer alır ve bir `MessageChanged` üretir; değişiklik yapmayan tekrar `rev` almaz, olay üretmez.
+- **Ack'in anlamı.** `DeleteMessage`'ın `Ack{id, rev}`'i M2'deki gibi `rev` kuralının kaynağıdır (silinmiş durum ack'ten
+  kurulabilir), M3'te yalnız saklanan `rev` ack'tekinden kesin küçükken ("Olayları uygulama", "Silme (M3)"). `EditMessage`,
+  `AddReaction` ve `RemoveReaction`'ın `Ack{id, rev}`'i **değildir** (T2): mesajın sunucudaki hâli ack'ten kurulamaz (öteki
+  reaksiyonlar, eşzamanlı düzenleme). İstemci kendi değişikliğini bekleyen bir katman olarak gösterir;
+  mesajın saklanan durumunu ve `Wr`'yi ancak `rev`'i en az ack'teki `rev` olan bir `MessageChanged`, değişiklik sayfası ya da
+  başka bir durum kaynağı gelince ilerletir; o an katman kalkar ("İşlem kuyruğu (T14)"). Ack'teki `rev`, değişiklik yapmayan
+  tekrarda mesajın o anki `rev`'idir (hiç değişmemiş mesajda 0, JSON'da yok).
+
+### Duyuru ve sürüm uyumu (T8)
+
+- **Özellik düzeyi** (`docs/m3-plan.md` P1). Sürümü tek bir sayı anlatır: **özellik düzeyi**; M3 = 3. Düğüm onu istemciye
+  `Welcome.featureLevel`'da, eşlerine mesh el sıkışmasında (`NodeHello.feature_level`, "Mesh (M3)") duyurur. M2 düğümünde ikisi
+  de yoktur (0). Düzeyi 3 olan düğüm `Welcome.limits`'in M3 alanlarının hepsini doldurur ("Sınırlar ve hız (M3)").
+- **Karışık sürüm yoktur** (v1 yayımlanana kadar). Bir kümenin bütün düğümleri aynı yapıyı koşar; M3 göçü düğümler durmuşken
+  uygulanır (M2'den M3'e kademeli yükseltme yoktur). M3 düğümü düzeyi 3'ün altındaki eşi reddeder; M2 ve M3 düğümleri aynı mesh'te
+  sessizce birlikte çalışamaz. **İlke** (v1'den sonraki her düzey için): bir küme N düzeyini ancak yaşayan bütün düğümleri N'yi
+  destekliyorsa açar, yani N'yi duyurur ve N'nin yazmalarını kabul eder. Bunun düzeneği ve tatbikatı M7'nin kademeli yükseltme
+  işidir; bu belge onu tanımlamaz.
+- **Eksik alan varsayılandır.** İlke gereği, bir sunucunun duyurduğu düzeyin üstündeki veri o kümede yoktur. Bu yüzden istemci,
+  düzeyi kendisininkinden düşük bir sunucunun yanıtlarındaki ve olaylarındaki eksik M3 alanlarını varsayılan değerleri olarak okur
+  (yanıt değil, tepki yok, mention yok, düzenlenmemiş; `/sync`'te "HTTP API (M3)" tablosunun "Yoksa" sütunu; `thread` her
+  düzeyde aynı kuraldır: taşınmayan özet tabanı değiştirmez). Kaynağı işaretlemez, bu yüzden konuşmayı yeniden yüklemez.
+- **M3 istekleri** şunlardır: `EditMessage`, `AddReaction`, `RemoveReaction` ve `parentId` taşıyan ya da `mentions`'ı boş olmayan
+  (`userIds` dolu ya da `everyone: true`) `SendMessage`. İstemci bunları yalnız `Welcome`'ı `featureLevel ≥ 3` taşıyan bir
+  bağlantıda gönderir. Bağlantının `Welcome`'ı daha düşük bir düzey duyurduysa bu işlemler işlem kuyruğunda **geçici olarak**
+  bekler (kalıcı hataya düşmez, kullanıcıya hata gösterilmez); her yeni `Welcome`'da yeniden değerlendirilir. Gerekçe: M2 düğümü
+  bilinmeyen çerçeve gövdesine `Error{INVALID_FRAME}` döner ("Kodlama"), `SendMessage`'ın bilinmeyen `parentId`/`mentions`
+  alanlarını ise sessizce yok sayıp mesajı kök ve mention'sız yazardı.
+- **M3 HTTP uçları** (M3'ün eklediği uçlar: "HTTP API (M3)" tablosu, thread sayfası, reaksiyon ayrıntısı, kullanıcı dizini, arama,
+  kayıp denetimi): istemci onları yalnız aldığı **en son** `Welcome` `featureLevel ≥ 3` taşıdıysa çağırır; o ana kadar bu uçlara
+  dayanan görünümler boş ya da kapalıdır. M2 uçları (`/sync`, geçmiş, değişiklikler, üyeler, oluşturma) her düzeyde çağrılır.
+- **Bilinmeyen sunucu çerçevesi** (istemci; **M3 değişikliği**: M2 istemcisi bir hata olayı üretiyordu): gövdesi boş ya da istemcinin
+  tanımadığı bir `oneof` alanı olan `ServerFrame` sessizce yok sayılır: durum, su işareti ve bağlantı durumu değişmez, hata olayı
+  üretilmez. Bilinmeyen alanlar M2'deki gibi yok sayılır. Bilinmeyen bir enum değeri: `DeliveryPath`'te önemsizdir (davranış ona
+  bağlanmaz), `MessageKind`'da yukarıdaki yer tutucudur, `ErrorCode`'da aşağıdaki kuraldır.
+- **Bilinmeyen `ErrorCode`** (P1). Sunucu, N düzeyinde tanımlı bir isteğe N'den sonra tanımlanmış bir hata koduyla yanıt vermez
+  (M3'ün istekleri yalnız "Hata eşlemesi" tablosundaki kodları alır). İstemci yine de `rid`'li bir `Error`'daki tanımadığı kodu
+  **o istek için kalıcı** hata sayar: işlem öteki kalıcı hatalar gibi bir daha gönderilmez ve kullanıcıya gösterilir ("İşlem
+  kuyruğu (T14)" kural 5). Geçici
+  saymak, gönderimler konuşma başına sıralı olduğu için o konuşmanın bütün sırasını durdurabilirdi. `rid`'siz bir `Error`'daki
+  tanınmayan kod hiçbir isteği düşürmez; bağlantının ne yapacağını M2'deki gibi kapatma kodu belirler ("Kapatma kodları").
+- **M3 sunucusu, M2 istemcisi.** Sunucu bir olayı bir kez kodlar ve alıcının sürümüne göre seçim yapmaz: M2 istemcisi yanıtları
+  sıradan mesaj, düzenlemeyi gövde değişikliği olarak görür, reaksiyonları ve mention listesini görmez; M3 ipuçları onun için
+  bilinmeyen çerçevedir. Bu kabul edilen bir geçiş durumudur.
+
+### Thread (T1)
+
+Tek düzeydir: yanıtın yanıtı yoktur. Yanıt sıradan bir mesajdır: konuşmanın `seq`'ini alır, `parentId` taşır; `MessageAppended`,
+resume, geçmiş, değişiklikler ve boşluk doldurma onu her mesaj gibi taşır. Ana zaman çizelgesi (geçmiş sayfaları) yanıtları da
+içerir; istemci onları kökün altında gösterir.
+
+**Gönderim.** `SendMessage.parentId` doluysa sunucu kökü "Gönderim (M3)"ün adım 6'sında doğrular: kök bu konuşmanın bir mesajıdır,
+kendisi yanıt değildir ve gönderenin görünürlüğü içindedir (`seq ≥ visibleFromSeq`); değilse `Error{NOT_FOUND, rid}`. Silinmiş
+köke yanıt verilebilir. Yanıtın transaction'ı kökün özetini günceller (aşağıda) ve gönderenin okuma imlecini **ilerletmez**.
+
+**Özet.** Kökün özeti `thread{replyCount, lastReplySeq, lastReplyAt}`'tir (`thread_meta`): yanıt sayısı (silinen yanıt sayılmaya
+devam eder, silme özeti değiştirmez), en yüksek yanıt `seq`'i ve onun `createdAt`'i. Yanıt kökün `rev`'ini artırmaz; özet `rev`
+kuralının parçası değildir. Sunucu kuralı:
+
+- SQL'den okunan her kök mesaj nesnesi (geçmiş, değişiklik ve thread sayfası, oynatma, yakalama, boşluk doldurma, tekrar
+  gönderimin yeniden yayını) `thread`'i taşır; yanıtı olmayan kökte `thread: {}` (sıfır yanıt, `lastReplySeq` 0). Yanıt nesneleri
+  `thread` taşımaz.
+- Canlı yoldaki yeni kökün `MessageAppended`'ı ve canlı `MessageChanged` `thread` taşıyabilir ya da taşımayabilir.
+
+İstemci kuralı (kök R için):
+
+1. İstemci R için bir **taban** özet `S` tutar. Gelen bir özet `S'` yalnız `S' .lastReplySeq > S.lastReplySeq` ise (ya da taban
+   yoksa) tabanın yerine geçer; eşitse ikisi aynıdır. `thread` taşımayan bir çerçeve tabanı değiştirmez ve silmez. Bu kural `rev`
+   kuralından bağımsızdır: `rev` kuralının yok saydığı eski bir durumun taşıdığı özet de bu kuralla birleşir.
+2. İstemci R'yi `path`'siz (canlı yoldan) bir `MessageAppended` ile `rev = 0` olarak ya da kendi gönderiminin ack'inden ilk kez
+   uyguladığında ve tabanı yoksa taban `{replyCount: 0, lastReplySeq: 0}` olur (yeni bir kökün o anda yanıtı yoktur; ondan önce
+   gelmiş yanıtlar kural 3'le sayılır).
+3. **Gösterilen özet** tabandan türetilir: `b = max(S.lastReplySeq, seq(R))`. `b ≥ H` ise (H, konuşmanın tarihçe sınırı)
+   `replyCount = S.replyCount + |Y|`, `lastReplySeq = max(S.lastReplySeq, max seq(Y))`, `lastReplyAt` o `seq`'in zamanı; burada
+   `Y`, istemcinin tuttuğu, `parentId = R` olan ve `b < seq ≤ W` olan yanıtlardır. Türetme sıra bozulmasına dayanıklıdır: `W`'nin
+   üstünde (bir deliğin ötesinde) duran yanıt, delik kapanınca sayılır. `b < H` ise istemci aradaki yanıtları bildiğini iddia
+   edemez: yalnız tabanı gösterir ve thread gösterildiğinde kökü ya da thread sayfasını yeniden okur.
+4. Katılımcı sayısı v1'de yoktur.
+
+**Okuma: thread sayfası.** `GET /api/v1/conversations/{id}/threads/{rootId}`. Sorgu `beforeSeq` **ya da** `afterSeq` (ikisi birden
+400), `limit` (1–100, varsayılan 50). Yanıt:
+
+```json
+{"root": ChatMessage, "replies": [ChatMessage, …], "rangeFrom": "71", "rangeTo": "120", "hasMore": true, "myReactions": {…}}
+```
+
+- Sıra: konuşma yok ya da çağıran üye değil → `404 not_found` ("Üye olmayana yanıt"); `rootId` bu konuşmanın bir mesajı değil ya
+  da kendisi bir yanıt (görünürlüğe bakılmaksızın) → `404 not_found`; kök çağıranın görünürlüğü dışında **ve** çağıranın
+  görünürlüğünde o kökün hiç yanıtı yok (sayfanın değil, bütün thread'in) → `404 not_found` (K7: görünürlük sınırının altındaki
+  bir kimlik, var olmayanla aynı yanıtı alır); sorgu biçimi → `400 bad_request`; okuma. Kök, üyelik, görünürlük ve yanıtlar tek
+  ifadede okunur. Böylece kökü olmayan bir `200` yalnız en az bir görünür yanıt varken döner ve o yanıtın `parentId`'si kökün
+  kimliğini zaten gösterir.
+- `replies` yalnız `parentId = rootId` olan, çağıranın görünürlüğündeki yanıtlardır, `seq` artan. Aralık ve `hasMore` geçmiş
+  sayfasının tablosuyla birebir aynıdır ("`GET …/messages`": `rangeTo`, `rangeFrom` ve `hasMore` sütunları, `V` ve `lastSeq`
+  dahil); tek fark, "seçilen" ve "görünür mesaj var mı" ifadelerinin yalnız `parentId = rootId` olan görünür yanıtları
+  saymasıdır. Aralık **yalnız bu kökün yanıtları için** yetkilidir: `rangeFrom ≤ seq ≤ rangeTo` olan her görünür yanıt
+  `replies`'tadır.
+- `root`, kök çağıranın görünürlüğündeyse vardır (`thread` dahil); değilse alan yoktur (kökü göremeyen üye yanıtı görebilir,
+  T1) ve istemci kökün yerine yer tutucu gösterir.
+- **Thread sayfası hiçbir su işaretini (`W`, `H`, `Wr`) ilerletmez** ve yetkili okuma sayılmaz. Taşıdığı mesaj durumları `rev`
+  kuralıyla saklanır (elde olmayan mesaj için "Olayları uygulama"daki gibi); bu sayfayla gelmiş bir mesajın `seq`'i sonra
+  `MessageAppended` ya da geçmiş sayfasıyla gelirse su işareti kuralları onu ilk kez görmüş gibi işler.
+- `messages` üzerine yeni indeks gerekmez; okuma `(parent_id, seq)` indeksindendir.
+
+**Görünürlük** her mesajın kendi `seq`'ine göredir: kökü göremeyen üye görünürlüğündeki yanıtları görür; geçmiş, değişiklik ve
+thread sayfası, oynatma ve canlı teslim kökü ve yanıtı ayrı ayrı süzer.
+
+**Okundu (M3 değişikliği, M2 "Gönderim" adım 6 ve ardından gelen kural).** Okuma imleci konuşma başına tek kalır.
+
+- Kök mesaj gönderimi gönderenin imlecini M2'deki gibi `seq`'e ilerletir; **yanıt gönderimi ilerletmez** (thread'de yazan biri
+  kanalın görmediği mesajlarını okunmuş yapmaz).
+- Gönderenin öteki cihazları: `senderId` kendileri olan ve `parentId` taşımayan bir `MessageAppended` gelince `lastReadSeq :=
+  max(lastReadSeq, seq)`; `parentId` taşıyan kendi yanıtları imleci değiştirmez.
+- İstemci ana görünüm konuşmanın sonundayken ve odaktayken `MarkRead{seq: W}` gönderir (yanıtları da okunmuş sayar); thread
+  paneli `MarkRead` göndermez.
+
+**Okunmamış sayısı (istemci).** Sunucunun `lastSeq − lastReadSeq`'i yanıtları ve kullanıcının kendi yanıtlarını da sayan bir üst
+sınırdır. İstemci gösterir: `L = max(/sync lastSeq, W)`; `unread = max(0, (L − lastReadSeq) − |X|)`, `X` istemcinin tuttuğu,
+`lastReadSeq < seq ≤ L` olan ve `parentId` taşıyan **ya da** `senderId`'si kendisi olan mesajlardır.
+
+### Gönderim (M3)
+
+M2'nin "Gönderim" sırası M3'te şöyledir (ilk başarısız adımın yanıtı döner; M2 adımları değişmeden durur, M3 adımları
+eklenmiştir):
+
+1. **Çerçeve** (M2) + `parentId` varsa geçerli UUID; `mentions.userIds`'in her öğesi geçerli UUID ve liste yinelenen kimlik
+   içermiyor (kanonik biçimde karşılaştırılır) → değilse `Error{INVALID_FRAME, rid}`.
+2. **Boyut** (M2) + `mentions.userIds` `maxMentionsPerMessage`'ı aşıyorsa → `Error{LIMIT_EXCEEDED, rid}`.
+3. **Hız** (M2).
+4. **Tekrar** (M2): tekrarın `parentId` ve `mentions`'ı da yok sayılır, özgün kazanır.
+5. **Üyelik** (M2) ve konuşma başına bütçe (M2).
+6. **Kök** (`parentId` varsa, "Thread (T1)") → `Error{NOT_FOUND, rid}`.
+7. **Herkese seslenme yetkisi** (`mentions.everyone` ise, "Mention ve sayaçlar (T4)") → `Error{FORBIDDEN, rid}`.
+8. **Arşiv**: konuşma arşivliyse → `Error{FORBIDDEN, rid}` (`message`: "The conversation is archived."). Denetim `seq` ayıran
+   `UPDATE`'in koşulundadır; başarısızsa `seq` harcanmaz (harcanmış konuşma başına bütçe geri verilmez).
+9. **Yazma** (M2 adım 6, M3 değişikliğiyle): yeni `seq`; kök mesajda gönderenin imleci `seq`'e ilerler ve aynı ifadede
+    `mentionCount`'u 0 olur (imleç son `seq`'e ulaştı, T4); yanıtta imleç ve sayaç değişmez, kökün özeti güncellenir; anılan
+    üyelerin sayaçları ve herkese seslenmenin `seq`'i aynı transaction'da yazılır (T4). Yanıt `Ack{rid, id, seq, createdAt}`,
+    ardından `MessageAppended`.
+
+Mention'sız ve yanıt olmayan gönderim M2'ye göre hiçbir ek ifade çalıştırmaz (`docs/m3-plan.md` §8 madde 2).
+
+### Düzenleme (`EditMessage`, T2)
+
+```json
+{"rid":"…","editMessage":{"conversationId":"…","messageId":"…","body":"Merhaba **dünya**","mentions":{"userIds":["…"]}}}
+```
+
+Gönderen kendi mesajının gövdesini ve mention listesinin **tamamını** değiştirir (`mentions` yoksa liste boşalır); `metadata`,
+`parentId` ve `kind` değişmez. Sıra (ilk başarısız adımın yanıtı döner):
+
+1. **Çerçeve**: kimlikler geçerli, `body` boş değil, `mentions` "Gönderim (M3)" adım 1'deki gibi → `INVALID_FRAME`.
+2. **Boyut**: `body` `maxBodyLength`'i, `mentions.userIds` `maxMentionsPerMessage`'ı aşıyor → `LIMIT_EXCEEDED`.
+3. **Hız**: kullanıcı başına gönderim bütçesi ve istek kuyruğu (silmeyle aynı) → `RATE_LIMITED`.
+4. **Üyelik** → `NOT_FOUND`; ardından konuşma başına bütçe → `RATE_LIMITED`.
+5. **Mesaj**: bu konuşmada yok, çağıranın görünürlüğü dışında ya da silinmiş → `NOT_FOUND`.
+6. **Yetki**: mesajın göndereni çağıran değil → `FORBIDDEN` (moderatör de başkasının mesajını düzenleyemez).
+7. **Değişiklik yok**: `body` saklanan gövdeye (sıra duyarlı, birebir) ve `mentions` saklanan listeye (`userIds` küme olarak ve
+   `everyone`) eşitse → `Ack{rid, id, rev}` mesajın o anki `rev`'iyle; yeni `rev` ve olay yok. (Başarılı bir düzenlemenin tekrarı
+   böylece süre ve arşiv denetimine takılmadan aynı yanıtı alır.)
+8. **Arşiv** → `FORBIDDEN`.
+9. **Süre**: `editWindowSeconds > 0` ve sunucu saatinde `şimdi > createdAt + editWindowSeconds` → `FORBIDDEN` (`message`: "The
+   edit window has passed.").
+10. **Herkese seslenme yetkisi** (`mentions.everyone` ise; T4'teki kural) → `FORBIDDEN`.
+11. **Sığma**: düzenlenmiş hâlin `MessageChanged` olayı (saklanan `metadata` ve reaksiyon özeti dahil) kodlanmış olarak
+    `MaxFrameBytes`'a sığmıyorsa → `LIMIT_EXCEEDED`; `rev` harcanmaz. M2 gönderim adım 2'nin kuralıdır: sunucu, her alıcıya tek
+    çerçevede iletemeyeceği bir durumu kabul etmez. Denetim kilit altında, saklanan hâlle yapılır.
+12. **Yazma**: yeni `rev`, gövde ve liste yazılır, `editedAt` = sunucu saati. Mention sayaçları ve herkese seslenmenin `seq`'i
+    **değişmez** (T4). Yanıt `Ack{rid, id, rev}`, ardından `MessageChanged` (güncel hâl) her üyeye (görünürlüğe göre).
+
+Düzenleme silmenin yolundan geçer (konuşma satırı kilidi, `last_rev + 1`). Kalıcı hatalar M2'deki gibi kalıcıdır.
+
+### Reaksiyon (`AddReaction`, `RemoveReaction`, T3)
+
+```json
+{"rid":"…","addReaction":{"conversationId":"…","messageId":"…","emoji":"👍"}}
+```
+
+`emoji` K8'e göre tek bir standart Unicode emojisidir: Unicode Emoji 15.1'in `emoji-test.txt` dosyasında `fully-qualified`
+durumundaki bir dizi (cilt tonlu biçimler dahil), birebir karşılaştırılır; sunucu biçim dönüştürmez. Küme depoda tek bir veri
+dosyasıdır (`api/emoji/emoji-15.1.txt`, P11: UTF-8, LF, satır başına bir dizi; `# ` (diyez, boşluk) ile başlayan satır
+yorumdur): sürümü sabitlenmiş bir veri paketinden depodaki bir betikle üretilir (kaynağı ve lisansı dosyanın başında
+yazılır); C# ve TypeScript aynı dosyayı okur ve bayt bayt karşılaştırır. Daha yeni bir Unicode sürümü yeni bir özellik düzeyidir
+("Duyuru ve sürüm uyumu (T8)"). Sıra:
+
+1. **Çerçeve**: kimlikler geçerli; `emoji` bu kümenin bir öğesi değil → `INVALID_FRAME`.
+2. **Hız**: kullanıcı başına **reaksiyon** bütçesi (gönderim bütçesini tüketmez; `Welcome.limits.reactionsPerSecond`,
+   `reactionBurst`) ve istek kuyruğu → `RATE_LIMITED`.
+3. **Üyelik** → `NOT_FOUND`; ardından konuşma başına bütçe (gönderimlerle ortak) → `RATE_LIMITED`.
+4. **Mesaj**: yok, görünürlük dışında ya da silinmiş → `NOT_FOUND`.
+5. **Değişiklik yok**: ekleme ve çağıran o emojiyle zaten tepki vermiş, ya da kaldırma ve vermemiş → `Ack{rid, id, rev}` mesajın
+   o anki `rev`'iyle; yeni `rev`, olay ve ipucu yok.
+6. **Arşiv** → `FORBIDDEN`.
+7. **Sınır** (yalnız ekleme): emoji özette yoksa ve özette zaten `maxReactionsPerMessage` ayrı emoji varsa → `LIMIT_EXCEEDED`.
+8. **Sığma**: yeni hâlin `MessageChanged` olayı (gövde, `metadata`, mention listesi ve yeni özet) kodlanmış olarak
+   `MaxFrameBytes`'a sığmıyorsa → `LIMIT_EXCEEDED`; `rev` harcanmaz (düzenleme adım 11'in kuralı; kaldırma hâli küçültür, pratikte
+   takılmaz).
+9. **Yazma**: yeni `rev`, tepki satırı eklenir ya da silinir, özet güncellenir. Yanıt `Ack{rid, id, rev}`; ardından
+   `MessageChanged` (güncel hâl, özet dahil) her üyeye ve `OwnReactionsUpdated{conversationId, messageId, rev, emojis}` çağıranın
+   **her** bağlantısına (isteği gönderen dahil; `Ack` ile arasında sıra garantisi yoktur).
+
+**Özet.** `reactions` alıcıya özel alan taşımaz. Biçimi ve sunucunun güncelleme kuralı (özetten ve değişiklikten hesaplanır, mesajın
+bütün tepkileri sayılmaz):
+
+- Her ayrı emoji için bir `{emoji, count, userIds}` öğesi; `count > 0`; özet o mesajın tepkisi olan **her** emojiyi içerir (en çok
+  `maxReactionsPerMessage`). Öğelerin sırası emojinin özete girdiği sıradır: yeni emoji sona eklenir, sayısı 0'a düşen öğe çıkar.
+- `userIds` o emojiyle tepki vermiş kullanıcılardan bir alt kümedir, eklenme sırasıyla: tepki ekleyen kullanıcı, öğenin listesinde
+  5'ten az kimlik **ve** bütün özette 20'den az kimlik varsa listenin sonuna eklenir; değilse eklenmez. Tepkisini kaldıran
+  kullanıcı listedeyse listeden çıkar; yerine kimse eklenmez. Bu yüzden liste `count`'tan kısa olabilir; **`userIds`'in uzunluğu
+  `count`'a eşitse liste o emoji için eksiksizdir**, değilse eksiktir ve listede olmamak bir şey söylemez.
+- Silinen mesajın özeti boşalır.
+- Boyut (P7): emoji en çok 20, özetin tamamında kimlik en çok 20 olduğundan özetin saklanan hâli 2 KB'ın altında kalır; saklanan
+  biçimi `m3-schema` seçer (`docs/data-model.md`).
+
+**"Benim tepkim" (istemci).** İstemci her mesaj ve emoji için "çağıranın bu emojiyle tepkisi var mı" bilgisini, bilginin geçerli
+olduğu `rev`'le tutar. Kaynaklar:
+
+1. **Saklanan durumun özeti** (`rev = r`): özette olmayan emoji → yok; eksiksiz öğe → `userIds`'te kendisi varsa var, yoksa yok;
+   eksik öğe ve `userIds`'te kendisi var → var; eksik öğe ve yok → bilgi yok.
+2. **`OwnReactionsUpdated{rev, emojis}`**: `emojis`'teki her emoji var, öteki her emoji yok; geçerli olduğu `rev` çerçevedeki
+   değerdir.
+3. **HTTP sayfasının `myReactions`'ı** (aşağıda): o mesaj için verilen küme eksiksizdir, sayfadaki mesajın `rev`'inde geçerlidir.
+4. **Kendi isteğinin ack'i**: `AddReaction(e)` → `e` var, `RemoveReaction(e)` → `e` yok; `Ack.rev`'de geçerlidir.
+
+Her emoji için `rev`'i en yüksek bilgi kazanır (eşit `rev`'deki bilgiler çelişmez). Bir bilgi, daha yüksek `rev`'li bir bilgi
+gelene kadar geçerli kalır: sonraki bir durumun o emoji için bilgi vermemesi (eksik öğe) onu silmez. Hiç bilgi yoksa durum
+**bilinmiyor**dur ve arayüz tepki verilmemiş gibi gösterir; düğmeye basmak `AddReaction` gönderir, idempotent olduğu için
+zararsızdır. Sınır: bu bağlantı koparken kullanıcının öteki cihazında yaptığı değişiklik (kaçırılan ipucu) bir sonraki bilgi
+kaynağına (HTTP sayfası, ack, ipucu ya da eksiksiz öğe) kadar eski bilgiyle gösterilebilir.
+
+**Ayrıntı ucu.** `GET /api/v1/conversations/{id}/messages/{messageId}/reactions?emoji=<yüzde kodlu emoji>&limit=&cursor=`: o
+emojiyle tepki veren kullanıcıların tam listesi, sayfalı ("HTTP API (M3)", sayfalama). Yanıt `{"emoji": "👍", "userIds": ["…"],
+"nextCursor": "…"}`. Sıra: konuşma yok ya da üye değil → `404`; mesaj yok ya da görünürlük dışında → `404`; `emoji` yok ya da
+kümede değil, `limit` aralık dışı (1–200, varsayılan 100), geçersiz `cursor` → `400 bad_request`; ayrıntı bütçesi → `429`;
+okuma. Silinmiş mesajda liste boştur. Sayfalar tek bir anlık görüntüden değildir: sayfalar arasında gelen bir değişiklik bir
+kullanıcıyı atlatabilir ya da iki kez gösterebilir.
+
+**Bilinen bedel.** `MessageChanged` gövdeyi de taşır: uzun bir mesaja gelen her tepki gövdeyi bütün üyelere yeniden gönderir
+(`docs/m3-plan.md` §6, `rev` trafiği senaryosu).
+
+### Silme (M3)
+
+**M3 değişikliği** (M2 "Silme"): M2'de yalnız gönderen siler. M3'te **moderatör silmesi** eklenir: kanalda (`type = channel`)
+kanal sahibi, kanal yöneticisi (`role: admin`) ve kanalın takımının sahibi, kanal üyesiyse başkasının mesajını da siler. Grupta ve
+DM'de yalnız gönderen siler. Takım rolü konuşma kilidinin altında kilitsiz okunur; silme partisi `teams`'i kilitlemez ("Takımlar ve
+kanallar", Kilit sırası). Kurum yöneticisinin kaldırması admin API'sindendir (`docs/admin-api.md`) ve telde aynı sonucu üretir.
+M3 sırası (M2 sırasına eklenenler işaretli):
+
+çerçeve → hız → üyelik (`NOT_FOUND`) → konuşma başına bütçe → mesaj yok ya da görünürlük dışında (`NOT_FOUND`) → çağıran gönderen
+değil **ve moderatör değil** (`FORBIDDEN`); çağıran gönderense ve `Yanki:Chat:AllowDeleteOwnMessage = false` ise ve moderatör
+değilse `FORBIDDEN` (M2'de bu ayar her `DeleteMessage`'ı reddediyordu; M3'te moderatör silmesi ayardan etkilenmez) → mesaj zaten
+silinmiş: `Ack{id, rev}` mevcut `rev` ile → **arşiv** (`FORBIDDEN`) → silme: yeni `rev`; "Mesaj nesnesinin M3 alanları"ndaki
+alanlar boşalır; silen gönderen değilse `deletedByModerator: true` ve aynı transaction'da denetim kaydı. Yanıt ve olay M2'deki
+gibidir. `Ack{id, rev}`'ten kurulan durum (M2: silinmiş, o `rev`) M3'te ayrıca `deletedByModerator: true` taşır, silen istemci
+mesajın göndereni değilse; `deletedAt` olarak istemci ack'i aldığı anı yazar. Bu iki değer tahmindir: ack'ten kurulan durum
+yalnız saklanan `rev` `Ack.rev`'den kesin küçükse uygulanır ve aynı `rev`'li gerçek bir durum kaynağı, önce ya da sonra gelsin,
+kazanır ("Olayları uygulama", M3 değişikliği). Örnek: gönderen `rev` 5'te siler, moderatörün eşzamanlı silmesi "zaten silinmiş"
+yolundan `Ack{rev: 5}` alır; moderatörün istemcisi `MessageChanged` `rev` 5'i önce uyguladıysa ack'in durumunu uygulamaz,
+sonra alırsa ack'inkinin üzerine uygular; iki durumda da `deletedByModerator` sunucununkidir (yok).
+
+### Mention ve sayaçlar (T4)
+
+- **Belirteç.** Gövdede bir kullanıcının anıldığı yer `<@` + kanonik (küçük harfli) kullanıcı kimliği + `>`, herkese seslenme
+  `<@everyone>` ile yazılır. Sunucu gövdeyi ayrıştırmaz. **Sayaçları ve bildirimi yalnız tipli liste belirler**
+  (`mentions{userIds, everyone}`); listede olup gövdede belirteci olmayan kullanıcı yine anılmıştır, belirteci olup listede
+  olmayan anılmamıştır. Belirtecin nasıl çizildiği (listede olmayan belirteç düz metindir): "Mesaj gövdesinin biçimi (K12)".
+- **Sunucu listeyi süzmez**: gönderenin yazdığı (yinelenensiz) liste saklanır ve herkese aynı döner; üye olmayan ya da var olmayan
+  kimlik de listede kalır. Böylece ack'ten kurulan durum sunucununkiyle aynıdır.
+- **Sayaç** (`conversation_members.mention_count`). Gönderimin transaction'ında, yalnız liste doluysa: `userIds`'teki, o an
+  konuşmanın üyesi olan ve gönderen olmayan her kullanıcının sayacı 1 artar. Bir üyenin okuma imleci konuşmanın `lastSeq`'ine
+  ulaştığında (`MarkRead` ya da kök gönderimi) sayaç 0 olur; kısmi okumada kalır. Düzenleme ve silme sayacı değiştirmez.
+- **Sıfırlama ile eşzamanlı mention** (P2). Gözlenebilir kural: sıfırlama, okuma imlecinin üstündeki bir mention'ı **asla**
+  silmez. Kullanıcıyı `seq = s` ile anan bir gönderim ile `lastReadSeq`'i `s`'nin altında bırakan bir `MarkRead` ikisi de commit
+  edildikten sonra sayaç o mention'ı içerir. `MarkRead`'in sıfırlama kararı üye satırının kilidi alındıktan sonra, o anda commit
+  edilmiş `lastSeq`'e göre verilir; böylece araya giren gönderim ya üye satırını bekler (sıfırlamadan sonra artırır) ya da commit
+  etmiş olur (yeni `lastSeq` görülür, sayaç sıfırlanmaz). Düzenek ve ifadeler `docs/m3-plan.md` P2'dedir (`m3-message-data`):
+  `MarkRead` konuşma satırını kilitlemez ve sayacı zaten 0 olan olağan durumda tek ifade kalır. Kök gönderimi sayacı kendi
+  `UPDATE`'inde, konuşma kilidinin altında sıfırlar; orada yarış yoktur.
+- **Herkese seslenme** (K6) üye satırlarına dokunmaz: gönderim konuşma satırındaki son seslenmenin `seq`'ini (`/sync`
+  `lastEveryoneSeq`) aynı `UPDATE`'te yazar; değer gönderenin kendi mesajını da kapsar. **Yetki** kilit altında, konuşma
+  satırında tutulan üye sayısından (P9: sütunun boş değeri "henüz sayılmadı" demektir; ona gerek duyan ilk yazma konuşma kilidinin
+  altında bir kez sayıp yazar, sonra `membersRev`'i artıran ifadeler günceller; telde gözlenmez) ve gönderenin rolünden
+  denetlenir: üye sayısı `everyoneMaxMembers`'ı (100) aşmıyorsa her üye seslenebilir; aşıyorsa yalnız rolü `owner` ya da `admin`
+  olan (kanalda etkin rol: takım sahibi dahil, takım rolü konuşma kilidinin altında kilitsiz okunur, P3; grupta grup rolü);
+  değilse `FORBIDDEN` (`message`: "Mentioning everyone is not allowed here.").
+- **`/sync`** her satırda `mentionCount`, `lastEveryoneSeq`, `muted` ve `notifyLevel`'ı döndürür ("HTTP API (M3)"); doğrusu odur.
+  Ayrı bir mention olayı yoktur.
+- **İstemcinin formülü.** Konuşma başına bir taban `(B, Bs)` (aşağıda). İstemci bir
+  mesajı **ilk kez** uyguladığında, uyguladığı durumun `rev`'i 0 ise ve `mentions.userIds` kendisini içeriyorsa ve `senderId`
+  kendisi değilse mesajı "beni anıyor" diye işaretler ve bu kararı saklar (sonraki düzenleme ya da silme kararı değiştirmez; ilk
+  kez `rev > 0` ile görülen mesaj işaretlenmez). Gösterilen sayı `B + |{işaretli m : seq(m) > Bs}|`'dir. Taban iki kaynaktan gelir
+  ve ikinci bileşeni büyük olan geçerlidir (eşitse `/sync`'inki):
+  1. `/sync` satırı: `(mentionCount, lastSeq)`.
+  2. Bilinen bir **sıfırlama noktası** `r`: taban `(0, r)`. (a) İstemcinin okuma imleci `max(/sync lastSeq, W)`'ye ulaşınca
+     (`MarkRead` ack'i, `ReadUpdated`): `r` o değerdir. (b) Kendi **kök** gönderimi `seq = s` ile: kendi `SendMessage` ack'i ya da
+     öteki cihazında gönderilmiş, `senderId`'si kendisi olan ve `parentId` taşımayan bir `MessageAppended`: `r = s`, `W`'ye
+     bakılmadan. Sunucu sayacı tam o gönderimde sıfırlar ve sonraki mention'ları sayar; ack, `seq`'i daha büyük canlı çerçevelerden
+     sonra gelebileceği için (b) imlecin `W`'ye ulaşmasını beklemez. İstemci aynı anda `lastReadSeq := max(lastReadSeq, s)` yapar
+     (M2: gönderenin imleci kök gönderiminde `seq`'e ilerler). Kendi yanıtı sıfırlama noktası değildir.
+  Formül iki `/sync` arasında bir tahmindir; istemci `/sync`'le aynı sayıya yakınsar.
+- **Herkese seslenme göstergesi**: `E = max(/sync lastEveryoneSeq, ilk kez rev = 0 ile uygulanan, everyone: true taşıyan ve
+  senderId'si kendisi olmayan mesajların seq'i)`; gösterge `E > lastReadSeq` iken yanar, ama istemci `seq = E` olan mesajı tutuyor
+  ve onun göndereni kendisiyse yanmaz. Kendi kök gönderimi `lastReadSeq`'i `s`'ye taşıdığından gösterge aynı anda, sunucununkiyle
+  aynı noktada söner.
+- `muted` ve `notifyLevel` yalnız istemcinin bildirim ve görünüm davranışını belirler; sayaçları değiştirmez.
+
+### Mesaj gövdesinin biçimi (K12)
+
+Gövde düz metin olarak saklanır ve taşınır; sunucu onu değiştirmez ve (arama indeksi dışında) ayrıştırmaz. Anlamı CommonMark
+0.31.2'dir, şu farklarla:
+
+- **Açık yapılar**: vurgu (`*x*`, `_x_`), kalın (`**x**`, `__x__`), üstü çizili (`~~x~~`, GFM), satır içi kod, çitli kod bloğu
+  (`` ``` `` ya da `~~~`; bilgi dizgesinin ilk sözcüğü yalnız dil ipucudur), satır içi bağlantı `[metin](hedef)`, şeması `http`
+  ya da `https` olan URI otomatik bağlantısı (`<https://…>`) ve çıplak `http://`/`https://` adresi (GFM otomatik bağlantı
+  uzantısının yalnız bu iki şeması), madde ve numaralı liste, alıntı (`>`), ters bölü kaçışları.
+- **Kapalı yapılar düz metin olarak gösterilir** (kaynak metni olduğu gibi, açılı ayraçlar dahil): başlıklar, yatay çizgi,
+  tablolar, resimler (`![…](…)` metin olarak), ham HTML (satır içi ve blok), referans bağlantıları ve tanımları, girintili kod
+  bloğu (girinti metindir), HTML varlık ve sayısal karakter referansları (çözülmez); açılı ayraç içindeki e-posta otomatik
+  bağlantısı (`<a@corp.example>`) ve şeması `http`/`https` olmayan URI otomatik bağlantısı (`<mailto:…>` dahil); GFM'nin
+  `www.` ve çıplak e-posta otomatik bağlantıları. Bir `mailto` bağlantısı yalnız satır içi bağlantı olarak yazılır:
+  `[metin](mailto:a@corp.example)`.
+- **Bağlantı başlığı** (`[x](https://a "başlık")`) ayrıştırılır ama çizilmez (araç ipucu da yoktur).
+- **Satır sonu**: paragraf içindeki her satır sonu katı satır sonudur (sohbet alışkanlığı; CommonMark'ın yumuşak satır sonundan farklı).
+- **Bağlantı şemaları**: satır içi bağlantının hedefinin şeması büyük/küçük harf duyarsız `http`, `https` ya da `mailto` değilse
+  bağlantı kurulmaz, yalnız metni gösterilir. Çizim `rel="noopener noreferrer"` ile yapılır; içerik HTML olarak basılmaz (T13).
+- **Mention belirteçleri** (`<@kimlik>`, `<@everyone>`) yalnız **kaçışsız kaynak metinde** ve yalnız **kanonik biçimde** tanınır:
+  `<@` + küçük harfli kanonik kullanıcı kimliği (`8-4-4-4-12`) + `>` ya da tam `<@everyone>`. Ters bölüyle kaçışlanmış (`\<@…>`),
+  büyük harf içeren ya da başka biçimdeki dizi belirteç değildir, düz metindir. Kod dışındaki metin düğümlerinde tanınır
+  (CommonMark için bunlar ne otomatik bağlantı ne HTML'dir, metindir); bağlantı metninin içinde de tanınır, kodda tanınmaz.
+- **Belirtecin çizimi** tipli listeye bağlıdır: `<@everyone>` yalnız `mentions.everyone` `true` ise mention olarak ("@kanal", dil
+  kataloğundan), `<@kimlik>` yalnız o kimlik `mentions.userIds`'te ise mention olarak (kullanıcının adıyla) çizilir; değilse
+  ikisi de kaynak metni olarak, düz metin çizilir. Böylece yetkisi olmayan bir üye herkese seslenme görünümünü taklit edemez.
+- Biçim v1 ile donar; yeni bir yapı ancak eklemeli olarak ve bu bölümde gelir.
+
+### Takımlar ve kanallar (T5, T6, K4)
+
+**Model.** Takımın üyeleri (`team_members`, rol `member` | `owner`) ve kanalları vardır. Kanal bir konuşmadır (`type: channel`,
+`teamId`), üyeleri açık `conversation_members` satırlarıdır, görünürlüğü `public` ya da `private`'tır; kanal üyeleri bütün geçmişi
+görür (`visibleFromSeq = 1`, K7). Her takımın tam bir **Genel** kanalı (`general: true`, açık) vardır; takıma giren herkes ona
+üye olur, takımdan çıkan herkes her kanalından çıkar. Öteki açık kanallar takım üyelerinin kanal listesinde görünür ve isteyen
+katılır; bir kanala (açık ya da özel) başkasını yalnız kanalın **üye olan** sahibi ya da yöneticisi ekler (P4, P13 (a)). Genel kanalın saklanan bir başlığı yoktur:
+sync satırında ve kanal nesnesinde `title` yer almaz, istemci adını dil kataloğundan ("Genel") gösterir; adı değiştirilemez.
+Takımı her kullanıcı oluşturur; `Yanki:Teams:CreateRestrictedToAdmins = true` iken yalnız kurum yöneticisi oluşturur, ötekiler
+`403 forbidden` alır. Takım başına kanal sayısı sınırlıdır (arşivliler ve Genel dahil; varsayılan 1.000, ayarlanabilir; aşan
+oluşturma `422 limit_exceeded`).
+
+**Yetki** (tek kural tablosu `Authz`'tadır; yazma partisi gereken rolü parametre olarak alır, T5; P4, P13 (a); K11 (a) ile aynı
+ilke: yöneten okumaz). Kanalda **etkin rol** = çağıranın saklanan kanal rolü; çağıran takımın sahibiyse `owner`. Kural açık ve özel
+kanalda aynıdır:
+
+- **Kanal nesnesine yazma** (ad, konu, arşiv): etkin rol `owner` ya da `admin`; takım sahibi bunu kanalın üyesi olmadan da yapar.
+- **Kanaldaki her üyelik yazması** (üye ekleme, başkasını çıkarma, kanal yöneticisi rolü): çağıranın **o kanalın üyesi** olmasını
+  ve yetecek etkin rolü ister. Üyesi olmayan takım sahibi bunların hiçbirini yapamaz (`403 forbidden`; kanalı listede gördüğü için
+  `404` değil). Birini özel kanaldan çıkarmanın yolu onu takımdan çıkarmaktır (takımın bütün kanallarından çıkar).
+- **Okuma**: içeriği ve üye listesini yalnız kanalın üyeleri okur; üyesi olmayan herkese, takım sahibi dahil, "Üye olmayana
+  yanıt" (`404`/`NOT_FOUND`; geçmiş, değişiklikler, thread sayfası, reaksiyon ayrıntısı, kayıp denetimi, üye listesi, ayarlar,
+  `in` süzgeçli arama, WS istekleri). Üyesi olmayan takım sahibi özel kanalı yalnız kanal listesinde görür (ad, konu, sahip, üye
+  sayısı, arşiv durumu).
+- **Katılma** yalnız açık kanala ve takım üyesine açıktır. Özel kanalda: çağıran zaten kanalın üyesiyse `200` (olay yok, yönetim
+  kovasından düşmez); değilse ve takım sahibiyse `403` (P4: kanalı görür ama kendini ekleyemez); değilse `404`.
+- Kanala katılan ya da eklenen üyenin (takıma eklenince Genel'e eklenen dahil) okuma imleci (`lastReadSeq`) o anki `lastSeq` ile
+  başlar: M2'de gruba eklenen üyenin kuralıyla aynıdır ("Görünürlük (K7)"); kanalı oluşturanınki 0'dır.
+- Başkasının mesajını kaldırmak için kanal üyesi olmak gerekir.
+- Kanal sahipliği elle devredilmez: sahiplik yalnız oluşturmayla doğar ve son sahip ayrılınca en eski üyeye geçer ("Sahiplik
+  devri"; kurum yöneticisi admin panelinden atar). Kanalın sahibini kimse `DELETE …/members/{userId}` ile çıkaramaz (`403`). Daha geniş bir yetki (ör. denetim kaydına yazılan kendini ekleme) ancak eklemeli
+  bir değişiklik olarak gelir.
+
+`/sync` satırındaki ve üye listesindeki `role` **saklanan** kanal rolüdür; istemci etkin rolü (moderasyon düğmeleri için) bu rol
+ile `GET /api/v1/teams`'teki takım rolünden kendisi türetir (P4).
+
+| Eylem | Gereken |
+|---|---|
+| takım adı ve açıklaması, takıma üye ekleme, başkasını takımdan çıkarma, takım rolü verme | takım sahibi |
+| takımdan ayrılma, takımın kanallarını listeleme, kanal oluşturma | takım üyesi |
+| açık kanala katılma | takım üyesi (kanal üyesi olmayan) |
+| kanal adı, konu, arşiv | kanalda etkin rol `owner` ya da `admin`; takım sahibi için üyelik gerekmez |
+| kanala üye ekleme, başkasını kanaldan çıkarma | kanal üyeliği ve etkin rol `owner` ya da `admin` |
+| kanal yöneticisi rolünü verme ve geri alma | kanal üyeliği ve etkin rol `owner` |
+| kanalın içeriğini ve üye listesini okuma | kanal üyeliği |
+| kanaldan ayrılma | kanal üyesi (Genel'den ayrılınamaz) |
+| başkasının mesajını silme (kanal) | kanal üyeliği ve etkin rol `owner` ya da `admin` |
+
+Takım uçlarında (`/api/v1/teams/{teamId}/…`) takımın üyesi olmayana yanıt `404`'tür; kanal uçlarında takımın üyesi olmayana ve
+kanalın üyesi olmayan, takım sahibi de olmayan çağırana `404`'tür.
+
+**Kilit sırası** (T5, P3). Takım üyeliğini ya da rolünü denetleyen ya da değiştiren her HTTP işlemi önce `teams` satırını
+kilitler: kanala katılma, kanala üye ekleme ve kanaldan üye çıkarma, kanal yöneticisi rolü verme ve geri alma, kanal
+oluşturma, takım sahibinin kanal değişikliği
+(`PATCH /channels/{id}`; `m3-teams` kilidi her `PATCH`'te alabilir), takıma üye ekleme, takımdan çıkarma (ayrılma dahil), rol
+verme. Kilidin kipini `m3-teams` seçer. Sonra `conversations` satırları (birden çoksa kimlik sırasıyla), sonra
+`conversation_members`. Takımdan ayrılma ve çıkarma kanal üyeliklerini bu sırayla kaldırır. WebSocket'in mesaj partileri
+(gönderim, düzenleme, silme, reaksiyon) `teams`'i **hiç** kilitlemez: takım rolü gereken iki durumda (takım sahibinin moderatör
+silmesi, eşiğin üstünde herkese seslenme) rolü konuşma kilidinin altında kilitsiz okur; o sırada commit edilen bir rol geri
+alımı zararsızdır (karar bir an önceki rolle verilmiş olur). Sıra hiçbir yolda tersine dönmez.
+
+**Arşiv.** Arşivlenmiş konuşma yazma kabul etmez: `SendMessage`, `EditMessage`, `DeleteMessage`, `AddReaction`, `RemoveReaction`
+`FORBIDDEN` alır (yukarıdaki sıralarda). Okuma, `MarkRead`, `Focus`, `Typing` ve üyelik işlemleri sürer. Genel kanal
+arşivlenemez.
+
+**Sahiplik devri.** Takımın ya da kanalın son sahibi ayrılırsa ve başka üye varsa sahiplik en eski katılan üyeye (eşitlikte
+kanonik kimlik dizgesi en küçük olana) geçer (K9'un grup kuralı). Takımın sahipliğini devralan, rolü değiştiği için `TeamUpdated`
+alır ("İpuçları (M3)"). Dizinden devre dışı bırakılan sahip yüzünden sahipsiz kalan
+takıma sahibi kurum yöneticisi atar (admin API).
+
+HTTP uçları "HTTP API (M3)"tedir; ipuçları "İpuçları (M3)"tedir. Kanal ve takım olaylarının doğrusu HTTP okumalarıdır; düğümlerde
+takım üyesi önbelleği tutulmaz.
+
+### İpuçları (M3)
+
+Yeni sunucu çerçeveleri ipucudur: sırasızdır, oynatılmaz, oynatma kapısından ve sıralayıcıdan geçmez, kaçırılan ipucu yeniden
+gönderilmez. Kaçırılanları istemcinin olağan uzlaşması kapatır: istemci `/sync`'i okuduğu her anda ("Uzlaşma ve jitter": soğuk
+başlangıç, yeniden bağlanma, bağlıyken periyodik) `GET /api/v1/teams`'i de okur (aynı gecikme ve birleştirmeyle).
+
+| Çerçeve | Ne zaman | Kime | İstemci |
+|---|---|---|---|
+| `OwnReactionsUpdated` | kullanıcının bir mesajdaki kendi tepkileri değişti | o kullanıcının her bağlantısı | "Benim tepkim" kaynak 2 |
+| `ConversationUpdated` | konuşmanın adı, konusu ya da arşiv durumu değişti | konuşmanın her üyesi | `/sync` (`[0, 2 sn]` jitter, birleştirilmiş) |
+| `ConversationUpdated` | bir üyenin kendi `muted`/`notifyLevel` ayarı değişti | o üyenin her bağlantısı | `/sync` (aynı) |
+| `TeamUpdated` | takımın kendisi değişti (adı ya da açıklaması) | takımın her üyesi (değişiklikten sonraki Genel üyeleri) | `GET /api/v1/teams` (`[0, 10 sn]` düzgün rastgele gecikme, birleştirilmiş) |
+| `TeamUpdated` | alıcının kendi takım üyeliği ya da rolü değişti: takımı oluşturdu, takıma eklendi, takımdan çıkarıldı ya da ayrıldı, rolü değişti | yalnız o kullanıcının her bağlantısı | aynı |
+| `MembershipChanged` (M2) | M2'deki gibi; M3'te kanal oluşturma, kanala katılma, ayrılma, ekleme, çıkarma, kanal yöneticisi rolünün değişmesi ve takım üyeliğinin Genel'e ve kanallara yansıması da | M2 kuralı | M2 kuralı ("Üyelik ipuçları", M3 değişikliği) |
+
+M3'te takımı arşivleme ya da silme işlemi yoktur (kanallar arşivlenir; P13 (c)); eklenirse eklemeli bir değişikliktir.
+
+- **Kanal listesi yayılmaz** (P5). Yeni bir kanal (açık ya da özel), bir kanalın adı, konusu ya da arşiv durumu takıma
+  `TeamUpdated` üretmez: kanalın üyeleri `ConversationUpdated` (ya da oluşturmada `MembershipChanged`) alır; öteki herkes (üyesi
+  olmayan takım sahibi dahil) kanal listesini kanal tarayıcısını açtığında okur ve tarayıcı açıkken dakikada bir yeniler.
+- **Birleştirme** (P5). Sunucu `TeamUpdated`'i takım başına birleştirir: bir takım için 2 sn'de en çok bir yayın; pencerede biriken
+  değişikliklerin alıcıları birleşir ve pencerenin sonunda tek yayın gider (pencereyi açan ilk değişiklik hemen gider). Birleştirme
+  düğüm başınadır. Sözleşme akışlarında koşucular pencereyi 0 yapar ("M3 ekleri").
+- **Bilinmeyen takım.** `teamId`'si istemcinin bildiği takımlar arasında olmayan bir `/sync` satırı gören istemci `GET
+  /api/v1/teams`'i okur (aynı gecikme ve birleştirmeyle).
+- **Çıkış kuyruğundaki sınıf** (P5; "Sınırlar ve hız (T7)", çıkış kuyruğu taşması). `OwnReactionsUpdated` ve
+  `ConversationUpdated` kalıcı çerçevedir; sığmazsa taşma `conversationId`'lerinin konuşmasına göre kapsamlanır (M2 kuralı:
+  `ResyncRequired{conversationIds:[C]}`). `TeamUpdated` efemer çerçeve gibi işlenir: %75 dolulukta önce düşer, taşma
+  `ResyncRequired` üretmez; kaçanı yeniden bağlanma ve periyodik okuma kapatır.
+- Sızıntı penceresi M2'deki gibidir: konuşma kapsamlı ipuçları üye önbelleğiyle teslim edilir (en çok 30 sn).
+
+### Kullanıcı dizini (T7, K11 b)
+
+Oturum açmış her kullanıcı bütün kimlik kaynaklarındaki kullanıcıları arayabilir ve çözebilir. Kullanıcı nesnesi:
+`{"id": "…", "displayName": "…", "upn": "user@corp.example", "active": true}` (`upn` yoksa alan yok; `active` her zaman yazılır,
+`true` ya da `false`). İstemci çözdüğünü yerelde saklar; avatar yoktur (M3 baş harfleri gösterir).
+
+- `POST /api/v1/users/resolve`, gövde `{"userIds": ["…"]}` (1–200 kimlik; yinelenenler bir kez). Yanıt `{"users": [Kullanıcı, …]}`:
+  var olan her kimlik için bir öğe, sırası tanımsız; bilinmeyen kimlik dönmez (hata değildir). Sıra: gövde biçimi, boş ya da 200'ü
+  aşan liste → `400 bad_request`; dizin bütçesi → `429`; okuma.
+- `GET /api/v1/users/search?q=…&limit=…`: `q` 1–100 Unicode kod noktası (boşluklar kırpıldıktan sonra), `limit` 1–50 (varsayılan
+  20). Katlanmış `q`, katlanmış `displayName`'in ya da katlanmış `upn`'in önekiyse kullanıcı eşleşir; yalnız etkin kullanıcılar
+  döner. **Katlama**: her karakter değişmez kültürle küçültülür, sonra `ı`, `i̇` (U+0069 U+0307) → `i`, `ç` → `c`, `ğ` → `g`,
+  `ö` → `o`, `ş` → `s`, `ü` → `u` (böylece "cagla" ve "ÇAĞL" "Çağla"yı bulur). Yanıt `{"users": [Kullanıcı, …]}`, katlanmış
+  `displayName`'in sıra (ordinal) karşılaştırmasına, eşitlikte kanonik kimlik dizgesine göre artan. Sıra: biçim → `400`; bütçe →
+  `429`; okuma.
+
+### HTTP API (M3)
+
+M2'nin "HTTP API (M2)" kuralları sürer (oturum, gövde biçimi, `int64` dizge, hata gövdeleri, "Üye olmayana yanıt", kimlik
+biçimi). M3 eklemeleri:
+
+**Mesaj nesnesi** M3 alanlarını taşır ("Mesaj nesnesinin M3 alanları").
+
+**`myReactions` zarfı.** Geçmiş (`…/messages`), değişiklik (`…/changes`) ve thread sayfası yanıtları `myReactions` nesnesini
+taşır: sayfadaki, özetinde en az bir eksik öğe olan (`userIds` uzunluğu `count`'tan küçük) her mesaj için `"<mesaj kimliği>":
+["<emoji>", …]`: çağıranın o mesajdaki bütün emojileri (hiç yoksa boş dizi), sayfanın okunduğu anlık görüntüde. Özeti eksiksiz
+mesajlar için anahtar yoktur; böyle mesaj yoksa `myReactions` `{}`'dir. Mesaj başına tek anahtar aramasıdır; `ChatMessage`'ın
+içinde değildir (`ChatMessage` alıcıya özel alan taşımaz).
+
+**`GET /api/v1/sync` satırının M3 alanları** (sorgu yine `messages`'a dokunmaz):
+
+| Alan | Anlamı | Yoksa |
+|---|---|---|
+| `teamId` | kanalın takımı | kanal değil |
+| `visibility` | `"public"` \| `"private"` (yalnız kanal) | kanal değil |
+| `general` | `true`: takımın Genel kanalı | `false` |
+| `topic` | kanal konusu | konu yok |
+| `archived` | `true`: arşivli | `false` |
+| `mentionCount` | `conversation_members.mention_count` (JSON sayı, 32 bit) | 0 |
+| `lastEveryoneSeq` | son herkese seslenmenin `seq`'i (`int64` dizge) | hiç yok |
+| `muted` | `true`: üye sessize almış | `false` |
+| `notifyLevel` | `"all"` \| `"mentions"` \| `"none"` | `"all"` |
+
+Sunucu bu alanlardan değeri "Yoksa" sütunundaki değer olanı yazmaz (ör. `mentionCount: 0`, `muted: false` yazılmaz); istemci
+eksik alanı o değer olarak okur. M2'nin `role` alanı kanalda **saklanan** kanal rolüdür; takım sahibinin etkin rolünü istemci
+takım rolünden türetir ("Takımlar ve kanallar", P4). Genel kanalın satırında `title` yoktur. `POST …/dm`, `POST …/group` ve
+aşağıdaki uçların döndürdüğü "sync satırı" aynı biçimdedir; sync satırı yalnız çağıranın üyesi olduğu konuşma için döner.
+
+**Sayfalama (yeni liste uçları).** `limit` ve opak `cursor` sorgusu; yanıt sonraki sayfa varsa `nextCursor` taşır, yoksa alan
+yoktur. İmleç yalnız aynı uç ve aynı sorgu için geçerlidir; geçersiz imleç `400 bad_request`.
+
+**Takım nesnesi** `{"id", "name", "description"?, "role": "member" | "owner", "generalChannelId"}` (`role` çağıranın takım
+rolüdür). **Kanal nesnesi** `{"id", "teamId", "title"?, "topic"?, "visibility", "general"?, "archived"?, "ownerId"?,
+"memberCount", "isMember"}`: `title` Genel'de yoktur, öteki kanallarda her zaman vardır; `ownerId` kanalın saklanan sahibidir
+(üyesiz kalmış kanalda yok); `memberCount` JSON sayıdır (konuşma satırındaki üye sayısı, P9); `isMember` çağıranın kanal
+üyeliğidir. Kanal nesnesi çağıranın üyeliğine özgü alan (okuma imleci, sayaçlar, `lastSeq`) taşımaz; üyesi olmayan takım sahibi
+de onu görür.
+
+**Yönetim kovası** (P6): aşağıda "yönetim kovası" diye anılan adım, kullanıcı başına tek adlandırılmış hız politikasıdır
+("Sınırlar ve hız (M3)"); doluysa `429` + `Retry-After` ve gövdede `retryAfterMs` (M2'nin oluşturma uçlarındaki gibi). Adıma
+ulaşan istek, sonunda bir şey değiştirmese de kovadan düşer.
+
+| Uç | Gövde → yanıt | Sıra (ilk başarısız adımın yanıtı döner) |
+|---|---|---|
+| `GET /api/v1/teams` | → `{"teams": [Takım]}` (çağıranın takımları) | — |
+| `POST /api/v1/teams` | `{"requestId", "name", "description"?}` → `201 {"team", "general": <sync satırı>}`; aynı `(oluşturan, requestId)` → `200` aynı gövde | biçim (`requestId` UUID, `name` boş değil) → `400`; anahtar var → `200` (çağıran artık takım üyesi değilse `404`); `name` > 100 ya da `description` > 1.000 kod noktası → `422`; yönetici kısıtı → `403`; oluşturma kovası (M2'nin konuşma oluşturma kovası) → `429`; oluşturma (takım, sahip, Genel kanal; Genel için `MembershipChanged{membersRev: 1}`; oluşturana `TeamUpdated`) |
+| `GET /api/v1/teams/{teamId}` | → `{"team": Takım}` | takım yok ya da üye değil → `404` |
+| `PATCH /api/v1/teams/{teamId}` | `{"name"?, "description"?}` → `200 {"team"}`; boş `description` açıklamayı siler | üye değil → `404`; biçim → `400`; sahip değil → `403`; uzunluk → `422`; yönetim kovası → `429`; yazma; değiştiyse takımın her üyesine `TeamUpdated` |
+| `GET /api/v1/teams/{teamId}/members` | sayfalı (`limit` 1–1.000, varsayılan 500) → `{"members": [{"userId", "role"}], "nextCursor"?}` | üye değil → `404`; biçim → `400` |
+| `POST /api/v1/teams/{teamId}/members` | `{"userIds": […]}` → `200 {"added": […]}` | üye değil → `404`; biçim → `400`; sahip değil → `403`; yinelenenler çıkarıldıktan sonra 250'den çok kimlik → `422`; yönetim kovası → `429`; bilinmeyen ya da etkin olmayan kullanıcı → `404`; ekleme: zaten üye olanlar yok sayılır, her eklenen Genel'e üye olur (`MembershipChanged`) ve `TeamUpdated` alır |
+| `DELETE /api/v1/teams/{teamId}/members/{userId}` | → `200 {}` | üye değil → `404`; hedef çağıran değil ve çağıran sahip değil → `403`; yönetim kovası → `429`; hedef üye değil → `200` (değişiklik yok); çıkarma ya da (hedef çağıransa) ayrılma: bütün kanal üyelikleri kilit sırasıyla (her biri `MembershipChanged`), çıkana `TeamUpdated`, sahiplik devri |
+| `PUT /api/v1/teams/{teamId}/members/{userId}/role` | `{"role": "owner" \| "member"}` → `200 {}` | üye değil → `404`; biçim → `400`; sahip değil → `403`; hedef takım üyesi değil → `404`; son sahibi `member` yapmak → `403`; yönetim kovası → `429`; yazma; değiştiyse rolü değişen kullanıcıya `TeamUpdated` |
+| `GET /api/v1/teams/{teamId}/channels` | sayfalı (`limit` 1–200, varsayılan 100) → `{"channels": [Kanal], "nextCursor"?}`: bütün açık kanallar ve çağıranın üyesi olduğu özel kanallar (takım sahibine bütün özel kanallar). Sıra: Genel önce, sonra katlanmış `title`'ın (dizindeki katlama, "Kullanıcı dizini") sıra (ordinal) karşılaştırması, eşitlikte kanonik kimlik dizgesi | üye değil → `404`; biçim (`limit`, `cursor`) → `400` |
+| `POST /api/v1/teams/{teamId}/channels` | `{"requestId", "title", "visibility", "topic"?}` → `201 {"conversation": <sync satırı>}`; aynı anahtar → `200` | üye değil → `404`; biçim → `400`; anahtar var → `200` (çağıran artık kanalın üyesi değilse `404`); `title` grup başlığı sınırını, `topic` 1.000 kod noktasını aşıyor → `422`; oluşturma kovası → `429`; takımın kanal sayısı sınırda → `422`; oluşturma (oluşturan kanal sahibi; oluşturana `MembershipChanged{membersRev: 1}`; `TeamUpdated` yok) |
+| `POST /api/v1/channels/{id}/join` | → `200 {"conversation": <sync satırı>}` | kanal yok ya da çağıran takım üyesi değil → `404`; çağıran zaten kanalın üyesi → `200` (açık ya da özel; olay yok, kovadan düşmez); kanal özel ve çağıran takım sahibi → `403` (P4: kendini ekleyemez); kanal özel → `404`; yönetim kovası → `429`; katılma (`visibleFromSeq = 1`, `lastReadSeq` = o anki `lastSeq`, `MembershipChanged`) |
+| `POST /api/v1/channels/{id}/leave` | → `200 {}` | üye değil → `404`; Genel → `403`; yönetim kovası → `429`; ayrılma (`MembershipChanged`, sahiplik devri) |
+| `POST /api/v1/channels/{id}/members` | `{"userIds": […]}` → `200 {"membersRev", "added": […]}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim → `400`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; etkin rol yetmiyor → `403`; yinelenenler çıkarıldıktan sonra 250'den çok kimlik → `422`; yönetim kovası → `429`; bilinmeyen, etkin olmayan ya da takım üyesi olmayan kullanıcı → `404`; ekleme (`visibleFromSeq = 1`, `lastReadSeq` = o anki `lastSeq`, `MembershipChanged`) |
+| `DELETE /api/v1/channels/{id}/members/{userId}` | → `200 {"membersRev"}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; hedef kendisi → `…/leave` gibi (yanıt yine `{"membersRev"}`); Genel → `403`; etkin rol yetmiyor → `403`; hedef kanalın sahibi (saklanan rol `owner`) → `403` (takım sahibi için de: sahip ayrılarak, takımdan çıkarılarak ya da admin panelinden gider, her durumda "Sahiplik devri" işler); yönetim kovası → `429`; hedef üye değil → `200`; çıkarma (`MembershipChanged`) |
+| `PUT /api/v1/channels/{id}/members/{userId}/role` | `{"role": "admin" \| "member"}` → `200 {"membersRev"}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim (`role` bu ikisinden biri değil; `"owner"` da biçim hatasıdır: sahiplik elle devredilmez) → `400`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; çağıranın etkin rolü `owner` değil → `403`; hedef kanalın üyesi değil → `404`; hedef kanalın sahibi (saklanan rol `owner`) ya da çağıranın kendisi → `403`; yönetim kovası → `429`; yazma: rol aynıysa değişiklik ve olay yok (`membersRev` değişmez); değiştiyse `membersRev` artar ve `MembershipChanged{conversationId, membersRev}` (eklenen ve çıkarılan listeleri boş) kanalın her üyesine gider. Genel kanalda da geçerlidir |
+| `PATCH /api/v1/channels/{id}` | `{"title"?, "topic"?, "archived"?}` → `200 {"channel": Kanal}`; boş `topic` konuyu siler | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim (`visibility` dahil) → `400`; etkin rol yetmiyor → `403`; Genel'in `title`'ı ya da `archived`'ı → `403`; uzunluk → `422`; yönetim kovası → `429`; yazma; değiştiyse kanalın üyelerine `ConversationUpdated` |
+| `PUT /api/v1/conversations/{id}/settings` | `{"muted"?, "notifyLevel"?}` → `200 {"conversation": <sync satırı>}` | üye değil → `404`; biçim → `400`; yönetim kovası → `429`; yazma; değiştiyse `ConversationUpdated` yalnız çağıranın bağlantılarına. Her konuşma türünde |
+
+- Kanal uçlarında `{id}` bir kanal değilse (DM, grup) yanıt "kanal yok"la aynıdır (`404`). M2'nin grup uçları (`POST`/`DELETE
+  …/conversations/{id}/members`) kanalda M2'deki gibi `400 bad_request` döner; kanal üyeliği yalnız kanal uçlarındandır.
+- Takım ve kanal oluşturmanın idempotentliği M2'nin grup kuralıdır (`requestId`, "`POST /api/v1/conversations/group`").
+- Kanal başlığı sınırı grup başlığınınkidir (`Yanki:Chat:MaxGroupTitleLength`); kanal ve takım üye sayısına üst sınır yoktur;
+  takım başına kanal sayısı sınırlıdır ("Takımlar ve kanallar").
+- Kanalın görünürlüğü oluşturmada seçilir ve v1'de değişmez: `PATCH` gövdesinde `visibility` varsa `400 bad_request`.
+- Takımı olmayan kanal (M2 tohumlarında var olabilir) `teamId`, `visibility` ve `general` taşımaz ve kanal uçlarında "kanal yok"
+  sayılır; M3 böyle kanal oluşturmaz.
+- Thread sayfası "Thread (T1)"de, reaksiyon ayrıntısı "Reaksiyon"da, dizin "Kullanıcı dizini"nde, arama "Arama (M3)"te, kayıp
+  denetimi "Kayıp denetimi özeti (T12)"dedir.
+
+### Sınırlar ve hız (M3)
+
+**Statik sınırlar** (`Welcome.limits`; aşım `LIMIT_EXCEEDED`; `featureLevel ≥ 3` olan düğüm hepsini doldurur):
+
+| Ad | Varsayılan | Kapsam |
+|---|---|---|
+| `maxMentionsPerMessage` | 20 | `mentions.userIds` (`SendMessage`, `EditMessage`) |
+| `maxReactionsPerMessage` | 20 | bir mesajın özetindeki ayrı emoji |
+| `editWindowSeconds` | 0 = sınırsız (K5; bu alanda 0 "duyurulmadı" değildir) | `EditMessage` (`FORBIDDEN`, sınır değil yetki) |
+| `everyoneMaxMembers` | 100 (K6) | herkese seslenme yetkisi (`FORBIDDEN`) |
+| `reactionsPerSecond`, `reactionBurst` | 5, 20 | kullanıcı başına reaksiyon bütçesi (hız, `RATE_LIMITED`) |
+
+Duyurulmayan sabitler: özet öğesi başına 5, özet başına 20 kimlik; thread sayfası `limit` 1–100; dizin çözümlemesi 200 kimlik;
+takım ve kanal üye ekleme isteği başına 250 kimlik; takım adı 100, açıklama ve konu 1.000 kod noktası; kanal listesi sayfası
+`limit` 1–200 (varsayılan 100); takım başına kanal 1.000 (ayarlanabilir); arama sorgusunda 16 terim, istek başına 100.000
+konuşma kapsamı, arama imleci 1.024 karakter.
+
+**Hız sınırları** (M2'deki gibi düğüm başına; değerler seçenek sınıfının işidir; verilmiş varsayılanlar dışındakiler örnektir).
+Hız seçenekleri iki sunucuda da M2'nin gönderim hızı gibi gerçek sayıdır (saniyede ya da dakikada 0,5 olabilir); kova
+büyüklükleri tamsayıdır. Bir hız `Welcome.limits`'te duyuruluyorsa (`reactionsPerSecond`) duyurulan değer hızın yukarı
+yuvarlandığı tamsayıdır, en az 1. Duyuru istemcinin kendi hızını ayarlaması için bir üst sınırdır; geçerli olan sunucunun
+`RATE_LIMITED`'ı ve `retryAfterMs`'idir.
+
+| Bütçe | Neye |
+|---|---|
+| Kullanıcı başına gönderim (M2) | `SendMessage`, `DeleteMessage`, **`EditMessage`** |
+| Kullanıcı başına reaksiyon (yeni, duyurulur) | `AddReaction`, `RemoveReaction` |
+| Konuşma başına gönderim (M2) | M2'dekiler ve **düzenleme ile reaksiyon** (üyelikten sonra denetlenir ve harcanır) |
+| Konuşma oluşturma (M2) | M2'dekiler ve **takım ile kanal oluşturma** (yalnız `201`) |
+| Üye ekleme (M2) | M2'dekiler (grup üyesi ekleme); takım ve kanal üyesi ekleme yönetim kovasındadır |
+| Kullanıcı başına takım ve kanal yönetimi (yeni, P6) | tek adlandırılmış politika: takım adı ve açıklaması, kanal adı, konusu ve arşivi, takım rolü ve kanal yöneticisi rolü verme, takım ve kanal üyesi ekleme ve çıkarma, kanala katılma ve kanaldan ayrılma, takımdan ayrılma, kişisel ayarlar (`PUT …/settings`). Varsayılan dakikada 30, anlık 10 (ayarlanabilir); aşım `429` + `Retry-After` |
+| Kullanıcı başına reaksiyon ayrıntısı | ör. dakikada 60 |
+| Kullanıcı başına dizin | `users/resolve` ve `users/search` ortak, ör. saniyede 5, anlık 20 |
+| Kullanıcı başına arama | ör. saniyede 2, anlık 10 |
+| Kullanıcı başına kayıp denetimi | ör. günde 2.000 istek |
+
+### Hata eşlemesi (M3)
+
+Yeni hata kodu yoktur. M2 tablosunun satırlarına eklenen durumlar:
+
+| Kod | M3'te ayrıca |
+|---|---|
+| `INVALID_FRAME` / `400` | standart küme dışında emoji; yinelenen mention kimliği; geçersiz `parentId` |
+| `FORBIDDEN` / `403` | başkasının mesajını düzenleme; düzenleme süresi geçmiş; arşivlenmiş konuşmaya yazma; herkese seslenme yetkisi yok; moderatör olmayanın başkasının mesajını silmesi; takım ya da kanal rolü yetmiyor; kanalın üyesi olmayan takım sahibinin o kanalda üyelik yazması (ekleme, çıkarma, rol) ya da özel kanala katılması; kanal sahibinin rolünü ya da kendi rolünü değiştirme; Genel'den ayrılma, Genel'i arşivleme ya da yeniden adlandırma; yönetici kısıtlı takım oluşturma |
+| `NOT_FOUND` / `404` | kök yok, başka konuşmada, yanıt; görünürlük sınırının altındaki, görünür yanıtı olmayan kökün thread sayfası; silinmiş mesajı düzenleme ya da ona tepki; takım, özel kanal ya da kanal uçlarında kanal olmayan konuşma (varlık sızmaz) |
+| `LIMIT_EXCEEDED` / `422` | mention sayısı; mesaj başına ayrı emoji; düzenlenmiş ya da tepki almış hâlin olayı `MaxFrameBytes`'a sığmıyor; takım ve kanal metin uzunlukları; üye ekleme isteğinde 250'den çok kimlik; takımın kanal sayısı; arama sorgusunun uzunluğu ya da terim sayısı; `in`'siz aramada 100.000'den çok üyelik |
+| `RATE_LIMITED` / `429` | reaksiyon bütçesi; yönetim kovası; ayrıntı, dizin, arama ve kayıp denetimi bütçeleri |
+| `UNAVAILABLE` / `503` | arama: hazır arama düğümü yok |
+
+### İşlem kuyruğu (T14)
+
+M2'nin outbox'ı ("Outbox kuralları") sıralı bir **işlem kuyruğuna** genişler. İşlem türleri: gönderim, düzenleme, silme, tepki
+ekleme, tepki kaldırma. Kuyruk kalıcıdır: çevrimdışı yapılan işlem kaybolmaz; motorun tek yazma yolu ve `rev` kuralı değişmez.
+
+1. **Gönderimler** M2'deki gibi konuşma başına sıralıdır: konuşmada aynı anda tek gönderim uçar.
+2. **Aynı mesaja bağlı işlemler** (düzenleme, silme, tepki) oluşturuldukları sırayla, biri ötekinin sonucunu (ack ya da kalıcı
+   hata) bekleyerek gönderilir. **Ayrı mesajların işlemleri birbirini bekletmez**; gönderim sırasını da bekletmez.
+3. Gönderimi henüz ack almamış bir mesaja bağlı işlem, mesajın kimliği (ack'teki `id`) bilinene kadar bekler ve mesajı
+   `clientMsgId`'si ile anar. Gönderim **iletilmeden** (çerçevesi hiç bir sokete yazılmadan) önce yapılan düzenleme outbox kaydının
+   gövdesini ve mention listesini değiştirir (ayrı bir `EditMessage` gönderilmez) ve silme kaydı kaldırır (mesaj hiç gönderilmez);
+   gönderim bir kez iletildiyse sonraki değişiklik outbox kaydını yeniden yazmaz, ayrı bir düzenleme ya da silme işlemi olarak
+   sıraya girer. Tepki işlemleri her durumda ayrı işlemdir.
+4. Gönderimi **kalıcı hataya** düşen mesaja bağlı işlemler onunla birlikte düşer (ayrıca gönderilmez, ayrı hata gösterilmez).
+5. **Geçici ve kalıcı hatalar** M2'nin tablosuyla ayrılır: `RATE_LIMITED` (en erken `retryAfterMs` sonra), `UNAVAILABLE`,
+   `INTERNAL`, zaman aşımı, bağlantı kopması geçicidir ve aynı işlem yeniden gönderilir (düzenleme, tepki ve silme idempotenttir;
+   gönderim aynı `clientMsgId` ile). Tanınmayan bir `ErrorCode` kalıcıdır ("Duyuru ve sürüm uyumu (T8)"). Kalıcı hatada işlem bir
+   daha gönderilmez ve kullanıcıya bildirilir: düzenleme, silme ve tepki işlemi kuyruktan çıkar ve bekleyen katmanı kalkar;
+   gönderimin kaydı M2'deki gibi silinmez, "gönderilemedi" olarak kalır ("Outbox kuralları") ve ona bağlı işlemler kural 4'le
+   düşer.
+6. **M3 işlemleri** `featureLevel < 3` olan bağlantıda gönderilmez ve bekler ("Duyuru ve sürüm uyumu"). M3 işlemi olan bir
+   gönderim (yanıt, mention) bu yüzden beklerken, kural 1 gereği aynı konuşmadaki sonraki gönderimler de bekler.
+7. **Bekleyen katman.** Kuyruktaki ya da ack'i alınmış ama durumu henüz gelmemiş bir düzenleme ve tepki, mesajın saklanan durumu
+   üzerine bir katman olarak gösterilir (yeni gövde; eklenen ya da kaldırılan tepki). Katman, mesajın saklanan `rev`'i işlemin ack
+   `rev`'ine ulaşınca ya da işlem kalıcı hataya düşünce kalkar. Katman saklanan durumu, `rev`'i ve `Wr`'yi değiştirmez.
+8. Aynı mesaja birden çok **iletilmemiş** düzenleme varsa istemci yalnız sonuncusunu gönderebilir; aynı emojiye iletilmemiş ekleme
+   ve kaldırma çifti birbirini götürebilir. Bu birleştirmeler sonucu değiştirmez ve isteğe bağlıdır.
+9. Kuyruk kaydı, ack'in sonucu yerel depoya aynı atomik yazımda uygulandıktan sonra silinir (M2 kuralı; düzenleme ve tepkide sonuç,
+   katmanın ack `rev`'idir).
+
+**Depolama sürümü v2** (T14; `docs/client-core.md`'nin depolama sözleşmesi). M3 istemcisi M2'nin yerel deposunu ilk açışta v2'ye
+yükseltir. M2 istemcisinin sakladığı mesajlar M3 alanlarını taşımaz ama su işaretleri onları eksiksiz sayar; yükseltme bu yüzden
+şunları **siler**: saklanan mesaj durumları, mesaj başına `rev` kayıtları ("gördüğü en yüksek `rev`", elde olmayan mesajlarınki
+dahil), thread tabanları, "beni anıyor" işaretleri ve "benim tepkim" bilgileri. Her konuşmanın `H`, `W` ve `Wr`'sini ilk yükleme
+gibi sıfırlar (konuşma "İstemcinin imleçleri"ndeki ilk yüklemeyle yeniden dolar; delik kayıtları da silinir). **Kalanlar**: işlem
+kuyruğu (outbox kayıtları dahil), anahtar-değer kayıtları ve konuşma listesi (`/sync`'in son satırları; ilk uzlaşma onları
+yeniler). Yükseltme tek bir atomik depo işlemidir: yarıda kalırsa bir sonraki açılışta baştan yapılır. Mesaj durumuna alan ekleyen
+her sonraki depolama sürümü aynı kuralı izler.
+
+### Arama (M3, T10)
+
+`GET /api/v1/search` yalnız `api` rolündeki düğümlerdedir. Sorgu parametreleri:
+
+| Parametre | Anlamı |
+|---|---|
+| `q` | düz terimler ve çift tırnaklı öbekler (aşağıda; sorgu dili değildir); boşluklar kırpıldıktan sonra en çok 256 UTF-16 birimi ve en çok 16 terim (aşarsa `422 limit_exceeded`) |
+| `from` | gönderen kullanıcı kimliği; tekrarlanabilir (en çok 20) |
+| `in` | tek bir konuşma kimliği |
+| `after`, `before` | RFC 3339 an (`Z` ya da açık fark; "Kimlikler ve sayılar"): `after ≤ createdAt < before` |
+| `limit` | 1–50, varsayılan 20 |
+| `cursor` | önceki yanıtın `nextCursor`'ı; aynı sorgunun öteki parametreleriyle |
+
+Kullanıcının yazdığı `from:`, `in:`, `before:`, `after:` süzgeç sözdizimini (plan §3.5.2) istemci çekirdeği ayrıştırıp bu
+parametrelere çevirir (adı kimliğe dizinle, yerel tarihi ana yerel saat diliminde); tel sözdizimi ayrıştırmaz.
+
+**Sorgu metni** (P10). `q` bir sorgu dili değildir:
+
+- Çift tırnak (`"`, U+0022) arasındaki metin bir **öbek**tir; kapanmayan tırnak `q`'nun sonunda kapanmış sayılır. Öbeklerin
+  dışındaki ve içindeki metin Unicode boşluklarından bölünür; her parça bir **terim**dir (öbeğin içindeki terimler sırasıyla ve
+  yan yana eşleşir). Terimlerin toplamı en çok 16'dır; boş öbek ve boş parça sayılmaz. Hiç terimi olmayan `q` boş sayılır.
+- İşleçler (`AND`, `OR`, `NOT`, `+`, `-`, parantez), joker (`*`, `?`), bulanık (`~`), düzenli ifade (`/…/`), alan (`ad:değer`)
+  ve kaçış sözdizimi **yorumlanmaz**: bu karakterler metnin parçasıdır ve indeksin çözümleyicisinden geçer (K9 kutusu). Bir
+  istemci süzgeci `q`'da kalmışsa (ör. `from:ali`) düz metindir.
+- Yazım toleransını sunucu seçer; bir terimin genişlemesi sınırlıdır (sınırın değeri K9 kutusundadır).
+
+**İmleç** istemciden geldiği için güvenilmez girdidir. `nextCursor`, arama düğümünün ürettiği opak baytların dolgusuz
+base64url biçimidir. `api` düğümü yalnız biçimini denetler (base64url, en çok 1.024 karakter; değilse `400`) ve baytları arama
+düğümüne olduğu gibi verir; arama düğümü ayrıştırmayı sınırlar ve bozuk ya da başka bir sorguya ait imleci reddeder (`api` düğümü
+`400 bad_request` döner). İmleç yetki taşımaz: kapsam her sayfada SQL'den yeniden okunur, sahte bir imleç kapsamın dışına çıkamaz.
+
+**Kapsam sınırı.** Bir istekte arama düğümüne en çok 100.000 konuşma kapsamı gider (arama hizmetinin ileti boyutu buna göre açıkça
+ayarlanır, `mesh.proto`). `in` süzgeci olmayan ve 100.000'den çok üyeliği olan kullanıcının araması `422 limit_exceeded` alır.
+
+Yanıt:
+
+```json
+{"results": [{"messageId": "…", "conversationId": "…", "seq": "42", "senderId": "…", "createdAt": "…", "parentId": "…",
+  "snippet": "… görüşme notları …", "highlights": [{"start": 2, "end": 9}]}], "nextCursor": "…"}
+```
+
+- `snippet` mesaj gövdesinin indeksteki ham metninden bir parçadır (en çok 200 UTF-16 birimi; bu değer arama ön çalışmasına (T10)
+  kadar geçicidir; Markdown çizilmez); istemci onu düz
+  metin olarak gösterir, tam `<@kimlik>` belirteçlerini adla çizebilir. `highlights` `snippet` içinde UTF-16 birimiyle `[start,
+  end)` aralıklarıdır, artan ve çakışmasız. `parentId` yalnız yanıtlarda vardır.
+- **Sıra** (ilk başarısız adımın yanıtı döner): biçim (`from`/`in` geçersiz kimlik, zaman biçimi, `limit` aralığı, `cursor`
+  biçimi, `q` boş ve hiçbir süzgeç yok) → `400 bad_request`; `q` uzunluğu, terim sayısı ya da `from` sayısı → `422`; arama
+  bütçesi → `429`; `in` var ve çağıran o konuşmanın üyesi değil ya da konuşma yok → `404 not_found`; yetki okuması (`in` yok ve
+  üyelik sayısı 100.000'i aşıyor → `422`); arama düğümü: imleci reddetti → `400 bad_request`, hazır arama düğümü yok ya da hiçbiri
+  yanıt vermedi → `503 unavailable`; yanıt.
+- **Yetki**: `api` düğümü kullanıcının konuşmalarını ve görünürlük sınırlarını her sorguda SQL'den okur (`/sync`'in okuduğu indeks)
+  ve sorguyla birlikte arama düğümüne verir; süzme indeksin içinde, konuşma ve `seq` sınırı üzerinden yapılır. Önbelleğe alınmış
+  üyelikle içerik döndürülmez. Sonuçta yalnız çağıranın bugünkü üyeliklerinde ve görünürlüğünde olan mesajlar vardır.
+- **Gecikme**: indeks SQL'in bir önbelleğidir; yeni, düzenlenen ya da silinen mesaj indekse ölçülen gecikmeyle yansır
+  (`docs/m3-plan.md` §1.3 madde 4). Bu sürede sonuç silinmiş bir mesajı ya da eski metni gösterebilir; istemci sonuca tıklayınca
+  mesajı olağan yoldan (geçmiş sayfası) okur ve güncel hâlini gösterir.
+- İstemci sonuçları ve sayfaları sunucunun verdiği sırayla gösterir; arama sonuçları sync durumunun parçası değildir.
+
+> **BEKLİYOR — K9 (eşleşme ve sıralama).** Bu kutu, arama ön çalışmasının (`m3-search-spike`) sayılarından sonra lider eliyle
+> doldurulur; tel biçimi yukarıdaki gibidir ve değişmez. Şimdiden kesin olan: birden çok terim birlikte aranır (her terim
+> eşleşmelidir) ve sonuçlar yeniden eskiye sıralanır (K9 (a)). Burada yazılacaklar: hangi belgelerin `q` ile eşleştiği (Türkçe harf
+> katlama, ek çözümleme, birden çok terimin birleşimi, tırnaklı ifade); sonuçların sırası (K9 (a): yeniden eskiye, tam eşleşme
+> yalnız aynı tarihliler arasında öne geçer); yazım toleransının ne zaman devreye girdiği ve bir terimin en çok kaç indeks
+> terimine genişlediği; `nextCursor`'ın sıranın neresinden
+> devam ettiği; `snippet`'in nasıl seçildiği. Bu kutu dolana kadar sözleşme akışları yalnız tek ve benzersiz bir sözcüğün
+> bulunduğunu ve yukarıdaki biçimi doğrular.
+
+### Kayıp denetimi özeti (T12)
+
+`GET /api/v1/conversations/{id}/audit?fromSeq=A&toSeq=B` (`1 ≤ A ≤ B`, `B − A + 1 ≤ 1.000`). Yanıt `{"fromSeq": "A", "toSeq":
+"B'", "lastRev": "R", "count": n, "digest": "<64 küçük onaltılık>"}`; `B' = min(B, lastSeq)`, `B' < A` ise `count` 0 ve `digest`
+boş girdinin özetidir; `R` konuşmanın `lastRev`'idir (hiç değişiklik yoksa `"0"`; M2'nin `/sync` `lastRev`'i gibi görünürlükten
+bağımsız). Özet: çağıranın görünürlüğündeki, `A ≤ seq ≤ B'` olan her mesaj için `seq` artan sırayla
+`"<seq>:<kanonik id>:<rev>\n"` satırları, UTF-8, SHA-256, küçük onaltılık. Açık köşeler: `seq` ve `rev` başında sıfır olmayan
+ondalık; kanonik id küçük harfli, tireli 36 karakter; hiç değişmemiş mesajda `rev` 0; silinmiş mesaj satırını silmenin `rev`'iyle
+taşır (gövdesi yoktur ama yeri vardır); çağıranın görünürlüğü dışındaki (`seq < visibleFromSeq`) mesajın satırı yoktur, bu yüzden
+satırların `seq`'leri ardışık olmayabilir; son satır da `\n` ile biter; satır yoksa özet boş girdinin SHA-256'sıdır. Ortak test
+vektörleri `api/fixtures/audit/digest_vectors.json`'dadır (her uygulama formülünü onunla sınar). `count` bu satırların sayısıdır. Üyelik, görünürlük, `lastSeq`, `lastRev` ve okuma tek ifadededir (aynı anlık görüntü). Sıra: üye değil →
+`404`; biçim ve aralık → `400`; bütçe → `429`.
+
+İstemci (kayıp kararı yalnız yetiştiğinde verilir): aynı özeti yerel deposunun `(H, W]` içindeki `[A, B']` aralığı için
+hesaplar ve yalnız şu üçü birlikte doğruyken karşılaştırır: `W ≥ B'`, `[A, B']` içinde açık `seq` deliği yok ve `Wr ≥ R`. Değilse
+önce olağan doldurmayı yapar (`afterSeq` ve `sinceRev` sayfaları, "İstemcinin imleçleri" kural 4) ve aynı aralığı **bir kez**
+yeniden ister; yalnız bu ikinci denetimde de süren farkı bildirir. Fark ve sonuç istemci hata raporuyla bildirilir
+(`docs/m3-plan.md` T12; raporun biçimi işletim sözleşmesindedir). Akışlar özetin değerini `{{audit:…}}` yer tutucusuyla
+denetler ("M3 ekleri"); istemcinin "yalnız yetiştiğinde karşılaştır" kuralını yakınsama özellik testi kanıtlar.
+
+### Mesh (M3)
+
+- **Sürüm ve özellik düzeyi** (P1, "Duyuru ve sürüm uyumu (T8)"). `NodeHello.mesh_version` 1 kalır: farklı olan peer M2'deki gibi
+  reddedilir ve yalnız eski bir düğümün güvenle okuyamayacağı bir değişiklik onu artırır. `NodeHello.feature_level` düğümün
+  özellik düzeyidir (M3 düğümü 3 gönderir; M2 düğümünde alan yoktur, 0). M3 düğümü düzeyi 3'ten küçük peer'i `mesh_version`
+  uyuşmazlığı gibi reddeder (`NodeHello`'sundan sonra kapatır, sürüm hatası olarak loglar, neden `feature_level`); böylece M2 ve
+  M3 düğümleri aynı mesh'te çalışmaz. Düzeyi 3'ten büyük peer reddedilmez: ilke gereği o peer, yaşayan bütün düğümler desteklemeden
+  kendi düzeyini açmaz (düzeneği M7'dedir).
+- **Bilinmeyen olay türü.** Alıcı, tanımadığı `EventKind`'ı taşıyan `Publish`'in `link_seq`'ini olağan biçimde işler (boşluk
+  değildir) ve teslim etmeden atar. Düğüm her türü her peer'e gönderir. Kural sonraki düzeylerin türleri içindir; M3'te bütün
+  düğümler aynı türleri tanır.
+- **Yeni türler.** `EVENT_KIND_USER_HINT` (kullanıcı kapsamlı, yalnız `user_ids`'e: `OwnReactionsUpdated`, kendi ayarının
+  `ConversationUpdated`'ı, alıcının kendi takım üyeliğinin `TeamUpdated`'ı) ve `EVENT_KIND_CONVERSATION_HINT` (konuşma kapsamlı:
+  `conversation_id`'nin üyelerine, `members_rev`'le doğrulanan üye önbelleğiyle, ve `user_ids`'e: `ConversationUpdated`; takımın
+  kendisi değişince Genel kanal üzerinden `TeamUpdated`). İkisi de sıralayıcıdan ve oynatma kapısından geçmez, `seq`/`rev` 0'dır,
+  yakalamanın (T3 i) kapsamında değildir. Çıkış kuyruğundaki sınıfları ("İpuçları (M3)") mesh'te de geçerlidir:
+  `OwnReactionsUpdated` ve `ConversationUpdated` kalıcıdır (`link_seq` alır), `TeamUpdated` `ephemeral = true` ile yayınlanır
+  (numara tüketmez, dolulukta önce düşer). Thread, düzenleme ve reaksiyon M2'nin `MESSAGE_APPENDED` ve `MESSAGE_CHANGED`
+  türleriyle taşınır.
+- **Arama hizmeti.** `SearchService.Search` mesh'in dinleyicisinde, aynı karşılıklı TLS izin listesiyle çalışan ayrı bir
+  istek/yanıt hizmetidir. `search` rolündeki düğümler `cluster_nodes`'a rolleriyle yazılır ama `MeshService.Stream` açmaz ve kabul
+  etmez (yayın akışına katılmaz, yalnız istek hedefidir); `--role all` süreç içinden aynı iletilerle çağırır. `api` düğümü hazır
+  bir arama düğümü seçer (adayları `cluster_nodes`'tan, hazır olup olmadıklarını arama düğümlerinin SQL'e yazdığı durum
+  satırından, T9); `UNAVAILABLE` ya da süre aşımında öteki hazır düğüme gider (en çok bir kez her düğüme, kendi süresi
+  içinde). Hazır olmayan düğüm (imleci değişiklik tablosunun saklama süresinden eski, ya da indeksi yok) sorgu almaz ve sorgu
+  gelirse `UNAVAILABLE` döner (T9). Ayrıntılar `mesh.proto`'nun yorumlarındadır.
 
 ## Altın fixture biçimi (v1)
 
@@ -826,3 +1626,107 @@ Eşleşme v1'deki gibidir: nesneler alt küme, diziler aynı uzunluk ve sıra, `
 - **v1'in v2 karşılığı**: tek aktör `client`, tohum boş, belirteçler olduğu gibi; her `frames[]` girdisi aynı `dir` ile `client`'ın
   adımı olur, üst düzey `close` sona bir `{dir: "s2c", close}` adımı olarak eklenir; `clientReplay: false` ise `clientActor` yoktur,
   değilse `client`'tır.
+
+### M3 ekleri
+
+M3 akışları da `format: 2`'dir ve `api/fixtures/chat`'tedir. Aşağıdakiler eklemelidir: M2 dosyaları değişmeden aynı anlamı taşır.
+Sunucunun iç ayrıntısını sınayan akışların adı `internal_` ile başlar (T15: sözleşme değil sınamadır, dondurma listesine girmez).
+
+**Kök.**
+
+- `featureLevel` (negatif olmayan tamsayı; yoksa 0, yani M2 akışıdır): akışın gerektirdiği özellik düzeyi ("Duyuru ve sürüm uyumu (T8)"). M3 akışları
+  `3` taşır. Bir koşucu, sürdüğü sunucu ya da istemci o düzeyi desteklemiyorsa akışı koşmaz ve "bekliyor" olarak, onu açacak
+  paketin adıyla raporlar (sunucu tarafında `m3-integration`, istemci tarafında `m3-client-engine`). Akış yalnız o düzeyi
+  destekleyen bir taraf tarafından koşulur; M2 akışları her düzeyde koşar.
+- `serverReplay: false`: akışı yalnız istemci koşucusu koşar; `s2c` çerçeveleri sunucu koşucusunun üretemeyeceği bir sunucuyu
+  taklit eder (eski sürüm düğüm, bilinmeyen çerçeve, belirli bir sıra). Sunucu koşucusu akışı atlandı olarak raporlar. Böyle bir
+  akışta `s2c` çerçevesi `ServerFrame` şemasında olmayan bir gövde alanı taşıyabilir; istemci koşucusu onu şemaya göre doğrulamadan,
+  yer tutucuları doldurulmuş metin olarak oynatır.
+- `limits`'in yeni düğmeleri: `maxMentionsPerMessage`, `maxReactionsPerMessage`, `editWindowSeconds`, `everyoneMaxMembers`,
+  `userReactionBurst`, `userReactionPerSecond`, `userCreateBurst`, `userCreatePerMinute` (konuşma oluşturma kovası; takım ve kanal
+  oluşturma dahil), `userManageBurst`, `userManagePerMinute` (yönetim kovası, P6). `…Burst` düğmeleri pozitif tamsayıdır; hız
+  düğmeleri (`…PerSecond`, `…PerMinute`) M2'nin `userSendPerSecond`'u gibi pozitif gerçek sayıdır.
+
+**Tohum.**
+
+- `users[]` öğesi ad yerine nesne de olabilir: `{"name", "displayName"?, "upn"?, "active"?}`; varsayılanlar `displayName = name`,
+  `upn = <name>@corp.example`, `active = true`. Etkin olmayan kullanıcı varsayılan aktör listesine girmez ve aktör olamaz.
+- `teams`: `[{"name", "members"}]`. `name` mantıksal addır ve takımın görünen adıdır; `members` ad ya da `{"user", "role":
+  "member" | "owner"}`; en az bir `owner`. Takımın Genel kanalı ayrıca `conversations`'ta, `team` ve `general: true` ile yazılır;
+  her takımın tam bir Genel kanalı olmalıdır ve üyeleri takımın üyeleriyle aynı olmalıdır (ayrıştırıcı denetler).
+- `conversations[]`'ın yeni alanları: `team` (yalnız `type: channel`; kanalın üyeleri takımın üyesi olmalıdır), `general`
+  (`true`: Genel kanal, açık; `title` taşıyamaz, "Takımlar ve kanallar"), `visibility` (`"public"` | `"private"`, yalnız kanal;
+  varsayılan `"public"`), `topic`, `archived` (`true`: bütün tohum adımlarından sonra arşivlenir).
+- Üye nesnesinin yeni alanları: `muted` (`true`), `notifyLevel` (`"all"` | `"mentions"` | `"none"`).
+- `messages[]` öğesinin yeni alanları (öğedeki her mesaja uygulanır): `parent` (kökün `seq`'i: daha önce tohumlanmış, kendisi yanıt
+  olmayan bir mesaj; öğedeki mesajlar o kökün yanıtlarıdır), `mentions` (kullanıcı adları; `mentions.userIds` olur), `everyone`
+  (`true`), `ageSeconds` (negatif olmayan tamsayı; `createdAt` = tohumlama anı − bu kadar saniye). Tohumlama gönderim kurallarını uygular: kökün özeti,
+  mention sayaçları, `lastEveryoneSeq`, kök gönderiminde gönderenin imleci ve sayacı; yanıt gönderenin imlecini ilerletmez.
+- `reactions`: `[{"seq", "user", "emoji"}]`; mesajlardan sonra bu sırayla eklenir, her biri sıradaki `rev`'i alır ve özeti
+  "Reaksiyon (T3)"teki kuralla günceller.
+- `edits`: `[{"seq", "body"}]`; reaksiyonlardan sonra bu sırayla, gönderenin düzenlemesi olarak uygulanır (mention listesi
+  değişmez), her biri sıradaki `rev`'i alır.
+- Tohumun sırası: `messages` → `reactions` → `edits` → `deleted` → `lastRead` → `archived`. `deleted` M2'deki gibi sıradaki
+  `rev`'leri alır.
+
+**Yer tutucular.** Beklentideki nesne **anahtarlarında** da üretici yer tutucular doldurulur (`"myReactions": {"{{msg:c1:1}}":
+["👍"]}`). Beklenen bir nesnede `"{{exact}}": true` anahtarı, gerçek nesnenin yazılanlardan başka anahtar taşımamasını ister
+(`{"{{exact}}": true}` boş nesne demektir; işaretin kendisi karşılaştırılmaz; istemci koşucusu bir `s2c` çerçevesini ya da HTTP
+yanıtını oynatırken işareti siler). `{{team:<takım>}}` takımın kimliğini üretir. `{{audit:<konuşma>:<kullanıcı>:<A>:<B>}}` (yalnız beklentide; kullanıcı
+konuşmanın tohum üyesi, `1 ≤ A ≤ B`) kayıp denetimi özetini koşucunun kendi tohumundan üretir: konuşmanın tohumlanmış
+mesajlarından `A ≤ seq ≤ min(B, tohumlanmış sayı)` ve `seq ≥` kullanıcının tohumdaki `visibleFromSeq`'i olanlar, koşucunun
+tohumladığı kimliklerle, `rev` tohum sırasından (reaksiyonlar, düzenlemeler, silmeler sıradaki `rev`'i alır; mesajın `rev`'i son
+tohum değişikliğininkidir, yoksa 0); formül "Kayıp denetimi özeti (T12)"dedir. Yer tutucu yalnız konuşma tohum hâlindeyken
+yazılır. `{{msg:<konuşma>:<seq>}}` tohumlanmış yanıtlar için de geçerlidir.
+`messages` beklentisi (`s2c`) tohumlanmış bir yanıt için `parentId: {{msg:<konuşma>:<kök seq>}}`'yi de bekler; silinmiş ya da
+düzenlenmiş mesaj için gövde beklentisi `{{absent}}` ya da düzenlemenin gövdesidir.
+
+**Adımlar.**
+
+| `dir` | Biçim | Anlamı |
+|---|---|---|
+| `c2s` | `{actor, json, queued: true}` | Sunucu koşucusu için olağan `c2s`'tir. İstemci koşucusu bu çerçeveyi tetiklemez: daha önceki bir `client-action`'ın ürettiği, istemcinin göndereceği sıradaki çerçeve olarak bekler ve alt küme olarak eşler. |
+| `client-action` | `{actor, json}` | Yalnız istemci koşucusu: `json` tam bir üyesi olan bir `ClientFrame` gövdesidir (`rid` yok; `{"editMessage": {…}}`, `{"sendMessage": {…}}`); koşucu ona karşılık gelen uygulama eylemini `c2s`'teki eşlemeyle çağırır ama bir çerçeve **beklemez**. Henüz ack almamış bir gönderime bağlı işlemde `messageId` yerine o gönderimin fixture'daki `clientMsgId` literali yazılır; koşucu onu istemcinin o gönderim için tuttuğu kayda eşler ("İşlem kuyruğu (T14)" kural 3). Sunucu koşucusu atlar. |
+| `client-expect` | `{actor, quiet: true}` | Yalnız istemci koşucusu: istemci bu noktada gönderilmemiş bir çerçeveyi sokete yazmamış olmalıdır (koşucu bekleyen mikro görevleri boşalttıktan sonra bakar). Sunucu koşucusu atlar. |
+| `client-expect` | `{actor, view: {conversation, seq?, clientMsgId?, expect}}` | Yalnız istemci koşucusu: istemcinin görünümü `expect`'le alt küme olarak eşleşmeli (aşağıdaki sözlük; eşleşme ve yer tutucular `s2c`'deki gibi). `seq` ve `clientMsgId` yoksa konuşma görünümü; `seq` varsa o mesajın, `clientMsgId` (fixture literali) varsa henüz `seq`'i olmayan o gönderimin mesaj görünümüdür. Sunucu koşucusu atlar. |
+| `server-action` | `{action: "unavailable-next", actor}` | Aktörün kullanıcısının depoya ulaşan **sonraki** isteği (WS ya da HTTP) depoya dokunmadan geçici arka uç hatası alır: WS'te `Error{UNAVAILABLE, rid}`, HTTP'de `503 unavailable`. Sonraki istekler olağandır. |
+| `server-action` | `{action: "lose-next-live", actor}` | İç ayrıntı (T15): aktörün bağlantısının bulunduğu düğüme canlı yoldan gelecek sonraki `MessageAppended` olayı, düğümün sıralayıcısına ulaşmadan kaybolur (kaybolan bir mesh çerçevesinin taklidi). |
+| `server-action` | `{action: "index-sync"}` | Host'taki her arama indeksi, eylemden önce commit edilmiş her değişikliği uygulayana kadar bekler. |
+
+**İstemci görünümünün sözlüğü** (`client-expect.view.expect`). Değerler istemcinin depoladığı ya da türettiği değerlerdir; `int64`
+değerler dizge ya da sayı olarak eşleşir.
+
+| Görünüm | Anahtar | Anlamı |
+|---|---|---|
+| konuşma | `seqWatermark`, `revWatermark`, `historyFrontier` | `W`, `Wr`, `H` |
+| konuşma | `lastReadSeq` | istemcinin bildiği okuma imleci |
+| konuşma | `unread` | "Thread (T1)"deki okunmamış formülü |
+| konuşma | `mentionCount`, `everyoneMention` | "Mention ve sayaçlar (T4)"teki formül ve gösterge |
+| mesaj | `id`, `rev`, `body`, `parentId`, `editedAt`, `reactions`, `mentions` | saklanan durum (`rev` kuralından sonra; bekleyen katman hariç) |
+| mesaj | `deleted` | saklanan durumda `deletedAt` var mı |
+| mesaj | `deletedByModerator` | saklanan durumun `deletedByModerator`'ı (`true` \| `false`) |
+| mesaj | `displayBody` | bekleyen katman uygulanmış gövde |
+| mesaj | `thread` | "Thread (T1)" istemci kuralı 3'ün gösterdiği `{replyCount, lastReplySeq}`; taban yoksa `{{absent}}` |
+| mesaj | `myReactions` | `{"<emoji>": "yes" \| "no" \| "unknown"}` ("Benim tepkim"); yalnız yazılan emojiler denetlenir |
+| mesaj | `pending` | bu mesaja bağlı, kuyrukta ya da ack'i alınıp durumu beklenen işlemlerin türleri, sırayla: `"send"`, `"edit"`, `"delete"`, `"addReaction"`, `"removeReaction"` |
+| mesaj | `failed` | mesajın gönderimi ya da bir işlemi kalıcı hataya düştü mü |
+
+**Koşucuların M3 sorumlulukları.** Sunucu koşucusu yeni tohum alanlarını ve `server-action`'ları uygular, `client-action`,
+`client-expect` adımlarını ve `serverReplay: false` akışlarını atlar; `TeamUpdated`'in birleştirme penceresini 0 yapar (her ipucu
+hemen gider; birleştirme bir iç ayrıntıdır ve uygulamanın kendi testleriyle sınanır, T15). İstemci koşucusu `editMessage`,
+`addReaction`, `removeReaction` ve `parentId`/`mentions` taşıyan `sendMessage` çerçevelerini uygulama eylemleriyle tetikler
+(M2'deki `sendMessage` gibi), yeni HTTP uçlarını istemcinin API modülleriyle çağırır ve `client-action`, `client-expect`,
+`queued`'u uygular. İstemci aktörünün hiç `Hello`'su yoksa (yalnız `http` adımları) istemci koşucusu istemciyi WS bağlantısı
+açmadan kurar ve yalnız HTTP adımlarını oynatır (M2 akışlarına sonradan eklenen istemci aktörleri için, P12).
+
+**Yalnız yakınsama özellik testinin kanıtladığı istemci kuralları.** Şu kurallar bir akışla gösterilemez (istemci koşucusu tek bir
+sıralamayı oynatır ve süreç yeniden başlatmayı taklit etmez); onları `@yanki/core`'un yakınsama özellik testi kanıtlar ve bir
+motor değişikliği o testi yeni olay türleriyle koşar (T14):
+
+- çevrimdışı yapılan işlemin süreç yeniden başlayınca kaybolmaması ("İşlem kuyruğu (T14)");
+- depolama sürümü v2'ye yükseltme ("Depolama sürümü v2");
+- kayıp denetimi özetinde "yalnız yetiştiğinde karşılaştır" kuralı ("Kayıp denetimi özeti (T12)"; özetin değerini akış ve ortak
+  test vektörleri denetler);
+- thread istemci kuralı 3'ün `b < H` dalı ("Thread (T1)");
+- "benim tepkim"in ve mention sayacının herhangi bir olay sıralamasında sunucuyla aynı sonuca yakınsaması (akışlar birer
+  sıralamayı sabitler).

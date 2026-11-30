@@ -565,6 +565,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
           })),
         );
         return;
+      // PLACEHOLDER (m3-contracts-protocol): the M3 events are ignored, like any frame a feature-level-2
+      // client does not know, only so the switch covers the regenerated union; m3-client-engine replaces these cases.
+      case 'ownReactionsUpdated':
+      case 'conversationUpdated':
+      case 'teamUpdated':
       case 'welcome':
       case 'pong':
       case 'ack':
@@ -966,6 +971,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
           if (live) this.endReplay();
           break;
         }
+        // PLACEHOLDER (m3-contracts-protocol): the M3 events are ignored, like any frame a feature-level-2
+        // client does not know, only so the switch covers the regenerated union; m3-client-engine replaces these cases.
+        case 'ownReactionsUpdated':
+        case 'conversationUpdated':
+        case 'teamUpdated':
         case 'welcome':
         case 'pong':
         case 'ack':

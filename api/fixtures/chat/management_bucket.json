@@ -1,0 +1,164 @@
+{
+  "format": 2,
+  "featureLevel": 3,
+  "description": "DRAFT (M3, P6, \"Yönetim kovası\"). The management bucket is one per-user policy over team and channel management writes (limits: burst 1, a refill too slow to matter here). A write that reaches the bucket step spends it even when it changes nothing (alice renames the topic to the same text: 200, no event); a join by a member who is already in the channel answers 200 before the bucket and spends nothing; the next management write is 429 with Retry-After and retryAfterMs. Checks before the bucket step spend nothing: bob's refused rename (403, role) leaves his token for his leave.",
+  "seed": {
+    "users": [
+      "alice",
+      "bob"
+    ],
+    "teams": [
+      {
+        "name": "t1",
+        "members": [
+          {
+            "user": "alice",
+            "role": "owner"
+          },
+          "bob"
+        ]
+      }
+    ],
+    "conversations": [
+      {
+        "name": "general",
+        "type": "channel",
+        "team": "t1",
+        "general": true,
+        "members": [
+          "alice",
+          "bob"
+        ]
+      },
+      {
+        "name": "ch",
+        "type": "channel",
+        "team": "t1",
+        "title": "Proje",
+        "topic": "konu",
+        "owner": "alice",
+        "members": [
+          {
+            "user": "alice",
+            "role": "owner"
+          },
+          "bob"
+        ]
+      }
+    ]
+  },
+  "limits": {
+    "userManageBurst": 1,
+    "userManagePerMinute": 0.001
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/channels/{{conv:ch}}",
+        "json": {
+          "topic": "konu"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "channel": {
+            "id": "{{conv:ch}}",
+            "topic": "konu"
+          }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/channels/{{conv:ch}}/join"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversation": {
+            "id": "{{conv:ch}}"
+          }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/channels/{{conv:ch}}",
+        "json": {
+          "topic": "yeni konu"
+        }
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "retry-after": "…"
+        },
+        "json": {
+          "title": "…",
+          "status": 429,
+          "code": "rate_limited",
+          "retryAfterMs": "…"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/channels/{{conv:ch}}",
+        "json": {
+          "topic": "bobun konusu"
+        }
+      },
+      "response": {
+        "status": 403,
+        "json": {
+          "title": "…",
+          "status": 403,
+          "code": "forbidden"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/channels/{{conv:ch}}/leave"
+      },
+      "response": {
+        "status": 200
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{{conv:ch}}/members"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "members": [
+            {
+              "userId": "{{user:alice}}",
+              "role": "owner"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

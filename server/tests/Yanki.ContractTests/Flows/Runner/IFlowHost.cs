@@ -20,6 +20,12 @@ internal sealed class FlowWorld
 
     /// <summary>Actor → session token (each actor its own session).</summary>
     public Dictionary<string, string> Tokens { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Teams by logical name (<c>{{team:x}}</c>).</summary>
+    public Dictionary<string, Guid> Teams { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The seed these ids were made for; <c>{{audit:…}}</c> derives its value from it.</summary>
+    public FlowSeed Seed { get; set; } = FlowSeed.Empty;
 }
 
 /// <summary>
@@ -30,6 +36,9 @@ internal interface IFlowHost : IAsyncDisposable
 {
     /// <summary>The pause points the replay of this host consults (registered as <see cref="IReplayPausePoints"/>).</summary>
     FlowReplayPauses Pauses { get; }
+
+    /// <summary>The <c>unavailable-next</c> and <c>lose-next-live</c> hooks (<see cref="FlowFaults.Installed"/> when this host has them).</summary>
+    FlowFaults Faults { get; }
 
     /// <summary>Applies the seed and issues a session per actor.</summary>
     Task<FlowWorld> PrepareAsync(FlowFixture fixture, CancellationToken cancellationToken);
@@ -50,6 +59,39 @@ internal interface IFlowHost : IAsyncDisposable
 /// <summary>Maps the fixture knobs (<see cref="FlowFixture.LimitKeys"/>) onto the options.</summary>
 internal static class FlowLimits
 {
+    /// <summary>The knobs of "M3 ekleri" whose options the product gets with m3-integration.</summary>
+    private static readonly HashSet<string> M3Keys = new(StringComparer.Ordinal)
+    {
+        "maxMentionsPerMessage", "maxReactionsPerMessage", "editWindowSeconds", "everyoneMaxMembers", "userReactionBurst", "userReactionPerSecond",
+        "userManageBurst", "userManagePerMinute",
+    };
+
+    /// <summary>
+    /// Why the M2 host cannot apply <paramref name="limits"/>, or null. The creation bucket has one option
+    /// (<see cref="ChatOptions.ConversationCreatesPerMinute"/>, burst equal to the per-minute rate), so
+    /// <c>userCreateBurst</c> and <c>userCreatePerMinute</c> map only when they agree and are whole.
+    /// </summary>
+    public static string? Unsupported(IReadOnlyDictionary<string, double> limits)
+    {
+        ArgumentNullException.ThrowIfNull(limits);
+        if (limits.Keys.FirstOrDefault(M3Keys.Contains) is { } m3)
+        {
+            return $"limit '{m3}' has no option before m3-integration";
+        }
+
+        if (CreatesPerMinute(limits) is { } rate && (rate != Math.Floor(rate) || (limits.TryGetValue("userCreateBurst", out double burst) && burst != rate)))
+        {
+            return "userCreateBurst must equal a whole userCreatePerMinute: ChatOptions has one creation knob (burst = rate) before m3-integration";
+        }
+
+        return null;
+    }
+
+    private static double? CreatesPerMinute(IReadOnlyDictionary<string, double> limits) =>
+        limits.TryGetValue("userCreatePerMinute", out double rate) ? rate
+        : limits.TryGetValue("userCreateBurst", out double burst) ? burst
+        : null;
+
     /// <summary>The realtime knobs, applied as the fixture gives them.</summary>
     public static void Apply(IReadOnlyDictionary<string, double> limits, RealtimeOptions options)
     {
@@ -94,6 +136,11 @@ internal static class FlowLimits
                     options.MaxGroupMembers = (int)value;
                     break;
             }
+        }
+
+        if (CreatesPerMinute(limits) is { } rate)
+        {
+            options.ConversationCreatesPerMinute = (int)rate;
         }
     }
 }

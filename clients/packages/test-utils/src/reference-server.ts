@@ -1,19 +1,32 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { fromJson, toJson } from '@bufbuild/protobuf';
 import type { JsonValue } from '@bufbuild/protobuf';
 import { ClientFrameSchema, ServerFrameSchema } from '@yanki/protocol/v1';
-import type { ClientFrameJson, ErrorCodeJson, ServerFrameJson } from '@yanki/protocol/v1';
-import type { FlowFixture, FlowLimitKey, FlowSeedConversation } from './flow.js';
+import type {
+  ClientFrameJson,
+  ErrorCodeJson,
+  MentionsJson,
+  ServerFrameJson,
+} from '@yanki/protocol/v1';
+import { findFixturesRoot } from './flow.js';
+import type { FlowFixture, FlowLimitKey, FlowSeedConversation, FlowSeedUserInfo } from './flow.js';
 import { testUuidV7 } from './frames.js';
 
 /**
- * The minimal reference server of docs/protocol.md (M2).
+ * The minimal reference server of docs/protocol.md (M2 and M3, feature level 3).
  *
  * It exists to execute every golden flow once and keep the fixtures honest: it tracks seq, rev,
  * membership (with the visibility boundary), read cursors, focus and presence in memory, and
  * implements the wire rules (validation order, duplicates, replay plan and gate, error mapping)
- * literally. It is single-threaded and synchronous: a request's effects are queued before the
- * call returns, so a flow step can read them immediately. It is NOT the stateful fake chat
- * server of the client package and NOT a model of the real server's concurrency.
+ * literally. M3 adds threads, edits, reactions, mentions and counters, moderator delete,
+ * archive, teams and channels, conversation settings, the user directory, a trivial search index
+ * and the loss-audit digest. It is single-threaded and synchronous: a request's effects are
+ * queued before the call returns, so a flow step can read them immediately. It is NOT the
+ * stateful fake chat server of the client package and NOT a model of the real server's
+ * concurrency. Hints are never coalesced (the TeamUpdated window is 0, "M3 ekleri").
  */
 
 export interface ReferenceLimits {
@@ -30,6 +43,23 @@ export interface ReferenceLimits {
   maxResumeConversations: number;
   replayPerConversation: number;
   replayTotal: number;
+  /** M3. */
+  maxMentionsPerMessage: number;
+  /** M3: distinct emojis in one message's summary. */
+  maxReactionsPerMessage: number;
+  /** M3: 0 = no edit window. */
+  editWindowSeconds: number;
+  /** M3: above this member count only owner/admin may mention everyone. */
+  everyoneMaxMembers: number;
+  /** M3: per-user reaction budget (announced as reactionBurst / reactionsPerSecond). */
+  userReactionBurst: number;
+  userReactionPerSecond: number;
+  /** Conversation creation bucket (M2; M3 adds team and channel creation). */
+  userCreateBurst: number;
+  userCreatePerMinute: number;
+  /** M3 (P6): the per-user team and channel management bucket. */
+  userManageBurst: number;
+  userManagePerMinute: number;
 }
 
 export const DEFAULT_REFERENCE_LIMITS: Readonly<ReferenceLimits> = {
@@ -45,7 +75,20 @@ export const DEFAULT_REFERENCE_LIMITS: Readonly<ReferenceLimits> = {
   maxResumeConversations: 50,
   replayPerConversation: 500,
   replayTotal: 2000,
+  maxMentionsPerMessage: 20,
+  maxReactionsPerMessage: 20,
+  editWindowSeconds: 0,
+  everyoneMaxMembers: 100,
+  userReactionBurst: 20,
+  userReactionPerSecond: 5,
+  userCreateBurst: Number.POSITIVE_INFINITY,
+  userCreatePerMinute: Number.POSITIVE_INFINITY,
+  userManageBurst: 10,
+  userManagePerMinute: 30,
 };
+
+/** The feature level this server announces (docs/protocol.md "Duyuru ve sürüm uyumu (T8)"). */
+export const REFERENCE_FEATURE_LEVEL = 3;
 
 /** What the reference server queued for a connection: a frame or the close it performed. */
 export type ReferenceOutbound =
@@ -59,7 +102,25 @@ export interface ReferenceHttpResponse {
 
 type ConversationType = 'dm' | 'group' | 'channel';
 type Role = 'member' | 'admin' | 'owner';
+type TeamRole = 'member' | 'owner';
+type NotifyLevel = 'all' | 'mentions' | 'none';
+type Visibility = 'public' | 'private';
 type Json = Record<string, unknown>;
+type Ok = (status: number, json: unknown) => ReferenceHttpResponse;
+
+interface RefUser {
+  id: string;
+  name: string;
+  displayName: string;
+  upn?: string;
+  active: boolean;
+}
+
+interface RefReactionGroup {
+  emoji: string;
+  count: number;
+  userIds: string[];
+}
 
 interface RefMessage {
   id: string;
@@ -72,6 +133,20 @@ interface RefMessage {
   metadata: string;
   createdAt: number;
   deletedAt?: number;
+  /** M3: the thread root's id on a reply. */
+  parentId?: string;
+  /** M3: the sender's typed list, unfiltered. */
+  mentions: { userIds: string[]; everyone: boolean };
+  editedAt?: number;
+  /** M3: the bounded summary (T3). */
+  reactions: RefReactionGroup[];
+  /** M3: every reactor of every emoji, in the order they were added (the detail endpoint). */
+  reactors: Map<string, string[]>;
+  deletedByModerator: boolean;
+  /** M3: thread summary of a root. */
+  replyCount: number;
+  lastReplySeq: number;
+  lastReplyAt?: number;
 }
 
 interface RefMember {
@@ -80,6 +155,9 @@ interface RefMember {
   visibleFromSeq: number;
   lastReadSeq: number;
   joinOrder: number;
+  mentionCount: number;
+  muted: boolean;
+  notifyLevel: NotifyLevel;
 }
 
 interface RefConversation {
@@ -93,6 +171,21 @@ interface RefConversation {
   members: Map<string, RefMember>;
   lastMessageAt?: number;
   dmPeers?: [string, string];
+  /** M3: a channel's team (absent on an M2 channel without a team). */
+  teamId?: string;
+  general: boolean;
+  visibility?: Visibility;
+  topic?: string;
+  archived: boolean;
+  lastEveryoneSeq?: number;
+}
+
+interface RefTeam {
+  id: string;
+  name: string;
+  description?: string;
+  members: Map<string, { role: TeamRole; joinOrder: number }>;
+  generalId: string;
 }
 
 interface ReplayEntry {
@@ -148,8 +241,25 @@ interface Session {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NIL = '00000000-0000-0000-0000-000000000000';
 const NOT_FOUND_MESSAGE = 'Conversation not found.';
-/** Group title limit in Unicode code points (docs/protocol.md, POST /conversations/group). */
+const ARCHIVED_MESSAGE = 'The conversation is archived.';
+/** Group (and channel) title limit in Unicode code points (docs/protocol.md, POST /conversations/group). */
 const MAX_GROUP_TITLE_LENGTH = 200;
+/** Unannounced M3 constants ("Sınırlar ve hız (M3)"). */
+const SUMMARY_IDS_PER_ENTRY = 5;
+const SUMMARY_IDS_TOTAL = 20;
+const MAX_TEAM_NAME_LENGTH = 100;
+const MAX_TEXT_LENGTH = 1000;
+const MAX_MEMBERS_PER_ADD = 250;
+const MAX_CHANNELS_PER_TEAM = 1000;
+const MAX_RESOLVE_IDS = 200;
+const MAX_SEARCH_TERMS = 16;
+const MAX_SEARCH_QUERY_LENGTH = 256;
+const MAX_SEARCH_FROM = 20;
+const MAX_SEARCH_CURSOR_LENGTH = 1024;
+const MAX_SNIPPET_LENGTH = 200;
+const MAX_AUDIT_RANGE = 1000;
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
 
 function canonicalUuid(value: unknown): string | null {
   if (typeof value !== 'string' || !UUID.test(value)) return null;
@@ -157,7 +267,7 @@ function canonicalUuid(value: unknown): string | null {
   return lower === NIL ? null : lower;
 }
 
-/** Length in Unicode code points (the unit of the group title limit). */
+/** Length in Unicode code points (the unit of the title and text limits). */
 function codePointLength(text: string): number {
   let length = 0;
   for (let i = 0; i < text.length; i += 1) {
@@ -197,6 +307,74 @@ function canonicalCompare(a: string, b: string): number {
   return a > b ? 1 : 0;
 }
 
+/**
+ * The directory fold ("Kullanıcı dizini"): invariant lower case, then the Turkish letters to
+ * their ASCII base. Also used to sort the channel list.
+ */
+export function foldText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/i̇/g, 'i')
+    .replace(/ı/g, 'i')
+    .replace(/ç/g, 'c')
+    .replace(/ğ/g, 'g')
+    .replace(/ö/g, 'o')
+    .replace(/ş/g, 's')
+    .replace(/ü/g, 'u');
+}
+
+let emojiSet: ReadonlySet<string> | null = null;
+
+/** The reaction emoji set (api/emoji/emoji-15.1.txt, K8, P11), loaded once. */
+export function reactionEmojiSet(): ReadonlySet<string> {
+  if (emojiSet !== null) return emojiSet;
+  const roots = [findFixturesRoot(), findFixturesRoot(dirname(fileURLToPath(import.meta.url)))];
+  for (const root of roots) {
+    if (root === null) continue;
+    const file = join(root, '..', 'emoji', 'emoji-15.1.txt');
+    if (!existsSync(file)) continue;
+    const lines = readFileSync(file, 'utf8')
+      .split('\n')
+      .filter((line) => line !== '' && !line.startsWith('# '));
+    emojiSet = new Set(lines);
+    return emojiSet;
+  }
+  throw new Error('api/emoji/emoji-15.1.txt was not found');
+}
+
+interface SearchToken {
+  text: string;
+  start: number;
+  end: number;
+}
+
+/** A trivial tokenizer for the reference index: runs of letters, digits and marks, folded. */
+function searchTokens(text: string): SearchToken[] {
+  const tokens: SearchToken[] = [];
+  for (const match of text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)) {
+    tokens.push({
+      text: foldText(match[0]),
+      start: match.index,
+      end: match.index + match[0].length,
+    });
+  }
+  return tokens;
+}
+
+/** "Sorgu metni" (P10): quoted phrases and plain terms; an unclosed quote closes at the end. */
+function parseSearchQuery(q: string): { groups: string[][]; terms: number } {
+  const groups: string[][] = [];
+  let terms = 0;
+  q.split('"').forEach((part, index) => {
+    const words = part.split(/\s+/u).filter((word) => word !== '');
+    terms += words.length;
+    if (words.length === 0) return;
+    if (index % 2 === 1) groups.push(words);
+    else for (const word of words) groups.push([word]);
+  });
+  return { groups, terms };
+}
+
 class RequestError extends Error {
   constructor(
     readonly code: ErrorCodeJson,
@@ -219,25 +397,42 @@ const HTTP_OF: Partial<Record<ErrorCodeJson, { status: number; title: string; co
   ERROR_CODE_INTERNAL: { status: 500, title: 'Internal Server Error', code: 'internal' },
 };
 
+const badRequest = (message: string): RequestError =>
+  new RequestError('ERROR_CODE_INVALID_FRAME', message);
+const notFound = (message = NOT_FOUND_MESSAGE): RequestError =>
+  new RequestError('ERROR_CODE_NOT_FOUND', message);
+const forbidden = (message: string): RequestError =>
+  new RequestError('ERROR_CODE_FORBIDDEN', message);
+const limitExceeded = (message: string): RequestError =>
+  new RequestError('ERROR_CODE_LIMIT_EXCEEDED', message);
+
 /** The ids a seeded flow refers to by name. */
 export interface ReferenceSeedIds {
   users: Map<string, string>;
+  teams: Map<string, string>;
   conversations: Map<string, string>;
   messages: Map<string, string>;
 }
 
 export class ReferenceServer {
   readonly limits: ReferenceLimits;
-  private readonly users = new Map<string, string>(); // id → name
+  private readonly users = new Map<string, RefUser>(); // id → user
   private readonly devUsers = new Map<string, string>(); // name → id
   private readonly sessions = new Map<string, Session>(); // token → session
   private readonly conversations = new Map<string, RefConversation>();
+  private readonly teams = new Map<string, RefTeam>();
   private readonly dmIndex = new Map<string, string>();
   /** `${creatorId}|${requestId}` → group id (POST /conversations/group idempotency, T10). */
   private readonly groupByRequestId = new Map<string, string>();
+  /** `${creatorId}|${requestId}` → team id (POST /teams, same rule). */
+  private readonly teamByRequestId = new Map<string, string>();
+  /** `${creatorId}|${requestId}` → channel id (POST /teams/{id}/channels, same rule). */
+  private readonly channelByRequestId = new Map<string, string>();
   private readonly byClientMsgId = new Map<string, RefMessage>();
   private readonly connections = new Map<number, RefConnection>();
   private readonly buckets = new Map<string, { tokens: number; at: number }>();
+  /** Users whose next request that reaches the store fails with UNAVAILABLE (test hook). */
+  private readonly unavailable = new Set<string>();
   private nextConnectionId = 1;
   private joinCounter = 0;
   private draining = false;
@@ -259,9 +454,17 @@ export class ReferenceServer {
   // Seeding and identities
   // ---------------------------------------------------------------------------------------
 
-  addUser(name: string): string {
+  addUser(name: string, info?: FlowSeedUserInfo): string {
     const id = testUuidV7();
-    this.users.set(id, name);
+    const user: RefUser = {
+      id,
+      name,
+      displayName: info?.displayName ?? name,
+      active: info?.active ?? true,
+    };
+    const upn = info === undefined ? `${name}@corp.example` : info.upn;
+    if (upn !== '') user.upn = upn;
+    this.users.set(id, user);
     return id;
   }
 
@@ -284,23 +487,53 @@ export class ReferenceServer {
     session.pauseNextReplay = at;
   }
 
+  /**
+   * `unavailable-next` ("M3 ekleri"): the next request of the token's user that reaches the
+   * store (WS or HTTP) fails with UNAVAILABLE / 503 without touching state.
+   */
+  unavailableNext(token: string): void {
+    const session = this.sessions.get(token);
+    if (session === undefined) throw new Error('unavailable-next: unknown token');
+    this.unavailable.add(session.userId);
+  }
+
   seed(fixture: FlowFixture): ReferenceSeedIds {
     const ids: ReferenceSeedIds = {
       users: new Map(),
+      teams: new Map(),
       conversations: new Map(),
       messages: new Map(),
     };
-    for (const name of fixture.seed.users) ids.users.set(name, this.addUser(name));
-    for (const seed of fixture.seed.conversations) this.seedConversation(seed, ids);
-    return ids;
-  }
-
-  private seedConversation(seed: FlowSeedConversation, ids: ReferenceSeedIds): void {
+    for (const name of fixture.seed.users)
+      ids.users.set(name, this.addUser(name, fixture.seed.userInfo[name]));
     const userId = (name: string): string => {
       const id = ids.users.get(name);
       if (id === undefined) throw new Error(`seed: unknown user ${name}`);
       return id;
     };
+    for (const seedTeam of fixture.seed.teams) {
+      const team: RefTeam = {
+        id: testUuidV7(),
+        name: seedTeam.name,
+        members: new Map(),
+        generalId: '',
+      };
+      for (const member of seedTeam.members) {
+        this.joinCounter += 1;
+        team.members.set(userId(member.user), { role: member.role, joinOrder: this.joinCounter });
+      }
+      this.teams.set(team.id, team);
+      ids.teams.set(team.name, team.id);
+    }
+    for (const seed of fixture.seed.conversations) this.seedConversation(seed, ids, userId);
+    return ids;
+  }
+
+  private seedConversation(
+    seed: FlowSeedConversation,
+    ids: ReferenceSeedIds,
+    userId: (name: string) => string,
+  ): void {
     const conversation = this.createConversation(seed.type, seed.title);
     if (seed.type === 'dm') {
       const [a, b] = seed.members.map((m) => userId(m.user));
@@ -308,35 +541,80 @@ export class ReferenceServer {
       conversation.dmPeers = [a, b];
       this.dmIndex.set(this.dmKey(a, b), conversation.id);
     }
+    if (seed.team !== undefined) {
+      const teamId = ids.teams.get(seed.team);
+      const team = teamId === undefined ? undefined : this.teams.get(teamId);
+      if (team === undefined) throw new Error(`seed: unknown team ${seed.team}`);
+      conversation.teamId = team.id;
+      conversation.visibility = seed.visibility ?? 'public';
+      if (seed.general === true) {
+        conversation.general = true;
+        team.generalId = conversation.id;
+      }
+    }
+    if (seed.topic !== undefined) conversation.topic = seed.topic;
     for (const member of seed.members) {
       const role: Role = member.role ?? (member.user === seed.owner ? 'owner' : 'member');
-      this.addMember(conversation, userId(member.user), role, member.visibleFromSeq ?? 1);
+      const added = this.addMember(
+        conversation,
+        userId(member.user),
+        role,
+        member.visibleFromSeq ?? 1,
+      );
+      if (member.muted === true) added.muted = true;
+      if (member.notifyLevel !== undefined) added.notifyLevel = member.notifyLevel;
     }
     conversation.membersRev = 1;
     ids.conversations.set(seed.name, conversation.id);
     for (const batch of seed.messages) {
       for (let i = 0; i < batch.count; i += 1) {
         const seq = conversation.lastSeq + 1;
+        const options: AppendOptions = {
+          mentions: {
+            userIds: (batch.mentions ?? []).map(userId),
+            everyone: batch.everyone === true,
+          },
+        };
+        if (batch.parent !== undefined) {
+          const root = conversation.messages[batch.parent - 1];
+          if (root === undefined) throw new Error('seed: parent seq out of range');
+          options.parentId = root.id;
+        }
+        if (batch.ageSeconds !== undefined)
+          options.createdAt = Date.now() - batch.ageSeconds * 1000;
         const message = this.appendMessage(
           conversation,
           userId(batch.sender),
           testUuidV7(),
           `seed ${seq.toString()}`,
           '',
+          options,
         );
         ids.messages.set(`${seed.name}:${seq.toString()}`, message.id);
       }
     }
+    for (const reaction of seed.reactions) {
+      const message = this.seededMessage(conversation, reaction.seq);
+      this.applyReaction(conversation, message, userId(reaction.user), reaction.emoji, true);
+    }
+    for (const edit of seed.edits) {
+      const message = this.seededMessage(conversation, edit.seq);
+      this.applyEdit(conversation, message, edit.body, message.mentions);
+    }
     for (const seq of seed.deleted) {
-      const message = conversation.messages[seq - 1];
-      if (message === undefined) throw new Error('seed: deleted seq out of range');
-      this.deleteMessage(conversation, message);
+      this.deleteMessage(conversation, this.seededMessage(conversation, seq), false);
     }
     for (const [name, seq] of Object.entries(seed.lastRead)) {
       const member = conversation.members.get(userId(name));
-      if (member !== undefined)
-        member.lastReadSeq = Math.max(member.lastReadSeq, Math.min(seq, conversation.lastSeq));
+      if (member !== undefined) this.applyRead(conversation, member, seq);
     }
+    if (seed.archived === true) conversation.archived = true;
+  }
+
+  private seededMessage(conversation: RefConversation, seq: number): RefMessage {
+    const message = conversation.messages[seq - 1];
+    if (message === undefined) throw new Error('seed: seq out of range');
+    return message;
   }
 
   private createConversation(type: ConversationType, title?: string): RefConversation {
@@ -348,6 +626,8 @@ export class ReferenceServer {
       membersRev: 0,
       messages: [],
       members: new Map(),
+      general: false,
+      archived: false,
     };
     if (title !== undefined) conversation.title = title;
     this.conversations.set(conversation.id, conversation);
@@ -360,26 +640,37 @@ export class ReferenceServer {
     role: Role,
     visibleFromSeq: number,
     lastReadSeq = visibleFromSeq - 1,
-  ): void {
+  ): RefMember {
     this.joinCounter += 1;
-    conversation.members.set(userId, {
+    const member: RefMember = {
       userId,
       role,
       visibleFromSeq,
       lastReadSeq,
       joinOrder: this.joinCounter,
-    });
+      mentionCount: 0,
+      muted: false,
+      notifyLevel: 'all',
+    };
+    conversation.members.set(userId, member);
+    return member;
   }
 
+  /**
+   * The write of a send ("Gönderim (M3)" step 9): a new seq; a root moves the sender's cursor and
+   * resets its mention counter, a reply updates the root's summary instead; listed current
+   * members (not the sender) get +1 mention; `everyone` writes lastEveryoneSeq.
+   */
   private appendMessage(
     conversation: RefConversation,
     senderId: string,
     clientMsgId: string,
     body: string,
     metadata: string,
+    options: AppendOptions = {},
   ): RefMessage {
     conversation.lastSeq += 1;
-    const now = Date.now();
+    const now = options.createdAt ?? Date.now();
     const message: RefMessage = {
       id: testUuidV7(),
       conversationId: conversation.id,
@@ -390,21 +681,120 @@ export class ReferenceServer {
       body,
       metadata,
       createdAt: now,
+      mentions: options.mentions ?? { userIds: [], everyone: false },
+      reactions: [],
+      reactors: new Map(),
+      deletedByModerator: false,
+      replyCount: 0,
+      lastReplySeq: 0,
     };
+    if (options.parentId !== undefined) message.parentId = options.parentId;
     conversation.messages.push(message);
     conversation.lastMessageAt = now;
     this.byClientMsgId.set(`${senderId}|${clientMsgId}`, message);
-    const sender = conversation.members.get(senderId);
-    if (sender !== undefined) sender.lastReadSeq = Math.max(sender.lastReadSeq, message.seq);
+    if (message.parentId !== undefined) {
+      const root = conversation.messages.find((m) => m.id === message.parentId);
+      if (root !== undefined) {
+        root.replyCount += 1;
+        root.lastReplySeq = message.seq;
+        root.lastReplyAt = message.createdAt;
+      }
+    } else {
+      const sender = conversation.members.get(senderId);
+      if (sender !== undefined) {
+        sender.lastReadSeq = Math.max(sender.lastReadSeq, message.seq);
+        sender.mentionCount = 0;
+      }
+    }
+    for (const id of message.mentions.userIds) {
+      const member = conversation.members.get(id);
+      if (member !== undefined && id !== senderId) member.mentionCount += 1;
+    }
+    if (message.mentions.everyone) conversation.lastEveryoneSeq = message.seq;
     return message;
   }
 
-  private deleteMessage(conversation: RefConversation, message: RefMessage): void {
+  private nextRev(conversation: RefConversation, message: RefMessage): void {
     conversation.lastRev += 1;
     message.rev = conversation.lastRev;
+  }
+
+  private deleteMessage(
+    conversation: RefConversation,
+    message: RefMessage,
+    byModerator: boolean,
+  ): void {
+    this.nextRev(conversation, message);
     message.body = '';
     message.metadata = '';
+    message.mentions = { userIds: [], everyone: false };
+    message.reactions = [];
+    message.reactors = new Map();
+    delete message.editedAt;
     message.deletedAt = Date.now();
+    if (byModerator) message.deletedByModerator = true;
+  }
+
+  private applyEdit(
+    conversation: RefConversation,
+    message: RefMessage,
+    body: string,
+    mentions: { userIds: string[]; everyone: boolean },
+  ): void {
+    this.nextRev(conversation, message);
+    message.body = body;
+    message.mentions = mentions;
+    message.editedAt = Date.now();
+  }
+
+  /** Add or remove one reaction and update the bounded summary ("Reaksiyon (T3)", Özet). */
+  private applyReaction(
+    conversation: RefConversation,
+    message: RefMessage,
+    userId: string,
+    emoji: string,
+    add: boolean,
+  ): void {
+    this.nextRev(conversation, message);
+    const reactors = message.reactors.get(emoji) ?? [];
+    if (add) {
+      let group = message.reactions.find((g) => g.emoji === emoji);
+      if (group === undefined) {
+        group = { emoji, count: 0, userIds: [] };
+        message.reactions.push(group);
+      }
+      const listed = message.reactions.reduce((n, g) => n + g.userIds.length, 0);
+      group.count += 1;
+      if (group.userIds.length < SUMMARY_IDS_PER_ENTRY && listed < SUMMARY_IDS_TOTAL)
+        group.userIds.push(userId);
+      message.reactors.set(emoji, [...reactors, userId]);
+    } else {
+      const group = message.reactions.find((g) => g.emoji === emoji);
+      if (group !== undefined) {
+        group.count -= 1;
+        group.userIds = group.userIds.filter((id) => id !== userId);
+        if (group.count <= 0) message.reactions = message.reactions.filter((g) => g !== group);
+      }
+      const rest = reactors.filter((id) => id !== userId);
+      if (rest.length === 0) message.reactors.delete(emoji);
+      else message.reactors.set(emoji, rest);
+    }
+  }
+
+  /** The caller's emojis on a message, in summary order. */
+  private ownEmojis(message: RefMessage, userId: string): string[] {
+    return message.reactions
+      .map((g) => g.emoji)
+      .filter((emoji) => message.reactors.get(emoji)?.includes(userId) === true);
+  }
+
+  /** MarkRead semantics: never backwards, clipped at lastSeq; reaching lastSeq resets the counter. */
+  private applyRead(conversation: RefConversation, member: RefMember, seq: number): boolean {
+    const next = Math.max(member.lastReadSeq, Math.min(seq, conversation.lastSeq));
+    const increased = next > member.lastReadSeq;
+    member.lastReadSeq = next;
+    if (next >= conversation.lastSeq) member.mentionCount = 0;
+    return increased;
   }
 
   private dmKey(a: string, b: string): string {
@@ -543,6 +933,13 @@ export class ReferenceServer {
     this.runReplay(connection, connection.replay);
   }
 
+  /** The store-access point of a request: consumes a pending `unavailable-next`. */
+  private reachStore(userId: string): void {
+    if (this.unavailable.delete(userId)) {
+      throw new RequestError('ERROR_CODE_UNAVAILABLE', 'The back end is temporarily unavailable.');
+    }
+  }
+
   // ---------------------------------------------------------------------------------------
   // Inbound frames
   // ---------------------------------------------------------------------------------------
@@ -595,6 +992,9 @@ export class ReferenceServer {
     const isRequest =
       frame.sendMessage !== undefined ||
       frame.deleteMessage !== undefined ||
+      frame.editMessage !== undefined ||
+      frame.addReaction !== undefined ||
+      frame.removeReaction !== undefined ||
       frame.markRead !== undefined ||
       frame.focus !== undefined ||
       frame.presenceSubscribe !== undefined;
@@ -610,6 +1010,12 @@ export class ReferenceServer {
       if (frame.sendMessage !== undefined) this.sendMessage(connection, rid, frame.sendMessage);
       else if (frame.deleteMessage !== undefined)
         this.deleteMessageRequest(connection, rid, frame.deleteMessage);
+      else if (frame.editMessage !== undefined)
+        this.editMessage(connection, rid, frame.editMessage);
+      else if (frame.addReaction !== undefined)
+        this.reaction(connection, rid, frame.addReaction, true);
+      else if (frame.removeReaction !== undefined)
+        this.reaction(connection, rid, frame.removeReaction, false);
       else if (frame.markRead !== undefined) this.markRead(connection, rid, frame.markRead);
       else if (frame.focus !== undefined)
         this.focus(connection, rid, frame.focus.conversationIds ?? []);
@@ -639,6 +1045,11 @@ export class ReferenceServer {
     return null;
   }
 
+  /** A whole number for a uint32 limit field (0 = not announced). */
+  private announced(value: number): number {
+    return Number.isFinite(value) ? Math.ceil(value) : 0;
+  }
+
   private handshake(connection: RefConnection, frame: ClientFrameJson): void {
     const hello = frame.hello ?? {};
     if (hello.protoVersion !== 1) {
@@ -666,6 +1077,13 @@ export class ReferenceServer {
       maxFocus: this.limits.maxFocus,
       maxPresenceSubscriptions: this.limits.maxPresenceSubscriptions,
       maxResumeConversations: this.limits.maxResumeConversations,
+      // M3 ("Sınırlar ve hız (M3)"): a level-3 node fills every M3 limit.
+      maxMentionsPerMessage: this.limits.maxMentionsPerMessage,
+      maxReactionsPerMessage: this.limits.maxReactionsPerMessage,
+      editWindowSeconds: this.limits.editWindowSeconds,
+      everyoneMaxMembers: this.limits.everyoneMaxMembers,
+      reactionsPerSecond: this.announced(this.limits.userReactionPerSecond),
+      reactionBurst: this.announced(this.limits.userReactionBurst),
     };
     if (this.limits.maxBodyLength > 0) limits.maxBodyLength = this.limits.maxBodyLength;
     this.emit(connection, {
@@ -677,6 +1095,7 @@ export class ReferenceServer {
         heartbeatIntervalMs: 25_000,
         serverVersion: 'reference',
         limits,
+        featureLevel: REFERENCE_FEATURE_LEVEL,
       },
     });
     if (!wasOnline) this.presenceTransition(session.userId, 'PRESENCE_STATUS_ONLINE');
@@ -819,7 +1238,10 @@ export class ReferenceServer {
         for (const message of conversation.messages) {
           if (message.seq > entry.from && message.seq <= throughSeq) {
             this.emit(connection, {
-              messageAppended: { message: this.messageJson(message), path: 'DELIVERY_PATH_REPLAY' },
+              messageAppended: {
+                message: this.messageJson(message, true),
+                path: 'DELIVERY_PATH_REPLAY',
+              },
             });
           }
         }
@@ -832,7 +1254,10 @@ export class ReferenceServer {
           .sort((a, b) => a.rev - b.rev);
         for (const message of changed) {
           this.emit(connection, {
-            messageChanged: { message: this.messageJson(message), path: 'DELIVERY_PATH_REPLAY' },
+            messageChanged: {
+              message: this.messageJson(message, true),
+              path: 'DELIVERY_PATH_REPLAY',
+            },
           });
         }
       }
@@ -878,7 +1303,11 @@ export class ReferenceServer {
   // Fan-out
   // ---------------------------------------------------------------------------------------
 
-  private messageJson(message: RefMessage): Json {
+  /**
+   * A ChatMessage. `withThread`: an object read from the store (pages, replay, rebroadcast)
+   * carries a root's summary, `{}` without replies ("Thread (T1)"); live events do not.
+   */
+  private messageJson(message: RefMessage, withThread: boolean): Json {
     const json: Json = {
       id: message.id,
       conversationId: message.conversationId,
@@ -891,6 +1320,32 @@ export class ReferenceServer {
       createdAt: iso(message.createdAt),
     };
     if (message.deletedAt !== undefined) json.deletedAt = iso(message.deletedAt);
+    if (message.parentId !== undefined) json.parentId = message.parentId;
+    if (message.editedAt !== undefined) json.editedAt = iso(message.editedAt);
+    if (message.mentions.userIds.length > 0 || message.mentions.everyone) {
+      const mentions: MentionsJson = {};
+      if (message.mentions.userIds.length > 0) mentions.userIds = [...message.mentions.userIds];
+      if (message.mentions.everyone) mentions.everyone = true;
+      json.mentions = mentions;
+    }
+    if (message.reactions.length > 0) {
+      json.reactions = message.reactions.map((g) => ({
+        emoji: g.emoji,
+        count: g.count,
+        userIds: [...g.userIds],
+      }));
+    }
+    if (message.deletedByModerator) json.deletedByModerator = true;
+    if (withThread && message.parentId === undefined) {
+      json.thread =
+        message.replyCount === 0 || message.lastReplyAt === undefined
+          ? {}
+          : {
+              replyCount: message.replyCount,
+              lastReplySeq: message.lastReplySeq.toString(),
+              lastReplyAt: iso(message.lastReplyAt),
+            };
+    }
     return json;
   }
 
@@ -900,7 +1355,7 @@ export class ReferenceServer {
     kind: 'appended' | 'changed',
     path?: string,
   ): void {
-    const body: Json = { message: this.messageJson(message) };
+    const body: Json = { message: this.messageJson(message, path === 'DELIVERY_PATH_REBROADCAST') };
     if (path !== undefined) body.path = path;
     const frame = this.canonical(
       kind === 'appended' ? { messageAppended: body } : { messageChanged: body },
@@ -936,6 +1391,16 @@ export class ReferenceServer {
     }
   }
 
+  /** A hint ("İpuçları (M3)"): one frame, to every open connection of the given users. */
+  private publishHint(frame: Json, userIds: Iterable<string>): void {
+    const shared = this.canonical(frame);
+    const recipients = new Set(userIds);
+    for (const connection of this.openConnections()) {
+      if (connection.userId !== undefined && recipients.has(connection.userId))
+        this.emitShared(connection, shared);
+    }
+  }
+
   private presenceTransition(
     userId: string,
     status: 'PRESENCE_STATUS_ONLINE' | 'PRESENCE_STATUS_OFFLINE',
@@ -950,23 +1415,58 @@ export class ReferenceServer {
   // Requests
   // ---------------------------------------------------------------------------------------
 
-  private takeSendToken(userId: string): void {
-    const { userSendBurst: burst, userSendPerSecond: rate } = this.limits;
+  /** One token bucket per `key`; `perSecond` refills it. An infinite burst is no bucket. */
+  private takeToken(key: string, burst: number, perSecond: number, message: string): void {
     if (!Number.isFinite(burst)) return;
     const now = Date.now();
-    const bucket = this.buckets.get(userId) ?? { tokens: burst, at: now };
-    bucket.tokens = Math.min(burst, bucket.tokens + ((now - bucket.at) / 1000) * rate);
+    const bucket = this.buckets.get(key) ?? { tokens: burst, at: now };
+    bucket.tokens = Math.min(burst, bucket.tokens + ((now - bucket.at) / 1000) * perSecond);
     bucket.at = now;
+    this.buckets.set(key, bucket);
     if (bucket.tokens < 1) {
-      this.buckets.set(userId, bucket);
       throw new RequestError(
         'ERROR_CODE_RATE_LIMITED',
-        'Send rate exceeded.',
-        Math.ceil(((1 - bucket.tokens) / rate) * 1000),
+        message,
+        Math.max(1, Math.ceil(((1 - bucket.tokens) / perSecond) * 1000)),
       );
     }
     bucket.tokens -= 1;
-    this.buckets.set(userId, bucket);
+  }
+
+  private takeSendToken(userId: string): void {
+    this.takeToken(
+      `send|${userId}`,
+      this.limits.userSendBurst,
+      this.limits.userSendPerSecond,
+      'Send rate exceeded.',
+    );
+  }
+
+  private takeReactionToken(userId: string): void {
+    this.takeToken(
+      `reaction|${userId}`,
+      this.limits.userReactionBurst,
+      this.limits.userReactionPerSecond,
+      'Reaction rate exceeded.',
+    );
+  }
+
+  private takeCreateToken(userId: string): void {
+    this.takeToken(
+      `create|${userId}`,
+      this.limits.userCreateBurst,
+      this.limits.userCreatePerMinute / 60,
+      'Creation rate exceeded.',
+    );
+  }
+
+  private takeManageToken(userId: string): void {
+    this.takeToken(
+      `manage|${userId}`,
+      this.limits.userManageBurst,
+      this.limits.userManagePerMinute / 60,
+      'Management rate exceeded.',
+    );
   }
 
   private memberConversation(
@@ -976,16 +1476,58 @@ export class ReferenceServer {
     const conversation =
       conversationId === null ? undefined : this.conversations.get(conversationId);
     const member = conversation?.members.get(userId);
-    if (conversation === undefined || member === undefined) {
-      throw new RequestError('ERROR_CODE_NOT_FOUND', NOT_FOUND_MESSAGE);
-    }
+    if (conversation === undefined || member === undefined) throw notFound();
     return { conversation, member };
   }
 
   private requireUuid(value: unknown, field: string): string {
     const id = canonicalUuid(value);
-    if (id === null) throw new RequestError('ERROR_CODE_INVALID_FRAME', `${field} must be a UUID.`);
+    if (id === null) throw badRequest(`${field} must be a UUID.`);
     return id;
+  }
+
+  /** "Gönderim (M3)" step 1: every id a UUID, no duplicate (canonical) ids. */
+  private parseMentions(mentions: MentionsJson | undefined): {
+    userIds: string[];
+    everyone: boolean;
+  } {
+    const userIds = (mentions?.userIds ?? []).map((id) => this.requireUuid(id, 'mentions'));
+    if (new Set(userIds).size !== userIds.length) throw badRequest('mentions has a duplicate id.');
+    return { userIds, everyone: mentions?.everyone === true };
+  }
+
+  private checkMentionCount(mentions: { userIds: string[] }): void {
+    if (mentions.userIds.length > this.limits.maxMentionsPerMessage)
+      throw limitExceeded('Too many mentions.');
+  }
+
+  /** Effective role in a conversation: the stored role; a channel's team owner is `owner`. */
+  private effectiveRole(conversation: RefConversation, userId: string): Role | undefined {
+    if (conversation.teamId !== undefined) {
+      const team = this.teams.get(conversation.teamId);
+      if (team?.members.get(userId)?.role === 'owner') return 'owner';
+    }
+    return conversation.members.get(userId)?.role;
+  }
+
+  /** "Mention ve sayaçlar (T4)": who may mention everyone. */
+  private checkEveryone(conversation: RefConversation, userId: string): void {
+    if (conversation.members.size <= this.limits.everyoneMaxMembers) return;
+    const role = this.effectiveRole(conversation, userId);
+    if (role !== 'owner' && role !== 'admin')
+      throw forbidden('Mentioning everyone is not allowed here.');
+  }
+
+  /** A message of the conversation the caller can see (missing, invisible → NOT_FOUND). */
+  private visibleMessage(
+    conversation: RefConversation,
+    member: RefMember,
+    messageId: string,
+  ): RefMessage {
+    const message = conversation.messages.find((m) => m.id === messageId);
+    if (message === undefined || message.seq < member.visibleFromSeq)
+      throw notFound('Message not found.');
+    return message;
   }
 
   private sendMessage(
@@ -994,21 +1536,27 @@ export class ReferenceServer {
     request: NonNullable<ClientFrameJson['sendMessage']>,
   ): void {
     const userId = connection.userId ?? '';
+    // 1. Frame.
     const conversationId = this.requireUuid(request.conversationId, 'conversationId');
     const clientMsgId = this.requireUuid(request.clientMsgId, 'clientMsgId');
     const body = request.body ?? '';
     const metadata = request.metadata ?? '';
-    if (body === '') throw new RequestError('ERROR_CODE_INVALID_FRAME', 'body must not be empty.');
-    if (metadata !== '' && !isJsonObjectText(metadata)) {
-      throw new RequestError('ERROR_CODE_INVALID_FRAME', 'metadata must be a JSON object.');
-    }
-    if (this.limits.maxBodyLength > 0 && body.length > this.limits.maxBodyLength) {
-      throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'body is too long.');
-    }
-    if (new TextEncoder().encode(metadata).length > this.limits.maxMetadataBytes) {
-      throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'metadata is too large.');
-    }
+    if (body === '') throw badRequest('body must not be empty.');
+    if (metadata !== '' && !isJsonObjectText(metadata))
+      throw badRequest('metadata must be a JSON object.');
+    const rawParent = request.parentId ?? '';
+    const parentId = rawParent === '' ? undefined : this.requireUuid(rawParent, 'parentId');
+    const mentions = this.parseMentions(request.mentions);
+    // 2. Size.
+    if (this.limits.maxBodyLength > 0 && body.length > this.limits.maxBodyLength)
+      throw limitExceeded('body is too long.');
+    if (new TextEncoder().encode(metadata).length > this.limits.maxMetadataBytes)
+      throw limitExceeded('metadata is too large.');
+    this.checkMentionCount(mentions);
+    // 3. Rate.
     this.takeSendToken(userId);
+    // 4. Duplicate: the original wins (its parentId and mentions too).
+    this.reachStore(userId);
     const existing = this.byClientMsgId.get(`${userId}|${clientMsgId}`);
     if (existing !== undefined) {
       if (existing.conversationId !== conversationId) {
@@ -1031,8 +1579,21 @@ export class ReferenceServer {
         this.publishMessage(conversation, existing, 'appended', 'DELIVERY_PATH_REBROADCAST');
       return;
     }
-    const { conversation } = this.memberConversation(userId, conversationId);
-    const message = this.appendMessage(conversation, userId, clientMsgId, body, metadata);
+    // 5. Membership.
+    const { conversation, member } = this.memberConversation(userId, conversationId);
+    // 6. Root: a message of this conversation, not a reply, within the sender's visibility.
+    if (parentId !== undefined) {
+      const root = conversation.messages.find((m) => m.id === parentId);
+      if (root?.parentId !== undefined || root === undefined || root.seq < member.visibleFromSeq)
+        throw notFound('Thread root not found.');
+    }
+    // 7. Everyone. 8. Archive.
+    if (mentions.everyone) this.checkEveryone(conversation, userId);
+    if (conversation.archived) throw forbidden(ARCHIVED_MESSAGE);
+    // 9. Write.
+    const options: AppendOptions = { mentions };
+    if (parentId !== undefined) options.parentId = parentId;
+    const message = this.appendMessage(conversation, userId, clientMsgId, body, metadata, options);
     this.emit(connection, {
       ack: { rid, id: message.id, seq: message.seq.toString(), createdAt: iso(message.createdAt) },
     });
@@ -1048,20 +1609,120 @@ export class ReferenceServer {
     const conversationId = this.requireUuid(request.conversationId, 'conversationId');
     const messageId = this.requireUuid(request.messageId, 'messageId');
     this.takeSendToken(userId);
+    this.reachStore(userId);
     const { conversation, member } = this.memberConversation(userId, conversationId);
-    const message = conversation.messages.find((m) => m.id === messageId);
-    if (message === undefined || message.seq < member.visibleFromSeq) {
-      throw new RequestError('ERROR_CODE_NOT_FOUND', 'Message not found.');
-    }
-    if (message.senderId !== userId)
-      throw new RequestError('ERROR_CODE_FORBIDDEN', 'Only the sender may delete a message.');
+    const message = this.visibleMessage(conversation, member, messageId);
+    // "Silme (M3)": in a channel a member whose effective role is owner or admin moderates.
+    const role = this.effectiveRole(conversation, userId);
+    const moderator = conversation.type === 'channel' && (role === 'owner' || role === 'admin');
+    if (message.senderId !== userId && !moderator)
+      throw forbidden('Only the sender may delete a message.');
     if (message.deletedAt !== undefined) {
       this.emit(connection, { ack: { rid, id: message.id, rev: message.rev.toString() } });
       return;
     }
-    this.deleteMessage(conversation, message);
+    if (conversation.archived) throw forbidden(ARCHIVED_MESSAGE);
+    this.deleteMessage(conversation, message, message.senderId !== userId);
     this.emit(connection, { ack: { rid, id: message.id, rev: message.rev.toString() } });
     this.publishMessage(conversation, message, 'changed');
+  }
+
+  /** "Düzenleme (`EditMessage`, T2)". */
+  private editMessage(
+    connection: RefConnection,
+    rid: string,
+    request: NonNullable<ClientFrameJson['editMessage']>,
+  ): void {
+    const userId = connection.userId ?? '';
+    // 1. Frame.
+    const conversationId = this.requireUuid(request.conversationId, 'conversationId');
+    const messageId = this.requireUuid(request.messageId, 'messageId');
+    const body = request.body ?? '';
+    if (body === '') throw badRequest('body must not be empty.');
+    const mentions = this.parseMentions(request.mentions);
+    // 2. Size. 3. Rate (the send budget).
+    if (this.limits.maxBodyLength > 0 && body.length > this.limits.maxBodyLength)
+      throw limitExceeded('body is too long.');
+    this.checkMentionCount(mentions);
+    this.takeSendToken(userId);
+    // 4. Membership. 5. Message. 6. Author.
+    this.reachStore(userId);
+    const { conversation, member } = this.memberConversation(userId, conversationId);
+    const message = this.visibleMessage(conversation, member, messageId);
+    if (message.deletedAt !== undefined) throw notFound('Message not found.');
+    if (message.senderId !== userId) throw forbidden('Only the sender may edit a message.');
+    // 7. No change: same body and the same mention list (ids as a set, everyone).
+    const stored = new Set(message.mentions.userIds);
+    const sameMentions =
+      stored.size === mentions.userIds.length &&
+      mentions.userIds.every((id) => stored.has(id)) &&
+      message.mentions.everyone === mentions.everyone;
+    if (message.body === body && sameMentions) {
+      this.emit(connection, { ack: { rid, id: message.id, rev: message.rev.toString() } });
+      return;
+    }
+    // 8. Archive. 9. Window. 10. Everyone.
+    if (conversation.archived) throw forbidden(ARCHIVED_MESSAGE);
+    if (
+      this.limits.editWindowSeconds > 0 &&
+      Date.now() > message.createdAt + this.limits.editWindowSeconds * 1000
+    )
+      throw forbidden('The edit window has passed.');
+    if (mentions.everyone) this.checkEveryone(conversation, userId);
+    // 12. Write (counters and lastEveryoneSeq do not change).
+    this.applyEdit(conversation, message, body, mentions);
+    this.emit(connection, { ack: { rid, id: message.id, rev: message.rev.toString() } });
+    this.publishMessage(conversation, message, 'changed');
+  }
+
+  /** "Reaksiyon (`AddReaction`, `RemoveReaction`, T3)". */
+  private reaction(
+    connection: RefConnection,
+    rid: string,
+    request: { conversationId?: string; messageId?: string; emoji?: string },
+    add: boolean,
+  ): void {
+    const userId = connection.userId ?? '';
+    // 1. Frame.
+    const conversationId = this.requireUuid(request.conversationId, 'conversationId');
+    const messageId = this.requireUuid(request.messageId, 'messageId');
+    const emoji = request.emoji ?? '';
+    if (!reactionEmojiSet().has(emoji)) throw badRequest('emoji is not a standard emoji.');
+    // 2. Rate (the reaction budget). 3. Membership. 4. Message.
+    this.takeReactionToken(userId);
+    this.reachStore(userId);
+    const { conversation, member } = this.memberConversation(userId, conversationId);
+    const message = this.visibleMessage(conversation, member, messageId);
+    if (message.deletedAt !== undefined) throw notFound('Message not found.');
+    // 5. No change.
+    const has = message.reactors.get(emoji)?.includes(userId) === true;
+    if (has === add) {
+      this.emit(connection, { ack: { rid, id: message.id, rev: message.rev.toString() } });
+      return;
+    }
+    // 6. Archive. 7. Distinct emoji limit (add only).
+    if (conversation.archived) throw forbidden(ARCHIVED_MESSAGE);
+    if (
+      add &&
+      !message.reactions.some((g) => g.emoji === emoji) &&
+      message.reactions.length >= this.limits.maxReactionsPerMessage
+    )
+      throw limitExceeded('Too many distinct reactions on this message.');
+    // 9. Write.
+    this.applyReaction(conversation, message, userId, emoji, add);
+    this.emit(connection, { ack: { rid, id: message.id, rev: message.rev.toString() } });
+    this.publishMessage(conversation, message, 'changed');
+    this.publishHint(
+      {
+        ownReactionsUpdated: {
+          conversationId: conversation.id,
+          messageId: message.id,
+          rev: message.rev.toString(),
+          emojis: this.ownEmojis(message, userId),
+        },
+      },
+      [userId],
+    );
   }
 
   private markRead(
@@ -1072,16 +1733,14 @@ export class ReferenceServer {
     const userId = connection.userId ?? '';
     const conversationId = this.requireUuid(request.conversationId, 'conversationId');
     const seq = int64(request.seq);
-    if (seq === null || seq < 0)
-      throw new RequestError('ERROR_CODE_INVALID_FRAME', 'seq must be a non-negative integer.');
+    if (seq === null || seq < 0) throw badRequest('seq must be a non-negative integer.');
+    this.reachStore(userId);
     const { conversation, member } = this.memberConversation(userId, conversationId);
-    const next = Math.max(member.lastReadSeq, Math.min(seq, conversation.lastSeq));
-    const increased = next > member.lastReadSeq;
-    member.lastReadSeq = next;
+    const increased = this.applyRead(conversation, member, seq);
     this.emit(connection, { ack: { rid } });
     if (!increased) return;
     const frame = this.canonical({
-      readUpdated: { conversationId: conversation.id, lastReadSeq: next.toString() },
+      readUpdated: { conversationId: conversation.id, lastReadSeq: member.lastReadSeq.toString() },
     });
     for (const own of this.connectionsOf(userId)) this.emitShared(own, frame);
   }
@@ -1090,8 +1749,9 @@ export class ReferenceServer {
     const userId = connection.userId ?? '';
     const conversationIds = ids.map((id) => this.requireUuid(id, 'conversationIds'));
     if (new Set(conversationIds).size > this.limits.maxFocus) {
-      throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'Too many focused conversations.');
+      throw limitExceeded('Too many focused conversations.');
     }
+    this.reachStore(userId);
     for (const id of conversationIds) this.memberConversation(userId, id);
     connection.focus = new Set(conversationIds);
     this.emit(connection, { ack: { rid } });
@@ -1117,13 +1777,13 @@ export class ReferenceServer {
   private presenceSubscribe(connection: RefConnection, rid: string, ids: string[]): void {
     const userIds = [...new Set(ids.map((id) => this.requireUuid(id, 'userIds')))];
     if (userIds.length > this.limits.maxPresenceSubscriptions) {
-      throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'Too many presence subscriptions.');
+      throw limitExceeded('Too many presence subscriptions.');
     }
     const others = this.connectionsOf(connection.userId ?? '')
       .filter((c) => c !== connection)
       .reduce((n, c) => n + c.subscriptions.length, 0);
     if (others + userIds.length > this.limits.maxPresenceSubscriptionsPerUser) {
-      throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'Too many presence subscriptions.');
+      throw limitExceeded('Too many presence subscriptions.');
     }
     connection.subscriptions = userIds;
     this.emit(connection, { ack: { rid } });
@@ -1138,7 +1798,7 @@ export class ReferenceServer {
   }
 
   // ---------------------------------------------------------------------------------------
-  // HTTP (docs/protocol.md "HTTP API (M2)")
+  // HTTP (docs/protocol.md "HTTP API (M2)", "HTTP API (M3)")
   // ---------------------------------------------------------------------------------------
 
   http(
@@ -1177,46 +1837,100 @@ export class ReferenceServer {
   ): ReferenceHttpResponse {
     const url = new URL(rawPath, 'http://reference.invalid');
     const segments = url.pathname.split('/').filter((s) => s !== '');
-    const ok = (status: number, json: unknown): ReferenceHttpResponse => ({
+    const params = url.searchParams;
+    const ok: Ok = (status, json) => ({
       status,
       headers: { 'content-type': 'application/json' },
       json,
     });
-    const [api, version, resource, idSegment, sub, subId] = segments;
-    if (api !== 'api' || version !== 'v1')
-      throw new RequestError('ERROR_CODE_NOT_FOUND', 'No such endpoint.');
-    if (resource === 'sync' && segments.length === 3 && method === 'GET')
-      return ok(200, this.syncBody(userId));
-    if (resource !== 'conversations')
-      throw new RequestError('ERROR_CODE_NOT_FOUND', 'No such endpoint.');
-    if (segments.length === 4 && idSegment === 'dm' && method === 'POST')
+    const [api, version, resource, ...rest] = segments;
+    if (api !== 'api' || version !== 'v1') throw notFound('No such endpoint.');
+    this.reachStore(userId);
+    // `METHOD resource/*/sub/*/…`: ids sit at the even positions after the resource (the user
+    // directory has none).
+    const shape = rest.map((segment, i) => (i % 2 === 0 && resource !== 'users' ? '*' : segment));
+    const route = `${method} ${[resource ?? '', ...shape].join('/')}`;
+    const [a, , c] = rest;
+    switch (route) {
+      case 'GET sync':
+        return ok(200, this.syncBody(userId));
+      case 'GET search':
+        return ok(200, this.search(userId, params));
+      case 'GET teams':
+        return ok(200, { teams: this.userTeams(userId).map((t) => this.teamJson(t, userId)) });
+      case 'POST teams':
+        return this.createTeam(userId, body, ok);
+      case 'GET teams/*':
+        return ok(200, { team: this.teamJson(this.memberTeam(userId, a).team, userId) });
+      case 'PATCH teams/*':
+        return ok(200, this.patchTeam(userId, a, body));
+      case 'GET teams/*/members':
+        return ok(200, this.teamMembers(userId, a, url));
+      case 'POST teams/*/members':
+        return ok(200, this.addTeamMembers(userId, a, body));
+      case 'DELETE teams/*/members/*':
+        return ok(200, this.removeTeamMember(userId, a, c));
+      case 'PUT teams/*/members/*/role':
+        return ok(200, this.setTeamRole(userId, a, c, body));
+      case 'GET teams/*/channels':
+        return ok(200, this.channelList(userId, a, url));
+      case 'POST teams/*/channels':
+        return this.createChannel(userId, a, body, ok);
+      case 'PATCH channels/*':
+        return ok(200, this.patchChannel(userId, a, body));
+      case 'POST channels/*/join':
+        return ok(200, this.joinChannel(userId, a));
+      case 'POST channels/*/leave':
+        return ok(200, this.leaveChannel(userId, a));
+      case 'POST channels/*/members':
+        return ok(200, this.addChannelMembers(userId, a, body));
+      case 'DELETE channels/*/members/*':
+        return ok(200, this.removeChannelMember(userId, a, c));
+      case 'PUT channels/*/members/*/role':
+        return ok(200, this.setChannelRole(userId, a, c, body));
+      case 'POST users/resolve':
+        return ok(200, this.resolveUsers(body));
+      case 'GET users/search':
+        return ok(200, this.searchUsers(params));
+      default:
+        break;
+    }
+    if (resource !== 'conversations') throw notFound('No such endpoint.');
+    if (rest.length === 1 && a === 'dm' && method === 'POST')
       return this.createDm(userId, body, ok);
-    if (segments.length === 4 && idSegment === 'group' && method === 'POST')
+    if (rest.length === 1 && a === 'group' && method === 'POST')
       return this.createGroup(userId, body, ok);
-    const conversationId = canonicalUuid(idSegment);
-    if (segments.length === 5 && sub === 'messages' && method === 'GET') {
-      return ok(200, this.historyPage(userId, conversationId, url.searchParams));
+    const conversationId = canonicalUuid(a);
+    switch (route) {
+      case 'GET conversations/*/messages':
+        return ok(200, this.historyPage(userId, conversationId, params));
+      case 'GET conversations/*/messages/*/reactions':
+        return ok(200, this.reactionDetail(userId, conversationId, c, url));
+      case 'GET conversations/*/changes':
+        return ok(200, this.changesPage(userId, conversationId, params));
+      case 'GET conversations/*/threads/*':
+        return ok(200, this.threadPage(userId, conversationId, c, params));
+      case 'GET conversations/*/audit':
+        return ok(200, this.audit(userId, conversationId, params));
+      case 'PUT conversations/*/settings':
+        return ok(200, this.settings(userId, conversationId, body));
+      case 'GET conversations/*/members': {
+        const { conversation } = this.memberConversation(userId, conversationId);
+        return ok(200, {
+          membersRev: conversation.membersRev.toString(),
+          members: [...conversation.members.values()].map((m) => ({
+            userId: m.userId,
+            role: m.role,
+          })),
+        });
+      }
+      case 'POST conversations/*/members':
+        return ok(200, this.addMembers(userId, conversationId, body));
+      case 'DELETE conversations/*/members/*':
+        return ok(200, this.removeMember(userId, conversationId, c));
+      default:
+        throw notFound('No such endpoint.');
     }
-    if (segments.length === 5 && sub === 'changes' && method === 'GET') {
-      return ok(200, this.changesPage(userId, conversationId, url.searchParams));
-    }
-    if (segments.length === 5 && sub === 'members' && method === 'GET') {
-      const { conversation } = this.memberConversation(userId, conversationId);
-      return ok(200, {
-        membersRev: conversation.membersRev.toString(),
-        members: [...conversation.members.values()].map((m) => ({
-          userId: m.userId,
-          role: m.role,
-        })),
-      });
-    }
-    if (segments.length === 5 && sub === 'members' && method === 'POST') {
-      return ok(200, this.addMembers(userId, conversationId, body));
-    }
-    if (segments.length === 6 && sub === 'members' && method === 'DELETE') {
-      return ok(200, this.removeMember(userId, conversationId, subId));
-    }
-    throw new RequestError('ERROR_CODE_NOT_FOUND', 'No such endpoint.');
   }
 
   private syncRow(conversation: RefConversation, userId: string): Json {
@@ -1231,11 +1945,24 @@ export class ReferenceServer {
       membersRev: conversation.membersRev.toString(),
       role: member?.role ?? 'member',
     };
-    if (conversation.title !== undefined) row.title = conversation.title;
+    if (conversation.title !== undefined && !conversation.general) row.title = conversation.title;
     if (conversation.dmPeers !== undefined)
       row.dmPeerId = conversation.dmPeers.find((p) => p !== userId) ?? userId;
     if (conversation.lastMessageAt !== undefined)
       row.lastMessageAt = iso(conversation.lastMessageAt);
+    // M3 fields, omitted at their defaults ("HTTP API (M3)").
+    if (conversation.teamId !== undefined) {
+      row.teamId = conversation.teamId;
+      row.visibility = conversation.visibility ?? 'public';
+    }
+    if (conversation.general) row.general = true;
+    if (conversation.topic !== undefined) row.topic = conversation.topic;
+    if (conversation.archived) row.archived = true;
+    if (member !== undefined && member.mentionCount > 0) row.mentionCount = member.mentionCount;
+    if (conversation.lastEveryoneSeq !== undefined)
+      row.lastEveryoneSeq = conversation.lastEveryoneSeq.toString();
+    if (member?.muted === true) row.muted = true;
+    if (member !== undefined && member.notifyLevel !== 'all') row.notifyLevel = member.notifyLevel;
     return row;
   }
 
@@ -1246,21 +1973,78 @@ export class ReferenceServer {
     return { conversations, serverTime: iso(Date.now()) };
   }
 
-  private limitParam(params: URLSearchParams, fallback: number): number {
-    const raw = params.get('limit');
+  private intParam(
+    params: URLSearchParams,
+    name: string,
+    min: number,
+    max: number,
+    fallback: number,
+  ): number {
+    const raw = params.get(name);
     if (raw === null) return fallback;
     const value = Number(raw);
-    if (!Number.isInteger(value) || value < 1 || value > 100)
-      throw new RequestError('ERROR_CODE_INVALID_FRAME', 'limit is out of range.');
+    if (!/^\d+$/.test(raw) || !Number.isInteger(value) || value < min || value > max)
+      throw badRequest(`${name} is out of range.`);
     return value;
+  }
+
+  private limitParam(params: URLSearchParams, fallback: number, max = 100): number {
+    return this.intParam(params, 'limit', 1, max, fallback);
   }
 
   private seqParam(params: URLSearchParams, name: string): number | undefined {
     const raw = params.get(name);
     if (raw === null) return undefined;
-    if (!/^\d+$/.test(raw))
-      throw new RequestError('ERROR_CODE_INVALID_FRAME', `${name} must be a non-negative integer.`);
+    if (!/^\d+$/.test(raw)) throw badRequest(`${name} must be a non-negative integer.`);
     return Number(raw);
+  }
+
+  /**
+   * One page of the history table ("`GET …/messages`") over `visible` (ascending, already
+   * filtered to what is listed); also the thread page's rule.
+   */
+  private seqPage(
+    visible: RefMessage[],
+    visibleFrom: number,
+    lastSeq: number,
+    params: URLSearchParams,
+  ): { selected: RefMessage[]; rangeFrom: number; rangeTo: number; hasMore: boolean } {
+    const before = this.seqParam(params, 'beforeSeq');
+    const after = this.seqParam(params, 'afterSeq');
+    if (before !== undefined && after !== undefined)
+      throw badRequest('beforeSeq and afterSeq are exclusive.');
+    const limit = this.limitParam(params, 50);
+    if (after !== undefined) {
+      const candidates = visible.filter((m) => m.seq > after);
+      const selected = candidates.slice(0, limit);
+      const hasMore = candidates.length > limit;
+      return {
+        selected,
+        hasMore,
+        rangeFrom: Math.max(after + 1, visibleFrom),
+        rangeTo: hasMore ? (selected.at(-1)?.seq ?? lastSeq) : lastSeq,
+      };
+    }
+    const upper = before === undefined ? lastSeq : Math.min(before - 1, lastSeq);
+    const candidates = visible.filter((m) => m.seq <= upper);
+    const selected = candidates.slice(Math.max(0, candidates.length - limit));
+    const hasMore = candidates.length > limit;
+    return {
+      selected,
+      hasMore,
+      rangeTo: upper,
+      rangeFrom: hasMore ? (selected[0]?.seq ?? visibleFrom) : visibleFrom,
+    };
+  }
+
+  /** The `myReactions` envelope ("HTTP API (M3)"): only messages with an incomplete entry. */
+  private myReactions(messages: RefMessage[], userId: string): Json {
+    const envelope: Json = {};
+    for (const message of messages) {
+      if (message.reactions.some((g) => g.userIds.length < g.count))
+        envelope[message.id] = this.ownEmojis(message, userId);
+    }
+    return envelope;
   }
 
   private historyPage(
@@ -1269,37 +2053,14 @@ export class ReferenceServer {
     params: URLSearchParams,
   ): Json {
     const { conversation, member } = this.memberConversation(userId, conversationId);
-    const before = this.seqParam(params, 'beforeSeq');
-    const after = this.seqParam(params, 'afterSeq');
-    if (before !== undefined && after !== undefined)
-      throw new RequestError('ERROR_CODE_INVALID_FRAME', 'beforeSeq and afterSeq are exclusive.');
-    const limit = this.limitParam(params, 50);
-    const visibleFrom = member.visibleFromSeq;
-    const visible = conversation.messages.filter((m) => m.seq >= visibleFrom);
-    let selected: RefMessage[];
-    let rangeFrom: number;
-    let rangeTo: number;
-    let hasMore: boolean;
-    if (after !== undefined) {
-      const candidates = visible.filter((m) => m.seq > after);
-      selected = candidates.slice(0, limit);
-      hasMore = candidates.length > limit;
-      rangeFrom = Math.max(after + 1, visibleFrom);
-      rangeTo = hasMore ? (selected.at(-1)?.seq ?? conversation.lastSeq) : conversation.lastSeq;
-    } else {
-      const upper =
-        before === undefined ? conversation.lastSeq : Math.min(before - 1, conversation.lastSeq);
-      const candidates = visible.filter((m) => m.seq <= upper);
-      selected = candidates.slice(Math.max(0, candidates.length - limit));
-      hasMore = candidates.length > limit;
-      rangeTo = upper;
-      rangeFrom = hasMore ? (selected[0]?.seq ?? visibleFrom) : visibleFrom;
-    }
+    const visible = conversation.messages.filter((m) => m.seq >= member.visibleFromSeq);
+    const page = this.seqPage(visible, member.visibleFromSeq, conversation.lastSeq, params);
     return {
-      messages: selected.map((m) => this.httpMessage(m)),
-      rangeFrom: rangeFrom.toString(),
-      rangeTo: rangeTo.toString(),
-      hasMore,
+      messages: page.selected.map((m) => this.httpMessage(m)),
+      rangeFrom: page.rangeFrom.toString(),
+      rangeTo: page.rangeTo.toString(),
+      hasMore: page.hasMore,
+      myReactions: this.myReactions(page.selected, userId),
     };
   }
 
@@ -1310,8 +2071,7 @@ export class ReferenceServer {
   ): Json {
     const { conversation, member } = this.memberConversation(userId, conversationId);
     const sinceRev = this.seqParam(params, 'sinceRev');
-    if (sinceRev === undefined)
-      throw new RequestError('ERROR_CODE_INVALID_FRAME', 'sinceRev is required.');
+    if (sinceRev === undefined) throw badRequest('sinceRev is required.');
     const limit = this.limitParam(params, 100);
     const candidates = conversation.messages
       .filter((m) => m.rev > sinceRev && m.seq >= member.visibleFromSeq)
@@ -1326,44 +2086,135 @@ export class ReferenceServer {
       rangeFromRev: (sinceRev + 1).toString(),
       rangeToRev: rangeToRev.toString(),
       hasMore,
+      myReactions: this.myReactions(selected, userId),
     };
   }
 
-  /** The proto3 JSON of a ChatMessage (default values omitted), as the HTTP API returns it. */
+  /** "Okuma: thread sayfası" (T1). */
+  private threadPage(
+    userId: string,
+    conversationId: string | null,
+    rawRootId: string | undefined,
+    params: URLSearchParams,
+  ): Json {
+    const { conversation, member } = this.memberConversation(userId, conversationId);
+    const rootId = canonicalUuid(rawRootId);
+    const root = conversation.messages.find((m) => m.id === rootId);
+    if (root === undefined || root.parentId !== undefined) throw notFound('Thread not found.');
+    const replies = conversation.messages.filter(
+      (m) => m.parentId === root.id && m.seq >= member.visibleFromSeq,
+    );
+    const rootVisible = root.seq >= member.visibleFromSeq;
+    if (!rootVisible && replies.length === 0) throw notFound('Thread not found.');
+    const page = this.seqPage(replies, member.visibleFromSeq, conversation.lastSeq, params);
+    const json: Json = {
+      replies: page.selected.map((m) => this.httpMessage(m)),
+      rangeFrom: page.rangeFrom.toString(),
+      rangeTo: page.rangeTo.toString(),
+      hasMore: page.hasMore,
+      myReactions: this.myReactions(rootVisible ? [root, ...page.selected] : page.selected, userId),
+    };
+    if (rootVisible) json.root = this.httpMessage(root);
+    return json;
+  }
+
+  /** "Ayrıntı ucu" of a reaction (T3). */
+  private reactionDetail(
+    userId: string,
+    conversationId: string | null,
+    rawMessageId: string | undefined,
+    url: URL,
+  ): Json {
+    const { conversation, member } = this.memberConversation(userId, conversationId);
+    const message = this.visibleMessage(conversation, member, canonicalUuid(rawMessageId) ?? '');
+    const emoji = url.searchParams.get('emoji');
+    if (emoji === null || !reactionEmojiSet().has(emoji))
+      throw badRequest('emoji is missing or not a standard emoji.');
+    const { limit, offset, key } = this.listPage(url, 200, 100);
+    const all = message.reactors.get(emoji) ?? [];
+    const json: Json = { emoji, userIds: all.slice(offset, offset + limit) };
+    if (offset + limit < all.length) json.nextCursor = this.encodeCursor(key, offset + limit);
+    return json;
+  }
+
+  /** "Kayıp denetimi özeti (T12)". */
+  private audit(userId: string, conversationId: string | null, params: URLSearchParams): Json {
+    const { conversation, member } = this.memberConversation(userId, conversationId);
+    const from = this.seqParam(params, 'fromSeq');
+    const to = this.seqParam(params, 'toSeq');
+    if (from === undefined || to === undefined) throw badRequest('fromSeq and toSeq are required.');
+    if (from < 1 || from > to || to - from + 1 > MAX_AUDIT_RANGE)
+      throw badRequest('The range is invalid.');
+    const through = Math.min(to, conversation.lastSeq);
+    const lines = conversation.messages
+      .filter((m) => m.seq >= from && m.seq <= through && m.seq >= member.visibleFromSeq)
+      .map((m) => `${m.seq.toString()}:${m.id}:${m.rev.toString()}\n`);
+    return {
+      fromSeq: from.toString(),
+      toSeq: through.toString(),
+      lastRev: conversation.lastRev.toString(),
+      count: lines.length,
+      digest: createHash('sha256').update(lines.join(''), 'utf8').digest('hex'),
+    };
+  }
+
+  /** `PUT /conversations/{id}/settings`: the caller's own muted / notifyLevel. */
+  private settings(userId: string, conversationId: string | null, body: unknown): Json {
+    const { conversation, member } = this.memberConversation(userId, conversationId);
+    const request = this.requireBodyObject(body);
+    const { muted, notifyLevel } = request;
+    if (muted !== undefined && typeof muted !== 'boolean') throw badRequest('muted is invalid.');
+    if (
+      notifyLevel !== undefined &&
+      notifyLevel !== 'all' &&
+      notifyLevel !== 'mentions' &&
+      notifyLevel !== 'none'
+    )
+      throw badRequest('notifyLevel is invalid.');
+    this.takeManageToken(userId);
+    let changed = false;
+    if (muted !== undefined && muted !== member.muted) {
+      member.muted = muted;
+      changed = true;
+    }
+    if (notifyLevel !== undefined && notifyLevel !== member.notifyLevel) {
+      member.notifyLevel = notifyLevel;
+      changed = true;
+    }
+    if (changed)
+      this.publishHint({ conversationUpdated: { conversationId: conversation.id } }, [userId]);
+    return { conversation: this.syncRow(conversation, userId) };
+  }
+
+  /** The proto3 JSON of a ChatMessage read from the store (default values omitted). */
   private httpMessage(message: RefMessage): unknown {
-    const frame = this.canonical({ messageAppended: { message: this.messageJson(message) } });
+    const frame = this.canonical({ messageAppended: { message: this.messageJson(message, true) } });
     return frame.messageAppended?.message;
   }
 
   private requireBodyObject(body: unknown): Json {
-    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-      throw new RequestError('ERROR_CODE_INVALID_FRAME', 'A JSON object body is required.');
-    }
+    if (typeof body !== 'object' || body === null || Array.isArray(body))
+      throw badRequest('A JSON object body is required.');
     return body as Json;
   }
 
   /** Format only: an array of well-formed ids, duplicates removed. No user lookup. */
   private parseUserIds(value: unknown): string[] {
-    if (!Array.isArray(value))
-      throw new RequestError('ERROR_CODE_INVALID_FRAME', 'A user id list is required.');
+    if (!Array.isArray(value)) throw badRequest('A user id list is required.');
     return [...new Set(value.map((v) => this.requireUuid(v, 'userIds')))];
   }
 
+  /** Unknown or inactive users are NOT_FOUND. */
   private requireKnownUsers(ids: string[]): void {
     for (const id of ids) {
-      if (!this.users.has(id)) throw new RequestError('ERROR_CODE_NOT_FOUND', 'User not found.');
+      if (this.users.get(id)?.active !== true) throw notFound('User not found.');
     }
   }
 
-  private createDm(
-    userId: string,
-    body: unknown,
-    ok: (status: number, json: unknown) => ReferenceHttpResponse,
-  ): ReferenceHttpResponse {
+  private createDm(userId: string, body: unknown, ok: Ok): ReferenceHttpResponse {
     const peer = this.requireUuid(this.requireBodyObject(body).userId, 'userId');
-    if (peer === userId)
-      throw new RequestError('ERROR_CODE_INVALID_FRAME', 'A direct message needs another user.');
-    if (!this.users.has(peer)) throw new RequestError('ERROR_CODE_NOT_FOUND', 'User not found.');
+    if (peer === userId) throw badRequest('A direct message needs another user.');
+    this.requireKnownUsers([peer]);
     const key = this.dmKey(userId, peer);
     const existing = this.dmIndex.get(key);
     if (existing !== undefined) {
@@ -1371,6 +2222,7 @@ export class ReferenceServer {
       if (conversation !== undefined)
         return ok(200, { conversation: this.syncRow(conversation, userId) });
     }
+    this.takeCreateToken(userId);
     const conversation = this.createConversation('dm');
     conversation.dmPeers = [userId, peer];
     this.dmIndex.set(key, conversation.id);
@@ -1381,20 +2233,15 @@ export class ReferenceServer {
     return ok(201, { conversation: this.syncRow(conversation, userId) });
   }
 
-  private createGroup(
-    userId: string,
-    body: unknown,
-    ok: (status: number, json: unknown) => ReferenceHttpResponse,
-  ): ReferenceHttpResponse {
-    // Order: body format → retry of a known requestId → title limit → (rate) → cap by list
+  private createGroup(userId: string, body: unknown, ok: Ok): ReferenceHttpResponse {
+    // Order: body format → retry of a known requestId → title limit → rate → cap by list
     // length → user lookup.
     const request = this.requireBodyObject(body);
     const requestId = this.requireUuid(request.requestId, 'requestId');
     const listed = this.parseUserIds(request.memberUserIds ?? []);
     const title = request.title;
-    if (title !== undefined && (typeof title !== 'string' || title === '')) {
-      throw new RequestError('ERROR_CODE_INVALID_FRAME', 'title must be a non-empty string.');
-    }
+    if (title !== undefined && (typeof title !== 'string' || title === ''))
+      throw badRequest('title must be a non-empty string.');
     const requestKey = `${userId}|${requestId}`;
     const existing = this.groupByRequestId.get(requestKey);
     if (existing !== undefined) {
@@ -1403,10 +2250,10 @@ export class ReferenceServer {
       return ok(200, { conversation: this.syncRow(conversation, userId) });
     }
     if (typeof title === 'string' && codePointLength(title) > MAX_GROUP_TITLE_LENGTH)
-      throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'title is too long.');
+      throw limitExceeded('title is too long.');
+    this.takeCreateToken(userId);
     const members = [userId, ...listed.filter((id) => id !== userId)];
-    if (members.length > this.limits.maxGroupMembers)
-      throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'Too many members.');
+    if (members.length > this.limits.maxGroupMembers) throw limitExceeded('Too many members.');
     this.requireKnownUsers(listed);
     const conversation = this.createConversation('group', title);
     this.groupByRequestId.set(requestKey, conversation.id);
@@ -1419,19 +2266,16 @@ export class ReferenceServer {
 
   private addMembers(userId: string, conversationId: string | null, body: unknown): Json {
     const { conversation } = this.memberConversation(userId, conversationId);
-    if (conversation.type !== 'group')
-      throw new RequestError('ERROR_CODE_INVALID_FRAME', 'Members can only be added to a group.');
+    if (conversation.type !== 'group') throw badRequest('Members can only be added to a group.');
     // Order: membership → type → body format → (rate) → cap by list length → user lookup → total cap.
     const request = this.requireBodyObject(body);
     const ids = this.parseUserIds(request.userIds);
-    if (ids.length > this.limits.maxGroupMembers)
-      throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'Too many members.');
+    if (ids.length > this.limits.maxGroupMembers) throw limitExceeded('Too many members.');
     this.requireKnownUsers(ids);
     const includeHistory = request.includeHistory === true;
     const added = ids.filter((id) => !conversation.members.has(id));
-    if (conversation.members.size + added.length > this.limits.maxGroupMembers) {
-      throw new RequestError('ERROR_CODE_LIMIT_EXCEEDED', 'Too many members.');
-    }
+    if (conversation.members.size + added.length > this.limits.maxGroupMembers)
+      throw limitExceeded('Too many members.');
     if (added.length > 0) {
       for (const id of added)
         this.addMember(
@@ -1454,19 +2298,26 @@ export class ReferenceServer {
   ): Json {
     const { conversation, member } = this.memberConversation(userId, conversationId);
     if (conversation.type !== 'group')
-      throw new RequestError(
-        'ERROR_CODE_INVALID_FRAME',
-        'Members can only be removed from a group.',
-      );
+      throw badRequest('Members can only be removed from a group.');
     // A malformed target is treated like a well-formed id of no user: "target not a member".
     const target = canonicalUuid(rawTarget) ?? '';
     if (target !== userId && member.role !== 'owner')
-      throw new RequestError('ERROR_CODE_FORBIDDEN', 'Only the owner removes others.');
+      throw forbidden('Only the owner removes others.');
+    this.dropMember(conversation, target);
+    return { membersRev: conversation.membersRev.toString() };
+  }
+
+  /**
+   * Remove one member (no-op when not a member): ownership passes to the oldest member when the
+   * last owner leaves ("Sahiplik devri"), membersRev rises, MembershipChanged goes out.
+   */
+  private dropMember(conversation: RefConversation, target: string): void {
     const removed = conversation.members.get(target);
-    if (removed === undefined) return { membersRev: conversation.membersRev.toString() };
+    if (removed === undefined) return;
     conversation.members.delete(target);
-    if (removed.role === 'owner') {
-      const heir = [...conversation.members.values()].sort(
+    const remaining = [...conversation.members.values()];
+    if (removed.role === 'owner' && !remaining.some((m) => m.role === 'owner')) {
+      const heir = remaining.sort(
         (a, b) => a.joinOrder - b.joinOrder || canonicalCompare(a.userId, b.userId),
       )[0];
       if (heir !== undefined) heir.role = 'owner';
@@ -1474,6 +2325,645 @@ export class ReferenceServer {
     conversation.membersRev += 1;
     for (const connection of this.connectionsOf(target)) connection.focus.delete(conversation.id);
     this.publishMembership(conversation, [], [target]);
-    return { membersRev: conversation.membersRev.toString() };
   }
+
+  /** Add channel members with full history (K7); returns the ones that were added. */
+  private addChannelMemberRows(conversation: RefConversation, ids: string[], role: Role): string[] {
+    const added = ids.filter((id) => !conversation.members.has(id));
+    if (added.length === 0) return added;
+    for (const id of added) this.addMember(conversation, id, role, 1, conversation.lastSeq);
+    conversation.membersRev += 1;
+    this.publishMembership(conversation, added, []);
+    return added;
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Paging of the new list endpoints ("HTTP API (M3)", Sayfalama)
+  // ---------------------------------------------------------------------------------------
+
+  /** The cursor binds the endpoint and the query (all parameters but `cursor` and `limit`). */
+  private cursorKey(url: URL): string {
+    const query = [...url.searchParams.entries()]
+      .filter(([name]) => name !== 'cursor' && name !== 'limit')
+      .sort(([a], [b]) => canonicalCompare(a, b))
+      .map(([name, value]) => `${name}=${value}`)
+      .join('&');
+    return `${url.pathname}?${query}`;
+  }
+
+  private encodeCursor(key: string, offset: number): string {
+    return Buffer.from(JSON.stringify({ k: key, o: offset }), 'utf8').toString('base64url');
+  }
+
+  /** The offset a cursor stands for; a cursor of another query or a malformed one is 400. */
+  private decodeCursor(raw: string, key: string): number {
+    if (!BASE64URL.test(raw)) throw badRequest('cursor is invalid.');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    } catch {
+      throw badRequest('cursor is invalid.');
+    }
+    if (typeof parsed !== 'object' || parsed === null) throw badRequest('cursor is invalid.');
+    const { k, o } = parsed as { k?: unknown; o?: unknown };
+    if (k !== key || typeof o !== 'number' || !Number.isInteger(o) || o < 0)
+      throw badRequest('cursor is invalid.');
+    return o;
+  }
+
+  private listPage(
+    url: URL,
+    max: number,
+    fallback: number,
+  ): { limit: number; offset: number; key: string } {
+    const limit = this.limitParam(url.searchParams, fallback, max);
+    const key = this.cursorKey(url);
+    const cursor = url.searchParams.get('cursor');
+    return { limit, key, offset: cursor === null ? 0 : this.decodeCursor(cursor, key) };
+  }
+
+  private paged<T>(
+    items: T[],
+    url: URL,
+    max: number,
+    fallback: number,
+  ): { page: T[]; next?: string } {
+    const { limit, offset, key } = this.listPage(url, max, fallback);
+    const page = items.slice(offset, offset + limit);
+    return offset + limit < items.length
+      ? { page, next: this.encodeCursor(key, offset + limit) }
+      : { page };
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Teams and channels ("Takımlar ve kanallar (T5, T6, K4)")
+  // ---------------------------------------------------------------------------------------
+
+  private userTeams(userId: string): RefTeam[] {
+    return [...this.teams.values()].filter((t) => t.members.has(userId));
+  }
+
+  private teamJson(team: RefTeam, userId: string): Json {
+    const json: Json = { id: team.id, name: team.name };
+    if (team.description !== undefined) json.description = team.description;
+    json.role = team.members.get(userId)?.role ?? 'member';
+    json.generalChannelId = team.generalId;
+    return json;
+  }
+
+  /** A team the caller is a member of; otherwise 404 (team endpoints). */
+  private memberTeam(
+    userId: string,
+    rawTeamId: string | undefined,
+  ): { team: RefTeam; role: TeamRole } {
+    const team = this.teams.get(canonicalUuid(rawTeamId) ?? '');
+    const member = team?.members.get(userId);
+    if (team === undefined || member === undefined) throw notFound('Team not found.');
+    return { team, role: member.role };
+  }
+
+  private requireText(value: unknown, field: string, allowEmpty: boolean): string | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || (!allowEmpty && value === ''))
+      throw badRequest(`${field} is invalid.`);
+    return value;
+  }
+
+  private teamChannels(team: RefTeam): RefConversation[] {
+    return [...this.conversations.values()].filter((c) => c.teamId === team.id);
+  }
+
+  private createTeam(userId: string, body: unknown, ok: Ok): ReferenceHttpResponse {
+    const request = this.requireBodyObject(body);
+    const requestId = this.requireUuid(request.requestId, 'requestId');
+    const name = this.requireText(request.name, 'name', false);
+    if (name === undefined) throw badRequest('name is required.');
+    const description = this.requireText(request.description, 'description', true);
+    const requestKey = `${userId}|${requestId}`;
+    const existing = this.teams.get(this.teamByRequestId.get(requestKey) ?? '');
+    if (existing !== undefined) {
+      const { team } = this.memberTeam(userId, existing.id);
+      const general = this.conversations.get(team.generalId);
+      const json: Json = { team: this.teamJson(team, userId) };
+      if (general !== undefined) json.general = this.syncRow(general, userId);
+      return ok(200, json);
+    }
+    if (
+      codePointLength(name) > MAX_TEAM_NAME_LENGTH ||
+      (description !== undefined && codePointLength(description) > MAX_TEXT_LENGTH)
+    )
+      throw limitExceeded('name or description is too long.');
+    this.takeCreateToken(userId);
+    const team: RefTeam = { id: testUuidV7(), name, members: new Map(), generalId: '' };
+    if (description !== undefined && description !== '') team.description = description;
+    this.joinCounter += 1;
+    team.members.set(userId, { role: 'owner', joinOrder: this.joinCounter });
+    this.teams.set(team.id, team);
+    this.teamByRequestId.set(requestKey, team.id);
+    const general = this.createConversation('channel');
+    general.teamId = team.id;
+    general.general = true;
+    general.visibility = 'public';
+    team.generalId = general.id;
+    this.addMember(general, userId, 'owner', 1);
+    general.membersRev = 1;
+    this.publishMembership(general, [userId], []);
+    this.publishHint({ teamUpdated: { teamId: team.id } }, [userId]);
+    return ok(201, { team: this.teamJson(team, userId), general: this.syncRow(general, userId) });
+  }
+
+  private patchTeam(userId: string, rawTeamId: string | undefined, body: unknown): Json {
+    const { team, role } = this.memberTeam(userId, rawTeamId);
+    const request = this.requireBodyObject(body);
+    const name = this.requireText(request.name, 'name', false);
+    const description = this.requireText(request.description, 'description', true);
+    if (role !== 'owner') throw forbidden('Only a team owner changes the team.');
+    if (
+      (name !== undefined && codePointLength(name) > MAX_TEAM_NAME_LENGTH) ||
+      (description !== undefined && codePointLength(description) > MAX_TEXT_LENGTH)
+    )
+      throw limitExceeded('name or description is too long.');
+    this.takeManageToken(userId);
+    let changed = false;
+    if (name !== undefined && name !== team.name) {
+      team.name = name;
+      changed = true;
+    }
+    if (description !== undefined && description !== (team.description ?? '')) {
+      if (description === '') delete team.description;
+      else team.description = description;
+      changed = true;
+    }
+    if (changed) this.publishHint({ teamUpdated: { teamId: team.id } }, team.members.keys());
+    return { team: this.teamJson(team, userId) };
+  }
+
+  private teamMembers(userId: string, rawTeamId: string | undefined, url: URL): Json {
+    const { team } = this.memberTeam(userId, rawTeamId);
+    const all = [...team.members.entries()]
+      .sort(([, a], [, b]) => a.joinOrder - b.joinOrder)
+      .map(([id, m]) => ({ userId: id, role: m.role }));
+    const { page, next } = this.paged(all, url, 1000, 500);
+    const json: Json = { members: page };
+    if (next !== undefined) json.nextCursor = next;
+    return json;
+  }
+
+  private addTeamMembers(userId: string, rawTeamId: string | undefined, body: unknown): Json {
+    const { team, role } = this.memberTeam(userId, rawTeamId);
+    const ids = this.parseUserIds(this.requireBodyObject(body).userIds);
+    if (role !== 'owner') throw forbidden('Only a team owner adds members.');
+    if (ids.length > MAX_MEMBERS_PER_ADD) throw limitExceeded('Too many ids.');
+    this.takeManageToken(userId);
+    this.requireKnownUsers(ids);
+    const added = ids.filter((id) => !team.members.has(id));
+    for (const id of added) {
+      this.joinCounter += 1;
+      team.members.set(id, { role: 'member', joinOrder: this.joinCounter });
+    }
+    const general = this.conversations.get(team.generalId);
+    if (general !== undefined) this.addChannelMemberRows(general, added, 'member');
+    if (added.length > 0) this.publishHint({ teamUpdated: { teamId: team.id } }, added);
+    return { added };
+  }
+
+  private removeTeamMember(
+    userId: string,
+    rawTeamId: string | undefined,
+    rawTarget: string | undefined,
+  ): Json {
+    const { team, role } = this.memberTeam(userId, rawTeamId);
+    const target = canonicalUuid(rawTarget) ?? '';
+    if (target !== userId && role !== 'owner') throw forbidden('Only a team owner removes others.');
+    this.takeManageToken(userId);
+    const removed = team.members.get(target);
+    if (removed === undefined) return {};
+    team.members.delete(target);
+    // Every channel membership, in lock order (conversation id).
+    const channels = this.teamChannels(team)
+      .filter((c) => c.members.has(target))
+      .sort((a, b) => canonicalCompare(a.id, b.id));
+    for (const channel of channels) this.dropMember(channel, target);
+    const hinted = [target];
+    const remaining = [...team.members.entries()];
+    if (removed.role === 'owner' && !remaining.some(([, m]) => m.role === 'owner')) {
+      const heir = remaining.sort(
+        ([ia, a], [ib, b]) => a.joinOrder - b.joinOrder || canonicalCompare(ia, ib),
+      )[0];
+      if (heir !== undefined) {
+        heir[1].role = 'owner';
+        hinted.push(heir[0]);
+      }
+    }
+    this.publishHint({ teamUpdated: { teamId: team.id } }, hinted);
+    return {};
+  }
+
+  private setTeamRole(
+    userId: string,
+    rawTeamId: string | undefined,
+    rawTarget: string | undefined,
+    body: unknown,
+  ): Json {
+    const { team, role } = this.memberTeam(userId, rawTeamId);
+    const next = this.requireBodyObject(body).role;
+    if (next !== 'owner' && next !== 'member') throw badRequest('role is invalid.');
+    if (role !== 'owner') throw forbidden('Only a team owner gives roles.');
+    const targetId = canonicalUuid(rawTarget) ?? '';
+    const target = team.members.get(targetId);
+    if (target === undefined) throw notFound('User not found.');
+    const owners = [...team.members.values()].filter((m) => m.role === 'owner').length;
+    if (target.role === 'owner' && next === 'member' && owners === 1)
+      throw forbidden('The last owner cannot be demoted.');
+    this.takeManageToken(userId);
+    if (target.role !== next) {
+      target.role = next;
+      this.publishHint({ teamUpdated: { teamId: team.id } }, [targetId]);
+    }
+    return {};
+  }
+
+  /** The channel object ("HTTP API (M3)"). */
+  private channelJson(channel: RefConversation, userId: string): Json {
+    const json: Json = { id: channel.id, teamId: channel.teamId };
+    if (channel.title !== undefined && !channel.general) json.title = channel.title;
+    if (channel.topic !== undefined) json.topic = channel.topic;
+    json.visibility = channel.visibility ?? 'public';
+    if (channel.general) json.general = true;
+    if (channel.archived) json.archived = true;
+    const owner = [...channel.members.values()]
+      .filter((m) => m.role === 'owner')
+      .sort((a, b) => a.joinOrder - b.joinOrder)[0];
+    if (owner !== undefined) json.ownerId = owner.userId;
+    json.memberCount = channel.members.size;
+    json.isMember = channel.members.has(userId);
+    return json;
+  }
+
+  private channelList(userId: string, rawTeamId: string | undefined, url: URL): Json {
+    const { team, role } = this.memberTeam(userId, rawTeamId);
+    const listed = this.teamChannels(team)
+      .filter((c) => c.visibility !== 'private' || role === 'owner' || c.members.has(userId))
+      .sort((a, b) => {
+        if (a.general !== b.general) return a.general ? -1 : 1;
+        return (
+          canonicalCompare(foldText(a.title ?? ''), foldText(b.title ?? '')) ||
+          canonicalCompare(a.id, b.id)
+        );
+      });
+    const { page, next } = this.paged(listed, url, 200, 100);
+    const json: Json = { channels: page.map((c) => this.channelJson(c, userId)) };
+    if (next !== undefined) json.nextCursor = next;
+    return json;
+  }
+
+  private createChannel(
+    userId: string,
+    rawTeamId: string | undefined,
+    body: unknown,
+    ok: Ok,
+  ): ReferenceHttpResponse {
+    const { team } = this.memberTeam(userId, rawTeamId);
+    const request = this.requireBodyObject(body);
+    const requestId = this.requireUuid(request.requestId, 'requestId');
+    const title = this.requireText(request.title, 'title', false);
+    if (title === undefined) throw badRequest('title is required.');
+    const visibility = request.visibility;
+    if (visibility !== 'public' && visibility !== 'private')
+      throw badRequest('visibility is invalid.');
+    const topic = this.requireText(request.topic, 'topic', true);
+    const requestKey = `${userId}|${requestId}`;
+    const existing = this.channelByRequestId.get(requestKey);
+    if (existing !== undefined) {
+      const { conversation } = this.memberConversation(userId, existing);
+      return ok(200, { conversation: this.syncRow(conversation, userId) });
+    }
+    if (
+      codePointLength(title) > MAX_GROUP_TITLE_LENGTH ||
+      (topic !== undefined && codePointLength(topic) > MAX_TEXT_LENGTH)
+    )
+      throw limitExceeded('title or topic is too long.');
+    this.takeCreateToken(userId);
+    if (this.teamChannels(team).length >= MAX_CHANNELS_PER_TEAM)
+      throw limitExceeded('The team has too many channels.');
+    const channel = this.createConversation('channel', title);
+    channel.teamId = team.id;
+    channel.visibility = visibility;
+    if (topic !== undefined && topic !== '') channel.topic = topic;
+    this.channelByRequestId.set(requestKey, channel.id);
+    this.addMember(channel, userId, 'owner', 1);
+    channel.membersRev = 1;
+    this.publishMembership(channel, [userId], []);
+    return ok(201, { conversation: this.syncRow(channel, userId) });
+  }
+
+  /** A team channel (an M2 channel without a team, a DM or a group is "no channel"). */
+  private teamChannel(
+    rawId: string | undefined,
+  ): { channel: RefConversation; team: RefTeam } | null {
+    const channel = this.conversations.get(canonicalUuid(rawId) ?? '');
+    const team = channel?.teamId === undefined ? undefined : this.teams.get(channel.teamId);
+    if (channel?.type !== 'channel' || team === undefined) return null;
+    return { channel, team };
+  }
+
+  /**
+   * Channel endpoints other than join and leave: the channel exists and the caller is a member
+   * or the team owner; otherwise 404.
+   */
+  private channelForWrite(
+    userId: string,
+    rawId: string | undefined,
+  ): { channel: RefConversation; team: RefTeam; isMember: boolean } {
+    const found = this.teamChannel(rawId);
+    if (found === null) throw notFound();
+    const isMember = found.channel.members.has(userId);
+    const teamOwner = found.team.members.get(userId)?.role === 'owner';
+    if (!isMember && !teamOwner) throw notFound();
+    return { ...found, isMember };
+  }
+
+  private patchChannel(userId: string, rawId: string | undefined, body: unknown): Json {
+    const { channel } = this.channelForWrite(userId, rawId);
+    const request = this.requireBodyObject(body);
+    if (request.visibility !== undefined) throw badRequest('visibility cannot change.');
+    const title = this.requireText(request.title, 'title', false);
+    const topic = this.requireText(request.topic, 'topic', true);
+    const archived = request.archived;
+    if (archived !== undefined && typeof archived !== 'boolean')
+      throw badRequest('archived is invalid.');
+    const role = this.effectiveRole(channel, userId);
+    if (role !== 'owner' && role !== 'admin') throw forbidden('The role is not enough.');
+    if (channel.general && (title !== undefined || archived !== undefined))
+      throw forbidden('The General channel cannot be renamed or archived.');
+    if (
+      (title !== undefined && codePointLength(title) > MAX_GROUP_TITLE_LENGTH) ||
+      (topic !== undefined && codePointLength(topic) > MAX_TEXT_LENGTH)
+    )
+      throw limitExceeded('title or topic is too long.');
+    this.takeManageToken(userId);
+    let changed = false;
+    if (title !== undefined && title !== channel.title) {
+      channel.title = title;
+      changed = true;
+    }
+    if (topic !== undefined && topic !== (channel.topic ?? '')) {
+      if (topic === '') delete channel.topic;
+      else channel.topic = topic;
+      changed = true;
+    }
+    if (archived !== undefined && archived !== channel.archived) {
+      channel.archived = archived;
+      changed = true;
+    }
+    if (changed)
+      this.publishHint(
+        { conversationUpdated: { conversationId: channel.id } },
+        channel.members.keys(),
+      );
+    return { channel: this.channelJson(channel, userId) };
+  }
+
+  private joinChannel(userId: string, rawId: string | undefined): Json {
+    const found = this.teamChannel(rawId);
+    const teamRole = found?.team.members.get(userId)?.role;
+    const isMember = found?.channel.members.has(userId) === true;
+    if (found === null || teamRole === undefined) throw notFound();
+    const { channel } = found;
+    // Already a member (public or private): 200, no event, no management budget spent.
+    if (isMember) return { conversation: this.syncRow(channel, userId) };
+    if (channel.visibility === 'private') {
+      if (teamRole === 'owner')
+        throw forbidden('A team owner cannot add itself to a private channel.');
+      throw notFound();
+    }
+    this.takeManageToken(userId);
+    this.addChannelMemberRows(channel, [userId], 'member');
+    return { conversation: this.syncRow(channel, userId) };
+  }
+
+  private leaveChannel(userId: string, rawId: string | undefined): Json {
+    const found = this.teamChannel(rawId);
+    if (found?.channel.members.has(userId) !== true) throw notFound();
+    if (found.channel.general) throw forbidden('The General channel cannot be left.');
+    this.takeManageToken(userId);
+    this.dropMember(found.channel, userId);
+    return {};
+  }
+
+  private addChannelMembers(userId: string, rawId: string | undefined, body: unknown): Json {
+    const { channel, team, isMember } = this.channelForWrite(userId, rawId);
+    const ids = this.parseUserIds(this.requireBodyObject(body).userIds);
+    if (!isMember) throw forbidden('Only a channel member writes the channel membership.');
+    const role = this.effectiveRole(channel, userId);
+    if (role !== 'owner' && role !== 'admin') throw forbidden('The role is not enough.');
+    if (ids.length > MAX_MEMBERS_PER_ADD) throw limitExceeded('Too many ids.');
+    this.takeManageToken(userId);
+    this.requireKnownUsers(ids);
+    for (const id of ids) if (!team.members.has(id)) throw notFound('User not found.');
+    const added = this.addChannelMemberRows(channel, ids, 'member');
+    return { membersRev: channel.membersRev.toString(), added };
+  }
+
+  private removeChannelMember(
+    userId: string,
+    rawId: string | undefined,
+    rawTarget: string | undefined,
+  ): Json {
+    const { channel, isMember } = this.channelForWrite(userId, rawId);
+    if (!isMember) throw forbidden('Only a channel member writes the channel membership.');
+    const target = canonicalUuid(rawTarget) ?? '';
+    if (target === userId) {
+      this.leaveChannel(userId, channel.id);
+      return { membersRev: channel.membersRev.toString() };
+    }
+    if (channel.general) throw forbidden('Nobody is removed from the General channel.');
+    const role = this.effectiveRole(channel, userId);
+    if (role !== 'owner' && role !== 'admin') throw forbidden('The role is not enough.');
+    // The channel's stored owner goes by leaving, by leaving the team or through the admin panel.
+    if (channel.members.get(target)?.role === 'owner')
+      throw forbidden("The channel's owner cannot be removed.");
+    this.takeManageToken(userId);
+    this.dropMember(channel, target);
+    return { membersRev: channel.membersRev.toString() };
+  }
+
+  private setChannelRole(
+    userId: string,
+    rawId: string | undefined,
+    rawTarget: string | undefined,
+    body: unknown,
+  ): Json {
+    const { channel, isMember } = this.channelForWrite(userId, rawId);
+    const next = this.requireBodyObject(body).role;
+    if (next !== 'admin' && next !== 'member') throw badRequest('role is invalid.');
+    if (!isMember) throw forbidden('Only a channel member writes the channel membership.');
+    if (this.effectiveRole(channel, userId) !== 'owner')
+      throw forbidden('Only the channel owner gives roles.');
+    const targetId = canonicalUuid(rawTarget) ?? '';
+    const target = channel.members.get(targetId);
+    if (target === undefined) throw notFound('User not found.');
+    if (target.role === 'owner' || targetId === userId)
+      throw forbidden("The owner's or one's own role does not change.");
+    this.takeManageToken(userId);
+    if (target.role !== next) {
+      target.role = next;
+      channel.membersRev += 1;
+      this.publishMembership(channel, [], []);
+    }
+    return { membersRev: channel.membersRev.toString() };
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // User directory ("Kullanıcı dizini (T7, K11 b)")
+  // ---------------------------------------------------------------------------------------
+
+  private userJson(user: RefUser): Json {
+    const json: Json = { id: user.id, displayName: user.displayName };
+    if (user.upn !== undefined) json.upn = user.upn;
+    json.active = user.active;
+    return json;
+  }
+
+  private resolveUsers(body: unknown): Json {
+    const ids = this.parseUserIds(this.requireBodyObject(body).userIds);
+    if (ids.length === 0 || ids.length > MAX_RESOLVE_IDS)
+      throw badRequest('userIds must hold 1 to 200 ids.');
+    const users: Json[] = [];
+    for (const id of ids) {
+      const user = this.users.get(id);
+      if (user !== undefined) users.push(this.userJson(user));
+    }
+    return { users };
+  }
+
+  private searchUsers(params: URLSearchParams): Json {
+    const q = (params.get('q') ?? '').trim();
+    const length = codePointLength(q);
+    if (length < 1 || length > 100) throw badRequest('q must be 1 to 100 code points.');
+    const limit = this.limitParam(params, 20, 50);
+    const folded = foldText(q);
+    const users = [...this.users.values()]
+      .filter(
+        (u) =>
+          u.active &&
+          (foldText(u.displayName).startsWith(folded) ||
+            (u.upn !== undefined && foldText(u.upn).startsWith(folded))),
+      )
+      .sort(
+        (a, b) =>
+          canonicalCompare(foldText(a.displayName), foldText(b.displayName)) ||
+          canonicalCompare(a.id, b.id),
+      )
+      .slice(0, limit);
+    return { users: users.map((u) => this.userJson(u)) };
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Search ("Arama (M3, T10)"): a synchronous in-memory index, the wire rules literally
+  // ---------------------------------------------------------------------------------------
+
+  private search(userId: string, params: URLSearchParams): Json {
+    // Format.
+    const from = params.getAll('from').map((id) => this.requireUuid(id, 'from'));
+    const inRaw = params.get('in');
+    const inId = inRaw === null ? undefined : this.requireUuid(inRaw, 'in');
+    const time = (name: string): number | undefined => {
+      const raw = params.get(name);
+      if (raw === null) return undefined;
+      if (!RFC3339.test(raw) || Number.isNaN(Date.parse(raw)))
+        throw badRequest(`${name} is not an RFC 3339 instant.`);
+      return Date.parse(raw);
+    };
+    const after = time('after');
+    const before = time('before');
+    const limit = this.limitParam(params, 20, 50);
+    const cursor = params.get('cursor');
+    if (cursor !== null && (!BASE64URL.test(cursor) || cursor.length > MAX_SEARCH_CURSOR_LENGTH))
+      throw badRequest('cursor is invalid.');
+    const q = (params.get('q') ?? '').trim();
+    const { groups, terms } = parseSearchQuery(q);
+    if (
+      terms === 0 &&
+      from.length === 0 &&
+      inId === undefined &&
+      after === undefined &&
+      before === undefined
+    )
+      throw badRequest('A query or a filter is required.');
+    // Length, terms, from count.
+    if (
+      q.length > MAX_SEARCH_QUERY_LENGTH ||
+      terms > MAX_SEARCH_TERMS ||
+      from.length > MAX_SEARCH_FROM
+    )
+      throw limitExceeded('The query is too long.');
+    // `in` membership.
+    if (inId !== undefined) this.memberConversation(userId, inId);
+    // The search node: the cursor.
+    const key = `search?${JSON.stringify({ q, from: [...from].sort(), in: inId, after, before })}`;
+    const offset = cursor === null ? 0 : this.decodeCursor(cursor, key);
+    const termTokens = groups
+      .map((group) => group.flatMap((word) => searchTokens(word).map((t) => t.text)))
+      .filter((tokens) => tokens.length > 0);
+    const fromSet = new Set(from);
+    const hits: { message: RefMessage; spans: SearchToken[] }[] = [];
+    for (const conversation of this.conversations.values()) {
+      const member = conversation.members.get(userId);
+      if (member === undefined || (inId !== undefined && conversation.id !== inId)) continue;
+      for (const message of conversation.messages) {
+        if (message.seq < member.visibleFromSeq || message.deletedAt !== undefined) continue;
+        if (fromSet.size > 0 && !fromSet.has(message.senderId)) continue;
+        if (after !== undefined && message.createdAt < after) continue;
+        if (before !== undefined && message.createdAt >= before) continue;
+        const tokens = searchTokens(message.body);
+        const spans: SearchToken[] = [];
+        const matched = termTokens.every((group) => {
+          for (let i = 0; i + group.length <= tokens.length; i += 1) {
+            const window = tokens.slice(i, i + group.length);
+            if (window.every((t, j) => t.text === group[j])) {
+              spans.push(...window);
+              return true;
+            }
+          }
+          return false;
+        });
+        if (matched) hits.push({ message, spans });
+      }
+    }
+    hits.sort(
+      (a, b) =>
+        b.message.createdAt - a.message.createdAt ||
+        canonicalCompare(a.message.conversationId, b.message.conversationId) ||
+        b.message.seq - a.message.seq,
+    );
+    const page = hits.slice(offset, offset + limit);
+    const results = page.map(({ message, spans }) => {
+      const snippet = message.body.slice(0, MAX_SNIPPET_LENGTH);
+      const highlights = [...new Map(spans.map((s) => [s.start, s])).values()]
+        .filter((s) => s.end <= snippet.length)
+        .sort((a, b) => a.start - b.start)
+        .map((s) => ({ start: s.start, end: s.end }));
+      const result: Json = {
+        messageId: message.id,
+        conversationId: message.conversationId,
+        seq: message.seq.toString(),
+        senderId: message.senderId,
+        createdAt: iso(message.createdAt),
+      };
+      if (message.parentId !== undefined) result.parentId = message.parentId;
+      result.snippet = snippet;
+      result.highlights = highlights;
+      return result;
+    });
+    const json: Json = { results };
+    if (offset + limit < hits.length) json.nextCursor = this.encodeCursor(key, offset + limit);
+    return json;
+  }
+}
+
+interface AppendOptions {
+  parentId?: string;
+  mentions?: { userIds: string[]; everyone: boolean };
+  createdAt?: number;
 }

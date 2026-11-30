@@ -1,0 +1,48 @@
+{
+  "format": 2,
+  "featureLevel": 3,
+  "description": "DRAFT (M3, T8). An M3 node announces M3 in Welcome: featureLevel 3 and every M3 limit filled with its default (maxMentionsPerMessage 20, maxReactionsPerMessage 20, editWindowSeconds 0 = no limit and therefore absent in JSON, everyoneMaxMembers 100, reactionsPerSecond 5, reactionBurst 20); the M2 limits stay.",
+  "clientActor": "alice",
+  "seed": {
+    "users": ["alice"]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000101",
+        "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000,
+          "featureLevel": 3,
+          "limits": {
+            "maxBodyLength": 4000,
+            "maxMetadataBytes": 4096,
+            "maxFocus": 5,
+            "maxPresenceSubscriptions": 200,
+            "maxResumeConversations": 50,
+            "maxMentionsPerMessage": 20,
+            "maxReactionsPerMessage": 20,
+            "editWindowSeconds": "{{absent}}",
+            "everyoneMaxMembers": 100,
+            "reactionsPerSecond": 5,
+            "reactionBurst": 20
+          }
+        }
+      }
+    },
+    { "actor": "alice", "dir": "barrier" }
+  ]
+}

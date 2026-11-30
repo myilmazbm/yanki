@@ -5,16 +5,20 @@ using System.Text.RegularExpressions;
 namespace Yanki.ContractTests.Flows.Runner;
 
 /// <summary>
-/// Placeholders and structural matching of format v2 (docs/protocol.md "Yer tutucular"): producers are
-/// replaced before a step runs; <c>"…"</c>, <c>{{bind:x}}</c>, <c>{{absent}}</c> and a leading
-/// <c>{{unordered}}</c> are matchers. Objects match as subsets, arrays by length and order, and an
-/// <c>int64</c> written as a string matches the same number written as a number.
+/// Placeholders and structural matching of format v2 (docs/protocol.md "Yer tutucular", "M3 ekleri"): producers
+/// are replaced before a step runs, in values and in object keys; <c>"…"</c>, <c>{{bind:x}}</c>, <c>{{absent}}</c>,
+/// a leading <c>{{unordered}}</c> and the key <c>"{{exact}}": true</c> are matchers. Objects match as subsets
+/// (exactly with <c>{{exact}}</c>), arrays by length and order, and an <c>int64</c> written as a string matches
+/// the same number written as a number.
 /// </summary>
 internal static partial class FlowMatcher
 {
     public const string Present = "…";
     public const string Absent = "{{absent}}";
     public const string Unordered = "{{unordered}}";
+
+    /// <summary>The key of an expected object that allows no other keys ("M3 ekleri"); not compared itself.</summary>
+    public const string Exact = FlowFixtureParser.ExactKey;
 
     [GeneratedRegex(@"\{\{([^{}]*)\}\}", RegexOptions.CultureInvariant)]
     private static partial Regex Token();
@@ -34,13 +38,17 @@ internal static partial class FlowMatcher
             {
                 "user" => world.Users[parts[1]].ToString("D"),
                 "conv" => world.Conversations[parts[1]].ToString("D"),
-                "msg" => world.Messages[(parts[1], long.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture))].ToString("D"),
+                "msg" => world.Messages[(parts[1], Seq(parts[2]))].ToString("D"),
                 "token" => world.Tokens[parts[1]],
+                "team" => world.Teams[parts[1]].ToString("D"),
+                "audit" => FlowAudit.Produce(world, parts[1], parts[2], Seq(parts[3]), Seq(parts[4])),
                 // A ref bound later in the same unordered step is compared when it is matched.
                 "ref" => bindings.TryGetValue(string.Join(':', parts.Skip(1)), out string? bound) ? bound : match.Value,
                 _ => match.Value,
             };
         });
+
+    private static long Seq(string text) => long.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>Whether <paramref name="actual"/> matches; on success the new bindings are added to <paramref name="bindings"/>.</summary>
     public static bool TryMatch(JsonElement expected, JsonElement actual, Dictionary<string, string> bindings, out string failure)
@@ -175,8 +183,27 @@ internal static partial class FlowMatcher
                     return false;
                 }
 
+                if (expected.TryGetProperty(Exact, out _))
+                {
+                    // "{{exact}}": the actual object carries no key the expectation does not write. A key whose
+                    // value is null counts as absent, as it does for "{{absent}}".
+                    foreach (JsonProperty extra in actual.EnumerateObject())
+                    {
+                        if (extra.Value.ValueKind != JsonValueKind.Null && !expected.TryGetProperty(extra.Name, out _))
+                        {
+                            failure = $"{path}: unexpected key \"{extra.Name}\" ({Exact})";
+                            return false;
+                        }
+                    }
+                }
+
                 foreach (JsonProperty property in expected.EnumerateObject())
                 {
+                    if (property.Name == Exact)
+                    {
+                        continue;
+                    }
+
                     JsonElement value = actual.TryGetProperty(property.Name, out JsonElement found) ? found : default;
                     if (!Match(property.Value, value, bindings, $"{path}.{property.Name}", out failure))
                     {

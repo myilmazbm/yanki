@@ -1,6 +1,7 @@
 {
   "format": 2,
   "description": "History pages (latest, beforeSeq, afterSeq) always return messages in ascending seq with an authoritative [rangeFrom, rangeTo] and hasMore as docs/protocol.md tabulates; the change feed returns current states in rev order with [rangeFromRev, rangeToRev]; an empty range has rangeFrom > rangeTo; bad cursors and limits are 400.",
+  "clientActor": "bob",
   "seed": {
     "users": [
       "alice",

@@ -1,6 +1,7 @@
 {
   "format": 2,
   "description": "A conversation the caller is not a member of answers exactly like one that does not exist, on every WS request (NOT_FOUND with the same message), every HTTP endpoint (the same 404 body, also for a malformed id) and in Hello.since/sinceRev (silently skipped, no cursor); /sync does not list it (T4).",
+  "clientActor": "carol",
   "seed": {
     "users": [
       "alice",

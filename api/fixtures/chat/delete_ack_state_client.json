@@ -1,0 +1,144 @@
+{
+  "format": 2,
+  "featureLevel": 3,
+  "description": "DRAFT (M3, K5, the delete Ack rule as corrected after the reading). A moderator's delete Ack builds a deleted state with deletedByModerator true when the stored rev is lower; the MessageChanged of the same rev then applies over it. When the sender deleted concurrently, the moderator's DeleteMessage is acked on the 'already deleted' path with the sender's rev: if the real MessageChanged came first, the Ack's guessed state is not applied (equal rev); if it comes after the Ack, it applies over the guess. Either way the stored deletedByModerator is the server's. Client-only: the s2c frames fix both orders.",
+  "serverReplay": false,
+  "clientActor": "alice",
+  "seed": {
+    "users": ["alice", "carol"],
+    "conversations": [
+      {
+        "name": "ch",
+        "type": "channel",
+        "title": "Kanal",
+        "owner": "carol",
+        "members": [{ "user": "alice", "role": "admin" }, { "user": "carol", "role": "owner" }],
+        "messages": [{ "sender": "carol", "count": 3 }]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000003500",
+        "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33", "since": { "{{conv:ch}}": "3" } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "replayComplete": { "cursors": [{ "conversationId": "{{conv:ch}}", "throughSeq": "3" }] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:ch}}/messages" },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            { "seq": "1", "id": "{{msg:ch:1}}", "senderId": "{{user:carol}}", "body": "seed 1", "thread": {} },
+            { "seq": "2", "id": "{{msg:ch:2}}", "senderId": "{{user:carol}}", "body": "seed 2", "thread": {} },
+            { "seq": "3", "id": "{{msg:ch:3}}", "senderId": "{{user:carol}}", "body": "seed 3", "thread": {} }
+          ],
+          "rangeFrom": "1",
+          "rangeTo": "3",
+          "hasMore": false,
+          "myReactions": {}
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000003501", "deleteMessage": { "conversationId": "{{conv:ch}}", "messageId": "{{msg:ch:1}}" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000003501", "id": "{{msg:ch:1}}", "rev": "1" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "ch", "seq": 1, "expect": { "rev": "1", "deleted": true, "deletedByModerator": true, "body": "{{absent}}" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageChanged": {
+          "message": { "id": "{{msg:ch:1}}", "conversationId": "{{conv:ch}}", "seq": "1", "rev": "1", "senderId": "{{user:carol}}", "createdAt": "…", "deletedAt": "2026-11-30T10:00:00Z", "deletedByModerator": true, "thread": {} }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "ch", "seq": 1, "expect": { "rev": "1", "deleted": true, "deletedByModerator": true } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000003502", "deleteMessage": { "conversationId": "{{conv:ch}}", "messageId": "{{msg:ch:2}}" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageChanged": {
+          "message": { "id": "{{msg:ch:2}}", "conversationId": "{{conv:ch}}", "seq": "2", "rev": "2", "senderId": "{{user:carol}}", "createdAt": "…", "deletedAt": "2026-11-30T10:00:01Z", "thread": {} }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000003502", "id": "{{msg:ch:2}}", "rev": "2" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "ch", "seq": 2, "expect": { "rev": "2", "deleted": true, "deletedByModerator": false } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000003503", "deleteMessage": { "conversationId": "{{conv:ch}}", "messageId": "{{msg:ch:3}}" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000003503", "id": "{{msg:ch:3}}", "rev": "3" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "ch", "seq": 3, "expect": { "rev": "3", "deleted": true, "deletedByModerator": true } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageChanged": {
+          "message": { "id": "{{msg:ch:3}}", "conversationId": "{{conv:ch}}", "seq": "3", "rev": "3", "senderId": "{{user:carol}}", "createdAt": "…", "deletedAt": "2026-11-30T10:00:02Z", "thread": {} }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "ch", "seq": 3, "expect": { "rev": "3", "deleted": true, "deletedByModerator": false } }
+    }
+  ]
+}

@@ -76,6 +76,7 @@ export type {
 } from './types.js';
 
 export {
+  EXACT_KEY,
   FLOW_LIMIT_KEYS,
   V1_ACTOR,
   findFixturesRoot,
@@ -89,15 +90,25 @@ export type {
   FlowHttpResponse,
   FlowLimitKey,
   FlowMessagesExpectation,
+  FlowClientView,
   FlowSeed,
   FlowSeedConversation,
   FlowSeedMember,
+  FlowSeedMessageBatch,
+  FlowSeedTeam,
+  FlowSeedUserInfo,
   FlowServerAction,
   FlowStep,
 } from './flow.js';
 
-export { matchFlow, substitute } from './flow-match.js';
-export type { FlowValues } from './flow-match.js';
+export {
+  auditDigest,
+  auditDigestText,
+  matchFlow,
+  seedAuditRows,
+  substitute,
+} from './flow-match.js';
+export type { AuditRow, FlowValues } from './flow-match.js';
 
 export { referenceFlowTarget, runFlow } from './flow-runner.js';
 export type {

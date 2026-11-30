@@ -1,0 +1,153 @@
+{
+  "format": 2,
+  "featureLevel": 3,
+  "description": "DRAFT (M3, T14, T2, T3 'my reaction'). Operations on the same message are sent one after the other (a removal waits for the add's Ack); operations on other messages and sends do not wait for them; reaction and edit Acks update the 'my reaction' facts but not the stored state, which moves (and drops the pending layer) only when a MessageChanged with at least the Ack's rev arrives. Client-only: the s2c frames fix the order of Acks.",
+  "serverReplay": false,
+  "clientActor": "alice",
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": ["alice", "bob"],
+        "messages": [{ "sender": "alice", "count": 2 }]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000001201",
+        "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33", "since": { "{{conv:c1}}": "2" } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "replayComplete": { "cursors": [{ "conversationId": "{{conv:c1}}", "throughSeq": "2" }] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages" },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            { "seq": "1", "id": "{{msg:c1:1}}", "senderId": "{{user:alice}}", "body": "seed 1", "thread": {} },
+            { "seq": "2", "id": "{{msg:c1:2}}", "senderId": "{{user:alice}}", "body": "seed 2", "thread": {} }
+          ],
+          "rangeFrom": "1",
+          "rangeTo": "2",
+          "hasMore": false,
+          "myReactions": {}
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000001202",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000001201", "body": "yeni" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001203", "addReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "emoji": "👍" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-action",
+      "json": { "removeReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "emoji": "👍" } }
+    },
+    { "actor": "alice", "dir": "client-expect", "quiet": true },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001204", "editMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:2}}", "body": "ikinci" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "0", "pending": ["addReaction", "removeReaction"], "myReactions": { "👍": "no" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001203", "id": "{{msg:c1:1}}", "rev": "1" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "queued": true,
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001205", "removeReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "emoji": "👍" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "0", "myReactions": { "👍": "yes" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001205", "id": "{{msg:c1:1}}", "rev": "2" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "0", "pending": ["addReaction", "removeReaction"], "myReactions": { "👍": "no" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageChanged": { "message": { "id": "{{msg:c1:1}}", "conversationId": "{{conv:c1}}", "seq": "1", "rev": "2", "senderId": "{{user:alice}}", "body": "seed 1", "createdAt": "…" } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "2", "reactions": [], "pending": [], "myReactions": { "👍": "no" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001202", "id": "0190f0a1-0000-7000-8000-500000001203", "seq": "3", "createdAt": "…" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001204", "id": "{{msg:c1:2}}", "rev": "3" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 2, "expect": { "rev": "0", "body": "seed 2", "displayBody": "ikinci", "pending": ["edit"] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageChanged": { "message": { "id": "{{msg:c1:2}}", "conversationId": "{{conv:c1}}", "seq": "2", "rev": "3", "senderId": "{{user:alice}}", "body": "ikinci", "createdAt": "…", "editedAt": "…" } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 2, "expect": { "rev": "3", "body": "ikinci", "pending": [] } }
+    }
+  ]
+}

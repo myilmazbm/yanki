@@ -14,6 +14,5 @@ lint:
 breaking:
   use:
     - WIRE_JSON
-  # The cluster mesh is not implemented yet; remove this exclusion when the mesh ships in M2.
-  ignore:
-    - yanki/cluster
+  # M3 (T8): the cluster contract is checked too and follows the same additive rule as yanki/v1,
+  # so that a later feature level stays readable by the nodes of the level before it.

@@ -6,27 +6,26 @@ namespace Yanki.ContractTests.Flows;
 /// The M2 exit criterion's contract half (docs/m2-plan.md §1.3 item 1): every flow of <c>api/fixtures/chat</c>,
 /// unchanged, on the real composition root of <c>yanki.exe</c> over real SQL (<see cref="ServerFlowHostBuilder"/>,
 /// seeded by <see cref="SqlFlowSeeder"/>). One database for the class; each flow seeds fresh users.
+/// The flows the server runner does not run today are reported as skipped rows with the reason
+/// (<see cref="FlowServerSupport"/>): client-only flows always, <c>featureLevel</c> 3 flows until m3-integration.
 /// </summary>
 public sealed class M2FlowTests(M2FlowTests.Database database) : IClassFixture<M2FlowTests.Database>
 {
     private static readonly string FixturesRoot = Path.GetDirectoryName(Realtime.WsFixture.Directory)!;
 
-    public static TheoryData<string> M2Flows
-    {
-        get
-        {
-            TheoryData<string> data = [];
-            foreach (FlowFixture flow in FlowFixtureParser.LoadAll(FixturesRoot).Where(f => f.Format == 2))
-            {
-                data.Add(flow.Name);
-            }
+    /// <summary>Format-2 flows the server runner runs.</summary>
+    public static TheoryData<string> M2Flows => Flows(reason => reason is null);
 
-            return data;
-        }
-    }
+    /// <summary><c>featureLevel</c> 3 flows a server can replay; they wait for m3-integration.</summary>
+    public static TheoryData<string> M3Flows => Flows(reason => reason == FlowServerSupport.WaitsForM3IntegrationReason);
+
+    /// <summary><c>serverReplay: false</c> flows.</summary>
+    public static TheoryData<string> ClientOnlyFlows => Flows(reason => reason == FlowServerSupport.ClientOnlyReason);
 
     [Theory]
     [MemberData(nameof(M2Flows))]
+    [MemberData(nameof(M3Flows), Skip = FlowServerSupport.WaitsForM3IntegrationReason)]
+    [MemberData(nameof(ClientOnlyFlows), Skip = FlowServerSupport.ClientOnlyReason)]
     public async Task M2FlowRunsOnTheSqlBackedHost(string name)
     {
         if (Database.Skipped)
@@ -35,9 +34,25 @@ public sealed class M2FlowTests(M2FlowTests.Database database) : IClassFixture<M
         }
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        FlowFixture flow = FlowFixtureParser.LoadAll(FixturesRoot).Single(f => f.Name == name);
+        FlowFixture flow = FlowFixtureParser.Load(FixturesRoot, name);
         var builder = new ServerFlowHostBuilder { ConnectionString = database.ConnectionString, Seeder = new SqlFlowSeeder() };
         await FlowRunner.RunAsync(flow, builder.StartAsync, cts.Token);
+    }
+
+    private static TheoryData<string> Flows(Func<string?, bool> select)
+    {
+        TheoryData<string> data = [];
+
+        // A fixture that does not parse is FlowFixtureParserTests.EveryFlowParses's failure, not every flow's.
+        foreach (FlowFixture flow in FlowFixtureParser.LoadEach(FixturesRoot)
+            .Select(l => l.Flow)
+            .OfType<FlowFixture>()
+            .Where(f => f.Format == 2 && select(FlowServerSupport.WhyNotRun(f))))
+        {
+            data.Add(flow.Name);
+        }
+
+        return data;
     }
 
     /// <summary>The class's throw-away database (created and migrated by the first host, dropped at the end).</summary>

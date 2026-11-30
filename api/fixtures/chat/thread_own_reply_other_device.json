@@ -1,0 +1,132 @@
+{
+  "format": 2,
+  "featureLevel": 3,
+  "description": "DRAFT (M3, T1; M3 change of the M2 send rule step 6). Sending a reply does not move the sender's read cursor, sending a root does; the sender's other device applies the same rule from the MessageAppended (a reply with its own senderId leaves lastReadSeq, a root moves it to the seq). /sync shows the server's cursor after each, and the mention counter: bob's root seq 3 and his reply seq 4 both mention alice and both count (2); her own reply resets neither cursor nor counter, her root moves the cursor to the last seq and resets the counter.",
+  "clientActor": "alice2",
+  "actors": {
+    "alice1": { "user": "alice" },
+    "alice2": { "user": "alice" }
+  },
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": ["alice", "bob"],
+        "messages": [
+          { "sender": "alice", "count": 2 },
+          { "sender": "bob", "count": 1, "mentions": ["alice"] },
+          { "sender": "bob", "count": 1, "parent": 3, "mentions": ["alice"] }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice1",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000000801", "hello": { "protoVersion": 1, "token": "{{token:alice1}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice2",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000802",
+        "hello": { "protoVersion": 1, "token": "{{token:alice2}}", "deviceId": "6b4d0f3c-2a55-4d9b-8e32-8f7c1a2b3d44", "since": { "{{conv:c1}}": "4" } }
+      }
+    },
+    {
+      "actor": "alice2",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice2",
+      "dir": "s2c",
+      "json": { "id": "…", "replayComplete": { "cursors": [{ "conversationId": "{{conv:c1}}", "throughSeq": "4" }] } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000803",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000801", "body": "thread yaniti", "parentId": "{{msg:c1:3}}" }
+      }
+    },
+    {
+      "actor": "alice1",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000000803", "id": "{{bind:m5}}", "seq": "5", "createdAt": "…" } },
+        { "id": "{{bind:ev5}}", "messageAppended": { "message": { "id": "{{bind:m5}}", "seq": "5", "senderId": "{{user:alice}}", "parentId": "{{msg:c1:3}}" } } }
+      ]
+    },
+    {
+      "actor": "alice2",
+      "dir": "s2c",
+      "json": {
+        "id": "{{ref:ev5}}",
+        "messageAppended": {
+          "message": { "id": "{{ref:m5}}", "conversationId": "{{conv:c1}}", "seq": "5", "senderId": "{{user:alice}}", "parentId": "{{msg:c1:3}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000801", "body": "thread yaniti", "createdAt": "…" }
+        }
+      }
+    },
+    {
+      "actor": "alice2",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "seqWatermark": "5", "lastReadSeq": "0" } }
+    },
+    { "actor": "alice1", "dir": "barrier" },
+    {
+      "actor": "alice1",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": { "status": 200, "json": { "conversations": [{ "id": "{{conv:c1}}", "lastSeq": "5", "lastReadSeq": "2", "mentionCount": 2 }] } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000804",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000802", "body": "kok mesaj" }
+      }
+    },
+    {
+      "actor": "alice1",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000000804", "id": "{{bind:m6}}", "seq": "6", "createdAt": "…" } },
+        { "id": "{{bind:ev6}}", "messageAppended": { "message": { "id": "{{bind:m6}}", "seq": "6", "parentId": "{{absent}}" } } }
+      ]
+    },
+    {
+      "actor": "alice2",
+      "dir": "s2c",
+      "json": {
+        "id": "{{ref:ev6}}",
+        "messageAppended": {
+          "message": { "id": "{{ref:m6}}", "conversationId": "{{conv:c1}}", "seq": "6", "senderId": "{{user:alice}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000802", "body": "kok mesaj", "createdAt": "…" }
+        }
+      }
+    },
+    {
+      "actor": "alice2",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "seqWatermark": "6", "lastReadSeq": "6" } }
+    },
+    { "actor": "alice1", "dir": "barrier" },
+    {
+      "actor": "alice1",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": { "status": 200, "json": { "conversations": [{ "id": "{{conv:c1}}", "lastSeq": "6", "lastReadSeq": "6", "mentionCount": "{{absent}}" }] } }
+    }
+  ]
+}

@@ -27,6 +27,7 @@ export interface FlowConnection {
 
 export interface FlowSeedIds {
   users: ReadonlyMap<string, string>;
+  teams: ReadonlyMap<string, string>;
   conversations: ReadonlyMap<string, string>;
   messages: ReadonlyMap<string, string>;
 }
@@ -75,10 +76,12 @@ export async function runFlow(fixture: FlowFixture, target: FlowTarget): Promise
   }
   const values: FlowValues = {
     users: ids.users,
+    teams: ids.teams,
     conversations: ids.conversations,
     messages: ids.messages,
     tokens,
     bound: new Map(),
+    seed: fixture.seed,
   };
   const connections = new Map<string, FlowConnection>();
   let barrierCounter = 0;
@@ -202,6 +205,10 @@ export async function runFlow(fixture: FlowFixture, target: FlowTarget): Promise
           connections.delete(step.actor);
           break;
         }
+        case 'client-action':
+        case 'client-expect':
+          // Client runner only (docs/protocol.md, "M3 ekleri").
+          break;
         case 'server-action': {
           if (step.actor === undefined) {
             await target.serverAction(step.action);
@@ -233,9 +240,15 @@ function messageExpectations(
   if (seed === undefined)
     throw new Error(`${fixture.name}: unknown conversation ${range.conversation}`);
   const senders: string[] = [];
+  const parents: (number | undefined)[] = [];
   for (const batch of seed.messages)
-    for (let i = 0; i < batch.count; i += 1) senders.push(batch.sender);
+    for (let i = 0; i < batch.count; i += 1) {
+      senders.push(batch.sender);
+      parents.push(batch.parent);
+    }
   const deleted = new Set(seed.deleted);
+  const edited = new Map<number, string>();
+  for (const edit of seed.edits) edited.set(edit.seq, edit.body);
   const frames: Record<string, unknown>[] = [];
   for (let seq = range.fromSeq; seq <= range.toSeq; seq += 1) {
     const sender = senders[seq - 1] ?? '';
@@ -244,8 +257,11 @@ function messageExpectations(
       conversationId: `{{conv:${range.conversation}}}`,
       seq: seq.toString(),
       senderId: `{{user:${sender}}}`,
-      body: deleted.has(seq) ? '{{absent}}' : `seed ${seq.toString()}`,
+      body: deleted.has(seq) ? '{{absent}}' : (edited.get(seq) ?? `seed ${seq.toString()}`),
     };
+    const parent = parents[seq - 1];
+    if (parent !== undefined)
+      message.parentId = `{{msg:${range.conversation}:${parent.toString()}}}`;
     const body: Record<string, unknown> = { message };
     if (range.path !== undefined) body.path = range.path;
     frames.push({ id: '…', [range.event]: body });
@@ -326,6 +342,16 @@ export function referenceFlowTarget(): FlowTarget & { server(): ReferenceServer 
         case 'resume-replay':
           if (actor?.token === undefined) throw new Error('resume-replay needs a seeded actor');
           reference.resumeReplay(actor.token);
+          break;
+        case 'unavailable-next':
+          if (actor?.token === undefined) throw new Error('unavailable-next needs a seeded actor');
+          reference.unavailableNext(actor.token);
+          break;
+        case 'lose-next-live':
+          // The reference server has no live path or sequencer: internal_ flows are not run on it.
+          throw new Error('lose-next-live is not supported by the reference server');
+        case 'index-sync':
+          // The reference index is synchronous.
           break;
       }
       return Promise.resolve();

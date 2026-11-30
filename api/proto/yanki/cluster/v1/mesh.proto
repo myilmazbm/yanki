@@ -14,6 +14,13 @@
 // allow-list from local configuration). Nothing in a
 // frame, including NodeHello, authenticates a peer, and the mesh never runs without TLS.
 // The address in cluster_nodes is not an identity.
+//
+// M3 adds, additively (mesh_version stays 1; NodeHello.feature_level 3 marks an M3 node, which
+// refuses any peer below 3: M2 and M3 nodes never share a mesh): two routing kinds for
+// hints (USER_HINT, CONVERSATION_HINT) and SearchService, a separate request/response service
+// served on the same listener with the same mutual-TLS allow-list. Search nodes register in
+// cluster_nodes with their roles but never open or accept a MeshService.Stream; they are request
+// targets only (docs/protocol.md "Mesh (M3)").
 syntax = "proto3";
 
 package yanki.cluster.v1;
@@ -58,8 +65,9 @@ message NodeHello {
   // Deployment identifier from configuration. A mismatch closes the stream. It prevents two
   // clusters from joining by mistake; it is NOT an authentication factor (see the header).
   string cluster_id = 4;
-  // M2. Mesh contract version this node speaks; 1 in M2. A peer with a different value is
-  // refused (closed after its NodeHello, logged as a version error).
+  // M2. Mesh contract major version this node speaks; 1 in M2 and M3. A peer with a different
+  // value is refused (closed after its NodeHello, logged as a version error). Only a change an
+  // older node cannot read safely raises it; additive changes do not (see feature_level).
   uint32 mesh_version = 5;
   // M2. UUIDv7 chosen at process start, from the process's monotonic id clock (every id the
   // process makes later has a time at or after it). A new incarnation resets link_seq and the
@@ -78,6 +86,15 @@ message NodeHello {
   // Publish.event_id of the last in-order Publish and Heartbeat.ts of the last in-order
   // Heartbeat received on that link; it has no upper bound (docs/protocol.md "Mesh (M2)").
   uint64 last_link_seq = 7;
+  // M3. The node's feature level, the same number it announces to clients in
+  // Welcome.feature_level: absent (0) on an M2 node, 3 on an M3 node. An M3 node refuses a peer
+  // whose feature_level is below 3, like a mesh_version mismatch (closed after its NodeHello,
+  // logged as a version error, reason "feature_level"); there is no mixed M2/M3 cluster. A peer
+  // above 3 is not refused: a cluster opens level N only when every live node supports N (the
+  // mechanism is M7's). A node sends every kind it knows to every peer: a receiver drops a
+  // Publish of an EventKind it does not know after its link_seq has been processed (no gap, no
+  // delivery).
+  uint32 feature_level = 8;
 }
 
 // Sent before a graceful shutdown so peers do not treat the disconnect as a partition.
@@ -102,6 +119,20 @@ enum EventKind {
   EVENT_KIND_READ_UPDATED = 4;
   // Conversation-scoped, ephemeral: ServerFrame.typing_indicator.
   EVENT_KIND_TYPING = 5;
+  // M3. User-scoped hint, delivered to user_ids only, never through the replay gate or the
+  // sequencer; conversation_id is informational. Payload: any hint frame
+  // (ServerFrame.own_reactions_updated, ServerFrame.conversation_updated for a member's own
+  // settings, ServerFrame.team_updated for the recipient's own team membership or role). The
+  // receiver routes without decoding the payload. Persistent or ephemeral as Publish.ephemeral
+  // says: team_updated is published ephemeral, the other hints persistent (docs/protocol.md
+  // "İpuçları (M3)").
+  EVENT_KIND_USER_HINT = 6;
+  // M3. Conversation-scoped hint: delivered to the members of conversation_id (member cache
+  // validated by members_rev, as for MEMBERSHIP_CHANGED) and to user_ids, never through the replay
+  // gate or the sequencer; seq and rev are 0. Payload: any hint frame
+  // (ServerFrame.conversation_updated, persistent; ServerFrame.team_updated for a change of the
+  // team itself, routed through the team's General channel and published ephemeral).
+  EVENT_KIND_CONVERSATION_HINT = 7;
 }
 
 message Publish {
@@ -132,8 +163,8 @@ message Publish {
   // conversations.members_rev read in the same statement as the event's write (T4). A
   // receiver whose member cache holds a lower value reloads it before delivering this event.
   int64 members_rev = 9;
-  // Explicit recipients: the sole recipients of a user-scoped kind (READ_UPDATED), or
-  // additional recipients of MEMBERSHIP_CHANGED (removed users).
+  // Explicit recipients: the sole recipients of a user-scoped kind (READ_UPDATED, USER_HINT), or
+  // additional recipients of MEMBERSHIP_CHANGED and CONVERSATION_HINT (removed users).
   repeated string user_ids = 10;
   // TYPING: the typing user; a receiver drops it when its member cache does not hold that
   // user as a member, and never delivers it to that user's own connections.
@@ -178,4 +209,88 @@ message NodePresence {
   bool snapshot = 1;
   repeated string online_user_ids = 2;
   repeated string offline_user_ids = 3;
+}
+
+// ---------------------------------------------------------------------------
+// M3: search (T10, docs/protocol.md "Arama (M3)" and "Mesh (M3)")
+// ---------------------------------------------------------------------------
+
+// Served by nodes with the `search` role on the mesh listener, behind the same mutual-TLS
+// allow-list as MeshService; called by `api` nodes (with `--role all`, in process, with the same
+// messages). The caller owns authorization: it reads the user's memberships and visibility
+// frontiers from SQL for every query and passes them here; the search node filters inside the
+// index on (conversation, seq) and never returns a message outside `scopes`.
+//
+// Status codes: OK with zero or more hits; UNAVAILABLE when the node is not ready (no index, or
+// its feed cursor is older than the change table's retention) or overloaded: the caller tries
+// another search node; INVALID_ARGUMENT for a cursor the node cannot parse or that belongs to
+// another query, or a request outside the bounds below (the caller answers 400); DEADLINE_EXCEEDED:
+// the caller tries another node while its own deadline allows.
+//
+// A request carries at most 100,000 scopes (about 5 MB encoded): both sides set their maximum
+// message size explicitly to fit it, above gRPC's 4 MB default. The api node answers 422 before
+// calling when a user without the `in` filter has more memberships.
+service SearchService {
+  rpc Search(SearchRequest) returns (SearchResponse);
+}
+
+message SearchRequest {
+  // UUIDv7 made by the api node; logged on both sides, never with the query text.
+  string request_id = 1;
+  // The free-text part of the user's query, as the HTTP request's `q` carried it (filters are the
+  // fields below). Not a query language: plain terms and double-quoted phrases, at most 16 terms;
+  // operator, wildcard, fuzzy, regex and field syntax is text (docs/protocol.md "Arama (M3)").
+  // Matching and ranking: the part marked K9.
+  string query = 2;
+  // Every conversation the user may search and its visibility frontier, read in one statement
+  // from SQL for this query. A hit must have conversation_id in this list and seq >=
+  // visible_from_seq. With the HTTP `in` filter the list holds that one conversation. At most
+  // 100,000 entries.
+  repeated SearchScope scopes = 3;
+  // HTTP `from`: only messages of these senders; empty = any sender.
+  repeated string sender_ids = 4;
+  // HTTP `after` / `before`: created_at >= after_unix_ms and created_at < before_unix_ms, Unix
+  // milliseconds; 0 = no bound.
+  int64 after_unix_ms = 5;
+  int64 before_unix_ms = 6;
+  // 1..50.
+  uint32 limit = 7;
+  // Opaque continuation from a previous SearchResponse.next_cursor of the same query; empty for
+  // the first page. A search node accepts a cursor made by any search node of the cluster. The
+  // cursor came from the client and is untrusted input: the search node bounds its parse and
+  // answers INVALID_ARGUMENT for a bad one. It carries no authority: scopes are read from SQL for
+  // every page, so a forged cursor cannot reach beyond them.
+  bytes cursor = 8;
+}
+
+message SearchScope {
+  string conversation_id = 1;
+  int64 visible_from_seq = 2;
+}
+
+message SearchResponse {
+  // In result order (docs/protocol.md "Arama (M3)", the part marked K9).
+  repeated SearchHit hits = 1;
+  // Empty when there is no further page.
+  bytes next_cursor = 2;
+}
+
+message SearchHit {
+  string message_id = 1;
+  string conversation_id = 2;
+  int64 seq = 3;
+  string sender_id = 4;
+  int64 created_at_unix_ms = 5;
+  // Set when the message is a thread reply (its root's id).
+  string parent_id = 6;
+  // A fragment of the message body as the index holds it (raw body text, not rendered), at most
+  // 200 UTF-16 code units.
+  string snippet = 7;
+  repeated HighlightRange highlights = 8;
+}
+
+// [start, end) in UTF-16 code units of SearchHit.snippet; ranges ascending, not overlapping.
+message HighlightRange {
+  uint32 start = 1;
+  uint32 end = 2;
 }

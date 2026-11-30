@@ -1,0 +1,66 @@
+{
+  "format": 2,
+  "description": "DRAFT (M2 gap named in docs/m3-plan.md section 0: HTTP 429). Once the user's creation bucket is empty a new group or a new DM gets 429 with a Retry-After header (seconds, rounded up) and retryAfterMs in the problem body; returning an existing DM or repeating a group's requestId (200) neither needs nor spends the bucket.",
+  "clientActor": "alice",
+  "limits": { "userCreateBurst": 1, "userCreatePerMinute": 1 },
+  "seed": {
+    "users": ["alice", "bob", "carol"],
+    "conversations": [{ "name": "d1", "type": "dm", "members": ["alice", "bob"] }]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000002801", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/conversations/group", "json": { "requestId": "0190f0a1-0000-7000-8000-600000002801", "memberUserIds": ["{{user:bob}}"], "title": "Ilk" } },
+      "response": { "status": 201, "json": { "conversation": { "id": "{{bind:g1}}", "type": "group", "title": "Ilk", "role": "owner", "membersRev": "1" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "membershipChanged": { "conversationId": "{{ref:g1}}", "membersRev": "1", "addedUserIds": ["{{unordered}}", "{{user:alice}}", "{{user:bob}}"] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/conversations/group", "json": { "requestId": "0190f0a1-0000-7000-8000-600000002802", "memberUserIds": ["{{user:carol}}"] } },
+      "response": {
+        "status": 429,
+        "headers": { "retry-after": "…" },
+        "json": { "title": "…", "status": 429, "code": "rate_limited", "retryAfterMs": "…" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/conversations/dm", "json": { "userId": "{{user:bob}}" } },
+      "response": { "status": 200, "json": { "conversation": { "id": "{{conv:d1}}", "type": "dm", "dmPeerId": "{{user:bob}}" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/conversations/group", "json": { "requestId": "0190f0a1-0000-7000-8000-600000002801", "memberUserIds": ["{{user:bob}}"] } },
+      "response": { "status": 200, "json": { "conversation": { "id": "{{ref:g1}}", "title": "Ilk" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/conversations/dm", "json": { "userId": "{{user:carol}}" } },
+      "response": {
+        "status": 429,
+        "headers": { "retry-after": "…" },
+        "json": { "title": "…", "status": 429, "code": "rate_limited", "retryAfterMs": "…" }
+      }
+    },
+    { "actor": "alice", "dir": "barrier" }
+  ]
+}

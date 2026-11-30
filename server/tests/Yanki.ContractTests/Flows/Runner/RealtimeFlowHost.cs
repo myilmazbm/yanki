@@ -24,6 +24,9 @@ internal sealed class RealtimeFlowHost : IFlowHost
 
     public FlowReplayPauses Pauses { get; }
 
+    /// <summary>Not installed: this host has no data layer to fail and no fault hooks.</summary>
+    public FlowFaults Faults { get; } = new();
+
     public static async Task<IFlowHost> StartAsync(FlowFixture fixture)
     {
         ArgumentNullException.ThrowIfNull(fixture);

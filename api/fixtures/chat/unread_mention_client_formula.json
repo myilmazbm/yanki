@@ -1,0 +1,143 @@
+{
+  "format": 2,
+  "featureLevel": 3,
+  "description": "DRAFT (M3, T1 unread count, T4 client counter rule). The client's unread count is the server's upper bound minus the held thread replies and own messages above the read cursor; its mention count is the /sync base plus the held messages after the base's lastSeq that mention it, were sent by someone else and were first applied at rev 0 (a message first seen at rev > 0, here seq 9 filled from SQL after an edit with path GAP_FILL, is not counted); everyone mentions light the indicator; a read cursor reaching the end resets count and indicator. Client-only: the s2c frames and the /sync answer fix the numbers.",
+  "serverReplay": false,
+  "clientActor": "alice",
+  "seed": {
+    "users": ["alice", "bob", "carol"],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": ["alice", "bob", "carol"],
+        "messages": [{ "sender": "bob", "count": 2 }]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000901",
+        "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33", "since": { "{{conv:c1}}": "2" } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000000903", "conversationId": "{{conv:c1}}", "seq": "3", "senderId": "{{user:alice}}", "parentId": "{{msg:c1:1}}", "body": "kendi yanitim", "createdAt": "…" },
+          "path": "DELIVERY_PATH_REPLAY"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000000904", "conversationId": "{{conv:c1}}", "seq": "4", "senderId": "{{user:bob}}", "parentId": "{{msg:c1:1}}", "body": "bob yaniti", "createdAt": "…" },
+          "path": "DELIVERY_PATH_REPLAY"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000000905", "conversationId": "{{conv:c1}}", "seq": "5", "senderId": "{{user:bob}}", "body": "<@{{user:alice}}> bakar misin", "mentions": { "userIds": ["{{user:alice}}"] }, "createdAt": "…", "thread": {} },
+          "path": "DELIVERY_PATH_REPLAY"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000000906", "conversationId": "{{conv:c1}}", "seq": "6", "senderId": "{{user:carol}}", "body": "alti", "createdAt": "…", "thread": {} },
+          "path": "DELIVERY_PATH_REPLAY"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "replayComplete": { "cursors": [{ "conversationId": "{{conv:c1}}", "throughSeq": "6" }] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": {
+        "status": 200,
+        "json": { "conversations": [{ "id": "{{conv:c1}}", "type": "group", "lastSeq": "6", "lastReadSeq": "2", "mentionCount": 1 }] }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "lastReadSeq": "2", "unread": 2, "mentionCount": 1, "everyoneMention": false } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000000907", "conversationId": "{{conv:c1}}", "seq": "7", "senderId": "{{user:bob}}", "body": "<@{{user:alice}}> tekrar", "mentions": { "userIds": ["{{user:alice}}", "{{user:carol}}"] }, "createdAt": "…" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000000908", "conversationId": "{{conv:c1}}", "seq": "8", "senderId": "{{user:carol}}", "body": "<@everyone> duyuru", "mentions": { "everyone": true }, "createdAt": "…" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000000909", "conversationId": "{{conv:c1}}", "seq": "9", "rev": "1", "senderId": "{{user:bob}}", "body": "<@{{user:alice}}> duzenlendi", "mentions": { "userIds": ["{{user:alice}}"] }, "createdAt": "…", "editedAt": "…" },
+          "path": "DELIVERY_PATH_GAP_FILL"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "seqWatermark": "9", "unread": 5, "mentionCount": 2, "everyoneMention": true } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "readUpdated": { "conversationId": "{{conv:c1}}", "lastReadSeq": "9" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "lastReadSeq": "9", "unread": 0, "mentionCount": 0, "everyoneMention": false } }
+    }
+  ]
+}

@@ -17,4 +17,9 @@
     <InternalsVisibleTo Include="Yanki.UnitTests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The reaction emoji set (docs/protocol.md "Reaksiyon (T3)", P11): the same file the TypeScript side reads. -->
+    <EmbeddedResource Include="..\..\..\api\emoji\emoji-15.1.txt" LogicalName="Yanki.Core.Emoji.emoji-15.1.txt" Link="Emoji\emoji-15.1.txt" />
+  </ItemGroup>
+
 </Project>

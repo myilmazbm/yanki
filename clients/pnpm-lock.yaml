@@ -152,6 +152,9 @@ importers:
       '@bufbuild/protoc-gen-es':
         specifier: ^2.14.1
         version: 2.14.1(@bufbuild/protobuf@2.14.1)(supports-color@7.2.0)
+      '@unicode/unicode-15.1.0':
+        specifier: 2.1.0
+        version: 2.1.0
 
   packages/storage-idb:
     dependencies:
@@ -820,6 +823,10 @@ packages:
     resolution: {integrity: sha512-PJFXFS4ZJKiJ9Qiuix6Dz/OwEIqHD7Dme1UwZhTK11vR+5dqW2ACbdndWQexBzCx+CPuMe5WBYQWCsFyGlQLlQ==}
     peerDependencies:
       typescript: '*'
+
+  '@unicode/unicode-15.1.0@2.1.0':
+    resolution: {integrity: sha512-g9mFpv6R921GiY4vxMMXO3SIoWcx5jnbbUwHV6jE2zzIT++WB97HCgWihasCqDzTjW4jlW2NzWLJJ9rG8WsE8Q==}
+    engines: {node: '>=12'}
 
   '@unrs/resolver-binding-android-arm-eabi@1.12.2':
     resolution: {integrity: sha512-g5T90pqg1bo/7mytQx6F4iBNC0Wsh9cu+z9veDbFjc7HjpesJFWD7QMS0NGStXM075+7dJPPVvBbpZlnrdpi/w==}
@@ -2199,6 +2206,8 @@ snapshots:
       typescript: 5.4.5
     transitivePeerDependencies:
       - supports-color
+
+  '@unicode/unicode-15.1.0@2.1.0': {}
 
   '@unrs/resolver-binding-android-arm-eabi@1.12.2':
     optional: true
