@@ -31,7 +31,12 @@ export { cx } from './cx.ts';
 export { Dialog, DialogClose } from './Dialog.tsx';
 export type { DialogProps } from './Dialog.tsx';
 export { useListNavigation } from './list-navigation.ts';
-export type { ListItemProps, ListNavigation, ListNavigationOptions } from './list-navigation.ts';
+export type {
+  ListItemProps,
+  ListNavigation,
+  ListNavigationOptions,
+  ListProps,
+} from './list-navigation.ts';
 export { Logo } from './Logo.tsx';
 export type { LogoProps } from './Logo.tsx';
 export {

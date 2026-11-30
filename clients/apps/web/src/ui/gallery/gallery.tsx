@@ -48,6 +48,7 @@ function ListDemo() {
     <ul
       role="listbox"
       aria-label="Kişiler"
+      {...nav.getListProps()}
       onKeyDown={nav.onKeyDown}
       className="flex flex-col rounded-md border border-line bg-surface p-1"
     >
