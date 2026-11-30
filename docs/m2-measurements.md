@@ -1339,22 +1339,26 @@ VM'leri açık.
 düşüren ortak olay bulunamadı (olay 1091 ve `sql-connectivity.txt` bir sonraki seferde adlandırır). (2) `/sync`, açılışında geçici
 olmayan bir SQL hatası alırsa 500 döner (deneylerdeki 17892); ürün davranışı değişmedi. (3) Bir koşunun her başarısız açılışı yine
 bir `/sync`'i düşürür; karar 6(b)'nin "503 alan `/sync` olmamalı" sözü sağlanmadı, kalkması ilk hatanın nedenine bağlıdır.
-(4) *Lider kararı:* `NeverBlock` varsayılanı ve yukarıdaki bedeli (tek düğümde 15 sn'lik sıra). (5) *Lider kararı, kaos aracının
-kuralı* (inceleme bulgusu F1): araç ilk turda karşılanmayan her istemciyi ve yanıtsız her ilk `/sync`'i geçersiz sayıyordu; bu,
+(4) *Lider kararı:* `NeverBlock` varsayılanı ve yukarıdaki bedeli (tek düğümde 15 sn'lik sıra). (5) *Kaos aracının kuralı, karara
+bağlandı* (inceleme bulgusu F1; `docs/m2-plan.md` §4, dördüncü blok kararı 3): araç ilk turda karşılanmayan her istemciyi ve yanıtsız her ilk `/sync`'i geçersiz sayıyordu; bu,
 sunucunun geri çevirdiği ya da yanıtlamadığı `Hello` ve ilk `/sync`'i de geçersizliğe koyuyor, geçersizlik de aynı koşudaki gerçek
 bir başarısızlığın önüne geçiyordu. Düzeltme turunda üreteç nedeni yazar ve araç nedene göre yargılar (`docs/load-tools.md`, "İlk
-`/sync` ve denetimin kapsamı"): sunucunun hata yanıtı başarısızlık, bağlanma, taşıma ve `UNAUTHENTICATED` geçersizlik. Liderin
-onayına kalan seçim: istemcinin 30 sn'si içinde yanıtlanmayan `Hello` ve ilk `/sync` **başarısızlık** sayıldı (öneri; gerekçe: düğüm
-bağlantıyı kabul etti ve 30 sn, 5 sn'lik yeniden bağlanma ve 15 sn'lik `/sync` sınırlarının üstündedir; üretecin kendi duruşu ayrıca
-geçersizliktir). Reddedilen seçenekler: hepsini geçersiz saymak (ilk tur; ürünün kırılmasını tekrarla gizler), hepsini başarısız
+`/sync` ve denetimin kapsamı"): sunucunun hata yanıtı başarısızlık, bağlanma, taşıma ve `UNAUTHENTICATED` geçersizlik. İstemcinin
+30 sn'si içinde yanıtlanmayan `Hello` ve ilk `/sync` **başarısızlıktır**: öneri olarak yazılmıştı, lider dördüncü blok kararı 3 ile
+kural yaptı (gerekçe: düğüm bağlantıyı kabul etti ve 30 sn, 5 sn'lik yeniden bağlanma ve 15 sn'lik `/sync` sınırlarının üstündedir;
+üretecin kendi duruşu ayrıca geçersizliktir); araç bunu zaten böyle yargılıyordu, kod değişmedi. Reddedilen seçenekler: hepsini geçersiz saymak (ilk tur; ürünün kırılmasını tekrarla gizler), hepsini başarısız
 saymak (üretecin port çakışmasını ürüne yazar; m2-stab3'ün bir rampasında 13 ilk `/sync` böyle bitti). Kayıttaki dört kaos koşusunun
 kararı değişmez: hiçbirinde karşılanmayan istemci, geri çevrilen `Hello` ya da yanıtsız ilk `/sync` yoktur; chaos-3'ün 97 503'ü iki
-kuralda da başarısızlıktır. (6) *Lider kararı, `RATE_LIMITED`'in yeri* (inceleme bulgusu F4): üçüncü blok kararı 1 ürün koşulu olarak
+kuralda da başarısızlıktır. (6) *`RATE_LIMITED`'in yeri, karara bağlandı* (inceleme bulgusu F4; `docs/m2-plan.md` §4, dördüncü
+blok kararı 4). Önceki durum: üçüncü blok kararı 1 ürün koşulu olarak
 canlı yol dışı payı, kuyruk taşmasını ve `ResyncRequired`'ı sayar; `RATE_LIMITED`'i saymaz. Araçlar onu farklı yargılar: madde 3'te
 (`yanki-wsload`) başarısız denetim, kaosta aralık dışındaysa ya da HTTP 429 ise geçersizlik (ikinci blok kararı 3). `docs/load-tools.md`
 genel kuralı düzeltme turunda kararın listesine döndü ve bu farkı yazar. Öneri: `RATE_LIMITED`'i ürün tarafına almak (aşırı yükte
-sunucunun bir isteği geri çevirmesidir) ve kaos aracını buna uydurmak; karar verilene kadar araçlar olduğu gibi kalır. İki kümede de
-`RATE_LIMITED` aralık dışında 0 olduğu için kayıttaki hiçbir karar değişmez.
+sunucunun bir isteği geri çevirmesidir) ve kaos aracını buna uydurmak. Karar öneriyi aldı: öldürme ve yuvaya dönüş aralıklarının
+dışındaki WS `RATE_LIMITED` ve HTTP 429 iki araçta da geçerli koşuyu başarısız yapar, aralık içindeki sayım kuralı durur. Dördüncü
+adımın başında kaos aracı buna uyduruldu (`RateLimitRule`; zamanı yerleştirilemeyen yanıtlar da, HTTP 429 gibi, aralık içinde
+gösterilemediği için başarısızlıktır; `docs/load-tools.md` "Aralık içindeki `RATE_LIMITED`"); `yanki-wsload` zaten başarısız denetim
+sayıyordu. İki kümede de aralık dışı, yerleştirilemeyen ya da HTTP `RATE_LIMITED` 0 olduğu için kayıttaki hiçbir karar değişmez.
 
 ## 500M tohumlama (2026-11-29, laboratuvar)
 
