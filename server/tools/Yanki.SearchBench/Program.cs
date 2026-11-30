@@ -30,6 +30,9 @@ internal static class Program
                   [--forms a,b] [--k n] [--warmup n] [--min n] [--max n] [--budget-ms n] [--pass x] [--out <file>]
                   Forms: dv, dvn, bitset, conv (the reference form ref always runs first). Queries: the mix of
                   QueryMix (names t10 ... gx2).
+          live    --index <dir> [--docs n] [--quiet-min x] [--feed-min x] [--burst-min x] [--feed-rate n] [--burst-rate n]
+                  [--qps n] [--edit-share x] [--delete-share x] [--reopen-ms n] --out <file>
+                  Queries (forms by the selection rule) while a writer feeds, edits and deletes; rolls back at the end.
           clauses                                              Shows the BooleanQuery clause limit.
 
         Defaults: --docs 30000000 --seed 1 --tail (layout's) --tail-flush 2000 --ram-mb 256 --conversations 500000 --users 50000 --jitter 0 --edits 0 --k 50 --warmup 3 --min 10
@@ -55,6 +58,7 @@ internal static class Program
 
         string Get(string name, string fallback) => named.TryGetValue(name, out string? v) ? v : fallback;
         int Int(string name, int fallback) => int.Parse(Get(name, fallback.ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
+        double Dbl(string name, double fallback) => double.Parse(Get(name, fallback.ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
         IReadOnlyList<string> List(string name, IReadOnlyList<string> fallback) =>
             named.TryGetValue(name, out string? v) ? v.Split(',', StringSplitOptions.RemoveEmptyEntries) : fallback;
 
@@ -107,6 +111,27 @@ internal static class Program
                         TimeSpan.FromMilliseconds(Int("--budget-ms", 1_500)),
                         Get("--pass", "a"),
                         named.TryGetValue("--out", out string? output) ? output : null),
+                    Console.Out,
+                    cancel.Token).ConfigureAwait(false);
+            case "live":
+                return await LiveBench.RunAsync(
+                    new LiveOptions(
+                        Get("--index", string.Empty),
+                        documents,
+                        seed,
+                        Int("--conversations", DefaultConversations),
+                        Int("--users", DefaultUsers),
+                        Dbl("--quiet-min", 5),
+                        Dbl("--feed-min", 8),
+                        Dbl("--burst-min", 4),
+                        Dbl("--feed-rate", 700),
+                        Dbl("--burst-rate", 10_000),
+                        Dbl("--qps", 20),
+                        Dbl("--edit-share", 0.02),
+                        Dbl("--delete-share", 0.005),
+                        Int("--reopen-ms", 1_000),
+                        Int("--k", 50),
+                        Get("--out", "live.tsv")),
                     Console.Out,
                     cancel.Token).ConfigureAwait(false);
             case "clauses":
