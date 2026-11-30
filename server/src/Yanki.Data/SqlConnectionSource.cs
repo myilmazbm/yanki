@@ -40,6 +40,10 @@ public sealed class SqlConnectionSource
             ? sessionCheck.ApplicationName + SessionCheckApplicationSuffix
             : SessionCheckApplicationName;
         SessionCheckConnectionString = sessionCheck.ConnectionString;
+        SessionCheckApplication = sessionCheck.ApplicationName;
+        sessionCheck.ConnectRetryCount = 0;
+        sessionCheck.Pooling = false;
+        SessionCheckProbeConnectionString = sessionCheck.ConnectionString;
     }
 
     /// <summary><c>Application Name</c> of the session-check pool when the configured string sets none.</summary>
@@ -59,6 +63,12 @@ public sealed class SqlConnectionSource
 
     /// <summary>The configured string with the session-check application name (<see cref="OpenSessionCheckAsync"/>).</summary>
     private string SessionCheckConnectionString { get; }
+
+    /// <summary>The session-check string without connect retries or pooling, for <c>yanki doctor</c>.</summary>
+    private string SessionCheckProbeConnectionString { get; }
+
+    /// <summary>The <c>Application Name</c> the session-check connections log in with (SQL's <c>APP_NAME()</c>).</summary>
+    public string SessionCheckApplication { get; }
 
     /// <summary>Command timeout, in seconds, from <see cref="DatabaseOptions.CommandTimeoutSeconds"/>.</summary>
     public int CommandTimeoutSeconds => _options.CommandTimeoutSeconds;
@@ -84,6 +94,14 @@ public sealed class SqlConnectionSource
     /// </summary>
     public Task<SqlConnection> OpenProbeAsync(CancellationToken cancellationToken) =>
         OpenAsync(ProbeConnectionString, cancellationToken);
+
+    /// <summary>
+    /// Opens an unpooled connection with the session-check <c>Application Name</c> that does not retry at open. For
+    /// <c>yanki doctor</c> only: a logon trigger or another server rule keyed on <c>APP_NAME()</c> can refuse these
+    /// logins while it accepts the main ones, and then every cache-missing lookup and every end poll fails.
+    /// </summary>
+    public Task<SqlConnection> OpenSessionCheckProbeAsync(CancellationToken cancellationToken) =>
+        OpenAsync(SessionCheckProbeConnectionString, cancellationToken);
 
     /// <summary>Opens a connection to <c>master</c> on the same server.</summary>
     public Task<SqlConnection> OpenMasterAsync(CancellationToken cancellationToken) =>

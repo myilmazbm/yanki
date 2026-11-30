@@ -263,6 +263,11 @@ Bağlantı dizesinde yazılı olmayan üç anahtarı host doldurur; dizede yazı
 yalnız `Application Name`'i değiştirerek kullanır (dizede yoksa `Yanki session check`, varsa sonuna ` (session check)` eklenir); SqlClient
 havuzları dizeyle ayırdığı için bu ayrı bir havuzdur ve düğüm başına en çok üç bağlantı tutar (iki arama ifadesi, bir yoklama). SQL
 tarafında bu oturumlar `program_name` ile görünür. Ayarı yoktur (`docs/identity-sessions.md` "Doğrulama").
+**Ön koşul:** SQL tarafında `APP_NAME()`'e bakan bir kural (oturum açma tetikleyicisi, Resource Governor sınıflandırıcısı, denetim
+süzgeci) bu adı da tanımalıdır. Yalnız ana adı kabul eden bir oturum açma tetikleyicisi bu girişleri reddeder; o zaman önbelleği
+kaçıran her `Hello` ve HTTP isteği geçici hata alır ve oturum sonu yoklaması da başarısız olduğundan önbelleğe de güvenilmez, yani
+düğüm oturum doğrulayamaz. Sınıflandırıcı bu oturumları başka bir iş yükü grubuna koyarsa aramalar o grubun sınırlarıyla koşar.
+`yanki doctor`'ın `sql` denetimi bu adla da bir giriş açar ve reddedilirse Error verir (`docs/operations.md` §9).
 
 ---
 

@@ -19,7 +19,9 @@ namespace Yanki.Data.Diagnostics;
 /// Pending migrations are a warning for the same reason - the node
 /// may still be serving a compatible older schema during a rolling upgrade. A database that is
 /// missing, not accessible, or has no migration applied at all is an error: there is no schema to
-/// serve.
+/// serve. The session lookups and the session end poll log in with an <c>Application Name</c> of their own
+/// (<see cref="SqlConnectionSource.OpenSessionCheckAsync"/>); a login refused under that name is an error, because
+/// a node then cannot check a session that is not in its cache.
 /// </remarks>
 public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScopeFactory scopeFactory)
     : IDoctorCheck
@@ -97,6 +99,27 @@ public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScop
         {
             details["error"] = ex.Message;
             return DoctorResult.Error("The SQL Server connection string is not usable.", details);
+        }
+
+        details["sessionCheckApplicationName"] = connections.SessionCheckApplication;
+        try
+        {
+            await using var connection = await connections.OpenSessionCheckProbeAsync(cancellationToken);
+            await using var command = new SqlCommand("SELECT 1;", connection)
+            {
+                CommandTimeout = connections.CommandTimeoutSeconds,
+            };
+
+            await command.ExecuteScalarAsync(cancellationToken);
+        }
+        catch (SqlException ex)
+        {
+            details["error"] = ex.Message;
+            return DoctorResult.Error(
+                $"The main login works, but the session-check login (Application Name '{connections.SessionCheckApplication}') " +
+                "was refused; a logon trigger or another rule keyed on APP_NAME() must allow it, or no session can be " +
+                "checked outside the node's cache.",
+                details);
         }
 
         int appliedCount;
