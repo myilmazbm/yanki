@@ -15,6 +15,12 @@ namespace Yanki.Server.Hosting;
 /// lookups no longer draw from this pool: they are batched on the session-check pool, a handful of connections
 /// per node (<c>SqlConnectionSource.OpenSessionCheckAsync</c>, m2-stab defect 2). An idle pooled connection costs the
 /// server a session, not a worker.</para>
+/// <para><c>Pool Blocking Period</c> = <c>NeverBlock</c> on every node (SqlClient's <c>Auto</c> blocks for any server
+/// that is not Azure SQL). With blocking, one failed physical open makes the pool keep that error and answer it, at once,
+/// to every request then waiting for a new connection and to every request needing one for the next 5 s (doubling to 60 s
+/// on repeated failures): during a ramp or a wave, while the pool is still growing, one failed login became dozens of
+/// <c>/sync</c> 503s within 5 s (<c>docs/m2-measurements.md</c> "Bulgu 4"). Without it a failed open fails only the
+/// request that made it; the others open their own connections, each bounded by <c>Connect Timeout</c>.</para>
 /// <para><c>Connect Timeout</c> = <see cref="MeshConnectTimeoutSeconds"/> and <c>Connect Retry Count</c> = 0 on a
 /// mesh node only. In SqlClient the connect timeout also bounds the wait for a free pooled connection, and the idle
 /// connection resiliency (SqlClient's default: one retry after <c>Connect Retry Interval</c>, 10 s) would add a
@@ -64,6 +70,12 @@ internal static class SqlConnectionPoolDefaults
         if (!builder.ShouldSerialize("Max Pool Size"))
         {
             builder.MaxPoolSize = Math.Max(DefaultMaxPoolSize, builder.MinPoolSize);
+            changed = true;
+        }
+
+        if (!builder.ShouldSerialize("Pool Blocking Period"))
+        {
+            builder.PoolBlockingPeriod = PoolBlockingPeriod.NeverBlock;
             changed = true;
         }
 
@@ -121,7 +133,7 @@ internal static class SqlConnectionPoolDefaults
             var builder = new SqlConnectionStringBuilder(connectionString);
             return string.Create(
                 CultureInfo.InvariantCulture,
-                $"Max Pool Size {builder.MaxPoolSize}, Connect Timeout {builder.ConnectTimeout} s, Connect Retry Count {builder.ConnectRetryCount}");
+                $"Max Pool Size {builder.MaxPoolSize}, Pool Blocking Period {builder.PoolBlockingPeriod}, Connect Timeout {builder.ConnectTimeout} s, Connect Retry Count {builder.ConnectRetryCount}");
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException)
         {

@@ -1135,6 +1135,67 @@ rampadaki 503'lerle başarısız, denetimi 14.933 / 15.030 istemci) ve madde 3'�
 - **4,00 sn'lik dalga.** Tek örnek değildir: 2 çekirdekli n2'nin aldığı üç dalga 4,09–4,41 sn, öteki altısı 2,34–3,56 sn; fark
   oynatmadadır.
 
+### Bulgu 4: rampada `/sync` 503 (2026-11-30, üçüncü adım)
+
+**Gözlenen.** Madde 4'ün ikinci kümesinin chaos-3'ünde rampada (15.000 istemci, 500 bağlantı/sn, üç taze düğüm) 97 ilk `/sync`
+503 aldı, aynı milisaniyede patlamalar hâlinde: n0'da 08:06:31,719'da 32 (her biri ~21 ms sürdü), 32,760'ta 15, 34,800'de 13,
+35,722–35,723'te 11; n1'de 31,708'de 12, 32,738–32,739'da 14. İlk patlamadan sonrakiler 0,07–0,6 ms'de yanıtlandı; hepsi ilk
+patlamadan sonraki 5 sn'nin içindedir ve sonra, istekler her saniye 167'lik patlamalarla gelmeyi sürdürdüğü hâlde, 503 yoktur.
+Düğümün havuzu o anda hâlâ büyüyordu (n0'ın SQL oturumları 78 → 79 → 82).
+
+**Elenen adaylar.** (b) Oturum araması partisinin düşmesi: arama hatası 503'ü kimlik doğrulama katmanında verir ve olay 2109'u
+(Warning) yazar; chaos-3'ün üç düğüm logunda 2109 yoktur, ve rampada `/sync` aynı düğümde `Hello`'dan sonra geldiği için oturumu
+önbellekten alır. (c) `/sync` yolunda paylaşılan bir yükleme: yoktur; `/sync` istek başına tek ifadedir (`ReadSyncAsync` →
+`ChatSql.RunAsync`), istekler arasında paylaşılan tek şey düğümün ana bağlantı havuzudur. SQL'de o aralıkta kilitlenme ya da hata
+olayı yoktur (`system_health`, inceleme). Kalan aday (a): havuzun hatası.
+
+**Neden: SqlClient havuzunun engelleme süresi (gösterildi); onu tetikleyen ilk başarısız açılış (bulunamadı).** SqlClient
+(`Pool Blocking Period=Auto`, Azure SQL dışındaki sunucuda engelleme açık) bir fiziksel bağlantı açılışı başarısız olunca hatayı
+havuzda tutar: o an yeni bağlantı bekleyen her istek aynı hatayı birlikte alır ve sonraki 5 sn (art arda hatalarda 60 sn'ye kadar
+ikiye katlanır) yeni bağlantı gereken her istek SQL'e gitmeden aynı hatayla döner; boşta bağlantı bulan istek etkilenmez. chaos-3'ün
+imzası budur: bekleyenlerin ortak patlaması (~21 ms), sonra 5 sn boyunca milisaniyenin altında dönen patlamalar ve ardından hiçbir
+şey. Kanıt, kümenin kendi LocalDB örneğinde tek bir yeni fiziksel girişi reddeden bir oturum açma tetikleyicisiyle (havuzdan yeniden
+kullanılan bağlantıların girişi sayılmaz, `EVENTDATA` `IsPooled`; tetikleyici her denemeden sonra kaldırıldı):
+
+- *Tek başına havuz* (ayrı bir istemci süreci, aynı SqlClient 6.1.7, saniyede bir 167 eşzamanlı istek, soğuk havuz, ilk yeni giriş
+  reddedildi): `Auto`'da beş denemede de ilk saniyenin 166–167 isteği aynı hatayı 7–68 ms'de birlikte aldı ve sonraki dört saniyenin
+  her birinde 166–167 istek 0,02–0,9 ms'de düştü (deneme başına 830–1.002 hata); `NeverBlock`'ta beş denemede de 1 hata (reddedilen
+  isteğin kendisi), öteki istekler kendi bağlantılarını açtı.
+- *Düğümde, rampada* (`yanki-cluster chaos --kills 0`, aşağıdaki koşullar, rampanın 12. saniyesinde ana havuzların ilk yeni girişi
+  reddedildi): düzeltmeden önce üç denemede tek düğümde 224, 243 ve 133 ilk `/sync` düştü; ilki 47–65 ms'de, kalanlar 0,07–1 ms'de,
+  aynı milisaniyede patlamalar hâlinde, ilk hatadan sonraki 4,0–5,0 sn içinde. Düzeltmeden sonra beş denemede her seferinde 1
+  (reddedilen isteğin kendisi). Tetikleyicinin reddi SQL 17892 (sınıf 14) olarak gelir; bu geçici sayılmadığı için deneylerde
+  yanıt 503 değil 500'dür. chaos-3'teki ilk hata geçici sınıftaydı (503); numarası o koşuda loglanmadı.
+
+**Bulunamayan: ilk başarısız açılış.** chaos-3 koşullarına yakın 30 rampada (aşağıda) yeniden üretilmedi: 29 geçerli rampada 0
+`/sync` 5xx, 0 olay 1091, SQL'in bağlantı halka tamponunda (`RING_BUFFER_CONNECTIVITY`) hata kaydı 0 (bir rampa aracın port
+çakışmasıyla geçersizdir, ürünle ilgisi yoktur). İlk hatanın ne olduğu (adlandırılmış kanal, giriş, sunucu) **gösterilmedi**;
+bir sonraki seferde düğüm onu adlandırır: 503 veren her uç nokta, WebSocket isteği ve oynatma okuması nedeni olay 1091 ile loglar
+(aşama `connection`/`statement`, tür, SQL hata numarası ve sınıfı, süre; saniyede bir satır, aradakilerin sayısı;
+`docs/operations.md` "Sorun giderme"). Bağlantı aşamasında 1 ms'nin altında süren hata havuzun tuttuğu hatadır.
+
+**Düzeltme.** Host, bağlantı dizesinde yazılı değilse `Pool Blocking Period=NeverBlock` koyar (`SqlConnectionPoolDefaults`; ana
+havuz ve oturum denetimi havuzu ikisi de; `docs/configuration.md`). Bir açılış hatası artık yalnız kendi isteğini düşürür; kaynağı
+ilk hata olan 1 istek dışındaki 96 isteğin nedeni ortadan kalkar. Oturum denetimi havuzu için de önemlidir: orada tek bir başarısız
+açılış 5 sn boyunca her toplu aramayı, yani dalgadaki her `Hello`'yu düşürebilirdi (ikinci blok kararı 2'nin aradığı kırılma); bu
+ölçülmedi. Zaman aşımı, havuz boyutu ve yeniden deneme değişmedi. Bedel: SQL gerçekten erişilemezken her istek kendi açılışını dener
+ve hatayı `Connect Timeout` içinde (mesh düğümünde 4 sn) alır, engellemede hemen alırdı. Sıcak yol: ayar yalnız SqlClient'ın açılış
+hatası yolunda okunur, hatasız çalışmada davranış aynıdır; bu yüzden madde 3'ün önce/sonra çifti **koşulmadı** (gerekirse dördüncü
+adımın kümesi sayıyı verir).
+
+**Koşullar.** Kendi küme örneği (SQL Server 2025 Express LocalDB 17.0.4025.3), üç düğüm (Release, `api`, mesh açık, `ws`, ölçü
+aleti dökümü açık), aracın varsayılan maskeleri; madde 4'ün tohum parametreleri ama **5.000.000 mesaj** (`/sync` mesajlara
+dokunmaz; tohumlama 1,2 dk). Veritabanı küçük olduğu için arabellek baskısı chaos-3'ünkinden azdır (orada 15 GB'lık veritabanı, ~1,4
+GB arabellek); ilk hatayı yeniden üretmemenin nedeni bu olabilir, **gösterilmedi**. Rampa başına: taze düğümler, 15.000 üreteç
+istemcisi 500/sn (rampa 29,5–29,6 sn), 30 kanarya, ısınma 5 sn, kararlı 20 sn, öldürme yok; komut
+`yanki-cluster chaos --kills 0 --required-kills 0 --warmup 5s --duration 20s` (arka arkaya rampalarda açık port aralıkları dört
+aralık arasında döndü). Her rampadan önce 15 sn'lik toplam işlemci ortalama %2,3–7,3, en çok %13,2 (bizden süreç yok); laboratuvar
+VM'leri açık.
+
+**Açık kalan.** (1) İlk başarısız açılışın nedeni (olay 1091 bir sonraki seferde adlandırır). (2) `/sync`, açılışında geçici olmayan
+bir SQL hatası alırsa 500 döner (deneylerdeki 17892); ürün davranışı değişmedi. (3) Bir koşunun tek bir başarısız açılışı yine bir
+`/sync`'i düşürür; karar 6(b)'nin "503 alan `/sync` olmamalı" sözü için bu tek isteğin de kalkması ilk hatanın nedenine bağlıdır.
+
 ## 500M tohumlama (2026-11-29, laboratuvar)
 
 Madde 5'in veritabanı bir kez tohumlandı ve yedeklendi (`m2-e2e-seed`); madde 5'in bütün koşuları bu veritabanındadır (aşağıda).

@@ -23,6 +23,7 @@ public sealed class ClusterHostingValidationTests
         var single = new SqlConnectionStringBuilder(SqlConnectionPoolDefaults.Apply(Configured, meshNode: false));
         Assert.Equal(SqlConnectionPoolDefaults.DefaultMaxPoolSize, single.MaxPoolSize);
         Assert.Equal(15, single.ConnectTimeout);
+        Assert.Equal(PoolBlockingPeriod.NeverBlock, single.PoolBlockingPeriod);
 
         var mesh = new SqlConnectionStringBuilder(SqlConnectionPoolDefaults.Apply(Configured, meshNode: true));
         Assert.Equal(SqlConnectionPoolDefaults.MeshConnectTimeoutSeconds, mesh.ConnectTimeout);
@@ -33,6 +34,9 @@ public sealed class ClusterHostingValidationTests
             SqlConnectionPoolDefaults.Apply(Configured + ";Max Pool Size=100;Connection Timeout=15", meshNode: true));
         Assert.Equal(100, explicitValues.MaxPoolSize);
         Assert.Equal(15, explicitValues.ConnectTimeout);
+
+        var blocking = new SqlConnectionStringBuilder(SqlConnectionPoolDefaults.Apply(Configured + ";Pool Blocking Period=AlwaysBlock", meshNode: true));
+        Assert.Equal(PoolBlockingPeriod.AlwaysBlock, blocking.PoolBlockingPeriod);
     }
 
     [Fact]
