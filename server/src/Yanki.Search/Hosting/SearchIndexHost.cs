@@ -8,6 +8,7 @@ using Yanki.Core.Hosting;
 using Yanki.Core.Search;
 using Yanki.Data.Search;
 using Yanki.Search.Feed;
+using Yanki.Search.Index;
 using Yanki.Search.Rebuild;
 
 namespace Yanki.Search.Hosting;
@@ -54,6 +55,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
     private long _lastCaughtUp; // 0: never
     private volatile SearchFeedPosition? _rebuildPosition;
     private SearchIndexRoot? _root;
+    private Task? _purge;
 
     /// <summary>Creates the host; nothing runs until it is started on a <c>search</c> node.</summary>
     public SearchIndexHost(
@@ -146,6 +148,11 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
             Serving? serving = Volatile.Read(ref _serving);
             SearchNodeStatus? final = serving is null ? null : Snapshot(serving, null);
             await CloseAsync(commit: true, root);
+            if (_purge is { } purge)
+            {
+                await purge; // The close aborted it; it never throws.
+            }
+
             await WriteStoppedAsync(final ?? await statusLoop);
         }
     }
@@ -255,6 +262,8 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
                     await CloseAsync(commit: false, root);
                     return;
                 }
+
+                StartPurgeIfDue(serving, cancellationToken);
             }
 
             if (poll.CaughtUp)
@@ -266,6 +275,50 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
 
     private TimeSpan Retention => TimeSpan.FromHours(_options.ChangeRetentionHours);
 
+    /// <summary>
+    /// P20 (w): starts the deleted-text purge of the serving index when <see cref="DeletedTextRule"/> says it is due. It
+    /// runs beside the feed and the queries; a switch or close disposes the handle, which aborts it, and the next index
+    /// carries its own schedule.
+    /// </summary>
+    private void StartPurgeIfDue(Serving serving, CancellationToken cancellationToken)
+    {
+        if (_purge is { IsCompleted: false } || serving.Handle is not IDeletedTextPurge purge)
+        {
+            return;
+        }
+
+        DateTime now = _time.GetUtcNow().UtcDateTime;
+        if (DeletedTextRule.Due(purge.DeletedTextSince, purge.LastPurgeDuration, TimeSpan.FromHours(_options.DeletedTextMaxAgeHours), now))
+        {
+            _purge = PurgeAsync(serving.Generation, purge, now - purge.DeletedTextSince!.Value, cancellationToken);
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A failed purge is logged and retried at the next check; it must not stop the feed.")]
+    private async Task PurgeAsync(string generation, IDeletedTextPurge purge, TimeSpan age, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        long started = _time.GetTimestamp();
+        SearchNodeLog.PurgeStarted(_logger, generation, age.TotalHours);
+        try
+        {
+            if (await purge.PurgeDeletedTextAsync(cancellationToken))
+            {
+                double seconds = _time.GetElapsedTime(started).TotalSeconds;
+                SearchNodeLog.PurgeCompleted(_logger, generation, seconds);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Stopping.
+        }
+        catch (Exception ex)
+        {
+            SearchNodeLog.PurgeFailed(_logger, generation, ex);
+        }
+    }
+
     private async Task<bool> OpenAsync(ISearchIndexEngine engine, SearchIndexRoot root, string generation, CancellationToken cancellationToken)
     {
         _state = SearchNodeStates.Opening;
@@ -274,7 +327,18 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         bool opened = false;
         try
         {
-            handle = await engine.OpenAsync(root.GenerationPath(generation), cancellationToken);
+            try
+            {
+                handle = await engine.OpenAsync(root.GenerationPath(generation), cancellationToken);
+            }
+            catch (InvalidDataException ex)
+            {
+                // Another format (an older or newer version wrote it) or a damaged index: it is a cache, so rebuild it
+                // rather than fail and retry the same open for ever.
+                SearchNodeLog.Unreadable(_logger, generation, ex);
+                return false;
+            }
+
             if (handle.CommittedPosition is not { } position)
             {
                 SearchNodeLog.BehindRetention(_logger, SearchNodeStates.NoCommit);

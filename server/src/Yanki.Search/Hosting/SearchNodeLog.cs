@@ -55,4 +55,16 @@ internal static partial class SearchNodeLog
 
     [LoggerMessage(EventId = 3615, Level = LogLevel.Information, Message = "A search rebuild is already running in another process; waiting for it.")]
     public static partial void RebuildBusy(ILogger logger);
+
+    [LoggerMessage(EventId = 3616, Level = LogLevel.Warning, Message = "The search index {Generation} cannot be read by this version; it is rebuilt.")]
+    public static partial void Unreadable(ILogger logger, string generation, Exception exception);
+
+    [LoggerMessage(EventId = 3617, Level = LogLevel.Information, Message = "Deleted-text purge of {Generation} started; the oldest waiting deletion is {AgeHours:F1} h old.")]
+    public static partial void PurgeStarted(ILogger logger, string generation, double ageHours);
+
+    [LoggerMessage(EventId = 3618, Level = LogLevel.Information, Message = "Deleted-text purge of {Generation} completed in {Seconds:F0} s.")]
+    public static partial void PurgeCompleted(ILogger logger, string generation, double seconds);
+
+    [LoggerMessage(EventId = 3619, Level = LogLevel.Error, Message = "Deleted-text purge of {Generation} failed; it is retried at the next check.")]
+    public static partial void PurgeFailed(ILogger logger, string generation, Exception exception);
 }

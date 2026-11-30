@@ -20,9 +20,10 @@ public interface ISearchFeedReader
         throw new NotSupportedException("The search feed is not implemented yet (m3-search-node).");
 
     /// <summary>
-    /// Edits and deletions from <c>message_changes</c> after <paramref name="afterChangeId"/> in id order, never past
-    /// the first missing id until it is older than <paramref name="gapMargin"/> on SQL Server's clock (docs/data-model.md:
-    /// identity order is not commit order), each with the message's current state. At most <paramref name="limit"/>.
+    /// Edits and deletions from <c>message_changes</c> after <paramref name="afterChangeId"/> in id order, each with the
+    /// message's current state, at most <paramref name="limit"/>. The returned cursor never passes the first missing id
+    /// until it is older than <paramref name="gapMargin"/> on SQL Server's clock (docs/data-model.md: identity order is
+    /// not commit order); rows beyond that id may be returned and are applied at once.
     /// </summary>
     Task<SearchChangePage> ReadChangesAsync(long afterChangeId, TimeSpan gapMargin, int limit, CancellationToken cancellationToken) =>
         throw new NotSupportedException("The search feed is not implemented yet (m3-search-node).");
