@@ -5,6 +5,7 @@ using System.Text;
 using Microsoft.Data.SqlClient;
 using Yanki.Core.Conversations;
 using Yanki.Core.Data;
+using Yanki.Core.Domain;
 using Yanki.Data.Modeling;
 
 namespace Yanki.Data.Chat;
@@ -17,14 +18,45 @@ namespace Yanki.Data.Chat;
 internal static class ChatSql
 {
     /// <summary>
-    /// The message columns every read selects, in the order <see cref="ReadMessage"/> reads them; prefix the
-    /// table alias <c>m</c>.
+    /// The message columns every read selects, in the order <see cref="ReadMessage"/> reads them: the table alias
+    /// <c>m</c> for the message and <c>t</c> for its thread summary, which <see cref="ThreadJoin"/> brings in (M3, P8:
+    /// every root read from SQL carries its summary).
     /// </summary>
     public const string MessageColumns =
-        "m.id, m.conversation_id, m.seq, m.rev, m.sender_id, m.client_msg_id, m.body, m.metadata, m.created_at, m.deleted_at";
+        "m.id, m.conversation_id, m.seq, m.rev, m.sender_id, m.client_msg_id, m.body, m.metadata, m.created_at, m.deleted_at, " +
+        "m.parent_id, m.kind, m.edited_at, m.mentions, m.reaction_summary, m.deleted_by, " +
+        "t.reply_count, t.last_reply_seq, t.last_reply_at";
+
+    /// <summary>
+    /// The join behind the <c>t</c> columns of <see cref="MessageColumns"/>: one seek on <c>thread_meta</c>'s key per
+    /// root row (a reply never matches), after the message rows are chosen.
+    /// </summary>
+    public const string ThreadJoin =
+        "LEFT JOIN dbo.thread_meta AS t ON m.parent_id IS NULL AND t.root_message_id = m.id";
 
     /// <summary>Number of columns in <see cref="MessageColumns"/>.</summary>
-    public const int MessageColumnCount = 10;
+    public const int MessageColumnCount = 19;
+
+    /// <summary>
+    /// <see cref="MessageColumnCount"/> typed NULLs, for result rows that carry no message (the constant rows of a
+    /// batch's failure path).
+    /// </summary>
+    public const string NullMessageColumns =
+        "CONVERT(binary(16), NULL), CONVERT(uniqueidentifier, NULL), CONVERT(bigint, NULL), CONVERT(bigint, NULL), " +
+        "CONVERT(uniqueidentifier, NULL), CONVERT(uniqueidentifier, NULL), CONVERT(nvarchar(4000), NULL), " +
+        "CONVERT(nvarchar(max), NULL), CONVERT(datetime2(3), NULL), CONVERT(datetime2(3), NULL), " +
+        "CONVERT(binary(16), NULL), CONVERT(tinyint, NULL), CONVERT(datetime2(3), NULL), CONVERT(varbinary(321), NULL), " +
+        "CONVERT(varchar(2000), NULL), CONVERT(uniqueidentifier, NULL), CONVERT(int, NULL), CONVERT(bigint, NULL), " +
+        "CONVERT(datetime2(3), NULL)";
+
+    /// <summary>
+    /// The caller's own emojis on a message (alias <c>m</c>; the caller is <c>@user_id</c>), one key-prefix seek on
+    /// <c>reactions</c>, only for a message that has a summary (docs/protocol.md "<c>myReactions</c> zarfı"); its
+    /// column is <c>mr.emojis</c>. Whether the summary is incomplete is decided in C# from the same row.
+    /// </summary>
+    public const string MyReactionsApply =
+        "OUTER APPLY (SELECT STRING_AGG(r.emoji, NCHAR(10)) AS emojis FROM dbo.reactions AS r " +
+        "WHERE m.reaction_summary IS NOT NULL AND r.message_id = m.id AND r.user_id = @user_id) AS mr";
 
     /// <summary>Unique index violations (2601, 2627).</summary>
     public static bool IsUniqueViolation(SqlException exception) => exception.Number is 2601 or 2627;
@@ -192,6 +224,13 @@ internal static class ChatSql
     public static Guid? GetGuidOrNull(SqlDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null : reader.GetGuid(ordinal);
 
+    /// <summary>Reads a nullable string (rows are buffered: no blocking read).</summary>
+    public static string? GetStringOrNull(SqlDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+
+    /// <summary>Whether a column is NULL (rows are buffered: no blocking read).</summary>
+    public static bool IsNull(SqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal);
+
     /// <summary>Reads a UTC <c>datetime2</c>.</summary>
     public static DateTime ReadUtc(SqlDataReader reader, int ordinal) =>
         DateTime.SpecifyKind(reader.GetDateTime(ordinal), DateTimeKind.Utc);
@@ -202,7 +241,9 @@ internal static class ChatSql
 
     /// <summary>
     /// Reads the <see cref="MessageColumns"/> starting at <paramref name="offset"/>; null when the row has no
-    /// message (an outer apply without a match).
+    /// message (an outer apply without a match). A deleted message carries no body, metadata, mentions, reactions or
+    /// edit time (the batches clear them); a root carries its thread summary (<see cref="ThreadSummaryRecord.Empty"/>
+    /// without replies), a reply none.
     /// </summary>
     public static ChatMessageRecord? ReadMessage(SqlDataReader reader, int offset)
     {
@@ -211,16 +252,39 @@ internal static class ChatSql
             return null;
         }
 
+        Guid senderId = reader.GetGuid(offset + 4);
+        DateTime? deletedAt = ReadUtcOrNull(reader, offset + 9);
+        Guid? parentId = reader.IsDBNull(offset + 10) ? null : MessageIdStorage.Read(reader, offset + 10);
+        bool deleted = deletedAt is not null;
+
+        ThreadSummaryRecord? thread = null;
+        if (parentId is null)
+        {
+            thread = reader.IsDBNull(offset + 16)
+                ? ThreadSummaryRecord.Empty
+                : new ThreadSummaryRecord(
+                    reader.GetInt32(offset + 16),
+                    GetInt64OrZero(reader, offset + 17),
+                    ReadUtcOrNull(reader, offset + 18));
+        }
+
         return new ChatMessageRecord(
             MessageIdStorage.Read(reader, offset),
             reader.GetGuid(offset + 1),
             reader.GetInt64(offset + 2),
             reader.IsDBNull(offset + 3) ? 0 : reader.GetInt64(offset + 3),
-            reader.GetGuid(offset + 4),
+            senderId,
             reader.GetGuid(offset + 5),
-            reader.IsDBNull(offset + 6) ? null : reader.GetString(offset + 6),
-            reader.IsDBNull(offset + 7) ? null : reader.GetString(offset + 7),
+            deleted || reader.IsDBNull(offset + 6) ? null : reader.GetString(offset + 6),
+            deleted || reader.IsDBNull(offset + 7) ? null : reader.GetString(offset + 7),
             ReadUtc(reader, offset + 8),
-            ReadUtcOrNull(reader, offset + 9));
+            deletedAt,
+            parentId,
+            (MessageKind)reader.GetByte(offset + 11),
+            deleted ? null : ReadUtcOrNull(reader, offset + 12),
+            deleted || reader.IsDBNull(offset + 13) ? null : MessageStateCodec.DecodeMentions((byte[])reader.GetValue(offset + 13)),
+            deleted || reader.IsDBNull(offset + 14) ? null : MessageStateCodec.DecodeSummary(reader.GetString(offset + 14)),
+            thread,
+            DeletedByModerator: deleted && !reader.IsDBNull(offset + 15) && reader.GetGuid(offset + 15) != senderId);
     }
 }

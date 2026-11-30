@@ -71,7 +71,8 @@ public sealed class ChatWriteTests(YankiDatabaseFixture fixture) : IClassFixture
 
         AppendResult duplicate = await Writer.AppendAsync(first with { Body = "ignored" }, Ct);
         Assert.Equal(AppendStatus.Duplicate, duplicate.Status);
-        Assert.Equal(appended.Message, duplicate.Message);
+        // The duplicate is read from SQL, so the root carries its (empty) thread summary (P8); the live append does not.
+        Assert.Equal(appended.Message! with { Thread = ThreadSummaryRecord.Empty }, duplicate.Message);
         Assert.True(duplicate.SenderIsMember);
 
         Assert.Equal(AppendStatus.Conflict, (await Writer.AppendAsync(first with { ConversationId = other }, Ct)).Status);

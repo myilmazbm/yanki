@@ -15,6 +15,12 @@ namespace Yanki.Data.Chat;
 /// </summary>
 public sealed class SqlDeliveryReader(SqlConnectionSource connections) : IDeliveryReader
 {
+    // The stored message columns of a replay stream (alias a or b), in the order of the stream-0 row above.
+    private static string StreamColumns(string alias) =>
+        ("m.id, m.conversation_id, m.seq, m.rev, m.sender_id, m.client_msg_id, m.body, m.metadata, m.created_at, " +
+         "m.deleted_at, m.parent_id, m.kind, m.edited_at, m.mentions, m.reaction_summary, m.deleted_by")
+            .Replace("m.", alias + ".", StringComparison.Ordinal);
+
     private const string ForwardSql = $"""
         SET NOCOUNT ON;
         SELECT c.last_seq, c.members_rev, {ChatSql.MessageColumns}
@@ -25,6 +31,7 @@ public sealed class SqlDeliveryReader(SqlConnectionSource connections) : IDelive
                        AND m.seq > @after_seq
                        AND m.seq <= COALESCE(@through_seq, c.last_seq)
                      ORDER BY m.seq) AS m
+        {ChatSql.ThreadJoin}
         WHERE c.id = @conversation_id
         ORDER BY m.seq;
         """;
@@ -41,6 +48,7 @@ public sealed class SqlDeliveryReader(SqlConnectionSource connections) : IDelive
               ORDER BY i.id) AS k
         JOIN dbo.messages AS m ON m.conversation_id = k.conversation_id AND m.seq = k.seq
         JOIN dbo.conversations AS c ON c.id = m.conversation_id
+        {ChatSql.ThreadJoin}
         ORDER BY m.id;
         """;
 
@@ -64,8 +72,7 @@ public sealed class SqlDeliveryReader(SqlConnectionSource connections) : IDelive
             JOIN dbo.conversations AS c ON c.id = r.cid
             JOIN dbo.conversation_members AS cm ON cm.conversation_id = c.id AND cm.user_id = @user_id)
         SELECT s.i, s.cid, s.through_seq, s.through_rev, s.last_seq, s.last_rev, s.visible_from_seq, s.members_rev,
-               x.stream, x.id, x.conversation_id, x.seq, x.rev, x.sender_id, x.client_msg_id, x.body, x.metadata,
-               x.created_at, x.deleted_at
+               m.stream, {ChatSql.MessageColumns}
         FROM s
         CROSS APPLY (
             SELECT 0 AS stream, CONVERT(bigint, NULL) AS ord, CONVERT(binary(16), NULL) AS id,
@@ -73,24 +80,28 @@ public sealed class SqlDeliveryReader(SqlConnectionSource connections) : IDelive
                    CONVERT(bigint, NULL) AS rev, CONVERT(uniqueidentifier, NULL) AS sender_id,
                    CONVERT(uniqueidentifier, NULL) AS client_msg_id, CONVERT(nvarchar(4000), NULL) AS body,
                    CONVERT(nvarchar(max), NULL) AS metadata, CONVERT(datetime2(3), NULL) AS created_at,
-                   CONVERT(datetime2(3), NULL) AS deleted_at
+                   CONVERT(datetime2(3), NULL) AS deleted_at, CONVERT(binary(16), NULL) AS parent_id,
+                   CONVERT(tinyint, NULL) AS kind, CONVERT(datetime2(3), NULL) AS edited_at,
+                   CONVERT(varbinary(321), NULL) AS mentions, CONVERT(varchar(2000), NULL) AS reaction_summary,
+                   CONVERT(uniqueidentifier, NULL) AS deleted_by
             UNION ALL
-            SELECT 1, a.seq, {ChatSql.MessageColumns.Replace("m.", "a.", StringComparison.Ordinal)}
+            SELECT 1, a.seq, {StreamColumns("a")}
             FROM (SELECT TOP (s.lim + 1) m.*
                   FROM dbo.messages AS m
                   WHERE s.after_seq IS NOT NULL AND s.lim > 0
                     AND m.conversation_id = s.cid AND m.seq > s.from_seq AND m.seq <= s.through_seq
                   ORDER BY m.seq) AS a
             UNION ALL
-            SELECT 2, b.rev, {ChatSql.MessageColumns.Replace("m.", "b.", StringComparison.Ordinal)}
+            SELECT 2, b.rev, {StreamColumns("b")}
             FROM (SELECT TOP (s.lim + 1) m.*
                   FROM dbo.messages AS m
                   WHERE s.after_rev IS NOT NULL AND s.lim > 0
                     AND m.conversation_id = s.cid AND m.rev IS NOT NULL
                     AND m.rev > s.after_rev AND m.rev <= s.through_rev
                     AND m.seq >= s.visible_from_seq
-                  ORDER BY m.rev) AS b) AS x
-        ORDER BY s.i, x.stream, x.ord;
+                  ORDER BY m.rev) AS b) AS m
+        {ChatSql.ThreadJoin}
+        ORDER BY s.i, m.stream, m.ord;
         """;
 
     /// <inheritdoc />
