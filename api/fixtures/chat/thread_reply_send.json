@@ -1,0 +1,176 @@
+{
+  "format": 2,
+  "description": "DRAFT (M3, T1). A reply is an ordinary message with parentId: it takes the conversation's next seq, Ack{id, seq, createdAt} and one MessageAppended carrying parentId reach every member; sending a reply does not move the sender's read cursor; history pages carry the root's thread summary ({} for a root without replies) and never on a reply. A parentId naming a reply, a message of another conversation or an unknown id is NOT_FOUND, a malformed parentId INVALID_FRAME; none of them spends a seq.",
+  "clientActor": "alice",
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": ["alice", "bob"],
+        "messages": [
+          { "sender": "alice", "count": 2 },
+          { "sender": "bob", "count": 1, "parent": 1 }
+        ]
+      },
+      {
+        "name": "c2",
+        "type": "group",
+        "owner": "bob",
+        "members": ["bob", "alice"],
+        "messages": [{ "sender": "bob", "count": 1 }]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000000401", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000000402", "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:bob}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000403",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000401", "body": "yanit", "parentId": "{{msg:c1:1}}" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000000403", "id": "{{bind:r4}}", "seq": "4", "createdAt": "…" } },
+        {
+          "id": "{{bind:ev4}}",
+          "messageAppended": {
+            "message": { "id": "{{bind:r4}}", "conversationId": "{{conv:c1}}", "seq": "4", "senderId": "{{user:alice}}", "parentId": "{{msg:c1:1}}", "body": "yanit", "rev": "{{absent}}", "thread": "{{absent}}" },
+            "path": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "{{ref:ev4}}",
+        "messageAppended": {
+          "message": { "id": "{{ref:r4}}", "conversationId": "{{conv:c1}}", "seq": "4", "senderId": "{{user:alice}}", "parentId": "{{msg:c1:1}}", "body": "yanit" },
+          "path": "{{absent}}"
+        }
+      }
+    },
+    { "actor": "alice", "dir": "barrier" },
+    { "actor": "bob", "dir": "barrier" },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": {
+        "status": 200,
+        "json": { "conversations": ["{{unordered}}", { "id": "{{conv:c1}}", "lastSeq": "4", "lastReadSeq": "2" }, { "id": "{{conv:c2}}", "lastSeq": "1" }] }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages" },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            { "seq": "1", "id": "{{msg:c1:1}}", "parentId": "{{absent}}", "thread": { "replyCount": 2, "lastReplySeq": "4", "lastReplyAt": "…" } },
+            { "seq": "2", "id": "{{msg:c1:2}}", "parentId": "{{absent}}", "thread": { "{{exact}}": true } },
+            { "seq": "3", "id": "{{msg:c1:3}}", "parentId": "{{msg:c1:1}}", "thread": "{{absent}}" },
+            { "seq": "4", "id": "{{ref:r4}}", "parentId": "{{msg:c1:1}}", "body": "yanit", "thread": "{{absent}}" }
+          ],
+          "rangeFrom": "1",
+          "rangeTo": "4",
+          "hasMore": false,
+          "myReactions": {}
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000404",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000402", "body": "yanitin yaniti", "parentId": "{{msg:c1:3}}" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000000404", "code": "ERROR_CODE_NOT_FOUND", "message": "…" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000405",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000403", "body": "baska konusma", "parentId": "{{msg:c2:1}}" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000000405", "code": "ERROR_CODE_NOT_FOUND", "message": "…" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000406",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000404", "body": "bilinmeyen kok", "parentId": "0190f0a1-0000-7000-8000-0000000004ff" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000000406", "code": "ERROR_CODE_NOT_FOUND", "message": "…" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000407",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000000405", "body": "bozuk", "parentId": "not-a-uuid" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000000407", "code": "ERROR_CODE_INVALID_FRAME", "message": "…" } }
+    },
+    { "actor": "alice", "dir": "barrier" },
+    { "actor": "bob", "dir": "barrier" },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": {
+        "status": 200,
+        "json": { "conversations": ["{{unordered}}", { "id": "{{conv:c1}}", "lastSeq": "4", "lastReadSeq": "0" }, { "id": "{{conv:c2}}", "lastSeq": "1", "lastReadSeq": "1" }] }
+      }
+    }
+  ]
+}

@@ -1,0 +1,115 @@
+{
+  "format": 2,
+  "description": "DRAFT (M3, T5, T6, K4). A private channel is invisible to a team member who is not in it: not in the channel list, join and reads are 404 (same as missing). The channel owner adds team members (MembershipChanged, full history); a target outside the team is 404; a plain member cannot add (403). The team owner sees the private channel in the list and manages its members without being a member, but cannot read it (404).",
+  "clientActor": "bob",
+  "seed": {
+    "users": ["alice", "bob", "carol", "dave"],
+    "teams": [{ "name": "t1", "members": [{ "user": "alice", "role": "owner" }, "bob", "carol"] }],
+    "conversations": [
+      { "name": "general", "type": "channel", "team": "t1", "general": true, "title": "Genel", "members": ["alice", "bob", "carol"] },
+      {
+        "name": "pc",
+        "type": "channel",
+        "team": "t1",
+        "visibility": "private",
+        "title": "Gizli",
+        "owner": "bob",
+        "members": [{ "user": "bob", "role": "owner" }],
+        "messages": [{ "sender": "bob", "count": 2 }]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000002101", "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:bob}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000002102", "hello": { "protoVersion": 1, "token": "{{token:carol}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:carol}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/teams/{{team:t1}}/channels" },
+      "response": { "status": 200, "json": { "channels": [{ "id": "{{conv:general}}", "general": true }] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/teams/{{team:t1}}/channels" },
+      "response": {
+        "status": 200,
+        "json": {
+          "channels": ["{{unordered}}", { "id": "{{conv:general}}", "isMember": true }, { "id": "{{conv:pc}}", "visibility": "private", "title": "Gizli", "isMember": false, "memberCount": 1 }]
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/channels/{{conv:pc}}/join" },
+      "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:pc}}/messages" },
+      "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/channels/{{conv:pc}}/members", "json": { "userIds": ["{{user:carol}}"] } },
+      "response": { "status": 200, "json": { "membersRev": "2", "added": ["{{user:carol}}"] } }
+    },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "{{bind:mc}}", "membershipChanged": { "conversationId": "{{conv:pc}}", "membersRev": "2", "addedUserIds": ["{{user:carol}}"] } } },
+    { "actor": "carol", "dir": "s2c", "json": { "id": "{{ref:mc}}", "membershipChanged": { "conversationId": "{{conv:pc}}", "membersRev": "2", "addedUserIds": ["{{user:carol}}"] } } },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:pc}}/messages" },
+      "response": { "status": 200, "json": { "messages": [{ "seq": "1" }, { "seq": "2" }], "rangeFrom": "1", "rangeTo": "2", "hasMore": false } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/channels/{{conv:pc}}/members", "json": { "userIds": ["{{user:dave}}"] } },
+      "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/channels/{{conv:pc}}/members", "json": { "userIds": ["{{user:alice}}"] } },
+      "response": { "status": 403, "json": { "title": "…", "status": 403, "code": "forbidden" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "DELETE", "path": "/api/v1/channels/{{conv:pc}}/members/{{user:carol}}" },
+      "response": { "status": 200, "json": { "membersRev": "3" } }
+    },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "{{bind:mc3}}", "membershipChanged": { "conversationId": "{{conv:pc}}", "membersRev": "3", "removedUserIds": ["{{user:carol}}"] } } },
+    { "actor": "carol", "dir": "s2c", "json": { "id": "{{ref:mc3}}", "membershipChanged": { "conversationId": "{{conv:pc}}", "membersRev": "3", "removedUserIds": ["{{user:carol}}"] } } },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:pc}}/messages" },
+      "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
+    },
+    { "actor": "bob", "dir": "barrier" },
+    { "actor": "carol", "dir": "barrier" }
+  ]
+}

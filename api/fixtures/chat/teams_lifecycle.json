@@ -1,0 +1,186 @@
+{
+  "format": 2,
+  "description": "DRAFT (M3, T6, K4). Creating a team creates its General channel with the creator as owner (201, idempotent on requestId: 200 with the same team, no event); a member added to the team joins General (MembershipChanged) and General's members get TeamUpdated; any team member creates a public channel (creator owner; TeamUpdated to General's members); team members list public channels and join them (idempotent); General cannot be left (403); a non-owner cannot rename the team (403); leaving the team removes every channel membership (MembershipChanged per channel, TeamUpdated to General's members and the leaver), after which the team is 404 for the leaver.",
+  "clientActor": "alice",
+  "seed": {
+    "users": ["alice", "bob"]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000002001", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000002002", "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:bob}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/teams", "json": { "requestId": "0190f0a1-0000-7000-8000-600000002001", "name": "Takim", "description": "aciklama" } },
+      "response": {
+        "status": 201,
+        "json": {
+          "team": { "id": "{{bind:t}}", "name": "Takim", "description": "aciklama", "role": "owner", "generalChannelId": "{{bind:g}}" },
+          "general": { "id": "{{ref:g}}", "type": "channel", "teamId": "{{ref:t}}", "general": true, "visibility": "public", "role": "owner", "membersRev": "1", "lastSeq": "0", "visibleFromSeq": "1" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "membershipChanged": { "conversationId": "{{ref:g}}", "membersRev": "1", "addedUserIds": ["{{user:alice}}"] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/teams", "json": { "requestId": "0190f0a1-0000-7000-8000-600000002001", "name": "Baska ad" } },
+      "response": { "status": 200, "json": { "team": { "id": "{{ref:t}}", "name": "Takim" }, "general": { "id": "{{ref:g}}" } } }
+    },
+    { "actor": "alice", "dir": "barrier" },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/teams/{{ref:t}}/members", "json": { "userIds": ["{{user:bob}}"] } },
+      "response": { "status": 200, "json": { "added": ["{{user:bob}}"] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "{{bind:mc2}}", "membershipChanged": { "conversationId": "{{ref:g}}", "membersRev": "2", "addedUserIds": ["{{user:bob}}"] } },
+        { "id": "{{bind:tu1}}", "teamUpdated": { "teamId": "{{ref:t}}" } }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "{{ref:mc2}}", "membershipChanged": { "conversationId": "{{ref:g}}", "membersRev": "2", "addedUserIds": ["{{user:bob}}"] } },
+        { "id": "{{ref:tu1}}", "teamUpdated": { "teamId": "{{ref:t}}" } }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/teams" },
+      "response": { "status": 200, "json": { "teams": [{ "id": "{{ref:t}}", "name": "Takim", "role": "member", "generalChannelId": "{{ref:g}}" }] } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/teams/{{ref:t}}/channels", "json": { "requestId": "0190f0a1-0000-7000-8000-600000002002", "title": "Duyurular", "visibility": "public" } },
+      "response": {
+        "status": 201,
+        "json": { "conversation": { "id": "{{bind:ch}}", "type": "channel", "teamId": "{{ref:t}}", "title": "Duyurular", "visibility": "public", "general": "{{absent}}", "role": "owner", "membersRev": "1" } }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "membershipChanged": { "conversationId": "{{ref:ch}}", "membersRev": "1", "addedUserIds": ["{{user:bob}}"] } },
+        { "id": "{{bind:tu2}}", "teamUpdated": { "teamId": "{{ref:t}}" } }
+      ]
+    },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "{{ref:tu2}}", "teamUpdated": { "teamId": "{{ref:t}}" } } },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/teams/{{ref:t}}/channels" },
+      "response": {
+        "status": 200,
+        "json": {
+          "channels": [
+            "{{unordered}}",
+            { "id": "{{ref:g}}", "teamId": "{{ref:t}}", "general": true, "visibility": "public", "isMember": true, "memberCount": 2 },
+            { "id": "{{ref:ch}}", "teamId": "{{ref:t}}", "title": "Duyurular", "visibility": "public", "isMember": false, "memberCount": 1 }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/channels/{{ref:ch}}/join" },
+      "response": { "status": 200, "json": { "conversation": { "id": "{{ref:ch}}", "role": "member", "visibleFromSeq": "1", "membersRev": "2" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "{{bind:mc3}}", "membershipChanged": { "conversationId": "{{ref:ch}}", "membersRev": "2", "addedUserIds": ["{{user:alice}}"] } }
+    },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "{{ref:mc3}}", "membershipChanged": { "conversationId": "{{ref:ch}}", "membersRev": "2" } } },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/channels/{{ref:ch}}/join" },
+      "response": { "status": 200, "json": { "conversation": { "id": "{{ref:ch}}", "membersRev": "2" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/channels/{{ref:g}}/leave" },
+      "response": { "status": 403, "json": { "title": "…", "status": 403, "code": "forbidden" } }
+    },
+    { "actor": "alice", "dir": "barrier" },
+    { "actor": "bob", "dir": "barrier" },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/channels/{{ref:ch}}/leave" },
+      "response": { "status": 200 }
+    },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "{{bind:mc4}}", "membershipChanged": { "conversationId": "{{ref:ch}}", "membersRev": "3", "removedUserIds": ["{{user:alice}}"] } } },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "{{ref:mc4}}", "membershipChanged": { "conversationId": "{{ref:ch}}", "membersRev": "3" } } },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/teams/{{ref:t}}", "json": { "name": "Bobun takimi" } },
+      "response": { "status": 403, "json": { "title": "…", "status": 403, "code": "forbidden" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "DELETE", "path": "/api/v1/teams/{{ref:t}}/members/{{user:bob}}" },
+      "response": { "status": 200 }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "{{bind:mc5}}", "membershipChanged": { "conversationId": "{{ref:g}}", "membersRev": "3", "removedUserIds": ["{{user:bob}}"] } },
+        { "id": "…", "membershipChanged": { "conversationId": "{{ref:ch}}", "membersRev": "4", "removedUserIds": ["{{user:bob}}"] } },
+        { "id": "{{bind:tu3}}", "teamUpdated": { "teamId": "{{ref:t}}" } }
+      ]
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "{{ref:mc5}}", "membershipChanged": { "conversationId": "{{ref:g}}", "membersRev": "3" } },
+        { "id": "{{ref:tu3}}", "teamUpdated": { "teamId": "{{ref:t}}" } }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/teams/{{ref:t}}" },
+      "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
+    },
+    { "actor": "alice", "dir": "barrier" },
+    { "actor": "bob", "dir": "barrier" }
+  ]
+}

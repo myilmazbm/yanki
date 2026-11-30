@@ -1,0 +1,135 @@
+{
+  "format": 2,
+  "description": "DRAFT (M3, K5, T5; M3 change of the M2 delete rule). In a channel a member whose effective role is admin or owner (here the channel admin and the team owner, who is a plain channel member) deletes another member's message: the usual Ack{id, rev} and MessageChanged, with deletedByModerator true; a sender's own delete carries no such flag; in a group the owner still cannot delete someone else's message (FORBIDDEN).",
+  "clientActor": "bob",
+  "seed": {
+    "users": ["alice", "bob", "carol", "dave"],
+    "teams": [{ "name": "t1", "members": [{ "user": "alice", "role": "owner" }, "bob", "carol"] }],
+    "conversations": [
+      { "name": "general", "type": "channel", "team": "t1", "general": true, "title": "Genel", "members": ["alice", "bob", "carol"] },
+      {
+        "name": "ch1",
+        "type": "channel",
+        "team": "t1",
+        "title": "Proje",
+        "members": ["alice", { "user": "bob", "role": "admin" }, "carol"],
+        "messages": [{ "sender": "carol", "count": 3 }]
+      },
+      { "name": "grp", "type": "group", "owner": "dave", "members": ["dave", "carol"], "messages": [{ "sender": "carol", "count": 1 }] }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001901", "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:bob}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001902", "hello": { "protoVersion": 1, "token": "{{token:carol}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:carol}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:ch1}}/messages" },
+      "response": { "status": 200, "json": { "rangeFrom": "1", "rangeTo": "3", "hasMore": false } }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001903", "deleteMessage": { "conversationId": "{{conv:ch1}}", "messageId": "{{msg:ch1:1}}" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001903", "id": "{{msg:ch1:1}}", "rev": "1" } },
+        {
+          "id": "{{bind:d1}}",
+          "messageChanged": { "message": { "id": "{{msg:ch1:1}}", "seq": "1", "rev": "1", "senderId": "{{user:carol}}", "body": "{{absent}}", "deletedAt": "…", "deletedByModerator": true } }
+        }
+      ]
+    },
+    { "actor": "carol", "dir": "s2c", "json": { "id": "{{ref:d1}}", "messageChanged": { "message": { "id": "{{msg:ch1:1}}", "rev": "1", "deletedByModerator": true } } } },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001904", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001905", "deleteMessage": { "conversationId": "{{conv:ch1}}", "messageId": "{{msg:ch1:2}}" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001905", "id": "{{msg:ch1:2}}", "rev": "2" } },
+        { "id": "{{bind:d2}}", "messageChanged": { "message": { "id": "{{msg:ch1:2}}", "rev": "2", "deletedByModerator": true } } }
+      ]
+    },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "{{ref:d2}}", "messageChanged": { "message": { "id": "{{msg:ch1:2}}", "conversationId": "{{conv:ch1}}", "seq": "2", "rev": "2", "senderId": "{{user:carol}}", "deletedAt": "…", "deletedByModerator": true } } } },
+    { "actor": "carol", "dir": "s2c", "json": { "id": "{{ref:d2}}", "messageChanged": { "message": { "id": "{{msg:ch1:2}}", "rev": "2" } } } },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001906", "deleteMessage": { "conversationId": "{{conv:ch1}}", "messageId": "{{msg:ch1:3}}" } }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001906", "id": "{{msg:ch1:3}}", "rev": "3" } },
+        { "id": "{{bind:d3}}", "messageChanged": { "message": { "id": "{{msg:ch1:3}}", "rev": "3", "deletedAt": "…", "deletedByModerator": "{{absent}}" } } }
+      ]
+    },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "{{ref:d3}}", "messageChanged": { "message": { "id": "{{msg:ch1:3}}", "conversationId": "{{conv:ch1}}", "seq": "3", "rev": "3", "senderId": "{{user:carol}}", "deletedAt": "…", "deletedByModerator": "{{absent}}" } } } },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "{{ref:d3}}", "messageChanged": { "message": { "id": "{{msg:ch1:3}}", "rev": "3" } } } },
+    {
+      "actor": "dave",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001907", "hello": { "protoVersion": 1, "token": "{{token:dave}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "dave",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:dave}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "dave",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001908", "deleteMessage": { "conversationId": "{{conv:grp}}", "messageId": "{{msg:grp:1}}" } }
+    },
+    {
+      "actor": "dave",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000001908", "code": "ERROR_CODE_FORBIDDEN", "message": "…" } }
+    },
+    { "actor": "bob", "dir": "barrier" },
+    { "actor": "carol", "dir": "barrier" },
+    { "actor": "alice", "dir": "barrier" },
+    { "actor": "dave", "dir": "barrier" },
+    {
+      "actor": "bob",
+      "dir": "client-expect",
+      "view": { "conversation": "ch1", "seq": 1, "expect": { "deleted": true, "rev": "1" } }
+    }
+  ]
+}

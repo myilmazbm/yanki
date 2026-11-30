@@ -965,8 +965,11 @@ olduğu `rev`'le tutar. Kaynaklar:
 3. **HTTP sayfasının `myReactions`'ı** (aşağıda): o mesaj için verilen küme eksiksizdir, sayfadaki mesajın `rev`'inde geçerlidir.
 4. **Kendi isteğinin ack'i**: `AddReaction(e)` → `e` var, `RemoveReaction(e)` → `e` yok; `Ack.rev`'de geçerlidir.
 
-Her emoji için `rev`'i en yüksek bilgi kazanır (eşit `rev`'deki bilgiler çelişmez). Hiç bilgi yoksa durum **bilinmiyor**dur ve
-arayüz tepki verilmemiş gibi gösterir; düğmeye basmak `AddReaction` gönderir, idempotent olduğu için zararsızdır.
+Her emoji için `rev`'i en yüksek bilgi kazanır (eşit `rev`'deki bilgiler çelişmez). Bir bilgi, daha yüksek `rev`'li bir bilgi
+gelene kadar geçerli kalır: sonraki bir durumun o emoji için bilgi vermemesi (eksik öğe) onu silmez. Hiç bilgi yoksa durum
+**bilinmiyor**dur ve arayüz tepki verilmemiş gibi gösterir; düğmeye basmak `AddReaction` gönderir, idempotent olduğu için
+zararsızdır. Sınır: bu bağlantı koparken kullanıcının öteki cihazında yaptığı değişiklik (kaçırılan ipucu) bir sonraki bilgi
+kaynağına (HTTP sayfası, ack, ipucu ya da eksiksiz öğe) kadar eski bilgiyle gösterilebilir.
 
 **Ayrıntı ucu.** `GET /api/v1/conversations/{id}/messages/{messageId}/reactions?emoji=<yüzde kodlu emoji>&limit=&cursor=`: o
 emojiyle tepki veren kullanıcıların tam listesi, sayfalı ("HTTP API (M3)", sayfalama). Yanıt `{"emoji": "👍", "userIds": ["…"],
@@ -1100,8 +1103,8 @@ Sızıntı penceresi M2'deki gibidir: konuşma kapsamlı ipuçları üye önbell
 ### Kullanıcı dizini (T7, K11 b)
 
 Oturum açmış her kullanıcı bütün kimlik kaynaklarındaki kullanıcıları arayabilir ve çözebilir. Kullanıcı nesnesi:
-`{"id": "…", "displayName": "…", "upn": "user@corp.example", "active": true}` (`upn` yoksa alan yok). İstemci çözdüğünü yerelde
-saklar; avatar yoktur (M3 baş harfleri gösterir).
+`{"id": "…", "displayName": "…", "upn": "user@corp.example", "active": true}` (`upn` yoksa alan yok; `active` her zaman yazılır,
+`true` ya da `false`). İstemci çözdüğünü yerelde saklar; avatar yoktur (M3 baş harfleri gösterir).
 
 - `POST /api/v1/users/resolve`, gövde `{"userIds": ["…"]}` (1–200 kimlik; yinelenenler bir kez). Yanıt `{"users": [Kullanıcı, …]}`:
   var olan her kimlik için bir öğe, sırası tanımsız; bilinmeyen kimlik dönmez (hata değildir). Sıra: gövde biçimi, boş ya da 200'ü
@@ -1137,7 +1140,8 @@ içinde değildir (`ChatMessage` alıcıya özel alan taşımaz).
 | `muted` | `true`: üye sessize almış | `false` |
 | `notifyLevel` | `"all"` \| `"mentions"` \| `"none"` | `"all"` |
 
-`POST …/dm`, `POST …/group` ve aşağıdaki uçların döndürdüğü "sync satırı" aynı biçimdedir.
+Sunucu bu alanlardan değeri "Yoksa" sütunundaki değer olanı yazmaz (ör. `mentionCount: 0`, `muted: false` yazılmaz); istemci
+eksik alanı o değer olarak okur. `POST …/dm`, `POST …/group` ve aşağıdaki uçların döndürdüğü "sync satırı" aynı biçimdedir.
 
 **Sayfalama (yeni liste uçları).** `limit` ve opak `cursor` sorgusu; yanıt sonraki sayfa varsa `nextCursor` taşır, yoksa alan
 yoktur. İmleç yalnız aynı uç ve aynı sorgu için geçerlidir; geçersiz imleç `400 bad_request`.
@@ -1431,6 +1435,8 @@ Sunucunun iç ayrıntısını sınayan akışların adı `internal_` ile başlar
 
 **Tohum.**
 
+- `users[]` öğesi ad yerine nesne de olabilir: `{"name", "displayName"?, "upn"?, "active"?}`; varsayılanlar `displayName = name`,
+  `upn = <name>@corp.example`, `active = true`. Etkin olmayan kullanıcı varsayılan aktör listesine girmez ve aktör olamaz.
 - `teams`: `[{"name", "members"}]`. `name` mantıksal addır ve takımın görünen adıdır; `members` ad ya da `{"user", "role":
   "member" | "owner"}`; en az bir `owner`. Takımın Genel kanalı ayrıca `conversations`'ta, `team` ve `general: true` ile yazılır;
   her takımın tam bir Genel kanalı olmalıdır ve üyeleri takımın üyeleriyle aynı olmalıdır (ayrıştırıcı denetler).
@@ -1449,7 +1455,10 @@ Sunucunun iç ayrıntısını sınayan akışların adı `internal_` ile başlar
 - Tohumun sırası: `messages` → `reactions` → `edits` → `deleted` → `lastRead` → `archived`. `deleted` M2'deki gibi sıradaki
   `rev`'leri alır.
 
-**Yer tutucular.** `{{team:<takım>}}` takımın kimliğini üretir. `{{msg:<konuşma>:<seq>}}` tohumlanmış yanıtlar için de geçerlidir.
+**Yer tutucular.** Beklentideki nesne **anahtarlarında** da üretici yer tutucular doldurulur (`"myReactions": {"{{msg:c1:1}}":
+["👍"]}`). Beklenen bir nesnede `"{{exact}}": true` anahtarı, gerçek nesnenin yazılanlardan başka anahtar taşımamasını ister
+(`{"{{exact}}": true}` boş nesne demektir; işaretin kendisi karşılaştırılmaz; istemci koşucusu bir `s2c` çerçevesini ya da HTTP
+yanıtını oynatırken işareti siler). `{{team:<takım>}}` takımın kimliğini üretir. `{{msg:<konuşma>:<seq>}}` tohumlanmış yanıtlar için de geçerlidir.
 `messages` beklentisi (`s2c`) tohumlanmış bir yanıt için `parentId: {{msg:<konuşma>:<kök seq>}}`'yi de bekler; silinmiş ya da
 düzenlenmiş mesaj için gövde beklentisi `{{absent}}` ya da düzenlemenin gövdesidir.
 

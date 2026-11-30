@@ -1,0 +1,114 @@
+{
+  "format": 2,
+  "description": "DRAFT (M3, T4, K6). mentions.everyone touches no member row: the send writes lastEveryoneSeq of the conversation (shown by /sync) and raises no mentionCount. Up to everyoneMaxMembers members any member may use it; above it only a member whose role is owner or admin; otherwise FORBIDDEN with no seq spent.",
+  "clientActor": "alice",
+  "limits": { "everyoneMaxMembers": 2 },
+  "seed": {
+    "users": ["alice", "bob", "carol"],
+    "conversations": [
+      { "name": "c1", "type": "group", "owner": "alice", "members": ["alice", "bob", "carol"] },
+      { "name": "d1", "type": "dm", "members": ["alice", "bob"] }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001801", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3, "limits": { "everyoneMaxMembers": 2 } } }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001802", "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:bob}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000001803",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000001801", "body": "<@everyone> bob", "mentions": { "everyone": true } }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000001803", "code": "ERROR_CODE_FORBIDDEN", "message": "…" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000001804",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000001802", "body": "<@everyone> toplanti", "mentions": { "everyone": true } }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001804", "id": "…", "seq": "1", "createdAt": "…" } },
+        { "id": "{{bind:ev1}}", "messageAppended": { "message": { "seq": "1", "mentions": { "everyone": true, "userIds": "{{absent}}" } } } }
+      ]
+    },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "{{ref:ev1}}", "messageAppended": { "message": { "seq": "1", "mentions": { "everyone": true } } } } },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000001805",
+        "sendMessage": { "conversationId": "{{conv:d1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000001803", "body": "<@everyone> dm", "mentions": { "everyone": true } }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001805", "id": "…", "seq": "1", "createdAt": "…" } },
+        { "id": "…", "messageAppended": { "message": { "conversationId": "{{conv:d1}}", "seq": "1", "mentions": { "everyone": true } } } }
+      ]
+    },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "…", "messageAppended": { "message": { "conversationId": "{{conv:d1}}", "seq": "1", "senderId": "{{user:bob}}" } } } },
+    { "actor": "alice", "dir": "barrier" },
+    { "actor": "bob", "dir": "barrier" },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversations": [
+            "{{unordered}}",
+            { "id": "{{conv:c1}}", "lastSeq": "1", "lastEveryoneSeq": "1", "mentionCount": "{{absent}}", "lastReadSeq": "0" },
+            { "id": "{{conv:d1}}", "lastSeq": "1", "lastEveryoneSeq": "1", "lastReadSeq": "1" }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversations": [
+            "{{unordered}}",
+            { "id": "{{conv:c1}}", "lastEveryoneSeq": "1", "lastReadSeq": "1" },
+            { "id": "{{conv:d1}}", "lastEveryoneSeq": "1", "lastReadSeq": "0" }
+          ]
+        }
+      }
+    }
+  ]
+}

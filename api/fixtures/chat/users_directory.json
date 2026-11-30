@@ -1,0 +1,85 @@
+{
+  "format": 2,
+  "description": "DRAFT (M3, T7, K11 b). Any signed-in user resolves ids to users (unknown ids are left out, not an error) and searches by a case- and Turkish-letter-insensitive prefix of the display name or UPN; only active users are found; results sort by display name; an empty query, an empty id list or a limit out of range is 400.",
+  "clientActor": "alice",
+  "seed": {
+    "users": [
+      "alice",
+      { "name": "bob", "displayName": "Bora Kaya" },
+      { "name": "carol", "displayName": "Carol Demir" },
+      { "name": "cagla", "displayName": "Çağla Yılmaz", "upn": "cagla.yilmaz@corp.example" },
+      { "name": "dave", "displayName": "Cavit Er", "active": false }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000002401", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/users/resolve", "json": { "userIds": ["{{user:bob}}", "{{user:dave}}", "0190f0a1-0000-7000-8000-0000000024ff"] } },
+      "response": {
+        "status": 200,
+        "json": {
+          "users": [
+            "{{unordered}}",
+            { "id": "{{user:bob}}", "displayName": "Bora Kaya", "upn": "bob@corp.example", "active": true },
+            { "id": "{{user:dave}}", "displayName": "Cavit Er", "active": false }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/users/search?q=ca" },
+      "response": {
+        "status": 200,
+        "json": {
+          "users": [
+            { "id": "{{user:carol}}", "displayName": "Carol Demir" },
+            { "id": "{{user:cagla}}", "displayName": "Çağla Yılmaz", "upn": "cagla.yilmaz@corp.example" }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/users/search?q=%C3%87A%C4%9EL" },
+      "response": { "status": 200, "json": { "users": [{ "id": "{{user:cagla}}" }] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/users/search?q=cagla.y" },
+      "response": { "status": 200, "json": { "users": [{ "id": "{{user:cagla}}" }] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/users/search?q=" },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/users/search?q=ca&limit=51" },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/users/resolve", "json": { "userIds": [] } },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    }
+  ]
+}

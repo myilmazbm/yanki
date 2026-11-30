@@ -1,0 +1,77 @@
+{
+  "format": 2,
+  "description": "DRAFT (M3, T8; M3 change of the client's M2 behaviour). A server frame whose body the client does not know is ignored silently: no state change, no watermark move, no frame in answer, the connection stays open; the next known frame is applied normally. Client-only: the unknown body cannot come from a server that speaks this contract.",
+  "serverReplay": false,
+  "clientActor": "alice",
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": ["alice", "bob"],
+        "messages": [{ "sender": "bob", "count": 1 }]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000000301",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33",
+          "since": { "{{conv:c1}}": "1" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "replayComplete": { "cursors": [{ "conversationId": "{{conv:c1}}", "throughSeq": "1" }] } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "futureHint": { "conversationId": "{{conv:c1}}", "seq": "9" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…" }
+    },
+    { "actor": "alice", "dir": "client-expect", "quiet": true },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "seqWatermark": "1" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000000301", "conversationId": "{{conv:c1}}", "seq": "2", "senderId": "{{user:bob}}", "body": "sonraki", "createdAt": "…", "thread": {} }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "seqWatermark": "2" } }
+    }
+  ]
+}

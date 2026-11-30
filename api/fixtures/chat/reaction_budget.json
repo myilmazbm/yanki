@@ -1,0 +1,97 @@
+{
+  "format": 2,
+  "description": "DRAFT (M3, T3 budget). Reactions have their own per-user budget, announced as Welcome.limits.reactionsPerSecond and reactionBurst: once it is spent a reaction gets RATE_LIMITED with retryAfterMs, spends no rev and keeps the connection open, while a send, which uses the send budget, still succeeds.",
+  "clientActor": "alice",
+  "limits": { "userReactionBurst": 2, "userReactionPerSecond": 0.001 },
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": ["alice", "bob"],
+        "messages": [{ "sender": "bob", "count": 3 }]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001601", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3, "limits": { "reactionBurst": 2 } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages" },
+      "response": { "status": 200, "json": { "rangeFrom": "1", "rangeTo": "3", "hasMore": false } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001602", "addReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "emoji": "👍" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001602", "id": "{{msg:c1:1}}", "rev": "1" } },
+        { "id": "…", "messageChanged": { "message": { "id": "{{msg:c1:1}}", "rev": "1" } } },
+        { "id": "…", "ownReactionsUpdated": { "messageId": "{{msg:c1:1}}", "rev": "1", "emojis": ["👍"] } }
+      ]
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001603", "addReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:2}}", "emoji": "👍" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001603", "id": "{{msg:c1:2}}", "rev": "2" } },
+        { "id": "…", "messageChanged": { "message": { "id": "{{msg:c1:2}}", "rev": "2" } } },
+        { "id": "…", "ownReactionsUpdated": { "messageId": "{{msg:c1:2}}", "rev": "2", "emojis": ["👍"] } }
+      ]
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001604", "addReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:3}}", "emoji": "👍" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000001604", "code": "ERROR_CODE_RATE_LIMITED", "message": "…", "retryAfterMs": "…" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-300000001605",
+        "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-400000001601", "body": "gonderim ayri butce" }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001605", "id": "…", "seq": "4", "createdAt": "…" } },
+        { "id": "…", "messageAppended": { "message": { "seq": "4", "body": "gonderim ayri butce" } } }
+      ]
+    },
+    { "actor": "alice", "dir": "barrier" },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": { "status": 200, "json": { "conversations": [{ "id": "{{conv:c1}}", "lastSeq": "4", "lastRev": "2" }] } }
+    }
+  ]
+}

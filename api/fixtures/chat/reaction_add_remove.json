@@ -1,0 +1,220 @@
+{
+  "format": 2,
+  "description": "DRAFT (M3, T3). AddReaction and RemoveReaction take a new rev: Ack{id, rev}, one MessageChanged with the current reaction summary to every member, and OwnReactionsUpdated (the complete set of the reactor's emojis as of that rev) to every connection of the reactor and to nobody else; a repeat that changes nothing acks the current rev with no event and no hint; the summary lists emojis in the order they entered it; an emoji outside the fully-qualified standard set (here the unqualified heart) is INVALID_FRAME, a deleted message NOT_FOUND; the change page carries the summary.",
+  "clientActor": "alice1",
+  "actors": {
+    "alice1": { "user": "alice" },
+    "alice2": { "user": "alice" },
+    "bob": { "user": "bob" }
+  },
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": ["alice", "bob"],
+        "messages": [
+          { "sender": "bob", "count": 1 },
+          { "sender": "alice", "count": 1 }
+        ],
+        "deleted": [2]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice1",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001301", "hello": { "protoVersion": 1, "token": "{{token:alice1}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice2",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001302", "hello": { "protoVersion": 1, "token": "{{token:alice2}}", "deviceId": "6b4d0f3c-2a55-4d9b-8e32-8f7c1a2b3d44" } }
+    },
+    {
+      "actor": "alice2",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001303", "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:bob}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages" },
+      "response": { "status": 200, "json": { "rangeFrom": "1", "rangeTo": "2", "hasMore": false, "myReactions": {} } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001304", "addReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "emoji": "👍" } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001304", "id": "{{msg:c1:1}}", "rev": "2" } },
+        {
+          "id": "{{bind:ch2}}",
+          "messageChanged": {
+            "message": { "id": "{{msg:c1:1}}", "conversationId": "{{conv:c1}}", "seq": "1", "rev": "2", "senderId": "{{user:bob}}", "body": "seed 1", "editedAt": "{{absent}}", "reactions": [{ "emoji": "👍", "count": 1, "userIds": ["{{user:alice}}"] }] },
+            "path": "{{absent}}"
+          }
+        },
+        {
+          "id": "{{bind:own2}}",
+          "ownReactionsUpdated": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "rev": "2", "emojis": ["👍"] }
+        }
+      ]
+    },
+    {
+      "actor": "alice2",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "{{ref:ch2}}", "messageChanged": { "message": { "id": "{{msg:c1:1}}", "rev": "2" } } },
+        { "id": "{{ref:own2}}", "ownReactionsUpdated": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "rev": "2", "emojis": ["👍"] } }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "{{ref:ch2}}", "messageChanged": { "message": { "id": "{{msg:c1:1}}", "rev": "2", "reactions": [{ "emoji": "👍", "count": 1, "userIds": ["{{user:alice}}"] }] } } }
+    },
+    { "actor": "bob", "dir": "barrier" },
+    {
+      "actor": "alice1",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001305", "addReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "emoji": "👍" } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "s2c",
+      "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001305", "id": "{{msg:c1:1}}", "rev": "2" } }
+    },
+    { "actor": "alice1", "dir": "barrier" },
+    { "actor": "alice2", "dir": "barrier" },
+    { "actor": "bob", "dir": "barrier" },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001306", "addReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "emoji": "❤️" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001306", "id": "{{msg:c1:1}}", "rev": "3" } },
+        {
+          "id": "{{bind:ch3}}",
+          "messageChanged": {
+            "message": { "id": "{{msg:c1:1}}", "rev": "3", "reactions": [{ "emoji": "👍", "count": 1, "userIds": ["{{user:alice}}"] }, { "emoji": "❤️", "count": 1, "userIds": ["{{user:bob}}"] }] }
+          }
+        },
+        { "id": "…", "ownReactionsUpdated": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "rev": "3", "emojis": ["❤️"] } }
+      ]
+    },
+    {
+      "actor": "alice1",
+      "dir": "s2c",
+      "json": {
+        "id": "{{ref:ch3}}",
+        "messageChanged": {
+          "message": { "id": "{{msg:c1:1}}", "conversationId": "{{conv:c1}}", "seq": "1", "rev": "3", "senderId": "{{user:bob}}", "body": "seed 1", "createdAt": "…", "reactions": [{ "emoji": "👍", "count": 1, "userIds": ["{{user:alice}}"] }, { "emoji": "❤️", "count": 1, "userIds": ["{{user:bob}}"] }] }
+        }
+      }
+    },
+    { "actor": "alice2", "dir": "s2c", "json": { "id": "{{ref:ch3}}", "messageChanged": { "message": { "id": "{{msg:c1:1}}", "rev": "3" } } } },
+    {
+      "actor": "alice1",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "3", "myReactions": { "👍": "yes", "❤️": "no" } } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001307", "removeReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "emoji": "👍" } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001307", "id": "{{msg:c1:1}}", "rev": "4" } },
+        { "id": "{{bind:ch4}}", "messageChanged": { "message": { "id": "{{msg:c1:1}}", "rev": "4", "reactions": [{ "emoji": "❤️", "count": 1, "userIds": ["{{user:bob}}"] }] } } },
+        { "id": "{{bind:own4}}", "ownReactionsUpdated": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "rev": "4", "emojis": "{{absent}}" } }
+      ]
+    },
+    {
+      "actor": "alice2",
+      "dir": "s2c",
+      "unordered": [
+        { "id": "{{ref:ch4}}", "messageChanged": { "message": { "id": "{{msg:c1:1}}", "rev": "4" } } },
+        { "id": "{{ref:own4}}", "ownReactionsUpdated": { "messageId": "{{msg:c1:1}}", "rev": "4" } }
+      ]
+    },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "{{ref:ch4}}", "messageChanged": { "message": { "id": "{{msg:c1:1}}", "rev": "4" } } } },
+    {
+      "actor": "alice1",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001308", "removeReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "emoji": "👍" } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "s2c",
+      "json": { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-300000001308", "id": "{{msg:c1:1}}", "rev": "4" } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001309", "addReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "emoji": "❤" } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000001309", "code": "ERROR_CODE_INVALID_FRAME", "message": "…" } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001310", "addReaction": { "conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:2}}", "emoji": "👍" } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "s2c",
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000001310", "code": "ERROR_CODE_NOT_FOUND", "message": "…" } }
+    },
+    { "actor": "alice1", "dir": "barrier" },
+    { "actor": "alice2", "dir": "barrier" },
+    { "actor": "bob", "dir": "barrier" },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/changes?sinceRev=1" },
+      "response": {
+        "status": 200,
+        "json": {
+          "changes": [{ "id": "{{msg:c1:1}}", "rev": "4", "reactions": [{ "emoji": "❤️", "count": 1, "userIds": ["{{user:bob}}"] }] }],
+          "rangeFromRev": "2",
+          "rangeToRev": "4",
+          "hasMore": false,
+          "myReactions": {}
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,139 @@
+{
+  "format": 2,
+  "description": "DRAFT (M3, T3 'my reaction', HTTP). History and change pages carry myReactions in the envelope: for every message of the page whose summary has an incomplete entry, the caller's complete set of emojis on it (an empty array when none); no key for a message whose summary is complete; the client turns it into facts at the page's rev. The detail endpoint lists every user of one emoji with paging; a missing or non-standard emoji is 400, a non-member 404.",
+  "clientActor": "gina",
+  "seed": {
+    "users": ["alice", "bob", "carol", "dave", "erin", "frank", "gina", "hank"],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": ["alice", "bob", "carol", "dave", "erin", "frank", "gina"],
+        "messages": [{ "sender": "alice", "count": 2 }],
+        "reactions": [
+          { "seq": 1, "user": "bob", "emoji": "👍" },
+          { "seq": 1, "user": "carol", "emoji": "👍" },
+          { "seq": 1, "user": "dave", "emoji": "👍" },
+          { "seq": 1, "user": "erin", "emoji": "👍" },
+          { "seq": 1, "user": "frank", "emoji": "👍" },
+          { "seq": 1, "user": "gina", "emoji": "👍" },
+          { "seq": 1, "user": "alice", "emoji": "❤️" },
+          { "seq": 2, "user": "bob", "emoji": "🎉" }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "gina",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000001501", "hello": { "protoVersion": 1, "token": "{{token:gina}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "gina",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:gina}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 3 } }
+    },
+    {
+      "actor": "gina",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages" },
+      "response": {
+        "status": 200,
+        "json": {
+          "messages": [
+            {
+              "seq": "1",
+              "id": "{{msg:c1:1}}",
+              "rev": "7",
+              "reactions": [
+                { "emoji": "👍", "count": 6, "userIds": ["{{user:bob}}", "{{user:carol}}", "{{user:dave}}", "{{user:erin}}", "{{user:frank}}"] },
+                { "emoji": "❤️", "count": 1, "userIds": ["{{user:alice}}"] }
+              ]
+            },
+            { "seq": "2", "id": "{{msg:c1:2}}", "rev": "8", "reactions": [{ "emoji": "🎉", "count": 1, "userIds": ["{{user:bob}}"] }] }
+          ],
+          "rangeFrom": "1",
+          "rangeTo": "2",
+          "hasMore": false,
+          "myReactions": { "{{msg:c1:1}}": ["👍"] }
+        }
+      }
+    },
+    {
+      "actor": "gina",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 1, "expect": { "rev": "7", "myReactions": { "👍": "yes", "❤️": "no" } } }
+    },
+    {
+      "actor": "gina",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "seq": 2, "expect": { "rev": "8", "myReactions": { "🎉": "no", "👍": "no" } } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages" },
+      "response": { "status": 200, "json": { "myReactions": { "{{msg:c1:1}}": ["❤️"] } } }
+    },
+    {
+      "actor": "dave",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/changes?sinceRev=0" },
+      "response": {
+        "status": 200,
+        "json": {
+          "changes": [{ "id": "{{msg:c1:1}}", "rev": "7" }, { "id": "{{msg:c1:2}}", "rev": "8" }],
+          "rangeFromRev": "1",
+          "rangeToRev": "8",
+          "hasMore": false,
+          "myReactions": { "{{msg:c1:1}}": ["👍"] }
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages?afterSeq=1" },
+      "response": { "status": 200, "json": { "messages": [{ "seq": "2" }], "myReactions": { "{{exact}}": true } } }
+    },
+    {
+      "actor": "gina",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages/{{msg:c1:1}}/reactions?emoji=%F0%9F%91%8D" },
+      "response": {
+        "status": 200,
+        "json": {
+          "emoji": "👍",
+          "userIds": ["{{unordered}}", "{{user:bob}}", "{{user:carol}}", "{{user:dave}}", "{{user:erin}}", "{{user:frank}}", "{{user:gina}}"],
+          "nextCursor": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "gina",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages/{{msg:c1:1}}/reactions?emoji=%F0%9F%91%8D&limit=4" },
+      "response": { "status": 200, "json": { "emoji": "👍", "userIds": ["…", "…", "…", "…"], "nextCursor": "…" } }
+    },
+    {
+      "actor": "gina",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages/{{msg:c1:1}}/reactions" },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "gina",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages/{{msg:c1:1}}/reactions?emoji=x" },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "hank",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/messages/{{msg:c1:1}}/reactions?emoji=%F0%9F%91%8D" },
+      "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
+    }
+  ]
+}

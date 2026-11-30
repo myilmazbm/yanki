@@ -1,0 +1,56 @@
+{
+  "format": 2,
+  "description": "DRAFT (M2 gap named in docs/m3-plan.md section 0: channel flows; K7). A channel member sees the whole history (visibleFromSeq 1); the group member endpoints answer a channel with 400 bad_request (channel membership goes through the M3 channel endpoints), which M3 keeps unchanged.",
+  "clientActor": "bob",
+  "seed": {
+    "users": ["alice", "bob", "carol"],
+    "conversations": [
+      { "name": "ch", "type": "channel", "title": "Kanal", "owner": "alice", "members": ["alice", "bob"], "messages": [{ "sender": "alice", "count": 3 }] }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-300000002901", "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:bob}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000 } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": { "status": 200, "json": { "conversations": [{ "id": "{{conv:ch}}", "type": "channel", "title": "Kanal", "visibleFromSeq": "1", "lastSeq": "3" }] } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:ch}}/messages" },
+      "response": {
+        "status": 200,
+        "json": { "messages": [{ "seq": "1", "body": "seed 1" }, { "seq": "2" }, { "seq": "3" }], "rangeFrom": "1", "rangeTo": "3", "hasMore": false }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/conversations/{{conv:ch}}/members", "json": { "userIds": ["{{user:carol}}"] } },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "DELETE", "path": "/api/v1/conversations/{{conv:ch}}/members/{{user:bob}}" },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:ch}}/messages" },
+      "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
+    }
+  ]
+}
