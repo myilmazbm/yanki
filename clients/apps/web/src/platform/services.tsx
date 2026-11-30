@@ -27,7 +27,9 @@ export interface AppServicesOptions {
 function isDevLoopback(origin: string): boolean {
   if (!import.meta.env.DEV) return false;
   const { protocol, hostname } = new URL(origin);
-  return protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+  // `URL.hostname` keeps the brackets of an IPv6 address.
+  const host = hostname.replace(/^\[(.*)\]$/, '$1');
+  return protocol === 'http:' && (host === 'localhost' || host === '127.0.0.1' || host === '::1');
 }
 
 /**

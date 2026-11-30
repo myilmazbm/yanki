@@ -1,72 +1,12 @@
-import type { CurrentSessionResponse } from '@yanki/core';
-import { useSyncExternalStore } from 'react';
+import { refreshSession, signOut } from '../../platform/session.ts';
+import type { SessionState, SignOutResult } from '../../platform/session.ts';
 import type { AppServices } from '../../platform/services.tsx';
 
 /**
- * Who is signed in, as the screens see it. The server's `GET /api/v1/auth/session` is the truth:
- * it is asked once per page load (and after each sign-in); the cookie itself is out of script's
- * reach. The router reads it only through {@link ensureSession} and {@link useSession}. How the
- * chat data layer attaches to sign-in and sign-out (this file, the guard in `router/roots.ts` or a
- * registration point in `platform/`) is not decided yet.
+ * The sign-in methods' side of the session: Windows sign-in and when it may run silently. The
+ * session state itself, the sign-in and sign-out steps and the end of a session live in
+ * `platform/session.ts`.
  */
-export type SessionState =
-  | { readonly status: 'unknown' }
-  | { readonly status: 'signed-out' }
-  | { readonly status: 'signed-in'; readonly session: CurrentSessionResponse };
-
-let state: SessionState = { status: 'unknown' };
-const listeners = new Set<() => void>();
-
-function setState(next: SessionState): void {
-  state = next;
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-export function getSessionState(): SessionState {
-  return state;
-}
-
-export function useSession(): SessionState {
-  return useSyncExternalStore(subscribe, getSessionState);
-}
-
-/** Forget the cached answer (tests, or when the server says the session ended). */
-export function resetSession(): void {
-  setState({ status: 'unknown' });
-}
-
-let pending: Promise<SessionState> | null = null;
-
-/**
- * The current session, asking the server at most once at a time. A transport or server error
- * propagates (the router shows it with a retry); only the server's 401 means "signed out".
- */
-export function ensureSession(services: AppServices): Promise<SessionState> {
-  if (state.status !== 'unknown') return Promise.resolve(state);
-  pending ??= services.auth
-    .getSession()
-    .then((session) => {
-      setState(session === null ? { status: 'signed-out' } : { status: 'signed-in', session });
-      return state;
-    })
-    .finally(() => {
-      pending = null;
-    });
-  return pending;
-}
-
-/** After a sign-in endpoint answered: read the session it created. */
-export async function refreshSession(services: AppServices): Promise<SessionState> {
-  resetSession();
-  return ensureSession(services);
-}
 
 let windowsInFlight: Promise<SessionState> | null = null;
 
@@ -84,63 +24,9 @@ export function signInWithWindows(services: AppServices): Promise<SessionState> 
   return windowsInFlight;
 }
 
-/**
- * Work that must finish before the server session ends (T13: warn about a non-empty operation
- * queue, stop the engine, delete the local database). Steps run one after another in the order
- * they were registered and are never rolled back.
- *
- * - Resolving `'continue'` lets the sign-out go on.
- * - Resolving `'cancel'` cancels the sign-out quietly (the user chose to stay, for example at the
- *   queue warning): no later step runs and the app stays as it is. A step that can cancel must
- *   therefore be registered before any step that tears something down.
- * - Throwing is a failure, not a cancel: the later steps are skipped, but the server session is
- *   still ended and the app leaves the shell, because earlier steps may already have stopped or
- *   deleted something. The error comes back in {@link SignOutResult.stepError}.
- */
-export type SignOutStep = () => Promise<'continue' | 'cancel'>;
-
-const signOutSteps: SignOutStep[] = [];
-
-/** @returns a function that removes the step. */
-export function registerSignOutStep(step: SignOutStep): () => void {
-  signOutSteps.push(step);
-  return () => {
-    const index = signOutSteps.indexOf(step);
-    if (index >= 0) signOutSteps.splice(index, 1);
-  };
-}
-
-/**
- * How a sign-out ended. `cancelled`: a step cancelled, nothing else happened. `signed-out`: the
- * server ended the session. `unconfirmed`: the server could not be asked or refused (transport
- * error, 5xx); the session may still be active there. In both of the last two the app is signed
- * out locally and must leave the shell (the steps that ran are not undone).
- */
-export type SignOutResult =
-  | { readonly outcome: 'cancelled' }
-  | { readonly outcome: 'signed-out' | 'unconfirmed'; readonly stepError?: unknown };
-
-export async function signOut(services: AppServices): Promise<SignOutResult> {
-  let stepError: unknown;
-  let stepFailed = false;
-  for (const step of signOutSteps) {
-    try {
-      if ((await step()) === 'cancel') return { outcome: 'cancelled' };
-    } catch (error) {
-      stepError = error;
-      stepFailed = true;
-      break;
-    }
-  }
-  let outcome: 'signed-out' | 'unconfirmed' = 'signed-out';
-  try {
-    await services.auth.signOut();
-  } catch {
-    outcome = 'unconfirmed';
-  }
-  skipSilentWindowsSignIn();
-  setState({ status: 'signed-out' });
-  return stepFailed ? { outcome, stepError } : { outcome };
+/** The user's sign-out; after it the sign-in page does not try Windows sign-in on its own. */
+export function signOutUser(services: AppServices): Promise<SignOutResult> {
+  return signOut(services, skipSilentWindowsSignIn);
 }
 
 /**

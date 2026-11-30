@@ -1,22 +1,28 @@
-// Entry of the Yanki web app: services, language, router.
+// Entry of the Yanki web app: the UI kit, the data layer's registrations, services, router.
 import { createRoot } from 'react-dom/client';
-import { detectLocale } from './platform/locale.ts';
+import { networkConnectionSource, setFallbackConnectionSource } from './platform/connection.ts';
 import { createAppServices } from './platform/services.tsx';
 import { appOrigin, browserFetch, browserNetwork } from './platform/webPlatform.ts';
 import { App } from './router/App.tsx';
 import { createAppRouter } from './router/router.ts';
 import { watchChunkFailures } from './shell/chunks.ts';
-import { trackNetwork } from './shell/connection.ts';
+import { initUi } from './ui/index.ts';
 import './styles/index.css';
 
-const locale = detectLocale(navigator.languages);
-document.documentElement.lang = locale;
+// Theme and language on <html>, the screen reader live regions: before the first render.
+initUi();
+
+// The chat data layer attaches itself through platform/lifecycle.ts when its module exists
+// (m3-web-data owns src/data/**): imported for its registrations only. An eager glob is a static
+// import, so the module runs before this file's body.
+import.meta.glob('./data/attach.ts', { eager: true });
+
+setFallbackConnectionSource(networkConnectionSource(browserNetwork));
+watchChunkFailures(window);
 
 const services = createAppServices({ origin: appOrigin(), fetch: browserFetch });
 const router = createAppRouter(services);
-watchChunkFailures(window);
-trackNetwork(browserNetwork);
 
 const container = document.getElementById('root');
 if (container === null) throw new Error('index.html has no #root');
-createRoot(container).render(<App services={services} locale={locale} router={router} />);
+createRoot(container).render(<App services={services} router={router} />);

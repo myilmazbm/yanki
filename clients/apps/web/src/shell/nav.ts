@@ -1,23 +1,28 @@
-import type { ShellMessages } from './i18n.tr.ts';
+import { Bell, MessageSquare, Search, Settings, ShieldCheck, Users } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+
+type NavLabel = 'navChat' | 'navTeams' | 'navActivity' | 'navSearch' | 'navSettings' | 'navAdmin';
 
 /**
  * One entry of the navigation rail (decision K3: Chat, Teams, Activity, Search, Settings). An
  * entry without `to` is a section that is not built yet; the feature that builds it gives it a
- * path (and later its own label from its own catalog).
+ * path once its route exists.
  */
 export interface NavEntry {
   readonly id: string;
-  readonly label: (t: ShellMessages) => string;
+  /** Key of the shell's catalog. */
+  readonly label: NavLabel;
+  readonly icon: LucideIcon;
   readonly to?: '/' | '/admin';
   /** Shown only to organisation administrators. */
   readonly adminOnly?: boolean;
 }
 
 export const navEntries: readonly NavEntry[] = [
-  { id: 'chat', label: (t) => t.navChat, to: '/' },
-  { id: 'teams', label: (t) => t.navTeams },
-  { id: 'activity', label: (t) => t.navActivity },
-  { id: 'search', label: (t) => t.navSearch },
-  { id: 'settings', label: (t) => t.navSettings },
-  { id: 'admin', label: (t) => t.navAdmin, to: '/admin', adminOnly: true },
+  { id: 'chat', label: 'navChat', icon: MessageSquare, to: '/' },
+  { id: 'teams', label: 'navTeams', icon: Users },
+  { id: 'activity', label: 'navActivity', icon: Bell },
+  { id: 'search', label: 'navSearch', icon: Search },
+  { id: 'settings', label: 'navSettings', icon: Settings },
+  { id: 'admin', label: 'navAdmin', icon: ShieldCheck, to: '/admin', adminOnly: true },
 ];

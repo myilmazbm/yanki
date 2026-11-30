@@ -8,8 +8,12 @@ import type {
   Platform,
   Storage,
 } from '@yanki/core';
-import { localeTag } from './locale.ts';
-import type { Locale } from './locale.ts';
+import type { Locale } from '@yanki/i18n';
+
+/** BCP-47 tag sent to the server in `Hello.client.locale`. */
+export function localeTag(locale: Locale): string {
+  return locale === 'tr' ? 'tr-TR' : 'en-US';
+}
 
 /** `localStorage` key of the per-browser device id. */
 const DEVICE_ID_KEY = 'yanki.deviceId';

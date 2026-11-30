@@ -31,7 +31,26 @@ export async function listOidcSources(services: AppServices): Promise<OidcSource
 function isSource(value: unknown): value is OidcSource {
   if (typeof value !== 'object' || value === null) return false;
   const { id, name } = value as Record<string, unknown>;
-  return typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id) && typeof name === 'string';
+  return typeof id === 'string' && /^[\da-f-]{36}$/i.test(id) && typeof name === 'string';
+}
+
+/**
+ * Why an OIDC sign-in failed, from `/signin?error=<code>` (P17 (i)): the server's callback
+ * brings the browser back with one code of a small closed set and never the provider's message.
+ * Only the code picks a text of the app's own; an unknown or missing code is the general failure,
+ * and nothing of the URL is ever shown.
+ */
+export type OidcReturnError = 'failed' | 'unavailable' | 'expired';
+
+const oidcReturnErrors: Readonly<Record<string, OidcReturnError>> = {
+  sign_in_failed: 'failed',
+  provider_unavailable: 'unavailable',
+  unavailable: 'unavailable',
+  expired: 'expired',
+};
+
+export function oidcReturnError(code: string): OidcReturnError {
+  return Object.hasOwn(oidcReturnErrors, code) ? (oidcReturnErrors[code] ?? 'failed') : 'failed';
 }
 
 /**

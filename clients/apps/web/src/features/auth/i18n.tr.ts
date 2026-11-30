@@ -1,10 +1,13 @@
-// Texts of the sign-in screens. Turkish is the source and defines the type; i18n.en.ts follows.
-export const tr = {
-  title: 'Yankı’ya giriş yapın',
+// Texts of the sign-in screens: the source catalog (Turkish).
+import { defineCatalog } from '@yanki/i18n';
+
+export default defineCatalog({
+  title: 'Giriş yapın',
   tryingWindows: 'Windows hesabınızla giriş yapılıyor…',
   windowsButton: 'Windows hesabıyla giriş yap',
   oidcHeading: 'Kurum hesabıyla giriş',
-  oidcButton: (name: string) => `${name} ile giriş yap`,
+  oidcButton: '{name} ile giriş yap',
+  or: 'ya da',
   ldapHeading: 'Kullanıcı adı ve parola',
   userName: 'Kullanıcı adı',
   userNameHint: 'kullanici@corp.example biçiminde',
@@ -14,20 +17,21 @@ export const tr = {
   userNameShape: 'Kullanıcı adını kullanici@corp.example biçiminde yazın.',
   passwordRequired: 'Parolayı yazın.',
   signInFailed: 'Kullanıcı adı ya da parola yanlış.',
-  tooManyAttempts: (seconds: number | undefined) =>
-    seconds === undefined
-      ? 'Çok fazla deneme yapıldı. Biraz sonra yeniden deneyin.'
-      : `Çok fazla deneme yapıldı. ${String(seconds)} saniye sonra yeniden deneyin.`,
+  tooManyAttempts: 'Çok fazla deneme yapıldı. Biraz sonra yeniden deneyin.',
+  tooManyAttemptsFor: { other: 'Çok fazla deneme yapıldı. {count} saniye sonra yeniden deneyin.' },
   httpsRequired: 'Parolayla giriş yalnız güvenli (https) bağlantıda yapılabilir.',
   unavailable: 'Giriş şu anda yapılamıyor. Biraz sonra yeniden deneyin.',
   notAvailable: 'Bu giriş yöntemi bu sunucuda açık değil.',
   network: 'Sunucuya ulaşılamadı. Bağlantınızı denetleyip yeniden deneyin.',
   unexpected: 'Beklenmeyen bir yanıt alındı. Yeniden deneyin.',
   windowsRefused: 'Windows hesabıyla giriş yapılamadı. Başka bir yöntem deneyin.',
+  oidcFailed: 'Kurum hesabıyla giriş yapılamadı. Yeniden deneyin ya da başka bir yöntem seçin.',
+  oidcUnavailable: 'Kurum hesabıyla giriş şu anda yapılamıyor. Biraz sonra yeniden deneyin.',
+  oidcExpired: 'Giriş çok uzun sürdüğü için tamamlanamadı. Yeniden deneyin.',
+  sessionRevoked: 'Oturumunuz kapatıldı. Devam etmek için yeniden giriş yapın.',
+  sessionExpired: 'Oturumunuzun süresi doldu. Devam etmek için yeniden giriş yapın.',
   signOutUnconfirmed:
     'Oturumu kapatma isteği sunucuya ulaşmadı; oturumunuz sunucuda hâlâ açık olabilir.',
   retrySignOut: 'Oturumu kapatmayı yeniden dene',
   signOutDone: 'Oturum kapatıldı.',
-};
-
-export type AuthMessages = typeof tr;
+});

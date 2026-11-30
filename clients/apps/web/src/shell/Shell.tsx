@@ -1,7 +1,7 @@
 import { Outlet } from '@tanstack/react-router';
 import type { CurrentSessionResponse } from '@yanki/core';
-import { useMessages } from '../platform/i18n.tsx';
-import { shellMessages } from './i18n.ts';
+import { useT } from '../ui/index.ts';
+import { shellMessages } from './messages.ts';
 import { NavRail } from './NavRail.tsx';
 import { ReloadPrompt } from './ReloadPrompt.tsx';
 import { MAIN_ID } from './SectionLayout.tsx';
@@ -9,14 +9,14 @@ import { TopBar } from './TopBar.tsx';
 
 /** The frame of the signed-in app: top bar, rail and the current section. */
 export function Shell({ session }: { session: CurrentSessionResponse }) {
-  const t = useMessages(shellMessages);
+  const t = useT(shellMessages);
   return (
-    <div className="flex h-screen flex-col bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100">
+    <div className="flex h-dvh flex-col bg-canvas text-fg">
       <a
         href={`#${MAIN_ID}`}
-        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-10 focus:rounded focus:bg-white focus:px-3 focus:py-2 dark:focus:bg-neutral-900"
+        className="sr-only focus:not-sr-only focus:absolute focus:start-2 focus:top-2 focus:z-(--yk-z-popover) focus:rounded-md focus:border focus:border-line focus:bg-raised focus:px-3 focus:py-2 focus:shadow-popover"
       >
-        {t.skipToContent}
+        {t('skipToContent')}
       </a>
       <TopBar session={session} />
       <ReloadPrompt />
