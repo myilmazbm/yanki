@@ -824,9 +824,12 @@ dokunulmaz (mention sayacı `mention_count`, `/sync`'in kapsayan indeksi M2'den 
   (3.285 → 3.285). Göç bu yüzden `LargeTableMigrations`'ta değildir; `ALTER TABLE` yine de `messages` üzerinde kısa bir şema
   kilidi ister, P1 gereği düğümler durmuşken uygulanır.
 - **Elle yazılan adım: `reactions.emoji` harmanlaması.** SQL Server anahtar sütununun harmanlamasını değiştirmez ve EF'in
-  `AlterColumn`'u anahtarı düşürmez: `Up()` `PK_reactions`'ı düşürür, sütunu `Latin1_General_100_BIN2` yapar, anahtarı yeniden
+  `AlterColumn`'u anahtarı düşürmez: `Up()` `PK_reactions`'ı düşürür, sütuna bağlı ve bir indekse ait olmayan istatistikleri
+  (otomatik `_WA_Sys` ya da elle oluşturulmuş; onlar da harmanlama değişikliğini engeller, SQL Server gerektiğinde yeniden
+  oluşturur) düşürür, sütunu `Latin1_General_100_BIN2` yapar, anahtarı yeniden
   kurar (tablo bugün boştur; M2'de tepki yazan kod yoktur). `Down()` önce eski harmanlamada çakışacak satırları (yalnız emojisi
-  farklı olanlar) siler, her grubun en eskisini tutar, sonra sütunu `DATABASE_DEFAULT`'a döndürür.
+  farklı olanlar) siler, her grubun en eskisini tutar, sonra aynı adımlarla sütunu `DATABASE_DEFAULT`'a döndürür.
+  `M3MigrationTests` iki yönde de sütunda indeks dışı bir istatistik bırakarak bu adımı sınar.
 - `Down()` M3'ün sütunlarını ve tablolarını düşürür: özetler, mention listeleri, moderatör bilgisi ve değişiklik kaydı kaybolur
   (M2'nin onları okuyan kodu yoktur). Sütun düşürmek de yalnız meta veridir.
 - `M3MigrationTests`: M2 verisi olan veritabanında ileri, geri, ileri; var olan tablolara tam olarak beklenen sütunların, boş

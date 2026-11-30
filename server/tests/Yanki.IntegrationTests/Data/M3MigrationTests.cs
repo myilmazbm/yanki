@@ -62,6 +62,8 @@ public sealed partial class M3MigrationTests(YankiDatabaseFixture fixture) : ICl
             VALUES (@c, 1, @m, @u, 0, NULL, NEWID(), 1, SYSUTCDATETIME(), SYSUTCDATETIME()),
                    (@c, 2, CONVERT(binary(16), NEWID()), @u, 0, N'kept', NEWID(), NULL, NULL, SYSUTCDATETIME());
             INSERT INTO reactions (message_id, user_id, emoji, created_at) VALUES (@m, @u, @e, SYSUTCDATETIME());
+            -- Column statistics outside an index (like an auto-created _WA_Sys one) block a collation change.
+            CREATE STATISTICS [st_reactions_emoji] ON reactions (emoji);
             """,
             ct,
             new SqlParameter("@c", conversationId),
@@ -106,7 +108,10 @@ public sealed partial class M3MigrationTests(YankiDatabaseFixture fixture) : ICl
         // The M3 forms: a second, different emoji by the same user is a new key (binary collation), and a worst-case
         // reaction summary keeps every emoji byte in the UTF-8 column and stays under 2 KB.
         await ExecuteAsync(
-            "INSERT INTO reactions (message_id, user_id, emoji, created_at) VALUES (@m, @u, @e, SYSUTCDATETIME());",
+            """
+            INSERT INTO reactions (message_id, user_id, emoji, created_at) VALUES (@m, @u, @e, SYSUTCDATETIME());
+            CREATE STATISTICS [st_reactions_emoji] ON reactions (emoji);
+            """,
             ct,
             new SqlParameter("@m", messageId),
             new SqlParameter("@u", userId),

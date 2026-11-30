@@ -10,8 +10,8 @@ namespace Yanki.Data.Migrations
     /// Additive (plan T16, docs/data-model.md "M3Messaging göçü"): every column added to an existing table is nullable
     /// with no default, and no index on messages or conversation_members is added or rebuilt, so on messages and
     /// conversations the migration is a metadata-only change at any size. Hand edit: reactions.emoji gets a binary
-    /// collation through drop key, alter, add key (SQL Server cannot alter the collation of a key column, and EF's
-    /// AlterColumn does not drop the key); Down first deletes the reaction rows that would collide under the old
+    /// collation through drop key, drop the column's non-index statistics, alter, add key (SQL Server cannot alter the
+    /// collation of a key column or of a column statistics depend on, and EF's AlterColumn does not drop the key); Down first deletes the reaction rows that would collide under the old
     /// collation (rows that differ only in emoji), keeping the oldest of each group.
     /// </remarks>
     public partial class M3Messaging : Migration
@@ -22,6 +22,20 @@ namespace Yanki.Data.Migrations
         private static void SetEmojiCollation(MigrationBuilder migrationBuilder, string collation)
         {
             migrationBuilder.Sql("ALTER TABLE [reactions] DROP CONSTRAINT [PK_reactions];");
+
+            // Column statistics that belong to no index (auto-created _WA_Sys ones, or ones a DBA created) also block a
+            // collation change; dropping the key removes only its own. SQL Server recreates them on demand.
+            migrationBuilder.Sql(
+                """
+                DECLARE @drop nvarchar(max) = (
+                    SELECT STRING_AGG(CONVERT(nvarchar(max), N'DROP STATISTICS [reactions].' + QUOTENAME(s.name) + N';'), N' ')
+                    FROM sys.stats AS s
+                    JOIN sys.stats_columns AS sc ON sc.object_id = s.object_id AND sc.stats_id = s.stats_id
+                    JOIN sys.columns AS c ON c.object_id = sc.object_id AND c.column_id = sc.column_id
+                    WHERE s.object_id = OBJECT_ID(N'[reactions]') AND c.name = N'emoji'
+                      AND NOT EXISTS (SELECT 1 FROM sys.indexes AS i WHERE i.object_id = s.object_id AND i.index_id = s.stats_id));
+                IF @drop IS NOT NULL EXEC sys.sp_executesql @drop;
+                """);
             migrationBuilder.Sql($"ALTER TABLE [reactions] ALTER COLUMN [emoji] nvarchar(32) COLLATE {collation} NOT NULL;");
             migrationBuilder.Sql(
                 "ALTER TABLE [reactions] ADD CONSTRAINT [PK_reactions] PRIMARY KEY CLUSTERED ([message_id], [user_id], [emoji]);");
