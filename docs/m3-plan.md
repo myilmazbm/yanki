@@ -524,6 +524,37 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   cümle* (sahte sunucu paketinden): oynatma sırasında çıkış kuyruğunun tümü taşarsa `ReplayComplete` gelir mi ve hangi imleçlerle;
   boşaltılan kuyruk sıradaki yanıtları (`Ack`, `Error`) da atar mı. `m3-hub` düğümün bugün ne yaptığını raporlar; lider cümleyi
   protokole ve sahte sunucuya yazar.
+- **P19. Dikişler paketinin incelemesinden çıkan kararlar (2026-12-01).** `m3-contracts-seams` iki mühendisle yazıldı (sunucu,
+  sonra istemci), iki okuyucudan geçti (22 bulgu) ve bir kez düzeltildi. (a) *M3 alanları ve M2 verisi:* kökteki `thread: {}` ve
+  sayfadaki `myReactions: {}`, onları dolduran kod birleştiği andan itibaren her zaman yazılır; düğümün duyurduğu düzeye bağlı
+  değildir (P8). M2 verisinin yanıt baytları bu yüzden bir kez değişir: bayt testi o commit'te yeniden sabitlenir
+  (`m3-message-data`), `m3-integration` tohumlanmış SQL üzerinde bayt denetimi ekler. M2 akışları etkilenmez. (b) *Özellik düzeyi
+  yalnız duyuruyu kapılar:* düğüm uyguladığı her isteği kabul eder; "düzeyin altındayım" diye istek reddeden kod üründe yoktur.
+  Karışık sürümlü küme v1'den önce yoktur (P1); sabit, dalga 1 birleşince liderin tek commit'iyle 3 olur. Eski düğüm davranışı
+  yalnız başvuru sunucusunda taklit edilir. (c) *Üç okuma ucunun (thread sayfası, tepki ayrıntısı, kayıp denetimi özeti) yanıt
+  sırası:* biçim ve aralık → 400; bütçe → 429; sonra üyelik, görünürlük ve okuma tek ifadede → 404 ya da 200 (M2'nin geçmiş
+  ucundaki gibi; üye olmayanın isteği de bütçeye girer, hiçbir şey sızmaz). Protokol metni, başvuru sunucusu ve dikişlerin belgeleri
+  buna göre düzeltilir. (d) *Kayıp denetimi bütçesi* düğüm başına bellekte tutulan, kullanıcı başına günlük bir kovadır
+  (yaklaşıktır: birden çok düğümde etkin sınır düğüm sayısıyla çarpılır, yeniden başlatma sıfırlar); `loss_audits`'teki istek
+  sayısı rapor içindir, sınırı o uygulamaz. (e) `server/src/Yanki.Data/SearchScopes/**` `m3-search-query`'nin,
+  `server/src/Yanki.Realtime/Diagnostics/DeliveryMetrics.cs` `m3-hub`'ın dosyasıdır (§4). Protokolün mesh bölümüne eklenen iki satır
+  P18 (f)'nin belge yarısıdır. (f) *Bir `seq`'e atlama* (arama sonucu, eski bir köke yanıt, Etkinlik): çekirdek
+  `loadAround(conversationId, seq)` verir; `seq`'in çevresindeki sayfayı tek yazma yolundan, canlı pencereden kopuk bir aralık
+  olarak saklar. Kopuk aralık bitişik su işaretinin parçası değildir (okundu imlecini ve okunmamış sayısını etkilemez); görünüm
+  aralıkların arasını delik işaretiyle verir, deliğe doğru kaydırma iki yönde doldurur, birbirine değen aralıklar birleşir;
+  konuşma başına tutulan kopuk aralık sayısı sınırlıdır (en eski kullanılan atılır). Depolama `m3-client-model`, motor
+  `m3-client-engine`, kullanım `m3-web-chat`. (g) *Etkin özellik düzeyi* `min(Welcome'ın duyurduğu, istemcinin desteklediği)`'dir
+  ve `ChatState.featureLevel` bunu taşır. Kapı tektir ve çekirdektedir: M3 uçlarının modülleri etkin düzey 3'ün altındayken yerelde
+  tipli bir hatayla reddeder; web paketleri ayrıca denetlemez. Kullanıcı dizini de M3 ucudur ve yükseltmeyi bekler (testler düzeyi
+  kendi sunucularında yükseltir). (h) *Etkinlik görünümü* istemcide tutulan sınırlı bir günlüktür (en çok 500 öğe, yeniden
+  eskiye): motorun tek yazma yolu, cihaza ilk kez saklanan ve o an okundu imlecinin üstünde olan bir mesaj (1) beni adımla
+  anıyorsa, (2) bildirim düzeyimin izin verdiği bir konuşmada herkesi anıyorsa (K6) ya da (3) kökü benim olan ya da içinde yanıtım
+  bulunan bir thread'e yanıtsa bir öğe ekler. Sunucu ucu yoktur; yerel veriyle birlikte silinir. Depolama v2'ye öğe kaydı, yazma
+  partisine ekleme ve sayfalı okuma eklenir (`m3-client-model`); motor `m3-client-engine`, ekran `m3-web-features`. (i) *Kabul
+  edilenler:* konuşma oluşturma hızının gerçek sayı olması ve isteğe bağlı patlama (verilmezse hız yukarı yuvarlanır; M2'nin
+  kuralı); istemci hata alımının ve admin uçlarının biçimini OpenAPI dondurur (`docs/admin-api.md`'yi `m3-admin-api`, hata alımının
+  bölümünü `m3-ops` yazar); istemcinin emoji kümesi üretilen modülden gelir; akış koşucusunun hız düğmelerini tam sayıya çevirmesi
+  `m3-integration`'da düzelir.
 
 ## 4. İş paketleri
 
@@ -621,10 +652,10 @@ Dalga 1'in web paketleri önce M2'nin sözleşmesiyle çalışan sohbeti verir (
 | `m3-chat` | İş kuralları: düzenleme, reaksiyon, thread ve mention doğrulaması, bütçeler; `Authz` kural tablosu (T5); denetim kaydı; sohbet uçlarının gövdeleri (thread sayfası, reaksiyon ayrıntısı, kayıp denetimi) | `server/src/Yanki.Core/Chat/**`, `server/src/Yanki.Identity/Authorization/**`, `server/src/Yanki.Server/Endpoints/Chat/**` | dikişler |
 | `m3-teams` | Takım ve kanal kullanım durumları, SQL'i (kilit sırası T5), uç gövdeleri, ipuçları, üyenin sessize alma ve bildirim düzeyi (T6) | `server/src/Yanki.Core/Teams/**`, `server/src/Yanki.Data/Teams/**`, `server/src/Yanki.Data/Chat/SqlConversationWriter.cs`, `server/src/Yanki.Server/Endpoints/Teams/**` | `m3-schema`, dikişler, `m3-chat`'in kural tablosu |
 | `m3-users` | Kullanıcı dizini uçları ve SQL'i (T7) | `server/src/Yanki.{Core,Data}/Users/**`, `server/src/Yanki.Server/Endpoints/Users/**` | dikişler |
-| `m3-hub` | Yeni isteklerin işlenmesi (denetim sırası, boyut, bütçe, ack), yeni olay türlerinin teslimi, ipuçları, etiket eşlemeleri, çerçeve eşlemesi; fan-out için önce/sonra ölçümü | `server/src/Yanki.Realtime/Hub/**`, `server/src/Yanki.Realtime/Contracts/ChatFrames.cs`, `server/src/Yanki.Realtime/Cluster/{MeshLink,MeshMetrics}.cs` | dikişler; `m2-stab`'ın üçüncü adımı `main`'de |
+| `m3-hub` | Yeni isteklerin işlenmesi (denetim sırası, boyut, bütçe, ack), yeni olay türlerinin teslimi, ipuçları, etiket eşlemeleri, çerçeve eşlemesi; fan-out için önce/sonra ölçümü | `server/src/Yanki.Realtime/Hub/**`, `server/src/Yanki.Realtime/Contracts/ChatFrames.cs`, `server/src/Yanki.Realtime/Cluster/{MeshLink,MeshMetrics}.cs`, `server/src/Yanki.Realtime/Diagnostics/DeliveryMetrics.cs` (P19) | dikişler; `m2-stab`'ın üçüncü adımı `main`'de |
 | `m3-search-index` | İndeks, çözümleyici zinciri, sorgu ayrıştırıcı, yetki süzgeci (T10); Türkçe ilgi derlemiyle birim testleri | `server/src/Yanki.Search/**` (Feed, Hosting, Rebuild hariç), `server/tests/Yanki.Search.Tests/**` | `m3-search-spike`'ın ilk adımı |
 | `m3-search-node` | SQL besleme okuyucuları ve onarım yolu, indeksleyici hizmeti, durum satırı, değişiklik tablosunun süpürülmesi, yeniden kurma ve yer değiştirme (eski dizin silinir), `yanki search rebuild` ve `status`, hazır olma ve `doctor` denetimleri (saklama süresi, dizin erişimi) (T9) | `server/src/Yanki.Data/Search/**`, `server/src/Yanki.Search/{Feed,Hosting,Rebuild}/**`, `server/src/Yanki.Server/Cli/SearchCommand.cs` | `m3-search-index`'in arayüzü, `m3-schema` |
-| `m3-search-query` | Düğümler arası arama hizmeti, arama düğümünün dinleyicisi ve `cluster_nodes` kaydı (yayın akışına katılmadan), keşif, hazır olmayan düğümü atlama, yedeğe geçiş, yetki okuması, HTTP uç gövdesi (T10) | `server/src/Yanki.Realtime/Cluster/{MeshHandshake,ClusterRegistration,MeshListener,MeshHostedService}.cs` ve yeni arama hizmeti dosyaları, `server/src/Yanki.Server/Hosting/{HostingPlan,ValidateClusterHosting}.cs`, `server/src/Yanki.Server/Endpoints/Search/**` | `m3-search-index`'in tipleri |
+| `m3-search-query` | Düğümler arası arama hizmeti, arama düğümünün dinleyicisi ve `cluster_nodes` kaydı (yayın akışına katılmadan), keşif, hazır olmayan düğümü atlama, yedeğe geçiş, yetki okuması, HTTP uç gövdesi (T10) | `server/src/Yanki.Realtime/Cluster/{MeshHandshake,ClusterRegistration,MeshListener,MeshHostedService}.cs` ve yeni arama hizmeti dosyaları, `server/src/Yanki.Server/Hosting/{HostingPlan,ValidateClusterHosting}.cs`, `server/src/Yanki.Server/Endpoints/Search/**`, `server/src/Yanki.Data/SearchScopes/**` (P19) | `m3-search-index`'in tipleri |
 | `m3-ops` | `metrics_1m` yazıcısı ve seçilmiş seriler, Chat ve Data ölçü aletleri, istemci hata alımı, saklama süpürücüsü, çıkış kodu (T11); dinleyici için önce/sonra ölçümü | `server/src/Yanki.Server/Diagnostics/Metrics/**`, `server/src/Yanki.Data/Operations/**`, `server/src/Yanki.Server/Endpoints/Ops/**` | dikişler |
 | `m3-admin-api` | Admin okuma uçları (düğümler, metrikler, hatalar, denetim, işler, indeks durumu, kayıp denetimi sonucu) ve moderasyon uçları (K10, K11 (a)); yetki testi listesi | `server/src/Yanki.Server/Endpoints/Admin/**`, `docs/admin-api.md` | `m3-ops`, `m3-teams`, arama durumunun sözleşmesi |
 | `m3-client-model` | Depolama sözleşmesi v2 ve yükseltme kuralı (T14), saklanan mesaj ve konuşma alanları, IndexedDB şeması v2 (eski sürümdeki açık sekme yükseltmeyi kilitlemez), uygunluk testleri; yeni HTTP modülleri | `clients/packages/core/src/{storage,api}/**`, `clients/packages/storage-idb/**` | dikişler |
