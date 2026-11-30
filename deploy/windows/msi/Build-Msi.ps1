@@ -152,7 +152,8 @@ else {
     }
     # A source map would hand out the application's source; the publish leaves them out, so one here is a
     # publish folder made some other way (-SkipPublish).
-    $maps = @(Get-ChildItem -LiteralPath $publishedWeb -Recurse -File -Filter '*.map')
+    # A precompressed copy of a map (x.map.br, x.map.gz) carries the same source.
+    $maps = @(Get-ChildItem -LiteralPath $publishedWeb -Recurse -File | Where-Object { $_.Name -match '\.map(\.(br|gz))?$' })
     if ($maps.Count -gt 0) {
         throw "Source maps must not ship, but $($maps.Count) were found under $publishedWeb (first: $($maps[0].FullName)). Publish again without -SkipPublish."
     }

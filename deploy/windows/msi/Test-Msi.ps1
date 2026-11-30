@@ -146,7 +146,8 @@ if ($PSCmdlet.ShouldProcess($WorkDir, 'Administrative install (msiexec /a) extra
         else {
             Assert-True (Test-Path -LiteralPath $webIndex) 'web application laid down next to the host (web\index.html)'
             $webFiles = @(Get-ChildItem -LiteralPath (Join-Path $exe.DirectoryName 'web') -Recurse -File -ErrorAction SilentlyContinue)
-            $mapCount = @($webFiles | Where-Object { $_.Extension -eq '.map' }).Count
+            # A precompressed copy of a map (x.map.br, x.map.gz) carries the same source.
+            $mapCount = @($webFiles | Where-Object { $_.Name -match '\.map(\.(br|gz))?$' }).Count
             Assert-True ($mapCount -eq 0) "no source maps shipped (actual: $mapCount)"
             # Compression is the web build's work (P17 (e)): the package must carry its copies, both encodings.
             $brCount = @($webFiles | Where-Object { $_.Extension -eq '.br' }).Count

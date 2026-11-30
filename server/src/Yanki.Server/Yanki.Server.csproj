@@ -62,8 +62,10 @@
              Text="No web application build at $(_YankiWebDist); publishing without the web folder (the node serves the API only)." />
 
     <ItemGroup Condition="'$(_YankiWebPresent)' == 'true'">
-      <!-- Source maps never ship (P17 (d)): the web build writes them outside its output, this keeps a stray one out. -->
-      <_YankiWebFile Include="$(_YankiWebDist)**\*" Exclude="$(_YankiWebDist)**\*.map" />
+      <!-- Source maps never ship (P17 (d)): the web build writes them outside its output, this keeps a stray one out,
+           precompressed copies of one included. -->
+      <_YankiWebFile Include="$(_YankiWebDist)**\*"
+                     Exclude="$(_YankiWebDist)**\*.map;$(_YankiWebDist)**\*.map.br;$(_YankiWebDist)**\*.map.gz" />
       <ResolvedFileToPublish Include="@(_YankiWebFile)"
                              RelativePath="web\%(_YankiWebFile.RecursiveDir)%(_YankiWebFile.Filename)%(_YankiWebFile.Extension)"
                              CopyToPublishDirectory="PreserveNewest"
