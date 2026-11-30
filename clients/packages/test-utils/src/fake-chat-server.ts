@@ -5,6 +5,7 @@ import type {
   ReferenceHttpResponse,
   ReferenceLimits,
   ReferenceServerOptions,
+  RequestKind,
 } from './reference-server.js';
 import type { CloseEventLike, MessageEventLike, WebSocketFactory, WebSocketLike } from './types.js';
 
@@ -549,9 +550,15 @@ export class FakeChatServer {
   /**
    * The next WebSocket request of `userId` is answered with `Error{code, rid}` and changes
    * nothing. A number no `ErrorCode` names is an unknown code (P1: permanent for that request).
+   * With `options.kind`, only the next request of that kind is refused (for example an
+   * `editMessage`, so that the client's automatic `markRead` or `focus` does not take it).
    */
-  rejectNext(userId: string, code: ErrorCodeJson | number): void {
-    this.reference.rejectNextRequest(userId, code);
+  rejectNext(
+    userId: string,
+    code: ErrorCodeJson | number,
+    options: { kind?: RequestKind } = {},
+  ): void {
+    this.reference.rejectNextRequest(userId, code, options.kind);
   }
 
   /** The `HttpFetch` of `@yanki/core`, answering from the reference server. */

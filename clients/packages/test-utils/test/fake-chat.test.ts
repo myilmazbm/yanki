@@ -174,11 +174,29 @@ describe('fake chat server (M3)', () => {
     client.send({ rid: 'r1', markRead: { conversationId: group, seq: '1' } });
     client.send({ rid: 'r2', markRead: { conversationId: group, seq: '1' } });
     await flush();
+    // With a kind, the rejection waits for a request of that kind.
+    server.rejectNext(alice, 4243, { kind: 'sendMessage' });
+    client.send({ rid: 'r3', markRead: { conversationId: group, seq: '1' } });
+    const send = (rid: string, clientMsgId: string): void => {
+      client.send({ rid, sendMessage: { conversationId: group, clientMsgId, body: 'iki' } });
+    };
+    send('s1', '0190f0a1-0000-7000-8000-000000000b01');
+    send('s2', '0190f0a1-0000-7000-8000-000000000b02');
+    await flush();
     const replies = client.inbox.filter((f) => f.error !== undefined || f.ack !== undefined);
-    expect(replies.map((f) => f.error ?? f.ack)).toEqual([
+    expect(replies.map((f) => (f.error ?? f.ack) as Json)).toMatchObject([
       { rid: 'r1', code: 4242, message: 'Rejected by a test hook.' },
       { rid: 'r2' },
+      { rid: 'r3' },
+      { rid: 's1', code: 4243 },
+      { rid: 's2', seq: '2' },
     ]);
+    expect(
+      server
+        .truth(alice)
+        .messages.get(group)
+        ?.map((m) => m.body),
+    ).toEqual(['bir', 'iki']);
   });
 
   it('refuses an edit whose event would not fit one frame, without spending a rev', () => {

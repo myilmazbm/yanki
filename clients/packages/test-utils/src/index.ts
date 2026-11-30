@@ -146,6 +146,7 @@ export type {
   ReferenceOutbound,
   ReferenceSeedIds,
   ReferenceServerOptions,
+  RequestKind,
 } from './reference-server.js';
 
 export {
