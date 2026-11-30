@@ -740,7 +740,8 @@ ve `/sync` 0 (`ReplayComplete` her öldürmede 5.000 istemcinin 5.000'inde ölç
 gönderim hatası 0. "Geri çevrilen `Hello`" ikinci kümedeki gibi olay dosyasından çıkarılır (etkilenen istemcinin sonraki `Welcome`'ının
 sıradaki uçtan başka bir uçta olması); hiçbir istemcide yoktur. Yuvaya dönüşler (9): her birinde 5.000 istemci, süre 67,8–68,5 sn,
 geri gelmeyen 0, yeniden bağlanma en geç 0,19 sn, `/sync` en geç 8,04 sn, eksik `ReplayComplete` ve `/sync` 0, aralıkta
-`RATE_LIMITED` ve başarısız `/sync` 0.
+`RATE_LIMITED` ve başarısız `/sync` 0; tel çifti yuvaya dönüş başına 15–54 (koşu başına 93 / 75 / 75; öldürmelerinkiyle toplam
+263 / 218 / 173, raporların `serverDuplicates`'ı; aralık dışında 0).
 
 **Başlayamayan istemci, `RATE_LIMITED`, kayıp denetiminin kapsamı** (her koşuda aynı; raporun `generator.connections`, `errors`,
 `outsideIntervals`, `generatorChecks`, `passengers.rateLimited` ve `lossAuditCoverage`'ı):
@@ -828,7 +829,7 @@ chaos-1 ve chaos-2 başarısız olur (chaos-3'te 0). Aşağıdaki tablo bu kural
 | Her öldürmede yeniden bağlanma (`Welcome` + oynatma) ≤ 5 sn | **sağlandı** | chaos-1 öldürme 1: 4,15 sn (üreteç; kanaryalarda en çok 3,90 sn); geri çevrilen ya da yanıtsız `Hello` 0 | 3 / 0 / 0 |
 | `/sync` uzlaşması ≤ 15 sn | **sağlandı** | chaos-1 öldürme 3: 10,86 sn; başarısız kurtarma `/sync`'i 0; hata alan ya da yanıtsız ilk `/sync` 0 | 3 / 0 / 0 |
 | 10 sn teslim (hayatta kalanlar ve resume kümesi) | **sağlandı** | dokuz öldürmede 0 geç teslim; denetim her koşuda 15.030 / 15.030 istemci | 3 / 0 / 0; denetimi tam 3 |
-| Kayıp ölçütü (eksik, uyuşmazlık, hayalet, çift 0) | **sağlandı** | her koşuda 0 eksik, 0 kimlik uyuşmazlığı, 0 hayalet (265,7–265,8M beklenen teslim, 15.030 / 15.030 istemci) | 3 / 0 / 0; denetimi tam 3 |
+| Kayıp ölçütü (eksik, uyuşmazlık, hayalet, çift 0) | **sağlandı** | her koşuda 0 eksik, 0 kimlik uyuşmazlığı, 0 hayalet (265,7–265,8M beklenen teslim, 15.030 / 15.030 istemci); ölçütün "çift"i (alıcıda aynı `seq`'te ikinci `id`) uyuşmazlıkta sayılır, 0. Tel çiftleri (sunucunun aynı `seq`'i iki kez yollaması; ölçüt değil, aralık dışında 0 olmalı) 263 / 218 / 173, hepsi öldürme ve yuvaya dönüş aralıklarında, aralık dışında 0 | 3 / 0 / 0; denetimi tam 3 |
 | Pencere dışı canlılık (yakalama 0, HTTP 0, boşluk doldurma ≤ %0,01) | **sağlandı** | chaos-2: boşluk doldurma payı %0,0016 (3.671 / 227,9M ilk geliş); yakalama ve HTTP her koşuda 0 | 3 / 0 / 0 |
 
 ### Lidere açık noktalar (inceleme turundan)
@@ -1904,7 +1905,7 @@ durur. "En kötü" bir koşu kümesinin geçerli koşularının en kötüsüdür
 | 4 | Her öldürmede `Welcome` + oynatma ≤ 5 sn | sağlandı | 4,15 sn (chaos-1, öldürme 1); geri çevrilen ya da yanıtsız `Hello` 0 | 3 / 0 / 0 | aynı yer |
 | 4 | `/sync` uzlaşması ≤ 15 sn | sağlandı | 10,86 sn (chaos-1, öldürme 3); başarısız kurtarma `/sync`'i 0, hata alan ya da yanıtsız ilk `/sync` 0 | 3 / 0 / 0 | aynı yer |
 | 4 | Öldürmeden sonraki 10 sn içinde her `seq` her alıcıya | sağlandı | 0 geç teslim (dokuz öldürme; denetim her koşuda 15.030 / 15.030 istemci) | 3 / 0 / 0; denetimi tam 3 | aynı yer |
-| 4 | Kayıp ölçütü (SQL'e karşı eksik, uyuşmazlık, hayalet, çift 0) | sağlandı | 0 eksik, 0 uyuşmazlık, 0 hayalet (265,7–265,8M beklenen teslim, 15.030 / 15.030 istemci) | 3 / 0 / 0; denetimi tam 3 | aynı yer |
+| 4 | Kayıp ölçütü (SQL'e karşı eksik, uyuşmazlık, hayalet, çift 0) | sağlandı | 0 eksik, 0 uyuşmazlık (ölçütün "çift"i dahil), 0 hayalet (265,7–265,8M beklenen teslim, 15.030 / 15.030 istemci); tel çiftleri 263 / 218 / 173, hepsi aralıklarda, aralık dışında 0 | 3 / 0 / 0; denetimi tam 3 | aynı yer |
 | 4 | Pencere dışı canlılık (yakalama 0, HTTP 0, boşluk doldurma ≤ %0,01) | sağlandı | chaos-2: boşluk doldurma payı %0,0016; yakalama ve HTTP 0 | 3 / 0 / 0 | aynı yer |
 | 5 | 500M satırlık sentetik `messages` | sağlandı | 500.000.000 mesaj (laboratuvarın SQL Server 2022'si, uyumluluk 160) | — | "500M tohumlama" |
 | 5 | Geçmiş, sıcak önbellek, 500 istek/sn, p99 < 50 ms | sağlandı (kararlı 5 dk, karar 3) | 11,04 ms (history-warm-1) | 3 / 0 | "Madde 5", Karar |
