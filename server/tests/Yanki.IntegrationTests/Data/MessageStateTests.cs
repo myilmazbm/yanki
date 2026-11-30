@@ -174,14 +174,18 @@ public sealed class MessageStateTests(YankiDatabaseFixture fixture) : IClassFixt
         ChatMessageRecord message = await SendAsync(conversationId, users[0], "react to me");
         string[] emojis = ["👍", "🎉", "😀", "👍🏽"];
 
-        // Every user adds two emojis at once; each takes one rev.
+        // Every user adds two emojis at once; each takes one rev, and each answer carries the rev it took.
+        var answeredRevs = new System.Collections.Concurrent.ConcurrentBag<long>();
         await Task.WhenAll(users.Select((user, i) => Task.Run(async () =>
         {
             foreach (string emoji in new[] { emojis[i % 4], emojis[(i + 1) % 4] })
             {
-                Assert.Equal(MessageWriteStatus.Written, (await Writer.ReactAsync(React(conversationId, message.Id, user, emoji, add: true), Ct)).Status);
+                MessageWriteResult written = await Writer.ReactAsync(React(conversationId, message.Id, user, emoji, add: true), Ct);
+                Assert.Equal(MessageWriteStatus.Written, written.Status);
+                answeredRevs.Add(written.Message!.Rev);
             }
         })));
+        Assert.Equal(Enumerable.Range(1, reactors * 2).Select(r => (long)r), answeredRevs.Order());
 
         MessageWriteResult again = await Writer.ReactAsync(React(conversationId, message.Id, users[0], emojis[0], add: true), Ct);
         Assert.Equal(MessageWriteStatus.NoChange, again.Status);

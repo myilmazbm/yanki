@@ -480,7 +480,8 @@ COMMIT TRANSACTION;
 **Kilit sırası** `conversations` → `conversation_members`'tır ve iki tabloya birden dokunan her yazar bunu izler:
 gönderim (yukarıda), düzenleme, reaksiyon, silme ve üye yazımı (`UPDLOCK` ile konuşma satırını önce alır, her denetimi kilit
 verildikten sonra yeni bir ifadeyle yapar; `rev` `UPDATE … SET @rev = last_rev = last_rev + 1` ile değişkene alınır, tablo
-değişkeni yoktur). Mesaj partileri `teams`'i kilitlemez; takım sahibinin rolü konuşma kilidinin altında kilitsiz okunur (P3).
+değişkeni yoktur). Düzenleme ve reaksiyonun sonuç satırı `COMMIT`'ten önce, kilit altında okunur: sonra okunsaydı aynı
+mesaja eşzamanlı bir yazım araya girip kendi `rev`'ini döndürtebilirdi. Mesaj partileri `teams`'i kilitlemez; takım sahibinin rolü konuşma kilidinin altında kilitsiz okunur (P3).
 Okundu yazımı (`SqlReadCursorWriter`) yalnız üye satırını kilitler; `last_seq`'i satır sürümünden okur, gönderimi beklemez.
 Mention sayacının sıfırlanması (P2) aynı transaction'da, üye satırı tutulurken ikinci bir ifadedir ve yalnız sayaç sıfır
 değilken koşar: o ifade commit edilmiş `last_seq`'i okur ve imleç ona ulaştıysa sayacı sıfırlar; sayacı artıracak gönderim

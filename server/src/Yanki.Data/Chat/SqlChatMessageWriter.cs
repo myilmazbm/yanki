@@ -223,9 +223,11 @@ public sealed class SqlChatMessageWriter(
             END;
         END;
 
-        COMMIT TRANSACTION;
-
+        -- The result is read before COMMIT, under the lock this batch holds: after it, a concurrent edit or reaction
+        -- could commit first and the row read would carry that writer's rev instead of @rev.
         {WriteResultSql}
+
+        COMMIT TRANSACTION;
         """;
 
     // Reaction (T3, P7), in the protocol's order after the per-conversation budget. The summary is recomputed from the
@@ -370,8 +372,7 @@ public sealed class SqlChatMessageWriter(
             END;
         END;
 
-        COMMIT TRANSACTION;
-
+        -- Read before COMMIT, under the lock (as the edit): the state and rev this batch wrote, not a later writer's.
         SELECT @status, @members_rev,
                (SELECT STRING_AGG(r.emoji, NCHAR(10)) FROM dbo.reactions AS r
                 WHERE @status IN (0, 4) AND r.message_id = @message_id AND r.user_id = @actor_id),
@@ -380,6 +381,8 @@ public sealed class SqlChatMessageWriter(
         LEFT JOIN dbo.messages AS m
           ON @status IN (0, 4) AND m.conversation_id = @conversation_id AND m.seq = @seq
         {ChatSql.ThreadJoin};
+
+        COMMIT TRANSACTION;
         """;
 
     // Delete (K5; M3 "Silme (M3)"), in the protocol's order after the per-conversation budget. Statuses are DeleteStatus
@@ -478,6 +481,7 @@ public sealed class SqlChatMessageWriter(
 
         COMMIT TRANSACTION;
 
+        -- After COMMIT is safe here: nothing changes a deleted message, so no later writer can move its row.
         {WriteResultSql}
         """;
 
