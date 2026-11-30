@@ -68,6 +68,8 @@ export interface DataState {
 }
 
 export interface DataLayerDeps {
+  /** Resolves once the code behind `createStorage` and `createClient` is loaded (a lazy chunk). */
+  ready?: () => Promise<void>;
   lock: TabLock;
   local: LocalData;
   /** A store over the named database; opened by the client's `start()`. */
@@ -306,6 +308,12 @@ export class DataLayer {
     let client: ChatClient | null = null;
     let storage: Storage | null = null;
     try {
+      try {
+        await this.deps.ready?.();
+      } catch (error) {
+        // The engine's chunk did not load (a new version replaced it, or no network).
+        throw stepError('engine code could not be loaded', 'storageFailed', error);
+      }
       const name = databaseName(session.userId);
       // K11 (d), P18 (b): another user's data, and data whose deletion is owed, go before the
       // engine starts.

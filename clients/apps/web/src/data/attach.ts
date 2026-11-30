@@ -1,16 +1,9 @@
 // The chat data layer's attachment to the app (P17 (g)): `main.tsx` imports this module before the
 // first render; everything below registers through `platform/lifecycle.ts`.
-import {
-  createAuthClient,
-  createChatClient,
-  createOpsApi,
-  systemTimerHost,
-  uuidv7,
-} from '@yanki/core';
+import { createAuthClient, systemTimerHost, uuidv7 } from '@yanki/core';
 import type { KvStore } from '@yanki/core';
 import { createTranslator } from '@yanki/i18n';
 import { getLocale } from '@yanki/i18n/web';
-import { IdbStorage } from '@yanki/storage-idb';
 import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import {
@@ -22,15 +15,7 @@ import {
   registerSignOutStep,
   subscribeSession,
 } from '../platform/lifecycle.ts';
-import {
-  appOrigin,
-  browserFetch,
-  browserNetwork,
-  clientDescriptor,
-  consoleLogger,
-  deviceId,
-  realtimeUrl,
-} from '../platform/webPlatform.ts';
+import { appOrigin, browserFetch, browserNetwork, consoleLogger } from '../platform/webPlatform.ts';
 import { TabLock } from './activeTab.ts';
 import type { ChannelLike, LockManagerLike } from './activeTab.ts';
 import { DataLayer } from './controller.ts';
@@ -74,11 +59,27 @@ function memoryKv(): KvStore {
   };
 }
 
+// The engine and the IndexedDB adapter: a chunk of its own, fetched from the start (in parallel
+// with the session check) and awaited by the sign-in step.
+const engine = import('./engine.ts');
+// A failed load is the sign-in step's to report (it says so); not an unhandled rejection at load.
+engine.catch(() => undefined);
+let loaded: Awaited<typeof engine> | null = null;
+const ready = (): Promise<void> =>
+  engine.then((module) => {
+    loaded = module;
+  });
+function engineModule(): Awaited<typeof engine> {
+  if (loaded === null) throw new Error('the engine chunk is not loaded yet');
+  return loaded;
+}
+
 const locks = (navigator as Navigator & { locks?: LockManagerLike }).locks;
 const channel: ChannelLike | undefined =
   typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('yanki.tabs');
 
 export const dataLayer = new DataLayer({
+  ready,
   lock: new TabLock({ locks, channel, tabId: uuidv7() }),
   local: new LocalData({
     store: browserStore,
@@ -89,37 +90,23 @@ export const dataLayer = new DataLayer({
           info.name === undefined ? [] : [info.name],
         );
       },
-      destroy: (name, onBlocked) => new IdbStorage({ name, onBlocked }).destroy(),
+      destroy: async (name, onBlocked) => {
+        await ready();
+        await engineModule().destroyDatabase(name, onBlocked);
+      },
     },
   }),
-  createStorage: (name, onBlocked) => new IdbStorage({ name, onBlocked }),
-  createClient: ({ session, services, storage }) =>
-    createChatClient({
-      endpoints: [realtimeUrl()],
-      baseUrl: services.origin,
-      fetch: services.fetch,
-      getToken: () => services.auth.getToken(),
-      deviceId: deviceId(),
-      userId: session.userId,
-      client: clientDescriptor(getLocale()),
-      storage,
-      logger: consoleLogger,
-      credentials: 'include',
-      checkSession: () => services.auth.checkSession(),
-    }),
-  createReporter: (services) => {
-    const ops = createOpsApi({
-      baseUrl: services.origin,
-      fetch: services.fetch,
-      getToken: () => services.auth.getToken(),
-      credentials: 'include',
-    });
-    return new ErrorReporter({
-      send: (report) => ops.reportClientError(report),
+  createStorage: (name, onBlocked) => engineModule().openStorage(name, onBlocked),
+  createClient: (context) => engineModule().createClient(context),
+  createReporter: (services) =>
+    new ErrorReporter({
+      send: async (report) => {
+        await ready();
+        await engineModule().sendReport(services, report);
+      },
       appVersion: __YANKI_WEB_VERSION__,
       origin: appOrigin(),
-    });
-  },
+    }),
   // The app's own check ran in the router and its answer is not reachable from here (no services
   // without a session): ask once more, only when local data exists.
   checkSessionAtLoad: () =>
