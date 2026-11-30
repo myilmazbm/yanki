@@ -676,7 +676,8 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
         """;
 
     // The member-facing removal of another member (@admin = 0) and the administrator's (@admin = 1: no role, the stored
-    // owner too, an audit row). The caller itself as the target is a leave.
+    // owner too, an audit row). The caller itself as the target is a leave. Open for the lead: the administrator's removal
+    // of the stored owner follows ITeamModeration ("ownership passes if needed"); P20 (c) can be read as refusing it.
     private static readonly string RemoveChannelMemberSql = $"""
         SET XACT_ABORT ON;
         SET NOCOUNT ON;

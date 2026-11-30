@@ -863,6 +863,8 @@ public sealed class TeamCommands
         }
     }
 
+    // NewOwnerId is not announced: the protocol names no hint for a channel's heir (as for M2's groups), so the heir and
+    // the other members learn the new owner at their next sync. Open for the lead.
     private async Task AnnounceAsync(ChannelMembershipChange change)
     {
         _memberships.Invalidate(change.ConversationId, change.MembersRev);
