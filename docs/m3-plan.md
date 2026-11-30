@@ -339,6 +339,12 @@ duraklatan sunucu eylemleri gibi) sözleşme değil sınamadır ve listeye girme
 göçü sayılır ve M3 buna gerek bırakmayacak biçimde tasarlanmıştır (T4). Göç testi yeni sütunların boş bırakılabilir olduğunu
 denetler. Laboratuvarın 500M veritabanına M3 göçü uygulanmaz (M2 kapanana kadar M2'nindir, sonra silinir).
 
+**Mesaj başına koşan partiler (M2'nin Bulgu 3'ünden, 2026-11-30).** Gönderim, düzenleme, tepki, silme ve okundu imleci partilerinde
+tablo değişkeni, geçici tablo ve `OUTPUT … INTO` kullanılmaz: her biri tempdb'de istek başına bir nesne yaratır ve SQL'in kısa bir
+yavaşlamasında gönderimleri konuşmanın satır kilidi altında sıraya dizer (`docs/m2-measurements.md`, "Bulgu 3"). `seq` ve `rev`
+ayırması gönderim partisinin bugünkü biçimiyle, aynı `UPDATE` içinde değişkene alınarak yapılır. `m3-message-data` silme
+partisindeki tablo değişkenini de kaldırır; partinin tempdb nesnesi yaratmadığını M2'deki gibi bir birim testi sabitler.
+
 ## 4. İş paketleri
 
 Ortak kurallar M2'ninkilerdir (`docs/m2-plan.md` §4): her paket `../YANKI-wt/<id>` worktree'sinde, `wp/<id>` dalında çalışır, kendi
@@ -464,10 +470,10 @@ Dalga 1'in web paketleri önce M2'nin sözleşmesiyle çalışan sohbeti verir (
   başlar; `m3-ui-kit` foundation'ın ilk commit'inden sonra; protokol incelemeden geçince `m3-contracts-seams`. Spike'ın ikinci adımı
   makineyi saatlerce ister ve M2'nin kayıtlı koşularıyla aynı anda koşmaz; onu bekleyen paket yoktur.
 - **Dalga 1**: on altı paket; sunucu, çekirdek ve web kolları birbirini beklemez. `m3-message-data` ve `m3-hub`, `m2-stab`'ın üçüncü
-  adımı `main`'e birleşmeden başlamaz (aynı dosyalar). Birleştirme sırası: message-data, chat, teams, users, hub, search-index,
+  adımı `main`'e birleşmeden başlamaz (aynı dosyalar; 2026-11-30'da birleşti, yerel etiket `m2-step3`). Birleştirme sırası: message-data, chat, teams, users, hub, search-index,
   search-node, search-query, ops, admin-api; client-model, client-fakes, client-engine; web-data, web-chat, web-nav.
 - **Dalga 2**: web özellik paketleri ve `m3-integration` birlikte; `m3-quality` ve `m3-measure` onlardan sonra; en son `m3-pilot`.
-- **M2'nin kalan kümeleri** `main`'in ucundan değil, `m2-stab`'ın üçüncü adımının birleştiği commit'ten (adlandırılmış bir etiketten)
+- **M2'nin kalan kümeleri** `main`'in ucundan değil, `m2-stab`'ın üçüncü adımının birleştiği commit'ten (yerel etiket `m2-step3`)
   derlenir; M3'ün birleştirmeleri o commit'i değiştirmez. M2 için sonradan bir düzeltme gerekirse o hatta yapılır ve `main`'e de girer.
 - **Makine**: tek geliştirme makinesi var. Sayısı kayda geçen koşular (M2'nin kümeleri, spike'ın ikinci adımı, `m3-measure`)
   sırasında başka derleme ve test koşmaz; lider bu pencereleri önceden yazar. Geri kalan zamanda paketler paralel çalışır; kimse

@@ -404,8 +404,11 @@ her PASS 2026-11-26'daki son tam koşudandır (son sürücü ve son probe, boş 
   10,73 sn (sınır 15), 10 sn kuralı ve kayıp denetimi temiz (koşu başına ~265M beklenen teslimde kayıp 0).
 - Sağlanmayan (ikinci kümeler): send→ack p99 üç yük koşusunun birinde 35,87 ms (sınır 30); pencere dışı boşluk doldurma payı üç
   kaos koşusunun birinde %0,0109 (sınır %0,01). İkisinin nedeni aynı bulgudur: gönderim yolunda 0,3–0,7 sn'lik duraksama (kayıp
-  yok, neden henüz gösterilmedi). Ayrıca bir koşunun rampasında 97 `/sync` 503 aldı. Neden ve düzeltme `m2-stab`'ın üçüncü
-  adımıdır, ardından üçüncü kümeler; kapanış kuralı `docs/m2-plan.md` §4'ün sonundadır.
+  yok). Ayrıca bir koşunun rampasında 97 `/sync` 503 aldı.
+- `m2-stab`'ın üçüncü adımı (birleştirildi): duraksamanın nedeni gösterildi ve kaldırıldı (gönderim partisi her gönderimde
+  tempdb'de bir tablo değişkeni kuruyordu; kışkırtmalı önce/sonra çiftinde ack p99 ~30 → ~5 ms, canlı yol dışı ilk geliş
+  18.981 → 0). 503'ün yükselticisi (SqlClient havuzunun engelleme süresi) kaldırıldı; ilk başarısız açılış 30 rampada yeniden
+  üretilemedi. Kalan: üçüncü kümeler (madde 3 ve 4); kapanış kuralı `docs/m2-plan.md` §4'tedir.
 
 ---
 

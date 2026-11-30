@@ -16,8 +16,9 @@ birleştirildi. **Sonuç: çıkış kriterinin 3. ve 5. maddeleri sağlandı, 4.
 madde 3'ün ve madde 4'ün ikinci kümeleri) aynı gün kayda geçti: **yeniden bağlanma, `/sync`, 10 sn kuralı ve kayıp dokuz öldürmede
 sağlandı; send→ack p99 (üç yük koşusunun birinde 35,87 ms) ve pencere dışı boşluk doldurma payı (üç kaos koşusunun birinde %0,0109)
 sağlanmadı; M2 açıktır.** İkisinin nedeni aynı bulgudur (gönderim yolunda 0,3–0,7 sn'lik duraksama); ayrıca rampada `/sync` 503'leri
-görüldü. Kalan: üçüncü adım (iki bulgunun nedeni ve düzeltmesi), sonra dördüncü adım (üçüncü kümeler); kapanış kuralı §4'ün sonunda
-("İkinci adımın sonucu ve lider kararları").
+görüldü. Üçüncü adım aynı gün birleştirildi: duraksamanın nedeni gösterildi ve kaldırıldı (gönderim partisinin tablo değişkeni;
+kışkırtmalı çiftte ack p99 ~30 → ~5 ms), 503'ün yükselticisi kaldırıldı, ilk hatası bulunamadı (§4, "Üçüncü adımın sonucu ve lider
+kararları"). Kalan: dördüncü adım (üçüncü kümeler); kapanış kuralı §4'ün sonunda ("İkinci adımın sonucu ve lider kararları", karar 8).
 Kapsamın kaynağı `docs/plan-v1.md` §3.2–§3.5,
 §4.1–§4.2, §6, §7 ve §9 (M2 satırı); bu belge onu bugünkü koda göre paketlere böler. Uygulama ayrıntısı tasarlanmaz: her paket hedefi,
 kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
@@ -746,6 +747,69 @@ Kararlar:
 9. **M3 beklemez.** M3'ün planını lider bu adım sürerken yazar. M3'ün kod dalgası, zamanlı koşuların makineyi istemediği anda
    başlar; M2'nin açık gecikme satırları M3'ün kapsamını değiştirmez (M0 kapanmadan M1'e başlanan düzenin aynısı; sahibe bildirilir).
 10. **Laboratuvar** değişmedi: 500M veritabanı ve düğüm VM'inin oturum açma kaydı M2 kapanana kadar durur.
+
+### Üçüncü adımın sonucu ve lider kararları (2026-11-30, dördüncü blok)
+
+Üçüncü adım yazıldı, yazmayan bir okuyucu tarafından incelendi (sekiz bulgu), bir kez düzeltildi ve `main`'e birleştirildi
+(birleştirme commit'i yerel etiket `m2-step3`). Kayıt: `docs/m2-measurements.md`, "Bulgu 3: gönderim duraksaması" ve "Bulgu 4:
+rampada `/sync` 503".
+
+- **Bulgu 3 (gönderim duraksaması): neden gösterildi ve kaldırıldı.** Gönderim partisi her gönderimde bir tablo değişkeni
+  kuruyordu (`DECLARE @alloc TABLE` ve `OUTPUT … INTO`), yani saniyede ~700 kez tempdb'de bir nesne yaratıp siliyordu. SQL kısa
+  bir an yavaşladığında (denetim noktası, istatistik güncellemesi) gönderimler tempdb'nin ayırma üstverisi mandalında sıraya
+  giriyor, sıcak konuşmanın satır kilidini tutan gönderim de bu sırada bekliyor, kanalın öteki gönderenleri onun arkasına
+  diziliyordu. Üç ölçüt de karşılandı: zamana yerleştirildi (izlenen koşuda 1,2 sn'lik bir aralıkta 474 ack ≥ 100 ms, sıcak satırda
+  46'ya varan kilit bekleyeni, başta bekleyen tempdb sayfa mandalında); kışkırtıldı (sekiz kışkırtmanın altısında yavaş ack kümesi);
+  kaldırıldı (aynı sekiz kışkırtmayla 0 yavaş ack). Düzeltme tek ifadedir: `seq` ve `members_rev` aynı `UPDATE` içinde değişkene
+  alınır; sıra, kilit, geri alma ve yineleme davranışı değişmedi. Kışkırtmalı önce/sonra çifti (20 dk, madde 3 koşulları): ack
+  p99 29,61 / 27,52 → 4,04 / 5,73 ms (fan-out / sohbet), en uzun ack 328,8 → 84,0 ms, canlı yol dışı ilk geliş 18.981 → 0,
+  SQL işlemcisi %63 → %28. Neden üründedir, ortamda değil: tetikleyici her SQL Server'da olur.
+- **Bulgu 4 (rampada `/sync` 503): yükseltici gösterildi ve kaldırıldı, ilk hata bulunamadı.** SqlClient havuzu başarısız bir
+  fiziksel açılışın hatasını 5 sn tutup yeni bağlantı isteyen her isteğe veriyordu (`Pool Blocking Period=Auto`). Kışkırtmada tek
+  bir reddedilen giriş 133–243 `/sync`'i düşürdü; `NeverBlock` ile 1. chaos-3'teki ilk başarısız açılış 30 rampada yeniden
+  üretilemedi (29 geçerli rampada 0 hata) ve adı bilinmiyor; iki düğümün ilk hatası 11 ms arayla geldiği için sunucu tarafında
+  ortak bir olay olduğu düşünülüyor.
+- **Kalıcı ölçü aletleri:** olay 1091 (503, `UNAVAILABLE` ve oynatma okuması hatasının nedeni: aşama, tür, SQL hata numarası ve
+  sınıfı), olay 1092 (150 ms'yi aşan gönderim: aşamaları ve SQL oturumunun beklediği şeyler; yanıt yolunun dışında okunur), iki
+  histogram, üreteç raporunda yavaş ack listesi, her kaos koşusunda SQL'in bağlantı kaydı (`sql-connectivity.txt`).
+- **Kaos aracı** üçüncü blok kararı 2'yi uygular; chaos-3 dosyalarından yeniden yargılandı ve **başarısız** çıktı (97 ilk `/sync`
+  503; denetim 15.030 istemcinin 14.933'ünü kapsadı). Kayıp ve 10 sn satırları ikinci kümede iki koşuyla açıktır.
+- Sözleşme akışı `resume_live_gate_after_bound` tek başına koşulduğunda `main`'de de düşüyordu: testin eşzamanlaması eksikti
+  (bariyer, ayrı yürüyen oynatmanın duraklama noktasına varmasını beklemiyordu), ürün iki sonuçta da protokole uygundu. Koşucu
+  düzeltildi (akış dosyası ve ürün değişmedi); 50 koşuda 50 geçti.
+
+Kararlar:
+
+1. **Bulgu 3 kapalıdır** (neden gösterildi, kaldırıldı); sayıyı kayıtlı koşullarda üçüncü küme söyler. Ölçü aletinin gönderim
+   başına maliyeti (bir zaman damgası, iki histogram kaydı) ayrı ölçülmedi; üçüncü küme son hâliyle koşar ve bu yeterlidir.
+   **Kural (bundan sonra):** mesaj başına koşan hiçbir partide (gönderim, düzenleme, tepki, silme, okundu imleci) tablo değişkeni,
+   geçici tablo ya da `OUTPUT … INTO` kullanılmaz. Silme partisindeki tablo değişkeni M3'te `m3-message-data` ile kalkar (silme
+   bugün kapalıdır; düzenleme ve tepki aynı `rev` ayırmasını mesaj hızında kullanacak). Üye ekleme partisindeki kalır (seyrek yol).
+2. **`Pool Blocking Period=NeverBlock` host varsayılanıdır** (bağlantı dizesinde yazılıysa dokunulmaz). Bir açılış hatası yalnız
+   kendi isteğini düşürür. Bilinen ve ölçülmemiş bedel: SQL gerçekten erişilemezken yeni bağlantı isteyen her istek hatayı hemen
+   değil `Connect Timeout` içinde alır (mesh düğümünde 4 sn, tek düğümde 15 sn). SQL'in durduğu durumda düğümün davranışı
+   (bekleyen istekler, `Hello`) M7'nin kesinti tatbikatlarında ölçülür; tek düğümün `Connect Timeout`'u o ölçümle birlikte
+   karara bağlanır. İkinci blok kararı 2 (birleştirilmiş oturum araması) değişmedi.
+3. **Başlayamayan istemci nedene göre yargılanır** (düzeltme turunun uyguladığı kural onaylandı). Sunucunun hata yanıtı (ilk
+   `/sync`'in hata durumu; `UNAUTHENTICATED` dışındaki `Hello` hata çerçevesi) ve istemcinin 30 sn'si içinde yanıtlanmayan `Hello`
+   ya da ilk `/sync` **başarısızlıktır**. Bağlanamama, taşıma hatası, yanıttan önce kapanan soket ve kimlik doğrulama
+   **geçersizliktir**. Üretecin doygunluğu ya da duruşu her zaman önce yargılanır.
+4. **`RATE_LIMITED` ürün koşuludur.** Öldürme ve yeniden yerleşme aralıklarının dışındaki `RATE_LIMITED` ve HTTP 429, iki araçta
+   da geçerli koşuyu **başarısız** yapar (üçüncü blok kararı 1'in listesine eklenir; ikinci blok kararı 3'ün "aralık dışı
+   geçersizdir" sözü kalkar, aralık içi sayım kuralı durur). Nedeni üretecin kusuru olarak gösterilirse koşuyu lider sonradan
+   geçersiz sayar (araç kusuru geçersizlik nedenidir). Kaos aracı dördüncü adımın başında buna uydurulur. Kayıttaki hiçbir karar
+   değişmez (aralık dışı `RATE_LIMITED` iki kümede de 0).
+5. **Bulgu 4 açıktır ama dördüncü adımı bekletmez.** Yükseltici kalktı, ilk hata 29 rampada görülmedi. Üçüncü kümeler üçüncü blok
+   kararı 2 ile yargılanır (geri çevrilen tek bir ilk `/sync` koşuyu başarısız yapar). Hiç görülmezse Bulgu 4 "yükseltici kaldırıldı,
+   ilk hata yeniden üretilemedi" diye kapanır ve M7'nin izleme listesine geçer. Görülürse olay 1091 ve SQL'in bağlantı kaydı onu
+   adlandırır; lider beşinci adımı kendi başına açmaz, adlandırılmış nedenle ve sayılarla sahibe gider (kapanış kuralının ikinci yolu).
+6. **Dördüncü adım şimdi başlar** (üçüncü blok kararı 7): madde 3'ün ve madde 4'ün üçüncü kümeleri, ikinci kümelerin koşullarıyla,
+   `m2-step3`'ün ürün koduyla. Her koşu için olay 1091 ve 1092 sayıları, yavaş ack sayısı ve SQL'in bağlantı kaydı kayda yazılır.
+   Tek inceleme, tek düzeltme. Kayda geçen koşular sırasında makinede başka işimiz koşmaz.
+7. **Kapanış kuralı durur** (üçüncü blok kararı 8), karar 5'teki eklemeyle.
+8. **Öteki açık noktalar M2'yi tutmaz:** açılışında geçici olmayan bir SQL hatası alan `/sync` 500 döner (yapılandırma hatasıdır,
+   doğrusu budur); 500 işleyicisi sağlayıcının mesajını loglar (servis hesabının ve sunucunun adı geçebilir; M7'nin log gözden
+   geçirmesine); ısınmadaki 0,5 sn'lik tek mandal kuyruğunun sahibi bulunamadı (düzeltmeden sonra ısınmada yavaş ack yok).
 
 ## 5. İncelemecinin bakacağı noktalar
 
