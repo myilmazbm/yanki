@@ -77,10 +77,24 @@ public sealed class M3EndpointSkeletonTests(YankiApplicationFactory factory) : I
             await response.Content.ReadAsStringAsync(CancellationToken.None));
     }
 
+    /// <summary>Routes whose bodies are filled (their own tests pin the answers); they no longer answer 501.</summary>
+    private static readonly HashSet<string> Filled =
+    [
+        // m3-chat
+        $"/api/v1/conversations/{Id}/threads/{Id}",
+        $"/api/v1/conversations/{Id}/messages/{Id}/reactions?emoji=%F0%9F%91%8D",
+        $"/api/v1/conversations/{Id}/audit?fromSeq=1&toSeq=2",
+    ];
+
     [Theory]
     [MemberData(nameof(ClientRoutes))]
     public async Task Every_m3_client_route_answers_not_implemented_until_its_package_fills_it(string method, string path)
     {
+        if (Filled.Contains(path))
+        {
+            return;
+        }
+
         using WebApplicationFactory<Yanki.Server.Program> withSession = WithSession();
         using HttpClient client = CreateSessionClient(withSession, orgAdmin: false);
 

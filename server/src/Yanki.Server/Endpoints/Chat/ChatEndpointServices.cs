@@ -24,8 +24,12 @@ public sealed class ChatEndpointServices(
     IOptions<ChatOptions> options,
     TimeProvider time,
     ILogger<ChatEndpointServices> logger,
-    ILossAuditRecorder lossAudit)
+    ILossAuditRecorder lossAudit,
+    ChatBudgets budgets)
 {
+    /// <summary>M3: the per-user HTTP buckets of the chat routes (reaction detail, loss audit).</summary>
+    public ChatBudgets Budgets { get; } = budgets ?? throw new ArgumentNullException(nameof(budgets));
+
     /// <summary>M3 (P17 c): the loss audit's recorder; <see cref="ILossAuditRecorder.Enabled"/> is false unless the pilot turned it on.</summary>
     public ILossAuditRecorder LossAudit { get; } = lossAudit ?? throw new ArgumentNullException(nameof(lossAudit));
 
