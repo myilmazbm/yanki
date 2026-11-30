@@ -16,7 +16,7 @@
  * - icons come from `lucide-react`, imported one by one by name, with `aria-hidden` when a text
  *   or label already names the control;
  * - names sort and compare with `@yanki/i18n` (`sortByText`, `foldForMatch`), never with a bare
- *   `sort()` or `toUpperCase()` (a review rule today; no lint rule enforces it).
+ *   `sort()` or `toUpperCase()` (enforced by the `localeBlindText` lint rules of `@yanki/config`).
  *
  * A gallery of every component in both themes runs in development at `/src/ui/gallery/`.
  */
