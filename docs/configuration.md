@@ -282,6 +282,8 @@ kuralları uygulamanın `/api` ve `/ws` ile aynı kökende olmasını ister. Kur
 
 Klasörde `index.html` yoksa düğüm yalnız API'yi sunar: açılışta klasörü adlandıran tek bir Warning loglar, `/` 404
 döner, API ve `/ws` etkilenmez. `api` rolü olmayan düğüm uygulamayı hiç sunmaz. Ayar açılışta bir kez okunur.
+Klasör web derlemesinin çıktısıdır, önceden sıkıştırılmış `.br`/`.gz` kopyaları dahil; kaynak haritası (`*.map`) içinde
+olsa da sunulmaz (`docs/operations.md` §4.4).
 
 ---
 
