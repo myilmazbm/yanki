@@ -1,6 +1,12 @@
 /**
  * Locale-aware formatting through the platform's `Intl` objects, created once per locale and
- * option set (constructing them is the expensive part).
+ * option set (constructing them is the expensive part) and only when first used.
+ *
+ * Platform requirement: `Intl.NumberFormat`, `DateTimeFormat` (with `formatToParts`) and
+ * `Collator` for everything; `Intl.PluralRules` for plural messages and `plural`,
+ * `Intl.RelativeTimeFormat` for `relativeTime`, `Intl.ListFormat` for `list`. Browsers have them
+ * all. Hermes (React Native) does not document the last three: a plain `t()` works without them,
+ * plurals, relative times and lists do not. How mobile gets them is open (lead decision).
  */
 import type { Locale } from './locale.js';
 
@@ -52,15 +58,31 @@ const minute = 60 * second;
 const hour = 60 * minute;
 const day = 24 * hour;
 
-/** Unit and amount for a relative time, in the thresholds people expect. */
-function relativeUnit(deltaMs: number): [number, Intl.RelativeTimeFormatUnit] {
+/**
+ * Unit and amount for a relative time, in the thresholds people expect. Days are calendar days
+ * in the formatter's time zone ("dün" is the previous date, not 24 hours ago): `calendarDays`
+ * gives their difference.
+ */
+function relativeUnit(
+  deltaMs: number,
+  calendarDays: () => number,
+): [number, Intl.RelativeTimeFormatUnit] {
   const abs = Math.abs(deltaMs);
   if (abs < 45 * second) return [0, 'second'];
   if (abs < 45 * minute) return [Math.round(deltaMs / minute), 'minute'];
   if (abs < 22 * hour) return [Math.round(deltaMs / hour), 'hour'];
-  if (abs < 26 * day) return [Math.round(deltaMs / day), 'day'];
+  if (abs < 26 * day) {
+    const days = calendarDays();
+    // 22 to 24 hours apart on the same date: still hours ("bugün" would hide the time).
+    return days === 0 ? [Math.round(deltaMs / hour), 'hour'] : [days, 'day'];
+  }
   if (abs < 320 * day) return [Math.round(deltaMs / (30 * day)), 'month'];
   return [Math.round(deltaMs / (365 * day)), 'year'];
+}
+
+function once<V>(create: () => V): () => V {
+  let value: V | undefined;
+  return () => (value ??= create());
 }
 
 function lazyMap<K, V>(create: (key: K) => V): (key: K) => V {
@@ -84,30 +106,47 @@ function build(locale: Locale, options: FormatterOptions): Formatters {
   const dates = lazyMap(
     (style: DateStyle) => new Intl.DateTimeFormat(locale, { ...dateOptions[style], ...zone }),
   );
-  const time = new Intl.DateTimeFormat(locale, { timeStyle: 'short', ...zone });
-  const dateTime = new Intl.DateTimeFormat(locale, {
-    dateStyle: 'long',
-    timeStyle: 'short',
-    ...zone,
-  });
-  const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+  const time = once(() => new Intl.DateTimeFormat(locale, { timeStyle: 'short', ...zone }));
+  const dateTime = once(
+    () => new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeStyle: 'short', ...zone }),
+  );
+  // Calendar date of an instant in the zone, as a day number (latn digits whatever the locale).
+  const dayParts = once(
+    () =>
+      new Intl.DateTimeFormat('en-US', {
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        ...zone,
+      }),
+  );
+  const dayNumber = (value: number): number => {
+    const parts = dayParts().formatToParts(value);
+    const part = (type: Intl.DateTimeFormatPartTypes): number =>
+      Number(parts.find((p) => p.type === type)?.value);
+    return Date.UTC(part('year'), part('month') - 1, part('day')) / day;
+  };
+  const relative = once(() => new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }));
   const lists = lazyMap(
     (type: 'and' | 'or') =>
       new Intl.ListFormat(locale, { type: type === 'and' ? 'conjunction' : 'disjunction' }),
   );
-  const plurals = new Intl.PluralRules(locale);
+  const plurals = once(() => new Intl.PluralRules(locale));
   return {
     locale,
     number: (value, style = 'decimal') => numbers(style).format(value),
     date: (value, style = 'long') => dates(style).format(value),
-    time: (value) => time.format(value),
-    dateTime: (value) => dateTime.format(value),
+    time: (value) => time().format(value),
+    dateTime: (value) => dateTime().format(value),
     relativeTime: (value, now) => {
-      const [amount, unit] = relativeUnit(Number(value) - Number(now));
-      return relative.format(amount, unit);
+      const [amount, unit] = relativeUnit(
+        Number(value) - Number(now),
+        () => dayNumber(Number(value)) - dayNumber(Number(now)),
+      );
+      return relative().format(amount, unit);
     },
     list: (items, type = 'and') => lists(type).format(items),
-    plural: (count) => plurals.select(count),
+    plural: (count) => plurals().select(count),
   };
 }
 

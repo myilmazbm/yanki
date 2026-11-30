@@ -1,6 +1,7 @@
 /**
  * `@yanki/i18n`: typed message catalogs (Turkish is the source, English follows) over the
  * platform's `Intl` APIs. No external library, no DOM: the web, desktop and mobile apps share it.
+ * Which `Intl` APIs each function needs, and the open point for React Native: `format.ts`.
  *
  * Entry points:
  * - `@yanki/i18n`: catalogs, translation, formatting and locale-aware text (this file);

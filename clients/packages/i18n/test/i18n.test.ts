@@ -99,6 +99,10 @@ describe('formatting', () => {
     expect(f.relativeTime(now - 10_000, now)).toBe('şimdi');
     expect(f.relativeTime(now - 3 * 60_000, now)).toBe('3 dakika önce');
     expect(f.relativeTime(now - 24 * 3_600_000, now)).toBe('dün');
+    // Days are calendar days: Monday 23:00 read on Wednesday 05:00 (30 hours) is the day before
+    // yesterday (CLDR's Turkish word for -2 days), not "dün".
+    const wednesday5 = Date.UTC(2026, 11, 2, 5, 0, 0);
+    expect(f.relativeTime(wednesday5 - 30 * 3_600_000, wednesday5)).toBe('evvelsi gün');
     expect(f.list(['Ali', 'Ayşe', 'Can'])).toBe('Ali, Ayşe ve Can');
     expect(f.date(now, 'dayMonth')).toBe('30 Kasım');
     expect(f.time(now)).toBe('12:00');
