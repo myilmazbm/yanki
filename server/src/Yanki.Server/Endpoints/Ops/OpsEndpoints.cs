@@ -48,12 +48,11 @@ public static class OpsEndpoints
         return group;
     }
 
+    // A report is scrubbed (ClientErrorScrubber) and queued for the batch writer; a full queue answers 503. The
+    // completion report (audit_completed) is not stored as an error: its counts go to the loss audit's row of the
+    // session-day (and nowhere while the loss audit is off). The XML summary below is the OpenAPI text (frozen).
+
     /// <summary>Accepts a report (<c>204</c>). Order: body size (413), shape and kind (400), bucket (429), accept.</summary>
-    /// <remarks>
-    /// A report is scrubbed (<see cref="ClientErrorScrubber"/>) and queued for the batch writer; a full queue answers
-    /// <c>503</c>. The completion report (<c>audit_completed</c>) is not stored as an error: its counts go to the loss
-    /// audit's row of the session-day (and nowhere while the loss audit is off).
-    /// </remarks>
     internal static async Task<Results<NoContent, ProblemHttpResult>> ReportAsync(
         HttpContext context,
         [FromServices] OpsEndpointServices services,
