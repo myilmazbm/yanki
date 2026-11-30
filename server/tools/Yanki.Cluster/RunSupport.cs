@@ -202,7 +202,15 @@ internal static class RunSupport
     }
 
     /// <summary>The totals of a node's instrument dump the item-3 and item-4 verdicts read.</summary>
-    public sealed record DumpTotals(bool Present, double FramesDropped, double QueueOverflows, double ResyncRequired, double GapFills, double CatchUpMessages, double MeshFramesDropped);
+    public sealed record DumpTotals(bool Present, double FramesDropped, double QueueOverflows, double ResyncRequired, double GapFills, double CatchUpMessages, double MeshFramesDropped)
+    {
+        /// <summary>The node's runtime monitor (collections, thread pool, pause detector); null in a dump written before it existed.</summary>
+        public JsonElement? Runtime { get; init; }
+
+        /// <summary>The session lookup instruments (<c>yanki.identity.*</c>), as the dump has them; empty in an older dump.</summary>
+
+        public IReadOnlyList<JsonElement> SessionLookups { get; init; } = [];
+    }
 
     public static DumpTotals ReadDump(string? path)
     {
@@ -241,7 +249,16 @@ internal static class RunSupport
             Sum("yanki.realtime.delivery.resync_required"),
             Sum("yanki.realtime.delivery.gap_fills"),
             Sum("yanki.realtime.delivery.catch_up_messages"),
-            Sum("yanki.cluster.frames_dropped"));
+            Sum("yanki.cluster.frames_dropped"))
+        {
+            Runtime = document.RootElement.EnumerateArray()
+                .Where(static s => s.GetProperty("instrument").GetString() == "yanki.runtime" && s.TryGetProperty("runtime", out _))
+                .Select(static s => (JsonElement?)s.GetProperty("runtime").Clone())
+                .FirstOrDefault(),
+            SessionLookups = [.. document.RootElement.EnumerateArray()
+                .Where(static s => s.GetProperty("instrument").GetString()?.StartsWith("yanki.identity.session_", StringComparison.Ordinal) == true)
+                .Select(static s => s.Clone())],
+        };
     }
 
     public static void WriteDump(Utf8JsonWriter json, string name, DumpTotals dump)
@@ -254,6 +271,63 @@ internal static class RunSupport
         json.WriteNumber("gapFills", dump.GapFills);
         json.WriteNumber("catchUpMessages", dump.CatchUpMessages);
         json.WriteNumber("meshFramesDropped", dump.MeshFramesDropped);
+        WriteRuntimeSummary(json, dump.Runtime);
+        json.WriteStartArray("sessionLookups");
+        foreach (JsonElement series in dump.SessionLookups)
+        {
+            series.WriteTo(json);
+        }
+
+        json.WriteEndArray();
+        json.WriteEndObject();
+    }
+
+    /// <summary>
+    /// The short form of a process's runtime monitor (node dump or wsload report): collections, the longest pauses, the
+    /// pause detector's largest lateness of each sleeper, memory and thread-pool peaks. <c>runtime: null</c> when the
+    /// file was written before the monitor existed.
+    /// </summary>
+    public static void WriteRuntimeSummary(Utf8JsonWriter json, JsonElement? runtime)
+    {
+        if (runtime is not { } r)
+        {
+            json.WriteNull("runtime");
+            return;
+        }
+
+        json.WriteStartObject("runtime");
+        JsonElement gc = r.GetProperty("gc");
+        json.WriteString("gcMode", gc.GetProperty("mode").GetString());
+        json.WritePropertyName("gcHeaps");
+        gc.GetProperty("heaps").WriteTo(json);
+        json.WritePropertyName("collections");
+        gc.GetProperty("collections").WriteTo(json);
+        json.WriteNumber("gcTotalPauseMs", gc.GetProperty("totalPauseMs").GetDouble());
+        json.WriteNumber("gcPausesOverThreshold", gc.GetProperty("pausesOverThreshold").GetArrayLength());
+        json.WriteStartArray("longestGcPauses");
+        foreach (JsonElement pause in gc.GetProperty("longestPauses").EnumerateArray().Take(5))
+        {
+            pause.WriteTo(json);
+        }
+
+        json.WriteEndArray();
+        json.WritePropertyName("memory");
+        gc.GetProperty("memory").WriteTo(json);
+        json.WritePropertyName("threadPool");
+        r.GetProperty("threadPool").WriteTo(json);
+        JsonElement detector = r.GetProperty("pauseDetector");
+        json.WriteStartObject("pauseDetector");
+        json.WriteNumber("thresholdMs", detector.GetProperty("thresholdMs").GetDouble());
+        foreach (string sleeper in new[] { "dedicatedThread", "threadPoolTimer" })
+        {
+            JsonElement s = detector.GetProperty(sleeper);
+            json.WriteStartObject(sleeper);
+            json.WriteNumber("maxLatenessMs", s.GetProperty("maxLatenessMs").GetDouble());
+            json.WriteNumber("overThreshold", s.GetProperty("overThreshold").GetInt64());
+            json.WriteEndObject();
+        }
+
+        json.WriteEndObject();
         json.WriteEndObject();
     }
 

@@ -65,7 +65,8 @@ internal static class SeedReport
                    (SELECT compatibility_level FROM sys.databases WHERE database_id = DB_ID()),
                    (SELECT CAST(value_in_use AS bigint) FROM sys.configurations WHERE name = N'max server memory (MB)'),
                    (SELECT is_read_committed_snapshot_on FROM sys.databases WHERE database_id = DB_ID()),
-                   (SELECT recovery_model_desc FROM sys.databases WHERE database_id = DB_ID());
+                   (SELECT recovery_model_desc FROM sys.databases WHERE database_id = DB_ID()),
+                   (SELECT is_auto_update_stats_async_on FROM sys.databases WHERE database_id = DB_ID());
             """,
             connection);
         await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -79,6 +80,7 @@ internal static class SeedReport
         json.WriteNumber("maxServerMemoryMb", reader.GetInt64(5));
         json.WriteBoolean("readCommittedSnapshot", reader.GetBoolean(6));
         json.WriteString("recoveryModel", reader.GetString(7));
+        json.WriteBoolean("autoUpdateStatisticsAsync", reader.GetBoolean(8));
         json.WriteEndObject();
     }
 

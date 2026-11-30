@@ -89,54 +89,80 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
     }
 
     /// <summary>
-    /// The session behind a token hash when it can be used now, otherwise null. Unknown, revoked,
-    /// expired (sliding or absolute) and disabled-user sessions are all filtered by the same statement,
-    /// so they take the same path and return the same nothing.
+    /// The sessions behind several token hashes that can be used now, in one statement on one connection of the
+    /// session-check pool (<see cref="SessionLookupBatcher"/>): one seek on <c>IX_sessions_token_hash</c> per hash.
+    /// Unknown, revoked, expired (sliding or absolute) and disabled-user sessions are all filtered by the same
+    /// statement, so they take the same path and return the same nothing: a hash without a usable session is absent.
     /// </summary>
-    public async Task<ActiveSessionRow?> FindActiveAsync(
-        string tokenHash,
+    /// <param name="tokenHashes">Distinct stored token hashes (standard base64, so they need no JSON escaping).</param>
+    /// <param name="now">Expiry is judged against this.</param>
+    /// <param name="issuedAfter">Absolute lifetime bound.</param>
+    /// <param name="connectionOpened">Called once the connection is open (instruments).</param>
+    /// <param name="cancellationToken">Cancellation (the batch's time limit).</param>
+    public async Task<IReadOnlyDictionary<string, ActiveSessionRow>> FindActiveBatchAsync(
+        IReadOnlyCollection<string> tokenHashes,
         DateTime now,
         DateTime issuedAfter,
+        Action? connectionOpened,
         CancellationToken cancellationToken)
     {
-        await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
-        await using SqlCommand command = Command(
-            """
-            SELECT s.id, s.user_id, s.device_id, s.issued_at, s.expires_at, s.last_seen_at,
-                   u.home_domain, u.display_name,
-                   CAST(CASE WHEN u.is_org_admin = 1 OR u.is_org_admin_granted = 1 THEN 1 ELSE 0 END AS bit)
-            FROM sessions AS s
-            JOIN users AS u ON u.id = s.user_id
-            WHERE s.token_hash = @hash
-              AND s.revoked_at IS NULL
-              AND s.expires_at > @now
-              AND s.issued_at > @issuedAfter
-              AND u.state = @active;
-            """,
-            connection);
-        command.Parameters.Add("@hash", SqlDbType.NVarChar, 88).Value = tokenHash;
+        var json = new StringBuilder(2 + (tokenHashes.Count * 91));
+        json.Append('[');
+        foreach (string hash in tokenHashes)
+        {
+            if (json.Length > 1)
+            {
+                json.Append(',');
+            }
+
+            json.Append('"').Append(hash).Append('"');
+        }
+
+        json.Append(']');
+
+        await using SqlConnection connection = await connections.OpenSessionCheckAsync(cancellationToken);
+        connectionOpened?.Invoke();
+        await using SqlCommand command = Command(FindActiveBatchSql, connection);
+        command.Parameters.Add("@hashes", SqlDbType.NVarChar, -1).Value = json.ToString();
         command.Parameters.Add("@active", SqlDbType.TinyInt).Value = (byte)UserState.Active;
         IdentitySql.AddTimestamp(command, "@now", now);
         IdentitySql.AddTimestamp(command, "@issuedAfter", issuedAfter);
 
-        await using SqlDataReader reader = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
+        var found = new Dictionary<string, ActiveSessionRow>(tokenHashes.Count, StringComparer.Ordinal);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
         {
-            return null;
+            Guid? deviceId = await reader.IsDBNullAsync(3, cancellationToken) ? null : reader.GetGuid(3);
+            found[reader.GetString(0)] = new ActiveSessionRow(
+                reader.GetGuid(1),
+                reader.GetGuid(2),
+                deviceId,
+                Utc(reader.GetDateTime(4)),
+                Utc(reader.GetDateTime(5)),
+                Utc(reader.GetDateTime(6)),
+                reader.GetString(7),
+                reader.GetString(8),
+                reader.GetBoolean(9));
         }
 
-        Guid? deviceId = await reader.IsDBNullAsync(2, cancellationToken) ? null : reader.GetGuid(2);
-        return new ActiveSessionRow(
-            reader.GetGuid(0),
-            reader.GetGuid(1),
-            deviceId,
-            Utc(reader.GetDateTime(3)),
-            Utc(reader.GetDateTime(4)),
-            Utc(reader.GetDateTime(5)),
-            reader.GetString(6),
-            reader.GetString(7),
-            reader.GetBoolean(8));
+        return found;
     }
+
+    /// <summary>The batch lookup's statement; nested loops over the hashes, a seek each. Exposed for the plan test.</summary>
+    internal const string FindActiveBatchSql =
+        """
+        SELECT j.h, s.id, s.user_id, s.device_id, s.issued_at, s.expires_at, s.last_seen_at,
+               u.home_domain, u.display_name,
+               CAST(CASE WHEN u.is_org_admin = 1 OR u.is_org_admin_granted = 1 THEN 1 ELSE 0 END AS bit)
+        FROM OPENJSON(@hashes) WITH (h nvarchar(88) '$') AS j
+        JOIN sessions AS s ON s.token_hash = j.h
+        JOIN users AS u ON u.id = s.user_id
+        WHERE s.revoked_at IS NULL
+          AND s.expires_at > @now
+          AND s.issued_at > @issuedAfter
+          AND u.state = @active
+        OPTION (LOOP JOIN);
+        """;
 
     /// <summary>
     /// Records use of several sessions in one statement: <c>last_seen_at = now</c> and the sliding
@@ -300,7 +326,9 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
         DateTime now,
         CancellationToken cancellationToken)
     {
-        await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
+        // The session-check pool: the cache is trusted only while this keeps up, so it must not queue behind a burst
+        // on the main pool (SqlConnectionSource.OpenSessionCheckAsync).
+        await using SqlConnection connection = await connections.OpenSessionCheckAsync(cancellationToken);
         await using SqlCommand command = Command(EndPollSql, connection);
         SqlParameter from = command.Parameters.Add("@revokedAfter", SqlDbType.DateTime2);
         from.Scale = 3;

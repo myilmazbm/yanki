@@ -28,7 +28,8 @@ internal sealed class SessionEndPoller(
     SessionEndDispatcher dispatcher,
     IOptions<SessionOptions> options,
     TimeProvider timeProvider,
-    ILogger<SessionEndPoller> logger) : BackgroundService
+    ILogger<SessionEndPoller> logger,
+    SessionLookupMetrics? metrics = null) : BackgroundService
 {
     /// <summary>Polls between two cache prunes (about a minute at the default interval).</summary>
     private const int PrunePeriod = 240;
@@ -50,7 +51,18 @@ internal sealed class SessionEndPoller(
         // A poll that hangs must not hold the windows (and the cache's trust) forever.
         using var timeout = new CancellationTokenSource(_options.LookupTimeout, timeProvider);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
-        EndPollResult result = await store.PollEndedAsync(_revokedAfter, _options.EndPollOverlap, _expiredAfter, now, linked.Token);
+        EndPollResult result;
+        try
+        {
+            result = await store.PollEndedAsync(_revokedAfter, _options.EndPollOverlap, _expiredAfter, now, linked.Token);
+        }
+        catch (Exception) when (metrics is not null)
+        {
+            metrics.EndPollFinished(timeProvider.GetElapsedTime(startedAt), succeeded: false);
+            throw;
+        }
+
+        metrics?.EndPollFinished(timeProvider.GetElapsedTime(startedAt), succeeded: true);
 
         // Drop and close before the cache is trusted again for this round.
         int revoked = dispatcher.DispatchRevoked(result.Revoked, result.RevocationFrom);

@@ -14,10 +14,14 @@ namespace Yanki.Data.Diagnostics;
 /// <remarks>
 /// <c>READ_COMMITTED_SNAPSHOT</c> being off is reported as a warning rather than an error: the node
 /// still works, but readers start blocking behind writers, which is exactly the failure mode Yanki's
-/// read paths are designed to avoid. Pending migrations are a warning for the same reason - the node
+/// read paths are designed to avoid. <c>AUTO_UPDATE_STATISTICS_ASYNC</c> off is a warning too: a synchronous
+/// statistics update on messages stalls sends and deliveries for seconds (migration M2AsyncStatistics).
+/// Pending migrations are a warning for the same reason - the node
 /// may still be serving a compatible older schema during a rolling upgrade. A database that is
 /// missing, not accessible, or has no migration applied at all is an error: there is no schema to
-/// serve.
+/// serve. The session lookups and the session end poll log in with an <c>Application Name</c> of their own
+/// (<see cref="SqlConnectionSource.OpenSessionCheckAsync"/>); a login refused under that name is an error, because
+/// a node then cannot check a session that is not in its cache.
 /// </remarks>
 public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScopeFactory scopeFactory)
     : IDoctorCheck
@@ -31,7 +35,8 @@ public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScop
             CONVERT(nvarchar(128), SERVERPROPERTY('Edition')),
             d.is_read_committed_snapshot_on,
             d.compatibility_level,
-            d.snapshot_isolation_state
+            d.snapshot_isolation_state,
+            d.is_auto_update_stats_async_on
         FROM sys.databases AS d
         WHERE d.database_id = DB_ID();
         """;
@@ -48,6 +53,7 @@ public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScop
         };
 
         bool readCommittedSnapshot;
+        bool asyncStatistics;
         try
         {
             await using var connection = await connections.OpenProbeAsync(cancellationToken);
@@ -71,6 +77,8 @@ public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScop
             details["readCommittedSnapshot"] = readCommittedSnapshot ? "on" : "off";
             details["compatibilityLevel"] = reader.GetByte(3).ToString(CultureInfo.InvariantCulture);
             details["snapshotIsolation"] = reader.GetByte(4).ToString(CultureInfo.InvariantCulture);
+            asyncStatistics = reader.GetBoolean(5);
+            details["autoUpdateStatisticsAsync"] = asyncStatistics ? "on" : "off";
         }
         catch (SqlException ex) when (ex.Number == CannotOpenDatabaseError)
         {
@@ -91,6 +99,27 @@ public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScop
         {
             details["error"] = ex.Message;
             return DoctorResult.Error("The SQL Server connection string is not usable.", details);
+        }
+
+        details["sessionCheckApplicationName"] = connections.SessionCheckApplication;
+        try
+        {
+            await using var connection = await connections.OpenSessionCheckProbeAsync(cancellationToken);
+            await using var command = new SqlCommand("SELECT 1;", connection)
+            {
+                CommandTimeout = connections.CommandTimeoutSeconds,
+            };
+
+            await command.ExecuteScalarAsync(cancellationToken);
+        }
+        catch (SqlException ex)
+        {
+            details["error"] = ex.Message;
+            return DoctorResult.Error(
+                $"The main login works, but the session-check login (Application Name '{connections.SessionCheckApplication}') " +
+                "was refused; a logon trigger or another rule keyed on APP_NAME() must allow it, or no session can be " +
+                "checked outside the node's cache.",
+                details);
         }
 
         int appliedCount;
@@ -118,10 +147,15 @@ public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScop
                 details);
         }
 
-        var problems = new List<string>(2);
+        var problems = new List<string>(3);
         if (!readCommittedSnapshot)
         {
             problems.Add("READ_COMMITTED_SNAPSHOT is off (readers will block behind writers)");
+        }
+
+        if (!asyncStatistics)
+        {
+            problems.Add("AUTO_UPDATE_STATISTICS_ASYNC is off (a statistics update on a large table stalls the statements that need it)");
         }
 
         if (pendingCount > 0)

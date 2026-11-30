@@ -33,7 +33,8 @@ internal sealed class SessionParts
         Store = new SqlSessionStore(Connections);
         Cache = new SessionCache(wrapped, Clock);
         Activity = new SessionActivityQueue();
-        Authenticator = new SessionAuthenticator(Store, Cache, Activity, wrapped, Clock);
+        Lookups = new SessionLookupBatcher(Store, wrapped, Clock);
+        Authenticator = new SessionAuthenticator(Lookups, Cache, Activity, wrapped, Clock);
         Issuer = new SessionIssuer(Store, wrapped, Clock, NullLogger<SessionIssuer>.Instance);
         Dispatcher = new SessionEndDispatcher(Cache, [Closer]);
         Revoker = new SessionRevoker(Store, Dispatcher, Clock, NullLogger<SessionRevoker>.Instance);
@@ -53,6 +54,8 @@ internal sealed class SessionParts
     public SessionCache Cache { get; }
 
     public SessionActivityQueue Activity { get; }
+
+    public SessionLookupBatcher Lookups { get; }
 
     public SessionAuthenticator Authenticator { get; }
 

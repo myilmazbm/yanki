@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Conversations;
 using Yanki.Realtime.Configuration;
@@ -21,18 +23,23 @@ internal sealed class MemberCache : IConversationMembership
     /// <summary>A caller asking for a version newer than the shared load returned joins at most this many loads.</summary>
     private const int MaxLoadsPerCall = 2;
 
+    /// <summary>A load at least this long (ms) is logged once (event 1108): the conversation's later events waited behind it.</summary>
+    private const double SlowLoadMs = 250;
+
     private readonly ConcurrentDictionary<Guid, Entry> _entries = new();
     private readonly DeliveryReaders _readers;
     private readonly DeliveryMetrics _metrics;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _lifetime;
+    private readonly ILogger _logger;
 
-    public MemberCache(DeliveryReaders readers, DeliveryMetrics metrics, TimeProvider timeProvider, IOptions<RealtimeOptions> options)
+    public MemberCache(DeliveryReaders readers, DeliveryMetrics metrics, TimeProvider timeProvider, IOptions<RealtimeOptions> options, ILogger<MemberCache>? logger = null)
     {
         _readers = readers;
         _metrics = metrics;
         _timeProvider = timeProvider;
         _lifetime = options.Value.MemberCacheLifetime;
+        _logger = (ILogger?)logger ?? NullLogger.Instance;
     }
 
     /// <summary>Entries held (tests and diagnostics).</summary>
@@ -150,7 +157,7 @@ internal sealed class MemberCache : IConversationMembership
                 if (entry.Loading is null)
                 {
                     _metrics.MemberCacheLoad(trigger);
-                    entry.Loading = LoadCoreAsync(conversationId, entry);
+                    entry.Loading = LoadCoreAsync(conversationId, entry, trigger);
                 }
 
                 load = entry.Loading;
@@ -169,16 +176,24 @@ internal sealed class MemberCache : IConversationMembership
         return result;
     }
 
-    private async Task<ConversationMembership?> LoadCoreAsync(Guid conversationId, Entry entry)
+    private async Task<ConversationMembership?> LoadCoreAsync(Guid conversationId, Entry entry, string trigger)
     {
         // Yield first so the entry lock is released before the reader runs, whatever it does synchronously.
         await Task.Yield();
+        long started = _timeProvider.GetTimestamp();
         try
         {
             // A shared load is not cancelled by one waiter; the reader's own command timeout bounds it.
             ConversationMembersSnapshot? snapshot = await _readers.Conversations
                 .ReadMembersAsync(conversationId, CancellationToken.None).ConfigureAwait(false);
             DateTimeOffset loadedAt = _timeProvider.GetUtcNow();
+            double ms = _timeProvider.GetElapsedTime(started).TotalMilliseconds;
+            _metrics.MemberLoadFinished(trigger, ms);
+            if (ms >= SlowLoadMs)
+            {
+                DeliveryLog.SlowMemberLoad(_logger, ms, trigger, snapshot?.Members.Count ?? 0);
+            }
+
             lock (entry.Gate)
             {
                 entry.Loading = null;

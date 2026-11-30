@@ -1,0 +1,121 @@
+{
+  "tool": "yanki-cluster chaos-verdict",
+  "format": "yanki-e2e-chaos-rejudged/1",
+  "note": "chaos-5 judged again from its recorded run folder under the settled rules (docs/m2-plan.md section 4, decisions of 2026-11-30, 2; docs/load-tools.md \"Üretecin duruşu\"); extract of the full report: verdict, reasons, the generator-stop rule and the lag split",
+  "runId": "chaos20261129220451",
+  "generatedUtc": "2026-11-29T23:17:40.7558644Z",
+  "verdict": "failed",
+  "invalidReasons": [],
+  "failures": [
+    "outside the kill intervals (in rehome intervals: clients not moved): 257 HTTP fill deliveries, 0 of them in rehome intervals (must be 0)"
+  ],
+  "generatorStops": {
+    "rule": "lead decision 2 of 2026-11-30: saturation is reported, not judged; (b) a steady second touching no kill or rehome interval whose largest scheduler lag is >= 1 s makes the run invalid; (c) a bound exceeded inside an interval fails the run, invalid when the measuring process's largest lag in that interval is >= the overshoot; each process on its own lag",
+    "saturationReported": [
+      "generator: generator saturated: scheduler lag p99 9.40 ms > 5 ms"
+    ],
+    "processes": {
+      "generator": {
+        "source": "steady maximum of the report (the events file has no per-bucket largest lag)",
+        "steadyMaxMs": 569.787,
+        "steadyP99Ms": 9.399,
+        "cpuPercentOfAllotted": 43.5,
+        "intervals": [
+          {
+            "interval": "kill 1",
+            "largestLagMs": 569.787
+          },
+          {
+            "interval": "kill 2",
+            "largestLagMs": 569.787
+          },
+          {
+            "interval": "kill 3",
+            "largestLagMs": 569.787
+          },
+          {
+            "interval": "rehome 1",
+            "largestLagMs": 569.787
+          },
+          {
+            "interval": "rehome 2",
+            "largestLagMs": 569.787
+          },
+          {
+            "interval": "rehome 3",
+            "largestLagMs": 569.787
+          }
+        ],
+        "stopsOutsideIntervals": []
+      },
+      "canary": {
+        "source": "steady maximum of the report (the events file has no per-bucket largest lag)",
+        "steadyMaxMs": 11.058,
+        "steadyP99Ms": 0.766,
+        "cpuPercentOfAllotted": 0.33,
+        "intervals": [
+          {
+            "interval": "kill 1",
+            "largestLagMs": 11.058
+          },
+          {
+            "interval": "kill 2",
+            "largestLagMs": 11.058
+          },
+          {
+            "interval": "kill 3",
+            "largestLagMs": 11.058
+          },
+          {
+            "interval": "rehome 1",
+            "largestLagMs": 11.058
+          },
+          {
+            "interval": "rehome 2",
+            "largestLagMs": 11.058
+          },
+          {
+            "interval": "rehome 3",
+            "largestLagMs": 11.058
+          }
+        ],
+        "stopsOutsideIntervals": []
+      }
+    },
+    "exceedancesInIntervals": []
+  },
+  "schedulerLagByInterval": {
+    "note": "reported, not judged (lead decision 2 of 2026-11-30, (a)): the share of steady-state sends whose scheduler lag was over the saturation limit and the largest lag, in 100 ms buckets touching a kill or rehome interval and in the others (p99 within the limit = share at most 1 %; largestMs null in an events file without the per-bucket largest)",
+    "generator": {
+      "limitMs": 5,
+      "insideIntervals": {
+        "samples": 166110,
+        "overLimit": 3543,
+        "shareOverLimit": 0.021329,
+        "largestMs": null
+      },
+      "outsideIntervals": {
+        "samples": 672840,
+        "overLimit": 8042,
+        "shareOverLimit": 0.011952,
+        "largestMs": null
+      }
+    },
+    "canary": {
+      "limitMs": 5,
+      "insideIntervals": {
+        "samples": 475,
+        "overLimit": 1,
+        "shareOverLimit": 0.002105,
+        "largestMs": null
+      },
+      "outsideIntervals": {
+        "samples": 1923,
+        "overLimit": 0,
+        "shareOverLimit": 0,
+        "largestMs": null
+      }
+    }
+  },
+  "killsCounted": 3
+}

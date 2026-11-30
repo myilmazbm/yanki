@@ -100,6 +100,39 @@ public sealed class SessionLifecycleTests(YankiDatabaseFixture fixture) : IClass
     }
 
     [RequiresSqlServerFact]
+    public async Task Concurrent_lookups_share_few_statements_and_each_gets_its_own_answer()
+    {
+        CancellationToken ct = CancellationToken.None;
+        var parts = new SessionParts(fixture.ConnectionString);
+        Guid[] users = await fixture.CreateUsersAsync(4, "wave-", ct);
+        var valid = new List<IssuedSession>();
+        for (int i = 0; i < 60; i++)
+        {
+            valid.Add(await parts.IssueAsync(users[i % users.Length], ct));
+        }
+
+        IssuedSession revoked = await parts.IssueAsync(users[0], ct);
+        Assert.True(await parts.Revoker.RevokeSessionAsync(revoked.SessionId, SessionRevocationReason.Administrator, ct));
+        await parts.Poller.PollOnceAsync(ct);
+        string unknown = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+
+        // A reconnect wave in small: every lookup misses the cache at the same moment, one token twice.
+        string[] tokens = [.. valid.Select(s => s.Token), revoked.Token, unknown, valid[0].Token];
+        SessionPrincipal?[] answers = await Task.WhenAll(tokens.Select(t => parts.AuthenticateAsync(t, ct).AsTask()));
+
+        for (int i = 0; i < valid.Count; i++)
+        {
+            Assert.Equal(valid[i].SessionId, answers[i]?.SessionId);
+            Assert.Equal(users[i % users.Length], answers[i]?.UserId);
+        }
+
+        Assert.Null(answers[valid.Count]);
+        Assert.Null(answers[valid.Count + 1]);
+        Assert.Equal(valid[0].SessionId, answers[^1]?.SessionId);
+        Assert.True(parts.Lookups.BatchCount <= 8, $"{tokens.Length} concurrent lookups took {parts.Lookups.BatchCount} statements.");
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_token_without_the_issued_shape_is_refused_without_any_lookup()
     {
         CancellationToken ct = CancellationToken.None;

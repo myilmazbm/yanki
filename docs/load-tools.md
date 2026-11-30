@@ -17,11 +17,16 @@ sayılar `docs/m2-measurements.md`'ye yazılır. Tanımlar burada bir kez yazıl
 - **Histogram.** Her süre bir histogramda toplanır (en az 3 anlamlı basamak, 1 µs – 60 sn); p50, p99, p99,9 ve en büyük değer
   raporlanır. Isınma dışarıda kalır.
 - **Isınma ve kararlı durum.** Isınma: ilk bağlantıdan, hedef bağlantı sayısına ulaşılıp hedef trafik hızının başladığı andan
-  sonraki 2 dakikaya kadar. Kararlı durum bunu izleyen ve en az 20 dk süren penceredir; bütün sayılar bu pencereden.
+  sonraki 2 dakikaya kadar. Kararlı durum bunu izleyen penceredir; bütün sayılar bu pencereden. Süresi maddeye göredir (lider
+  kararı 3, 2026-11-30): madde 3 ve 4'te (WebSocket yükü) en az 20 dk; madde 5'te veri sürücüsünün kuralı geçerlidir ("§1.3
+  madde 5": geçmiş ve dalga hızı en az 5 dk, periyodik hız en az 10 dk).
 - **Geçerlilik.** Bir koşu yalnız şunların hepsi sağlanırsa geçerlidir; değilse sayı kaydedilmez, "geçersiz" ve nedeni yazılır:
-  üreteç doymamış (aşağıda), port tükenmesi hatası 0, ulaşılan hız hedefin ±%1'i içinde, kararlı durum ≥ 20 dk.
+  üreteç doymamış (aşağıda; kaosta yerine üretecin duruşu, "§1.3 madde 4"), port tükenmesi hatası 0, ulaşılan hız hedefin ±%1'i
+  içinde, kararlı durum maddenin süresinden kısa değil (yukarıda).
 - **Üreteç doygunluğu.** Zamanlayıcı gecikmesi = gerçek gönderim anı − `t_intended`. p99'u 5 ms'yi aşarsa ya da üreteç süreci
-  işlemcisinin ortalaması kendisine ayrılan çekirdeklerin %80'ini aşarsa üreteç doymuştur.
+  işlemcisinin ortalaması kendisine ayrılan çekirdeklerin %80'ini aşarsa üreteç doymuştur. Bu kural madde 3 ve 5'indir (orada
+  yargılanan sayılar milisaniyedir); madde 4'te doygunluk raporlanır, yargılanmaz, yargılanan üretecin duruşudur (lider kararı 2,
+  2026-11-30; "§1.3 madde 4").
 - **Belirteçler** (T12): ortam değişkenindeki koşu sırrı ile kullanıcı sırasından türetilir; hiçbir dosyaya, loga ya da rapora
   yazılmaz. Raporlar host, etki alanı, kullanıcı ya da adres adı taşımaz.
 
@@ -105,12 +110,47 @@ geçerlidir.
 Kaosta tel çiftleri her öldürme ve her yuvaya dönüş aralığında sayılır ve raporlanır, ölçüt değildir; bu aralıkların dışında madde
 3'teki gibi 0 olmalıdır, değilse koşu kalır.
 
+**Üretecin duruşu** (lider kararı 2, 2026-11-30; metni `docs/m2-plan.md` §4). Madde 4'ün yargılanan sayıları saniyedir (5, 15, 10
+sn); yavaş bir üreteç onları yalnız kötüleştirir ve sunulan yükü hız kuralı korur. Bu yüzden kaosta üretecin doygunluğu
+(zamanlayıcı gecikmesi p99 > 5 ms, işlemci > %80) yargılanmaz, üretecin duruşu yargılanır. Kararın kuralı:
+
+- (a) Gecikmenin p99'u ve 5 ms üstündeki payı raporlanır; karar değildir.
+- (b) Öldürme ve yuvaya dönüş aralıklarının dışında üretecin kendisi durmuşsa (bir saniyenin en büyük zamanlayıcı gecikmesi
+  ≥ 1 sn) koşu **geçersizdir**.
+- (c) Bir aralığın içinde aşılan sınır **başarısızlıktır**; o aralıkta üretecin en büyük gecikmesi aşımın kendisi kadar ya da daha
+  büyükse **geçersizliktir**.
+
+Kural geçersizi geçere çevirmek için değil, "karar verilemedi"yi karara çevirmek içindir.
+
+**Aracın uygulaması** (`chaos-verdict`; aşağıdakiler kararın metninde yoktur, aracın seçimleridir ve lidere listelendi):
+
+- Her istemci süreci (üreteç ve kanaryalar) kendi gecikmesiyle yargılanır; (b)'deki "saniye" kararlı durum başından sayılan tam
+  saniyedir (100 ms'lik dilimleriyle) ve hiçbir aralığa dokunmayan saniyeler bakılır. (a)'nın raporu aralıklara dokunan ve dokunmayan
+  dilimlere bölünür, işlemci ve en büyük gecikmeyle birlikte.
+- (c)'nin sınırları yeniden bağlanma 5 sn ve `/sync` 15 sn'dir (öldürme ve yuvaya dönüş aralıkları); "aşımın kendisi" ölçülen en
+  büyük değer − sınırdır ve aşımı ölçen sürecin o aralıktaki en büyük gecikmesiyle karşılaştırılır.
+- Büyüklüğü olmayan aşım (eksik `Welcome`, `ReplayComplete` ya da başarılı `/sync`) gecikmeyle bağışlanmaz, başarısızlıktır. 10 sn
+  kuralındaki geç teslim sayısı da araçta gecikmeden bağımsız başarısızlıktır; bunun (c)'ye girip girmediği **liderin açık
+  sorusudur** (beş kayıtlı koşuda geç teslim 0'dı, karara etkisi olmadı).
+- Dilim başına en büyük gecikme olay dosyasındadır (`schedulerLag.maxUs`). Bu alanı taşımayan eski bir olay dosyasında süreç
+  raporunun kararlı durum en büyüğü (`generator.schedulerLagMs.max`, bütün saniyelerin üst sınırı) kullanılır: o değer karşılaştırılan
+  sayının (1 sn ya da aşım) altındaysa kural sağlanmıştır, değilse karar verilemez ve koşu geçersizdir.
+
 ## §1.3 madde 5: veri
 
 | Sayı | Ölçen | Başlangıç | Bitiş | Not |
 |---|---|---|---|---|
 | Geçmiş p99 (< 50 ms) | HTTP üreteci (açık döngü 500 istek/sn) | `t_intended` | yanıt gövdesinin son baytı | imleçsiz son sayfa ve `beforeSeq` sayfaları; soğuk ve sıcak önbellek ayrı; soğukta istek başına fiziksel okuma |
 | `/sync` p99 (< 100 ms) | HTTP üreteci | `t_intended` | yanıt gövdesinin son baytı | iki hız: periyodik uzlaşma (bağlantı sayısı / 10 dk) ve madde 4'ün yeniden bağlanma dalgası (etkilenen istemci / 8 sn jitter penceresi); üyelik sayısı en yüksek onda birlik kullanıcı dilimi ayrıca |
+
+**Kararlı durum** (lider kararı 3, 2026-11-30): 20 dk kuralı madde 3 ve 4'ündür; madde 5'in ölçütünde süre yoktur. Madde 5'te
+geçmiş (sıcak ve soğuk) ve dalga hızı en az 5 dk (500/sn'de 150.000, 625/sn'de 187.500 istek), periyodik hız en az 10 dk
+(25/sn'de 15.000 istek) koşar: soğuk koşu uzadıkça soğuk kalmaz, dalga hızı gerçekte saniyeler süren bir olayın hızıdır. Sürücü
+bunu `--min-steady` = süre ile uygular (`data`, aşağıda).
+
+**Sıcak ve soğuk geçmiş iki ayrı sınırdır** (lider kararı 4, 2026-11-30). İki evre konuşmayı farklı seçer (sıcakta rastgele
+istemcinin `/sync` listesinden rastgele bir konuşma, soğukta `--http-distinct` ile sırayla gezilen ayrı liste); ikisi de ayrı
+ayrı p99 < 50 ms olmalıdır ve birbirinin önbellek karşılaştırması değildir.
 
 **Soğuk önbellek** = koşudan önce `CHECKPOINT` + temiz arabellek, her istek ayrı bir konuşmaya (§6). Paylaşılan sunucuda adım
 veritabanı kapsamlıdır: yük veritabanı çevrimdışı ve yeniden çevrimiçi yapılır, yalnız onun sayfaları arabellekten düşer
@@ -122,6 +162,16 @@ Koşudan önce veritabanının arabellekteki sayfa sayısı okunur ve kayda yaz�
 Her sayı `docs/m2-measurements.md`'de §6'nın koşullarıyla durur: makine sınıfı (ad yok), işlemci maskeleri, SQL sürümü ve
 bellek sınırı, veri boyutu, `ws`/`wss`, güç planı, VM'lerin durumu, önbellek durumu, koşu süresi. En az üç koşu; en kötüsü
 raporlanır. Yapılamayan ölçüm "yapılamadı" ve nedeniyle yazılır; tahmin sayı olarak yazılmaz. CI'da zamanlama iddiası yoktur.
+
+- **K1 neyi bağlar** (lider kararı 1, 2026-11-30). K1'in "her koşulda"sı makine sınıfını söyler (geliştirme makinesi doğruluk ve
+  yeniden bağlanma süresi için mazeret değildir), araçların geçerlilik kurallarını kaldırmaz. Bir ölçüt satırı ancak en az üç
+  **geçerli** koşunun en kötüsüyle "sağlandı" olur. Geçersiz koşuda görülen aşım sonuç sayılmaz, nedeni bulunmadan da kapatılmaz.
+  Kayıp denetimi üretecin zamanlamasına dayanmadığı için geçersiz koşulardaki sıfırları gözlem olarak yazılır; satır geçerli
+  koşularla kapanır. K1'in "yeniden bağlanma süresi" `Welcome` + oynatmadır; `/sync` ≤ 15 sn kriterin ayrı satırıdır ve çıkış için
+  o da sağlanmalıdır.
+- **Kayıtlı bir koşu kümesinin koşulu sabittir** (lider kararı 5, 2026-11-30). Maske düzeni koşulardan önce yazılır ve küme
+  boyunca değişmez; değişirse yeni küme başlar ve "en az üç geçerli koşu" o kümenin içinde sayılır. Madde 4'ün yeni kümesi aracın
+  varsayılan düzeniyle koşar (üreteç 0–3, SQL 4–7, düğümler 3/3/2 fiziksel çekirdek).
 
 ## Araçlar (`m2-loadtools`)
 
@@ -176,8 +226,20 @@ kuyruğunda ve iş parçacığı havuzunda geçen süreyi de içerir. Süreç i�
 `TotalProcessorTime` farkıdır; payda kararlı durum süresi × ayrılan çekirdek (`--cores`, yoksa süreç işlemci maskesindeki
 çekirdek sayısı). Eşikler `--max-sched-lag-ms` (5) ve `--max-cpu-percent` (80). Üreteç sunucu GC ile derlenir: iş istasyonu GC'sinin
 duraklamaları 15k istemcide gecikme sayılıyordu (p99 7,5 ms, `docs/m2-measurements.md` madde 3). Olay dosyası (`--events`) gecikme
-örneklerini ve eşiği aşanları amaçlanan ana göre 100 ms'lik dilimlerde de taşır (`schedulerLag`); kaos raporu bunları öldürme ve yuvaya
-dönüş aralıklarına dokunan dilimlerle diğerleri arasında böler (`schedulerLagByInterval`; raporlanır, karar değildir).
+örneklerini, eşiği aşanları ve dilimin en büyük gecikmesini (mikrosaniye) amaçlanan ana göre 100 ms'lik dilimlerde de taşır
+(`schedulerLag`: `samples`, `over`, `maxUs`); kaos raporu bunları öldürme ve yuvaya dönüş aralıklarına dokunan dilimlerle diğerleri
+arasında böler (`schedulerLagByInterval`; raporlanır) ve üretecin duruşunu onlardan yargılar ("§1.3 madde 4", "Üretecin duruşu").
+Rapor kararlı durumun her saniyesinin en büyük gecikmesini de özetler (`generator.schedulerLagPerSecond`: saniye sayısı, 1 sn ve
+100 ms'yi aşan saniyeler, en büyük on saniye).
+
+**Çalışma zamanı** (`runtime`, lider kararı 2, 2026-11-30). Üretecin ve kanaryaların raporu, düğümün dökümündekiyle aynı ölçüleri
+taşır (`Yanki.Core.Diagnostics.RuntimeMonitor`): çöp toplama (kip ve yığın sayısı, kuşak başına sayı, toplam duraklama, en uzun 20
+duraklama zamanı, kuşağı, nedeni ve bloklayıp bloklamadığıyla, eşiği aşan her duraklama, duraklama histogramı, yığın ve ayrılmış
+belleğin tepe değerleri), iş parçacığı havuzu (iş parçacığı ve kuyruk; tepe ve 10 sn'lik zaman çizelgesi) ve duruş algılayıcı
+(ayrı bir iş parçacığı ile bir havuz zamanlayıcısı 50 ms uyur ve ne kadar geç uyandığını ölçer; 100 ms ve üstü her gecikme zamanıyla
+tutulur, en çok 5.000 tane; üreteç duraklamaları loglamaz). Ayrı iş parçacığının gecikmesi sürecin (ya da makinenin) bütünüyle durduğunu söyler, bloklayan bir çöp toplamanın
+askıya alması dahil; yalnız havuz zamanlayıcısının gecikmesi havuzun kuyruğuna yetişemediğini söyler. Alanların tamamı
+`docs/realtime.md` "Ölçü aleti dökümü"ndedir.
 
 **Portlar.** Her TCP bağlantısı (WS ve HTTP) aynı yerden açılır; rapor açılan bağlantıyı, aynı anda açık en çok soketi, farklı
 yerel uç sayısını ve kaynak adres başına tepe değeri verir; başarısız her bağlanmanın hata türü (`connectFailuresByError`) ve anı (`connectFailureSeconds`, üretecin başlangıcından saniye) da rapordadır. `--source-addresses` verilirse her soket sıradaki geri döngü
@@ -239,7 +301,8 @@ ve eksik `/sync` yok ve dönmeyen istemci yok, 0 `recoverySyncFailures`, yol ba�
 0 `RATE_LIMITED` (WS ve HTTP), 0 `idMismatches`, akış başına 0 hata, 0 zaman aşımı, 0 atlanmış gönderim. Çıkış kodu: 0 geçerli
 ve hepsi geçti, 1 bir denetim kaldı, 3 geçersiz, 2 kullanım hatası. Sunucudaki kuyruk taşması sayacı üretecin ölçtüğü bir şey
 değildir; sunucunun koşu sonu dökümünden gelir (§6): koşuda düğüm `Yanki:Realtime:InstrumentDumpPath` ile başlatılır (varsayılan
-kapalı), düğüm dururken toplamları o dosyaya yazar.
+kapalı), düğüm dururken toplamları o dosyaya yazar. Döküm aynı çalışma zamanı ölçülerini (yukarıda) son öğesinde taşır ve düğüm
+her duraklamayı olduğu anda loga yazar (olay 1582; `docs/realtime.md`).
 
 ### `yanki-seed`
 
@@ -527,19 +590,28 @@ chaos-verdict --run <klasör>` koşuyu klasördeki dosyalardan yeniden değerlen
   kanaryaların hızı raporlanır, `judged: false`): akış başına `Ack` almış gönderimler ile gönderenin bağlantısı kopuk olduğu için
   atlananların toplamı, kararlı süreye bölününce hedefin %1'i içinde değilse koşu geçersizdir. `--min-steady` kaosta geçerlilik
   değildir.
+- **Üretecin duruşu** (lider kararı 2, 2026-11-30, ve aracın uygulaması; yukarıda "§1.3 madde 4"): doygunluk raporlanır
+  (`generatorStops.saturationReported`), yargılanmaz. (b) Aralıkların dışında en büyük gecikmesi ≥ 1 sn olan kararlı saniye koşuyu
+  geçersiz yapar (`generatorStops.processes.<süreç>.stopsOutsideIntervals`). (c) Öldürme ve yuvaya dönüş başına 5 sn ve 15 sn
+  sınırının aşımı (`exceedancesInIntervals`: aralık, süreç, sınır, aşım, sürecin o aralıktaki en büyük gecikmesi) gecikme aşımdan
+  küçükse başarısızlık, değilse geçersizliktir; aynı istemcilerin eksik `Welcome`, `ReplayComplete` ya da `/sync`'i varsa
+  başarısızlıktır. Aralık başına en büyük gecikme `generatorStops.processes.<süreç>.intervals`'tadır; `source` dilim başına olay
+  dosyasından mı, raporun kararlı durum en büyüğünden mi okunduğunu söyler.
 - **Kayıp**: denetimin eksik, kimlik uyuşmazlığı ve hayalet sayıları 0 (öldürme ve yuvaya dönüş aralıklarında da). Tel çiftleri
   (`serverDuplicates`, her yol) öldürme ve yuvaya dönüş başına sayılır ve raporlanır (`inInterval.wireDuplicates`), ölçüt değildir;
   aralıkların dışında 0 olmalıdır (`outsideIntervals.wireDuplicates`).
 - **Yolcular**: yakınsamayan ya da deposu sunucuyla tutmayan yolcu koşuyu bırakır; hiçbir sayılan öldürmede öldürülen düğümde yolcu
   yoksa, yolcu raporu yoksa ya da yolcu süreci geçersiz bittiyse koşu geçersizdir.
-- **Geçerlilik**: en az `--required-kills` (3) sayılan öldürme; her sayılan öldürmede yerleşim şartı; üreteç doymamış ve port
-  tükenmesi 0 (iki süreç); yuvaya dönüş görevinde istisna 0 (`rehomeFaults`, iki süreç); yukarıdaki `RATE_LIMITED`, kırpılma ve
-  hız şartları; yolcular.
+- **Geçerlilik**: en az `--required-kills` (3) sayılan öldürme; her sayılan öldürmede yerleşim şartı; port tükenmesi 0 (iki
+  süreç); üretecin duruşu (yukarıda; doygunluk değil); yuvaya dönüş görevinde istisna 0 (`rehomeFaults`, iki süreç); yukarıdaki
+  `RATE_LIMITED`, kırpılma ve hız şartları; yolcular.
 
 Rapor (`yanki-e2e-chaos/2`): karar, nedenler, tohum, koşullar, trafik, öldürme başına zamanlar (`t_kill`'den saniye), sayılıp
 sayılmadığı, dağılım, yerleşim (yolcular dahil), istemci dağılımları, aralık içi hatalar ve tel çiftleri ve teslim; yuvaya dönüşler;
-aralıklar dışı sayılar; üretecin denetimleri; pencere dışı canlılık; kayıp denetiminin tamamı; yolcu raporu; düğüm başına son
-başlatmanın döküm toplamları; iki üretecin raporları. Koşu biterken her düğümün son dökümü (`node-<i>-dump.json`) ve tohumlama
+aralıklar dışı sayılar; üretecin denetimleri; pencere dışı canlılık; gecikmenin aralıklara göre bölünmesi ve üretecin duruşu;
+kayıp denetiminin tamamı; yolcu raporu; düğüm başına son başlatmanın döküm toplamları (çalışma zamanı özeti, `runtime`: çöp
+toplama kipi, sayıları, toplam duraklama ve en uzun beş duraklama, bellek, iş parçacığı havuzu, duruş algılayıcının en büyük
+gecikmeleri; oturum araması ve oturum sonu yoklaması ölçüleri, `sessionLookups`: adı `yanki.identity.session_` ile başlayan her seri); iki üretecin raporları. Koşu biterken her düğümün son dökümü (`node-<i>-dump.json`) ve tohumlama
 raporu (`seed-report.json`) koşu klasörüne kopyalanır, maskeler `driver.json`'a yazılır: `chaos-verdict` koşullar ve sunucu
 toplamları için bunları okur, kümenin o anki hâlini değil (dosya yoksa rapor bunu yazar).
 
@@ -622,3 +694,14 @@ belirteciyle gider; `/sync` dilimi üyelik dağılımından gelir).
   üretecin); koşu klasöründen dökümler ve tohumlama raporu silinince rapor sunucu toplamlarını `present: false` ve koşulların
   tohumlama kısmını yok diye yazdı (R4). R2'nin zaman aşımı ayrımı (kapatılmamış istemci geçersiz, kapanıp dönmeyen kaldı) sürücünün
   döngüsündedir, dosyadan yeniden değerlendirilemez; bu koşuda zaman aşımı olmadı, ayrım yalnız kodla gösterilmiştir.
+- Ölçü aletleri ve lider kararı 2 (`m2-stab`, 2026-11-30, aynı makine; tanı içindir, kayda geçmez): üç düğüm, 3.000 tohumlanmış
+  kullanıcı (1M mesaj), 2.000 üreteç istemcisi + 30 kanarya, yolcu yok, `load-1k-0`'a 200 msg/s + 100 msg/s sohbet, ısınma 20 sn,
+  kararlı 3 dk, iki öldürme, `--rehome-spread 10s`, tohum 7: **geçti**. Üç düğümün dökümü çalışma zamanı öğesini taşıdı (sunucu
+  GC'si, 4–6 yığın; düğüm başına toplam GC duraklaması 229–757 ms, en uzun 30–41 ms; duruş algılayıcıda 100 ms'yi aşan gecikme 0)
+  ve oturum araması ölçülerini: öldürülmeyen bir düğümde, yeniden bağlanma dalgasında uçuşta en çok 167 arama, arama süresinin en
+  büyüğü 47,6 ms ve bunun 47,3 ms'si bağlantı beklemesi. Üretecin raporu `runtime` ve saniye başına en büyük gecikmeyi (en çok
+  12,1 ms), olay dosyası dilim başına en büyüğü (`maxUs`) taşıdı; karar `generatorStops`'u dilim başına dosyadan okudu. Kuralın
+  ısırması ve geçirmesi kayıtlı chaos-3'ün kopyalarında gösterildi (`docs/m2-measurements.md` "Madde 4", Sonuçlar). İlk denemede bir
+  araç kusuru görüldü ve düzeltildi: Ctrl+C'yi yok sayan bir kabuktan (durum alt süreçlere geçer) başlatılan düğümler düzgün
+  durdurmayı da yok sayıyor, 60 sn sonra dökümsüz öldürülüyordu (`down` ve koşu sonu dahil; ürünün değil sürücünün kusuru); sürücü
+  artık düğüm başlatmadan önce kendi Ctrl+C durumunu açar (`Native.AllowCtrlC`).

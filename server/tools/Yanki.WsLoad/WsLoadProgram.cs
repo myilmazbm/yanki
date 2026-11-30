@@ -5,7 +5,10 @@ internal static class WsLoadProgram
 {
     public static async Task<int> RunAsync(LoadOptions options, byte[] secret, TextWriter output, CancellationToken cancellationToken)
     {
+        // Collections, thread pool and the pause detector of this process, for the report (lead decision 2 of 2026-11-30).
+        using var runtime = new Yanki.Core.Diagnostics.RuntimeMonitor();
         var runner = new LoadRunner(options, output);
+        runner.Metrics.Runtime = runtime;
         RunSummary summary;
         try
         {

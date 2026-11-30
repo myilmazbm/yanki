@@ -30,6 +30,44 @@ public static class YankiInstruments
 
         /// <summary>The hot SQL paths (m2-data).</summary>
         public const string Data = "Yanki.Data";
+
+        /// <summary>The session lookup of every Hello and HTTP request (m2-stab).</summary>
+        public const string Identity = "Yanki.Identity";
+    }
+
+    /// <summary>Instruments of <see cref="Meters.Identity"/>: the SQL session lookup on a cache miss (m2-stab).</summary>
+    public static class Identity
+    {
+        /// <summary>Histogram, <c>ms</c>: one session lookup, queue, connection and statement, under its time limit. Tag <see cref="Tags.Result"/> (<c>found</c>, <c>none</c>, <c>timeout</c>, <c>failed</c>).</summary>
+        public const string SessionLookupDuration = "yanki.identity.session_lookup_duration";
+
+        /// <summary>
+        /// Histogram, <c>ms</c>: of a lookup batch, the time to get an open connection of the session-check pool (a pooled
+        /// one, or a new physical one; SqlClient does not tell the two apart). Recorded once the connection is open.
+        /// </summary>
+        public const string SessionLookupConnectionWait = "yanki.identity.session_lookup_connection_wait";
+
+        /// <summary>Counter, <c>{lookup}</c>: lookups that did not finish within <c>LookupTimeoutMs</c>. Tag <see cref="Tags.Stage"/> (<c>queue</c>, <c>connection</c>, <c>statement</c>).</summary>
+        public const string SessionLookupTimeouts = "yanki.identity.session_lookup_timeouts";
+
+        /// <summary>Histogram, <c>{lookup}</c>: lookups in flight on the node when one starts, itself included.</summary>
+        public const string SessionLookupConcurrency = "yanki.identity.session_lookup_concurrency";
+
+        /// <summary>
+        /// Counter, <c>{lookup}</c>: lookups that went to SQL, by why the node-local cache did not answer. Tag
+        /// <see cref="Tags.Reason"/>: <c>absent</c> (not cached, or expired from the cache) or <c>untrusted</c> (cached
+        /// entries are not used because the last successful end poll started more than <c>CacheTrustWindowMs</c> ago).
+        /// </summary>
+        public const string SessionLookupCacheMisses = "yanki.identity.session_lookup_cache_misses";
+
+        /// <summary>Histogram, <c>ms</c>: one session end poll, connection and statement. Tag <see cref="Tags.Result"/> (<c>ok</c>, <c>failed</c>).</summary>
+        public const string SessionEndPollDuration = "yanki.identity.session_end_poll_duration";
+
+        /// <summary>Histogram, <c>{token}</c>: distinct tokens one lookup statement (batch) looked up.</summary>
+        public const string SessionLookupBatchSize = "yanki.identity.session_lookup_batch_size";
+
+        /// <summary>Histogram, <c>ms</c>: one lookup batch, connection and statement.</summary>
+        public const string SessionLookupBatchDuration = "yanki.identity.session_lookup_batch_duration";
     }
 
     /// <summary>Instruments of <see cref="Meters.Realtime"/> owned by m2-hub-delivery.</summary>
@@ -61,6 +99,9 @@ public static class YankiInstruments
 
         /// <summary>Counter, <c>{reload}</c>: member cache loads. Tag <see cref="Tags.Trigger"/> (<c>miss</c>, <c>expired</c>, <c>members_rev</c>, <c>hint</c>).</summary>
         public const string MemberCacheLoads = "yanki.realtime.delivery.member_cache_loads";
+
+        /// <summary>Histogram, <c>ms</c>: one member cache load (the SQL read included). Tag <see cref="Tags.Trigger"/>.</summary>
+        public const string MemberLoadDuration = "yanki.realtime.delivery.member_load_duration";
     }
 
     /// <summary>Instruments of <see cref="Meters.Realtime"/> owned by m2-hub-inbound.</summary>
@@ -145,11 +186,14 @@ public static class YankiInstruments
         /// <summary>Overflow scope: <c>conversation</c>, <c>full</c>.</summary>
         public const string Scope = "scope";
 
-        /// <summary>ResyncRequired reason: <c>queue_overflow</c>, <c>replay_plan</c>, <c>replay_buffer</c>, <c>replay_budget</c>, <c>resume_limit</c>, <c>gap_fill_failed</c>.</summary>
+        /// <summary>ResyncRequired reason: <c>queue_overflow</c>, <c>replay_plan</c>, <c>replay_buffer</c>, <c>replay_budget</c>, <c>resume_limit</c>, <c>gap_fill_failed</c>; session cache miss: <c>absent</c>, <c>untrusted</c>.</summary>
         public const string Reason = "reason";
 
-        /// <summary>Result: <c>ok</c>, <c>failed</c>.</summary>
+        /// <summary>Result: <c>ok</c>, <c>failed</c>; session lookup <c>found</c>, <c>none</c>, <c>timeout</c>, <c>failed</c>.</summary>
         public const string Result = "result";
+
+        /// <summary>Where a session lookup was when its time limit came: <c>queue</c> (waiting for a batch), <c>connection</c> (its batch still opening), <c>statement</c>.</summary>
+        public const string Stage = "stage";
 
         /// <summary>
         /// Trigger: catch-up <c>link_established</c>, <c>link_lost</c>, <c>link_gap</c>, <c>link_restored</c>,

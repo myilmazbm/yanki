@@ -42,7 +42,8 @@ internal static class RunEvents
     /// <c>[endpoint, welcome, close, closeKind, resume, replayComplete, recoverySync, recoverySyncStatus, recovered]</c>,
     /// per client its failed sends (<c>s</c>: <c>[intended, resolved, endpoint, kind]</c>, kind 0 error, 1 timeout,
     /// 2 rate limited) and failed recovery <c>/sync</c>s (<c>f</c>: <c>[at, status, kind]</c>, kind 0 reconnect,
-    /// 1 ResyncRequired), the first-arrival timeline by path and the wire duplicates by path in the same buckets.
+    /// 1 ResyncRequired), the first-arrival timeline by path and the wire duplicates by path in the same buckets, and the
+    /// scheduler lag per bucket of intended time (samples, over the limit, largest in microseconds).
     /// </summary>
     public static void WriteEvents(LoadOptions options, RunMetrics metrics, RunContext context, IReadOnlyList<VirtualClient> clients, Stream destination)
     {
@@ -163,6 +164,15 @@ internal static class RunEvents
             for (int i = 0; i < used; i++)
             {
                 json.WriteNumberValue(Interlocked.Read(ref lag.Over[i]));
+            }
+
+            json.WriteEndArray();
+
+            // The largest lag of each bucket, in whole microseconds (lead decision 2 of 2026-11-30: a generator stop).
+            json.WriteStartArray("maxUs");
+            for (int i = 0; i < used; i++)
+            {
+                json.WriteNumberValue(Interlocked.Read(ref lag.Max[i]) * 1_000_000 / Stopwatch.Frequency);
             }
 
             json.WriteEndArray();

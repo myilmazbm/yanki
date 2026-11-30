@@ -100,6 +100,7 @@ public sealed class MigrationTests(YankiDatabaseFixture fixture) : IClassFixture
         Assert.Equal(DoctorSeverity.Ok, result.Severity);
         Assert.NotNull(result.Details);
         Assert.Equal("on", result.Details!["readCommittedSnapshot"]);
+        Assert.Equal("on", result.Details["autoUpdateStatisticsAsync"]);
         Assert.Equal("0", result.Details["pendingMigrations"]);
         Assert.NotEmpty(result.Details["productVersion"]);
     }

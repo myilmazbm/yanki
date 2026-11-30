@@ -255,9 +255,19 @@ Bağlantı dizesinde yazılı olmayan üç anahtarı host doldurur; dizede yazı
 
 | Anahtar | Host varsayılanı | Neden |
 |---|---|---|
-| `Max Pool Size` | `400` (SqlClient'ınki 100) | Yeniden bağlanma dalgasında düğümün eşzamanlı SQL kullanıcıları: Hello sınırı (`Yanki:Realtime:HelloMaxConcurrent`, 256) + oynatma okuma sınırı (`ReplayMaxConcurrentReads`, 32) + gönderim, HTTP ve arka plan payı. Yeniden bağlanma dalgası ölçümü (`docs/realtime.md`) oynatma payını doğruladı (en çok `ReplayMaxConcurrentReads` bağlantı); Hello'nun oturum araması gerçek süreçlerle ölçüldü (0,03 ms CPU, önbellek kaçağında tek gidiş-dönüş), yani Hello payı pratikte sınırın çok altında kalır; sınır kayıt koşusuna (`m2-e2e`) kadar üst sınırdır. Boşta bir bağlantı sunucuda bir oturum tutar, iş parçacığı tutmaz. |
+| `Max Pool Size` | `400` (SqlClient'ınki 100) | Yeniden bağlanma dalgasında düğümün eşzamanlı SQL kullanıcılarının üst sınırı: oynatma okuma sınırı (`ReplayMaxConcurrentReads`, 32) + gönderim, `/sync`, HTTP ve arka plan payı. Hello'nun oturum araması bu havuzdan bağlantı almaz (aşağıda, oturum denetimi havuzu). Ölçülen dalgada (`docs/m2-measurements.md` "Bulgu 2") dalgayı alan düğümün ana havuzu en çok 154 SQL oturumuna çıktı (düzeltmeden önce 386). Boşta bir bağlantı sunucuda bir oturum tutar, iş parçacığı tutmaz. |
 | `Connect Timeout` | yalnız mesh düğümünde `4` sn (SqlClient'ınki 15) | SqlClient'ta havuzdan bağlantı bekleme süresini de sınırlar; yakalama payı buna dayanır (yukarıdaki kural). Tek düğüm yakalama yapmaz, 15 sn kalır. |
 | `Connect Retry Count` | yalnız mesh düğümünde `0` (SqlClient'ınki 1, `Connect Retry Interval` 10 sn ile) | Boşta kopmuş bir bağlantının yeniden kurulması bir yazmaya `Connect Retry Interval` + `Connect Timeout` ekler; mesh düğümünde varsayılan olarak kapalıdır. Dizede yazılıysa korunur ve açılış doğrulaması onu yakalama penceresine katar. Tek düğüm SqlClient'ınkini kullanır. |
+
+**Oturum denetimi havuzu.** Oturum aramaları (önbellek kaçağında, toplu ifadeler) ve oturum sonu yoklaması aynı bağlantı dizesini
+yalnız `Application Name`'i değiştirerek kullanır (dizede yoksa `Yanki session check`, varsa sonuna ` (session check)` eklenir); SqlClient
+havuzları dizeyle ayırdığı için bu ayrı bir havuzdur ve düğüm başına en çok üç bağlantı tutar (iki arama ifadesi, bir yoklama). SQL
+tarafında bu oturumlar `program_name` ile görünür. Ayarı yoktur (`docs/identity-sessions.md` "Doğrulama").
+**Ön koşul:** SQL tarafında `APP_NAME()`'e bakan bir kural (oturum açma tetikleyicisi, Resource Governor sınıflandırıcısı, denetim
+süzgeci) bu adı da tanımalıdır. Yalnız ana adı kabul eden bir oturum açma tetikleyicisi bu girişleri reddeder; o zaman önbelleği
+kaçıran her `Hello` ve HTTP isteği geçici hata alır ve oturum sonu yoklaması da başarısız olduğundan önbelleğe de güvenilmez, yani
+düğüm oturum doğrulayamaz. Sınıflandırıcı bu oturumları başka bir iş yükü grubuna koyarsa aramalar o grubun sınırlarıyla koşar.
+`yanki doctor`'ın `sql` denetimi bu adla da bir giriş açar ve reddedilirse Error verir (`docs/operations.md` §9).
 
 ---
 

@@ -186,7 +186,32 @@ internal static class LoadReport
         json.WriteNumber("allottedCores", s.AllottedCores);
         json.WriteNumber("logicalProcessors", Environment.ProcessorCount);
         json.WriteBoolean("highResolutionTimer", s.HighResolutionTimer);
+
+        // The largest lag of each steady second (lead decision 2 of 2026-11-30: in chaos the generator's stop is judged,
+        // a second whose largest lag is 1 s or more; the full per-100 ms series is in the events file).
+        json.WriteStartObject("schedulerLagPerSecond");
+        json.WriteNumber("seconds", s.SchedulerLagPerSecond.Length);
+        json.WriteNumber("secondsAtOrOver1000Ms", s.SchedulerLagPerSecond.Count(static v => v >= 1000));
+        json.WriteNumber("secondsAtOrOver100Ms", s.SchedulerLagPerSecond.Count(static v => v >= 100));
+        json.WriteStartArray("largest");
+        foreach ((double ms, int second) in s.SchedulerLagPerSecond.Select(static (v, i) => (v, i)).OrderByDescending(static p => p.v).Take(10))
+        {
+            json.WriteStartObject();
+            json.WriteNumber("steadySecond", second);
+            json.WriteNumber("maxMs", Math.Round(ms, 3));
+            json.WriteEndObject();
+        }
+
+        json.WriteEndArray();
         json.WriteEndObject();
+        json.WriteEndObject();
+
+        if (s.Runtime is { } runtime)
+        {
+            json.WriteStartObject("runtime");
+            runtime.WriteTo(json);
+            json.WriteEndObject();
+        }
 
         json.WriteStartObject("connections");
         json.WriteNumber("target", s.Users);
