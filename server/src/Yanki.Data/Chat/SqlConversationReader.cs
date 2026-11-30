@@ -101,9 +101,10 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
         ORDER BY m.rev;
         """;
 
-    // The thread page (T1): the caller's member row, the root (a root of this conversation, whatever its visibility),
-    // then in one apply the root row when visible (part 0) and the page of visible replies along the (parent_id, seq)
-    // index (part 1). The WHERE answers the 404 of an invisible root without one visible reply in the whole thread.
+    // The thread page (T1): the caller's member row, the root read once by its id (a root of this conversation, whatever
+    // its visibility), then in one apply the root row when visible (part 0) and the page of visible replies along the
+    // (parent_id, seq) index (part 1). The WHERE answers the 404 of an invisible root without one visible reply in the
+    // whole thread.
     private const string ThreadBackwardSql = $"""
         SET NOCOUNT ON;
         SELECT s.last_seq, s.visible_from_seq, m.part, {ChatSql.MessageColumns}, mr.emojis
@@ -111,12 +112,11 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
               FROM dbo.conversations AS c
               JOIN dbo.conversation_members AS cm ON cm.conversation_id = c.id AND cm.user_id = @user_id
               WHERE c.id = @conversation_id) AS s
-        CROSS APPLY (SELECT r.seq AS root_seq
+        CROSS APPLY (SELECT r.*
                      FROM dbo.messages AS r
                      WHERE r.id = @root_id AND r.conversation_id = @conversation_id AND r.parent_id IS NULL) AS rt
-        OUTER APPLY (SELECT 0 AS part, r.*
-                     FROM dbo.messages AS r
-                     WHERE r.conversation_id = @conversation_id AND r.seq = rt.root_seq AND rt.root_seq >= s.visible_from_seq
+        OUTER APPLY (SELECT 0 AS part, rt.*
+                     WHERE rt.seq >= s.visible_from_seq
                      UNION ALL
                      SELECT 1, p.*
                      FROM (SELECT TOP (@take) q.*
@@ -127,7 +127,7 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
                            ORDER BY q.seq DESC) AS p) AS m
         {ChatSql.ThreadJoin}
         {ChatSql.MyReactionsApply}
-        WHERE rt.root_seq >= s.visible_from_seq
+        WHERE rt.seq >= s.visible_from_seq
            OR EXISTS (SELECT 1 FROM dbo.messages AS v WHERE v.parent_id = @root_id AND v.seq >= s.visible_from_seq)
         ORDER BY m.part, m.seq DESC;
         """;
@@ -139,12 +139,11 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
               FROM dbo.conversations AS c
               JOIN dbo.conversation_members AS cm ON cm.conversation_id = c.id AND cm.user_id = @user_id
               WHERE c.id = @conversation_id) AS s
-        CROSS APPLY (SELECT r.seq AS root_seq
+        CROSS APPLY (SELECT r.*
                      FROM dbo.messages AS r
                      WHERE r.id = @root_id AND r.conversation_id = @conversation_id AND r.parent_id IS NULL) AS rt
-        OUTER APPLY (SELECT 0 AS part, r.*
-                     FROM dbo.messages AS r
-                     WHERE r.conversation_id = @conversation_id AND r.seq = rt.root_seq AND rt.root_seq >= s.visible_from_seq
+        OUTER APPLY (SELECT 0 AS part, rt.*
+                     WHERE rt.seq >= s.visible_from_seq
                      UNION ALL
                      SELECT 1, p.*
                      FROM (SELECT TOP (@take) q.*
@@ -155,7 +154,7 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
                            ORDER BY q.seq) AS p) AS m
         {ChatSql.ThreadJoin}
         {ChatSql.MyReactionsApply}
-        WHERE rt.root_seq >= s.visible_from_seq
+        WHERE rt.seq >= s.visible_from_seq
            OR EXISTS (SELECT 1 FROM dbo.messages AS v WHERE v.parent_id = @root_id AND v.seq >= s.visible_from_seq)
         ORDER BY m.part, m.seq;
         """;
