@@ -105,6 +105,34 @@ export function utf8Length(text: string): number {
   return bytes;
 }
 
+const CANONICAL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+
+function isId(value: string): boolean {
+  return CANONICAL_UUID.test(value) && value !== ZERO_UUID;
+}
+
+/**
+ * Throws a {@link YankiSendError} when the server would refuse this mention list or reply root
+ * ("Gönderim (M3)" steps 1 and 2; ids are compared in canonical form, so pass them lowercased).
+ */
+export function validateExtras(
+  mentions: { userIds: readonly string[] } | undefined,
+  parentId: string | undefined,
+  limits: { maxMentionsPerMessage: number },
+): void {
+  if (parentId !== undefined && !isId(parentId)) {
+    throw new YankiSendError('invalid-parent', 'parentId is not a message id');
+  }
+  if (mentions === undefined) return;
+  if (new Set(mentions.userIds).size !== mentions.userIds.length || !mentions.userIds.every(isId)) {
+    throw new YankiSendError('invalid-mention', 'the mention list holds a bad or repeated id');
+  }
+  if (mentions.userIds.length > limits.maxMentionsPerMessage) {
+    throw new YankiSendError('too-many-mentions', 'the mention list exceeds maxMentionsPerMessage');
+  }
+}
+
 /** Throws a {@link YankiSendError} when the server would reject this send permanently. */
 export function validateSend(body: string, metadata: string, limits: SendLimits): void {
   if (body === '') throw new YankiSendError('empty-body', 'the body is empty');

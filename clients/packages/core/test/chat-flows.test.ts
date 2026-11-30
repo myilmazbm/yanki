@@ -1,4 +1,4 @@
-import { findFixturesRoot, loadFlowFixtures } from '@yanki/test-utils';
+import { clientFlowGate, findFixturesRoot, loadFlowFixtures } from '@yanki/test-utils';
 import { describe, expect, it } from 'vitest';
 import { CLIENT_FEATURE_LEVEL } from '../src/index.js';
 import type { StoredConversation } from '../src/index.js';
@@ -6,14 +6,11 @@ import { runClientFlow } from './flow-client-runner.js';
 import type { FlowRun } from './flow-client-runner.js';
 
 /**
- * The M2 flows (`api/fixtures/chat`) replayed by the real chat client as each flow's
- * `clientActor`. Flows without one are server-side only and listed as skipped. After a flow,
- * a few of them also pin the state the client must have reached.
- *
- * Flows of a higher `featureLevel` (docs/protocol.md "M3 ekleri") wait for the client package
- * that supports that level and are listed as skipped with its name.
+ * The flows of the contract (`api/fixtures/chat`, M2 and M3) replayed by the real chat client as
+ * each flow's `clientActor` (docs/protocol.md "Koşucular", "M3 ekleri"). Flows without one are
+ * server-side only and listed as skipped. After a flow, a few of them also pin the state the
+ * client must have reached.
  */
-const WAITING_PACKAGE = 'm3-client-engine';
 const flows = loadFlowFixtures(findFixturesRoot()).filter((flow) => flow.format === 2);
 
 async function conversation(run: FlowRun, name: string): Promise<StoredConversation> {
@@ -77,14 +74,11 @@ const inspections: Record<string, (run: FlowRun) => Promise<void>> = {
   },
 };
 
-describe('M2 flows, client side', () => {
+describe('contract flows, client side', () => {
   for (const flow of flows) {
-    if (flow.featureLevel > CLIENT_FEATURE_LEVEL) {
-      it.skip(`${flow.name} (waiting for ${WAITING_PACKAGE})`, () => undefined);
-      continue;
-    }
-    if (flow.clientActor === undefined) {
-      it.skip(`${flow.name} (server-side only)`, () => undefined);
+    const gate = clientFlowGate(flow, CLIENT_FEATURE_LEVEL);
+    if (!gate.run) {
+      it.skip(`${flow.name} (${gate.reason})`, () => undefined);
       continue;
     }
     it(flow.name, async () => {
@@ -98,6 +92,6 @@ describe('M2 flows, client side', () => {
       flows.filter(
         (flow) => flow.clientActor !== undefined && flow.featureLevel <= CLIENT_FEATURE_LEVEL,
       ).length,
-    ).toBeGreaterThanOrEqual(15);
+    ).toBeGreaterThanOrEqual(40);
   });
 });

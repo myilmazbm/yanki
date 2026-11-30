@@ -1,0 +1,192 @@
+import type { ChatApi } from '../api/client.js';
+import type { OpsApi } from '../api/ops.js';
+import type { AuditDigest } from '../api/types.js';
+import type { Logger } from '../logger.js';
+import type { KvStore, StoredConversation } from '../storage/Storage.js';
+import type { TimerHost } from '../time.js';
+import type { SyncEngine } from './engine.js';
+import type { LossAuditOptions, LossAuditResult } from './lossAudit.js';
+import { auditDigest, DEFAULT_LOSS_AUDIT_BUDGET } from './lossAudit.js';
+
+/**
+ * The loss audit's client side (docs/m3-plan.md T12; docs/protocol.md "Kayıp denetimi özeti
+ * (T12)"): the conversations changed since the last completed run are compared with the server's
+ * digest of their newest held range (at most 1,000 seqs), only where the client has caught up
+ * (`W ≥ B'`, no open hole in `[A, B']`, `Wr ≥ R`). Otherwise, and on a difference, the client
+ * runs the usual fill and asks for the same range once more; only a difference that lasts through
+ * that second check is reported (`audit_mismatch`). Completion is reported with the counts
+ * (`audit_completed`). The day's request budget is kept in the key/value area.
+ */
+
+const STATE_KEY = 'yanki.audit.v1';
+/** The widest range one digest request may name (`B − A + 1 ≤ 1000`). */
+const MAX_RANGE = 999n;
+
+interface AuditState {
+  /** UTC day `YYYY-MM-DD` the request count belongs to. */
+  day: string;
+  requests: number;
+  /** `conversationId → "lastSeq:lastRev"` at its last check. */
+  checked: Record<string, string>;
+}
+
+export interface AuditDeps {
+  engine: SyncEngine;
+  api: ChatApi;
+  ops: OpsApi;
+  kv: KvStore;
+  timers: TimerHost;
+  logger: Logger;
+  /** Sends and operations of the queue in permanent failure now. */
+  failedOperations: () => number;
+}
+
+function day(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+async function readState(kv: KvStore, today: string): Promise<AuditState> {
+  try {
+    const raw = await kv.get(STATE_KEY);
+    const parsed = raw === undefined ? undefined : (JSON.parse(raw) as Partial<AuditState>);
+    const checked = parsed?.checked ?? {};
+    if (parsed?.day !== today) return { day: today, requests: 0, checked };
+    return { day: today, requests: parsed.requests ?? 0, checked };
+  } catch {
+    return { day: today, requests: 0, checked: {} };
+  }
+}
+
+type Outcome = 'match' | 'mismatch' | 'unchecked' | 'budget';
+
+export async function runLossAudit(
+  deps: AuditDeps,
+  options: LossAuditOptions = {},
+): Promise<LossAuditResult> {
+  const { engine, api, kv, timers } = deps;
+  const budget = options.budget?.requestsPerDay ?? DEFAULT_LOSS_AUDIT_BUDGET.requestsPerDay;
+  const state = await readState(kv, day(timers.now()));
+  let requests = 0;
+  let checked = 0;
+  let mismatches = 0;
+  let budgetExhausted = false;
+
+  const ask = async (id: string, from: bigint, to: bigint): Promise<AuditDigest | null> => {
+    if (state.requests >= budget) return null;
+    state.requests += 1;
+    requests += 1;
+    return api.auditDigest(id, from, to);
+  };
+
+  /** Caught up for this answer, and the local digest of `[A, B']` when so. */
+  const local = async (id: string, digest: AuditDigest): Promise<string | null> => {
+    const c = engine.conversation(id);
+    if (c === undefined) return null;
+    const to = digest.toSeq;
+    if (
+      c.seqWatermark < to ||
+      c.revWatermark < digest.lastRev ||
+      c.historyFrontier >= digest.fromSeq
+    ) {
+      return null;
+    }
+    if (to < digest.fromSeq) return auditDigest([]);
+    const messages = await engine.listMessages(id, {
+      afterSeq: digest.fromSeq - 1n,
+      limit: Number(to - digest.fromSeq + 1n),
+    });
+    return auditDigest(
+      messages
+        .filter((m) => m.seq <= to && m.seq >= c.visibleFromSeq)
+        .map((m) => ({ seq: m.seq, id: m.id, rev: m.rev })),
+    );
+  };
+
+  const audit = async (c: StoredConversation): Promise<Outcome> => {
+    const low = c.historyFrontier + 1n;
+    const from = [low, c.visibleFromSeq, c.seqWatermark - MAX_RANGE].reduce((a, b) =>
+      a > b ? a : b,
+    );
+    const to = c.seqWatermark;
+    const first = await ask(c.id, from, to);
+    if (first === null) return 'budget';
+    if ((await local(c.id, first)) === first.digest) return 'match';
+    // Not caught up, or a difference: the usual fill, then the same range once more.
+    await engine.fillNow(c.id);
+    const second = await ask(c.id, from, to);
+    if (second === null) return 'budget';
+    const mine = await local(c.id, second);
+    if (mine === null) return 'unchecked';
+    if (mine === second.digest) return 'match';
+    deps.logger.warn('loss audit found a difference', { count: second.count });
+    await deps.ops
+      .reportClientError({
+        kind: 'audit_mismatch',
+        message: 'loss audit digest differs after a fill',
+        occurredAt: timers.now(),
+        context: {
+          fromSeq: second.fromSeq.toString(),
+          toSeq: second.toSeq.toString(),
+          serverCount: second.count,
+        },
+      })
+      .catch(() => undefined);
+    return 'mismatch';
+  };
+
+  const targets = engine
+    .conversations()
+    .filter((c) => c.synced)
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const c of targets) {
+    if (options.signal?.aborted === true) break;
+    const mark = `${c.lastSeq.toString()}:${c.lastRev.toString()}`;
+    if (state.checked[c.id] === mark) continue;
+    if (c.seqWatermark <= c.historyFrontier) {
+      state.checked[c.id] = mark; // nothing held to compare
+      continue;
+    }
+    let outcome: Outcome;
+    try {
+      outcome = await audit(c);
+    } catch (error) {
+      deps.logger.warn('a loss audit request failed', { error });
+      continue;
+    }
+    if (outcome === 'budget') {
+      budgetExhausted = true;
+      break;
+    }
+    if (outcome === 'unchecked') continue;
+    checked += 1;
+    if (outcome === 'mismatch') mismatches += 1;
+    state.checked[c.id] = mark;
+  }
+  // Conversations the user left are not checked again.
+  const present = new Set(targets.map((c) => c.id));
+  for (const id of Object.keys(state.checked)) {
+    if (!present.has(id)) Reflect.deleteProperty(state.checked, id);
+  }
+  await kv.set(STATE_KEY, JSON.stringify(state)).catch(() => undefined);
+  const failedOperations = deps.failedOperations();
+  let reported = false;
+  try {
+    await deps.ops.reportClientError({
+      kind: 'audit_completed',
+      message: 'loss audit completed',
+      occurredAt: timers.now(),
+      audit: { conversationsChecked: checked, mismatches, failedOperations },
+    });
+    reported = true;
+  } catch (error) {
+    deps.logger.warn('the loss audit report did not reach the server', { error });
+  }
+  return {
+    conversationsChecked: checked,
+    mismatches,
+    failedOperations,
+    requests,
+    budgetExhausted,
+    reported,
+  };
+}

@@ -1,37 +1,58 @@
 import type { Ack, ServerFrame, Welcome } from '@yanki/protocol/v1';
-import { PresenceStatus } from '@yanki/protocol/v1';
+import { DeliveryPath, PresenceStatus } from '@yanki/protocol/v1';
 import type { ChatApi } from '../api/client.js';
 import { isYankiApiError } from '../api/errors.js';
 import { messageFromProto } from '../api/message.js';
+import type { TeamsApi } from '../api/teams.js';
 import type {
   ChangesPage,
+  ChatMessageRecord,
   HistoryQuery,
   MessagePage,
+  MyReactionsByMessage,
   SyncConversation,
   SyncResult,
+  Team,
+  ThreadPage,
 } from '../api/types.js';
 import { createEmitter } from '../events.js';
 import type { EventSubscriber } from '../events.js';
 import type { Logger } from '../logger.js';
 import { noopLogger } from '../logger.js';
+import { MAX_DETACHED_RANGES } from '../storage/Storage.js';
 import type {
+  DetachedRange,
   MessageQuery,
   OutboxEntry,
   Storage,
+  StoredActivity,
   StoredConversation,
   StoredMessage,
+  StoredMessageLocal,
+  StoredOperation,
+  ValueSpan,
 } from '../storage/Storage.js';
 import { systemTimerHost } from '../time.js';
 import type { TimerHost } from '../time.js';
 import type { ResumeCursors } from '../ws/types.js';
 import type { Cursor } from './cursor.js';
 import { applyRange, applyValue, cursorOf, raiseTo } from './cursor.js';
+import { FEATURE_LEVEL_M3 } from './featureLevel.js';
+import {
+  completeSetFacts,
+  insertSeq,
+  mergeFacts,
+  mergeThreadBase,
+  sameMessage,
+  silentFacts,
+  storedForm,
+} from './rules.js';
 import { OneShotTimer } from './timer.js';
 import { Transaction } from './transaction.js';
 
 /**
  * Timing and size knobs of the sync engine. The defaults are the protocol's numbers
- * (docs/protocol.md "İstemcinin imleçleri", "Uzlaşma ve jitter").
+ * (docs/protocol.md "İstemcinin imleçleri", "Uzlaşma ve jitter", "İpuçları (M3)").
  */
 export interface SyncTuning {
   /** A hole not closed by the live path or a replay within this time is filled over HTTP. */
@@ -42,7 +63,10 @@ export interface SyncTuning {
   pageLimit: number;
   resyncJitterMs: number;
   reconnectSyncJitterMs: number;
+  /** Also the window of a `ConversationUpdated` hint's `/sync` ("İpuçları (M3)"). */
   membershipSyncJitterMs: number;
+  /** The window of a `TeamUpdated` hint's `GET /api/v1/teams` (P5: 10 s). */
+  teamsJitterMs: number;
   periodicSyncMinMs: number;
   periodicSyncMaxMs: number;
   /** Conversations filled over HTTP at the same time. */
@@ -65,6 +89,7 @@ export const DEFAULT_SYNC_TUNING: Readonly<SyncTuning> = {
   resyncJitterMs: 1_000,
   reconnectSyncJitterMs: 8_000,
   membershipSyncJitterMs: 2_000,
+  teamsJitterMs: 10_000,
   periodicSyncMinMs: 9 * 60_000,
   periodicSyncMaxMs: 11 * 60_000,
   maxConcurrentFills: 4,
@@ -78,6 +103,10 @@ export const DEFAULT_SYNC_TUNING: Readonly<SyncTuning> = {
 export interface SyncEngineOptions {
   storage: Storage;
   api: ChatApi;
+  /** M3: the team calls (`GET /api/v1/teams` with every `/sync` and on `TeamUpdated`). */
+  teamsApi?: TeamsApi;
+  /** M3: the effective feature level (P19 g); the M3 reads run only at level 3. Default 0. */
+  featureLevel?: () => number;
   timers?: TimerHost;
   random?: () => number;
   logger?: Logger;
@@ -88,7 +117,10 @@ export interface SyncEngineOptions {
 export interface SyncChange {
   /** Conversations whose row changed (created, updated or removed). */
   conversations: readonly string[];
-  /** Conversations whose messages changed. */
+  /**
+   * Conversations whose messages, or any view of them (thread bases, "my reaction" facts, the
+   * operation queue's layer), changed.
+   */
   messages: readonly string[];
   /** Conversations that are gone (no longer a member, or reset). */
   removed: readonly string[];
@@ -103,6 +135,12 @@ export interface SyncEngineEvents extends Record<string, unknown[]> {
   changed: [change: SyncChange];
   /** Outbox entries whose message is now in the store (Ack or the own event); they are gone. */
   outboxResolved: [clientMsgIds: readonly string[]];
+  /** The committed operations changed (queued, rewritten, acknowledged, failed or done). */
+  operations: [];
+  /** The Activity log grew (docs/m3-plan.md P19 h). */
+  activity: [];
+  /** `GET /api/v1/teams` answered. */
+  teams: [teams: readonly Team[]];
   /** The store was cleared because another user signed in on this device. */
   reset: [];
   typing: [conversationId: string, userId: string];
@@ -149,12 +187,37 @@ interface FillState {
   attempt: number;
 }
 
+/** Which page `loadAround` reads (P19 f). */
+export type AroundDirection = 'around' | 'older' | 'newer';
+
+/** What a `loadAround` left in the store. */
+export interface AroundResult {
+  range?: ValueSpan;
+  hasOlder: boolean;
+  hasNewer: boolean;
+}
+
+/**
+ * The held messages above the read cursor that the unread count leaves out ("Okunmamış sayısı
+ * (istemci)": replies and the user's own), kept in memory and rebuilt on open.
+ */
+interface UnreadIndex {
+  replies: Set<bigint>;
+  own: Set<bigint>;
+}
+
 const OWNER_KEY = 'yanki.sync.owner';
-/** Rows `pruneStub` reads per page (well inside every adapter's `limit` range). */
+/** Rows `pruneStub` and the unread index read per page (well inside every adapter's range). */
 const PRUNE_PAGE = 1_000;
+/** Replies read to decide whether the user has a reply in a thread (an Activity item). */
+const OWN_REPLY_SCAN = 500;
 
 function maxBig(a: bigint, b: bigint): bigint {
   return a > b ? a : b;
+}
+
+function minBig(a: bigint, b: bigint): bigint {
+  return a < b ? a : b;
 }
 
 /** Conversations a batch of frames touches. */
@@ -165,7 +228,11 @@ function frameConversations(frames: readonly { frame: ServerFrame }[]): Set<stri
     if (body.case === 'messageAppended' || body.case === 'messageChanged') {
       if (body.value.message !== undefined)
         ids.add(body.value.message.conversationId.toLowerCase());
-    } else if (body.case === 'readUpdated' || body.case === 'membershipChanged') {
+    } else if (
+      body.case === 'readUpdated' ||
+      body.case === 'membershipChanged' ||
+      body.case === 'ownReactionsUpdated'
+    ) {
       ids.add(body.value.conversationId.toLowerCase());
     } else if (body.case === 'replayComplete') {
       for (const cursor of body.value.cursors) ids.add(cursor.conversationId.toLowerCase());
@@ -199,19 +266,24 @@ function raiseFrontier(c: StoredConversation, frontier: bigint): void {
   setSeqCursor(c, raiseTo(seqCursor(c), frontier));
 }
 
-function sameMessage(a: StoredMessage, b: StoredMessage): boolean {
-  return (
-    a.id === b.id &&
-    a.conversationId === b.conversationId &&
-    a.seq === b.seq &&
-    a.rev === b.rev &&
-    a.senderId === b.senderId &&
-    a.clientMsgId === b.clientMsgId &&
-    a.body === b.body &&
-    a.metadata === b.metadata &&
-    a.createdAt === b.createdAt &&
-    a.deletedAt === b.deletedAt
-  );
+/** The mention base `(B, Bs)` (docs/protocol.md "Mention ve sayaçlar (T4)"); absent = `(0, 0)`. */
+function baseSeq(c: StoredConversation): bigint {
+  return c.mentionBase?.seq ?? 0n;
+}
+
+/** Move the mention base to `(count, seq)` when `seq` is beyond it (`/sync`: also when equal). */
+function setMentionBase(
+  c: StoredConversation,
+  count: number,
+  seq: bigint,
+  fromSync: boolean,
+): void {
+  const current = baseSeq(c);
+  if (c.mentionBase !== undefined && (fromSync ? seq < current : seq <= current)) return;
+  c.mentionBase = { count, seq };
+  const marks = c.mentionSeqs?.filter((s) => s > seq);
+  if (marks === undefined || marks.length === 0) delete c.mentionSeqs;
+  else c.mentionSeqs = marks;
 }
 
 /** A fresh row from `/sync`: nothing held, so `H = W = lastSeq` and `Wr = lastRev` (rule 2). */
@@ -237,6 +309,18 @@ function rowFromSync(row: SyncConversation): StoredConversation {
   return c;
 }
 
+const M3_ROW_FIELDS = [
+  'teamId',
+  'visibility',
+  'general',
+  'topic',
+  'archived',
+  'mentionCount',
+  'lastEveryoneSeq',
+  'muted',
+  'notifyLevel',
+] as const;
+
 function copyServerFields(c: StoredConversation, row: SyncConversation): void {
   c.type = row.type;
   c.role = row.role;
@@ -247,25 +331,58 @@ function copyServerFields(c: StoredConversation, row: SyncConversation): void {
   if (row.lastMessageAt !== undefined && row.lastMessageAt > (c.lastMessageAt ?? 0)) {
     c.lastMessageAt = row.lastMessageAt;
   }
+  // The M3 fields: absent is the "Yoksa" value ("HTTP API (M3)"), so an absent one is removed.
+  const target = c as unknown as Record<string, unknown>;
+  for (const key of M3_ROW_FIELDS) {
+    const value = row[key];
+    if (value === undefined) Reflect.deleteProperty(target, key);
+    else target[key] = value;
+  }
+  // The row is a mention base at its lastSeq (equal: the row wins, T4).
+  setMentionBase(c, row.mentionCount ?? 0, row.lastSeq, true);
+}
+
+/** Insert a range into a sorted list, merging the ones it touches (`a.to + 1 ≥ b.from`). */
+function addRange(ranges: readonly DetachedRange[], range: DetachedRange): DetachedRange[] {
+  let merged = { ...range };
+  const out: DetachedRange[] = [];
+  for (const r of ranges) {
+    if (r.to + 1n >= merged.from && merged.to + 1n >= r.from) {
+      merged = {
+        from: minBig(r.from, merged.from),
+        to: maxBig(r.to, merged.to),
+        usedAt: Math.max(r.usedAt, merged.usedAt),
+      };
+    } else {
+      out.push(r);
+    }
+  }
+  out.push(merged);
+  return out.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
 }
 
 /**
  * The single write path of the client (docs/client-core.md "Sync motoru").
  *
- * Every state change — a WebSocket event, an HTTP page, an `Ack`, an outbox change — is a task
- * in one FIFO queue. A task computes its effect against a {@link Transaction} and the result is
- * committed with ONE atomic storage write; the in-memory mirror of the conversations changes
- * only after that write resolved. Consecutive frames are applied together in one write. HTTP
- * calls never run inside the queue, so a slow server cannot hold back the live events.
+ * Every state change — a WebSocket event, an HTTP page, an `Ack`, an outbox or operation change
+ * — is a task in one FIFO queue. A task computes its effect against a {@link Transaction} and the
+ * result is committed with ONE atomic storage write; the in-memory mirrors change only after that
+ * write resolved. Consecutive frames are applied together in one write. HTTP calls never run
+ * inside the queue, so a slow server cannot hold back the live events.
  *
  * Rules implemented here (docs/protocol.md): the contiguous watermarks with stored holes, the
- * rev rule, authoritative reads, the visibility frontier, the skip of a large gap, resume and
- * `ReplayComplete`, `ResyncRequired`, `/sync` reconciliation with jitter and coalescing, removal
- * of conversations the user left, and the server-went-backwards reset (rule 5).
+ * rev rule (every `rev`-state field, M3 ones included), authoritative reads, the visibility
+ * frontier, the skip of a large gap, resume and `ReplayComplete`, `ResyncRequired`, `/sync`
+ * reconciliation with jitter and coalescing, removal of conversations the user left, the
+ * server-went-backwards reset (rule 5); M3: the thread base merge (T1), "my reaction" facts, the
+ * mention base and marks (T4), the operation queue's acks and layers (T14), detached ranges
+ * (P19 f), the Activity log (P19 h) and the hints.
  */
 export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private readonly storage: Storage;
   private readonly api: ChatApi;
+  private readonly teamsApi: TeamsApi | undefined;
+  private readonly level: () => number;
   private readonly timers: TimerHost;
   private readonly random: () => number;
   private readonly logger: Logger;
@@ -276,6 +393,10 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private readonly mirror = new Map<string, StoredConversation>();
   /** `clientMsgId → conversationId` of the committed outbox. */
   private readonly outboxIndex = new Map<string, string>();
+  /** Committed operations by `opId`. */
+  private readonly operationMirror = new Map<string, StoredOperation>();
+  private readonly unreadIndex = new Map<string, UnreadIndex>();
+  private activityOrder = 1;
   private userId: string | null = null;
   private opened = false;
   private disposed = false;
@@ -307,6 +428,13 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private readonly periodicTimer: OneShotTimer;
   private readonly syncWaiters: (() => void)[] = [];
 
+  // Teams (M3)
+  private teamList: readonly Team[] = [];
+  private readonly teamsTimer: OneShotTimer;
+  private teamsDeadline = Number.POSITIVE_INFINITY;
+  private teamsInFlight: Promise<void> | null = null;
+  private teamsAgain = false;
+
   // Hole fills
   private readonly fills = new Map<string, FillState>();
   private activeFills = 0;
@@ -315,6 +443,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   constructor(options: SyncEngineOptions) {
     this.storage = options.storage;
     this.api = options.api;
+    this.teamsApi = options.teamsApi;
+    this.level = options.featureLevel ?? ((): number => 0);
     this.timers = options.timers ?? systemTimerHost;
     this.random = options.random ?? ((): number => Math.random());
     this.logger = options.logger ?? noopLogger;
@@ -322,6 +452,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     this.replayGateTimer = new OneShotTimer(this.timers);
     this.syncTimer = new OneShotTimer(this.timers);
     this.periodicTimer = new OneShotTimer(this.timers);
+    this.teamsTimer = new OneShotTimer(this.timers);
   }
 
   on: EventSubscriber<SyncEngineEvents>['on'] = (event, listener) =>
@@ -350,16 +481,23 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     const id = userId.toLowerCase();
     await this.claimStore(id);
     this.userId = id;
-    const [conversations, outbox] = await Promise.all([
+    const [conversations, outbox, operations, newest] = await Promise.all([
       this.storage.listConversations(),
       this.storage.listOutbox(),
+      this.storage.listOperations(),
+      this.storage.listActivity({ limit: 1 }),
     ]);
     this.mirror.clear();
     for (const conversation of conversations) this.mirror.set(conversation.id, conversation);
     this.outboxIndex.clear();
     for (const entry of outbox) this.outboxIndex.set(entry.clientMsgId, entry.conversationId);
+    this.operationMirror.clear();
+    for (const operation of operations) this.operationMirror.set(operation.opId, operation);
+    this.activityOrder = (newest[0]?.order ?? 0) + 1;
+    this.unreadIndex.clear();
     this.opened = true;
     this.emitSafe('changed', { conversations: [...this.mirror.keys()], messages: [], removed: [] });
+    void this.buildUnreadIndex(conversations);
     return outbox;
   }
 
@@ -370,9 +508,18 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     this.syncTimer.clear();
     this.periodicTimer.clear();
     this.replayGateTimer.clear();
+    this.teamsTimer.clear();
     for (const state of this.fills.values()) state.timer.clear();
     this.fills.clear();
     for (const waiter of this.syncWaiters.splice(0)) waiter();
+  }
+
+  /**
+   * Resolves once every task queued so far is committed (or failed) and no write is in flight;
+   * what a caller queues later is not waited for. `ChatClient.shutdown` uses it.
+   */
+  flush(): Promise<void> {
+    return this.enqueueOp(() => undefined).catch(() => undefined);
   }
 
   /** The signed-in user, once the store is open (`open`), as confirmed by every `Welcome`. */
@@ -390,8 +537,65 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     return [...this.mirror.values()];
   }
 
+  /** Every committed operation, queue order. */
+  operations(): StoredOperation[] {
+    return [...this.operationMirror.values()].sort((a, b) => a.order - b.order);
+  }
+
+  /** The caller's teams as last read (`GET /api/v1/teams`); empty before the first read. */
+  get teams(): readonly Team[] {
+    return this.teamList;
+  }
+
   listMessages(conversationId: string, query: MessageQuery): Promise<StoredMessage[]> {
     return this.storage.listMessages(conversationId, query);
+  }
+
+  listThread(
+    conversationId: string,
+    rootId: string,
+    query: MessageQuery,
+  ): Promise<StoredMessage[]> {
+    return this.storage.listThread(conversationId, rootId, query);
+  }
+
+  getMessages(ids: readonly string[]): Promise<(StoredMessage | undefined)[]> {
+    return this.storage.getMessages(ids);
+  }
+
+  getMessageLocals(ids: readonly string[]): Promise<(StoredMessageLocal | undefined)[]> {
+    return this.storage.getMessageLocals(ids);
+  }
+
+  listActivity(query: { beforeOrder?: number; limit: number }): Promise<StoredActivity[]> {
+    return this.storage.listActivity(query);
+  }
+
+  /**
+   * The held messages of `(after, to]` that the client's unread count leaves out: thread replies
+   * and the user's own messages ("Okunmamış sayısı (istemci)"). `own` tells whether the message
+   * at a `seq` is held and the user's (the everyone indicator's exception, T4).
+   */
+  unreadExclusions(conversationId: string, after: bigint, to: bigint): number {
+    const index = this.unreadIndex.get(conversationId);
+    if (index === undefined) return 0;
+    let count = 0;
+    const seen = new Set<bigint>();
+    for (const set of [index.replies, index.own]) {
+      for (const seq of set) {
+        // Below the read cursor nothing is counted any more.
+        if (seq <= after) set.delete(seq);
+        else if (seq <= to && !seen.has(seq)) {
+          seen.add(seq);
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }
+
+  isOwnSeq(conversationId: string, seq: bigint): boolean {
+    return this.unreadIndex.get(conversationId)?.own.has(seq) ?? false;
   }
 
   /**
@@ -457,6 +661,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       if (await this.claimStore(userId)) {
         this.mirror.clear();
         this.outboxIndex.clear();
+        this.operationMirror.clear();
+        this.unreadIndex.clear();
         this.emitSafe('reset');
       }
       this.userId = userId;
@@ -506,7 +712,10 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     this.periodicTimer.clear();
   }
 
-  /** Route a server frame (the WebSocket client's `frame` event). */
+  /**
+   * Route a server frame (the WebSocket client's `frame` event). A frame whose body this client
+   * does not know is ignored silently (docs/protocol.md "Duyuru ve sürüm uyumu (T8)").
+   */
   handleFrame(frame: ServerFrame): void {
     if (!this.opened || this.disposed) return;
     const body = frame.body;
@@ -515,6 +724,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       case 'messageChanged':
       case 'readUpdated':
       case 'membershipChanged':
+      case 'ownReactionsUpdated':
       case 'replayComplete':
         if (body.case === 'replayComplete') this.replayCompleteSeen = true;
         this.tasks.push({
@@ -549,6 +759,16 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         this.requestSync(this.random() * this.tuning.resyncJitterMs, full ? 'full' : ids);
         return;
       }
+      case 'conversationUpdated':
+        // A hint: the truth is the next `/sync` ("İpuçları (M3)", [0, 2 s], coalesced).
+        this.requestSync(this.random() * this.tuning.membershipSyncJitterMs, [
+          body.value.conversationId.toLowerCase(),
+        ]);
+        return;
+      case 'teamUpdated':
+        // P5: re-read the teams after a uniform delay in [0, 10 s], coalesced.
+        this.requestTeams(this.random() * this.tuning.teamsJitterMs);
+        return;
       case 'typingIndicator':
         this.emitSafe(
           'typing',
@@ -565,11 +785,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
           })),
         );
         return;
-      // PLACEHOLDER (m3-contracts-protocol): the M3 events are ignored, like any frame a feature-level-2
-      // client does not know, only so the switch covers the regenerated union; m3-client-engine replaces these cases.
-      case 'ownReactionsUpdated':
-      case 'conversationUpdated':
-      case 'teamUpdated':
+      // Handled by the WebSocket client or the outbox; an unknown body is ignored (T8).
       case 'welcome':
       case 'pong':
       case 'ack':
@@ -589,15 +805,31 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     put?: readonly OutboxEntry[];
     delete?: readonly string[];
   }): Promise<void> {
+    return this.writeQueue({
+      ...(changes.put === undefined ? {} : { putOutbox: changes.put }),
+      ...(changes.delete === undefined ? {} : { deleteOutbox: changes.delete }),
+    });
+  }
+
+  /** Persist operation-queue changes (sends and operations) in one write. */
+  writeQueue(changes: {
+    putOutbox?: readonly OutboxEntry[];
+    deleteOutbox?: readonly string[];
+    putOperations?: readonly StoredOperation[];
+    deleteOperations?: readonly StoredOperation[];
+  }): Promise<void> {
     return this.enqueueOp((tx) => {
-      for (const id of changes.delete ?? []) tx.deleteOutbox(id);
-      for (const entry of changes.put ?? []) tx.putOutbox(entry);
+      for (const id of changes.deleteOutbox ?? []) tx.deleteOutbox(id);
+      for (const entry of changes.putOutbox ?? []) tx.putOutbox(entry);
+      for (const op of changes.deleteOperations ?? []) tx.deleteOperation(op);
+      for (const op of changes.putOperations ?? []) tx.putOperation(op);
     });
   }
 
   /**
-   * Apply a `SendMessage` `Ack`: the message (body from the entry, id/seq/createdAt from the
-   * Ack) and the removal of the outbox entry, in one write.
+   * Apply a `SendMessage` `Ack`: the message (body, reply root and mentions from the entry; id,
+   * seq and createdAt from the Ack), the operations that waited for its id, and the removal of the
+   * outbox entry, in one write.
    */
   applySendAck(entry: OutboxEntry, ack: Ack): Promise<void> {
     return this.enqueueOp(async (tx) => {
@@ -617,32 +849,101 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
             ? this.timers.now()
             : Number(ack.createdAt.seconds) * 1000 + Math.floor(ack.createdAt.nanos / 1e6),
       };
-      this.applyMessage(tx, message, 'appended', this.timers.now(), true);
+      if (entry.parentId !== undefined) message.parentId = entry.parentId;
+      const mentions = entry.mentions;
+      if (mentions !== undefined && (mentions.userIds.length > 0 || mentions.everyone)) {
+        message.mentions = { userIds: [...mentions.userIds], everyone: mentions.everyone };
+      }
+      this.applyMessage(tx, message, 'appended', this.timers.now(), 'ack');
       tx.deleteOutbox(entry.clientMsgId);
     });
   }
 
-  /** Apply a `DeleteMessage` `Ack{id, rev}` (a source of the rev rule). */
-  applyDeleteAck(conversationId: string, messageId: string, rev: bigint): Promise<void> {
+  /**
+   * Apply a `DeleteMessage` `Ack{id, rev}` (a source of the rev rule): the deleted state applies
+   * only while the stored `rev` is strictly below the Ack's (M3 change); `deletedByModerator`
+   * and `deletedAt` are estimates that a real state of the same `rev` replaces ("Silme (M3)").
+   * `operation`, when given, leaves the queue in the same write.
+   */
+  applyDeleteAck(
+    conversationId: string,
+    messageId: string,
+    rev: bigint,
+    operation?: StoredOperation,
+  ): Promise<void> {
     return this.enqueueOp(async (tx) => {
       const id = messageId.toLowerCase();
       await tx.load([id]);
+      if (operation !== undefined) tx.deleteOperation(operation);
       const c = tx.edit(conversationId);
       if (c === undefined || rev <= 0n) return;
       const existing = tx.message(id);
-      if (existing !== undefined && rev >= existing.rev) {
+      if (existing !== undefined && rev > existing.rev) {
         const deleted: StoredMessage = {
-          ...existing,
+          id: existing.id,
+          conversationId: existing.conversationId,
+          seq: existing.seq,
           rev,
+          senderId: existing.senderId,
+          clientMsgId: existing.clientMsgId,
           body: '',
           metadata: '',
+          createdAt: existing.createdAt,
           deletedAt: existing.deletedAt ?? this.timers.now(),
         };
-        if (!sameMessage(existing, deleted)) tx.putMessage(deleted);
+        if (existing.parentId !== undefined) deleted.parentId = existing.parentId;
+        if (existing.kind !== undefined) deleted.kind = existing.kind;
+        if (existing.senderId !== this.userId) deleted.deletedByModerator = true;
+        tx.putMessage(deleted);
+        this.clearLayers(tx, deleted);
       }
       c.lastRev = maxBig(c.lastRev, rev);
       // Applied only to a held message; otherwise the change event or a fill brings it.
       if (existing !== undefined) setRevCursor(c, applyValue(revCursor(c), rev));
+    });
+  }
+
+  /**
+   * An edit or a reaction was answered with `Ack{rev}` (T2): not a source of state. The operation
+   * becomes the pending layer until the stored `rev` reaches the Ack's (or leaves at once when it
+   * already has); a reaction's Ack is a "my reaction" fact at that `rev` (source 4).
+   */
+  applyOperationAck(operation: StoredOperation, rev: bigint): Promise<void> {
+    return this.enqueueOp(async (tx) => {
+      const id = operation.messageId ?? '';
+      await tx.load([id]);
+      const stored = tx.message(id);
+      if (stored !== undefined && stored.rev >= rev) tx.deleteOperation(operation);
+      else tx.putOperation({ ...operation, state: 'acked', ackRev: rev });
+      if (
+        (operation.kind === 'addReaction' || operation.kind === 'removeReaction') &&
+        operation.emoji !== undefined
+      ) {
+        const next = mergeFacts(tx.local(id), id, operation.conversationId, [
+          { emoji: operation.emoji, reacted: operation.kind === 'addReaction', rev },
+        ]);
+        if (next !== undefined) tx.putLocal(next);
+      }
+    });
+  }
+
+  /** An operation failed permanently (rule 5): it stays as `failed`, its layer is gone. */
+  failOperation(operation: StoredOperation, code: string): Promise<void> {
+    return this.writeQueue({
+      putOperations: [{ ...operation, state: 'failed', error: code }],
+    });
+  }
+
+  /**
+   * A send failed permanently: the entry stays as `failed` (M2) and every operation that waited
+   * for its id falls with it (rule 4), in one write. Returns nothing; the outbox reports it.
+   */
+  failSend(entry: OutboxEntry, code: string): Promise<void> {
+    return this.enqueueOp((tx) => {
+      tx.putOutbox({ ...entry, state: 'failed', error: code });
+      for (const op of this.operationMirror.values()) {
+        if (op.clientMsgId === entry.clientMsgId) tx.deleteOperation(op);
+      }
     });
   }
 
@@ -655,6 +956,16 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       if (target <= current.lastReadSeq) return;
       const c = tx.edit(conversationId);
       if (c !== undefined) c.lastReadSeq = target;
+    });
+  }
+
+  /**
+   * The server acknowledged `MarkRead{seq}`: the cursor is at least `seq`, and reaching the end
+   * is a reset point of the mention counter (T4 base source 2 a).
+   */
+  markReadAcked(conversationId: string, seq: bigint): Promise<void> {
+    return this.enqueueOp((tx) => {
+      this.readCursorReached(tx, conversationId, seq);
     });
   }
 
@@ -696,6 +1007,57 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     return page.hasMore;
   }
 
+  /**
+   * Read the history around `seq` and store it (docs/m3-plan.md P19 f): at or below the history
+   * frontier as a detached range, above it into the live window. See `ChatClient.loadAround`.
+   */
+  async loadAround(
+    conversationId: string,
+    seq: bigint,
+    direction: AroundDirection = 'around',
+    limit = 50,
+  ): Promise<AroundResult> {
+    const c = this.mirror.get(conversationId);
+    if (c?.synced !== true) return { hasOlder: false, hasNewer: false };
+    const size = Math.max(1, Math.min(100, Math.floor(limit)));
+    const queries: HistoryQuery[] =
+      direction === 'older'
+        ? [{ beforeSeq: seq, limit: size }]
+        : direction === 'newer'
+          ? [{ afterSeq: seq, limit: size }]
+          : [
+              { beforeSeq: seq + 1n, limit: Math.max(1, Math.ceil(size / 2)) },
+              { afterSeq: seq, limit: Math.max(1, Math.floor(size / 2)) },
+            ];
+    const pages = await Promise.all(queries.map((q) => this.api.history(conversationId, q)));
+    let result: AroundResult = { hasOlder: false, hasNewer: false };
+    await this.enqueueOp(async (tx) => {
+      result = await this.applyAround(tx, conversationId, seq, queries, pages);
+    });
+    return result;
+  }
+
+  /** Read a thread page and store what it carries; no watermark moves ("Thread (T1)"). */
+  applyThreadPage(conversationId: string, page: ThreadPage): Promise<void> {
+    return this.enqueueOp(async (tx) => {
+      const messages = page.root === undefined ? page.replies : [page.root, ...page.replies];
+      await tx.load(messages.map((m) => m.id));
+      const c = tx.edit(conversationId) ?? tx.createStub(conversationId);
+      for (const message of messages) {
+        if (message.conversationId !== conversationId) continue;
+        this.applyMessageState(tx, c, message);
+      }
+      this.applyEnvelope(tx, conversationId, messages, page.myReactions);
+    });
+  }
+
+  /** `GET /api/v1/teams` now (coalesced with a read already running). */
+  refreshTeams(): Promise<void> {
+    this.teamsTimer.clear();
+    this.teamsDeadline = Number.POSITIVE_INFINITY;
+    return this.runTeams();
+  }
+
   // ---------------------------------------------------------------------------------------
   // Applying HTTP results (public so a fixture runner can feed scripted responses)
   // ---------------------------------------------------------------------------------------
@@ -704,10 +1066,13 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   applySync(result: SyncResult, snapshot: SyncSnapshot = this.snapshot()): Promise<void> {
     return this.enqueueOp(async (tx) => {
       const listed = new Set<string>();
+      const teams = new Set(this.teamList.map((t) => t.id));
       for (const row of result.conversations) {
         listed.add(row.id);
         await this.pruneStub(tx, row);
         this.applySyncRow(tx, row, snapshot.get(row.id));
+        // P5: a team this client does not know → read the teams.
+        if (row.teamId !== undefined && !teams.has(row.teamId)) tx.needTeams = true;
       }
       // Removal only for conversations the request already knew: a stub created by an event
       // after the request left is newer than the response.
@@ -727,30 +1092,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     return this.enqueueOp(async (tx) => {
       await tx.load(page.messages.map((m) => m.id));
       const c = tx.edit(conversationId) ?? tx.createStub(conversationId);
-      for (const message of page.messages) {
-        if (message.conversationId !== conversationId) continue;
-        this.applyMessageState(tx, c, message);
-      }
-      const { rangeFrom: from, rangeTo: to } = page;
-      if (from > to) return;
-      c.lastSeq = maxBig(c.lastSeq, to);
-      if (query.afterSeq !== undefined) {
-        // The range starts above `afterSeq + 1` only because of the visibility frontier
-        // (rule 2): what lies below it is history, not a hole.
-        if (from > query.afterSeq + 1n && query.afterSeq <= c.seqWatermark) {
-          raiseFrontier(c, from - 1n);
-        }
-      } else {
-        // `beforeSeq` or the latest page. Contiguous with the frontier: the frontier moves
-        // down. The latest page above the watermark is the skip of a large gap (rule 4): its
-        // lower end becomes the frontier and the gap becomes history.
-        if (to >= c.historyFrontier && from - 1n < c.historyFrontier) {
-          c.historyFrontier = from - 1n;
-        } else if (query.beforeSeq === undefined && from - 1n > c.seqWatermark) {
-          raiseFrontier(c, from - 1n);
-        }
-      }
-      setSeqCursor(c, applyRange(seqCursor(c), from, to));
+      this.applyHistoryInto(tx, c, query, page);
     });
   }
 
@@ -763,12 +1105,140 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         if (message.conversationId !== conversationId) continue;
         this.applyMessageState(tx, c, message);
       }
+      this.applyEnvelope(tx, conversationId, page.changes, page.myReactions);
       const from = sinceRev + 1n;
       const to = page.rangeToRev;
       if (from > to) return;
       c.lastRev = maxBig(c.lastRev, to);
       setRevCursor(c, applyRange(revCursor(c), from, to));
     });
+  }
+
+  /** The states and range of a history page, into an edited conversation. */
+  private applyHistoryInto(
+    tx: Transaction,
+    c: StoredConversation,
+    query: HistoryQuery,
+    page: MessagePage,
+  ): void {
+    for (const message of page.messages) {
+      if (message.conversationId !== c.id) continue;
+      this.applyMessageState(tx, c, message);
+    }
+    this.applyEnvelope(tx, c.id, page.messages, page.myReactions);
+    const { rangeFrom: from, rangeTo: to } = page;
+    if (from > to) return;
+    c.lastSeq = maxBig(c.lastSeq, to);
+    if (query.afterSeq !== undefined) {
+      // The range starts above `afterSeq + 1` only because of the visibility frontier
+      // (rule 2): what lies below it is history, not a hole.
+      if (from > query.afterSeq + 1n && query.afterSeq <= c.seqWatermark) {
+        raiseFrontier(c, from - 1n);
+      }
+    } else {
+      // `beforeSeq` or the latest page. Contiguous with the frontier: the frontier moves
+      // down. The latest page above the watermark is the skip of a large gap (rule 4): its
+      // lower end becomes the frontier and the gap becomes history.
+      if (to >= c.historyFrontier && from - 1n < c.historyFrontier) {
+        c.historyFrontier = from - 1n;
+        this.absorbRanges(c);
+      } else if (query.beforeSeq === undefined && from - 1n > c.seqWatermark) {
+        raiseFrontier(c, from - 1n);
+      }
+    }
+    setSeqCursor(c, applyRange(seqCursor(c), from, to));
+  }
+
+  /** Detached ranges the live window reached merge into it: `H` drops to their lower end. */
+  private absorbRanges(c: StoredConversation): void {
+    let ranges = c.detachedRanges;
+    if (ranges === undefined) return;
+    for (let reached = true; reached;) {
+      reached = false;
+      for (const r of ranges) {
+        if (r.to >= c.historyFrontier) {
+          if (r.from - 1n < c.historyFrontier) c.historyFrontier = r.from - 1n;
+          ranges = ranges.filter((x) => x !== r);
+          reached = true;
+          break;
+        }
+      }
+    }
+    if (ranges.length === 0) delete c.detachedRanges;
+    else c.detachedRanges = ranges;
+  }
+
+  private async applyAround(
+    tx: Transaction,
+    conversationId: string,
+    seq: bigint,
+    queries: readonly HistoryQuery[],
+    pages: readonly MessagePage[],
+  ): Promise<AroundResult> {
+    await tx.load(pages.flatMap((p) => p.messages.map((m) => m.id)));
+    const c = tx.edit(conversationId);
+    if (c === undefined) return { hasOlder: false, hasNewer: false };
+    const below = c.visibleFromSeq > 1n ? c.visibleFromSeq : 1n;
+    if (seq > c.historyFrontier) {
+      // The live window: the pages fill its holes like any history page; no range.
+      pages.forEach((page, i) => {
+        this.applyHistoryInto(tx, c, queries[i] ?? {}, page);
+      });
+      return {
+        hasOlder: c.historyFrontier >= below,
+        hasNewer: c.lastSeq > c.seqWatermark,
+      };
+    }
+    const spans: ValueSpan[] = [];
+    pages.forEach((page) => {
+      for (const message of page.messages) {
+        if (message.conversationId === conversationId) this.applyMessageState(tx, c, message);
+      }
+      this.applyEnvelope(tx, conversationId, page.messages, page.myReactions);
+      if (page.rangeFrom <= page.rangeTo) {
+        spans.push({ from: page.rangeFrom, to: page.rangeTo });
+        c.lastSeq = maxBig(c.lastSeq, page.rangeTo);
+      }
+    });
+    const now = this.timers.now();
+    let ranges = [...(c.detachedRanges ?? [])];
+    for (const span of spans) {
+      if (span.to >= c.historyFrontier) {
+        // Reaches the live window: merge into it (every visible seq between is held).
+        if (span.from - 1n < c.historyFrontier) c.historyFrontier = span.from - 1n;
+        setSeqCursor(c, applyRange(seqCursor(c), span.from, span.to));
+      } else {
+        ranges = addRange(ranges, { from: span.from, to: span.to, usedAt: now });
+      }
+    }
+    c.detachedRanges = ranges;
+    this.absorbRanges(c);
+    ranges = c.detachedRanges ?? [];
+    const target = ranges.find((r) => r.from <= seq && seq <= r.to);
+    if (target !== undefined) target.usedAt = now;
+    // At most MAX_DETACHED_RANGES: the least recently used goes, messages included.
+    while (ranges.length > MAX_DETACHED_RANGES) {
+      let victim: DetachedRange | undefined;
+      for (const r of ranges) {
+        if (r === target) continue;
+        if (victim === undefined || r.usedAt < victim.usedAt) victim = r;
+      }
+      if (victim === undefined) break;
+      tx.deleteSpan({ conversationId, from: victim.from, to: victim.to });
+      const gone = victim;
+      ranges = ranges.filter((r) => r !== gone);
+    }
+    if (ranges.length === 0) delete c.detachedRanges;
+    else c.detachedRanges = ranges;
+    if (target === undefined) {
+      return { hasOlder: c.historyFrontier >= below, hasNewer: c.lastSeq > c.seqWatermark };
+    }
+    const next = ranges.find((r) => r.from > target.to)?.from ?? c.historyFrontier + 1n;
+    return {
+      range: { from: target.from, to: target.to },
+      hasOlder: target.from > below,
+      hasNewer: target.to + 1n < next,
+    };
   }
 
   // ---------------------------------------------------------------------------------------
@@ -849,28 +1319,42 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   }
 
   private async commit(tx: Transaction): Promise<void> {
+    await this.decideActivity(tx);
     if (tx.empty) {
       if (tx.needSync) this.requestSync(this.random() * this.tuning.membershipSyncJitterMs);
+      if (tx.needTeams) this.requestTeams(this.random() * this.tuning.teamsJitterMs);
       return;
     }
     await this.storage.write(tx.toBatch());
-    // Committed: the mirror follows.
+    // Committed: the mirrors follow.
     const removed: string[] = [];
     for (const id of tx.deleted) {
       // Replay frames applied before the reset or removal are gone with it.
       this.distrustReplay(id);
       if (!tx.drafts.has(id)) removed.push(id);
       this.mirror.delete(id);
+      this.unreadIndex.delete(id);
       this.clearFill(id);
     }
     for (const [id, draft] of tx.drafts) this.mirror.set(id, draft);
+    for (const span of tx.spanDelete) {
+      const index = this.unreadIndex.get(span.conversationId);
+      for (const set of index === undefined ? [] : [index.replies, index.own]) {
+        for (const seq of [...set]) if (seq >= span.from && seq <= span.to) set.delete(seq);
+      }
+    }
+    for (const message of tx.dirtyMessages.values()) this.indexUnread(message);
     // Only entries this write removed: the own event and the Ack of one send both delete it,
     // and the second must not report it resolved again.
     const resolved = [...tx.outboxDelete].filter((id) => this.outboxIndex.has(id));
     for (const id of tx.outboxDelete) this.outboxIndex.delete(id);
     for (const [id, entry] of tx.outboxPut) this.outboxIndex.set(id, entry.conversationId);
+    const operationsChanged = tx.operationPut.size > 0 || tx.operationDelete.size > 0;
+    for (const id of tx.operationDelete) this.operationMirror.delete(id);
+    for (const [id, op] of tx.operationPut) this.operationMirror.set(id, op);
     const conversations = [...new Set([...tx.drafts.keys(), ...tx.deleted])];
     if (resolved.length > 0) this.emitSafe('outboxResolved', resolved);
+    if (operationsChanged) this.emitSafe('operations');
     if (conversations.length > 0 || tx.messagesChanged.size > 0) {
       this.emitSafe('changed', {
         conversations,
@@ -878,7 +1362,9 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         removed,
       });
     }
+    if (tx.activityPut.length > 0) this.emitSafe('activity');
     if (tx.needSync) this.requestSync(this.random() * this.tuning.membershipSyncJitterMs);
+    if (tx.needTeams) this.requestTeams(this.random() * this.tuning.teamsJitterMs);
     for (const id of tx.drafts.keys()) this.checkHoles(id, tx.fillNow.has(id));
   }
 
@@ -895,6 +1381,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         body.value.message !== undefined
       ) {
         ids.push(body.value.message.id.toLowerCase());
+      } else if (body.case === 'ownReactionsUpdated') {
+        ids.push(body.value.messageId.toLowerCase());
       }
     }
     await tx.load(ids);
@@ -903,23 +1391,41 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       switch (body.case) {
         case 'messageAppended':
           if (body.value.message !== undefined) {
-            this.applyMessage(tx, messageFromProto(body.value.message), 'appended', at);
+            const live = body.value.path === DeliveryPath.UNSPECIFIED;
+            this.applyMessage(
+              tx,
+              messageFromProto(body.value.message),
+              'appended',
+              at,
+              live ? 'live' : 'stored',
+            );
           }
           break;
         case 'messageChanged':
           if (body.value.message !== undefined) {
-            this.applyMessage(tx, messageFromProto(body.value.message), 'changed', at);
+            this.applyMessage(tx, messageFromProto(body.value.message), 'changed', at, 'stored');
           }
           break;
-        case 'readUpdated': {
-          const id = body.value.conversationId.toLowerCase();
-          const current = tx.peek(id);
-          if (current !== undefined && body.value.lastReadSeq > current.lastReadSeq) {
-            const c = tx.edit(id);
-            if (c !== undefined) c.lastReadSeq = body.value.lastReadSeq;
-          }
+        case 'ownReactionsUpdated': {
+          // "Benim tepkim" source 2: the caller's complete set at the frame's rev.
+          const id = body.value.messageId.toLowerCase();
+          const conversationId = body.value.conversationId.toLowerCase();
+          const next = mergeFacts(
+            tx.local(id),
+            id,
+            conversationId,
+            completeSetFacts(body.value.emojis, body.value.rev),
+          );
+          if (next !== undefined) tx.putLocal(next);
           break;
         }
+        case 'readUpdated':
+          this.readCursorReached(
+            tx,
+            body.value.conversationId.toLowerCase(),
+            body.value.lastReadSeq,
+          );
+          break;
         case 'membershipChanged': {
           const id = body.value.conversationId.toLowerCase();
           const self = this.userId;
@@ -971,9 +1477,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
           if (live) this.endReplay();
           break;
         }
-        // PLACEHOLDER (m3-contracts-protocol): the M3 events are ignored, like any frame a feature-level-2
-        // client does not know, only so the switch covers the regenerated union; m3-client-engine replaces these cases.
-        case 'ownReactionsUpdated':
+        // Not queued as frames (see handleFrame).
         case 'conversationUpdated':
         case 'teamUpdated':
         case 'welcome':
@@ -990,13 +1494,32 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     }
   }
 
-  /** Apply one message event (or an Ack's message) to its conversation. */
+  /**
+   * The read cursor is at least `seq` (`ReadUpdated`, the `MarkRead` Ack). Reaching
+   * `max(lastSeq of the base, W)` is a reset point `(0, r)` of the mention counter (T4).
+   */
+  private readCursorReached(tx: Transaction, conversationId: string, seq: bigint): void {
+    const current = tx.peek(conversationId);
+    if (current === undefined) return;
+    const end = maxBig(baseSeq(current), current.seqWatermark);
+    const reset = seq >= end && end > baseSeq(current);
+    if (seq <= current.lastReadSeq && !reset) return;
+    const c = tx.edit(conversationId);
+    if (c === undefined) return;
+    if (seq > c.lastReadSeq) c.lastReadSeq = seq;
+    if (reset) setMentionBase(c, 0, end, false);
+  }
+
+  /**
+   * Apply one message event (or an Ack's message) to its conversation. `source`: `live` for a
+   * `MessageAppended` without `path`, `ack` for the own send's Ack, `stored` for the rest.
+   */
   private applyMessage(
     tx: Transaction,
-    message: StoredMessage,
+    message: ChatMessageRecord,
     kind: 'appended' | 'changed',
     at: number,
-    exact = false,
+    source: 'live' | 'ack' | 'stored',
   ): void {
     const current = tx.peek(message.conversationId);
     // Below the visibility frontier (K7): a late frame from before a removal and re-add. The
@@ -1008,7 +1531,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     // 2): it is not stored; the history page brings the current state. An Ack is exact.
     if (
       kind === 'appended' &&
-      !exact &&
+      source !== 'ack' &&
       !known &&
       current?.synced === true &&
       message.seq <= current.historyFrontier
@@ -1020,11 +1543,37 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     if (kind === 'appended') {
       setSeqCursor(c, applyValue(seqCursor(c), message.seq));
       if (!known) c.lastReceivedAt = at;
+      // "Thread (T1)" rule 2: a new root seen live (or from its own Ack) has no reply yet.
+      if (
+        !known &&
+        source !== 'stored' &&
+        message.parentId === undefined &&
+        message.rev === 0n &&
+        message.thread === undefined
+      ) {
+        const next = mergeThreadBase(tx.local(message.id), message.id, message.conversationId, {
+          replyCount: 0,
+          lastReplySeq: 0n,
+        });
+        if (next !== undefined) tx.putLocal(next);
+      }
       if (this.userId !== null && message.senderId === this.userId) {
-        // docs/protocol.md "Gönderim": the sender's other devices advance the read cursor.
-        if (message.seq > c.lastReadSeq) c.lastReadSeq = message.seq;
+        // docs/protocol.md "Gönderim", "Thread (T1)": the sender's other devices advance the
+        // read cursor on an own root (not on an own reply), and the root is a reset point of
+        // the mention counter at its seq (T4 base source 2 b).
+        if (message.parentId === undefined) {
+          if (message.seq > c.lastReadSeq) c.lastReadSeq = message.seq;
+          setMentionBase(c, 0, message.seq, false);
+        }
         if (this.outboxIndex.get(message.clientMsgId) === message.conversationId) {
           tx.deleteOutbox(message.clientMsgId);
+        }
+        // Operations that waited for this send's id now name the message (rule 3).
+        for (const op of this.operationsOf(tx, message.conversationId)) {
+          if (op.clientMsgId !== message.clientMsgId) continue;
+          const named: StoredOperation = { ...op, messageId: message.id };
+          delete named.clientMsgId;
+          tx.putOperation(named);
         }
       }
     } else {
@@ -1032,15 +1581,200 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     }
   }
 
-  /** The rev rule: a state applies only when its rev is not below the stored one. */
-  private applyMessageState(tx: Transaction, c: StoredConversation, message: StoredMessage): void {
+  /** The operations of a conversation as this transaction sees them. */
+  private operationsOf(tx: Transaction, conversationId: string): StoredOperation[] {
+    const out: StoredOperation[] = [];
+    for (const [id, op] of this.operationMirror) {
+      if (op.conversationId !== conversationId || tx.operationDelete.has(id)) continue;
+      out.push(tx.operationPut.get(id) ?? op);
+    }
+    for (const [id, op] of tx.operationPut) {
+      if (op.conversationId === conversationId && !this.operationMirror.has(id)) out.push(op);
+    }
+    return out;
+  }
+
+  /** Acknowledged operations whose state has arrived leave the queue (rule 7). */
+  private clearLayers(tx: Transaction, stored: StoredMessage): void {
+    for (const op of this.operationsOf(tx, stored.conversationId)) {
+      if (
+        op.messageId === stored.id &&
+        op.state === 'acked' &&
+        op.ackRev !== undefined &&
+        stored.rev >= op.ackRev
+      ) {
+        tx.deleteOperation(op);
+      }
+    }
+  }
+
+  /**
+   * The rev rule: a state applies only when its rev is not below the stored one. The thread
+   * summary merges by its own rule, whatever the rev rule decided ("Thread (T1)" rule 1), and a
+   * state's "my reaction" knowledge is kept where the stored summary stops saying it.
+   */
+  private applyMessageState(
+    tx: Transaction,
+    c: StoredConversation,
+    message: ChatMessageRecord,
+  ): void {
     const existing = tx.message(message.id);
-    if (existing === undefined || message.rev >= existing.rev) {
-      if (existing === undefined || !sameMessage(existing, message)) tx.putMessage(message);
+    const state = storedForm(message);
+    let current = existing;
+    if (existing === undefined || state.rev >= existing.rev) {
+      if (existing === undefined || !sameMessage(existing, state)) tx.putMessage(state);
+      current = state;
+      this.clearLayers(tx, state);
+      if (existing === undefined) this.firstApplied(tx, c, state);
+    }
+    let local = tx.local(message.id);
+    if (message.thread !== undefined) {
+      const next = mergeThreadBase(local, message.id, message.conversationId, message.thread);
+      if (next !== undefined) {
+        tx.putLocal(next);
+        local = next;
+      }
+    }
+    if (this.userId !== null && current?.reactions !== undefined) {
+      const sources = existing === undefined ? [state] : [state, existing];
+      const facts = silentFacts(current, sources, this.userId);
+      if (facts.length > 0) {
+        const next = mergeFacts(local, message.id, message.conversationId, facts);
+        if (next !== undefined) tx.putLocal(next);
+      }
     }
     c.lastSeq = maxBig(c.lastSeq, message.seq);
     c.lastRev = maxBig(c.lastRev, message.rev);
     if (message.createdAt > (c.lastMessageAt ?? 0)) c.lastMessageAt = message.createdAt;
+  }
+
+  /**
+   * A message stored here for the first time: the mention marks (first applied at `rev` 0,
+   * T4) and the Activity candidate (P19 h).
+   */
+  private firstApplied(tx: Transaction, c: StoredConversation, state: StoredMessage): void {
+    const self = this.userId;
+    if (self === null || state.senderId === self) return;
+    if (state.rev === 0n && state.mentions !== undefined) {
+      if (state.mentions.userIds.includes(self) && state.seq > baseSeq(c)) {
+        c.mentionSeqs = insertSeq(c.mentionSeqs, state.seq);
+      }
+      if (state.mentions.everyone && state.seq > (c.everyoneSeq ?? 0n)) c.everyoneSeq = state.seq;
+    }
+    if (state.seq > c.lastReadSeq)
+      tx.firstStored.push({ message: state, lastReadSeq: c.lastReadSeq });
+  }
+
+  /** The Activity items of the messages this write stores for the first time (P19 h). */
+  private async decideActivity(tx: Transaction): Promise<void> {
+    const self = this.userId;
+    if (self === null || tx.firstStored.length === 0) return;
+    for (const { message } of tx.firstStored) {
+      const c = tx.peek(message.conversationId);
+      if (c === undefined || tx.message(message.id) === undefined) continue;
+      const level = c.notifyLevel ?? 'all';
+      const muted = c.muted === true;
+      let kind: StoredActivity['kind'] | undefined;
+      if (message.mentions?.userIds.includes(self) === true) kind = 'mention';
+      else if (message.mentions?.everyone === true && level !== 'none' && !muted) kind = 'everyone';
+      else if (message.parentId !== undefined && level !== 'none' && !muted) {
+        if (await this.inMyThread(tx, message.conversationId, message.parentId, self))
+          kind = 'threadReply';
+      }
+      if (kind === undefined) continue;
+      const item: StoredActivity = {
+        messageId: message.id,
+        conversationId: message.conversationId,
+        seq: message.seq,
+        kind,
+        senderId: message.senderId,
+        createdAt: message.createdAt,
+        order: this.activityOrder,
+      };
+      if (message.parentId !== undefined) item.parentId = message.parentId;
+      this.activityOrder += 1;
+      tx.putActivity(item);
+    }
+  }
+
+  /** The root held here is the user's, or a reply of the user's to it is held here. */
+  private async inMyThread(
+    tx: Transaction,
+    conversationId: string,
+    rootId: string,
+    self: string,
+  ): Promise<boolean> {
+    await tx.load([rootId]);
+    if (tx.message(rootId)?.senderId === self) return true;
+    for (const m of tx.dirtyMessages.values()) {
+      if (m.parentId === rootId && m.senderId === self) return true;
+    }
+    const replies = await this.storage.listThread(conversationId, rootId, {
+      limit: OWN_REPLY_SCAN,
+    });
+    return replies.some((m) => m.senderId === self);
+  }
+
+  /** A page's `myReactions` envelope: exact sets at each message's rev ("Benim tepkim" 3). */
+  private applyEnvelope(
+    tx: Transaction,
+    conversationId: string,
+    messages: readonly ChatMessageRecord[],
+    envelope: MyReactionsByMessage | undefined,
+  ): void {
+    if (envelope === undefined || envelope.size === 0) return;
+    for (const message of messages) {
+      const emojis = envelope.get(message.id);
+      if (emojis === undefined) continue;
+      const next = mergeFacts(
+        tx.local(message.id),
+        message.id,
+        conversationId,
+        completeSetFacts(emojis, message.rev),
+      );
+      if (next !== undefined) tx.putLocal(next);
+    }
+  }
+
+  /** Keep the unread index in step with a stored message. */
+  private indexUnread(message: StoredMessage): void {
+    const own = message.senderId === this.userId;
+    if (message.parentId === undefined && !own) return;
+    let index = this.unreadIndex.get(message.conversationId);
+    if (index === undefined) {
+      index = { replies: new Set(), own: new Set() };
+      this.unreadIndex.set(message.conversationId, index);
+    }
+    const c = this.mirror.get(message.conversationId);
+    if (c !== undefined && message.seq <= c.lastReadSeq) return;
+    if (message.parentId !== undefined) index.replies.add(message.seq);
+    if (own) index.own.add(message.seq);
+  }
+
+  /** Read the held messages above each read cursor once, after open. */
+  private async buildUnreadIndex(conversations: readonly StoredConversation[]): Promise<void> {
+    const touched: string[] = [];
+    try {
+      for (const c of conversations) {
+        if (this.disposed) return;
+        if (c.lastSeq <= c.lastReadSeq) continue;
+        for (let after = c.lastReadSeq; ;) {
+          const page = await this.storage.listMessages(c.id, {
+            afterSeq: after,
+            limit: PRUNE_PAGE,
+          });
+          for (const message of page) this.indexUnread(message);
+          const last = page.at(-1);
+          if (page.length < PRUNE_PAGE || last === undefined) break;
+          after = last.seq;
+        }
+        touched.push(c.id);
+      }
+    } catch (error) {
+      this.logger.warn('reading the unread index failed', { error });
+    }
+    if (touched.length > 0 && !this.disposed)
+      this.emitSafe('changed', { conversations: touched, messages: [], removed: [] });
   }
 
   /**
@@ -1146,7 +1880,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   }
 
   // ---------------------------------------------------------------------------------------
-  // Reconciliation: GET /api/v1/sync
+  // Reconciliation: GET /api/v1/sync (and the teams with it, "İpuçları (M3)")
   // ---------------------------------------------------------------------------------------
 
   private requestSync(delayMs: number, scope?: readonly string[] | 'full'): void {
@@ -1199,6 +1933,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       this.syncInFlight = false;
     }
     if (this.isDisposed()) return;
+    // Every `/sync` reads the teams too, with the same delay and coalescing ("İpuçları (M3)").
+    if (ok) this.requestTeams(0);
     for (const waiter of this.syncWaiters.splice(0)) waiter();
     if (!ok) {
       this.requestSync(this.retryDelay(this.syncFailures));
@@ -1208,6 +1944,43 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       this.requestSync(deadline - this.timers.now());
     }
     if (ok && this.connected) this.armPeriodic();
+  }
+
+  private requestTeams(delayMs: number): void {
+    if (this.isDisposed() || this.teamsApi === undefined) return;
+    if (this.level() < FEATURE_LEVEL_M3) return;
+    const deadline = this.timers.now() + Math.max(0, Math.floor(delayMs));
+    if (this.teamsTimer.armed && deadline >= this.teamsDeadline) return;
+    this.teamsDeadline = deadline;
+    this.teamsTimer.arm(deadline - this.timers.now(), () => {
+      this.teamsDeadline = Number.POSITIVE_INFINITY;
+      void this.runTeams().catch(() => undefined);
+    });
+  }
+
+  private runTeams(): Promise<void> {
+    if (this.teamsInFlight !== null) {
+      this.teamsAgain = true;
+      return this.teamsInFlight;
+    }
+    const api = this.teamsApi;
+    if (api === undefined) return Promise.resolve();
+    const run = (async (): Promise<void> => {
+      try {
+        const teams = await api.list();
+        if (this.isDisposed()) return;
+        this.teamList = teams;
+        this.emitSafe('teams', teams);
+      } finally {
+        this.teamsInFlight = null;
+        if (this.teamsAgain && !this.isDisposed()) {
+          this.teamsAgain = false;
+          this.requestTeams(0);
+        }
+      }
+    })();
+    this.teamsInFlight = run;
+    return run;
   }
 
   private armPeriodic(): void {
@@ -1228,6 +2001,19 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   // ---------------------------------------------------------------------------------------
   // Hole fills over HTTP (rule 4)
   // ---------------------------------------------------------------------------------------
+
+  /** Fill the holes of a conversation now (the loss audit's "usual fill", T12). */
+  async fillNow(id: string): Promise<void> {
+    const c = this.mirror.get(id);
+    if (c === undefined || !this.hasHole(c)) return;
+    await this.acquireFill();
+    try {
+      await this.fillSeq(id);
+      await this.fillRev(id);
+    } finally {
+      this.releaseFill();
+    }
+  }
 
   private hasHole(c: StoredConversation): boolean {
     return c.synced && (c.lastSeq > c.seqWatermark || c.lastRev > c.revWatermark);

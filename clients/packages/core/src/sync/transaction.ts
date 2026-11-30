@@ -1,31 +1,48 @@
 import { copyConversation } from '../storage/MemoryStorage.js';
 import type {
+  MessageSpan,
   OutboxEntry,
   Storage,
+  StoredActivity,
   StoredConversation,
   StoredMessage,
+  StoredMessageLocal,
+  StoredOperation,
   WriteBatch,
 } from '../storage/Storage.js';
 
 /**
  * The working set of one write of the sync engine: drafts of the conversations it changes, the
- * messages it read and wrote, the outbox changes. {@link Transaction.toBatch} turns it into the
- * single atomic {@link WriteBatch}; the engine's committed mirror is updated only after that
- * write resolved.
+ * messages and message-local records it read and wrote, the outbox and operation changes, the
+ * Activity items it added. {@link Transaction.toBatch} turns it into the single atomic
+ * {@link WriteBatch}; the engine's committed mirrors are updated only after that write resolved.
  */
 export class Transaction {
   readonly drafts = new Map<string, StoredConversation>();
   readonly deleted = new Set<string>();
   readonly dirtyMessages = new Map<string, StoredMessage>();
+  readonly dirtyLocals = new Map<string, StoredMessageLocal>();
   readonly outboxPut = new Map<string, OutboxEntry>();
   readonly outboxDelete = new Set<string>();
-  /** Conversations whose message set changed. */
+  readonly operationPut = new Map<string, StoredOperation>();
+  readonly operationDelete = new Set<string>();
+  readonly activityPut: StoredActivity[] = [];
+  readonly spanDelete: MessageSpan[] = [];
+  /** Conversations whose message set or any message view (locals, layer) changed. */
   readonly messagesChanged = new Set<string>();
   /** Conversations whose hole check should not wait for the grace period (sync-detected). */
   readonly fillNow = new Set<string>();
   /** A `/sync` is needed (unknown conversation, own membership change). */
   needSync = false;
+  /** `GET /api/v1/teams` is needed (an unknown team id in a `/sync` row). */
+  needTeams = false;
+  /**
+   * Messages stored for the first time in this write, with the conversation state at that moment:
+   * the engine decides their Activity items before the write (docs/m3-plan.md P19 h).
+   */
+  readonly firstStored: { message: StoredMessage; lastReadSeq: bigint }[] = [];
   private readonly cache = new Map<string, StoredMessage | undefined>();
+  private readonly localCache = new Map<string, StoredMessageLocal | undefined>();
 
   constructor(
     private readonly storage: Storage,
@@ -89,16 +106,41 @@ export class Transaction {
     for (const [messageId, message] of this.cache) {
       if (message?.conversationId === id) this.cache.set(messageId, undefined);
     }
+    for (const [messageId, local] of this.dirtyLocals) {
+      if (local.conversationId === id) this.dirtyLocals.delete(messageId);
+    }
+    for (const [messageId, local] of this.localCache) {
+      if (local?.conversationId === id) this.localCache.set(messageId, undefined);
+    }
+    for (let i = this.activityPut.length - 1; i >= 0; i -= 1) {
+      if (this.activityPut[i]?.conversationId === id) this.activityPut.splice(i, 1);
+    }
+    for (let i = this.firstStored.length - 1; i >= 0; i -= 1) {
+      if (this.firstStored[i]?.message.conversationId === id) this.firstStored.splice(i, 1);
+    }
   }
 
-  /** Load messages into the cache; ids already cached are not read again. */
+  /** Load messages and their local records into the cache; ids already cached are not read again. */
   async load(ids: Iterable<string>): Promise<void> {
-    const missing = [...new Set(ids)].filter((id) => !this.cache.has(id));
-    if (missing.length === 0) return;
-    const rows = await this.storage.getMessages(missing);
+    const unique = [...new Set(ids)];
+    const missing = unique.filter((id) => !this.cache.has(id));
+    const missingLocals = unique.filter((id) => !this.localCache.has(id));
+    const [rows, locals] = await Promise.all([
+      missing.length === 0 ? Promise.resolve([]) : this.storage.getMessages(missing),
+      missingLocals.length === 0
+        ? Promise.resolve([])
+        : this.storage.getMessageLocals(missingLocals),
+    ]);
     missing.forEach((id, index) => {
       const row = rows[index];
       this.cache.set(
+        id,
+        row !== undefined && this.deleted.has(row.conversationId) ? undefined : row,
+      );
+    });
+    missingLocals.forEach((id, index) => {
+      const row = locals[index];
+      this.localCache.set(
         id,
         row !== undefined && this.deleted.has(row.conversationId) ? undefined : row,
       );
@@ -110,15 +152,27 @@ export class Transaction {
     return this.cache.get(id);
   }
 
+  /** A loaded message-local record (see {@link Transaction.load}). */
+  local(id: string): StoredMessageLocal | undefined {
+    return this.localCache.get(id);
+  }
+
   putMessage(message: StoredMessage): void {
     this.cache.set(message.id, message);
     this.dirtyMessages.set(message.id, message);
     this.messagesChanged.add(message.conversationId);
   }
 
+  putLocal(local: StoredMessageLocal): void {
+    this.localCache.set(local.id, local);
+    this.dirtyLocals.set(local.id, local);
+    this.messagesChanged.add(local.conversationId);
+  }
+
   putOutbox(entry: OutboxEntry): void {
     this.outboxDelete.delete(entry.clientMsgId);
     this.outboxPut.set(entry.clientMsgId, entry);
+    this.messagesChanged.add(entry.conversationId);
   }
 
   deleteOutbox(clientMsgId: string): void {
@@ -126,23 +180,73 @@ export class Transaction {
     this.outboxDelete.add(clientMsgId);
   }
 
+  putOperation(operation: StoredOperation): void {
+    this.operationDelete.delete(operation.opId);
+    this.operationPut.set(operation.opId, operation);
+    this.messagesChanged.add(operation.conversationId);
+  }
+
+  deleteOperation(operation: StoredOperation): void {
+    this.operationPut.delete(operation.opId);
+    this.operationDelete.add(operation.opId);
+    this.messagesChanged.add(operation.conversationId);
+  }
+
+  putActivity(item: StoredActivity): void {
+    this.activityPut.push(item);
+  }
+
+  deleteSpan(span: MessageSpan): void {
+    this.spanDelete.push(span);
+    this.messagesChanged.add(span.conversationId);
+    for (const [messageId, message] of this.dirtyMessages) {
+      if (
+        message.conversationId === span.conversationId &&
+        message.seq >= span.from &&
+        message.seq <= span.to
+      ) {
+        this.dirtyMessages.delete(messageId);
+        this.cache.set(messageId, undefined);
+      }
+    }
+    for (const [messageId, message] of this.cache) {
+      if (
+        message?.conversationId === span.conversationId &&
+        message.seq >= span.from &&
+        message.seq <= span.to
+      ) {
+        this.cache.set(messageId, undefined);
+      }
+    }
+  }
+
   get empty(): boolean {
     return (
       this.drafts.size === 0 &&
       this.deleted.size === 0 &&
       this.dirtyMessages.size === 0 &&
+      this.dirtyLocals.size === 0 &&
       this.outboxPut.size === 0 &&
-      this.outboxDelete.size === 0
+      this.outboxDelete.size === 0 &&
+      this.operationPut.size === 0 &&
+      this.operationDelete.size === 0 &&
+      this.activityPut.length === 0 &&
+      this.spanDelete.length === 0
     );
   }
 
   toBatch(): WriteBatch {
     const batch: WriteBatch = {};
     if (this.deleted.size > 0) batch.deleteConversations = [...this.deleted];
+    if (this.spanDelete.length > 0) batch.deleteMessageSpans = [...this.spanDelete];
     if (this.drafts.size > 0) batch.putConversations = [...this.drafts.values()];
     if (this.dirtyMessages.size > 0) batch.putMessages = [...this.dirtyMessages.values()];
+    if (this.dirtyLocals.size > 0) batch.putMessageLocals = [...this.dirtyLocals.values()];
     if (this.outboxDelete.size > 0) batch.deleteOutbox = [...this.outboxDelete];
     if (this.outboxPut.size > 0) batch.putOutbox = [...this.outboxPut.values()];
+    if (this.operationDelete.size > 0) batch.deleteOperations = [...this.operationDelete];
+    if (this.operationPut.size > 0) batch.putOperations = [...this.operationPut.values()];
+    if (this.activityPut.length > 0) batch.putActivity = [...this.activityPut];
     return batch;
   }
 }

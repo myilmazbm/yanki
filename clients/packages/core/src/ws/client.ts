@@ -432,7 +432,9 @@ class YankiWsClient implements WsClient {
       case 'reconnect':
         this.handleReconnectFrame(frame.body.value.delayMs, frame.body.value.reason);
         return;
-      // M2 chat events reach the sync engine through the 'frame' event above.
+      // Chat events and hints reach the sync engine through the 'frame' event above. A frame
+      // whose body this client does not know (an empty or unknown oneof) is ignored silently:
+      // no state change, no error event (docs/protocol.md "Duyuru ve sürüm uyumu (T8)").
       case 'messageAppended':
       case 'messageChanged':
       case 'readUpdated':
@@ -440,21 +442,10 @@ class YankiWsClient implements WsClient {
       case 'typingIndicator':
       case 'presenceUpdate':
       case 'replayComplete':
-        return;
-      // PLACEHOLDER (m3-contracts-protocol): the M3 events are ignored, like any frame a feature-level-2
-      // client does not know, only so the switch covers the regenerated union; m3-client-engine replaces these cases.
       case 'ownReactionsUpdated':
       case 'conversationUpdated':
       case 'teamUpdated':
-        return;
       case undefined:
-        this.emitError(
-          new YankiWsError({
-            reason: 'protocol',
-            code: ErrorCode.INVALID_FRAME,
-            message: 'server frame carried no known body',
-          }),
-        );
         return;
     }
   }

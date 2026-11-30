@@ -22,6 +22,7 @@ import type { WsClient, WsClientState } from '../ws/types.js';
 import type { MessageLimits } from '../outbox/validate.js';
 import { DEFAULT_MESSAGE_LIMITS, messageLimitsFrom } from '../outbox/validate.js';
 import { CLIENT_FEATURE_LEVEL, effectiveFeatureLevel } from '../sync/featureLevel.js';
+import { foldName } from '../text/foldName.js';
 
 /** A conversation as the UI shows it. */
 export interface ConversationView {
@@ -37,8 +38,9 @@ export interface ConversationView {
   /**
    * The client's unread count (docs/protocol.md "Okunmamış sayısı (istemci)"):
    * `max(0, (L − lastReadSeq) − |X|)` with `L = max(lastSeq, W)` and `X` the held messages above
-   * the cursor that are replies or the user's own. Until `m3-client-engine` derives it, it is
-   * M2's `lastSeq − lastReadSeq` (never negative), which is only an upper bound.
+   * the cursor that are replies or the user's own. `L` is `max(W, Bs)` with `Bs` the mention
+   * base's `seq`: the last `/sync` row's `lastSeq`, or a reset point at or below the cursor, which
+   * gives the same count.
    */
   unread: bigint;
   lastMessageAt?: number;
@@ -79,7 +81,7 @@ export interface ConversationView {
   /**
    * The detached ranges held for this conversation (`StoredConversation.detachedRanges`, P19 f),
    * sorted by `from`, as plain spans; empty when none. They are below the live window, which the
-   * history frontier and `lastSeq` bound. `m3-client-engine` fills it; empty until then.
+   * history frontier and `lastSeq` bound.
    */
   detachedRanges: readonly ValueSpan[];
 }
@@ -192,7 +194,7 @@ export interface ChatState {
   teams: readonly TeamView[];
   /**
    * Grows whenever the Activity log changes (P19 h); `ChatClient.activityViews` is pull-only:
-   * re-read it when this grows. `m3-client-engine` raises it from its write path; 0 until then.
+   * re-read it when this grows. The engine's write path raises it.
    */
   activityVersion: number;
 }
@@ -243,6 +245,8 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
   const typingTimers = new Map<string, Map<string, TimerHandle>>();
   const presence = new Map<string, boolean>();
   let outboxByConversation = new Map<string, OutboxEntry[]>();
+  /** `teamId → the caller's team role`, from the last `GET /api/v1/teams`. */
+  const teamRoles = new Map<string, Team['role']>();
   let state: ChatState = {
     connection: ws.state,
     userId: engine.currentUserId,
@@ -256,27 +260,69 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
   };
 
   function viewOf(c: StoredConversation): ConversationView {
+    // docs/protocol.md "Okunmamış sayısı (istemci)" and "Mention ve sayaçlar (T4)".
+    const bs = c.mentionBase?.seq ?? 0n;
+    const end = c.seqWatermark > bs ? c.seqWatermark : bs;
+    const upper = end > c.lastReadSeq ? end - c.lastReadSeq : 0n;
+    const excluded = BigInt(engine.unreadExclusions(c.id, c.lastReadSeq, end));
+    const marks = (c.mentionSeqs ?? []).filter((s) => s > bs).length;
+    const lastEveryone = c.lastEveryoneSeq ?? 0n;
+    const everyone = (c.everyoneSeq ?? 0n) > lastEveryone ? (c.everyoneSeq ?? 0n) : lastEveryone;
     const view: ConversationView = {
       id: c.id,
       synced: c.synced,
       lastSeq: c.lastSeq,
       lastReadSeq: c.lastReadSeq,
-      unread: c.lastSeq > c.lastReadSeq ? c.lastSeq - c.lastReadSeq : 0n,
+      unread: upper > excluded ? upper - excluded : 0n,
       membersStale: c.membersStale,
       messagesVersion: versions.get(c.id) ?? 0,
       outbox: outboxByConversation.get(c.id) ?? [],
-      // No message carries a mention below feature level 3; m3-client-engine derives both (T4).
-      mentionCount: 0,
-      everyoneMention: false,
-      // m3-client-engine maps the stored detached ranges (P19 f).
-      detachedRanges: [],
+      mentionCount: (c.mentionBase?.count ?? 0) + marks,
+      everyoneMention: everyone > c.lastReadSeq && !engine.isOwnSeq(c.id, everyone),
+      detachedRanges: (c.detachedRanges ?? []).map((r) => ({ from: r.from, to: r.to })),
     };
     if (c.type !== undefined) view.type = c.type;
     if (c.role !== undefined) view.role = c.role;
     if (c.title !== undefined) view.title = c.title;
     if (c.dmPeerId !== undefined) view.dmPeerId = c.dmPeerId;
     if (c.lastMessageAt !== undefined) view.lastMessageAt = c.lastMessageAt;
+    if (c.teamId !== undefined) view.teamId = c.teamId;
+    if (c.visibility !== undefined) view.visibility = c.visibility;
+    if (c.general !== undefined) view.general = c.general;
+    if (c.topic !== undefined) view.topic = c.topic;
+    if (c.archived !== undefined) view.archived = c.archived;
+    if (c.muted !== undefined) view.muted = c.muted;
+    if (c.notifyLevel !== undefined) view.notifyLevel = c.notifyLevel;
+    // P4: the team's owner is the owner of its channels; known once the teams are read.
+    const team = c.teamId === undefined ? undefined : teamRoles.get(c.teamId);
+    if (team !== undefined && c.role !== undefined)
+      view.effectiveRole = team === 'owner' ? 'owner' : c.role;
     return view;
+  }
+
+  /** The team tree: General first, then by folded title, ties by id. */
+  function teamViews(): TeamView[] {
+    const byTeam = new Map<string, ConversationView[]>();
+    for (const view of views.values()) {
+      if (view.teamId === undefined) continue;
+      const list = byTeam.get(view.teamId) ?? [];
+      list.push(view);
+      byTeam.set(view.teamId, list);
+    }
+    const key = (v: ConversationView): string =>
+      v.general === true ? '' : foldName(v.title ?? '');
+    return engine.teams.map((team) => ({
+      team,
+      channelIds: (byTeam.get(team.id) ?? [])
+        .sort((a, b) => {
+          if ((a.general === true) !== (b.general === true)) return a.general === true ? -1 : 1;
+          const ka = key(a);
+          const kb = key(b);
+          if (ka !== kb) return ka < kb ? -1 : 1;
+          return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+        })
+        .map((v) => v.id),
+    }));
   }
 
   function refresh(ids: Iterable<string>): void {
@@ -300,6 +346,7 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
       ...state,
       conversations: [...views.values()].sort(compareViews),
       userId: engine.currentUserId,
+      teams: teamViews(),
       ...partial,
     };
     for (const listener of [...listeners]) {
@@ -382,6 +429,15 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
       views.clear();
       versions.clear();
       publish({});
+    }),
+    engine.on('teams', (teams) => {
+      teamRoles.clear();
+      for (const team of teams) teamRoles.set(team.id, team.role);
+      refresh(views.keys());
+      publish({});
+    }),
+    engine.on('activity', () => {
+      publish({ activityVersion: state.activityVersion + 1 });
     }),
     outbox.on('changed', onOutbox),
     ws.on('frame', onFrame),
