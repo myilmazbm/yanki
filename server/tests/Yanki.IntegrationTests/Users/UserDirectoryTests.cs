@@ -85,6 +85,26 @@ public sealed class UserDirectoryTests(YankiDatabaseFixture fixture) : IClassFix
     }
 
     [RequiresSqlServerFact]
+    public async Task Bots_are_resolved_but_not_searched_and_a_change_of_the_flag_is_noticed()
+    {
+        string marker = "zb" + Guid.NewGuid().ToString("N")[..8];
+        UserDirectorySql.Row bot = new(Guid.NewGuid(), marker + " Bot", null, IsBot: true);
+        UserDirectorySql.Row person = new(Guid.NewGuid(), marker + " Kişi", null);
+        await UserDirectorySql.InsertAsync(fixture, [bot, person], Ct);
+        Directory.Invalidate();
+
+        Assert.Equal([person.Id], await SearchAsync(marker));
+        IReadOnlyList<DirectoryUserRecord> resolved = await Directory.ResolveAsync([bot.Id], Ct);
+        Assert.Equal([new DirectoryUserRecord(bot.Id, marker + " Bot", null, true)], resolved);
+
+        // Only the flag changes, written past the directory: the probe notices it once the interval has passed.
+        await UserDirectorySql.ExecuteAsync(
+            fixture, "UPDATE dbo.users SET is_bot = 0 WHERE id = @id;", Ct, new SqlParameter("@id", bot.Id));
+        fixture.Clock.Advance(SqlUserDirectory.ProbeInterval);
+        Assert.Equal([bot.Id, person.Id], await SearchAsync(marker));
+    }
+
+    [RequiresSqlServerFact]
     public async Task After_a_failed_refresh_searches_fail_at_once_until_the_retry_delay_has_passed()
     {
         // A database that does not exist: opening it fails with 4060, a transient error. No pool, no connect retry.

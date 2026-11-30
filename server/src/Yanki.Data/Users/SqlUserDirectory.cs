@@ -14,12 +14,12 @@ namespace Yanki.Data.Users;
 /// source alike.
 /// <list type="bullet">
 /// <item><b>Resolve</b> reads SQL on every call: one statement, a clustered-key seek per id (at most 200), active and
-/// inactive users alike (a deleted user is a tombstone row, so old senders keep their names).</item>
-/// <item><b>Search</b> answers from a node-local <see cref="UserDirectoryIndex"/> of the active users. Before it answers,
-/// the index is confirmed against SQL when its last confirmation is older than <see cref="ProbeInterval"/>: a probe
-/// (row count and an aggregate checksum of the four directory columns, one scan of <c>users</c>) and, when the probe
-/// differs or <see cref="FullReloadInterval"/> has passed, a reload of the active rows. So a search never answers from a
-/// view more than <see cref="ProbeInterval"/> older than SQL (plus the probe's own run), whatever wrote the rows
+/// inactive users and bots alike (a deleted user is a tombstone row, so old senders keep their names).</item>
+/// <item><b>Search</b> answers from a node-local <see cref="UserDirectoryIndex"/> of the active users that are not bots,
+/// by display name and UPN (a user without a UPN by display name only). Before it answers, the index is confirmed
+/// against SQL when its last confirmation is older than <see cref="ProbeInterval"/>: a probe (row count and an aggregate
+/// checksum of the four directory columns and the bot flag, one scan of <c>users</c>) and, when the probe differs or
+/// <see cref="FullReloadInterval"/> has passed, a reload of the searchable rows. So a search never answers from a view more than <see cref="ProbeInterval"/> older than SQL (plus the probe's own run), whatever wrote the rows
 /// (directory sync, sign-in, CLI, tests), and per keystroke no SQL runs at all.</item>
 /// </list>
 /// Singleton, thread-safe, callable without a DI scope. Transient failures throw <see cref="DataUnavailableException"/>
@@ -42,20 +42,18 @@ public sealed partial class SqlUserDirectory : IUserDirectory, IDisposable
     /// <summary>After a failed refresh, no new one starts sooner than this; searches meanwhile fail at once.</summary>
     public static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
 
-    // Columns that change what the search shows: state (active or not), the two searched texts, and the key.
+    // Columns that change what the search shows: state (active or not), the bot flag (bots are left out), the two
+    // searched texts, and the key.
     private const string ProbeSql = """
         SET NOCOUNT ON;
-        SELECT COUNT_BIG(*), CHECKSUM_AGG(BINARY_CHECKSUM(id, display_name, upn, state)) FROM dbo.users;
+        SELECT COUNT_BIG(*), CHECKSUM_AGG(BINARY_CHECKSUM(id, display_name, upn, state, is_bot)) FROM dbo.users;
         """;
 
-    // Open for the lead (m3-users review): bots (is_bot) are listed like people, and a user without a UPN (local account)
-    // is found by display name only, not by user_name; the search lag of up to ProbeInterval per node is not yet written
-    // in the plan or the protocol. Neither the plan nor the protocol settles these; this is the writer's reading.
     // The probe first: a change between the two statements makes the next probe differ, so nothing is missed.
     private const string LoadSql = """
         SET NOCOUNT ON;
-        SELECT COUNT_BIG(*), CHECKSUM_AGG(BINARY_CHECKSUM(id, display_name, upn, state)) FROM dbo.users;
-        SELECT id, display_name, upn FROM dbo.users WHERE state = 0;
+        SELECT COUNT_BIG(*), CHECKSUM_AGG(BINARY_CHECKSUM(id, display_name, upn, state, is_bot)) FROM dbo.users;
+        SELECT id, display_name, upn FROM dbo.users WHERE state = 0 AND is_bot = 0;
         """;
 
     // One seek on the clustered key per id; the caller de-duplicated and bounded the list.

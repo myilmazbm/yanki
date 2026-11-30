@@ -376,10 +376,15 @@ function canonicalCompare(a: string, b: string): number {
 }
 
 /**
- * The directory fold ("Kullanıcı dizini"): invariant lower case, then the Turkish letters to
+ * The directory fold ("Kullanıcı dizini"): NFC, invariant lower case, then the Turkish letters to
  * their ASCII base. Also used to sort the channel list.
  */
 export function foldText(text: string): string {
+  return lowerAndFold(text.normalize('NFC'));
+}
+
+/** The fold without NFC: the reference message index's tokens (its own, not the directory's). */
+function lowerAndFold(text: string): string {
   return text
     .toLowerCase()
     .replace(/i̇/g, 'i')
@@ -421,7 +426,7 @@ function searchTokens(text: string): SearchToken[] {
   const tokens: SearchToken[] = [];
   for (const match of text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)) {
     tokens.push({
-      text: foldText(match[0]),
+      text: lowerAndFold(match[0]),
       start: match.index,
       end: match.index + match[0].length,
     });
