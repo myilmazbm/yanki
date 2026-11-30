@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Yanki.Core.Chat;
 using Yanki.Core.Configuration;
 using Yanki.Core.Data;
+using Yanki.Core.Operations;
 
 namespace Yanki.Server.Endpoints.Chat;
 
@@ -22,8 +23,26 @@ public sealed class ChatEndpointServices(
     ConversationCommands commands,
     IOptions<ChatOptions> options,
     TimeProvider time,
-    ILogger<ChatEndpointServices> logger)
+    ILogger<ChatEndpointServices> logger,
+    ILossAuditRecorder lossAudit)
 {
+    /// <summary>M3 (P17 c): the loss audit's recorder; <see cref="ILossAuditRecorder.Enabled"/> is false unless the pilot turned it on.</summary>
+    public ILossAuditRecorder LossAudit { get; } = lossAudit ?? throw new ArgumentNullException(nameof(lossAudit));
+
+    /// <summary>
+    /// Records a successful <c>/sync</c> after the response was sent (<see cref="HttpResponse.OnCompleted(Func{Task})"/>),
+    /// off the reply path. The recorder only enqueues.
+    /// </summary>
+    internal static void RecordSyncAfterResponse(HttpContext context, ILossAuditRecorder recorder, LossAuditSighting sighting) =>
+        context.Response.OnCompleted(
+            static state =>
+            {
+                (ILossAuditRecorder target, LossAuditSighting seen) = ((ILossAuditRecorder, LossAuditSighting))state;
+                target.Synced(seen);
+                return Task.CompletedTask;
+            },
+            (recorder, sighting));
+
     /// <summary>The member-scoped reads.</summary>
     public IConversationReader Reader { get; } = reader ?? throw new ArgumentNullException(nameof(reader));
 

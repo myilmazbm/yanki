@@ -2,7 +2,7 @@ namespace Yanki.Core.Diagnostics;
 
 /// <summary>
 /// The frozen names of the M2 meters, instruments and tags (plan §4 m2-contracts-seams "ölçü aleti
-/// adları", §6). Each package creates its own instruments in its own folder from these names (several
+/// adları", §6), and M3's (docs/m3-plan.md §4 m3-contracts-seams). Each package creates its own instruments in its own folder from these names (several
 /// <c>Meter</c> objects with one name are one meter to a listener); the in-process listener that dumps
 /// them at the end of a run (m2-hub-delivery) and the load tools read the same names.
 /// </summary>
@@ -33,6 +33,12 @@ public static class YankiInstruments
 
         /// <summary>The session lookup of every Hello and HTTP request (m2-stab).</summary>
         public const string Identity = "Yanki.Identity";
+
+        /// <summary>M3: the search role (index, feed, rebuild) and the api node's search requests (m3-search-index, m3-search-node, m3-search-query).</summary>
+        public const string Search = "Yanki.Search";
+
+        /// <summary>M3: minute metrics, client error intake, retention and loss audit (m3-ops).</summary>
+        public const string Operations = "Yanki.Operations";
     }
 
     /// <summary>Instruments of <see cref="Meters.Identity"/>: the SQL session lookup on a cache miss (m2-stab).</summary>
@@ -165,6 +171,65 @@ public static class YankiInstruments
 
         /// <summary>Counter, <c>{request}</c>: HTTP requests refused by a chat bucket. Tag <see cref="Tags.Budget"/>.</summary>
         public const string RateLimited = "yanki.chat.rate_limited";
+
+        /// <summary>M3 (m3-teams): counter, <c>{team}</c>: teams created.</summary>
+        public const string TeamsCreated = "yanki.chat.teams_created";
+
+        /// <summary>M3 (m3-teams): counter, <c>{request}</c>: team and channel management writes answered. Tags <see cref="Tags.Type"/> (<see cref="TagValues.ManagementTypes"/>), <see cref="Tags.Code"/> (<c>ok</c> or the HTTP problem code).</summary>
+        public const string ManagementWrites = "yanki.chat.management_writes";
+
+        /// <summary>M3 (m3-users): histogram, <c>ms</c>: one directory request, SQL included. Tags <see cref="Tags.Type"/> (<c>resolve</c>, <c>search</c>), <see cref="Tags.Result"/>.</summary>
+        public const string DirectoryDuration = "yanki.chat.directory_duration";
+    }
+
+    /// <summary>M3: instruments of <see cref="Meters.Search"/>.</summary>
+    public static class Search
+    {
+        /// <summary>m3-search-query: histogram, <c>ms</c>: one <c>GET /api/v1/search</c> on the api node, authorization read and failover included. Tag <see cref="Tags.Result"/> (<see cref="TagValues.SearchResults"/>).</summary>
+        public const string RequestDuration = "yanki.search.request_duration";
+
+        /// <summary>m3-search-query: histogram, <c>{scope}</c>: scopes one search request carried.</summary>
+        public const string RequestScopes = "yanki.search.request_scopes";
+
+        /// <summary>m3-search-query: counter, <c>{attempt}</c>: attempts that went to another search node. Tag <see cref="Tags.Reason"/> (<c>unavailable</c>, <c>timeout</c>, <c>failed</c>).</summary>
+        public const string Failovers = "yanki.search.failovers";
+
+        /// <summary>m3-search-index: histogram, <c>ms</c>: one query inside the index. Tag <see cref="Tags.Result"/> (<c>ok</c>, <c>invalid_cursor</c>, <c>invalid_query</c>).</summary>
+        public const string QueryDuration = "yanki.search.query_duration";
+
+        /// <summary>m3-search-node: counter, <c>{document}</c>: documents applied by the feed. Tag <see cref="Tags.Kind"/> (<c>new</c>, <c>edit</c>, <c>delete</c>, <c>repair</c>).</summary>
+        public const string FeedDocuments = "yanki.search.feed_documents";
+
+        /// <summary>m3-search-node: histogram, <c>ms</c>: from a message's commit (SQL clock) to searchable, sampled per batch.</summary>
+        public const string FeedLag = "yanki.search.feed_lag";
+
+        /// <summary>m3-search-node: counter, <c>{message}</c>: messages the repair path found missed by the window (T9).</summary>
+        public const string FeedRepairs = "yanki.search.feed_repairs";
+
+        /// <summary>m3-search-node: counter, <c>{document}</c>: documents written by a rebuild.</summary>
+        public const string RebuildDocuments = "yanki.search.rebuild_documents";
+
+        /// <summary>m3-search-node: observable gauge, <c>{document}</c>: documents in the serving index.</summary>
+        public const string IndexDocuments = "yanki.search.index_documents";
+
+        /// <summary>m3-search-node: counter, <c>{row}</c>: <c>message_changes</c> rows swept by retention.</summary>
+        public const string ChangesSwept = "yanki.search.changes_swept";
+    }
+
+    /// <summary>M3: instruments of <see cref="Meters.Operations"/> (m3-ops).</summary>
+    public static class Operations
+    {
+        /// <summary>Counter, <c>{row}</c>: <c>metrics_1m</c> rows written. Tag <see cref="Tags.Result"/> (<c>ok</c>, <c>failed</c>).</summary>
+        public const string MetricRowsWritten = "yanki.ops.metric_rows_written";
+
+        /// <summary>Counter, <c>{report}</c>: client error reports. Tags <see cref="Tags.Kind"/> (<c>ClientErrorKinds</c>), <see cref="Tags.Result"/> (<see cref="TagValues.ClientErrorResults"/>).</summary>
+        public const string ClientErrors = "yanki.ops.client_errors";
+
+        /// <summary>Counter, <c>{row}</c>: rows deleted by the retention sweeper. Tag <see cref="Tags.Table"/>.</summary>
+        public const string RetentionDeleted = "yanki.ops.retention_deleted";
+
+        /// <summary>Counter, <c>{event}</c>: loss audit recordings. Tags <see cref="Tags.Type"/> (<c>synced</c>, <c>digest</c>, <c>completed</c>), <see cref="Tags.Result"/> (<c>written</c>, <c>coalesced</c>, <c>dropped</c>, <c>failed</c>).</summary>
+        public const string LossAuditRecords = "yanki.ops.loss_audit_records";
     }
 
     /// <summary>Instruments of <see cref="Meters.Data"/> owned by m2-data.</summary>
@@ -183,7 +248,12 @@ public static class YankiInstruments
     /// <summary>Tag keys and their closed value sets.</summary>
     public static class Tags
     {
-        /// <summary>Event kind: <c>message_appended</c>, <c>message_changed</c>, <c>membership_changed</c>, <c>read_updated</c>, <c>typing</c>, <c>presence</c>, <c>control</c>.</summary>
+        /// <summary>
+        /// Event kind: <c>message_appended</c>, <c>message_changed</c>, <c>membership_changed</c>, <c>read_updated</c>,
+        /// <c>typing</c>, <c>presence</c>, <c>control</c>; M3 hints <c>own_reactions_updated</c>, <c>conversation_updated</c>,
+        /// <c>team_updated</c>. Search feed: <c>new</c>, <c>edit</c>, <c>delete</c>, <c>repair</c>. Client error: the
+        /// <c>ClientErrorKinds</c> values.
+        /// </summary>
         public const string Kind = "kind";
 
         /// <summary>Delivery path: <c>live</c>, <c>gap_fill</c>, <c>catch_up</c>, <c>replay</c>, <c>rebroadcast</c> (the <c>DeliveryPath</c> values).</summary>
@@ -192,7 +262,10 @@ public static class YankiInstruments
         /// <summary>Overflow scope: <c>conversation</c>, <c>full</c>.</summary>
         public const string Scope = "scope";
 
-        /// <summary>ResyncRequired reason: <c>queue_overflow</c>, <c>replay_plan</c>, <c>replay_buffer</c>, <c>replay_budget</c>, <c>resume_limit</c>, <c>gap_fill_failed</c>; session cache miss: <c>absent</c>, <c>untrusted</c>.</summary>
+        /// <summary>
+        /// ResyncRequired reason: the closed set <see cref="ResyncReasons"/> (P14: one value per send path of the hub);
+        /// session cache miss: <c>absent</c>, <c>untrusted</c>; search failover: <c>unavailable</c>, <c>timeout</c>, <c>failed</c>.
+        /// </summary>
         public const string Reason = "reason";
 
         /// <summary>Result: <c>ok</c>, <c>failed</c>; session lookup <c>found</c>, <c>none</c>, <c>timeout</c>, <c>failed</c>.</summary>
@@ -208,19 +281,86 @@ public static class YankiInstruments
         /// </summary>
         public const string Trigger = "trigger";
 
-        /// <summary>Client frame type (the <c>oneof</c> field name, as in <c>yanki.realtime.frames</c>) or chat command (<c>send</c>, <c>delete</c>, <c>mark_read</c>).</summary>
+        /// <summary>
+        /// Client frame type (the <c>oneof</c> field name, as in <c>yanki.realtime.frames</c>; M3 adds <c>editMessage</c>,
+        /// <c>addReaction</c>, <c>removeReaction</c>) or chat command (<c>send</c>, <c>delete</c>, <c>mark_read</c>; M3
+        /// <c>edit</c>, <c>add_reaction</c>, <c>remove_reaction</c>, <c>admin_remove</c>); management write
+        /// (<see cref="TagValues.ManagementTypes"/>); directory request (<c>resolve</c>, <c>search</c>); loss audit
+        /// recording (<c>synced</c>, <c>digest</c>, <c>completed</c>).
+        /// </summary>
         public const string Type = "type";
 
         /// <summary>Reply code: <c>ok</c> or the <c>ErrorCode</c> name.</summary>
         public const string Code = "code";
 
-        /// <summary>Budget: <c>user_send</c>, <c>conversation_send</c>, <c>request_queue</c>, <c>mark_read</c>, <c>focus</c>, <c>presence</c>, <c>replay_hello</c>, <c>conversation_create</c>, <c>member_add</c>.</summary>
+        /// <summary>
+        /// Budget: <c>user_send</c>, <c>conversation_send</c>, <c>request_queue</c>, <c>mark_read</c>, <c>focus</c>,
+        /// <c>presence</c>, <c>replay_hello</c>, <c>conversation_create</c>, <c>member_add</c>; M3 <c>user_reaction</c>,
+        /// <c>management</c>, <c>reaction_detail</c>, <c>directory</c>, <c>search</c>, <c>loss_audit</c>,
+        /// <c>client_error</c> (the HTTP ones are the <c>ChatRateBucket</c> names in snake case).
+        /// </summary>
         public const string Budget = "budget";
 
         /// <summary>Conversation type: <c>dm</c>, <c>group</c>, <c>channel</c>.</summary>
         public const string ConversationType = "conversation_type";
 
-        /// <summary>Data operation: the method name without <c>Async</c>, in snake case (<c>append</c>, <c>read_replay</c>, …).</summary>
+        /// <summary>Data operation: the method name without <c>Async</c>, in snake case (<c>append</c>, <c>read_replay</c>, …; M3 <c>edit</c>, <c>react</c>, <c>read_thread</c>, …).</summary>
         public const string Operation = "operation";
+
+        /// <summary>M3: a table of the retention sweeper: <c>metrics_1m</c>, <c>client_errors</c>, <c>loss_audits</c>, <c>jobs</c>, <c>message_changes</c>.</summary>
+        public const string Table = "table";
+    }
+
+    /// <summary>
+    /// M3 (P14): the closed set of <c>ResyncRequired</c> reasons, one per send path of the hub; m3-hub only emits these
+    /// (the tag of <see cref="Delivery.ResyncRequired"/>, counted per resync, never per message).
+    /// </summary>
+    public static class ResyncReasons
+    {
+        /// <summary>The outbound queue overflowed (conversation-scoped or full).</summary>
+        public const string QueueOverflow = "queue_overflow";
+
+        /// <summary>The resume plan put the conversation over its limit (more conversations or rows than the plan reads).</summary>
+        public const string ReplayPlan = "replay_plan";
+
+        /// <summary>The replay gate's live buffer overflowed while the conversation replayed.</summary>
+        public const string ReplayBuffer = "replay_buffer";
+
+        /// <summary>The replay of the conversation was abandoned before it completed (its rows would cross a cap).</summary>
+        public const string ReplayAbandoned = "replay_abandoned";
+
+        /// <summary>The node's replay budget refused the Hello's replay.</summary>
+        public const string ReplayBudget = "replay_budget";
+
+        /// <summary>The inbound frame path answered with <c>ResyncRequired</c> (the Hello or request path of a connection).</summary>
+        public const string Inbound = "inbound";
+
+        /// <summary>The sequencer's gap fill from SQL failed.</summary>
+        public const string GapFillFailed = "gap_fill_failed";
+
+        /// <summary>The sequencer saw a gap above 1,000 seq (logged at Information, rate-limited).</summary>
+        public const string GapTooLarge = "gap_too_large";
+
+        /// <summary>Every reason, for tests and the dump.</summary>
+        public static IReadOnlyList<string> All { get; } =
+            [QueueOverflow, ReplayPlan, ReplayBuffer, ReplayAbandoned, ReplayBudget, Inbound, GapFillFailed, GapTooLarge];
+    }
+
+    /// <summary>M3: closed tag value sets that are not a single enum elsewhere.</summary>
+    public static class TagValues
+    {
+        /// <summary>Team and channel management writes (tag <see cref="Tags.Type"/> of <see cref="Chat.ManagementWrites"/>).</summary>
+        public static IReadOnlyList<string> ManagementTypes { get; } =
+        [
+            "team_update", "team_member_add", "team_member_remove", "team_role", "channel_update", "channel_join",
+            "channel_leave", "channel_member_add", "channel_member_remove", "channel_role", "settings",
+        ];
+
+        /// <summary>Results of <see cref="Search.RequestDuration"/>: the answer the api node gave.</summary>
+        public static IReadOnlyList<string> SearchResults { get; } =
+            ["ok", "bad_request", "not_found", "limit_exceeded", "rate_limited", "unavailable"];
+
+        /// <summary>Results of <see cref="Operations.ClientErrors"/>.</summary>
+        public static IReadOnlyList<string> ClientErrorResults { get; } = ["stored", "refused", "rate_limited", "dropped"];
     }
 }

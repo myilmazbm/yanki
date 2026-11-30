@@ -26,7 +26,7 @@ namespace Yanki.Identity.Authorization;
 /// </remarks>
 internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership memberships) : IAuthz
 {
-    /// <summary>Everything org_admin may do in M1.</summary>
+    /// <summary>Everything org_admin may do (M1, and M3's admin panel actions).</summary>
     internal static readonly FrozenSet<AuthzAction> OrgAdminActions = new[]
     {
         AuthzAction.IdentitySourcesRead,
@@ -34,6 +34,18 @@ internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership m
         AuthzAction.DirectorySyncTrigger,
         AuthzAction.SessionsRead,
         AuthzAction.SessionsRevoke,
+
+        // M3 (K10, K4 a): the admin panel and the restricted team creation; org_admin holds every organisation-wide
+        // action (m3-contracts-seams). The conversation and team rule tables (T5) are m3-chat's.
+        AuthzAction.TeamsCreateWhenRestricted,
+        AuthzAction.NodesRead,
+        AuthzAction.MetricsRead,
+        AuthzAction.ClientErrorsRead,
+        AuthzAction.SearchStatusRead,
+        AuthzAction.LossAuditRead,
+        AuthzAction.AuditLogRead,
+        AuthzAction.JobsRead,
+        AuthzAction.TeamsModerate,
     }.ToFrozenSet();
 
     public async ValueTask<bool> IsAllowedAsync(SessionPrincipal principal, AuthzAction action, CancellationToken cancellationToken)

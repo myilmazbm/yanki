@@ -266,6 +266,11 @@ message SearchRequest {
 message SearchScope {
   string conversation_id = 1;
   int64 visible_from_seq = 2;
+  // conversations.last_seq, read in the same statement as visible_from_seq (docs/m3-plan.md P18 f).
+  // The search node uses it to choose how it filters (last_seq - visible_from_seq + 1 bounds the
+  // scope's visible documents); it never widens the scope. The api node leaves out a scope with
+  // nothing visible (last_seq < visible_from_seq). 0 = unknown: the node must not rely on it.
+  int64 last_seq = 3;
 }
 
 message SearchResponse {

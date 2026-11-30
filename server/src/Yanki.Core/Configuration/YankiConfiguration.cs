@@ -25,6 +25,18 @@ public static class YankiConfiguration
     /// <summary>Section bound to <see cref="ClusterOptions"/> (M2).</summary>
     public const string ClusterSection = "Yanki:Cluster";
 
+    /// <summary>Section bound to <see cref="TeamsOptions"/> (M3).</summary>
+    public const string TeamsSection = "Yanki:Teams";
+
+    /// <summary>Section bound to <see cref="UserDirectoryOptions"/> (M3).</summary>
+    public const string UsersSection = "Yanki:Users";
+
+    /// <summary>Section bound to <see cref="SearchOptions"/> (M3).</summary>
+    public const string SearchSection = "Yanki:Search";
+
+    /// <summary>Section bound to <see cref="OperationsOptions"/> (M3).</summary>
+    public const string OperationsSection = "Yanki:Operations";
+
     /// <summary>
     /// Prefix of the environment variables that override <see cref="RootSection"/> settings.
     /// The prefix stands for the root section, so <c>YANKI_Server__Urls__0</c> maps to

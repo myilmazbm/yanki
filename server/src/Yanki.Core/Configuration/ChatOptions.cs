@@ -59,11 +59,23 @@ public sealed class ChatOptions
     public int LargeConversationDeliveriesPerSecond { get; set; } = 250_000;
 
     /// <summary>
-    /// New conversations (a new DM or a new group, answered <c>201</c>) a user may create per minute
-    /// (token bucket, burst equal to the rate). K9.
+    /// New conversations (a new DM or a new group, answered <c>201</c>; M3: also a new team or channel) a user may
+    /// create per minute (token bucket). K9. M3 (P15 c): a real number like every rate option; the burst is
+    /// <see cref="ConversationCreateBurst"/>, equal to the rate unless set (M2's rule).
+    /// </summary>
+    [Range(0.01, 10_000d)]
+    public double ConversationCreatesPerMinute { get; set; } = 10;
+
+    /// <summary>
+    /// M3: burst of the conversation creation bucket (fixture knob <c>userCreateBurst</c>). Unset (the default), the
+    /// burst equals <see cref="ConversationCreatesPerMinute"/>, M2's rule; see <see cref="EffectiveConversationCreateBurst"/>.
     /// </summary>
     [Range(1, 10_000)]
-    public int ConversationCreatesPerMinute { get; set; } = 10;
+    public int? ConversationCreateBurst { get; set; }
+
+    /// <summary>The creation bucket's burst: <see cref="ConversationCreateBurst"/>, or the rate rounded up (at least 1) when unset.</summary>
+    public double EffectiveConversationCreateBurst =>
+        ConversationCreateBurst ?? Math.Max(1d, Math.Ceiling(ConversationCreatesPerMinute));
 
     /// <summary>
     /// Member-add requests (<c>POST …/members</c>) a user may make per minute (token bucket, burst equal
@@ -95,6 +107,73 @@ public sealed class ChatOptions
 
     /// <summary>Largest <c>limit</c> of the history and change pages; larger values are <c>400 bad_request</c>.</summary>
     public const int MaxPageLimit = 100;
+
+    /// <summary>
+    /// M3 (T4): most user ids in <c>mentions.userIds</c> of a <c>SendMessage</c> or <c>EditMessage</c>, announced as
+    /// <c>Welcome.limits.maxMentionsPerMessage</c>; more is <c>LIMIT_EXCEEDED</c>. The stored list (<c>messages.mentions</c>,
+    /// <c>varbinary(321)</c>) holds at most 20, so 20 is also the upper bound.
+    /// </summary>
+    [Range(1, 20)]
+    public int MaxMentionsPerMessage { get; set; } = 20;
+
+    /// <summary>
+    /// M3 (T3, P7): most distinct emojis in a message's reaction summary, announced as
+    /// <c>maxReactionsPerMessage</c>; a new emoji above it is <c>LIMIT_EXCEEDED</c>. The stored summary holds at most 20.
+    /// </summary>
+    [Range(1, 20)]
+    public int MaxReactionsPerMessage { get; set; } = 20;
+
+    /// <summary>
+    /// M3 (K5): how long after <c>createdAt</c> the sender may edit, in seconds, announced as <c>editWindowSeconds</c>;
+    /// 0 = no window (the default). Past it an edit is <c>FORBIDDEN</c> ("The edit window has passed.").
+    /// </summary>
+    [Range(0, 31_536_000)]
+    public int EditWindowSeconds { get; set; }
+
+    /// <summary>
+    /// M3 (K6): up to this many members every member may mention everyone; above it only the roles of the rule table
+    /// (owner or admin; the team owner in a channel). Announced as <c>everyoneMaxMembers</c>.
+    /// </summary>
+    [Range(2, 1_000_000)]
+    public int EveryoneMaxMembers { get; set; } = 100;
+
+    /// <summary>
+    /// M3 (T3): reaction detail requests (<c>GET …/messages/{messageId}/reactions</c>) a user may make per minute
+    /// (a real number; token bucket with a burst of <see cref="ReactionDetailBurst"/>); <c>429</c> above it.
+    /// </summary>
+    [Range(0.1, 100_000d)]
+    public double ReactionDetailRequestsPerMinute { get; set; } = 60;
+
+    /// <summary>M3: burst of the reaction detail bucket.</summary>
+    [Range(1, 100_000)]
+    public int ReactionDetailBurst { get; set; } = 20;
+
+    /// <summary>
+    /// M3 (T12): loss audit digest requests (<c>GET …/audit</c>) a user may make per UTC day on a node (token bucket that
+    /// refills at this many per day, full at the start); <c>429</c> above it. Per node, in memory, per user, approximate by
+    /// design (docs/m3-plan.md P19 d): with N api nodes the effective limit is up to N times this, and a restart refills
+    /// the bucket. The request count in <c>loss_audits</c> is for the report; it does not enforce the limit.
+    /// </summary>
+    [Range(1, 1_000_000)]
+    public int LossAuditRequestsPerDay { get; set; } = 2_000;
+
+    /// <summary>M3 (T1): default <c>limit</c> of the thread page (<c>GET …/threads/{rootId}</c>); the range is 1 to <see cref="MaxPageLimit"/>.</summary>
+    public const int ThreadDefaultLimit = 50;
+
+    /// <summary>M3 (T3): default <c>limit</c> of the reaction detail.</summary>
+    public const int ReactionDetailDefaultLimit = 100;
+
+    /// <summary>M3 (T3): largest <c>limit</c> of the reaction detail.</summary>
+    public const int ReactionDetailMaxLimit = 200;
+
+    /// <summary>M3 (T12): most seqs in one loss audit range (<c>toSeq − fromSeq + 1</c>).</summary>
+    public const int MaxAuditRange = 1_000;
+
+    /// <summary>M3 (P7): most user ids in one reaction summary entry (not announced).</summary>
+    public const int MaxReactionUsersPerEmoji = 5;
+
+    /// <summary>M3 (P7): most user ids over a whole reaction summary (not announced).</summary>
+    public const int MaxReactionUsersPerSummary = 20;
 }
 
 /// <summary>

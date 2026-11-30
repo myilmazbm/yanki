@@ -50,6 +50,46 @@ public static class YankiOptionsRegistration
         return services;
     }
 
+    /// <summary>M3: binds <see cref="TeamsOptions"/> from <c>Yanki:Teams</c> with startup validation.</summary>
+    public static IServiceCollection AddYankiTeamsOptions(this IServiceCollection services, IConfiguration configuration) =>
+        AddAnnotated<TeamsOptions>(services, configuration, TeamsOptions.SectionName);
+
+    /// <summary>M3: binds <see cref="UserDirectoryOptions"/> from <c>Yanki:Users</c> with startup validation.</summary>
+    public static IServiceCollection AddYankiUserDirectoryOptions(this IServiceCollection services, IConfiguration configuration) =>
+        AddAnnotated<UserDirectoryOptions>(services, configuration, UserDirectoryOptions.SectionName);
+
+    /// <summary>M3: binds <see cref="SearchOptions"/> from <c>Yanki:Search</c> with startup validation (the index directory must be fully qualified).</summary>
+    public static IServiceCollection AddYankiSearchOptions(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<SearchOptions>, ValidateSearchOptions>());
+        return AddAnnotated<SearchOptions>(services, configuration, SearchOptions.SectionName);
+    }
+
+    /// <summary>M3: binds <see cref="OperationsOptions"/> from <c>Yanki:Operations</c> with startup validation.</summary>
+    public static IServiceCollection AddYankiOperationsOptions(this IServiceCollection services, IConfiguration configuration) =>
+        AddAnnotated<OperationsOptions>(services, configuration, OperationsOptions.SectionName);
+
+    private static IServiceCollection AddAnnotated<TOptions>(IServiceCollection services, IConfiguration configuration, string section)
+        where TOptions : class
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        if (services.Any(static d => d.ServiceType == typeof(OptionsMarker<TOptions>)))
+        {
+            return services;
+        }
+
+        services.AddSingleton<OptionsMarker<TOptions>>();
+        services.AddOptions<TOptions>()
+            .Bind(configuration.GetSection(section))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        return services;
+    }
+
+    private sealed class OptionsMarker<TOptions>;
+
     private sealed class ChatOptionsMarker;
 
     private sealed class ClusterOptionsMarker;

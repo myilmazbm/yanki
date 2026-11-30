@@ -35,6 +35,23 @@ public sealed class AdminAuthorizationTests(AdminHostFixture host) : IClassFixtu
         { "GET", $"/api/v1/admin/users/{AnyId}/sessions", null },
         { "DELETE", $"/api/v1/admin/users/{AnyId}/sessions", null },
         { "DELETE", $"/api/v1/admin/sessions/{AnyId}", null },
+
+        // M3 admin panel (m3-contracts-seams; bodies filled by m3-admin-api and m3-teams).
+        { "GET", "/api/v1/admin/nodes", null },
+        { "GET", "/api/v1/admin/search/status", null },
+        { "GET", "/api/v1/admin/metrics?name=a", null },
+        { "GET", "/api/v1/admin/metrics/names", null },
+        { "GET", "/api/v1/admin/client-errors", null },
+        { "GET", "/api/v1/admin/loss-audit?day=2026-11-30", null },
+        { "GET", "/api/v1/admin/audit-log", null },
+        { "GET", "/api/v1/admin/jobs", null },
+        { "GET", "/api/v1/admin/teams", null },
+        { "GET", $"/api/v1/admin/teams/{AnyId}/channels", null },
+        { "PUT", $"/api/v1/admin/channels/{AnyId}/archived", """{"archived":true}""" },
+        { "DELETE", $"/api/v1/admin/channels/{AnyId}/members/{AnyId}", null },
+        { "DELETE", $"/api/v1/admin/teams/{AnyId}/members/{AnyId}", null },
+        { "PUT", $"/api/v1/admin/teams/{AnyId}/owner", $$"""{"userId":"{{AnyId}}"}""" },
+        { "DELETE", $"/api/v1/admin/conversations/{AnyId}/messages/{AnyId}", null },
     };
 
     [RequiresSqlServerTheory]
@@ -137,7 +154,7 @@ public sealed class AdminAuthorizationTests(AdminHostFixture host) : IClassFixtu
             .Order(StringComparer.Ordinal)
             .ToList();
         var tested = Endpoints
-            .Select(row => $"{row[0]} {((string)row[1]).Replace(AnyId, "{}", StringComparison.Ordinal)}")
+            .Select(row => $"{row[0]} {((string)row[1]).Split('?')[0].Replace(AnyId, "{}", StringComparison.Ordinal)}")
             .Order(StringComparer.Ordinal)
             .ToList();
         Assert.Equal(tested, mapped);

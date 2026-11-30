@@ -285,6 +285,52 @@ döner, API ve `/ws` etkilenmez. `api` rolü olmayan düğüm uygulamayı hiç s
 Klasör web derlemesinin çıktısıdır, önceden sıkıştırılmış `.br`/`.gz` kopyaları dahil; kaynak haritası (`*.map`) içinde
 olsa da sunulmaz (`docs/operations.md` §4.4).
 
+### M3 seçenekleri (`m3-contracts-seams`)
+
+M3'ün dalga 1 paketlerinin okuduğu bütün anahtarlar burada bir kez yazılıdır (kod: `Yanki.Core/Configuration/M3Options.cs`,
+`ChatOptions`, `RealtimeOptions`). Ad, varsayılan ve aralık yalnız liderle değişir; başka bir anahtara ihtiyaç duyan paket
+lidere yazar. Hız seçenekleri gerçek sayıdır (M2'nin gönderim hızı gibi, P15 (c)); kova büyüklükleri tamsayıdır. Bir hız
+`Welcome.limits`'te duyuruluyorsa duyurulan değer yukarı yuvarlanmış tamsayıdır, en az 1 (`RateAnnouncement.ToWelcome`).
+Bütün kovalar düğüm başınadır. Aralık dışı değer açılışı durdurur (çıkış kodu 3, `yanki config validate` aynısını söyler).
+
+| Anahtar | Tür | Varsayılan | Aralık | Okuyan | Açıklama |
+|---|---|---|---|---|---|
+| `Yanki:Chat:MaxMentionsPerMessage` | int | `20` | 1–20 | m3-chat, m3-hub | `mentions.userIds` üst sınırı; `Welcome.limits.maxMentionsPerMessage` |
+| `Yanki:Chat:MaxReactionsPerMessage` | int | `20` | 1–20 | m3-chat, m3-message-data | Bir mesajın özetindeki ayrı emoji; `maxReactionsPerMessage` |
+| `Yanki:Chat:EditWindowSeconds` | int | `0` | 0–31.536.000 | m3-chat | Düzenleme süresi (K5); 0 = sınırsız; `editWindowSeconds` |
+| `Yanki:Chat:EveryoneMaxMembers` | int | `100` | 2–1.000.000 | m3-chat | Bu üye sayısına kadar herkes herkese seslenebilir (K6); `everyoneMaxMembers` |
+| `Yanki:Chat:ReactionDetailRequestsPerMinute`, `ReactionDetailBurst` | double, int | `60`, `20` | 0,1–100.000; 1–100.000 | m3-chat | Reaksiyon ayrıntısı kovası |
+| `Yanki:Chat:LossAuditRequestsPerDay` | int | `2000` | 1–1.000.000 | m3-chat | Kayıp denetimi özeti kovası (kullanıcı başına, günde; düğüm başına bellekte, yaklaşık: birden çok düğümde etkin sınır düğüm sayısıyla çarpılır, yeniden başlatma doldurur; `loss_audits.requests` rapor içindir, P19 (d)) |
+| `Yanki:Chat:ConversationCreatesPerMinute` | double (M2'de int) | `10` | 0,01–10.000 | m2/m3-chat, m3-teams | M2'nin oluşturma kovası; M3'te takım ve kanal oluşturma da buradan düşer |
+| `Yanki:Chat:ConversationCreateBurst` | int? | yok (= hız, M2 kuralı) | 1–10.000 | m2/m3-chat, m3-teams | Oluşturma kovasının anlık değeri; yazılmazsa hızın yukarı yuvarlanmışıdır (M2'deki gibi) |
+| `Yanki:Realtime:UserReactionPerSecond`, `UserReactionBurst` | double, int | `5`, `20` | 0,001–10.000; 1–100.000 | m3-hub | Kullanıcı başına reaksiyon bütçesi (gönderim bütçesinden ayrı); `reactionsPerSecond`, `reactionBurst` |
+| `Yanki:Realtime:TeamUpdatedWindowMs` | int | `2000` | 0–60.000 | m3-hub | `TeamUpdated`'in takım başına birleştirme penceresi (P5); 0 kapatır (akış koşucuları) |
+| `Yanki:Teams:CreateRestrictedToAdmins` | bool | `false` | – | m3-teams | Takımı yalnız kurum yöneticisi oluşturur (K4 (a)) |
+| `Yanki:Teams:MaxChannelsPerTeam` | int | `1000` | 1–100.000 | m3-teams | Takım başına kanal (arşivliler ve Genel dahil) |
+| `Yanki:Teams:ManagementWritesPerMinute`, `ManagementBurst` | double, int | `30`, `10` | 0,1–100.000; 1–100.000 | m3-teams | Yönetim kovası (P6): takım ve kanal yönetim yazmaları ve kişisel ayarlar |
+| `Yanki:Users:RequestsPerSecond`, `Burst` | double, int | `5`, `20` | 0,1–100.000; 1–100.000 | m3-users | Dizin kovası (`users/resolve` ve `users/search` ortak) |
+| `Yanki:Search:RequestsPerSecond`, `Burst` | double, int | `2`, `10` | 0,1–100.000; 1–100.000 | m3-search-query | Arama kovası (`api` düğümünde) |
+| `Yanki:Search:QueryTimeoutMs` | int | `2000` | 100–60.000 | m3-search-query | Bir aramaya verilen süre, yedeğe geçiş dahil; dolarsa 503 |
+| `Yanki:Search:IndexDirectory` | string | `%ProgramData%\Yanki\search` | tam yol | m3-search-node | Arama düğümünün indeks dizini; ortam değişkenleri genişletilir, göreli yol reddedilir; yeniden kurma yanına yazar ve yer değiştirir |
+| `Yanki:Search:FeedPollIntervalMs` | int | `250` | 10–60.000 | m3-search-node | Besleme boş döndüğünde yoklama aralığı |
+| `Yanki:Search:FeedBatchSize` | int | `1000` | 1–100.000 | m3-search-node | Bir besleme okumasının en çok satırı |
+| `Yanki:Search:FeedMarginMs` | int | `10000` | 100–600.000 | m3-search-node | Besleme penceresinin SQL saatindeki payı (yeni mesaj ve değişiklik kimliği boşluğu) |
+| `Yanki:Search:ChangeRetentionHours` | int | `168` | 1–87.600 | m3-search-node | `message_changes` saklama süresi (T9: en uzun yeniden kurma + izin verilen kesinti; `doctor` denetler) |
+| `Yanki:Operations:LossAuditEnabled` | bool | `false` | – | m3-ops (ve `/sync`) | Kayıp denetimi (T12, P17 (c)); kapalıyken hiçbir yola iş eklemez, pilotta açılır |
+| `Yanki:Operations:MetricsRetentionDays` | int | `30` | 1–3.650 | m3-ops | `metrics_1m` saklama (K11 (c)) |
+| `Yanki:Operations:ClientErrorRetentionDays` | int | `30` | 1–3.650 | m3-ops | `client_errors` saklama (K11 (c)) |
+| `Yanki:Operations:LossAuditRetentionDays` | int | `30` | 1–3.650 | m3-ops | `loss_audits` saklama |
+| `Yanki:Operations:CompletedJobRetentionDays` | int | `7` | 1–3.650 | m3-ops | Tamamlanan işler (T11) |
+| `Yanki:Operations:RetentionSweepIntervalMinutes` | int | `60` | 1–1.440 | m3-ops | Saklama süpürücüsünün aralığı |
+| `Yanki:Operations:MetricsFlushIntervalSeconds` | int | `60` | 10–600 | m3-ops | Dakikalık metriklerin yazılma aralığı (satırlar yine dakikalıktır) |
+| `Yanki:Operations:ClientErrorsPerMinute`, `ClientErrorBurst` | double, int | `10`, `20` | 0,1–100.000; 1–100.000 | m3-ops | İstemci hata raporu kovası |
+| `Yanki:Operations:MaxClientErrorBytes` | int | `16384` | 1.024–1.048.576 | m3-ops | Bir raporun en büyük gövdesi (aşarsa 413) |
+
+**Özellik düzeyi bir seçenek değildir** (P1). Düğümün duyurduğu düzey koddaki tek bir sabittir
+(`Yanki.Core.Hosting.NodeFeatureLevel.Current`); dalga 1 birleşince lider onu tek bir commit'te 3 yapar. Testler test
+host'unda kendi değerini kaydeder. Düzey yalnız duyuruyu kapılar (P19 (b)): düğüm uyguladığı her isteği kabul eder, üründe hiçbir
+istek düzey yüzünden reddedilmez.
+
 ---
 
 ## 5. `Yanki:Logging`

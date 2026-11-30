@@ -1,4 +1,5 @@
 import type { HttpFetch, HttpResponseLike } from '../auth/http.js';
+import { notImplementedAsync } from '../notImplemented.js';
 import type { ConversationRole, ConversationType } from '../storage/Storage.js';
 import { YankiApiError } from './errors.js';
 import type { ChatProblemCode } from './errors.js';
@@ -6,6 +7,7 @@ import type { components } from './gen/openapi.js';
 import { messageFromJson } from './message.js';
 import type {
   AddMembersResult,
+  AuditDigest,
   ChangesPage,
   ChatMessageRecord,
   ConversationMember,
@@ -14,14 +16,21 @@ import type {
   HistoryQuery,
   MembersResult,
   MessagePage,
+  PageQuery,
+  ReactionUsersPage,
   SyncConversation,
   SyncResult,
+  ThreadPage,
+  ThreadQuery,
 } from './types.js';
+
+/** The package that fills the M3 members of the HTTP modules (docs/m3-plan.md §4). */
+export const API_OWNER = 'm3-client-model';
 
 type Schemas = components['schemas'];
 
-/** Options for {@link createChatApi}. */
-export interface ChatApiOptions {
+/** Options of every HTTP module of the core (chat, teams, directory, search, ops, admin). */
+export interface ApiOptions {
   /** Origin of the node or the load balancer, e.g. `https://yanki.corp.example`. A path is ignored. */
   baseUrl: string;
   /** HTTP seam; pass the host's global `fetch`. */
@@ -34,6 +43,9 @@ export interface ChatApiOptions {
   /** `include` for a cookie session in a browser or webview. Default `omit`. */
   credentials?: 'include' | 'omit';
 }
+
+/** Options for {@link createChatApi}. */
+export type ChatApiOptions = ApiOptions;
 
 /**
  * The chat calls of the HTTP API (docs/protocol.md "HTTP API (M2)"). No retry and no state: the
@@ -52,6 +64,20 @@ export interface ChatApi {
     includeHistory?: boolean,
   ): Promise<AddMembersResult>;
   removeMember(conversationId: string, userId: string): Promise<{ membersRev: bigint }>;
+
+  // M3 (feature level 3, "Duyuru ve sürüm uyumu (T8)"): `ChatClient.api` gates these three with
+  // `gateFeatureLevel` (docs/m3-plan.md P19 g); this module itself does not check the level.
+  /** `GET …/threads/{rootId}` ("Thread (T1)"). */
+  thread(conversationId: string, rootId: string, query?: ThreadQuery): Promise<ThreadPage>;
+  /** `GET …/messages/{messageId}/reactions?emoji=` ("Reaksiyon (T3)", detail endpoint). */
+  reactionUsers(
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+    page?: PageQuery,
+  ): Promise<ReactionUsersPage>;
+  /** `GET …/audit?fromSeq&toSeq` ("Kayıp denetimi özeti (T12)"; `toSeq − fromSeq < 1000`). */
+  auditDigest(conversationId: string, fromSeq: bigint, toSeq: bigint): Promise<AuditDigest>;
 }
 
 const CONVERSATION_TYPES: ReadonlySet<string> = new Set(['dm', 'group', 'channel']);
@@ -364,6 +390,10 @@ export function createChatApi(options: ChatApiOptions): ChatApi {
         membersRev: requireInt64(body, 'membersRev'),
       }));
     },
+
+    thread: () => notImplementedAsync('ChatApi.thread', API_OWNER),
+    reactionUsers: () => notImplementedAsync('ChatApi.reactionUsers', API_OWNER),
+    auditDigest: () => notImplementedAsync('ChatApi.auditDigest', API_OWNER),
   };
 }
 

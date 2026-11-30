@@ -5,14 +5,16 @@ using Yanki.Core.Chat;
 using Yanki.Core.Configuration;
 using Yanki.Core.Conversations;
 using Yanki.Core.Data;
+using Yanki.Core.Operations;
 using Yanki.Identity;
 
 namespace Yanki.Server.Endpoints.Chat;
 
 /// <summary>
-/// The M2 chat HTTP API (docs/protocol.md "HTTP API (M2)"). Ownership: the routes, handler signatures,
-/// result unions and endpoint metadata below are frozen by m2-contracts-seams (they produce the committed
-/// OpenAPI document); the handler bodies are m2-chat's.
+/// The M2 chat HTTP API (docs/protocol.md "HTTP API (M2)") and M3's chat routes (thread page, reaction detail, loss
+/// audit digest). Ownership: the routes, handler signatures, result unions and endpoint metadata below are frozen by
+/// m2-contracts-seams and m3-contracts-seams (they produce the committed OpenAPI document); the handler bodies are
+/// m2-chat's and m3-chat's.
 /// </summary>
 /// <remarks>
 /// <para>Parameters that the protocol answers with its own bodies are bound as strings and parsed in the
@@ -101,8 +103,72 @@ public static class ChatEndpoints
             .WithSummary("Removes a member, or leaves when the target is the caller.")
             .Problems(StatusCodes.Status400BadRequest, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound);
 
+        // M3 (m3-contracts-seams): signatures frozen with the OpenAPI document; the bodies are m3-chat's and answer
+        // 501 not_implemented until then.
+        group.MapGet("/conversations/{id}/threads/{rootId}", GetThreadAsync)
+            .WithName("ChatGetThread")
+            .WithSummary("M3: a thread page: the root (when visible) and its visible replies with their authoritative range.")
+            .Problems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound);
+
+        group.MapGet("/conversations/{id}/messages/{messageId}/reactions", GetReactionUsersAsync)
+            .WithName("ChatGetReactionUsers")
+            .WithSummary("M3: every user who reacted to a message with one emoji, paged.")
+            .WithMetadata(new ChatRateLimitMetadata(ChatRateBucket.ReactionDetail))
+            .Problems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status429TooManyRequests);
+
+        group.MapGet("/conversations/{id}/audit", GetAuditDigestAsync)
+            .WithName("ChatGetAuditDigest")
+            .WithSummary("M3: the loss-audit digest of a seq range the caller can see.")
+            .WithMetadata(new ChatRateLimitMetadata(ChatRateBucket.LossAudit))
+            .Problems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status429TooManyRequests);
+
         return group;
     }
+
+    /// <summary>
+    /// M3 (T1): a thread page. Query: <c>beforeSeq</c> or <c>afterSeq</c> (at most one) and <c>limit</c> (1–100, default
+    /// 50). Order of answers: docs/protocol.md "Okuma: thread sayfası". m3-chat fills the body.
+    /// </summary>
+    internal static Task<Results<Ok<ThreadPageResponse>, ProblemHttpResult>> GetThreadAsync(
+        string id,
+        string rootId,
+        string? beforeSeq,
+        string? afterSeq,
+        string? limit,
+        HttpContext context,
+        [FromServices] ChatEndpointServices services,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<Results<Ok<ThreadPageResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+
+    /// <summary>
+    /// M3 (T3): the reaction detail. Query: <c>emoji</c> (percent-encoded, required), <c>limit</c> (1–200, default 100),
+    /// <c>cursor</c>. Order of answers: docs/protocol.md "Ayrıntı ucu". m3-chat fills the body.
+    /// </summary>
+    internal static Task<Results<Ok<ReactionUsersResponse>, ProblemHttpResult>> GetReactionUsersAsync(
+        string id,
+        string messageId,
+        string? emoji,
+        string? limit,
+        string? cursor,
+        HttpContext context,
+        [FromServices] ChatEndpointServices services,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<Results<Ok<ReactionUsersResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+
+    /// <summary>
+    /// M3 (T12): the loss-audit digest. Query: <c>fromSeq</c>, <c>toSeq</c> (<c>1 ≤ fromSeq ≤ toSeq</c>, at most 1,000
+    /// seqs). Order of answers: docs/protocol.md "Kayıp denetimi özeti". The digest comes from
+    /// <c>Yanki.Core.Operations.LossAuditDigest</c>; a 200 is reported to <c>ILossAuditRecorder.DigestRequested</c>
+    /// when the loss audit is on. m3-chat fills the body.
+    /// </summary>
+    internal static Task<Results<Ok<AuditDigestResponse>, ProblemHttpResult>> GetAuditDigestAsync(
+        string id,
+        string? fromSeq,
+        string? toSeq,
+        HttpContext context,
+        [FromServices] ChatEndpointServices services,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<Results<Ok<AuditDigestResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
 
     /// <summary>Every current membership of the caller with its counters (unpaged).</summary>
     internal static async Task<Results<Ok<SyncResponse>, ProblemHttpResult>> GetSyncAsync(
@@ -124,7 +190,16 @@ public static class ChatEndpoints
                 conversations.Add(ChatHttp.ToDto(row));
             }
 
-            return TypedResults.Ok(new SyncResponse(conversations, services.Time.GetUtcNow()));
+            DateTimeOffset now = services.Time.GetUtcNow();
+
+            // M3 (P17 c): the loss audit's coverage row, after the answer was sent and never on its path; while the
+            // feature is off (the default) nothing is registered.
+            if (services.LossAudit.Enabled)
+            {
+                ChatEndpointServices.RecordSyncAfterResponse(context, services.LossAudit, new LossAuditSighting(principal.SessionId, principal.UserId, now.UtcDateTime));
+            }
+
+            return TypedResults.Ok(new SyncResponse(conversations, now));
         }
         catch (DataUnavailableException ex)
         {

@@ -105,6 +105,11 @@ function killable(
       getMessages: (ids) => guard(() => storage.getMessages(ids)),
       listMessages: (id, query) => guard(() => storage.listMessages(id, query)),
       listOutbox: () => guard(() => storage.listOutbox()),
+      destroy: () => guard(() => storage.destroy()),
+      listThread: (id, rootId, query) => guard(() => storage.listThread(id, rootId, query)),
+      getMessageLocals: (ids) => guard(() => storage.getMessageLocals(ids)),
+      listOperations: () => guard(() => storage.listOperations()),
+      listActivity: (query) => guard(() => storage.listActivity(query)),
     },
     fetch: (url, init) =>
       dead ? never() : server.fetch(url, init).then((r) => (dead ? never() : r)),

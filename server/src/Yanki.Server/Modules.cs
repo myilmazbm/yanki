@@ -1,12 +1,25 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Yanki.Core.Chat;
 using Yanki.Core.Configuration;
+using Yanki.Core.Hosting;
 using Yanki.Core.Ids;
+using Yanki.Core.Operations;
+using Yanki.Core.Teams;
+using Yanki.Core.Users;
 using Yanki.Data;
 using Yanki.Identity;
 using Yanki.Realtime;
 using Yanki.Realtime.Cluster;
 using Yanki.Realtime.Sessions;
+using Yanki.Search;
+using Yanki.Search.Hosting;
+using Yanki.Server.Diagnostics.Metrics;
+using Yanki.Server.Endpoints.Admin;
 using Yanki.Server.Endpoints.Chat;
+using Yanki.Server.Endpoints.Ops;
+using Yanki.Server.Endpoints.Search;
+using Yanki.Server.Endpoints.Teams;
+using Yanki.Server.Endpoints.Users;
 using Yanki.Server.Hosting;
 
 namespace Yanki.Server;
@@ -14,9 +27,9 @@ namespace Yanki.Server;
 /// <summary>
 /// The single place where feature modules are wired into the host. Each module gets one
 /// registration line in <see cref="AddModules"/> and, when it has endpoints, one mapping line in
-/// <see cref="MapModules"/>. Wired: Yanki.Data, Yanki.Realtime, Yanki.Identity and (M2) the chat module
-/// (business rules in Yanki.Core/Chat, HTTP endpoints in Endpoints/Chat); the other module projects are
-/// referenced but have no code yet. Owned by m2-hosting since wave 0 of M2.
+/// <see cref="MapModules"/>. Wired: Yanki.Data, Yanki.Realtime, Yanki.Identity, (M2) the chat module (business rules in
+/// Yanki.Core/Chat, HTTP endpoints in Endpoints/Chat) and (M3, m3-contracts-seams) the wave-1 modules: teams, users,
+/// search (index, node, endpoint, mesh service), operations and the admin panel. Owned by the lead since wave 0 of M3.
 /// </summary>
 /// <remarks>
 /// Role gating (docs/configuration.md "Roller"): every module registers its services on every node (an
@@ -53,6 +66,24 @@ public static class Modules
         builder.Services.AddYankiChat(builder.Configuration);
         builder.Services.AddYankiChatEndpoints();
 
+        // M3 (m3-contracts-seams): one line per wave-1 module; each body is its package's. The data layer's M3 hooks
+        // are called from AddYankiData. After this package only the lead edits this file.
+        builder.Services.TryAddSingleton(new NodeFeatureLevel(NodeFeatureLevel.Current));
+        builder.Services.AddYankiTeams(builder.Configuration);
+        builder.Services.AddYankiTeamEndpoints();
+        builder.Services.AddYankiUsers(builder.Configuration);
+        builder.Services.AddYankiUserEndpoints();
+        builder.Services.AddYankiSearchIndex(builder.Configuration);
+        builder.Services.AddYankiSearchNode(builder.Configuration);
+        builder.Services.AddYankiSearchEndpoints();
+        builder.Services.AddYankiOperations(builder.Configuration);
+        builder.Services.AddYankiOpsEndpoints();
+        builder.Services.AddYankiAdminM3Endpoints();
+
+        // Defaults a module replaces by registering first: the loss audit is off until m3-ops registers its recorder
+        // (and then until Yanki:Operations:LossAuditEnabled is true).
+        builder.Services.TryAddSingleton<ILossAuditRecorder, DisabledLossAuditRecorder>();
+
         // Contract each module must honour:
         //   - readiness probes register health checks tagged "ready";
         //   - environment checks register IDoctorCheck singletons;
@@ -79,6 +110,13 @@ public static class Modules
             app.MapYankiRealtime();
             app.MapYankiIdentity();
             app.MapYankiChat();
+
+            // M3 (m3-contracts-seams): the client routes of the wave-1 modules and the admin panel's.
+            app.MapYankiTeams();
+            app.MapYankiUsers();
+            app.MapYankiSearch();
+            app.MapYankiOps();
+            app.MapYankiAdminM3();
         }
 
         if (plan.MeshListener)
@@ -86,6 +124,9 @@ public static class Modules
             // Served on the mesh port only: MeshListener.GatePorts refuses it on every other port, and
             // refuses everything else on the mesh port.
             app.MapYankiMesh().WithMetadata(MeshEndpointMetadata.Instance);
+
+            // M3: the search request/response service on the same listener and allow-list (m3-search-query).
+            app.MapYankiSearchService().WithMetadata(MeshEndpointMetadata.Instance);
         }
     }
 }

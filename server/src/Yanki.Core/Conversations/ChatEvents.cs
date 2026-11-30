@@ -41,8 +41,8 @@ public sealed record MessageAppendedEvent(ChatMessageRecord Message, long Member
 }
 
 /// <summary>
-/// An existing message changed (M2: it was deleted, K5). Becomes <c>MessageChanged</c> with the current
-/// state, delivered to every member that can see the message's seq.
+/// An existing message changed (M2: it was deleted, K5; M3: also edited, reacted to, deleted by a moderator). Becomes
+/// <c>MessageChanged</c> with the current state, delivered to every member that can see the message's seq.
 /// </summary>
 /// <param name="Message">Current state; <c>Message.Rev</c> is the new rev.</param>
 /// <param name="MembersRev"><c>members_rev</c> read in the same statement as the write (T4).</param>
@@ -73,7 +73,8 @@ public sealed record MembershipChangedEvent(
 /// member.
 /// </summary>
 /// <param name="ConversationId">The new conversation.</param>
-/// <param name="Type">DM or group (channels are created by seeding and tests only, T10).</param>
+/// <param name="Type">DM or group; M3: also a channel (created by <c>POST /api/v1/teams</c> for General, or
+/// <c>POST /api/v1/teams/{teamId}/channels</c>).</param>
 /// <param name="MembersRev">Always 1.</param>
 /// <param name="MemberUserIds">Every initial member, the creator included.</param>
 public sealed record ConversationCreatedEvent(
@@ -90,6 +91,70 @@ public sealed record ConversationCreatedEvent(
 /// <param name="UserId">The reader.</param>
 /// <param name="LastReadSeq">The new cursor.</param>
 public sealed record ReadAdvancedEvent(Guid ConversationId, Guid UserId, long LastReadSeq) : ChatEvent(ConversationId);
+
+/// <summary>
+/// M3 (T3): a user's own reactions on a message changed. Becomes the hint <c>OwnReactionsUpdated</c>, delivered to every
+/// connection of <paramref name="UserId"/> only (the requesting one included; no order against the <c>Ack</c>);
+/// mesh kind <c>EVENT_KIND_USER_HINT</c>, persistent. Published after the reaction write committed, only when it
+/// changed something (a new rev).
+/// </summary>
+/// <param name="ConversationId">The message's conversation.</param>
+/// <param name="UserId">The reacting user, the only recipient.</param>
+/// <param name="MessageId">The message.</param>
+/// <param name="Rev">The rev the write took; the set is valid at it.</param>
+/// <param name="Emojis">The user's complete set of emojis on the message as of <paramref name="Rev"/>.</param>
+public sealed record OwnReactionsUpdatedEvent(Guid ConversationId, Guid UserId, Guid MessageId, long Rev, IReadOnlyList<string> Emojis)
+    : ChatEvent(ConversationId);
+
+/// <summary>
+/// M3 (T6, P5): a conversation changed in a way the <c>/sync</c> row shows. Becomes the hint <c>ConversationUpdated</c>
+/// (persistent; overflow scoped to the conversation). Two forms, one per <see cref="ConversationUpdateScope"/>:
+/// the conversation itself changed (title, topic, archive: every member, mesh kind <c>EVENT_KIND_CONVERSATION_HINT</c>
+/// with <paramref name="MembersRev"/>), or one member's own settings changed (muted, notify level: that member's
+/// connections only, <c>EVENT_KIND_USER_HINT</c>). Published only when something changed.
+/// </summary>
+/// <param name="ConversationId">The conversation.</param>
+/// <param name="Scope">Who receives it.</param>
+/// <param name="MembersRev">For <see cref="ConversationUpdateScope.Members"/>: <c>members_rev</c> read with the write (T4); 0 otherwise.</param>
+/// <param name="UserId">For <see cref="ConversationUpdateScope.OneMember"/>: the member whose settings changed.</param>
+public sealed record ConversationUpdatedEvent(Guid ConversationId, ConversationUpdateScope Scope, long MembersRev, Guid? UserId)
+    : ChatEvent(ConversationId);
+
+/// <summary>Recipients of a <see cref="ConversationUpdatedEvent"/>.</summary>
+public enum ConversationUpdateScope
+{
+    /// <summary>Every member of the conversation (title, topic or archive changed).</summary>
+    Members = 0,
+
+    /// <summary>One member's connections (their own <c>muted</c> or <c>notifyLevel</c> changed).</summary>
+    OneMember = 1,
+}
+
+/// <summary>
+/// M3 (T6, P5): a hint that a client's view of a team changed. Becomes <c>TeamUpdated</c>, an ephemeral frame (dropped
+/// first under backpressure, no <c>ResyncRequired</c>). The delivery side coalesces per team on each node (at most one
+/// broadcast per <c>Yanki:Realtime:TeamUpdatedWindowMs</c>, recipients merged; the first change of a window goes at
+/// once). Two forms: the team itself changed (name, description: every member of the team, routed through the
+/// General channel's members, mesh kind <c>EVENT_KIND_CONVERSATION_HINT</c>), or the recipients' own membership or
+/// role changed (<c>EVENT_KIND_USER_HINT</c> to <paramref name="UserIds"/> only).
+/// </summary>
+/// <param name="ConversationId">The team's General channel: the routing conversation of <see cref="TeamUpdateScope.Team"/>, informational otherwise.</param>
+/// <param name="TeamId">The team.</param>
+/// <param name="Scope">Who receives it.</param>
+/// <param name="MembersRev">For <see cref="TeamUpdateScope.Team"/>: the General channel's <c>members_rev</c> read with the write; 0 otherwise.</param>
+/// <param name="UserIds">For <see cref="TeamUpdateScope.Users"/>: the users whose membership or role changed; empty otherwise.</param>
+public sealed record TeamUpdatedEvent(Guid ConversationId, Guid TeamId, TeamUpdateScope Scope, long MembersRev, IReadOnlyList<Guid> UserIds)
+    : ChatEvent(ConversationId);
+
+/// <summary>Recipients of a <see cref="TeamUpdatedEvent"/>.</summary>
+public enum TeamUpdateScope
+{
+    /// <summary>Every member of the team, through the General channel's members after the change.</summary>
+    Team = 0,
+
+    /// <summary>The listed users only (created the team, added, removed, left, role changed, inherited ownership).</summary>
+    Users = 1,
+}
 
 /// <summary>
 /// Where committed domain events go (plan T14). Implemented by m2-hub-delivery; called by m2-chat.

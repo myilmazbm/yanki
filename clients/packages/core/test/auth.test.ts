@@ -236,6 +236,28 @@ describe('auth client', () => {
     expect(await storage.kv.get(DEFAULT_SESSION_KEY)).toBeUndefined();
   });
 
+  it('tells a revoked session from one without a reason (P18 b) and keeps the last answer', async () => {
+    const storage = new MemoryStorage();
+    const { fetch } = fakeFetch(
+      { status: 200, body: signedIn },
+      { status: 200, body: current },
+      { status: 401, body: { reason: 'revoked' } },
+      { status: 401 },
+      { status: 401, body: { reason: 'something-else' } },
+    );
+    const auth = createAuthClient({ baseUrl: 'https://yanki.test', fetch, store: storage.kv });
+    expect(auth.lastSessionCheck()).toBeUndefined();
+    await auth.signInWithPassword('ada@corp.example', 'pw');
+
+    expect(await auth.checkSession()).toEqual({ status: 'active', session: current });
+    expect(await auth.checkSession()).toEqual({ status: 'none', reason: 'revoked' });
+    expect(await storage.kv.get(DEFAULT_SESSION_KEY)).toBeUndefined();
+    expect(auth.lastSessionCheck()).toEqual({ status: 'none', reason: 'revoked' });
+    expect(await auth.getSession()).toBeNull();
+    expect(auth.lastSessionCheck()).toEqual({ status: 'none' });
+    expect(await auth.checkSession()).toEqual({ status: 'none' });
+  });
+
   it('signs out on the server and forgets the session; 401 counts as already signed out', async () => {
     const storage = new MemoryStorage();
     const { fetch, calls } = fakeFetch(

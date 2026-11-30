@@ -1,6 +1,17 @@
-/** Why a message was refused locally, before anything was queued. */
+/**
+ * Why a message or an operation was refused locally, before anything was queued. M3 adds the
+ * mention, reply and emoji checks of "Gönderim (M3)", "Düzenleme" and "Reaksiyon" (step 1 and 2:
+ * the server would answer `INVALID_FRAME` or `LIMIT_EXCEEDED`).
+ */
 export type YankiSendErrorReason =
-  'empty-body' | 'body-too-long' | 'metadata-not-object' | 'metadata-too-large';
+  | 'empty-body'
+  | 'body-too-long'
+  | 'metadata-not-object'
+  | 'metadata-too-large'
+  | 'too-many-mentions'
+  | 'invalid-mention'
+  | 'invalid-parent'
+  | 'invalid-emoji';
 
 /**
  * A send the server would reject permanently (`INVALID_FRAME`, `LIMIT_EXCEEDED`), refused
@@ -32,6 +43,57 @@ export const DEFAULT_SEND_LIMITS: Readonly<SendLimits> = {
   maxBodyLength: 4_000,
   maxMetadataBytes: 4_096,
 };
+
+/**
+ * The M3 limits of `Welcome.limits` (docs/protocol.md "Sınırlar ve hız (M3)"); a node of feature
+ * level 3 fills all of them. `editWindowSeconds` 0 means no limit (not "not announced").
+ * `reactionsPerSecond` is the announced rate rounded up: an upper bound for the client's own pace;
+ * the server's `RATE_LIMITED` and `retryAfterMs` are what binds.
+ */
+export interface MessageLimits extends SendLimits {
+  maxMentionsPerMessage: number;
+  maxReactionsPerMessage: number;
+  editWindowSeconds: number;
+  everyoneMaxMembers: number;
+  reactionsPerSecond: number;
+  reactionBurst: number;
+}
+
+/** The protocol's defaults of {@link MessageLimits}. */
+export const DEFAULT_MESSAGE_LIMITS: Readonly<MessageLimits> = {
+  ...DEFAULT_SEND_LIMITS,
+  maxMentionsPerMessage: 20,
+  maxReactionsPerMessage: 20,
+  editWindowSeconds: 0,
+  everyoneMaxMembers: 100,
+  reactionsPerSecond: 5,
+  reactionBurst: 20,
+};
+
+/**
+ * The one mapping of `Welcome.limits` (`yanki.v1.ServerLimits`, whose field names these are) to
+ * {@link MessageLimits}: a value of 0 means "not announced" and takes the default, except
+ * `editWindowSeconds`, where 0 means no limit (proto). `undefined` (no `limits`) gives the
+ * defaults. The send check, the engine's checks and `ChatState.limits` all read its result.
+ */
+export function messageLimitsFrom(
+  announced: Readonly<Partial<MessageLimits>> | undefined,
+): Readonly<MessageLimits> {
+  const pick = (key: Exclude<keyof MessageLimits, 'editWindowSeconds'>): number => {
+    const value = announced?.[key];
+    return value !== undefined && value > 0 ? value : DEFAULT_MESSAGE_LIMITS[key];
+  };
+  return {
+    maxBodyLength: pick('maxBodyLength'),
+    maxMetadataBytes: pick('maxMetadataBytes'),
+    maxMentionsPerMessage: pick('maxMentionsPerMessage'),
+    maxReactionsPerMessage: pick('maxReactionsPerMessage'),
+    editWindowSeconds: announced?.editWindowSeconds ?? DEFAULT_MESSAGE_LIMITS.editWindowSeconds,
+    everyoneMaxMembers: pick('everyoneMaxMembers'),
+    reactionsPerSecond: pick('reactionsPerSecond'),
+    reactionBurst: pick('reactionBurst'),
+  };
+}
 
 /** UTF-8 length of a string without `TextEncoder` (not in the platform-free lib). */
 export function utf8Length(text: string): number {

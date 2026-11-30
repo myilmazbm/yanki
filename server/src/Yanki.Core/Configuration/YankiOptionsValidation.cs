@@ -236,3 +236,22 @@ public sealed class ValidateLoggingOptions : IValidateOptions<LoggingOptions>
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }
+
+/// <summary>M3: validates <c>Yanki:Search</c> beyond its annotations.</summary>
+public sealed class ValidateSearchOptions : IValidateOptions<SearchOptions>
+{
+    /// <inheritdoc />
+    public ValidateOptionsResult Validate(string? name, SearchOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var failures = new List<string>();
+        if (string.IsNullOrWhiteSpace(options.IndexDirectory))
+        {
+            failures.Add("Yanki:Search:IndexDirectory must not be empty.");
+        }
+
+        DataAnnotationsValidation.RequireFullyQualifiedPath(options.IndexDirectory, "Yanki:Search:IndexDirectory", failures);
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+}

@@ -122,7 +122,11 @@ internal static class ChatHttp
         return result;
     }
 
-    /// <summary>A message record as <c>yanki.v1.ChatMessage</c> JSON (deleted: no body, no metadata).</summary>
+    /// <summary>
+    /// A message record as <c>yanki.v1.ChatMessage</c> JSON (deleted: no body, metadata, mentions, reactions or edit
+    /// time). Every M3 field is absent at its default, so a record with M2 data maps to its M2 bytes and an M2 record
+    /// allocates nothing more here.
+    /// </summary>
     public static ChatMessageDto ToDto(ChatMessageRecord message) => new(
         message.Id,
         message.ConversationId,
@@ -133,9 +137,16 @@ internal static class ChatHttp
         message.Rev,
         message.IsDeleted ? null : message.Body,
         message.IsDeleted ? null : message.Metadata,
-        message.DeletedAt is { } deletedAt ? Utc(deletedAt) : null);
+        message.DeletedAt is { } deletedAt ? Utc(deletedAt) : null,
+        message.ParentId,
+        (ChatMessageKind)message.Kind,
+        message.IsDeleted || message.EditedAt is not { } editedAt ? null : Utc(editedAt),
+        message.IsDeleted || message.Mentions is not { IsEmpty: false } mentions ? null : ToDto(mentions),
+        message.IsDeleted || message.Reactions is not { Count: > 0 } reactions ? null : ToDtos(reactions),
+        message.Thread is { } thread ? ToDto(thread) : null,
+        message.DeletedByModerator);
 
-    /// <summary>A sync row as its wire object.</summary>
+    /// <summary>A sync row as its wire object (M3 fields absent at their "Yoksa" value).</summary>
     public static SyncConversationDto ToDto(SyncConversationRecord conversation) => new(
         conversation.Id,
         conversation.Type,
@@ -147,7 +158,33 @@ internal static class ChatHttp
         conversation.Role,
         conversation.Title,
         conversation.DmPeerId,
-        conversation.LastMessageAt is { } at ? Utc(at) : null);
+        conversation.LastMessageAt is { } at ? Utc(at) : null,
+        conversation.TeamId,
+        conversation.Visibility,
+        conversation.General,
+        conversation.Topic,
+        conversation.Archived,
+        conversation.MentionCount,
+        conversation.LastEveryoneSeq,
+        conversation.Muted,
+        conversation.NotifyLevel);
+
+    private static MentionsDto ToDto(MessageMentions mentions) =>
+        new(mentions.UserIds.Count == 0 ? null : mentions.UserIds, mentions.Everyone);
+
+    private static List<ReactionGroupDto> ToDtos(IReadOnlyList<ReactionGroupRecord> reactions)
+    {
+        var result = new List<ReactionGroupDto>(reactions.Count);
+        foreach (ReactionGroupRecord group in reactions)
+        {
+            result.Add(new ReactionGroupDto(group.Emoji, group.Count, group.UserIds.Count == 0 ? null : group.UserIds));
+        }
+
+        return result;
+    }
+
+    private static ThreadSummaryDto ToDto(ThreadSummaryRecord thread) =>
+        new(thread.ReplyCount, thread.LastReplySeq, thread.LastReplyAt is { } at ? Utc(at) : null);
 
     /// <summary>The records' times are UTC by contract; a provider that loses the kind does not shift them.</summary>
     private static DateTimeOffset Utc(DateTime value) => value.Kind switch

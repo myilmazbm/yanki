@@ -49,14 +49,18 @@ public interface IClusterBus
 /// </summary>
 /// <param name="Kind">Event kind (<c>yanki.cluster.v1.EventKind</c>).</param>
 /// <param name="EventId">The frame's <c>ServerFrame.id</c> (<c>Publish.event_id</c>), a UUIDv7 from <see cref="Yanki.Core.Ids.UuidV7"/>.</param>
-/// <param name="ConversationId">The conversation (every M2 kind has one; for <c>READ_UPDATED</c> it routes nothing).</param>
+/// <param name="ConversationId">The conversation (every kind has one; for <c>READ_UPDATED</c> and M3's <c>USER_HINT</c> it routes
+/// nothing).</param>
 /// <param name="Seq">MESSAGE_APPENDED: the message seq (the receiving sequencer orders on it); MESSAGE_CHANGED: the changed
 /// message's seq (the receiving node applies each recipient's visibility frontier, K7, to it); else 0.</param>
 /// <param name="Rev">MESSAGE_CHANGED: the new rev; else 0.</param>
 /// <param name="MembersRev">The <c>members_rev</c> of the event's write (T4); 0 for TYPING and READ_UPDATED.</param>
-/// <param name="UserIds">READ_UPDATED: the only recipient; MEMBERSHIP_CHANGED: removed users (extra recipients); else empty.</param>
+/// <param name="UserIds">READ_UPDATED and M3's USER_HINT: the only recipients; MEMBERSHIP_CHANGED and M3's CONVERSATION_HINT:
+/// extra recipients besides the members (removed users); else empty.</param>
 /// <param name="SenderUserId">TYPING: the typing user; else null.</param>
-/// <param name="Frame">The encoded <c>ServerFrame</c>; ephemeral exactly for TYPING.</param>
+/// <param name="Frame">The encoded <c>ServerFrame</c>; ephemeral exactly for TYPING and (M3) <c>TeamUpdated</c>, whatever
+/// its kind (docs/protocol.md "Mesh (M3)"). M3's hint kinds carry seq and rev 0 and never reach the sequencer or the
+/// replay gate (m3-hub).</param>
 public sealed record ClusterEvent(
     EventKind Kind,
     Guid EventId,

@@ -52,8 +52,8 @@ public static class ChatEndpointsRegistration
     }
 
     /// <summary>
-    /// The chat problem body (docs/protocol.md "Hata eşlemesi") on the chat routes only (<c>/api/v1/sync</c>,
-    /// <c>/api/v1/conversations/**</c>; the M1 auth and admin bodies stay as they are): exactly
+    /// The chat problem body (docs/protocol.md "Hata eşlemesi") on the chat routes only (<see cref="ChatProblemPrefixes"/>;
+    /// the M1 auth and admin bodies stay as they are): exactly
     /// <c>{"title", "status", "code"}</c> plus <c>retryAfterMs</c> where the handler set it, byte-identical per
     /// code. Removes the framework's request-specific and default fields (<c>traceId</c>, <c>type</c>,
     /// <c>detail</c>, <c>instance</c>) and adds the <c>code</c> of the status when the writer set none.
@@ -76,9 +76,34 @@ public static class ChatEndpointsRegistration
         }
     }
 
-    private static bool IsChatRequest(PathString path) =>
-        path.StartsWithSegments(ChatEndpoints.RoutePrefix + "/sync", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWithSegments(ChatEndpoints.RoutePrefix + "/conversations", StringComparison.OrdinalIgnoreCase);
+    private static bool IsChatRequest(PathString path)
+    {
+        foreach (string prefix in ChatProblemPrefixes)
+        {
+            if (path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The routes whose problems have the chat body: M2's <c>/sync</c> and <c>/conversations/**</c>, and M3's client
+    /// routes (docs/protocol.md "HTTP API (M3)": the M2 rules hold, error bodies included). The admin routes keep the
+    /// admin API's problem body (docs/admin-api.md).
+    /// </summary>
+    internal static readonly string[] ChatProblemPrefixes =
+    [
+        ChatEndpoints.RoutePrefix + "/sync",
+        ChatEndpoints.RoutePrefix + "/conversations",
+        ChatEndpoints.RoutePrefix + "/teams",
+        ChatEndpoints.RoutePrefix + "/channels",
+        ChatEndpoints.RoutePrefix + "/users",
+        ChatEndpoints.RoutePrefix + "/search",
+        ChatEndpoints.RoutePrefix + "/client-errors",
+    ];
 
     private static string? CodeFor(int? status) => status switch
     {

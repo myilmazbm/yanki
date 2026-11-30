@@ -8,8 +8,15 @@ namespace Yanki.Core.Chat;
 /// full buckets are dropped by a periodic sweep and the set only holds keys that spent something recently.
 /// Thread-safe.
 /// </summary>
+/// <remarks>
+/// Public since M3 (m3-contracts-seams): the one token bucket of the server. The per-user buckets that live outside
+/// <c>Yanki.Core</c> (the search bucket of m3-search-query, the client error bucket of m3-ops, in <c>Yanki.Server</c>)
+/// use this type, so every bucket refills the same way as M2's budgets, and answer an empty bucket with
+/// <c>Yanki.Server.Endpoints.Chat.ChatProblems.RateLimited(context, retryAfter)</c> (the one 429 body and
+/// <c>Retry-After</c> header of the HTTP API).
+/// </remarks>
 /// <typeparam name="TKey">User or conversation id.</typeparam>
-internal sealed class TokenBucketSet<TKey>
+public sealed class TokenBucketSet<TKey>
     where TKey : notnull
 {
     /// <summary>A sweep runs once per this many takes.</summary>
@@ -19,6 +26,8 @@ internal sealed class TokenBucketSet<TKey>
     private readonly TimeProvider _time;
     private long _takes;
 
+    /// <summary>Creates an empty set on <paramref name="time"/> (every bucket starts full).</summary>
+    /// <param name="time">The clock; <see cref="TimeProvider.System"/> in production.</param>
     public TokenBucketSet(TimeProvider time)
     {
         ArgumentNullException.ThrowIfNull(time);

@@ -33,6 +33,33 @@ public interface IChatCommands
 
     /// <summary>"Okundu" after the per-user budget: membership, then the monotonic, clamped cursor move.</summary>
     ValueTask<MarkReadOutcome> MarkReadAsync(MarkReadCommand command, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// M3 (T2, docs/protocol.md "Düzenleme"): steps 4 to 12 after the caller's frame, size and per-user send budget
+    /// checks: membership, per-conversation budget, message, sender, no change, archive, edit window, mention of
+    /// everyone, fit, write; publishes <see cref="MessageChangedEvent"/> when a new rev was taken. Implemented by
+    /// m3-chat; the default refuses loudly until then.
+    /// </summary>
+    ValueTask<EditOutcome> EditAsync(EditCommand command, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("EditMessage is not implemented yet (m3-chat).");
+
+    /// <summary>
+    /// M3 (T3, docs/protocol.md "Reaksiyon"): steps 3 to 9 of <c>AddReaction</c> / <c>RemoveReaction</c> after the
+    /// caller's frame check (emoji in the standard set) and per-user reaction budget: membership, per-conversation
+    /// budget, message, no change, archive, limit (add only), fit, write; publishes <see cref="MessageChangedEvent"/>
+    /// and <see cref="OwnReactionsUpdatedEvent"/> when a new rev was taken. Implemented by m3-chat.
+    /// </summary>
+    ValueTask<ReactionOutcome> ReactAsync(ReactionCommand command, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("AddReaction and RemoveReaction are not implemented yet (m3-chat).");
+
+    /// <summary>
+    /// M3 (K10): the org admin removes a message from the admin panel. The same result on the wire as a moderator
+    /// delete (<c>deletedByModerator</c>, a new rev, <see cref="MessageChangedEvent"/>), with the
+    /// <c>message.moderator_delete</c> audit row in the same transaction; the admin needs no membership and reads no
+    /// content. The caller (the admin endpoint) has checked <c>AuthzAction.TeamsModerate</c>. Implemented by m3-chat.
+    /// </summary>
+    ValueTask<DeleteOutcome> RemoveAsOrgAdminAsync(Guid adminId, Guid conversationId, Guid messageId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The admin message removal is not implemented yet (m3-chat).");
 }
 
 /// <summary>A validated <c>SendMessage</c>.</summary>
@@ -41,7 +68,20 @@ public interface IChatCommands
 /// <param name="ClientMsgId">The sender's idempotency key.</param>
 /// <param name="Body">Non-empty text within <c>MaxBodyLength</c>.</param>
 /// <param name="Metadata">A JSON object text within <c>MaxMetadataBytes</c>, or null.</param>
-public sealed record SendCommand(Guid SenderId, Guid ConversationId, Guid ClientMsgId, string Body, string? Metadata)
+/// <param name="ParentId">M3 (T1): the thread root when the message is a reply (a valid, non-zero id); null for a root.</param>
+/// <param name="Mentions">M3 (T4): the typed list, distinct ids within <c>MaxMentionsPerMessage</c>; null when it mentions nobody.</param>
+/// <remarks>
+/// A send with neither <paramref name="ParentId"/> nor <paramref name="Mentions"/> is an M2 send and runs no extra
+/// statement (docs/protocol.md "Gönderim (M3)").
+/// </remarks>
+public sealed record SendCommand(
+    Guid SenderId,
+    Guid ConversationId,
+    Guid ClientMsgId,
+    string Body,
+    string? Metadata,
+    Guid? ParentId = null,
+    MessageMentions? Mentions = null)
 {
     /// <summary>Never the body or the metadata.</summary>
     public override string ToString() => $"SendCommand {{ ConversationId = {ConversationId}, ClientMsgId = {ClientMsgId} }}";
@@ -70,6 +110,35 @@ public enum ChatCommandStatus
 
     /// <summary><c>Error{RATE_LIMITED, retryAfterMs}</c>: the per-conversation budget.</summary>
     RateLimited = 4,
+
+    /// <summary>
+    /// M3: <c>Error{LIMIT_EXCEEDED}</c>: a limit only the stored state can show (the edited or reacted state does not fit
+    /// <c>MaxFrameBytes</c>, or a new emoji above <c>MaxReactionsPerMessage</c>). No rev was spent.
+    /// </summary>
+    LimitExceeded = 5,
+}
+
+/// <summary>
+/// M3: why a <see cref="ChatCommandStatus.Forbidden"/> was answered, when the protocol gives the <c>Error</c> a fixed
+/// <c>message</c> (docs/protocol.md "Gönderim (M3)", "Düzenleme", "Mention ve sayaçlar"). The hub writes the text;
+/// <see cref="None"/> means the plain <c>FORBIDDEN</c>.
+/// </summary>
+public enum ChatRefusal
+{
+    /// <summary>No fixed text (another user's message, no moderator right).</summary>
+    None = 0,
+
+    /// <summary>"Deleting messages is not enabled." (K5, <c>AllowDeleteOwnMessage</c> false).</summary>
+    DeletionDisabled = 1,
+
+    /// <summary>"The conversation is archived."</summary>
+    Archived = 2,
+
+    /// <summary>"The edit window has passed."</summary>
+    EditWindowPassed = 3,
+
+    /// <summary>"Mentioning everyone is not allowed here."</summary>
+    EveryoneNotAllowed = 4,
 }
 
 /// <summary>Result of <see cref="IChatCommands.SendAsync"/>.</summary>
@@ -79,29 +148,86 @@ public enum ChatCommandStatus
 /// <param name="CreatedAt">On Ok: the stored creation time.</param>
 /// <param name="Duplicate">On Ok: the send was a retry of a stored message (re-broadcast when the sender is still a member).</param>
 /// <param name="RetryAfter">On <see cref="ChatCommandStatus.RateLimited"/>: when a retry can succeed.</param>
+/// <param name="Refusal">M3: on <see cref="ChatCommandStatus.Forbidden"/>, archived or mention of everyone refused.</param>
 public sealed record SendOutcome(
     ChatCommandStatus Status,
     Guid MessageId = default,
     long Seq = 0,
     DateTime CreatedAt = default,
     bool Duplicate = false,
-    TimeSpan RetryAfter = default);
+    TimeSpan RetryAfter = default,
+    ChatRefusal Refusal = ChatRefusal.None);
 
-/// <summary>Result of <see cref="IChatCommands.DeleteAsync"/>.</summary>
+/// <summary>Result of <see cref="IChatCommands.DeleteAsync"/> (M3: also the moderator delete).</summary>
 /// <param name="Status">The reply kind.</param>
 /// <param name="MessageId">On Ok: the deleted message.</param>
 /// <param name="Rev">On Ok: the deletion's rev (the existing one when it was already deleted).</param>
 /// <param name="DeletionDisabled">On Forbidden: K5 answered no (message "Deleting messages is not enabled.").</param>
 /// <param name="RetryAfter">On RateLimited.</param>
+/// <param name="Refusal">M3: on Forbidden, <see cref="ChatRefusal.Archived"/> (and <see cref="ChatRefusal.DeletionDisabled"/> with <paramref name="DeletionDisabled"/>).</param>
+/// <param name="DeletedByModerator">M3: on Ok, the caller is not the sender (K5): the state built from the ack carries <c>deletedByModerator</c>.</param>
 public sealed record DeleteOutcome(
     ChatCommandStatus Status,
     Guid MessageId = default,
     long Rev = 0,
     bool DeletionDisabled = false,
-    TimeSpan RetryAfter = default);
+    TimeSpan RetryAfter = default,
+    ChatRefusal Refusal = ChatRefusal.None,
+    bool DeletedByModerator = false);
 
 /// <summary>Result of <see cref="IChatCommands.MarkReadAsync"/>.</summary>
 /// <param name="Status"><see cref="ChatCommandStatus.Ok"/> or <see cref="ChatCommandStatus.NotFound"/>.</param>
 /// <param name="LastReadSeq">On Ok: the cursor after the request.</param>
 /// <param name="Advanced">On Ok: the cursor moved (then a <see cref="ReadAdvancedEvent"/> was published).</param>
 public sealed record MarkReadOutcome(ChatCommandStatus Status, long LastReadSeq = 0, bool Advanced = false);
+
+/// <summary>M3 (T2): a validated <c>EditMessage</c> (ids valid, body non-empty within <c>MaxBodyLength</c>, mentions distinct within <c>MaxMentionsPerMessage</c>).</summary>
+/// <param name="EditorId">The connection's user.</param>
+/// <param name="ConversationId">The conversation.</param>
+/// <param name="MessageId">The message.</param>
+/// <param name="Body">The complete new body.</param>
+/// <param name="Mentions">The complete new list; null = no mentions (the list is emptied).</param>
+/// <param name="MaxFrameBytes">
+/// The hub's <c>Yanki:Realtime:MaxFrameBytes</c> (m3-hub sets it from <c>RealtimeOptions</c>, which Core cannot read); the
+/// use case turns it into the batch's bound with <see cref="MessageStateSize.MaxTextUnits"/> (step 11).
+/// </param>
+public sealed record EditCommand(Guid EditorId, Guid ConversationId, Guid MessageId, string Body, MessageMentions? Mentions, int MaxFrameBytes)
+{
+    /// <summary>Never the body.</summary>
+    public override string ToString() => $"EditCommand {{ ConversationId = {ConversationId}, MessageId = {MessageId} }}";
+}
+
+/// <summary>M3 (T3): a validated <c>AddReaction</c> or <c>RemoveReaction</c> (the emoji is in the standard set, K8).</summary>
+/// <param name="UserId">The connection's user.</param>
+/// <param name="ConversationId">The conversation.</param>
+/// <param name="MessageId">The message.</param>
+/// <param name="Emoji">The emoji, compared byte for byte.</param>
+/// <param name="Add">True for <c>AddReaction</c>, false for <c>RemoveReaction</c>.</param>
+/// <param name="MaxFrameBytes">As <see cref="EditCommand.MaxFrameBytes"/> (step 8).</param>
+public sealed record ReactionCommand(Guid UserId, Guid ConversationId, Guid MessageId, string Emoji, bool Add, int MaxFrameBytes);
+
+/// <summary>M3: result of <see cref="IChatCommands.EditAsync"/>.</summary>
+/// <param name="Status">The reply kind.</param>
+/// <param name="MessageId">On Ok: the message.</param>
+/// <param name="Rev">On Ok: the edit's rev, or the current rev when nothing changed (0 for a never-changed message).</param>
+/// <param name="Refusal">On Forbidden: the fixed text, if any.</param>
+/// <param name="RetryAfter">On RateLimited.</param>
+public sealed record EditOutcome(
+    ChatCommandStatus Status,
+    Guid MessageId = default,
+    long Rev = 0,
+    ChatRefusal Refusal = ChatRefusal.None,
+    TimeSpan RetryAfter = default);
+
+/// <summary>M3: result of <see cref="IChatCommands.ReactAsync"/>.</summary>
+/// <param name="Status">The reply kind.</param>
+/// <param name="MessageId">On Ok: the message.</param>
+/// <param name="Rev">On Ok: the write's rev, or the current rev when nothing changed.</param>
+/// <param name="Refusal">On Forbidden: <see cref="ChatRefusal.Archived"/>.</param>
+/// <param name="RetryAfter">On RateLimited.</param>
+public sealed record ReactionOutcome(
+    ChatCommandStatus Status,
+    Guid MessageId = default,
+    long Rev = 0,
+    ChatRefusal Refusal = ChatRefusal.None,
+    TimeSpan RetryAfter = default);

@@ -46,6 +46,9 @@ internal sealed class SessionAuthenticationHandler(
 
     private bool _unavailable;
 
+    /// <summary>The credential the lookup rejected (set only then), for the session question's reason (P18 b).</summary>
+    private string? _rejectedToken;
+
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         if (!TryGetCredential(out SessionCredential credential, out string? failure))
@@ -71,6 +74,7 @@ internal sealed class SessionAuthenticationHandler(
 
         if (principal is null)
         {
+            _rejectedToken = credential.Token;
             return AuthenticateResult.Fail("The session was rejected.");
         }
 
@@ -84,18 +88,51 @@ internal sealed class SessionAuthenticationHandler(
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name));
     }
 
-    protected override Task HandleChallengeAsync(AuthenticationProperties properties)
+    protected override async Task HandleChallengeAsync(AuthenticationProperties properties)
     {
         if (_unavailable)
         {
             Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             Response.Headers.RetryAfter = "1";
-            return Task.CompletedTask;
+            return;
         }
 
         Response.StatusCode = StatusCodes.Status401Unauthorized;
         Response.Headers.WWWAuthenticate = "Bearer";
-        return Task.CompletedTask;
+
+        // M3 (docs/m3-plan.md P18 b; docs/identity-sessions.md): the session question tells the holder of a deliberately
+        // ended session why, so a browser deletes its local data at once (K11 d). Every other 401 stays empty.
+        if (await IsRevokedSessionQuestionAsync())
+        {
+            await Response.WriteAsJsonAsync(SessionEndedResponse.Revoked, Context.RequestAborted);
+        }
+    }
+
+    /// <summary>
+    /// Whether this is <c>GET /api/v1/auth/session</c> whose presented, well-formed token belongs to a session that was
+    /// ended on purpose. A failed lookup answers false (the plain 401: local data stays until the next sign-in).
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exceptions", Justification = "The reason is best effort; the 401 stands either way.")]
+    private async Task<bool> IsRevokedSessionQuestionAsync()
+    {
+        if (_rejectedToken is null
+            || !HttpMethods.IsGet(Request.Method)
+            || !Request.Path.Equals(IdentityEndpointRouteBuilderExtensions.AuthRoutePrefix + SessionEndpoints.SessionRoute, StringComparison.OrdinalIgnoreCase)
+            || !SessionToken.TryHash(_rejectedToken, out TokenHash hash)
+            || Context.RequestServices.GetService(typeof(SqlSessionStore)) is not SqlSessionStore store)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await store.IsRevokedAsync(hash.ToStoredForm(), Context.RequestAborted);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            SessionsLog.LookupUnavailable(Logger, ex);
+            return false;
+        }
     }
 
     /// <summary>

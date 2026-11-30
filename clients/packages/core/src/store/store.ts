@@ -1,14 +1,27 @@
 import type { ServerFrame } from '@yanki/protocol/v1';
+import type { Team } from '../api/types.js';
+import type { OperationKind } from '../outbox/operations.js';
 import type { Outbox } from '../outbox/outbox.js';
 import type {
+  ChannelVisibility,
   ConversationRole,
   ConversationType,
+  MessageMentions,
+  NotifyLevel,
   OutboxEntry,
+  ReactionGroup,
+  StoredActivity,
   StoredConversation,
+  StoredMessage,
+  ThreadSummary,
+  ValueSpan,
 } from '../storage/Storage.js';
 import type { PresenceChange, SyncChange, SyncEngine } from '../sync/engine.js';
 import type { TimerHandle, TimerHost } from '../time.js';
 import type { WsClient, WsClientState } from '../ws/types.js';
+import type { MessageLimits } from '../outbox/validate.js';
+import { DEFAULT_MESSAGE_LIMITS, messageLimitsFrom } from '../outbox/validate.js';
+import { CLIENT_FEATURE_LEVEL, effectiveFeatureLevel } from '../sync/featureLevel.js';
 
 /** A conversation as the UI shows it. */
 export interface ConversationView {
@@ -21,14 +34,132 @@ export interface ConversationView {
   dmPeerId?: string;
   lastSeq: bigint;
   lastReadSeq: bigint;
-  /** `lastSeq − lastReadSeq`, never negative. */
+  /**
+   * The client's unread count (docs/protocol.md "Okunmamış sayısı (istemci)"):
+   * `max(0, (L − lastReadSeq) − |X|)` with `L = max(lastSeq, W)` and `X` the held messages above
+   * the cursor that are replies or the user's own. Until `m3-client-engine` derives it, it is
+   * M2's `lastSeq − lastReadSeq` (never negative), which is only an upper bound.
+   */
   unread: bigint;
   lastMessageAt?: number;
   membersStale: boolean;
-  /** Grows whenever this conversation's stored messages change; re-read them then. */
+  /**
+   * Grows whenever any view of this conversation's messages may have changed: the stored
+   * messages, the pending layer (an operation queued, acknowledged or failed), "my reaction"
+   * facts, thread bases and other local facts (`StoredMessageLocal`). `messageViews`,
+   * `messageView` and `threadViews` are pull-only: re-read them when it grows, and only then.
+   */
   messagesVersion: number;
   /** Sends of this conversation not stored as messages yet (pending or failed), send order. */
   outbox: readonly OutboxEntry[];
+
+  // ---- M3 (docs/protocol.md "HTTP API (M3)", "Mention ve sayaçlar (T4)", "Thread (T1)")
+  teamId?: string;
+  visibility?: ChannelVisibility;
+  general?: boolean;
+  topic?: string;
+  archived?: boolean;
+  muted?: boolean;
+  notifyLevel?: NotifyLevel;
+  /**
+   * The effective role in a team channel: the stored role, or `owner` when the caller owns the
+   * team (P4). Absent outside team channels and before the teams are read.
+   */
+  effectiveRole?: ConversationRole;
+  /**
+   * The mention counter by the client's formula `B + |marked above Bs|` (T4). 0 below feature
+   * level 3, where no message carries mentions.
+   */
+  mentionCount: number;
+  /**
+   * The everyone indicator: `E > lastReadSeq`, unless the message at `E` is the caller's own.
+   * `false` below feature level 3.
+   */
+  everyoneMention: boolean;
+  /**
+   * The detached ranges held for this conversation (`StoredConversation.detachedRanges`, P19 f),
+   * sorted by `from`, as plain spans; empty when none. They are below the live window, which the
+   * history frontier and `lastSeq` bound. `m3-client-engine` fills it; empty until then.
+   */
+  detachedRanges: readonly ValueSpan[];
+}
+
+/**
+ * The caller's "my reaction" state for one emoji ("Benim tepkim"): `unknown` when no source said
+ * anything yet; the app shows it as not reacted (pressing sends an idempotent `AddReaction`).
+ */
+export type MyReactionState = 'yes' | 'no' | 'unknown';
+
+/**
+ * A message as the UI shows it (docs/protocol.md "İstemci görünümünün sözlüğü"): the stored state
+ * (rev rule applied, no layer) plus what the client derives and the pending layer (rule 7).
+ */
+export interface MessageView {
+  conversationId: string;
+  clientMsgId: string;
+  /** Absent for a send whose `Ack` has not arrived (the message is the outbox entry). */
+  id?: string;
+  /** Absent for a send whose `Ack` has not arrived. */
+  seq?: bigint;
+  /** The stored state; absent for a send whose `Ack` has not arrived. */
+  stored?: StoredMessage;
+  /** The body with the pending layer applied (an edit in the queue or awaiting its state). */
+  displayBody: string;
+  /** The mention list with the pending layer applied. */
+  displayMentions?: MessageMentions;
+  /** The reaction summary with the pending layer applied (added or removed own reactions). */
+  displayReactions: readonly ReactionGroup[];
+  /** "My reaction" per emoji of `displayReactions` and of the layer. */
+  myReactions: ReadonlyMap<string, MyReactionState>;
+  /**
+   * A root's shown thread summary ("Thread (T1)" rule 3); absent without a base. When
+   * `threadStale`, it is the base alone (`b < H`): read the root or the thread page when shown.
+   */
+  thread?: ThreadSummary;
+  threadStale?: boolean;
+  /** Kinds of the operations on this message in the queue or awaiting their state, in order. */
+  pending: readonly OperationKind[];
+  /** The send or an operation on this message failed permanently. */
+  failed: boolean;
+}
+
+/**
+ * One item of a timeline read (`ChatClient.timelineViews`, docs/m3-plan.md P19 f), `seq`
+ * ascending: a message, or a gap between two held ranges (the live window and the detached
+ * ranges) whose messages this device does not hold. Scrolling into a gap fills it from both
+ * sides: `ChatClient.loadAround(conversationId, gap.from − 1, 'newer')` from below,
+ * `loadAround(conversationId, gap.to + 1, 'older')` (or `loadOlder` when the upper side is the
+ * live window) from above; ranges that come to touch are merged by the engine and the gap is
+ * gone at the next read. A gap is never reported below `visibleFromSeq` or inside a held range.
+ */
+export type TimelineItem =
+  | { kind: 'message'; view: MessageView }
+  | {
+      kind: 'gap';
+      /** Lowest `seq` not held (the seq after the range below). */
+      from: bigint;
+      /** Highest `seq` not held (the seq before the range above). */
+      to: bigint;
+    };
+
+/**
+ * An item of the Activity view (docs/m3-plan.md P19 h): the stored item and its message's current
+ * view when the message is still held (absent once evicted or when its conversation is gone).
+ */
+export interface ActivityView {
+  item: StoredActivity;
+  message?: MessageView;
+}
+
+/**
+ * A team with the channels the caller is a member of (the sidebar's team tree): General first,
+ * then by folded title (`foldName`), ties by id. Channels the caller is not in are read with
+ * `TeamsApi.channels` when the channel browser opens (P5).
+ */
+export interface TeamView {
+  team: Team;
+  /** Conversation ids of {@link ConversationView}s with this `teamId`. */
+  channelIds: readonly string[];
 }
 
 /** One immutable snapshot of the client state. A new object after every change. */
@@ -41,6 +172,29 @@ export interface ChatState {
   typing: ReadonlyMap<string, readonly string[]>;
   /** `userId → online`, for the subscribed users. */
   presence: ReadonlyMap<string, boolean>;
+  /**
+   * The effective feature level (docs/m3-plan.md P19 g): `min(latest Welcome.featureLevel, the
+   * level this client supports)`; 0 before the first `Welcome` and from an M2 node. M3 views and
+   * actions are open only at `FEATURE_LEVEL_M3` or above (T8). The core holds the one gate: the
+   * modules of the M3 HTTP routes on `ChatClient` (teams and channels, the user directory, search,
+   * the thread page, the reaction detail, the loss audit) reject with `YankiFeatureLevelError`
+   * while this is below 3, without sending. Web packages read this field to show a view closed or
+   * empty; they do not gate calls themselves.
+   */
+  featureLevel: number;
+  /**
+   * The limits of the latest `Welcome` (`messageLimitsFrom`; {@link DEFAULT_MESSAGE_LIMITS} before
+   * the first): the composer counter, the edit window, the mention and reaction caps. The same
+   * values the core's own checks apply.
+   */
+  limits: Readonly<MessageLimits>;
+  /** The caller's teams (`GET /api/v1/teams`); empty below feature level 3. */
+  teams: readonly TeamView[];
+  /**
+   * Grows whenever the Activity log changes (P19 h); `ChatClient.activityViews` is pull-only:
+   * re-read it when this grows. `m3-client-engine` raises it from its write path; 0 until then.
+   */
+  activityVersion: number;
 }
 
 /**
@@ -64,6 +218,8 @@ export interface ChatStoreOptions {
   timers: TimerHost;
   /** A typing indicator disappears this long after the last one (docs/protocol.md). Default 5 s. */
   typingTtlMs?: number;
+  /** The level this client supports, for {@link ChatState.featureLevel}. Default `CLIENT_FEATURE_LEVEL`. */
+  supportedFeatureLevel?: number;
 }
 
 const TYPING_TTL_MS = 5_000;
@@ -79,6 +235,7 @@ function compareViews(a: ConversationView, b: ConversationView): number {
 export function createChatStore(options: ChatStoreOptions): ChatStore {
   const { engine, outbox, ws, timers } = options;
   const typingTtlMs = options.typingTtlMs ?? TYPING_TTL_MS;
+  const supportedFeatureLevel = options.supportedFeatureLevel ?? CLIENT_FEATURE_LEVEL;
   const listeners = new Set<() => void>();
   const versions = new Map<string, number>();
   const views = new Map<string, ConversationView>();
@@ -92,6 +249,10 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
     conversations: [],
     typing: new Map(),
     presence: new Map(),
+    featureLevel: 0,
+    limits: DEFAULT_MESSAGE_LIMITS,
+    teams: [],
+    activityVersion: 0,
   };
 
   function viewOf(c: StoredConversation): ConversationView {
@@ -104,6 +265,11 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
       membersStale: c.membersStale,
       messagesVersion: versions.get(c.id) ?? 0,
       outbox: outboxByConversation.get(c.id) ?? [],
+      // No message carries a mention below feature level 3; m3-client-engine derives both (T4).
+      mentionCount: 0,
+      everyoneMention: false,
+      // m3-client-engine maps the stored detached ranges (P19 f).
+      detachedRanges: [],
     };
     if (c.type !== undefined) view.type = c.type;
     if (c.role !== undefined) view.role = c.role;
@@ -221,6 +387,15 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
     ws.on('frame', onFrame),
     ws.on('stateChange', (connection) => {
       publish({ connection });
+    }),
+    ws.on('welcome', (welcome) => {
+      const limits = messageLimitsFrom(welcome.limits);
+      const same = (Object.keys(limits) as (keyof MessageLimits)[]).every(
+        (key) => limits[key] === state.limits[key],
+      );
+      const featureLevel = effectiveFeatureLevel(welcome.featureLevel, supportedFeatureLevel);
+      if (featureLevel !== state.featureLevel || !same)
+        publish({ featureLevel, limits: same ? state.limits : limits });
     }),
   ];
   onOutbox();

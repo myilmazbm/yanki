@@ -880,11 +880,13 @@ kuralının parçası değildir. Sunucu kuralı:
 {"root": ChatMessage, "replies": [ChatMessage, …], "rangeFrom": "71", "rangeTo": "120", "hasMore": true, "myReactions": {…}}
 ```
 
-- Sıra: konuşma yok ya da çağıran üye değil → `404 not_found` ("Üye olmayana yanıt"); `rootId` bu konuşmanın bir mesajı değil ya
-  da kendisi bir yanıt (görünürlüğe bakılmaksızın) → `404 not_found`; kök çağıranın görünürlüğü dışında **ve** çağıranın
-  görünürlüğünde o kökün hiç yanıtı yok (sayfanın değil, bütün thread'in) → `404 not_found` (K7: görünürlük sınırının altındaki
-  bir kimlik, var olmayanla aynı yanıtı alır); sorgu biçimi → `400 bad_request`; okuma. Kök, üyelik, görünürlük ve yanıtlar tek
-  ifadede okunur. Böylece kökü olmayan bir `200` yalnız en az bir görünür yanıt varken döner ve o yanıtın `parentId`'si kökün
+- Sıra (`docs/m3-plan.md` P19 (c)): sorgu biçimi ve aralığı → `400 bad_request`; thread sayfasının bütçesi yoktur (M2'nin
+  geçmiş ucu gibi); sonra üyelik, görünürlük ve okuma tek ifadede: konuşma yok ya da çağıran üye değil → `404 not_found` ("Üye olmayana yanıt"); `rootId` bu
+  konuşmanın bir mesajı değil ya da kendisi bir yanıt (görünürlüğe bakılmaksızın) → `404 not_found`; kök çağıranın görünürlüğü
+  dışında **ve** çağıranın görünürlüğünde o kökün hiç yanıtı yok (sayfanın değil, bütün thread'in) → `404 not_found` (K7:
+  görünürlük sınırının altındaki bir kimlik, var olmayanla aynı yanıtı alır); değilse `200`. `400` üyelikten önce geldiği için
+  hiçbir şey sızdırmaz: biçim yalnız isteğin kendisine bakar. Kök, üyelik, görünürlük ve yanıtlar
+  tek ifadede okunur. Böylece kökü olmayan bir `200` yalnız en az bir görünür yanıt varken döner ve o yanıtın `parentId`'si kökün
   kimliğini zaten gösterir.
 - `replies` yalnız `parentId = rootId` olan, çağıranın görünürlüğündeki yanıtlardır, `seq` artan. Aralık ve `hasMore` geçmiş
   sayfasının tablosuyla birebir aynıdır ("`GET …/messages`": `rangeTo`, `rangeFrom` ve `hasMore` sütunları, `V` ve `lastSeq`
@@ -1026,9 +1028,10 @@ kaynağına (HTTP sayfası, ack, ipucu ya da eksiksiz öğe) kadar eski bilgiyle
 
 **Ayrıntı ucu.** `GET /api/v1/conversations/{id}/messages/{messageId}/reactions?emoji=<yüzde kodlu emoji>&limit=&cursor=`: o
 emojiyle tepki veren kullanıcıların tam listesi, sayfalı ("HTTP API (M3)", sayfalama). Yanıt `{"emoji": "👍", "userIds": ["…"],
-"nextCursor": "…"}`. Sıra: konuşma yok ya da üye değil → `404`; mesaj yok ya da görünürlük dışında → `404`; `emoji` yok ya da
-kümede değil, `limit` aralık dışı (1–200, varsayılan 100), geçersiz `cursor` → `400 bad_request`; ayrıntı bütçesi → `429`;
-okuma. Silinmiş mesajda liste boştur. Sayfalar tek bir anlık görüntüden değildir: sayfalar arasında gelen bir değişiklik bir
+"nextCursor": "…"}`. Sıra (`docs/m3-plan.md` P19 (c)): `emoji` yok ya da kümede değil, `limit` aralık dışı (1–200, varsayılan
+100), geçersiz `cursor` → `400 bad_request`; ayrıntı bütçesi → `429` (üye olmayanın isteği de bütçeye girer; yanıtı aynıdır,
+hiçbir şey sızmaz); sonra üyelik, görünürlük ve okuma tek ifadede: konuşma yok ya da üye değil → `404`; mesaj yok ya da
+görünürlük dışında → `404`; değilse `200`. Silinmiş mesajda liste boştur. Sayfalar tek bir anlık görüntüden değildir: sayfalar arasında gelen bir değişiklik bir
 kullanıcıyı atlatabilir ya da iki kez gösterebilir.
 
 **Bilinen bedel.** `MessageChanged` gövdeyi de taşır: uzun bir mesaja gelen her tepki gövdeyi bütün üyelere yeniden gönderir
@@ -1359,7 +1362,7 @@ yuvarlandığı tamsayıdır, en az 1. Duyuru istemcinin kendi hızını ayarlam
 | Kullanıcı başına reaksiyon ayrıntısı | ör. dakikada 60 |
 | Kullanıcı başına dizin | `users/resolve` ve `users/search` ortak, ör. saniyede 5, anlık 20 |
 | Kullanıcı başına arama | ör. saniyede 2, anlık 10 |
-| Kullanıcı başına kayıp denetimi | ör. günde 2.000 istek |
+| Kullanıcı başına kayıp denetimi | ör. günde 2.000 istek; düğüm başına bellekte tutulan günlük kova, yaklaşık (P19 (d): birden çok düğümde etkin sınır düğüm sayısıyla çarpılır, yeniden başlatma doldurur; `loss_audits`'teki istek sayısı rapor içindir) |
 
 ### Hata eşlemesi (M3)
 
@@ -1490,8 +1493,11 @@ bağımsız). Özet: çağıranın görünürlüğündeki, `A ≤ seq ≤ B'` ol
 ondalık; kanonik id küçük harfli, tireli 36 karakter; hiç değişmemiş mesajda `rev` 0; silinmiş mesaj satırını silmenin `rev`'iyle
 taşır (gövdesi yoktur ama yeri vardır); çağıranın görünürlüğü dışındaki (`seq < visibleFromSeq`) mesajın satırı yoktur, bu yüzden
 satırların `seq`'leri ardışık olmayabilir; son satır da `\n` ile biter; satır yoksa özet boş girdinin SHA-256'sıdır. Ortak test
-vektörleri `api/fixtures/audit/digest_vectors.json`'dadır (her uygulama formülünü onunla sınar). `count` bu satırların sayısıdır. Üyelik, görünürlük, `lastSeq`, `lastRev` ve okuma tek ifadededir (aynı anlık görüntü). Sıra: üye değil →
-`404`; biçim ve aralık → `400`; bütçe → `429`.
+vektörleri `api/fixtures/audit/digest_vectors.json`'dadır (her uygulama formülünü onunla sınar). `count` bu satırların sayısıdır. Üyelik, görünürlük, `lastSeq`, `lastRev` ve okuma tek ifadededir (aynı anlık görüntü). Sıra (`docs/m3-plan.md` P19 (c)): biçim ve
+aralık → `400`; bütçe → `429` (üye olmayanın isteği de bütçeye girer; hiçbir şey sızmaz); sonra üyelik, görünürlük ve okuma tek
+ifadede: konuşma yok ya da üye değil → `404`; değilse `200`. Bütçe düğüm başına bellekte tutulan, kullanıcı başına günlük bir
+kovadır (P19 (d)); yaklaşıktır: birden çok `api` düğümünde etkin sınır düğüm sayısıyla çarpılır, yeniden başlatma kovayı
+doldurur. `loss_audits`'teki istek sayısı rapor içindir, sınırı o uygulamaz.
 
 İstemci (kayıp kararı yalnız yetiştiğinde verilir): aynı özeti yerel deposunun `(H, W]` içindeki `[A, B']` aralığı için
 hesaplar ve yalnız şu üçü birlikte doğruyken karşılaştırır: `W ≥ B'`, `[A, B']` içinde açık `seq` deliği yok ve `Wr ≥ R`. Değilse
@@ -1525,7 +1531,9 @@ denetler ("M3 ekleri"); istemcinin "yalnız yetiştiğinde karşılaştır" kura
   bir arama düğümü seçer (adayları `cluster_nodes`'tan, hazır olup olmadıklarını arama düğümlerinin SQL'e yazdığı durum
   satırından, T9); `UNAVAILABLE` ya da süre aşımında öteki hazır düğüme gider (en çok bir kez her düğüme, kendi süresi
   içinde). Hazır olmayan düğüm (imleci değişiklik tablosunun saklama süresinden eski, ya da indeksi yok) sorgu almaz ve sorgu
-  gelirse `UNAVAILABLE` döner (T9). Ayrıntılar `mesh.proto`'nun yorumlarındadır.
+  gelirse `UNAVAILABLE` döner (T9). İstekteki her konuşma kapsamı görünürlük sınırının yanında konuşmanın aynı ifadede okunan
+  son `seq`'ini de taşır (`SearchScope.last_seq`; arama düğümü süzme biçimini onunla seçer, kapsamı genişletmez); `api` düğümü
+  görünür mesajı olmayan kapsamı isteğe koymaz (`docs/m3-plan.md` P18 (f)). Ayrıntılar `mesh.proto`'nun yorumlarındadır.
 
 ## Altın fixture biçimi (v1)
 

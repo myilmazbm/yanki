@@ -150,11 +150,13 @@ jobs:
       # that was never committed, the commit is stale and the client and server contracts
       # have drifted apart. --intent-to-add makes git diff see new, untracked files; --text
       # overrides the -diff attribute in .gitattributes so the log shows the actual change.
+      # api/emoji is generated too (P11: pnpm gen rewrites it from the pinned npm data package), so a hand edit or a
+      # stale file shows here as well (docs/m3-plan.md P15 h).
       - name: Check generated code is up to date
         working-directory: .
         run: |
-          git add --intent-to-add clients/packages/protocol/src/gen clients/packages/core/src/api/gen
-          git diff --exit-code --text -- clients/packages/protocol/src/gen clients/packages/core/src/api/gen
+          git add --intent-to-add clients/packages/protocol/src/gen clients/packages/core/src/api/gen api/emoji
+          git diff --exit-code --text -- clients/packages/protocol/src/gen clients/packages/core/src/api/gen api/emoji
 
       - name: Typecheck
         run: pnpm typecheck
@@ -164,6 +166,11 @@ jobs:
 
       - name: Test
         run: pnpm test
+
+      # The size gate (docs/m3-plan.md K1 b, §1.3 item 7): @yanki/core's budgets and the web application's first load
+      # (250 kB gzip). Builds what it measures; over a budget the step fails.
+      - name: Size
+        run: pnpm size
 
   # Correctness smoke of the real client against the real server (docs/client-core.md, real
   # engine and real server): a three-node local cluster on the runner's LocalDB, the probe with
@@ -248,6 +255,26 @@ jobs:
 
       - name: Show SDK
         run: dotnet --version
+
+      # The web application the MSI carries (P17 d, e): Build-Msi.ps1 requires web\index.html with the .br and .gz
+      # copies the web build writes, and Test-Msi.ps1 asserts them and that no source map is packaged.
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: clients/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: clients/pnpm-lock.yaml
+
+      - name: Install the clients
+        working-directory: clients
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the web application
+        working-directory: clients
+        run: pnpm --filter @yanki/web build
 
       # Publishes win-x64 self-contained single file, restores the wix local tool and
       # builds artifacts/Yanki.Server-<version>.msi. A tag v1.2.3 gives ProductVersion

@@ -1,5 +1,6 @@
 import { findFixturesRoot, loadFlowFixtures } from '@yanki/test-utils';
 import { describe, expect, it } from 'vitest';
+import { CLIENT_FEATURE_LEVEL } from '../src/index.js';
 import type { StoredConversation } from '../src/index.js';
 import { runClientFlow } from './flow-client-runner.js';
 import type { FlowRun } from './flow-client-runner.js';
@@ -12,7 +13,6 @@ import type { FlowRun } from './flow-client-runner.js';
  * Flows of a higher `featureLevel` (docs/protocol.md "M3 ekleri") wait for the client package
  * that supports that level and are listed as skipped with its name.
  */
-const CLIENT_FEATURE_LEVEL = 2;
 const WAITING_PACKAGE = 'm3-client-engine';
 const flows = loadFlowFixtures(findFixturesRoot()).filter((flow) => flow.format === 2);
 

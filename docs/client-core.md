@@ -581,6 +581,63 @@ alan uygulamaya sync motoru girmez). Tüm genel API satırları bilgi içindir. 
 aşıldığında sıfırdan farklı kodla çıkar. "Bağımlılıklar dahil" satırındaki fark protobuf-es çalışma
 zamanıdır ve uygulamada `@yanki/protocol` ile paylaşılır.
 
+## M3 dikişleri (`m3-contracts-seams`)
+
+M3'ün istemci yüzeyi tip ve imza olarak donmuştur; gövdeleri dalga 1 paketleri doldurur. Doldurulmamış bir üye çağrılırsa
+`YankiNotImplementedError` (`seam`, `owner`) ile reddeder; boş bir başarı döndürmez. Web paketleri yalnız `@yanki/core`'un
+`index.ts`'inden içe aktarır.
+
+| Yüzey | Yer | Dolduran |
+|---|---|---|
+| Depolama sözleşmesi v2: `STORAGE_SCHEMA_VERSION`, mesaj ve konuşmanın M3 alanları, `StoredMessageLocal` (thread tabanı, "benim tepkim", görülen `rev`), `StoredOperation`, `MessageQuery.roots`, `listThread`, `getMessageLocals`, `listOperations`, `destroy`; kopuk aralıklar (`StoredConversation.detachedRanges`, `DetachedRange`, `MAX_DETACHED_RANGES`, `WriteBatch.deleteMessageSpans`); Etkinlik günlüğü (`StoredActivity`, `ACTIVITY_LOG_LIMIT`, `WriteBatch.putActivity/deleteActivity`, `listActivity`) | `src/storage/Storage.ts` | `m3-client-model` (`MemoryStorage`, `IdbStorage`, uygunluk paketi) |
+| HTTP modülleri: `ChatApi.thread/reactionUsers/auditDigest`, `TeamsApi`, `DirectoryApi`, `SearchApi` + `parseSearchInput`, `OpsApi`, `AdminApi`; ayrıştırılmış tipler `src/api/types.ts`'te | `src/api/**` | `m3-client-model` |
+| `ChatClient`'ın M3 yöntemleri ve olayları (`sessionEnded`, `operationFailed`), `MessageView`, `TeamView`, işlem kuyruğu, kayıp denetimi koşusu, `CLIENT_FEATURE_LEVEL`; `loadAround`, `timelineViews` (`TimelineItem`), `ConversationView.detachedRanges`; `activityViews` (`ActivityView`), `ChatState.activityVersion` | `src/{sync,outbox,store}/**` | `m3-client-engine` (kullanan: `loadAround` ve zaman çizelgesi `m3-web-chat`, Etkinlik ekranı `m3-web-features`) |
+| Özellik düzeyi kapısı (uygulanmış, P19 (g)): `ChatState.featureLevel` = `effectiveFeatureLevel(Welcome, desteklenen)`, `gateFeatureLevel`, `YankiFeatureLevelError`, `ChatClientOptions.supportedFeatureLevel` | `src/sync/featureLevel.ts`, `src/store/store.ts`, `src/sync/chat.ts` | — |
+| Tek evli yardımcılar (uygulanmış): `auditDigest` (ortak vektörler), `foldName` (sunucunun `NameFolding`'i), `STANDARD_EMOJI` + `isStandardEmoji` (`api/emoji` ile aynı listeden üretilir, `@yanki/protocol` `pnpm gen`), `messageLimitsFrom` (`Welcome.limits` → `ChatState.limits`), `isM3Send`, `AuthClient.checkSession` (401'in nedeni, P18 b) | `src/sync/lossAudit.ts`, `src/text/{foldName,emoji}.ts`, `src/outbox/{validate,operations}.ts`, `src/auth/client.ts` | — |
+
+Web veri katmanının yaşam döngüsüne bağlanması: motor `createChatClient({ storage, … })`, `start()`, `shutdown()` ile
+başlar ve durur; bağlantı durumu `client.ws.state` ve `client.ws.on('stateChange')`'dir (ya da `ChatState.connection`);
+oturum kapatma uyarısı `hasPendingOperations()`'a bakar; yerel veritabanı `Storage.destroy()` ile silinir; sunucunun
+sonlandırdığı oturum `client.on('sessionEnded', reason)` ile gelir (`checkSession` seçeneğiyle `revoked` ayırt edilir);
+oturumsuz açılışta nedeni `AuthClient.lastSessionCheck()` verir.
+
+HTTP'den ya da çerçeveden gelen mesaj `ChatMessageRecord`'dur: `StoredMessage` artı kökün `thread` özeti. Özet `rev`
+durumunun parçası olmadığından mesaj deposuna yazılmaz; tek yazma yolu onu `StoredMessageLocal.threadBase`'e katar (P8).
+
+**Etkin özellik düzeyi ve tek kapı** (`docs/m3-plan.md` P19 (g)). `ChatState.featureLevel` etkin düzeydir:
+`min(en son Welcome'ın featureLevel'ı, istemcinin desteklediği düzey)`; ilk `Welcome`'dan önce 0. Desteklenen düzey
+`CLIENT_FEATURE_LEVEL`'dır (`m3-client-engine` M3 kurallarını uygulayınca 3 yapar); başka paketlerin testleri onu tek istemci
+için `ChatClientOptions.supportedFeatureLevel` ile yükseltir, ürün bu seçeneği vermez. Kapı tektir ve çekirdektedir:
+`ChatClient`'ın M3 uç modülleri (`teamsApi`, `directoryApi`, `searchApi` ve `api.thread`, `api.reactionUsers`,
+`api.auditDigest`) etkin düzey 3'ün altındayken isteği göndermeden `YankiFeatureLevelError` ile reddeder. Kullanıcı dizini de
+M3 ucudur ve düzey yükselene kadar kapalıdır. Web paketleri düzeyi kendileri denetlemez; görünümü `featureLevel`'a bakarak
+kapalı ya da boş gösterir. İstemci hata alımı (`opsApi`) ve admin modülü kapının dışındadır (protokolün M3 uç listesinde
+değiller). Sunucu tarafında düzey yalnız duyuruyu kapılar (P19 (b)): düğüm uyguladığı her isteği kabul eder.
+
+**Bir `seq`'e atlama** (P19 (f): arama sonucu, eski bir köke yanıt, Etkinlik öğesi). `ChatClient.loadAround(conversationId,
+seq, direction?, limit?)` `seq`'in çevresindeki sayfayı (ya da bir aralığın kenarından daha eskisini veya daha yenisini) tek
+yazma yolundan saklar. Hedef geçmiş sınırının (`H`) üstündeyse canlı pencerenin parçasıdır, aralık kaydedilmez. Altındaysa
+sayfa canlı pencereden **kopuk bir aralık** olur (`StoredConversation.detachedRanges`): aralık yetkilidir (içindeki her görünür
+mesaj tutulur) ama bitişik su işaretinin parçası değildir: `H`, `W`, `Wr` ve `seqApplied` kıpırdamaz, okundu imleci ve
+okunmamış sayısı değişmez, `MarkRead` gönderilmez. Birbirine değen ya da örtüşen aralıklar aynı yazmada birleşir; canlı
+pencereye değen aralık ona katılır (`H` aralığın altına iner). Konuşma başına en çok `MAX_DETACHED_RANGES` (8) aralık tutulur;
+fazlası en eski kullanılan aralığın (`usedAt`) mesajlarıyla birlikte aynı yazmada atılmasıdır (`WriteBatch.deleteMessageSpans`).
+Görünüm aralıkları `ChatClient.timelineViews` ile verir: tutulan aralıkların arasında bir delik öğesi (`TimelineItem`
+`kind: 'gap'`); deliğe kaydırma onu iki yönden doldurur (alttaki aralığın kenarından `newer`, üsttekinden `older` ya da canlı
+pencerede `loadOlder`). Depolama `m3-client-model`, motor `m3-client-engine`, kullanım `m3-web-chat`.
+
+**Etkinlik** (P19 (h)). İstemcide tutulan, sınırlı bir günlüktür: en çok `ACTIVITY_LOG_LIMIT` (500) öğe, yeniden eskiye;
+sunucu ucu yoktur, yerel veriyle birlikte silinir (`clear`, `destroy`; konuşma silinince onun öğeleri de). Öğeyi yalnız
+motorun tek yazma yolu ekler: bir mesaj cihaza **ilk kez** saklandığında, o an `seq`'i konuşmanın okundu imlecinin
+üstündeyse ve göndereni kullanıcı değilse, şu sırayla ilk uyan türle tek öğe: (1) `mention`: beni adımla anıyor; sessize
+alma ve bildirim düzeyi ne olursa olsun her zaman; (2) `everyone`: herkesi anıyor (K6), yalnız bildirim düzeyim o konuşmada
+`all` ya da `mentions` **ve** konuşma sessize alınmamışken; (3) `threadReply`: kökü benim olan ya da içinde benim yanıtım
+tutulan bir thread'e yanıt, yalnız konuşma sessize alınmamış ve bildirim düzeyim `none` değilken.
+Öğe mesaj durumu taşımaz; görünüm (`ChatClient.activityViews`, `ActivityView`) mesajın güncel hâlini okur ve
+`ChatState.activityVersion` büyüdükçe yeniden okunur. Öğe, yazma partisinde mesajla birlikte yazılır
+(`WriteBatch.putActivity`); sınır yazmanın sonunda uygulanır. Depolama `m3-client-model`, motor `m3-client-engine`, ekran
+`m3-web-features`.
+
 ## Sonra
 
 - **Ağ farkındalığı:** `Platform.network` bağlanınca çevrimdışıyken boşuna deneme yapılmaz.

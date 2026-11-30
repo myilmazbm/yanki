@@ -1,17 +1,25 @@
+import { notImplemented, notImplementedAsync } from '../notImplemented.js';
 import type {
+  ActivityQuery,
   KvStore,
   MessageQuery,
   OutboxEntry,
   Storage,
   StoredConversation,
+  StoredActivity,
   StoredMessage,
+  StoredMessageLocal,
+  StoredOperation,
   ValueSpan,
   WriteBatch,
 } from './Storage.js';
 
+/** The package that brings this adapter to storage contract v2 (docs/m3-plan.md §4). */
+const V2_OWNER = 'm3-client-model';
+
 /**
  * In-memory {@link Storage}: the reference adapter of storage contract v1 and the store the
- * unit tests use. Zero dependencies, no platform API.
+ * unit tests use. The v2 members are stubs that refuse (`m3-client-model` fills them). Zero dependencies, no platform API.
  *
  * A batch is validated first and then applied synchronously, so it is atomic and writes take
  * effect in call order. Rows are copied in and out. Nothing survives the process: `close()` and
@@ -58,8 +66,23 @@ export class MemoryStorage implements Storage {
     return Promise.resolve();
   }
 
+  destroy(): Promise<void> {
+    return notImplementedAsync('MemoryStorage.destroy', V2_OWNER);
+  }
+
   write(batch: WriteBatch): Promise<void> {
     try {
+      if (
+        batch.putMessageLocals !== undefined ||
+        batch.deleteMessageLocals !== undefined ||
+        batch.putOperations !== undefined ||
+        batch.deleteOperations !== undefined ||
+        batch.deleteMessageSpans !== undefined ||
+        batch.putActivity !== undefined ||
+        batch.deleteActivity !== undefined
+      ) {
+        notImplemented('MemoryStorage.write (v2 records)', V2_OWNER);
+      }
       this.validate(batch);
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
@@ -106,6 +129,9 @@ export class MemoryStorage implements Storage {
   }
 
   listMessages(conversationId: string, query: MessageQuery): Promise<StoredMessage[]> {
+    if (query.roots !== undefined) {
+      return notImplementedAsync('MemoryStorage.listMessages (roots)', V2_OWNER);
+    }
     if (query.afterSeq !== undefined && query.beforeSeq !== undefined) {
       return Promise.reject(new RangeError('listMessages: afterSeq and beforeSeq are exclusive'));
     }
@@ -132,6 +158,26 @@ export class MemoryStorage implements Storage {
     return Promise.resolve(
       [...this.outboxData.values()].map((row) => ({ ...row })).sort((a, b) => a.order - b.order),
     );
+  }
+
+  listThread(
+    _conversationId: string,
+    _rootId: string,
+    _query: MessageQuery,
+  ): Promise<StoredMessage[]> {
+    return notImplementedAsync('MemoryStorage.listThread', V2_OWNER);
+  }
+
+  getMessageLocals(_ids: readonly string[]): Promise<(StoredMessageLocal | undefined)[]> {
+    return notImplementedAsync('MemoryStorage.getMessageLocals', V2_OWNER);
+  }
+
+  listOperations(): Promise<StoredOperation[]> {
+    return notImplementedAsync('MemoryStorage.listOperations', V2_OWNER);
+  }
+
+  listActivity(_query: ActivityQuery): Promise<StoredActivity[]> {
+    return notImplementedAsync('MemoryStorage.listActivity', V2_OWNER);
   }
 
   /** Throws when applying `batch` would break the `(conversationId, seq)` uniqueness. */

@@ -47,7 +47,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Returns the current session.",
+        "summary": "Returns the current session; a 401 for a session ended on purpose carries the reason.",
         "operationId": "GetSession",
         "responses": {
           "200": {
@@ -61,7 +61,14 @@
             }
           },
           "401": {
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEndedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1661,6 +1668,3461 @@
           }
         }
       }
+    },
+    "/api/v1/conversations/{id}/threads/{rootId}": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "M3 (T1): a thread page. Query: `beforeSeq` or `afterSeq` (at most one) and `limit` (1–100, default\n50). Order of answers: docs/protocol.md \"Okuma: thread sayfası\". m3-chat fills the body.",
+        "operationId": "ChatGetThread",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rootId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "beforeSeq",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "afterSeq",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadPageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/conversations/{id}/messages/{messageId}/reactions": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "M3 (T3): the reaction detail. Query: `emoji` (percent-encoded, required), `limit` (1–200, default 100),\n`cursor`. Order of answers: docs/protocol.md \"Ayrıntı ucu\". m3-chat fills the body.",
+        "operationId": "ChatGetReactionUsers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "emoji",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReactionUsersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/conversations/{id}/audit": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "M3 (T12): the loss-audit digest. Query: `fromSeq`, `toSeq` (`1 ≤ fromSeq ≤ toSeq`, at most 1,000\nseqs). Order of answers: docs/protocol.md \"Kayıp denetimi özeti\". The digest comes from\n`Yanki.Core.Operations.LossAuditDigest`; a 200 is reported to `ILossAuditRecorder.DigestRequested`\nwhen the loss audit is on. m3-chat fills the body.",
+        "operationId": "ChatGetAuditDigest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fromSeq",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "toSeq",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditDigestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "The caller's teams.",
+        "operationId": "TeamsList",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Creates a team (`201`), or answers the same key again (`200`).",
+        "operationId": "TeamsCreate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTeamRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTeamResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTeamResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "One team.",
+        "operationId": "TeamsGet",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Name and description (team owner).",
+        "operationId": "TeamsUpdate",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTeamRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/members": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "The team's members. Query: `limit` (1–1,000, default 500), `cursor`.",
+        "operationId": "TeamsListMembers",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamMembersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Adds users to the team.",
+        "operationId": "TeamsAddMembers",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddUsersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamMembersAddedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/members/{userId}": {
+      "delete": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Removes a member, or leaves.",
+        "operationId": "TeamsRemoveMember",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptyResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/members/{userId}/role": {
+      "put": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Gives or takes the team owner role.",
+        "operationId": "TeamsSetRole",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTeamRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptyResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/channels": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "The team's channel list. Query: `limit` (1–200, default 100), `cursor`.",
+        "operationId": "TeamsListChannels",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Creates a channel (`201`), or answers the same key again (`200`).",
+        "operationId": "TeamsCreateChannel",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateChannelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/channels/{id}/join": {
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Joins a public channel.",
+        "operationId": "ChannelsJoin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/channels/{id}/leave": {
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Leaves a channel.",
+        "operationId": "ChannelsLeave",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptyResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/channels/{id}/members": {
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Adds team members to a channel.",
+        "operationId": "ChannelsAddMembers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddUsersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddMembersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/channels/{id}/members/{userId}": {
+      "delete": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Removes a channel member, or leaves.",
+        "operationId": "ChannelsRemoveMember",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersRevResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/channels/{id}/members/{userId}/role": {
+      "put": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Sets a channel member's role.",
+        "operationId": "ChannelsSetRole",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetChannelRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersRevResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/channels/{id}": {
+      "patch": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Title, topic, archive state.",
+        "operationId": "ChannelsUpdate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateChannelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/conversations/{id}/settings": {
+      "put": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "The caller's own conversation settings.",
+        "operationId": "ConversationsUpdateSettings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/resolve": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Resolves ids to users.",
+        "operationId": "UsersResolve",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveUsersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/search": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Prefix search. Query: `q` (1–100 code points after trimming), `limit` (1–50, default 20).",
+        "operationId": "UsersSearch",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Query: `q`, `from` (repeatable, at most 20), `in`, `after`, `before` (RFC 3339 with\n`Z` or an offset), `limit` (1–50, default 20), `cursor`. Order of answers: docs/protocol.md\n\"Arama (M3)\".",
+        "operationId": "Search",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "in",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/client-errors": {
+      "post": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Accepts a report (`204`). Order: body size (413), shape and kind (400), bucket (429), accept.",
+        "operationId": "ClientErrorsReport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientErrorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/nodes": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Live nodes.",
+        "operationId": "AdminListNodes",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminNodesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/search/status": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Search index state.",
+        "operationId": "AdminGetSearchStatus",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSearchStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/metrics": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Query: `name` (repeatable, at least one), `from`, `to` (RFC 3339), `limit`.",
+        "operationId": "AdminReadMetrics",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMetricsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/metrics/names": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Query: `from`, `to`.",
+        "operationId": "AdminReadMetricNames",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMetricNamesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/client-errors": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Query: `kind`, `from`, `to`, `limit`, `cursor`.",
+        "operationId": "AdminReadClientErrors",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminClientErrorsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/loss-audit": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Query: `day` (`YYYY-MM-DD`, UTC).",
+        "operationId": "AdminReadLossAudit",
+        "parameters": [
+          {
+            "name": "day",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminLossAuditResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/audit-log": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Query: `action` (prefix), `targetType`, `targetId`, `limit`, `cursor`.",
+        "operationId": "AdminReadAuditLog",
+        "parameters": [
+          {
+            "name": "action",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "targetType",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "targetId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAuditLogResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/jobs": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Query: `state`, `limit`, `cursor`.",
+        "operationId": "AdminReadJobs",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminJobsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/teams": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Query: `limit`, `cursor`.",
+        "operationId": "AdminListTeams",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTeamsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/teams/{teamId}/channels": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Query: `limit`, `cursor`.",
+        "operationId": "AdminListTeamChannels",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChannelsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/channels/{id}/archived": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Archives or unarchives a channel.",
+        "operationId": "AdminSetChannelArchived",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminSetArchivedRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptyResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/channels/{id}/members/{userId}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Removes a channel member.",
+        "operationId": "AdminRemoveChannelMember",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptyResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/teams/{teamId}/members/{userId}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Removes a team member.",
+        "operationId": "AdminRemoveTeamMember",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptyResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/teams/{teamId}/owner": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Assigns a team owner.",
+        "operationId": "AdminAssignTeamOwner",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminAssignOwnerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptyResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/conversations/{id}/messages/{messageId}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Removes a message.",
+        "operationId": "AdminRemoveMessage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMessageRemovedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1711,6 +5173,844 @@
         },
         "description": "Response of `POST /api/v1/conversations/{id}/members`."
       },
+      "AddUsersRequest": {
+        "required": [
+          "userIds"
+        ],
+        "type": "object",
+        "properties": {
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Users to add, at most 250 distinct; current members are ignored."
+          }
+        },
+        "description": "Body of `POST /api/v1/teams/{teamId}/members` and `POST /api/v1/channels/{id}/members`."
+      },
+      "AdminAssignOwnerRequest": {
+        "required": [
+          "userId"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "description": "Body of `PUT /api/v1/admin/teams/{teamId}/owner`."
+      },
+      "AdminAuditLogDto": {
+        "required": [
+          "id",
+          "at",
+          "action"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "action": {
+            "type": "string"
+          },
+          "actorId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "actorName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "targetType": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "targetId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "data": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "description": "One audit log row."
+      },
+      "AdminAuditLogResponse": {
+        "required": [
+          "rows"
+        ],
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminAuditLogDto"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "description": "Response of `GET /api/v1/admin/audit-log`."
+      },
+      "AdminChannelsResponse": {
+        "required": [
+          "channels"
+        ],
+        "type": "object",
+        "properties": {
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelDto"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "description": "Response of `GET /api/v1/admin/teams/{teamId}/channels`: every channel, private ones included (never content)."
+      },
+      "AdminClientErrorDto": {
+        "required": [
+          "id",
+          "occurredAt",
+          "receivedAt",
+          "platform",
+          "kind",
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/DevicePlatform"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "userId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "appVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "stack": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "context": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "description": "One stored client error report."
+      },
+      "AdminClientErrorsResponse": {
+        "required": [
+          "errors"
+        ],
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminClientErrorDto"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "description": "Response of `GET /api/v1/admin/client-errors`."
+      },
+      "AdminJobDto": {
+        "required": [
+          "id",
+          "type",
+          "state",
+          "attempts",
+          "maxAttempts",
+          "runAt",
+          "createdAt"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "attempts": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "maxAttempts": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "runAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "lastError": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "description": "One job (never its payload)."
+      },
+      "AdminJobsResponse": {
+        "required": [
+          "jobs"
+        ],
+        "type": "object",
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminJobDto"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "description": "Response of `GET /api/v1/admin/jobs`."
+      },
+      "AdminLossAuditResponse": {
+        "required": [
+          "day",
+          "enabled",
+          "rows"
+        ],
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string",
+            "description": "The UTC day."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the loss audit is on on the answering node."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminLossAuditRowDto"
+            },
+            "description": "One per session seen that day."
+          }
+        },
+        "description": "Response of `GET /api/v1/admin/loss-audit?day=YYYY-MM-DD`."
+      },
+      "AdminLossAuditRowDto": {
+        "required": [
+          "sessionId",
+          "userId",
+          "platform",
+          "firstSeenAt",
+          "lastSeenAtLeast",
+          "requests",
+          "auditsCompleted",
+          "conversationsChecked",
+          "mismatches",
+          "failedOperations",
+          "complete"
+        ],
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "The session.",
+            "format": "uuid"
+          },
+          "userId": {
+            "type": "string",
+            "description": "Its user.",
+            "format": "uuid"
+          },
+          "platform": {
+            "description": "The platform the completion report named; `unknown` before one.",
+            "$ref": "#/components/schemas/DevicePlatform"
+          },
+          "firstSeenAt": {
+            "type": "string",
+            "description": "The session's first successful `/sync` that day.",
+            "format": "date-time"
+          },
+          "lastSeenAtLeast": {
+            "type": "string",
+            "description": "The latest write the row shows: a lower bound of the last sighting.",
+            "format": "date-time"
+          },
+          "requests": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Digest requests that day.",
+            "format": "int32"
+          },
+          "auditsCompleted": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Completion reports that day.",
+            "format": "int32"
+          },
+          "conversationsChecked": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Conversations compared (sum of the reports).",
+            "format": "int32"
+          },
+          "mismatches": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Mismatches (sum of the reports).",
+            "format": "int32"
+          },
+          "failedOperations": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Operations in permanent failure (latest report).",
+            "format": "int32"
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "At least one completed audit and no mismatch (exit criterion 8)."
+          },
+          "appVersion": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The client version, when reported."
+          },
+          "lastCompletedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The last completion report; omitted before one.",
+            "format": "date-time"
+          }
+        },
+        "description": "One (UTC day, session) row of the loss audit (P17 c, P18 a)."
+      },
+      "AdminMessageRemovedResponse": {
+        "required": [
+          "rev"
+        ],
+        "type": "object",
+        "properties": {
+          "rev": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "The removal's rev (the existing one when the message was already deleted).",
+            "format": "int64"
+          }
+        },
+        "description": "Response of `DELETE /api/v1/admin/conversations/{id}/messages/{messageId}`."
+      },
+      "AdminMetricNamesResponse": {
+        "required": [
+          "names"
+        ],
+        "type": "object",
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "Response of `GET /api/v1/admin/metrics/names`."
+      },
+      "AdminMetricRowDto": {
+        "required": [
+          "bucket",
+          "nodeId",
+          "name",
+          "count",
+          "sum",
+          "min",
+          "max"
+        ],
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "count": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "format": "int64"
+          },
+          "sum": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "min": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "max": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "p50": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "p95": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "p99": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        },
+        "description": "One minute row of a series."
+      },
+      "AdminMetricsResponse": {
+        "required": [
+          "rows"
+        ],
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminMetricRowDto"
+            }
+          }
+        },
+        "description": "Response of `GET /api/v1/admin/metrics`."
+      },
+      "AdminNodeDto": {
+        "required": [
+          "nodeId",
+          "hostName",
+          "version",
+          "roles",
+          "startedAt",
+          "lastSeenAt"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string",
+            "description": "The node."
+          },
+          "hostName": {
+            "type": "string",
+            "description": "The host name it registered."
+          },
+          "version": {
+            "type": "string",
+            "description": "yanki.exe version."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its roles (`api`, `worker`, `search`, `push-relay`)."
+          },
+          "startedAt": {
+            "type": "string",
+            "description": "Process start.",
+            "format": "date-time"
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "description": "Last heartbeat.",
+            "format": "date-time"
+          }
+        },
+        "description": "One live node (`cluster_nodes`)."
+      },
+      "AdminNodesResponse": {
+        "required": [
+          "nodes"
+        ],
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminNodeDto"
+            }
+          }
+        },
+        "description": "Response of `GET /api/v1/admin/nodes`."
+      },
+      "AdminSearchNodeDto": {
+        "required": [
+          "nodeId",
+          "ready",
+          "documentCount",
+          "changeCursor",
+          "updatedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "documentCount": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "format": "int64"
+          },
+          "changeCursor": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "format": "int64"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "messageCursor": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "feedLagMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "indexBytes": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "format": "int64"
+          },
+          "rebuildStartedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "rebuildCompletedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "rebuildDocumentCount": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "format": "int64"
+          }
+        },
+        "description": "One search node's index state (`search_nodes`); optional fields are omitted when unknown."
+      },
+      "AdminSearchStatusResponse": {
+        "required": [
+          "nodes"
+        ],
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminSearchNodeDto"
+            }
+          }
+        },
+        "description": "Response of `GET /api/v1/admin/search/status`."
+      },
+      "AdminSetArchivedRequest": {
+        "required": [
+          "archived"
+        ],
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "description": "Body of `PUT /api/v1/admin/channels/{id}/archived`."
+      },
+      "AdminTeamDto": {
+        "required": [
+          "id",
+          "name",
+          "ownerCount",
+          "memberCount",
+          "generalChannelId"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The team.",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "ownerCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Owners; 0 marks an ownerless team (an owner can be assigned).",
+            "format": "int32"
+          },
+          "memberCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Members.",
+            "format": "int32"
+          },
+          "generalChannelId": {
+            "type": "string",
+            "description": "The General channel.",
+            "format": "uuid"
+          }
+        },
+        "description": "A team as the admin panel lists it."
+      },
+      "AdminTeamsResponse": {
+        "required": [
+          "teams"
+        ],
+        "type": "object",
+        "properties": {
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminTeamDto"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "description": "Response of `GET /api/v1/admin/teams`."
+      },
+      "AuditCompletionDto": {
+        "required": [
+          "conversationsChecked",
+          "mismatches",
+          "failedOperations"
+        ],
+        "type": "object",
+        "properties": {
+          "conversationsChecked": {
+            "type": "integer",
+            "description": "Conversations compared.",
+            "format": "int32"
+          },
+          "mismatches": {
+            "type": "integer",
+            "description": "Conversations still differing after the one refill (each also reported as `audit_mismatch`).",
+            "format": "int32"
+          },
+          "failedOperations": {
+            "type": "integer",
+            "description": "Operations held in a permanent failure.",
+            "format": "int32"
+          }
+        },
+        "description": "The counts of a finished loss audit (the client's completion report)."
+      },
+      "AuditDigestResponse": {
+        "required": [
+          "fromSeq",
+          "toSeq",
+          "lastRev",
+          "count",
+          "digest"
+        ],
+        "type": "object",
+        "properties": {
+          "fromSeq": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "The asked lower end.",
+            "format": "int64"
+          },
+          "toSeq": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "`min(toSeq, lastSeq)`.",
+            "format": "int64"
+          },
+          "lastRev": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "The conversation's `lastRev` (`\"0\"` when nothing changed).",
+            "format": "int64"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Visible messages in the range (a JSON number).",
+            "format": "int32"
+          },
+          "digest": {
+            "type": "string",
+            "description": "64 lower-case hex digits (`LossAuditDigest`)."
+          }
+        },
+        "description": "M3 (T12): response of `GET /api/v1/conversations/{id}/audit`."
+      },
       "ChangesPageResponse": {
         "required": [
           "changes",
@@ -1742,9 +6042,130 @@
           "hasMore": {
             "type": "boolean",
             "description": "More changes above `rangeToRev`."
+          },
+          "myReactions": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "M3: as IReadOnlyDictionary&lt;Guid, IReadOnlyList&lt;string&gt;&gt;? MessagePageResponse.MyReactions."
           }
         },
         "description": "Response of `GET /api/v1/conversations/{id}/changes`: changed messages with the authoritative rev range."
+      },
+      "ChannelDto": {
+        "required": [
+          "id",
+          "teamId",
+          "visibility",
+          "memberCount",
+          "isMember"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The channel (a conversation).",
+            "format": "uuid"
+          },
+          "teamId": {
+            "type": "string",
+            "description": "Its team.",
+            "format": "uuid"
+          },
+          "visibility": {
+            "description": "`public` or `private`.",
+            "$ref": "#/components/schemas/ChannelVisibility"
+          },
+          "memberCount": {
+            "type": "integer",
+            "description": "Members (a JSON number).",
+            "format": "int32"
+          },
+          "isMember": {
+            "type": "boolean",
+            "description": "Whether the caller is a member; always written."
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Omitted for General, present otherwise."
+          },
+          "topic": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Omitted when none."
+          },
+          "general": {
+            "type": "boolean",
+            "description": "The team's General channel; omitted when false.",
+            "default": false
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "Omitted when false.",
+            "default": false
+          },
+          "ownerId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The stored owner; omitted for a memberless channel.",
+            "format": "uuid"
+          }
+        },
+        "description": "A channel (the protocol's channel object); nothing specific to the caller's membership but `isMember`."
+      },
+      "ChannelResponse": {
+        "required": [
+          "channel"
+        ],
+        "type": "object",
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/ChannelDto"
+          }
+        },
+        "description": "Response of `PATCH /api/v1/channels/{id}`."
+      },
+      "ChannelsResponse": {
+        "required": [
+          "channels"
+        ],
+        "type": "object",
+        "properties": {
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelDto"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "description": "Response of `GET /api/v1/teams/{teamId}/channels` (paged: `limit` 1–200, default 100; `cursor`)."
+      },
+      "ChannelVisibility": {
+        "enum": [
+          "public",
+          "private",
+          null
+        ]
       },
       "ChatMessageDto": {
         "required": [
@@ -1816,9 +6237,76 @@
             ],
             "description": "Deletion time; omitted unless deleted.",
             "format": "date-time"
+          },
+          "parentId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "M3 (T1): the thread root of a reply; omitted on a root.",
+            "format": "uuid"
+          },
+          "kind": {
+            "description": "M3 (T6): omitted for a text message (the only kind M3 produces).",
+            "$ref": "#/components/schemas/ChatMessageKind"
+          },
+          "editedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "M3 (T2): time of the latest edit; omitted when never edited and once deleted.",
+            "format": "date-time"
+          },
+          "mentions": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "M3 (T4): the typed mention list; omitted when it mentions nobody and once deleted.",
+                "$ref": "#/components/schemas/MentionsDto"
+              }
+            ]
+          },
+          "reactions": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ReactionGroupDto"
+            },
+            "description": "M3 (T3): the bounded reaction summary; omitted when empty (no reaction, deleted)."
+          },
+          "thread": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "M3 (T1, P8): the root's thread summary; `{}` on a root without replies read from SQL; omitted on a reply and when not carried.",
+                "$ref": "#/components/schemas/ThreadSummaryDto"
+              }
+            ]
+          },
+          "deletedByModerator": {
+            "type": "boolean",
+            "description": "M3 (K5): deleted by someone other than the sender; omitted when false.",
+            "default": false
           }
         },
         "description": "A message in its current state: the proto3 JSON of `yanki.v1.ChatMessage`, the same object as on\nthe WebSocket. Empty fields are omitted (`rev` 0, no body or metadata, not deleted)."
+      },
+      "ChatMessageKind": {
+        "enum": [
+          "MESSAGE_KIND_UNSPECIFIED",
+          "MESSAGE_KIND_SYSTEM",
+          "MESSAGE_KIND_FILE",
+          "MESSAGE_KIND_CALL"
+        ],
+        "description": "M3 (T6): `yanki.v1.MessageKind`, written with its proto3 JSON names; the text message is omitted.",
+        "default": 0
       },
       "ChatProblem": {
         "required": [
@@ -1863,6 +6351,69 @@
         ],
         "description": "The `code` of a chat problem; on the wire the snake_case names of Codes."
       },
+      "ClientErrorRequest": {
+        "required": [
+          "kind",
+          "message",
+          "occurredAt"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "One of `Yanki.Core.Operations.ClientErrorKinds` (`unhandled`, `ws_close`, `operation_failed`, `audit_mismatch`, `audit_completed`, `csp_violation`, `chunk_load`); anything else is 400."
+          },
+          "message": {
+            "type": "string",
+            "description": "Short technical text without user content (the client keeps message bodies, names and tokens out; the server scrubs again)."
+          },
+          "occurredAt": {
+            "type": "string",
+            "description": "The client's clock (never trusted for order).",
+            "format": "date-time"
+          },
+          "platform": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "`web`, `windows`, `mac-os`, `linux`, `android`, `ios`; omitted is `unknown`.",
+                "$ref": "#/components/schemas/DevicePlatform"
+              }
+            ]
+          },
+          "appVersion": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The client version."
+          },
+          "stack": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "A stack trace, when any."
+          },
+          "context": {
+            "description": "A JSON object of technical context (conversation ids, seqs, codes; never text a user wrote)."
+          },
+          "audit": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "With `audit_completed` (required there, refused elsewhere): the audit's counts (T12, P17 c).",
+                "$ref": "#/components/schemas/AuditCompletionDto"
+              }
+            ]
+          }
+        },
+        "description": "Body of `POST /api/v1/client-errors`: one report."
+      },
       "ConversationResponse": {
         "required": [
           "conversation"
@@ -1884,6 +6435,30 @@
         ],
         "description": "Role inside a Conversation."
       },
+      "ConversationSettingsRequest": {
+        "type": "object",
+        "properties": {
+          "muted": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "The caller mutes or unmutes the conversation."
+          },
+          "notifyLevel": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "`all`, `mentions` or `none`.",
+                "$ref": "#/components/schemas/NotifyLevel"
+              }
+            ]
+          }
+        },
+        "description": "Body of `PUT /api/v1/conversations/{id}/settings`."
+      },
       "ConversationType": {
         "enum": [
           "dm",
@@ -1891,6 +6466,37 @@
           "channel"
         ],
         "description": "Shape of a Conversation."
+      },
+      "CreateChannelRequest": {
+        "required": [
+          "requestId",
+          "title",
+          "visibility"
+        ],
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "Client-chosen idempotency key (UUID).",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "description": "Within the group title limit (`Yanki:Chat:MaxGroupTitleLength` code points)."
+          },
+          "visibility": {
+            "description": "`public` or `private`; fixed for the channel's life in v1.",
+            "$ref": "#/components/schemas/ChannelVisibility"
+          },
+          "topic": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Optional, at most 1,000 code points."
+          }
+        },
+        "description": "Body of `POST /api/v1/teams/{teamId}/channels`."
       },
       "CreateDmRequest": {
         "required": [
@@ -1968,6 +6574,50 @@
         },
         "description": "Body of `POST /api/v1/admin/identity-sources`."
       },
+      "CreateTeamRequest": {
+        "required": [
+          "requestId",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "Client-chosen idempotency key (UUID), the same on every retry.",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 100 code points."
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Optional, at most 1,000 code points."
+          }
+        },
+        "description": "Body of `POST /api/v1/teams`."
+      },
+      "CreateTeamResponse": {
+        "required": [
+          "team",
+          "general"
+        ],
+        "type": "object",
+        "properties": {
+          "team": {
+            "description": "The team.",
+            "$ref": "#/components/schemas/TeamDto"
+          },
+          "general": {
+            "description": "The caller's sync row of the General channel.",
+            "$ref": "#/components/schemas/SyncConversationDto"
+          }
+        },
+        "description": "Response of `POST /api/v1/teams` (`201` created, `200` the same key again)."
+      },
       "CurrentSessionResponse": {
         "required": [
           "sessionId",
@@ -2002,6 +6652,40 @@
           }
         },
         "description": "The current session as the client sees it."
+      },
+      "DevicePlatform": {
+        "enum": [
+          "unknown",
+          "web",
+          "windows",
+          "mac-os",
+          "linux",
+          "android",
+          "ios",
+          null
+        ]
+      },
+      "EmptyResponse": {
+        "type": "object",
+        "description": "M3: the empty object some writes answer with (`200 {}`)."
+      },
+      "HighlightDto": {
+        "required": [
+          "start",
+          "end"
+        ],
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "end": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "description": "A highlight range of a snippet: [Start, End) in UTF-16 units."
       },
       "HttpValidationProblemDetails": {
         "type": "object",
@@ -2110,6 +6794,16 @@
         },
         "description": "An identity source as the admin API shows it. Secrets are never included."
       },
+      "JobState": {
+        "enum": [
+          "pending",
+          "running",
+          "succeeded",
+          "dead",
+          "cancelled"
+        ],
+        "description": "Lifecycle of a Job."
+      },
       "LdapSignInRequest": {
         "type": "object",
         "properties": {
@@ -2172,6 +6866,43 @@
         },
         "description": "Response of `GET /api/v1/conversations/{id}/members`: the list and its version, from one statement."
       },
+      "MembersRevResponse": {
+        "required": [
+          "membersRev"
+        ],
+        "type": "object",
+        "properties": {
+          "membersRev": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "The channel's member set version after the request.",
+            "format": "int64"
+          }
+        },
+        "description": "Response of the channel member removal and role endpoints."
+      },
+      "MentionsDto": {
+        "type": "object",
+        "properties": {
+          "userIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Mentioned users as the sender listed them; omitted when empty."
+          },
+          "everyone": {
+            "type": "boolean",
+            "description": "Mention of every member (K6); omitted when false.",
+            "default": false
+          }
+        },
+        "description": "M3 (T4): the typed mention list (`yanki.v1.Mentions`)."
+      },
       "MessagePageResponse": {
         "required": [
           "messages",
@@ -2203,9 +6934,31 @@
           "hasMore": {
             "type": "boolean",
             "description": "More messages beyond the page in the reading direction."
+          },
+          "myReactions": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "M3 (T3, docs/protocol.md \"`myReactions` zarfı\"): for every message of the page whose reaction summary has an\nincomplete entry, the caller's complete emoji set on it, keyed by message id. Omitted while the reader returns null\n(the M2 bytes); written, `{}` when no key applies, when it returns a map. The reader returns a map from the commit\nthat fills it, independent of the announced feature level (docs/m3-plan.md P19 a); m3-message-data re-pins the byte\ntest in that commit and m3-integration adds the byte check over seeded M2 data."
           }
         },
         "description": "Response of `GET /api/v1/conversations/{id}/messages`: a page with its authoritative range."
+      },
+      "NotifyLevel": {
+        "enum": [
+          "all",
+          "mentions",
+          "none"
+        ],
+        "description": "Per-member notification preference.",
+        "default": 0
       },
       "OidcRedeemRequest": {
         "required": [
@@ -2314,6 +7067,65 @@
           }
         }
       },
+      "ReactionGroupDto": {
+        "required": [
+          "emoji",
+          "count"
+        ],
+        "type": "object",
+        "properties": {
+          "emoji": {
+            "type": "string",
+            "description": "One fully-qualified standard emoji (K8)."
+          },
+          "count": {
+            "type": "integer",
+            "description": "Users who reacted with it (a JSON number).",
+            "format": "int32"
+          },
+          "userIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "At most 5 of them in the order they reacted; complete exactly when its length equals `count`; omitted when empty."
+          }
+        },
+        "description": "M3 (T3, P7): one emoji of the reaction summary (`yanki.v1.ReactionGroup`)."
+      },
+      "ReactionUsersResponse": {
+        "required": [
+          "emoji",
+          "userIds"
+        ],
+        "type": "object",
+        "properties": {
+          "emoji": {
+            "type": "string",
+            "description": "The emoji asked for."
+          },
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Users who reacted with it, a page in reaction order (empty for a deleted message)."
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The next page's cursor; omitted on the last page."
+          }
+        },
+        "description": "M3 (T3): response of `GET /api/v1/conversations/{id}/messages/{messageId}/reactions`."
+      },
       "RemoveMemberResponse": {
         "required": [
           "membersRev"
@@ -2329,6 +7141,106 @@
         },
         "description": "Response of `DELETE /api/v1/conversations/{id}/members/{userId}`."
       },
+      "ResolveUsersRequest": {
+        "required": [
+          "userIds"
+        ],
+        "type": "object",
+        "properties": {
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1 to 200 ids; duplicates count once."
+          }
+        },
+        "description": "Body of `POST /api/v1/users/resolve`."
+      },
+      "SearchResponse": {
+        "required": [
+          "results"
+        ],
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchResultDto"
+            },
+            "description": "Hits in the server's order."
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Unpadded base64url continuation for the same query; omitted on the last page."
+          }
+        },
+        "description": "Response of `GET /api/v1/search`."
+      },
+      "SearchResultDto": {
+        "required": [
+          "messageId",
+          "conversationId",
+          "seq",
+          "senderId",
+          "createdAt",
+          "snippet",
+          "highlights"
+        ],
+        "type": "object",
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "description": "The message.",
+            "format": "uuid"
+          },
+          "conversationId": {
+            "type": "string",
+            "description": "Its conversation.",
+            "format": "uuid"
+          },
+          "seq": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Its seq.",
+            "format": "int64"
+          },
+          "senderId": {
+            "type": "string",
+            "description": "Its author.",
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "Its creation time.",
+            "format": "date-time"
+          },
+          "snippet": {
+            "type": "string",
+            "description": "A fragment of the indexed raw body (at most 200 UTF-16 units, provisional); shown as plain text."
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HighlightDto"
+            },
+            "description": "[start, end) ranges in UTF-16 units of the snippet, ascending, not overlapping."
+          },
+          "parentId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The thread root of a reply; omitted on a root.",
+            "format": "uuid"
+          }
+        },
+        "description": "One hit."
+      },
       "SessionAuthMethod": {
         "enum": [
           "unknown",
@@ -2338,6 +7250,19 @@
           "oidc"
         ],
         "description": "How a Session was authenticated. Values are permanent and\nonly ever appended."
+      },
+      "SessionEndedResponse": {
+        "required": [
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "From a closed set: `revoked` (signed out, or revoked by an administrator)."
+          }
+        },
+        "description": "M3 (docs/m3-plan.md P18 b): the body of a `401` to `GET /api/v1/auth/session` when the presented session\nexists and was ended on purpose. Every other 401 (expired, unknown, no credential) has no body."
       },
       "SessionResponse": {
         "required": [
@@ -2424,6 +7349,32 @@
           }
         },
         "description": "Response of `DELETE /api/v1/admin/users/{userId}/sessions`."
+      },
+      "SetChannelRoleRequest": {
+        "required": [
+          "role"
+        ],
+        "type": "object",
+        "properties": {
+          "role": {
+            "description": "`admin` or `member` (`owner` is a 400: ownership is never handed over by hand).",
+            "$ref": "#/components/schemas/ConversationRole"
+          }
+        },
+        "description": "Body of `PUT /api/v1/channels/{id}/members/{userId}/role`."
+      },
+      "SetTeamRoleRequest": {
+        "required": [
+          "role"
+        ],
+        "type": "object",
+        "properties": {
+          "role": {
+            "description": "`owner` or `member`.",
+            "$ref": "#/components/schemas/TeamMemberRole"
+          }
+        },
+        "description": "Body of `PUT /api/v1/teams/{teamId}/members/{userId}/role`."
       },
       "SignInResponse": {
         "required": [
@@ -2542,6 +7493,63 @@
             ],
             "description": "Time of the newest message; omitted when there is none.",
             "format": "date-time"
+          },
+          "teamId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "M3 (T6): the channel's team; omitted when not a team channel.",
+            "format": "uuid"
+          },
+          "visibility": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "M3: `public` or `private`; team channels only.",
+                "$ref": "#/components/schemas/ChannelVisibility"
+              }
+            ]
+          },
+          "general": {
+            "type": "boolean",
+            "description": "M3 (K4 b): the team's General channel (it has no `title`); omitted when false.",
+            "default": false
+          },
+          "topic": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "M3: the channel topic; omitted when none."
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "M3: archived (no write is accepted); omitted when false.",
+            "default": false
+          },
+          "mentionCount": {
+            "type": "integer",
+            "description": "M3 (T4): the caller's mention counter (a JSON number); omitted when 0.",
+            "format": "int32",
+            "default": 0
+          },
+          "lastEveryoneSeq": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "M3 (T4, K6): seq of the latest mention of everyone; omitted when there was none.",
+            "format": "int64"
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "M3: the caller muted the conversation; omitted when false.",
+            "default": false
+          },
+          "notifyLevel": {
+            "description": "M3: `all`, `mentions` or `none`; omitted when `all`.",
+            "$ref": "#/components/schemas/NotifyLevel"
           }
         },
         "description": "One conversation as the caller sees it: a row of `GET /api/v1/sync`."
@@ -2582,6 +7590,241 @@
         },
         "description": "Response of `GET /api/v1/sync`: every current membership of the caller, unpaged."
       },
+      "TeamDto": {
+        "required": [
+          "id",
+          "name",
+          "role",
+          "generalChannelId"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The team.",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 100 code points."
+          },
+          "role": {
+            "description": "The caller's team role: `member` or `owner`.",
+            "$ref": "#/components/schemas/TeamMemberRole"
+          },
+          "generalChannelId": {
+            "type": "string",
+            "description": "The team's General channel.",
+            "format": "uuid"
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Omitted when none."
+          }
+        },
+        "description": "A team as the caller sees it (the protocol's team object)."
+      },
+      "TeamMemberDto": {
+        "required": [
+          "userId",
+          "role"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "$ref": "#/components/schemas/TeamMemberRole"
+          }
+        },
+        "description": "One team member."
+      },
+      "TeamMemberRole": {
+        "enum": [
+          "member",
+          "owner"
+        ],
+        "description": "Role inside a Team."
+      },
+      "TeamMembersAddedResponse": {
+        "required": [
+          "added"
+        ],
+        "type": "object",
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Users that became team members."
+          }
+        },
+        "description": "Response of `POST /api/v1/teams/{teamId}/members`."
+      },
+      "TeamMembersResponse": {
+        "required": [
+          "members"
+        ],
+        "type": "object",
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamMemberDto"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "description": "Response of `GET /api/v1/teams/{teamId}/members` (paged: `limit` 1–1,000, default 500; `cursor`)."
+      },
+      "TeamResponse": {
+        "required": [
+          "team"
+        ],
+        "type": "object",
+        "properties": {
+          "team": {
+            "$ref": "#/components/schemas/TeamDto"
+          }
+        },
+        "description": "Response of `GET` and `PATCH /api/v1/teams/{teamId}`."
+      },
+      "TeamsResponse": {
+        "required": [
+          "teams"
+        ],
+        "type": "object",
+        "properties": {
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamDto"
+            },
+            "description": "The caller's teams; order undefined."
+          }
+        },
+        "description": "Response of `GET /api/v1/teams`."
+      },
+      "ThreadPageResponse": {
+        "required": [
+          "replies",
+          "rangeFrom",
+          "rangeTo",
+          "hasMore",
+          "myReactions"
+        ],
+        "type": "object",
+        "properties": {
+          "replies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatMessageDto"
+            },
+            "description": "Visible replies of the root, seq ascending."
+          },
+          "rangeFrom": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Authoritative for this root's replies only, as the history page's range.",
+            "format": "int64"
+          },
+          "rangeTo": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Upper end.",
+            "format": "int64"
+          },
+          "hasMore": {
+            "type": "boolean",
+            "description": "More replies beyond the page in the reading direction."
+          },
+          "myReactions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "As IReadOnlyDictionary&lt;Guid, IReadOnlyList&lt;string&gt;&gt;? MessagePageResponse.MyReactions, always written (`{}` when no key applies)."
+          },
+          "root": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The root with its summary when visible to the caller; omitted otherwise (the client shows a placeholder).",
+                "$ref": "#/components/schemas/ChatMessageDto"
+              }
+            ]
+          }
+        },
+        "description": "M3 (T1): response of `GET /api/v1/conversations/{id}/threads/{rootId}`."
+      },
+      "ThreadSummaryDto": {
+        "type": "object",
+        "properties": {
+          "replyCount": {
+            "type": "integer",
+            "description": "Replies, deleted ones included (a JSON number); omitted when 0.",
+            "format": "int32",
+            "default": 0
+          },
+          "lastReplySeq": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "The highest reply seq, the merge key; omitted when 0.",
+            "format": "int64",
+            "default": 0
+          },
+          "lastReplyAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "That reply's creation time; omitted when there is no reply.",
+            "format": "date-time"
+          }
+        },
+        "description": "M3 (T1): a root's thread summary (`yanki.v1.ThreadSummary`); `{}` = no replies."
+      },
+      "UpdateChannelRequest": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "topic": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "archived": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          }
+        },
+        "description": "Body of `PATCH /api/v1/channels/{id}`; an empty `topic` clears it; `visibility` is a 400."
+      },
       "UpdateIdentitySourceRequest": {
         "required": [
           "name",
@@ -2603,6 +7846,71 @@
           }
         },
         "description": "Body of `PUT /api/v1/admin/identity-sources/{id}`. Kind and home domain cannot change."
+      },
+      "UpdateTeamRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "description": "Body of `PATCH /api/v1/teams/{teamId}`; an empty `description` clears it."
+      },
+      "UserDto": {
+        "required": [
+          "id",
+          "displayName",
+          "active"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The user.",
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "The display name."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Whether the user is active; always written."
+          },
+          "upn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The user principal name; omitted when the source has none."
+          }
+        },
+        "description": "A user as the directory shows it."
+      },
+      "UsersResponse": {
+        "required": [
+          "users"
+        ],
+        "type": "object",
+        "properties": {
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserDto"
+            },
+            "description": "Resolve: every known id, order undefined. Search: by folded display name, then id."
+          }
+        },
+        "description": "Response of `POST /api/v1/users/resolve` and `GET /api/v1/users/search`."
       }
     }
   },
@@ -2618,6 +7926,18 @@
     },
     {
       "name": "chat"
+    },
+    {
+      "name": "teams"
+    },
+    {
+      "name": "users"
+    },
+    {
+      "name": "search"
+    },
+    {
+      "name": "ops"
     }
   ]
 }

@@ -151,6 +151,12 @@ type NotifyLevel = 'all' | 'mentions' | 'none';
 type Visibility = 'public' | 'private';
 type Json = Record<string, unknown>;
 type Ok = (status: number, json: unknown) => ReferenceHttpResponse;
+/** A parsed seq-page query (history and thread page). */
+interface SeqQuery {
+  before: number | undefined;
+  after: number | undefined;
+  limit: number;
+}
 
 interface RefUser {
   id: string;
@@ -2270,13 +2276,10 @@ export class ReferenceServer {
     visible: RefMessage[],
     visibleFrom: number,
     lastSeq: number,
-    params: URLSearchParams,
+    query: URLSearchParams | SeqQuery,
   ): { selected: RefMessage[]; rangeFrom: number; rangeTo: number; hasMore: boolean } {
-    const before = this.seqParam(params, 'beforeSeq');
-    const after = this.seqParam(params, 'afterSeq');
-    if (before !== undefined && after !== undefined)
-      throw badRequest('beforeSeq and afterSeq are exclusive.');
-    const limit = this.limitParam(params, 50);
+    const { before, after, limit } =
+      query instanceof URLSearchParams ? this.seqQuery(query) : query;
     if (after !== undefined) {
       const candidates = visible.filter((m) => m.seq > after);
       const selected = candidates.slice(0, limit);
@@ -2298,6 +2301,15 @@ export class ReferenceServer {
       rangeTo: upper,
       rangeFrom: hasMore ? (selected[0]?.seq ?? visibleFrom) : visibleFrom,
     };
+  }
+
+  /** The query of a seq page (`beforeSeq` or `afterSeq`, `limit`), parsed; `400` when malformed. */
+  private seqQuery(params: URLSearchParams): SeqQuery {
+    const before = this.seqParam(params, 'beforeSeq');
+    const after = this.seqParam(params, 'afterSeq');
+    if (before !== undefined && after !== undefined)
+      throw badRequest('beforeSeq and afterSeq are exclusive.');
+    return { before, after, limit: this.limitParam(params, 50) };
   }
 
   /** The `myReactions` envelope ("HTTP API (M3)"): only messages with an incomplete entry. */
@@ -2358,13 +2370,17 @@ export class ReferenceServer {
     };
   }
 
-  /** "Okuma: thread sayfası" (T1). */
+  /**
+   * "Okuma: thread sayfası" (T1). Order (docs/m3-plan.md P19 c): the query's format (`400`), then
+   * membership, visibility and the read (`404` or `200`); the route has no budget.
+   */
   private threadPage(
     userId: string,
     conversationId: string | null,
     rawRootId: string | undefined,
     params: URLSearchParams,
   ): Json {
+    const query = this.seqQuery(params);
     const { conversation, member } = this.memberConversation(userId, conversationId);
     const rootId = canonicalUuid(rawRootId);
     const root = conversation.messages.find((m) => m.id === rootId);
@@ -2374,7 +2390,7 @@ export class ReferenceServer {
     );
     const rootVisible = root.seq >= member.visibleFromSeq;
     if (!rootVisible && replies.length === 0) throw notFound('Thread not found.');
-    const page = this.seqPage(replies, member.visibleFromSeq, conversation.lastSeq, params);
+    const page = this.seqPage(replies, member.visibleFromSeq, conversation.lastSeq, query);
     const json: Json = {
       replies: page.selected.map((m) => this.httpMessage(m)),
       rangeFrom: page.rangeFrom.toString(),
@@ -2386,33 +2402,39 @@ export class ReferenceServer {
     return json;
   }
 
-  /** "Ayrıntı ucu" of a reaction (T3). */
+  /**
+   * "Ayrıntı ucu" of a reaction (T3). Order (docs/m3-plan.md P19 c): format (`400`), the detail
+   * budget (`429`; not imitated here), then membership, visibility and the read (`404` or `200`).
+   */
   private reactionDetail(
     userId: string,
     conversationId: string | null,
     rawMessageId: string | undefined,
     url: URL,
   ): Json {
-    const { conversation, member } = this.memberConversation(userId, conversationId);
-    const message = this.visibleMessage(conversation, member, canonicalUuid(rawMessageId) ?? '');
     const emoji = url.searchParams.get('emoji');
     if (emoji === null || !reactionEmojiSet().has(emoji))
       throw badRequest('emoji is missing or not a standard emoji.');
     const { limit, offset, key } = this.listPage(url, 200, 100);
+    const { conversation, member } = this.memberConversation(userId, conversationId);
+    const message = this.visibleMessage(conversation, member, canonicalUuid(rawMessageId) ?? '');
     const all = message.reactors.get(emoji) ?? [];
     const json: Json = { emoji, userIds: all.slice(offset, offset + limit) };
     if (offset + limit < all.length) json.nextCursor = this.encodeCursor(key, offset + limit);
     return json;
   }
 
-  /** "Kayıp denetimi özeti (T12)". */
+  /**
+   * "Kayıp denetimi özeti (T12)". Order (docs/m3-plan.md P19 c): format and range (`400`), the
+   * budget (`429`; not imitated here), then membership, visibility and the read (`404` or `200`).
+   */
   private audit(userId: string, conversationId: string | null, params: URLSearchParams): Json {
-    const { conversation, member } = this.memberConversation(userId, conversationId);
     const from = this.seqParam(params, 'fromSeq');
     const to = this.seqParam(params, 'toSeq');
     if (from === undefined || to === undefined) throw badRequest('fromSeq and toSeq are required.');
     if (from < 1 || from > to || to - from + 1 > MAX_AUDIT_RANGE)
       throw badRequest('The range is invalid.');
+    const { conversation, member } = this.memberConversation(userId, conversationId);
     const through = Math.min(to, conversation.lastSeq);
     const lines = conversation.messages
       .filter((m) => m.seq >= from && m.seq <= through && m.seq >= member.visibleFromSeq)

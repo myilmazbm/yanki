@@ -58,5 +58,8 @@ da köken istisnası eklenmez.
 - `endSession('revoked' | 'expired')`: sunucu oturumu bitirdi; uygulama oturum açma sayfasına geçer, nedenini söyler ve
   yeniden girişten sonra aynı sayfaya döner.
 - `subscribeSession(listener)` ve `getSessionState()`: oturum durumunun her değişimi; hiçbir adımın görmediği durum da
-  dahil: sayfa açıldı ve sunucu oturum tanımıyor (`signed-out`, `ended` yok). Böyle bir açılışta bulunan yerel deponun
-  hemen mi yoksa yalnız sonraki girişte mi silineceği henüz kararlaştırılmadı (T13 / K11 (d) okuması, liderde).
+  dahil: sayfa açıldı ve sunucu oturum tanımıyor (`signed-out`, `ended` yok). Böyle bir açılışta bulunan yerel depo
+  için kural `docs/m3-plan.md` P18 (b)'dir: oturum sorusunun 401 yanıtı `reason: "revoked"` taşıyorsa (oturum bilerek
+  sonlandırıldı) yerel veri hemen silinir; neden yoksa (süre dolmuş, çerez yok) veri bir sonraki oturum açmaya kadar durur:
+  aynı kullanıcı sürdürür, başka kullanıcı girerse motor başlamadan silinir. Nedeni `AuthClient.lastSessionCheck()` verir;
+  uygulaması `m3-web-data`'dadır.
