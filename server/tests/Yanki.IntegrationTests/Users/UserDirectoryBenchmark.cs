@@ -38,6 +38,18 @@ public sealed partial class UserDirectoryBenchmark(YankiDatabaseFixture fixture,
         "Akın", "Aksoy", "Uçar", "Ünal", "Işık", "İnce", "Bulut", "Tekin", "Ateş", "Smith", "Müller", "Rossi", "Novak",
     ];
 
+    private static readonly string[] Titles =
+    [
+        "Kıdemli Yazılım Geliştirme Uzmanı", "Bilgi Teknolojileri Altyapı Müdürü", "Satış Operasyonları Uzmanı",
+        "İnsan Kaynakları İş Ortağı", "Senior Financial Reporting Analyst", "Müşteri Deneyimi Takım Lideri",
+    ];
+
+    private static readonly string[] Departments =
+    [
+        "Bilgi Teknolojileri Genel Müdür Yardımcılığı", "Kurumsal Satış ve Pazarlama Direktörlüğü",
+        "İnsan Kaynakları ve Organizasyonel Gelişim", "Finans ve Mali İşler Direktörlüğü", "Müşteri Hizmetleri Operasyonları",
+    ];
+
     private static bool Enabled => string.Equals(Environment.GetEnvironmentVariable("YANKI_BENCH"), "1", StringComparison.Ordinal);
 
     [RequiresSqlServerFact]
@@ -57,7 +69,19 @@ public sealed partial class UserDirectoryBenchmark(YankiDatabaseFixture fixture,
             string last = LastNames[random.Next(LastNames.Length)];
             string upn = string.Create(CultureInfo.InvariantCulture, $"{NameFolding.Fold(first)}.{NameFolding.Fold(last)}{i}@corp.example");
             byte state = random.Next(100) < 5 ? (byte)1 : (byte)0; // 5 % disabled
-            rows.Add(new UserDirectorySql.Row(Guid.CreateVersion7(), $"{first} {last}", random.Next(100) < 90 ? upn : null, state));
+            bool synced = random.Next(100) < 90;
+
+            // A directory-synced row is as wide as the sync writes it: mail, objectSid, objectGUID, title, department.
+            rows.Add(new UserDirectorySql.Row(
+                Guid.CreateVersion7(),
+                $"{first} {last}",
+                synced ? upn : null,
+                state,
+                Email: synced ? upn : null,
+                Sid: synced ? string.Create(CultureInfo.InvariantCulture, $"S-1-5-21-{random.Next(1_000_000_000, int.MaxValue)}-{random.Next(1_000_000_000, int.MaxValue)}-{random.Next(1_000_000_000, int.MaxValue)}-{1000 + i}") : null,
+                ExternalId: synced ? Guid.NewGuid().ToString("D") : null,
+                Title: Titles[random.Next(Titles.Length)],
+                Department: Departments[random.Next(Departments.Length)]));
         }
 
         await UserDirectorySql.InsertAsync(fixture, rows, ct);
@@ -65,7 +89,8 @@ public sealed partial class UserDirectoryBenchmark(YankiDatabaseFixture fixture,
         output.WriteLine($"users: {await fixture.ScalarAsync<long>("SELECT COUNT_BIG(*) FROM dbo.users", ct)}, " +
             $"pages: {await fixture.ScalarAsync<long>("SELECT SUM(used_page_count) FROM sys.dm_db_partition_stats WHERE object_id = OBJECT_ID('dbo.users') AND index_id = 1", ct)}");
 
-        string ids = "[" + string.Join(',', rows.Take(200).Select(r => $"\"{r.Id:D}\"")) + "]";
+        // Resolve ids as a screen asks for them: scattered over the table, not neighbours on a few pages.
+        string ids = "[" + string.Join(',', rows.OrderBy(_ => random.Next()).Take(200).Select(r => $"\"{r.Id:D}\"")) + "]";
         await MeasureAsync("resolve 200 ids", """
             SELECT u.id, u.display_name, u.upn, u.state
             FROM OPENJSON(@ids) WITH (id uniqueidentifier '$') AS j

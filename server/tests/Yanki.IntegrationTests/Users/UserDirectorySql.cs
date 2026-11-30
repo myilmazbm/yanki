@@ -7,8 +7,13 @@ namespace Yanki.IntegrationTests.Users;
 /// <summary>Writes directory rows straight into <c>dbo.users</c> of a test database (any writer may change them).</summary>
 internal static class UserDirectorySql
 {
-    /// <summary>One user row as the tests seed it; <paramref name="State"/> 0 active, 1 disabled, 2 deleted.</summary>
-    public sealed record Row(Guid Id, string DisplayName, string? Upn, byte State = 0);
+    /// <summary>
+    /// One user row as the tests seed it; <paramref name="State"/> 0 active, 1 disabled, 2 deleted. The other directory
+    /// columns are optional (the 50,000-user measurement fills them to the width of directory-synced rows).
+    /// </summary>
+    public sealed record Row(
+        Guid Id, string DisplayName, string? Upn, byte State = 0,
+        string? Email = null, string? Sid = null, string? ExternalId = null, string? Title = null, string? Department = null);
 
     /// <summary>Inserts <paramref name="rows"/> with one bulk copy.</summary>
     public static async Task InsertAsync(YankiDatabaseFixture fixture, IReadOnlyList<Row> rows, CancellationToken cancellationToken)
@@ -21,6 +26,11 @@ internal static class UserDirectorySql
         table.Columns.Add("user_name", typeof(string));
         table.Columns.Add("upn", typeof(string));
         table.Columns.Add("display_name", typeof(string));
+        table.Columns.Add("email", typeof(string));
+        table.Columns.Add("sid", typeof(string));
+        table.Columns.Add("external_id", typeof(string));
+        table.Columns.Add("title", typeof(string));
+        table.Columns.Add("department", typeof(string));
         table.Columns.Add("state", typeof(byte));
         table.Columns.Add("is_bot", typeof(bool));
         table.Columns.Add("is_org_admin", typeof(bool));
@@ -31,7 +41,8 @@ internal static class UserDirectorySql
         {
             table.Rows.Add(
                 row.Id, fixture.IdentitySourceId, "yanki.test", row.Id.ToString("N"), (object?)row.Upn ?? DBNull.Value,
-                row.DisplayName, row.State, false, false, false, now, now);
+                row.DisplayName, Value(row.Email), Value(row.Sid), Value(row.ExternalId), Value(row.Title), Value(row.Department),
+                row.State, false, false, false, now, now);
         }
 
         await using SqlConnection connection = await fixture.OpenAsync(cancellationToken);
@@ -43,6 +54,8 @@ internal static class UserDirectorySql
 
         await bulk.WriteToServerAsync(table, cancellationToken);
     }
+
+    private static object Value(string? text) => (object?)text ?? DBNull.Value;
 
     /// <summary>Runs one statement against the test database.</summary>
     public static async Task ExecuteAsync(YankiDatabaseFixture fixture, string sql, CancellationToken cancellationToken, params SqlParameter[] parameters)
