@@ -57,6 +57,7 @@ export {
   DEFAULT_MESSAGE_LIMITS,
   DEFAULT_SEND_LIMITS,
   isYankiSendError,
+  messageLimitsFrom,
   YankiSendError,
 } from './outbox/validate.js';
 export type { MessageLimits, SendLimits, YankiSendErrorReason } from './outbox/validate.js';
@@ -66,6 +67,7 @@ export type {
   OperationKind,
   SendExtras,
 } from './outbox/operations.js';
+export { isM3Send } from './outbox/operations.js';
 export { createChatStore } from './store/store.js';
 export type {
   ChatState,
@@ -94,6 +96,7 @@ export type { OpsApi } from './api/ops.js';
 export { createAdminApi } from './api/admin.js';
 export type { AdminApi } from './api/admin.js';
 export { foldName } from './text/foldName.js';
+export { STANDARD_EMOJI, isStandardEmoji } from './text/emoji.js';
 export { isYankiApiError, YankiApiError } from './api/errors.js';
 export type { ChatProblemCode, YankiApiErrorInit, YankiApiErrorReason } from './api/errors.js';
 export type {
@@ -109,6 +112,12 @@ export type {
   AdminSearchNode,
   AdminTeam,
   AdminTimeRange,
+  AdminIdentitySource,
+  AdminCreateIdentitySource,
+  AdminUpdateIdentitySource,
+  AdminSyncRequested,
+  AdminSession,
+  AdminSessionsRevoked,
   AuditCompletion,
   AuditDigest,
   ChangesPage,

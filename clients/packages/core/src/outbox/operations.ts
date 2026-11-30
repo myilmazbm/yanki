@@ -18,12 +18,24 @@ export type OperationKind = 'send' | StoredOperationKind;
  */
 export type MessageRef = { messageId: string } | { clientMsgId: string };
 
-/** What a send carries beyond body and metadata in M3; either makes it an M3 request. */
+/**
+ * What a send carries beyond body and metadata in M3. A `parentId`, or a non-empty mention list
+ * (`userIds` not empty or `everyone: true`), makes it an M3 request (T8); an empty list is the
+ * same as none, so a composer may always pass one. See {@link isM3Send}.
+ */
 export interface SendExtras {
   /** The thread root: the send is a reply. */
   parentId?: string;
   /** The typed mention list (T4); `<@id>` tokens in the body only mark where. */
   mentions?: MessageMentions;
+}
+
+/** Whether `extras` make a send an M3 request (the condition of {@link SendExtras}). */
+export function isM3Send(extras: SendExtras | undefined): boolean {
+  if (extras === undefined) return false;
+  if (extras.parentId !== undefined) return true;
+  const mentions = extras.mentions;
+  return mentions !== undefined && (mentions.userIds.length > 0 || mentions.everyone);
 }
 
 /**

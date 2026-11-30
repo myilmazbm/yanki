@@ -32,10 +32,11 @@ import type { EventSubscriber } from '../events.js';
 import type { Logger } from '../logger.js';
 import { noopLogger } from '../logger.js';
 import { notImplemented, notImplementedAsync } from '../notImplemented.js';
+import { isM3Send } from '../outbox/operations.js';
 import type { MessageRef, OperationFailure, SendExtras } from '../outbox/operations.js';
 import { Outbox } from '../outbox/outbox.js';
 import type { SendLimits } from '../outbox/validate.js';
-import { DEFAULT_SEND_LIMITS } from '../outbox/validate.js';
+import { DEFAULT_SEND_LIMITS, messageLimitsFrom } from '../outbox/validate.js';
 import type {
   ChannelVisibility,
   MessageMentions,
@@ -159,8 +160,9 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
   hasPendingOperations(): boolean;
 
   /**
-   * Queue a message; resolves with its `clientMsgId` once durable. `extras` (M3: a reply's root,
-   * mentions) make it an M3 request, held in the queue while the connection's level is below 3.
+   * Queue a message; resolves with its `clientMsgId` once durable. `extras` with a reply's root or
+   * a non-empty mention list ({@link SendExtras}) make it an M3 request, held in the queue while
+   * the connection's level is below 3; an empty mention list does not.
    *
    * @throws {YankiSendError} when the server would reject it permanently.
    */
@@ -173,9 +175,16 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
   retrySend(clientMsgId: string): Promise<void>;
   discardSend(clientMsgId: string): Promise<void>;
   /**
-   * Delete a message (an own one, or as a moderator in a channel, K5). M2: sent at once and
-   * rejected with the server's error. M3: a queued operation ("İşlem kuyruğu (T14)"); a
-   * {@link MessageRef} names a send not acknowledged yet.
+   * Delete a message (an own one, or as a moderator in a channel, K5): a queued operation
+   * ("İşlem kuyruğu (T14)"); a {@link MessageRef} names a send not acknowledged yet. The contract,
+   * the same for both argument forms and every feature level: it resolves once the operation is
+   * durable, and a permanent failure (`FORBIDDEN`, `NOT_FOUND`, …) arrives only through the
+   * `operationFailed` event, never as a rejection. It rejects only when the operation cannot be
+   * queued (storage failure). Write the UI against the event.
+   *
+   * Until `m3-client-engine` fills it, the string form still runs M2's body (sent at once,
+   * rejected with the server's error) and the {@link MessageRef} form throws
+   * `YankiNotImplementedError`; that interim behaviour is not the contract.
    */
   deleteMessage(conversationId: string, message: string | MessageRef): Promise<void>;
   /**
@@ -380,16 +389,10 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     engine.handleFrame(frame);
   });
   ws.on('welcome', (welcome) => {
-    const announced = welcome.limits;
+    const announced = messageLimitsFrom(welcome.limits);
     limits = {
-      maxBodyLength:
-        announced !== undefined && announced.maxBodyLength > 0
-          ? announced.maxBodyLength
-          : DEFAULT_SEND_LIMITS.maxBodyLength,
-      maxMetadataBytes:
-        announced !== undefined && announced.maxMetadataBytes > 0
-          ? announced.maxMetadataBytes
-          : DEFAULT_SEND_LIMITS.maxMetadataBytes,
+      maxBodyLength: announced.maxBodyLength,
+      maxMetadataBytes: announced.maxMetadataBytes,
     };
     engine
       .handleOpen(welcome)
@@ -456,7 +459,7 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     hasPendingOperations: () => outbox.list().length > 0,
 
     send(conversationId, body, metadata = '', extras) {
-      if (extras?.parentId !== undefined || extras?.mentions !== undefined) {
+      if (isM3Send(extras)) {
         return notImplementedAsync('ChatClient.send (M3 extras)', ENGINE_OWNER);
       }
       return outbox.send(lower(conversationId), body, metadata);

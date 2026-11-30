@@ -592,13 +592,21 @@ M3'ün istemci yüzeyi tip ve imza olarak donmuştur; gövdeleri dalga 1 paketle
 | Depolama sözleşmesi v2: `STORAGE_SCHEMA_VERSION`, mesaj ve konuşmanın M3 alanları, `StoredMessageLocal` (thread tabanı, "benim tepkim", görülen `rev`), `StoredOperation`, `MessageQuery.roots`, `listThread`, `getMessageLocals`, `listOperations`, `destroy` | `src/storage/Storage.ts` | `m3-client-model` (`MemoryStorage`, `IdbStorage`, uygunluk paketi) |
 | HTTP modülleri: `ChatApi.thread/reactionUsers/auditDigest`, `TeamsApi`, `DirectoryApi`, `SearchApi` + `parseSearchInput`, `OpsApi`, `AdminApi`; ayrıştırılmış tipler `src/api/types.ts`'te | `src/api/**` | `m3-client-model` |
 | `ChatClient`'ın M3 yöntemleri ve olayları (`sessionEnded`, `operationFailed`), `MessageView`, `TeamView`, işlem kuyruğu, kayıp denetimi koşusu, `CLIENT_FEATURE_LEVEL` | `src/{sync,outbox,store}/**` | `m3-client-engine` |
-| Tek evli yardımcılar (uygulanmış): `auditDigest` (ortak vektörler), `foldName` (sunucunun `NameFolding`'i), `AuthClient.checkSession` (401'in nedeni, P18 b) | `src/sync/lossAudit.ts`, `src/text/foldName.ts`, `src/auth/client.ts` | — |
+| Tek evli yardımcılar (uygulanmış): `auditDigest` (ortak vektörler), `foldName` (sunucunun `NameFolding`'i), `STANDARD_EMOJI` + `isStandardEmoji` (`api/emoji` ile aynı listeden üretilir, `@yanki/protocol` `pnpm gen`), `messageLimitsFrom` (`Welcome.limits` → `ChatState.limits`), `isM3Send`, `AuthClient.checkSession` (401'in nedeni, P18 b) | `src/sync/lossAudit.ts`, `src/text/{foldName,emoji}.ts`, `src/outbox/{validate,operations}.ts`, `src/auth/client.ts` | — |
 
 Web veri katmanının yaşam döngüsüne bağlanması: motor `createChatClient({ storage, … })`, `start()`, `shutdown()` ile
 başlar ve durur; bağlantı durumu `client.ws.state` ve `client.ws.on('stateChange')`'dir (ya da `ChatState.connection`);
 oturum kapatma uyarısı `hasPendingOperations()`'a bakar; yerel veritabanı `Storage.destroy()` ile silinir; sunucunun
 sonlandırdığı oturum `client.on('sessionEnded', reason)` ile gelir (`checkSession` seçeneğiyle `revoked` ayırt edilir);
 oturumsuz açılışta nedeni `AuthClient.lastSessionCheck()` verir.
+
+HTTP'den ya da çerçeveden gelen mesaj `ChatMessageRecord`'dur: `StoredMessage` artı kökün `thread` özeti. Özet `rev`
+durumunun parçası olmadığından mesaj deposuna yazılmaz; tek yazma yolu onu `StoredMessageLocal.threadBase`'e katar (P8).
+
+Liderin kararını bekleyen dikişler (`m3-contracts-seams` incelemesi): rastgele bir `seq`'e atlama (C2: geçmişe bitişik
+olmayan pencere, `loadAround` önerisi), Etkinlik görünümünün çekirdek sorgusu (C9) ve `ChatState.featureLevel`'in etkin
+düzey olup olmadığı ile web paketlerinin tek kapısı (C8). Bunlar karara kadar çekirdekte yoktur; bir paket bunlara
+gereksinirse lidere sorar.
 
 ## Sonra
 

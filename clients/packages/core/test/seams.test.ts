@@ -3,13 +3,19 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { auditDigest, auditDigestText, foldName } from '../src/index.js';
+import {
+  auditDigest,
+  auditDigestText,
+  foldName,
+  isStandardEmoji,
+  STANDARD_EMOJI,
+} from '../src/index.js';
 import type { AuditDigestRow } from '../src/index.js';
 
 /**
- * The two pure helpers of the M3 seams that have one home in the core: the loss audit digest
- * (shared vectors with the server and both flow runners) and the directory's name folding (the
- * server's `NameFolding` cases).
+ * The pure helpers of the M3 seams that have one home in the core: the loss audit digest (shared
+ * vectors with the server and both flow runners), the directory's name folding (the server's
+ * `NameFolding` cases) and the standard emoji set (the same list as `api/emoji`).
  */
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
@@ -67,5 +73,19 @@ describe('name folding', () => {
     ['ΟΔΟΣ', 'οδοσ'],
   ])('folds %s', (text, folded) => {
     expect(foldName(text)).toBe(folded);
+  });
+});
+
+describe('standard emoji set', () => {
+  it('is api/emoji/emoji-15.1.txt, sequence for sequence', () => {
+    const lines = readFileSync(join(root, 'api', 'emoji', 'emoji-15.1.txt'), 'utf8')
+      .split('\n')
+      .filter((line) => line.length > 0 && !line.startsWith('# '));
+    expect(STANDARD_EMOJI).toEqual(lines);
+    expect(isStandardEmoji('👍')).toBe(true);
+    expect(isStandardEmoji('👍🏽')).toBe(true);
+    expect(isStandardEmoji('#️⃣')).toBe(true);
+    expect(isStandardEmoji('🏽')).toBe(false);
+    expect(isStandardEmoji('a')).toBe(false);
   });
 });

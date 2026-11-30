@@ -17,6 +17,8 @@ import type {
 import type { PresenceChange, SyncChange, SyncEngine } from '../sync/engine.js';
 import type { TimerHandle, TimerHost } from '../time.js';
 import type { WsClient, WsClientState } from '../ws/types.js';
+import type { MessageLimits } from '../outbox/validate.js';
+import { DEFAULT_MESSAGE_LIMITS, messageLimitsFrom } from '../outbox/validate.js';
 
 /** A conversation as the UI shows it. */
 export interface ConversationView {
@@ -29,11 +31,21 @@ export interface ConversationView {
   dmPeerId?: string;
   lastSeq: bigint;
   lastReadSeq: bigint;
-  /** `lastSeq − lastReadSeq`, never negative. */
+  /**
+   * The client's unread count (docs/protocol.md "Okunmamış sayısı (istemci)"):
+   * `max(0, (L − lastReadSeq) − |X|)` with `L = max(lastSeq, W)` and `X` the held messages above
+   * the cursor that are replies or the user's own. Until `m3-client-engine` derives it, it is
+   * M2's `lastSeq − lastReadSeq` (never negative), which is only an upper bound.
+   */
   unread: bigint;
   lastMessageAt?: number;
   membersStale: boolean;
-  /** Grows whenever this conversation's stored messages change; re-read them then. */
+  /**
+   * Grows whenever any view of this conversation's messages may have changed: the stored
+   * messages, the pending layer (an operation queued, acknowledged or failed), "my reaction"
+   * facts, thread bases and other local facts (`StoredMessageLocal`). `messageViews`,
+   * `messageView` and `threadViews` are pull-only: re-read them when it grows, and only then.
+   */
   messagesVersion: number;
   /** Sends of this conversation not stored as messages yet (pending or failed), send order. */
   outbox: readonly OutboxEntry[];
@@ -125,9 +137,17 @@ export interface ChatState {
   presence: ReadonlyMap<string, boolean>;
   /**
    * `featureLevel` of the latest `Welcome` (0 before the first and from an M2 node). M3 views and
-   * actions are open only at `FEATURE_LEVEL_M3` or above (T8).
+   * actions are open only at `FEATURE_LEVEL_M3` or above (T8). Open for the lead (seams review C8):
+   * whether this becomes the effective level `min(Welcome, CLIENT_FEATURE_LEVEL)`, which one gate
+   * the web packages share, and whether the user directory waits for the level raise.
    */
   featureLevel: number;
+  /**
+   * The limits of the latest `Welcome` (`messageLimitsFrom`; {@link DEFAULT_MESSAGE_LIMITS} before
+   * the first): the composer counter, the edit window, the mention and reaction caps. The same
+   * values the core's own checks apply.
+   */
+  limits: Readonly<MessageLimits>;
   /** The caller's teams (`GET /api/v1/teams`); empty below feature level 3. */
   teams: readonly TeamView[];
 }
@@ -182,6 +202,7 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
     typing: new Map(),
     presence: new Map(),
     featureLevel: 0,
+    limits: DEFAULT_MESSAGE_LIMITS,
     teams: [],
   };
 
@@ -317,8 +338,12 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
       publish({ connection });
     }),
     ws.on('welcome', (welcome) => {
-      if (welcome.featureLevel !== state.featureLevel)
-        publish({ featureLevel: welcome.featureLevel });
+      const limits = messageLimitsFrom(welcome.limits);
+      const same = (Object.keys(limits) as (keyof MessageLimits)[]).every(
+        (key) => limits[key] === state.limits[key],
+      );
+      if (welcome.featureLevel !== state.featureLevel || !same)
+        publish({ featureLevel: welcome.featureLevel, limits: same ? state.limits : limits });
     }),
   ];
   onOutbox();

@@ -70,6 +70,31 @@ export const DEFAULT_MESSAGE_LIMITS: Readonly<MessageLimits> = {
   reactionBurst: 20,
 };
 
+/**
+ * The one mapping of `Welcome.limits` (`yanki.v1.ServerLimits`, whose field names these are) to
+ * {@link MessageLimits}: a value of 0 means "not announced" and takes the default, except
+ * `editWindowSeconds`, where 0 means no limit (proto). `undefined` (no `limits`) gives the
+ * defaults. The send check, the engine's checks and `ChatState.limits` all read its result.
+ */
+export function messageLimitsFrom(
+  announced: Readonly<Partial<MessageLimits>> | undefined,
+): Readonly<MessageLimits> {
+  const pick = (key: Exclude<keyof MessageLimits, 'editWindowSeconds'>): number => {
+    const value = announced?.[key];
+    return value !== undefined && value > 0 ? value : DEFAULT_MESSAGE_LIMITS[key];
+  };
+  return {
+    maxBodyLength: pick('maxBodyLength'),
+    maxMetadataBytes: pick('maxMetadataBytes'),
+    maxMentionsPerMessage: pick('maxMentionsPerMessage'),
+    maxReactionsPerMessage: pick('maxReactionsPerMessage'),
+    editWindowSeconds: announced?.editWindowSeconds ?? DEFAULT_MESSAGE_LIMITS.editWindowSeconds,
+    everyoneMaxMembers: pick('everyoneMaxMembers'),
+    reactionsPerSecond: pick('reactionsPerSecond'),
+    reactionBurst: pick('reactionBurst'),
+  };
+}
+
 /** UTF-8 length of a string without `TextEncoder` (not in the platform-free lib). */
 export function utf8Length(text: string): number {
   let bytes = 0;

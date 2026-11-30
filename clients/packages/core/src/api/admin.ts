@@ -4,14 +4,20 @@ import type { ApiOptions } from './client.js';
 import type {
   AdminAuditLogEntry,
   AdminClientError,
+  AdminCreateIdentitySource,
+  AdminIdentitySource,
   AdminJob,
   AdminJobState,
   AdminLossAudit,
   AdminMetricRow,
   AdminNode,
   AdminSearchNode,
+  AdminSession,
+  AdminSessionsRevoked,
+  AdminSyncRequested,
   AdminTeam,
   AdminTimeRange,
+  AdminUpdateIdentitySource,
   Channel,
   Page,
   PageQuery,
@@ -45,6 +51,29 @@ export interface AdminApi {
   assignTeamOwner(teamId: string, userId: string): Promise<void>;
   /** The organisation administrator's removal (K11 (a)): the same result as a moderator delete. */
   removeMessage(conversationId: string, messageId: string): Promise<{ rev: bigint }>;
+
+  // Identity sources and sessions (K10; the M1 routes, docs/admin-api.md). Secrets are write-only.
+  /** `GET /api/v1/admin/identity-sources`. */
+  identitySources(): Promise<AdminIdentitySource[]>;
+  /** `GET /api/v1/admin/identity-sources/{id}`. */
+  identitySource(id: string): Promise<AdminIdentitySource>;
+  /** `POST /api/v1/admin/identity-sources` (`201`). */
+  createIdentitySource(request: AdminCreateIdentitySource): Promise<AdminIdentitySource>;
+  /** `PUT /api/v1/admin/identity-sources/{id}`; kind and home domain cannot change. */
+  updateIdentitySource(
+    id: string,
+    request: AdminUpdateIdentitySource,
+  ): Promise<AdminIdentitySource>;
+  /** `DELETE /api/v1/admin/identity-sources/{id}` (`204`). */
+  deleteIdentitySource(id: string): Promise<void>;
+  /** `POST /api/v1/admin/identity-sources/{id}/sync` (`202`): a directory sync is queued. */
+  syncIdentitySource(id: string): Promise<AdminSyncRequested>;
+  /** `GET /api/v1/admin/users/{userId}/sessions`. */
+  userSessions(userId: string): Promise<AdminSession[]>;
+  /** `DELETE /api/v1/admin/users/{userId}/sessions`: every session of the user. */
+  revokeUserSessions(userId: string): Promise<AdminSessionsRevoked>;
+  /** `DELETE /api/v1/admin/sessions/{sessionId}` (`204`). */
+  revokeSession(sessionId: string): Promise<void>;
 }
 
 /** Creates an {@link AdminApi}. (Stub: every call rejects until `m3-client-model`.) */
@@ -69,5 +98,14 @@ export function createAdminApi(_options: ApiOptions): AdminApi {
     removeTeamMember: stub('removeTeamMember'),
     assignTeamOwner: stub('assignTeamOwner'),
     removeMessage: stub('removeMessage'),
+    identitySources: stub('identitySources'),
+    identitySource: stub('identitySource'),
+    createIdentitySource: stub('createIdentitySource'),
+    updateIdentitySource: stub('updateIdentitySource'),
+    deleteIdentitySource: stub('deleteIdentitySource'),
+    syncIdentitySource: stub('syncIdentitySource'),
+    userSessions: stub('userSessions'),
+    revokeUserSessions: stub('revokeUserSessions'),
+    revokeSession: stub('revokeSession'),
   };
 }

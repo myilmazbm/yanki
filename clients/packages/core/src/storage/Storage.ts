@@ -273,8 +273,13 @@ export interface OutboxEntry {
   /** The mention list; a non-empty one makes the send an M3 request. */
   mentions?: MessageMentions;
   /**
-   * `true` once the frame was written to a socket (rule 3): an edit or delete made before that
-   * rewrites or removes this entry; after it, a separate operation is queued.
+   * `true` once the frame may have been written to a socket (rule 3): an edit or delete made
+   * before that rewrites or removes this entry; after it, a separate operation is queued (the
+   * server keeps the original body of a resend, so rewriting a transmitted entry would lose the
+   * edit). It is set to `true` in a durable write BEFORE the frame is first written to a socket,
+   * never after. Absent counts as `true`: an entry kept by the v1→v2 upgrade may have been sent
+   * before the restart (the upgrade may set it explicitly); a new v2 entry is written with
+   * `false`.
    */
   transmitted?: boolean;
 }

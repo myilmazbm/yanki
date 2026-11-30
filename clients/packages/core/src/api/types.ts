@@ -4,15 +4,28 @@ import type {
   ConversationType,
   NotifyLevel,
   StoredMessage,
+  ThreadSummary,
 } from '../storage/Storage.js';
 import type { components } from './gen/openapi.js';
 
 /**
  * Parsed results of the chat HTTP API (docs/protocol.md "HTTP API (M2)"). The wire shapes are
  * the generated OpenAPI types in `./gen/openapi.ts`; here every `int64` is a `bigint` and every
- * time is epoch milliseconds. A message is the stored form of `yanki.v1.ChatMessage`.
+ * time is epoch milliseconds.
+ *
+ * A message as it arrived (HTTP page or WebSocket frame): the stored form of
+ * `yanki.v1.ChatMessage` plus the root's thread summary, which is not part of the `rev` state and
+ * so never stored on {@link StoredMessage}. The single write path merges `thread` into
+ * `StoredMessageLocal.threadBase` (P8, higher `lastReplySeq` wins) and stores the rest; it never
+ * writes `thread` into the message store.
  */
-export type ChatMessageRecord = StoredMessage;
+export interface ChatMessageRecord extends StoredMessage {
+  /**
+   * M3 (T1, P8): the root's summary. Absent = the source carried none (a reply, an M2 node, a
+   * live frame without it); the wire's `{}` is `{replyCount: 0, lastReplySeq: 0n}`.
+   */
+  thread?: ThreadSummary;
+}
 
 /** One row of `GET /api/v1/sync`: a conversation as the caller sees it. */
 export interface SyncConversation {
@@ -58,7 +71,7 @@ export interface HistoryQuery {
 
 /** A history page with its authoritative range: every visible `seq` in `[rangeFrom, rangeTo]` is in it. */
 export interface MessagePage {
-  /** `seq` ascending. */
+  /** `seq` ascending; roots carry `thread` when the server sent it. */
   messages: ChatMessageRecord[];
   rangeFrom: bigint;
   rangeTo: bigint;
@@ -123,7 +136,10 @@ export type ThreadQuery = HistoryQuery;
  * moves no watermark ("Thread (T1)").
  */
 export interface ThreadPage {
-  /** Absent when the root is below the caller's visibility (the app shows a placeholder). */
+  /**
+   * Absent when the root is below the caller's visibility (the app shows a placeholder); when
+   * present it carries `thread`.
+   */
   root?: ChatMessageRecord;
   /** Replies, `seq` ascending. */
   replies: ChatMessageRecord[];
@@ -346,6 +362,13 @@ export type AdminAuditLogEntry = Schemas['AdminAuditLogDto'];
 export type AdminJob = Schemas['AdminJobDto'];
 export type AdminJobState = Schemas['JobState'];
 export type AdminTeam = Schemas['AdminTeamDto'];
+// Identity sources and sessions (K10: part of admin panel v1; routes of M1, docs/admin-api.md).
+export type AdminIdentitySource = Schemas['IdentitySourceResponse'];
+export type AdminCreateIdentitySource = Schemas['CreateIdentitySourceRequest'];
+export type AdminUpdateIdentitySource = Schemas['UpdateIdentitySourceRequest'];
+export type AdminSyncRequested = Schemas['SyncRequestedResponse'];
+export type AdminSession = Schemas['SessionResponse'];
+export type AdminSessionsRevoked = Schemas['SessionsRevokedResponse'];
 
 /** A time window of an admin read, epoch ms. */
 export interface AdminTimeRange {
