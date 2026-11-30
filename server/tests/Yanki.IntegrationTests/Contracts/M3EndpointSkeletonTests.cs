@@ -45,6 +45,30 @@ public sealed class M3EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "POST", "/api/v1/client-errors" },
     };
 
+    /// <summary>Client routes whose package filled the body (they answer by their own rules, tested by that package).</summary>
+    private static readonly HashSet<string> FilledRoutes = new(StringComparer.Ordinal)
+    {
+        "/api/v1/users/resolve", // m3-users
+        "/api/v1/users/search?q=a", // m3-users
+    };
+
+    public static TheoryData<string, string> UnfilledClientRoutes
+    {
+        get
+        {
+            var routes = new TheoryData<string, string>();
+            foreach (object[] route in ClientRoutes)
+            {
+                if (!FilledRoutes.Contains((string)route[1]))
+                {
+                    routes.Add((string)route[0], (string)route[1]);
+                }
+            }
+
+            return routes;
+        }
+    }
+
     public static TheoryData<string, string> AdminRoutes => new()
     {
         { "GET", "/api/v1/admin/nodes" },
@@ -78,7 +102,7 @@ public sealed class M3EndpointSkeletonTests(YankiApplicationFactory factory) : I
     }
 
     [Theory]
-    [MemberData(nameof(ClientRoutes))]
+    [MemberData(nameof(UnfilledClientRoutes))]
     public async Task Every_m3_client_route_answers_not_implemented_until_its_package_fills_it(string method, string path)
     {
         using WebApplicationFactory<Yanki.Server.Program> withSession = WithSession();

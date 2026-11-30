@@ -1,5 +1,10 @@
+using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
+using Yanki.Core.Configuration;
+using Yanki.Core.Data;
+using Yanki.Core.Text;
 using Yanki.Identity;
 using Yanki.Server.Endpoints.Chat;
 
@@ -8,8 +13,8 @@ namespace Yanki.Server.Endpoints.Users;
 /// <summary>
 /// The M3 user directory (docs/protocol.md "Kullanıcı dizini"; T7, K11 b). Ownership: routes, signatures, result unions
 /// and metadata frozen by m3-contracts-seams; the bodies and <see cref="UserEndpointServices"/> are m3-users'. Both
-/// routes draw from the directory bucket (<see cref="ChatRateBucket.Directory"/>). Every body answers
-/// <c>501 not_implemented</c> until m3-users fills it.
+/// routes draw from the directory bucket (<see cref="ChatRateBucket.Directory"/>), after the format checks and before
+/// the read. The feature level does not gate them (P19 b: it gates only what a node announces).
 /// </summary>
 public static class UserEndpoints
 {
@@ -41,19 +46,128 @@ public static class UserEndpoints
         return group;
     }
 
-    /// <summary>Resolves ids to users.</summary>
-    internal static Task<Results<Ok<UsersResponse>, ProblemHttpResult>> ResolveAsync(
+    /// <summary>
+    /// Resolves ids to users. Order (docs/protocol.md "Kullanıcı dizini"): body format, an empty list or more than 200
+    /// distinct ids → <c>400</c>; the directory bucket → <c>429</c>; the read. Unknown ids are left out.
+    /// </summary>
+    internal static async Task<Results<Ok<UsersResponse>, ProblemHttpResult>> ResolveAsync(
         HttpContext context,
         [FromServices] UserEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Ok<UsersResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
 
-    /// <summary>Prefix search. Query: <c>q</c> (1–100 code points after trimming), <c>limit</c> (1–50, default 20).</summary>
-    internal static Task<Results<Ok<UsersResponse>, ProblemHttpResult>> SearchAsync(
+        long started = services.Time.GetTimestamp();
+        HashSet<Guid> ids;
+        ChatHttp.RequestBody request = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken);
+        if (request.TooLarge)
+        {
+            return Finish(services, ResolveType, started, ChatProblems.BodyTooLarge(), ChatProblems.Codes.LimitExceeded);
+        }
+
+        using (JsonDocument? body = request.Document)
+        {
+            // Duplicates count once (the 200 bound is on distinct ids, like the 250 of the member-add routes).
+            if (body is null || !ChatHttp.TryGetIdList(body.RootElement, "userIds", out List<Guid> listed)
+                || (ids = [.. listed]).Count is 0 or > UserDirectoryOptions.MaxResolveIds)
+            {
+                return Finish(services, ResolveType, started, ChatProblems.BadRequest(), ChatProblems.Codes.BadRequest);
+            }
+        }
+
+        if (!services.TryTake(principal.UserId, out TimeSpan retryAfter))
+        {
+            return Finish(services, ResolveType, started, ChatProblems.RateLimited(context, retryAfter), ChatProblems.Codes.RateLimited);
+        }
+
+        try
+        {
+            IReadOnlyList<DirectoryUserRecord> users = await services.Directory.ResolveAsync(ids, cancellationToken);
+            return Finish(services, ResolveType, started, TypedResults.Ok(ToResponse(users)), Ok);
+        }
+        catch (DataUnavailableException ex)
+        {
+            return Finish(services, ResolveType, started, services.Unavailable("POST /api/v1/users/resolve", ex), ChatProblems.Codes.Unavailable);
+        }
+    }
+
+    /// <summary>
+    /// Prefix search. Query: <c>q</c> (1–100 code points after trimming), <c>limit</c> (1–50, default 20). Order: format →
+    /// <c>400</c>; the directory bucket → <c>429</c>; the read (active users only, by the folded display name, then id).
+    /// </summary>
+    internal static async Task<Results<Ok<UsersResponse>, ProblemHttpResult>> SearchAsync(
         string? q,
         string? limit,
         HttpContext context,
         [FromServices] UserEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Ok<UsersResponse>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        long started = services.Time.GetTimestamp();
+        string query = q?.Trim() ?? string.Empty;
+        int length = CodePoints(query);
+        if (length is < 1 or > UserDirectoryOptions.MaxQueryLength
+            || !ChatHttp.TryParseLimit(limit, UserDirectoryOptions.SearchDefaultLimit, UserDirectoryOptions.SearchMaxLimit, out int pageSize))
+        {
+            return Finish(services, SearchType, started, ChatProblems.BadRequest(), ChatProblems.Codes.BadRequest);
+        }
+
+        if (!services.TryTake(principal.UserId, out TimeSpan retryAfter))
+        {
+            return Finish(services, SearchType, started, ChatProblems.RateLimited(context, retryAfter), ChatProblems.Codes.RateLimited);
+        }
+
+        try
+        {
+            IReadOnlyList<DirectoryUserRecord> users = await services.Directory.SearchAsync(NameFolding.Fold(query), pageSize, cancellationToken);
+            return Finish(services, SearchType, started, TypedResults.Ok(ToResponse(users)), Ok);
+        }
+        catch (DataUnavailableException ex)
+        {
+            return Finish(services, SearchType, started, services.Unavailable("GET /api/v1/users/search", ex), ChatProblems.Codes.Unavailable);
+        }
+    }
+
+    private const string ResolveType = "resolve";
+    private const string SearchType = "search";
+    private const string Ok = "ok";
+
+    /// <summary>The wire users: exactly the protocol's four fields, nothing else of the person.</summary>
+    private static UsersResponse ToResponse(IReadOnlyList<DirectoryUserRecord> users)
+    {
+        var dtos = new UserDto[users.Count];
+        for (int i = 0; i < dtos.Length; i++)
+        {
+            DirectoryUserRecord user = users[i];
+            dtos[i] = new UserDto(user.Id, user.DisplayName, user.Active, user.Upn);
+        }
+
+        return new UsersResponse(dtos);
+    }
+
+    /// <summary>Unicode code points of <paramref name="text"/> (a lone surrogate counts as one).</summary>
+    private static int CodePoints(string text)
+    {
+        int count = 0;
+        foreach (Rune _ in text.EnumerateRunes())
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    private static Results<Ok<UsersResponse>, ProblemHttpResult> Finish(
+        UserEndpointServices services, string type, long started, Results<Ok<UsersResponse>, ProblemHttpResult> answer, string result)
+    {
+        services.Record(type, result, services.Time.GetElapsedTime(started));
+        return answer;
+    }
 }
