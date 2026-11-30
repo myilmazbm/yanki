@@ -485,16 +485,21 @@ geç yeniden bağlanma 3,6–4,4 sn ve en geç `/sync` 10,6–11,1 sn idi; pence
 Satırlar lider kararı 1'e (2026-11-30) göre yazılır: bir satır ancak bir koşu kümesinin en az üç geçerli koşusunun en kötüsüyle
 "sağlandı" olur; geçersiz koşudaki aşım sonuç değildir ve nedeni bulunmadan kapatılmaz; kümenin koşulu sabittir (karar 5), bu
 yüzden beş koşu iki kümedir: 0–5 / 6–7 (chaos-1, -2; 1 geçerli, 1 geçersiz) ve 0–3 / 4–7 (chaos-3, -4, -5; 3 geçerli). **Madde 4
-sağlanmadı:** lider kararıyla bu beş koşudan hiçbir satır "sağlandı" olmaz; satırlar karar 6'daki iki bulgu düzeltildikten sonra
-yeni kümeyle (karar 5: aracın varsayılan düzeni) kapanır. Geçerli bir koşunun kaldığı satır "sağlanmadı", öteki satırlar "açık"tır.
+sağlanmadı:** pencere dışı canlılık satırı geçerli chaos-5'te kaldı. Öteki satırlar bu kayıtta "açık" yazılır; bunu söyleyen bir
+lider kararı yazılı değildir, okuma kaydındır ve **lidere bırakıldı**. Karar 1'in sözüyle 0–3 / 4–7 kümesinin üç geçerli koşusu
+(chaos-3, -4, -5) ilk satırı, yeniden bağlanmayı (en geç 3,79 sn), `/sync`'i (en geç 11,13 sn), 10 sn teslimi ve kayıp ölçütünü
+"sağlandı" yapardı. Kayıt onları açık tutar, çünkü §4'ün durum yazısı M2'nin kapanması için iki bulgunun düzeltilmesini ve madde 4'ün
+yeni bir kümesini ister (karar 5 ve 6) ve düğüm duraklamasının düzeltmesi (`M2AsyncStatistics`) SQL'in her yolunu etkiler, yani
+önceki koşuların koşulu artık ürünün koşulu değildir. Bu okumanın `docs/m2-plan.md`'ye karar olarak yazılması ya da satırların
+"sağlandı" yapılması liderindir.
 
 | Ölçüt satırı | Karar | Bu beş koşuda en kötüsü | Geçerli / geçersiz |
 |---|---|---|---|
-| Üç düğüm, 15k bağlantı üçe dağılmış, madde 3'ün trafiği, ≥ 3 sayılan öldürme, kanarya ve sıcak gönderen yerleşimi | **açık** (karar 6) | her koşuda 3 sayılan öldürme, yerleşim her öldürmede sağlandı | 4 / 1 |
-| Her öldürmede yeniden bağlanma (`Welcome` + oynatma) ≤ 5 sn | **açık** (karar 6; chaos-2'nin aşımı açık bulgu) | geçerli koşularda en çok 4,44 sn (chaos-1); geçersiz chaos-2'nin öldürme 1'inde 7,04 sn (1.574 üreteç ve 6 kanarya istemcisi > 5 sn; aşım üretecin duruşuyla açıklanmaz, sonuç sayılmaz, karar 6b) | 4 / 1 |
-| `/sync` uzlaşması ≤ 15 sn | **açık** (karar 6; chaos-2'nin 503'leri açık bulgu) | geçerli koşularda en geç 11,13 sn, başarısız 0; geçersiz chaos-2'nin öldürme 1'inde 181 kurtarma `/sync`'i 503, başarılıların en geci 12,96 sn | 4 / 1 |
-| 10 sn teslim (hayatta kalanlar ve resume kümesi) | **açık** (karar 6) | beş koşuda 0 geç teslim | 4 / 1 |
-| Kayıp ölçütü (eksik, uyuşmazlık, hayalet, çift 0) | **açık** (karar 6) | beş koşunun hepsinde 0 eksik, 0 kimlik uyuşmazlığı (çift), 0 hayalet, ~265,5–265,8M beklenen teslim (en azı chaos-2: 265.543.937); geçersiz chaos-2'ninki gözlemdir (karar 1) | 4 / 1 |
+| Üç düğüm, 15k bağlantı üçe dağılmış, madde 3'ün trafiği, ≥ 3 sayılan öldürme, kanarya ve sıcak gönderen yerleşimi | **açık** (lidere, yukarıda) | her koşuda 3 sayılan öldürme, yerleşim her öldürmede sağlandı | 4 / 1 |
+| Her öldürmede yeniden bağlanma (`Welcome` + oynatma) ≤ 5 sn | **açık** (lidere, yukarıda; chaos-2'nin aşımı açık bulgu) | geçerli koşularda en çok 4,44 sn (chaos-1); geçersiz chaos-2'nin öldürme 1'inde 7,04 sn (1.574 üreteç ve 6 kanarya istemcisi > 5 sn; aşım üretecin duruşuyla açıklanmaz, sonuç sayılmaz, karar 6b) | 4 / 1 |
+| `/sync` uzlaşması ≤ 15 sn | **açık** (lidere, yukarıda; chaos-2'nin 503'leri açık bulgu) | geçerli koşularda en geç 11,13 sn, başarısız 0; geçersiz chaos-2'nin öldürme 1'inde 181 kurtarma `/sync`'i 503, başarılıların en geci 12,96 sn | 4 / 1 |
+| 10 sn teslim (hayatta kalanlar ve resume kümesi) | **açık** (lidere, yukarıda) | beş koşuda 0 geç teslim | 4 / 1 |
+| Kayıp ölçütü (eksik, uyuşmazlık, hayalet, çift 0) | **açık** (lidere, yukarıda) | beş koşunun hepsinde 0 eksik, 0 kimlik uyuşmazlığı (çift), 0 hayalet, ~265,5–265,8M beklenen teslim (en azı chaos-2: 265.543.937); geçersiz chaos-2'ninki gözlemdir (karar 1) | 4 / 1 |
 | Pencere dışı canlılık (yakalama 0, HTTP 0, boşluk doldurma ≤ %0,01) | **sağlanmadı** | chaos-5 (geçerli): pencere dışında 257 HTTP doldurma (karar 6a); öteki koşularda yakalama ve HTTP 0, boşluk doldurma payı %0,0009–0,0074 | 4 / 1 |
 
 Onarım döngüleri: (1) chaos-2'den sonra SQL'in maskesi 2 fiziksel çekirdekten aracın varsayılanı olan 4'e döndürüldü. Bu, kayıtlı
@@ -980,11 +985,11 @@ madde 4'te geçersiz koşuların sayıları gözlem olarak ayrıca yazılır.
 | 3 | Fan-out p99 < 150 ms | sağlandı | 21,89 ms (load-1) | 3 / 0 | "Madde 3", Karar |
 | 3 | send→ack p99 < 30 ms | sağlandı | 18,14 ms (load-1, fan-out) | 3 / 0 | "Madde 3", Karar |
 | 3 | Geçerlilik: 0 `ResyncRequired`, 0 kuyruk taşması, 0 `RATE_LIMITED`, hız ±%1, üreteç doymamış, canlı yol dışı ilk geliş ≤ %0,01 | sağlandı | canlı dışı %0,0033 (load-1); diğerleri 0 | 3 / 0 | "Madde 3", Karar |
-| 4 | Üç düğüm, 15k bağlantı üçe dağılmış, madde 3'ün trafiği, ≥ 3 öldürme, kanarya ve sıcak gönderen yerleşimi | açık (karar 6: yeni küme) | her koşuda 3 sayılan öldürme, yerleşim sağlandı | 4 / 1 | "Madde 4", Sonuçlar ve Karar |
-| 4 | Her öldürmede `Welcome` + oynatma ≤ 5 sn | açık (karar 6) | geçerli koşularda 4,44 sn (chaos-1); geçersiz chaos-2'de 7,04 sn (açık bulgu, karar 6b; nedeni ve düzeltmesi "Bulgu 2", yeni kümede ölçülecek) | 4 / 1 | "Madde 4", Karar |
-| 4 | `/sync` uzlaşması ≤ 15 sn | açık (karar 6) | geçerli koşularda 11,13 sn (chaos-5), başarısız 0; geçersiz chaos-2'de 181 kurtarma `/sync`'i 503 (açık bulgu, karar 6b; nedeni ve düzeltmesi "Bulgu 2", yeni kümede ölçülecek) | 4 / 1 | "Madde 4", Karar |
-| 4 | Öldürmeden sonraki 10 sn içinde her `seq` her alıcıya | açık (karar 6) | 0 geç teslim (beş koşu) | 4 / 1 | "Madde 4", Karar |
-| 4 | Kayıp ölçütü (SQL'e karşı eksik, uyuşmazlık, hayalet, çift 0) | açık (karar 6) | beş koşunun hepsinde 0 eksik, 0 uyuşmazlık, 0 hayalet (~265,5–265,8M beklenen teslim; geçersiz koşununki gözlem, karar 1) | 4 / 1 | "Madde 4", Karar |
+| 4 | Üç düğüm, 15k bağlantı üçe dağılmış, madde 3'ün trafiği, ≥ 3 öldürme, kanarya ve sıcak gönderen yerleşimi | açık (lidere, "Madde 4", Karar) | her koşuda 3 sayılan öldürme, yerleşim sağlandı | 4 / 1 | "Madde 4", Sonuçlar ve Karar |
+| 4 | Her öldürmede `Welcome` + oynatma ≤ 5 sn | açık (lidere, "Madde 4", Karar) | geçerli koşularda 4,44 sn (chaos-1); geçersiz chaos-2'de 7,04 sn (açık bulgu, karar 6b; nedeni ve düzeltmesi "Bulgu 2", yeni kümede ölçülecek) | 4 / 1 | "Madde 4", Karar |
+| 4 | `/sync` uzlaşması ≤ 15 sn | açık (lidere, "Madde 4", Karar) | geçerli koşularda 11,13 sn (chaos-5), başarısız 0; geçersiz chaos-2'de 181 kurtarma `/sync`'i 503 (açık bulgu, karar 6b; nedeni ve düzeltmesi "Bulgu 2", yeni kümede ölçülecek) | 4 / 1 | "Madde 4", Karar |
+| 4 | Öldürmeden sonraki 10 sn içinde her `seq` her alıcıya | açık (lidere, "Madde 4", Karar) | 0 geç teslim (beş koşu) | 4 / 1 | "Madde 4", Karar |
+| 4 | Kayıp ölçütü (SQL'e karşı eksik, uyuşmazlık, hayalet, çift 0) | açık (lidere, "Madde 4", Karar) | beş koşunun hepsinde 0 eksik, 0 uyuşmazlık, 0 hayalet (~265,5–265,8M beklenen teslim; geçersiz koşununki gözlem, karar 1) | 4 / 1 | "Madde 4", Karar |
 | 4 | Pencere dışı canlılık (yakalama 0, HTTP 0, boşluk doldurma ≤ %0,01) | **sağlanmadı** | chaos-5 (geçerli): 257 HTTP doldurma (karar 6a) | 4 / 1 | "Madde 4", Karar |
 | 5 | 500M satırlık sentetik `messages` | sağlandı | 500.000.000 mesaj (laboratuvarın SQL Server 2022'si, uyumluluk 160) | — | "500M tohumlama" |
 | 5 | Geçmiş, sıcak önbellek, 500 istek/sn, p99 < 50 ms | sağlandı (kararlı 5 dk, karar 3) | 11,04 ms (history-warm-1) | 3 / 0 | "Madde 5", Karar |
@@ -996,5 +1001,6 @@ Madde 5'in satırları laboratuvar mühendisinin bölümündendir ve onun koşul
 bağlantı); lider kararı 3 ile sağlandı, kayıtlı sapmalarıyla: SQL Server 2022 / uyumluluk 160 (hedef 2025 / 170), 10.000–12.000
 boşta bağlantı, düğüm ve SQL VM içinde olduğu için maske verilemez (VM'lerin işlemci ve disk düzeni "Madde 5", Koşullar). Madde 4
 sağlanmadı: beş koşu yerleşik kurallarla yeniden yargılandı (chaos-1, -3, -4 geçti; chaos-2 `RATE_LIMITED` ile geçersiz; chaos-5
-başarısız), ama lider kararıyla bu koşulardan hiçbir satır "sağlandı" olmaz; satırlar karar 6'daki iki bulgunun düzeltilmesinden
-sonra yeni kümeyle kapanır ("Madde 4", Karar).
+başarısız; bu sonuç karar 2'nin beklediğiyle çelişir, "Madde 4", Sonuçlar). Pencere dışı canlılık dışındaki satırlar bu kayıtta açık
+yazılır; bunu söyleyen yazılı bir lider kararı yoktur, karar 1'in sözüyle chaos-3, -4, -5 onları sağlardı; okuma ve nedeni "Madde 4",
+Karar'dadır ve lidere bırakıldı.
