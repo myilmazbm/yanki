@@ -82,10 +82,11 @@ internal static class YankiCommandLine
             await ReportFailureAsync(DescribeInvalidConfiguration(ex.Failures), parseResult);
             return ExitCode.InvalidConfiguration;
         }
-        catch (AggregateException ex) when (ex.Flatten().InnerExceptions.All(inner => inner is OptionsValidationException))
+        catch (AggregateException ex) when (InvalidConfigurationFailures(ex) is { } failures)
         {
-            // The startup validator throws one AggregateException when several option types fail.
-            var failures = ex.Flatten().InnerExceptions.Cast<OptionsValidationException>().SelectMany(inner => inner.Failures);
+            // The startup validator throws one AggregateException when several option types fail validation;
+            // config validate throws one holding validation failures and unconvertible values mixed
+            // (ConfigurationReport.Failures). Every one of them is reported, not only the first kind.
             await ReportFailureAsync(DescribeInvalidConfiguration(failures), parseResult);
             return ExitCode.InvalidConfiguration;
         }
@@ -93,11 +94,47 @@ internal static class YankiCommandLine
         {
             return ExitCode.Success;
         }
+        catch (Exception ex) when (ConfigurationValueError.TryDescribe(ex, out string? line))
+        {
+            // A value the binder cannot convert (boolean, number, duration, enumeration), wherever it was bound.
+            await ReportFailureAsync(DescribeInvalidConfiguration([line]), parseResult);
+            return ExitCode.InvalidConfiguration;
+        }
         catch (Exception ex)
         {
             await ReportFailureAsync([$"yanki failed unexpectedly: {ex}"], parseResult);
             return ExitCode.Failure;
         }
+    }
+
+    /// <summary>
+    /// Every failure of an aggregate whose inner exceptions are all invalid configuration: an options validation
+    /// failure contributes its failures, a value the binder could not convert its one line. Null when any inner
+    /// exception is something else (it is then reported as an unexpected failure, with its stack trace).
+    /// </summary>
+    /// <param name="aggregate">What the startup validator threw.</param>
+    internal static IReadOnlyList<string>? InvalidConfigurationFailures(AggregateException aggregate)
+    {
+        ArgumentNullException.ThrowIfNull(aggregate);
+
+        var failures = new List<string>();
+        foreach (Exception inner in aggregate.Flatten().InnerExceptions)
+        {
+            if (inner is OptionsValidationException validation)
+            {
+                failures.AddRange(validation.Failures);
+            }
+            else if (ConfigurationValueError.TryDescribe(inner, out string? line))
+            {
+                failures.Add(line);
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return failures.Count > 0 ? failures : null;
     }
 
     private static string[] DescribeInvalidConfiguration(IEnumerable<string> failures) =>

@@ -31,6 +31,13 @@ public static class MetricsRegistration
         services.TryAddSingleton<HostFault>();
         services.TryAddSingleton<HostExitMonitor>();
         services.AddHostedService(static sp => sp.GetRequiredService<HostExitMonitor>());
+
+        // The fault drill exists only on a node whose configuration asks for it (never in normal operation).
+        if (FaultDrillService.IsArmed(configuration))
+        {
+            services.AddHostedService<FaultDrillService>();
+        }
+
         return services;
     }
 }

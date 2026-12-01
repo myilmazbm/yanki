@@ -9,7 +9,9 @@ namespace Yanki.Server.Cli;
 
 /// <summary>
 /// <c>yanki config validate</c> — binds every <c>Yanki</c> section, reports validation failures and
-/// prints the effective values, so an operator can see exactly what the node would start with.
+/// prints the effective values of every bound section (<see cref="ConfigurationReport"/>), so an operator can see
+/// exactly what the node would start with. A value the binder cannot convert ends the command with one line and exit
+/// code 3 (<see cref="YankiCommandLine"/>, <see cref="ConfigurationValueError"/>).
 /// </summary>
 internal static class ConfigValidateCommand
 {
@@ -24,6 +26,14 @@ internal static class ConfigValidateCommand
 
         await using var app = builder.Build();
 
+        // Every bound section is read first, so that all its failures (validation and unconvertible values alike) are
+        // reported in one run; the startup validator alone stops at the first unconvertible value.
+        var bound = ConfigurationReport.BoundOptionTypes(builder.Services);
+        if (ConfigurationReport.Failures(bound, app.Services) is { Count: > 0 } failures)
+        {
+            throw new AggregateException(failures);
+        }
+
         // Runs every options validation registered with ValidateOnStart (host and modules), exactly
         // as serve does before it starts listening. Failures are reported by YankiCommandLine.
         app.Services.GetRequiredService<IStartupValidator>().Validate();
@@ -31,6 +41,7 @@ internal static class ConfigValidateCommand
         var node = app.Services.GetRequiredService<IOptions<NodeOptions>>().Value;
         var server = app.Services.GetRequiredService<IOptions<ServerOptions>>().Value;
         var logging = app.Services.GetRequiredService<IOptions<LoggingOptions>>().Value;
+        var operations = app.Services.GetRequiredService<IOptions<OperationsOptions>>().Value;
 
         var exitCode = ExitCode.Success;
         try
@@ -47,25 +58,25 @@ internal static class ConfigValidateCommand
 
         _ = NodeRoles.TryParse(node.Roles, out var roles, out _);
 
-        Console.WriteLine($"environment                 {app.Environment.EnvironmentName}");
-        Console.WriteLine($"content root                {app.Environment.ContentRootPath}");
-        Console.WriteLine($"Yanki:Node:Id               {node.Id ?? "(generated per process)"}");
-        Console.WriteLine($"Yanki:Node:Roles            {NodeRoles.Format(roles)}");
-        Console.WriteLine($"Yanki:Server:Urls           {string.Join(", ", server.Urls)}");
-        Console.WriteLine($"Yanki:Server:PublicUrl      {server.PublicUrl ?? "(not set; reserved)"}");
-        Console.WriteLine($"Yanki:Server:AllowInsecureHttp {server.AllowInsecureHttp}");
-        Console.WriteLine($"Yanki:Server:DrainSeconds   {server.DrainSeconds.ToString(CultureInfo.InvariantCulture)}");
-        Console.WriteLine($"Yanki:Server:KnownProxies   {(server.KnownProxies.Length == 0 ? "(none)" : string.Join(", ", server.KnownProxies))}");
-        Console.WriteLine($"  Certificate:Source        {server.Certificate.Source}");
-        Console.WriteLine($"  Certificate:StoreLocation {server.Certificate.StoreLocation}\\{server.Certificate.StoreName}");
-        Console.WriteLine($"  Certificate:Thumbprint    {server.Certificate.Thumbprint ?? "(none)"}");
-        Console.WriteLine($"  Certificate:Subject       {server.Certificate.Subject ?? "(none)"}");
-        Console.WriteLine($"  Certificate:PfxPath       {server.Certificate.PfxPath ?? "(none)"}");
-        Console.WriteLine($"Yanki:Logging:Directory     {YankiLogging.ExpandDirectory(logging.Directory)}");
-        Console.WriteLine($"Yanki:Logging:MinimumLevel  {logging.MinimumLevel}");
-        Console.WriteLine($"Yanki:Logging:RetainedFileCount {logging.RetainedFileCount.ToString(CultureInfo.InvariantCulture)}");
-        Console.WriteLine($"Yanki:Logging:EventLog      {FormatTriState(logging.EventLog)}");
-        Console.WriteLine($"Yanki:Logging:Console       {FormatTriState(logging.Console)}");
+        // Every section the node binds (host and modules), as the node reads it; then the values derived from them.
+        List<(string Key, string Value)> rows =
+        [
+            ("environment", app.Environment.EnvironmentName),
+            ("content root", app.Environment.ContentRootPath),
+            .. ConfigurationReport.Rows(bound, app.Services),
+            ("Yanki:Web:RootPath", app.Configuration[WebAppHosting.RootPathKey] ?? $"(not set; {WebAppHosting.DefaultRootPath} next to yanki.exe)"),
+            ("roles (effective)", NodeRoles.Format(roles)),
+            ("log directory (expanded)", YankiLogging.ExpandDirectory(logging.Directory)),
+        ];
+        if (operations.FaultDrillAfterSeconds > 0)
+        {
+            rows.Add(("WARNING", $"the fault drill is set: this node stops itself with exit code 4 {operations.FaultDrillAfterSeconds.ToString(CultureInfo.InvariantCulture)} s after every start; remove {Diagnostics.Metrics.FaultDrillService.Key}"));
+        }
+
+        foreach (string line in ConfigurationReport.Render(rows))
+        {
+            Console.WriteLine(line);
+        }
 
         if (exitCode == ExitCode.Success)
         {
@@ -75,7 +86,4 @@ internal static class ConfigValidateCommand
 
         return exitCode;
     }
-
-    private static string FormatTriState(bool? value) =>
-        value?.ToString(CultureInfo.InvariantCulture) ?? "(auto)";
 }

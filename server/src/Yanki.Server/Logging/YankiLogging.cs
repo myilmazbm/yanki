@@ -4,6 +4,7 @@ using Serilog.Events;
 using Serilog.Formatting.Compact;
 using Yanki.Core.Configuration;
 using Yanki.Core.Hosting;
+using Yanki.Server.Hosting;
 
 namespace Yanki.Server.Logging;
 
@@ -45,7 +46,11 @@ internal static class YankiLogging
             .Enrich.FromLogContext()
             .Enrich.WithProperty("Application", "yanki")
             .Enrich.WithProperty("MachineName", Environment.MachineName)
-            .Enrich.WithProperty("NodeId", node.NodeId);
+            .Enrich.WithProperty("NodeId", node.NodeId)
+            // A value the binder cannot convert is reported once, as one line without the value, by the command line
+            // (stderr, and as a service the event log and yanki-startup.log). The host's own "Hosting failed to start"
+            // entry would carry the binder's message, which holds the raw value (it may be a secret under a wrong key).
+            .Filter.ByExcluding(IsConfigurationValueError);
 
         if (options.Console ?? isDevelopment)
         {
@@ -110,6 +115,11 @@ internal static class YankiLogging
             return ex.Message;
         }
     }
+
+    /// <summary>True for a log event whose exception is (or wraps) the binder's conversion failure.</summary>
+    /// <param name="logEvent">The event to test.</param>
+    internal static bool IsConfigurationValueError(LogEvent logEvent) =>
+        logEvent.Exception is not null && ConfigurationValueError.TryDescribe(logEvent.Exception, out _);
 
     /// <summary>Parses a Serilog level name, falling back to Information.</summary>
     public static LogEventLevel ParseLevel(string? value) =>

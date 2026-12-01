@@ -217,6 +217,15 @@ public sealed class OperationsOptions
     /// <summary>Largest client error report body in bytes (<c>413</c> above it); the stored text is cut further by the scrubber.</summary>
     [Range(1_024, 1_048_576)]
     public int MaxClientErrorBytes { get; set; } = 16_384;
+
+    /// <summary>
+    /// The fault drill, for the restart rehearsal only (never set in normal operation): when above 0, the node fails
+    /// this many seconds after it started, through the path a failed background service takes (the host stops and the
+    /// process ends with exit code 4, T11), once per process. 0, the default, registers nothing. A node with it set says
+    /// so at start (Warning) and <c>yanki doctor</c> reports it as an error. Read once at start.
+    /// </summary>
+    [Range(0, 3_600)]
+    public int FaultDrillAfterSeconds { get; set; }
 }
 
 /// <summary>Rules shared by the rate options (P15 c).</summary>

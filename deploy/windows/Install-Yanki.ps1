@@ -822,7 +822,7 @@ Invoke-Sc -Target $ServiceName -Action 'Configure recovery actions (restart 5 s 
 
 # Without the failure flag the service manager runs the recovery actions only when the process
 # crashes. The node stops itself when a background service or the mesh fails and reports exit
-# code 4 in its final SERVICE_STOPPED status; the flag makes that stop count as a failure too. A
+# code 1067 in its final SERVICE_STOPPED status; the flag makes that stop count as a failure too. A
 # stop that an operator or the service manager asked for still ends with 0 and is not restarted.
 Invoke-Sc -Target $ServiceName -Action 'Set the failure flag (recovery also after a non-zero exit code)' `
     -Arguments @('failureflag', $ServiceName, '1')
