@@ -1562,3 +1562,75 @@ ve tarayıcıya 0-23 açıktı; kümenin SQL'i o sırada sınırsızdı. Öteki 
 - İki geçiş satırı ve 100k ilk açılışı: ölçü hatalıydı, sonuç yazılmaz; düzeltilmiş `probe.js` ile sessiz makinede yeniden alınır.
 - 4× kısıtlamada liste, yazmaya hazır, bellekten geçiş, kaydırmadaki zıplama ve kare teslimi sınırların dışındadır (kayıttır, kapı
   değildir; Spike C'nin "zayıf makine" açık noktası sürer).
+
+## 7. §1.3 madde 4: arama (`m3-measure`)
+
+Koşulardan önce yazıldı (2026-12-01). Sonuçlar aynı bölümün sonuna eklenir.
+
+### 7.1 Veri ve indeks
+
+- **Kimlikler SQL'de, mesajlar yalnız indekste.** Express LocalDB bir veritabanını 50 GB'ta sınırlar; 500M mesaj sığmaz.
+  `yanki-seed run --index-only` (tohum 1): 50.021 kullanıcı (50.000 olağan; 20 "ağır" kullanıcı 10.000–20.000 üyelikle, eşit
+  aralıklı; 1 kullanıcı 20.001 üyelikle, kapsam sınırının 422'si için), 511.835 konuşma (399.813 DM, 100.000 grup, 12.022 kanal,
+  bunların 20'si 1.000, 2'si 5.000 üyeli), 2.573.461 üyelik; her konuşmanın `last_seq`'i planlanan mesaj sayısıdır (Zipf 0,9,
+  konuşma başına en çok 2M, 500.000.000 toplam, 365 gün). Olağan kullanıcının üyelikleri: en az 18, ortanca 43, p90 56, p99 100.
+  Sessions tohumun sırrından türetilir.
+- **İndeksi ürünün kendisi kurar.** `yanki-seed index`, ürünün `SearchRebuilder`'ını (biçim 3, yerleşik imleç, `current`,
+  besleme durumu ve yeniden kurma kaydı ürünündür) `messages` yerine üretilen mesajları okuyan bir okuyucuyla çalıştırır;
+  yakalama adımı ve sonraki canlı besleme SQL'i okur. Mesaj `i` zaman sırasındaki i'nci mesajdır: konuşması kalan mesaj sayısıyla
+  orantılı çekilir (her konuşma tam `last_seq`'inde biter), gövdesi arama ön çalışmasının `RealisticText`'i (tohum, konum),
+  göndereni konuşmanın bir üyesi, kimliği zamanın milisaniyesi ve konumla UUIDv7 düzeninde. Zaman: tohumun çapasından 365 gün
+  öncesinden bir saat öncesine eşit aralıklı.
+- Canlı mesajlar (saniyede 700, madde 3'ün yükü) ürün üzerinden SQL'e yazılır ve beslemeyle indekse girer.
+
+### 7.2 Sorgu karışımı (koşulardan önce, indeksin kendisinden)
+
+`yanki-searchbench product-mix` indeksin katlanmış alanından (`x`) belge sıklığına göre sözcük seçer ve sorguları kullanıcının
+yazdığı gibi yazar; ağırlıklar koşudan önce: tek terim %10 / %1 / %0,1 / %0,01 / %0,001 sıklıkta (1,5 / 1,5 / 1 / 1 / 1), çekimli
+sözcük (kök eşleşmesi, 1), iki terim (1), dört terim (0,5), 16 terim (0,25), iki ve üç sözcüklü öbek (0,75 / 0,5), %1'lik ve %10'luk
+sözcüğün yazım hatası (0,75 / 0,5; yazım toleranslı ikinci sorgu), `in` süzgeçli (1), `from` süzgeçli (1), son 30 gün (`after`,
+0,75), sonraki sayfalar (2. sayfa 0,5; 5. sayfa 0,25: her sayfa ayrı istek). Seçilen metinler karışım dosyasıyla birlikte buraya
+yazılır. Kullanıcılar: sorguların %10'u 20 ağır kullanıcıdan, kalanı olağan kullanıcılardan düzgün rastgele; aşırı kullanıcı
+30 sn'de bir sorar ve 422 almalıdır.
+
+### 7.3 Ölçüm
+
+- İstemci `yanki-wsload search`: açık döngü saniyede 20, gecikme sorgunun planlanan anından HTTP yanıtının son baytına (yetki
+  okuması ve düğümler arası atlama dahil); üreteç 0-7'de. Isınma 1 dk, kararlı 10 dk; en az üç geçerli koşu, en kötüsü.
+  Rapor: bütün, sorgu başına, üyelik onda birlikleri (olağan kullanıcıların üyelik sayısına göre) ve ağır kullanıcılar ayrı satırda.
+- Aynı anda `yanki-cluster load` madde 3'ün yükü (700 msg/s) aynı api düğümüne; indeks canlı beslenir. Düzen: üreteç 0-7, SQL 8-15
+  (iş nesnesi), api düğümü ve tek arama süreci 16-31; arama süreci kendi indeks dizininde, mesh açık (`search up --mesh on`).
+- `RefreshIntervalMs` ürünün varsayılanı (500). Başka bir değer yalnız gecikme ya da p99 kalırsa ve önceden söylenerek denenir.
+- İndeks boyutu, belleğe sığan payı (indeks baytları / makinenin belleği ve arama sürecinin çalışma kümesi), disk sınıfı (NVMe) ve
+  başlangıç maliyeti (açılış, ısınma; `WarmUpLimitSeconds`'a ulaşıp ulaşmadığı, olay 3621/3622) kaydedilir.
+
+### 7.4 Seçim kuralının yeniden uydurulması (bir kez; kayıt değil, ürün sabitleri için)
+
+1. Aynı api düğümü ve arama süreci, yük yok; arama süreci `Yanki:Logging:MinimumLevel=Debug` ile (olay 3503: biçim, tahminler,
+   kesimler, aramalar, okunan posting'ler, adaylar, sonuçlar, süre).
+2. İki geçiş, aynı istemci tohumuyla (aynı kullanıcı–sorgu dizisi): `Yanki:Search:ForceFilterForm=term`, sonra `=conversation`;
+   saniyede 2 sorgu (istekler üst üste binmez; günlük satırı istemcinin isteğine zamanla eşlenir), her biri 10 dk.
+3. Uydurma: terim biçimi süre_µs = a · kapsam + b · posting (kapsam = kullanıcının üyelikleri); konuşma biçimi süre_µs =
+   c · arama + d · okunan görünür belge; negatif olmayan en küçük kareler. Hücreler: a, b, c, d (eski değerler 0,025 / 0,254 /
+   0,425 / 0,206), her uydurmanın göreli artığı.
+4. Denetim: aynı (kullanıcı, sorgu) çiftinde iki biçimin ölçülen süresi; yeni sabitlerle kuralın seçtiği biçimin daha hızlı olduğu
+   çiftlerin payı ve yanlış seçimlerde kaybedilen sürenin p99'u; eski sabitlerle aynı iki sayı.
+5. Sabitleri ürüne yazmak liderin işidir (`QueryPolicy.cs`, `FormSelection`); kayıtlı koşular yazılmış sabitlerle mi eskilerle mi
+   koştu, burada söylenir.
+
+### 7.5 Gecikme, düzenleme ve silme, yeniden kurma, düğüm öldürme (SQL'in tuttuğu boyutta: bölüm 3'ün 50M'lik veritabanı)
+
+- Düzen 5.1'deki gibi; iki arama süreci mesh açık (sorgu alır). Madde 3'ün yükü sürerken `yanki-wsload search` sondası: bir
+  kullanıcı bir gruba rastgele, eki olmayan bir sözcük taşıyan mesaj gönderir; Ack'ten sonra sondanın kullanıcıları (her biri kendi
+  arama bütçesinde) `q=sözcük&in=konuşma`'yı 125 ms'de bir sorar; mesaj sonuçta görünene kadar (yeni), düzenlenip eski sözcük onu
+  bulmayana kadar (düzenleme-eski) ve yeni sözcük bulana kadar (düzenleme-yeni), silinip yeni sözcük bulmayana kadar (silme).
+  Süre Ack'in gelişinden (commit ondan öncedir) değişikliği gösteren yanıta; çözünürlük 125 ms. Sınır p99 ≤ 2 sn. Ürünün kendi
+  `search.feed_lag_ms`'i (dakikalık, `metrics_1m`) yanına yazılır. **Tür ve geç satır ayrımı (`yanki.search.feed_lag` `kind`,
+  `yanki.search.feed_late_rows`) dışarıdan okunamıyor:** koşu dökümü (`YankiInstrumentDump`) Search ölçerini dinlemez,
+  `metrics_1m`'de türsüz gecikme vardır, geç satır yoktur; lider karar verir.
+- Yeniden kurma tatbikatı: saniyede 20 sorgu ve madde 3'ün yükü sürerken bir arama sürecinin dizininde `yanki search rebuild`
+  (ürünün komut satırı). Sorgu hatası 0, yer değiştirme doğrulanır (`current` ve olay 3609), belge sayısı, süre, hız; 500M için süre
+  hesaptır (aşağıda 500M'lik kurmanın ölçülen hızıyla birlikte).
+- Düğüm öldürme: saniyede 20 sorgu sürerken iki arama sürecinden biri `Stop-Process -Force`; öldürmeden 5 sn sonrası başarısız sorgu
+  0; o 5 sn'deki hata sayısı ve p99 ayrıca.
+- P20 (bo): silinen metin temizliğinin maliyeti; P20 (bq): başlangıç maliyeti ısınma dahil (500M'de).
