@@ -1,12 +1,12 @@
 import { useNavigate } from '@tanstack/react-router';
-import { FEATURE_LEVEL_M3, isYankiApiError, uuidv7 } from '@yanki/core';
+import { isYankiApiError, uuidv7 } from '@yanki/core';
 import type { ChatState, DirectoryUser } from '@yanki/core';
 import { useChatSelector, useOptionalChatClient } from '@yanki/hooks';
 import { ArrowLeft, Check, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import {
   useChatClient,
-  useFeatureLevel,
+  useM3Gate,
   usePresence,
   usePresenceInterest,
   useSelfId,
@@ -67,7 +67,8 @@ function Picker({
   const t = useT(peopleMessages);
   const navigate = useNavigate();
   const self = useSelfId();
-  const available = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const gate = useM3Gate();
+  const available = gate === 'open';
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const search = usePeopleSearch(query, available);
@@ -109,7 +110,7 @@ function Picker({
       </div>
       <TextField
         label={t('searchLabel')}
-        hint={available ? t('searchHint') : t('unavailable')}
+        hint={gate === 'closed' ? t('unavailable') : t('searchHint')}
         disabled={!available}
         value={query}
         role="combobox"

@@ -1,5 +1,4 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { ChatState, ConversationView, DirectoryUser, SearchResult } from '@yanki/core';
 import { useChatSelector, useOptionalChatClient } from '@yanki/hooks';
 import { sortByText } from '@yanki/i18n';
@@ -12,7 +11,7 @@ import {
   useConversationName,
   useConversationNamer,
   useDirectoryCache,
-  useFeatureLevel,
+  useM3Gate,
   useUserName,
 } from '../../data/index.ts';
 import { UserPicker } from '../../data/people/UserPicker.tsx';
@@ -62,7 +61,8 @@ function ReadySearch() {
   const navigate = useNavigate();
   const client = useChatClient();
   const directory = useDirectoryCache();
-  const available = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const gate = useM3Gate();
+  const available = gate === 'open';
   const namer = useConversationNamer();
   const unknownPeer = useUserName(undefined);
   const [text, setText] = useState(params.q ?? '');
@@ -107,6 +107,8 @@ function ReadySearch() {
     };
   }, [wantedKey, navigate]);
 
+  // No level known yet (a first load on this device, about a second): nothing to say yet.
+  if (gate === 'unknown') return null;
   if (!available) return <Banner tone="info">{t('unavailable')}</Banner>;
 
   return (

@@ -73,6 +73,7 @@ export class FakeChat {
     typing: new Map(),
     presence: new Map(),
     featureLevel: 3,
+    featureLevelKnown: true,
     limits: DEFAULT_MESSAGE_LIMITS,
     teams: [],
     activityVersion: 0,

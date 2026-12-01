@@ -9,6 +9,8 @@ export default defineCatalog({
   createTeam: 'Takım oluştur',
   noTeams:
     'Henüz bir takımda değilsiniz. Bir takım oluşturabilir ya da bir takım sahibinden sizi eklemesini isteyebilirsiniz.',
+  teamsOffline: 'Bağlantı yok. Takımlarınız bağlantı gelince burada görünür.',
+  teamsFailed: 'Takımlarınız okunamadı.',
   teamsList: 'Takımlarınız',
   expandTeam: '{name} kanallarını göster',
   collapseTeam: '{name} kanallarını gizle',
