@@ -77,23 +77,38 @@ test('text that only looks like a mark stays', () => {
 });
 
 test('a mark the window cut at its start or its end goes', () => {
+  // A window starts 40 units before its first highlight (K9 box): none is nearer its start here.
   // Bold cut at the start (`*` of `**` left) and at the end (the opener without its closer).
-  expect(shown(window('*önemli** iş ', ' son **yarı'), ['önemli', 'yarı'])).toBe(
-    `[önemli] iş ${'x'.repeat(SNIPPET_LENGTH - 24)} son [yarı]`,
+  expect(shown(window('*önemli** iş ', ' son **yarı'), ['yarı'])).toBe(
+    `önemli iş ${'x'.repeat(SNIPPET_LENGTH - 24)} son [yarı]`,
   );
-  expect(shown(window('** devam', 'bitti `kod'), ['devam'])).toBe(
-    `[devam]${'x'.repeat(SNIPPET_LENGTH - 18)}bitti kod`,
+  expect(shown(window('** devam', 'bitti `kod'), ['bitti'])).toBe(
+    `devam${'x'.repeat(SNIPPET_LENGTH - 18)}[bitti] kod`,
   );
   // A link's tail at the start, a link cut in its address at the end.
   expect(shown(window('metin](https://corp.example/a) ve', ' [rapor](https://co'), ['rapor'])).toBe(
     `metin ve${'x'.repeat(SNIPPET_LENGTH - 52)} [rapor]`,
   );
-  expect(shown(window('ample/a/b) ve', ' <https://corp.ex'), ['ve'])).toBe(
-    `[ve]${'x'.repeat(SNIPPET_LENGTH - 30)} https://corp.ex`,
+  expect(shown(window('ample/a/b) ve', ' <https://corp.ex'), ['corp'])).toBe(
+    `ve${'x'.repeat(SNIPPET_LENGTH - 30)} https://[corp].ex`,
   );
   // Half a mention token at either edge.
-  expect(shown(window('b302099a8057> merhaba', ' selam <@0189'), ['merhaba'])).toBe(
-    `[merhaba]${'x'.repeat(SNIPPET_LENGTH - 34)} selam`,
+  expect(shown(window('b302099a8057> merhaba', ' selam <@0189'), ['selam'])).toBe(
+    `merhaba${'x'.repeat(SNIPPET_LENGTH - 34)} [selam]`,
+  );
+});
+
+test('a window start that only looks like an address tail stays, and so does any start the body began at', () => {
+  // A time or a section number before a `)`: no path in it, so not an address.
+  expect(shown(window('10:30) toplantı ', ' son'), ['son'])).toBe(
+    `10:30) toplantı ${'x'.repeat(SNIPPET_LENGTH - 20)} [son]`,
+  );
+  expect(shown(window('3.2) madde ', ' son'), ['son'])).toBe(
+    `3.2) madde ${'x'.repeat(SNIPPET_LENGTH - 15)} [son]`,
+  );
+  // A first highlight within 40 units: the window began where the body begins, nothing was cut.
+  expect(shown(window('corp.example/a) gibi ', ' son'), ['gibi'])).toBe(
+    `corp.example/a) [gibi] ${'x'.repeat(SNIPPET_LENGTH - 25)} son`,
   );
 });
 

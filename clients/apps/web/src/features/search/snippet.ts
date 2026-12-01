@@ -14,8 +14,12 @@ import type { Block, Inline } from '../../text/format.ts';
  * A window cut off half of a mark the parser cannot know about; for a snippet that may be such a
  * window, the halves left at its edges are dropped: an emphasis or strike-through run the parser
  * left unmatched that touches an edge or could only open (or only close), a lone backtick run, a
- * link's tail (`](addr`, an address up to its `)` or `>`), an autolink's `<`, a mention token's
- * half. Text that only looks like a mark (`5 * 3`, `a_b`, an escaped `\*`) stays.
+ * link's tail (`](addr`, the rest of a path up to its `)` or `>`), an autolink's `<`, a mention
+ * token's half. Text that only looks like a mark (`5 * 3`, `a_b`, an escaped `\*`, `10:30)`)
+ * stays. The start is cut only when the window rule says it can be (K9 box: a window starts
+ * {@link LEAD} units before its first highlight, or earlier); a snippet whose first highlight is
+ * nearer its start, or that has none, begins where the body begins. The end of a snippet of
+ * 198 to 200 units cannot be told from a whole body's end and is read as cut.
  *
  * Pure: snippet and ranges in, pieces out. Nothing here is HTML: the page prints every piece as
  * text.
@@ -38,6 +42,8 @@ export interface SnippetRange {
 export const SNIPPET_LENGTH = 200;
 /** A window may be one or two units shorter: it never splits a surrogate pair at either edge. */
 const WINDOW_MIN = SNIPPET_LENGTH - 2;
+/** A window starts this many units before its first highlight (K9 box), one later at a pair. */
+const LEAD = 40;
 
 // Noncharacters (U+FDD0..U+FDEF) are free for internal use; any in the snippet become U+FFFD.
 const OPEN = '\uFDD0';
@@ -70,11 +76,15 @@ export function snippetPieces(
 ): readonly SnippetPiece[] {
   const text = snippet.replace(RESERVED, '\uFFFD');
   const cut = text.length >= WINDOW_MIN;
+  // No highlight, or a first one nearer than LEAD - 1 (the pair rule may move a window's start
+  // one unit later), means the window began at the body's start: only its end can be cut.
+  const firstHighlight = Math.min(...highlights.map((range) => range.start));
+  const cutStart = cut && highlights.length > 0 && firstHighlight >= LEAD - 1;
   let source = mark(text, highlights);
-  if (cut) source = trimCutEdges(source);
+  if (cut) source = trimCutEdges(source, cutStart);
   const userIds = [...new Set(Array.from(source.matchAll(MENTION), ([, userId]) => userId ?? ''))];
   const units = flatten(parseBody(source, { userIds }));
-  return pieces(cut ? dropCutDelimiters(units) : units);
+  return pieces(cut ? dropCutDelimiters(units, cutStart) : units);
 }
 
 // ---- Before parsing ----------------------------------------------------------------------------
@@ -132,7 +142,7 @@ function keepSentinels(dropped: string): string {
  * The halves of a link, an autolink or a mention token a window cut off at its edges: what is
  * shown of them stays (a link's text, an autolink's address), the rest goes.
  */
-function trimCutEdges(source: string): string {
+function trimCutEdges(source: string, cutStart: boolean): string {
   let text = source;
   // At the end: `[text](addr…`, `[text` (the link's text stays), `<https://…` (the address
   // stays, as an autolink shows it), `<@01…` (half a token).
@@ -142,15 +152,17 @@ function trimCutEdges(source: string): string {
   );
   text = text.replace(/<((?:https?|mailto):[^\s<>]*)$/i, '$1');
   text = text.replace(/<(?:@[^\s<>]*)?$/, (dropped) => keepSentinels(dropped));
-  // At the start: `text](addr)` (the link's text stays), the rest of an address up to its `)`
-  // or `>`, the rest of a mention token.
+  if (!cutStart) return text;
+  // At the start: `text](addr)` (the link's text stays), the rest of an address's path up to its
+  // `)` or `>` (a `/` in it: `10:30)` or `3.2)` is text; a tail cut before the path stays, as
+  // text, rather than lose a word), the rest of a mention token.
   text = text.replace(
     /^([^[\]\n]*)\](\([^)\s]*\))?/,
     (whole: string, kept: string, tail: string | undefined) =>
       // `text]` alone is a link's text only when a tail follows; else the `]` is the text's own.
       tail === undefined ? whole : kept + keepSentinels(tail),
   );
-  text = text.replace(/^[^\s()<>[\]]*[/.:][^\s()<>[\]]+[)>]/, (dropped) => keepSentinels(dropped));
+  text = text.replace(/^[^\s()<>[\]]*\/[^\s()<>[\]]*[)>]/, (dropped) => keepSentinels(dropped));
   text = text.replace(/^([^\s<>]+)>/, (whole: string, rest: string) =>
     isTokenTail(rest.replace(SENTINELS, '')) ? keepSentinels(rest) : whole,
   );
@@ -257,8 +269,12 @@ function charOf(unit: Unit | undefined): string {
   return 'v' in unit ? unit.v : '';
 }
 
-/** The emphasis, strike-through and code delimiters the parser left that are a cut mark's half. */
-function dropCutDelimiters(units: readonly Unit[]): Unit[] {
+/**
+ * The emphasis, strike-through and code delimiters the parser left that are a cut mark's half: at
+ * the start (when it can be cut) one that touches it or could only close, at the end one that
+ * touches it or could only open.
+ */
+function dropCutDelimiters(units: readonly Unit[], cutStart: boolean): Unit[] {
   const shown = units.filter((unit) => unit.k !== 'open' && unit.k !== 'close');
   const drop = new Set<Unit>();
   let index = 0;
@@ -274,13 +290,14 @@ function dropCutDelimiters(units: readonly Unit[]): Unit[] {
     const length = end - index;
     const before = charOf(shown[index - 1]);
     const after = charOf(shown[end]);
-    const atEdge = !hasText(shown, index, -1) || !hasText(shown, end - 1, 1);
     let cutHalf: boolean;
     if (char === '`') cutHalf = true;
     else if (char === '~' && length !== 2) cutHalf = false;
     else {
       const { leftFlanking, rightFlanking } = flanking(before, after);
-      cutHalf = atEdge || leftFlanking !== rightFlanking;
+      const startHalf = !hasText(shown, index, -1) || (rightFlanking && !leftFlanking);
+      const endHalf = !hasText(shown, end - 1, 1) || (leftFlanking && !rightFlanking);
+      cutHalf = (cutStart && startHalf) || endHalf;
     }
     if (cutHalf) for (const run of shown.slice(index, end)) drop.add(run);
     index = end;
