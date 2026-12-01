@@ -70,6 +70,27 @@ test('a send that fails after the user typed again puts its text above the new t
   expect(field().value).toBe('first\nsecond!');
 });
 
+test('a send that fails after the user left the conversation comes back as its draft', async () => {
+  const chat = new FakeChat();
+  let fail: (reason: Error) => void = () => undefined;
+  vi.spyOn(chat.client, 'send').mockReturnValue(
+    new Promise<string>((_, reject) => {
+      fail = reject;
+    }),
+  );
+  const { rerender } = render(<Composer conversationId={CONVERSATION} />, {
+    wrapper: providers(chat),
+  });
+  await userEvent.setup().type(field(), 'lost?{Enter}');
+  rerender(<Composer conversationId={OTHER_CONVERSATION} />);
+  await act(async () => {
+    fail(new Error('storage failed'));
+    await Promise.resolve();
+  });
+  rerender(<Composer conversationId={CONVERSATION} />);
+  expect(field().value).toBe('lost?');
+});
+
 test('an out-of-date tab keeps the text readable and never says to try again', async () => {
   const chat = new FakeChat();
   const Wrapper = providers(chat);
