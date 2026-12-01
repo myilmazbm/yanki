@@ -1,4 +1,3 @@
-import { ErrorCode } from '@yanki/protocol/v1';
 import { describe, expect, it } from 'vitest';
 import { createHarness, seededRandom } from './helpers.js';
 
@@ -154,15 +153,15 @@ describe('resilience', () => {
     }
   });
 
-  it('flags a server frame with no known body', async () => {
+  // docs/protocol.md "Duyuru ve sürüm uyumu (T8)" (M3 change): an unknown body is ignored silently.
+  it('ignores a server frame with no known body silently', async () => {
     const harness = createHarness();
     try {
       await harness.open();
       harness.server.send({ id: 'future-1' });
       await harness.settle();
 
-      const error = harness.errors.find((entry) => entry.code === ErrorCode.INVALID_FRAME);
-      expect(error).toBeDefined();
+      expect(harness.errors).toEqual([]);
       expect(harness.client.state).toBe('open');
     } finally {
       await harness.dispose();

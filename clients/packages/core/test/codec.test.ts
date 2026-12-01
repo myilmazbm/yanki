@@ -1,7 +1,13 @@
 import { create } from '@bufbuild/protobuf';
 import { HelloSchema, PingSchema } from '@yanki/protocol/v1';
 import { describe, expect, it } from 'vitest';
-import { clientFrame, decodeServerFrame, encodeClientFrame } from '../src/index.js';
+import {
+  clientFrame,
+  decodeServerFrame,
+  encodeClientFrame,
+  UNKNOWN_MESSAGE_KIND,
+} from '../src/index.js';
+import { messageFromProto } from '../src/api/message.js';
 
 describe('wire codec', () => {
   it('encodes a Hello as proto3 JSON with the oneof name as the frame type', () => {
@@ -67,6 +73,22 @@ describe('wire codec', () => {
   it('reports an unknown oneof body as an empty body', () => {
     const frame = decodeServerFrame(JSON.stringify({ id: 'e1', totallyNewFrame: {} }));
     expect(frame.body.case).toBeUndefined();
+  });
+
+  it('maps a message kind name it does not know to the unknown kind, as the HTTP path does', () => {
+    const decode = (kind: string) => {
+      const frame = decodeServerFrame(
+        JSON.stringify({
+          id: 'e1',
+          messageAppended: { message: { id: 'm1', conversationId: 'c1', seq: '1', kind } },
+        }),
+      );
+      if (frame.body.case !== 'messageAppended' || frame.body.value.message === undefined)
+        throw new Error('unreachable');
+      return messageFromProto(frame.body.value.message).kind;
+    };
+    expect(decode('MESSAGE_KIND_FROM_THE_FUTURE')).toBe(UNKNOWN_MESSAGE_KIND);
+    expect(decode('MESSAGE_KIND_UNSPECIFIED')).toBeUndefined();
   });
 
   it('throws on malformed JSON and on a wrongly typed field', () => {

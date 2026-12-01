@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import {
-  DeleteMessageSchema,
+  ErrorCode,
   FocusSchema,
   MarkReadSchema,
   PresenceSubscribeSchema,
@@ -31,12 +31,8 @@ import { createEmitter } from '../events.js';
 import type { EventSubscriber } from '../events.js';
 import type { Logger } from '../logger.js';
 import { noopLogger } from '../logger.js';
-import { notImplemented, notImplementedAsync } from '../notImplemented.js';
-import { isM3Send } from '../outbox/operations.js';
 import type { MessageRef, OperationFailure, SendExtras } from '../outbox/operations.js';
 import { Outbox } from '../outbox/outbox.js';
-import type { SendLimits } from '../outbox/validate.js';
-import { DEFAULT_SEND_LIMITS, messageLimitsFrom } from '../outbox/validate.js';
 import type {
   ActivityQuery,
   ChannelVisibility,
@@ -48,6 +44,8 @@ import type {
 } from '../storage/Storage.js';
 import { createChatStore } from '../store/store.js';
 import type { ActivityView, ChatStore, MessageView, TimelineItem } from '../store/store.js';
+import { buildMessageView, viewsOf } from '../store/views.js';
+import { runLossAudit } from './auditRun.js';
 import { systemTimerHost } from '../time.js';
 import type { TimerHost } from '../time.js';
 import { createUuidV7 } from '../uuid.js';
@@ -59,9 +57,6 @@ import { CLIENT_FEATURE_LEVEL, gateFeatureLevel } from './featureLevel.js';
 import type { LossAuditOptions, LossAuditResult } from './lossAudit.js';
 import { OneShotTimer } from './timer.js';
 import type { SyncTuning } from './engine.js';
-
-/** The package that fills the M3 members of the chat client (docs/m3-plan.md §4). */
-const ENGINE_OWNER = 'm3-client-engine';
 
 /** Options for {@link createChatClient}. */
 export interface ChatClientOptions {
@@ -210,10 +205,6 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
    * durable, and a permanent failure (`FORBIDDEN`, `NOT_FOUND`, …) arrives only through the
    * `operationFailed` event, never as a rejection. It rejects only when the operation cannot be
    * queued (storage failure). Write the UI against the event.
-   *
-   * Until `m3-client-engine` fills it, the string form still runs M2's body (sent at once,
-   * rejected with the server's error) and the {@link MessageRef} form throws
-   * `YankiNotImplementedError`; that interim behaviour is not the contract.
    */
   deleteMessage(conversationId: string, message: string | MessageRef): Promise<void>;
   /**
@@ -355,6 +346,10 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
 
 const MARK_READ_INTERVAL_MS = 1_000;
 const TYPING_INTERVAL_MS = 3_000;
+/** The WebSocket close code of a refused or ended session (docs/protocol.md "Oturumun sona ermesi"). */
+const AUTH_CLOSE_CODE = 1008;
+/** Recent messages searched for a send's `clientMsgId` once it is acknowledged. */
+const CLIENT_MSG_SCAN = 500;
 
 /** Creates a {@link ChatClient}. Inert until {@link ChatClient.start}. */
 export function createChatClient(options: ChatClientOptions): ChatClient {
@@ -377,10 +372,19 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     () => effectiveLevel(),
     ['thread', 'reactionUsers', 'auditDigest'],
   );
+  const apiOptions: ApiOptions = {
+    baseUrl: options.baseUrl,
+    fetch: options.fetch,
+    getToken: options.getToken,
+    ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+  };
+  const teamsApi = gateFeatureLevel(createTeamsApi(apiOptions), 'TeamsApi', () => effectiveLevel());
   // `engine` is created before the WebSocket client reads its resume cursors (on socket open).
   const engine = new SyncEngine({
     storage: options.storage,
     api,
+    teamsApi,
+    featureLevel: () => effectiveLevel(),
     timers,
     random,
     logger,
@@ -401,7 +405,6 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
       : { webSocketFactory: options.webSocketFactory }),
   });
 
-  let limits: SendLimits = { ...DEFAULT_SEND_LIMITS };
   const outbox = new Outbox({
     engine,
     ws,
@@ -409,7 +412,8 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     random,
     logger,
     newId,
-    limits: () => limits,
+    limits: () => store.getState().limits,
+    level: () => effectiveLevel(),
   });
   const store = createChatStore({
     engine,
@@ -421,14 +425,16 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   // The one gate (docs/m3-plan.md P19 g): the modules of the M3 HTTP routes refuse locally while
   // the effective level is below 3. The M2 members of `api` are passed through unchanged.
   const effectiveLevel = (): number => store.getState().featureLevel;
-  const apiOptions: ApiOptions = {
-    baseUrl: options.baseUrl,
-    fetch: options.fetch,
-    getToken: options.getToken,
-    ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
-  };
-  // M3: the client's events; m3-client-engine emits them.
+  const opsApi = createOpsApi(apiOptions);
   const events = createEmitter<ChatClientEvents>();
+  const emit = <K extends keyof ChatClientEvents & string>(
+    event: K,
+    ...args: ChatClientEvents[K]
+  ): void => {
+    for (const cause of events.emit(event, ...args)) {
+      logger.error('a chat client listener threw', { event, cause });
+    }
+  };
 
   // Connection-scoped state the client re-establishes after every reconnect.
   let focusSet: string[] = [];
@@ -436,6 +442,8 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   let presenceSet: string[] | null = null;
   const lastTyping = new Map<string, number>();
   const reads = new Map<string, { sentAt: number; pending: bigint | null; timer: OneShotTimer }>();
+  let stopped = false;
+  let authRefused = false;
 
   function requestFocus(ids: readonly string[]): Promise<void> {
     return ws
@@ -472,22 +480,44 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     const seq = state.pending;
     state.pending = null;
     state.sentAt = now;
-    ws.request({ case: 'markRead', value: create(MarkReadSchema, { conversationId, seq }) }).catch(
-      (error: unknown) => {
+    ws.request({ case: 'markRead', value: create(MarkReadSchema, { conversationId, seq }) })
+      // The Ack: the cursor is there, a reset point of the mention counter (T4).
+      .then(() => engine.markReadAcked(conversationId, seq))
+      .catch((error: unknown) => {
         logger.debug('markRead failed', { error });
-      },
-    );
+      });
+  }
+
+  function stop(): void {
+    stopped = true;
+    ws.close('client-close');
+    engine.dispose();
+    outbox.dispose();
+    store.dispose();
+    for (const state of reads.values()) state.timer.clear();
+    reads.clear();
+  }
+
+  /** The session behind the connection ended (T13, K11 d): stop and tell the app why. */
+  async function endSession(): Promise<void> {
+    let reason: SessionEndReason = 'expired';
+    if (options.checkSession !== undefined) {
+      try {
+        const check = await options.checkSession();
+        if (check.status === 'none' && check.reason === 'revoked') reason = 'revoked';
+      } catch (error) {
+        logger.debug('session check failed', { error });
+      }
+    }
+    if (!stopped) stop();
+    emit('sessionEnded', reason);
   }
 
   ws.on('frame', (frame) => {
     engine.handleFrame(frame);
   });
   ws.on('welcome', (welcome) => {
-    const announced = messageLimitsFrom(welcome.limits);
-    limits = {
-      maxBodyLength: announced.maxBodyLength,
-      maxMetadataBytes: announced.maxMetadataBytes,
-    };
+    authRefused = false;
     engine
       .handleOpen(welcome)
       .then(() => {
@@ -501,11 +531,20 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
         logger.warn('session start failed', { error });
       });
   });
+  ws.on('error', (error) => {
+    if (
+      (error.reason === 'protocol' && error.code === ErrorCode.UNAUTHENTICATED) ||
+      error.closeCode === AUTH_CLOSE_CODE
+    ) {
+      authRefused = true;
+    }
+  });
   ws.on('stateChange', (state, previous) => {
     if (previous === 'open' && state !== 'open') {
       engine.handleDisconnect();
       focusAcked.clear();
     }
+    if (state === 'closed' && authRefused && !stopped) void endSession();
   });
   engine.on('outboxResolved', (ids) => {
     outbox.handleResolved(ids);
@@ -513,6 +552,48 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   engine.on('reset', () => {
     outbox.handleReset();
   });
+  outbox.on('failed', (failure) => {
+    emit('operationFailed', failure);
+  });
+
+  const userId = (): string => engine.currentUserId ?? lower(options.userId);
+
+  /** A message by id, or the send of a `clientMsgId` (its entry, or the stored message). */
+  async function findView(
+    conversationId: string,
+    ref: MessageRef,
+  ): Promise<MessageView | undefined> {
+    if ('messageId' in ref) {
+      const [stored] = await engine.getMessages([lower(ref.messageId)]);
+      if (stored === undefined) return undefined;
+      return (await viewsOf(engine, conversationId, [stored], outbox.list(), userId()))[0];
+    }
+    const clientMsgId = lower(ref.clientMsgId);
+    const entry = outbox.list().find((e) => e.clientMsgId === clientMsgId);
+    if (entry !== undefined) {
+      return buildMessageView(
+        {
+          conversationId,
+          entry,
+          operations: outbox.operations().filter((op) => op.clientMsgId === clientMsgId),
+        },
+        userId(),
+      );
+    }
+    const recent = await engine.listMessages(conversationId, { limit: CLIENT_MSG_SCAN });
+    const stored = recent.find((m) => m.clientMsgId === clientMsgId);
+    if (stored === undefined) return undefined;
+    return (await viewsOf(engine, conversationId, [stored], [], userId()))[0];
+  }
+
+  /** The held ranges of a conversation: the detached ones and the live window, ascending. */
+  function heldRanges(conversationId: string): ValueSpan[] {
+    const c = engine.conversation(conversationId);
+    if (c === undefined) return [];
+    const ranges: ValueSpan[] = (c.detachedRanges ?? []).map((r) => ({ from: r.from, to: r.to }));
+    ranges.push({ from: c.historyFrontier + 1n, to: BigInt(Number.MAX_SAFE_INTEGER) ** 2n });
+    return ranges;
+  }
 
   return {
     ws,
@@ -520,10 +601,10 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     engine,
     outbox,
     store,
-    teamsApi: gateFeatureLevel(createTeamsApi(apiOptions), 'TeamsApi', effectiveLevel),
+    teamsApi,
     directoryApi: gateFeatureLevel(createDirectoryApi(apiOptions), 'DirectoryApi', effectiveLevel),
     searchApi: gateFeatureLevel(createSearchApi(apiOptions), 'SearchApi', effectiveLevel),
-    opsApi: createOpsApi(apiOptions),
+    opsApi,
 
     on: (event, listener) => events.on(event, listener),
     once: (event, listener) => events.once(event, listener),
@@ -538,44 +619,31 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
       ws.connect();
     },
 
-    stop() {
-      ws.close('client-close');
-      engine.dispose();
-      outbox.dispose();
-      store.dispose();
-      for (const state of reads.values()) state.timer.clear();
-      reads.clear();
+    stop,
+
+    async shutdown() {
+      if (!stopped) stop();
+      await engine.flush();
     },
 
-    shutdown: () => notImplementedAsync('ChatClient.shutdown', ENGINE_OWNER),
+    hasPendingOperations: () => outbox.hasPending(),
 
-    // The M2 queue is the outbox (pending and failed sends); m3-client-engine adds the operations.
-    hasPendingOperations: () => outbox.list().length > 0,
+    send: (conversationId, body, metadata = '', extras) =>
+      outbox.send(lower(conversationId), body, metadata, extras),
+    retrySend: (clientMsgId) => outbox.retry(lower(clientMsgId)),
+    discardSend: (clientMsgId) => outbox.discard(lower(clientMsgId)),
 
-    send(conversationId, body, metadata = '', extras) {
-      if (isM3Send(extras)) {
-        return notImplementedAsync('ChatClient.send (M3 extras)', ENGINE_OWNER);
-      }
-      return outbox.send(lower(conversationId), body, metadata);
-    },
-    retrySend: (clientMsgId) => outbox.retry(clientMsgId),
-    discardSend: (clientMsgId) => outbox.discard(clientMsgId),
-
-    async deleteMessage(conversationId, message) {
-      if (typeof message !== 'string')
-        notImplemented('ChatClient.deleteMessage (M3)', ENGINE_OWNER);
-      const cid = lower(conversationId);
-      const mid = lower(message);
-      const ack = await ws.request({
-        case: 'deleteMessage',
-        value: create(DeleteMessageSchema, { conversationId: cid, messageId: mid }),
-      });
-      await engine.applyDeleteAck(cid, mid, ack.rev);
-    },
-
-    editMessage: () => notImplementedAsync('ChatClient.editMessage', ENGINE_OWNER),
-    addReaction: () => notImplementedAsync('ChatClient.addReaction', ENGINE_OWNER),
-    removeReaction: () => notImplementedAsync('ChatClient.removeReaction', ENGINE_OWNER),
+    deleteMessage: (conversationId, message) =>
+      outbox.remove(
+        lower(conversationId),
+        typeof message === 'string' ? { messageId: message } : message,
+      ),
+    editMessage: (conversationId, message, body, mentions) =>
+      outbox.edit(lower(conversationId), message, body, mentions),
+    addReaction: (conversationId, message, emoji) =>
+      outbox.react(lower(conversationId), message, emoji, true),
+    removeReaction: (conversationId, message, emoji) =>
+      outbox.react(lower(conversationId), message, emoji, false),
 
     markRead(conversationId, seq) {
       const cid = lower(conversationId);
@@ -621,22 +689,123 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     loadOlder: (conversationId, limit) => engine.loadOlder(lower(conversationId), limit),
     reconcile: () => engine.reconcile(),
 
-    messageViews: () => notImplementedAsync('ChatClient.messageViews', ENGINE_OWNER),
-    messageView: () => notImplementedAsync('ChatClient.messageView', ENGINE_OWNER),
-    threadViews: () => notImplementedAsync('ChatClient.threadViews', ENGINE_OWNER),
-    loadThread: () => notImplementedAsync('ChatClient.loadThread', ENGINE_OWNER),
-    loadAround: () => notImplementedAsync('ChatClient.loadAround', ENGINE_OWNER),
-    timelineViews: () => notImplementedAsync('ChatClient.timelineViews', ENGINE_OWNER),
-    activityViews: () => notImplementedAsync('ChatClient.activityViews', ENGINE_OWNER),
+    async messageViews(conversationId, query) {
+      const cid = lower(conversationId);
+      return viewsOf(engine, cid, await engine.listMessages(cid, query), outbox.list(), userId());
+    },
+    messageView: (conversationId, message) => findView(lower(conversationId), message),
+    async threadViews(conversationId, rootId, query) {
+      const cid = lower(conversationId);
+      const replies = await engine.listThread(cid, lower(rootId), query);
+      return viewsOf(engine, cid, replies, outbox.list(), userId());
+    },
+    async loadThread(conversationId, rootId, query) {
+      const cid = lower(conversationId);
+      const page = await api.thread(cid, lower(rootId), query);
+      await engine.applyThreadPage(cid, page);
+      return { hasMore: page.hasMore, rootVisible: page.root !== undefined };
+    },
 
-    refreshTeams: () => notImplementedAsync('ChatClient.refreshTeams', ENGINE_OWNER),
-    createTeam: () => notImplementedAsync('ChatClient.createTeam', ENGINE_OWNER),
-    createChannel: () => notImplementedAsync('ChatClient.createChannel', ENGINE_OWNER),
-    joinChannel: () => notImplementedAsync('ChatClient.joinChannel', ENGINE_OWNER),
-    updateConversationSettings: () =>
-      notImplementedAsync('ChatClient.updateConversationSettings', ENGINE_OWNER),
+    async loadAround(conversationId, seq, direction, limit) {
+      const result = await engine.loadAround(lower(conversationId), seq, direction, limit);
+      const load: AroundLoad = { hasOlder: result.hasOlder, hasNewer: result.hasNewer };
+      if (result.range !== undefined) load.range = result.range;
+      return load;
+    },
+    async timelineViews(conversationId, query) {
+      const cid = lower(conversationId);
+      const c = engine.conversation(cid);
+      if (c === undefined) return [];
+      const ranges = heldRanges(cid);
+      const rangeOf = (seq: bigint): number =>
+        ranges.findIndex((r) => r.from <= seq && seq <= r.to);
+      const held = (await engine.listMessages(cid, query)).filter((m) => rangeOf(m.seq) >= 0);
+      const views = await viewsOf(engine, cid, held, outbox.list(), userId());
+      const items: TimelineItem[] = [];
+      let previous = -1;
+      for (const view of views) {
+        const index = rangeOf(view.seq ?? 0n);
+        const below = ranges[index - 1];
+        // A gap between the range below and this one (never below visibleFromSeq).
+        if (previous >= 0 && index > previous && below !== undefined) {
+          const from = below.to + 1n;
+          const to = (ranges[index]?.from ?? from) - 1n;
+          if (from <= to && to >= c.visibleFromSeq) {
+            items.push({
+              kind: 'gap',
+              from: from > c.visibleFromSeq ? from : c.visibleFromSeq,
+              to,
+            });
+          }
+        }
+        previous = index;
+        items.push({ kind: 'message', view });
+      }
+      return items;
+    },
 
-    runLossAudit: () => notImplementedAsync('ChatClient.runLossAudit', ENGINE_OWNER),
+    async activityViews(query) {
+      const items = await engine.listActivity(query);
+      const views: ActivityView[] = [];
+      const stored = await engine.getMessages(items.map((item) => item.messageId));
+      for (const [index, item] of items.entries()) {
+        const message = stored[index];
+        const view: ActivityView = { item };
+        if (message !== undefined) {
+          const [built] = await viewsOf(engine, item.conversationId, [message], [], userId());
+          if (built !== undefined) view.message = built;
+        }
+        views.push(view);
+      }
+      return views;
+    },
+
+    refreshTeams: () => engine.refreshTeams(),
+    async createTeam(name, description, requestId) {
+      const created = await teamsApi.create({
+        requestId: requestId ?? newId(),
+        name,
+        ...(description === undefined ? {} : { description }),
+      });
+      await engine.applyConversationRow(created.general);
+      // The new team shows at once; the TeamUpdated hint would read it again within 10 s.
+      void engine.refreshTeams().catch(() => undefined);
+      return created;
+    },
+    async createChannel(teamId, channel, requestId) {
+      const created = await teamsApi.createChannel(lower(teamId), {
+        requestId: requestId ?? newId(),
+        ...channel,
+      });
+      await engine.applyConversationRow(created.conversation);
+      return created;
+    },
+    async joinChannel(channelId) {
+      const row = await teamsApi.joinChannel(lower(channelId));
+      await engine.applyConversationRow(row);
+      return row;
+    },
+    async updateConversationSettings(conversationId, settings) {
+      const row = await teamsApi.updateSettings(lower(conversationId), settings);
+      await engine.applyConversationRow(row);
+      return row;
+    },
+
+    runLossAudit: (auditOptions) =>
+      runLossAudit(
+        {
+          engine,
+          api,
+          ops: opsApi,
+          kv: options.storage.kv,
+          timers,
+          logger,
+          failedOperations: () =>
+            outbox.list().filter((e) => e.state === 'failed').length +
+            outbox.operations().filter((op) => op.state === 'failed').length,
+        },
+        auditOptions,
+      ),
 
     async createDm(userId) {
       const result = await api.createDm(lower(userId));

@@ -7,12 +7,11 @@
 export const FEATURE_LEVEL_M3 = 3;
 
 /**
- * The level this client implements. It stays 2 until `m3-client-engine` implements the M3 client
- * rules and raises it in one place; the client flow runner gates M3 flows on it
- * (`clientFlowGate` of `@yanki/test-utils`). Tests of other packages raise it for one client with
+ * The level this client implements: 3, the M3 client rules. The client flow runner gates flows on
+ * it (`clientFlowGate` of `@yanki/test-utils`). Tests that need a lower level set
  * `ChatClientOptions.supportedFeatureLevel` instead of changing this constant.
  */
-export const CLIENT_FEATURE_LEVEL = 2;
+export const CLIENT_FEATURE_LEVEL = 3;
 
 /**
  * The effective level (P19 g): `min(announced, supported)`, where `announced` is the latest

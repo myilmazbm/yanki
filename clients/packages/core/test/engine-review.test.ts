@@ -251,4 +251,129 @@ describe('sync engine (review fixes)', () => {
     expect(await storage.kv.get('session')).toBe('kept');
     second.engine.dispose();
   });
+
+  it('does not bring back an outbox entry whose delete was queued before its transmitted mark', async () => {
+    const t = setup(0n);
+    await t.engine.open(USER);
+    const entry = {
+      clientMsgId: messageId(9_998n),
+      conversationId: CONV,
+      body: 'x',
+      metadata: '',
+      order: 1,
+      createdAt: 0,
+      state: 'pending' as const,
+      transmitted: false,
+    };
+    await t.engine.writeOutbox({ put: [entry] });
+    // The user deletes the unsent message while a transmission is about to mark it.
+    const removed = t.engine.writeOutbox({ delete: [entry.clientMsgId] });
+    const marked = t.engine.markTransmitted({ ...entry, transmitted: true });
+    await removed;
+    expect(await marked).toBe(false);
+    expect(await t.storage.listOutbox()).toEqual([]);
+    t.engine.dispose();
+  });
+
+  it('writes nothing after dispose: a late page is refused and flush waits only for the queue', async () => {
+    const storage = new FlakyStorage();
+    const t = setup(0n, storage);
+    await t.engine.open(USER);
+    await t.engine.applySync({ conversations: [row(10n)], serverTime: 0 }, new Map());
+    let release = (): void => undefined;
+    storage.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // A write in flight when the app shuts down, then a page that answers afterwards.
+    const inFlight = t.engine.applyHistoryPage(
+      CONV,
+      { beforeSeq: 11n, limit: 10 },
+      {
+        messages: [message(10n)],
+        rangeFrom: 10n,
+        rangeTo: 10n,
+        hasMore: true,
+      },
+    );
+    t.engine.dispose();
+    let flushed = false;
+    const flush = t.engine.flush().then(() => {
+      flushed = true;
+    });
+    await t.settle();
+    expect(flushed).toBe(false);
+    release();
+    storage.hold = null;
+    await inFlight;
+    await flush;
+    const late = t.engine.applyHistoryPage(
+      CONV,
+      { beforeSeq: 10n, limit: 10 },
+      {
+        messages: [message(9n)],
+        rangeFrom: 9n,
+        rangeTo: 9n,
+        hasMore: true,
+      },
+    );
+    await expect(late).rejects.toThrow('disposed');
+    expect(await t.seqs()).toEqual([10n]);
+  });
+
+  it('finds "my thread" replies for Activity from a scan, from its own record and not above the old store', async () => {
+    const storage = new FlakyStorage();
+    // Held before this session: root 1 of a peer with an own reply (2), and root 3 of a peer.
+    const ownReply = { ...message(2n), senderId: USER, parentId: messageId(1n) };
+    await storage.open();
+    await storage.write({
+      putConversations: [
+        {
+          id: CONV,
+          synced: true,
+          type: 'group',
+          role: 'member',
+          lastSeq: 3n,
+          lastRev: 0n,
+          lastReadSeq: 3n,
+          visibleFromSeq: 1n,
+          membersRev: 1n,
+          historyFrontier: 0n,
+          seqWatermark: 3n,
+          revWatermark: 0n,
+          seqApplied: [],
+          revApplied: [],
+          membersStale: false,
+        },
+      ],
+      putMessages: [message(1n), ownReply, message(3n)],
+    });
+    const t = setup(3n, storage);
+    await t.engine.open(USER);
+    await t.connect();
+    const reply = (seq: bigint, parent: bigint, sender = PEER): ServerFrame => {
+      const frame = appended(seq);
+      if (frame.body.case !== 'messageAppended' || frame.body.value.message === undefined)
+        throw new Error('unreachable');
+      frame.body.value.message.parentId = messageId(parent);
+      frame.body.value.message.senderId = sender;
+      return frame;
+    };
+    const kinds = async (): Promise<string[]> =>
+      (await t.engine.listActivity({ limit: 10 }))
+        .map((a) => `${a.seq.toString()}:${a.kind}`)
+        .reverse();
+    t.engine.handleFrame(reply(4n, 1n)); // root 1 holds an own reply from before: scanned
+    t.engine.handleFrame(reply(5n, 3n)); // root 3: scanned, none
+    t.engine.handleFrame(appended(6n)); // a new root of a peer, above the old store
+    await t.settle();
+    t.engine.handleFrame(reply(7n, 6n)); // not mine, no scan needed
+    await t.settle();
+    t.engine.handleFrame(reply(8n, 6n, USER)); // the user replies (another device)
+    await t.settle();
+    t.engine.handleFrame(reply(9n, 6n)); // now it is the user's thread, from the record
+    t.engine.handleFrame(reply(10n, 3n)); // still not
+    await t.settle();
+    expect(await kinds()).toEqual(['4:threadReply', '9:threadReply']);
+    t.engine.dispose();
+  });
 });

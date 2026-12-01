@@ -9,7 +9,8 @@ import type { ChatMessageRecord } from './types.js';
  * `kind` of a message whose JSON named a `MessageKind` this client does not know (a newer
  * server). JSON carries the enum's NAME, so the number is lost; this value is no `MessageKind`
  * and not the text kind, so the message shows as "unsupported" ("Mesaj nesnesinin M3 alanları")
- * and keeps its place. Over the WebSocket the unknown number itself is kept.
+ * and keeps its place. WebSocket frames are proto3 JSON too: `decodeServerFrame` maps an unknown
+ * name to this value the same way. Only a numeric `kind` the client does not know keeps its number.
  */
 export const UNKNOWN_MESSAGE_KIND = -1;
 
