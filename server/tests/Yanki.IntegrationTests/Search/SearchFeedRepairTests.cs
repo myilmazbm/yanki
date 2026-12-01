@@ -131,7 +131,9 @@ public sealed class SearchFeedRestartTests(YankiDatabaseFixture fixture) : IClas
 
         Assert.True(index.Live.ContainsKey(c3));
         Assert.True(index.Live.ContainsKey(c2));
-        Assert.Equal(0, restarted.SettleFound); // the replay's rows (c2's id is behind the cursor too) are not late rows
+        // The replay's rows (c1, d1, and c2, whose id is behind the cursor too) are not late rows; c3, an hour old, is
+        // settled before any eager read sees it, so it is.
+        Assert.Equal(1, restarted.SettleFound);
     }
 }
 
