@@ -30,6 +30,11 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
 
     private readonly SeedParameters _p = plan.Parameters;
 
+    // M3 shape: the id of each conversation's latest root (written in seq order), and the reactions rows of the
+    // messages of the current transaction, in message id order.
+    private byte[]?[]? _lastRoot;
+    private readonly List<(byte[] MessageId, Guid UserId, DateTime At)> _reactions = [];
+
     /// <summary>Rows per bulk transaction of the message phase (whole conversations; a big one may exceed it).</summary>
     public int BatchRows { get; init; } = 200_000;
 
@@ -47,6 +52,16 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
     {
         int phase = state.Phase;
         long progress = state.Progress;
+        if (_p.M3Shape)
+        {
+            // A reply needs its root's id, which only the process that wrote the root holds.
+            if (phase > SeedPhase.BulkMessages || (phase == SeedPhase.BulkMessages && progress > 0))
+            {
+                throw new InvalidOperationException("The M3 shape cannot resume inside or after the message phase; seed a new database.");
+            }
+
+            _lastRoot = new byte[]?[plan.ConversationCount];
+        }
 
         if (phase <= SeedPhase.Identity)
         {
@@ -87,7 +102,32 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
         if (phase <= SeedPhase.Tail)
         {
             await WriteTailAsync(progress, cancellationToken);
+            if (_p.M3Shape)
+            {
+                await WriteThreadMetaAsync(cancellationToken);
+            }
         }
+    }
+
+    /// <summary>The M3 shape's thread summaries, from the replies as written (one set-based statement).</summary>
+    private async Task WriteThreadMetaAsync(CancellationToken cancellationToken)
+    {
+        var clock = Stopwatch.StartNew();
+        await using SqlConnection connection = await database.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            INSERT INTO dbo.thread_meta WITH (TABLOCK)
+                (root_message_id, conversation_id, reply_count, last_reply_seq, last_reply_at, participant_count)
+            SELECT m.parent_id, MIN(m.conversation_id), COUNT(*), MAX(m.seq), MAX(m.created_at), 0
+            FROM dbo.messages AS m
+            WHERE m.parent_id IS NOT NULL
+            GROUP BY m.parent_id;
+            """,
+            connection)
+        { CommandTimeout = 0 };
+        int rows = await command.ExecuteNonQueryAsync(cancellationToken);
+        await output.WriteLineAsync(
+            $"thread_meta: {rows.ToString(CultureInfo.InvariantCulture)} roots in {clock.Elapsed.TotalSeconds.ToString("F0", CultureInfo.InvariantCulture)} s");
     }
 
     /// <summary>
@@ -358,6 +398,7 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
             {
                 RowSource source = MessageRows(first, next);
                 await BulkAsync(connection, transaction, "dbo.messages", source, "conversation_id", tableLock: true, cancellationToken, "seq");
+                await WriteReactionsAsync(connection, transaction, tableLock: true, cancellationToken);
             }
 
             await SeedDatabase.SetProgressAsync(connection, transaction, SeedPhase.BulkMessages, next, cancellationToken);
@@ -445,6 +486,7 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
             await using SqlConnection connection = await database.OpenAsync(cancellationToken);
             await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
             await BulkAsync(connection, transaction, "dbo.messages", rows, orderColumn: null, tableLock: false, cancellationToken);
+            await WriteReactionsAsync(connection, transaction, tableLock: false, cancellationToken);
             done += count;
             await SeedDatabase.SetProgressAsync(connection, transaction, done >= events.Count ? SeedPhase.Done : SeedPhase.Tail, done, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
@@ -463,11 +505,53 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
         }
     }
 
-    private static readonly string[] MessageColumns =
+    private static readonly string[] M2Columns =
         ["conversation_id", "seq", "id", "sender_id", "kind", "body", "metadata", "client_msg_id", "created_at"];
 
-    private static readonly Type[] MessageTypes =
+    private static readonly Type[] M2Types =
         [typeof(Guid), typeof(long), typeof(byte[]), typeof(Guid), typeof(byte), typeof(string), typeof(string), typeof(Guid), typeof(DateTime)];
+
+    private static readonly string[] M3Columns = [.. M2Columns, "parent_id", "reaction_summary"];
+
+    private static readonly Type[] M3Types = [.. M2Types, typeof(byte[]), typeof(string)];
+
+    private static readonly string[] ReactionColumns = ["message_id", "user_id", "emoji", "created_at"];
+
+    private static readonly Type[] ReactionTypes = [typeof(byte[]), typeof(Guid), typeof(string), typeof(DateTime)];
+
+    // The one emoji of the M3 shape (U+1F44D).
+    private const string Emoji = "\U0001F44D";
+
+    private string[] MessageColumns => _p.M3Shape ? M3Columns : M2Columns;
+
+    private Type[] MessageTypes => _p.M3Shape ? M3Types : M2Types;
+
+    /// <summary>Bulk-copies (then forgets) the reactions rows of the messages written in this transaction.</summary>
+    private async Task WriteReactionsAsync(SqlConnection connection, SqlTransaction transaction, bool tableLock, CancellationToken cancellationToken)
+    {
+        if (_reactions.Count == 0)
+        {
+            return;
+        }
+
+        int index = 0;
+        var rows = new RowSource(ReactionColumns, ReactionTypes, row =>
+        {
+            if (index >= _reactions.Count)
+            {
+                return false;
+            }
+
+            (byte[] message, Guid user, DateTime at) = _reactions[index++];
+            row[0] = message;
+            row[1] = user;
+            row[2] = Emoji;
+            row[3] = at;
+            return true;
+        });
+        await BulkAsync(connection, transaction, "dbo.reactions", rows, "message_id", tableLock, cancellationToken, "user_id");
+        _reactions.Clear();
+    }
 
     /// <summary>The bulk rows of conversations [<paramref name="first"/>, <paramref name="end"/>), clustered order.</summary>
     private RowSource MessageRows(int first, int end)
@@ -529,6 +613,58 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
             : null;
         row[7] = rng.NextGuid();
         row[8] = createdAt;
+        if (_lastRoot is not null)
+        {
+            FillM3(row, conversation, seq, createdAt, members);
+        }
+    }
+
+    /// <summary>
+    /// The M3 shape's columns of a row FillMessage just filled: seq 1 mod 3 is a root, the others reply to the latest
+    /// root (at most two rows back in seq order); two distinct reactors, the first listed in an incomplete summary.
+    /// </summary>
+    private void FillM3(object?[] row, int conversation, long seq, DateTime createdAt, ReadOnlySpan<int> members)
+    {
+        var id = (byte[])row[2]!;
+        if ((seq - 1) % 3 == 0)
+        {
+            row[9] = null;
+            _lastRoot![conversation] = id;
+        }
+        else
+        {
+            row[9] = _lastRoot![conversation] ?? throw new InvalidOperationException("A reply was written before its root.");
+        }
+
+        SplitMix rng = SplitMix.For(_p.Seed, 12, conversation, seq);
+        Guid first = ids.User(members[rng.NextInt(members.Length)]);
+        Guid? second = null;
+        if (members.Length > 1)
+        {
+            Guid other;
+            do
+            {
+                other = ids.User(members[rng.NextInt(members.Length)]);
+            }
+            while (other == first);
+            second = other;
+        }
+
+        int count = second is null ? 1 : 2;
+        row[10] = "[[\"" + Emoji + "\"," + count.ToString(CultureInfo.InvariantCulture) + ",\"" + first.ToString("D") + "\"]]";
+        if (second is { } s && new System.Data.SqlTypes.SqlGuid(s).CompareTo(new System.Data.SqlTypes.SqlGuid(first)) < 0)
+        {
+            _reactions.Add((id, s, createdAt));
+            _reactions.Add((id, first, createdAt));
+        }
+        else
+        {
+            _reactions.Add((id, first, createdAt));
+            if (second is { } t)
+            {
+                _reactions.Add((id, t, createdAt));
+            }
+        }
     }
 
     /// <summary>

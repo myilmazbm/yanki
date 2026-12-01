@@ -61,6 +61,16 @@ internal sealed record SeedParameters
     /// <summary>Fraction of memberships with unread messages (the rest have read everything).</summary>
     public double UnreadFraction { get; init; } = 0.2;
 
+    /// <summary>
+    /// The M3 extreme shape (docs/m3-plan.md P20 (ag)): every message carries an incomplete reaction summary (two
+    /// reactors, one listed) backed by its two <c>reactions</c> rows, so every history row costs the "my reaction"
+    /// lookup; two of three messages (seq not 1 mod 3) are replies to the conversation's latest root, and every root
+    /// with replies has its <c>thread_meta</c> row. Left out of the stored form when off, so an M2-shaped seed's
+    /// stored parameters are unchanged.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool M3Shape { get; init; }
+
     /// <summary>Serialized form stored in the seed state and compared on resume.</summary>
     public string ToCanonicalJson() => JsonSerializer.Serialize(this, SeedJson.Default.SeedParameters);
 

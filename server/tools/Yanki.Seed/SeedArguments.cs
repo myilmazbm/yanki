@@ -5,7 +5,7 @@ namespace Yanki.Seed;
 /// <summary>Command line of <c>yanki-seed</c>: a command, then <c>--name value</c> pairs and flags.</summary>
 internal sealed class SeedArguments
 {
-    private static readonly HashSet<string> Flags = ["--keep-indexes", "--compression", "--help"];
+    private static readonly HashSet<string> Flags = ["--keep-indexes", "--compression", "--m3-shape", "--help"];
 
     private readonly Dictionary<string, List<string>> _values = new(StringComparer.Ordinal);
     private readonly HashSet<string> _used = new(StringComparer.Ordinal);
@@ -37,6 +37,9 @@ internal sealed class SeedArguments
           --channels-1k <n> (1)  --channels-5k <n> (0)  --messages <n> (1000000)  --zipf <x> (0.9)
           --max-per-conversation <n> (200000)  --days <n> (180)  --tail-days <x> (2)
           --body-median <n> (40)  --body-sigma <x> (1.0)  --metadata-fraction <x> (0.03)  --unread-fraction <x> (0.2)
+          --m3-shape   M3 extreme shape: every message has an incomplete reaction summary (two reactors) and its
+                       reactions rows; two of three messages are thread replies; thread_meta for every root with replies.
+                       Not resumable past the start of the message phase.
 
         Writing (run):
           --batch-rows <n> (200000)  --tail-batch <n> (2000)  --keep-indexes  --report <file>
@@ -177,5 +180,6 @@ internal sealed class SeedArguments
         BodySigma = Double("--body-sigma", 1.0),
         MetadataFraction = Double("--metadata-fraction", 0.03),
         UnreadFraction = Double("--unread-fraction", 0.2),
+        M3Shape = Has("--m3-shape"),
     };
 }
