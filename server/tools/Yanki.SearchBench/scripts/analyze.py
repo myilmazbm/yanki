@@ -1,8 +1,11 @@
 """Tables of docs/m3-measurements.md section 2 from the committed result files (results/*.tsv).
 
 Usage: python analyze.py <results dir> <command>
-Commands: cells (worst of passes per cell), check (fingerprints across forms and passes), fit (selection rule
-constants from the fitting index), rule (rule picks vs. best form per cell), live (latency per phase).
+Commands: check (fingerprints across forms and passes; cold copies and simulated-deletion passes against the
+reference of the index they come from), fit <index> [form] [passes] (selection rule constants from the fitting
+index, optionally from some passes only), rule (rule picks vs. best form per cell), spread <index> (repeatability
+between passes a and b), gaps <index> <index-gapX> [queries] (conversation form with simulated deletions), matrix,
+growth, forms, cold, live, load, best, table (the tables of the record).
 Standard library only.
 """
 import collections
@@ -65,6 +68,12 @@ def num(n):
     return f"{n:,}".replace(",", ".")
 
 
+def base(index):
+    """The index whose reference a row is checked against: a cold copy (f500m-cold) or a pass with simulated
+    deletions (f500m-gap0.005) answers the same queries as the index it was made from (f500m)."""
+    return index.split("-")[0]
+
+
 def check(rs):
     sig = {}
     bad = 0
@@ -73,14 +82,47 @@ def check(rs):
         key = (r["index"], r["profile"], r["query"])
         if r["form"] == "ref":
             sig.setdefault(key, r["result"])
+    against = collections.Counter()
     for r in rs:
-        key = (r["index"], r["profile"], r["query"])
+        key = (base(r["index"]), r["profile"], r["query"])
         total += 1
         if r["check"] != "ok" or (key in sig and r["result"] != sig[key]):
             bad += 1
             print("MISMATCH", r["file"], key, r["form"], r["result"], sig.get(key))
+        elif r["form"] != "ref":
+            against[r["index"] + (" (compared with the reference)" if key in sig else " (in-run check only: no reference)")] += 1
+    for name, count in sorted(against.items()):
+        print(f"  {name}: {count} rows")
     moved = sum(1 for c in worst(rs).values() if len(c["postings_all"]) > 1)
     print(f"rows {total}, mismatches {bad}, cells whose postings differ between passes {moved}")
+
+
+def spread(rs, index, budget=60000):
+    """
+    Between the two passes of one index: the ratio (slower / faster) of p50 and of p99 per cell at the 50th, 80th
+    and 90th percentile of cells, the samples per cell, and the cells whose passes lie on both sides of the budget.
+    With at most 100 samples per cell, a cell's p99 is the slowest of its n samples.
+    """
+    by = collections.defaultdict(dict)
+    for r in rs:
+        if r["index"] == index and r["form"] in FORMS and r["pass"] in ("a", "b"):
+            by[(r["profile"], r["query"], r["form"])][r["pass"]] = r
+    pairs = [v for v in by.values() if len(v) == 2]
+
+    def ratios(field):
+        out = sorted(max(v["a"][field], v["b"][field]) / max(1, min(v["a"][field], v["b"][field])) for v in pairs)
+        return [out[min(len(out) - 1, int(q * len(out)))] for q in (0.5, 0.8, 0.9)]
+
+    ns = sorted(min(v["a"]["n"], v["b"]["n"]) for v in pairs)
+    straddle = [k for k, v in by.items() if len(v) == 2 and min(v["a"]["p99_us"], v["b"]["p99_us"]) <= budget < max(v["a"]["p99_us"], v["b"]["p99_us"])]
+    print(f"{index}: {len(pairs)} cells with both passes; p50 ratio median / 80th / 90th percentile "
+          + " / ".join(f"{x:.2f}" for x in ratios("p50_us")) + "; p99 ratio " + " / ".join(f"{x:.2f}" for x in ratios("p99_us")))
+    print(f"  samples per cell (fewer of the two passes): median {ns[len(ns) // 2]}, cells with 1: {sum(1 for n in ns if n == 1)}, with 3: {sum(1 for n in ns if n == 3)}, under 10: {sum(1 for n in ns if n < 10)}")
+    print(f"  cells whose two passes lie on both sides of {budget // 1000} ms at p99: {len(straddle)}")
+    for k in sorted(straddle):
+        v = by[k]
+        print("   ", *k, ms(v["a"]["p99_us"]), ms(v["b"]["p99_us"]), f"n {v['a']['n']}/{v['b']['n']}")
+    return {k for k in straddle}
 
 
 def segments(directory):
@@ -128,12 +170,14 @@ def lsq(xs, ys):
     return (b1 * a22 - b2 * a12) / det, (a11 * b2 - a12 * b1) / det
 
 
-def fit(rs, directory, index, term_form="dv"):
+def fit(rs, directory, index, term_form="dv", passes=None):
     """
     Unit costs of the selection rule from one index's single-term cells, fitted on the exact work counters:
     term form: time ~ c1 * scopes + c2 * postings read; conv: time ~ c1 * seeks + c2 * documents read. The rule
     then applies them to what it can estimate before the query (see features()).
     """
+    if passes:
+        rs = [r for r in rs if r["pass"] in passes]
     cells = [c for c in worst(rs).values() if c["index"] == index and c["kind"] in ("term", "stem")]
     out = {}
     for form in (term_form, "conv"):
@@ -145,7 +189,7 @@ def fit(rs, directory, index, term_form="dv"):
             ys.append(c["p50_us"])
         k1, k2 = lsq(xs, ys)
         out[form] = (k1, k2)
-        print(f"{form}: p50_us ~ {k1:.4f} * {'scopes' if form != 'conv' else 'seeks'} + {k2:.4f} * {'postings' if form != 'conv' else 'documents read'} (cells {len(xs)})")
+        print(f"{form}{' (passes ' + ','.join(passes) + ')' if passes else ''}: p50_us ~ {k1:.4f} * {'scopes' if form != 'conv' else 'seeks'} + {k2:.4f} * {'postings' if form != 'conv' else 'documents read'} (cells {len(xs)})")
     return out
 
 
@@ -160,6 +204,7 @@ def rule(rs, directory, index, constants, term_form="dv", kinds=None, verbose=Tr
     hit = near = miss = 0
     over_rule = over_best = 0
     worse = []
+    lost = []
     for (profile, query), forms in groups.items():
         any_c = next(iter(forms.values()))
         n, s, est_p, est_v, est_seeks = features(any_c, seg)
@@ -171,6 +216,9 @@ def rule(rs, directory, index, constants, term_form="dv", kinds=None, verbose=Tr
         got, top = cand[pick], cand[best]
         over_rule += got["p99_us"] > 60000
         over_best += top["p99_us"] > 60000
+        other = cand["conv" if pick == term_form else term_form] if len(cand) == 2 else got
+        if got["p99_us"] > 60000 and other["p99_us"] <= 60000:
+            lost.append((profile, query, pick, ms(got["p99_us"]), "other", ms(other["p99_us"])))
         if pick == best:
             hit += 1
         elif got["p50_us"] <= top["p50_us"] * 1.5 or got["p50_us"] - top["p50_us"] < 2000:
@@ -181,6 +229,9 @@ def rule(rs, directory, index, constants, term_form="dv", kinds=None, verbose=Tr
     print(f"{index}: picks the faster form in {hit}, within 1.5x or 2 ms in {near}, slower in {miss} of {hit + near + miss} cells; p99 over 60 ms: {over_rule} with the pick, {over_best} with the faster form")
     if verbose:
         for w in worse:
+            print("   ", *w)
+        print(f"  the pick's p99 over 60 ms while the other form's is not: {len(lost)} cells")
+        for w in lost:
             print("   ", *w)
 
 
@@ -252,6 +303,34 @@ def cold(rs, warm_index="f500m"):
         warm = cells.get((warm_index, profile, query, form))
         cols = [f"{ms(v[p + '-1'])} / {ms(v[p + '-2'])}" if p + "-1" in v else "-" for p in passes]
         print(f"| `{profile}` | `{query}` | `{form}` | " + " | ".join(cols) + f" | {ms(warm['p50_us']) if warm else '-'} |")
+
+
+def gaps(rs, index, gapped, queries=None, budget=60000):
+    """
+    The conversation form with simulated deletions (index name <index>-gap<share>) against the same form without
+    them and against the faster term form (dv, dvn), per cell (worse of the passes): p50 / p99 and documents read.
+    Then: of the cells where conv was the fastest form, how many it still wins, and how many go over the budget.
+    """
+    cells = worst(rs)
+    print("| Profil | Sorgu | `conv` | `conv`, silinmiş mesajla | Terim biçimi (`dv`/`dvn`) |")
+    print("|---|---|---|---|---|")
+    won = kept = over = 0
+    for p in PROFILES:
+        for q in queries or [c["query"] for c in cells.values() if c["index"] == gapped and c["profile"] == p]:
+            g = cells.get((gapped, p, q, "conv"))
+            c = cells.get((index, p, q, "conv"))
+            if g is None or c is None:
+                continue
+            terms = [cells[(index, p, q, f)] for f in ("dv", "dvn") if (index, p, q, f) in cells]
+            t = min(terms, key=lambda x: x["p50_us"])
+            others = [cells[(index, p, q, "bitset")]] if (index, p, q, "bitset") in cells else []
+            fastest = min([c, *terms, *others], key=lambda x: x["p50_us"])
+            if fastest is c:
+                won += 1
+                kept += g["p50_us"] < t["p50_us"]
+                over += g["p99_us"] > budget
+            print(f"| `{p}` | `{q}` | {ms(c['p50_us'])} / {ms(c['p99_us'])} ({num(c['postings'])}) | {ms(g['p50_us'])} / {ms(g['p99_us'])} ({num(g['postings'])}) | `{t['form']}` {ms(t['p50_us'])} / {ms(t['p99_us'])} |")
+    print(f"conv fastest without deletions: {won} cells; with them still faster than the term form: {kept}; p99 over {budget // 1000} ms: {over}")
 
 
 def best(rs, index, budget=60000):
@@ -363,7 +442,8 @@ if __name__ == "__main__":
     if cmd == "check":
         check(data)
     elif cmd == "fit":
-        fit(data, d, sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "dv")
+        # fit <index> [term form] [passes, e.g. a or a,b; default all]
+        fit(data, d, sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "dv", sys.argv[5].split(",") if len(sys.argv) > 5 else None)
     elif cmd == "rule":
         form = sys.argv[5] if len(sys.argv) > 5 else "dv"
         constants = fit(data, d, sys.argv[3], form)
@@ -384,6 +464,10 @@ if __name__ == "__main__":
         live(sys.argv[3])
     elif cmd == "cold":
         cold(data)
+    elif cmd == "spread":
+        spread(data, sys.argv[3])
+    elif cmd == "gaps":
+        gaps(data, sys.argv[3], sys.argv[4], sys.argv[5].split(",") if len(sys.argv) > 5 else None)
     elif cmd == "best":
         best(data, sys.argv[3])
     elif cmd == "table":
