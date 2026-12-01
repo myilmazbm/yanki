@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Text.Json;
@@ -215,10 +214,14 @@ internal static class RunSupport
             return "not applied (SQL instance not created by this cluster)";
         }
 
-        int pid = await SqlSide.ProcessIdAsync(SqlSide.ConnectionString(cluster.Database), cancellationToken);
-        using Process process = Process.GetProcessById(pid);
-        process.ProcessorAffinity = checked((IntPtr)(long)Native.ParseHex(mask));
-        return mask;
+        // Inside SQL Server (lead decision, 2026-12-01): a mask set on the process from outside is undone by SQL Server
+        // within about a minute (seen in the M3 pair; M2's recorded sets had SQL on every processor). The process
+        // affinity of SQLOS binds its schedulers and holds across restarts; the schedulers are read back, and a run
+        // whose binding does not hold says so in its report.
+        string connection = SqlSide.ConnectionString(cluster.Database);
+        await SqlSide.BindSchedulersAsync(connection, Native.ParseHex(mask), cancellationToken);
+        string online = await SqlSide.OnlineSchedulerMaskAsync(connection, cancellationToken);
+        return online == mask ? mask : $"bound to {mask} but online schedulers on {online}";
     }
 
     /// <summary>The totals of a node's instrument dump the item-3 and item-4 verdicts read.</summary>

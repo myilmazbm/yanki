@@ -235,6 +235,57 @@ internal static class SqlSide
         return new CacheState(reader.GetInt32(0) == 1, reader.GetInt64(1), reader.GetInt64(2), DateTime.UtcNow);
     }
 
+    /// <summary>
+    /// Binds the instance's schedulers to the logical processors of <paramref name="mask"/>
+    /// (<c>ALTER SERVER CONFIGURATION SET PROCESS AFFINITY CPU</c>; only for the cluster's own LocalDB instance, where
+    /// its owner is sysadmin). Persists in the instance until changed.
+    /// </summary>
+    public static async Task BindSchedulersAsync(string connectionString, ulong mask, CancellationToken cancellationToken)
+    {
+        var ranges = new List<string>();
+        int bit = 0;
+        while (bit < 64)
+        {
+            if ((mask & (1UL << bit)) == 0)
+            {
+                bit++;
+                continue;
+            }
+
+            int from = bit;
+            while (bit < 64 && (mask & (1UL << bit)) != 0)
+            {
+                bit++;
+            }
+
+            ranges.Add(from == bit - 1
+                ? from.ToString(CultureInfo.InvariantCulture)
+                : string.Create(CultureInfo.InvariantCulture, $"{from} TO {bit - 1}"));
+        }
+
+        await using var master = new SqlConnection(Master(connectionString));
+        await master.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand($"ALTER SERVER CONFIGURATION SET PROCESS AFFINITY CPU = {string.Join(", ", ranges)};", master) { CommandTimeout = 120 };
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>The logical processors of the instance's online, visible schedulers (<c>sys.dm_os_schedulers</c>) as a mask.</summary>
+    public static async Task<string> OnlineSchedulerMaskAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        await using var master = new SqlConnection(Master(connectionString));
+        await master.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            "SELECT cpu_id FROM sys.dm_os_schedulers WHERE status = N'VISIBLE ONLINE';", master);
+        ulong mask = 0;
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            mask |= 1UL << reader.GetInt32(0);
+        }
+
+        return "0x" + mask.ToString("X", CultureInfo.InvariantCulture);
+    }
+
     public static async Task DropDatabaseAsync(string connectionString, CancellationToken cancellationToken)
     {
         string name = CheckedName(DatabaseName(connectionString));
