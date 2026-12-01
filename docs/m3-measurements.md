@@ -1423,3 +1423,83 @@ sayıları ölçüm satırlarına girmez.
   listesindeki üç şüphe değil. Uç biçimli çift `/sync`'i de ölçer.
 - Koşul: SQL her iki yanda da sınırlanmamıştı (bütün işlemcilerde); sonraki çift ve kayıtlı kümeler SQL'i SQL Server'ın içinden
   bağlar (lider kararı, araç `201cb52`), bu yüzden iki çiftin koşulu bu noktada farklıdır.
+
+## 4. Dalga 1'in önce/sonra çifti, uç biçimli veri (2026-12-01, `m3-measure`)
+
+`docs/m3-plan.md` P20 (ag): her mesajda eksik bir tepki özeti (iki tepki veren, biri listede; `reactions`'ta iki satır), mesajların
+üçte ikisi thread yanıtı, yanıtı olan her kökün `thread_meta` satırı. Yalnız geçmiş ve `/sync` (lider kararı), iki yanda ikişer
+geçerli evre. Yapılar ve araç bölüm 3'teki gibi (`0e726ba` ve `3ffa576`'nın kopyası). Ham dosyalar `docs/m3-runs/pair2/` (koşu başına `-history`, `-sync`, `-cpu`; atılanlar dahil; `gate.txt`).
+
+### 4.1 Koşullar
+
+| Kalem | Değer |
+|---|---|
+| Veri | Yeni tohum `yanki-seed --m3-shape` (tohum 1, M2'nin üçüncü kümesinin parametreleri, 20,1 dk): 15.050 kullanıcı, 50.000.000 mesaj, 17.303.717 kök, 50.000.000 tepki özeti, 100.000.000 `reactions` satırı, 16.632.158 `thread_meta` satırı; `AUTO_CLOSE OFF` |
+| İşlemci düzeni | Üreteç 0-7, düğüm 12-23 (bölüm 3 ile aynı). **SQL 8-11'de bir iş nesnesiyle (job object) sınırlı** ve tuttu: koşunun başında ve sonunda süreç maskesi `0xF00`, SQL Server'ın kendi görüşü (`sys.dm_os_sys_info.process_physical_affinity`) `{{0,f00}}`. Bölüm 3'te SQL sınırsızdı: iki çiftin bu koşulu farklıdır |
+| SQL'i bağlamanın yolu | Liderin istediği "SQL Server'ın içinden bağlama" LocalDB'de **etkisizdir**: `ALTER SERVER CONFIGURATION SET PROCESS AFFINITY CPU = …` hatasız kabul edilir, `affinity_type` `AUTO` kalır, zamanlayıcılar süreç maskesinin bütününde kalır (`cpu_count` 8, Express sınırı). Dışarıdan konan süreç maskesini SQL Server bir dakika içinde geri alır (bölüm 3). İş nesnesinin yakınlık sınırını çekirdek uygular, süreç genişletemez; süreç yaşadıkça sürer. İlk deneme (SQL bağsız) durduruldu ve atıldı. Araç `de2bb23`'ten beri SQL'i böyle sınırlar ve geri okur |
+| Oturum | Bu bölümün bütün koşuları yükseltilmiş (yönetici) oturumdan; oturum 2026-12-01T11:06:42Z'de yükseltilmiş doğrulandı. Önceki kurallar değişmedi (hizmet, kurulum, sistem ayarı yok) |
+| Makinenin başka yükü | 500M indeks kurulumu (`yanki-seed index`, ürünün yeniden kurması) 24-31'de, çift boyunca (lider onayı). Sahibin yedi laboratuvar sanal makinesi aynı ana makinede çalışıyordu (2026-11-29'dan beri; M2'nin kümeleri ve sabahki çift sırasında da açıktılar: yeni bir koşul değil, yeni görünen bir koşul); Windows Search hizmeti. Başka bir paket 12:15 UTC'den sonra durduruldu |
+
+### 4.2 Geçerlilik kuralı (koşulardan önce yazıldı, gün içindeki düzeltmesiyle)
+
+Bölüm 3.2'nin kuralı, şu eklemeyle (lider onayı, 2026-12-01, bundan sonraki bütün kümelerde de geçerli): sahibin sanal
+makinelerinin süreçleri (`vmmem`) ve Windows Search (`SearchIndexer`) için bir evre, böyle bir süreç ardışık iki 5 sn'lik örnekte
+≥ 1 mantıksal işlemci ya da tek bir örnekte ≥ 2 kullanırsa atılır; 1–2 arasındaki tek bir örnek evreyi tutar ve burada değeriyle
+yazılır. Tutulan evre tam sayılır (kaçırdığı sınır kaçırılmıştır). Öteki bütün yabancı süreçler için katı kural sürer (tek örnekte
+≥ 1). Örnekleyici 12:05 UTC'den sonra ≥ 1 kullanan yabancı sürecin komut satırını (ilk 200 karakter) ve üst sürecini de yazar.
+Kural çiftin iki yanına aynen uygulanır.
+
+### 4.3 Geçerlilik ve atılanlar
+
+| Koşu | Sonuç | Neden |
+|---|---|---|
+| pair2-1-m2 (SQL bağsız ilk deneme, 11:28 UTC) | durduruldu, atıldı | `ALTER SERVER CONFIGURATION` etkisiz kaldı (4.1); ham dosyası kayda alınmadı |
+| pair2-1-m2 | iki evre de atıldı | Geçmiş: `vmmem` 90 sn boyunca 1,3–3,7 mantıksal işlemci (11:37:28–11:39:00 UTC); `/sync`: `vmmem` ardışık iki örnekte 1,07 ve 1,13 (o saatte süreç kimliği yazılmıyordu, en temkinli okuma) |
+| pair2-1-main | iki evre de atıldı | Geçmiş: `SearchIndexer` ardışık 1,88 ve 1,71; `/sync`: başka bir paketin `node.exe`'si 1,31 (katı kural). Lider o paketi 12:15 UTC'de durdurdu |
+| pair2-2-m2, pair2-4-m2 (M2); pair2-2-main, pair2-3-main (main) | geçerli | 4.2'nin kuralıyla tutulan tek örnekler: `vmmem` 1,20 ve 1,08 (pair2-2-m2), 1,02 (pair2-2-main), 1,14 ve `SearchIndexer` 1,00 (pair2-3-main), 1,16 (pair2-4-m2) |
+
+Sıra m2, main, m2, main, main, m2 oldu (bir yardımcı betik hatası art arda iki main koşusu başlattı; ikincisi geçerli main koşusu
+olarak tutuldu, ardından bir M2 koşusu eklendi). Bu kurala göre atılan evre: 4 (iki koşu); sahibin sanal makineleri ve Windows
+Search bütün koşularda çalışıyordu. SQL'in süreç maskesi her koşunun başında ve sonunda `0xF00`. Üretecin gecikmesi p99 0,42–0,72 ms;
+her geçerli evrede 0 hata, bütün yanıtlar 200 (rampa dahil: bu çiftte rampada `/sync` 503'ü yok; yük evresi koşmadığı için tel
+çifti sayılmaz).
+
+### 4.4 Sonuçlar
+
+Süreler ms; "en kötü" iki geçerli evrenin en kötüsü, parantezde koşu başına değerler.
+
+| Sayı | M2 (`0e726ba`) en kötü | main (`3ffa576`) en kötü | Koşular, M2 | Koşular, main |
+|---|---|---|---|---|
+| Geçmiş p50 (500/sn) | 0,86 | 1,15 | 0,86 / 0,85 | 1,15 / 1,15 |
+| Geçmiş p99 | 2,45 | 3,71 | 2,45 / 2,18 | 2,78 / 3,71 |
+| `/sync` p50 (625/sn) | 1,59 | 2,22 | 1,51 / 1,59 | 2,22 / 2,20 |
+| `/sync` p99 | 4,84 | 6,47 | 4,84 / 4,61 | 6,47 / 6,19 |
+| `/sync` üst onda bir p99 | 6,30 | 8,32 | 6,30 / 5,92 | 8,32 / 7,62 |
+
+### 4.5 Karar (tanı)
+
+- **Geçmiş, uç biçimde main'de daha yavaş:** p50 +0,3 ms (%34), p99 +0,3–1,3 ms. M2 biçimli veride (bölüm 3) fark yoktu; uç
+  biçimde her satırın eksik tepki özeti "benim tepkim" aramasını yapar, yani P20 (ag)'nin şüphesi bu veride görünür ve ölçülür.
+  Mutlak değerler sınırın (geçmiş p99 50 ms) çok altındadır.
+- **`/sync` main'de bölüm 3'teki kadar yavaş:** p50 +0,6 ms, p99 +1,6 ms, üst onda bir +2,0 ms; uç veri farkı büyütmez (bölüm 3:
+  +0,7 / +1,5 / +2,4). İlk aday yine M3'ün `/sync` satırına eklediği alanlardır.
+- Bu çift gönderim yolunu ölçmez (lider kararı: yalnız geçmiş ve `/sync`); §6'nın durdurma kuralının (send→ack yayılımı) konusu
+  değildir. İki fark da tanıdır, bir satırı kapatmaz ve açmaz.
+
+## 5. §1.3 madde 3: sıcak yol, arama rolü çalışırken (`m3-measure`)
+
+Koşulardan önce yazıldı (2026-12-01). Sonuçlar ve geçerlilik aynı bölümün sonuna eklenir.
+
+### 5.1 Plan
+
+| Kalem | Değer |
+|---|---|
+| Yapı | `main` `a5bc29d`, Release, `m3-measure` çalışma ağacında yeniden derlendi (araçlar dalın kendi commit'lerinden) |
+| Veri | Bölüm 3'ün M2 biçimli veritabanı (15.050 kullanıcı, 50M mesaj), `AUTO_CLOSE OFF` |
+| İşlemci düzeni (lider kararı) | Üreteç 0-7 (fiziksel 0-3); SQL 8-15 (fiziksel 4-7), iş nesnesiyle sınırlı, koşunun başında ve sonunda geri okunur (tutmayan koşu geçersiz); düğüm ve iki arama süreci 16-31 (fiziksel 8-15). İndeksleyicinin maliyeti bu sayılara dahildir (arama süreçleri düğümle aynı işlemcilerde). M2'nin kümeleri SQL sınırsızken koştu: mutlak sayılar M2'ninkilerle gevşek karşılaştırılır; madde 3'ün sınırı mutlaktır |
+| Arama | İki `search` rolünde süreç (`yanki-cluster search up --count 2`), her biri kendi indeks dizininde, ilk açılışta indeksi SQL'den kurar; koşu boyunca canlı beslemeyi uygular, sorgu almaz. `load --search` koşunun başında ve sonunda durumlarını yazar; biri durmuşsa koşu geçersiz |
+| Temel küme | M2 madde 3'ün yükü (`yanki-cluster load --search`): 15.000 istemci, `load-1k-0`'a 200 msg/s, sohbet 500 msg/s, ısınma 2 dk, kararlı 20 dk. Sınır: fan-out ve sohbet send→ack p99 < 30 ms, fan-out canlı teslim p99 < 150 ms. En az üç geçerli koşu, en kötüsü; altı denemede durur |
+| `rev` kümesi | Aynı yük ve aynı süreler, üstüne `load-1k-0`'da: **sürekli** saniyede 20 tepki ve 5 düzenleme (`--reaction-rate 20 --edit-rate 5`) bütün kararlı durum boyunca; **patlama** kararlı durumun 5. dakikasında kanalın 1.000 üyesinin her biri 10 sn içinde en son mesaja bir tepki (`--react-burst-at 5m`, pencere 10 sn); **dalga** kararlı durumun 12. dakikasında istemcilerin üçte biri yeniden bağlanır (`--reconnect-at 12m`). Üç durum tek koşunun evreleridir ve ayrı raporlanır (patlama [5 dk, 5 dk 30 sn), dalga [12 dk, 13 dk), kalanı sürekli); her evrenin ack p99 < 30 ms ve fan-out canlı teslim p99 < 150 ms'si ayrı denetimdir, biri kalırsa koşu kalır. `ResyncRequired` payı ve `/changes` yükü (istek, süre, değişiklik sayısı) kaydedilir. En az üç geçerli koşu |
+| Yeniden kurma sırasında | Temel kümenin koşullarında bir koşu; kararlı durumun başında arama süreçlerinden birinin dizininde `yanki search rebuild` başlar (tarama hızı sınırsız, ürünün varsayılanı). Send→ack p99 kaydedilir; sınırı aşarsa `Yanki:Search:RebuildRowsPerSecond` gerekir (P20 (ac)) |
+| Her koşuda sayılan | Rampada `/sync`'i 503 alan istemci (SQL hatası 233) ve canlı tel çifti: ayrı satırda, ölçüm satırının dışında (lider karar verir) |
+| Geçerlilik | Üretecin kendi kapısı (hız ±%1, zamanlayıcı gecikmesi p99 ≤ 5 ms, işlemci ≤ %80, port tükenmesi 0, kararlı ≥ 20 dk) ve 4.2'nin yabancı süreç kuralı. Üreteç kapısı 8 mantıksal işlemcide tutmazsa kayıttan önce lidere söylenir |
