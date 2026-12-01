@@ -1,0 +1,117 @@
+import { describe, it } from 'vitest';
+import { runConvergence } from './convergence.js';
+import type { Command } from './convergence.js';
+
+/**
+ * Runs of the convergence property that once failed, pinned by their seed and shrunk commands so
+ * that a change of the property's command set or of its random draws cannot lose them.
+ */
+describe('client convergence (pinned runs)', () => {
+  it('an own reply re-sent by a node below level 3 (no parentId) does not move the read cursor', async () => {
+    // Found on main (property seed 288890485): the held message is a reply; parentId never changes.
+    await runConvergence(506963352, [
+      { kind: 'wait', ms: 0 },
+      { kind: 'client-send', conversation: 0 },
+      { kind: 'other-mention', conversation: 1, actor: 0, everyone: false },
+      { kind: 'other-reply', conversation: 1, actor: 0, pick: 0 },
+      { kind: 'client-reply', conversation: 1, pick: 0 },
+      { kind: 'new-group', actor: 0 },
+      { kind: 'other-reply', conversation: 0, actor: 0, pick: 0 },
+      { kind: 'client-edit', conversation: 0, pick: 0 },
+      { kind: 'level' },
+      { kind: 'wait', ms: 0 },
+      { kind: 'crash' },
+      { kind: 'wait', ms: 0 },
+      { kind: 'other-reply', conversation: 0, actor: 0, pick: 0 },
+      { kind: 'wait', ms: 0 },
+      { kind: 'other-reply', conversation: 0, actor: 0, pick: 0 },
+      { kind: 'other-reply', conversation: 0, actor: 0, pick: 0 },
+      { kind: 'other-react', conversation: 0, actor: 0, pick: 0, emoji: 0, add: false },
+      { kind: 'other-delete', conversation: 0, actor: 0, pick: 0 },
+      { kind: 'client-react', conversation: 0, pick: 0, emoji: 0, add: false },
+      { kind: 'wait', ms: 0 },
+      { kind: 'other-send', conversation: 0, actor: 0 },
+      { kind: 'level' },
+      { kind: 'other-delete', conversation: 0, actor: 0, pick: 0 },
+      { kind: 'client-react', conversation: 0, pick: 0, emoji: 0, add: false },
+    ] as Command[]);
+  });
+
+  it('a loss audit difference from a visibility frontier not read yet is not reported as a loss', async () => {
+    // Found on main (property seed -947409332): removed and re-added without history after the
+    // last /sync, then an audit while caught up. The server's digest leaves out what the client
+    // still holds below the new frontier; the audit reconciles (/sync) before its fill.
+    await runConvergence(3, [
+      { kind: 'other-send', conversation: 3, actor: 0 },
+      { kind: 'drop' },
+      { kind: 'wait', ms: 0 },
+      { kind: 'membership', conversation: 1, includeHistory: false },
+      { kind: 'membership', conversation: 1, includeHistory: false },
+      { kind: 'audit' },
+      { kind: 'client-edit', conversation: 0, pick: 0 },
+      { kind: 'client-mention', conversation: 0, everyone: false },
+      { kind: 'client-react', conversation: 0, pick: 0, emoji: 0, add: false },
+      { kind: 'client-send', conversation: 0 },
+      { kind: 'other-delete', conversation: 0, actor: 0, pick: 0 },
+      { kind: 'other-delete', conversation: 0, actor: 0, pick: 0 },
+      { kind: 'crash' },
+      { kind: 'client-react', conversation: 0, pick: 0, emoji: 0, add: false },
+      { kind: 'other-edit', conversation: 0, actor: 0, pick: 0 },
+      { kind: 'other-send', conversation: 0, actor: 0 },
+      { kind: 'client-edit', conversation: 0, pick: 0 },
+      { kind: 'other-send', conversation: 0, actor: 0 },
+      { kind: 'other-send', conversation: 0, actor: 0 },
+      { kind: 'new-group', actor: 0 },
+      { kind: 'client-thread', conversation: 0, pick: 0 },
+      { kind: 'client-reply', conversation: 0, pick: 0 },
+      { kind: 'wait', ms: 0 },
+      { kind: 'client-send', conversation: 0 },
+      { kind: 'other-mention', conversation: 0, actor: 0, everyone: false },
+    ] as Command[]);
+  });
+
+  it('an edit queued on a clientMsgId after a page stored the message keeps its order', async () => {
+    // The send's Ack was dropped by a whole-queue overflow; a fill stored the message first.
+    await runConvergence(
+      -2130051059,
+      [
+        { kind: 'other-send', conversation: 3, actor: 0 },
+        { kind: 'other-send', conversation: 0, actor: 0 },
+        { kind: 'device-read', conversation: 0 },
+        { kind: 'wait', ms: 1 },
+        { kind: 'client-edit', conversation: 0, pick: 0 },
+        { kind: 'client-send-edit', conversation: 1 },
+        { kind: 'audit' },
+        { kind: 'client-reply', conversation: 0, pick: 0 },
+        { kind: 'other-send', conversation: 0, actor: 0 },
+        { kind: 'client-send-edit', conversation: 0 },
+        { kind: 'client-thread', conversation: 0, pick: 0 },
+        { kind: 'client-jump', conversation: 3, pick: 0 },
+        { kind: 'client-send', conversation: 0 },
+        { kind: 'device-send', conversation: 0 },
+        { kind: 'other-reply', conversation: 0, actor: 0, pick: 0 },
+        { kind: 'other-delete', conversation: 0, actor: 0, pick: 0 },
+        { kind: 'membership', conversation: 0, includeHistory: false },
+        { kind: 'client-send', conversation: 0 },
+        { kind: 'client-send', conversation: 0 },
+        { kind: 'other-reply', conversation: 0, actor: 0, pick: 0 },
+        { kind: 'other-send', conversation: 0, actor: 0 },
+        { kind: 'device-send', conversation: 0 },
+        { kind: 'other-delete', conversation: 0, actor: 0, pick: 0 },
+        { kind: 'client-edit', conversation: 1, pick: 0 },
+      ] as Command[],
+      {
+        chaos: {
+          loss: 0.2,
+          duplicate: 0.2,
+          reorder: 0.25,
+          httpFailure: 0.15,
+          overflow: 0.3,
+          ackLate: 0.6,
+          liveThread: 0.5,
+          unknownFrames: 0.05,
+        },
+      },
+    );
+  });
+});

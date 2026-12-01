@@ -1,9 +1,16 @@
-import type { FakeChatChaos, FakeChatServer, FakeClock, FakeTruth } from '@yanki/test-utils';
+import type {
+  FakeChatChaos,
+  FakeChatEvent,
+  FakeChatServer,
+  FakeClock,
+  FakeTruth,
+} from '@yanki/test-utils';
 import { createFakeClock, flush, startFakeChatServer } from '@yanki/test-utils';
 import { createChatClient, MemoryStorage } from '../src/index.js';
 import type {
   ChatClient,
   HttpFetch,
+  OperationFailure,
   OutboxEntry,
   Storage,
   StoredConversation,
@@ -40,6 +47,8 @@ export interface ChatHarness {
    * route; the harness answers it with 204 and keeps the body here).
    */
   readonly clientErrors: { kind?: string; audit?: Record<string, unknown> }[];
+  /** Every `operationFailed` of every client process, in order. */
+  readonly operationFailures: OperationFailure[];
 }
 
 export interface ChatHarnessOptions {
@@ -54,6 +63,8 @@ export interface ChatHarnessOptions {
    * shared `MemoryStorage`.
    */
   openStorage?: () => Storage;
+  /** The fake server's `onFault`: every fault decision, synchronously. */
+  onFault?: (event: FakeChatEvent) => void;
 }
 
 class DeadProcess extends Error {}
@@ -138,7 +149,11 @@ function killable(
 
 export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness {
   const random = seededRandom(options.seed ?? 0x5eed);
-  const server = startFakeChatServer({ random, chaos: options.chaos ?? {} });
+  const server = startFakeChatServer({
+    random,
+    chaos: options.chaos ?? {},
+    ...(options.onFault === undefined ? {} : { onFault: options.onFault }),
+  });
   const clock = createFakeClock();
   const memory = new MemoryStorage();
   const openStorage = options.openStorage ?? ((): Storage => memory);
@@ -147,6 +162,7 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
   const inflight = { count: 0 };
   const userId = server.addUser('client');
   const clientErrors: ChatHarness['clientErrors'] = [];
+  const operationFailures: OperationFailure[] = [];
   let kill: () => void = () => undefined;
   let client: ChatClient;
 
@@ -154,7 +170,7 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
     storage = openStorage();
     const seams = killable(clock, storage, server, inflight, clientErrors);
     kill = seams.kill;
-    return createChatClient({
+    const made = createChatClient({
       endpoints: ['ws://n1.corp.example/ws', 'ws://n2.corp.example/ws'],
       baseUrl: 'https://yanki.corp.example',
       fetch: seams.fetch,
@@ -168,6 +184,8 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
       random,
       ...(options.tuning === undefined ? {} : { tuning: options.tuning }),
     });
+    made.on('operationFailed', (failure) => operationFailures.push(failure));
+    return made;
   };
   client = make();
 
@@ -209,6 +227,7 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
     server,
     clock,
     clientErrors,
+    operationFailures,
     get storage() {
       return storage;
     },
