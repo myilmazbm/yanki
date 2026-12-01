@@ -11,7 +11,10 @@ internal static class ServeCommand
     /// <summary>Builds the host, wires the modules and serves until shutdown.</summary>
     /// <param name="arguments">Parsed command line values.</param>
     /// <param name="cancellationToken">Cancelled on Ctrl+C or service stop.</param>
-    /// <returns><see cref="ExitCode.Success"/> after a graceful shutdown.</returns>
+    /// <returns>
+    /// <see cref="ExitCode.Success"/> after a requested shutdown; <see cref="ExitCode.ServiceFailed"/> when the host
+    /// stopped because a background service failed (<see cref="Diagnostics.Metrics.HostExitMonitor"/>).
+    /// </returns>
     public static async Task<int> RunAsync(HostStartupArguments arguments, CancellationToken cancellationToken)
     {
         var builder = YankiHostFactory.CreateBuilder(arguments);
@@ -31,6 +34,6 @@ internal static class ServeCommand
         await app.StartAsync(cancellationToken);
         await app.WaitForShutdownAsync(cancellationToken);
 
-        return ExitCode.Success;
+        return app.Services.GetService<Diagnostics.Metrics.HostExitMonitor>()?.ExitCode ?? ExitCode.Success;
     }
 }

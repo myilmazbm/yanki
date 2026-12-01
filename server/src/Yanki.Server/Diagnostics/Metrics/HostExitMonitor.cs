@@ -1,0 +1,91 @@
+using System.ServiceProcess;
+using Yanki.Core.Hosting;
+using Yanki.Server.Cli;
+
+namespace Yanki.Server.Diagnostics.Metrics;
+
+/// <summary>
+/// T11: tells the service manager why the process ended. When the host begins to stop, the monitor looks at every
+/// background service (registered directly or behind the role gate): if one has failed, the stop is that failure's,
+/// and the process ends with <see cref="ExitCode.ServiceFailed"/> instead of 0. As a Windows service the same code is
+/// reported to the service control manager in the final <c>SERVICE_STOPPED</c> status (the process's return value is
+/// not what the SCM reads), so the service's recovery actions restart it; a stop the SCM or an operator asked for stays 0.
+/// </summary>
+/// <remarks>
+/// The decision is taken once, at the moment the stop begins (<see cref="IHostApplicationLifetime.ApplicationStopping"/>):
+/// a service that fails afterwards, while the host is already stopping, does not turn a requested stop into a failure.
+/// Faults that are not a background service's execute task (a mesh loop's guard, which logs at Critical and stops the
+/// host itself) are not seen here; see docs/operations.md.
+/// </remarks>
+public sealed partial class HostExitMonitor(
+    IServiceProvider services,
+    IHostApplicationLifetime lifetime,
+    ILogger<HostExitMonitor> logger) : IHostedService
+{
+    private int _exitCode = Cli.ExitCode.Success;
+
+    /// <summary>The code the process should end with: <see cref="ExitCode.Success"/> unless a background service failed.</summary>
+    public int ExitCode => Volatile.Read(ref _exitCode);
+
+    /// <inheritdoc />
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        lifetime.ApplicationStopping.Register(static state => ((HostExitMonitor)state!).Decide(), this);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>Looks for a failed background service and records the exit code (also on the Windows service status).</summary>
+    internal void Decide()
+    {
+        if (FindFailedService() is not { } failed)
+        {
+            return;
+        }
+
+        Volatile.Write(ref _exitCode, Cli.ExitCode.ServiceFailed);
+        LogServiceFailed(logger, failed, Cli.ExitCode.ServiceFailed);
+        if (OperatingSystem.IsWindows() && services.GetService<IHostLifetime>() is ServiceBase service)
+        {
+            service.ExitCode = Cli.ExitCode.ServiceFailed;
+        }
+    }
+
+    /// <summary>
+    /// The name of a background service whose execute task ended other than successfully (faulted, or cancelled before
+    /// any stop: this runs as the stop begins, before the host cancels its services); null when none did.
+    /// </summary>
+    internal string? FindFailedService()
+    {
+        foreach (IHostedService hosted in services.GetServices<IHostedService>())
+        {
+            BackgroundService? background = hosted as BackgroundService ?? Inner(hosted);
+            if (background?.ExecuteTask is { IsCompleted: true, IsCompletedSuccessfully: false })
+            {
+                return background.GetType().Name;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The started inner service of a role gate (<c>RoleGatedHostedService&lt;T&gt;</c>), when it is a background service.</summary>
+    private BackgroundService? Inner(IHostedService hosted)
+    {
+        Type type = hosted.GetType();
+        if (!type.IsGenericType || type.GetGenericTypeDefinition() != typeof(RoleGatedHostedService<>))
+        {
+            return null;
+        }
+
+        // IsActive: the gate resolved and started the inner singleton; asking for it otherwise would construct it.
+        bool active = (bool)(type.GetProperty(nameof(RoleGatedHostedService<IHostedService>.IsActive))?.GetValue(hosted) ?? false);
+        return active ? services.GetService(type.GetGenericArguments()[0]) as BackgroundService : null;
+    }
+
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.OperationsFirst + 51, Level = LogLevel.Critical,
+        Message = "The host stops because the background service {Service} failed; the process ends with exit code {ExitCode} so that the service manager restarts it.")]
+    private static partial void LogServiceFailed(ILogger logger, string service, int exitCode);
+}

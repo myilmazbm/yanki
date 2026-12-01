@@ -8,14 +8,14 @@ namespace Yanki.IntegrationTests.Contracts;
 
 /// <summary>
 /// The M3 routes (m3-contracts-seams) are mapped behind their session (and, for the admin panel, org_admin) requirement
-/// from wave 0 on, so a body filled later can never be reachable without them; until a package fills its body the route
-/// answers <c>501 not_implemented</c> in the API's problem shape. The table is the M3 HTTP surface: a route missing here
-/// is missing from the frozen OpenAPI document too.
+/// from wave 0 on, so no body can be reachable without them. The table is the M3 HTTP surface: a route missing here is
+/// missing from the frozen OpenAPI document too. During wave 1 a route answered <c>501 not_implemented</c> until its
+/// package filled the body; every client route is filled now, so that check left with the last of them (m3-ops, whose
+/// client error intake pins its own 401).
 /// </summary>
 public sealed class M3EndpointSkeletonTests(YankiApplicationFactory factory) : IClassFixture<YankiApplicationFactory>
 {
     private const string Id = "0190f0a1-0000-7000-8000-000000000001";
-    private const string NotImplementedBody = """{"title":"Not implemented.","status":501,"code":"not_implemented"}""";
 
     public static TheoryData<string, string> ClientRoutes => new()
     {
@@ -42,53 +42,7 @@ public sealed class M3EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "POST", "/api/v1/users/resolve" },
         { "GET", "/api/v1/users/search?q=a" },
         { "GET", "/api/v1/search?q=a" },
-        { "POST", "/api/v1/client-errors" },
     };
-
-    /// <summary>Client routes whose package filled the body: they keep the session requirement above, not the 501.</summary>
-    private static readonly HashSet<string> FilledClientRoutes = new(StringComparer.Ordinal)
-    {
-        $"GET /api/v1/conversations/{Id}/threads/{Id}", // m3-chat
-        $"GET /api/v1/conversations/{Id}/messages/{Id}/reactions?emoji=%F0%9F%91%8D", // m3-chat
-        $"GET /api/v1/conversations/{Id}/audit?fromSeq=1&toSeq=2", // m3-chat
-        $"PUT /api/v1/conversations/{Id}/settings", // m3-teams, as every team and channel route below
-        "GET /api/v1/teams",
-        "POST /api/v1/teams",
-        $"GET /api/v1/teams/{Id}",
-        $"PATCH /api/v1/teams/{Id}",
-        $"GET /api/v1/teams/{Id}/members",
-        $"POST /api/v1/teams/{Id}/members",
-        $"DELETE /api/v1/teams/{Id}/members/{Id}",
-        $"PUT /api/v1/teams/{Id}/members/{Id}/role",
-        $"GET /api/v1/teams/{Id}/channels",
-        $"POST /api/v1/teams/{Id}/channels",
-        $"POST /api/v1/channels/{Id}/join",
-        $"POST /api/v1/channels/{Id}/leave",
-        $"POST /api/v1/channels/{Id}/members",
-        $"DELETE /api/v1/channels/{Id}/members/{Id}",
-        $"PUT /api/v1/channels/{Id}/members/{Id}/role",
-        $"PATCH /api/v1/channels/{Id}",
-        "POST /api/v1/users/resolve", // m3-users
-        "GET /api/v1/users/search?q=a", // m3-users
-        "GET /api/v1/search?q=a", // m3-search-query
-    };
-
-    public static TheoryData<string, string> NotImplementedClientRoutes
-    {
-        get
-        {
-            var routes = new TheoryData<string, string>();
-            foreach (object[] row in ClientRoutes)
-            {
-                if (!FilledClientRoutes.Contains($"{row[0]} {row[1]}"))
-                {
-                    routes.Add((string)row[0], (string)row[1]);
-                }
-            }
-
-            return routes;
-        }
-    }
 
     public static TheoryData<string, string> AdminRoutes => new()
     {
@@ -120,19 +74,6 @@ public sealed class M3EndpointSkeletonTests(YankiApplicationFactory factory) : I
         Assert.Equal(
             """{"title":"Unauthorized","status":401,"code":"unauthenticated"}""",
             await response.Content.ReadAsStringAsync(CancellationToken.None));
-    }
-
-    [Theory]
-    [MemberData(nameof(NotImplementedClientRoutes))]
-    public async Task Every_m3_client_route_answers_not_implemented_until_its_package_fills_it(string method, string path)
-    {
-        using WebApplicationFactory<Yanki.Server.Program> withSession = WithSession();
-        using HttpClient client = CreateSessionClient(withSession, orgAdmin: false);
-
-        using HttpResponseMessage response = await SendAsync(client, method, path);
-
-        Assert.Equal(HttpStatusCode.NotImplemented, response.StatusCode);
-        Assert.Equal(NotImplementedBody, await response.Content.ReadAsStringAsync(CancellationToken.None));
     }
 
     [Theory]

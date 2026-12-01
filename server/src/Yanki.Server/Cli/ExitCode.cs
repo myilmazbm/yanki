@@ -17,4 +17,10 @@ public static class ExitCode
 
     /// <summary>Configuration is invalid; the host refused to start.</summary>
     public const int InvalidConfiguration = 3;
+
+    /// <summary>
+    /// <c>yanki serve</c>: a background service failed and the host stopped itself (M3, T11). The service manager
+    /// should restart the node; a stop it asked for ends with <see cref="Success"/>.
+    /// </summary>
+    public const int ServiceFailed = 4;
 }

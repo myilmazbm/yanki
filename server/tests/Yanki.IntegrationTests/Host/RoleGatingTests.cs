@@ -22,6 +22,8 @@ public sealed class RoleGatingTests : IDisposable
         "KeyRingStartupLog",           // one startup line
         "OidcStartupLog",              // one startup line
         "InstrumentDumpService",       // no-op unless Yanki:Realtime:InstrumentDumpPath (every role)
+        "MinuteMetricsService",        // M3 (T11): the minute metrics listener runs on every node
+        "HostExitMonitor",             // M3 (T11): the exit code, decided when the host stops
     ];
 
     private static readonly Dictionary<string, NodeRole> GatedRoles = new(StringComparer.Ordinal)
@@ -33,6 +35,9 @@ public sealed class RoleGatingTests : IDisposable
         ["SessionSweeper"] = NodeRole.Worker,
         ["DirectorySyncWorker"] = NodeRole.Worker,
         ["OidcHandoffPurgeService"] = NodeRole.Worker,
+        ["ClientErrorWriter"] = NodeRole.Api,
+        ["LossAuditWriter"] = NodeRole.Api,
+        ["RetentionSweeper"] = NodeRole.Worker,
     };
 
     private readonly string _dataDirectory =
