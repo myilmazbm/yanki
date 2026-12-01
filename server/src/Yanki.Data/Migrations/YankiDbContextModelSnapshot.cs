@@ -495,9 +495,9 @@ namespace Yanki.Data.Migrations
                         .HasColumnName("title");
 
                     b.Property<string>("Topic")
-                        .HasMaxLength(1024)
+                        .HasMaxLength(2000)
                         .IsUnicode(true)
-                        .HasColumnType("nvarchar(1024)")
+                        .HasColumnType("nvarchar(2000)")
                         .HasColumnName("topic");
 
                     b.Property<byte>("Type")
@@ -1421,9 +1421,9 @@ namespace Yanki.Data.Migrations
                         .HasColumnName("created_by");
 
                     b.Property<string>("Description")
-                        .HasMaxLength(1024)
+                        .HasMaxLength(2000)
                         .IsUnicode(true)
-                        .HasColumnType("nvarchar(1024)")
+                        .HasColumnType("nvarchar(2000)")
                         .HasColumnName("description");
 
                     b.Property<Guid?>("GeneralConversationId")

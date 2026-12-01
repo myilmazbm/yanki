@@ -13,9 +13,12 @@ internal sealed class TeamConfiguration : IEntityTypeConfiguration<Team>
         builder.Property(x => x.Id).ValueGeneratedOnAdd().HasValueGenerator<SequentialGuidValueGenerator>();
 
         builder.Property(x => x.HomeDomain).HasMaxLength(255).IsRequired();
+        // The slug carries nothing of the creator: the team's id until federation gives it a meaning (P20 au).
         builder.Property(x => x.Slug).HasMaxLength(64).IsRequired();
+        // TeamsOptions.MaxNameLength counts code points (100), so up to 200 UTF-16 units.
         builder.Property(x => x.Name).HasMaxLength(256).IsRequired();
-        builder.Property(x => x.Description).HasMaxLength(1024);
+        // The protocol's 1,000 code points are up to 2,000 UTF-16 units (P20 at; widened from 1,024 by M3TextLengths).
+        builder.Property(x => x.Description).HasMaxLength(2000);
 
         builder.HasIndex(x => new { x.HomeDomain, x.Slug }).IsUnique();
 
