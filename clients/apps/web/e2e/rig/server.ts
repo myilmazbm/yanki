@@ -55,11 +55,11 @@ export async function buildServer(log: (line: string) => void): Promise<void> {
   }
 }
 
-export function connectionString(instance: string): string {
-  return `Server=(localdb)\\${instance};Database=${DATABASE};Integrated Security=True;TrustServerCertificate=True`;
+export function connectionString(instance: string, database: string = DATABASE): string {
+  return `Server=(localdb)\\${instance};Database=${database};Integrated Security=True;TrustServerCertificate=True`;
 }
 
-async function sql(instance: string, database: string, query: string): Promise<string> {
+export async function sql(instance: string, database: string, query: string): Promise<string> {
   const result = await run(
     'sqlcmd',
     [
@@ -82,12 +82,23 @@ async function sql(instance: string, database: string, query: string): Promise<s
   return result.output;
 }
 
+/** Names a caller other than the flows gives its instance and database (the pilot rig). */
+export interface DatabaseNames {
+  readonly instance?: string;
+  readonly database?: string;
+}
+
 /**
  * An own LocalDB instance and the run's database with its files in the run folder. Recorded in
  * the state before it is created, so a failure half way is still cleaned up.
  */
-export async function createDatabase(runDir: string, runId: string): Promise<string> {
-  const instance = `YankiWebE2E-${runId}`;
+export async function createDatabase(
+  runDir: string,
+  runId: string,
+  names: DatabaseNames = {},
+): Promise<string> {
+  const instance = names.instance ?? `YankiWebE2E-${runId}`;
+  const database = names.database ?? DATABASE;
   updateState(runDir, { instance });
   const created = await run('sqllocaldb', ['create', instance, '-s'], { timeoutMs: 120_000 });
   if (created.code !== 0) throw new Error(`sqllocaldb create failed: ${created.output.trim()}`);
@@ -96,8 +107,8 @@ export async function createDatabase(runDir: string, runId: string): Promise<str
   await sql(
     instance,
     'master',
-    `CREATE DATABASE [${DATABASE}] ON (NAME = N'${DATABASE}', FILENAME = N'${join(files, `${DATABASE}.mdf`)}') ` +
-      `LOG ON (NAME = N'${DATABASE}_log', FILENAME = N'${join(files, `${DATABASE}_log.ldf`)}');`,
+    `CREATE DATABASE [${database}] ON (NAME = N'${database}', FILENAME = N'${join(files, `${database}.mdf`)}') ` +
+      `LOG ON (NAME = N'${database}_log', FILENAME = N'${join(files, `${database}_log.ldf`)}');`,
   );
   return instance;
 }
@@ -107,14 +118,20 @@ export async function createDatabase(runDir: string, runId: string): Promise<str
  * from the run secret (`YANKILOAD_RUN_SECRET`, docs/load-tools.md). User 0 is an organisation
  * administrator (the admin flows and the revocation of another user's session).
  */
-export async function seed(runDir: string, instance: string, users: number): Promise<void> {
-  const { seed: program } = serverPrograms();
+export async function seed(
+  runDir: string,
+  instance: string,
+  users: number,
+  options: { program?: string; database?: string; sessionHours?: number } = {},
+): Promise<void> {
+  const program = options.program ?? serverPrograms().seed;
+  const database = options.database ?? DATABASE;
   const result = await run(
     program,
     [
       'run',
       '--connection',
-      connectionString(instance),
+      connectionString(instance, database),
       '--users',
       String(users),
       '--dm-min',
@@ -130,7 +147,7 @@ export async function seed(runDir: string, instance: string, users: number): Pro
       '--messages',
       '0',
       '--session-hours',
-      '12',
+      String(options.sessionHours ?? 12),
       '--report',
       join(runDir, 'seed-report.json'),
     ],
@@ -139,7 +156,7 @@ export async function seed(runDir: string, instance: string, users: number): Pro
   if (result.code !== 0) throw new Error(`yanki-seed failed:\n${result.output.slice(-4000)}`);
   await sql(
     instance,
-    DATABASE,
+    database,
     "UPDATE users SET is_org_admin = 1 WHERE user_name = N'load-000000';",
   );
 }
@@ -164,10 +181,14 @@ export interface NodeSpec {
   readonly port: number;
   /** The folder of the web build the node serves. */
   readonly webDir: string;
+  /** The node program; default this checkout's build (`serverPrograms`). */
+  readonly program?: string;
+  /** The database on `instance`; default the flows' own. */
+  readonly database?: string;
 }
 
 /** The production node: production environment and policy, loopback only, all in the run folder. */
-function nodeArguments(spec: NodeSpec): string[] {
+export function nodeArguments(spec: NodeSpec): string[] {
   const url = `http://127.0.0.1:${String(spec.port)}`;
   const settings = [
     'Yanki:Database:MigrateOnStartup=false',
@@ -203,7 +224,10 @@ function nodeArguments(spec: NodeSpec): string[] {
 }
 
 /** The node's environment: nothing inherited maps into its configuration, no run secret. */
-function nodeEnvironment(instance: string): NodeJS.ProcessEnv {
+export function nodeEnvironment(
+  instance: string,
+  database: string = DATABASE,
+): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
     const upper = key.toUpperCase();
@@ -218,18 +242,18 @@ function nodeEnvironment(instance: string): NodeJS.ProcessEnv {
       continue;
     env[key] = value;
   }
-  env.YANKI_Database__ConnectionString = connectionString(instance);
+  env.YANKI_Database__ConnectionString = connectionString(instance, database);
   return env;
 }
 
 /** Starts the node and resolves once `/readyz` answers 200. */
 export async function startNode(spec: NodeSpec): Promise<ChildProcess> {
-  const { yanki } = serverPrograms();
+  const yanki = spec.program ?? serverPrograms().yanki;
   const logs = join(spec.runDir, 'logs');
   mkdirSync(logs, { recursive: true });
   const out = openSync(join(logs, 'node-console.txt'), 'a');
   const child = spawn(yanki, nodeArguments(spec), {
-    env: nodeEnvironment(spec.instance),
+    env: nodeEnvironment(spec.instance, spec.database),
     cwd: spec.runDir,
     windowsHide: true,
     stdio: ['ignore', out, out],

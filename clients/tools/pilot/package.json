@@ -1,0 +1,23 @@
+{
+  "name": "@yanki/pilot",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "The rig of milestone M3's pilot (docs/m3-pilot.md): one node from a published build, twenty scripted web clients and seats for agent users in the installed Edge and Chrome, and the daily loss-audit record. Not a product; never run in CI.",
+  "scripts": {
+    "pilot": "node src/main.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "@yanki/config": "workspace:*",
+    "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
+    "playwright-core": "1.65.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11"
+  }
+}

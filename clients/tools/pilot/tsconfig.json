@@ -1,0 +1,11 @@
+{
+  // Node (the rig, its command line) and the page (the few callbacks evaluated there). The app's
+  // text catalogs come in through the end-to-end flows' `text.ts`.
+  "extends": "@yanki/config/tsconfig/node.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "allowImportingTsExtensions": true
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "*.ts"]
+}
