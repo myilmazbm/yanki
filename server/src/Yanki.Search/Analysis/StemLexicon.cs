@@ -195,7 +195,7 @@ internal sealed class StemLexicon
             }
         }
 
-        // Nominal: plural, possessive, case, relative "ki", the copula after a vowel. Folded, so one entry covers both
+        // Nominal: plural, possessive, case, relative "ki". Folded, so one entry covers both
         // vowels of a harmony pair that fold together (ı/i, u/ü).
         Add(
             SuffixKind.Nominal,
@@ -208,7 +208,13 @@ internal sealed class StemLexicon
             "indan", "unden", "inin", "unun", "iyle", "uyla",
             "a", "e", "i", "u", "ya", "ye", "yi", "yu", "in", "un", "nin", "nun", "da", "de", "ta", "te", "dan", "den",
             "tan", "ten", "na", "ne", "ni", "nu", "nda", "nde", "ndan", "nden", "la", "le", "yla", "yle",
-            "ki", "ku", "daki", "deki", "taki", "teki", "ndaki", "ndeki",
+            "ki", "ku", "daki", "deki", "taki", "teki", "ndaki", "ndeki");
+
+        // The copula after a vowel ("kapıydı", "masaysa"): down to a known noun ending in a vowel, a reading that counts
+        // no more than a verb's, so a longer root reached through "-dı" wins ("yaydı" → yay, not ya); at an unknown
+        // stem, like a nominal suffix.
+        Add(
+            SuffixKind.CopulaAfterVowel,
             "ydi", "ydu", "ymis", "ymus", "ysa", "yse", "yim", "yum", "yiz", "yuz", "ydim", "ydum", "ydik", "yduk", "ydin",
             "ydun", "ydiniz", "ydunuz");
 
@@ -326,4 +332,10 @@ internal enum SuffixKind : byte
 
     /// <summary>The copula "-dır" ("tamamdır", "hazırdır"): only down to a known noun.</summary>
     Copula = 32,
+
+    /// <summary>
+    /// The copula after a vowel ("kapıydı", "masaysa"): down to a known noun ending in a vowel (ranked no higher than a
+    /// verbal reading), or like a nominal suffix to an unknown stem.
+    /// </summary>
+    CopulaAfterVowel = 64,
 }

@@ -127,6 +127,8 @@ internal static class StemmerExampleList
         araç: araçlar aracı araca araçta araçtan aracın aracım
         araba: arabalar arabayı arabaya arabada arabadan arabanın arabası arabam
         yol: yollar yolu yola yolda yoldan yolun
+        # The verb "spread" ("yay" is also a spring, the noun); its past must not fall to "ya".
+        yay: yaydı yaydım yaydık yaymak
         bina: binalar binayı binaya binada binadan binanın binası
         kat: katlar kata katta kattan katın
         kapı: kapılar kapıyı kapıya kapıda kapıdan kapının kapısı
@@ -347,66 +349,66 @@ internal static class StemmerExampleList
         project: projects
         feature: features
         task: tasks
-        gönder: gönderdim gönderdi gönderiyorum gönderiyor göndereceğim gönderecek gönderdik göndermek gönderin gönderir gönderildi göndersin
-        bekle: bekledim bekledi bekliyorum bekliyor bekleyeceğim bekleyin beklemek bekleriz bekleyelim
+        gönder: gönderdim gönderdi gönderiyorum gönderiyor göndereceğim gönderecek gönderdik göndermek gönderin gönderir gönderildi göndersin göndermedim göndermedi
+        bekle: bekledim bekledi bekliyorum bekliyor bekleyeceğim bekleyin beklemek bekleriz bekleyelim beklemedim beklemedi
         # "gelirim" and "geleceğim" are also "my income" (gelir) and "my future" (gelecek): left out.
-        gel: geldim geldi geliyorum geliyor gelmek geldik gelsin
-        git: gittim gitti gidiyorum gidiyor gideceğim gitmek gittik gidelim gitsin
+        gel: geldim geldi geliyorum geliyor gelmek geldik gelsin gelmedi gelmedim
+        git: gittim gitti gidiyorum gidiyor gideceğim gitmek gittik gidelim gitsin gitmedim gitmedi
         # "yapın" is also "your structure" (yapı): left out.
-        yap: yaptım yaptı yapıyorum yapıyor yapacağım yapacak yapmak yaptık yapalım yapıldı
-        bak: baktım baktı bakıyorum bakıyor bakacağım bakar bakın bakmak bakalım
-        ara: aradım aradı arıyorum arıyor arayacağım arayın aramak arar arayalım
-        konuş: konuştum konuştu konuşuyorum konuşuyor konuşacağım konuşalım konuşmak konuşuruz
-        başla: başladım başladı başlıyor başlayacak başlamak başlasın başladık
-        bitir: bitirdim bitirdi bitiriyorum bitireceğim bitirmek bitirdik
-        onayla: onayladım onayladı onaylıyorum onaylayacak onaylandı onaylamak
-        et: ettim etti ediyorum ediyor edeceğim etmek edin edelim edildi
-        hazırla: hazırladım hazırladı hazırlıyorum hazırlayacağım hazırlamak hazırlandı
-        iste: istedim istedi istiyorum istiyor isteyecek istemek isterim
+        yap: yaptım yaptı yapıyorum yapıyor yapacağım yapacak yapmak yaptık yapalım yapıldı yapmadım yapmadı
+        bak: baktım baktı bakıyorum bakıyor bakacağım bakar bakın bakmak bakalım bakmadım bakmadı
+        ara: aradım aradı arıyorum arıyor arayacağım arayın aramak arar arayalım aramadım aramadı
+        konuş: konuştum konuştu konuşuyorum konuşuyor konuşacağım konuşalım konuşmak konuşuruz konuşmadık konuşmadım
+        başla: başladım başladı başlıyor başlayacak başlamak başlasın başladık başlamadı
+        bitir: bitirdim bitirdi bitiriyorum bitireceğim bitirmek bitirdik bitirmedim bitirmedi
+        onayla: onayladım onayladı onaylıyorum onaylayacak onaylandı onaylamak onaylamadı onaylamadım
+        et: ettim etti ediyorum ediyor edeceğim etmek edin edelim edildi etmedim etmedi
+        hazırla: hazırladım hazırladı hazırlıyorum hazırlayacağım hazırlamak hazırlandı hazırlamadım hazırlamadı
+        iste: istedim istedi istiyorum istiyor isteyecek istemek isterim istemedim istemedi
         bil: bildim biliyorum biliyor bilmek bilir bilmiyorum
         anla: anladım anladı anlıyorum anlıyor anlayacak anlamak anlamadım
-        söyle: söyledim söyledi söylüyorum söylüyor söyleyeceğim söylemek söyleyin
+        söyle: söyledim söyledi söylüyorum söylüyor söyleyeceğim söylemek söyleyin söylemedim söylemedi
         # "yazarım" is also "my author" (yazar): left out.
-        yaz: yazdım yazdı yazıyorum yazıyor yazacağım yazmak
-        oku: okudum okudu okuyorum okuyor okuyacağım okumak okuyun
-        düzelt: düzelttim düzeltti düzeltiyorum düzeltecek düzeltmek düzeltildi
-        güncelle: güncelledim güncelledi güncelliyorum güncelleyecek güncellemek güncellendi
-        ekle: ekledim ekledi ekliyorum ekleyecek eklemek eklendi ekleyin
-        sil: sildim sildi siliyorum silecek silmek silindi silin
-        paylaş: paylaştım paylaştı paylaşıyorum paylaşacak paylaşmak paylaşın
-        öde: ödedim ödedi ödüyorum ödeyeceğim ödemek ödendi
-        çalış: çalıştım çalıştı çalışıyorum çalışıyor çalışacağım çalışmak çalışalım
-        kullan: kullandım kullandı kullanıyorum kullanıyor kullanacak kullanmak kullanılıyor
+        yaz: yazdım yazdı yazıyorum yazıyor yazacağım yazmak yazmadım yazmadı
+        oku: okudum okudu okuyorum okuyor okuyacağım okumak okuyun okumadım okumadı
+        düzelt: düzelttim düzeltti düzeltiyorum düzeltecek düzeltmek düzeltildi düzeltmedim düzeltmedi
+        güncelle: güncelledim güncelledi güncelliyorum güncelleyecek güncellemek güncellendi güncellemedim güncellemedi
+        ekle: ekledim ekledi ekliyorum ekleyecek eklemek eklendi ekleyin eklemedim eklemedi
+        sil: sildim sildi siliyorum silecek silmek silindi silin silmedim silmedi
+        paylaş: paylaştım paylaştı paylaşıyorum paylaşacak paylaşmak paylaşın paylaşmadım paylaşmadı
+        öde: ödedim ödedi ödüyorum ödeyeceğim ödemek ödendi ödemedim ödemedi
+        çalış: çalıştım çalıştı çalışıyorum çalışıyor çalışacağım çalışmak çalışalım çalışmadı çalışmadım
+        kullan: kullandım kullandı kullanıyorum kullanıyor kullanacak kullanmak kullanılıyor kullanmadım kullanmadı
         # "alacağım" is also "my receivable" (alacak), "alın" also "forehead": left out.
-        al: aldım aldı alıyorum alıyor almak
+        al: aldım aldı alıyorum alıyor almak almadım almadı
         # "verin" is also "your data" (veri): left out.
-        ver: verdim verdi veriyorum veriyor vereceğim vermek
-        gör: gördüm gördü görüyorum görüyor göreceğim görmek
-        düşün: düşündüm düşündü düşünüyorum düşünüyor düşüneceğim düşünmek
+        ver: verdim verdi veriyorum veriyor vereceğim vermek vermedim vermedi
+        gör: gördüm gördü görüyorum görüyor göreceğim görmek görmedim görmedi
+        düşün: düşündüm düşündü düşünüyorum düşünüyor düşüneceğim düşünmek düşünmedim
         # "sorun" (ask!) is also "problem": left out.
-        sor: sordum sordu soruyorum soruyor soracağım sormak
-        öğren: öğrendim öğrendi öğreniyorum öğrenecek öğrenmek
-        hatırlat: hatırlattım hatırlattı hatırlatıyorum hatırlatacağım hatırlatın
+        sor: sordum sordu soruyorum soruyor soracağım sormak sormadım sormadı
+        öğren: öğrendim öğrendi öğreniyorum öğrenecek öğrenmek öğrenmedim
+        hatırlat: hatırlattım hatırlattı hatırlatıyorum hatırlatacağım hatırlatın hatırlatmadım
         unut: unuttum unuttu unutuyorum unutmak unutma unutmayın
-        kaydet: kaydettim kaydetti kaydediyorum kaydedecek kaydetmek kaydedildi
-        yükle: yükledim yükledi yüklüyorum yükleyecek yüklemek yüklendi
-        indir: indirdim indirdi indiriyorum indirecek indirmek indirildi
+        kaydet: kaydettim kaydetti kaydediyorum kaydedecek kaydetmek kaydedildi kaydetmedim kaydetmedi
+        yükle: yükledim yükledi yüklüyorum yükleyecek yüklemek yüklendi yüklemedim yüklemedi
+        indir: indirdim indirdi indiriyorum indirecek indirmek indirildi indirmedim indirmedi
         # Folded, "açın" and "açıldı" are "acın" (your pain) and "acildi" (it was urgent): left out.
         aç: açtım açtı açıyorum açıyor açacağım açmak
-        kapat: kapattım kapattı kapatıyorum kapatacağım kapatmak kapatın kapatıldı
-        çık: çıktım çıktı çıkıyorum çıkıyor çıkacağım çıkmak
-        gir: girdim girdi giriyorum giriyor gireceğim girmek girin
-        bul: buldum buldu buluyorum bulacağım bulmak
-        dene: denedim denedi deniyorum deneyeceğim denemek
-        incele: inceledim inceledi inceliyorum inceleyecek incelemek incelendi
-        planla: planladım planladı planlıyorum planlayacak planlamak planlandı
-        tamamla: tamamladım tamamladı tamamlıyor tamamlanacak tamamlandı
-        ertele: erteledim erteledi erteliyorum erteleyecek ertelendi
-        dinle: dinledim dinledi dinliyorum dinleyecek dinlemek
+        kapat: kapattım kapattı kapatıyorum kapatacağım kapatmak kapatın kapatıldı kapatmadım kapatmadı
+        çık: çıktım çıktı çıkıyorum çıkıyor çıkacağım çıkmak çıkmadı
+        gir: girdim girdi giriyorum giriyor gireceğim girmek girin girmedim girmedi
+        bul: buldum buldu buluyorum bulacağım bulmak bulmadım bulmadı
+        dene: denedim denedi deniyorum deneyeceğim denemek denemedim denemedi
+        incele: inceledim inceledi inceliyorum inceleyecek incelemek incelendi incelemedim incelemedi
+        planla: planladım planladı planlıyorum planlayacak planlamak planlandı planlamadım planlamadı
+        tamamla: tamamladım tamamladı tamamlıyor tamamlanacak tamamlandı tamamlamadı
+        ertele: erteledim erteledi erteliyorum erteleyecek ertelendi ertelemedim ertelemedi
+        dinle: dinledim dinledi dinliyorum dinleyecek dinlemek dinlemedim
         hatırla: hatırladım hatırladı hatırlıyorum hatırlamıyorum
-        taşı: taşıdım taşıdı taşıyoruz taşıyacak taşımak
-        sat: sattım sattı satıyoruz satacak satmak satıldı
-        kazan: kazandım kazandı kazanıyor kazanacak kazanmak
+        taşı: taşıdım taşıdı taşıyoruz taşıyacak taşımak taşımadım taşımadı
+        sat: sattım sattı satıyoruz satacak satmak satıldı satmadık
+        kazan: kazandım kazandı kazanıyor kazanacak kazanmak kazanmadı
         """;
 
     /// <summary>

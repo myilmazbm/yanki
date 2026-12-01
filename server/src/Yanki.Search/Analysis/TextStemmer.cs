@@ -20,11 +20,14 @@ namespace Yanki.Search.Analysis;
 /// <item>Otherwise every known suffix the form ends with is a candidate, each allowed only down to the roots of its
 /// kind: a nominal suffix to a known noun or to any stem of three letters or more that keeps the longest protected root
 /// the form starts with (<c>siparisi</c> → <c>siparis</c>, never <c>sipari</c>); the possessive after a vowel to a known
-/// noun; the past to a known noun or verb; any other verbal suffix (and the progressive, also with a narrowed vowel:
+/// noun; the past to a known noun or verb; the copula after a vowel (<c>-ydı</c>) to a known noun ending in a vowel, or
+/// like a nominal suffix to an unknown stem; any other verbal suffix (and the progressive, also with a narrowed vowel:
 /// <c>bekliyor</c> → <c>bekle</c>) to a known verb root only; the English plural like a nominal suffix.</item>
 /// <item>If candidates reach protected roots, one written as such beats one that needs a softened consonant
-/// (<c>suda</c> → <c>su</c>), a nominal reading beats a verbal one (<c>hesaplar</c> → <c>hesap</c>), and the longer root
-/// wins (<c>adama</c> → <c>adam</c>); else the candidate that strips the longest Turkish suffix, else the English
+/// (<c>suda</c> → <c>su</c>), a nominal reading beats a verbal one (<c>hesaplar</c> → <c>hesap</c>), the copula after a
+/// vowel counts no more than a verbal reading (<c>yaydı</c> → <c>yay</c>, not <c>ya</c>), and the longer root
+/// wins (<c>adama</c> → <c>adam</c>), except that a verb's negative is not its verbal noun with a copula
+/// (<c>beklemedim</c> → <c>bekle</c>, not <c>bekleme</c>); else the candidate that strips the longest Turkish suffix, else the English
 /// plural; else the steps end.</item>
 /// </list>
 /// <para>Last, the stem of a vowel drop or a doubled consonant becomes its root (<c>izn</c> → <c>izin</c>), and a final
@@ -106,13 +109,18 @@ internal static class TextStemmer
         int floor = prefixes.Floor(lexicon, form);
         Step known = Step.None;
         int knownRank = -1;
+        Reading knownReading = Reading.Nominal;
         int unknownTurkish = -1;
+
+        // Bit n: a verbal suffix reaches a verb root as written at n letters (read when a copula reading wins below).
+        ulong verbalAsWritten = 0;
 
         // A strip to a protected root, best first: a noun as written ("hesaplar" → hesap, not hesapla); a noun whose
         // k or p softened, which is regular ("alacağı" → alacak, not al); a noun before a copula or person ending,
-        // rarer than a case or possessive ("işimiz" → iş, not isim + iz); a verb as written; a noun whose t softened,
-        // which most nouns in t do not ("taşıdı" → taşı, not taşıt); a verb whose t softened ("gidiyor"). Among equals
-        // the longer root wins ("adama" → adam, not ada).
+        // rarer than a case or possessive ("işimiz" → iş, not isim + iz); a verb as written, or a noun before the copula
+        // after a vowel, the rarest reading of all ("yaydı" → yay, not ya + ydı); a noun whose t softened, which most
+        // nouns in t do not ("taşıdı" → taşı, not taşıt); a verb whose t softened ("gidiyor"). Among equals the longer
+        // root wins ("adama" → adam, not ada).
         void Known(int stemLength, Softening softening, Reading reading, char last = '\0')
         {
             int rank = (reading, softening) switch
@@ -120,14 +128,20 @@ internal static class TextStemmer
                 (Reading.Nominal, Softening.None) => 6,
                 (Reading.Nominal, Softening.Regular) => 5,
                 (Reading.Copula, Softening.None) => 4,
-                (Reading.Verbal, Softening.None) => 3,
-                (Reading.Nominal or Reading.Copula, _) => 2,
+                (Reading.Verbal or Reading.CopulaAfterVowel, Softening.None) => 3,
+                (Reading.Nominal or Reading.Copula or Reading.CopulaAfterVowel, _) => 2,
                 _ => 1,
             };
+            if (reading == Reading.Verbal && rank == 3 && last == '\0' && stemLength <= MaxLookupLength)
+            {
+                verbalAsWritten |= 1UL << stemLength;
+            }
+
             if (rank > knownRank || (rank == knownRank && stemLength > known.Length))
             {
                 known = new Step(stemLength, last);
                 knownRank = rank;
+                knownReading = reading;
             }
         }
 
@@ -165,6 +179,18 @@ internal static class TextStemmer
             if ((kind & (SuffixKind.Past | SuffixKind.Copula)) != 0 && isNominal)
             {
                 Known(r, softening, Reading.Copula);
+            }
+
+            if ((kind & SuffixKind.CopulaAfterVowel) != 0)
+            {
+                if (isNominal && IsVowel(form[r - 1]))
+                {
+                    Known(r, softening, Reading.CopulaAfterVowel);
+                }
+                else if (!isNominal && r >= MinStem && r >= floor)
+                {
+                    unknownTurkish = r;
+                }
             }
 
             if ((kind & (SuffixKind.Past | SuffixKind.Verbal | SuffixKind.Progressive)) != 0 && isVerbal)
@@ -215,6 +241,15 @@ internal static class TextStemmer
             {
                 return new Step(length - 1, '\0');
             }
+        }
+
+        // A verb's negative ("beklemedim", "ödemedi") is not its verbal noun with a copula ("bekleme" + dim): when a copula
+        // reading ends in ma/me right after a verb root that a verbal suffix reaches, the verb wins.
+        if (knownReading is Reading.Copula or Reading.CopulaAfterVowel && knownRank >= 3 && known.Length >= 4
+            && form[known.Length - 2] == 'm' && form[known.Length - 1] is 'a' or 'e'
+            && (verbalAsWritten & (1UL << (known.Length - 2))) != 0)
+        {
+            return new Step(known.Length - 2, '\0');
         }
 
         if (knownRank >= 0)
@@ -287,7 +322,7 @@ internal static class TextStemmer
             {
                 int root = 63 - BitOperations.LeadingZeroCount(below);
                 SuffixKind suffix = lexicon.Suffix(form[root..]);
-                SuffixKind fits = (IsNominal(root) ? SuffixKind.Nominal | SuffixKind.NominalAfterVowel | SuffixKind.Past : SuffixKind.None)
+                SuffixKind fits = (IsNominal(root) ? SuffixKind.Nominal | SuffixKind.NominalAfterVowel | SuffixKind.Past | SuffixKind.CopulaAfterVowel : SuffixKind.None)
                     | (IsVerbal(root) ? SuffixKind.Verbal | SuffixKind.Progressive | SuffixKind.Past : SuffixKind.None);
                 if ((suffix & fits) != 0)
                 {
@@ -312,11 +347,12 @@ internal static class TextStemmer
     }
 
     // What a candidate strip reads the form as: a noun with a case, plural or possessive; a noun with a copula or
-    // person ending; a verb.
+    // person ending; a noun ending in a vowel with the copula "-ydı"; a verb.
     private enum Reading
     {
         Nominal,
         Copula,
+        CopulaAfterVowel,
         Verbal,
     }
 
