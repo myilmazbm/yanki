@@ -43,18 +43,37 @@
   // HTML had arrived: a new browser process sometimes waits about a second before it even starts
   // the navigation's request (navigation timing: `fetchStart` → `domainLookupStart`), which is the
   // browser's, not the app's; the time after it is the app's own part.
-  const cold = { firstRow: null, ready: null, documentAt: null };
+  // The conversation list's first row (section 6: 500 ms from the local store) is recorded on its
+  // own; a build without the timeline on the route (before m3-web-stitch) leaves the timeline's
+  // times `null` after `TIMELINE_WAIT_MS` instead of hanging.
+  const TIMELINE_WAIT_MS = 15_000;
+  const cold = { firstRow: null, ready: null, documentAt: null, listRow: null };
+  const optional = (promise) => promise.catch(() => null);
+  const listRowShown = () => document.querySelector('[role="list"] a[href^="/chat/"]') !== null;
   const coldStart = (async () => {
     await new Promise((resolve) => {
       if (document.body !== null) resolve();
       else document.addEventListener('DOMContentLoaded', () => resolve(), { once: true });
     });
     cold.documentAt = performance.getEntriesByType('navigation')[0]?.responseEnd ?? 0;
-    cold.firstRow = await when(() => document.querySelector('[data-row]') !== null);
-    cold.ready = await when(() => {
-      const field = document.querySelector('textarea');
-      return field !== null && !field.disabled && document.querySelector('[data-row]') !== null;
+    const list = optional(when(listRowShown, TIMELINE_WAIT_MS)).then((at) => {
+      cold.listRow = at;
     });
+    cold.firstRow = await optional(
+      when(() => document.querySelector('[data-row]') !== null, TIMELINE_WAIT_MS),
+    );
+    cold.ready =
+      cold.firstRow === null
+        ? null
+        : await optional(
+            when(() => {
+              const field = document.querySelector('textarea');
+              return (
+                field !== null && !field.disabled && document.querySelector('[data-row]') !== null
+              );
+            }, TIMELINE_WAIT_MS),
+          );
+    await list;
     return cold;
   })();
 
@@ -110,8 +129,9 @@
     }).observe({ type: 'long-animation-frame', buffered: false });
   }
 
+  /** The timeline's scroller (the conversation list beside it is a virtual list too). */
   function scroller() {
-    return document.querySelector('[data-virtuoso-scroller]');
+    return document.querySelector('[role="feed"]')?.closest('[data-virtuoso-scroller]') ?? null;
   }
 
   function pickRow(element, viewTop) {
@@ -227,6 +247,11 @@
     return painted - started;
   }
 
+  /** How many timeline rows the DOM holds now (the virtual list renders a part of the window). */
+  function timelineRows() {
+    return document.querySelectorAll('[data-row]').length;
+  }
+
   /** Writes `text` into the field and presses Enter; time until the pending row is painted. */
   async function send(text) {
     const field = document.querySelector('textarea');
@@ -243,5 +268,15 @@
     return { ms: painted - started, before };
   }
 
-  window.__perf = { coldStart, record, navigate, open, send, afterPaint, when, scroller };
+  window.__perf = {
+    coldStart,
+    record,
+    navigate,
+    open,
+    send,
+    afterPaint,
+    when,
+    scroller,
+    timelineRows,
+  };
 })();

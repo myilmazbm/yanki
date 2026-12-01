@@ -71,7 +71,14 @@ const SESSION = {
   displayName: 'Perf User',
   isOrgAdmin: false,
 };
-const SEED = { conversations: 500, messagesEach: 200, bigMessages: 100_000 };
+const SEED = {
+  conversations: 500,
+  messagesEach: 200,
+  bigMessages: 100_000,
+  // A conversation whose reader stopped 4,000 messages ago: it opens at its first unread one.
+  unreadMessages: 5_000,
+  unreadFrom: 1_001,
+};
 
 // ---- Builds -------------------------------------------------------------------------------
 
@@ -246,6 +253,17 @@ async function runOnce(profile, seed, variant, throttle, run) {
     // Cold start: a new browser process opening a conversation from the local store.
     await page.goto(`${BASE}/chat/${first}`);
     const cold = await page.evaluate(() => window.__perf.coldStart);
+    const listOnly = {
+      browser: product,
+      variant,
+      throttle,
+      run,
+      coldListMs: cold.listRow,
+      coldAppListMs: cold.listRow === null ? null : cold.listRow - cold.documentAt,
+      coldDocumentMs: cold.documentAt,
+    };
+    // A build without the timeline on the conversation's route (before m3-web-stitch): the list only.
+    if (cold.firstRow === null) return listOnly;
     // Conversation switch: the route changes, until the newest row of the other one is painted.
     const switches = [];
     for (let index = 0; index < 5; index += 1) {
@@ -257,6 +275,28 @@ async function runOnce(profile, seed, variant, throttle, run) {
         ),
       );
     }
+    // Opening a conversation whose first unread message is 4,000 messages back.
+    const unreadOpen = await page.evaluate(
+      async ([id, seq]) => {
+        // A build that cannot open there (it pages back at most 2,000 rows) never paints the row:
+        // its time is null, and the time until its timeline shows rows of this conversation is kept.
+        const started = window.__perf.navigate(`/chat/${id}`);
+        const shown = (test) => window.__perf.when(test, 15_000).catch(() => null);
+        const settled = await shown(
+          () =>
+            document.querySelector('[aria-busy="true"]') === null &&
+            window.__perf.timelineRows() > 0 &&
+            document.querySelector(`[data-row][data-seq]`) !== null,
+        );
+        const painted = await shown(() => document.querySelector(`[data-seq="${seq}"]`) !== null);
+        return {
+          ms: painted === null ? null : painted - started,
+          settledMs: settled === null ? null : settled - started,
+          rows: window.__perf.timelineRows(),
+        };
+      },
+      [seed.unreadId, SEED.unreadFrom],
+    );
     // The 100k conversation: open, write at a window of one page, scroll up through history
     // (pages prepend from the device), write again at the grown window, jump to a seq.
     const bigOpen = await page.evaluate(
@@ -308,13 +348,12 @@ async function runOnce(profile, seed, variant, throttle, run) {
     await page.addScriptTag({ content: await seedBundleCached() });
     await page.evaluate((name) => window.__yankiClearOutbox(name), `yanki-chat-${USER_ID}`);
     return {
-      browser: product,
-      variant,
-      throttle,
-      run,
+      ...listOnly,
+      unreadOpenMs: unreadOpen.ms,
+      unreadSettledMs: unreadOpen.settledMs,
+      unreadOpenRows: unreadOpen.rows,
       coldFirstRowMs: cold.firstRow,
       coldReadyMs: cold.ready,
-      coldDocumentMs: cold.documentAt,
       coldAppFirstRowMs: cold.firstRow - cold.documentAt,
       switchMs: median(switches),
       bigOpenMs: bigOpen,
@@ -366,12 +405,23 @@ function median(values) {
 function summary(results) {
   const rows = [];
   const metric = (name, pick, digits = 1) => {
-    const values = results.map(pick);
+    const values = results
+      .map((result) => {
+        try {
+          return pick(result);
+        } catch {
+          return undefined;
+        }
+      })
+      .filter((value) => typeof value === 'number' && !Number.isNaN(value));
+    if (values.length === 0) return;
     const sorted = [...values].sort((a, b) => a - b);
     rows.push(
       `| ${name} | ${median(values).toFixed(digits)} | ${sorted[0].toFixed(digits)}–${sorted.at(-1).toFixed(digits)} |`,
     );
   };
+  metric('cold start → first conversation list row painted, ms', (r) => r.coldListMs);
+  metric('cold start: HTML arrived → first list row painted, ms (the app)', (r) => r.coldAppListMs);
   metric('cold start → first timeline row painted, ms', (r) => r.coldFirstRowMs);
   metric('cold start → ready to write, ms', (r) => r.coldReadyMs);
   metric(
@@ -401,6 +451,15 @@ function summary(results) {
   metric('send at the grown window → pending row painted, ms', (r) => r.sendLargeMs);
   metric('send at the grown window: longest frame, ms', (r) => r.sendLargeLongest);
   metric('jump to a seq → target row painted, ms', (r) => r.jumpMs);
+  metric('open at a first unread 4,000 back → its row painted, ms', (r) => r.unreadOpenMs);
+  metric(
+    'open at a first unread 4,000 back → rows shown, no spinner, ms',
+    (r) => r.unreadSettledMs,
+  );
+  metric('open at a first unread 4,000 back: timeline rows in the DOM', (r) => r.unreadOpenRows, 0);
+  console.log(
+    `first unread row reached in ${String(results.filter((r) => typeof r.unreadOpenMs === 'number').length)} of ${String(results.filter((r) => 'unreadOpenRows' in r).length)} runs`,
+  );
   return ['| measure | median | min–max |', '|---|---|---|', ...rows].join('\n');
 }
 
@@ -425,7 +484,9 @@ try {
         );
         const result = await runOnce(profile, seed, variant, throttle, run);
         console.log(
-          `first row ${result.coldFirstRowMs.toFixed(0)} ms (app ${result.coldAppFirstRowMs.toFixed(0)}), jump ${result.scroll.maxJumpPx.toFixed(0)} px`,
+          result.coldFirstRowMs === undefined
+            ? `list ${String(Math.round(result.coldListMs))} ms (no timeline on the route)`
+            : `list ${String(Math.round(result.coldListMs))} ms, first row ${result.coldFirstRowMs.toFixed(0)} ms (app ${result.coldAppFirstRowMs.toFixed(0)}), jump ${result.scroll.maxJumpPx.toFixed(0)} px`,
         );
         results.push(result);
       }
