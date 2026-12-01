@@ -2,7 +2,9 @@ import { createRoute, notFound } from '@tanstack/react-router';
 import { signInRoute } from '../features/auth/routes.ts';
 import { newChatRoute } from '../features/people/routes.ts';
 import { settingsRoute } from '../features/settings/routes.ts';
+import { searchRoute } from '../features/search/routes.ts';
 import { chatIndexRoute, chatRoute, homeRoute } from '../features/sidebar/routes.ts';
+import { teamRoute, teamsIndexRoute, teamsRoute } from '../features/teams/routes.ts';
 import { conversationRoute } from '../shell/conversationRoute.ts';
 import { appRoute, rootRoute } from './roots.ts';
 
@@ -17,7 +19,7 @@ const adminRoute = createRoute({
     // eslint-disable-next-line @typescript-eslint/only-throw-error -- the router's not-found protocol
     if (!context.session.isOrgAdmin) throw notFound();
   },
-}).lazy(() => import('./admin.lazy.ts').then((module) => module.Route));
+}).lazy(() => import('../admin/admin.lazy.ts').then((module) => module.Route));
 
 /** The route tree: the router and the shell only collect what features define. */
 export const routeTree = rootRoute.addChildren([
@@ -26,6 +28,8 @@ export const routeTree = rootRoute.addChildren([
     homeRoute,
     chatRoute.addChildren([chatIndexRoute, conversationRoute]),
     newChatRoute,
+    teamsRoute.addChildren([teamsIndexRoute, teamRoute]),
+    searchRoute,
     settingsRoute,
     adminRoute,
   ]),
