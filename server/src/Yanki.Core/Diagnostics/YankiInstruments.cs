@@ -341,9 +341,15 @@ public static class YankiInstruments
         /// <summary>The sequencer saw a gap above 1,000 seq (logged at Information, rate-limited).</summary>
         public const string GapTooLarge = "gap_too_large";
 
+        /// <summary>
+        /// The member list an event needed could not be read through every retry; the members of the last cached list are
+        /// asked to resync the conversation (messages, membership changes, persistent hints; an ephemeral hint never resyncs).
+        /// </summary>
+        public const string MemberLoadFailed = "member_load_failed";
+
         /// <summary>Every reason, for tests and the dump.</summary>
         public static IReadOnlyList<string> All { get; } =
-            [QueueOverflow, ReplayPlan, ReplayBuffer, ReplayAbandoned, ReplayBudget, Inbound, GapFillFailed, GapTooLarge];
+            [QueueOverflow, ReplayPlan, ReplayBuffer, ReplayAbandoned, ReplayBudget, Inbound, GapFillFailed, GapTooLarge, MemberLoadFailed];
     }
 
     /// <summary>M3: closed tag value sets that are not a single enum elsewhere.</summary>

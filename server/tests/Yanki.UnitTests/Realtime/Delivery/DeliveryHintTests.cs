@@ -15,7 +15,7 @@ namespace Yanki.UnitTests.Realtime.Delivery;
 /// <summary>
 /// M3 hints (docs/protocol.md "İpuçları (M3)", "Mesh (M3)"): who receives each one, locally and from a peer; the mesh
 /// kind and class each is published with; their queue class on a full outbound queue; the per-team coalescing of
-/// <c>TeamUpdated</c>; and the <c>gap_too_large</c> resync reason (P14 a).
+/// <c>TeamUpdated</c>; and the <c>gap_too_large</c> and <c>member_load_failed</c> resync reasons (P14 a).
 /// </summary>
 [Collection(DeliveryInstruments.Collection)]
 public sealed class DeliveryHintTests
@@ -196,5 +196,54 @@ public sealed class DeliveryHintTests
         await DeliveryTestKit.WaitUntilAsync(() => socket.Count("resyncRequired") == 1, "the resync of the large gap");
         Assert.Equal(1, kit.Dump.Total(YankiInstruments.Delivery.ResyncRequired, new(YankiInstruments.Tags.Reason, DeliveryMetrics.Values.GapTooLarge)));
         Assert.Equal(0, kit.Reader.ForwardReads);
+    }
+
+    [Theory]
+    [InlineData("appended", true)]
+    [InlineData("changed", true)]
+    [InlineData("membership", true)]
+    [InlineData("conversation_hint", true)]
+    [InlineData("team_hint", false)]
+    public async Task AMemberListThatCannotBeRead_IsCountedAsMemberLoadFailed_ExceptForAnEphemeralHint(string kind, bool resyncs)
+    {
+        await using var kit = new DeliveryTestKit(o => o.TeamUpdatedWindowMs = 0);
+        Guid alice = UuidV7.Shared.Next();
+        Guid conversation = UuidV7.Shared.Next();
+        kit.Conversations.Set(DeliveryTestKit.Members(conversation, 1, alice));
+        var socket = new RecordingSocket();
+        kit.ConnectLive(alice, socket);
+
+        // A cached list at members_rev 1; the event asks for 2 and every reload fails.
+        Assert.NotNull(await kit.Cache.GetAtLeastAsync(conversation, 1, CancellationToken.None));
+        kit.Conversations.Fail = true;
+        int loadsBefore = kit.Conversations.Loads;
+        ChatMessageRecord message = DeliveryTestKit.Message(conversation, 1);
+        ChatEvent chatEvent = kind switch
+        {
+            "appended" => new MessageAppendedEvent(message, 2, ChatEventOrigin.Live),
+            "changed" => new MessageChangedEvent(message, 2),
+            "membership" => new MembershipChangedEvent(conversation, 2, [UuidV7.Shared.Next()], []),
+            "conversation_hint" => new ConversationUpdatedEvent(conversation, ConversationUpdateScope.Members, 2, null),
+            _ => new TeamUpdatedEvent(conversation, UuidV7.Shared.Next(), TeamUpdateScope.Team, 2, []),
+        };
+        await kit.Delivery.PublishAsync(chatEvent, CancellationToken.None);
+
+        await DeliveryTestKit.WaitUntilAsync(() => kit.Conversations.Loads >= loadsBefore + 3, "three member loads");
+        await DeliveryTestKit.WaitUntilAsync(() => !kit.Delivery.PipelineOf(conversation)!.IsBusy, "pipeline idle");
+        double Reason(string reason) => kit.Dump.Total(YankiInstruments.Delivery.ResyncRequired, new(YankiInstruments.Tags.Reason, reason));
+        if (resyncs)
+        {
+            await DeliveryTestKit.WaitUntilAsync(() => socket.Count("resyncRequired") == 1, "the conversation resync");
+            ResyncRequired resync = FrameCodec.ParseServerFrame(Assert.Single(socket.Sent)).ResyncRequired;
+            Assert.Equal([conversation.ToString("D")], resync.ConversationIds);
+        }
+        else
+        {
+            await Task.Delay(50);
+            Assert.Empty(socket.Sent);
+        }
+
+        Assert.Equal(resyncs ? 1 : 0, Reason(DeliveryMetrics.Values.MemberLoadFailed));
+        Assert.Equal(0, Reason(DeliveryMetrics.Values.GapFillFailed));
     }
 }

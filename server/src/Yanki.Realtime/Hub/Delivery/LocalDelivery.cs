@@ -591,7 +591,7 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
                     return null;
                 }
 
-                QueueConversationResync(conversationId, (Membership as MemberCache)?.Peek(conversationId), DeliveryMetrics.Values.GapFillFailed);
+                QueueConversationResync(conversationId, (Membership as MemberCache)?.Peek(conversationId), DeliveryMetrics.Values.MemberLoadFailed);
                 return null;
             }
         }
