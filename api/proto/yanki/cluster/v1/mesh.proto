@@ -227,9 +227,10 @@ message NodePresence {
 // another query, or a request outside the bounds below (the caller answers 400); DEADLINE_EXCEEDED:
 // the caller tries another node while its own deadline allows.
 //
-// A request carries at most 100,000 scopes (about 5 MB encoded): both sides set their maximum
-// message size explicitly to fit it, above gRPC's 4 MB default. The api node answers 422 before
-// calling when a user without the `in` filter has more memberships.
+// A request carries at most 20,000 scopes (docs/m3-plan.md P20 ec; at most about 1.2 MB encoded:
+// a scope is at most 60 bytes). Both sides set their maximum message size explicitly, to 4 MiB,
+// which fits it with more than three times room. The api node answers 422 before calling when a
+// user without the `in` filter has more memberships.
 service SearchService {
   rpc Search(SearchRequest) returns (SearchResponse);
 }
@@ -243,9 +244,9 @@ message SearchRequest {
   // Matching and ranking: the part marked K9.
   string query = 2;
   // Every conversation the user may search and its visibility frontier, read in one statement
-  // from SQL for this query. A hit must have conversation_id in this list and seq >=
-  // visible_from_seq. With the HTTP `in` filter the list holds that one conversation. At most
-  // 100,000 entries.
+  // from SQL for this query. A hit must have conversation_id in this list and visible_from_seq <=
+  // seq <= last_seq (when last_seq is known). With the HTTP `in` filter the list holds that one
+  // conversation. At most 20,000 entries.
   repeated SearchScope scopes = 3;
   // HTTP `from`: only messages of these senders; empty = any sender.
   repeated string sender_ids = 4;
@@ -266,10 +267,15 @@ message SearchRequest {
 message SearchScope {
   string conversation_id = 1;
   int64 visible_from_seq = 2;
-  // conversations.last_seq, read in the same statement as visible_from_seq (docs/m3-plan.md P18 f).
-  // The search node uses it to choose how it filters (last_seq - visible_from_seq + 1 bounds the
-  // scope's visible documents); it never widens the scope. The api node leaves out a scope with
-  // nothing visible (last_seq < visible_from_seq). 0 = unknown: the node must not rely on it.
+  // conversations.last_seq, read in the same statement as visible_from_seq (docs/m3-plan.md P18 f,
+  // P20 dz-eb). It is the upper bound of the request's visibility: a message with a larger seq was
+  // sent after the read and is not a hit of this request. The search node also leaves out the
+  // messages above the last seq it has made searchable without a gap in the conversation, so the
+  // effective bound is the smaller of the two. last_seq - visible_from_seq + 1 is the scope's
+  // visible documents: the node chooses how it filters by it, and its conversation-driven form
+  // stops reading a scope once it has seen that many (one index document per seq). It never
+  // widens the scope. The api node leaves out a scope with nothing visible (last_seq <
+  // visible_from_seq). 0 = unknown: no upper bound and no counting for that scope.
   int64 last_seq = 3;
 }
 

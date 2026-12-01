@@ -118,8 +118,10 @@ public sealed record SearchIndexBatch(IReadOnlyList<SearchDocument> Upserts, IRe
 /// <param name="ConversationId">A conversation the user is a member of now.</param>
 /// <param name="VisibleFromSeq">The user's visibility frontier there (K7): no hit below it.</param>
 /// <param name="LastSeq">
-/// <c>conversations.last_seq</c> of the same statement: <c>LastSeq − VisibleFromSeq + 1</c> bounds the scope's visible
-/// documents, which picks the filter form. Never widens the scope; 0 = unknown.
+/// <c>conversations.last_seq</c> of the same statement: the upper bound of the request's visibility (a message with a
+/// larger seq was sent after the read and is not visible to this request, P20 (ea)), and <c>LastSeq − VisibleFromSeq + 1</c>
+/// is the scope's visible documents, which picks the filter form and lets the conversation-driven walk stop by counting
+/// (P20 (dz)). Never widens the scope; 0 = unknown: no upper bound and no counting.
 /// </param>
 public readonly record struct SearchScope(Guid ConversationId, long VisibleFromSeq, long LastSeq);
 
@@ -132,7 +134,7 @@ public readonly record struct SearchScope(Guid ConversationId, long VisibleFromS
 /// with <see cref="SearchQueryText.TryParse"/> (<see cref="SearchQueryTextStatus.Ok"/>, or <see cref="SearchQueryTextStatus.Empty"/>
 /// when a filter is given); the index reads its terms with the same method and never counts them another way.
 /// </param>
-/// <param name="Scopes">At most 100,000; never empty (the api node answers without asking when nothing is visible).</param>
+/// <param name="Scopes">At most 20,000 (<c>SearchOptions.MaxScopes</c>); never empty (the api node answers without asking when nothing is visible).</param>
 /// <param name="SenderIds"><c>from</c>: only these senders; empty = any.</param>
 /// <param name="After"><c>after ≤ createdAt</c>, UTC; null = no bound.</param>
 /// <param name="Before"><c>createdAt &lt; before</c>, UTC; null = no bound.</param>

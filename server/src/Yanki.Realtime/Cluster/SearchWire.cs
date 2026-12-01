@@ -16,10 +16,12 @@ namespace Yanki.Realtime.Cluster;
 internal static class SearchWire
 {
     /// <summary>
-    /// Largest <c>SearchService</c> message, both directions and both sides (mesh.proto: a request at the 100,000-scope
-    /// limit is about 5 MB, above gRPC's 4 MB default; the mesh's own limit covers it with room).
+    /// Largest <c>SearchService</c> message, both directions and both sides, set explicitly on the service and the client
+    /// (mesh.proto). A request at the 20,000-scope limit (P20 (ec)) encodes to at most about 1.2 MB (a scope is at most
+    /// 60 bytes: the 36-character id and two 64-bit varints with their tags; the text, 20 senders and the cursor add a few
+    /// kB), a response to at most 50 hits of a few hundred bytes: 4 MiB leaves more than three times room.
     /// </summary>
-    public const int MaxMessageBytes = MeshNode.MaxMessageBytes;
+    public const int MaxMessageBytes = 4 * 1024 * 1024;
 
     /// <summary>
     /// Longest cursor in bytes a search node reads: the HTTP cursor is at most 1,024 base64url characters (768 bytes).

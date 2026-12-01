@@ -175,8 +175,11 @@ public sealed class SearchOptions
     [RegularExpression("^(term|conversation)$")]
     public string? ForceFilterForm { get; set; }
 
-    /// <summary>Most conversation scopes one request to a search node carries (P10); a user above it without <c>in</c> gets 422.</summary>
-    public const int MaxScopes = 100_000;
+    /// <summary>
+    /// Most conversation scopes one request to a search node carries (P10, lowered by P20 (ec)); a user above it without
+    /// <c>in</c> gets 422. The mesh's search messages are sized for it (mesh.proto, <c>SearchWire.MaxMessageBytes</c>).
+    /// </summary>
+    public const int MaxScopes = 20_000;
 
     /// <summary>Most terms in <c>q</c> (P10).</summary>
     public const int MaxTerms = 16;

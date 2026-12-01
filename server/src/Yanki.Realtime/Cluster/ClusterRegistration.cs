@@ -46,7 +46,7 @@ internal static class ClusterRegistration
             })
             .AddServiceOptions<SearchMeshService>(static o =>
             {
-                // mesh.proto: a request at the 100,000-scope limit is about 5 MB, above gRPC's 4 MB default.
+                // mesh.proto: sized for a request at the 20,000-scope limit with room (SearchWire.MaxMessageBytes).
                 o.MaxReceiveMessageSize = SearchWire.MaxMessageBytes;
                 o.MaxSendMessageSize = SearchWire.MaxMessageBytes;
             });
