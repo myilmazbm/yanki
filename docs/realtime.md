@@ -109,7 +109,8 @@ ve onu boşaltan tek bir yazıcı döngüsü vardır.
 - Kuyruk doluysa ve sığmayan kalıcı çerçeve bir C konuşmasına aitse ve kuyrukta C çerçevesi varsa, yalnız C
   çerçeveleri atılır ve atılan **ilk** C çerçevesinin yerine tek bir `ResyncRequired{conversationIds:[C]}` konur
   (ondan sonra kuyruğa konan her şeyden, `ReplayComplete` dahil, önce yazılır; `docs/protocol.md` "Sınırlar ve hız").
-- Aksi halde kuyruğun tamamı atılır ve yerine tek bir `ResyncRequired{full:true}` konur.
+- Aksi halde kuyruğun tamamı atılır (yanıtlar ve `ReplayComplete` dahil; `docs/protocol.md` "Sınırlar ve hız") ve yerine tek
+  bir `ResyncRequired{full:true}` konur.
   Gerekçe: kuyruk dolduysa içindeki her çerçeve sunucunun mevcut durumuna göre zaten eskimiştir;
   istemciyi `GET /api/v1/sync` ile yeniden senkronize etmek, eskimiş bir kuyruğu yavaşça
   boşaltmaktan hem daha hızlı hem daha doğrudur. Üretici tarafı bundan etkilenmez.
@@ -340,7 +341,7 @@ bir görevde koşar:
    yazılmış mesajlar yüzünden bir sınırı aşan konuşma, hiçbir çerçevesi gönderilmeden bırakılır
    (`Abandon`, `ResyncRequired{[C]}`).
 3. **Akış**: her çerçeve `IReplayGate.WaitForRoomAsync`'i bekler (çıkış kuyruğunun yarısı); oynatma
-   "dolunca hepsini at" yoluna girmez. Düğümün okuma sınırından (`ReplayMaxConcurrentReads`) alınan yer
+   kuyruğu kendi çerçeveleriyle "dolunca hepsini at" yoluna sürüklemez. Düğümün okuma sınırından (`ReplayMaxConcurrentReads`) alınan yer
    yalnız bir okuma süresince tutulur: okumayan bir istemci başkalarının resume'unu bekletmez.
 
 Varsayılan seçeneklerle yeniden bağlanma başına oynatma **en çok iki** SQL gidiş-dönüşüdür (konuşma sayısından
@@ -403,6 +404,42 @@ bitirir. Gerçek dalgada bağlantı başına oynatma çerçevesi 0 ile ~20 aras�
 5.000 bağlantıda 63–98 bin çerçeve); 200 çerçeve kötümser bir biçimdir. Oynatmanın tuttuğu SQL bağlantısı
 `ReplayMaxConcurrentReads`'i hiç aşmadı. T8'in "~2–3 sn" hedefi ve madde 4'ün 5 sn'si bu ölçekte LocalDB'de
 sağlanıyor; kaydı `m2-e2e`'nin ikinci parçası alır.
+
+## M3: ipuçları ve resync nedenleri (`Hub/Delivery`)
+
+Kurallar `docs/protocol.md` "İpuçları (M3)" ve "Mesh (M3)" bölümlerindedir; burada `LocalDelivery`'nin nasıl uyguladığı var.
+İpuçları ne resume kapısından ne sıralayıcıdan geçer.
+
+| İpucu | Yönlendirme (yerel ve mesh) | Çıkış kuyruğundaki sınıf |
+|---|---|---|
+| `OwnReactionsUpdated` | Tepkiyi veren kullanıcının bu düğümdeki bütün bağlantılarına; mesh'e `USER_HINT` (o kullanıcı). | Kalıcı; taşma konuşmasına göre kapsamlanır (`ResyncRequired{[C]}`). |
+| `ConversationUpdated` | Konuşmanın kendisi değiştiyse konuşmanın hattından (`members_rev`'in istediği üye listesiyle), görünürlük sınırına bakılmadan her üyeye; mesh'e `CONVERSATION_HINT`. Bir üyenin kendi ayarıysa yalnız o üyenin bağlantılarına; mesh'e `USER_HINT`. | Kalıcı; taşma konuşmasına göre kapsamlanır. |
+| `TeamUpdated` | Takımın kendisi değiştiyse General kanalının hattından üyelerine, ayrıca pencerenin kendi üyeliği değişen kullanıcılarına (artık üye olmasalar da); mesh'e General üzerinden `CONVERSATION_HINT`. Yalnız kullanıcı kapsamlı değişikliklerde o kullanıcılara; mesh'e `USER_HINT`. | Efemer: %75 dolulukta önce düşer, sığmazsa yalnız kendisi atılır, hiçbir zaman resync değildir. |
+
+**`TeamUpdated` birleştirmesi** (`TeamHintCoalescer`) düğüm başına ve takım başınadır: `Yanki:Realtime:TeamUpdatedWindowMs`
+(varsayılan 2.000 ms, 0 kapatır; akış koşucuları 0 kullanır) başına en çok bir yayın. Pencerenin ilk değişikliği hemen gider ve
+pencereyi açar; pencere açıkken gelenler birleşir (alıcıların birleşimi; takımın kendisi değiştiyse General üzerinden, en yüksek
+`members_rev` ile) ve pencere kapanınca tek yayın olarak gider, bu da yeni pencereyi açar. Bekleyeni olmadan kapanan pencere takımın
+girdisini siler; sonraki değişiklik yine hemen gider. Yayın bir kez kodlanır.
+
+**Fazla büyük boşluk.** Sıralayıcı 1.000 `seq`'ten büyük bir boşluğu SQL'den doldurmaz: konuşmanın yerel alıcılarına
+`ResyncRequired{[C]}` gider ve olay **3400** (Information) loglanır: eksik sayı, sınır ve son satırdan beri bastırılan satır
+sayısı; saniyede en çok bir satır. Satırda konuşma ya da kullanıcı kimliği yoktur.
+
+**Resync nedenleri.** `yanki.realtime.delivery.resync_required` sayacı (`{frame}`) `ResyncRequired` başına bir kez artar, mesaj
+başına değil; `reason` etiketi kapalı bir kümedir (`YankiInstruments.ResyncReasons`):
+
+| `reason` | Anlamı |
+|---|---|
+| `queue_overflow` | Çıkış kuyruğu taştı: konuşma kapsamlı (`ResyncRequired{[C]}`) ya da kuyruğun tümü (`full`). |
+| `replay_plan` | Resume planı konuşmayı sınırın dışında bıraktı (`since` sunucunun ötesinde, konuşma ya da Hello çerçeve sınırı) ya da Hello 50'den fazla konuşma adlandırdı (`full`). |
+| `replay_buffer` | Oynatma sırasında kapının canlı olay tamponu taştı; konuşmanın oynatması bırakıldı. |
+| `replay_abandoned` | Konuşmanın oynatması bitmeden bırakıldı: sayfa okumasında yok, üyelik düştü, satırları bir sınırı aştı ya da oynatma erken bitti (ör. sayfa okuması başarısız) ve konuşma hâlâ bekliyordu. |
+| `replay_budget` | Kullanıcının oynatma bütçesi boştu; konuşmalar oynatılmadan resync aldı. |
+| `inbound` | Gelen çerçeve hattı resync verdi: oynatmanın plan okuması başarısız oldu (`full`) ya da düğümde canlı dağıtım yok. |
+| `gap_fill_failed` | Sıralayıcının boşluk doldurma okuması başarısız oldu ya da beklenen satırları getirmedi. |
+| `gap_too_large` | Sıralayıcı doldurma sınırının (1.000 `seq`) üstünde bir boşluk gördü (olay 3400, yukarıda). |
+| `member_load_failed` | Bir olayın istediği üye listesi bütün denemelerde okunamadı; son önbellekteki listenin üyeleri konuşmayı yeniden eşler. Mesajlar, üyelik değişiklikleri ve kalıcı ipuçları için; efemer ipucu (`TeamUpdated`) resync üretmez, yalnız düşer. |
 
 ## M2'de ne değişecek
 

@@ -145,6 +145,7 @@ public sealed class DeliveryMetrics : IDisposable
         public const string Inbound = YankiInstruments.ResyncReasons.Inbound;
         public const string GapFillFailed = YankiInstruments.ResyncReasons.GapFillFailed;
         public const string GapTooLarge = YankiInstruments.ResyncReasons.GapTooLarge;
+        public const string MemberLoadFailed = YankiInstruments.ResyncReasons.MemberLoadFailed;
 
         public const string Ok = "ok";
         public const string Failed = "failed";

@@ -206,7 +206,9 @@ Kurallar (istemci):
    görünmezdir ve delik değildir. Tek istisna: aynı bağlantıda o `ReplayComplete`'ten **önce** C'yi adlandıran (ya da `full`
    taşıyan) bir `ResyncRequired` alındıysa, o `ReplayComplete`'teki C imleçleri (`full` için bütün imleçler) iptaldir: istemci
    onların `throughSeq`/`throughRev`'ini uygulamaz, C'yi kendi su işaretlerinden doldurur (C'nin oynatma çerçevelerinin bir kısmı
-   çıkış kuyruğu taşmasında atılmış olabilir; aşağıda "Sınırlar ve hız"). Her yetkili okuma kapsadığı aralığı bildirir: HTTP sayfaları iki ucunu da
+   çıkış kuyruğu taşmasında atılmış olabilir; aşağıda "Sınırlar ve hız"). Bir oynatma sırasında `ResyncRequired{full: true}`
+   alan istemci o bağlantıdaki oynatmayı bitmiş sayar ve `ReplayComplete`'i beklemez: gelmeyebilir, gelirse imleçleri
+   uygulanmaz. Her yetkili okuma kapsadığı aralığı bildirir: HTTP sayfaları iki ucunu da
    (`rangeFrom`/`rangeTo`, `rangeFromRev`/`rangeToRev`), `ReplayComplete` yalnız üst ucunu; oynatmanın alt ucu istemcinin kendi
    Hello değeridir (`since[C]`, `sinceRev[C]`).
 3. `/sync`'teki `visibleFromSeq` (görünürlük sınırı) altındaki `seq`'ler hiçbir zaman delik değildir: `H := max(H, visibleFromSeq − 1)`
@@ -363,6 +365,11 @@ değerler bu adımda 0'a kırpılır.
    `Wr := max(Wr, throughRev)` yapar; bu bağlantıda `ReplayComplete`'ten önce C'yi ya da `full`'u adlandıran bir `ResyncRequired`
    geldiyse C'nin imleci uygulanmaz ("İstemcinin imleçleri", kural 2).
 
+Çıkış kuyruğunun tümü oynatma sırasında taşarsa ("Sınırlar ve hız (T7)", çıkış kuyruğu taşması) `ResyncRequired{full: true}`
+gelir ve oynatma o bağlantıda biter: başka oynatma çerçevesi gelmez; `ReplayComplete` ya yalnız taşmadan önce biten konuşmaların
+imleçleriyle gelir ya da (kuyruğa taşmadan önce konmuşsa) hiç gelmez. İstemci `ResyncRequired{full}`'u aldığı anda oynatmayı
+bitmiş sayar, `ReplayComplete`'i beklemez; gelirse imleçlerini uygulamaz.
+
 `since` ve `sinceRev` boş ya da yoksa oynatma ve `ReplayComplete` **yoktur** (v1 akışları değişmez).
 
 **Kapı ve tampon.** Oynatma planındaki her C için, C'nin oynatması bitene kadar C'nin canlı mesaj olayları o bağlantıda sınırlı bir
@@ -376,7 +383,8 @@ oynatma çerçevesi ve imleç gelmez) ve C'nin kapısı açılır: sonraki canl�
 `ResyncRequired{C}` aynı biçimde C'nin kapısını açar. Typing, okundu ve üyelik ipuçları kapıdan geçmez.
 
 **Akış denetimi.** Oynatma sayfa sayfa okur ve çıkış kuyruğunun en çok yarısını doldurur, kuyruk boşaldıkça devam eder;
-"kuyruk dolunca hepsini at" yoluna (`ResyncRequired{full}`) hiç girmez. Düğüm başına eşzamanlı oynatma SQL okuması sınırlıdır
+kuyruğu kendi çerçeveleriyle "kuyruk dolunca hepsini at" yoluna (`ResyncRequired{full}`) sürüklemez (aynı anda canlı çerçeveler
+ya da yanıtlar doldurursa tüm kuyruk yine taşabilir, yukarıda). Düğüm başına eşzamanlı oynatma SQL okuması sınırlıdır
 (`Yanki:Realtime:ReplayMaxConcurrentReads`, varsayılan 32): bir yer yalnız bir sayfa okuması süresince tutulur ve oynatma çıkış
 kuyruğunun boşalmasını beklerken bırakılır, okumayan bir istemci başkalarının resume'unu bekletmez. Sınırda bekleyen bağlantı
 yalnız gecikir.
@@ -484,6 +492,9 @@ düğümdeki bağlantıları ayrı bütçe kullanır; bu bilinçli bir sınırd�
 (kuyruk boşaltılır, `ResyncRequired{full: true}`). `ResyncRequired{C}` atılan **ilk** C çerçevesinin yerinde durur: ondan sonra
 kuyruğa konmuş her çerçeveden, `ReplayComplete` dahil, önce gelir. Böylece istemci, atılan oynatma çerçevelerinin arkasındaki C
 imlecini `ReplayComplete`'ten uygulamadan önce `ResyncRequired`'ı görür ("İstemcinin imleçleri", kural 2). Efemer çerçeveler %75 dolulukta önce düşer (`docs/realtime.md`).
+Kuyruğun tümü boşaltılınca kuyruktaki **her** çerçeve atılır, yanıtlar (`Ack`, `Error`, `Pong`) dahil; atılan yanıt o bağlantıda
+bir daha gönderilmez. O istek istemcinin yanıt zaman aşımıyla biter ve olağan yineleme kuralı işler ("İstek/yanıt korelasyonu";
+gönderim `clientMsgId` ile güvenle yinelenir). Oynatma sırasındaki tüm kuyruk taşması: "Resume (M2)".
 
 ## Hata eşlemesi
 
