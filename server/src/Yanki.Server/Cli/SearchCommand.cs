@@ -111,7 +111,7 @@ internal static class SearchCommand
         {
             RowsPerSecond = options.RebuildRowsPerSecond,
         };
-        var settings = new SearchFeedSettings(TimeSpan.FromMilliseconds(options.FeedMarginMs), options.FeedBatchSize);
+        var settings = SearchFeedSettings.From(options);
 
         Console.WriteLine($"Rebuilding the search index in {path} from SQL. The current index keeps serving until the swap; Ctrl+C cancels.");
         long lastReport = time.GetTimestamp();

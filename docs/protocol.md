@@ -1504,8 +1504,9 @@ Yanıt:
   ve sorguyla birlikte arama düğümüne verir; süzme indeksin içinde, konuşma ve `seq` sınırı üzerinden yapılır. Önbelleğe alınmış
   üyelikle içerik döndürülmez. Sonuçta yalnız çağıranın bugünkü üyeliklerinde ve görünürlüğünde olan mesajlar vardır.
   Görünürlüğün üst sınırı da vardır: `seq`'i, bu yetki okumasında konuşmanın son `seq`'inden büyük olan mesaj (okumadan sonra
-  gönderilmiş) o istekte görünmez; arama düğümü ayrıca bir konuşmada kesintisiz aranabilir kıldığı son `seq`'in üstündeki
-  mesajları o istekte dışarıda bırakır (aşağıdaki gecikmenin parçasıdır). Sonraki sorgu onları görür.
+  gönderilmiş) o istekte görünmez; arama düğümü ayrıca henüz aranabilir kılmadığı mesajı (konuşmada uyguladığı en büyük
+  `seq`'in üstünü ve onun altında henüz almadığı `seq`'leri) o istekte dışarıda bırakır (aşağıdaki gecikmenin parçasıdır);
+  eksik bir `seq` konuşmanın daha yeni mesajlarını saklamaz. Sonraki sorgu onları görür.
 - **Gecikme**: indeks SQL'in bir önbelleğidir; yeni, düzenlenen ya da silinen mesaj indekse ölçülen gecikmeyle yansır
   (`docs/m3-plan.md` §1.3 madde 4). Bu sürede sonuç silinmiş bir mesajı ya da eski metni gösterebilir; istemci sonuca tıklayınca
   mesajı olağan yoldan (geçmiş sayfası) okur ve güncel hâlini gösterir.

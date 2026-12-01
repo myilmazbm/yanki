@@ -980,6 +980,20 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   gerileme değil. (ew) *Makine paylaşımı düzeltildi:* SQL Server, sürece dışarıdan verilen işlemci ayarını bir dakika içinde
   geri alır; öteki paketlerin .NET testleri, zamanlayıcıları SQL'in içinden 24–31'e bağlanmış ayrı bir LocalDB örneğinde koşar,
   SDK'nın ortak derleyici sunucusu da orada tutulur; web akışları ölçümün verdiği arada koşar.
+  *`m3-search-followups2`* (birleşti): (es)–(eu) yapıldı; **indeks biçimi 3'tür** ((eg)'deki "2" bununla değişti). (ex) *Sırası
+  bozuk commit'lenen satırın payı yüke değil, `api` düğümlerinin saat farkına bağlıdır* (tanı ölçümü, 32 gönderici, 40 sn'lik
+  koşular): tek kimlik kaynağında binde 0,6–1,0 (300–1.000 mesaj/sn), aralarında 5 ms olan iki kaynakta binde 6,5, 20 ms'de
+  binde 32; her biri yaklaşık 10 sn bekliyordu. Bu yüzden görevdeki "binde üçün altındaysa beslemeye dokunma" eşiğine rağmen
+  yeniden denetleme okuması kabul edildi (birden çok `api` düğümü hedeftir): besleme her yetişmiş turda
+  `FeedRecheckMarginMs` (varsayılan 1.000 ms) gerideki anahtarları bir kez daha okur ve hevesli okumanın atladığını uygular;
+  yerleşme okuması yedek kalır. Maliyeti: turda bir anahtar aralığı okuması (saniyede yaklaşık 4) ve geç satırlar için nokta
+  okuması. Marj, izin verilen saat farkından (`MaxClockSkewMs`, 500) büyük olmalıdır: değilse düğüm açılışta uyarır ve
+  `doctor` bildirir. Geç satır yaklaşık 1,75 sn artı yeniden açmada aranabilir olur: 2 sn'lik satıra payı dardır, `m3-measure`
+  gecikmeyi türüne göre (`feed_lag{kind}`) ve geç satır sayısını (`feed_late_rows`) kaydeder. (ey) Yeniden başlatmada kalıcı
+  boşluklardan kurulan konuşmalar başlangıç oynatması bitene kadar yayınlanmaz (istek kendi son `seq`'iyle sınırlanır).
+  (ez) Onarımın bulamadığı `seq`'in yer tutucusu ile gerçek satırın birlikte bulunamayacağı kabul edildi: `seq`, ekleyen
+  işlemde konuşma satırının kilidi altında alınır; kodda ayrıca savunulmaz. CLI'ın yeniden kurması da besleme ayarlarını
+  seçeneklerden alır (liderin tek satırı).
   Paketler: `m3-search-followups` (iki mühendis sırayla: indeks ve düğüm, sonra sorgu), `m3-search-stem`, `m3-web-fixes5`.
   `m3-measure`'ın arama adımı ilk ikisinin birleşmesini bekler.
 
