@@ -43,13 +43,15 @@ export async function buildServer(log: (line: string) => void): Promise<void> {
         '-warnaserror',
         '-m:1',
         '-p:NodeReuse=false',
-        '-v:q',
+        '-v:m',
         '-nologo',
       ],
       { timeoutMs: 600_000 },
     );
     if (result.code !== 0)
-      throw new Error(`dotnet build ${project} failed:\n${result.output.slice(-4000)}`);
+      throw new Error(
+        `dotnet build ${project} exited with ${String(result.code)}:\n${result.output.slice(-8000) || '(no output)'}`,
+      );
   }
 }
 
@@ -179,6 +181,9 @@ function nodeArguments(spec: NodeSpec): string[] {
     `Yanki:Logging:Directory=${join(spec.runDir, 'logs')}`,
     `Yanki:Web:RootPath=${spec.webDir}`,
     `Yanki:Search:IndexDirectory=${join(spec.runDir, 'search')}`,
+    // A closed minute's metrics are written within 10 s of its end (the option's least; a row is
+    // still one minute), not up to a minute later: the admin flow waits for the first one.
+    'Yanki:Operations:MetricsFlushIntervalSeconds=10',
   ];
   return [
     'serve',

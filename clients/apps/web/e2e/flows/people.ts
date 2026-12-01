@@ -14,6 +14,7 @@ export const PEOPLE = {
   revokedLive: 13,
   revokedAtLoad: 14,
   keyboard: [15, 16],
+  keyboardSecond: 47,
   jump: [23, 24],
   englishDark: [17, 18],
   notifications: [19, 20],
@@ -36,4 +37,12 @@ export const PEOPLE_M = {
   edit: [41, 42],
   mention: [43, 44],
   firstMessages: [45, 46],
+} as const;
+
+/** The fix round after step B: the admin screens' walk and the membership changes. */
+export const PEOPLE_R = {
+  /** Reports a client error, then the administrator ends their session. */
+  adminScreens: 52,
+  /** The team's first owner, then three members in the order they join. */
+  membership: [48, 49, 50, 51],
 } as const;

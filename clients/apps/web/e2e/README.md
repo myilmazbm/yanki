@@ -26,12 +26,14 @@ yoktur, tarayıcı `msedge` kanalıyla sürülür.
 4. Kendi LocalDB örneğini (`YankiWebE2E-<koşu>`) ve dosyaları koşu klasöründe olan veritabanını kurar. Paylaşılan
    `MSSQLLocalDB` kullanılmaz: makinedeki öteki paketlerin yükünden ve adlarından ayrıdır, koşunun sonunda örnekle birlikte
    bütünüyle silinir.
-5. `yanki-seed run` ile şemayı, 48 yük kullanıcısını (`load-000000` …, uydurma) ve her birinin oturumunu yazar; oturum
+5. `yanki-seed run` ile şemayı, 56 yük kullanıcısını (`load-000000` …, uydurma) ve her birinin oturumunu yazar; oturum
    belirteçleri koşu başına üretilen sırdan türer (`YANKILOAD_RUN_SECRET`, `docs/load-tools.md`), hiçbir yere yazılmaz,
    düğümün ortamına girmez. Kullanıcı 0 kurum yöneticisidir.
 6. Düğümü başlatır: `--environment Production`, roller `api,worker,search`, yalnız `127.0.0.1` üzerinde boş bir port,
    `PublicUrl` o adres, web klasörü koşunun kopyası, indeks, veri ve log klasörleri koşu klasöründe (ProgramData'ya bir şey
-   yazılmaz). Üretimin içerik güvenliği politikası ve öteki başlıklar olduğu gibi uygulanır.
+   yazılmaz). Üretimin içerik güvenliği politikası ve öteki başlıklar olduğu gibi uygulanır. Tek ayar farkı: kapanan
+   dakikanın metrikleri 60 sn yerine 10 sn içinde yazılır (`Yanki:Operations:MetricsFlushIntervalSeconds`, seçeneğin en
+   küçüğü; satır yine dakikalıktır), B10 düğümün ilk dakikasını en çok ~70 sn bekler.
 
 Akış bir kişiyi tarayıcı bağlamı olarak açar ve tohumlanmış oturumu çerez olarak koyar (giriş formları geçilmez; dizin
 yok). Sunucunun tuttuğunu aynı kişinin belirteciyle HTTP API'den okur.
@@ -44,7 +46,7 @@ görüntüleri çalışma kökünün `results/flows` klasöründedir (checkout'�
 
 ## Süre
 
-Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu yaklaşık 2,7 dk. Hazırlık yaklaşık
+Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu yaklaşık 3 dk (27 akış). Hazırlık yaklaşık
 20 sn (web derlemesi 9 sn, artımlı sunucu derlemesi 2 sn, LocalDB 2 sn, tohum 2 sn, düğüm 1 sn); akışların her biri 1–7 sn;
 bilinen kusuru `test.fail` ile sabitleyen akışlar beklenen öğe gelmediği için zaman aşımına kadar ~16 sn sürer.
 `YANKIE2E_SKIP_BUILD=1` son derlemeleri yeniden kullanır.
