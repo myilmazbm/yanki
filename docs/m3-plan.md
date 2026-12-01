@@ -669,7 +669,18 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   (aw) Takım üye listesi kanonik kimlik sırasında kalır (50 bin üyede sayfa başına 20–30 ms; sık kullanılan bir yol değil;
   SQL'in kimlik sırasını protokole taşımaktan iyidir). (ax) Ayar yazımı ne takım ne konuşma satırını kilitler (yalnız
   çağıranın üye satırı). Üye yoksa ve son sahip ayrıldıysa takım sahipsiz ve üyesiz kalır; yönetici sahip atar.
-  (as), (at), (au) ile (a), (b), (d), (l), (ak) tek pakette yapılır: `m3-admin-followups` (`m3-ops` birleşince başlar).
+  (as), (at), (au) ile (a), (b), (d), (l), (ak) tek pakette yapılır: `m3-admin-followups` (başladı).
+  *`m3-ops`* (birleşti): (ay) `yanki.chat.command_duration` ve `yanki.data.call_duration` ölçü aletleri üretilmez (gönderim
+  yoluna sarmalayıcı koymak aynı sayıyı ikinci kez ölçerdi); yerine `/sync`, geçmiş sayfası, değişiklik sayfası ve arama için,
+  web sunucusunun zaten istek başına kaydettiği süreden rotaya göre ayrı dakikalık seriler tutulur. (az) P18 (a)'yı düzeltir:
+  kayıp denetimi raporundaki "son görülme" ilk görülme ile son bitirme bildiriminin geç olanıdır (özet isteğinin zamanı için
+  sütun yok). Günün satırını ilk başarılı `/sync`'in yanında özet isteği ve bitirme bildirimi de doğurur (gece yarısını
+  WebSocket'te geçen oturum için; P17 (c)'ye ek); o gün ne eşitleyen ne denetleyen oturumun satırı olmaz. (ba) Mesh döngüsünün
+  hatası da süreci başarısızlık koduyla (4) bitirir: Core'da küçük bir hata bayrağı. Servis kurulumundaki `failureflag` ve
+  gerçek serviste kodun doğrulanması `m3-pilot`'tadır. (bb) Ölü ve iptal edilmiş işler 30 gün sonra silinir (bugün hiç
+  silinmiyor); başarıyla bitenler 7 gün. (bc) Ölçü toplamanın bedeli: ölçüm başına yaklaşık 52 ns (mikro ölçüm); paketin
+  önce/sonra çifti geçersizdi. (ag)'deki tek çift dinleyici açıkken koşar; kayma görülürse ilk ayrıştırma dinleyiciyi kapatıp
+  yinelemektir. (ay), (ba), (bb) ve belgelerdeki (az) `m3-admin-followups`'tadır.
 
 ## 4. İş paketleri
 
@@ -771,7 +782,7 @@ Dalga 1'in web paketleri önce M2'nin sözleşmesiyle çalışan sohbeti verir (
 | `m3-search-index` | İndeks, çözümleyici zinciri, sorgu ayrıştırıcı, yetki süzgeci (T10); Türkçe ilgi derlemiyle birim testleri | `server/src/Yanki.Search/**` (Feed, Hosting, Rebuild hariç), `server/tests/Yanki.Search.Tests/**` | `m3-search-spike`'ın ilk adımı |
 | `m3-search-node` | SQL besleme okuyucuları ve onarım yolu, indeksleyici hizmeti, durum satırı, değişiklik tablosunun süpürülmesi, yeniden kurma ve yer değiştirme (eski dizin silinir), `yanki search rebuild` ve `status`, hazır olma ve `doctor` denetimleri (saklama süresi, dizin erişimi) (T9) | `server/src/Yanki.Data/Search/**`, `server/src/Yanki.Search/{Feed,Hosting,Rebuild}/**`, `server/src/Yanki.Server/Cli/SearchCommand.cs` | `m3-search-index`'in arayüzü, `m3-schema` |
 | `m3-search-query` | Düğümler arası arama hizmeti, arama düğümünün dinleyicisi ve `cluster_nodes` kaydı (yayın akışına katılmadan), keşif, hazır olmayan düğümü atlama, yedeğe geçiş, yetki okuması, HTTP uç gövdesi (T10) | `server/src/Yanki.Realtime/Cluster/{MeshHandshake,ClusterRegistration,MeshListener,MeshHostedService}.cs` ve yeni arama hizmeti dosyaları, `server/src/Yanki.Server/Hosting/{HostingPlan,ValidateClusterHosting}.cs`, `server/src/Yanki.Server/Endpoints/Search/**`, `server/src/Yanki.Data/SearchScopes/**` (P19) | `m3-search-index`'in tipleri |
-| `m3-ops` | `metrics_1m` yazıcısı ve seçilmiş seriler, Chat ve Data ölçü aletleri, istemci hata alımı, saklama süpürücüsü, çıkış kodu (T11); dinleyici için önce/sonra ölçümü | `server/src/Yanki.Server/Diagnostics/Metrics/**`, `server/src/Yanki.Data/Operations/**`, `server/src/Yanki.Server/Endpoints/Ops/**` | dikişler |
+| `m3-ops` | `metrics_1m` yazıcısı ve seçilmiş seriler (sıcak HTTP yolları için ayrı seriler, P20 (ay)), istemci hata alımı, saklama süpürücüsü, çıkış kodu (T11); dinleyici için önce/sonra ölçümü | `server/src/Yanki.Server/Diagnostics/Metrics/**`, `server/src/Yanki.Data/Operations/**`, `server/src/Yanki.Server/Endpoints/Ops/**` | dikişler |
 | `m3-admin-api` | Admin okuma uçları (düğümler, metrikler, hatalar, denetim, işler, indeks durumu, kayıp denetimi sonucu) ve moderasyon uçları (K10, K11 (a)); yetki testi listesi | `server/src/Yanki.Server/Endpoints/Admin/**`, `docs/admin-api.md` | `m3-ops`, `m3-teams`, arama durumunun sözleşmesi |
 | `m3-client-model` | Depolama sözleşmesi v2 ve yükseltme kuralı (T14), saklanan mesaj ve konuşma alanları, IndexedDB şeması v2 (eski sürümdeki açık sekme yükseltmeyi kilitlemez), uygunluk testleri; yeni HTTP modülleri | `clients/packages/core/src/{storage,api}/**`, `clients/packages/storage-idb/**` | dikişler |
 | `m3-client-fakes` | Başvuru ve sahte sunucunun M3 davranışının tamamı; yeni olaylar üzerinde kaos; akışlar | `clients/packages/test-utils/**` | `m3-contracts-protocol` |
