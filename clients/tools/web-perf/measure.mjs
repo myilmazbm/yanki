@@ -302,6 +302,18 @@ async function runOnce(profile, seed, variant, throttle, run) {
         ),
       );
     }
+    // The same five again (m3-measure, §1.3 item 7): their messages were read from the local store
+    // above, so this is the switch from memory; the five above are the first opens from the store.
+    const switchesBack = [];
+    for (let index = 0; index < 5; index += 1) {
+      const target = others[(run * 5 + index) % others.length];
+      switchesBack.push(
+        await page.evaluate(
+          ([id, seq]) => window.__perf.open(`/chat/${id}`, seq),
+          [target, SEED.messagesEach],
+        ),
+      );
+    }
     // Opening a conversation whose first unread message is 4,000 messages back.
     const unreadOpen = await page.evaluate(
       async ([id, seq]) => {
@@ -383,6 +395,7 @@ async function runOnce(profile, seed, variant, throttle, run) {
       coldReadyMs: cold.ready,
       coldAppFirstRowMs: cold.firstRow - cold.documentAt,
       switchMs: median(switches),
+      switchBackMs: median(switchesBack),
       bigOpenMs: bigOpen,
       sendSmallMs: sendSmall.sent.ms,
       sendSmallLongest: frameStats(sendSmall.frames).longest,
@@ -460,6 +473,10 @@ function summary(results) {
     (r) => r.coldAppFirstRowMs,
   );
   metric('conversation switch → newest row painted, ms (median of 5 per run)', (r) => r.switchMs);
+  metric(
+    'switch back to one of those five (in memory) → newest row painted, ms (median of 5 per run)',
+    (r) => r.switchBackMs,
+  );
   metric('100k conversation open → newest row painted, ms', (r) => r.bigOpenMs);
   metric(
     'scroll up 6 s at 5000 px/s: 60 Hz frames delivered, %',
