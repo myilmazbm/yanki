@@ -30,12 +30,16 @@ export function ChatSection() {
   return <SectionLayout listLabel={t('listLabel')} list={<ChatList />} main={<Outlet />} />;
 }
 
-/** Ctrl+K (Cmd+K on a Mac) opens "Go to a chat" anywhere in the section. */
+/**
+ * Ctrl+K (Cmd+K on a Mac) opens "Go to a chat" anywhere in the section, except while typing: in a
+ * text field (the writing field among them) the key is left to the field, which may bind it.
+ */
 function useJumpShortcut(open: () => void): void {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== 'k' && event.key !== 'K') return;
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      if (event.defaultPrevented || isEditable(event.target)) return;
       event.preventDefault();
       open();
     }
@@ -44,6 +48,16 @@ function useJumpShortcut(open: () => void): void {
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [open]);
+}
+
+function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+  if (!(target instanceof HTMLInputElement)) return false;
+  return !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file'].includes(
+    target.type,
+  );
 }
 
 function ChatList() {
