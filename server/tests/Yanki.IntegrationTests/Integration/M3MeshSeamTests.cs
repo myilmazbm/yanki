@@ -48,7 +48,8 @@ public sealed class M3MeshSeamTests(YankiDatabaseFixture fixture) : IClassFixtur
             own ??= frame.BodyCase == ServerFrame.BodyOneofCase.OwnReactionsUpdated ? frame.OwnReactionsUpdated : null;
         }
 
-        Assert.Equal((conversation.ToString("D"), message, new[] { "👍" }), (own.ConversationId, own.MessageId, own.Emojis.ToArray()));
+        Assert.Equal((conversation.ToString("D"), message), (own.ConversationId, own.MessageId));
+        Assert.Equal(["👍"], own.Emojis);
 
         // bob on the same node: the state, never alice's hint.
         ServerFrame bobs;
