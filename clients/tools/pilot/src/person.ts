@@ -78,11 +78,19 @@ export class Person {
         this.note('browser-exit', { browser: this.browser });
       }
     });
-    context.on('page', (page) => {
+    const watch = (page: Page) => {
+      // A "leave this page?" question when a tab closes is answered the way a person leaving
+      // answers it; no other dialog is expected.
+      page.on('dialog', (dialog) => {
+        void (dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss());
+      });
       page.on('pageerror', (error) => {
         this.note('page-error', { message: error.message.slice(0, 300) });
       });
-    });
+    };
+    context.on('page', watch);
+    // The tab a persistent profile opens with exists before any listener.
+    for (const page of context.pages()) watch(page);
     await context.routeWebSocket(
       (url) => url.pathname === '/ws',
       async (route) => {

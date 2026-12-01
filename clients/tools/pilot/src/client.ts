@@ -110,6 +110,8 @@ export class ScriptedClient extends Person {
   #failures = 0;
   #recoveries = 0;
   #inARow = 0;
+  /** Conversations in the list when it was last seen (-1: not seen yet). */
+  #known = -1;
 
   constructor(person: PilotPerson, env: PersonEnvironment, peers: readonly string[]) {
     super(person, env);
@@ -199,8 +201,12 @@ export class ScriptedClient extends Person {
 
   async #choose(): Promise<string> {
     if (!this.hasPage) return 'reopen';
-    const known = await listNames(this.page, this.t).catch(() => []);
-    if (known.length < 3 && Math.random() < 0.8) return 'newDirect';
+    if (this.#known < 0) {
+      await rail(this.page, this.t, 'navChat').catch(() => undefined);
+      await this.#pause(2_000);
+      this.#known = (await listNames(this.page, this.t).catch(() => [])).length;
+    }
+    if (this.#known < 3 && Math.random() < 0.8) return 'newDirect';
     const weights: [string, number][] = [
       ['send', 30],
       ['read', 14],
@@ -435,6 +441,7 @@ export class ScriptedClient extends Person {
       () => undefined,
     );
     const names = await listNames(page, this.t);
+    this.#known = names.length;
     if (names.length === 0) return false;
     const index =
       preferTop && Math.random() < 0.7
@@ -679,6 +686,7 @@ export class ScriptedClient extends Person {
 
   async #newDirect(): Promise<Outcome> {
     await startChat(this.page, this.t, this.#somePeers(1));
+    this.#known = -1;
     const body = `Merhaba! ${this.#body()}`;
     await send(this.page, this.t, body);
     this.#remember(body);
