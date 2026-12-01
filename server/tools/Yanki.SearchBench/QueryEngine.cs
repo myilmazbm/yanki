@@ -674,6 +674,7 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
         public SegmentPlan? For(AtomicReader leaf, Counters counters)
         {
             var specs = new MemberSpec[_members.Count];
+            long[] freqs = new long[_members.Count];
             int lead = -1;
             long leadFreq = long.MaxValue;
             for (int m = 0; m < _members.Count; m++)
@@ -698,6 +699,7 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
                 }
 
                 specs[m] = new MemberSpec(leaf, field, [.. present], positions);
+                freqs[m] = docFreq;
                 if (_required.Contains(m))
                 {
                     if (present.Count == 0)
@@ -713,7 +715,9 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
                 }
             }
 
-            return new SegmentPlan(specs, lead, (int)Math.Min(int.MaxValue, leadFreq), [.. _required], [.. _phrases], [.. _exactProbes]);
+            // The other required members are checked rarest first, so a document that cannot match fails early.
+            int[] required = [.. _required.Distinct().OrderBy(m => freqs[m])];
+            return new SegmentPlan(specs, lead, (int)Math.Min(int.MaxValue, leadFreq), required, [.. _phrases], [.. _exactProbes]);
         }
     }
 
