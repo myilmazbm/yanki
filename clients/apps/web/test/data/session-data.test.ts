@@ -50,14 +50,19 @@ describe('local data and the session', () => {
     await waitFor(() => {
       expect(revoked.ended).toEqual(['revoked']);
     });
+    expect(revoked.endOptions).toEqual([{}]);
+    expect(revoked.clients[0]?.stopped).toBe(true);
     expect(w.dbs.existing.size).toBe(0);
 
     const expired = tab(w, 'B');
     await signIn(expired, ALICE);
-    // Before the engine emits `sessionEnded` (m3-client-engine), the closed realtime client and
-    // the server's answer tell it.
-    expired.check = { status: 'none' };
+    // A closed socket alone is not an ended session: nothing asks the server (the engine does,
+    // and says so through `sessionEnded`).
     expired.clients[0]?.setWsState('closed');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(expired.ended).toEqual([]);
+    expect(expired.checks).toBe(0);
+    expired.clients[0]?.emit('sessionEnded', 'expired');
     await waitFor(() => {
       expect(expired.ended).toEqual(['expired']);
     });
@@ -65,29 +70,87 @@ describe('local data and the session', () => {
     expect([...w.dbs.existing]).toEqual([aliceDb]);
   });
 
-  test('page load without a session: revoked deletes, no reason keeps', async () => {
+  test('revoked while connected and the deletion blocked: owed, and the app leaves saying so', async () => {
+    const w = world();
+    const t = tab(w, 'A');
+    await signIn(t, ALICE);
+    w.dbs.blockDelete = aliceDb;
+    t.clients[0]?.emit('sessionEnded', 'revoked');
+    await waitFor(() => {
+      expect(t.endOptions).toEqual([{ cleanupIncomplete: true }]);
+    });
+    expect(t.ended).toEqual(['revoked']);
+    expect(w.store.get('yanki.data.owedDeletions')).toContain(aliceDb);
+    w.dbs.unblock();
+  });
+
+  test('page load without a session: by the check the app made, revoked deletes and no reason keeps', async () => {
     const w = world();
     w.dbs.existing.add(aliceDb);
     const kept = tab(w, 'A');
-    kept.check = { status: 'none' };
-    kept.layer.onSessionState({ status: 'signed-out' });
+    kept.layer.onSessionState({ status: 'signed-out', check: { status: 'none' } });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect([...w.dbs.existing]).toEqual([aliceDb]);
+    expect(kept.marked).toBe(0);
 
     const cleared = tab(w, 'B');
-    cleared.check = { status: 'none', reason: 'revoked' };
-    cleared.layer.onSessionState({ status: 'signed-out' });
+    cleared.layer.onSessionState({
+      status: 'signed-out',
+      check: { status: 'none', reason: 'revoked' },
+    });
     await waitFor(() => {
       expect(w.dbs.existing.size).toBe(0);
     });
+    expect(cleared.marked).toBe(0);
+    // The app's own check answered: the layer asks the session endpoint nothing.
+    expect(kept.checks + cleared.checks).toBe(0);
+  });
+
+  test('page load: a deletion that fails, or one still owed, is said on the sign-in page', async () => {
+    const w = world();
+    w.dbs.existing.add(aliceDb);
+    w.dbs.blockDelete = aliceDb;
+    const failed = tab(w, 'A');
+    failed.layer.onSessionState({
+      status: 'signed-out',
+      check: { status: 'none', reason: 'revoked' },
+    });
+    await waitFor(() => {
+      expect(failed.marked).toBe(1);
+    });
+
+    // The next page load, no reason given, the data still here: the debt is said again.
+    const next = tab(w, 'B');
+    next.layer.onSessionState({ status: 'signed-out', check: { status: 'none' } });
+    await waitFor(() => {
+      expect(next.marked).toBe(1);
+    });
+
+    // A sign-in endpoint answered but the check after it found no session: the refreshed state
+    // lost the sentence, the debt is still owed, so it is said again.
+    next.layer.onSessionState({ status: 'signed-out', check: { status: 'none' } });
+    await waitFor(() => {
+      expect(next.marked).toBe(2);
+    });
+
+    // The other connection closes: the queued deletion completes after all. A later load says
+    // nothing, and the name is no longer owed.
+    w.dbs.unblock();
+    const later = tab(w, 'C');
+    later.layer.onSessionState({ status: 'signed-out', check: { status: 'none' } });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(later.marked).toBe(0);
+    expect(JSON.parse(w.store.get('yanki.data.owedDeletions') ?? '[]')).toEqual([]);
   });
 
   test('page load with a revoked session and an immediate sign-in: the deletion finishes before the store opens', async () => {
     const w = world();
     w.dbs.existing.add(aliceDb);
     const t = tab(w, 'A');
-    t.check = { status: 'none', reason: 'revoked' };
-    t.layer.onSessionState({ status: 'signed-out' });
+    t.layer.onSessionState({
+      status: 'signed-out',
+      check: { status: 'none', reason: 'revoked' },
+    });
     // A silent sign-in by the same user, while the load's session check is still under way.
     await signIn(t, ALICE);
     await new Promise((resolve) => setTimeout(resolve, 10));

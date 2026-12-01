@@ -108,9 +108,30 @@ export class LocalData {
     return readList(this.store, OWED_KEY);
   }
 
-  /** Whether any local chat database may exist (known, owed, or listed by the browser). */
-  async any(): Promise<boolean> {
-    return (await this.candidates()).length > 0;
+  /**
+   * The owed deletions whose database is still on this device. A blocked deletion that counted as
+   * failed stays queued in IndexedDB and completes once the other connection closes: where the
+   * browser lists its databases, an owed name it no longer lists is gone and stops being owed.
+   * Where it cannot list them, every owed name counts.
+   */
+  async owedOnDevice(): Promise<string[]> {
+    const owed = this.owed();
+    if (owed.length === 0) return owed;
+    let listed: string[] | undefined;
+    try {
+      listed = await this.host.list();
+    } catch {
+      return owed;
+    }
+    if (listed === undefined) return owed;
+    const present = new Set(listed);
+    const gone = owed.filter((name) => !present.has(name));
+    if (gone.length > 0) {
+      this.update(OWED_KEY, (names) => {
+        for (const name of gone) names.delete(name);
+      });
+    }
+    return owed.filter((name) => present.has(name));
   }
 
   /**

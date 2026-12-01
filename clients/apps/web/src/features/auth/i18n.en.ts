@@ -43,5 +43,7 @@ export default {
   retrySignOut: 'Try signing out again',
   signOutIncomplete:
     'Some steps of the sign-out did not finish in this browser; local data may not have been deleted. If this is a shared computer, tell your administrator.',
+  previousDataLeft:
+    'Data of the previous session could not be deleted and is still on this device; close the other {product} tabs and sign in again, and it is deleted when you sign in.',
   signOutDone: 'Signed out.',
 } satisfies TranslationOf<typeof tr>;

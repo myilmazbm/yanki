@@ -38,5 +38,7 @@ export default defineCatalog({
   retrySignOut: 'Oturumu kapatmayı yeniden dene',
   signOutIncomplete:
     'Oturum kapatılırken bu tarayıcıdaki bazı işlemler tamamlanamadı; yerel veriler silinmemiş olabilir. Ortak bir bilgisayardaysanız yöneticinize haber verin.',
+  previousDataLeft:
+    'Önceki oturumun verileri silinemediği için hâlâ bu cihazda; öteki {product} sekmelerini kapatıp yeniden giriş yapın, veriler girişte silinir.',
   signOutDone: 'Oturum kapatıldı.',
 });

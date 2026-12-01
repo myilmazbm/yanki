@@ -12,16 +12,21 @@
  * | Next sign-in by another user | started after the deletion | the other user's deleted first |
  * | A sign-in step fails | not started | kept as it was |
  *
- * A deletion that does not complete is owed (`localData.ts`): the sign-out page says the clean-up
- * did not finish, and the next sign-in pays the debt before the engine starts, or fails visibly.
+ * A deletion that does not complete is owed (`localData.ts`): the sign-in page says so (after a
+ * sign-out: the clean-up did not finish; after a revoked session or at a page load: data of the
+ * previous session is still on this device), and the next sign-in pays the debt before the engine
+ * starts, or fails visibly.
+ *
+ * The engine is stopped through `ChatClient.shutdown` in every path (sign-out, end of session,
+ * hand-over to another tab, a failed start), and an ended session is learnt from the engine's
+ * `sessionEnded`; nothing here polls the session.
  */
-import { FEATURE_LEVEL_M3, isYankiNotImplementedError } from '@yanki/core';
+import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type {
   ChatClient,
   CurrentSessionResponse,
   Logger,
   NetworkMonitor,
-  SessionCheck,
   SessionEndReason,
   Storage,
   TimerHost,
@@ -33,7 +38,12 @@ import { brand } from '@yanki/tokens';
 import { createStore } from 'zustand/vanilla';
 import type { StoreApi } from 'zustand/vanilla';
 import type { ConnectionSource } from '../platform/connection.ts';
-import type { SessionState, SignInContext } from '../platform/lifecycle.ts';
+import type {
+  EndSessionOptions,
+  NoSessionCheck,
+  SessionState,
+  SignInContext,
+} from '../platform/lifecycle.ts';
 import { SignInStepError } from '../platform/lifecycle.ts';
 import type { AppServices } from '../platform/services.tsx';
 import type { TabLock } from './activeTab.ts';
@@ -81,11 +91,11 @@ export interface DataLayerDeps {
   }) => ChatClient;
   /** The session's error reporter (reports need a session). */
   createReporter: (services: AppServices) => ErrorReporter;
-  /** The session check at a page load that found no session (see {@link DataLayer.onSessionState}). */
-  checkSessionAtLoad: () => Promise<SessionCheck>;
   /** The warning without the shell's dialog (a sign-out from an error screen). */
   confirmFallback: () => boolean;
-  endSession: (reason: SessionEndReason) => void;
+  endSession: (reason: SessionEndReason, options?: EndSessionOptions) => void;
+  /** While signed out: a deletion is owed; the sign-in page says so. */
+  markCleanupIncomplete: () => void;
   registerConnectionSource: (source: ConnectionSource) => () => void;
   network: NetworkMonitor;
   timers: TimerHost;
@@ -234,8 +244,10 @@ export class DataLayer {
 
   /**
    * Every change of the app's session state (`subscribeSession`). A page load that found no
-   * session (`signed-out` without `ended`, before any sign-in in this page) applies P18 (b) to
-   * the data left in this browser; a session that ended some other way stops the engine here.
+   * session (`signed-out` with the session check's answer, before any sign-in in this page)
+   * applies P18 (b) to the data left in this browser, by the reason that answer carries (no second
+   * request); a later check that found no session says an owed deletion again; a session that
+   * ended some other way stops the engine here.
    */
   readonly onSessionState = (state: SessionState): void => {
     if (state.status !== 'signed-out') return;
@@ -251,8 +263,17 @@ export class DataLayer {
       return;
     }
     this.stopReporting();
-    if (!this.sawSession && state.ended === undefined && this.loadCleanUp === null) {
-      this.loadCleanUp = this.cleanUpAtLoad();
+    if (state.ended !== undefined || state.check === undefined) return;
+    if (!this.sawSession && this.loadCleanUp === null) {
+      this.loadCleanUp = this.cleanUpAtLoad(state.check);
+    } else if (state.cleanupIncomplete !== true) {
+      // A later check that found no session (a sign-in endpoint answered without creating one):
+      // the state was asked for afresh and no longer says what is owed; say it again.
+      const loadCleanUp = this.loadCleanUp;
+      void (async () => {
+        await loadCleanUp;
+        await this.markIfOwed();
+      })();
     }
   };
 
@@ -320,7 +341,10 @@ export class DataLayer {
     answer?.(ok);
   };
 
-  /** A render error caught by the gate's boundary. */
+  /**
+   * A render error a route's error component caught (`platform/errors.ts`); dropped without a
+   * session.
+   */
   reportRenderError(error: unknown): void {
     this.reporter?.report(error, 'render');
   }
@@ -370,7 +394,7 @@ export class DataLayer {
       signal.throwIfAborted();
       this.storage = storage;
       const directory = this.createDirectory(client, storage);
-      this.wire(client, services);
+      this.wire(client);
       this.set({
         phase: 'active',
         client,
@@ -383,7 +407,7 @@ export class DataLayer {
       // The lock goes with the failure, and with it any hand-over asked for meanwhile: a later
       // start must not give the lock away for a request this one already answered.
       this.releaseAfterStart = false;
-      if (client !== null) await stopClient(client);
+      if (client !== null) await client.shutdown().catch(() => undefined);
       await storage?.close().catch(() => undefined);
       this.storage = null;
       this.deps.lock.release();
@@ -441,7 +465,7 @@ export class DataLayer {
     this.blockedTimer = null;
   }
 
-  private wire(client: ChatClient, services: AppServices): void {
+  private wire(client: ChatClient): void {
     const { network } = this.deps;
     this.wiring = [
       this.deps.registerConnectionSource({
@@ -462,19 +486,9 @@ export class DataLayer {
           };
         },
       }),
+      // The engine has stopped and asked the server why (revoked or expired).
       client.on('sessionEnded', (reason) => {
         void this.leave(reason, true);
-      }),
-      // Until the engine emits `sessionEnded` (m3-client-engine): the realtime client stops for
-      // good only when the server refused the session; ask the server why.
-      client.ws.on('stateChange', (state) => {
-        if (state !== 'closed') return;
-        void services.auth
-          .checkSession()
-          .then((check) => {
-            if (check.status === 'none') void this.leave(check.reason ?? 'expired', true);
-          })
-          .catch(() => undefined);
       }),
     ];
   }
@@ -530,7 +544,7 @@ export class DataLayer {
     // The wiring goes first: the close this causes is not a session end.
     for (const off of this.wiring.splice(0)) off();
     try {
-      await stopClient(client);
+      await client.shutdown();
       await this.storage?.close();
     } finally {
       this.storage = null;
@@ -562,6 +576,7 @@ export class DataLayer {
   private async leave(reason: SessionEndReason, announce: boolean): Promise<void> {
     if (this.ending) return;
     this.ending = true;
+    let incomplete = false;
     try {
       this.takeover?.abort();
       // Revoked: the lock is kept until the store is deleted, so no waiting tab opens it meanwhile.
@@ -574,7 +589,9 @@ export class DataLayer {
         try {
           await this.deps.local.purge(null);
         } catch (error) {
-          // Owed: the next sign-in in this browser deletes it before anything starts.
+          // Owed: the next sign-in in this browser deletes it before anything starts; the sign-in
+          // page says the data is still here.
+          incomplete = true;
           this.deps.logger.error('local data deletion after revocation failed', {
             error: describe(error),
           });
@@ -585,23 +602,35 @@ export class DataLayer {
       this.ending = false;
       this.stopReporting();
       this.set({ ...INITIAL });
-      if (announce) this.deps.endSession(reason);
+      if (announce) {
+        this.deps.endSession(reason, incomplete ? { cleanupIncomplete: true } : {});
+      } else if (incomplete) {
+        this.deps.markCleanupIncomplete();
+      }
     }
   }
 
   /**
-   * P18 (b) at a page load without a session. A sign-in that follows at once (a silent Negotiate
-   * sign-in after the 401) waits for this in {@link DataLayer.activate} before it deletes or
-   * opens anything, so the revoked data is gone first, also when the same user signs in again.
+   * P18 (b) at a page load without a session, by the reason of the app's own session check. A
+   * sign-in that follows at once (a silent Negotiate sign-in after the 401) waits for this in
+   * {@link DataLayer.activate} before it deletes or opens anything, so the revoked data is gone
+   * first, also when the same user signs in again. A deletion still owed afterwards (this one
+   * failed, or an earlier one) is said on the sign-in page.
    */
-  private async cleanUpAtLoad(): Promise<void> {
-    try {
-      if (!(await this.deps.local.any())) return;
-      const check = await this.deps.checkSessionAtLoad();
-      if (check.status === 'none' && check.reason === 'revoked') await this.deps.local.purge(null);
-    } catch (error) {
-      this.deps.logger.error('local data check at load failed', { error: describe(error) });
+  private async cleanUpAtLoad(check: NoSessionCheck): Promise<void> {
+    if (check.reason === 'revoked') {
+      try {
+        await this.deps.local.purge(null);
+      } catch (error) {
+        this.deps.logger.error('local data deletion at load failed', { error: describe(error) });
+      }
     }
+    await this.markIfOwed();
+  }
+
+  /** While signed out: the sign-in page says so when a deletion is owed and its data still here. */
+  private async markIfOwed(): Promise<void> {
+    if ((await this.deps.local.owedOnDevice()).length > 0) this.deps.markCleanupIncomplete();
   }
 
   private stopReporting(): void {
@@ -612,18 +641,6 @@ export class DataLayer {
 
   private set(partial: Partial<DataState>): void {
     this.state.setState(partial);
-  }
-}
-
-/** Stops a client and waits until no storage write of it is in flight. */
-async function stopClient(client: ChatClient): Promise<void> {
-  try {
-    await client.shutdown();
-  } catch (error) {
-    // Until m3-client-engine fills `shutdown`: stop, and rely on IndexedDB's close, which waits
-    // for the running transactions.
-    if (!isYankiNotImplementedError(error)) throw error;
-    client.stop();
   }
 }
 

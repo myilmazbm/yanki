@@ -1,7 +1,6 @@
 // The chat data layer's attachment to the app (P17 (g)): `main.tsx` imports this module before the
 // first render; everything below registers through `platform/lifecycle.ts`.
-import { createAuthClient, systemTimerHost, uuidv7 } from '@yanki/core';
-import type { KvStore } from '@yanki/core';
+import { systemTimerHost, uuidv7 } from '@yanki/core';
 import { createTranslator } from '@yanki/i18n';
 import { getLocale } from '@yanki/i18n/web';
 import { createElement } from 'react';
@@ -9,13 +8,15 @@ import type { ReactNode } from 'react';
 import {
   endSession,
   getSessionState,
+  markCleanupIncomplete,
   registerConnectionSource,
+  registerRenderErrorReporter,
   registerShellGate,
   registerSignInStep,
   registerSignOutStep,
   subscribeSession,
 } from '../platform/lifecycle.ts';
-import { appOrigin, browserFetch, browserNetwork, consoleLogger } from '../platform/webPlatform.ts';
+import { appOrigin, browserNetwork, consoleLogger } from '../platform/webPlatform.ts';
 import { TabLock } from './activeTab.ts';
 import type { ChannelLike, LockManagerLike } from './activeTab.ts';
 import { DataLayer } from './controller.ts';
@@ -42,23 +43,6 @@ const browserStore: SmallStore = {
     }
   },
 };
-
-function memoryKv(): KvStore {
-  const data = new Map<string, string>();
-  return {
-    get: (key) => Promise.resolve(data.get(key)),
-    set: (key, value) => {
-      data.set(key, value);
-      return Promise.resolve();
-    },
-    delete: (key) => {
-      data.delete(key);
-      return Promise.resolve();
-    },
-    keys: (prefix = '') =>
-      Promise.resolve([...data.keys()].filter((key) => key.startsWith(prefix))),
-  };
-}
 
 // The engine and the IndexedDB adapter: a chunk of its own, fetched from the start (in parallel
 // with the session check) and awaited by the sign-in step.
@@ -121,17 +105,9 @@ export const dataLayer = new DataLayer({
       appVersion: __YANKI_WEB_VERSION__,
       origin: appOrigin(),
     }),
-  // The app's own check ran in the router and its answer is not reachable from here (no services
-  // without a session): ask once more, only when local data exists.
-  checkSessionAtLoad: () =>
-    createAuthClient({
-      baseUrl: appOrigin(),
-      fetch: browserFetch,
-      store: memoryKv(),
-      delivery: 'cookie',
-    }).checkSession(),
   confirmFallback: () => window.confirm(createTranslator(dataMessages, getLocale())('pendingBody')),
   endSession,
+  markCleanupIncomplete,
   registerConnectionSource,
   network: browserNetwork,
   timers: systemTimerHost,
@@ -147,6 +123,10 @@ registerSignInStep(dataLayer.signInStep);
 registerSignOutStep(dataLayer.confirmStep);
 registerSignOutStep(dataLayer.teardownStep);
 registerShellGate(Gate);
+// Render errors are caught by the router's error components; it hands each one over here.
+registerRenderErrorReporter((error) => {
+  dataLayer.reportRenderError(error);
+});
 subscribeSession(() => {
   dataLayer.onSessionState(getSessionState());
 });

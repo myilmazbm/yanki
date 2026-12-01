@@ -1,4 +1,4 @@
-import type { CurrentSessionResponse } from '@yanki/core';
+import type { CurrentSessionResponse, SessionCheck } from '@yanki/core';
 import type { Locale } from '@yanki/i18n';
 import { useSyncExternalStore } from 'react';
 import type { AppServices } from './services.tsx';
@@ -15,11 +15,31 @@ import type { AppServices } from './services.tsx';
  */
 export type SessionState =
   | { readonly status: 'unknown' }
-  | { readonly status: 'signed-out'; readonly ended?: SessionEndReason }
+  | {
+      readonly status: 'signed-out';
+      /** The server ended the session the app was using ({@link endSession}). */
+      readonly ended?: SessionEndReason;
+      /**
+       * The server's answer when the app's session check found no session (at page load, or
+       * after a sign-in endpoint answered without creating one); absent after a sign-out or
+       * {@link endSession}. Its `reason` is `revoked` when the presented session was ended on
+       * purpose (P18 (b)): code that keeps data for the session reads it here instead of asking
+       * the server again.
+       */
+      readonly check?: NoSessionCheck;
+      /**
+       * Local data of the previous session could not be deleted and is still on this device
+       * ({@link endSession}, {@link markCleanupIncomplete}); the sign-in page says so.
+       */
+      readonly cleanupIncomplete?: boolean;
+    }
   | { readonly status: 'signed-in'; readonly session: CurrentSessionResponse };
 
 /** Why the server ended a session the app was using (see {@link endSession}). */
 export type SessionEndReason = 'revoked' | 'expired';
+
+/** The session check's answer when the server knows no session. */
+export type NoSessionCheck = Extract<SessionCheck, { status: 'none' }>;
 
 let state: SessionState = { status: 'unknown' };
 const listeners = new Set<() => void>();
@@ -32,8 +52,8 @@ function setState(next: SessionState): void {
 /**
  * Calls `listener` after every change of the session state (read it with
  * {@link getSessionState}); the listener is not called for the state at subscription time.
- * Outside React this is how code learns that the page found no session (`signed-out` without
- * `ended`, right after load), that the user signed out, or that the session ended.
+ * Outside React this is how code learns that the page found no session (`signed-out` with
+ * `check`, right after load), that the user signed out, or that the session ended.
  *
  * @returns a function that removes the listener.
  */
@@ -69,9 +89,13 @@ let pending: Promise<SessionState> | null = null;
 export function ensureSession(services: AppServices): Promise<SessionState> {
   if (state.status !== 'unknown') return Promise.resolve(state);
   pending ??= services.auth
-    .getSession()
-    .then((session) => {
-      setState(session === null ? { status: 'signed-out' } : { status: 'signed-in', session });
+    .checkSession()
+    .then((check) => {
+      setState(
+        check.status === 'active'
+          ? { status: 'signed-in', session: check.session }
+          : { status: 'signed-out', check },
+      );
       return state;
     })
     .finally(() => {
@@ -258,6 +282,15 @@ export async function signOut(
   return stepFailed ? { outcome, stepError } : { outcome };
 }
 
+/** What the code that ended a session tells the app about it. */
+export interface EndSessionOptions {
+  /**
+   * The local data that had to go could not be deleted (owed until the next sign-in); the
+   * sign-in page says that data of the previous session is still on this device.
+   */
+  readonly cleanupIncomplete?: boolean;
+}
+
 /**
  * The server ended the session the app was using: it was revoked (signed out elsewhere, disabled
  * by an administrator) or it expired. Called by the code that saw it (the data layer, on the
@@ -265,8 +298,26 @@ export async function signOut(
  * sign-out steps do not run. The running sign-in steps are aborted, and the shell leaves for the
  * sign-in page, which says that the session ended.
  */
-export function endSession(reason: SessionEndReason): void {
-  if (state.status === 'signed-out') return;
+export function endSession(reason: SessionEndReason, options: EndSessionOptions = {}): void {
+  if (state.status === 'signed-out') {
+    if (options.cleanupIncomplete === true) markCleanupIncomplete();
+    return;
+  }
   abortPrepared();
-  setState({ status: 'signed-out', ended: reason });
+  setState({
+    status: 'signed-out',
+    ended: reason,
+    ...(options.cleanupIncomplete === true ? { cleanupIncomplete: true } : {}),
+  });
+}
+
+/**
+ * Local data of a session that is over could not be deleted while the app is signed out (at a
+ * page load without a session, or after the app already left the shell): the sign-in page says
+ * so until the next sign-in, which pays the debt. Ignored while a session exists or is being
+ * asked for (the sign-in steps pay or fail visibly then).
+ */
+export function markCleanupIncomplete(): void {
+  if (state.status !== 'signed-out' || state.cleanupIncomplete === true) return;
+  setState({ ...state, cleanupIncomplete: true });
 }

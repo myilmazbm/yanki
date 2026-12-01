@@ -1,39 +1,13 @@
 import { ChatClientProvider, DirectoryProvider } from '@yanki/hooks';
 import { brand } from '@yanki/tokens';
-import { Component, useEffect } from 'react';
-import type { ErrorInfo, ReactNode } from 'react';
+import { useEffect } from 'react';
+import type { ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { AppPending } from '../shell/AppPending.tsx';
 import { OtherTabScreen } from '../shell/OtherTabScreen.tsx';
 import { Banner, Button, Dialog, DialogClose, useT } from '../ui/index.ts';
 import type { DataLayer } from './controller.ts';
 import { dataMessages } from './messages.ts';
-
-interface BoundaryProps {
-  readonly onError: (error: unknown) => void;
-  readonly children: ReactNode;
-}
-
-/**
- * Reports a render error of the shell or a screen (T11), then hands it on unchanged: the router's
- * error screen above shows it and offers the retry.
- */
-class ReportingBoundary extends Component<BoundaryProps, { failed: boolean; error: unknown }> {
-  override state = { failed: false, error: undefined as unknown };
-
-  static getDerivedStateFromError(error: unknown) {
-    return { failed: true, error };
-  }
-
-  override componentDidCatch(error: unknown, _info: ErrorInfo): void {
-    this.props.onError(error);
-  }
-
-  override render() {
-    if (this.state.failed) throw this.state.error;
-    return this.props.children;
-  }
-}
 
 function Notice({ children }: { readonly children: ReactNode }) {
   return (
@@ -66,15 +40,11 @@ export function DataGate({
   if (state.phase === 'active' && state.client !== null && state.directory !== null) {
     return (
       <>
-        <ReportingBoundary
-          onError={(error) => {
-            layer.reportRenderError(error);
-          }}
-        >
-          <ChatClientProvider client={state.client}>
-            <DirectoryProvider cache={state.directory}>{children}</DirectoryProvider>
-          </ChatClientProvider>
-        </ReportingBoundary>
+        {/* A render error below is caught and reported by the router's error components
+            (platform/errors.ts). */}
+        <ChatClientProvider client={state.client}>
+          <DirectoryProvider cache={state.directory}>{children}</DirectoryProvider>
+        </ChatClientProvider>
         <Dialog
           open={state.confirmingSignOut}
           onOpenChange={(open) => {
