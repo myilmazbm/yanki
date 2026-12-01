@@ -7,6 +7,8 @@ import { AsyncStatus, ScreenHeader, useAdminFormat, useAsync } from '../parts.ts
 
 /** `GET /admin/metrics` returns at most this many rows (no cursor, docs/admin-api.md). */
 const ROW_LIMIT = 10_000;
+/** Reads of one window before the screen stops and says the answer is cut (a week on ten nodes takes 11). */
+const MAX_READS = 20;
 const WINDOWS = {
   hour: 3_600_000,
   sixHours: 21_600_000,
@@ -19,8 +21,9 @@ type Statistic = 'p50' | 'p95' | 'p99' | 'max' | 'sum';
 /**
  * The minute series of `metrics_1m` (docs/operations.md 12.1) as simple charts: one series at a
  * time, one chart per node (no colour tells nodes apart), the unit read from the series' name
- * (`_ms`, `_bytes`; otherwise a count per minute). A distribution shows the percentile chosen; the
- * other kinds their minute's value (`sum`). Each chart's numbers are also in a table.
+ * (`_ms`, `_bytes`, otherwise a count; per minute unless the series is a level). A distribution
+ * shows the percentile chosen; the other kinds their minute's value (`sum`). Each chart's numbers
+ * are also in a table.
  */
 export function MetricsScreen() {
   const t = useT(adminMessages);
@@ -33,16 +36,21 @@ export function MetricsScreen() {
   const [name, setName] = useState('');
   const chosen = name !== '' ? name : (names.data?.at(0) ?? '');
   const rows = useAsync(
-    () => (chosen === '' ? Promise.resolve([]) : api.metrics(chosen, range, ROW_LIMIT)),
+    () =>
+      chosen === ''
+        ? Promise.resolve({ rows: [], cut: false })
+        : readWindow((from) => api.metrics(chosen, { from, to: range.to }, ROW_LIMIT), range.from),
     `rows:${chosen}:${windowName}:${String(end)}`,
   );
   const windowId = useId();
   const nameId = useId();
   const [statistic, setStatistic] = useState<Statistic>('p99');
-  const distribution = (rows.data ?? []).some((row) => row.p99 !== undefined && row.p99 !== null);
+  const distribution = (rows.data?.rows ?? []).some(
+    (row) => row.p99 !== undefined && row.p99 !== null,
+  );
   const shown: Statistic = distribution ? (statistic === 'sum' ? 'p99' : statistic) : 'sum';
   const byNode = new Map<string, AdminMetricRow[]>();
-  for (const row of rows.data ?? []) {
+  for (const row of rows.data?.rows ?? []) {
     const list = byNode.get(row.nodeId) ?? [];
     list.push(row);
     byNode.set(row.nodeId, list);
@@ -125,7 +133,7 @@ export function MetricsScreen() {
       {chosen === '' ? null : (
         <>
           <AsyncStatus loading={rows.loading} error={rows.error} onRetry={rows.reload} />
-          {rows.data?.length === ROW_LIMIT ? (
+          {rows.data?.cut === true ? (
             <p className="text-sm text-fg-muted">{t('metricsTruncated', { max: ROW_LIMIT })}</p>
           ) : null}
           {[...byNode.entries()].map(([nodeId, list]) => (
@@ -144,6 +152,35 @@ export function MetricsScreen() {
   );
 }
 
+/**
+ * The whole window although one answer holds at most `ROW_LIMIT` rows (docs/admin-api.md "Metriklerde sayfa yok"): rows come
+ * bucket first, so a full answer is read on from its last bucket, whose rows the next answer brings again in full.
+ */
+export async function readWindow(
+  read: (from: number) => Promise<AdminMetricRow[]>,
+  from: number,
+): Promise<{ rows: AdminMetricRow[]; cut: boolean }> {
+  const rows: AdminMetricRow[] = [];
+  let start = from;
+  for (let reads = 0; reads < MAX_READS; reads += 1) {
+    const page = await read(start);
+    const lastRow = page.at(-1);
+    if (page.length < ROW_LIMIT || lastRow === undefined) {
+      rows.push(...page);
+      return { rows, cut: false };
+    }
+    const last = Date.parse(lastRow.bucket);
+    // One bucket filling a whole answer cannot be read past.
+    if (!(last > start)) {
+      rows.push(...page);
+      return { rows, cut: true };
+    }
+    rows.push(...page.filter((row) => Date.parse(row.bucket) < last));
+    start = last;
+  }
+  return { rows, cut: true };
+}
+
 /** The value a row stands for in the chart. */
 function valueOf(row: AdminMetricRow, statistic: Statistic): number | undefined {
   const raw = row[statistic];
@@ -152,23 +189,39 @@ function valueOf(row: AdminMetricRow, statistic: Statistic): number | undefined 
   return Number.isFinite(value) ? value : undefined;
 }
 
-type Unit = 'ms' | 'bytes' | 'count';
+interface Unit {
+  readonly of: 'ms' | 'bytes' | 'count';
+  /** The value is the minute's total (or increase), not a level read at the minute's end. */
+  readonly perMinute: boolean;
+}
 
-function unitOf(name: string): Unit {
-  if (/_ms(\{|$)/.test(name)) return 'ms';
-  if (/_bytes(\{|$)/.test(name)) return 'bytes';
-  return 'count';
+/**
+ * The level and instant-value series of docs/operations.md 12.1 (a closed set): their minute value
+ * is what was read at the minute's end, not a count per minute.
+ */
+const LEVELS: ReadonlySet<string> = new Set([
+  'ws.connections',
+  'mesh.links',
+  'search.index_documents',
+  'process.working_set_bytes',
+  'threadpool.queue_length',
+]);
+
+export function unitOf(name: string, statistic: Statistic): Unit {
+  const base = name.split('{', 1).at(0) ?? name;
+  const of = base.endsWith('_ms') ? 'ms' : base.endsWith('_bytes') ? 'bytes' : 'count';
+  // A distribution's percentile or maximum is one measurement's value.
+  return { of, perMinute: statistic === 'sum' && !LEVELS.has(base) };
 }
 
 function useUnitText() {
   const t = useT(adminMessages);
   const f = useAdminFormat();
-  return (unit: Unit, value: number): string =>
-    unit === 'ms'
-      ? f.ms(value)
-      : unit === 'bytes'
-        ? f.bytes(value)
-        : t('valuePerMinute', { value: f.number(value) });
+  return (unit: Unit, value: number): string => {
+    const text =
+      unit.of === 'ms' ? f.ms(value) : unit.of === 'bytes' ? f.bytes(value) : f.number(value);
+    return unit.perMinute ? t('valuePerMinute', { value: text }) : text;
+  };
 }
 
 const WIDTH = 600;
@@ -192,7 +245,7 @@ function Chart({
   const t = useT(adminMessages);
   const f = useAdminFormat();
   const unitText = useUnitText();
-  const unit = unitOf(name);
+  const unit = unitOf(name, statistic);
   const points = rows
     .map((row) => ({ at: Date.parse(row.bucket), value: valueOf(row, statistic) }))
     .filter((point): point is { at: number; value: number } => point.value !== undefined)
