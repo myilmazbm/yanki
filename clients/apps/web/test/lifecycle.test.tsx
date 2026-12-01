@@ -1,6 +1,8 @@
 // The seam the chat data layer attaches through (P17 (g), platform/lifecycle.ts): it registers
 // from its own folder and the app follows, without the router, the shell or the sign-in screens
 // knowing about it. Pinned here because nothing else in this package exercises it.
+import { createRoute } from '@tanstack/react-router';
+import type { AnyRoute } from '@tanstack/react-router';
 import { act, cleanup, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createTranslator } from '@yanki/i18n';
@@ -24,6 +26,7 @@ import {
 } from '../src/platform/lifecycle.ts';
 import type { ConnectionState, SessionState, SignInContext } from '../src/platform/lifecycle.ts';
 import { resetSession } from '../src/platform/session.ts';
+import { appRoute } from '../src/router/roots.ts';
 import { shellMessages } from '../src/shell/messages.ts';
 import { OtherTabScreen } from '../src/shell/OtherTabScreen.tsx';
 import { fakeNode, renderApp, respond, SESSION } from './harness.tsx';
@@ -283,5 +286,43 @@ test('a render error caught by a route error component reaches the reporter once
   );
   renderApp(node.fetch, '/');
   expect((await screen.findByRole('alert')).textContent).toContain('Engellendi.');
+  expect(caught).toHaveLength(1);
+});
+
+test('a render error in a nested route with its own error component is reported once, by that route', async () => {
+  const caught: unknown[] = [];
+  function Broken(): ReactNode {
+    throw new Error('nested render failure');
+  }
+  function NestedError(): ReactNode {
+    return <p>nested route error</p>;
+  }
+  // A feature route under the app route, as features hang theirs (router/roots.ts).
+  const nested = createRoute({
+    getParentRoute: () => appRoute,
+    path: 'nested',
+    component: Broken,
+    errorComponent: NestedError,
+  });
+  const children: AnyRoute[] = [...(appRoute.children as readonly AnyRoute[])];
+  appRoute.addChildren([...children, nested]);
+  cleanups.push(
+    () => {
+      appRoute.addChildren(children);
+    },
+    registerRenderErrorReporter((error) => {
+      caught.push(error);
+    }),
+  );
+  const node = fakeNode({
+    'GET /api/v1/auth/session': [() => respond(200, SESSION)],
+    'GET /api/v1/auth/oidc/sources': [() => respond(200, [])],
+  });
+  renderApp(node.fetch, '/nested');
+
+  expect(await screen.findByText('nested route error')).toBeTruthy();
+  // The shell around it stays; the app route's boundary saw nothing.
+  expect(screen.getByRole('navigation', { name: shell('navLabel') })).toBeTruthy();
+  expect(screen.queryByText(shell('routeError'))).toBeNull();
   expect(caught).toHaveLength(1);
 });
