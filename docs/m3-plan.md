@@ -1022,6 +1022,13 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   mantıksal işlemci ve üstü ya da tek örnekte 2 ve üstü bölümü düşürür; 1 ile 2 arasındaki tek örnek bölümü düşürmez, kayda
   değeriyle yazılır; bu kuralla geçerli kalan bölüm tam sayılır. Başka her yabancı süreç için sıkı kural sürer. Ölçüm sürerken
   makinede başka paket çalıştırılmaz (pilot düzeneği bu yüzden durduruldu ve ölçümden sonra sürdürülür).
+  (ff) *Web bütçelerinin kaydı* (§1.3 madde 7; yerel hız, beş koşunun ortancası; betiğin kendi sunucusuyla): ilk yükleme
+  235,12 KB gz (sınır 250); listenin ilk satırı HTML'in gelişinden 402 ms (sınır 500); yazmaya hazır 1,43 sn (sınır 1,5);
+  bellekten kanal geçişi 8,8 ms (sınır 50); 100k'lık kanalda kaydırma 60 Hz karelerin %99,4'ünü veriyor, sıçrama 0 px. 4×
+  kısıtlamadaki değerler yalnız kayıttır. *"Diskten geçiş ≤ 120 ms" satırının ölçüsü* (betikte adı yoktu): §6'nın verisiyle
+  (500 konuşma, 200'er mesaj) soğuk açılıştan sonra, mesajları henüz bellekte olmayan bir konuşmanın ilk açılışı, tıklamadan
+  görünen son satırın boyanmasına; betiğe bu ölçü eklenir ve satırı o sayı kapatır ya da kapatmaz. 100k'lık konuşmanın yerel
+  depodan ilk açılışı (141 ms) ek bir kayıttır, satırın ölçüsü değildir (§6, 100k'lık kanalı yalnız kare ölçümü için adlandırır).
   Paketler: `m3-search-followups` (iki mühendis sırayla: indeks ve düğüm, sonra sorgu), `m3-search-stem`, `m3-web-fixes5`.
   `m3-measure`'ın arama adımı ilk ikisinin birleşmesini bekler.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
