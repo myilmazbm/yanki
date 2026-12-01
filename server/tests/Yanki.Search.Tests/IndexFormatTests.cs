@@ -145,13 +145,13 @@ public sealed class IndexFormatTests
         using (var directory = FSDirectory.Open(index.Path))
         using (var writer = new IndexWriter(directory, new IndexWriterConfig(TextAnalysis.Version, TextAnalysis.Indexing)))
         {
-            var data = new Dictionary<string, string>(writer.CommitData, StringComparer.Ordinal) { ["yanki.index.format"] = "1" };
+            var data = new Dictionary<string, string>(writer.CommitData, StringComparer.Ordinal) { ["yanki.index.format"] = "2" };
             writer.SetCommitData(data);
             writer.Commit();
         }
 
         InvalidDataException refused = await Assert.ThrowsAsync<InvalidDataException>(async () => await index.Engine.OpenAsync(index.Path, CancellationToken.None));
-        Assert.Contains("format 1", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("format 2", refused.Message, StringComparison.Ordinal);
     }
 
     /// <summary>A clock whose timers fire as soon as they are made.</summary>

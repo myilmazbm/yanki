@@ -32,10 +32,12 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
 {
     /// <summary>
     /// The index format this code writes and reads (fields and analyzer chain); stored with every commit. 2 (P20 (eg)):
-    /// placeholders for deleted messages, text fields without norms, and the stem rule of m3-search-stem. An index of
-    /// another format is refused (<see cref="InvalidDataException"/>) and the node rebuilds it.
+    /// placeholders for deleted messages, text fields without norms, and the stem rule of m3-search-stem. 3 (P20 (er)):
+    /// technical loan words among the protected roots, and a seq placeholder where a repair found no row (P20 (es)).
+    /// Every change of the stem rule or its lists changes indexed terms and raises it (a test holds the stemmer's output
+    /// to the format). An index of another format is refused (<see cref="InvalidDataException"/>) and the node rebuilds it.
     /// </summary>
-    internal const string Format = "2";
+    internal const string Format = "3";
 
     private const string FormatKey = "yanki.index.format";
     private const string MessageKey = "yanki.feed.message";

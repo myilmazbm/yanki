@@ -693,11 +693,12 @@ sonra sorgu almaz. Yalnız `search` rolündeki düğümde hazır olmamak `/ready
 
 **İlk açılış ve yeniden kurma.** Hizmet veren kuşak yoksa ya da bu sürümün okuyamadığı bir kuşaksa (başka bir indeks biçimi,
 bozuk dosyalar; olay 3616) düğüm açılışta yenisini kendisi kurar (bu sürede hazır değildir); okunamayan kuşak yer değiştirmeden
-sonra silinir. *Biçim değişikliği:* indeks biçimi 2'dir (yer tutucular, normsuz metin alanları, yeni kök kuralı; P20 (eg)).
-Biçim 1 indeks taşıyan bir düğüm bu sürüme yükseltildiğinde ilk açılışta indeksini okuyamaz ve baştan kurar; bu süre boyunca
-hazır değildir (yaklaşık saniyede 40 bin mesaj: 500M mesajda 3–4 saat). Birden çok arama düğümü varsa onları birer birer
-yükseltin ve sonrakine öncekinin hazır olmasını bekleyerek geçin; tek arama düğümünde arama yeniden kurma bitene kadar
-`503` döner. Yeniden kurmanın SQL'e yükü `RebuildRowsPerSecond` ile sınırlanabilir (varsayılan sınırsız; sınır süreyi
+sonra silinir. *Biçim değişikliği:* indeks biçimi 3'tür (yer tutucular, normsuz metin alanları, yeni kök kuralı ve korunan kök
+listesine eklenen teknik sözcükler; P20 (eg), (er)). Kök kuralındaki ya da listesindeki her değişiklik biçimi artırır (bir test
+bunu denetler). Daha eski biçimli indeks taşıyan bir düğüm bu sürüme yükseltildiğinde ilk açılışta indeksini okuyamaz ve baştan
+kurar; bu süre boyunca hazır değildir (yaklaşık saniyede 40 bin mesaj: 500M mesajda 3–4 saat). Birden çok arama düğümü varsa
+onları birer birer yükseltin ve sonrakine öncekinin hazır olmasını bekleyerek geçin; tek arama düğümünde arama yeniden kurma
+bitene kadar `503` döner. Yeniden kurmanın SQL'e yükü `RebuildRowsPerSecond` ile sınırlanabilir (varsayılan sınırsız; sınır süreyi
 uzatır, `ChangeRetentionHours` onu yine karşılamalıdır).
 Operatörün kurdurması:
 
