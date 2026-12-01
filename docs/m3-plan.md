@@ -863,6 +863,27 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   *`m3-nodes-single`* (birleşti): (dn) Her düğüm, her rolde, kendi düğüm kaydını yazar (mesh açık bir `api` düğümünde mesh'in
   döngüsü, ötekilerde `NodeRecordService`); mesh dinleyicisi olmayan düğümün `grpc_port`'u 0'dır ve mesh, arama dizini ve
   `yanki doctor`'ın `mesh-peers` satırı böyle bir satırı atlar. Tek düğümlü kurulum (pilotun yapısı) admin panelinde listelenir.
+  *`m3-pilot` adım A* (dalga 2; birleşti): pilot kılavuzu `docs/pilot.md`'dir (boş bir Windows Server'dan yirmi kişinin
+  yazışmasına ve haftanın günlük işine); kurulum betiği ve MSI hizmetin hata bayrağını kurar (sıfırdan farklı çıkış kodu da
+  yeniden başlatır) ve indeks klasörünü korumalı izinlerle açar; üçüncü taraf bildirimleri kilit dosyalarından üretilir
+  (`scripts/gen-third-party-notices.mjs`; 53 NuGet, 143 npm paketi), ürünle birlikte kurulur ve CI'da denetlenir. Bu makineye
+  hiçbir şey kurulmadı; gerçek hizmet kurulumunda görülmesi gerekenler MSI provasına yazıldı ve prova koşunca kanıtlanır.
+  Kararlar: (do) *Web istemcisi kayıp denetimini hiç başlatmıyordu* (çekirdekte, sunucuda ve panelde vardı, çağıran yoktu;
+  pilotun kanıtı üretilemezdi): veri katmanı denetimi zamanlar, raporun sonuç sütunu başarısız işlemi temiz saymaz ve yol bir
+  uçtan uca akışla kanıtlanır (`m3-web-lossaudit`). (dp) Hata sonrası yeniden başlamayı kanıtlamak için varsayılanı kapalı bir
+  tatbikat seçeneği eklenir (düğümü gerçek hata yolundan, 4 koduyla düşürür); MSI provası onu kullanır; `yanki config validate`
+  M3 seçeneklerini de yazdırır ve çözülemeyen değerde yığın izi basmaz (`m3-fault-drill`). (dq) Lisansı karar bekleyen üç
+  bağımlılık sahibe gider (Microsoft'un kendi koşullarıyla dağıtılan iki yerel bileşen, bir "Unlicense" paketi): sürüm etiketi
+  ve kurum dışına MSI dağıtımı o karardan önce yapılmaz; kurum içi pilot için engel değildir. (dr) Hiçbir kaynağın içe
+  aktarmadığı editör paketleri web manifestinden kaldırılır (bildirimi yaklaşık kırk paket şişiriyordu). (ds) Adım B (kurulum,
+  hafta ve kaydı) sahibin yanıtlarını bekler: yer, katılımcılar, tarayıcılar; betikli seçenek (K2 (b)) seçilirse tahmin iki üç
+  gün yazım ve bir gün denemedir.
+  *`m3-web-fixes3`* (birleşti): (di) ve (df) yapıldı: "Şimdi eşitle" yalnız etkin bir dizin kaynağında sunulur; ad önbelleği
+  bağlantı dönünce beklemeyi keser (yanıt verip reddeden sunucuda bekleme sürer).
+  *Liderin bugünkü `main`'de gördükleri (2026-12-01), arama takip işine:* (dt) "vardiya" araması yalnız "var" geçen mesajı da
+  getiriyor (kök bulucunun aşırı kırpması): kök alanının kuralı arama ön çalışmasının ikinci adımındaki "kök yok" ölçümleriyle
+  birlikte karara bağlanır. (du) Arama kesiti biçim işaretlerini ham gösterir (`**`, `-`, `>`): kesit düz metne çevrilerek
+  çizilir.
 
 ## 4. İş paketleri
 
