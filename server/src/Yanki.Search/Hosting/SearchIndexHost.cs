@@ -213,7 +213,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
                     lastPointerCheck = _time.GetTimestamp();
                     if (root.ReadCurrent() is { } current && current != serving.Generation)
                     {
-                        // Opened and warmed beside the serving index, whose feed keeps running; switched once ready.
+                        // Opened, warmed and caught up beside the serving index, whose feed keeps running; switched once ready.
                         switching = PrepareAsync(engine, root, current, cancellationToken);
                     }
                 }
@@ -418,7 +418,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
             var feed = new SearchFeed(handle, _reader, _sql, Settings, position, _time, _metrics, _logger, state?.Gaps, state?.SafeAt);
             var serving = new Serving(generation, handle, hold, feed);
             WriteFeedState(root, serving);
-            Volatile.Write(ref _serving, serving);
+            Install(serving);
             SearchNodeLog.Opened(_logger, generation, handle.DocumentCount, position.ChangeId);
             opened = true;
             return true;
@@ -454,8 +454,17 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
 
     /// <summary>
     /// Opens and warms up <paramref name="generation"/> (made current by another process) while the serving index keeps
-    /// serving; null when it cannot be taken yet (the rebuild still lets go of it) or has no commit.
+    /// serving, then runs its own feed until it has caught up once and what it applied is searchable; null when it cannot
+    /// be taken yet (the rebuild still lets go of it) or has no commit.
     /// </summary>
+    /// <remarks>
+    /// The new feed starts from the rebuild's commit, which the warm-up has made minutes old (time summaries, then up to
+    /// <c>WarmUpLimitSeconds</c> of reading). Switching before it caught up would serve, for as long as the catch-up takes,
+    /// an index without the recent messages and with the old text of messages edited or deleted meanwhile, while the node
+    /// still reports ready on the old feed's caught-up time. Catching up here, beside the serving feed, keeps the switch
+    /// as short as before the warm-up and the node ready throughout. The feed is touched only by this task until it
+    /// completes; the loop then owns it.
+    /// </remarks>
     private async Task<Prepared?> PrepareAsync(ISearchIndexEngine engine, SearchIndexRoot root, string generation, CancellationToken cancellationToken)
     {
         IDisposable hold;
@@ -472,7 +481,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         try
         {
             handle = await engine.OpenAsync(root.GenerationPath(generation), cancellationToken);
-            if (handle.CommittedPosition is null)
+            if (handle.CommittedPosition is not { } position)
             {
                 await handle.DisposeAsync();
                 hold.Dispose();
@@ -480,7 +489,10 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
             }
 
             await WarmUpAsync(handle, generation, cancellationToken);
-            return new Prepared(generation, handle, hold);
+            FeedState? state = root.ReadFeedState(generation);
+            var feed = new SearchFeed(handle, _reader, _sql, Settings, position, _time, _metrics, _logger, state?.Gaps, state?.SafeAt);
+            long caughtUp = await CatchUpAsync(feed, cancellationToken);
+            return new Prepared(generation, handle, hold, feed, caughtUp);
         }
         catch
         {
@@ -491,6 +503,47 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
 
             hold.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Polls a feed that does not serve yet until a round finds it caught up, then waits for the refresh that makes what
+    /// it applied searchable. Returns the timestamp of that caught-up round.
+    /// </summary>
+    private async Task<long> CatchUpAsync(SearchFeed feed, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            FeedPollResult poll;
+            try
+            {
+                poll = await feed.PollAsync(cancellationToken);
+            }
+            catch (DataUnavailableException ex)
+            {
+                SearchNodeLog.FeedUnavailable(_logger, ex);
+                await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(_options.FeedPollIntervalMs, 1_000)), _time, cancellationToken);
+                continue;
+            }
+
+            if (!poll.CaughtUp)
+            {
+                feed.RefreshIfDue();
+                continue;
+            }
+
+            long caughtUp = _time.GetTimestamp();
+            while (feed.RefreshDueIn is { } due)
+            {
+                if (due > TimeSpan.Zero)
+                {
+                    await Task.Delay(due, _time, cancellationToken);
+                }
+
+                feed.RefreshIfDue();
+            }
+
+            return caughtUp;
         }
     }
 
@@ -513,18 +566,29 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         }
 
         string generation = prepared.Generation;
-        SearchFeedPosition position = prepared.Handle.CommittedPosition!;
-        FeedState? state = root.ReadFeedState(generation);
-        var feed = new SearchFeed(prepared.Handle, _reader, _sql, Settings, position, _time, _metrics, _logger, state?.Gaps, state?.SafeAt);
-        var serving = new Serving(generation, prepared.Handle, prepared.Hold, feed);
+        var serving = new Serving(generation, prepared.Handle, prepared.Hold, prepared.Feed);
         WriteFeedState(root, serving);
-        Volatile.Write(ref _serving, serving);
+        Install(serving, prepared.CaughtUp);
         SearchNodeLog.Switched(_logger, old.Generation, generation);
 
         // Disposing waits for the queries still running on the old handle.
         await old.Handle.DisposeAsync();
         old.Hold.Dispose();
         DeleteOld(root, old.Generation);
+    }
+
+    /// <summary>
+    /// Makes <paramref name="serving"/> the serving index with its own feed's caught-up time (0: not yet, so not ready
+    /// until its first caught-up round). A feed starts from its index's commit, which can be minutes old (an index
+    /// reopened after a failure, a rebuilt generation): the caught-up time a previous feed left must not make that index
+    /// ready, or it would serve without recent messages and with the old text of messages edited or deleted since (the
+    /// 30 s rule of <see cref="IsReady"/>). Set before the index is published, so no reader sees the new index with the
+    /// old time.
+    /// </summary>
+    private void Install(Serving serving, long caughtUp = 0)
+    {
+        Interlocked.Exchange(ref _lastCaughtUp, caughtUp);
+        Volatile.Write(ref _serving, serving);
     }
 
     /// <summary>Drops a preparation the loop no longer waits for (a stop or a failure): its handle and hold are released.</summary>
@@ -768,7 +832,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
 
     private sealed record Serving(string Generation, ISearchIndexHandle Handle, IDisposable Hold, SearchFeed Feed);
 
-    private sealed record Prepared(string Generation, ISearchIndexHandle Handle, IDisposable Hold);
+    private sealed record Prepared(string Generation, ISearchIndexHandle Handle, IDisposable Hold, SearchFeed Feed, long CaughtUp);
 }
 
 /// <summary>What a search node is doing (closed set; <see cref="SearchIndexHost.State"/>).</summary>

@@ -681,7 +681,9 @@ bir kez okunur ve terim sözlükleri açılır (konuşma sözlüğü sonuna kada
 120 sn) boyunca: ilk sorgular diski ödemesin diye (`docs/m3-measurements.md` §2.8: soğuk ilk sorgu saniyeler, ılık olan
 milisaniyeler). Süre dolarsa düğüm yine hazır olur ve ne kadarını okuduğunu loglar (olay 3622; bitince 3621). Isıtma
 açılışta, düğümün kendi yeniden kurmasından sonra ve başka süreçte yeniden kurulmuş kuşağa geçmeden önce yapılır; son
-durumda eski kuşak ısıtma bitene kadar hizmet vermeyi ve beslenmeyi sürdürür. SQL'e ulaşamayan düğüm silinmiş metni sunmamak için 30 sn
+durumda yeni kuşak ısıtmadan sonra kendi beslemesiyle bir kez yetiştirilir (yeniden kurmanın commit'i ısıtma kadar eskidir) ve
+geçiş ancak o zaman olur; eski kuşak o ana kadar hizmet vermeyi ve beslenmeyi sürdürür, düğüm bu sürede hazır kalır. Hata
+sonrası yeniden açılan indeks de kendi beslemesi bir kez yetişene kadar hazır sayılmaz. SQL'e ulaşamayan düğüm silinmiş metni sunmamak için 30 sn
 sonra sorgu almaz. Yalnız `search` rolündeki düğümde hazır olmamak `/readyz`'i 503 yapar; `api` rolünü de taşıyan düğümde
 `Degraded` (200) olur, düğüm sohbete hizmet etmeyi sürdürür. Durduran düğüm satırını `ready = false` yapar.
 
@@ -701,8 +703,9 @@ Operatörün kurdurması:
 ```
 
 `rebuild` aynı makinede, servis çalışırken koşar: eski indeks hizmet vermeyi ve beslenmeyi sürdürür; yeni kuşak SQL'den
-zaman sırasıyla kurulur (mesaj kimliği sırası; P18 (e)), yetiştirilir, sonra `current` yer değiştirir. Çalışan servis bir
-saniye içinde yeni kuşağa geçer, eski kuşağı kapatıp siler; durmuş servis bir sonraki açılışta yenisini açar. Ctrl+C,
+zaman sırasıyla kurulur (mesaj kimliği sırası; P18 (e)), yetiştirilir, sonra `current` yer değiştirir. Çalışan servis yeni kuşağı en
+geç bir saniye içinde görür, onu ısıtıp yetiştirdikten sonra ona geçer (500M belgede dakikalar sürebilir), eski kuşağı
+kapatıp siler; durmuş servis bir sonraki açılışta yenisini açar. Ctrl+C,
 SQL hatası ya da çökme eski kuşağı değiştirmez; yarım kuşak ve yer değiştirmeden sonra silinememiş eski kuşak, servisin
 indeksi açışında ya da yeni kuşağa geçişinde (ya da bir sonraki yeniden kurmanın başında) silinir. Yarım kalan yeniden
 kurma sürdürülmez, yeniden başlatılır. Aynı dizinde ikinci bir `rebuild` (ya da servisin kendi yeniden kurması sürerken)
