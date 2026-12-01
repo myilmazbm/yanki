@@ -82,7 +82,8 @@ export function describe(
   content: NotifyContent,
 ): { title: string; body: string } {
   if (content === 'hidden') return { title: brand.name, body: t('notifyHiddenBody') };
-  const sender = nameOf(lookup(message.senderId), t);
+  const senderLookup = lookup(message.senderId);
+  const sender = nameOf(senderLookup, t);
   // The kind is not known yet (no `/sync` row came in the notifier's wait): no conversation name
   // is guessed; the product and the sender's name are right for a direct one and a group alike.
   const known = view.type !== undefined;
@@ -92,9 +93,11 @@ export function describe(
       body: t('notifySender', { name: sender, text: t('notifyNewMessage') }),
     };
   }
+  // A direct conversation is titled by the sender's name; while it is not known (the directory
+  // did not answer in the notifier's wait) the product's name, never the placeholder word.
   const conversation =
     view.type === 'dm'
-      ? sender
+      ? (senderLookup?.displayName ?? brand.name)
       : view.title !== undefined && view.title !== ''
         ? view.title
         : t(view.general === true ? 'notifyGeneral' : 'notifyGroup');
@@ -135,6 +138,22 @@ function useMessageNotifications(): void {
       selfId: () => client.store.getState().userId,
       allowed: () => notificationsAllowed(client.store.getState().userId),
       viewing: (id) => live.current.readable && live.current.open === id,
+      nameReady: (userId, timeoutMs) =>
+        new Promise<void>((resolve) => {
+          if (directory.get(userId) !== undefined || timeoutMs <= 0) {
+            resolve();
+            return;
+          }
+          let off = (): void => undefined;
+          const timer = setTimeout(finish, timeoutMs);
+          function finish(): void {
+            off();
+            clearTimeout(timer);
+            resolve();
+          }
+          off = directory.subscribe(userId, finish);
+          directory.request([userId]);
+        }),
       show: (view, message) => {
         const { content } = getNotifyPrefs(client.store.getState().userId);
         const { title, body } = describe(
