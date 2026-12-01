@@ -1,6 +1,7 @@
 // The engine's life against every way a session ends, and what is on disk afterwards (T13,
 // K11 (d), P18 (b)); the single active tab under a takeover, a crash and a race.
 import { waitFor } from '@testing-library/react';
+import { DRAFTS_KEY } from '@yanki/hooks';
 import { describe, expect, test } from 'vitest';
 import { databaseName } from '../../src/data/localData.ts';
 import { SignInStepError } from '../../src/platform/session.ts';
@@ -195,6 +196,17 @@ describe('local data and the session', () => {
     expect([...w.dbs.existing]).toEqual([aliceDb]);
     expect(t.layer.state.getState().phase).toBe('idle');
   });
+});
+
+test('a draft typed just before the page is hidden or left is written then, not after the pause', async () => {
+  const w = world();
+  const t = tab(w, 'A');
+  await signIn(t, ALICE);
+  t.layer.state.getState().drafts?.set('c1', 'half a sentence');
+  t.hidePage();
+  // Well inside the 400 ms pause the store would otherwise wait for.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(await t.storages[0]?.kv.get(DRAFTS_KEY)).toContain('half a sentence');
 });
 
 describe('one active tab', () => {

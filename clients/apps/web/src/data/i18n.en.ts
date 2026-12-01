@@ -22,4 +22,7 @@ export default {
   untitledGroup: 'Untitled group',
   generalChannel: 'General',
   userUnknown: 'Unknown user',
+  outdated:
+    '{product} moved to a new version in another tab of this browser; this tab is out of date and cannot send messages. Copy anything you wrote, then reload the page.',
+  reload: 'Reload the page',
 } satisfies TranslationOf<typeof tr>;

@@ -164,6 +164,45 @@ describe('IdbStorage upgrade and other tabs', () => {
     await storage.close();
   });
 
+  it('a tab whose store a newer schema takes over is told so; a delete request is not that', async () => {
+    const indexedDB = new IDBFactory();
+    let told = 0;
+    const oldTab = new IdbStorage({
+      name: NAME,
+      indexedDB,
+      IDBKeyRange,
+      onVersionChange: () => {
+        told += 1;
+      },
+    });
+    await oldTab.open();
+    // The newer version's open (one schema exists, so a raw open at the next native version).
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open(NAME, 30);
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+      request.onerror = () => {
+        reject(request.error ?? new Error('open failed'));
+      };
+    });
+    await expect.poll(() => told).toBe(1);
+    await expect(oldTab.kv.set('after', 'x')).rejects.toThrow();
+
+    const other = new IdbStorage({
+      name: 'yanki-test-delete',
+      indexedDB,
+      IDBKeyRange,
+      onVersionChange: () => {
+        told += 1;
+      },
+    });
+    await other.open();
+    await new IdbStorage({ name: 'yanki-test-delete', indexedDB, IDBKeyRange }).destroy();
+    expect(told).toBe(1);
+  });
+
   it('destroy deletes the database itself, also with another tab open on it', async () => {
     const indexedDB = new IDBFactory();
     const storage = storageOn(indexedDB);

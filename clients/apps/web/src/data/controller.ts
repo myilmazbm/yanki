@@ -77,6 +77,12 @@ export interface DataState {
   readonly takeoverFailed: boolean;
   /** The sign-out waits for the user's answer to the pending-operations warning. */
   readonly confirmingSignOut: boolean;
+  /**
+   * A newer version took the local store over while this tab was `active` (its upgrade closed the
+   * store under it): the engine is stopped, the shell stays as it was (what was typed can still be
+   * read and copied) and the gate says the tab is out of date and offers the reload.
+   */
+  readonly outdated: boolean;
 }
 
 export interface DataLayerDeps {
@@ -84,8 +90,11 @@ export interface DataLayerDeps {
   ready?: () => Promise<void>;
   lock: TabLock;
   local: LocalData;
-  /** A store over the named database; opened by the client's `start()`. */
-  createStorage: (name: string, onBlocked: () => void) => Storage;
+  /**
+   * A store over the named database; opened by the client's `start()`. `onVersionChange`: a newer
+   * schema's upgrade closed it (another version of the app took it over).
+   */
+  createStorage: (name: string, onBlocked: () => void, onVersionChange: () => void) => Storage;
   createClient: (context: {
     session: CurrentSessionResponse;
     services: AppServices;
@@ -102,6 +111,11 @@ export interface DataLayerDeps {
   network: NetworkMonitor;
   timers: TimerHost;
   logger: Logger;
+  /**
+   * `listener` runs when the page is hidden or left (`visibilitychange` to hidden, `pagehide`):
+   * the drafts written in the last moments go to the store then. Returns the unsubscribe.
+   */
+  onPageHide?: (listener: () => void) => () => void;
   /** How long a blocked open may wait before the sign-in step says why. Default 2 s. */
   blockedGraceMs?: number;
   /** How long "use here" waits before telling the user to close the other tab. Default 5 s. */
@@ -134,6 +148,7 @@ const INITIAL: DataState = {
   takeoverWaiting: false,
   takeoverFailed: false,
   confirmingSignOut: false,
+  outdated: false,
 };
 
 export class DataLayer {
@@ -385,9 +400,16 @@ export class DataLayer {
       }
       signal.throwIfAborted();
       this.deps.local.remember(name);
-      storage = this.deps.createStorage(name, () => {
-        this.onStorageBlocked();
-      });
+      const opened = this.deps.createStorage(
+        name,
+        () => {
+          this.onStorageBlocked();
+        },
+        () => {
+          this.onStorageTakenOver(opened);
+        },
+      );
+      storage = opened;
       client = this.deps.createClient({ session, services, storage });
       try {
         await client.start();
@@ -405,6 +427,11 @@ export class DataLayer {
       signal.throwIfAborted();
       const directory = this.createDirectory(client, storage, names);
       this.wire(client);
+      // A draft waits a moment before it is written; a reload or a closed tab must not drop it.
+      const offPageHide = this.deps.onPageHide?.(() => {
+        void drafts.flush();
+      });
+      if (offPageHide !== undefined) this.wiring.push(offPageHide);
       this.set({
         phase: 'active',
         client,
@@ -476,9 +503,38 @@ export class DataLayer {
     this.blockedTimer = null;
   }
 
+  /**
+   * A newer version's upgrade closed the store of the running engine. Every later write would
+   * fail, and a retry or a new `open` cannot succeed (the schema on disk is newer than this code):
+   * the engine stops for good, nothing is queued any more, and the gate offers the reload. The
+   * shell stays drawn over the stopped client. The tab lock is kept, so the other path of an
+   * upgrade (a new tab waits for the lock and takes over) stays as it is; a release request is
+   * answered by releasing the lock only.
+   */
+  private onStorageTakenOver(storage: Storage): void {
+    const state = this.state.getState();
+    if (this.storage !== storage || state.phase !== 'active' || state.outdated) return;
+    this.deps.logger.warn('local store taken over by a newer version; this tab is out of date');
+    this.set({ outdated: true });
+    for (const off of this.wiring.splice(0)) off();
+    const { client, drafts } = state;
+    void (async () => {
+      try {
+        await drafts?.close();
+        await client?.shutdown();
+        await storage.close();
+      } catch (error) {
+        this.deps.logger.warn('engine stop after the store was taken over failed', {
+          error: describe(error),
+        });
+      }
+    })();
+  }
+
   private wire(client: ChatClient): void {
     const { network } = this.deps;
-    this.wiring = [
+    // Added to what is there: the directory's wiring (`createDirectory`) was pushed before.
+    this.wiring.push(
       this.deps.registerConnectionSource({
         getState: () => {
           if (!network.online) return 'offline';
@@ -501,7 +557,7 @@ export class DataLayer {
       client.on('sessionEnded', (reason) => {
         void this.leave(reason, true);
       }),
-    ];
+    );
   }
 
   private createDirectory(
@@ -567,7 +623,12 @@ export class DataLayer {
   }
 
   private onReleaseRequest(): void {
-    const { phase } = this.state.getState();
+    const { phase, outdated } = this.state.getState();
+    if (outdated) {
+      // Nothing runs here any more; the shell stays until the user reloads.
+      this.deps.lock.release();
+      return;
+    }
     if (phase === 'starting') {
       this.releaseAfterStart = true;
       return;

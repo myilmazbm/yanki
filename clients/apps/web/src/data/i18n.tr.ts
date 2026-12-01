@@ -21,4 +21,7 @@ export default defineCatalog({
   untitledGroup: 'Adsız grup',
   generalChannel: 'Genel',
   userUnknown: 'Bilinmeyen kullanıcı',
+  outdated:
+    '{product} bu tarayıcıda başka bir sekmede yeni bir sürüme geçti; bu sekme eski kaldı ve buradan mesaj gönderilemez. Yazdığınız bir şey varsa kopyalayın, sonra sayfayı yeniden yükleyin.',
+  reload: 'Sayfayı yeniden yükle',
 });

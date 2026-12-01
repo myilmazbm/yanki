@@ -74,6 +74,14 @@ export interface IdbStorageOptions {
    * the app shows that hint only while the call is still pending, not on the event alone.
    */
   onBlocked?: (operation: IdbBlockedOperation) => void;
+  /**
+   * Called once when another connection's upgrade request (a newer schema, normally a newer
+   * version of the app in another tab) made this connection close itself (see {@link IdbStorage}).
+   * From then on every call of this adapter rejects and a new `open` refuses the newer database:
+   * the code running here is out of date and only a reload helps. Not called for a delete request
+   * (`destroy` by another connection) nor for this adapter's own `close`.
+   */
+  onVersionChange?: () => void;
 }
 
 /** What waits on another connection when {@link IdbStorageOptions.onBlocked} is called. */
@@ -247,7 +255,8 @@ async function upgradeV1ToV2(tx: Transaction): Promise<void> {
  * `destroy` uses the same path (a delete request), so open tabs do not block it either. A
  * connection that does not close (a frozen tab, or code with its own `versionchange` handler)
  * keeps `open()` and `destroy()` waiting until it does; `onBlocked` tells the app so it can ask
- * the user to close the other tabs.
+ * the user to close the other tabs. `onVersionChange` tells the old tab's app that its store was
+ * closed by an upgrade, so it can stop and offer a reload instead of failing call by call.
  */
 export class IdbStorage implements Storage {
   private readonly db: Dexie;
@@ -283,6 +292,14 @@ export class IdbStorage implements Storage {
     if (onBlocked !== undefined) {
       this.db.on('blocked', () => {
         onBlocked(this.pending);
+      });
+    }
+    const onVersionChange = options.onVersionChange;
+    if (onVersionChange !== undefined) {
+      // Runs after Dexie's own handler, which closes the connection; `newVersion` is null for a
+      // delete request.
+      this.db.on('versionchange', (event: IDBVersionChangeEvent) => {
+        if (event.newVersion !== null && event.newVersion > 0) onVersionChange();
       });
     }
     this.kvTable = this.db.table('kv');
