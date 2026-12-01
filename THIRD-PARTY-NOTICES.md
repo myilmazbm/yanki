@@ -203,59 +203,13 @@ declarations (`@types/*`) are compile-time only and not listed. The packages:
 | `@tanstack/react-store` | 0.11.4 | MIT |
 | `@tanstack/router-core` | 1.171.39 | MIT |
 | `@tanstack/store` | 0.11.3 | MIT |
-| `@tiptap/core` | 3.35.1 | MIT |
-| `@tiptap/extension-blockquote` | 3.35.1 | MIT |
-| `@tiptap/extension-bold` | 3.35.1 | MIT |
-| `@tiptap/extension-bubble-menu` | 3.35.1 | MIT |
-| `@tiptap/extension-bullet-list` | 3.35.1 | MIT |
-| `@tiptap/extension-code-block` | 3.35.1 | MIT |
-| `@tiptap/extension-code` | 3.35.1 | MIT |
-| `@tiptap/extension-document` | 3.35.1 | MIT |
-| `@tiptap/extension-dropcursor` | 3.35.1 | MIT |
-| `@tiptap/extension-floating-menu` | 3.35.1 | MIT |
-| `@tiptap/extension-gapcursor` | 3.35.1 | MIT |
-| `@tiptap/extension-hard-break` | 3.35.1 | MIT |
-| `@tiptap/extension-heading` | 3.35.1 | MIT |
-| `@tiptap/extension-horizontal-rule` | 3.35.1 | MIT |
-| `@tiptap/extension-italic` | 3.35.1 | MIT |
-| `@tiptap/extension-link` | 3.35.1 | MIT |
-| `@tiptap/extension-list-item` | 3.35.1 | MIT |
-| `@tiptap/extension-list-keymap` | 3.35.1 | MIT |
-| `@tiptap/extension-list` | 3.35.1 | MIT |
-| `@tiptap/extension-mention` | 3.35.1 | MIT |
-| `@tiptap/extension-ordered-list` | 3.35.1 | MIT |
-| `@tiptap/extension-paragraph` | 3.35.1 | MIT |
-| `@tiptap/extension-strike` | 3.35.1 | MIT |
-| `@tiptap/extension-text` | 3.35.1 | MIT |
-| `@tiptap/extension-underline` | 3.35.1 | MIT |
-| `@tiptap/extensions` | 3.35.1 | MIT |
-| `@tiptap/pm` | 3.35.1 | MIT |
-| `@tiptap/react` | 3.35.1 | MIT |
-| `@tiptap/starter-kit` | 3.35.1 | MIT |
-| `@tiptap/suggestion` | 3.35.1 | MIT |
 | `aria-hidden` | 1.2.6 | MIT |
 | `cookie-es` | 3.1.1 | MIT |
 | `detect-node-es` | 1.1.0 | MIT |
 | `dexie` | 4.4.7 | Apache-2.0 |
-| `fast-equals` | 5.4.6 | MIT |
 | `get-nonce` | 1.0.1 | MIT |
 | `isbot` | 5.2.4 | Unlicense |
-| `linkifyjs` | 4.4.0 | MIT |
 | `lucide-react` | 1.84.0 | ISC |
-| `orderedmap` | 2.1.1 | MIT |
-| `prosemirror-changeset` | 2.4.6 | MIT |
-| `prosemirror-commands` | 1.7.2 | MIT |
-| `prosemirror-dropcursor` | 1.8.4 | MIT |
-| `prosemirror-gapcursor` | 1.4.1 | MIT |
-| `prosemirror-history` | 1.5.2 | MIT |
-| `prosemirror-inputrules` | 1.7.0 | MIT |
-| `prosemirror-keymap` | 1.2.3 | MIT |
-| `prosemirror-model` | 1.25.13 | MIT |
-| `prosemirror-schema-list` | 1.6.1 | MIT |
-| `prosemirror-state` | 1.4.4 | MIT |
-| `prosemirror-tables` | 1.8.5 | MIT |
-| `prosemirror-transform` | 1.12.7 | MIT |
-| `prosemirror-view` | 1.44.0 | MIT |
 | `radix-ui` | 1.8.1 | MIT |
 | `react-dom` | 19.3.1 | MIT |
 | `react-remove-scroll-bar` | 2.3.8 | MIT |
@@ -264,7 +218,6 @@ declarations (`@types/*`) are compile-time only and not listed. The packages:
 | `react-virtuoso` | 4.18.24 | MIT |
 | `react` | 19.3.1 | MIT |
 | `rolldown` | 1.2.7 | MIT |
-| `rope-sequence` | 1.3.4 | MIT |
 | `scheduler` | 0.28.0 | MIT |
 | `seroval-plugins` | 1.8.0 | MIT |
 | `seroval` | 1.8.2 | MIT |
@@ -274,7 +227,6 @@ declarations (`@types/*`) are compile-time only and not listed. The packages:
 | `use-sidecar` | 1.1.3 | MIT |
 | `use-sync-external-store` | 1.7.0 | MIT |
 | `vite` | 8.2.2 | MIT |
-| `w3c-keyname` | 2.2.8 | MIT |
 | `zustand` | 5.1.0 | MIT |
 
 ## Not plainly permissive: decision pending
@@ -4689,34 +4641,6 @@ SOFTWARE.
 
 ### Licence: MIT
 
-Applies to: `@tiptap/core` 3.35.1, `@tiptap/extension-blockquote` 3.35.1, `@tiptap/extension-bold` 3.35.1, `@tiptap/extension-bubble-menu` 3.35.1, `@tiptap/extension-bullet-list` 3.35.1, `@tiptap/extension-code-block` 3.35.1, `@tiptap/extension-code` 3.35.1, `@tiptap/extension-document` 3.35.1, `@tiptap/extension-dropcursor` 3.35.1, `@tiptap/extension-floating-menu` 3.35.1, `@tiptap/extension-gapcursor` 3.35.1, `@tiptap/extension-hard-break` 3.35.1, `@tiptap/extension-heading` 3.35.1, `@tiptap/extension-horizontal-rule` 3.35.1, `@tiptap/extension-italic` 3.35.1, `@tiptap/extension-link` 3.35.1, `@tiptap/extension-list-item` 3.35.1, `@tiptap/extension-list-keymap` 3.35.1, `@tiptap/extension-list` 3.35.1, `@tiptap/extension-mention` 3.35.1, `@tiptap/extension-ordered-list` 3.35.1, `@tiptap/extension-paragraph` 3.35.1, `@tiptap/extension-strike` 3.35.1, `@tiptap/extension-text` 3.35.1, `@tiptap/extension-underline` 3.35.1, `@tiptap/extensions` 3.35.1, `@tiptap/pm` 3.35.1, `@tiptap/react` 3.35.1, `@tiptap/starter-kit` 3.35.1, `@tiptap/suggestion` 3.35.1.
-
-```text
-MIT License
-
-Copyright (c) 2025, Tiptap GmbH
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-### Licence: MIT
-
 Applies to: `Azure.Core` 1.50.0, `Azure.Identity` 1.17.1, `Microsoft.AspNetCore.Authentication.Negotiate` 10.0.15, `Microsoft.AspNetCore.Authentication.OpenIdConnect` 10.0.15, `Microsoft.AspNetCore.OpenApi` 10.0.15, `Microsoft.Bcl.AsyncInterfaces` 8.0.0, `Microsoft.Bcl.Cryptography` 10.0.2, `Microsoft.Data.SqlClient` 6.1.7, `Microsoft.EntityFrameworkCore` 10.0.15, `Microsoft.EntityFrameworkCore.Abstractions` 10.0.15, `Microsoft.EntityFrameworkCore.Relational` 10.0.15, `Microsoft.EntityFrameworkCore.SqlServer` 10.0.15, `Microsoft.Extensions.DependencyModel` 10.0.0, `Microsoft.Extensions.Hosting.WindowsServices` 10.0.15, `Microsoft.Identity.Client` 4.84.2, `Microsoft.Identity.Client.Broker` 4.84.2, `Microsoft.Identity.Client.Extensions.Msal` 4.78.0, `Microsoft.IdentityModel.Abstractions` 8.23.0, `Microsoft.IdentityModel.JsonWebTokens` 8.23.0, `Microsoft.IdentityModel.Logging` 8.23.0, `Microsoft.IdentityModel.Protocols` 8.23.0, `Microsoft.IdentityModel.Protocols.OpenIdConnect` 8.23.0, `Microsoft.IdentityModel.Tokens` 8.23.0, `Microsoft.OpenApi` 2.13.0, `Microsoft.SqlServer.Server` 1.0.0, `System.ClientModel` 1.8.0, `System.CommandLine` 2.0.11, `System.Configuration.ConfigurationManager` 9.0.11, `System.DirectoryServices.Protocols` 10.0.15, `System.IdentityModel.Tokens.Jwt` 8.23.0, `System.Memory.Data` 8.0.1, `System.Security.Cryptography.ProtectedData` 9.0.11, `System.ServiceProcess.ServiceController` 10.0.15.
 
 ```text
@@ -4831,34 +4755,6 @@ SOFTWARE.
 
 ### Licence: MIT
 
-Applies to: `fast-equals` 5.4.6.
-
-```text
-MIT License
-
-Copyright (c) 2025 Tony Quetano
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-### Licence: MIT
-
 Applies to: `get-nonce` 1.0.1.
 
 ```text
@@ -4883,136 +4779,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-### Licence: MIT
-
-Applies to: `linkifyjs` 4.4.0.
-
-```text
-Copyright (c) 2024 Nick Frasser
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
-
-### Licence: MIT
-
-Applies to: `orderedmap` 2.1.1, `w3c-keyname` 2.2.8.
-
-```text
-Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
-
-### Licence: MIT
-
-Applies to: `prosemirror-changeset` 2.4.6.
-
-```text
-Copyright (C) 2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
-
-### Licence: MIT
-
-Applies to: `prosemirror-commands` 1.7.2, `prosemirror-dropcursor` 1.8.4, `prosemirror-gapcursor` 1.4.1, `prosemirror-history` 1.5.2, `prosemirror-inputrules` 1.7.0, `prosemirror-keymap` 1.2.3, `prosemirror-model` 1.25.13, `prosemirror-schema-list` 1.6.1, `prosemirror-state` 1.4.4, `prosemirror-transform` 1.12.7, `prosemirror-view` 1.44.0.
-
-```text
-Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
-
-### Licence: MIT
-
-Applies to: `prosemirror-tables` 1.8.5.
-
-```text
-Copyright (C) 2015-2016 by Marijn Haverbeke <marijnh@gmail.com> and others
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 ```
 
 ### Licence: MIT
@@ -5126,32 +4892,6 @@ SOFTWARE.
 end of terms and conditions
 
 The licenses of externally maintained libraries from which parts of the Software is derived are listed [here](https://github.com/rolldown/rolldown/blob/main/THIRD-PARTY-LICENSE).
-```
-
-### Licence: MIT
-
-Applies to: `rope-sequence` 1.3.4.
-
-```text
-Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 ```
 
 ### Licence: MIT
