@@ -284,4 +284,6 @@ test('a message link names the conversation and the message and opens through th
     seq: 7n,
   });
   expect(parseMessageLink('https://yanki.corp.example/chat/x?seq=7')).toBeUndefined();
+  // The one reader is strict (the admin panel uses it too): two ids in loose text are no link.
+  expect(parseMessageLink(`${CONVERSATION} ${message(7).id}`)).toBeUndefined();
 });
