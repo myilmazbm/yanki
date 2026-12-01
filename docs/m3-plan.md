@@ -732,6 +732,23 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   eklenir, silme komutu taşır. (bu) Oluşturucunun başka bir tür için kullandığı oluşturma anahtarı grupta da 404 alır (M2
   o konuşmayı döndürüyordu); protokolün üç yerine birer cümle.
   **Dalga 1'in sunucu yanı tamamdır; düğüm özellik düzeyi 3'ü duyurur (2026-12-01).**
+  *`m3-web-chat`* (birleşti): (bv) Zaman çizelgesi ve yazma alanı `main`'dedir; rota ağacı gezinme paketinindir ve iki
+  paketi tek ekranda `m3-web-stitch` birleştirir ((bj)–(bm) ile birlikte). (bw) Uzak bir ilk okunmamış mesaja ya da bir `seq`'e
+  sayfa sayfa gidilmez: pencerenin dışındaki hedef `loadAround` ile çevresiyle yüklenir; binlerce okunmamışı olan konuşma
+  geçiş bütçesinde açılır ve binlerce satırlık pencere bırakmaz. (bx) Ana zaman çizelgesi yalnız kökleri gösterir (T1);
+  süzme ortak zaman çizelgesi penceresindedir. (by) Taslaklar kullanıcının yerel verisidir: kullanıcının kendi yerel deposuna
+  taşınır ve yerel veriyi silen her yol onları da siler. (bz) Ölçüm (tanı; Edge, paylaşılan makine): yukarı kaydırırken zıplama
+  yerel hızda 0 piksel (ön çalışmanın ayarlarıyla 218'di); HTML'in gelişinden ilk satıra 255 ms; konuşma geçişi 21 ms;
+  100 binlik kanalın açılışı 22 ms. 4× işlemci kısıtlamasında zıplama kapanmadı (yaklaşık 350 piksel) ve uygulamanın kendi
+  soğuk açılışı yaklaşık 1 sn'dir: kapı yerel hızdadır (§6), 4× değerleri kayıtlıdır ve satırlar ağırlaşınca (`m3-web-features`)
+  yeniden bakılır. Soğuk açılıştaki ikili dağılım tarayıcının süreç başlatmasıdır (sayfa isteğinden önce yaklaşık 950 ms);
+  `m3-measure` soğuk açılışı HTML'in gelişinden sayar. (ca) Ölçüm aracı (`clients/tools/web-perf`) kilit dosyası açılınca
+  (`m3-quality`) çalışma alanı paketi olur.
+  *Motorun ek paketinde bir kaza (2026-12-01):* liderin bir akış içinde çalışan mühendise gönderdiği mesaj aynı mühendisin
+  ikinci bir kopyasını aynı çalışma klasöründe başlattı; ilk kopya yabancı değişiklikleri görünce commit etmeden durdu. İş
+  kaybı yok: kopya durduruldu, klasör bir mühendise devredildi (devralma, inceleme, düzeltme). Kural: akış içindeki ajana
+  mesaj gönderilmez. Aynı sırada `main`'de yakınsama testinin iki tohumu kırıldı (okuma imleci; dolgu sonrası kayıp denetimi
+  uyuşmazlığı); ikisi de o paketin işidir ve sabit sınama olarak kalır.
 
 ## 4. İş paketleri
 
