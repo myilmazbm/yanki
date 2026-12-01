@@ -9,13 +9,17 @@ namespace Yanki.SearchBench;
 /// (sigma 1.5, channels x3, the hottest channel twice the largest weight). Message <c>i</c> of the stream is the
 /// i-th in time: its time grows with i, its conversation is drawn by weight and its <c>seq</c> counts up inside the
 /// conversation. The text of message i depends only on (seed, i), so every insertion order indexes the same set.
+/// The population (conversations, users) is a parameter: the first step used 200,000 / 20,000, the second step
+/// 500,000 / 50,000 (the top of the plan's scale) at both of its sizes.
 /// </summary>
 internal sealed class Corpus
 {
     public const long StartMs = 1_700_000_000_000; // 2023-11-14, arbitrary
     public const long SpanMs = 730L * 24 * 3600 * 1000;
 
-    private Corpus(ulong seed, int documents, int conversations)
+    private static readonly RealisticText Text = new();
+
+    private Corpus(ulong seed, int documents, int conversations, int extra)
     {
         Seed = seed;
         Documents = documents;
@@ -24,8 +28,8 @@ internal sealed class Corpus
         Kind = new byte[conversations];
         Weight = new double[conversations];
         MessageCount = new int[conversations];
-        DocConversation = new int[documents];
-        DocSeq = new int[documents];
+        DocConversation = new int[documents + extra];
+        DocSeq = new int[documents + extra];
     }
 
     public ulong Seed { get; }
@@ -49,9 +53,14 @@ internal sealed class Corpus
 
     public int[] DocSeq { get; }
 
-    public static Corpus Create(ulong seed, int documents, int conversations = 200_000, int users = 20_000)
+    /// <summary>
+    /// The population and the first <paramref name="documents"/> stream positions; <paramref name="extra"/> more
+    /// positions continue the stream past the indexed corpus (the live feed of the <c>live</c> command). Their times
+    /// continue past the corpus's end; <see cref="MessageCount"/> counts only the indexed part.
+    /// </summary>
+    public static Corpus Create(ulong seed, int documents, int conversations = 200_000, int users = 20_000, int extra = 0)
     {
-        var corpus = new Corpus(seed, documents, conversations) { Users = users };
+        var corpus = new Corpus(seed, documents, conversations, extra) { Users = users };
         int dms = conversations * 3 / 4;
         int groups = conversations * 9 / 40;
         double maxWeight = 0;
@@ -98,12 +107,39 @@ internal sealed class Corpus
             corpus.DocSeq[i] = ++corpus.MessageCount[c];
         }
 
+        int[] running = (int[])corpus.MessageCount.Clone();
+        for (int i = documents; i < documents + extra; i++)
+        {
+            SplitMix rng = SplitMix.For(seed, 2, i);
+            int c = alias.Next(ref rng);
+            corpus.DocConversation[i] = c;
+            corpus.DocSeq[i] = ++running[c];
+        }
+
         return corpus;
     }
 
     public static long TimeOf(long i, int documents) => StartMs + (long)(i * ((double)SpanMs / documents));
 
     public long TimeOf(long i) => TimeOf(i, Documents);
+
+    public int ConversationOf(long position) => DocConversation[position];
+
+    public int SeqOf(long position) => DocSeq[position];
+
+    /// <summary>The body of stream position <paramref name="position"/> (depends only on seed and position).</summary>
+    public string Body(long position)
+    {
+        SplitMix rng = SplitMix.For(Seed, 5, position);
+        return Text.Body(ref rng);
+    }
+
+    /// <summary>The new body an edit sent right after <paramref name="position"/> gives the message it edits.</summary>
+    public string EditBody(long position)
+    {
+        SplitMix rng = SplitMix.For(Seed, 8, position);
+        return Text.Body(ref rng);
+    }
 
     /// <summary>
     /// The time a message carries when the feed is disordered: its stream position moved by up to

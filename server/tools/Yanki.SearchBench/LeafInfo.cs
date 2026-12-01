@@ -13,7 +13,7 @@ namespace Yanki.SearchBench;
 /// least as new as everything before <c>d</c>, whatever the order inside. Computed once per segment when a reader
 /// opens (one pass over the time doc values, one long per block); a product would keep it with the segment.
 /// </summary>
-internal sealed record LeafInfo(int Ord, int DocBase, int MaxDoc, int LiveDocs, long MinTime, long MaxTime, bool NewestFirst, bool OldestFirst, long Behind, long MaxLagMs, long[] PrefixMax)
+internal sealed record LeafInfo(int Ord, int DocBase, int MaxDoc, int LiveDocs, long MinTime, long MaxTime, bool NewestFirst, bool OldestFirst, long Behind, long MaxLagMs, long[] PrefixMax, long[] SuffixMin)
 {
     /// <summary>Doc ids per entry of <see cref="PrefixMax"/>; backward windows start on a multiple of it.</summary>
     public const int Block = 1_024;
@@ -23,50 +23,85 @@ internal sealed record LeafInfo(int Ord, int DocBase, int MaxDoc, int LiveDocs, 
     /// <summary>The largest time of the documents before <paramref name="doc"/> (a multiple of <see cref="Block"/>).</summary>
     public long MaxTimeBefore(int doc) => PrefixMax[doc / Block];
 
-    public static IReadOnlyList<LeafInfo> Describe(DirectoryReader reader)
+    /// <summary>
+    /// The smallest time of the documents from block <paramref name="block"/> to the segment's end: a cursor
+    /// (second page) skips every trailing block whose documents are all newer than the cursor without reading it.
+    /// </summary>
+    public long MinTimeFrom(int block) => SuffixMin[block];
+
+    public int Blocks => SuffixMin.Length;
+
+    /// <summary>The leaf infos of a reader, reusing those of segments seen before (keyed by the segment's core).</summary>
+    public static IReadOnlyList<LeafInfo> Describe(DirectoryReader reader, Dictionary<object, LeafInfo> cache)
     {
         var leaves = new List<LeafInfo>();
         foreach (AtomicReaderContext context in reader.Leaves)
         {
-            AtomicReader leaf = context.AtomicReader;
-            NumericDocValues time = leaf.GetNumericDocValues(Fields.Time);
-            long min = long.MaxValue;
-            long max = long.MinValue;
-            bool descending = true;
-            bool ascending = true;
-            long behind = 0;
-            long maxLag = 0;
-            long previous = 0;
-            long[] prefixMax = new long[(leaf.MaxDoc / Block) + 1];
-            prefixMax[0] = long.MinValue;
-            for (int doc = 0; doc < leaf.MaxDoc; doc++)
+            object key = context.AtomicReader.CoreCacheKey;
+            if (!cache.TryGetValue(key, out LeafInfo? info))
             {
-                if (doc > 0 && doc % Block == 0)
-                {
-                    prefixMax[doc / Block] = max;
-                }
-
-                long t = time.Get(doc);
-                if (doc > 0)
-                {
-                    descending &= t <= previous;
-                    ascending &= t >= previous;
-                    maxLag = Math.Max(maxLag, max - t);
-                    if (max - t > HourMs)
-                    {
-                        behind++;
-                    }
-                }
-
-                min = Math.Min(min, t);
-                max = Math.Max(max, t);
-                previous = t;
+                info = Describe(context);
+                cache[key] = info;
             }
 
-            leaves.Add(new LeafInfo(context.Ord, context.DocBase, leaf.MaxDoc, leaf.NumDocs, min, max, descending, ascending, behind, maxLag, prefixMax));
+            leaves.Add(info with { Ord = context.Ord, DocBase = context.DocBase, LiveDocs = context.AtomicReader.NumDocs });
         }
 
         return leaves;
+    }
+
+    public static IReadOnlyList<LeafInfo> Describe(DirectoryReader reader) => [.. reader.Leaves.Select(Describe)];
+
+    private static LeafInfo Describe(AtomicReaderContext context)
+    {
+        AtomicReader leaf = context.AtomicReader;
+        NumericDocValues time = leaf.GetNumericDocValues(Fields.Time);
+        long min = long.MaxValue;
+        long max = long.MinValue;
+        bool descending = true;
+        bool ascending = true;
+        long behind = 0;
+        long maxLag = 0;
+        long previous = 0;
+        int blocks = (leaf.MaxDoc / Block) + 1;
+        long[] prefixMax = new long[blocks];
+        long[] blockMin = new long[blocks];
+        Array.Fill(blockMin, long.MaxValue);
+        prefixMax[0] = long.MinValue;
+        for (int doc = 0; doc < leaf.MaxDoc; doc++)
+        {
+            if (doc > 0 && doc % Block == 0)
+            {
+                prefixMax[doc / Block] = max;
+            }
+
+            long t = time.Get(doc);
+            if (doc > 0)
+            {
+                descending &= t <= previous;
+                ascending &= t >= previous;
+                maxLag = Math.Max(maxLag, max - t);
+                if (max - t > HourMs)
+                {
+                    behind++;
+                }
+            }
+
+            min = Math.Min(min, t);
+            max = Math.Max(max, t);
+            blockMin[doc / Block] = Math.Min(blockMin[doc / Block], t);
+            previous = t;
+        }
+
+        long[] suffixMin = new long[blocks];
+        long running = long.MaxValue;
+        for (int b = blocks - 1; b >= 0; b--)
+        {
+            running = Math.Min(running, blockMin[b]);
+            suffixMin[b] = running;
+        }
+
+        return new LeafInfo(context.Ord, context.DocBase, leaf.MaxDoc, leaf.NumDocs, min, max, descending, ascending, behind, maxLag, prefixMax, suffixMin);
     }
 
     public override string ToString() => string.Create(CultureInfo.InvariantCulture,

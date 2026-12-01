@@ -1,0 +1,33 @@
+# 2026-12-01T02:03:31.5615738Z index f500m: 500,000,000 docs (500,000,000 live), 26 segments; segment scan 21.5 s; 12 processors, affinity 0xFFF00000; pass h
+# profile member-100: 100 scopes (0 left out: nothing visible), visible 140,609 (0.0281 %); spread 2,577; prep halves map 10 µs, dense map 7 µs, sorted terms 22 µs; request ~3 KiB (16 B id + two 8 B seqs + framing per scope)
+# profile member-1000: 1000 scopes (0 left out: nothing visible), visible 1,327,838 (0.2656 %); spread 25,282; prep halves map 89 µs, dense map 68 µs, sorted terms 203 µs; request ~33 KiB (16 B id + two 8 B seqs + framing per scope)
+# profile heavy-1000: 1000 scopes (0 left out: nothing visible), visible 1,755,993 (0.3512 %); spread 25,386; prep halves map 98 µs, dense map 78 µs, sorted terms 221 µs; request ~33 KiB (16 B id + two 8 B seqs + framing per scope)
+# profile quiet-1000: 1000 scopes (0 left out: nothing visible), visible 3,215 (0.0006 %); spread 3,215; prep halves map 97 µs, dense map 78 µs, sorted terms 183 µs; request ~33 KiB (16 B id + two 8 B seqs + framing per scope)
+# profile member-20000: 19999 scopes (1 left out: nothing visible), visible 23,379,859 (4.6760 %); spread 506,868; prep halves map 1702 µs, dense map 3983 µs, sorted terms 7622 µs; request ~664 KiB (16 B id + two 8 B seqs + framing per scope)
+# profile member-100000: 99984 scopes (16 left out: nothing visible), visible 108,674,591 (21.7349 %); spread 2,533,451; prep halves map 8698 µs, dense map 14515 µs, sorted terms 37907 µs; request ~3,319 KiB (16 B id + two 8 B seqs + framing per scope)
+# profile quiet-20000: 20000 scopes (0 left out: nothing visible), visible 274,011 (0.0548 %); spread 272,158; prep halves map 1275 µs, dense map 1343 µs, sorted terms 3160 µs; request ~664 KiB (16 B id + two 8 B seqs + framing per scope)
+# profile quiet-100000: 100000 scopes (0 left out: nothing visible), visible 4,578,950 (0.9158 %); spread 2,316,991; prep halves map 7050 µs, dense map 5733 µs, sorted terms 21243 µs; request ~3,320 KiB (16 B id + two 8 B seqs + framing per scope)
+# profile thin-20000: 20000 scopes (0 left out: nothing visible), visible 40,042 (0.0080 %); spread 40,042; prep halves map 502 µs, dense map 591 µs, sorted terms 3164 µs; request ~664 KiB (16 B id + two 8 B seqs + framing per scope)
+# profile thin-100000: 100000 scopes (0 left out: nothing visible), visible 199,399 (0.0399 %); spread 199,399; prep halves map 2267 µs, dense map 3471 µs, sorted terms 32294 µs; request ~3,320 KiB (16 B id + two 8 B seqs + framing per scope)
+# query t0001 [term]: body:paif; df 5001
+index	pass	profile	scopes	visible	query	kind	df	form	n	p50_us	p90_us	p99_us	max_us	leaves	windows	seeks	postings	accepted	result	check
+f500m	h	member-100	100	140609	t0001	term	5001	ref	1	16748414	16748414	16748414	16748414	26	0	52	5001	2	2:3d8210c56552db91	ok
+f500m	h	member-100	100	140609	t0001	term	5001	dv	200	4536	5408	6134	6441	26	0	52	5001	2	2:3d8210c56552db91	ok
+f500m	h	member-1000	1000	1327838	t0001	term	5001	ref	1	27118	27118	27118	27118	26	0	52	5001	13	13:884afead88f74a14	ok
+f500m	h	member-1000	1000	1327838	t0001	term	5001	dv	200	3126	4831	5443	5493	26	0	52	5001	13	13:884afead88f74a14	ok
+f500m	h	heavy-1000	1000	1755993	t0001	term	5001	ref	1	24589	24589	24589	24589	26	0	52	5001	16	16:a7976843fedfc2c8	ok
+f500m	h	heavy-1000	1000	1755993	t0001	term	5001	dv	200	5859	6510	7479	9189	26	0	52	5001	16	16:a7976843fedfc2c8	ok
+f500m	h	quiet-1000	1000	3215	t0001	term	5001	ref	1	6299	6299	6299	6299	26	0	52	5001	0	0:14650fb0739d0383	ok
+f500m	h	quiet-1000	1000	3215	t0001	term	5001	dv	200	5628	6510	7322	7577	26	0	52	5001	0	0:14650fb0739d0383	ok
+f500m	h	member-20000	19999	23379859	t0001	term	5001	ref	1	37510	37510	37510	37510	26	0	52	5001	208	50:932a79cba6bb8580	ok
+f500m	h	member-20000	19999	23379859	t0001	term	5001	dv	200	1097	1243	1546	1696	13	0	26	1021	51	50:932a79cba6bb8580	ok
+f500m	h	member-100000	99984	108674591	t0001	term	5001	ref	1	145229	145229	145229	145229	26	0	52	5001	1100	50:5ac84a69efb7a8a7	ok
+f500m	h	member-100000	99984	108674591	t0001	term	5001	dv	200	4100	4769	6134	6422	11	0	22	438	109	50:5ac84a69efb7a8a7	ok
+f500m	h	quiet-20000	20000	274011	t0001	term	5001	ref	1	7242	7242	7242	7242	26	0	52	5001	5	5:38030b1268601260	ok
+f500m	h	quiet-20000	20000	274011	t0001	term	5001	dv	200	6627	7460	8529	10228	26	0	52	5001	5	5:38030b1268601260	ok
+f500m	h	quiet-100000	100000	4578950	t0001	term	5001	ref	1	18357	18357	18357	18357	26	0	52	5001	41	41:07b83670d43035ea	ok
+f500m	h	quiet-100000	100000	4578950	t0001	term	5001	dv	128	11624	12591	14194	14230	26	0	52	5001	41	41:07b83670d43035ea	ok
+f500m	h	thin-20000	20000	40042	t0001	term	5001	ref	1	16345	16345	16345	16345	26	0	52	5001	0	0:14650fb0739d0383	ok
+f500m	h	thin-20000	20000	40042	t0001	term	5001	dv	200	6885	7635	8193	8715	26	0	52	5001	0	0:14650fb0739d0383	ok
+f500m	h	thin-100000	100000	199399	t0001	term	5001	ref	1	54448	54448	54448	54448	26	0	52	5001	4	4:154c6f850a0f3f5a	ok
+f500m	h	thin-100000	100000	199399	t0001	term	5001	dv	121	12319	14012	15627	17489	26	0	52	5001	4	4:154c6f850a0f3f5a	ok

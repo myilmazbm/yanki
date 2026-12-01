@@ -1,5 +1,6 @@
 using Lucene.Net.Analysis;
 using Lucene.Net.Analysis.Miscellaneous;
+using Lucene.Net.Analysis.Snowball;
 using Lucene.Net.Analysis.Standard;
 using Lucene.Net.Analysis.Tr;
 using Lucene.Net.Index;
@@ -13,6 +14,8 @@ namespace Yanki.SearchBench;
 internal static class Fields
 {
     public const string Body = "body";
+    public const string Stem = "stem";
+    public const string ConversationNumber = "conv_n";
     public const string Conversation = "conv";
     public const string ConversationHigh = "conv_hi";
     public const string ConversationLow = "conv_lo";
@@ -24,13 +27,18 @@ internal static class Fields
 
     public const LuceneVersion Version = LuceneVersion.LUCENE_48;
 
+    public const long DayMs = 86_400_000;
+
     /// <summary>Newest first: the sort a sorted segment keeps and the order results are returned in.</summary>
     public static Sort NewestFirst() => new(new SortField(Time, SortFieldType.INT64, true));
 
     public static string Hex(Guid id) => id.ToString("N");
 
-    /// <summary>The update key of a stream position (indexed only when a build has edits).</summary>
-    public static string KeyOf(int position) => position.ToString("x", System.Globalization.CultureInfo.InvariantCulture);
+    /// <summary>
+    /// The update key of a message: its id as 32 hex digits, the term a product deletes or replaces a message by
+    /// (indexed on every document since the second step, so the index size includes it).
+    /// </summary>
+    public static string KeyOf(Guid messageId) => messageId.ToString("N");
 
     public static (long High, long Low) Split(Guid id)
     {
@@ -54,6 +62,61 @@ internal sealed class SpikeAnalyzer : Analyzer
         stream = new ASCIIFoldingFilter(stream);
         return new TokenStreamComponents(tokenizer, stream);
     }
+}
+
+/// <summary>
+/// The stemming chain of the second step (K9: "toplantıda" finds "toplantı"): standard tokenizer, apostrophe
+/// suffix removal ("Ahmet'e" to "Ahmet"), Turkish lower-casing, the Snowball Turkish stemmer, then ASCII folding so
+/// that a word typed without Turkish letters meets the same stem as far as the stemmer allows. No stop words: a
+/// common word stays searchable (the costliest case for queries).
+/// </summary>
+internal sealed class StemAnalyzer : Analyzer
+{
+    protected override TokenStreamComponents CreateComponents(string fieldName, TextReader reader)
+    {
+        var tokenizer = new StandardTokenizer(Fields.Version, reader);
+        TokenStream stream = new ApostropheFilter(tokenizer);
+        stream = new TurkishLowerCaseFilter(stream);
+        stream = new SnowballFilter(stream, new Lucene.Net.Tartarus.Snowball.Ext.TurkishStemmer());
+        stream = new ASCIIFoldingFilter(stream);
+        return new TokenStreamComponents(tokenizer, stream);
+    }
+}
+
+/// <summary>
+/// Which fields a build indexes and how (the K9 field options whose size the second step reports). The default
+/// is the second step's measured schema: folded body with positions and stored (snippets and phrases), a stem field
+/// with documents only, no norms (results are ordered by time, never scored), the message id as an update key.
+/// </summary>
+internal sealed record FieldOptions(bool StoreBody, bool BodyPositions, string Stem, bool Norms, bool Key)
+{
+    public static readonly FieldOptions Default = new(true, true, "docs", false, true);
+
+    public static FieldOptions Parse(string? text)
+    {
+        FieldOptions options = Default;
+        foreach (string part in (text ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            options = part switch
+            {
+                "no-store" => options with { StoreBody = false },
+                "no-positions" => options with { BodyPositions = false },
+                "no-stem" => options with { Stem = "none" },
+                "stem-positions" => options with { Stem = "positions" },
+                "norms" => options with { Norms = true },
+                "no-key" => options with { Key = false },
+                _ => throw new ArgumentException($"Unknown field option '{part}'."),
+            };
+        }
+
+        return options;
+    }
+
+    public override string ToString() => string.Join(',', new[]
+    {
+        StoreBody ? null : "no-store", BodyPositions ? null : "no-positions", Stem == "docs" ? null : Stem == "none" ? "no-stem" : "stem-positions",
+        Norms ? "norms" : null, Key ? null : "no-key",
+    }.Where(s => s is not null)) is { Length: > 0 } s ? s : "default";
 }
 
 /// <summary>
@@ -82,9 +145,9 @@ internal sealed record IndexLayout(string Name, bool ScanOrder, string Policy, i
     public static IndexLayout Find(string name) =>
         All.FirstOrDefault(l => l.Name == name) ?? throw new ArgumentException($"Unknown layout '{name}'.");
 
-    public MergePolicy CreateMergePolicy() => Policy switch
+    public MergePolicy CreateMergePolicy(double maxMergeMb = 0) => Policy switch
     {
-        "log" => new LogByteSizeMergePolicy(),
+        "log" => maxMergeMb > 0 ? new LogByteSizeMergePolicy { MaxMergeMB = maxMergeMb } : new LogByteSizeMergePolicy(),
         "tiered" => new TieredMergePolicy(),
         "sorting" => new SortingMergePolicy(new TieredMergePolicy(), Fields.NewestFirst()),
         _ => throw new InvalidOperationException(Policy),

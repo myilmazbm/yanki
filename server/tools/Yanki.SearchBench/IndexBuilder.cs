@@ -3,12 +3,12 @@ using System.Globalization;
 using System.Text.Json;
 using System.Threading.Channels;
 
+using Lucene.Net.Analysis;
+using Lucene.Net.Analysis.TokenAttributes;
 using Lucene.Net.Documents;
 using Lucene.Net.Index;
 using Lucene.Net.Index.Sorter;
 using Lucene.Net.Store;
-
-using Yanki.Seed;
 
 using LuceneDirectory = Lucene.Net.Store.Directory;
 
@@ -18,8 +18,9 @@ namespace Yanki.SearchBench;
 /// Builds one index: the bulk part (the stream's first <c>1 - tail</c> share) in the layout's insertion order,
 /// then the tail (the newest messages) in time order with a near-real-time reopen every
 /// <see cref="BuildOptions.TailFlushDocuments"/> documents, the way a search node keeps feeding after a rebuild.
-/// Text is generated on worker threads in stream position order; one thread adds documents, so the doc id order
-/// inside a flushed segment is exactly the insertion order.
+/// Text is generated and analyzed on worker threads in stream position order (both analyzer chains run there and
+/// the writer only inverts the recorded tokens); one thread adds documents, so the doc id order inside a flushed
+/// segment is exactly the insertion order.
 /// </summary>
 internal static class IndexBuilder
 {
@@ -40,20 +41,30 @@ internal static class IndexBuilder
         }
 
         var total = Stopwatch.StartNew();
-        Corpus corpus = Corpus.Create(options.Seed, options.Documents);
+        DateTime started = DateTime.UtcNow;
+        Corpus corpus = Corpus.Create(options.Seed, options.Documents, options.Conversations, options.Users);
         int tailStart = (int)(options.Documents * (1 - (options.TailFraction ?? layout.Tail)));
         int[] bulk = layout.ScanOrder ? corpus.ScanOrder(tailStart) : [.. Enumerable.Range(0, tailStart)];
-        await output.WriteLineAsync($"corpus ready in {total.Elapsed.TotalSeconds:F1} s: {options.Documents:N0} documents, bulk {tailStart:N0}, tail {options.Documents - tailStart:N0}").ConfigureAwait(false);
+        double corpusSeconds = total.Elapsed.TotalSeconds;
+        await output.WriteLineAsync($"corpus ready in {corpusSeconds:F1} s: {options.Documents:N0} documents, bulk {tailStart:N0}, tail {options.Documents - tailStart:N0}; {Environment.ProcessorCount} processors").ConfigureAwait(false);
 
         var report = new BuildReport
         {
             Layout = layout.Name,
             Description = layout.Description,
             Documents = options.Documents,
+            Conversations = options.Conversations,
+            Users = options.Users,
             Seed = options.Seed,
             TailFraction = options.TailFraction ?? layout.Tail,
             JitterPositions = options.JitterPositions,
             EditShare = options.Edits,
+            Fields = options.Fields.ToString(),
+            RamBufferMb = options.RamBufferMb,
+            MaxMergeMb = options.MaxMergeMb,
+            Processors = Environment.ProcessorCount,
+            StartedUtc = started,
+            CorpusSeconds = corpusSeconds,
         };
         using LuceneDirectory directory = new MMapDirectory(new DirectoryInfo(options.IndexPath));
         var phase = Stopwatch.StartNew();
@@ -73,7 +84,7 @@ internal static class IndexBuilder
                 report.BulkSeconds = phase.Elapsed.TotalSeconds;
                 phase.Restart();
                 using DirectoryReader bulkReader = DirectoryReader.Open(bulkDirectory);
-                using var sortWriter = new IndexWriter(directory, Config(options, layout.CreateMergePolicy()));
+                using var sortWriter = new IndexWriter(directory, Config(options, layout.CreateMergePolicy(options.MaxMergeMb)));
                 foreach (AtomicReader[] group in Groups(bulkReader, layout.SortPassSegments))
                 {
                     using var combined = new MultiReader(group, false);
@@ -87,7 +98,7 @@ internal static class IndexBuilder
             report.SortPassSeconds = phase.Elapsed.TotalSeconds;
         }
 
-        using (var writer = new IndexWriter(directory, Config(options, layout.CreateMergePolicy())))
+        using (var writer = new IndexWriter(directory, Config(options, layout.CreateMergePolicy(options.MaxMergeMb))))
         {
             if (layout.SortPassSegments == 0)
             {
@@ -102,10 +113,18 @@ internal static class IndexBuilder
             writer.Commit();
             report.TailSeconds = phase.Elapsed.TotalSeconds;
             phase.Restart();
+            writer.WaitForMerges();
+            report.MergeWaitSeconds = phase.Elapsed.TotalSeconds;
         }
 
         report.TotalSeconds = total.Elapsed.TotalSeconds;
-        report.Bytes = new DirectoryInfo(options.IndexPath).EnumerateFiles().Sum(f => f.Length);
+        report.FinishedUtc = DateTime.UtcNow;
+        FileInfo[] files = new DirectoryInfo(options.IndexPath).GetFiles();
+        report.Bytes = files.Sum(f => f.Length);
+        report.BytesByExtension = files
+            .GroupBy(f => f.Extension.TrimStart('.'), StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Sum(f => f.Length), StringComparer.Ordinal);
         using (DirectoryReader reader = DirectoryReader.Open(directory))
         {
             report.DeletedDocuments = reader.NumDeletedDocs;
@@ -118,12 +137,18 @@ internal static class IndexBuilder
         return 0;
     }
 
-    private static IndexWriterConfig Config(BuildOptions options, MergePolicy policy) => new(Fields.Version, new SpikeAnalyzer())
+    /// <summary>No compound files, so the index's files show what each part of the schema costs.</summary>
+    public static IndexWriterConfig Config(BuildOptions options, MergePolicy policy)
     {
-        OpenMode = OpenMode.CREATE_OR_APPEND,
-        RAMBufferSizeMB = options.RamBufferMb,
-        MergePolicy = policy,
-    };
+        policy.NoCFSRatio = 0;
+        return new IndexWriterConfig(Fields.Version, new SpikeAnalyzer())
+        {
+            OpenMode = OpenMode.CREATE_OR_APPEND,
+            RAMBufferSizeMB = options.RamBufferMb,
+            MergePolicy = policy,
+            UseCompoundFile = false,
+        };
+    }
 
     /// <summary>The segments of <paramref name="reader"/> in <paramref name="count"/> groups of about equal size.</summary>
     private static List<AtomicReader[]> Groups(DirectoryReader reader, int count)
@@ -154,14 +179,13 @@ internal static class IndexBuilder
 
     private static async Task AddAsync(IndexWriter writer, Corpus corpus, int[] order, int? reopenEvery, BuildOptions options, TextWriter output, CancellationToken cancellationToken)
     {
-        // Producers generate text for fixed blocks of the order; the single consumer adds them in order. With
-        // edits on, a position may be followed by the re-add of an earlier document (its original time and seq,
-        // a new body), keyed by a "key" term so the old version is deleted.
+        // Producers generate and analyze text for fixed blocks of the order; the single consumer adds them in
+        // order. With edits on, a position may be followed by the re-add of an earlier document (its original
+        // time and seq, a new body), keyed by the message id so the old version is deleted.
         const int Block = 4_096;
         int blocks = (order.Length + Block - 1) / Block;
-        bool edits = options.Edits > 0;
         var channel = Channel.CreateBounded<Task<Generated[]>>(Environment.ProcessorCount * 2);
-        var text = new RealisticText();
+        using var analysis = new DocumentAnalysis(options.Fields);
         Task producer = Task.Run(async () =>
         {
             for (int b = 0; b < blocks; b++)
@@ -171,17 +195,10 @@ internal static class IndexBuilder
                 Task<Generated[]> work = Task.Run(() => Enumerable.Range(from, to - from).Select(k =>
                 {
                     int position = order[k];
-                    SplitMix rng = SplitMix.For(corpus.Seed, 5, position);
-                    string bodyText = text.Body(ref rng);
+                    Analyzed body = analysis.Analyze(corpus.Body(position));
                     int edited = (int)corpus.EditOf(position, options.Edits);
-                    string? editBody = null;
-                    if (edited >= 0)
-                    {
-                        SplitMix editRng = SplitMix.For(corpus.Seed, 8, position);
-                        editBody = text.Body(ref editRng);
-                    }
-
-                    return new Generated(position, bodyText, edited, editBody);
+                    Analyzed? editBody = edited >= 0 ? analysis.Analyze(corpus.EditBody(position)) : null;
+                    return new Generated(position, body, edited, editBody);
                 }).ToArray(), cancellationToken);
                 await channel.Writer.WriteAsync(work, cancellationToken).ConfigureAwait(false);
             }
@@ -189,60 +206,17 @@ internal static class IndexBuilder
             channel.Writer.Complete();
         }, cancellationToken);
 
-        var document = new Document();
-        var body = new TextField(Fields.Body, string.Empty, Field.Store.YES);
-        var conversation = new StringField(Fields.Conversation, string.Empty, Field.Store.NO);
-        var sender = new StringField(Fields.Sender, string.Empty, Field.Store.NO);
-        var high = new NumericDocValuesField(Fields.ConversationHigh, 0);
-        var low = new NumericDocValuesField(Fields.ConversationLow, 0);
-        var seq = new NumericDocValuesField(Fields.Seq, 0);
-        var time = new NumericDocValuesField(Fields.Time, 0);
-        var id = new StoredField(Fields.Id, new byte[16]);
-        var key = new StringField(Fields.Key, string.Empty, Field.Store.NO);
-        document.Add(body);
-        document.Add(conversation);
-        document.Add(sender);
-        document.Add(high);
-        document.Add(low);
-        document.Add(seq);
-        document.Add(time);
-        document.Add(id);
-        if (edits)
-        {
-            document.Add(key);
-        }
-
-        byte[] idBytes = new byte[16];
-        string[] conversationHex = [.. corpus.ConversationIds.Select(Fields.Hex)];
-        (long High, long Low)[] conversationHalves = [.. corpus.ConversationIds.Select(Fields.Split)];
-
+        using var document = new IndexDocument(corpus, options.Fields, options.JitterPositions);
         long added = 0;
         var clock = Stopwatch.StartNew();
-        void Set(int position, string bodyText)
-        {
-            int c = corpus.DocConversation[position];
-            body.SetStringValue(bodyText);
-            conversation.SetStringValue(conversationHex[c]);
-            sender.SetStringValue(corpus.SenderOf(position).ToString("x5", CultureInfo.InvariantCulture));
-            high.SetInt64Value(conversationHalves[c].High);
-            low.SetInt64Value(conversationHalves[c].Low);
-            seq.SetInt64Value(corpus.DocSeq[position]);
-            time.SetInt64Value(corpus.FeedTime(position, options.JitterPositions));
-            corpus.MessageId(position).TryWriteBytes(idBytes);
-            id.SetBytesValue(idBytes);
-            key.SetStringValue(Fields.KeyOf(position));
-        }
-
         await foreach (Task<Generated[]> work in channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
             foreach (Generated g in await work.ConfigureAwait(false))
             {
-                Set(g.Position, g.Body);
-                writer.AddDocument(document);
+                writer.AddDocument(document.Set(g.Position, g.Body));
                 if (g.EditBody is { } editBody)
                 {
-                    Set(g.Edited, editBody);
-                    writer.UpdateDocument(new Term(Fields.Key, Fields.KeyOf(g.Edited)), document);
+                    writer.UpdateDocument(document.KeyTerm(g.Edited), document.Set(g.Edited, editBody));
                 }
 
                 added++;
@@ -251,9 +225,9 @@ internal static class IndexBuilder
                     using DirectoryReader reader = DirectoryReader.Open(writer, true);
                 }
 
-                if (added % 1_000_000 == 0)
+                if (added % 10_000_000 == 0)
                 {
-                    await output.WriteLineAsync($"  {added:N0} added, {added / clock.Elapsed.TotalSeconds:N0}/s").ConfigureAwait(false);
+                    await output.WriteLineAsync($"  {DateTime.UtcNow:HH:mm:ss} {added:N0} added, {added / clock.Elapsed.TotalSeconds:N0}/s").ConfigureAwait(false);
                 }
             }
         }
@@ -262,9 +236,207 @@ internal static class IndexBuilder
     }
 }
 
-internal sealed record BuildOptions(string Layout, string IndexPath, int Documents, ulong Seed, double? TailFraction, int TailFlushDocuments, double RamBufferMb, double JitterPositions, double Edits);
+/// <summary>Both analyzer chains, run on a worker thread; the writer replays the recorded tokens.</summary>
+internal sealed class DocumentAnalysis(FieldOptions fields) : IDisposable
+{
+    private readonly SpikeAnalyzer _exact = new();
+    private readonly StemAnalyzer _stem = new();
 
-internal sealed record Generated(int Position, string Body, int Edited, string? EditBody);
+    public void Dispose()
+    {
+        _exact.Dispose();
+        _stem.Dispose();
+    }
+
+    public Analyzed Analyze(string text)
+    {
+        (string[] terms, int[] increments) = Tokens(_exact, Fields.Body, text);
+        (string[] stems, int[] stemIncrements) = fields.Stem == "none" ? ([], []) : Tokens(_stem, Fields.Stem, text);
+        return new Analyzed(text, terms, increments, stems, stemIncrements);
+    }
+
+    public static (string[] Terms, int[] Increments) Tokens(Analyzer analyzer, string field, string text)
+    {
+        var terms = new List<string>(24);
+        var increments = new List<int>(24);
+        using TokenStream stream = analyzer.GetTokenStream(field, text);
+        ICharTermAttribute term = stream.AddAttribute<ICharTermAttribute>();
+        IPositionIncrementAttribute increment = stream.AddAttribute<IPositionIncrementAttribute>();
+        stream.Reset();
+        while (stream.IncrementToken())
+        {
+            terms.Add(term.ToString());
+            increments.Add(increment.PositionIncrement);
+        }
+
+        stream.End();
+        return ([.. terms], [.. increments]);
+    }
+}
+
+/// <summary>
+/// One reusable Lucene document with the second step's schema (see <see cref="FieldOptions"/>): body (folded,
+/// positions, stored), stem, conversation id as a term and as doc values (two 64-bit halves and the conversation's
+/// dense number), sender, seq, time, the stored 16-byte message id and the message id as an update key.
+/// </summary>
+internal sealed class IndexDocument : IDisposable
+{
+    private readonly Corpus _corpus;
+    private readonly double _jitter;
+    private readonly Document _document = new();
+    private readonly Field _body;
+    private readonly ReplayTokenStream _bodyTokens = new();
+    private readonly ReplayTokenStream _stemTokens = new();
+    private readonly StringField _conversation = new(Fields.Conversation, string.Empty, Field.Store.NO);
+    private readonly StringField _sender = new(Fields.Sender, string.Empty, Field.Store.NO);
+    private readonly NumericDocValuesField _high = new(Fields.ConversationHigh, 0);
+    private readonly NumericDocValuesField _low = new(Fields.ConversationLow, 0);
+    private readonly NumericDocValuesField _number = new(Fields.ConversationNumber, 0);
+    private readonly NumericDocValuesField _seq = new(Fields.Seq, 0);
+    private readonly NumericDocValuesField _time = new(Fields.Time, 0);
+    private readonly StoredField _id = new(Fields.Id, new byte[16]);
+    private readonly StringField _key = new(Fields.Key, string.Empty, Field.Store.NO);
+    private readonly byte[] _idBytes = new byte[16];
+    private readonly string[] _conversationHex;
+    private readonly (long High, long Low)[] _conversationHalves;
+
+    public IndexDocument(Corpus corpus, FieldOptions fields, double jitter)
+    {
+        _corpus = corpus;
+        _jitter = jitter;
+        var bodyType = new FieldType
+        {
+            IsIndexed = true,
+            IsTokenized = true,
+            IsStored = fields.StoreBody,
+            OmitNorms = !fields.Norms,
+            IndexOptions = fields.BodyPositions ? IndexOptions.DOCS_AND_FREQS_AND_POSITIONS : IndexOptions.DOCS_ONLY,
+        };
+        bodyType.Freeze();
+        _body = new Field(Fields.Body, string.Empty, bodyType);
+        _document.Add(_body);
+        if (fields.Stem != "none")
+        {
+            var stemType = new FieldType
+            {
+                IsIndexed = true,
+                IsTokenized = true,
+                IsStored = false,
+                OmitNorms = !fields.Norms,
+                IndexOptions = fields.Stem == "positions" ? IndexOptions.DOCS_AND_FREQS_AND_POSITIONS : IndexOptions.DOCS_ONLY,
+            };
+            stemType.Freeze();
+            _document.Add(new Field(Fields.Stem, _stemTokens, stemType));
+        }
+
+        _document.Add(_conversation);
+        _document.Add(_sender);
+        _document.Add(_high);
+        _document.Add(_low);
+        _document.Add(_number);
+        _document.Add(_seq);
+        _document.Add(_time);
+        _document.Add(_id);
+        if (fields.Key)
+        {
+            _document.Add(_key);
+        }
+
+        _conversationHex = [.. corpus.ConversationIds.Select(Fields.Hex)];
+        _conversationHalves = [.. corpus.ConversationIds.Select(Fields.Split)];
+    }
+
+    public void Dispose()
+    {
+        _bodyTokens.Dispose();
+        _stemTokens.Dispose();
+    }
+
+    public Term KeyTerm(long position) => new(Fields.Key, Fields.KeyOf(_corpus.MessageId(position)));
+
+    public Document Set(long position, Analyzed analyzed)
+    {
+        int c = _corpus.ConversationOf(position);
+        _body.SetStringValue(analyzed.Text);
+        _bodyTokens.Set(analyzed.Terms, analyzed.Increments);
+        _body.SetTokenStream(_bodyTokens);
+        _stemTokens.Set(analyzed.Stems, analyzed.StemIncrements);
+        _conversation.SetStringValue(_conversationHex[c]);
+        _sender.SetStringValue(_corpus.SenderOf(position).ToString("x5", CultureInfo.InvariantCulture));
+        _high.SetInt64Value(_conversationHalves[c].High);
+        _low.SetInt64Value(_conversationHalves[c].Low);
+        _number.SetInt64Value(c);
+        _seq.SetInt64Value(_corpus.SeqOf(position));
+        _time.SetInt64Value(_corpus.FeedTime(position, _jitter));
+        Guid id = _corpus.MessageId(position);
+        id.TryWriteBytes(_idBytes);
+        _id.SetBytesValue(_idBytes);
+        _key.SetStringValue(Fields.KeyOf(id));
+        return _document;
+    }
+}
+
+/// <summary>Replays tokens recorded by an analyzer chain on another thread.</summary>
+internal sealed class ReplayTokenStream : TokenStream
+{
+    private readonly ICharTermAttribute _term;
+    private readonly IPositionIncrementAttribute _increment;
+    private string[] _terms = [];
+    private int[] _increments = [];
+    private int _at;
+
+    public ReplayTokenStream()
+    {
+        _term = AddAttribute<ICharTermAttribute>();
+        _increment = AddAttribute<IPositionIncrementAttribute>();
+    }
+
+    public void Set(string[] terms, int[] increments)
+    {
+        _terms = terms;
+        _increments = increments;
+        _at = 0;
+    }
+
+    public override bool IncrementToken()
+    {
+        if (_at >= _terms.Length)
+        {
+            return false;
+        }
+
+        ClearAttributes();
+        _term.SetEmpty().Append(_terms[_at]);
+        _increment.PositionIncrement = _increments[_at];
+        _at++;
+        return true;
+    }
+
+    public override void Reset()
+    {
+        base.Reset();
+        _at = 0;
+    }
+}
+
+internal sealed record BuildOptions(
+    string Layout,
+    string IndexPath,
+    int Documents,
+    ulong Seed,
+    double? TailFraction,
+    int TailFlushDocuments,
+    double RamBufferMb,
+    double JitterPositions,
+    double Edits,
+    int Conversations,
+    int Users,
+    FieldOptions Fields,
+    double MaxMergeMb);
+
+internal sealed record Analyzed(string Text, string[] Terms, int[] Increments, string[] Stems, int[] StemIncrements);
+
+internal sealed record Generated(int Position, Analyzed Body, int Edited, Analyzed? EditBody);
 
 internal sealed class BuildReport
 {
@@ -274,6 +446,10 @@ internal sealed class BuildReport
 
     public int Documents { get; set; }
 
+    public int Conversations { get; set; }
+
+    public int Users { get; set; }
+
     public ulong Seed { get; set; }
 
     public double TailFraction { get; set; }
@@ -282,7 +458,21 @@ internal sealed class BuildReport
 
     public double EditShare { get; set; }
 
+    public string Fields { get; set; } = string.Empty;
+
+    public double RamBufferMb { get; set; }
+
+    public double MaxMergeMb { get; set; }
+
+    public int Processors { get; set; }
+
+    public DateTime StartedUtc { get; set; }
+
+    public DateTime FinishedUtc { get; set; }
+
     public int DeletedDocuments { get; set; }
+
+    public double CorpusSeconds { get; set; }
 
     public double BulkSeconds { get; set; }
 
@@ -290,9 +480,13 @@ internal sealed class BuildReport
 
     public double TailSeconds { get; set; }
 
+    public double MergeWaitSeconds { get; set; }
+
     public double TotalSeconds { get; set; }
 
     public long Bytes { get; set; }
+
+    public IReadOnlyDictionary<string, long> BytesByExtension { get; set; } = new Dictionary<string, long>();
 
     public IReadOnlyList<string> Segments { get; set; } = [];
 }
