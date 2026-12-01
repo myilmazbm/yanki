@@ -35,7 +35,7 @@ internal static class ContractLock
     public static IReadOnlyList<string> Fixtures(string repositoryRoot)
     {
         var fixtures = new List<string>();
-        foreach (string folder in new[] { "ws", "chat" })
+        foreach (string folder in new[] { "ws", "chat", "audit" })
         {
             string directory = Path.Combine(repositoryRoot, "api", "fixtures", folder);
             fixtures.AddRange(Directory.EnumerateFiles(directory, "*.json").Select(f => $"api/fixtures/{folder}/{Path.GetFileName(f)}"));

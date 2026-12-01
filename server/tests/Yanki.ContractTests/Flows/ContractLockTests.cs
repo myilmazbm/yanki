@@ -55,6 +55,7 @@ public sealed class ContractLockTests
             Append(copy, "api/proto/yanki/v1/frames.proto", "// a new comment\n");
             Append(copy, "api/openapi/yanki.v1.json", "\n");
             File.WriteAllText(Path.Combine(copy, "api", "fixtures", "chat", "zz_new_flow.json"), "{}");
+            File.WriteAllText(Path.Combine(copy, "api", "fixtures", "audit", "zz_new_vectors.json"), "{}");
             File.Delete(Path.Combine(copy, "api", "fixtures", "ws", "ping_pong.json"));
 
             IReadOnlyList<string> problems = ContractLock.Check(copy);
@@ -63,8 +64,9 @@ public sealed class ContractLockTests
             Assert.Contains(problems, p => p.StartsWith("api/proto/yanki/v1/frames.proto: frozen but changed", StringComparison.Ordinal));
             Assert.Contains(problems, p => p.StartsWith("api/openapi/yanki.v1.json: frozen but changed", StringComparison.Ordinal));
             Assert.Contains(problems, p => p.StartsWith("api/fixtures/chat/zz_new_flow.json: neither frozen nor excluded", StringComparison.Ordinal));
+            Assert.Contains(problems, p => p.StartsWith("api/fixtures/audit/zz_new_vectors.json: neither frozen nor excluded", StringComparison.Ordinal));
             Assert.Contains(problems, p => p.StartsWith("api/fixtures/ws/ping_pong.json: frozen but missing", StringComparison.Ordinal));
-            Assert.Equal(5, problems.Count);
+            Assert.Equal(6, problems.Count);
 
             // CRLF line ends are no change; the update rewrites the digests of what changed, not the lists.
             string proto = Path.Combine(copy, "api", "proto", "yanki", "v1", "frames.proto");
@@ -72,6 +74,7 @@ public sealed class ContractLockTests
             File.WriteAllText(proto, File.ReadAllText(proto).Replace("\n", "\r\n", StringComparison.Ordinal));
             Assert.Equal(
                 [
+                    "api/fixtures/audit/zz_new_vectors.json: neither frozen nor excluded in api/fixtures/v1.lock.json (the lead decides which)",
                     "api/fixtures/chat/zz_new_flow.json: neither frozen nor excluded in api/fixtures/v1.lock.json (the lead decides which)",
                     "api/fixtures/ws/ping_pong.json: frozen but missing (a frozen flow or file is never removed in v1)",
                 ],
