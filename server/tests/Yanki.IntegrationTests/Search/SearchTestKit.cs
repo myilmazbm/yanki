@@ -200,6 +200,9 @@ internal sealed class FakeIndexHandle : ISearchIndexHandle
     /// <summary>Every upserted document in the order it was applied.</summary>
     public List<Guid> AppliedOrder { get; } = [];
 
+    /// <summary>Every deletion (a placeholder in the real index) in the order it was applied.</summary>
+    public List<Guid> DeletedOrder { get; } = [];
+
     /// <summary>The live documents (applied, committed or not).</summary>
     public Dictionary<Guid, SearchDocument> Live
     {
@@ -227,9 +230,11 @@ internal sealed class FakeIndexHandle : ISearchIndexHandle
                 AppliedOrder.Add(document.MessageId);
             }
 
-            foreach (Guid id in batch.Deletions)
+            // The fake keeps live messages only: a deletion (a placeholder in the real index) removes the message.
+            foreach (SearchDeletion deletion in batch.Deletions)
             {
-                _live.Remove(id);
+                _live.Remove(deletion.MessageId);
+                DeletedOrder.Add(deletion.MessageId);
             }
         }
 

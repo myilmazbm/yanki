@@ -76,13 +76,22 @@ public sealed class SearchRebuildTests(YankiDatabaseFixture fixture) : IClassFix
         Assert.Equal(scanned.OrderBy(id => id, Comparer<Guid>.Create(MessageIdOrder.Compare)), scanned);
         Assert.NotNull(root.ReadFeedState(first.Generation)?.SafeAt);
 
-        // Second rebuild: the first generation is replaced and deleted.
+        // P20 (dz): the scan writes the placeholder of a message deleted before it (the catch-up that of one deleted during it).
+        Assert.Contains(ids[29], built.DeletedOrder);
+        Assert.Contains(ids[0], built.DeletedOrder);
+
+        // Second rebuild, paced (P20 (eh)): the scan's rows at a rate of a third of them a second cannot take less than 3 s.
+        int rows = await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.messages;", CancellationToken.None);
+        SearchRebuilder paced = new(engine, fixture.Resolve<ISearchFeedReader>(), fixture.Resolve<ISearchNodeSql>(), TimeProvider.System) { RowsPerSecond = Math.Max(1, rows / 3) };
+        var pacedWatch = System.Diagnostics.Stopwatch.StartNew();
         using (IDisposable rebuildLock = root.TryLockRebuild()!)
         {
             Assert.Null(root.TryLockRebuild());
-            RebuildResult second = await rebuilder.RebuildAsync(root, rebuildLock, Settings, Retention, null, CancellationToken.None);
+            RebuildResult second = await paced.RebuildAsync(root, rebuildLock, Settings, Retention, null, CancellationToken.None);
             Assert.Equal(second.Generation, root.ReadCurrent());
         }
+
+        Assert.True(pacedWatch.Elapsed >= TimeSpan.FromSeconds(2.9), $"paced rebuild took {pacedWatch.Elapsed.TotalSeconds:F2} s");
 
         Assert.False(Directory.Exists(root.GenerationPath(first.Generation)));
 

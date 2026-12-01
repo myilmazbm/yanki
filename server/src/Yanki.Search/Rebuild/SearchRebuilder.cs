@@ -15,9 +15,9 @@ namespace Yanki.Search.Rebuild;
 /// <remarks>
 /// <para><b>Steps.</b> (1) Take the rebuild lock and record the start. (2) Fix the change start: the newest change row older
 /// than twice the margin; every change at or below it was committed (or rolled back) before the scan begins, so the scan
-/// reads its result, and every later one is replayed. (3) Scan live messages in time order (stored-id order, P18 e: an
-/// index built in scan order cannot stop early) up to SQL Server's clock at the start minus the margin, and commit with the
-/// settled cursor at that bound. (4) Catch up with an ordinary <see cref="SearchFeed"/> until it is caught up. (5) Commit,
+/// reads its result, and every later one is replayed. (3) Scan every message in time order (stored-id order, P18 e: an
+/// index built in scan order cannot stop early), a deleted one as its placeholder (P20 (dz)), up to SQL Server's clock at
+/// the start minus the margin, and commit with the settled cursor at that bound. (4) Catch up with an ordinary <see cref="SearchFeed"/> until it is caught up. (5) Commit,
 /// close, and make the new generation current (one atomic rename). (6) Delete the old generation, or leave it to the
 /// service that still has it open.</para>
 /// <para><b>Crashes.</b> Before (5) the pointer still names the old generation (or none on a new node): the next start
@@ -26,10 +26,10 @@ namespace Yanki.Search.Rebuild;
 /// the same way. A rebuild that did not finish is not resumed; it is started again.</para>
 /// <para><b>Cost to SQL.</b> The scan reads <see cref="SearchFeedSettings.BatchSize"/> rows per statement through the
 /// unique index on the id with one key lookup per row (no new index on <c>messages</c>, T16), under RCSI: no shared lock,
-/// nothing held between pages. Its pages are spread over the table's history, away from the tail that sends write. The
-/// pages are read back to back with no pause or rate limit: on a large, cold table the scan pulls much of
-/// <c>messages</c> through the buffer pool while sends run. Whether to pace it (and with which setting) is open with the
-/// lead; a pause lengthens the rebuild, which the retention check above must still cover.</para>
+/// nothing held between pages. Its pages are spread over the table's history, away from the tail that sends write. On a
+/// large, cold table the scan pulls much of <c>messages</c> through the buffer pool while sends run, so it can be paced
+/// (<see cref="RowsPerSecond"/>, <c>Yanki:Search:RebuildRowsPerSecond</c>, P20 (eh); unpaced by default): a pause
+/// lengthens the rebuild, which the retention check below must still cover.</para>
 /// <para><b>Retention.</b> Before the swap the rebuild checks that no change after its change start can have been swept
 /// (<see cref="SearchRebuildExpiredException"/>).</para>
 /// </remarks>
@@ -48,6 +48,12 @@ public sealed class SearchRebuilder(
 
     /// <summary>Called once the change start is fixed (the status row shows it while the rebuild runs).</summary>
     public Action<long>? ChangeStartObserved { get; init; }
+
+    /// <summary>
+    /// Most rows the scan reads per second (0: no limit): after each page the scan waits, on the <see cref="TimeProvider"/>,
+    /// until the rows read so far are within the rate since the scan began.
+    /// </summary>
+    public int RowsPerSecond { get; init; }
 
     /// <summary>
     /// Rebuilds into a new generation of <paramref name="root"/> and makes it current. The caller holds
@@ -169,6 +175,21 @@ public sealed class SearchRebuilder(
         return new Guid(bytes, bigEndian: true);
     }
 
+    /// <summary>Waits until <paramref name="rows"/> read since <paramref name="started"/> are within <see cref="RowsPerSecond"/>.</summary>
+    private async Task PaceAsync(long rows, long started, CancellationToken cancellationToken)
+    {
+        if (RowsPerSecond <= 0)
+        {
+            return;
+        }
+
+        TimeSpan ahead = TimeSpan.FromSeconds((double)rows / RowsPerSecond) - time.GetElapsedTime(started);
+        if (ahead > TimeSpan.Zero)
+        {
+            await Task.Delay(ahead, time, cancellationToken);
+        }
+    }
+
     private async Task<long> ScanAsync(
         ISearchIndexHandle handle,
         Guid bound,
@@ -180,6 +201,8 @@ public sealed class SearchRebuilder(
         Guid? after = null;
         long scanned = 0;
         long sinceCommit = 0;
+        long rows = 0;
+        long scanStarted = time.GetTimestamp();
         while (true)
         {
             SearchFeedPage page = await reader.ReadForRebuildAsync(after, settings.BatchSize, cancellationToken);
@@ -192,13 +215,20 @@ public sealed class SearchRebuilder(
             var documents = reachedBound
                 ? page.Documents.Where(document => MessageIdOrder.Compare(document.MessageId, bound) <= 0).ToList()
                 : page.Documents;
-            if (documents.Count > 0)
+            var deletions = reachedBound
+                ? page.Deletions.Where(deletion => MessageIdOrder.Compare(deletion.MessageId, bound) <= 0).ToList()
+                : page.Deletions;
+            if (documents.Count + deletions.Count > 0)
             {
-                await handle.ApplyAsync(new SearchIndexBatch(documents, []), cancellationToken);
-                scanned += documents.Count;
-                sinceCommit += documents.Count;
-                metrics?.RebuildWrote(documents.Count);
+                // Deleted messages too: their placeholders keep one document per seq (P20 (dz)).
+                await handle.ApplyAsync(new SearchIndexBatch(documents, deletions), cancellationToken);
+                scanned += documents.Count + deletions.Count;
+                sinceCommit += documents.Count + deletions.Count;
+                metrics?.RebuildWrote(documents.Count + deletions.Count);
             }
+
+            rows += page.Documents.Count + page.Deletions.Count;
+            await PaceAsync(rows, scanStarted, cancellationToken);
 
             progress?.Invoke(scanned);
             if (reachedBound)

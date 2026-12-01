@@ -55,21 +55,23 @@ internal static class SearchSql
         Guid id = MessageIdStorage.Read(reader, offset);
         Guid conversationId = reader.GetGuid(offset + 1);
         long seq = reader.GetInt64(offset + 2);
+        DateTime createdAt = DateTime.SpecifyKind(reader.GetDateTime(offset + 4), DateTimeKind.Utc);
         bool deleted = !reader.IsDBNull(offset + 7);
         if (deleted)
         {
-            return new SearchRow(id, conversationId, seq, null);
+            return new SearchRow(id, conversationId, seq, createdAt, null);
         }
 
+        // A row of any kind becomes a document; one without text has no text tokens (P20 (dz): every seq is indexed).
         var document = new SearchDocument(
             id,
             conversationId,
             seq,
             reader.GetGuid(offset + 3),
-            DateTime.SpecifyKind(reader.GetDateTime(offset + 4), DateTimeKind.Utc),
+            createdAt,
             reader.IsDBNull(offset + 5) ? null : MessageIdStorage.Read(reader, offset + 5),
             reader.IsDBNull(offset + 6) ? string.Empty : reader.GetString(offset + 6));
-        return new SearchRow(id, conversationId, seq, document);
+        return new SearchRow(id, conversationId, seq, createdAt, document);
     }
 
     /// <summary>A UTC <c>datetime2</c>.</summary>

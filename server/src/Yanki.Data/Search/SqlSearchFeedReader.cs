@@ -1,5 +1,6 @@
 using System.Data;
 using Microsoft.Data.SqlClient;
+using Yanki.Core.Ids;
 using Yanki.Core.Search;
 using Yanki.Data.Chat;
 
@@ -28,8 +29,8 @@ public sealed class SqlSearchFeedReader(SqlConnectionSource connections) : ISear
         ORDER BY k.id;
         """;
 
-    // The rebuild scan: the same seek without the clock bound (the rebuild bounds it itself). Deleted rows are read too so
-    // the next page starts after them; they come back as deletions.
+    // The rebuild scan: the same seek without the clock bound (the rebuild bounds it itself). Deleted rows are read too:
+    // they come back as deletions, and the rebuild writes their placeholders (P20 (dz)).
     private const string RebuildSql = $"""
         SET NOCOUNT ON;
         SELECT k.id, {SearchSql.MessageColumns}
@@ -44,7 +45,7 @@ public sealed class SqlSearchFeedReader(SqlConnectionSource connections) : ISear
     // SYSUTCDATETIME() is a runtime constant of the statement: the gap age is measured against the clock of the read.
     private const string ChangesSql = $"""
         SET NOCOUNT ON;
-        SELECT TOP (@limit) c.id, c.changed_at, c.message_id, SYSUTCDATETIME(), {SearchSql.MessageColumns}
+        SELECT TOP (@limit) c.id, c.changed_at, c.message_id, SYSUTCDATETIME(), c.conversation_id, c.seq, {SearchSql.MessageColumns}
         FROM dbo.message_changes AS c
         LEFT JOIN dbo.messages AS m ON m.conversation_id = c.conversation_id AND m.seq = c.seq
         WHERE c.id > @after_change
@@ -101,7 +102,9 @@ public sealed class SqlSearchFeedReader(SqlConnectionSource connections) : ISear
                             SearchSql.Utc(reader, 1),
                             Modeling.MessageIdStorage.Read(reader, 2),
                             SearchSql.Utc(reader, 3),
-                            SearchSql.ReadRow(reader, 4)));
+                            reader.GetGuid(4),
+                            reader.GetInt64(5),
+                            SearchSql.ReadRow(reader, 6)));
                     }
                 }
 
@@ -124,7 +127,7 @@ public sealed class SqlSearchFeedReader(SqlConnectionSource connections) : ISear
         long last = afterChangeId;
         bool held = false;
         var upserts = new Dictionary<Guid, SearchDocument>();
-        var deletions = new HashSet<Guid>();
+        var deletions = new Dictionary<Guid, SearchDeletion>();
         var order = new List<Guid>();
 
         foreach (ChangeRow row in rows)
@@ -140,10 +143,13 @@ public sealed class SqlSearchFeedReader(SqlConnectionSource connections) : ISear
                 expected = row.Id + 1;
             }
 
-            // The message is gone (purged) or deleted: either way the index must not hold it.
+            // The message is deleted or its row is gone (purged): either way the index keeps only its placeholder. A gone
+            // row's time is its id's time (the change row has no creation time; the placeholder only needs a time near it).
             if (row.Message is not { Document: { } document })
             {
-                if (deletions.Add(row.MessageId))
+                SearchDeletion deletion = row.Message?.AsDeletion()
+                    ?? new SearchDeletion(row.MessageId, row.ConversationId, row.Seq, UuidV7.TimeOf(row.MessageId).UtcDateTime);
+                if (deletions.TryAdd(row.MessageId, deletion))
                 {
                     upserts.Remove(row.MessageId);
                     order.Remove(row.MessageId);
@@ -152,7 +158,7 @@ public sealed class SqlSearchFeedReader(SqlConnectionSource connections) : ISear
                 continue;
             }
 
-            if (deletions.Contains(row.MessageId))
+            if (deletions.ContainsKey(row.MessageId))
             {
                 continue;
             }
@@ -165,13 +171,13 @@ public sealed class SqlSearchFeedReader(SqlConnectionSource connections) : ISear
             upserts[row.MessageId] = document;
         }
 
-        return new SearchChangePage([.. order.Select(id => upserts[id])], [.. deletions], last);
+        return new SearchChangePage([.. order.Select(id => upserts[id])], [.. deletions.Values], last);
     }
 
     private static async Task<SearchFeedPage> ReadPageAsync(SqlCommand command, CancellationToken cancellationToken)
     {
         var documents = new List<SearchDocument>();
-        var deletions = new List<Guid>();
+        var deletions = new List<SearchDeletion>();
         Guid? last = null;
         await using SqlDataReader reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
@@ -184,7 +190,7 @@ public sealed class SqlSearchFeedReader(SqlConnectionSource connections) : ISear
             }
             else
             {
-                deletions.Add(row.MessageId);
+                deletions.Add(row.AsDeletion());
             }
         }
 
@@ -192,5 +198,5 @@ public sealed class SqlSearchFeedReader(SqlConnectionSource connections) : ISear
     }
 
     /// <summary>One <c>message_changes</c> row with its message's current state (null when the message row is gone).</summary>
-    internal sealed record ChangeRow(long Id, DateTime ChangedAt, Guid MessageId, DateTime Now, SearchRow? Message);
+    internal sealed record ChangeRow(long Id, DateTime ChangedAt, Guid MessageId, DateTime Now, Guid ConversationId, long Seq, SearchRow? Message);
 }

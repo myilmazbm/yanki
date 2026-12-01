@@ -70,10 +70,13 @@ public sealed record SettledKeysPage(IReadOnlyList<MessageKey> Keys, DateTime Bo
 public readonly record struct SeqRange(Guid ConversationId, long FromSeq, long ThroughSeq);
 
 /// <summary>One message as the search node reads it: its document, or null when it is deleted.</summary>
-public sealed record SearchRow(Guid MessageId, Guid ConversationId, long Seq, SearchDocument? Document)
+public sealed record SearchRow(Guid MessageId, Guid ConversationId, long Seq, DateTime CreatedAt, SearchDocument? Document)
 {
     /// <summary>The message is deleted (soft deleted; its text is gone).</summary>
     public bool Deleted => Document is null;
+
+    /// <summary>The message as a deletion: what its placeholder document keeps (P20 (dz)).</summary>
+    public SearchDeletion AsDeletion() => new(MessageId, ConversationId, Seq, CreatedAt);
 }
 
 /// <summary>Result of <see cref="ISearchNodeSql.ReadLastSeqsAsync"/>.</summary>

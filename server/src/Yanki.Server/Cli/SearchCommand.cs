@@ -107,7 +107,10 @@ internal static class SearchCommand
             services.GetRequiredService<ISearchNodeSql>(),
             time,
             services.GetService<SearchNodeMetrics>(),
-            services.GetService<ILogger<SearchRebuilder>>());
+            services.GetService<ILogger<SearchRebuilder>>())
+        {
+            RowsPerSecond = options.RebuildRowsPerSecond,
+        };
         var settings = new SearchFeedSettings(TimeSpan.FromMilliseconds(options.FeedMarginMs), options.FeedBatchSize);
 
         Console.WriteLine($"Rebuilding the search index in {path} from SQL. The current index keeps serving until the swap; Ctrl+C cancels.");

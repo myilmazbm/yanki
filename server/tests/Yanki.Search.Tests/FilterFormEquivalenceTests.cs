@@ -78,7 +78,7 @@ public sealed class FilterFormEquivalenceTests
             const int Messages = 12_000;
             long previousTicks = 0;
             var batch = new List<SearchDocument>();
-            var deletions = new List<Guid>();
+            var deletions = new List<SearchDocument>();
             for (int i = 0; i < Messages; i++)
             {
                 Guid conversation = corpus._conversations[corpus._random.Next(corpus._conversations.Length)];
@@ -112,7 +112,7 @@ public sealed class FilterFormEquivalenceTests
                 if (corpus._live.Count > 10 && corpus._random.NextDouble() < 0.02)
                 {
                     SearchDocument gone = corpus.Any();
-                    deletions.Add(gone.MessageId);
+                    deletions.Add(gone);
                     corpus._live.Remove(gone.MessageId);
                     batch.RemoveAll(d => d.MessageId == gone.MessageId);
                 }

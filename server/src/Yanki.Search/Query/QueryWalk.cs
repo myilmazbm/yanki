@@ -138,6 +138,7 @@ internal sealed class QueryWalk
         private readonly NumericDocValues _senderLow;
         private readonly NumericDocValues _idHigh;
         private readonly NumericDocValues _idLow;
+        private readonly NumericDocValues _placeholder;
 
         public LeafScan(QueryWalk walk, AtomicReader leaf, int ord)
         {
@@ -149,10 +150,12 @@ internal sealed class QueryWalk
             _convHigh = Values(leaf, IndexFields.ConversationHigh);
             _convLow = Values(leaf, IndexFields.ConversationLow);
             _seq = Values(leaf, IndexFields.Seq);
-            _senderHigh = Values(leaf, IndexFields.SenderHigh);
-            _senderLow = Values(leaf, IndexFields.SenderLow);
+            // A segment of placeholders only (deleted messages, P20 (dz)) has no sender values: they read as 0.
+            _senderHigh = leaf.GetNumericDocValues(IndexFields.SenderHigh) ?? DocValues.EMPTY_NUMERIC;
+            _senderLow = leaf.GetNumericDocValues(IndexFields.SenderLow) ?? DocValues.EMPTY_NUMERIC;
             _idHigh = Values(leaf, IndexFields.IdHigh);
             _idLow = Values(leaf, IndexFields.IdLow);
+            _placeholder = IndexFields.PlaceholderMarks(leaf);
         }
 
         public void Range(ICandidates candidates, int from, int to)
@@ -164,6 +167,12 @@ internal sealed class QueryWalk
             {
                 _walk.Candidates++;
                 if (_live is not null && !_live.Get(doc))
+                {
+                    continue;
+                }
+
+                // A deleted message's placeholder matches no text, but without text every document matches.
+                if (query.Text.IsEmpty && _placeholder.Get(doc) != 0)
                 {
                     continue;
                 }

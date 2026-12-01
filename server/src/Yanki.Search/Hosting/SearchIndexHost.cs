@@ -20,10 +20,12 @@ namespace Yanki.Search.Hosting;
 /// switches to a generation a <c>yanki search rebuild</c> made current.
 /// </summary>
 /// <remarks>
-/// Ready means: an index is open, the node is not behind retention, and the feed was caught up within the last
-/// <see cref="ReadyWindow"/> (a node that cannot read SQL stops taking queries rather than serve deleted text). The feed
-/// commits at most once per <see cref="CommitInterval"/>; a crash resumes from the last commit and re-applies
-/// idempotently.
+/// Ready means: an index is open and warmed up, the node is not behind retention, and the feed was caught up within the
+/// last <see cref="ReadyWindow"/> (a node that cannot read SQL stops taking queries rather than serve deleted text). The
+/// warm-up (P20 (ee)) runs before an opened index serves: at start, after the node's own rebuild, and before a switch to a
+/// generation another process rebuilt (the old one keeps serving and its feed keeps running meanwhile). The feed commits at
+/// most once per <see cref="CommitInterval"/> and refreshes the index on its own cadence (<see cref="SearchFeed.RefreshIfDue"/>);
+/// a crash resumes from the last commit and re-applies idempotently.
 /// </remarks>
 public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
 {
@@ -98,7 +100,10 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
     public string State => IsReady ? SearchNodeStates.Ready : (_state == SearchNodeStates.Ready ? SearchNodeStates.CatchingUp : _state);
 
     /// <summary>The feed settings from <c>Yanki:Search</c>.</summary>
-    public SearchFeedSettings Settings => new(TimeSpan.FromMilliseconds(_options.FeedMarginMs), _options.FeedBatchSize);
+    public SearchFeedSettings Settings => new(TimeSpan.FromMilliseconds(_options.FeedMarginMs), _options.FeedBatchSize)
+    {
+        RefreshInterval = TimeSpan.FromMilliseconds(_options.RefreshIntervalMs),
+    };
 
     /// <inheritdoc />
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
@@ -196,80 +201,116 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         long lastRetentionCheck = _time.GetTimestamp();
         long lastPointerCheck = _time.GetTimestamp();
         DateTime? stateWrittenAt = null;
+        Task<Prepared?>? switching = null;
         _state = SearchNodeStates.Ready;
 
-        while (!cancellationToken.IsCancellationRequested)
+        try
         {
-            if (_time.GetElapsedTime(lastPointerCheck) >= TimeSpan.FromSeconds(1))
+            while (!cancellationToken.IsCancellationRequested)
             {
-                lastPointerCheck = _time.GetTimestamp();
-                if (root.ReadCurrent() is { } current && current != serving.Generation
-                    && await SwitchAsync(engine, root, current, cancellationToken))
+                if (switching is null && _time.GetElapsedTime(lastPointerCheck) >= TimeSpan.FromSeconds(1))
                 {
-                    serving = _serving!;
-                    stateWrittenAt = null;
-                    DeleteLeftovers(root);
+                    lastPointerCheck = _time.GetTimestamp();
+                    if (root.ReadCurrent() is { } current && current != serving.Generation)
+                    {
+                        // Opened and warmed beside the serving index, whose feed keeps running; switched once ready.
+                        switching = PrepareAsync(engine, root, current, cancellationToken);
+                    }
                 }
-            }
 
-            FeedPollResult poll;
-            try
-            {
-                poll = await serving.Feed.PollAsync(cancellationToken);
-            }
-            catch (DataUnavailableException ex)
-            {
-                SearchNodeLog.FeedUnavailable(_logger, ex);
-                await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(_options.FeedPollIntervalMs, 1_000)), _time, cancellationToken);
-                continue;
-            }
+                if (switching is { IsCompleted: true })
+                {
+                    Prepared? prepared = await switching;
+                    switching = null;
+                    if (prepared is not null)
+                    {
+                        await SwitchAsync(root, prepared, cancellationToken);
+                        serving = _serving!;
+                        stateWrittenAt = null;
+                        DeleteLeftovers(root);
+                    }
+                }
 
-            if (poll.CaughtUp)
-            {
-                Interlocked.Exchange(ref _lastCaughtUp, _time.GetTimestamp());
-            }
-
-            if (serving.Feed.HasUncommitted && _time.GetElapsedTime(lastCommit) >= CommitInterval)
-            {
-                await CommitAsync(root, serving, cancellationToken);
-                lastCommit = _time.GetTimestamp();
-                stateWrittenAt = serving.Feed.SafeAt;
-            }
-            else if (serving.Feed.SafeAt is { } safeAt && (stateWrittenAt is null || safeAt - stateWrittenAt.Value >= StatusInterval))
-            {
-                // Idle: nothing to commit, but the safe point moves on (RetentionRule).
-                WriteFeedState(root, serving);
-                stateWrittenAt = safeAt;
-            }
-
-            if (_time.GetElapsedTime(lastRetentionCheck) >= RetentionCheckInterval)
-            {
-                lastRetentionCheck = _time.GetTimestamp();
-                RetentionState? retention = null;
+                FeedPollResult poll;
                 try
                 {
-                    retention = await _sql.ReadRetentionStateAsync(_node.NodeId, serving.Feed.Committed.ChangeId, cancellationToken);
+                    poll = await serving.Feed.PollAsync(cancellationToken);
                 }
                 catch (DataUnavailableException ex)
                 {
                     SearchNodeLog.FeedUnavailable(_logger, ex);
+                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(_options.FeedPollIntervalMs, 1_000)), _time, cancellationToken);
+                    continue;
                 }
 
-                if (retention is not null
-                    && RetentionRule.Behind(retention, Retention, Settings.Margin, serving.Feed.SafeAt) is { } reason)
+                if (poll.CaughtUp)
                 {
-                    SearchNodeLog.BehindRetention(_logger, reason);
-                    _state = SearchNodeStates.BehindRetention;
-                    await CloseAsync(commit: false, root);
-                    return;
+                    Interlocked.Exchange(ref _lastCaughtUp, _time.GetTimestamp());
                 }
 
-                StartPurgeIfDue(serving, cancellationToken);
-            }
+                if (serving.Feed.HasUncommitted && _time.GetElapsedTime(lastCommit) >= CommitInterval)
+                {
+                    await CommitAsync(root, serving, cancellationToken);
+                    lastCommit = _time.GetTimestamp();
+                    stateWrittenAt = serving.Feed.SafeAt;
+                }
 
-            if (poll.CaughtUp)
+                else if (serving.Feed.SafeAt is { } safeAt && (stateWrittenAt is null || safeAt - stateWrittenAt.Value >= StatusInterval))
+                {
+                    // Idle: nothing to commit, but the safe point moves on (RetentionRule).
+                    WriteFeedState(root, serving);
+                    stateWrittenAt = safeAt;
+                }
+
+                // P20 (ef): what the rounds applied becomes searchable on the refresh cadence (a commit above already did).
+                serving.Feed.RefreshIfDue();
+
+                if (_time.GetElapsedTime(lastRetentionCheck) >= RetentionCheckInterval)
+                {
+                    lastRetentionCheck = _time.GetTimestamp();
+                    RetentionState? retention = null;
+                    try
+                    {
+                        retention = await _sql.ReadRetentionStateAsync(_node.NodeId, serving.Feed.Committed.ChangeId, cancellationToken);
+                    }
+                    catch (DataUnavailableException ex)
+                    {
+                        SearchNodeLog.FeedUnavailable(_logger, ex);
+                    }
+
+                    if (retention is not null
+                        && RetentionRule.Behind(retention, Retention, Settings.Margin, serving.Feed.SafeAt) is { } reason)
+                    {
+                        SearchNodeLog.BehindRetention(_logger, reason);
+                        _state = SearchNodeStates.BehindRetention;
+                        await CloseAsync(commit: false, root);
+                        return;
+                    }
+
+                    StartPurgeIfDue(serving, cancellationToken);
+                }
+
+                if (poll.CaughtUp)
+                {
+                    // No longer than until the next refresh is due, so a refresh is not held back by a poll interval.
+                    TimeSpan wait = TimeSpan.FromMilliseconds(_options.FeedPollIntervalMs);
+                    if (serving.Feed.RefreshDueIn is { } due && due < wait)
+                    {
+                        wait = due;
+                    }
+
+                    if (wait > TimeSpan.Zero)
+                    {
+                        await Task.Delay(wait, _time, cancellationToken);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            if (switching is not null)
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(_options.FeedPollIntervalMs), _time, cancellationToken);
+                await DiscardAsync(switching);
             }
         }
     }
@@ -370,6 +411,10 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
                 await _sql.DeleteStatusAsync(previous, cancellationToken);
             }
 
+            // Not ready before the warm-up: the first queries must not pay the disk or compute a time summary (P20 (ee)).
+            _state = SearchNodeStates.WarmingUp;
+            await WarmUpAsync(handle, generation, cancellationToken);
+
             var feed = new SearchFeed(handle, _reader, _sql, Settings, position, _time, _metrics, _logger, state?.Gaps, state?.SafeAt);
             var serving = new Serving(generation, handle, hold, feed);
             WriteFeedState(root, serving);
@@ -407,7 +452,11 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
     private void WriteFeedState(SearchIndexRoot root, Serving serving) =>
         root.WriteFeedState(serving.Generation, new FeedState(serving.Feed.SafeAt, _node.NodeId, serving.Feed.OpenGaps));
 
-    private async Task<bool> SwitchAsync(ISearchIndexEngine engine, SearchIndexRoot root, string generation, CancellationToken cancellationToken)
+    /// <summary>
+    /// Opens and warms up <paramref name="generation"/> (made current by another process) while the serving index keeps
+    /// serving; null when it cannot be taken yet (the rebuild still lets go of it) or has no commit.
+    /// </summary>
+    private async Task<Prepared?> PrepareAsync(ISearchIndexEngine engine, SearchIndexRoot root, string generation, CancellationToken cancellationToken)
     {
         IDisposable hold;
         try
@@ -416,36 +465,58 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         }
         catch (IOException)
         {
-            return false; // The rebuild is still letting go of it; next round.
+            return null; // The rebuild is still letting go of it; next round.
         }
 
-        ISearchIndexHandle handle;
+        ISearchIndexHandle? handle = null;
         try
         {
             handle = await engine.OpenAsync(root.GenerationPath(generation), cancellationToken);
+            if (handle.CommittedPosition is null)
+            {
+                await handle.DisposeAsync();
+                hold.Dispose();
+                return null;
+            }
+
+            await WarmUpAsync(handle, generation, cancellationToken);
+            return new Prepared(generation, handle, hold);
         }
         catch
         {
+            if (handle is not null)
+            {
+                await handle.DisposeAsync();
+            }
+
             hold.Dispose();
             throw;
         }
+    }
 
-        if (handle.CommittedPosition is not { } position)
-        {
-            await handle.DisposeAsync();
-            hold.Dispose();
-            return false;
-        }
-
+    /// <summary>Makes a prepared generation the serving one; the old handle is disposed once its queries end.</summary>
+    private async Task SwitchAsync(SearchIndexRoot root, Prepared prepared, CancellationToken cancellationToken)
+    {
         Serving old = _serving!;
-        if (old.Feed.HasUncommitted)
+        try
         {
-            await old.Feed.CommitAsync(cancellationToken);
+            if (old.Feed.HasUncommitted)
+            {
+                await old.Feed.CommitAsync(cancellationToken);
+            }
+        }
+        catch
+        {
+            await prepared.Handle.DisposeAsync();
+            prepared.Hold.Dispose();
+            throw;
         }
 
+        string generation = prepared.Generation;
+        SearchFeedPosition position = prepared.Handle.CommittedPosition!;
         FeedState? state = root.ReadFeedState(generation);
-        var feed = new SearchFeed(handle, _reader, _sql, Settings, position, _time, _metrics, _logger, state?.Gaps, state?.SafeAt);
-        var serving = new Serving(generation, handle, hold, feed);
+        var feed = new SearchFeed(prepared.Handle, _reader, _sql, Settings, position, _time, _metrics, _logger, state?.Gaps, state?.SafeAt);
+        var serving = new Serving(generation, prepared.Handle, prepared.Hold, feed);
         WriteFeedState(root, serving);
         Volatile.Write(ref _serving, serving);
         SearchNodeLog.Switched(_logger, old.Generation, generation);
@@ -454,7 +525,44 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         await old.Handle.DisposeAsync();
         old.Hold.Dispose();
         DeleteOld(root, old.Generation);
-        return true;
+    }
+
+    /// <summary>Drops a preparation the loop no longer waits for (a stop or a failure): its handle and hold are released.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "The loop is already ending; a failed or cancelled preparation has nothing left to release.")]
+    private static async Task DiscardAsync(Task<Prepared?> switching)
+    {
+        try
+        {
+            if (await switching is { } prepared)
+            {
+                await prepared.Handle.DisposeAsync();
+                prepared.Hold.Dispose();
+            }
+        }
+        catch (Exception)
+        {
+            // PrepareAsync released what it had opened before it threw.
+        }
+    }
+
+    /// <summary>Warms <paramref name="handle"/> up (P20 (ee)): summaries always, the reading within <c>WarmUpLimitSeconds</c>.</summary>
+    private async Task WarmUpAsync(ISearchIndexHandle handle, string generation, CancellationToken cancellationToken)
+    {
+        if (handle is not IServingIndex index)
+        {
+            return;
+        }
+
+        IndexWarmUpResult result = await index.WarmUpAsync(TimeSpan.FromSeconds(_options.WarmUpLimitSeconds), cancellationToken);
+        if (result.LimitReached && _options.WarmUpLimitSeconds > 0)
+        {
+            SearchNodeLog.WarmUpLimited(_logger, generation, result.SegmentsRead, result.Segments, result.SummarySeconds, result.ReadSeconds, _options.WarmUpLimitSeconds);
+        }
+        else
+        {
+            SearchNodeLog.WarmedUp(_logger, generation, result.Segments, result.Documents, result.SummarySeconds, result.ReadSeconds);
+        }
     }
 
     private async Task RebuildAsync(ISearchIndexEngine engine, SearchIndexRoot root, string? replacing, CancellationToken cancellationToken)
@@ -485,6 +593,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
             var rebuilder = new SearchRebuilder(engine, _reader, _sql, _time, _metrics, _services.GetService<ILogger<SearchRebuilder>>())
             {
                 ChangeStartObserved = changeStart => _rebuildPosition = new SearchFeedPosition(null, changeStart),
+                RowsPerSecond = _options.RebuildRowsPerSecond,
             };
             try
             {
@@ -658,6 +767,8 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
     }
 
     private sealed record Serving(string Generation, ISearchIndexHandle Handle, IDisposable Hold, SearchFeed Feed);
+
+    private sealed record Prepared(string Generation, ISearchIndexHandle Handle, IDisposable Hold);
 }
 
 /// <summary>What a search node is doing (closed set; <see cref="SearchIndexHost.State"/>).</summary>
@@ -674,6 +785,9 @@ public static class SearchNodeStates
 
     /// <summary>Opening the current generation.</summary>
     public const string Opening = "opening";
+
+    /// <summary>Reading the opened index into memory before it serves (P20 (ee)).</summary>
+    public const string WarmingUp = "warming_up";
 
     /// <summary>Building a new index (no usable index to serve).</summary>
     public const string Rebuilding = "rebuilding";

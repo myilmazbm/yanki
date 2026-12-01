@@ -14,7 +14,10 @@ namespace Yanki.Search.Index;
 /// </summary>
 /// <remarks>
 /// Computed once per segment core (one pass over the time doc values, one long per block) and cached by the core's
-/// identity, which survives reopening and new deletions; a merged segment is a new core.
+/// identity, which survives reopening and new deletions; a merged segment is a new core. Never on the query path (P20
+/// (ee)): the warm-up computes it for every segment before the node is ready (<see cref="IndexWarmUp"/>), the reader
+/// manager for every new segment before a refreshed reader is published (<see cref="WarmingReaderManager"/>), and the
+/// writer's merged-segment warmer for a merged segment before the merge is visible.
 /// </remarks>
 internal sealed class LeafTimeInfo
 {
@@ -41,12 +44,25 @@ internal sealed class LeafTimeInfo
     /// <summary>The largest time of the documents with a doc id below <paramref name="doc"/>, a multiple of <see cref="Block"/>.</summary>
     public long MaxTicksBefore(int doc) => _prefixMax[doc / Block];
 
-    /// <summary>The cached description of <paramref name="leaf"/>'s core.</summary>
+    /// <summary>
+    /// The description of <paramref name="leaf"/>'s core for a query: already computed (see the remarks). Computing it
+    /// here would be a defect of the reader's path to the query; it is still computed rather than failing the query.
+    /// </summary>
     public static LeafTimeInfo Of(AtomicReader leaf)
+    {
+        ArgumentNullException.ThrowIfNull(leaf);
+        return Cache.TryGetValue(leaf.CoreCacheKey, out LeafTimeInfo? info) ? info : Compute(leaf);
+    }
+
+    /// <summary>Computes and caches the description of <paramref name="leaf"/>'s core unless it is cached (warm-up, refresh, merge).</summary>
+    public static LeafTimeInfo Compute(AtomicReader leaf)
     {
         ArgumentNullException.ThrowIfNull(leaf);
         return Cache.GetValue(leaf.CoreCacheKey, _ => Describe(leaf));
     }
+
+    /// <summary>Whether <paramref name="leaf"/>'s core has its description.</summary>
+    public static bool IsComputed(AtomicReader leaf) => Cache.TryGetValue(leaf.CoreCacheKey, out _);
 
     private static LeafTimeInfo Describe(AtomicReader leaf)
     {

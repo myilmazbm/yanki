@@ -70,4 +70,10 @@ internal static partial class SearchNodeLog
 
     [LoggerMessage(EventId = 3620, Level = LogLevel.Warning, Message = "Deleted-text purge of {Generation} left a segment with deletions unrewritten (merges kept holding it); it is retried in {RetryHours:F1} h.")]
     public static partial void PurgeIncomplete(ILogger logger, string generation, double retryHours);
+
+    [LoggerMessage(EventId = 3621, Level = LogLevel.Information, Message = "Search index {Generation} warmed up: {Segments} segments, {Documents} documents; time summaries in {SummarySeconds:F1} s, doc values and term dictionaries read in {ReadSeconds:F1} s.")]
+    public static partial void WarmedUp(ILogger logger, string generation, int segments, long documents, double summarySeconds, double readSeconds);
+
+    [LoggerMessage(EventId = 3622, Level = LogLevel.Warning, Message = "Search index {Generation}: the warm-up's read limit of {LimitSeconds} s ran out after {SegmentsRead} of {Segments} segments (time summaries all done in {SummarySeconds:F1} s, reading {ReadSeconds:F1} s); the node serves anyway, the first queries on the rest read from disk.")]
+    public static partial void WarmUpLimited(ILogger logger, string generation, int segmentsRead, int segments, double summarySeconds, double readSeconds, int limitSeconds);
 }

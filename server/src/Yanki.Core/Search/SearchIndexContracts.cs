@@ -46,8 +46,10 @@ public interface ISearchIndexHandle : IAsyncDisposable
 
     /// <summary>
     /// Applies a batch: each document replaces any document with the same message id (an edit is a replacement), each
-    /// deletion removes it. Documents are added in the order given (time order, docs/m3-measurements.md §1.9 item 2).
-    /// Nothing is durable before <see cref="CommitAsync"/>.
+    /// deletion replaces it with a placeholder that holds no text and is never a result (docs/m3-plan.md P20 (dz): every
+    /// seq of a conversation keeps exactly one document). Documents are added in the order given (time order,
+    /// docs/m3-measurements.md §1.9 item 2). Nothing is durable before <see cref="CommitAsync"/>; when a query sees it
+    /// is the index's refresh policy.
     /// </summary>
     ValueTask ApplyAsync(SearchIndexBatch batch, CancellationToken cancellationToken);
 
@@ -97,10 +99,20 @@ public sealed record SearchDocument(Guid MessageId, Guid ConversationId, long Se
     public override string ToString() => $"SearchDocument {{ MessageId = {MessageId}, ConversationId = {ConversationId}, Seq = {Seq} }}";
 }
 
+/// <summary>
+/// A deleted message as the index keeps it (P20 (dz)): its key, conversation, seq and creation time, nothing of its text
+/// or author. The index holds a placeholder document for it so that every seq keeps one document.
+/// </summary>
+/// <param name="MessageId">The message id (the index key: the placeholder replaces the message's document).</param>
+/// <param name="ConversationId">Its conversation.</param>
+/// <param name="Seq">Its seq.</param>
+/// <param name="CreatedAt">Its stored creation time, UTC (the placeholder keeps the segment's time order).</param>
+public readonly record struct SearchDeletion(Guid MessageId, Guid ConversationId, long Seq, DateTime CreatedAt);
+
 /// <summary>What one <see cref="ISearchIndexHandle.ApplyAsync"/> changes.</summary>
 /// <param name="Upserts">New and edited messages, in time order.</param>
-/// <param name="Deletions">Ids of deleted messages.</param>
-public sealed record SearchIndexBatch(IReadOnlyList<SearchDocument> Upserts, IReadOnlyList<Guid> Deletions);
+/// <param name="Deletions">Deleted messages; applied after the upserts, so a deletion in the same batch wins.</param>
+public sealed record SearchIndexBatch(IReadOnlyList<SearchDocument> Upserts, IReadOnlyList<SearchDeletion> Deletions);
 
 /// <summary>One conversation the caller may search (T10, P18 f; mesh <c>SearchScope</c>).</summary>
 /// <param name="ConversationId">A conversation the user is a member of now.</param>
