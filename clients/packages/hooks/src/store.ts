@@ -80,14 +80,30 @@ export function useConversation(conversationId: string | undefined): Conversatio
   return useSyncExternalStore(subscribe, getSnapshot);
 }
 
+/**
+ * Whether a conversation counts in the page title's counter (P20 (bj)): never when muted or at
+ * notify level `none`; at `all` (the default) when it has unread messages; at `mentions` only when
+ * it has a mention of the user or the everyone indicator is on.
+ */
+export function countsAsUnread(conversation: ConversationView): boolean {
+  if (conversation.muted === true) return false;
+  switch (conversation.notifyLevel ?? 'all') {
+    case 'none':
+      return false;
+    case 'mentions':
+      return conversation.mentionCount > 0 || conversation.everyoneMention;
+    case 'all':
+      return conversation.unread > 0n;
+  }
+}
+
 const unreadConversations = (state: ChatState): number =>
   state.conversations.reduce(
-    (count, conversation) =>
-      conversation.unread > 0n && conversation.muted !== true ? count + 1 : count,
+    (count, conversation) => (countsAsUnread(conversation) ? count + 1 : count),
     0,
   );
 
-/** How many conversations that are not muted have unread messages (the page title's counter). */
+/** How many conversations count as unread by {@link countsAsUnread} (the page title's counter). */
 export function useUnreadConversationCount(): number {
   return useChatSelector(unreadConversations);
 }

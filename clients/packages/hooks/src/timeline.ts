@@ -1,21 +1,37 @@
-import type { ChatClient, OutboxEntry, StoredMessage } from '@yanki/core';
+import type {
+  ChatClient,
+  MessageQuery,
+  MessageView,
+  OutboxEntry,
+  StoredMessage,
+  ValueSpan,
+} from '@yanki/core';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { useChatClient } from './context.js';
 import { normalizeId, sameItems } from './equality.js';
 
 /**
- * One row of a timeline, `seq` ascending, the sends not acknowledged yet last in send order.
+ * One row of the main timeline (thread roots and plain messages; a thread reply is never a row,
+ * "Thread (T1)"), `seq` ascending, the sends not acknowledged yet last in send order.
  *
  * `key` is stable for the life of a row and is what a virtualized list keys rows by: an own
  * message keeps the key of its send (`c:<clientMsgId>`), so the row of a pending send turns into
  * the stored message in place when the `Ack` arrives, without a remount; any other message is
- * `m:<id>`. An entry object keeps its identity while its content is unchanged (same message
- * `rev`, same outbox state), so a memoized row re-renders only when its message changed.
+ * `m:<id>`. An entry object keeps its identity while what it shows is unchanged (the same stored
+ * message, the same pending layer, the same outbox state), so a memoized row re-renders only when
+ * its message changed.
  */
 export type TimelineEntry =
   | {
       readonly kind: 'message';
       readonly key: string;
+      /**
+       * The message as the UI shows it (docs/protocol.md "İstemci görünümünün sözlüğü"): draw
+       * `view.displayBody` and `view.displayMentions` (an own edit still in the queue shows at
+       * once), and treat a `delete` in `view.pending` as deleted.
+       */
+      readonly view: MessageView;
+      /** The stored state (`view.stored`). */
       readonly message: StoredMessage;
       /** Sent by the signed-in user. */
       readonly own: boolean;
@@ -27,100 +43,206 @@ export type TimelineEntry =
       readonly entry: OutboxEntry;
     };
 
+/** Where a timeline opens (`useTimeline`'s `start`). */
+export type TimelineStart =
+  | { readonly at: 'latest' }
+  /** At the first message above the read cursor `after` (its surroundings, not paged there). */
+  | { readonly at: 'unread'; readonly after: bigint }
+  /** A jump to the message with this `seq` (P19 (f)); see {@link Timeline.jumpTo}. */
+  | { readonly at: 'seq'; readonly seq: bigint };
+
 /**
- * The window of a conversation's timeline the screen renders.
+ * How the window was last placed. `epoch` grows whenever the window is placed anew (opened, a
+ * jump, back to the newest): the rows are then another stretch of the conversation, and a
+ * virtualized list starts again (keyed by `epoch`) at `key` (`align`), or at the newest row when
+ * `key` is absent.
+ */
+export interface TimelinePlacement {
+  readonly epoch: number;
+  readonly key?: string;
+  readonly align: 'start' | 'center';
+}
+
+/**
+ * A jump's state: `loading` (the window still shows what it showed), `shown` (the target is the
+ * entry `key`), `notFound` (no visible message has that `seq`: deleted for good, not visible to
+ * the user, or not in the conversation) or `failed` (its page could not be read: offline, or the
+ * server refused; `jumpTo` again retries). On `notFound` and `failed` the window shows the newest
+ * messages.
+ */
+export interface TimelineJump {
+  readonly seq: bigint;
+  readonly state: 'loading' | 'shown' | 'notFound' | 'failed';
+  readonly key?: string;
+}
+
+/**
+ * The window of a conversation's timeline the screen renders: a bounded stretch of the main
+ * timeline, not necessarily its newest part.
  *
  * Contract for a virtualized list (react-virtuoso's `firstItemIndex`, docs/spike-c-message-list.md):
- * `entries[i]` has the absolute index `firstItemIndex + i`. Loading older messages prepends
- * entries and lowers `firstItemIndex` by exactly the number prepended, so the rows already shown
- * keep their absolute index and the list does not jump. New messages and pending sends append at
- * the end. The window never drops rows at the top while it lives (deleted messages stay as
- * tombstones, `message.deletedAt`); it starts again only for another conversation.
+ * `entries[i]` has the absolute index `firstItemIndex + i`. Within one placement (`placement.epoch`)
+ * loading older messages prepends entries and lowers `firstItemIndex` by exactly the number
+ * prepended, and dropping rows at the top raises it by exactly the number dropped, so the rows
+ * that stay keep their absolute index and the list does not jump. Newer messages, new messages and
+ * pending sends append at the end. The window holds at most about `maxEntries` rows: when it grows
+ * past that, it drops rows far from the rows on screen (`setVisibleRange`), at the end opposite to
+ * where it grew. Deleted messages stay as tombstones (`message.deletedAt`).
+ *
+ * `hasNewer` says the window does not reach the newest message: new messages and pending sends
+ * are not appended then (`loadNewer` walks there, `showLatest` goes there at once); a new send of
+ * the user goes to the newest messages by itself.
  */
 export interface TimelineSnapshot {
   readonly conversationId: string;
   readonly entries: readonly TimelineEntry[];
   readonly firstItemIndex: number;
-  /** The first local read finished; before it `entries` is empty for lack of reading. */
+  /** The first placement finished; before it `entries` is empty for lack of reading. */
   readonly loaded: boolean;
-  /** Older messages may exist (locally or on the server); `loadOlder` fetches them. */
+  readonly placement: TimelinePlacement;
+  /** The current jump; absent while the window is not a jump's (cleared by `showLatest`). */
+  readonly jump?: TimelineJump;
+  /** Older messages may exist (on the device or on the server); `loadOlder` fetches them. */
   readonly hasOlder: boolean;
   readonly loadingOlder: boolean;
   /** The last `loadOlder` could not reach the server; calling it again retries. */
   readonly olderFailed: boolean;
+  /** The window does not reach the newest message; `loadNewer` fetches the next page. */
+  readonly hasNewer: boolean;
+  readonly loadingNewer: boolean;
+  /** The last `loadNewer` could not reach the server; calling it again retries. */
+  readonly newerFailed: boolean;
 }
 
 export interface Timeline extends TimelineSnapshot {
   /** Prepend the next older page: from the device first, then from the server. */
-  loadOlder(): void;
+  readonly loadOlder: () => void;
+  /** Append the next newer page (only while `hasNewer`): from the device, then the server. */
+  readonly loadNewer: () => void;
+  /**
+   * Place the window around the message with this `seq` (P19 (f)): from the device when it holds
+   * it, otherwise its surroundings are read with `ChatClient.loadAround` (a detached range). A
+   * thread reply is shown at its root. Neither this nor reading the jump's window moves the read
+   * cursor: `markSeen` is ignored while a jump is `loading` or `shown`.
+   */
+  readonly jumpTo: (seq: bigint) => void;
+  /** Place the window at the newest messages (and end the jump). */
+  readonly showLatest: () => void;
   /**
    * The user saw the message with this `seq` (it was on screen while the page was readable). The
    * highest seen `seq` moves the read cursor (`ChatClient.markRead`, at most once a second); while
    * the timeline is not readable it is held and sent once it is.
    */
-  markSeen(seq: bigint): void;
+  readonly markSeen: (seq: bigint) => void;
+  /** The absolute indices of the rows on screen (the list's rendered range). */
+  readonly setVisibleRange: (start: number, end: number) => void;
 }
 
 export interface TimelineOptions {
   /** Messages per page read (device and server). Default 50. */
   pageSize?: number;
+  /** About how many rows the window holds at most (see {@link TimelineSnapshot}). Default 200. */
+  maxEntries?: number;
   /**
    * The user can read the timeline now (the page is visible and focused, the app decides).
    * Default `true`. While `false`, {@link Timeline.markSeen} does not move the read cursor.
    */
   readable?: boolean;
+  /** Where the window opens; read when the window is created (another conversation). */
+  start?: TimelineStart;
 }
 
-/** Room below the first absolute index for every prepend a window can see. */
+/** Room below the first absolute index for every prepend a placement can see. */
 export const TIMELINE_BASE_INDEX = 1_000_000_000;
 const DEFAULT_PAGE_SIZE = 50;
-/** Page size of the re-read of a window that grew large. */
-const REREAD_PAGE = 500;
+const DEFAULT_MAX_ENTRIES = 200;
+/** Rows read above the first unread message when a conversation opens there. */
+const UNREAD_CONTEXT = 10;
+/** Server pages read in a row when they bring no message of the main timeline (only replies). */
+const MAX_EMPTY_FETCHES = 5;
 
 const EMPTY_ENTRIES: readonly TimelineEntry[] = Object.freeze([]);
+const LATEST: TimelineStart = { at: 'latest' };
+
+/** A stretch of `seq` held on the device without a hole: the live window or a detached range. */
+interface Held {
+  readonly from: bigint;
+  /** `null`: the live window (it reaches the newest message). */
+  readonly to: bigint | null;
+}
+
+interface Read {
+  readonly rows: readonly MessageView[];
+  /** The read reached the end of its held range: nothing more there on the device. */
+  readonly edge: boolean;
+}
+
+class Superseded extends Error {
+  override readonly name = 'Superseded';
+}
 
 /**
- * The window behind {@link useTimeline}, outside React. It reads the stored messages of one
- * conversation through `ChatClient.listMessages` (the M2 surface) and re-reads the window when
- * the conversation's `messagesVersion` grows; the pending sends come from
- * `ConversationView.outbox`. Reads run one at a time, in order.
+ * The window behind {@link useTimeline}, outside React. It reads the message views of one
+ * conversation's main timeline through `ChatClient.messageViews` (`roots: true`), only from the
+ * held range it stands in (the live window or one detached range, P19 (f): a message the device
+ * holds outside them, a thread page's root for example, is not part of the timeline), and reads
+ * the window again when the conversation's `messagesVersion` grows. The pending sends come from
+ * `ConversationView.outbox`. Work runs one step at a time; placing the window anew drops what was
+ * still running for the previous placement.
  */
 export class TimelineWindow {
-  private messages: readonly StoredMessage[] = [];
-  /** `seq` of the lowest message of the first non-empty read: index `TIMELINE_BASE_INDEX`. */
-  private anchor: bigint | undefined;
+  private rows: readonly MessageView[] = [];
+  private firstIndex = TIMELINE_BASE_INDEX;
+  /** The window reaches the newest message: new messages and pending sends append. */
+  private tail = true;
   private outbox: readonly OutboxEntry[] = [];
   /** Pending sends shown until a read confirms they were stored (no flicker on the Ack). */
   private keptPending: readonly OutboxEntry[] = [];
+  private readonly knownSends = new Set<string>();
   private version = -1;
   private hasOlder = true;
   private loadingOlder = false;
   private olderFailed = false;
+  private loadingNewer = false;
+  private newerFailed = false;
   private loaded = false;
+  private placement: TimelinePlacement = { epoch: 0, align: 'start' };
+  private jump: TimelineJump | undefined;
+  /** Positions in `entries` of the rows on screen; `null` until the list reports them. */
+  private visible: { start: number; end: number } | null = null;
   private snapshot: TimelineSnapshot;
   private readonly entryCache = new Map<string, TimelineEntry>();
   private readonly listeners = new Set<() => void>();
   private chain: Promise<void> = Promise.resolve();
-  private refreshQueued = false;
+  /** Grows with every stop and every placement: work of an older one is dropped. */
   private generation = 0;
+  private refreshQueued = false;
   private running = false;
   private unsubscribe: (() => void) | null = null;
   private readable = true;
   private seen = -1n;
+  private initial: TimelineStart;
 
   constructor(
     private readonly client: ChatClient,
     readonly conversationId: string,
     private readonly pageSize: number = DEFAULT_PAGE_SIZE,
+    start: TimelineStart = LATEST,
+    private readonly maxEntries: number = DEFAULT_MAX_ENTRIES,
   ) {
+    this.initial = start;
     this.snapshot = {
       conversationId,
       entries: EMPTY_ENTRIES,
       firstItemIndex: TIMELINE_BASE_INDEX,
       loaded: false,
+      placement: this.placement,
       hasOlder: true,
       loadingOlder: false,
       olderFailed: false,
+      hasNewer: false,
+      loadingNewer: false,
+      newerFailed: false,
     };
   }
 
@@ -138,17 +260,22 @@ export class TimelineWindow {
     if (this.running) return;
     this.running = true;
     this.generation += 1;
-    // Work queued for the previous run is skipped by the new generation: nothing of it is pending.
     this.refreshQueued = false;
     this.loadingOlder = false;
+    this.loadingNewer = false;
     this.unsubscribe = this.client.store.subscribe(() => {
       this.onStore();
     });
     const view = this.client.store.conversation(this.conversationId);
     this.outbox = view?.outbox ?? [];
+    for (const entry of this.outbox) this.knownSends.add(entry.clientMsgId);
     this.version = view?.messagesVersion ?? -1;
-    if (this.loaded) this.queueRefresh();
-    else this.enqueue((generation) => this.initial(generation));
+    if (this.loaded) {
+      this.queueRefresh();
+    } else {
+      const start = this.initial;
+      this.enqueue((generation) => this.place(generation, start));
+    }
   }
 
   stop(): void {
@@ -159,15 +286,46 @@ export class TimelineWindow {
   }
 
   readonly loadOlder = (): void => {
-    if (!this.running || this.loadingOlder || !this.hasOlder) return;
+    if (!this.running || this.loadingOlder || !this.hasOlder || !this.loaded) return;
     this.loadingOlder = true;
-    this.publish();
+    this.rebuild();
     this.enqueue((generation) => this.older(generation));
+  };
+
+  readonly loadNewer = (): void => {
+    if (!this.running || this.loadingNewer || this.tail || !this.loaded) return;
+    this.loadingNewer = true;
+    this.rebuild();
+    this.enqueue((generation) => this.newer(generation));
+  };
+
+  readonly jumpTo = (seq: bigint): void => {
+    if (!this.running) {
+      this.initial = { at: 'seq', seq };
+      return;
+    }
+    this.jump = { seq, state: 'loading' };
+    this.replan({ at: 'seq', seq });
+  };
+
+  readonly showLatest = (): void => {
+    if (!this.running) {
+      this.initial = LATEST;
+      return;
+    }
+    this.jump = undefined;
+    this.replan(LATEST);
   };
 
   readonly markSeen = (seq: bigint): void => {
     if (seq > this.seen) this.seen = seq;
     this.flushSeen();
+  };
+
+  readonly setVisibleRange = (start: number, end: number): void => {
+    const from = start - this.firstIndex;
+    const to = end - this.firstIndex;
+    this.visible = { start: Math.max(0, from), end: Math.max(0, to) };
   };
 
   setReadable(readable: boolean): void {
@@ -177,6 +335,8 @@ export class TimelineWindow {
 
   private flushSeen(): void {
     if (!this.running || !this.readable || this.seen < 0n) return;
+    // A jump moves neither the read cursor nor the unread count (P19 (f)).
+    if (this.jump?.state === 'loading' || this.jump?.state === 'shown') return;
     const view = this.client.store.conversation(this.conversationId);
     if (view !== undefined && this.seen <= view.lastReadSeq) return;
     this.client.markRead(this.conversationId, this.seen);
@@ -193,6 +353,17 @@ export class TimelineWindow {
         ...this.outbox.filter((entry) => !next.has(entry.clientMsgId)),
       ];
       this.outbox = view.outbox;
+      let sent = false;
+      for (const entry of view.outbox) {
+        if (this.knownSends.has(entry.clientMsgId)) continue;
+        this.knownSends.add(entry.clientMsgId);
+        if (entry.parentId === undefined) sent = true;
+      }
+      if (sent && this.loaded && !this.tail) {
+        // The user wrote a message: it is shown where it goes, at the newest messages.
+        this.showLatest();
+        return;
+      }
       this.rebuild();
       this.queueRefresh();
     }
@@ -201,6 +372,17 @@ export class TimelineWindow {
       this.queueRefresh();
     }
     this.flushSeen();
+  }
+
+  /** Places the window anew: everything queued or running for the previous placement is dropped. */
+  private replan(start: TimelineStart): void {
+    this.generation += 1;
+    this.refreshQueued = false;
+    this.loadingOlder = false;
+    this.loadingNewer = false;
+    this.chain = Promise.resolve();
+    this.rebuild();
+    this.enqueue((generation) => this.place(generation, start));
   }
 
   private enqueue(run: (generation: number) => Promise<void>): void {
@@ -213,7 +395,7 @@ export class TimelineWindow {
   }
 
   private queueRefresh(): void {
-    if (this.refreshQueued) return;
+    if (this.refreshQueued || !this.loaded) return;
     this.refreshQueued = true;
     this.enqueue(async (generation) => {
       this.refreshQueued = false;
@@ -221,83 +403,255 @@ export class TimelineWindow {
     });
   }
 
-  private async initial(generation: number): Promise<void> {
-    const newest = await this.client.listMessages(this.conversationId, { limit: this.pageSize });
-    if (generation !== this.generation) return;
-    this.replace(newest);
-    this.loaded = true;
-    this.rebuild();
+  private check(generation: number): void {
+    if (generation !== this.generation) throw new Superseded();
+  }
+
+  // ---- Held ranges ----------------------------------------------------------------------------
+
+  private ranges(): { detached: readonly ValueSpan[]; frontier: bigint; visibleFrom: bigint } {
+    const view = this.client.store.conversation(this.conversationId);
+    const detached = view?.detachedRanges ?? [];
+    // A test double may come without the engine.
+    const engine = this.client.engine as ChatClient['engine'] | undefined;
+    const stored = engine?.conversation(this.conversationId);
+    const highest = detached.at(-1)?.to ?? 0n;
+    return {
+      detached,
+      // Without the engine's row (a test double), nothing below the highest detached range is
+      // part of the live window.
+      frontier: stored?.historyFrontier ?? highest,
+      visibleFrom: stored?.visibleFromSeq ?? 1n,
+    };
+  }
+
+  /** The held range that contains `seq`, if any. */
+  private heldAt(seq: bigint): Held | undefined {
+    const { detached, frontier } = this.ranges();
+    for (const range of detached) if (range.from <= seq && seq <= range.to) return range;
+    return seq > frontier ? { from: frontier + 1n, to: null } : undefined;
+  }
+
+  /** The next held range above `range` (the live window last). */
+  private heldAbove(range: Held): Held | undefined {
+    if (range.to === null) return undefined;
+    const { detached, frontier } = this.ranges();
+    const top = range.to;
+    const next = detached.find((candidate) => candidate.from > top);
+    return next ?? { from: frontier + 1n, to: null };
+  }
+
+  /** Whether visible messages may exist below `range` that the device does not hold. */
+  private canFetchBelow(range: Held): boolean {
+    return range.from > this.ranges().visibleFrom;
+  }
+
+  // ---- Reads ----------------------------------------------------------------------------------
+
+  private async views(query: MessageQuery, generation: number): Promise<MessageView[]> {
+    const views = await this.client.messageViews(this.conversationId, { ...query, roots: true });
+    this.check(generation);
+    return views;
+  }
+
+  /** Up to `limit` rows of `range` below `below` (exclusive), `seq` ascending. */
+  private async readBelow(
+    below: bigint,
+    range: Held,
+    limit: number,
+    generation: number,
+  ): Promise<Read> {
+    const raw = await this.views({ beforeSeq: below, limit }, generation);
+    const rows = raw.filter((view) => inRange(view, range));
+    return { rows, edge: rows.length < raw.length || raw.length < limit };
+  }
+
+  /** Up to `limit` rows of `range` above `above` (exclusive), `seq` ascending. */
+  private async readAbove(
+    above: bigint,
+    range: Held,
+    limit: number,
+    generation: number,
+  ): Promise<Read> {
+    const raw = await this.views({ afterSeq: above, limit }, generation);
+    const rows = raw.filter((view) => inRange(view, range));
+    return { rows, edge: rows.length < raw.length || raw.length < limit };
+  }
+
+  // ---- Placement ------------------------------------------------------------------------------
+
+  private async place(generation: number, start: TimelineStart): Promise<void> {
+    try {
+      if (start.at === 'seq') {
+        await this.placeAtSeq(generation, start.seq);
+      } else if (start.at === 'unread') {
+        if (!(await this.placeAtUnread(generation, start.after)))
+          await this.placeLatest(generation);
+      } else {
+        await this.placeLatest(generation);
+      }
+    } catch (error) {
+      if (error instanceof Superseded) return;
+      throw error;
+    }
+  }
+
+  private async placeLatest(generation: number, jump?: TimelineJump): Promise<void> {
+    const { frontier } = this.ranges();
+    const live: Held = { from: frontier + 1n, to: null };
+    const read = await this.views({ limit: this.pageSize }, generation);
+    const rows = read.filter((view) => inRange(view, live));
+    const edge = rows.length < read.length || read.length < this.pageSize;
+    this.commitPlacement(rows, { tail: true, hasOlder: !edge || this.canFetchBelow(live) }, jump);
     // Less than a page on the device: the server may hold more (a conversation opened for the
     // first time on this device holds nothing yet).
-    if (newest.length < this.pageSize) {
+    if (rows.length < this.pageSize && this.hasOlder) {
       this.loadingOlder = true;
-      this.publish();
+      this.rebuild();
       await this.older(generation);
     }
   }
 
-  private async refresh(generation: number): Promise<void> {
-    const first = this.messages[0];
-    if (first === undefined) {
-      const newest = await this.client.listMessages(this.conversationId, {
-        limit: this.pageSize,
-      });
-      if (generation !== this.generation) return;
-      this.replace(newest);
-    } else {
-      // The whole window again: an edit or a delete anywhere in it changes a message's rev.
-      const read: StoredMessage[] = [];
-      let after = first.seq - 1n;
-      for (;;) {
-        const page = await this.client.listMessages(this.conversationId, {
-          afterSeq: after,
-          limit: REREAD_PAGE,
-        });
-        if (generation !== this.generation) return;
-        read.push(...page);
-        const last = page[page.length - 1];
-        if (page.length < REREAD_PAGE || last === undefined) break;
-        after = last.seq;
+  /**
+   * Opens at the first message above the read cursor, with a few read ones above it. Returns
+   * `false` when there is none (only own messages or replies are unread): the newest then.
+   */
+  private async placeAtUnread(generation: number, after: bigint): Promise<boolean> {
+    let range = this.heldAt(after + 1n);
+    if (range === undefined) {
+      // Far behind and not on the device: read its surroundings (a detached range).
+      try {
+        await this.client.loadAround(this.conversationId, after + 1n);
+      } catch {
+        return false;
       }
-      this.replace(read);
+      this.check(generation);
+      range = this.heldAt(after + 1n);
+      if (range === undefined) return false;
     }
+    const [above, below] = await Promise.all([
+      this.readAbove(after, range, this.pageSize, generation),
+      this.readBelow(after + 1n, range, UNREAD_CONTEXT, generation),
+    ]);
+    const first = above.rows.find((view) => view.stored?.senderId !== this.selfId());
+    if (first === undefined) return false;
+    const tail = range.to === null && above.edge;
+    this.commitPlacement(
+      [...below.rows, ...above.rows],
+      {
+        tail,
+        hasOlder: !below.edge || this.canFetchBelow(range),
+        key: this.keyOf(first),
+        align: 'start',
+      },
+      undefined,
+    );
+    return true;
+  }
+
+  private async placeAtSeq(generation: number, seq: bigint): Promise<void> {
+    let target: MessageView | undefined;
+    try {
+      target = await this.findTarget(generation, seq);
+    } catch (error) {
+      if (error instanceof Superseded) throw error;
+      await this.placeLatest(generation, { seq, state: 'failed' });
+      return;
+    }
+    const range = target?.seq === undefined ? undefined : this.heldAt(target.seq);
+    if (target?.seq === undefined || range === undefined) {
+      await this.placeLatest(generation, { seq, state: 'notFound' });
+      return;
+    }
+    const half = Math.max(1, Math.floor(this.pageSize / 2));
+    const [below, above] = await Promise.all([
+      this.readBelow(target.seq + 1n, range, half, generation),
+      this.readAbove(target.seq, range, half, generation),
+    ]);
+    const key = this.keyOf(target);
+    const rows = [...below.rows, ...above.rows];
+    if (!rows.some((view) => view.seq === target.seq)) {
+      await this.placeLatest(generation, { seq, state: 'notFound' });
+      return;
+    }
+    this.commitPlacement(
+      rows,
+      {
+        tail: range.to === null && above.edge,
+        hasOlder: !below.edge || this.canFetchBelow(range),
+        key,
+        align: 'center',
+      },
+      { seq, state: 'shown', key },
+    );
+  }
+
+  /**
+   * The row a jump to `seq` shows: the message itself, or the root of a reply. Its page is read
+   * from the server when the device does not hold it. `undefined`: no such visible message.
+   * Rejects when the page could not be read.
+   */
+  private async findTarget(generation: number, seq: bigint): Promise<MessageView | undefined> {
+    const lookup = async (): Promise<MessageView | undefined> => {
+      if (this.heldAt(seq) === undefined) return undefined;
+      const [found] = await this.client.messageViews(this.conversationId, {
+        afterSeq: seq - 1n,
+        limit: 1,
+      });
+      this.check(generation);
+      return found?.seq === seq ? found : undefined;
+    };
+    let found = await lookup();
+    if (found === undefined && this.heldAt(seq) === undefined) {
+      await this.client.loadAround(this.conversationId, seq);
+      this.check(generation);
+      found = await lookup();
+    }
+    const parentId = found?.stored?.parentId;
+    if (parentId === undefined) return found;
+    // A thread reply: its root is the row of the main timeline (the thread opens from there).
+    const root = await this.client.messageView(this.conversationId, { messageId: parentId });
+    this.check(generation);
+    return root?.seq !== undefined && this.heldAt(root.seq) !== undefined ? root : undefined;
+  }
+
+  private commitPlacement(
+    rows: readonly MessageView[],
+    place: {
+      tail: boolean;
+      hasOlder: boolean;
+      key?: string;
+      align?: 'start' | 'center';
+    },
+    jump: TimelineJump | undefined,
+  ): void {
+    this.rows = [];
+    this.replace(rows);
+    this.firstIndex = TIMELINE_BASE_INDEX;
+    this.tail = place.tail;
+    this.hasOlder = place.hasOlder;
+    this.olderFailed = false;
+    this.newerFailed = false;
     this.keptPending = [];
+    this.visible = null;
+    this.placement = {
+      epoch: this.placement.epoch + 1,
+      align: place.align ?? 'start',
+      ...(place.key === undefined ? {} : { key: place.key }),
+    };
+    this.jump = jump;
     this.loaded = true;
+    this.trim(place.key === undefined ? 'top' : 'both');
     this.rebuild();
   }
 
+  // ---- Growing and re-reading -----------------------------------------------------------------
+
   private async older(generation: number): Promise<void> {
     try {
-      const low = this.messages[0]?.seq;
-      let page =
-        low === undefined
-          ? []
-          : await this.client.listMessages(this.conversationId, {
-              beforeSeq: low,
-              limit: this.pageSize,
-            });
-      if (generation !== this.generation) return;
-      let hasOlder = page.length === this.pageSize;
-      if (!hasOlder) {
-        try {
-          hasOlder = await this.client.loadOlder(this.conversationId, this.pageSize);
-          this.olderFailed = false;
-        } catch {
-          // Offline or the server refused: what the device holds is shown; a later call retries.
-          hasOlder = true;
-          this.olderFailed = true;
-        }
-        if (generation !== this.generation) return;
-        page = await this.client.listMessages(
-          this.conversationId,
-          low === undefined ? { limit: this.pageSize } : { beforeSeq: low, limit: this.pageSize },
-        );
-        if (generation !== this.generation) return;
-        // The server answered more than one page below the device's window: there is more.
-        if (page.length === this.pageSize) hasOlder = true;
-      }
-      this.replace(low === undefined ? page : [...page, ...this.messages]);
-      this.hasOlder = hasOlder;
+      await this.olderSteps(generation);
+    } catch (error) {
+      if (!(error instanceof Superseded)) throw error;
     } finally {
       if (generation === this.generation) {
         this.loadingOlder = false;
@@ -306,24 +660,250 @@ export class TimelineWindow {
     }
   }
 
-  /** Takes a new window, reusing the message objects whose state did not change. */
-  private replace(next: readonly StoredMessage[]): void {
-    const previous = new Map(this.messages.map((message) => [message.id, message]));
-    this.messages = next.map((message) => {
-      const old = previous.get(message.id);
-      return old?.rev === message.rev && old.seq === message.seq ? old : message;
-    });
-    if (this.anchor === undefined && this.messages[0] !== undefined) {
-      this.anchor = this.messages[0].seq;
-      // A window that starts at its first read has not looked below it yet.
-      this.hasOlder = true;
+  private async olderSteps(generation: number): Promise<void> {
+    for (let fetches = 0; ;) {
+      const low = this.rows[0]?.seq;
+      const range: Held | undefined =
+        low === undefined ? { from: this.ranges().frontier + 1n, to: null } : this.heldAt(low);
+      if (range === undefined) {
+        this.hasOlder = false;
+        return;
+      }
+      const local =
+        low === undefined
+          ? await this.readNewest(range, generation)
+          : await this.readBelow(low, range, this.pageSize, generation);
+      if (local.rows.length > 0) {
+        this.prepend(local.rows);
+        this.hasOlder = !local.edge || this.canFetchBelow(range);
+        return;
+      }
+      if (!this.canFetchBelow(range) || fetches >= MAX_EMPTY_FETCHES) {
+        this.hasOlder = this.canFetchBelow(range) && fetches >= MAX_EMPTY_FETCHES;
+        return;
+      }
+      fetches += 1;
+      let more: boolean;
+      try {
+        more =
+          range.to === null
+            ? await this.client.loadOlder(this.conversationId, this.pageSize)
+            : (
+                await this.client.loadAround(
+                  this.conversationId,
+                  range.from,
+                  'older',
+                  this.pageSize,
+                )
+              ).hasOlder;
+        this.olderFailed = false;
+      } catch {
+        // Offline or the server refused: what the device holds is shown; a later call retries.
+        this.check(generation);
+        this.olderFailed = true;
+        this.hasOlder = true;
+        return;
+      }
+      this.check(generation);
+      if (!more && this.heldAt(range.from - 1n) === undefined) {
+        // The server has nothing visible below: what it just stored (if anything) is the rest.
+        const rest =
+          low === undefined
+            ? await this.readNewest(range, generation)
+            : await this.readBelow(low, this.heldAt(low) ?? range, this.pageSize, generation);
+        if (rest.rows.length > 0) this.prepend(rest.rows);
+        this.hasOlder = false;
+        return;
+      }
     }
+  }
+
+  private async readNewest(range: Held, generation: number): Promise<Read> {
+    const raw = await this.views({ limit: this.pageSize }, generation);
+    const rows = raw.filter((view) => inRange(view, range));
+    return { rows, edge: rows.length < raw.length || raw.length < this.pageSize };
+  }
+
+  private async newer(generation: number): Promise<void> {
+    try {
+      await this.newerSteps(generation);
+    } catch (error) {
+      if (!(error instanceof Superseded)) throw error;
+    } finally {
+      if (generation === this.generation) {
+        this.loadingNewer = false;
+        this.rebuild();
+      }
+    }
+  }
+
+  private async newerSteps(generation: number): Promise<void> {
+    for (let fetches = 0; ;) {
+      const high = this.rows.at(-1)?.seq;
+      const range = high === undefined ? undefined : this.heldAt(high);
+      if (high === undefined || range === undefined) {
+        await this.placeLatest(generation, this.jump);
+        return;
+      }
+      const local = await this.readAbove(high, range, this.pageSize, generation);
+      if (local.rows.length > 0) {
+        this.append(local.rows);
+        if (range.to === null && local.edge) this.reachTail();
+        return;
+      }
+      if (range.to === null) {
+        this.reachTail();
+        return;
+      }
+      if (fetches >= MAX_EMPTY_FETCHES) return;
+      fetches += 1;
+      let more: boolean;
+      try {
+        more = (await this.client.loadAround(this.conversationId, range.to, 'newer', this.pageSize))
+          .hasNewer;
+        this.newerFailed = false;
+      } catch {
+        this.check(generation);
+        this.newerFailed = true;
+        return;
+      }
+      this.check(generation);
+      const now = this.heldAt(high);
+      if (!more && now?.to !== null && now?.to === range.to) {
+        // Nothing visible between this range and the next held one: continue in that one.
+        const next = this.heldAbove(range);
+        if (next === undefined) return;
+        const rest = await this.readAbove(high, next, this.pageSize, generation);
+        if (rest.rows.length > 0) this.append(rest.rows);
+        if (next.to === null && rest.edge) this.reachTail();
+        return;
+      }
+    }
+  }
+
+  private reachTail(): void {
+    this.tail = true;
+    this.newerFailed = false;
+  }
+
+  private async refresh(generation: number): Promise<void> {
+    try {
+      const low = this.rows[0]?.seq;
+      if (low === undefined) {
+        if (!this.tail) return;
+        const range: Held = { from: this.ranges().frontier + 1n, to: null };
+        const read = await this.readNewest(range, generation);
+        this.replace(read.rows);
+      } else {
+        // The whole window again: an edit, a reaction or a delete anywhere in it changes a view.
+        const range = this.heldAt(low) ?? { from: low, to: this.rows.at(-1)?.seq ?? low };
+        const high = this.rows.at(-1)?.seq ?? low;
+        const limit = this.rows.length + (this.tail ? this.pageSize : 1);
+        const read = await this.readAbove(low - 1n, range, limit, generation);
+        let rows = read.rows;
+        // More new messages than one page since the last read: the rest comes with `loadNewer`.
+        if (!this.tail) rows = rows.filter((view) => (view.seq ?? 0n) <= high);
+        else if (!read.edge) this.tail = false;
+        this.replace(rows);
+        // A reader far above the newest rows keeps them; one at the bottom keeps the newest.
+        this.trim('both');
+      }
+      this.keptPending = [];
+      this.rebuild();
+    } catch (error) {
+      if (!(error instanceof Superseded)) throw error;
+    }
+  }
+
+  private prepend(rows: readonly MessageView[]): void {
+    const low = this.rows[0]?.seq;
+    const fresh = low === undefined ? rows : rows.filter((view) => (view.seq ?? 0n) < low);
+    this.firstIndex -= fresh.length;
+    if (this.visible !== null) {
+      this.visible = {
+        start: this.visible.start + fresh.length,
+        end: this.visible.end + fresh.length,
+      };
+    }
+    this.replace([...fresh, ...this.rows]);
+    this.trim('bottom');
+    this.rebuild();
+  }
+
+  private append(rows: readonly MessageView[]): void {
+    const high = this.rows.at(-1)?.seq;
+    const fresh = high === undefined ? rows : rows.filter((view) => (view.seq ?? 0n) > high);
+    this.replace([...this.rows, ...fresh]);
+    this.trim('top');
+    this.rebuild();
+  }
+
+  /**
+   * Keeps the window at about `maxEntries` rows: drops rows far from the ones on screen, at the
+   * end the window did not just grow at (`top`: it grew at the bottom; `bottom`: at the top).
+   */
+  private trim(side: 'top' | 'bottom' | 'both'): void {
+    let excess = this.rows.length - this.maxEntries;
+    if (excess <= 0) return;
+    const margin = this.pageSize;
+    const focus = this.placementIndex();
+    const visible = this.visible ?? { start: focus, end: focus };
+    if (side === 'bottom' || side === 'both') {
+      const room = Math.max(0, this.rows.length - 1 - (visible.end + margin));
+      const drop = Math.min(excess, room);
+      if (drop > 0) {
+        this.rows = this.rows.slice(0, this.rows.length - drop);
+        this.tail = false;
+        excess -= drop;
+      }
+    }
+    if (side === 'top' || side === 'both') {
+      const drop = Math.min(excess, Math.max(0, visible.start - margin));
+      if (drop > 0) {
+        this.rows = this.rows.slice(drop);
+        this.firstIndex += drop;
+        this.hasOlder = true;
+        if (this.visible !== null) {
+          this.visible = { start: this.visible.start - drop, end: this.visible.end - drop };
+        }
+      }
+    }
+  }
+
+  /** Position of the placement's row (the newest row without one). */
+  private placementIndex(): number {
+    const { key } = this.placement;
+    if (key !== undefined) {
+      const index = this.rows.findIndex((view) => this.keyOf(view) === key);
+      if (index >= 0) return index;
+    }
+    return Math.max(0, this.rows.length - 1);
+  }
+
+  /** Takes a new window of rows, reusing the views whose content did not change. */
+  private replace(next: readonly MessageView[]): void {
+    const previous = new Map<string, MessageView>();
+    for (const view of this.rows) if (view.id !== undefined) previous.set(view.id, view);
+    this.rows = next.map((view) => {
+      const old = view.id === undefined ? undefined : previous.get(view.id);
+      return old !== undefined && sameView(old, view) ? old : view;
+    });
+  }
+
+  // ---- Entries --------------------------------------------------------------------------------
+
+  private selfId(): string | null {
+    return this.client.store.getState().userId;
+  }
+
+  private keyOf(view: MessageView): string {
+    return view.stored?.senderId === this.selfId() ? `c:${view.clientMsgId}` : `m:${view.id ?? ''}`;
   }
 
   private entryFor(entry: TimelineEntry): TimelineEntry {
     const cached = this.entryCache.get(entry.key);
     if (cached?.kind === entry.kind) {
-      if (cached.kind === 'message' && entry.kind === 'message' && cached.message === entry.message)
+      if (cached.kind === 'message' && entry.kind === 'message' && cached.view === entry.view)
         return cached;
       if (cached.kind === 'pending' && entry.kind === 'pending' && cached.entry === entry.entry)
         return cached;
@@ -333,83 +913,121 @@ export class TimelineWindow {
   }
 
   private rebuild(): void {
-    const self = this.client.store.getState().userId;
+    const self = this.selfId();
     const entries: TimelineEntry[] = [];
     const stored = new Set<string>();
-    for (const message of this.messages) {
+    for (const view of this.rows) {
+      const message = view.stored;
+      if (message === undefined) continue;
       const own = message.senderId === self;
       if (own) stored.add(message.clientMsgId);
-      entries.push(
-        this.entryFor({
-          kind: 'message',
-          key: own ? `c:${message.clientMsgId}` : `m:${message.id}`,
-          message,
-          own,
-        }),
-      );
+      entries.push(this.entryFor({ kind: 'message', key: this.keyOf(view), view, message, own }));
     }
-    const pending = [...this.keptPending, ...this.outbox].sort((a, b) => a.order - b.order);
-    const shown = new Set<string>();
-    for (const entry of pending) {
-      if (stored.has(entry.clientMsgId) || shown.has(entry.clientMsgId)) continue;
-      shown.add(entry.clientMsgId);
-      entries.push(this.entryFor({ kind: 'pending', key: `c:${entry.clientMsgId}`, entry }));
+    if (this.tail) {
+      const pending = [...this.keptPending, ...this.outbox]
+        .filter((entry) => entry.parentId === undefined)
+        .sort((a, b) => a.order - b.order);
+      const shown = new Set<string>();
+      for (const entry of pending) {
+        if (stored.has(entry.clientMsgId) || shown.has(entry.clientMsgId)) continue;
+        shown.add(entry.clientMsgId);
+        entries.push(this.entryFor({ kind: 'pending', key: `c:${entry.clientMsgId}`, entry }));
+      }
     }
     const live = new Set(entries.map((entry) => entry.key));
     for (const key of [...this.entryCache.keys()]) {
       if (!live.has(key)) this.entryCache.delete(key);
     }
-    let below = 0;
-    if (this.anchor !== undefined) {
-      for (const message of this.messages) {
-        if (message.seq >= this.anchor) break;
-        below += 1;
-      }
-    }
-    const firstItemIndex = TIMELINE_BASE_INDEX - below;
     const previous = this.snapshot;
-    this.snapshot = {
+    const next: TimelineSnapshot = {
       conversationId: this.conversationId,
       entries: sameItems(entries, previous.entries) ? previous.entries : entries,
-      firstItemIndex,
+      firstItemIndex: this.firstIndex,
       loaded: this.loaded,
+      placement: this.placement,
+      ...(this.jump === undefined ? {} : { jump: this.jump }),
       hasOlder: this.hasOlder,
       loadingOlder: this.loadingOlder,
       olderFailed: this.olderFailed,
+      hasNewer: !this.tail,
+      loadingNewer: this.loadingNewer,
+      newerFailed: this.newerFailed,
     };
     if (
-      this.snapshot.entries !== previous.entries ||
-      firstItemIndex !== previous.firstItemIndex ||
-      this.loaded !== previous.loaded ||
-      this.hasOlder !== previous.hasOlder ||
-      this.loadingOlder !== previous.loadingOlder ||
-      this.olderFailed !== previous.olderFailed
+      next.entries !== previous.entries ||
+      next.firstItemIndex !== previous.firstItemIndex ||
+      next.loaded !== previous.loaded ||
+      next.placement !== previous.placement ||
+      next.jump !== previous.jump ||
+      next.hasOlder !== previous.hasOlder ||
+      next.loadingOlder !== previous.loadingOlder ||
+      next.olderFailed !== previous.olderFailed ||
+      next.hasNewer !== previous.hasNewer ||
+      next.loadingNewer !== previous.loadingNewer ||
+      next.newerFailed !== previous.newerFailed
     ) {
-      this.notify();
-    } else {
-      this.snapshot = previous;
+      this.snapshot = next;
+      for (const listener of [...this.listeners]) listener();
     }
   }
+}
 
-  private publish(): void {
-    this.rebuild();
-  }
+function inRange(view: MessageView, range: Held): boolean {
+  const seq = view.seq;
+  return seq !== undefined && seq >= range.from && (range.to === null || seq <= range.to);
+}
 
-  private notify(): void {
-    for (const listener of [...this.listeners]) listener();
+/** Two views of one message show the same thing (a re-read keeps the older object then). */
+function sameView(a: MessageView, b: MessageView): boolean {
+  if (a === b) return true;
+  const sa = a.stored;
+  const sb = b.stored;
+  if (sa === undefined || sb === undefined) return false;
+  if (sa.id !== sb.id || sa.rev !== sb.rev || sa.seq !== sb.seq) return false;
+  if (a.displayBody !== b.displayBody || a.failed !== b.failed) return false;
+  if (a.threadStale !== b.threadStale) return false;
+  if (!sameItems(a.pending, b.pending)) return false;
+  if (!sameMentions(a.displayMentions, b.displayMentions)) return false;
+  if (a.thread?.replyCount !== b.thread?.replyCount) return false;
+  if (a.thread?.lastReplySeq !== b.thread?.lastReplySeq) return false;
+  if (a.thread?.lastReplyAt !== b.thread?.lastReplyAt) return false;
+  if (a.displayReactions.length !== b.displayReactions.length) return false;
+  for (const [index, group] of a.displayReactions.entries()) {
+    const other = b.displayReactions[index];
+    if (other?.emoji !== group.emoji || other.count !== group.count) return false;
+    if (!sameItems(group.userIds, other.userIds)) return false;
   }
+  if (a.myReactions.size !== b.myReactions.size) return false;
+  for (const [emoji, state] of a.myReactions) if (b.myReactions.get(emoji) !== state) return false;
+  return true;
+}
+
+function sameMentions(
+  a: MessageView['displayMentions'],
+  b: MessageView['displayMentions'],
+): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  return a.everyone === b.everyone && sameItems(a.userIds, b.userIds);
 }
 
 /**
  * The timeline window of one conversation (see {@link TimelineSnapshot} for the contract a
- * virtualized list relies on). Another conversation id starts a new window.
+ * virtualized list relies on). Another conversation id starts a new window, at `options.start`.
  */
 export function useTimeline(conversationId: string, options: TimelineOptions = {}): Timeline {
   const client = useChatClient();
   const id = normalizeId(conversationId);
   const pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
+  const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
   const readable = options.readable ?? true;
-  const timeline = useMemo(() => new TimelineWindow(client, id, pageSize), [client, id, pageSize]);
+  const start = options.start;
+  const timeline = useMemo(
+    () => new TimelineWindow(client, id, pageSize, start ?? LATEST, maxEntries),
+    // `start` is read when the window is created only (see TimelineOptions).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [client, id, pageSize, maxEntries],
+  );
   useEffect(() => {
     timeline.start();
     return () => {
@@ -421,7 +1039,15 @@ export function useTimeline(conversationId: string, options: TimelineOptions = {
   }, [timeline, readable]);
   const snapshot = useSyncExternalStore(timeline.subscribe, timeline.getSnapshot);
   return useMemo(
-    () => ({ ...snapshot, loadOlder: timeline.loadOlder, markSeen: timeline.markSeen }),
+    () => ({
+      ...snapshot,
+      loadOlder: timeline.loadOlder,
+      loadNewer: timeline.loadNewer,
+      jumpTo: timeline.jumpTo,
+      showLatest: timeline.showLatest,
+      markSeen: timeline.markSeen,
+      setVisibleRange: timeline.setVisibleRange,
+    }),
     [snapshot, timeline],
   );
 }

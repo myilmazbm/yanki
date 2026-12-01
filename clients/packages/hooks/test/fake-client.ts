@@ -6,6 +6,7 @@ import type {
   ChatState,
   ConversationView,
   MessageQuery,
+  MessageView,
   OutboxEntry,
   StoredMessage,
 } from '@yanki/core';
@@ -102,7 +103,21 @@ export class FakeChat {
     };
     const client: Partial<ChatClient> = {
       store,
+      // H: the live window holds every message above the lowest stored one (no detached range).
+      engine: {
+        conversation: (id: string) => {
+          const lowest = this.stored.get(id)?.at(0)?.seq;
+          const below = (this.server.get(id)?.length ?? 0) > 0;
+          return {
+            historyFrontier: below && lowest !== undefined ? lowest - 1n : 0n,
+            visibleFromSeq: 1n,
+          };
+        },
+      } as unknown as ChatClient['engine'],
       listMessages: (id: string, query: MessageQuery) => Promise.resolve(this.window(id, query)),
+      messageViews: (id: string, query: MessageQuery) =>
+        Promise.resolve(this.window(id, query).map(viewOf)),
+      reconcile: () => Promise.resolve(),
       loadOlder: (id: string, limit = 50) => {
         const older = this.server.get(id) ?? [];
         const page = older.splice(Math.max(0, older.length - limit));
@@ -142,7 +157,9 @@ export class FakeChat {
   }
 
   private window(id: string, query: MessageQuery): StoredMessage[] {
-    const all = this.stored.get(id) ?? [];
+    const all = (this.stored.get(id) ?? []).filter(
+      (m) => query.roots !== true || m.parentId === undefined,
+    );
     if (query.afterSeq !== undefined) {
       const after = query.afterSeq;
       return all
@@ -154,4 +171,20 @@ export class FakeChat {
       query.beforeSeq === undefined ? all : all.filter((m) => m.seq < (query.beforeSeq ?? 0n));
     return below.slice(Math.max(0, below.length - query.limit)).map((m) => ({ ...m }));
   }
+}
+
+/** A stored message as its view shows it (no pending layer). */
+export function viewOf(message: StoredMessage): MessageView {
+  return {
+    conversationId: message.conversationId,
+    clientMsgId: message.clientMsgId,
+    id: message.id,
+    seq: message.seq,
+    stored: message,
+    displayBody: message.body,
+    displayReactions: [],
+    myReactions: new Map(),
+    pending: [],
+    failed: false,
+  };
 }

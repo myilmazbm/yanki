@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { describe, expect, test } from 'vitest';
 import {
   ChatClientProvider,
+  countsAsUnread,
   TIMELINE_BASE_INDEX,
   useConversation,
   useConversationFocus,
@@ -88,31 +89,83 @@ describe('timeline window', () => {
     expect(result.current.firstItemIndex).toBe(TIMELINE_BASE_INDEX);
     const shown = result.current.entries[0];
 
-    // The rest of the device's messages (10) is less than a page: the server's page is fetched
-    // and the device then reads a whole page below the window (40 of the server's).
-    act(() => {
-      result.current.loadOlder();
-    });
-    await waitFor(() => {
-      expect(result.current.loadingOlder).toBe(false);
-    });
-    expect(result.current.entries).toHaveLength(100);
-    expect(result.current.firstItemIndex).toBe(TIMELINE_BASE_INDEX - 50);
+    // The rest of the device's messages (10) comes first, then the server's pages.
+    const load = async () => {
+      act(() => {
+        result.current.loadOlder();
+      });
+      await waitFor(() => {
+        expect(result.current.loadingOlder).toBe(false);
+      });
+    };
+    await load();
+    expect(result.current.entries).toHaveLength(60);
+    expect(result.current.firstItemIndex).toBe(TIMELINE_BASE_INDEX - 10);
     // The row shown before keeps its absolute index and its entry object.
-    expect(result.current.entries[50]).toBe(shown);
+    expect(result.current.entries[10]).toBe(shown);
     expect(result.current.hasOlder).toBe(true);
 
-    act(() => {
-      result.current.loadOlder();
-    });
-    await waitFor(() => {
-      expect(result.current.hasOlder).toBe(false);
-    });
+    await load();
+    await load();
+    expect(result.current.hasOlder).toBe(false);
     expect(result.current.entries).toHaveLength(130);
     expect(result.current.firstItemIndex).toBe(TIMELINE_BASE_INDEX - 80);
     expect(result.current.entries.map((e) => (e.kind === 'message' ? e.message.seq : 0n))).toEqual(
       Array.from({ length: 130 }, (_, i) => BigInt(i + 1)),
     );
+  });
+
+  test('the window stays bounded: going up drops the newest rows, going down drops the oldest', async () => {
+    const chat = setUp(400, 0);
+    const { result } = renderHook(() => useTimeline(C, { pageSize: 50, maxEntries: 100 }), {
+      wrapper: wrapper(chat),
+    });
+    await waitFor(() => {
+      expect(result.current.loaded).toBe(true);
+    });
+    const seqs = () =>
+      result.current.entries.map((e) => (e.kind === 'message' ? Number(e.message.seq) : 0));
+    const settle = async () => {
+      await waitFor(() => {
+        expect(result.current.loadingOlder || result.current.loadingNewer).toBe(false);
+      });
+    };
+    // The reader is at the top rows of the window while it grows upwards.
+    for (let page = 0; page < 4; page += 1) {
+      act(() => {
+        result.current.setVisibleRange(
+          result.current.firstItemIndex,
+          result.current.firstItemIndex + 10,
+        );
+        result.current.loadOlder();
+      });
+      await settle();
+    }
+    // At most `maxEntries`, or the rows on screen with a page around them.
+    expect(result.current.entries.length).toBeLessThanOrEqual(161);
+    expect(seqs().at(0)).toBe(151);
+    expect(result.current.hasNewer).toBe(true);
+    // Back down: the newest rows come again, the oldest go; absolute indices stay consistent.
+    const top = result.current.entries.at(-1);
+    const topIndex = result.current.firstItemIndex + result.current.entries.length - 1;
+    act(() => {
+      const end = result.current.firstItemIndex + result.current.entries.length - 1;
+      result.current.setVisibleRange(end - 10, end);
+      result.current.loadNewer();
+    });
+    await settle();
+    // At most `maxEntries`, or the rows on screen with a page around them.
+    expect(result.current.entries.length).toBeLessThanOrEqual(161);
+    expect(result.current.entries[topIndex - result.current.firstItemIndex]).toBe(top);
+    while (result.current.hasNewer) {
+      act(() => {
+        const end = result.current.firstItemIndex + result.current.entries.length - 1;
+        result.current.setVisibleRange(end - 10, end);
+        result.current.loadNewer();
+      });
+      await settle();
+    }
+    expect(seqs().at(-1)).toBe(400);
   });
 
   test('a pending send turns into its stored message in place; untouched rows keep their objects', async () => {
@@ -169,6 +222,59 @@ describe('timeline window', () => {
     });
     expect(chat.reads).toEqual([[C, 5n]]);
   });
+
+  test('a jump moves neither the read cursor nor the window of the newest messages', async () => {
+    const chat = setUp(300, 0);
+    const { result } = renderHook(() => useTimeline(C, { start: { at: 'seq', seq: 40n } }), {
+      wrapper: wrapper(chat),
+    });
+    await waitFor(() => {
+      expect(result.current.jump?.state).toBe('shown');
+    });
+    expect(result.current.hasNewer).toBe(true);
+    expect(result.current.placement.key).toBe('m:m-40');
+    act(() => {
+      result.current.markSeen(60n);
+    });
+    expect(chat.reads).toEqual([]);
+    act(() => {
+      result.current.showLatest();
+    });
+    await waitFor(() => {
+      expect(result.current.hasNewer).toBe(false);
+    });
+    expect(result.current.jump).toBeUndefined();
+    act(() => {
+      result.current.markSeen(300n);
+    });
+    expect(chat.reads).toEqual([[C, 300n]]);
+  });
+});
+
+test('the title counter follows the notify level', () => {
+  const unread = { unread: 3n };
+  expect(countsAsUnread(conversationView('a', unread))).toBe(true);
+  expect(countsAsUnread(conversationView('a', { ...unread, muted: true }))).toBe(false);
+  expect(countsAsUnread(conversationView('a', { ...unread, notifyLevel: 'none' }))).toBe(false);
+  expect(countsAsUnread(conversationView('a', { ...unread, notifyLevel: 'mentions' }))).toBe(false);
+  expect(
+    countsAsUnread(conversationView('a', { ...unread, notifyLevel: 'mentions', mentionCount: 1 })),
+  ).toBe(true);
+  expect(
+    countsAsUnread(
+      conversationView('a', { ...unread, notifyLevel: 'mentions', everyoneMention: true }),
+    ),
+  ).toBe(true);
+  expect(
+    countsAsUnread(
+      conversationView('a', {
+        ...unread,
+        notifyLevel: 'none',
+        mentionCount: 1,
+        everyoneMention: true,
+      }),
+    ),
+  ).toBe(false);
 });
 
 describe('focus', () => {
