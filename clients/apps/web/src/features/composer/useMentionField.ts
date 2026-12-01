@@ -5,7 +5,15 @@ import type { ChangeEvent, KeyboardEvent, RefObject, SyntheticEvent } from 'reac
 import { useDirectoryCache, useFeatureLevel } from '../../data/index.ts';
 import { useT } from '../../ui/index.ts';
 import { composerMessages } from './messages.ts';
-import { fromWire, insertMention, mentionQuery, toWire, uniqueLabel } from './mentionText.ts';
+import {
+  fromDraft,
+  fromWire,
+  insertMention,
+  mentionQuery,
+  toDraft,
+  toWire,
+  uniqueLabel,
+} from './mentionText.ts';
 import type { MentionQuery, PickedMention } from './mentionText.ts';
 
 /** What the (lazy) mention picker gives the field to drive it from the keyboard. */
@@ -55,6 +63,8 @@ export interface MentionField {
   readonly picker: PickerProps | undefined;
   /** The body and typed list of what the field holds now. */
   readonly wire: () => { readonly body: string; readonly mentions: MessageMentions };
+  /** What the field holds now as a draft ({@link toDraft}). */
+  readonly draft: () => string;
 }
 
 /**
@@ -64,21 +74,29 @@ export interface MentionField {
  * is the body with tokens and the typed list ({@link toWire}). Below feature level 3 nothing is
  * offered (a mention would wait in the queue until the server announces level 3).
  *
- * `initial` is a body in the wire form (a draft, or the message being edited with its list).
+ * `initial` is a draft ({@link toDraft}: the field's own text with its picked people), or the
+ * message being edited: its body in the wire form with its typed list.
  */
 export function useMentionField(
   conversationId: string,
   field: RefObject<HTMLTextAreaElement | null>,
-  initial: { readonly body: string; readonly mentions?: MessageMentions | undefined },
+  initial:
+    | { readonly draft: string }
+    | { readonly body: string; readonly mentions: MessageMentions },
 ): MentionField {
   const t = useT(composerMessages);
   const directory = useDirectoryCache();
   const enabled = useFeatureLevel() >= FEATURE_LEVEL_M3;
   const listId = useId();
   const [state, setState] = useState(() => {
-    const read = fromWire(initial.body, initial.mentions, (id) =>
-      id === 'everyone' ? t('everyone') : `@${directory.get(id)?.displayName ?? t('someone')}`,
-    );
+    const read =
+      'draft' in initial
+        ? fromDraft(initial.draft)
+        : fromWire(initial.body, initial.mentions, (id) =>
+            id === 'everyone'
+              ? t('everyone')
+              : `@${directory.get(id)?.displayName ?? t('someone')}`,
+          );
     return { text: read.text, picked: read.picked, caret: read.text.length };
   });
   const [dismissed, setDismissed] = useState<number>();
@@ -179,5 +197,6 @@ export function useMentionField(
     onPickerKey,
     picker,
     wire: () => toWire(state.text, state.picked),
+    draft: () => toDraft(state.text, state.picked),
   };
 }

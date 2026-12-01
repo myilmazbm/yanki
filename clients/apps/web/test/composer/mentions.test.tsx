@@ -72,6 +72,27 @@ test('@ offers the members by name; a pick sends the token and the typed list', 
   ]);
 });
 
+test('a restored draft keeps its picks and labels; token-shaped text typed by the user stays text', async () => {
+  const chat = new FakeChat();
+  chat.patch({ type: 'group', title: 'Ekip' });
+  chat.members = [{ userId: ALI, role: 'member' }];
+  const first = render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const user = userEvent.setup();
+  await user.type(field(), '@name');
+  await screen.findByRole('option', { name: /Name a1/ });
+  await user.keyboard('{Enter}');
+  await user.type(field(), `<@everyone> <@${OTHER}>`);
+  first.unmount();
+
+  // Switching away and back: the same text, the pick still a pick, the typed tokens still text.
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  expect(field().value).toBe(`@Name a1 <@everyone> <@${OTHER}>`);
+  await user.type(field(), '{Enter}');
+  expect(chat.sendsWith).toEqual([
+    [`<@${ALI}> <@everyone> <@${OTHER}>`, undefined, { userIds: [ALI], everyone: false }],
+  ]);
+});
+
 test('everyone is offered up to the announced size, beyond it to owners and admins only; never in a DM', async () => {
   const chat = new FakeChat();
   chat.patch({ type: 'group', role: 'member' });

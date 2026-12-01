@@ -22,8 +22,8 @@ const WORD = /[\p{L}\p{N}\p{M}_]/u;
 /**
  * The field's text of a body: each recognised token (canonical, not escaped with a backslash)
  * becomes its label. With a typed list (`mentions`, an edit), only the listed ones are mentions
- * (the others stay as their source text, as the renderer draws them); without one (a draft, which
- * the field wrote itself) every token is.
+ * (the others stay as their source text, as the renderer draws them); without one every token is.
+ * A draft is not read through this ({@link fromDraft}).
  */
 export function fromWire(
   body: string,
@@ -92,6 +92,56 @@ export function toWire(
     .filter((mention) => mention.id !== 'everyone' && found.has(mention.id))
     .map((mention) => mention.id);
   return { body, mentions: { userIds, everyone: found.has('everyone') } };
+}
+
+/**
+ * A draft with mentions starts with this (a NUL cannot be typed into the field), then the JSON of
+ * {@link FieldDraft}. A draft without one is the field's text as it is.
+ */
+const DRAFT_MARK = '\u0000mentions:1\u0000';
+
+/** What a draft keeps: the field's own text and the people picked in it, labels included. */
+interface FieldDraft {
+  readonly text: string;
+  readonly picked: readonly PickedMention[];
+}
+
+/**
+ * The draft of the field: its text as the user sees it, and the picked people whose labels are
+ * still in it. It is not the wire form: text the user typed that looks like a token (`<@everyone>`)
+ * stays text when the draft comes back, and a label keeps the name it was picked with.
+ */
+export function toDraft(text: string, picked: readonly PickedMention[]): string {
+  if (text.trim() === '') return '';
+  if (picked.length === 0) return text;
+  const { mentions } = toWire(text, picked);
+  const kept = picked.filter((mention) =>
+    mention.id === 'everyone' ? mentions.everyone : mentions.userIds.includes(mention.id),
+  );
+  if (kept.length === 0) return text;
+  const draft: FieldDraft = { text, picked: kept.map(({ id, label }) => ({ id, label })) };
+  return DRAFT_MARK + JSON.stringify(draft);
+}
+
+/** The field's text and picked people of a draft ({@link toDraft}); any other value is text. */
+export function fromDraft(draft: string): FieldDraft {
+  if (!draft.startsWith(DRAFT_MARK)) return { text: draft, picked: [] };
+  // A damaged draft: nothing of it is a mention.
+  const damaged = { text: draft.slice(DRAFT_MARK.length), picked: [] };
+  try {
+    const parsed = JSON.parse(draft.slice(DRAFT_MARK.length)) as Partial<FieldDraft> | null;
+    if (typeof parsed?.text !== 'string' || !Array.isArray(parsed.picked)) return damaged;
+    const picked = (parsed.picked as unknown[]).filter(
+      (mention): mention is PickedMention =>
+        typeof mention === 'object' &&
+        mention !== null &&
+        typeof (mention as PickedMention).id === 'string' &&
+        typeof (mention as PickedMention).label === 'string',
+    );
+    return { text: parsed.text, picked };
+  } catch {
+    return damaged;
+  }
 }
 
 /** The `@query` being typed before the caret, or `undefined` when there is none. */

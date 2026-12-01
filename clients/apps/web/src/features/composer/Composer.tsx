@@ -66,18 +66,20 @@ function Field({
   const drafts = useDrafts();
   const draftKey = parentId === undefined ? conversationId : `${conversationId}/${parentId}`;
   const field = useRef<HTMLTextAreaElement>(null);
-  const mention = useMentionField(conversationId, field, { body: drafts?.get(draftKey) ?? '' });
+  const mention = useMentionField(conversationId, field, { draft: drafts?.get(draftKey) ?? '' });
   const [error, setError] = useState<string>();
   const counterId = useId();
   const hintId = useId();
   const { text } = mention;
   const wire = mention.wire();
 
-  // The draft follows the field, in the wire form (a memory write; the drafts' store is written
-  // shortly after).
+  // The draft follows the field, as the field's own text with its picked people (a memory write;
+  // the drafts' store is written shortly after). Not the wire form: a restored draft must not turn
+  // token-shaped text the user typed into a mention.
+  const draft = mention.draft();
   useEffect(() => {
-    drafts?.set(draftKey, wire.body);
-  }, [drafts, draftKey, wire.body]);
+    drafts?.set(draftKey, draft);
+  }, [drafts, draftKey, draft]);
 
   // The field grows with its text up to its maximum height (then it scrolls).
   useLayoutEffect(() => {
