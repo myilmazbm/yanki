@@ -26,10 +26,21 @@ internal static class SearchNodes
         int count = arguments.Int("--count", 2);
         string? cores = arguments.String("--search-cores");
         TimeSpan timeout = arguments.Duration("--ready-timeout", TimeSpan.FromHours(4));
+        string? meshSetting = arguments.String("--mesh");
         ClusterCommands.Unused(arguments);
         switch (action)
         {
             case "up":
+                if (meshSetting is not null)
+                {
+                    cluster.SearchMesh = meshSetting switch
+                    {
+                        "on" => true,
+                        "off" => false,
+                        _ => throw new UsageException("--mesh is on or off."),
+                    };
+                }
+
                 Ensure(cluster, count, cores);
                 await StartAsync(cluster, ClusterCommands.Secret(), timeout, cancellationToken);
                 return ClusterCommands.Ok;

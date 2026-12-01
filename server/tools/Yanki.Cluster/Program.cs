@@ -34,8 +34,8 @@ const string Usage = """
               [--rate <req/s>] [--warmup 1m] [--duration 5m] [--source-addresses ..] [--insecure] [--out <dir>]
       cold-cache [--database yanki_load]   prints the SQL-side cold-cache step (it never runs it)
 
-    Search processes (M3; their own index directories in the cluster folder, mesh off):
-      search up [--count 2] [--search-cores 6-7] [--ready-timeout 4h]   starts them and waits until ready (the first start
+    Search processes (M3; their own index directories in the cluster folder; mesh off unless --mesh on):
+      search up [--count 2] [--search-cores 6-7] [--ready-timeout 4h] [--mesh on|off]   starts them and waits until ready (the first start
               builds the index from SQL); 'load --search' starts any that is not running and records their state
       search down | status
 

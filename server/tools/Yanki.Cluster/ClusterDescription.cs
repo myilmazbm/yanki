@@ -40,6 +40,13 @@ internal sealed record ClusterDescription
     /// </summary>
     public List<NodeInfo> SearchNodes { get; init; } = [];
 
+    /// <summary>
+    /// The search processes take queries (m3-measure's search step): every node, api and search, starts with the mesh on
+    /// and every node's and search process's certificate in the allow-list, so the api node reaches the search processes
+    /// (<c>search up --mesh on</c>). Off: the item-3 load's "indexer running" layout, no query reaches them.
+    /// </summary>
+    public bool SearchMesh { get; set; }
+
     /// <summary>Extra <c>--set key=value</c> settings every node starts with (after the driver's own).</summary>
     public List<string> NodeSettings { get; init; } = [];
 
