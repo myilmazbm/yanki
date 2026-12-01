@@ -49,10 +49,10 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
 çünkü birbirini içe aktaramayan iki özelliği (zaman çizelgesi ve yazma alanı) birleştirir.
 
 - **Bir mesaja atlamanın tek giriş noktası** konuşmanın yoludur: `/chat/<conversationId>?seq=<seq>` (P19 (f)). Arama
-  sonucu, Etkinlik öğesi ya da mesaj bağlantısı oraya gider (`navigate({ to: '/chat/$conversationId', params, search:
-  { seq: String(seq) } })`); cihazda olmayan mesajın çevresini zaman çizelgesi `ChatClient.loadAround` ile okur. Atlama
-  okundu imlecini ve okunmamış sayısını değiştirmez; thread yanıtına atlama kökünü gösterir. "En yeni mesajlara dön"
-  adresten `seq`'i kaldırır (geçmiş girdisinin yerine), Geri düğmesi `seq`'li adrese dönerse yeniden atlar.
+  sonucu, Etkinlik öğesi ya da mesaj bağlantısı oraya gider (`search: { seq: String(seq) }` ile); cihazda olmayan
+  mesajın çevresini zaman çizelgesi `ChatClient.loadAround` ile okur. Atlama okundu imlecini ve okunmamış sayısını
+  değiştirmez; thread yanıtına atlama kökünü gösterir. "En yeni mesajlara dön" adresten `seq`'i kaldırır (geçmiş
+  girdisinin yerine); Geri düğmesi `seq`'li bir adrese dönerse yeniden atlar.
 - **Zaman çizelgesi penceresi** `@yanki/hooks`'un `useTimeline`'ıdır: yalnız ana akış (kök ve düz mesajlar; thread yanıtı
   satır değildir, T1), mesaj görünümleri (kuyruktaki kendi düzenleme ya da silme hemen görünür), sınırlı (yaklaşık 200
   satır; ekrandan uzak satırlar büyüdüğü yönün karşısından düşer). Okunmamışı çok geride olan konuşma ilk okunmamış
