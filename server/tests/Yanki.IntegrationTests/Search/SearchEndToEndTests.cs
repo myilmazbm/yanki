@@ -161,6 +161,10 @@ public sealed class SearchEndToEndTests(YankiDatabaseFixture fixture, ITestOutpu
             (Guid id, long seq) = await SearchSeed.SendAsync(fixture, shared, bob, $"{word} ilk");
             await SearchAnswer.WaitAsync(asAlice, "q=" + word, a => a.Hits.Any(h => h.MessageId == id), Wait);
 
+            // Not the product's edit and delete batches: on this base IChatMessageWriter.EditAsync and the M3 DeleteAsync
+            // still throw (m3-message-data). SearchSqlKit writes the message and its message_changes row as
+            // docs/data-model.md says those batches do, so this shows the feed and the mesh, not that the real batches
+            // write the rows the feed reads. Switch to the writer once m3-message-data is on main (m3-integration).
             await SearchSqlKit.EditAsync(fixture, shared, seq, $"aslan{round} duzeltildi");
             (_, TimeSpan edit) = await SearchAnswer.WaitAsync(asAlice, $"q=aslan{round}", a => a.Hits.Any(h => h.MessageId == id), Wait);
             Assert.Empty((await SearchAnswer.GetAsync(asAlice, "q=" + word)).Hits);
