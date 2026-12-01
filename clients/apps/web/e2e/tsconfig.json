@@ -1,0 +1,10 @@
+{
+  // The end-to-end flows and their rig: Node (the runner, the rig) and the page (evaluated code).
+  "extends": "@yanki/config/tsconfig/node.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "allowImportingTsExtensions": true
+  },
+  "include": ["**/*.ts"]
+}

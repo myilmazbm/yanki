@@ -6,6 +6,7 @@ kısıtlamasında, en az beş koşunun ortancasıyla. CI'da koşmaz (K1 (b)): ba
 güvenilmez. Sayıları kayda geçiren `m3-measure`'dır; bu betik nerede durulduğunu gösterir.
 
 ```bash
+pnpm --filter @yanki/web-perf measure                          # aynısı, clients/ içinden
 node clients/tools/web-perf/measure.mjs                       # 5 koşu × (doğal, 4×) × (fix, spike-c)
 node clients/tools/web-perf/measure.mjs --runs 1 --modes native --variants fix
 node clients/tools/web-perf/measure.mjs --skip-build --profile  # kaydırırken ana iş parçacığının profili
@@ -53,9 +54,12 @@ Gönderilen mesajlar koşu sonunda kuyruktan silinir (`seed.ts`, `__yankiClearOu
 
 ## Bağımlılıklar
 
-Betik çalışma alanı paketi değildir (dalga 1'de kilit dosyası donuktur): web uygulamasının (`vite`, `@yanki/storage-idb`),
-Spike C düzeneğinin (`playwright-core`) ve kökün (`esbuild`) kurulu paketlerini ödünç alır. Paket hâline gelmesi (kendi
-`package.json`'ı, tip denetimi ve lint) liderin kilit dosyası penceresindedir.
+Betik `@yanki/web-perf` çalışma alanı paketidir (P20 (ca), `m3-quality`): `playwright-core`, `esbuild` ve
+`@yanki/storage-idb` kendi bağımlılıklarıdır; `seed.ts` tip denetiminden, üç dosya lint'ten geçer (`pnpm --filter
+@yanki/web-perf typecheck`, `lint`; `pnpm --filter @yanki/web-perf measure` betiği çalıştırır). Web uygulamasının üretim
+derlemesini uçtan uca akışlarla aynı yardımcı yapar (`apps/web/e2e/rig/web-build.ts`): ölçülen ve sınanan derleme aynıdır.
+Gerçek düğümle bir ölçüm gerekirse (canlı mesajlar) aynı klasörün düzeneği düğümü kurar, tohumlar ve kaldırır
+(`apps/web/e2e/README.md`).
 
 ## İlk sonuçlar (2026-12-01, `m3-web-chat`)
 

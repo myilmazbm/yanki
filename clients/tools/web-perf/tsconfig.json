@@ -1,0 +1,10 @@
+{
+  // The seed runs in the page (bundled by measure.mjs); measure.mjs and probe.js are plain
+  // JavaScript (linted, not type-checked).
+  "extends": "@yanki/config/tsconfig/base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "allowImportingTsExtensions": true
+  },
+  "include": ["*.ts"]
+}

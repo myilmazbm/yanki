@@ -1,0 +1,255 @@
+// The server side of a run: yanki.exe and yanki-seed built from this checkout, an own LocalDB
+// instance with the run's database, the seeded users and their sessions, and one node serving the
+// production build of the web application on loopback.
+import type { ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { mkdirSync, openSync, closeSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { repoRoot } from './paths.ts';
+import { run, updateState } from './run-state.ts';
+
+export const DATABASE = 'yanki_web_e2e';
+
+/** Build configuration of the server tools: `YANKIE2E_CONFIGURATION`, default Debug. */
+export function configuration(): string {
+  return process.env.YANKIE2E_CONFIGURATION === 'Release' ? 'Release' : 'Debug';
+}
+
+export function serverPrograms(): { yanki: string; seed: string } {
+  const bin = (project: string, name: string) =>
+    join(repoRoot, 'server', project, 'bin', configuration(), 'net10.0', `${name}.exe`);
+  return {
+    yanki: bin(join('src', 'Yanki.Server'), 'yanki'),
+    seed: bin(join('tools', 'Yanki.Seed'), 'yanki-seed'),
+  };
+}
+
+/** `dotnet build` of the node and the seed tool (incremental; warnings are errors as in CI). */
+export async function buildServer(log: (line: string) => void): Promise<void> {
+  for (const project of [
+    'src/Yanki.Server/Yanki.Server.csproj',
+    'tools/Yanki.Seed/Yanki.Seed.csproj',
+  ]) {
+    log(`dotnet build ${project}`);
+    const result = await run(
+      'dotnet',
+      [
+        'build',
+        join(repoRoot, 'server', project),
+        '-c',
+        configuration(),
+        '-warnaserror',
+        '-m:1',
+        '-p:NodeReuse=false',
+        '-v:m',
+        '-nologo',
+      ],
+      { timeoutMs: 600_000 },
+    );
+    if (result.code !== 0)
+      throw new Error(
+        `dotnet build ${project} exited with ${String(result.code)}:\n${result.output.slice(-8000) || '(no output)'}`,
+      );
+  }
+}
+
+export function connectionString(instance: string): string {
+  return `Server=(localdb)\\${instance};Database=${DATABASE};Integrated Security=True;TrustServerCertificate=True`;
+}
+
+async function sql(instance: string, database: string, query: string): Promise<string> {
+  const result = await run(
+    'sqlcmd',
+    [
+      '-S',
+      `(localdb)\\${instance}`,
+      '-d',
+      database,
+      '-E',
+      '-b',
+      '-I',
+      '-W',
+      '-h',
+      '-1',
+      '-Q',
+      query,
+    ],
+    { timeoutMs: 120_000 },
+  );
+  if (result.code !== 0) throw new Error(`sqlcmd failed: ${result.output.trim()}`);
+  return result.output;
+}
+
+/**
+ * An own LocalDB instance and the run's database with its files in the run folder. Recorded in
+ * the state before it is created, so a failure half way is still cleaned up.
+ */
+export async function createDatabase(runDir: string, runId: string): Promise<string> {
+  const instance = `YankiWebE2E-${runId}`;
+  updateState(runDir, { instance });
+  const created = await run('sqllocaldb', ['create', instance, '-s'], { timeoutMs: 120_000 });
+  if (created.code !== 0) throw new Error(`sqllocaldb create failed: ${created.output.trim()}`);
+  const files = join(runDir, 'db');
+  mkdirSync(files, { recursive: true });
+  await sql(
+    instance,
+    'master',
+    `CREATE DATABASE [${DATABASE}] ON (NAME = N'${DATABASE}', FILENAME = N'${join(files, `${DATABASE}.mdf`)}') ` +
+      `LOG ON (NAME = N'${DATABASE}_log', FILENAME = N'${join(files, `${DATABASE}_log.ldf`)}');`,
+  );
+  return instance;
+}
+
+/**
+ * The schema, `users` load users (`load-000000` ...) and one session each, whose tokens derive
+ * from the run secret (`YANKILOAD_RUN_SECRET`, docs/load-tools.md). User 0 is an organisation
+ * administrator (the admin flows and the revocation of another user's session).
+ */
+export async function seed(runDir: string, instance: string, users: number): Promise<void> {
+  const { seed: program } = serverPrograms();
+  const result = await run(
+    program,
+    [
+      'run',
+      '--connection',
+      connectionString(instance),
+      '--users',
+      String(users),
+      '--dm-min',
+      '0',
+      '--dm-max',
+      '0',
+      '--groups',
+      '0',
+      '--channels',
+      '0',
+      '--channels-1k',
+      '0',
+      '--messages',
+      '0',
+      '--session-hours',
+      '12',
+      '--report',
+      join(runDir, 'seed-report.json'),
+    ],
+    { timeoutMs: 300_000 },
+  );
+  if (result.code !== 0) throw new Error(`yanki-seed failed:\n${result.output.slice(-4000)}`);
+  await sql(
+    instance,
+    DATABASE,
+    "UPDATE users SET is_org_admin = 1 WHERE user_name = N'load-000000';",
+  );
+}
+
+export function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      server.close(() => {
+        if (address !== null && typeof address === 'object') resolve(address.port);
+        else reject(new Error('no port'));
+      });
+    });
+  });
+}
+
+export interface NodeSpec {
+  readonly runDir: string;
+  readonly instance: string;
+  readonly port: number;
+  /** The folder of the web build the node serves. */
+  readonly webDir: string;
+}
+
+/** The production node: production environment and policy, loopback only, all in the run folder. */
+function nodeArguments(spec: NodeSpec): string[] {
+  const url = `http://127.0.0.1:${String(spec.port)}`;
+  const settings = [
+    'Yanki:Database:MigrateOnStartup=false',
+    // Loopback without TLS: the browser treats 127.0.0.1 as a secure context (cookies, Web Locks).
+    'Yanki:Server:AllowInsecureHttp=true',
+    `Yanki:Server:PublicUrl=${url}`,
+    'Yanki:Server:DrainSeconds=0',
+    'Yanki:Cluster:Enabled=false',
+    'Yanki:Logging:EventLog=false',
+    'Yanki:Logging:Console=false',
+    `Yanki:Logging:Directory=${join(spec.runDir, 'logs')}`,
+    `Yanki:Web:RootPath=${spec.webDir}`,
+    `Yanki:Search:IndexDirectory=${join(spec.runDir, 'search')}`,
+    // A closed minute's metrics are written within 10 s of its end (the option's least; a row is
+    // still one minute), not up to a minute later: the admin flow waits for the first one.
+    'Yanki:Operations:MetricsFlushIntervalSeconds=10',
+  ];
+  return [
+    'serve',
+    '--environment',
+    'Production',
+    '--data-dir',
+    join(spec.runDir, 'node'),
+    '--role',
+    'api,worker,search',
+    '--urls',
+    url,
+    ...settings.flatMap((setting) => ['--set', setting]),
+  ];
+}
+
+/** The node's environment: nothing inherited maps into its configuration, no run secret. */
+function nodeEnvironment(instance: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    const upper = key.toUpperCase();
+    if (
+      upper.startsWith('YANKI_') ||
+      upper.startsWith('YANKI__') ||
+      upper.startsWith('YANKILOAD_') ||
+      upper.startsWith('YANKIE2E_') ||
+      upper === 'ASPNETCORE_ENVIRONMENT' ||
+      upper === 'DOTNET_ENVIRONMENT'
+    )
+      continue;
+    env[key] = value;
+  }
+  env.YANKI_Database__ConnectionString = connectionString(instance);
+  return env;
+}
+
+/** Starts the node and resolves once `/readyz` answers 200. */
+export async function startNode(spec: NodeSpec): Promise<ChildProcess> {
+  const { yanki } = serverPrograms();
+  const logs = join(spec.runDir, 'logs');
+  mkdirSync(logs, { recursive: true });
+  const out = openSync(join(logs, 'node-console.txt'), 'a');
+  const child = spawn(yanki, nodeArguments(spec), {
+    env: nodeEnvironment(spec.instance),
+    cwd: spec.runDir,
+    windowsHide: true,
+    stdio: ['ignore', out, out],
+  });
+  closeSync(out);
+  if (child.pid === undefined) throw new Error('yanki.exe did not start');
+  updateState(spec.runDir, { nodePid: child.pid });
+  const exited = new Promise<number>((resolve) => {
+    child.on('exit', (code) => {
+      resolve(code ?? -1);
+    });
+  });
+  const deadline = Date.now() + 120_000;
+  const base = `http://127.0.0.1:${String(spec.port)}`;
+  for (;;) {
+    const code = await Promise.race([exited, sleep(250).then(() => null)]);
+    if (code !== null) throw new Error(`yanki.exe exited with ${String(code)}; see ${logs}`);
+    try {
+      const response = await fetch(`${base}/readyz`, { signal: AbortSignal.timeout(5_000) });
+      if (response.status === 200) return child;
+    } catch {
+      // Not listening yet.
+    }
+    if (Date.now() > deadline) throw new Error(`yanki.exe was not ready in 120 s; see ${logs}`);
+  }
+}

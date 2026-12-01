@@ -1,0 +1,293 @@
+// The flows' fixtures: people (a browser context each, signed in with a seeded session cookie),
+// the server's view (the HTTP API with the same user's token), and the guard every page carries:
+// the production content security policy is on every document, and a violation or an uncaught
+// page error fails the flow.
+import { expect, test as base } from '@playwright/test';
+import type { APIRequestContext, BrowserContext, Page, WebSocket } from '@playwright/test';
+import type { Locale } from '@yanki/i18n';
+import type { RigInfo } from '../rig/rig-info.ts';
+import { readRigInfo, SESSION_COOKIE, sessionToken } from '../rig/rig-info.ts';
+
+export { expect };
+
+export interface PersonOptions {
+  readonly locale?: Locale;
+  readonly colorScheme?: 'light' | 'dark';
+  /**
+   * The person's connection can be cut (`cut`, `restore`): the app's WebSocket goes through a
+   * Playwright route that forwards it to the node unchanged until it is cut.
+   */
+  readonly cuttable?: boolean;
+}
+
+export interface Person {
+  readonly ordinal: number;
+  readonly userId: string;
+  readonly displayName: string;
+  readonly sessionId: string;
+  readonly locale: Locale;
+  readonly context: BrowserContext;
+  /** The first tab, already on the app. */
+  readonly page: Page;
+  /** Another tab of the same browser profile, opened at `path`. */
+  newTab(path?: string): Promise<Page>;
+  /** The server's view with this person's session (`Authorization: Bearer`). */
+  readonly api: ServerView;
+  /** WebSockets of this person's tabs that are open now. */
+  openSockets(): number;
+  /**
+   * Cuts the connection like a lost network (`cuttable` people only): the open WebSockets close
+   * abnormally, new ones fail, the browser reports itself offline and HTTP fails.
+   */
+  cut(): Promise<void>;
+  /**
+   * From now on nothing the node sends reaches the page (`cuttable` people only): a frame the
+   * page sends still arrives, its answer is lost, as when the network fails mid-request. Ends
+   * with `cut`.
+   */
+  deafen(): void;
+  /** Ends the cut: the app reconnects by itself. */
+  restore(): Promise<void>;
+}
+
+export interface ServerView {
+  get<T>(path: string): Promise<T>;
+  /** A JSON write; fails unless the answer is 2xx. */
+  post<T>(path: string, body: unknown): Promise<T>;
+  /** Status only (a request that must fail, or a write). */
+  status(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<number>;
+}
+
+interface Guard {
+  readonly violations: string[];
+  readonly pageErrors: string[];
+  readonly policyProblems: string[];
+  /** Uncaught page errors matching these are expected by the flow (a missing lazy part). */
+  readonly allowed: RegExp[];
+}
+
+/** The production policy's script rule (server/src/Yanki.Server/Hosting/SecurityHeaders.cs). */
+const SCRIPT_RULE = "script-src 'self';";
+
+function serverView(request: APIRequestContext): ServerView {
+  return {
+    async get<T>(path: string): Promise<T> {
+      const response = await request.get(path);
+      if (!response.ok()) throw new Error(`GET ${path}: ${String(response.status())}`);
+      return (await response.json()) as T;
+    },
+    async post<T>(path: string, body: unknown): Promise<T> {
+      const response = await request.post(path, { data: body });
+      if (!response.ok()) throw new Error(`POST ${path}: ${String(response.status())}`);
+      return (await response.json()) as T;
+    },
+    async status(method, path, body) {
+      const response = await request.fetch(path, {
+        method,
+        ...(body === undefined ? {} : { data: body }),
+      });
+      return response.status();
+    },
+  };
+}
+
+async function guard(context: BrowserContext, state: Guard): Promise<void> {
+  // A binding survives navigations and is not subject to the page's policy.
+  await context.exposeBinding('__yankiE2eViolation', (_source, text: string) => {
+    state.violations.push(text);
+  });
+  await context.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (event) => {
+      void (
+        window as unknown as { __yankiE2eViolation: (text: string) => Promise<void> }
+      ).__yankiE2eViolation(`${event.effectiveDirective} ${event.blockedURI}`);
+    });
+  });
+  const watch = (page: Page) => {
+    page.on('pageerror', (error) => {
+      if (!state.allowed.some((pattern) => pattern.test(error.message)))
+        state.pageErrors.push(error.message);
+    });
+    page.on('response', (response) => {
+      const request = response.request();
+      if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
+      if (response.headers()['content-type']?.startsWith('text/html') !== true) return;
+      const policy = response.headers()['content-security-policy'] ?? '';
+      if (!policy.includes(SCRIPT_RULE) || policy.includes('unsafe-eval'))
+        state.policyProblems.push(`${new URL(response.url()).pathname}: ${policy || 'no policy'}`);
+    });
+  };
+  context.on('page', watch);
+}
+
+interface Fixtures {
+  rig: RigInfo;
+  /** The policy and error guard of every context the flow opens; checked when the flow ends. */
+  pageGuard: Guard;
+  /** Signs a seeded user in, in a context of their own. */
+  person: (ordinal: number, options?: PersonOptions) => Promise<Person>;
+  /** Two people at once, each in a context of their own. */
+  pair: (ordinals: readonly [number, number], options?: PersonOptions) => Promise<[Person, Person]>;
+  /** Uncaught page errors a flow expects (call before they happen). */
+  allowPageErrors: (pattern: RegExp) => void;
+  /** A browser context with no session (the sign-in page). */
+  stranger: () => Promise<Page>;
+  /** The server's view of a seeded user without a browser (the administrator's calls). */
+  serverAs: (ordinal: number) => Promise<ServerView>;
+}
+
+// A fixture hands its value on through its second argument; it is named `provide` here, not
+// Playwright's usual `use`, which the React hooks lint rules would take for React's `use`.
+export const test = base.extend<Fixtures>({
+  // eslint-disable-next-line no-empty-pattern -- Playwright's fixture signature
+  rig: async ({}, provide) => {
+    await provide(readRigInfo());
+  },
+  // eslint-disable-next-line no-empty-pattern -- Playwright's fixture signature
+  pageGuard: async ({}, provide) => {
+    const state: Guard = { violations: [], pageErrors: [], policyProblems: [], allowed: [] };
+    await provide(state);
+    expect(state.policyProblems, 'every document carries the production policy').toEqual([]);
+    expect(state.violations, 'no content security policy violation').toEqual([]);
+    expect(state.pageErrors, 'no uncaught page error').toEqual([]);
+  },
+  allowPageErrors: async ({ pageGuard }, provide) => {
+    await provide((pattern) => {
+      pageGuard.allowed.push(pattern);
+    });
+  },
+  person: async ({ browser, rig, playwright, pageGuard }, provide) => {
+    const opened: { context: BrowserContext; request: APIRequestContext }[] = [];
+    await provide(async (ordinal, options = {}) => {
+      const token = sessionToken(ordinal);
+      const request = await playwright.request.newContext({
+        baseURL: rig.baseUrl,
+        extraHTTPHeaders: { Authorization: `Bearer ${token}` },
+      });
+      const locale = options.locale ?? 'tr';
+      const context = await browser.newContext({
+        baseURL: rig.baseUrl,
+        locale: locale === 'tr' ? 'tr-TR' : 'en-US',
+        colorScheme: options.colorScheme ?? 'light',
+      });
+      opened.push({ context, request });
+      await guard(context, pageGuard);
+      let cutOff = false;
+      let deaf = false;
+      const routed: { close: () => Promise<void> }[] = [];
+      if (options.cuttable === true) {
+        await context.routeWebSocket(
+          (url) => url.pathname === '/ws',
+          async (route) => {
+            if (cutOff) {
+              await route.close({ code: 1006, reason: '' });
+              return;
+            }
+            const server = route.connectToServer();
+            // Forwarded by hand so the node's frames can be held back (`deafen`).
+            route.onMessage((message) => {
+              server.send(message);
+            });
+            server.onMessage((message) => {
+              if (!deaf) route.send(message);
+            });
+            routed.push({
+              close: async () => {
+                await server.close();
+                await route.close({ code: 1006, reason: '' });
+              },
+            });
+          },
+        );
+      }
+      const sockets = new Set<WebSocket>();
+      context.on('page', (tab) =>
+        tab.on('websocket', (socket) => {
+          sockets.add(socket);
+          socket.on('close', () => sockets.delete(socket));
+        }),
+      );
+      await context.addCookies([
+        {
+          name: SESSION_COOKIE,
+          value: token,
+          // Host-only on the node's host (a `url` with a Secure cookie over http is refused by
+          // the protocol; the browser still sends it to 127.0.0.1, a secure context).
+          domain: new URL(rig.baseUrl).hostname,
+          path: '/',
+          httpOnly: true,
+          secure: true,
+          sameSite: 'Lax',
+        },
+      ]);
+      const api = serverView(request);
+      const session = await api.get<{ userId: string; displayName: string; sessionId: string }>(
+        '/api/v1/auth/session',
+      );
+      const page = await context.newPage();
+      await page.goto('/');
+      return {
+        ordinal,
+        userId: session.userId,
+        displayName: session.displayName,
+        sessionId: session.sessionId,
+        locale,
+        context,
+        page,
+        api,
+        openSockets: () => sockets.size,
+        async cut() {
+          if (options.cuttable !== true) throw new Error('person was not made cuttable');
+          cutOff = true;
+          await context.setOffline(true);
+          for (const socket of routed.splice(0)) await socket.close();
+        },
+        deafen() {
+          if (options.cuttable !== true) throw new Error('person was not made cuttable');
+          deaf = true;
+        },
+        async restore() {
+          cutOff = false;
+          deaf = false;
+          await context.setOffline(false);
+        },
+        async newTab(path = '/') {
+          const tab = await context.newPage();
+          await tab.goto(path);
+          return tab;
+        },
+      };
+    });
+    for (const { context, request } of opened) {
+      await context.close();
+      await request.dispose();
+    }
+  },
+  pair: async ({ person }, provide) => {
+    await provide(async ([first, second], options) =>
+      Promise.all([person(first, options), person(second, options)]),
+    );
+  },
+  serverAs: async ({ playwright, rig }, provide) => {
+    const requests: APIRequestContext[] = [];
+    await provide(async (ordinal) => {
+      const request = await playwright.request.newContext({
+        baseURL: rig.baseUrl,
+        extraHTTPHeaders: { Authorization: `Bearer ${sessionToken(ordinal)}` },
+      });
+      requests.push(request);
+      return serverView(request);
+    });
+    for (const request of requests) await request.dispose();
+  },
+  stranger: async ({ browser, rig, pageGuard }, provide) => {
+    const contexts: BrowserContext[] = [];
+    await provide(async () => {
+      const context = await browser.newContext({ baseURL: rig.baseUrl, locale: 'tr-TR' });
+      contexts.push(context);
+      await guard(context, pageGuard);
+      return context.newPage();
+    });
+    for (const context of contexts) await context.close();
+  },
+});

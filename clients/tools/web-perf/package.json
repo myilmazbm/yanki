@@ -1,0 +1,23 @@
+{
+  "name": "@yanki/web-perf",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Measurement script of the web application (docs/m3-plan.md section 6, Web): cold start, conversation switch and Spike C's frame measurement in the installed Edge. Not a product; never run in CI.",
+  "scripts": {
+    "measure": "node measure.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "@yanki/config": "workspace:*",
+    "@yanki/core": "workspace:*",
+    "@yanki/storage-idb": "workspace:*",
+    "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
+    "playwright-core": "1.65.1",
+    "typescript": "^5.9.3"
+  }
+}
