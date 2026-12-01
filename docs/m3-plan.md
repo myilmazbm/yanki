@@ -1013,6 +1013,15 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   ölçüldüğü gibidir, yanlış olan düzenin tarifidir). Araç artık ayarı SQL'in içinden verir ve koşunun başında ve sonunda
   doğrular. Sıcak yolun kayıtlı kümesinin düzeni: üreteç mantıksal 0–7, SQL 8–15 (SQL'in içinden bağlı), düğüm ve iki arama
   süreci 16–31; M2'nin sayılarıyla karşılaştırma bu yüzden yalnız yaklaşıktır, madde 3 mutlak bir satırdır.
+  (fd) *Aşırı biçimli çift* (her mesajda "benim tepkim" sorgusu isteyen özet, üçte ikisi yanıt; SQL iş nesnesiyle kendi
+  işlemcilerinde, iki yanda ikişer geçerli bölüm): geçmiş `main`'de biraz yavaş (p50 0,86'ya karşı 1,15 ms; en kötü p99 2,45'e
+  karşı 3,71 ms): P20 (ag)'nin şüphelisi, satır başına "benim tepkim" sorgusu, yalnız bu veride görünüyor. `/sync` farkı M2
+  biçimli verideki kadar (en kötü p99 4,84'e karşı 6,47 ms), aşırı veri onu büyütmüyor. Hepsi sınırların çok altında, hata 0;
+  kayıtlı bir maliyet olarak kabul edildi, düzeltme paketi açılmaz. (fe) *Ölçümü rahatsız eden ve sahibin olan iki kaynak*
+  (aynı makinedeki laboratuvar sanal makineleri, Windows Search) için geçerlilik kuralı: 5 saniyelik iki ardışık örnekte 1
+  mantıksal işlemci ve üstü ya da tek örnekte 2 ve üstü bölümü düşürür; 1 ile 2 arasındaki tek örnek bölümü düşürmez, kayda
+  değeriyle yazılır; bu kuralla geçerli kalan bölüm tam sayılır. Başka her yabancı süreç için sıkı kural sürer. Ölçüm sürerken
+  makinede başka paket çalıştırılmaz (pilot düzeneği bu yüzden durduruldu ve ölçümden sonra sürdürülür).
   Paketler: `m3-search-followups` (iki mühendis sırayla: indeks ve düğüm, sonra sorgu), `m3-search-stem`, `m3-web-fixes5`.
   `m3-measure`'ın arama adımı ilk ikisinin birleşmesini bekler.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
