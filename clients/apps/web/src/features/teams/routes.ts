@@ -3,9 +3,10 @@ import { appRoute } from '../../router/roots.ts';
 
 /**
  * `/teams`: the Teams section (K4): the caller's teams with their channels in the list pane, a
- * team's page in the main pane. Its screens are a lazy chunk, out of the first load. A channel is a
- * conversation: it opens on the Chat section's conversation route, `/chat/<id>`, like any other
- * (the one route of the joined screens).
+ * team's page in the main pane. Its screens are a lazy chunk, out of the first load. A channel
+ * opened from here shows in this section's main pane beside the tree (K3), on
+ * `/teams/channel/<id>`, the shell's second route of the one conversation screen
+ * (`shell/conversationRoute.ts`); a jump to a message stays on `/chat/<id>?seq=`.
  */
 export const teamsRoute = createRoute({
   getParentRoute: () => appRoute,

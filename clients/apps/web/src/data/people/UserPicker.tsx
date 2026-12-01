@@ -1,7 +1,7 @@
 import { defineMessages } from '@yanki/i18n';
-import { FEATURE_LEVEL_M3, isYankiApiError } from '@yanki/core';
+import { isYankiApiError } from '@yanki/core';
 import type { DirectoryUser } from '@yanki/core';
-import { useChatClient, useDirectoryCache, useFeatureLevel } from '@yanki/hooks';
+import { useChatClient, useDirectoryCache } from '@yanki/hooks';
 import { Check, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import {
@@ -14,6 +14,7 @@ import {
   useListNavigation,
   useT,
 } from '../../ui/index.ts';
+import { useM3Gate } from '../featureGate.ts';
 import en from './i18n.en.ts';
 import tr from './i18n.tr.ts';
 
@@ -112,7 +113,8 @@ export function UserPicker({
   hint,
 }: UserPickerProps) {
   const t = useT(pickerMessages);
-  const available = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const gate = useM3Gate();
+  const available = gate === 'open';
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const search = useUserSearch(query, available && !disabled);
@@ -142,7 +144,7 @@ export function UserPicker({
     <div className="flex flex-col gap-2">
       <TextField
         label={label}
-        hint={available ? (hint ?? t('hint')) : t('unavailable')}
+        hint={gate === 'closed' ? t('unavailable') : (hint ?? t('hint'))}
         disabled={!available || disabled}
         value={query}
         role="combobox"

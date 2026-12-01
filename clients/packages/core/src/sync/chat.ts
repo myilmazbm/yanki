@@ -43,7 +43,7 @@ import type {
   StoredMessage,
   ValueSpan,
 } from '../storage/Storage.js';
-import { createChatStore } from '../store/store.js';
+import { createChatStoreInternal } from '../store/store.js';
 import type { ActivityView, ChatStore, MessageView, TimelineItem } from '../store/store.js';
 import { buildMessageView, viewsOf } from '../store/views.js';
 import { runLossAudit } from './auditRun.js';
@@ -54,7 +54,7 @@ import { createWsClient } from '../ws/client.js';
 import type { ClientDescriptor, WsClient, WsClientOptions } from '../ws/types.js';
 import type { WebSocketFactory } from '../ws/WebSocketLike.js';
 import { SyncEngine } from './engine.js';
-import { CLIENT_FEATURE_LEVEL, gateFeatureLevel } from './featureLevel.js';
+import { CLIENT_FEATURE_LEVEL, effectiveFeatureLevel, gateFeatureLevel } from './featureLevel.js';
 import type { LossAuditOptions, LossAuditResult } from './lossAudit.js';
 import { OneShotTimer } from './timer.js';
 import type { SyncTuning } from './engine.js';
@@ -370,6 +370,25 @@ const AUTH_CLOSE_CODE = 1008;
 /** Recent messages searched for a send's `clientMsgId` once it is acknowledged. */
 const CLIENT_MSG_SCAN = 500;
 
+/**
+ * The key/value entry that remembers the level of the last `Welcome` on this device (P20 ct):
+ * `{"u": userId, "l": announced level}`. One entry: another user's sign-in finds no level of its
+ * own (unknown) and replaces it at its first `Welcome`.
+ */
+const FEATURE_LEVEL_KEY = 'yanki.chat.featureLevel';
+
+/** The announced level remembered for `userId`, or `undefined` (none, another user's, unreadable). */
+function parseRememberedLevel(text: string | undefined, userId: string): number | undefined {
+  if (text === undefined) return undefined;
+  try {
+    const value = JSON.parse(text) as { u?: unknown; l?: unknown };
+    if (value.u !== userId || typeof value.l !== 'number') return undefined;
+    return Number.isInteger(value.l) && value.l >= 0 ? value.l : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Creates a {@link ChatClient}. Inert until {@link ChatClient.start}. */
 export function createChatClient(options: ChatClientOptions): ChatClient {
   const timers = options.timers ?? systemTimerHost;
@@ -432,18 +451,28 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     logger,
     newId,
     limits: () => store.getState().limits,
-    level: () => effectiveLevel(),
+    // Rule 6 ("Duyuru ve sürüm uyumu (T8)"): M3 requests go only on a connection whose own
+    // `Welcome` announced 3, never on a remembered level (P20 ct).
+    level: () => connectionLevel(),
   });
-  const store = createChatStore({
+  const supportedLevel = options.supportedFeatureLevel ?? CLIENT_FEATURE_LEVEL;
+  const store = createChatStoreInternal({
     engine,
     outbox,
     ws,
     timers,
-    supportedFeatureLevel: options.supportedFeatureLevel ?? CLIENT_FEATURE_LEVEL,
+    supportedFeatureLevel: supportedLevel,
   });
   // The one gate (docs/m3-plan.md P19 g): the modules of the M3 HTTP routes refuse locally while
   // the effective level is below 3. The M2 members of `api` are passed through unchanged.
   const effectiveLevel = (): number => store.getState().featureLevel;
+  /** The level of the open connection's `Welcome`; 0 while no connection is open. */
+  const connectionLevel = (): number => {
+    const welcome = ws.state === 'open' ? ws.welcome : null;
+    return welcome === null ? 0 : effectiveFeatureLevel(welcome.featureLevel, supportedLevel);
+  };
+  /** The announced level stored on the device for this user (`undefined`: none yet). */
+  let rememberedLevel: number | undefined;
   const opsApi = createOpsApi(apiOptions);
   const events = createEmitter<ChatClientEvents>();
   const emit = <K extends keyof ChatClientEvents & string>(
@@ -590,6 +619,18 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   });
   ws.on('welcome', (welcome) => {
     authRefused = false;
+    // P20 ct: the next start uses this level until its own first `Welcome`. Written only when it
+    // changed; a failed write leaves the old one, which this `Welcome` already overrides here.
+    const announced = welcome.featureLevel;
+    const owner = welcome.userId.toLowerCase();
+    if (announced !== rememberedLevel || owner !== lower(options.userId)) {
+      rememberedLevel = announced;
+      options.storage.kv
+        .set(FEATURE_LEVEL_KEY, JSON.stringify({ u: owner, l: announced }))
+        .catch((error: unknown) => {
+          logger.debug('feature level not remembered', { error });
+        });
+    }
     engine
       .handleOpen(welcome)
       .then(() => {
@@ -696,6 +737,13 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
 
     async start() {
       const entries = await engine.open(options.userId);
+      // P20 ct: the level of this user's last `Welcome` on the device, until this connection's.
+      const text = await options.storage.kv.get(FEATURE_LEVEL_KEY).catch(() => undefined);
+      const remembered = parseRememberedLevel(text, lower(options.userId));
+      if (remembered !== undefined) {
+        rememberedLevel = remembered;
+        store.remember(remembered);
+      }
       outbox.load(entries);
       ws.connect();
     },

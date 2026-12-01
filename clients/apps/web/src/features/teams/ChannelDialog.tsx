@@ -162,7 +162,7 @@ export function ChannelDialog({
         <div className="flex flex-wrap gap-2">
           {channel.isMember ? (
             <Link
-              to="/chat/$conversationId"
+              to="/teams/channel/$conversationId"
               params={{ conversationId: channel.id }}
               className="rounded-md border border-line-strong px-3 py-1.5 text-md font-semibold hover:bg-hover"
             >
@@ -178,7 +178,7 @@ export function ChannelDialog({
                   onChanged({ ...channel, isMember: true, memberCount: channel.memberCount + 1 });
                   announce(t('joined', { name }));
                   await navigate({
-                    to: '/chat/$conversationId',
+                    to: '/teams/channel/$conversationId',
                     params: { conversationId: channel.id },
                   });
                 }).catch(() => undefined);

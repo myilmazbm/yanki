@@ -348,7 +348,10 @@ function ChannelEntry({
       await client.joinChannel(channel.id);
       onChanged({ ...channel, isMember: true, memberCount: channel.memberCount + 1 });
       announce(t('joined', { name }));
-      await navigate({ to: '/chat/$conversationId', params: { conversationId: channel.id } });
+      await navigate({
+        to: '/teams/channel/$conversationId',
+        params: { conversationId: channel.id },
+      });
     } catch (failure) {
       const text = problemText(t, 'joinChannel', failure);
       setError(text);
@@ -378,7 +381,7 @@ function ChannelEntry({
         </span>
         {channel.isMember ? (
           <Link
-            to="/chat/$conversationId"
+            to="/teams/channel/$conversationId"
             params={{ conversationId: channel.id }}
             className="rounded-md border border-line-strong px-2 py-1 text-sm font-semibold hover:bg-hover"
           >

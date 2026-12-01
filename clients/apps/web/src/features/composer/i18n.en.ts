@@ -12,6 +12,7 @@ export default {
   counter: '{used} / {max}',
   tooLong: 'The message is too long. Shorten it and try again.',
   notQueued: 'The message could not be queued. Try again.',
+  outdated: 'This tab is out of date. Reload the page to write.',
   hintMentions: 'Enter to send, Shift+Enter for a new line, @ to mention someone',
   replyLabel: 'Write a reply',
   replyPlaceholder: 'Write a reply',

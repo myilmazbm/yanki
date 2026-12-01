@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { DEFAULT_MESSAGE_LIMITS } from '@yanki/core';
 import { DRAFTS_KEY, DraftStore } from '@yanki/hooks';
 import { afterEach, expect, test } from 'vitest';
+import { OutdatedContext } from '../../src/data/index.ts';
 import { Composer } from '../../src/features/composer/index.ts';
 import { CONVERSATION, FakeChat, OTHER_CONVERSATION, providers } from '../timeline/chat.tsx';
 
@@ -45,6 +46,24 @@ test('a message that could not be queued comes back into the field', async () =>
   const user = userEvent.setup();
   await user.type(field(), 'keep me{Enter}');
   expect(field().value).toBe('keep me');
+});
+
+test('an out-of-date tab keeps the text readable and never says to try again', async () => {
+  const chat = new FakeChat();
+  const Wrapper = providers(chat);
+  render(
+    <Wrapper>
+      <OutdatedContext value={true}>
+        <Composer conversationId={CONVERSATION} />
+      </OutdatedContext>
+    </Wrapper>,
+  );
+  const user = userEvent.setup();
+  expect(field().readOnly).toBe(true);
+  await user.type(field(), 'late{Enter}');
+  expect(chat.sends).toEqual([]);
+  expect(screen.getAllByText(/reload|yeniden yükleyin/i).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/try again|yeniden deneyin/i)).toBeNull();
 });
 
 test('drafts: kept per conversation across a switch and a reload, in the user store', async () => {

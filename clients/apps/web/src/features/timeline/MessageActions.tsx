@@ -9,7 +9,7 @@ import {
   useMessageLimits,
 } from '../../data/index.ts';
 import { announce, IconButton, Menu, MenuItem, MenuSeparator, useT } from '../../ui/index.ts';
-import { timelineMessages } from './messages.ts';
+import { timelineActionMessages } from './actions/messages.ts';
 import { isModerator, withinEditWindow } from './permissions.ts';
 import { MessageSlotsContext } from './slots.ts';
 
@@ -44,7 +44,7 @@ export function MessageActions({
   readonly tabIndex: number;
   readonly handlers: RowActionHandlers;
 }) {
-  const t = useT(timelineMessages);
+  const t = useT(timelineActionMessages);
   const slots = use(MessageSlotsContext);
   const m3 = useFeatureLevel() >= FEATURE_LEVEL_M3;
   const conversation = useConversation(conversationId);

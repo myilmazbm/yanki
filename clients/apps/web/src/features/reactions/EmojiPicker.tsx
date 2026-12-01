@@ -2,7 +2,7 @@ import { isStandardEmoji, STANDARD_EMOJI } from '@yanki/core';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { cx, useT } from '../../ui/index.ts';
-import { reactionMessages } from './messages.ts';
+import { reactionPickerMessages } from './picker/messages.ts';
 
 /** Columns of the grid (the arrow keys move by one, up and down by a row). */
 const COLUMNS = 8;
@@ -33,7 +33,7 @@ function baseSet(): readonly string[] {
  * emoji, which screen readers read by name.
  */
 export default function EmojiPicker({ onPick }: { readonly onPick: (emoji: string) => void }) {
-  const t = useT(reactionMessages);
+  const t = useT(reactionPickerMessages);
   const listId = useId();
   const quick = QUICK.filter((emoji) => isStandardEmoji(emoji));
   const all = [...quick, ...baseSet().filter((emoji) => !quick.includes(emoji))];

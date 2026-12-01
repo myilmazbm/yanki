@@ -1,4 +1,3 @@
-import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import { SendHorizontal } from 'lucide-react';
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent } from 'react';
@@ -7,8 +6,9 @@ import {
   useConnectionState,
   useConversation,
   useDrafts,
-  useFeatureLevel,
+  useM3Gate,
   useMessageLimits,
+  useOutdated,
   useSelfId,
 } from '../../data/index.ts';
 import { cx, IconButton, useFormatters, useT } from '../../ui/index.ts';
@@ -61,7 +61,9 @@ function Field({
   const client = useChatClient();
   const view = useConversation(conversationId);
   const { maxBodyLength, maxMentionsPerMessage } = useMessageLimits();
-  const m3 = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const gate = useM3Gate();
+  const m3 = gate === 'open';
+  const outdated = useOutdated();
   const online = useConnectionState() === 'online';
   const drafts = useDrafts();
   const draftKey = parentId === undefined ? conversationId : `${conversationId}/${parentId}`;
@@ -90,11 +92,13 @@ function Field({
   }, [text]);
 
   const archived = view?.archived === true;
-  // A reply needs the server's feature level 3 (it would wait in the queue until then).
+  // A reply needs the server's feature level 3 (it would wait in the queue until then); the reason
+  // is told only when a node announced a lower level, not while no level is known yet.
   const noThreads = parentId !== undefined && !m3;
   // Not in the store (still on its way, unknown, or the user was removed): nothing can be sent
-  // there; the timeline says why. What is written stays as the draft.
-  const closed = archived || view === undefined || noThreads;
+  // there; the timeline says why. What is written stays as the draft. An out-of-date tab queues
+  // nothing: the text stays readable (and can be copied) until the reload.
+  const closed = archived || view === undefined || noThreads || outdated;
   const body = normalize(wire.body);
   const over = body.length > maxBodyLength;
   const tooManyMentions = wire.mentions.userIds.length > maxMentionsPerMessage;
@@ -137,24 +141,29 @@ function Field({
   };
 
   const describedBy = [showCounter ? counterId : '', hintId].filter((id) => id !== '').join(' ');
-  const placeholder = archived
-    ? t('archived')
-    : noThreads
-      ? t('threadsUnavailable')
-      : parentId === undefined
-        ? t('placeholder')
-        : t('replyPlaceholder');
-  const hint =
-    error ??
-    (archived
+  const threadsReason = gate === 'closed' ? t('threadsUnavailable') : '';
+  const placeholder = outdated
+    ? t('outdated')
+    : archived
       ? t('archived')
       : noThreads
-        ? t('threadsUnavailable')
-        : online
-          ? m3
-            ? t('hintMentions')
-            : t('hint')
-          : t('offlineHint'));
+        ? threadsReason
+        : parentId === undefined
+          ? t('placeholder')
+          : t('replyPlaceholder');
+  // Out of date wins over any earlier error: nothing can be queued any more, so no "try again".
+  const hint = outdated
+    ? t('outdated')
+    : (error ??
+      (archived
+        ? t('archived')
+        : noThreads
+          ? threadsReason
+          : online
+            ? m3
+              ? t('hintMentions')
+              : t('hint')
+            : t('offlineHint')));
   return (
     <div className="border-t border-line bg-surface px-4 pt-2 pb-3">
       <div
@@ -174,7 +183,8 @@ function Field({
           ref={field}
           rows={1}
           {...mention.fieldProps}
-          disabled={closed}
+          disabled={closed && !outdated}
+          readOnly={outdated}
           onChange={onChange}
           onKeyDown={onKeyDown}
           aria-label={parentId === undefined ? t('fieldLabel') : t('replyLabel')}

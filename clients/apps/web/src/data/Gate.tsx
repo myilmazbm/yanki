@@ -8,6 +8,7 @@ import { OtherTabScreen } from '../shell/OtherTabScreen.tsx';
 import { Banner, Button, Dialog, DialogClose, useT } from '../ui/index.ts';
 import type { DataLayer } from './controller.ts';
 import { dataMessages } from './messages.ts';
+import { OutdatedContext } from './outdated.ts';
 
 function Notice({
   children,
@@ -77,7 +78,9 @@ export function DataGate({
             (platform/errors.ts). */}
         <ChatClientProvider client={state.client}>
           <DirectoryProvider cache={state.directory}>
-            <DraftProvider drafts={state.drafts}>{children}</DraftProvider>
+            <DraftProvider drafts={state.drafts}>
+              <OutdatedContext value={state.outdated}>{children}</OutdatedContext>
+            </DraftProvider>
           </DirectoryProvider>
         </ChatClientProvider>
         <Dialog

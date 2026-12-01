@@ -27,6 +27,7 @@ export default defineCatalog({
   notifyMentions: 'Bildirim: yalnız beni anınca',
   notifyNone: 'Bildirim: hiçbiri',
   settingsUnavailable: 'Bildirim ayarları sunucu güncellenince açılır',
+  settingsLoading: 'Bildirim ayarları yükleniyor',
   settingsFailed: 'Sohbet ayarı kaydedilemedi. Yeniden deneyin.',
   settingsRateLimited: 'Çok sık değişiklik yapıldı. Biraz bekleyip yeniden deneyin.',
   previewYou: 'Siz: {text}',

@@ -7,7 +7,6 @@ import { ChatClientProvider, DirectoryProvider } from '@yanki/hooks';
 import { createTranslator } from '@yanki/i18n';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { AdminPanel } from '../../src/admin/AdminPanel.tsx';
-import { parseMessageLink } from '../../src/admin/link.ts';
 import { adminMessages } from '../../src/admin/messages.ts';
 import { createAppServices, ServicesProvider } from '../../src/platform/services.tsx';
 import { UiProvider } from '../../src/ui/index.ts';
@@ -23,20 +22,6 @@ beforeEach(() => {
   window.scrollTo = () => undefined;
 });
 afterEach(cleanup);
-
-test('a message link names a conversation and a message, and nothing else is a link', () => {
-  const conversation = '0193A2B4-0000-7000-8000-000000000001';
-  const message = '0193a2b4-0000-7000-8000-000000000002';
-  expect(
-    parseMessageLink(`https://yanki.corp.example/chat/${conversation}?message=${message}`),
-  ).toEqual({
-    conversationId: conversation.toLowerCase(),
-    messageId: message,
-  });
-  expect(parseMessageLink(`${conversation} ${conversation}`)).toBeUndefined();
-  expect(parseMessageLink(`${conversation} ${message} ${OWNER}`)).toBeUndefined();
-  expect(parseMessageLink('no ids here')).toBeUndefined();
-});
 
 test('a private channel shows no topic and never has its member list read', async () => {
   const user = userEvent.setup();

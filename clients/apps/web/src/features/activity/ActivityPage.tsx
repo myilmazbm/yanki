@@ -1,5 +1,4 @@
 import { Link } from '@tanstack/react-router';
-import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { ActivityView } from '@yanki/core';
 import { AtSign, Bell, Megaphone, MessageSquareReply } from 'lucide-react';
 import { memo, useState } from 'react';
@@ -9,7 +8,7 @@ import {
   useConversation,
   useConversationName,
   useDirectoryCache,
-  useFeatureLevel,
+  useM3Gate,
   useUserName,
 } from '../../data/index.ts';
 import type { ListItemProps } from '../../ui/index.ts';
@@ -55,7 +54,7 @@ export function ActivityPage() {
 
 function ActivityList() {
   const t = useT(activityMessages);
-  const m3 = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const closed = useM3Gate() === 'closed';
   const activity = useActivity();
   const { items } = activity;
   const [activeKey, setActiveKey] = useState<string>();
@@ -76,7 +75,7 @@ function ActivityList() {
       <div className="flex h-12 shrink-0 items-center px-3">
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{t('title')}</h2>
       </div>
-      {m3 ? null : (
+      {!closed ? null : (
         <div className="px-3 pb-2">
           <Banner tone="info">{t('unavailable')}</Banner>
         </div>

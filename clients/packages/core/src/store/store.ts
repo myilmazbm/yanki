@@ -180,15 +180,28 @@ export interface ChatState {
   /** `userId → online`, for the subscribed users. */
   presence: ReadonlyMap<string, boolean>;
   /**
-   * The effective feature level (docs/m3-plan.md P19 g): `min(latest Welcome.featureLevel, the
-   * level this client supports)`; 0 before the first `Welcome` and from an M2 node. M3 views and
-   * actions are open only at `FEATURE_LEVEL_M3` or above (T8). The core holds the one gate: the
-   * modules of the M3 HTTP routes on `ChatClient` (teams and channels, the user directory, search,
-   * the thread page, the reaction detail, the loss audit) reject with `YankiFeatureLevelError`
-   * while this is below 3, without sending. Web packages read this field to show a view closed or
-   * empty; they do not gate calls themselves.
+   * The effective feature level (docs/m3-plan.md P19 g as amended by P20 ct): `min(latest
+   * Welcome.featureLevel, the level this client supports)`, where the latest `Welcome` is the one
+   * this signed-in user last received on this device: until the first `Welcome` of a client's
+   * lifetime (a page load, or offline from it) the level remembered from the last one is used, and
+   * every `Welcome` replaces it (a node that announces a lower level lowers it). With nothing
+   * remembered it is 0 and {@link ChatState.featureLevelKnown} is `false`. M3 views and actions
+   * are open only at `FEATURE_LEVEL_M3` or above (T8). The core holds the one gate: the modules of
+   * the M3 HTTP routes on `ChatClient` (teams and channels, the user directory, search, the thread
+   * page, the reaction detail, the loss audit) reject with `YankiFeatureLevelError` while this is
+   * below 3, without sending; at a remembered level they are called and fail like any read while
+   * offline. M3 requests on the realtime connection follow the connection's own `Welcome` instead
+   * (rule 6: they wait in the queue until a connection announced 3). Web packages read this field
+   * to show a view closed or empty; they do not gate calls themselves.
    */
   featureLevel: number;
+  /**
+   * `false` while no level is known: nothing remembered for this user on this device and no
+   * `Welcome` received yet (a first load; `featureLevel` is 0). A screen shows no M3 control then
+   * and no reason either; "the server is not updated yet" is true only when this is `true` and
+   * `featureLevel` is below 3 (a node announced the lower level, now or the last time).
+   */
+  featureLevelKnown: boolean;
   /**
    * The limits of the latest `Welcome` (`messageLimitsFrom`; {@link DEFAULT_MESSAGE_LIMITS} before
    * the first): the composer counter, the edit window, the mention and reaction caps. The same
@@ -244,8 +257,23 @@ function compareViews(a: ConversationView, b: ConversationView): number {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
+/** The store with the control the chat client wires (not part of the public surface). */
+export interface ChatStoreInternal extends ChatStore {
+  /**
+   * The level announced by the last `Welcome` this user received on this device (read back from
+   * local storage at start): used as the announced level until the first `Welcome` of this store's
+   * lifetime arrives, then ignored.
+   */
+  remember(announced: number): void;
+}
+
 /** Creates the store and subscribes it to the engine, the outbox and the WebSocket client. */
 export function createChatStore(options: ChatStoreOptions): ChatStore {
+  return createChatStoreInternal(options);
+}
+
+/** {@link createChatStore} with the chat client's control ({@link ChatStoreInternal}). */
+export function createChatStoreInternal(options: ChatStoreOptions): ChatStoreInternal {
   const { engine, outbox, ws, timers } = options;
   const typingTtlMs = options.typingTtlMs ?? TYPING_TTL_MS;
   const supportedFeatureLevel = options.supportedFeatureLevel ?? CLIENT_FEATURE_LEVEL;
@@ -258,6 +286,8 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
   let outboxByConversation = new Map<string, OutboxEntry[]>();
   /** `teamId → the caller's team role`, from the last `GET /api/v1/teams`. */
   const teamRoles = new Map<string, Team['role']>();
+  /** A `Welcome` arrived in this store's lifetime: a remembered level no longer applies. */
+  let welcomed = false;
   let state: ChatState = {
     connection: ws.state,
     userId: engine.currentUserId,
@@ -265,6 +295,7 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
     typing: new Map(),
     presence: new Map(),
     featureLevel: 0,
+    featureLevelKnown: false,
     limits: DEFAULT_MESSAGE_LIMITS,
     teams: [],
     activityVersion: 0,
@@ -465,8 +496,9 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
         (key) => limits[key] === state.limits[key],
       );
       const featureLevel = effectiveFeatureLevel(welcome.featureLevel, supportedFeatureLevel);
-      if (featureLevel !== state.featureLevel || !same)
-        publish({ featureLevel, limits: same ? state.limits : limits });
+      welcomed = true;
+      if (featureLevel !== state.featureLevel || !state.featureLevelKnown || !same)
+        publish({ featureLevel, featureLevelKnown: true, limits: same ? state.limits : limits });
     }),
   ];
   onOutbox();
@@ -482,6 +514,12 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
       };
     },
     conversation: (id) => views.get(id),
+    remember(announced) {
+      if (welcomed) return;
+      const featureLevel = effectiveFeatureLevel(announced, supportedFeatureLevel);
+      if (featureLevel !== state.featureLevel || !state.featureLevelKnown)
+        publish({ featureLevel, featureLevelKnown: true });
+    },
     dispose() {
       for (const unsubscribe of unsubscribers) unsubscribe();
       for (const [conversationId, users] of typingTimers) {

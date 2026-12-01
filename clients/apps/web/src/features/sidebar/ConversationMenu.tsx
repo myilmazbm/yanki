@@ -1,7 +1,7 @@
-import { FEATURE_LEVEL_M3, isYankiApiError } from '@yanki/core';
+import { isYankiApiError } from '@yanki/core';
 import type { ConversationSettings, NotifyLevel } from '@yanki/core';
 import { MoreHorizontal } from 'lucide-react';
-import { useChatClient, useFeatureLevel } from '../../data/index.ts';
+import { useChatClient, useM3Gate } from '../../data/index.ts';
 import {
   announce,
   IconButton,
@@ -43,7 +43,8 @@ export function ConversationMenu({
 }) {
   const t = useT(sidebarMessages);
   const client = useChatClient();
-  const available = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const gate = useM3Gate();
+  const available = gate === 'open';
 
   function update(settings: ConversationSettings) {
     client.updateConversationSettings(conversationId, settings).catch((error: unknown) => {
@@ -87,9 +88,14 @@ export function ConversationMenu({
             <MenuRadioItem value="none">{t('notifyNone')}</MenuRadioItem>
           </MenuRadioGroup>
         </>
-      ) : (
+      ) : gate === 'closed' ? (
         <MenuItem disabled onSelect={() => undefined}>
           {t('settingsUnavailable')}
+        </MenuItem>
+      ) : (
+        // No level known yet (a first load on this device): the settings come in a moment.
+        <MenuItem disabled onSelect={() => undefined}>
+          {t('settingsLoading')}
         </MenuItem>
       )}
     </Menu>

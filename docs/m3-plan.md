@@ -827,6 +827,19 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   tahmin etmez: satırı en çok 5 sn bekler, gelmezse iki tür için de doğru olan biçimi kullanır; (da) yerel deposu yeni bir
   sürümce kapatılan eski sekme bunu söyler ve yeniden yüklemeyi önerir, motor durur, hiçbir şey sıraya alınmış gibi
   gösterilmez (depolamanın eklemeli işareti `onVersionChange`).
+  *`m3-web-join`* (dalga 2; birleşti): (cp), (ct), (cu) yapıldı. Düzey kullanıcı başına tek kayıtla saklanır (duyurulan düzey);
+  `ChatState.featureLevelKnown` eklendi (eklemeli), M3 denetimleri `useM3Gate` ile çizilir (açık, bilinmiyor, kapalı);
+  kuyruktaki M3 işlemleri yalnız kendi `Welcome`'ı 3 duyurmuş bağlantıda gider (kural 6 aynen); protokolün T8 cümlesi buna göre
+  açıklandı. Takım bölümünden açılan kanal `/teams/channel/<id>`'dedir ve aynı konuşma ekranını gösterir. İlk yük 233,5 kB'tır.
+  Kararlar: (db) *Atlama her tür konuşma için `/chat/<id>?seq=`'te kalır* (arama sonucu, Etkinlik, kopyalanan bağlantı): sohbet
+  listesi kanalları da taşır; yalnız takım bölümünden açılan kanal takım yolunu kullanır. (dc) Satır maliyeti: düzey 3'te
+  doğal hızda paketten önce ve sonra arasında fark edilir gerileme yoktur (ilk satır 425 → 393 ms, `seq`'e atlama 63 → 67 ms,
+  yukarı kaydırmada zıplama 0 px; paylaşılan makine, tanıdır); 4× değerleri ölçüm aracının tablosundadır, kapanış kaydı
+  `m3-measure`'ındır. (dd) Hatırlanan düzeyle takım ağacı bağlantı yokken "takımınız yok" demez (çevrimdışı der, bağlanınca
+  okur); dizin, sayfa yüklemesinin ilk bağlantısı açılınca açılır. (de) Bilinen sınır: düzeyi geri alınmış bir düğüm, kendi
+  `Welcome`'ından önce gelen bir M3 okumasına 404 verebilir; v1'den önce karışık sürüm desteklenmediği için (P1) kalır. (df)
+  Açık küçük iş: kesintiden sonra ad önbelleği yeniden sormadan önce 30 sn'ye kadar bekleyebilir; bağlantı dönünce bekleme
+  sıfırlanmalıdır.
 
 ## 4. İş paketleri
 

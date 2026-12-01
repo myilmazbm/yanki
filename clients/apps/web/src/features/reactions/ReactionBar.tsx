@@ -1,6 +1,6 @@
 import type { MessageView } from '@yanki/core';
 import { memo } from 'react';
-import { useChatClient, useFailureLog } from '../../data/index.ts';
+import { useChatClient, useFailureLog, useOutdated } from '../../data/index.ts';
 import { announce, cx, useFormatters, useT } from '../../ui/index.ts';
 import { reactionMessages } from './messages.ts';
 import { shownReaction } from './reactionState.ts';
@@ -28,6 +28,7 @@ export const ReactionBar = memo(function ReactionBar({
   const format = useFormatters();
   const client = useChatClient();
   const failures = useFailureLog();
+  const outdated = useOutdated();
   return (
     <div role="group" aria-label={t('summaryLabel')} className="mt-1 flex flex-wrap gap-1">
       {view.displayReactions.map((group) => {
@@ -63,7 +64,7 @@ export const ReactionBar = memo(function ReactionBar({
             tabIndex={tabIndex}
             onClick={() => {
               toggleReaction(client, failures, view, group.emoji).catch(() => {
-                announce(t('notQueued'), 'assertive');
+                announce(t(outdated ? 'notQueuedOutdated' : 'notQueued'), 'assertive');
               });
             }}
           >

@@ -1,7 +1,7 @@
 import type { StoredMessage } from '@yanki/core';
-import { useChatClient, useFailureLog } from '../../data/index.ts';
+import { useChatClient, useFailureLog, useOutdated } from '../../data/index.ts';
 import { announce, Button, Dialog, DialogClose, useT } from '../../ui/index.ts';
-import { timelineMessages } from './messages.ts';
+import { timelineActionMessages } from './actions/messages.ts';
 
 /**
  * Deleting asks first (K5). The sender deletes their own message; a moderator (a channel's owner
@@ -21,9 +21,10 @@ export function DeleteDialog({
   readonly message: StoredMessage;
   readonly onOpenChange: (open: boolean) => void;
 }) {
-  const t = useT(timelineMessages);
+  const t = useT(timelineActionMessages);
   const client = useChatClient();
   const failures = useFailureLog();
+  const outdated = useOutdated();
   const confirm = (): void => {
     onOpenChange(false);
     const ref = { messageId: message.id };
@@ -33,7 +34,7 @@ export function DeleteDialog({
         announce(t(moderator ? 'removedAnnounce' : 'deletedAnnounce'));
       },
       () => {
-        announce(t('notQueued'), 'assertive');
+        announce(t(outdated ? 'notQueuedOutdated' : 'notQueued'), 'assertive');
       },
     );
   };

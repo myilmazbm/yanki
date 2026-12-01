@@ -839,7 +839,10 @@ kuralını değiştirdiği her yerde M2 kuralının yanında "**M3 değişikliğ
   alanlarını ise sessizce yok sayıp mesajı kök ve mention'sız yazardı.
 - **M3 HTTP uçları** (M3'ün eklediği uçlar: "HTTP API (M3)" tablosu, thread sayfası, reaksiyon ayrıntısı, kullanıcı dizini, arama,
   kayıp denetimi): istemci onları yalnız aldığı **en son** `Welcome` `featureLevel ≥ 3` taşıdıysa çağırır; o ana kadar bu uçlara
-  dayanan görünümler boş ya da kapalıdır. M2 uçları (`/sync`, geçmiş, değişiklikler, üyeler, oluşturma) her düzeyde çağrılır.
+  dayanan görünümler boş ya da kapalıdır. "En son `Welcome`", bu kullanıcının bu cihazda aldığı sonuncudur: istemci düzeyini
+  sayfa yüklemeleri arasında saklar ve bir sonraki `Welcome`'a kadar onu kullanır; saklanan yoksa düzey bilinmiyor sayılır ve
+  uçlar çağrılmaz. Kuyruktaki işlemler için kural 6 değişmez: onlar yalnız kendi `Welcome`'ı 3 duyurmuş bir bağlantıda gider.
+  M2 uçları (`/sync`, geçmiş, değişiklikler, üyeler, oluşturma) her düzeyde çağrılır.
 - **Bilinmeyen sunucu çerçevesi** (istemci; **M3 değişikliği**: M2 istemcisi bir hata olayı üretiyordu): gövdesi boş ya da istemcinin
   tanımadığı bir `oneof` alanı olan `ServerFrame` sessizce yok sayılır: durum, su işareti ve bağlantı durumu değişmez, hata olayı
   üretilmez. Bilinmeyen alanlar M2'deki gibi yok sayılır. Bilinmeyen bir enum değeri: `DeliveryPath`'te önemsizdir (davranış ona

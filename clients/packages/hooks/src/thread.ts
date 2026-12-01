@@ -76,7 +76,16 @@ export class ThreadWindow {
   private exhausted = false;
   /** The summary the last newest-page read was made for (one read per state). */
   private readFor: string | null = null;
+  /**
+   * A newest page was just read: the summary state the device shows next is what that page left
+   * (a root below the history frontier gets a summary marked stale by it), not a reason to read
+   * again. The next check adopts it as {@link readFor}.
+   */
+  private adoptNext = false;
   private failedRead: (() => void) | null = null;
+  /** The failed read ran while not connected: it is made again when the connection opens. */
+  private retryOnOpen = false;
+  private open = false;
   private running = false;
   private generation = 0;
   private chain: Promise<void> = Promise.resolve();
@@ -125,13 +134,15 @@ export class ThreadWindow {
     this.outbox = this.repliesOf(view?.outbox);
     this.version = view?.messagesVersion ?? -1;
     this.level = this.m3();
+    this.open = this.client.store.getState().connection === 'open';
     this.queueRead();
   }
 
   /**
-   * The thread page is an M3 route: below the effective level 3 (before the first `Welcome` of a
-   * page load, or an M2 node) it is not read and nothing is shown as failed; the read waits for
-   * the level to rise.
+   * The thread page is an M3 route: below the effective level 3 (no level known yet on this device,
+   * or a node announced a lower one) it is not read and nothing is shown as failed; the read waits
+   * for the level to rise. At a level remembered from an earlier session it is read at once; while
+   * offline that read fails like any other and is made again when the connection opens.
    */
   private m3(): boolean {
     return this.client.store.getState().featureLevel >= FEATURE_LEVEL_M3;
@@ -170,6 +181,14 @@ export class ThreadWindow {
   }
 
   private onStore(): void {
+    const open = this.client.store.getState().connection === 'open';
+    if (open !== this.open) {
+      this.open = open;
+      if (open && this.retryOnOpen) {
+        this.retryOnOpen = false;
+        this.retry();
+      }
+    }
     const level = this.m3();
     if (level !== this.level) {
       this.level = level;
@@ -241,8 +260,13 @@ export class ThreadWindow {
         : summary === undefined ||
           root.threadStale === true ||
           this.replies.length < Math.min(counted, this.limit);
-    if (!need) return;
     const state = `${String(summary?.lastReplySeq ?? -1n)}:${String(counted)}:${String(root?.threadStale === true)}:${String(root === undefined)}`;
+    if (this.adoptNext) {
+      this.adoptNext = false;
+      this.readFor = state;
+      return;
+    }
+    if (!need) return;
     if (state === this.readFor) return;
     this.readFor = state;
     await this.readPage(generation, {});
@@ -260,6 +284,7 @@ export class ThreadWindow {
     this.loading = true;
     this.failed = false;
     this.failedRead = null;
+    this.retryOnOpen = false;
     this.rebuild();
     try {
       const page = await this.client.loadThread(this.conversationId, this.rootId, {
@@ -269,6 +294,12 @@ export class ThreadWindow {
       if (generation !== this.generation) return;
       this.rootVisible = page.rootVisible;
       if (!page.hasMore) this.exhausted = true;
+      if (query.beforeSeq === undefined) {
+        // The device is read again next (queued below, or already queued by the page's own
+        // store change): what it shows then is this page's result.
+        this.adoptNext = true;
+        this.queueRead();
+      }
     } catch (error) {
       if (generation !== this.generation) return;
       if (isYankiApiError(error) && error.status === 404) {
@@ -284,6 +315,7 @@ export class ThreadWindow {
         this.failedRead = () => {
           this.enqueue(() => this.readPage(this.generation, query));
         };
+        this.retryOnOpen = this.client.store.getState().connection !== 'open';
       }
     } finally {
       if (generation === this.generation) {
