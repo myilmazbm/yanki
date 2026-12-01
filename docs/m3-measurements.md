@@ -1619,6 +1619,12 @@ sözcüğün yazım hatası (0,75 / 0,5; yazım toleranslı ikinci sorgu), `in` 
 yazılır. Kullanıcılar: sorguların %10'u 20 ağır kullanıcıdan, kalanı olağan kullanıcılardan düzgün rastgele; aşırı kullanıcı
 30 sn'de bir sorar ve 422 almalıdır.
 
+Seçilen metinler (`docs/m3-runs/search/mix.json`, 2026-12-01 21:45 UTC, koşulardan önce; indeks 500.000.000 belge): %10 `daha`
+(48.825.593 belge), %1 `https` (4.998.793; bağlantı adreslerinden gelen bir sözcük), %0,1 `zamani` (499.928), %0,01 `kaar` (52.150),
+%0,001 `amlak` (5.000); çekimli `müşteride` (katlanmış biçimi 2.031.774 belgede); `daha https`; `daha https bir tamam`; 16 terim
+`bir tamam için the ile çok ama var daha evet şimdi yok and olarak gibi sonra`; öbekler `"bir var"`, `"https intranet corp"`;
+yazım hataları `htps`, `daa`; `https` + `in`; `daha` + `from`; `https` + son 30 gün; `daha` 2. ve 5. sayfa.
+
 ### 7.3 Ölçüm
 
 - İstemci `yanki-wsload search`: açık döngü saniyede 20, gecikme sorgunun planlanan anından HTTP yanıtının son baytına (yetki
