@@ -163,7 +163,10 @@ export type ClientFrameCase =
   | 'markRead'
   | 'focus'
   | 'typing'
-  | 'presenceSubscribe';
+  | 'presenceSubscribe'
+  | 'editMessage'
+  | 'addReaction'
+  | 'removeReaction';
 
 const CLIENT_FRAME_CASES: readonly ClientFrameCase[] = [
   'hello',
@@ -175,6 +178,9 @@ const CLIENT_FRAME_CASES: readonly ClientFrameCase[] = [
   'focus',
   'typing',
   'presenceSubscribe',
+  'editMessage',
+  'addReaction',
+  'removeReaction',
 ];
 
 export function clientFrameCase(frame: ClientFrameJson): ClientFrameCase | undefined {

@@ -64,9 +64,6 @@ export interface FlowRun {
 
 type Json = Record<string, unknown>;
 
-/** The M3 client requests (the passive server does not know them). */
-const M3_REQUESTS = ['editMessage', 'addReaction', 'removeReaction'] as const;
-
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A string field of fixture JSON, `''` when absent or not a string. */
@@ -237,14 +234,12 @@ export async function runClientFlow(
     client: { platform: 'web', appVersion: '0.1.0', os: 'flow', locale: 'tr-TR' },
     storage,
     webSocketFactory: (url) => {
-      // Every frame the client writes is recorded here. The passive server sees only the frames
-      // it knows: it answers an M3 request with INVALID_FRAME by itself, which no step plays.
+      // Every frame the client writes is recorded here, then reaches the passive server.
       const socket = server.webSocketFactory(url);
       const write = socket.send.bind(socket);
       socket.send = (data: string): void => {
-        const frame = JSON.parse(data) as ClientFrameJson;
-        sent.push(frame);
-        if (M3_REQUESTS.every((key) => frame[key] === undefined)) write(data);
+        sent.push(JSON.parse(data) as ClientFrameJson);
+        write(data);
       };
       return socket;
     },
