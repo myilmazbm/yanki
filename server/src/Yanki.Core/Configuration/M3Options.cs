@@ -133,6 +133,14 @@ public sealed class SearchOptions
     [Range(1, 87_600)]
     public int ChangeRetentionHours { get; set; } = 168;
 
+    /// <summary>
+    /// P20 (w): how long the old text of a deleted or edited message may stay in a search node's index files after the
+    /// change reached the index (hours). The node rewrites the segments that hold deleted documents on that schedule
+    /// (a deletes merge that keeps the time order); the schedule is stored with the index and survives a restart.
+    /// </summary>
+    [Range(1, 87_600)]
+    public int DeletedTextMaxAgeHours { get; set; } = 168;
+
     /// <summary>Most conversation scopes one request to a search node carries (P10); a user above it without <c>in</c> gets 422.</summary>
     public const int MaxScopes = 100_000;
 

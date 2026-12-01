@@ -13,15 +13,16 @@ namespace Yanki.Search.Index;
 
 /// <summary>
 /// One open index directory (<see cref="ISearchIndexHandle"/>). Writes go through one <see cref="IndexWriter"/>
-/// (<see cref="LogByteSizeMergePolicy"/>: only adjacent segments merge, so doc id order stays close to the order of
+/// (<see cref="TimeOrderMergePolicy"/>: only adjacent segments merge, so doc id order stays close to the order of
 /// addition, P18 (e)); queries read a near-real-time reader that is refreshed after every applied batch, so a batch is
 /// searchable when <see cref="ApplyAsync"/> returns and durable once <see cref="CommitAsync"/> returns. Readers are
 /// reference counted: a query holds its reader until its page is built, a refresh never closes a reader in use.
-/// A deleted or updated message's stored body stays in its segment's files until that segment is merged; a segment
-/// above the merge policy's size limit is not merged again, so there is no bound short of a rebuild yet (T9 asks for a
-/// documented bound: open for the lead).
+/// A deleted or updated message's text (stored body and terms) stays in its segment's files until that segment is
+/// rewritten; <see cref="PurgeDeletedTextAsync"/> rewrites every segment holding deleted documents (P20 (w)), and the
+/// time the first not yet purged deletion became visible is stored with every commit (<see cref="DeletedTextSince"/>),
+/// so the node's schedule survives a restart.
 /// </summary>
-internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
+internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedTextPurge
 {
     /// <summary>The index format this code writes and reads (fields and analyzer chain); stored with every commit.</summary>
     internal const string Format = "1";
@@ -29,9 +30,15 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
     private const string FormatKey = "yanki.index.format";
     private const string MessageKey = "yanki.feed.message";
     private const string ChangeKey = "yanki.feed.change";
+    private const string DeletedSinceKey = "yanki.deleted.since";
+    private const string PurgeDurationKey = "yanki.purge.ms";
+
+    /// <summary>Rounds of one purge pass (see <see cref="PurgeDeletedTextAsync"/>).</summary>
+    private const int PurgeRounds = 3;
 
     private readonly LuceneDirectory _directory;
     private readonly IndexWriter _writer;
+    private readonly TimeOrderMergePolicy _mergePolicy;
     private readonly ReaderManager _readers;
     private readonly QueryPolicy _policy;
     private readonly SearchIndexMetrics _metrics;
@@ -39,15 +46,21 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
     private readonly ILogger _logger;
     private readonly Action _closed;
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly System.Threading.Lock _commitGate = new();
     private volatile SearchFeedPosition? _committed;
+    private long _deletedSince; // UTC ticks; 0: no deletion waits for a purge
+    private long _lastPurgeMs = -1; // -1: never purged
+    private int _purging;
+    private Task? _merge;
     private int _active = 1;
     private int _disposed;
 
-    private LuceneSearchIndexHandle(string path, LuceneDirectory directory, IndexWriter writer, SearchFeedPosition? committed, QueryPolicy policy, SearchIndexMetrics metrics, TimeProvider time, ILogger logger, Action closed)
+    private LuceneSearchIndexHandle(string path, LuceneDirectory directory, IndexWriter writer, TimeOrderMergePolicy mergePolicy, SearchFeedPosition? committed, IDictionary<string, string>? commitData, QueryPolicy policy, SearchIndexMetrics metrics, TimeProvider time, ILogger logger, Action closed)
     {
         Directory = path;
         _directory = directory;
         _writer = writer;
+        _mergePolicy = mergePolicy;
         _committed = committed;
         _readers = new ReaderManager(writer, true);
         _policy = policy;
@@ -55,6 +68,11 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
         _time = time;
         _logger = logger;
         _closed = closed;
+        _deletedSince = ReadTicks(commitData, DeletedSinceKey) ?? 0;
+        _lastPurgeMs = ReadTicks(commitData, PurgeDurationKey) ?? -1;
+
+        // An index written before the schedule was stored: its deletions count from now.
+        NoteDeletions();
     }
 
     /// <inheritdoc />
@@ -85,6 +103,12 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
     /// <inheritdoc />
     public SearchFeedPosition? CommittedPosition => _committed;
 
+    /// <inheritdoc />
+    public DateTime? DeletedTextSince => Interlocked.Read(ref _deletedSince) is var t and > 0 ? new DateTime(t, DateTimeKind.Utc) : null;
+
+    /// <inheritdoc />
+    public TimeSpan? LastPurgeDuration => Interlocked.Read(ref _lastPurgeMs) is var ms and >= 0 ? TimeSpan.FromMilliseconds(ms) : null;
+
     /// <summary>Opens (or creates) the index in <paramref name="path"/>, a fully qualified directory.</summary>
     internal static LuceneSearchIndexHandle Open(string path, QueryPolicy policy, SearchIndexMetrics metrics, TimeProvider time, ILogger logger, Action closed)
     {
@@ -94,10 +118,17 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
         try
         {
             bool exists = DirectoryReader.IndexExists(directory);
+            var mergePolicy = new TimeOrderMergePolicy();
+
+            // One queue slot more than the default: the purge's merge (at most one at a time) takes one, so the feed's
+            // refresh stalls no sooner than without a purge (the scheduler stalls callers once its queue is full).
+            var scheduler = new ConcurrentMergeScheduler();
+            scheduler.SetMaxMergesAndThreads(ConcurrentMergeScheduler.DEFAULT_MAX_MERGE_COUNT + 1, ConcurrentMergeScheduler.DEFAULT_MAX_THREAD_COUNT);
             var config = new IndexWriterConfig(TextAnalysis.Version, TextAnalysis.Indexing)
             {
                 OpenMode = OpenMode.CREATE_OR_APPEND,
-                MergePolicy = new LogByteSizeMergePolicy(),
+                MergePolicy = mergePolicy,
+                MergeScheduler = scheduler,
             };
             writer = new IndexWriter(directory, config);
             SearchFeedPosition? position = null;
@@ -111,9 +142,15 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
                 writer.Commit();
             }
 
-            var handle = new LuceneSearchIndexHandle(path, directory, writer, position, policy, metrics, time, logger, closed);
+            var handle = new LuceneSearchIndexHandle(path, directory, writer, mergePolicy, position, exists ? writer.CommitData : null, policy, metrics, time, logger, closed);
             SearchIndexLog.Opened(logger, writer.NumDocs, position is not null, !exists);
             return handle;
+        }
+        catch (Exception ex) when (ex is CorruptIndexException or IndexFormatTooOldException or IndexFormatTooNewException)
+        {
+            writer?.Rollback();
+            directory.Dispose();
+            throw new InvalidDataException("The search index directory holds an index this version cannot read; rebuild it.", ex);
         }
         catch
         {
@@ -148,6 +185,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
             }
 
             _readers.MaybeRefreshBlocking();
+            NoteDeletions();
         }
         finally
         {
@@ -165,14 +203,10 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
         Enter();
         try
         {
-            _writer.SetCommitData(new Dictionary<string, string>(StringComparer.Ordinal)
+            lock (_commitGate)
             {
-                [FormatKey] = Format,
-                [MessageKey] = position.MessageId?.ToString("D", CultureInfo.InvariantCulture) ?? string.Empty,
-                [ChangeKey] = position.ChangeId.ToString(CultureInfo.InvariantCulture),
-            });
-            _writer.Commit();
-            _committed = position;
+                CommitLocked(position);
+            }
         }
         finally
         {
@@ -180,6 +214,138 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
         }
 
         return ValueTask.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> PurgeDeletedTextAsync(CancellationToken cancellationToken)
+    {
+        if (Interlocked.Exchange(ref _purging, 1) == 1)
+        {
+            return false;
+        }
+
+        try
+        {
+            long started = _time.GetTimestamp();
+            long startedAt = _time.GetUtcNow().UtcTicks;
+            long since = Interlocked.Read(ref _deletedSince);
+            if (!TryEnter())
+            {
+                return false;
+            }
+
+            HashSet<string> before;
+            try
+            {
+                before = SegmentsWithDeletions();
+            }
+            finally
+            {
+                Exit();
+            }
+
+            // A segment that a natural merge holds when the pass reaches it is skipped; its deletions would then wait a
+            // whole period more. So each round first lets running merges end, and a segment that held deletions at the
+            // start and still exists unrewritten afterwards sends the pass round again.
+            HashSet<string> left = before;
+            for (int round = 0; round < PurgeRounds && left.Count > 0; round++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!await MergeAsync(_writer.WaitForMerges))
+                {
+                    return false;
+                }
+
+                foreach (string segment in left)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    // One segment per call (TimeOrderMergePolicy.PurgeSegment): at most one purge merge waits in the
+                    // writer's merge scheduler, so the feed's refresh never stalls behind the pass. The segment is
+                    // rewritten on its own: doc id order inside it is the old order, so the time order the early stop
+                    // reads (LeafTimeInfo) is kept, and no segment grows. Deletions that reach it while it is rewritten
+                    // are carried into the new one and wait for the next pass.
+                    bool merged = await MergeAsync(() =>
+                    {
+                        _mergePolicy.PurgeSegment = segment;
+                        try
+                        {
+                            _writer.ForceMergeDeletes(doWait: true);
+                        }
+                        finally
+                        {
+                            _mergePolicy.PurgeSegment = null;
+                        }
+                    });
+                    if (!merged || !TryEnter())
+                    {
+                        return false;
+                    }
+
+                    try
+                    {
+                        // Queries move to the rewritten segment, and a commit releases the old one's files: they go once
+                        // no reader holds them (a query still running on them keeps them until it ends). So the pass
+                        // needs about one segment of extra disk, not a copy of every segment it rewrites.
+                        _readers.MaybeRefreshBlocking();
+                        lock (_commitGate)
+                        {
+                            CommitLocked(_committed);
+                        }
+
+                        _writer.DeleteUnusedFiles();
+                    }
+                    finally
+                    {
+                        Exit();
+                    }
+                }
+
+                if (!TryEnter())
+                {
+                    return false;
+                }
+
+                try
+                {
+                    left = SegmentsWithDeletions();
+                    left.IntersectWith(before);
+                }
+                finally
+                {
+                    Exit();
+                }
+            }
+
+            if (!TryEnter())
+            {
+                return false;
+            }
+
+            try
+            {
+                lock (_commitGate)
+                {
+                    Interlocked.Exchange(ref _lastPurgeMs, (long)_time.GetElapsedTime(started).TotalMilliseconds);
+
+                    // Every deletion still in the files reached the index after the pass began, unless a segment was
+                    // never rewritten: then the old clock stays and the node tries again after DeletedTextSchedule's wait.
+                    Interlocked.Exchange(ref _deletedSince, left.Count > 0 && since > 0 ? since : HasDeletions() ? startedAt : 0);
+                    CommitLocked(_committed);
+                }
+
+                _writer.DeleteUnusedFiles();
+                return left.Count == 0;
+            }
+            finally
+            {
+                Exit();
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _purging, 0);
+        }
     }
 
     /// <inheritdoc />
@@ -206,6 +372,15 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
                 _metrics.Query(_time.GetElapsedTime(started).TotalMilliseconds, SearchIndexMetrics.Ok);
                 return ValueTask.FromResult(page);
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw; // The caller went away: not a failure of the index.
+            }
+            catch
+            {
+                _metrics.Query(_time.GetElapsedTime(started).TotalMilliseconds, SearchIndexMetrics.Failed);
+                throw;
+            }
             finally
             {
                 _readers.Release(reader);
@@ -230,7 +405,14 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
         try
         {
             _readers.Dispose();
+
+            // Aborts a running purge's merges (their partial files are dropped; the last commit stays).
             _writer.Rollback();
+            if (Volatile.Read(ref _merge) is { } merge)
+            {
+                await merge.ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default).ConfigureAwait(false);
+            }
+
             _directory.Dispose();
             SearchIndexLog.Closed(_logger);
         }
@@ -238,6 +420,43 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
         {
             _closed();
         }
+    }
+
+    /// <summary>
+    /// Runs a writer call that can last long (a merge) outside <see cref="Enter"/>, so that disposal aborts it (Rollback)
+    /// instead of waiting for it. False when the handle was disposed before or meanwhile.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Only once disposed: the Rollback that aborts the merge makes it throw whatever it was doing.")]
+    private async Task<bool> MergeAsync(Action merge)
+    {
+        if (!TryEnter())
+        {
+            return false;
+        }
+
+        Task task;
+        try
+        {
+            // Started while entered, so a disposal that waits for the drain sees it and waits for its end.
+            task = Task.Run(merge, CancellationToken.None);
+            Volatile.Write(ref _merge, task);
+        }
+        finally
+        {
+            Exit();
+        }
+
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (Exception) when (Volatile.Read(ref _disposed) != 0)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private SearchIndexPage Search(DirectoryReader reader, SearchIndexQuery query, CompiledQuery compiled, CancellationToken cancellationToken)
@@ -310,6 +529,84 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle
     }
 
     private static long Get(AtomicReader leaf, string field, int doc) => leaf.GetNumericDocValues(field)!.Get(doc);
+
+    /// <summary>Commits with <paramref name="position"/> and the purge schedule. Hold <see cref="_commitGate"/>.</summary>
+    private void CommitLocked(SearchFeedPosition? position)
+    {
+        var data = new Dictionary<string, string>(StringComparer.Ordinal) { [FormatKey] = Format };
+        if (position is not null)
+        {
+            data[MessageKey] = position.MessageId?.ToString("D", CultureInfo.InvariantCulture) ?? string.Empty;
+            data[ChangeKey] = position.ChangeId.ToString(CultureInfo.InvariantCulture);
+        }
+
+        long since = Interlocked.Read(ref _deletedSince);
+        if (since > 0)
+        {
+            data[DeletedSinceKey] = since.ToString(CultureInfo.InvariantCulture);
+        }
+
+        long purgeMs = Interlocked.Read(ref _lastPurgeMs);
+        if (purgeMs >= 0)
+        {
+            data[PurgeDurationKey] = purgeMs.ToString(CultureInfo.InvariantCulture);
+        }
+
+        _writer.SetCommitData(data);
+        _writer.Commit();
+        _committed = position;
+    }
+
+    /// <summary>Starts the purge clock at the first deletion the current reader shows (an edit deletes the old document).</summary>
+    private void NoteDeletions()
+    {
+        if (Interlocked.Read(ref _deletedSince) == 0 && HasDeletions())
+        {
+            Interlocked.CompareExchange(ref _deletedSince, _time.GetUtcNow().UtcTicks, 0);
+        }
+    }
+
+    /// <summary>Names of the current reader's segments that hold deleted documents. Hold <see cref="Enter"/>.</summary>
+    private HashSet<string> SegmentsWithDeletions()
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        DirectoryReader reader = _readers.Acquire();
+        try
+        {
+            foreach (AtomicReaderContext leaf in reader.Leaves)
+            {
+                if (leaf.AtomicReader is SegmentReader segment && segment.NumDeletedDocs > 0)
+                {
+                    names.Add(segment.SegmentName);
+                }
+            }
+        }
+        finally
+        {
+            _readers.Release(reader);
+        }
+
+        return names;
+    }
+
+    private bool HasDeletions()
+    {
+        DirectoryReader reader = _readers.Acquire();
+        try
+        {
+            return reader.HasDeletions;
+        }
+        finally
+        {
+            _readers.Release(reader);
+        }
+    }
+
+    private static long? ReadTicks(IDictionary<string, string>? data, string key) =>
+        data is not null && data.TryGetValue(key, out string? text)
+            && long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long value)
+            ? value
+            : null;
 
     private static SearchFeedPosition? ReadPosition(IDictionary<string, string>? data)
     {

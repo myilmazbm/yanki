@@ -67,6 +67,12 @@ internal static class YankiTestEnvironment
         Environment.SetEnvironmentVariable("YANKI_Logging__Console", "false");
         Environment.SetEnvironmentVariable("YANKI_Logging__EventLog", "false");
         Environment.SetEnvironmentVariable("YANKI_Logging__MinimumLevel", "Warning");
+
+        // These hosts are not about search: no search role, so no index and no feed (the default role is all, and the
+        // index would go under %ProgramData%). A search test composes its own node; should one of these hosts ever take
+        // the role, its index stays in this run's temporary folder.
+        Environment.SetEnvironmentVariable("YANKI_Node__Roles", "api,worker,push-relay");
+        Environment.SetEnvironmentVariable("YANKI_Search__IndexDirectory", Path.Combine(LogDirectory, "search"));
     }
 
     [SuppressMessage(

@@ -311,7 +311,8 @@ canlı peer'e karşı dener.
     -MeshPeerSubjects 'CN=node-02.corp.example' `
     -MeshRemoteAddress <node-02 adresi>
 
-# node-03 (search, M3)
+# node-03 (search, M3): indeks dizinini hızlı diske verin (bölüm 4.5), ör. appsettings.json'da
+#   "Yanki": { "Search": { "IndexDirectory": "D:\\YankiData\\search" } }
 .\deploy\windows\Install-Yanki.ps1 `
     -ServiceAccount 'CORP\yanki$' -Roles search `
     -SqlConnectionString 'Server=yanki-ag.corp;Database=Yanki;Integrated Security=true;Encrypt=true' `
@@ -599,6 +600,109 @@ tarayıcı JSON yanıtında kalmaz: `PublicUrl`'in kökenindeki `/signin?error=<
 kapalı bir kümedir (`docs/identity-oidc.md`); yönlendirmede sağlayıcının yanıtından ya da istekten hiçbir şey taşınmaz.
 Uygulama sunulmuyorsa ya da `PublicUrl` yoksa geri çağrı eskisi gibi hata yanıtı döner.
 
+### 4.5 Arama düğümü (M3)
+
+`search` rolündeki düğüm kendi Lucene.NET indeksini tutar ve onu yalnız SQL'den kurar (plan T9); mesh yayınına ve iş
+kuyruğuna dayanmaz. İndeks bir önbellektir: silinebilir, yedeklenmez, `yanki search rebuild` ile yeniden kurulur.
+
+**İndeks dizini.** `Yanki:Search:IndexDirectory` (varsayılan `%ProgramData%\Yanki\search`; veri klasörünün altında
+değildir, hızlı diske koymak için açıkça yazın, ör. `D:\YankiData\search`). İçinde:
+
+| Ne | Anlamı |
+|---|---|
+| `gen-<utc>-<rastgele>\` | Bir indeks (kuşak). Biri hizmet verir; yeniden kurma yanına ikincisini yazar |
+| `current` | Hizmet veren kuşağın adı. Yer değiştirme bu dosyanın tek bir atomik yeniden adlandırmasıdır |
+| `<kuşak>.feed.json` | Beslemenin son commit'teki durumu: güvenli an (aşağıda, saklama süresi), açık onarım boşlukları |
+| `<kuşak>.open` | O kuşağı açık tutan sürecin kilidi; kilidi tutulan kuşak silinmez |
+| `rebuild.lock`, `rebuild.json` | Aynı anda tek yeniden kurma; son yeniden kurmanın başlangıcı, bitişi ve belge sayısı |
+
+Dizin yoksa düğüm onu korumalı bir ACL ile kurar (servis hesabı, SYSTEM ve Administrators; kalıtım yok): dosyalar mesaj
+metni taşır. Önceden var olan dizine dokunmaz; `doctor` (`search-index`) geniş grupların okuma iznini hata sayar.
+İndeks diskinin şifrelenmesi pilot kılavuzunda önerilir.
+
+**Besleme.** Yeni mesajlar `messages`'ın zaman sıralı kimlik indeksinden okunur; gönderim yoluna iş eklenmez. İki imleç
+vardır: *hızlı okuma* commit edilmiş mesajları hemen indeksler (commit'ten aranabilir olmaya hedef ≤ 2 sn), *kesinleşen
+okuma* SQL Server'ın saatine göre `FeedMarginMs`'ten eski kimlikleri yalnız anahtar olarak okur ve hızlı okumanın
+kaçırdığını (geç commit olanı) indeksler; indeksle birlikte saklanan imleç yalnız kesinleşen okumayla ilerler.
+Düzenleme ve silme `message_changes`'tan okunur; imleç ilk eksik kimliğin ötesine, o boşluk `FeedMarginMs`'ten eski
+olmadan geçmez (`docs/data-model.md`); boşluğun ötesindeki düzenleme ve silmeler ise beklemeden uygulanır. Payı aşacak
+kadar geç commit olan bir mesajı konuşmanın boşluksuz `seq`'i ele verir (ya da son mesajsa dakikada bir yapılan `last_seq`
+denetimi; denetim son 15 dakikada görülen konuşmalar arasında, en uzun süredir denetlenmeyenden başlayarak döner, turda en
+çok 5.000 konuşma): o aralık yeniden okunur ve indekslenir (onarım yolu; logda olay 3607, ölçü aleti
+`yanki.search.feed_repairs`). Açık onarım boşlukları her commit'ten önce ve sonra `<kuşak>.feed.json`'a yazılır. Her
+açılışta (ve yeni kuşağa geçişte) besleme, kesinleşen imlecin 15 dakika gerisinden başlar ve o penceredeki mesajları
+yeniden uygular: kapanıştan hemen önce ya da kapalıyken geç commit olan mesaj da böylece bulunur. Okumaların hepsi RCSI
+altında tek ifadedir, paylaşılan kilit almaz, ifadeden sonra hiçbir şey tutmaz; parti `FeedBatchSize` satırdır.
+
+**Hazır olma.** Düğüm sorgu alır (`search_nodes.ready`, `/readyz`'deki `search` denetimi) ancak indeks açıksa, saklama
+süresinin içindeyse ve besleme son 30 sn içinde yetişmişse. SQL'e ulaşamayan düğüm silinmiş metni sunmamak için 30 sn
+sonra sorgu almaz. Yalnız `search` rolündeki düğümde hazır olmamak `/readyz`'i 503 yapar; `api` rolünü de taşıyan düğümde
+`Degraded` (200) olur, düğüm sohbete hizmet etmeyi sürdürür. Durduran düğüm satırını `ready = false` yapar.
+
+**İlk açılış ve yeniden kurma.** Hizmet veren kuşak yoksa ya da bu sürümün okuyamadığı bir kuşaksa (başka bir indeks biçimi,
+bozuk dosyalar; olay 3616) düğüm açılışta yenisini kendisi kurar (bu sürede hazır değildir); okunamayan kuşak yer değiştirmeden
+sonra silinir.
+Operatörün kurdurması:
+
+```powershell
+& 'C:\Program Files\Yanki\yanki.exe' search rebuild --data-dir D:\YankiData   # yükseltilmiş istem ya da servis hesabı
+& 'C:\Program Files\Yanki\yanki.exe' search status --data-dir D:\YankiData
+```
+
+`rebuild` aynı makinede, servis çalışırken koşar: eski indeks hizmet vermeyi ve beslenmeyi sürdürür; yeni kuşak SQL'den
+zaman sırasıyla kurulur (mesaj kimliği sırası; P18 (e)), yetiştirilir, sonra `current` yer değiştirir. Çalışan servis bir
+saniye içinde yeni kuşağa geçer, eski kuşağı kapatıp siler; durmuş servis bir sonraki açılışta yenisini açar. Ctrl+C,
+SQL hatası ya da çökme eski kuşağı değiştirmez; yarım kuşak ve yer değiştirmeden sonra silinememiş eski kuşak, servisin
+indeksi açışında ya da yeni kuşağa geçişinde (ya da bir sonraki yeniden kurmanın başında) silinir. Yarım kalan yeniden
+kurma sürdürülmez, yeniden başlatılır. Aynı dizinde ikinci bir `rebuild` (ya da servisin kendi yeniden kurması sürerken)
+reddedilir. Dizin henüz yoksa `rebuild` onu kurmaz ve hata verir: servisi bir kez başlatın, dizini kendi hesabı için o
+kurar ve ilk indeksi de kendisi kurar. `status` her arama düğümünün satırını yazar: hazır mı, belge sayısı, imleçler,
+gecikme, indeks boyutu, son yeniden kurma.
+
+**Saklama süresi.** `message_changes` `worker` düğümlerinde beş dakikada bir süpürülür: `ChangeRetentionHours`'tan eski
+satırlar, ama sayılan bir arama düğümünün okumadığı satır asla (satırı saklama süresinden yeni ve okumadığı ilk değişikliği
+saklama süresinden genç olan düğüm sayılır). Partiler 1.000 satırdır (kilit yükseltme eşiğinin altında), aralarında
+bekleme vardır. Düğüm, indeksinin son yetiştiği anı (`<kuşak>.feed.json`'daki güvenli an) ve okumadığı ilk değişikliğin
+yaşını denetler; ikisinden biri saklama süresine (on dakikalık payla) yaklaşmışsa hazır değildir ve yeniden kurar. Bu
+yüzden süre, ölçülen en uzun yeniden kurma ile izin verilen kesintinin toplamından uzun olmalıdır: `doctor`
+(`search-retention`) en uzun yeniden kurmadan kısa süreyi hata, bir günden az pay bırakanı uyarı sayar. Saklama süresine
+(on dakikalık payla) yaklaşacak kadar uzun süren bir yeniden kurma, taraması sırasında yapılan değişikliklerin
+süpürülmüş olabileceği için yer değiştirmez ve başarısız olur (olay 3606; `rebuild` komutu nedenini yazar); eski indeks
+geçerli kalır, süreyi uzatın.
+
+**Silinen metin.** Silinen ya da kaldırılan mesaj, silme commit olduktan sonra beslemenin bir sonraki turunda aramadan
+düşer (boşta ölçülen: 0,2–0,3 sn). Düzenlenen mesajın eski metni de aynı turda aramadan çıkar. İkisinin de metni (saklanan
+gövde ve terimler) indeks dosyalarında, o belgeyi taşıyan kesim (segment) yeniden yazılana kadar durur. Düğüm bunu
+`DeletedTextMaxAgeHours` (varsayılan 168 sa) ile sınırlar: indekse ulaşan ilk silmenin anı indeksin her commit'inde
+saklanır (yeniden başlatmada ve kapalı kalınca sürer); bu silme, sınırdan "son geçişin iki katı (en az 1 sa, en çok sınırın
+yarısı)" kadar az eskiyince düğüm silme içeren her kesimi ayrı ayrı yeniden yazar (olay 3617, bitince 3618, hata 3619).
+Kesimler birer birer yeniden yazılır ve her kesimden sonra commit edilir: kesimin içindeki sıra korunur, kesimler büyümez,
+eski kesimin dosyaları onu okuyan son sorgu bitince silinir. Besleme ve sorgular geçiş boyunca sürer (birleştirme
+sırasında bekleyen tek iş geçişin o anki kesimidir, beslemeyi durdurmaz); geçiş sırasında gelen silmeler bir sonraki geçişi
+bekler. Başarısız olan (3619) ya da doğal birleştirmelerin tuttuğu bir kesimi üç turda yeniden yazamayan (olay 3620) geçişten
+sonra saat eski değerinde kalır; düğüm aynı indeksi yeniden denemeden önce bir öncelik süresi (son geçişin iki katı, en az
+1 sa) bekler. Bu bekleme bellekte tutulur, yeniden başlatma onu sıfırlar. Yeniden kurma da metni temizler: eski kuşak yer
+değiştirmeden sonra silinir. Kapalı kalan düğümde süre işler, açılışta geçiş hemen başlar.
+
+Maliyet (tanı amaçlı, paylaşılan geliştirme makinesi, yerel disk, Türkçe kök ve eklerden üretilmiş metin; belgelerin %1'i
+silinmiş): geçiş yalnız silme taşıyan kesimleri okuyup yazar, süre onların boyutuyla doğrusal büyür. Silmeler bütün geçmişe
+dağılmışken (her kesimde silme var) 1M belgede (197 MB) 5,5 sn, 3M belgede (560 MB) 19,8 sn, yani yaklaşık 28–35 MB/sn;
+silmeler yalnız en yeni %5'teyken 3M belgede 2,0 sn (34 MB yeniden yazıldı). Geçiş sırasında bir sorgunun p50'si değişmedi
+(1,5 ms; boşta 2,1 ms), en kötüsü 91 ms'ye çıktı. Bu sayılar kesimleri tek seferde birleştiriciye veren ilk sürümle
+ölçüldü; kesimleri birer birer veren ve her kesimden sonra commit eden sürüm 1M belgede (151 MB, 17 kesimin hepsinde silme,
+geçiş sırasında 20 ms arayla tek mesajlık partiler) 5,3 sn yerine 6,0 sn sürdü. Aynı ölçümde geçiş sırasındaki en uzun
+besleme partisi ilk sürümde 3.630 ms idi (besleme geçişin büyük kısmında durdu), şimdi 110 ms'dir (p50 22 ms); dizinin
+geçiş sırasındaki en büyük fazlası ilk sürümde +137 MB idi (silme taşıyan kesimlerin hepsi geçiş bitene kadar iki kopya),
+şimdi +47 MB'dir. 500M belgede (yaklaşık 90 GB) silmeler bütün geçmişe yayılmışsa bir geçiş hesapla 45–60 dakikadır
+(kesim başına commit bunu birkaç yüzde uzatır) ve haftada bir kez indeksin tamamı kadar okuma ve yazma demektir; diskin
+boş alanı en büyük kesim kadar ve o sırada uzun süren sorguların tuttuğu eski kesimler kadar fazladan yer ister.
+
+**Açılışın maliyeti.** Her açılışta besleme kesinleşen imlecin 15 dakika gerisinden başlar (yukarıda) ve o penceredeki her
+mesajı yeniden okuyup uygular; düğüm bu sürede hazır değildir (öteki arama düğümü sorguları alır). Ölçülen (tanı amaçlı,
+yerel LocalDB): saniyede 700 mesajlık canlı hızın 15 dakikası, 630 bin mesaj, yeniden başlatmada 48 sn; ilk açılışta aynı
+630 bin mesajın yeniden kurulması 132 sn. Süre penceredeki mesaj sayısıyla doğrusal büyür (saniyede 200 mesajda yaklaşık
+15 sn).
+
 ---
 
 ## 5. Yük dengeleyici
@@ -723,8 +827,8 @@ Yedeklenmesi gereken **iki** şey vardır. Üçüncüsü yoktur.
 | SQL Server `Yanki` veritabanı | SQL native backup (FULL + DIFF + LOG), sıkıştırılmış ve doğrulanmış | FULL haftalık, DIFF günlük, LOG 15 dk |
 | Dosya payı `\\corp\dfs\yanki\files` (planlı, M4) | Müşterinin standart dosya yedeklemesi veya DFS replikasyonu | Günlük |
 
-Yedeklenmesi **gerekmeyenler**: Lucene.NET arama indeksi (planlı, M3; türetilmiş veridir,
-SQL'den yeniden kurulur), loglar, `InstallDir` (MSI'den yeniden kurulur).
+Yedeklenmesi **gerekmeyenler**: Lucene.NET arama indeksi (M3; türetilmiş veridir, SQL'den yeniden kurulur,
+bölüm 4.5), loglar, `InstallDir` (MSI'den yeniden kurulur).
 
 ```sql
 BACKUP DATABASE [Yanki] TO DISK = N'\\yedek\sql\Yanki_FULL.bak'
@@ -742,8 +846,9 @@ Geri yükleme sırası:
    farkı önemlidir**: pay veritabanından eskiyse bazı mesajların eki bulunamaz. Bu yüzden
    pay yedeği veritabanı yedeğinden *sonra* alınmalı, geri yüklemede de aynı sıra
    korunmalıdır.
-4. `search` düğümlerinde indeksi silin (`<DataDir>\index`) ve servisi başlatın; indeks
-   yeniden kurulur.
+4. `search` düğümlerinde, servisler başlamadan, indeks dizininin içini silin
+   (`Yanki:Search:IndexDirectory`); servis açılışta indeksi geri yüklenen veritabanından yeniden kurar. Geri
+   yükleme `message_changes`'i ve mesajları geri götürdüğü için eski indeks yeni veritabanıyla uyuşmaz.
 5. Her düğümde `yanki doctor`.
 
 Kurtarma hedefleri: RPO 15 dakika (log yedeği aralığı), RTO 1 saat (tek veritabanı +
@@ -760,7 +865,7 @@ pay geri yükleme).
 | LiveKit (JSON, WinSW boyuta göre döndürür, 50 MB × 10) | `%ProgramData%\Yanki\logs\livekit\livekit-service.err.log` — LiveKit kendi logunu stderr'e yazar. Başlangıç hatası (yapılandırma, TURN sertifikası, port) tek düz satır olarak `livekit-service.out.log` içindedir, o dosya başka zaman boş kalır; `livekit-service.wrapper.log` WinSW'nin kendi logudur |
 | LiveKit servisinin çökmeleri | Olay Günlüğü → System, kaynak `Service Control Manager`, olay 7031 ("terminated unexpectedly"); sarmalayıcının kendi hatası Application, kaynak `.NET Runtime` (`livekit-service.exe`) |
 | MSI kurulumu | `msiexec /l*v <dosya>` ile verdiğiniz yol |
-| Arama indeksi (log değil, veri) | `<DataDir>\index` |
+| Arama indeksi (log değil, veri) | `Yanki:Search:IndexDirectory` (varsayılan `%ProgramData%\Yanki\search`, bölüm 4.5) |
 
 Bir isteği izlemek için JSON log satırlarındaki izleme kimliğini (`@tr`) kullanın. Düğümler
 arası izleme bugün yoktur; mesh M2'de gelir.
@@ -791,6 +896,8 @@ Bugün var olan denetimler (tam liste):
 | `log-directory` | Log klasörü var mı / oluşturulabiliyor mu, bu hesap yazabiliyor mu |
 | `os` | İşletim sistemi ve sürümü; istemci Windows sürümü (Windows 10/11) Development dışında uyarıdır ("yalnızca laboratuvar") |
 | `runtime` | .NET çalışma zamanı ve sunucu GC açık mı |
+| `search-index` | (`search` rolünde) İndeks dizini tam yola çözülüyor mu, bu hesap yazabiliyor mu, geniş gruplar (Everyone, Authenticated Users, BUILTIN\Users …) okuyabiliyor mu (Error); hizmet veren kuşak ve boyutu |
+| `search-retention` | (`search` ya da `worker` rolünde) `message_changes` saklama süresi ölçülen en uzun yeniden kurmadan uzun mu (değilse Error), bir günlük kesinti payı kalıyor mu (değilse Warning); hazır olmayan arama düğümleri (Warning; saklama süresinden uzun süredir yazılmamış satırlar artık olmayan süreçlerindir, yok sayılır ve ayrıca listelenir) |
 | `sql` | Veritabanına erişim (ana bağlantı dizesiyle ve oturum denetimi havuzunun `Application Name`'iyle; ikincisi reddedilirse Error, `docs/configuration.md` "Oturum denetimi havuzu"), beklenen ayarlar (`READ_COMMITTED_SNAPSHOT` ve `AUTO_UPDATE_STATISTICS_ASYNC` açık; kapalıysa uyarı, `docs/data-model.md` "İstatistikler") ve bekleyen göçler (bekleyen göç uyarıdır: `yanki migrate`) |
 
 Mesh eşleri ve `jobs` gecikmesi (M2), dosya payı (M4) ve LiveKit (M5) denetimleri ilgili
@@ -814,7 +921,8 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | Mesajlar geliyor ama gecikmeli, farklı düğümlerde | Mesh kurulmamış ya da peer'ler birbirinin sertifikasını reddediyor | `yanki doctor` (`mesh`, `mesh-peers`, `clock`); düğüm logunda "Mesh TLS: refused" Warning'i ve parmak izi; `Test-NetConnection <eş> -Port 9443` |
 | İstemciler ara sıra 503 (`/sync`, geçmiş) ya da WebSocket `UNAVAILABLE` alıyor | Veritabanına o an ulaşılamadı: havuzdan bağlantı alınamadı (`connection`) ya da ifade başarısız oldu (`statement`) | Düğüm logunda olay 1091 (Warning): yer (`GET /api/v1/sync`, `ws SendMessage`, `ws replay page` …), aşama, tür (`pool_timeout`, `sql_error`), SQL hata numarası ve sınıfı, süre; saniyede en çok bir satır, sonraki satır arada yazılmayanların sayısını verir. Bağlantı aşamasında 1 ms'nin altında süren hata SQL'e gitmemiştir (havuzun önceki hatası). Belirteç, bağlantı dizesi ve sağlayıcının ileti metni yazılmaz |
 | Gönderimler ara sıra yüzlerce milisaniye geç onaylanıyor, aynı anda birçok konuşmada | SQL bir an yavaşladı (log, denetim noktası, istatistik güncellemesi, sayfa mandalı) ya da çok üyeli bir konuşmanın satır kilidinin arkasında sıra oluştu | Düğüm logunda olay 1092 (Warning, saniyede en çok bir satır): yavaş gönderimin başlangıcı, bağlantı ve parti süresi, partinin SQL oturumunda beklediği türler (`LCK_M_X` konuşma satırı kilidi, `PAGELATCH_*` sayfa mandalı, `WRITELOG` log yazımı) ve aradaki yavaş gönderimlerin sayısı; ölçü aleti dökümünde `yanki.data.connection_wait` ve `yanki.data.statement_duration` (`docs/realtime.md`) |
-| (M3) Aramada yeni mesajlar çıkmıyor | İndeksleme `jobs` gecikmesi ya da `search` düğümü kapalı | Admin panelinde `jobs` gecikmesi; `search` düğümünde `doctor` |
+| (M3) Aramada yeni mesajlar çıkmıyor ya da arama 503 dönüyor | Hiçbir `search` düğümü hazır değil: kapalı, ilk indeksini kuruyor, SQL'e ulaşamıyor ya da saklama süresinin gerisinde kalıp yeniden kuruyor | `yanki search status` (hazır mı, imleçler, gecikme, son yeniden kurma); `search` düğümünde `doctor` (`search-index`, `search-retention`); düğüm logunda olaylar 3600–3615 (3602 saklama süresi, 3606 başarısız yeniden kurma, 3608 SQL'e ulaşılamadı) |
+| (M3) Silinen bir mesaj aramada hâlâ çıkıyor | Düğüm SQL'e ulaşamıyor (30 sn sonra hazır olmaktan çıkar) ya da beslemesi geride | `yanki search status` (değişiklik imleci ilerliyor mu, gecikme); düğüm logunda 3608 |
 | Toplantıda bağlanıyor ama ses/görüntü yok | TURN aktarım aralığı (30000–40000/UDP) kapalı; ya da `node_ip` yanlış | `Get-NetFirewallRule -Group LiveKit`; `livekit.yaml` içinde `rtc.node_ip` |
 | Toplantıya hiç katılınamıyor | 7880 proxy'si veya LiveKit servisi kapalı | `Get-Service LiveKit`, `%ProgramData%\Yanki\logs\livekit\livekit-service.err.log` |
 | LiveKit servisi birkaç saniyede bir yeniden başlıyor (System günlüğünde 7031) | Servis hesabı log dosyalarına yazamıyor (Application günlüğünde `.NET Runtime`, `UnauthorizedAccessException` … `livekit-service.err.log`); ya da LiveKit 1.13.10+ yapılandırmayı/TURN sertifikasını reddediyor | `Install-LiveKitService.ps1`'i aynı `-ServiceAccount` ile yeniden çalıştırın (izinleri yeniden verir); sebep `livekit-service.out.log`'un son satırında |

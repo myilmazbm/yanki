@@ -7,8 +7,10 @@ namespace Yanki.Search.Query;
 /// The snippet and highlight ranges of a hit (T10; docs/protocol.md "Arama": a fragment of the indexed raw body, at
 /// most <see cref="QueryPolicy.SnippetLength"/> UTF-16 units, highlights as ascending, non-overlapping [start, end)
 /// ranges inside it). The body is analyzed once more with the index's own chain, so a highlighted word is exactly a
-/// word that matched: its exact form, its stem or a typo-tolerant alternative of a query token. The window opens a
-/// little before the first highlight and never splits a surrogate pair.
+/// word that matched: its exact form, its stem or a typo-tolerant alternative of a query token (a quoted single word:
+/// its exact form only). A body of at most 200 units is the snippet whole; a longer one is cut to a 200-unit window that
+/// starts 40 units before the first highlight (at the start when there is none), earlier when the body ends within the
+/// window, and never splits a surrogate pair (K9 box).
 /// </summary>
 internal static class Snippets
 {
@@ -21,10 +23,14 @@ internal static class Snippets
         var stems = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < query.Text.Clauses.Count; i++)
         {
-            foreach (QueryToken token in query.Text.Clauses[i].Tokens)
+            QueryClause clause = query.Text.Clauses[i];
+            foreach (QueryToken token in clause.Tokens)
             {
                 exact.Add(token.Exact);
-                stems.Add(token.Stem);
+                if (!clause.Quoted || clause.IsPhrase)
+                {
+                    stems.Add(token.Stem); // A quoted single word matched in its exact form only.
+                }
             }
 
             stems.UnionWith(query.TypoAlternatives(i));

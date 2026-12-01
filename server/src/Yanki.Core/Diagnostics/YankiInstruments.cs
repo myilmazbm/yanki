@@ -194,7 +194,7 @@ public static class YankiInstruments
         /// <summary>m3-search-query: counter, <c>{attempt}</c>: attempts that went to another search node. Tag <see cref="Tags.Reason"/> (<c>unavailable</c>, <c>timeout</c>, <c>failed</c>).</summary>
         public const string Failovers = "yanki.search.failovers";
 
-        /// <summary>m3-search-index: histogram, <c>ms</c>: one query inside the index. Tag <see cref="Tags.Result"/> (<c>ok</c>, <c>invalid_cursor</c>, <c>invalid_query</c>).</summary>
+        /// <summary>m3-search-index: histogram, <c>ms</c>: one query inside the index. Tag <see cref="Tags.Result"/> (<c>ok</c>, <c>invalid_cursor</c>, <c>invalid_query</c>, <c>failed</c>; a caller that went away is not recorded).</summary>
         public const string QueryDuration = "yanki.search.query_duration";
 
         /// <summary>m3-search-node: counter, <c>{document}</c>: documents applied by the feed. Tag <see cref="Tags.Kind"/> (<c>new</c>, <c>edit</c>, <c>delete</c>, <c>repair</c>).</summary>

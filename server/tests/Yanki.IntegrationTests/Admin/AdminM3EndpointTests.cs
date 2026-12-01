@@ -270,8 +270,9 @@ public sealed class AdminM3Host : IDisposable
         {
             Common(services);
             services.RemoveAll<IOperationsReader>();
-            services.RemoveAll<ISearchNodeStatusStore>();
             services.RemoveAll<ITeamModeration>();
+
+            // ISearchNodeStatusStore stays: the search node's singletons need it for the host to build at all.
         }));
 
     public void Dispose()

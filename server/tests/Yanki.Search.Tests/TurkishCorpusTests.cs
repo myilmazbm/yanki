@@ -58,6 +58,8 @@ public sealed class TurkishCorpusTests
         { "\"proje toplantısı\"", ["m14"] },
         { "proje toplantı", ["m14", "m15"] },
         { "toplantı istanbul", ["m3"] },
+        { "\"toplantı\"", ["m3"] }, // K9 box: a quoted single word matches its exact (folded) form only
+        { "\"toplanti\"", ["m3"] },
         { "!!!", [] },
     };
 

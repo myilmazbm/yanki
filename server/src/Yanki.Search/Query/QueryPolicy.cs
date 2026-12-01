@@ -89,8 +89,8 @@ internal sealed class FixedFilterFormSelector(FilterForm form) : IFilterFormSele
 }
 
 /// <summary>
-/// The provisional knobs of the query (P18 (g)): the walk's window and the typo-tolerant second query (K9: tolerance
-/// only when results are few, with a bounded expansion; the K9 box of docs/protocol.md will fix the values).
+/// The knobs of the query: the walk's window (provisional, P18 (g)) and the typo-tolerant second query and the snippet,
+/// whose values the K9 box of docs/protocol.md states (P20 (x)): a change here is a change of that box.
 /// </summary>
 /// <param name="Selector">The filter form selection.</param>
 /// <param name="MinWindow">First backward window of a segment, in doc ids (doubles each step).</param>
@@ -100,7 +100,7 @@ internal sealed class FixedFilterFormSelector(FilterForm form) : IFilterFormSele
 /// <param name="TypoTwoEditsLength">Shortest stem that may differ by two edits (shorter ones: one).</param>
 /// <param name="TypoMaxExpansions">Most index terms one query term expands to (the most frequent ones).</param>
 /// <param name="TypoMaxCandidates">Most candidate terms examined per query term.</param>
-/// <param name="SnippetLength">Longest snippet, UTF-16 units (T10: 200, provisional).</param>
+/// <param name="SnippetLength">Longest snippet, UTF-16 units (K9 box: 200).</param>
 internal sealed record QueryPolicy(
     IFilterFormSelector Selector,
     int MinWindow = 4_096,

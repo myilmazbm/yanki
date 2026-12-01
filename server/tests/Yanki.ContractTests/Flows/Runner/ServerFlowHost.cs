@@ -97,6 +97,11 @@ internal sealed class ServerFlowHostBuilder
             Environment.SetEnvironmentVariable("YANKI_Logging__Console", "false");
             Environment.SetEnvironmentVariable("YANKI_Logging__EventLog", "false");
             Environment.SetEnvironmentVariable("YANKI_Logging__MinimumLevel", "Warning");
+
+            // No search role until a flow needs the index (search_wire's index-sync, m3-integration): the default role
+            // is all, and the index would go under %ProgramData%. Should the role be taken, the index stays in temp.
+            Environment.SetEnvironmentVariable("YANKI_Node__Roles", "api,worker,push-relay");
+            Environment.SetEnvironmentVariable("YANKI_Search__IndexDirectory", Path.Combine(Path.GetTempPath(), "yanki-flow-tests", "search-" + Guid.NewGuid().ToString("N")));
             _environmentSet = true;
         }
     }

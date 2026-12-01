@@ -1440,7 +1440,7 @@ her sonraki depolama sürümü aynı kuralı izler.
 | `in` | tek bir konuşma kimliği |
 | `after`, `before` | RFC 3339 an (`Z` ya da açık fark; "Kimlikler ve sayılar"): `after ≤ createdAt < before` |
 | `limit` | 1–50, varsayılan 20 |
-| `cursor` | önceki yanıtın `nextCursor`'ı; aynı sorgunun öteki parametreleriyle |
+| `cursor` | önceki yanıtın `nextCursor`'ı; aynı `q`, `from`, `after` ve `before` ile (aşağıda, **İmleç**) |
 
 Kullanıcının yazdığı `from:`, `in:`, `before:`, `after:` süzgeç sözdizimini (plan §3.5.2) istemci çekirdeği ayrıştırıp bu
 parametrelere çevirir (adı kimliğe dizinle, yerel tarihi ana yerel saat diliminde); tel sözdizimi ayrıştırmaz.
@@ -1458,7 +1458,10 @@ parametrelere çevirir (adı kimliğe dizinle, yerel tarihi ana yerel saat dilim
 **İmleç** istemciden geldiği için güvenilmez girdidir. `nextCursor`, arama düğümünün ürettiği opak baytların dolgusuz
 base64url biçimidir. `api` düğümü yalnız biçimini denetler (base64url, en çok 1.024 karakter; değilse `400`) ve baytları arama
 düğümüne olduğu gibi verir; arama düğümü ayrıştırmayı sınırlar ve bozuk ya da başka bir sorguya ait imleci reddeder (`api` düğümü
-`400 bad_request` döner). İmleç yetki taşımaz: kapsam her sayfada SQL'den yeniden okunur, sahte bir imleç kapsamın dışına çıkamaz.
+`400 bad_request` döner). İmleç `q`, `from`, `after` ve `before`'a bağlıdır: bunlardan biri değişmişse imleç başka bir sorgunundur.
+`in`'e ve `limit`'e bağlı değildir (`in` yalnız kapsamı daraltır; `in` değişince imleç reddedilmez, sonraki sayfa yeni kapsamda
+aynı yerden sürer; `docs/m3-plan.md` P20 (z)). İmleç yetki taşımaz: kapsam her sayfada SQL'den yeniden okunur, sahte bir imleç
+kapsamın dışına çıkamaz.
 
 **Kapsam sınırı.** Bir istekte arama düğümüne en çok 100.000 konuşma kapsamı gider (arama hizmetinin ileti boyutu buna göre açıkça
 ayarlanır, `mesh.proto`). `in` süzgeci olmayan ve 100.000'den çok üyeliği olan kullanıcının araması `422 limit_exceeded` alır.
@@ -1470,8 +1473,8 @@ Yanıt:
   "snippet": "… görüşme notları …", "highlights": [{"start": 2, "end": 9}]}], "nextCursor": "…"}
 ```
 
-- `snippet` mesaj gövdesinin indeksteki ham metninden bir parçadır (en çok 200 UTF-16 birimi; bu değer arama ön çalışmasına (T10)
-  kadar geçicidir; Markdown çizilmez); istemci onu düz
+- `snippet` mesaj gövdesinin indeksteki ham metninden bir parçadır (en çok 200 UTF-16 birimi; nasıl seçildiği K9 kutusundadır;
+  Markdown çizilmez); istemci onu düz
   metin olarak gösterir, tam `<@kimlik>` belirteçlerini adla çizebilir. `highlights` `snippet` içinde UTF-16 birimiyle `[start,
   end)` aralıklarıdır, artan ve çakışmasız. `parentId` yalnız yanıtlarda vardır.
 - **Sıra** (ilk başarısız adımın yanıtı döner): biçim (`from`/`in` geçersiz kimlik, zaman biçimi, `limit` aralığı, `cursor`
@@ -1487,14 +1490,35 @@ Yanıt:
   mesajı olağan yoldan (geçmiş sayfası) okur ve güncel hâlini gösterir.
 - İstemci sonuçları ve sayfaları sunucunun verdiği sırayla gösterir; arama sonuçları sync durumunun parçası değildir.
 
-> **BEKLİYOR — K9 (eşleşme ve sıralama).** Bu kutu, arama ön çalışmasının (`m3-search-spike`) sayılarından sonra lider eliyle
-> doldurulur; tel biçimi yukarıdaki gibidir ve değişmez. Şimdiden kesin olan: birden çok terim birlikte aranır (her terim
-> eşleşmelidir) ve sonuçlar yeniden eskiye sıralanır (K9 (a)). Burada yazılacaklar: hangi belgelerin `q` ile eşleştiği (Türkçe harf
-> katlama, ek çözümleme, birden çok terimin birleşimi, tırnaklı ifade); sonuçların sırası (K9 (a): yeniden eskiye, tam eşleşme
-> yalnız aynı tarihliler arasında öne geçer); yazım toleransının ne zaman devreye girdiği ve bir terimin en çok kaç indeks
-> terimine genişlediği; `nextCursor`'ın sıranın neresinden
-> devam ettiği; `snippet`'in nasıl seçildiği. Bu kutu dolana kadar sözleşme akışları yalnız tek ve benzersiz bir sözcüğün
-> bulunduğunu ve yukarıdaki biçimi doğrular.
+> **K9 — eşleşme ve sıralama** (`docs/m3-plan.md` K9 (a), P20 (x)–(z); arama indeksinin kodu bu kutuyla aynıdır, değişikliği
+> kutunun değişikliğidir).
+>
+> - **Çözümleme.** Gövde de sorgu terimi de aynı zincirden geçer: Unicode sözcük sınırlarından bölme, Türkçe küçük harf (`I` → `ı`,
+>   `İ` → `i`), sonra ASCII katlama (`ı` → `i`, `ş` → `s`, `ğ` → `g`, `ö` → `o`, `ü` → `u`, `ç` → `c`, …). Bunun sonucu bir
+>   sözcüğün **tam biçimi**dir: "Görüşme", "görüşme", "gorusme" ve "GÖRÜŞME" aynı tam biçimdir. Tam biçimden ekler atılınca **kök**
+>   kalır ("toplantıda", "toplantılar" → "toplanti").
+> - **Eşleşme.** Her terim eşleşmelidir (VE). Tek sözcüklük terim bir mesajla tam biçimiyle ya da köküyle eşleşir. Çözümleyicinin
+>   böldüğü bir terim (ör. `ön-ek`) ve tırnaklı öbek, sözcükleri yan yana ve sırayla geçen mesajla eşleşir (her sözcük tam
+>   biçimiyle ya da köküyle). **Tırnaklı tek sözcük** yalnız tam biçimiyle eşleşir: kökle ve yazım toleransıyla eşleşmez. Hiç
+>   sözcük kalmayan terim (yalnız noktalama) yok sayılır; hiçbir terimden sözcük kalmazsa sonuç boştur.
+> - **Yazım toleransı** yalnız ilk sayfada (`cursor` yok), `q` varken ve katı eşleşme `limit`'ten az sonuç verdiyse denenir:
+>   tırnaksız, tek sözcüklük ve kökü en az 4 harf olan her terim, indeksin kökleri arasında ilk harfi aynı olan ve en çok 1
+>   düzeltme (kök 8 ve daha uzunsa 2; yer değiştiren iki harf tek düzeltmedir) uzaktaki köklere genişler; her terimde en çok 256
+>   aday incelenir ve bütün indeksteki belge sayısı en büyük olan en çok 8'i alınır (eşitlikte sözcük sırası). Seçenekler
+>   indeksin tamamından seçilir (çağıranın okuyamadığı konuşmalar dahil: başkalarının yazım hataları yerine gerçek sözcükler
+>   gelsin diye); sonuçlar yine yalnız çağıranın kapsamından gelir. Toleranslı liste katı sonuçların hepsini de içerir ve ilk
+>   sayfanın yerine geçer; sonraki sayfaları imleçle toleranslı sürer ve seçenekler her sayfada yeniden hesaplanır (bu yüzden
+>   sayfalar arasında değişebilir). Öbekte ve tırnaklı sözcükte tolerans yoktur.
+> - **Sıra** (K9 (a)). Önce `createdAt`'in **UTC günü** yeniden eskiye (istek saat dilimi taşımaz: UTC+3'te yerel 00.00–03.00 bir
+>   önceki günle sıralanır); aynı gün içinde önce bütün terimleri tam biçimiyle eşleşenler, sonra kökle eşleşenler, sonra yazım
+>   toleransıyla eşleşenler; bunların içinde `createdAt` yeniden eskiye; son eşitlikte mesaj kimliği (sabit bir toplam sıra).
+>   `q`'suz (yalnız süzgeçli) aramada her sonuç tam sayılır: yeniden eskiye.
+> - **`nextCursor`** bu sıradaki son döndürülen sonucun yerini adlar; sonraki sayfa o yerden sonrakilerdir. Sonuç kalmadıysa
+>   `nextCursor` yoktur.
+> - **`snippet`.** Gövde en çok 200 UTF-16 birimiyse gövdenin tamamıdır. Daha uzunsa 200 birimlik bir penceredir: ilk vurgudan 40
+>   birim önce başlar (vurgu yoksa gövdenin başında), gövdenin sonu pencereye sığmıyorsa pencere 200 birimi doldurmak için daha
+>   önce başlar; vekil çifti bölünmez. `highlights` pencerenin içinde tam biçimi, kökü ya da toleranslı seçeneği sorgunun bir
+>   sözcüğüyle eşleşen sözcüklerdir (tırnaklı tek sözcükte yalnız tam biçim).
 
 ### Kayıp denetimi özeti (T12)
 

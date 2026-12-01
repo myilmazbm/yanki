@@ -40,7 +40,13 @@ internal static class RoleHost
             ConfigFile: null,
             Roles: roles,
             Urls: ["http://127.0.0.1:0"],
-            Settings: [.. BaseSettings, $"Yanki:Logging:Directory={Path.Combine(dataDirectory, "logs")}", .. settings],
+            Settings:
+            [
+                .. BaseSettings,
+                $"Yanki:Logging:Directory={Path.Combine(dataDirectory, "logs")}",
+                $"Yanki:Search:IndexDirectory={Path.Combine(dataDirectory, "search")}",
+                .. settings,
+            ],
             HostSettings: ["--environment", "Production"])
         {
             DataDirectory = dataDirectory,

@@ -17,6 +17,9 @@ internal sealed class SearchIndexMetrics
     /// <summary>The request was outside the contract's bounds.</summary>
     public const string InvalidQuery = "invalid_query";
 
+    /// <summary>The query threw (a caller that went away is not recorded).</summary>
+    public const string Failed = "failed";
+
     private readonly Histogram<double> _queryDuration;
 
     public SearchIndexMetrics(IMeterFactory meterFactory)

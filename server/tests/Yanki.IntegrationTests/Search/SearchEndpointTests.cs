@@ -13,7 +13,7 @@ using Yanki.IntegrationTests.Identity.Admin;
 namespace Yanki.IntegrationTests.Search;
 
 /// <summary>
-/// <c>GET /api/v1/search</c> on the real host (role <c>all</c>, no mesh: the in-process path through the same request
+/// <c>GET /api/v1/search</c> on the real host (roles api and search, no mesh: the in-process path through the same request
 /// handler a search node runs), with the authorization read and the index replaced by fakes. What is pinned: the order of
 /// the answers (docs/protocol.md "Arama (M3)"), that the scopes are read for every request and are the only thing the
 /// index is asked about, the page's shape, and that a slow or absent index gives 503 within the deadline.
@@ -208,6 +208,7 @@ public sealed class SearchEndpointTests : IClassFixture<SearchEndpointTests.Host
             _app = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             {
                 ChatHostFixture.UseHeaderSessions(services);
+                SearchRoleWithoutNode.Apply(services);
                 services.RemoveAll<ISearchScopeReader>();
                 services.AddSingleton<ISearchScopeReader>(Scopes);
                 services.RemoveAll<ISearchIndexProvider>();

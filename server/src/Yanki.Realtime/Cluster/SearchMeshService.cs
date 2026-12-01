@@ -19,6 +19,9 @@ namespace Yanki.Realtime.Cluster;
 /// </summary>
 internal sealed class SearchRequestHandler(IServiceProvider services, ILogger<SearchRequestHandler> logger)
 {
+    /// <summary>Attempts of one request on this node when the index it took is disposed under it (back-to-back swaps).</summary>
+    internal const int MaxSwapRetries = 3;
+
     // Resolved on use: the provider is m3-search-node's and is registered by the search module (absent in hosts that
     // compose the mesh alone). Without one the node is not ready.
     private ISearchIndexProvider? Provider => services.GetService<ISearchIndexProvider>();
@@ -42,24 +45,36 @@ internal sealed class SearchRequestHandler(IServiceProvider services, ILogger<Se
         }
 
         SearchIndexPage page;
-        try
+        for (int attempt = 1; ; attempt++)
         {
-            page = await handle.SearchAsync(query!, cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (ObjectDisposedException ex)
-        {
-            // A rebuild swapped the index under a handle taken just before: the caller retries on another node.
-            SearchQueryLog.IndexFailed(logger, request.RequestId, ex);
-            return SearchHandlerResult.Fail(StatusCode.Unavailable, "The search index was replaced during the query.");
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            SearchQueryLog.IndexFailed(logger, request.RequestId, ex);
-            return SearchHandlerResult.Fail(StatusCode.Internal, "The search failed on this node.");
+            try
+            {
+                page = await handle.SearchAsync(query!, cancellationToken);
+                break;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (ObjectDisposedException ex)
+            {
+                // A swap (or a close) disposed the handle taken just before: its disposal had begun, so the query never
+                // ran. The node publishes the new index before it disposes the old one, so the query runs again on the
+                // current one; with none (the node closed its index), the caller goes to another node.
+                if (attempt < MaxSwapRetries && Provider?.Current is { } current && !ReferenceEquals(current, handle))
+                {
+                    handle = current;
+                    continue;
+                }
+
+                SearchQueryLog.IndexFailed(logger, request.RequestId, ex);
+                return SearchHandlerResult.Fail(StatusCode.Unavailable, "The search index was replaced during the query.");
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                SearchQueryLog.IndexFailed(logger, request.RequestId, ex);
+                return SearchHandlerResult.Fail(StatusCode.Internal, "The search failed on this node.");
+            }
         }
 
         return page.Status switch
