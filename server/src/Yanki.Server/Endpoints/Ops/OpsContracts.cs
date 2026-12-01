@@ -35,7 +35,7 @@ public sealed record ClientErrorRequest(
 /// <summary>The counts of a finished loss audit (the client's completion report).</summary>
 /// <param name="ConversationsChecked">Conversations compared.</param>
 /// <param name="Mismatches">Conversations still differing after the one refill (each also reported as <c>audit_mismatch</c>).</param>
-/// <param name="FailedOperations">Operations held in a permanent failure.</param>
+/// <param name="FailedOperations">Sends held in a permanent failure (a failed edit, delete or reaction leaves the queue).</param>
 public sealed record AuditCompletionDto(
     [property: JsonNumberHandling(JsonNumberHandling.Strict)] int ConversationsChecked,
     [property: JsonNumberHandling(JsonNumberHandling.Strict)] int Mismatches,

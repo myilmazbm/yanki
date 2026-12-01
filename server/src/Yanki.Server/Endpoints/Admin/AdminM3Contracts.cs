@@ -95,7 +95,7 @@ public sealed record AdminClientErrorsResponse(
 /// <param name="AuditsCompleted">Completion reports that day.</param>
 /// <param name="ConversationsChecked">Conversations compared (sum of the reports).</param>
 /// <param name="Mismatches">Mismatches (sum of the reports).</param>
-/// <param name="FailedOperations">Operations in permanent failure (latest report).</param>
+/// <param name="FailedOperations">Sends held in a permanent failure (latest report; a failed edit, delete or reaction leaves the queue).</param>
 /// <param name="Complete">At least one completed audit and no mismatch (exit criterion 8).</param>
 /// <param name="AppVersion">The client version, when reported.</param>
 /// <param name="LastCompletedAt">The last completion report; omitted before one.</param>
