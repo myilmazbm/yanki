@@ -30,6 +30,9 @@ public sealed class TurkishCorpusTests
         ("m16", "Ankara'ya gidiyorum"),
         ("m17", "araba servise gitti"),
         ("m18", "Dersler pazartesi başlıyor"),
+        ("m19", "vardiya listesi hazır"),
+        ("m20", "krediler onaylandı"),
+        ("m21", "bildirimler kapalı"),
     ];
 
     public static TheoryData<string, string[]> Queries => new()
@@ -61,6 +64,12 @@ public sealed class TurkishCorpusTests
         { "\"toplantı\"", ["m3"] }, // K9 box: a quoted single word matches its exact (folded) form only
         { "\"toplanti\"", ["m3"] },
         { "!!!", [] },
+        // P20 (dt), (ej): a word is not stripped down to a shorter, unrelated one ("vardiya" is not "var").
+        { "vardiya", ["m19"] },
+        { "var", ["m4"] },
+        { "kredi", ["m20"] },
+        { "bildirim", ["m21"] },
+        { "bil", [] },
     };
 
     [Theory]
