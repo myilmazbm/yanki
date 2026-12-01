@@ -1565,6 +1565,22 @@ Ek sayı (satırın ölçüsü değil): 100k mesajlık konuşmanın ilk açılı
 (doğal / 4×): gönderim → bekleyen satır 50 satırlık pencerede 10,1 / 53,5 ms, büyümüş pencerede 36,8 / 145 ms; `seq`'e atlama
 62,1 / 124 ms; 4.000 geride ilk okunmamışta açılış 244 / 535 ms; basılabilir tepki çipleri her koşuda 6.
 
+### 6.3a Geçiş ölçüsünün tanısı (21:10–21:15 UTC, kayıt değil)
+
+Lider isteği: tanı koşularındaki 26–30 ms ile kayıttaki 56,9 ms'nin koşulları ayrılsın. Aynı betik (`cd89230`), aynı derleme, doğal
+hız, beşer koşu; makinede bizim başka hiçbir şeyimiz ve hiçbir yabancı süreç (≥ 1 mantıksal işlemci) yoktu; sahibin arka plan
+ajanı 20:50 UTC'den beri kapalıydı, bu yüzden (a) 6.3'ün kümesinin ajansız beşinci veri noktasıdır.
+
+| Koşul | İlk açılış, ortanca (koşu ortancaları) | Yeniden ziyaret, ortanca (koşu ortancaları) |
+|---|---|---|
+| (a) sınırsız, 6.3 gibi | 61,3 (66,6 / 61,3 / 61,4 / 58,3 / 61,3) | 58,4 (59,7 / 56,7 / 59,7 / 58,0 / 58,4) |
+| (b) tarayıcı ve alt süreçleri 0-15'te bir iş nesnesinde | 57,2 (56,6 / 59,3 / 57,2 / 56,6 / 58,7) | 56,3 (55,7 / 56,3 / 57,4 / 56,0 / 57,4) |
+| (c) aynısı 16-31'de | 60,3 (61,2 / 60,3 / 60,8 / 58,1 / 58,8) | 57,9 (55,3 / 59,2 / 56,2 / 57,9 / 58,3) |
+| (d) sınırsız, her ölçülen gezinmeden hemen önce sayfanın ana iş parçacığı ~40 ms meşgul (geçici kopya, izlenen araç değişmedi) | 59,0 (58,3 / 59,8 / 59,0 / 58,1 / 60,9) | 59,0 (58,5 / 59,1 / 59,0 / 59,1 / 57,7) |
+
+Hiçbir koşul 26–30 ms vermedi: dört koşul ve iki ölçü 55–67 ms içindedir; işlemci yarısı, ana iş parçacığının boşta başlaması ve
+ajanın yükü farkı açıklamaz.
+
 ### 6.4 Karar
 
 - Doğal hızda paket, liste (352 ms), yazmaya hazır (1,38 sn), diskten geçiş (60,8 ms) ve 100k'da kare bütçesi **tutuyor**.
