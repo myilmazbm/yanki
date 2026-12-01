@@ -1523,26 +1523,39 @@ Ham çıktı `docs/m3-runs/web/`.
 | Makine | 16 çekirdek / 32 mantıksal işlemci, ayrık GPU; ölçüm (Node, Edge ve alt süreçleri) 0-23'e sınırlı; 500M indeks kurulumu 24-31'de sürüyordu; başka paket durdurulmuştu (bayrak); sahibin sanal makineleri açıktı (4.2'nin kuralına göre tek örnekler: `vmmem` 1,04 ve 1,09) |
 | Zaman | 12:59–13:02 UTC, 5 koşu doğal + 5 koşu 4× |
 
-### 6.2 Sonuçlar (beş koşunun ortancası, parantezde en az–en çok)
+### 6.2 Kanal geçişi ölçüsü (lider kararı) ve ikinci küme
+
+Lider §6'nın tanımını netleştirdi: "diskten ≤ 120 ms" satırının ölçüsü, o yerel depoyla soğuk açılıştan sonra mesajları henüz
+bellekte olmayan bir konuşmanın ilk açılışıdır (yol değişiminden görünen son, yani en yeni satırın boyanmasına); "bellekten ≤ 50 ms"
+satırınınki aynı konuşmaya ikinci geçiştir. Betiğin "konuşma geçişi" ölçüsü zaten ilkidir: her koşu yeni bir tarayıcı sürecidir ve
+ilk açılan konuşmadan sonra koşu başına beş farklı konuşmaya geçer (beş koşuda 25 farklı konuşma; uygulama konuşmaların mesajlarını
+önceden yüklemez). Betiğe (liderin istisnası) yalnız ikincisi eklendi: aynı beş konuşmaya yeniden geçiş, koşu başına ortanca
+(`clients/tools/web-perf/measure.mjs`, 17 satır; aynı komutla tekrarlanır). Ölçüm aynı koşullarda 13:06–13:09 UTC'de yeniden alındı
+(`--skip-build`, aynı derleme); kayıtlı küme budur (`docs/m3-runs/web/web-perf-2026-12-01-b.txt`), ilk küme (12:59) yanında durur ve
+aynı sonucu verir. İkinci kümede sahibin sanal makineleri 13:07:19–13:07:45'te iki sanal makine aynı anda 1,0–1,26 mantıksal işlemci
+kullandı (ilk doğal koşular); ortanca kuralı bu koşuları atmaz, burada yazılır.
+
+### 6.3 Sonuçlar (kayıtlı küme, beş koşunun ortancası, parantezde en az–en çok)
 
 | Bütçe (§1.3 madde 7, §6) | Sınır | Doğal hız | Sonuç | 4× (kayıt) |
 |---|---|---|---|---|
 | İlk yükleme paketi, gzip (`apps/web` `size`) | ≤ 250 KB | 235,12 KB | **tutuyor** | – |
-| HTML gelişi → konuşma listesinin yerel depodan ilk satırı | ≤ 500 ms | 402 (382–420) | **tutuyor** | 1.270 (1.257–1.309) |
-| Soğuk açılış → yazmaya hazır (HTML gelişinden; zaman çizelgesinin ilk satırı 466 ms) | ≤ 1,5 sn | ~468 (gezinmenin başından ortanca 1.428, 482–1.429) | **tutuyor** (gezinmenin başından da) | 1.685 gezinmeden; zaman çizelgesi HTML'den 1.604 |
-| Konuşma geçişi, bellekten → en yeni satır | ≤ 50 ms | 8,8 (8,0–67,7; koşu başına beş geçişin ortancası) | **tutuyor** | 51,6 |
-| 100k konuşmaya geçiş (ilk açılış, depodan) | ≤ 120 ms "diskten" okunursa | 141 (134–148) | **aşıyor**, bu satır "diskten geçiş" sayılırsa (aşağıda) | 315 |
-| 100k konuşmada 60 fps (yukarı kaydırma 6 sn, 5.000 px/sn) | 60 fps | teslim edilen 60 Hz kare %99,44 (99,44–99,72); 20 ms'yi aşan kare %1,11; p99 kare 20,6 ms; en uzun 26,2; zıplama 0 px | **tutuyor** (kare kaybı %0,6) | %69,7; zıplama 554 px; 146 zıplamalı kare |
+| HTML gelişi → konuşma listesinin yerel depodan ilk satırı | ≤ 500 ms | 428 (406–455) | **tutuyor** | 1.527 (1.437–1.615) |
+| Soğuk açılış → yazmaya hazır | ≤ 1,5 sn | gezinmenin başından 1.447 (1.421–1.485); HTML gelişinden zaman çizelgesinin ilk satırı 501 | **tutuyor** | 2.024 gezinmeden |
+| Kanal geçişi diskten: mesajları bellekte olmayan konuşmanın ilk açılışı → en yeni satır | ≤ 120 ms | 8,8 (koşu ortancaları 66,5 / 9,2 / 8,8 / 7,5 / 8,8) | **tutuyor** | 57,8 (51,9–61,3) |
+| Kanal geçişi bellekten: aynı konuşmaya ikinci geçiş → en yeni satır | ≤ 50 ms | **63,6** (koşu ortancaları 7,8 / 68,4 / 58,6 / 63,6 / 69,7) | **tutmuyor** | 220 (209–244) |
+| 100k konuşmada 60 fps (yukarı kaydırma 6 sn, 5.000 px/sn) | 60 fps | teslim edilen 60 Hz kare %99,72 (99,44–99,72); 20 ms'yi aşan kare %1,11; p99 kare 20,1 ms; en uzun 27,5; zıplama 0 px | **tutuyor** (kare kaybı %0,3) | %52,4; zıplama 594 px |
 
-Öteki ölçüler (doğal / 4×): gönderim → bekleyen satır 50 satırlık pencerede 12,8 / 81,0 ms, büyümüş pencerede 47,5 / 219 ms; `seq`'e
-atlama 68,5 / 181 ms; 4.000 geride ilk okunmamışta açılış 284 / 701 ms (beş koşunun beşinde ulaşıldı); basılabilir tepki çipleri
-her koşuda 6 (düzey 3 etkin).
+Ek sayı (satırın ölçüsü değil, adıyla): 100k mesajlık konuşmanın ilk açılışı → en yeni satır 146 ms (140–160), ilk kümede 141; 4×'te
+371. Öteki ölçüler (doğal / 4×): gönderim → bekleyen satır 50 satırlık pencerede 14,8 / 92,8 ms, büyümüş pencerede 49,8 / 269 ms;
+`seq`'e atlama 70,8 / 204 ms; 4.000 geride ilk okunmamışta açılış 305 / 838 ms (beş koşunun beşinde ulaşıldı); basılabilir tepki
+çipleri her koşuda 6 (düzey 3 etkin).
 
-### 6.3 Karar
+### 6.4 Karar
 
-- Doğal hızda paket, liste (≤ 500 ms), yazmaya hazır (≤ 1,5 sn), bellekten geçiş (≤ 50 ms) ve 100k'da kare bütçesi **tutuyor**.
-- **"Diskten ≤ 120 ms" satırı açık:** betiğin hiçbir ölçüsü bu satırla birebir adlandırılmamış. En yakın ölçü 100k konuşmaya ilk geçiştir
-  (depodan) ve 141 ms ile aşar; sıradan bir konuşmanın ilk açılışı ayrı ölçülmüyor. §1.3'ün "sınırı aşan ölçüm satırı sağlanmamış
-  sayılır" kuralıyla bu satırı **sağlanmamış** yazıyorum, hangi ölçünün satırı temsil ettiği kararı liderindir.
-- 4× kısıtlamada liste (1,27 sn), yukarı kaydırmada zıplama (554 px) ve kare teslimi (%70) zayıf makinede sınırların dışındadır
-  (kayıttır, kapı değildir; Spike C'nin "zayıf makine" açık noktası sürer).
+- Doğal hızda paket, liste (≤ 500 ms), yazmaya hazır (≤ 1,5 sn), diskten geçiş (≤ 120 ms) ve 100k'da kare bütçesi **tutuyor**.
+- **Bellekten geçiş (≤ 50 ms) tutmuyor: 63,6 ms.** İkinci geçiş, ilk açılıştan tutarlı olarak yavaştır (dört koşuda ~60–70 ms'ye
+  karşı ~8 ms; yalnız ilk koşuda tersi). Neden bu ölçümde ayrıştırılmadı; ilk aday, bellekteki pencereye dönüşte yapılan iş
+  (kaydırma konumunun ya da pencerenin yeniden kurulması). Satır sağlanmamıştır.
+- 4× kısıtlamada liste, yazmaya hazır, bellekten geçiş, kaydırmadaki zıplama ve kare teslimi sınırların dışındadır (kayıttır, kapı
+  değildir; Spike C'nin "zayıf makine" açık noktası sürer).
