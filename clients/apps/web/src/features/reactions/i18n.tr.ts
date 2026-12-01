@@ -11,6 +11,7 @@ export default defineCatalog({
   pickerHint: 'Ok tuşlarıyla gezinin, Enter ile seçin.',
   pickerLoading: 'Tepkiler yükleniyor',
   notQueued: 'Tepki sıraya alınamadı. Yeniden deneyin.',
+  notQueuedOutdated: 'Tepki kaydedilmedi: bu sekme eski sürümde kaldı, sayfayı yeniden yükleyin.',
   detailTitle: 'Tepki verenler',
   detailChoose: 'Tepki türü',
   detailListLabel: '{emoji} ile tepki verenler',

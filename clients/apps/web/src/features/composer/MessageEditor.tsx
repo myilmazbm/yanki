@@ -1,7 +1,7 @@
 import type { MessageView } from '@yanki/core';
 import { Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { useChatClient, useFailureLog, useMessageLimits } from '../../data/index.ts';
+import { useChatClient, useFailureLog, useMessageLimits, useOutdated } from '../../data/index.ts';
 import { announce, Button, cx, useT } from '../../ui/index.ts';
 import { MentionPicker, normalize, sendErrorReason } from './Composer.tsx';
 import { composerMessages } from './messages.ts';
@@ -27,6 +27,7 @@ export function MessageEditor({
   const t = useT(composerMessages);
   const client = useChatClient();
   const failures = useFailureLog();
+  const outdated = useOutdated();
   const { maxBodyLength, maxMentionsPerMessage } = useMessageLimits();
   const field = useRef<HTMLTextAreaElement>(null);
   const mention = useMentionField(conversationId, field, {
@@ -126,7 +127,8 @@ export function MessageEditor({
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
         <span id={hintId} className={error === undefined ? 'text-fg-muted' : 'text-danger-fg'}>
-          {error ?? t('editHint')}
+          {/* Out of date: nothing can be queued any more, so never "try again". */}
+          {outdated ? t('outdated') : (error ?? t('editHint'))}
         </span>
         <span className="flex-1" />
         <Button size="sm" variant="ghost" onClick={onDone}>

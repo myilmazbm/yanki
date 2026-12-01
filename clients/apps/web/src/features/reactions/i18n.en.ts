@@ -12,6 +12,7 @@ export default {
   pickerHint: 'Move with the arrow keys, choose with Enter.',
   pickerLoading: 'Loading reactions',
   notQueued: 'The reaction could not be queued. Try again.',
+  notQueuedOutdated: 'The reaction was not saved: this tab is out of date. Reload the page.',
   detailTitle: 'Who reacted',
   detailChoose: 'Reaction',
   detailListLabel: 'People who reacted with {emoji}',

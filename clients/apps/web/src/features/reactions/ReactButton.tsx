@@ -2,7 +2,7 @@ import type { MessageView } from '@yanki/core';
 import { SmilePlus } from 'lucide-react';
 import { Popover } from 'radix-ui';
 import { lazy, Suspense, useState } from 'react';
-import { useChatClient, useFailureLog } from '../../data/index.ts';
+import { useChatClient, useFailureLog, useOutdated } from '../../data/index.ts';
 import { announce, IconButton, Spinner, useT } from '../../ui/index.ts';
 import { reactionMessages } from './messages.ts';
 import { toggleReaction } from './toggle.ts';
@@ -28,6 +28,7 @@ export function ReactButton({
   const t = useT(reactionMessages);
   const client = useChatClient();
   const failures = useFailureLog();
+  const outdated = useOutdated();
   const [open, setOpen] = useState(false);
   const change = (next: boolean): void => {
     setOpen(next);
@@ -57,7 +58,7 @@ export function ReactButton({
               onPick={(emoji) => {
                 change(false);
                 toggleReaction(client, failures, view, emoji).catch(() => {
-                  announce(t('notQueued'), 'assertive');
+                  announce(t(outdated ? 'notQueuedOutdated' : 'notQueued'), 'assertive');
                 });
               }}
             />

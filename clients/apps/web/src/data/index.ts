@@ -20,7 +20,11 @@
  * - names: `useUserName(userId)` (a sober placeholder until known), `useDirectoryUser(userId)`
  *   for the whole entry; where a name is drawn, `<NamePlaceholder />` while that is `undefined`;
  * - connection: `useConnectionState()` (the shell's indicator), `useRealtimeState()`;
- * - the session: `useSession()`; the feature level: `useFeatureLevel()`;
+ * - the session: `useSession()`; the feature level: `useFeatureLevel()`, and where an M3 control
+ *   is drawn `useM3Gate()` (`open`, `unknown` before any level is known: no control and no
+ *   reason; `closed`: a node announced a lower level, the only state that says so);
+ * - whether this tab is out of date (a newer version took its local store over): `useOutdated()`
+ *   (nothing can be queued any more; offer the reload, never "try again");
  * - actions: `useChatClient()` (send, retry, discard, delete, create a DM or a group, …).
  * - M3 (m3-web-features): a thread for the thread panel, `useThread(conversationId, rootId)` (it
  *   never marks anything read); the Activity view, `useActivity()`; the failed edits, deletes and
@@ -89,3 +93,6 @@ export {
   useUserName,
 } from './hooks.ts';
 export { NamePlaceholder } from './NamePlaceholder.tsx';
+export { useM3Gate } from './featureGate.ts';
+export type { M3Gate } from './featureGate.ts';
+export { OutdatedContext, useOutdated } from './outdated.ts';

@@ -11,6 +11,7 @@ export default defineCatalog({
   counter: '{used} / {max}',
   tooLong: 'Mesaj çok uzun. Kısaltıp yeniden deneyin.',
   notQueued: 'Mesaj sıraya alınamadı. Yeniden deneyin.',
+  outdated: 'Bu sekme eski sürümde kaldı; yazmak için sayfayı yeniden yükleyin.',
   hintMentions: 'Göndermek için Enter, yeni satır için Shift+Enter, birini anmak için @',
   replyLabel: 'Yanıt yaz',
   replyPlaceholder: 'Yanıt yazın',

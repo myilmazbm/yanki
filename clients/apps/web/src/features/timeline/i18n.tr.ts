@@ -68,6 +68,7 @@ export default defineCatalog({
   deletedAnnounce: 'Mesaj silindi.',
   removedAnnounce: 'Mesaj kaldırıldı.',
   notQueued: 'İşlem sıraya alınamadı. Yeniden deneyin.',
+  notQueuedOutdated: 'İşlem yapılmadı: bu sekme eski sürümde kaldı, sayfayı yeniden yükleyin.',
   saving: 'Kaydediliyor',
   savingOffline: 'Bağlantı gelince kaydedilecek',
   mentionsYou: 'sizi anıyor',

@@ -1,11 +1,10 @@
-import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import { X } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
   useConversation,
   useConversationName,
-  useFeatureLevel,
+  useM3Gate,
   useSelfId,
   useThread,
 } from '../../data/index.ts';
@@ -42,7 +41,7 @@ export default function ThreadPanel({
   const self = useSelfId();
   const conversation = useConversation(conversationId);
   const name = useConversationName(conversation);
-  const m3 = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const closed = useM3Gate() === 'closed';
   const thread = useThread(conversationId, rootId);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -125,7 +124,7 @@ export default function ThreadPanel({
         </div>
         <IconButton label={t('close')} icon={<X aria-hidden />} size="sm" onClick={onClose} />
       </header>
-      {m3 ? null : (
+      {!closed ? null : (
         <div className="p-2">
           <Banner tone="info">{t('unavailable')}</Banner>
         </div>

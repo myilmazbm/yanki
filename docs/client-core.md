@@ -702,7 +702,7 @@ girmez.
 | Depolama sözleşmesi v2: `STORAGE_SCHEMA_VERSION`, mesaj ve konuşmanın M3 alanları, `StoredMessageLocal` (thread tabanı, "benim tepkim", görülen `rev`), `StoredOperation`, `MessageQuery.roots`, `listThread`, `getMessageLocals`, `listOperations`, `destroy`; kopuk aralıklar (`StoredConversation.detachedRanges`, `DetachedRange`, `MAX_DETACHED_RANGES`, `WriteBatch.deleteMessageSpans`); Etkinlik günlüğü (`StoredActivity`, `ACTIVITY_LOG_LIMIT`, `WriteBatch.putActivity/deleteActivity`, `listActivity`) | `src/storage/Storage.ts` | `m3-client-model` (`MemoryStorage`, `IdbStorage`, uygunluk paketi) |
 | HTTP modülleri: `ChatApi.thread/reactionUsers/auditDigest`, `TeamsApi`, `DirectoryApi`, `SearchApi` + `parseSearchInput`, `OpsApi`, `AdminApi`; ayrıştırılmış tipler `src/api/types.ts`'te | `src/api/**` | `m3-client-model` |
 | `ChatClient`'ın M3 yöntemleri ve olayları (`sessionEnded`, `operationFailed`), `MessageView`, `TeamView`, işlem kuyruğu, kayıp denetimi koşusu, `CLIENT_FEATURE_LEVEL`; `loadAround`, `timelineViews` (`TimelineItem`), `ConversationView.detachedRanges`; `activityViews` (`ActivityView`), `ChatState.activityVersion` | `src/{sync,outbox,store}/**` | `m3-client-engine` (kullanan: `loadAround` ve zaman çizelgesi `m3-web-chat`, Etkinlik ekranı `m3-web-features`) |
-| Özellik düzeyi kapısı (uygulanmış, P19 (g)): `ChatState.featureLevel` = `effectiveFeatureLevel(Welcome, desteklenen)`, `gateFeatureLevel`, `YankiFeatureLevelError`, `ChatClientOptions.supportedFeatureLevel` | `src/sync/featureLevel.ts`, `src/store/store.ts`, `src/sync/chat.ts` | — |
+| Özellik düzeyi kapısı (uygulanmış, P19 (g), P20 (ct)): `ChatState.featureLevel` = `effectiveFeatureLevel(Welcome, desteklenen)` (son `Welcome`'ın düzeyi cihazda saklanır), `featureLevelKnown`, `gateFeatureLevel`, `YankiFeatureLevelError`, `ChatClientOptions.supportedFeatureLevel` | `src/sync/featureLevel.ts`, `src/store/store.ts`, `src/sync/chat.ts` | — |
 | Tek evli yardımcılar (uygulanmış): `auditDigest` (ortak vektörler), `foldName` (sunucunun `NameFolding`'i), `STANDARD_EMOJI` + `isStandardEmoji` (`api/emoji` ile aynı listeden üretilir, `@yanki/protocol` `pnpm gen`), `messageLimitsFrom` (`Welcome.limits` → `ChatState.limits`), `isM3Send`, `AuthClient.checkSession` (401'in nedeni, P18 b) | `src/sync/lossAudit.ts`, `src/text/{foldName,emoji}.ts`, `src/outbox/{validate,operations}.ts`, `src/auth/client.ts` | — |
 
 Web veri katmanının yaşam döngüsüne bağlanması: motor `createChatClient({ storage, … })`, `start()`, `shutdown()` ile
@@ -717,8 +717,18 @@ konuşmaya bağlantı ancak bundan sonra "bulunamadı" der, o zamana kadar bekle
 HTTP'den ya da çerçeveden gelen mesaj `ChatMessageRecord`'dur: `StoredMessage` artı kökün `thread` özeti. Özet `rev`
 durumunun parçası olmadığından mesaj deposuna yazılmaz; tek yazma yolu onu `StoredMessageLocal.threadBase`'e katar (P8).
 
-**Etkin özellik düzeyi ve tek kapı** (`docs/m3-plan.md` P19 (g)). `ChatState.featureLevel` etkin düzeydir:
-`min(en son Welcome'ın featureLevel'ı, istemcinin desteklediği düzey)`; ilk `Welcome`'dan önce 0. Desteklenen düzey
+**Etkin özellik düzeyi ve tek kapı** (`docs/m3-plan.md` P19 (g), P20 (ct) ile değişti). `ChatState.featureLevel` etkin
+düzeydir: `min(en son Welcome'ın featureLevel'ı, istemcinin desteklediği düzey)`. "En son `Welcome`" bu kullanıcının bu
+cihazda aldığı son `Welcome`'dır: istemci her `Welcome`'ın duyurduğu düzeyi kullanıcı kimliğiyle birlikte `Storage.kv`'de
+tek bir kayıtta saklar (`yanki.chat.featureLevel`, `{"u": kullanıcı, "l": düzey}`; yalnız değişince yazılır) ve `start()`
+depoyu açınca okur; bu istemcinin ilk `Welcome`'ına kadar (sayfa yüklendiğinden beri, çevrimdışıyken de) o düzey geçerlidir,
+her `Welcome` onu değiştirir (düşük düzey duyuran düğüm düzeyi düşürür). Saklanan yoksa ya da başka bir kullanıcınınsa düzey
+0'dır ve `ChatState.featureLevelKnown` `false`'tur (eklemeli alan): ekranlar M3 denetimini göstermez, neden de söylemez;
+"sunucu güncellenince" cümlesi yalnız `featureLevelKnown` doğru ve düzey 3'ün altındayken (bir düğüm gerçekten düşük düzey
+duyurdu) gösterilir. Çağrı türlerine göre: kuyruğa giren M3 işlemi (düzenleme, tepki, yanıt, anma) saklanan düzeyle değil,
+**açık bağlantının kendi `Welcome`'ının** düzeyiyle gönderilir (kural 6; `Outbox`'ın `level`'ı budur), yani çevrimdışı
+yazılan işlem bağlantı 3 duyurana kadar bekler; M3 HTTP okuması saklanan düzeyle çağrılır ve çevrimdışıyken her okuma gibi
+ağ hatasıyla düşer (özellik hatasıyla değil); düzey düşerse kapı yine yerelde reddeder. Desteklenen düzey
 `CLIENT_FEATURE_LEVEL`'dır (3); başka paketlerin testleri onu tek istemci
 için `ChatClientOptions.supportedFeatureLevel` ile yükseltir, ürün bu seçeneği vermez. Kapı tektir ve çekirdektedir:
 `ChatClient`'ın M3 uç modülleri (`teamsApi`, `directoryApi`, `searchApi` ve `api.thread`, `api.reactionUsers`,

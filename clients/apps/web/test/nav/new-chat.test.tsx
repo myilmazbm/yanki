@@ -7,7 +7,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ChatClientProvider, DirectoryProvider } from '@yanki/hooks';
 import { createTranslator } from '@yanki/i18n';
@@ -80,6 +80,19 @@ test('below feature level 3 the search is off with its reason, not an error', as
   const field = await screen.findByRole('combobox', { name: t('searchLabel') });
   expect((field as HTMLInputElement).disabled).toBe(true);
   expect(screen.getByText(t('unavailable'))).toBeTruthy();
+});
+
+test('with no level known yet the search waits without claiming the server is old', async () => {
+  const chat = new FakeChat();
+  chat.publish({ featureLevel: 0, featureLevelKnown: false });
+  renderPage(chat);
+  const field = await screen.findByRole('combobox', { name: t('searchLabel') });
+  expect((field as HTMLInputElement).disabled).toBe(true);
+  expect(screen.queryByText(t('unavailable'))).toBeNull();
+  act(() => {
+    chat.publish({ featureLevel: 3, featureLevelKnown: true });
+  });
+  expect((field as HTMLInputElement).disabled).toBe(false);
 });
 
 test('a group retried after a lost answer keeps its idempotency key', async () => {

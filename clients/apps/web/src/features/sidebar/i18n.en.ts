@@ -27,6 +27,7 @@ export default {
   notifyMentions: 'Notify: only when I am mentioned',
   notifyNone: 'Notify: never',
   settingsUnavailable: 'Notification settings come with a server update',
+  settingsLoading: 'Notification settings are loading',
   settingsFailed: 'The chat setting could not be saved. Try again.',
   settingsRateLimited: 'Too many changes in a short time. Wait a moment and try again.',
   previewYou: 'You: {text}',

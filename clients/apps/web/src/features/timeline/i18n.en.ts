@@ -75,6 +75,7 @@ export default {
   deletedAnnounce: 'Message deleted.',
   removedAnnounce: 'Message removed.',
   notQueued: 'The change could not be queued. Try again.',
+  notQueuedOutdated: 'Nothing was changed: this tab is out of date. Reload the page.',
   saving: 'Saving',
   savingOffline: 'Will be saved when the connection is back',
   mentionsYou: 'mentions you',
