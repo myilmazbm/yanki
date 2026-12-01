@@ -2,6 +2,7 @@ import { foldName, isYankiApiError, parseSearchInput } from '@yanki/core';
 import type {
   ChatClient,
   ConversationView,
+  DirectoryUser,
   SearchFilterName,
   SearchQuery,
   SearchResult,
@@ -83,7 +84,13 @@ export function useMessageSearch(
   const run = useCallback(async (input: string, filters: SearchControls) => {
     const mine = ++generation.current;
     const { client } = resolversRef.current;
-    const parsed = await parseSearchInput(input, makeResolvers(resolversRef.current), Date.now());
+    let parsed: Awaited<ReturnType<typeof parseSearchInput>>;
+    try {
+      parsed = await parseSearchInput(input, makeResolvers(resolversRef.current), Date.now());
+    } catch (error) {
+      if (mine === generation.current) setStatus({ kind: 'failed', error });
+      return;
+    }
     if (mine !== generation.current) return;
     setUnresolved(parsed.unresolved);
     const merged = mergeQuery(parsed.query, filters);
@@ -186,7 +193,13 @@ function makeResolvers({ client, directory, name, unknownPeer }: Resolvers) {
   return {
     user: async (value: string): Promise<readonly string[]> => {
       if (UUID.test(value)) return [value];
-      const users = await client.directoryApi.search(value, 20);
+      let users: readonly DirectoryUser[];
+      try {
+        users = await client.directoryApi.search(value, 20);
+      } catch {
+        // The directory did not answer: the filter is reported as not understood.
+        return [];
+      }
       directory.remember(users);
       const folded = foldName(value);
       const exact = users.filter(

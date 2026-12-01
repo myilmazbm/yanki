@@ -21,6 +21,19 @@ export const teamsIndexRoute = createRoute({
 /** What a team's page shows: its channels (the browser), its members. */
 export type TeamTab = 'channels' | 'members';
 
+/** The search parameters of a team's page. */
+export function validateTeamSearch(search: Record<string, unknown>): {
+  tab?: TeamTab;
+  channel?: string;
+} {
+  const tab = search.tab === 'members' ? ({ tab: 'members' } as const) : {};
+  const channel =
+    typeof search.channel === 'string' && /^[\da-f-]{36}$/i.test(search.channel)
+      ? { channel: search.channel }
+      : {};
+  return { ...tab, ...channel };
+}
+
 /**
  * `/teams/$teamId?tab=&channel=`: one team. `channel` opens that channel's settings (from the
  * tree's channel menu); `tab` picks the channel browser (default) or the member list.
@@ -28,12 +41,5 @@ export type TeamTab = 'channels' | 'members';
 export const teamRoute = createRoute({
   getParentRoute: () => teamsRoute,
   path: '$teamId',
-  validateSearch: (search: Record<string, unknown>): { tab?: TeamTab; channel?: string } => {
-    const tab = search.tab === 'members' ? ({ tab: 'members' } as const) : {};
-    const channel =
-      typeof search.channel === 'string' && /^[\da-f-]{36}$/i.test(search.channel)
-        ? { channel: search.channel }
-        : {};
-    return { ...tab, ...channel };
-  },
+  validateSearch: validateTeamSearch,
 }).lazy(() => import('./teams.lazy.ts').then((module) => module.TeamRoute));

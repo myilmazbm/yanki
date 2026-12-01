@@ -29,21 +29,24 @@ function text(value: unknown, test?: RegExp): string | undefined {
 export const searchRoute = createRoute({
   getParentRoute: () => appRoute,
   path: 'search',
-  validateSearch: (search: Record<string, unknown>): SearchParams => {
-    const params: SearchParams = {};
-    const q = text(search.q);
-    const conversation = text(search.in, ID);
-    const from = text(search.from)
-      ?.split(',')
-      .filter((id) => ID.test(id))
-      .join(',');
-    const after = text(search.after, DAY);
-    const until = text(search.until, DAY);
-    if (q !== undefined) params.q = q;
-    if (conversation !== undefined) params.in = conversation;
-    if (from !== undefined && from !== '') params.from = from;
-    if (after !== undefined) params.after = after;
-    if (until !== undefined) params.until = until;
-    return params;
-  },
+  validateSearch: validateSearchParams,
 }).lazy(() => import('./search.lazy.ts').then((module) => module.Route));
+
+/** The search parameters of `/search`; anything else in the address is dropped. */
+export function validateSearchParams(search: Record<string, unknown>): SearchParams {
+  const params: SearchParams = {};
+  const q = text(search.q);
+  const conversation = text(search.in, ID);
+  const from = text(search.from)
+    ?.split(',')
+    .filter((id) => ID.test(id))
+    .join(',');
+  const after = text(search.after, DAY);
+  const until = text(search.until, DAY);
+  if (q !== undefined) params.q = q;
+  if (conversation !== undefined) params.in = conversation;
+  if (from !== undefined && from !== '') params.from = from;
+  if (after !== undefined) params.after = after;
+  if (until !== undefined) params.until = until;
+  return params;
+}

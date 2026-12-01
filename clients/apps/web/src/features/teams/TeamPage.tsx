@@ -25,9 +25,28 @@ const teamsOf = (state: ChatState): readonly TeamView[] => state.teams;
 export function TeamPage() {
   const t = useT(teamsMessages);
   const { teamId } = useParams({ from: '/_app/teams/$teamId' });
+  const client = useChatClient();
   const teams = useChatSelector(teamsOf);
   const team = teams.find((view) => view.team.id === normalizeId(teamId))?.team;
+  // A team the tree does not hold yet (a link, a team just joined): read the teams once before
+  // saying it is not found.
+  const [checked, setChecked] = useState<string | null>(null);
+  const missing = team === undefined;
+  useEffect(() => {
+    if (!missing) return undefined;
+    let live = true;
+    client
+      .refreshTeams()
+      .catch(() => undefined)
+      .finally(() => {
+        if (live) setChecked(teamId);
+      });
+    return () => {
+      live = false;
+    };
+  }, [client, missing, teamId]);
   if (team === undefined) {
+    if (checked !== teamId) return <Spinner size="sm" label={t('loading')} className="m-6" />;
     return (
       <div className="flex flex-col gap-3 p-6">
         <Banner tone="info">{t('teamNotFound')}</Banner>
