@@ -24,6 +24,7 @@ public sealed class RoleGatingTests : IDisposable
         "InstrumentDumpService",       // no-op unless Yanki:Realtime:InstrumentDumpPath (every role)
         "MinuteMetricsService",        // M3 (T11): the minute metrics listener runs on every node
         "HostExitMonitor",             // M3 (T11): the exit code, decided when the host stops
+        "NodeRecordService",           // this node's cluster_nodes row, every role (the mesh's loop writes it on a mesh api node)
     ];
 
     private static readonly Dictionary<string, NodeRole> GatedRoles = new(StringComparer.Ordinal)

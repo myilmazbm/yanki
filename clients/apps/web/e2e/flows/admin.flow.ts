@@ -105,11 +105,6 @@ test('admin panel: real data, a confirmed archive in the audit log, closed to ot
 });
 
 test('admin panel: the nodes screen lists the node that serves it', async ({ person }) => {
-  // Known defect (reported by m3-quality, step B): the nodes screen reads the mesh membership
-  // heartbeat (`cluster_nodes`), which a node writes only with `Yanki:Cluster:Enabled`; a
-  // single-node installation (the pilot's, and this rig's) shows "no records". Remove with the fix.
-  // The assertion expected to fail is the last one: the table's first data row is never visible.
-  test.fail(true, 'single node without the mesh: the nodes screen is empty');
   const admin = await person(ADMIN);
   const t = textsOf(admin);
   await admin.page.getByRole('link', { name: t.shell('navAdmin') }).click();

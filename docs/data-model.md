@@ -345,8 +345,9 @@ gönderim yoluna hiçbir şey eklenmez (yeni mesajlar `messages`'tan, M2'nin yak
 
 **`cluster_nodes`** — PK `node_id` (nvarchar 128) kümelenmiş, `IX (last_seen_at)`. Yalnızca keşif
 amaçlıdır: doğruluk hiçbir zaman bu tabloya dayanmaz. `roles` `NodeRole` bit maskesidir (`int`).
-v0'da `last_seen_at` yazan düğümün saatiyle yazılır ve okuyan düğümün saatiyle karşılaştırılır;
-M2'de mesh bağlanırken canlılık karşılaştırması SQL Server saatine (`SYSUTCDATETIME()`) taşınacak.
+Çalışan her düğümün, mesh'li ya da mesh'siz ve rolü ne olursa olsun, bir satırı vardır (admin panelinin düğüm listesi
+bunu okur; kimin yazdığı `docs/cluster.md` "Üyelik"). `grpc_port` mesh dinleyicisi olmayan düğümde `0`'dır.
+`last_seen_at` ve `started_at` SQL Server saatiyle (`SYSUTCDATETIME()`) yazılır, canlılık da onunla karşılaştırılır (M2).
 (İş kuyruğunun kilit zaman aşımları dakikalar mertebesinde olduğu için orada saat kayması önemsizdir.)
 
 **`search_nodes`** (M3, T9) — Her arama düğümünün indeks durumu; düğümün kendisi yazar, admin paneli ve

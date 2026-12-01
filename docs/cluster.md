@@ -13,17 +13,25 @@ bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır.
 | `MeshLink` | Bir peer enkarnasyonuyla tek akış: sınırlı ve sıralı gönderim kuyruğu, tek yazıcı, `link_seq` denetimi, filigran. |
 | `MeshPeer` | Bir peer düğümü hakkında bilinenler: kayıt satırı, enkarnasyon, gönderim sayacı, yakalama defteri, saat kayması. |
 | `MeshHostedService` | `api` rolünde ve `Yanki:Cluster:Enabled` iken çalışır: üyelik döngüsü (SQL) ve bakım döngüsü (bellek içi). |
+| `NodeRecordService` | Mesh'in yazmadığı her düğümde (mesh'siz tek düğüm; mesh'le `api` rolü olmayan düğüm) düğümün `cluster_nodes` satırını tutar. |
 | `MeshPeerCertificatePolicy` | K4 kimlik kuralı, iki yön için tek sınıf: dinleyicinin TLS geri çağrısı, kabul edilen her akış ve aranan peer. |
 | `MeshStreamService` | `yanki.cluster.v1.MeshService`; her akışı `MeshNode.AcceptAsync`'e verir. |
 | `IMeshCertificateProvider` | Düğümün peer ararken sunduğu sertifika; host kaydeder (aşağıda "Kimlik"). |
 
 ## Üyelik (`cluster_nodes`)
 
-- Her düğüm `NodeHeartbeatIntervalMs`'de (varsayılan 5 sn) kendi satırını yazar; `last_seen_at` ve ilk kayıtta
-  `started_at` **veritabanının saatiyle** (`SYSUTCDATETIME()`) yazılır. Canlılık sınırı da aynı ifadede veritabanı
+- Her düğüm, rolü ve mesh'i ne olursa olsun, `NodeHeartbeatIntervalMs`'de (varsayılan 5 sn) kendi satırını yazar: mesh'li
+  `api` düğümünde mesh'in üyelik döngüsü (satırın canlılığı orada düğümün yayına katılmasına bağlıdır: ayrılan düğümün
+  satırı durur), öteki her düğümde (`Yanki:Cluster:Enabled` kapalı tek düğüm; mesh'le `search`, `worker`, `push-relay`
+  düğümü) `NodeRecordService`. Böylece admin panelinin düğüm listesi (`docs/admin-api.md`) mesh'siz kurulumda da her
+  düğümü gösterir. `grpc_port` düğüm mesh dinleyicisini çalıştırıyorsa mesh portudur, yoksa `0` (dinleyen de arayan da
+  yok: mesh yalnız `api` düğümlerini, arama istekleri yalnız `search` düğümlerini arar). Zarif duruşta satır silinir,
+  öldürülen düğümünki canlılık penceresinden düşer. `last_seen_at` ve ilk kayıtta `started_at` **veritabanının saatiyle** (`SYSUTCDATETIME()`) yazılır. Canlılık sınırı da aynı ifadede veritabanı
   saatinden hesaplanır (`NodeAliveWindowMs`, varsayılan 15 sn). Böylece uygulama düğümleri arasındaki saat kayması canlı
   bir düğümü ölü ya da ölü bir düğümü canlı göstermez.
-- Liste yalnız keşif içindir; adres kimlik değildir. Listede `api` rolü olmayan düğümler atlanır.
+- Liste yalnız keşif içindir; adres kimlik değildir. Mesh listede `api` rolü olmayan düğümleri ve `grpc_port`'u `0` olan
+  satırları (mesh dinleyicisi olmayan düğüm) atlar: onları aramaz, peer saymaz, yakalama da beklemez. Arama dizini ve
+  `yanki doctor`'ın `mesh-peers` satırı da port 0'lı satırı atlar.
 - SQL okuması başarısız olursa önceki liste korunur: okunamayan bir anda hiçbir peer "gitti" sayılmaz.
 - Üyelik döngüsü bakım döngüsünden ayrıdır; yavaş bir SQL gidiş-dönüşü bağlantı heartbeat'lerini geciktirmez.
 - Listeden düşen ve bağlantısı olmayan peer aranmaz; enkarnasyonu için `OnPeerGone` çağrılır (presence girdileri silinir).

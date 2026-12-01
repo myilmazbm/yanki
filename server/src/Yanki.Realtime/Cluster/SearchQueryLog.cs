@@ -34,13 +34,8 @@ internal static partial class SearchQueryLog
         Message = "Search node {NodeId} answered {StatusCode} for request {RequestId}; the api node answers 400.")]
     public static partial void RemoteRefused(ILogger logger, string nodeId, StatusCode statusCode, string requestId);
 
-    [LoggerMessage(EventId = YankiLogEventIds.SearchQueryFirst + 6, Level = LogLevel.Warning,
-        Message = "The search node heartbeat in cluster_nodes failed.")]
-    public static partial void HeartbeatFailed(ILogger logger, Exception exception);
-
-    [LoggerMessage(EventId = YankiLogEventIds.SearchQueryFirst + 7, Level = LogLevel.Warning,
-        Message = "Removing the search node's cluster_nodes row failed; it ages out of the alive window.")]
-    public static partial void RemoveFailed(ILogger logger, Exception exception);
+    // SearchQueryFirst + 6 and + 7 (the search node's own cluster_nodes heartbeat) moved to NodeRecordService, which
+    // logs with MeshLog.HeartbeatFailed and MeshLog.RemoveFailed for every node; the numbers are not reused.
 
     [LoggerMessage(EventId = YankiLogEventIds.SearchQueryFirst + 8, Level = LogLevel.Error,
         Message = "Search nodes are listed in cluster_nodes but this node has no mesh certificate to call them.")]

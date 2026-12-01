@@ -169,7 +169,7 @@ sohbet API'sindeki gibi dizgedir.
 
 | Yöntem ve yol | Eylem | Ne için | Bilerek döndürmediği |
 |---|---|---|---|
-| `GET /nodes` | `NodesRead` | Canlı düğümler (son 15 sn içinde nabız atan): kimlik, makine adı, sürüm, roller, başlama ve son görülme | gRPC portu, yapılandırma |
+| `GET /nodes` | `NodesRead` | Canlı düğümler (son 15 sn içinde nabız atan; mesh'siz tek düğüm dahil her düğüm kendi nabzını atar): kimlik, makine adı, sürüm, roller, başlama ve son görülme | gRPC portu, yapılandırma |
 | `GET /search/status` | `SearchStatusRead` | Her arama düğümünün indeksi: hazır mı, belge sayısı, besleme imleçleri, gecikme, boyut, son yeniden kurma | indeks içeriği |
 | `GET /metrics?name=…&from=&to=&limit=` | `MetricsRead` | Adı verilen serilerin dakikalık satırları (`metrics_1m`), kova sonra düğüm sırasıyla | — |
 | `GET /metrics/names?from=&to=` | `MetricsRead` | Pencerede satırı olan seri adları (panelin seçicisi) | — |
