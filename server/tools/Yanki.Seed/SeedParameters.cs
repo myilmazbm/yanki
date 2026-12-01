@@ -71,6 +71,55 @@ internal sealed record SeedParameters
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool M3Shape { get; init; }
 
+    /// <summary>
+    /// The search measurement's population (docs/m3-plan.md section 6, m3-measure): identities, sessions, conversations
+    /// with their <c>last_seq</c> at the planned message counts and memberships, but no <c>messages</c> row. The messages
+    /// exist only in the search index, which <c>yanki-seed index</c> builds through the product's own rebuild from the
+    /// same plan (Express LocalDB caps a database at 50 GB; the index holds the 500M messages, SQL what authorization
+    /// reads). Left out of the stored form when off.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IndexOnly { get; init; }
+
+    /// <summary>
+    /// Users with <see cref="HeavyMin"/> to <see cref="HeavyMax"/> memberships (evenly spaced, both ends included), the
+    /// last ordinals before <see cref="OverLimitUsers"/>. Their memberships are distinct groups and channels drawn
+    /// uniformly; they are in no DM and in nothing the regular users' draw gave them.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int HeavyUsers { get; init; }
+
+    /// <summary>Users with <see cref="HeavyMax"/> + 1 memberships (the search scope limit's 422), the last ordinals.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int OverLimitUsers { get; init; }
+
+    /// <summary>Fewest memberships of a heavy user.</summary>
+    public const int HeavyMin = 10_000;
+
+    /// <summary>Most memberships of a heavy user: the search scope limit (P10).</summary>
+    public const int HeavyMax = 20_000;
+
+    /// <summary>Users that take part in the ordinary draw (DMs, groups, channels).</summary>
+    [JsonIgnore]
+    public int RegularUsers => Users - HeavyUsers - OverLimitUsers;
+
+    /// <summary>The membership count of heavy or over-limit user <paramref name="ordinal"/>, or 0 for a regular user.</summary>
+    public int HeavyMemberships(int ordinal)
+    {
+        int h = ordinal - RegularUsers;
+        if (h < 0)
+        {
+            return 0;
+        }
+
+        if (h >= HeavyUsers)
+        {
+            return HeavyMax + 1;
+        }
+
+        return HeavyUsers == 1 ? HeavyMax : HeavyMin + (int)((long)(HeavyMax - HeavyMin) * h / (HeavyUsers - 1));
+    }
+
     /// <summary>Serialized form stored in the seed state and compared on resume.</summary>
     public string ToCanonicalJson() => JsonSerializer.Serialize(this, SeedJson.Default.SeedParameters);
 
@@ -84,6 +133,21 @@ internal sealed record SeedParameters
         if (Users < 2)
         {
             return "--users must be at least 2.";
+        }
+
+        if (HeavyUsers < 0 || OverLimitUsers < 0 || RegularUsers < 2)
+        {
+            return "--heavy-users and --over-limit-users must not be negative and leave at least 2 regular users.";
+        }
+
+        if (HeavyUsers + OverLimitUsers > 0 && Groups + Channels + Channels1k + Channels5k <= HeavyMax)
+        {
+            return "Heavy users need more than 20,000 groups and channels.";
+        }
+
+        if (IndexOnly && M3Shape)
+        {
+            return "--index-only writes no message, so it does not combine with --m3-shape.";
         }
 
         if (DmMin < 0 || DmMax < DmMin || DmAlpha <= 0)

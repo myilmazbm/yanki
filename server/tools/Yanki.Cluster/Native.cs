@@ -80,6 +80,45 @@ internal static partial class Native
         }
     }
 
+    private const int JobObjectBasicLimitInformation = 2;
+    private const uint JobObjectLimitAffinity = 0x10;
+
+    /// <summary>
+    /// Confines a process to <paramref name="mask"/> with a job object of its own (kernel-enforced: the process cannot
+    /// widen it). SQL Server LocalDB ignores <c>ALTER SERVER CONFIGURATION SET PROCESS AFFINITY</c> (accepted, no effect)
+    /// and undoes a process mask set from outside within about a minute; the job holds (m3-measure, 2026-12-01). The job
+    /// lives as long as the process; nothing else is changed.
+    /// </summary>
+    public static void ConfineToJob(System.Diagnostics.Process process, ulong mask)
+    {
+        IntPtr job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);
+        if (job == IntPtr.Zero)
+        {
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"CreateJobObject failed (error {Marshal.GetLastPInvokeError()})."));
+        }
+
+        try
+        {
+            // JOBOBJECT_BASIC_LIMIT_INFORMATION on x64 is 64 bytes: LimitFlags at offset 16, Affinity at offset 48.
+            byte[] information = new byte[64];
+            BinaryPrimitives.WriteUInt32LittleEndian(information.AsSpan(16), JobObjectLimitAffinity);
+            BinaryPrimitives.WriteUInt64LittleEndian(information.AsSpan(48), mask);
+            if (!SetInformationJobObject(job, JobObjectBasicLimitInformation, information, (uint)information.Length)
+                || !AssignProcessToJobObject(job, process.Handle))
+            {
+                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"The process could not be confined to {Hex(mask)} (error {Marshal.GetLastPInvokeError()})."));
+            }
+        }
+        finally
+        {
+            CloseHandle(job);
+        }
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CloseHandle(IntPtr handle);
+
     private static IntPtr CreateKillOnCloseJob()
     {
         IntPtr job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);

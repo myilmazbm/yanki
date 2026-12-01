@@ -60,8 +60,8 @@ internal static class LoadCommand
         int wsExit = await ToolProcess.RunAsync("yanki-wsload", wsArguments, Path.Combine(folder, "wsload.log"), generatorMask, null, cancellationToken);
 
         SqlSide.CacheState cacheAfter = await SqlSide.ReadCacheStateAsync(SqlSide.ConnectionString(cluster.Database), cancellationToken);
-        string? sqlSchedulersAtEnd = cluster.Affinity.Sql is not null && cluster.Database.CreatedInstance && cluster.Database.LocalDbInstance is not null
-            ? await SqlSide.OnlineSchedulerMaskAsync(SqlSide.ConnectionString(cluster.Database), cancellationToken)
+        string? sqlAffinityAtEnd = cluster.Affinity.Sql is not null && cluster.Database.CreatedInstance && cluster.Database.LocalDbInstance is not null
+            ? await SqlSide.AffinityAsync(SqlSide.ConnectionString(cluster.Database), cancellationToken)
             : null;
         List<SearchNodes.SearchNodeState> searchAfter = search ? await SearchNodes.ReadStateAsync(cluster, cancellationToken) : [];
         bool searchRunning = search && cluster.SearchNodes.All(n => { using Process? p = NodeHost.Find(n); return p is not null; });
@@ -85,9 +85,9 @@ internal static class LoadCommand
                 break;
         }
 
-        if (sqlSchedulersAtEnd is not null && sqlSchedulersAtEnd != cluster.Affinity.Sql)
+        if (sqlAffinityAtEnd is not null && sqlAffinityAtEnd != cluster.Affinity.Sql)
         {
-            invalid.Add($"SQL Server's online schedulers at the end ({sqlSchedulersAtEnd}) are not the stated mask ({cluster.Affinity.Sql})");
+            invalid.Add($"SQL Server's process mask at the end ({sqlAffinityAtEnd}) is not the stated mask ({cluster.Affinity.Sql})");
         }
 
         if (search && !searchRunning)
@@ -121,9 +121,9 @@ internal static class LoadCommand
             RunSupport.WriteConditions(json, cluster, nodeMask, sqlMask, nodes: 1, mesh: false);
             traffic.Write(json);
             RunSupport.WriteCacheState(json, cacheBefore, cacheAfter);
-            if (sqlSchedulersAtEnd is not null)
+            if (sqlAffinityAtEnd is not null)
             {
-                json.WriteString("sqlSchedulersAtEnd", sqlSchedulersAtEnd);
+                json.WriteString("sqlAffinityAtEnd", sqlAffinityAtEnd);
             }
 
             if (search)

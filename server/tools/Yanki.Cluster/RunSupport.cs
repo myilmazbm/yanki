@@ -214,14 +214,13 @@ internal static class RunSupport
             return "not applied (SQL instance not created by this cluster)";
         }
 
-        // Inside SQL Server (lead decision, 2026-12-01): a mask set on the process from outside is undone by SQL Server
-        // within about a minute (seen in the M3 pair; M2's recorded sets had SQL on every processor). The process
-        // affinity of SQLOS binds its schedulers and holds across restarts; the schedulers are read back, and a run
-        // whose binding does not hold says so in its report.
+        // The lead asked for the binding inside SQL Server (2026-12-01), but LocalDB accepts ALTER SERVER CONFIGURATION SET
+        // PROCESS AFFINITY without effect (affinity_type stays AUTO, its 8 schedulers float over the process mask) and
+        // undoes a process mask set from outside within about a minute. A job object's affinity holds: the process is
+        // confined once and read back, and a run whose mask does not hold says so in its report.
         string connection = SqlSide.ConnectionString(cluster.Database);
-        await SqlSide.BindSchedulersAsync(connection, Native.ParseHex(mask), cancellationToken);
-        string online = await SqlSide.OnlineSchedulerMaskAsync(connection, cancellationToken);
-        return online == mask ? mask : $"bound to {mask} but online schedulers on {online}";
+        string held = await SqlSide.ConfineAsync(connection, Native.ParseHex(mask), cancellationToken);
+        return held == mask ? mask : $"confined to {mask} but the process mask reads {held}";
     }
 
     /// <summary>The totals of a node's instrument dump the item-3 and item-4 verdicts read.</summary>

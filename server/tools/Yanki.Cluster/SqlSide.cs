@@ -236,54 +236,38 @@ internal static class SqlSide
     }
 
     /// <summary>
-    /// Binds the instance's schedulers to the logical processors of <paramref name="mask"/>
-    /// (<c>ALTER SERVER CONFIGURATION SET PROCESS AFFINITY CPU</c>; only for the cluster's own LocalDB instance, where
-    /// its owner is sysadmin). Persists in the instance until changed.
+    /// Confines the instance's process to <paramref name="mask"/> with a job object (<see cref="Native.ConfineToJob"/>)
+    /// unless its mask already is that; returns the mask as read back afterwards.
     /// </summary>
-    public static async Task BindSchedulersAsync(string connectionString, ulong mask, CancellationToken cancellationToken)
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static async Task<string> ConfineAsync(string connectionString, ulong mask, CancellationToken cancellationToken)
     {
-        var ranges = new List<string>();
-        int bit = 0;
-        while (bit < 64)
+        int pid = await ProcessIdAsync(connectionString, cancellationToken);
+        using var process = System.Diagnostics.Process.GetProcessById(pid);
+        if ((ulong)(long)process.ProcessorAffinity != mask)
         {
-            if ((mask & (1UL << bit)) == 0)
-            {
-                bit++;
-                continue;
-            }
-
-            int from = bit;
-            while (bit < 64 && (mask & (1UL << bit)) != 0)
-            {
-                bit++;
-            }
-
-            ranges.Add(from == bit - 1
-                ? from.ToString(CultureInfo.InvariantCulture)
-                : string.Create(CultureInfo.InvariantCulture, $"{from} TO {bit - 1}"));
+            Native.ConfineToJob(process, mask);
         }
 
-        await using var master = new SqlConnection(Master(connectionString));
-        await master.OpenAsync(cancellationToken);
-        await using var command = new SqlCommand($"ALTER SERVER CONFIGURATION SET PROCESS AFFINITY CPU = {string.Join(", ", ranges)};", master) { CommandTimeout = 120 };
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        return await AffinityAsync(connectionString, cancellationToken);
     }
 
-    /// <summary>The logical processors of the instance's online, visible schedulers (<c>sys.dm_os_schedulers</c>) as a mask.</summary>
-    public static async Task<string> OnlineSchedulerMaskAsync(string connectionString, CancellationToken cancellationToken)
+    /// <summary>
+    /// The instance process's affinity mask as Windows reports it, when SQL Server's own view
+    /// (<c>sys.dm_os_sys_info.process_physical_affinity</c>) agrees; otherwise both.
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static async Task<string> AffinityAsync(string connectionString, CancellationToken cancellationToken)
     {
+        int pid = await ProcessIdAsync(connectionString, cancellationToken);
+        using var process = System.Diagnostics.Process.GetProcessById(pid);
+        string mask = Native.Hex((ulong)(long)process.ProcessorAffinity);
         await using var master = new SqlConnection(Master(connectionString));
         await master.OpenAsync(cancellationToken);
-        await using var command = new SqlCommand(
-            "SELECT cpu_id FROM sys.dm_os_schedulers WHERE status = N'VISIBLE ONLINE';", master);
-        ulong mask = 0;
-        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            mask |= 1UL << reader.GetInt32(0);
-        }
-
-        return "0x" + mask.ToString("X", CultureInfo.InvariantCulture);
+        await using var command = new SqlCommand("SELECT process_physical_affinity FROM sys.dm_os_sys_info;", master);
+        string view = (string?)await command.ExecuteScalarAsync(cancellationToken) ?? string.Empty;
+        string expected = "{{0," + mask[2..].ToLowerInvariant() + "}}";
+        return string.Equals(view, expected, StringComparison.Ordinal) ? mask : $"{mask} (SQL Server sees {view})";
     }
 
     public static async Task DropDatabaseAsync(string connectionString, CancellationToken cancellationToken)

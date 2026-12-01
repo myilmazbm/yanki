@@ -85,6 +85,14 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
             progress = 0;
         }
 
+        if (_p.IndexOnly)
+        {
+            // The messages go only into the search index ('yanki-seed index').
+            await using SqlConnection connection = await database.OpenAsync(cancellationToken);
+            await SeedDatabase.SetProgressAsync(connection, null, SeedPhase.Done, 0, cancellationToken);
+            return;
+        }
+
         if (phase <= SeedPhase.BulkMessages)
         {
             await WriteBulkMessagesAsync((int)progress, cancellationToken);

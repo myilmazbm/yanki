@@ -166,6 +166,17 @@ internal static class FrameCodec
             json.WriteEndObject();
         });
 
+    /// <summary><c>DeleteMessage</c>: the sender deletes its message (the search probe).</summary>
+    public static byte[] DeleteMessage(Guid rid, Guid conversation, Guid message) =>
+        Write(json =>
+        {
+            json.WriteString("rid", rid.ToString("D"));
+            json.WriteStartObject("deleteMessage");
+            json.WriteString("conversationId", conversation.ToString("D"));
+            json.WriteString("messageId", message.ToString("D"));
+            json.WriteEndObject();
+        });
+
     /// <summary>M3 <c>AddReaction</c> (<paramref name="add"/>) or <c>RemoveReaction</c>.</summary>
     public static byte[] Reaction(Guid rid, Guid conversation, Guid message, string emoji, bool add) =>
         Write(json =>

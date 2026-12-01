@@ -4,6 +4,24 @@ using Yanki.WsLoad;
 
 [assembly: InternalsVisibleTo("Yanki.LoadTools.Tests")]
 
+if (args.Length > 0 && args[0] == "search")
+{
+    byte[]? searchSecret = LoadSessionTokens.ReadSecret();
+    if (searchSecret is null)
+    {
+        await Console.Error.WriteLineAsync($"{LoadSessionTokens.SecretVariable} must hold the seed's run secret.");
+        return 2;
+    }
+
+    using var searchCancellation = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, eventArgs) =>
+    {
+        eventArgs.Cancel = true;
+        searchCancellation.Cancel();
+    };
+    return await SearchTraffic.RunAsync(args, searchSecret, Console.Out, searchCancellation.Token);
+}
+
 if (args.Length == 0 || args.Contains("--help") || args.Contains("-h") || args.Contains("-?"))
 {
     await Console.Out.WriteLineAsync(LoadOptions.Usage);
