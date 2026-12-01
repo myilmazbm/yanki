@@ -104,6 +104,11 @@ sıralama (a)'dır (yeniden eskiye), kesin biçim arama ön çalışmasından so
 aynı kullanıcı yeniden girene kadar durur. K3'ün görünüşü ilk ekranlar gösterildiğinde yeniden konuşulur. Aşağıdaki metin kararların
 gerekçesi olarak durur.
 
+**Sahibin 2026-12-01 yanıtları** (ekran görüntüleri ve dalga 2'nin soruları üzerine): K3'ün görünüşü yapıldığı gibi kabul edildi
+(Teams tarzı). Tarayıcılar Edge ve Chrome'dur. Pilota birkaç gerçek kişi katılacak; yeri ve zamanı ayrıca konuşulacak. O zamana
+kadar kullanıcı olarak Sonnet ve Haiku ajanları kullanılabilir. Üç bağımlılığın lisansı ayrıca konuşulacak; GitHub'a gönderim bu
+kararlar verildikten sonra yapılır. Bunların pilota nasıl uygulandığı P21'dedir.
+
 **K1. M3 hangi kriterle kapanır?** — Öneri: §1.3'teki açık yazım. Plan §9'dan üç farkı var: (a) arama 500M belgede ölçülür; indeks
 geliştirme makinesinde üreteçten kurulur (laboratuvarın 500M veritabanı rastgele harf taşıyor ve M2 kapanınca silinecek), yeniden
 kurma tatbikatı yerelde tutulabilen boyutta yapılır; 1 milyar ve sunucu donanımı M7'nin istisnasıdır. (b) "Performans bütçeleri
@@ -1010,6 +1015,24 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   süreci 16–31; M2'nin sayılarıyla karşılaştırma bu yüzden yalnız yaklaşıktır, madde 3 mutlak bir satırdır.
   Paketler: `m3-search-followups` (iki mühendis sırayla: indeks ve düğüm, sonra sorgu), `m3-search-stem`, `m3-web-fixes5`.
   `m3-measure`'ın arama adımı ilk ikisinin birleşmesini bekler.
+- **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
+  betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
+  gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
+  trafik üretirler (mesaj, yanıt, tepki, düzenleme, silme, okundu; arada bağlantı kopması ve sekmenin yeniden açılması). Üst
+  katman arayüzü kullananlardır: şimdilik Sonnet ve Haiku ajanları (aynı tarayıcıları küçük bir komut yüzeyinden sürerler,
+  kişilikleri ve işleri vardır, tuhaf buldukları her şeyi bildirirler), sahip yeri belirleyince birkaç gerçek kişi. Kayıp
+  denetimi hepsi için aynıdır (§1.3 madde 8). (b) *Yer, sahibin kararına kadar geliştirme makinesidir:* tek düğüm, bütün
+  roller, yayın derlemesinden süreç olarak (hizmet yok, MSI yok, ProgramData'ya yazma yok), kendi veritabanıyla; kullanıcılar
+  uçtan uca düzeneğin oturum açma yoluyla girer. Bu biçim `docs/pilot.md`'deki kurulumu ve dizinle oturum açmayı sınamaz:
+  ikisi, K2'nin dediği gibi gerçek pilotla birlikte M4'ün başına adlandırılmış istisna olarak geçer. (c) *Hafta* yedi UTC
+  günüdür ve ölçümler bitip düzenek bir denemeden (bir UTC gün dönümünü içeren birkaç saat) geçince başlar. Koşu Claude
+  uygulamasından bağımsız süreçlerdir ve kaldığı yerden sürer; makinenin yeniden başlaması koşuyu keser, o günün kapsaması
+  eksik kalır ve kayda yazılır. Hafta içinde düğüm yeni bir derlemeye geçebilir (gerçek hayattaki yükseltme): kayıt hangi gün
+  hangi derlemenin koştuğunu yazar, kayıp 0 yükseltmenin üzerinden de tutmalıdır. (d) *Satırı düşüren:* bir uyuşmazlık, kapsanmamış
+  bir istemci-günü ya da kullanıcının çözmediği kalıcı bir işlem hatası; neden bulunup düzeltilince hafta yeniden başlar.
+  (e) *Ajan kullanıcıların bulguları* ürün geri bildirimidir: lider ayıklar, kusur olanlar düzeltme paketine gider; satırı
+  yalnız kayıp denetimi kapatır. (f) Kayıt `docs/m3-pilot.md`'dir: gün gün tablo (oturum açan istemci, tamamlanan denetim,
+  uyuşmazlık, çözülmemiş işlem hatası, kesinti, derleme) ve bulgular. Düzenek `m3-pilot-b` paketidir.
 
 ## 4. İş paketleri
 
