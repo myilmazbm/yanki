@@ -1349,3 +1349,77 @@ doğruluk `analyze.py check`. Her komut `results/` dizininde `python ../scripts/
 ölçümü (ör. kuralın zaman girdisi, 16 baytlık anahtar, VE için iş sınırı) onu yeniden kurmadan kullanabilir; kimse kullanmayacaksa
 silinmelidir (lider kararı). 100M ve 10M indeksleri, soğuk kopyalar ve ara ikililer silindi. Düzeltme turunun 10M kurmaları
 koşudan hemen sonra silindi; araç ikilisi ve günlükleri (~5 MB) çalışma klasöründe. Arka planda süreç yok.
+
+## 3. Dalga 1'in önce/sonra çifti, M2 biçimli veri (2026-12-01, `m3-measure`)
+
+`docs/m3-plan.md` P20 (ag), (aq), (bc) ve §6'nın "Önce/sonra çifti tanıdır, hiçbir satırı kapatmaz" kuralı. M2'nin kapanış yapısı
+(`0e726ba`) ile dalga 1 sonrası `main` (`3ffa576`) aynı makinede, aynı veritabanında, sırayla. **Bu bölüm M2 biçimli veriyi
+kapsar; uç biçimli veriyle çift (her mesajda eksik tepki özeti, üçte ikisi yanıt; yalnız geçmiş ve `/sync`, 2+2, lider kararı)
+henüz koşmadı** ve sonraki bölümün işidir. Ham dosyalar `docs/m3-runs/pair1/` (koşu başına `-load`, `-history`, `-sync`,
+`-cpu`; `gate.txt` koşulardan önce yazılan geçerlilik kuralı ve gün içindeki düzeltmeleri).
+
+### 3.1 Koşullar
+
+| Kalem | Değer |
+|---|---|
+| Yapılar | Önce: `0e726ba` (M2'nin kapandığı commit), ayrık çalışma ağacında Release. Sonra: `main` `3ffa576`, Release; koşular derlemenin bir kopyasından (araç kodu iki yanda aynıdır, `server/tools` bu iki commit arasında değişmedi). İki yanın `yanki-cluster`'ı aynı küme tanımını okur; düğümün içerik kökü logda her başlatmada kendi derlemesini gösterir |
+| Makine | 16 çekirdek / 32 mantıksal işlemci, 127 GB bellek, NVMe; başka paketlerin derleme ve testleri koşular boyunca **24-31** mantıksal işlemcilerine sınırlıydı (liderin yardımcısıyla; 07:23 UTC'ye kadar sınırlanmamış bir derleyici sunucusu ve paylaşılan LocalDB örneği sızıyordu, aşağıda) |
+| İşlemci düzeni (lider kararı: küçük düzen, iki yanda aynı) | Üreteç 0-7 (fiziksel 0-3), düğüm 12-23 (fiziksel 6-11), SQL 8-11 (fiziksel 4-5) **olarak verildi ama tutmadı**: SQL Server dışarıdan konan süreç maskesini yaklaşık bir dakika içinde geri alır, SQL her koşuda (iki yanda da) ilk dakikasından sonra bütün işlemcilerdeydi (örnekleyici). M2'nin kaydındaki düzenle karşılaştırılamaz: mutlak sayılar tanıdır |
+| SQL | SQL Server 2025 Express LocalDB 17.0.4025.3, kümenin kendi örneği; uyumluluk 170, RCSI, `SIMPLE`; `AUTO_CLOSE OFF` (elle, tohumlamadan sonra) |
+| Veri | Yeni tohum, M2'nin üçüncü kümesinin parametreleriyle (`yanki-seed`, tohum 1; 10,9 dk; M3 şemasıyla): 15.050 kullanıcı, 2.194.962 konuşma, 4.492.963 üyelik, 50.000.000 mesaj. M3'ün göçleri yalnız boş bırakılabilir sütun ekler; M2 yapısı aynı veritabanında okur ve yazar |
+| Trafik | Koşu başına, aynı düğüm sürecinin başlatmalarında: (1) M2 madde 3'ün yükü (`yanki-cluster load`: 15.000 istemci, `load-1k-0`'a 200 msg/s, sohbet 500 msg/s, rampa 500/sn, ısınma 2 dk, **kararlı 5 dk**); (2) geçmiş 500 istek/sn (`data --phase history-warm`, 15.000 istemci, ısınma 1 dk, kararlı 5 dk); (3) `/sync` dalga hızı 625 istek/sn (`data --phase sync-wave`, aynı süreler). 16 kaynak adresi, port 20000-44999 |
+| Sıra | m2, main, m2, main, … (her biri bir öncekinin hemen ardından); 9 koşu, 08:24'te bir koşunun düzeltmesiyle sonuna bir M2 koşusu eklendi |
+| Makinenin başka yükü | Koşudan önceki dakikada 0-23'ün bizim olmayan yükü 1,6–2,7 mantıksal işlemci (masaüstü kabuğu her koşuda her işlemcide ~1,4; sürece yazılmayan kesme ve ağ zamanı); kararlı pencerelerde 1,6–3,4. Koşu başına sayılar `-cpu` dosyalarında |
+| Önbellek | Koşular arasında soğutma yok; veritabanı açık kaldı |
+
+### 3.2 Geçerlilik ve atılanlar
+
+Kural (`gate.txt`, koşulardan önce): üretecin kendi geçerliliği (hız ±%1, zamanlayıcı gecikmesi p99 ≤ 5 ms, işlemci ≤ %80, port
+tükenmesi 0, kararlı ≥ 5 dk) ve makinenin başka işinin koşunun kararlı penceresinde 0-23'e taşmaması. Önceden yazılan "başka iş
+ortalaması ≤ 0,5 mantıksal işlemci" eşiği bu makinede tutulamaz (boş makinede de ~2); yerine kararlı pencerede bizim olmayan,
+0-23'e erişen bir sürecin 5 sn'lik örnekte ≥ 1 mantıksal işlemci kullanması ya da liderin sınırlama gözcüsünün pencere içinde bir
+düzeltme yazması koşuyu atar (gün içinde yazıldı, `gate.txt`). Her evre ayrı bir üreteç koşusudur ve ayrı yargılanır.
+
+| Koşu | Atıldı mı | Neden |
+|---|---|---|
+| pair1-1-m2, pair1-1-main | atıldı (bütün evreler) | 07:24 UTC'den önce başladılar: başka paketlerin derleyici sunucusu, bir MSBuild düğümü ve paylaşılan LocalDB örneği 0-31'de koşuyordu (lider 07:23:28'de sınırladı); örnekleyicide pencere içinde 13 mantıksal işlemciye çıkan dış yük |
+| pair1-3-m2, `/sync` evresi | geçersiz | Üreteç: 32 port tükenmesi hatası (yükün aynı port aralığını hemen önce kullanması); bu koşunun yük ve geçmiş evreleri geçerli |
+| Öteki evreler | geçerli | Kararlı pencerelerde dış süreç yok. Örnekleyicinin "bütün işlemcilerde `sqlservr`" kayıtlarının büyük çoğunluğu kümenin kendi SQL sürecidir (maske tutmadı, yukarıda); paylaşılan örnek 08:04'ten sonra pencerelerde görülmedi |
+
+Geçerli evreler: yük ve geçmiş M2 yanında 4 (pair1-2, -3, -4, -5), main yanında 3 (pair1-2, -3, -4); `/sync` iki yanda 3 (M2:
+-2, -4, -5; main: -2, -3, -4). Üretecin gecikmesi p99 0,41–2,02 ms, işlemcisi 8 mantıksal işlemcinin %46,9–49,5'i (yük).
+
+### 3.3 Sonuçlar
+
+Süreler ms; "en kötü" geçerli evrelerin en kötüsüdür, parantez içinde koşu başına değerler sırayla.
+
+| Sayı | M2 (`0e726ba`) en kötü | main (`3ffa576`) en kötü | Koşular, M2 | Koşular, main |
+|---|---|---|---|---|
+| Fan-out send→ack p99 | 12,06 | 12,66 | 12,06 / 9,48 / 3,38 / 9,05 | 12,66 / 6,46 / 7,67 |
+| Sohbet send→ack p99 | 14,80 | 15,02 | 14,80 / 10,23 / 6,84 / 10,84 | 15,02 / 9,48 / 9,74 |
+| Fan-out canlı teslim p99 | 15,62 | 16,56 | 15,62 / 11,92 / 6,62 / 11,70 | 16,56 / 9,61 / 10,20 |
+| En yavaş alıcı p99 | 19,70 | 19,95 | 19,70 / 16,07 / 9,34 / 16,35 | 19,95 / 13,14 / 14,41 |
+| Geçmiş p50 / p99 (500/sn) | 0,89 / 2,70 | 0,88 / 2,54 | p99 2,19 / 2,45 / 2,70 / 2,28 | p99 2,53 / 2,15 / 2,54 |
+| `/sync` p50 / p99 (625/sn) | 1,76 / 6,03 | 2,51 / 7,54 | p50 1,64 / 1,48 / 1,76; p99 4,80 / 4,46 / 6,03 | p50 2,45 / 2,16 / 2,51; p99 7,10 / 6,60 / 7,54 |
+| `/sync` üst onda bir p99 | 7,64 | 10,04 | 6,24 / 5,76 / 7,64 | 9,42 / 8,86 / 10,04 |
+
+Ürün koşulları: her geçerli yük evresinde iki yanda da 0 `ResyncRequired`, 0 kuyruk taşması, 0 atılan çerçeve, 0 `RATE_LIMITED`,
+canlı yol dışı ilk geliş ≤ %0,01. **İki başarısız denetim** (geçerli evrelerde, ürünün davranışı): pair1-5-m2'nin yükünde ve
+pair1-4-main'in `/sync` evresinde rampadaki bir istemcinin ilk `/sync`'i **503** aldı (`connections.synced` 14.999/15.000; düğüm
+logunda olay 1091, bağlantı aşamasında SQL hatası 233 sınıf 20: M2'nin Bulgu 4'ünün ilk hatasıyla aynı biçim, M7'nin izleme
+listesindedir); pair1-5-m2'nin yükünde ayrıca 1 canlı tel çifti. İkisi de iki yapıda görüldüğü için dalga 1'e bağlanmaz;
+sayıları ölçüm satırlarına girmez.
+
+### 3.4 Karar (tanı)
+
+- **Gönderim, fan-out ve geçmiş: fark yok.** İki yanın en kötüleri 0,2–0,9 ms içindedir, koşular arası yayılım iki yanda da
+  bundan büyüktür (fan-out ack p99 M2'de 3,4–12,1, main'de 6,5–12,7). §6'nın "M2'de aynı yapının koşuları arasında görülen yayılım
+  (send→ack p99 10–36 ms)" sınırının çok içindedir; P20 (ag)'nin geçmiş sayfası şüphesi (satır başına "benim tepkim" araması) M2
+  biçimli veride görünmez (bu veride tepki özeti yoktur; uç biçim o soruyu sorar).
+- **`/sync` main'de tutarlı olarak daha yavaş:** p50 +0,7 ms (1,48–1,76'ya karşı 2,16–2,51), p99 +1,5 ms (en kötü 6,03'e karşı 7,54),
+  üst onda bir p99 +2,4 ms; her main koşusu her M2 koşusundan yavaştır. Mutlak değerler §1.3'ün `/sync` sınırının (100 ms) çok
+  altındadır ve fark gönderim yolunda değildir. Neden bu çiftte ayrıştırılmadı; ilk aday M3'ün `/sync` satırına eklediği alanlar ve
+  birleşimlerdir (`teamId`, `visibility`, sayaçlar; `docs/protocol.md` "`GET /api/v1/sync` satırının M3 alanları"), P20'nin
+  listesindeki üç şüphe değil. Uç biçimli çift `/sync`'i de ölçer.
+- Koşul: SQL her iki yanda da sınırlanmamıştı (bütün işlemcilerde); sonraki çift ve kayıtlı kümeler SQL'i SQL Server'ın içinden
+  bağlar (lider kararı, araç `201cb52`), bu yüzden iki çiftin koşulu bu noktada farklıdır.

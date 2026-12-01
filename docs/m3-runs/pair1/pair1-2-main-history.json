@@ -1,0 +1,1057 @@
+{
+  "tool": "yanki-cluster data",
+  "format": "yanki-e2e-data/1",
+  "criterion": "docs/m2-plan.md \u00A71.3 item 5 (docs/load-tools.md \u0022\u00A71.3 madde 5\u0022)",
+  "runId": "datahistorywarm20261201081036",
+  "phase": "history-warm",
+  "verdict": "passed",
+  "requestsPerSecond": 500,
+  "users": 15000,
+  "cache": "warm",
+  "physicalReads": "SQL side: the cold-cache step\u0027s read counter before and after the run",
+  "generator": {
+    "tool": "yanki-wsload",
+    "format": "yanki-wsload-report/1",
+    "runId": "datahistorywarm20261201081036",
+    "startedUtc": "2026-12-01T08:10:36.6125519Z",
+    "trafficStartUtc": "2026-12-01T08:11:07.573235Z",
+    "steadySeconds": 300,
+    "config": {
+      "endpoints": 1,
+      "scheme": "ws",
+      "users": 15000,
+      "userOffset": 0,
+      "rampPerSecond": 500,
+      "warmupSeconds": 60,
+      "durationSeconds": 300,
+      "fanoutRate": 0,
+      "fanoutSenders": 50,
+      "chatRate": 0,
+      "httpRate": 500,
+      "httpDistinct": false,
+      "sourceAddresses": 16
+    },
+    "generator": {
+      "schedulerLagMs": {
+        "count": 150000,
+        "p50": 0.102,
+        "p99": 0.436,
+        "p999": 14.127,
+        "max": 37.137
+      },
+      "cpuPercentOfAllotted": 2.269,
+      "allottedCores": 8,
+      "logicalProcessors": 8,
+      "highResolutionTimer": true,
+      "schedulerLagPerSecond": {
+        "seconds": 300,
+        "secondsAtOrOver1000Ms": 0,
+        "secondsAtOrOver100Ms": 0,
+        "largest": [
+          {
+            "steadySecond": 236,
+            "maxMs": 37.137
+          },
+          {
+            "steadySecond": 131,
+            "maxMs": 35.419
+          },
+          {
+            "steadySecond": 275,
+            "maxMs": 35.148
+          },
+          {
+            "steadySecond": 26,
+            "maxMs": 34.67
+          },
+          {
+            "steadySecond": 68,
+            "maxMs": 34.028
+          },
+          {
+            "steadySecond": 47,
+            "maxMs": 33.607
+          },
+          {
+            "steadySecond": 293,
+            "maxMs": 33.427
+          },
+          {
+            "steadySecond": 214,
+            "maxMs": 33.238
+          },
+          {
+            "steadySecond": 151,
+            "maxMs": 32.721
+          },
+          {
+            "steadySecond": 194,
+            "maxMs": 32.068
+          }
+        ]
+      }
+    },
+    "runtime": {
+      "startedUtc": "2026-12-01T08:10:36.6038602Z",
+      "startedTicks": 1786636678962,
+      "frequency": 10000000,
+      "seconds": 401.7,
+      "pauseThresholdMs": 100,
+      "processorCount": 8,
+      "gc": {
+        "mode": "server",
+        "heaps": 8,
+        "latencyMode": "Interactive",
+        "configuration": {
+          "ConcurrentGC": "True",
+          "GCConserveMem": "0",
+          "GCCpuGroup": "False",
+          "GCDGen0GrowthMaxFactor": "10000",
+          "GCDGen0GrowthMinFactor": "100",
+          "GCDGen0GrowthPercent": "100",
+          "GCDTargetTCP": "2",
+          "GCDynamicAdaptationMode": "1",
+          "GCGen0MaxBudget": "209715200",
+          "GCHeapAffinitizeMask": "0",
+          "GCHeapAffinitizeRanges": "",
+          "GCHeapHardLimit": "0",
+          "GCHeapHardLimitLOH": "0",
+          "GCHeapHardLimitLOHPercent": "0",
+          "GCHeapHardLimitPOH": "0",
+          "GCHeapHardLimitPOHPercent": "0",
+          "GCHeapHardLimitPercent": "0",
+          "GCHeapHardLimitSOH": "0",
+          "GCHeapHardLimitSOHPercent": "0",
+          "GCHighMemPercent": "96",
+          "GCLargePages": "False",
+          "GCName": "",
+          "GCPath": "",
+          "GCRegionRange": "274877906944",
+          "GCRegionSize": "0",
+          "HeapCount": "8",
+          "LOHThreshold": "85000",
+          "MaxHeapCount": "0",
+          "NoAffinitize": "False",
+          "RetainVM": "False",
+          "ServerGC": "True",
+          "UOHWaitBGCSizeIncPercent": "200"
+        },
+        "eventsSeen": true,
+        "collections": {
+          "gen0": 93,
+          "gen1": 37,
+          "gen2": 17,
+          "note": "since the monitor started; a gen1 collection also counts in gen0, a gen2 one in gen1 and gen0 (GC.CollectionCount)"
+        },
+        "totalPauseMs": 1513.76,
+        "pauses": 105,
+        "pausesTotalMsFromEvents": 1521.177,
+        "pauseHistogramMs": {
+          "lt1": 22,
+          "lt5": 11,
+          "lt10": 7,
+          "lt50": 64,
+          "lt100": 1,
+          "lt500": 0,
+          "lt1000": 0,
+          "ge1000": 0
+        },
+        "longestPauses": [
+          {
+            "utc": "2026-12-01T08:17:18.041482Z",
+            "atSeconds": 401.438,
+            "ticks": 1790651055180,
+            "durationMs": 57.195,
+            "gcIndex": 93,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:17:17.8284331Z",
+            "atSeconds": 401.225,
+            "ticks": 1790648924691,
+            "durationMs": 46.465,
+            "gcIndex": 92,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:11:52.8051815Z",
+            "atSeconds": 76.201,
+            "ticks": 1787398692175,
+            "durationMs": 45.092,
+            "gcIndex": 76,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:11:31.8520413Z",
+            "atSeconds": 55.248,
+            "ticks": 1787189160773,
+            "durationMs": 37.862,
+            "gcIndex": 75,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:16:03.7584146Z",
+            "atSeconds": 327.155,
+            "ticks": 1789908224506,
+            "durationMs": 37.487,
+            "gcIndex": 88,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:14:18.9796747Z",
+            "atSeconds": 222.376,
+            "ticks": 1788860437107,
+            "durationMs": 36.541,
+            "gcIndex": 83,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:12:34.3776228Z",
+            "atSeconds": 117.774,
+            "ticks": 1787814416588,
+            "durationMs": 35.822,
+            "gcIndex": 78,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:16:42.886309Z",
+            "atSeconds": 366.282,
+            "ticks": 1790299503450,
+            "durationMs": 35.526,
+            "gcIndex": 90,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:13:16.0021539Z",
+            "atSeconds": 159.398,
+            "ticks": 1788230661899,
+            "durationMs": 34.683,
+            "gcIndex": 80,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:14:39.6070778Z",
+            "atSeconds": 243.003,
+            "ticks": 1789066711138,
+            "durationMs": 34.443,
+            "gcIndex": 84,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:12:55.3180016Z",
+            "atSeconds": 138.714,
+            "ticks": 1788023820376,
+            "durationMs": 34.349,
+            "gcIndex": 79,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:17:01.2039165Z",
+            "atSeconds": 384.6,
+            "ticks": 1790482679525,
+            "durationMs": 34.323,
+            "gcIndex": 91,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:15:42.4497246Z",
+            "atSeconds": 305.846,
+            "ticks": 1789695137606,
+            "durationMs": 34.304,
+            "gcIndex": 87,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:12:13.7669053Z",
+            "atSeconds": 97.163,
+            "ticks": 1787608309413,
+            "durationMs": 33.748,
+            "gcIndex": 77,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:15:21.711121Z",
+            "atSeconds": 285.107,
+            "ticks": 1789487751570,
+            "durationMs": 33.721,
+            "gcIndex": 86,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:16:24.2416189Z",
+            "atSeconds": 347.638,
+            "ticks": 1790113056549,
+            "durationMs": 33.218,
+            "gcIndex": 89,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:15:00.5109079Z",
+            "atSeconds": 263.907,
+            "ticks": 1789275749439,
+            "durationMs": 32.874,
+            "gcIndex": 85,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:13:57.8938242Z",
+            "atSeconds": 201.29,
+            "ticks": 1788649578602,
+            "durationMs": 32.805,
+            "gcIndex": 82,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:13:36.9494424Z",
+            "atSeconds": 180.346,
+            "ticks": 1788440134784,
+            "durationMs": 32.654,
+            "gcIndex": 81,
+            "generation": 0,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          },
+          {
+            "utc": "2026-12-01T08:10:55.89099Z",
+            "atSeconds": 19.287,
+            "ticks": 1786829550260,
+            "durationMs": 31.173,
+            "gcIndex": 54,
+            "generation": 1,
+            "reason": "AllocSmall",
+            "type": "blocking",
+            "blocking": true
+          }
+        ],
+        "pausesOverThreshold": [],
+        "memory": {
+          "heapMb": 1828.1,
+          "committedMb": 2023.3,
+          "fragmentedMb": 136.4,
+          "peakHeapMb": 1909.4,
+          "peakCommittedMb": 2023.3,
+          "peakWorkingSetMb": 2084.1
+        }
+      },
+      "threadPool": {
+        "threads": 17,
+        "queued": 0,
+        "completed": 1505998,
+        "peakThreads": 26,
+        "peakQueued": 10154
+      },
+      "timeline": {
+        "intervalSeconds": 10,
+        "columns": "atSeconds, heapMbMax, committedMbMax, workingSetMbMax, threadsMax, queuedMax (each the largest one-second sample of the interval)",
+        "rows": [
+          [
+            0,
+            666.8,
+            739.4,
+            770.1,
+            26,
+            95
+          ],
+          [
+            10,
+            1289.9,
+            1397,
+            1443.2,
+            26,
+            1
+          ],
+          [
+            20,
+            1893.5,
+            1955.3,
+            2002.4,
+            26,
+            4
+          ],
+          [
+            30,
+            1909.4,
+            1991.4,
+            2084.1,
+            24,
+            7
+          ],
+          [
+            40,
+            1805.2,
+            1991.4,
+            2036.1,
+            24,
+            1
+          ],
+          [
+            50,
+            1805.2,
+            2019.5,
+            2064.3,
+            23,
+            1
+          ],
+          [
+            60,
+            1805.2,
+            2019.5,
+            2064.3,
+            21,
+            28
+          ],
+          [
+            70,
+            1805.2,
+            2023.3,
+            2066.3,
+            19,
+            1
+          ],
+          [
+            80,
+            1795.8,
+            2023.3,
+            2066.3,
+            18,
+            1
+          ],
+          [
+            90,
+            1795.8,
+            2023.3,
+            2067.8,
+            17,
+            1
+          ],
+          [
+            100,
+            1795.8,
+            2023.3,
+            2066.6,
+            17,
+            17
+          ],
+          [
+            110,
+            1795.8,
+            2023.3,
+            2066.7,
+            17,
+            1
+          ],
+          [
+            120,
+            1795.8,
+            2023.3,
+            2066.8,
+            16,
+            2
+          ],
+          [
+            130,
+            1798.2,
+            2023.3,
+            2066.7,
+            16,
+            9
+          ],
+          [
+            140,
+            1798.2,
+            2023.3,
+            2067.1,
+            16,
+            2
+          ],
+          [
+            150,
+            1798.2,
+            2023.3,
+            2067.5,
+            17,
+            1
+          ],
+          [
+            160,
+            1796.9,
+            2023.3,
+            2067.6,
+            17,
+            8
+          ],
+          [
+            170,
+            1796.9,
+            2023.3,
+            2067.5,
+            17,
+            1
+          ],
+          [
+            180,
+            1797.6,
+            2023.3,
+            2067.5,
+            16,
+            37
+          ],
+          [
+            190,
+            1797.6,
+            2023.3,
+            2067.5,
+            16,
+            7
+          ],
+          [
+            200,
+            1797.7,
+            2023.3,
+            2067.5,
+            16,
+            5
+          ],
+          [
+            210,
+            1797.7,
+            2023.3,
+            2067.6,
+            17,
+            1
+          ],
+          [
+            220,
+            1797.7,
+            2023.3,
+            2068.1,
+            19,
+            12
+          ],
+          [
+            230,
+            1797.7,
+            2023.3,
+            2068.1,
+            19,
+            3
+          ],
+          [
+            240,
+            1797.7,
+            2023.3,
+            2066.9,
+            19,
+            11
+          ],
+          [
+            250,
+            1797.7,
+            2023.3,
+            2066.7,
+            15,
+            8
+          ],
+          [
+            260,
+            1797.7,
+            2023.3,
+            2066.7,
+            15,
+            1
+          ],
+          [
+            270,
+            1797.7,
+            2023.3,
+            2066.7,
+            16,
+            5
+          ],
+          [
+            280,
+            1797.7,
+            2023.3,
+            2066.7,
+            16,
+            1
+          ],
+          [
+            290,
+            1797.7,
+            2023.3,
+            2066.7,
+            16,
+            6
+          ],
+          [
+            300,
+            1798.2,
+            2023.3,
+            2066.9,
+            16,
+            0
+          ],
+          [
+            310,
+            1798.2,
+            2023.3,
+            2066.9,
+            15,
+            7
+          ],
+          [
+            320,
+            1798.4,
+            2023.3,
+            2066.9,
+            15,
+            8
+          ],
+          [
+            330,
+            1798.4,
+            2023.3,
+            2067,
+            15,
+            5
+          ],
+          [
+            340,
+            1798.4,
+            2023.3,
+            2067,
+            15,
+            5
+          ],
+          [
+            350,
+            1798.4,
+            2023.3,
+            2067,
+            15,
+            10
+          ],
+          [
+            360,
+            1798.4,
+            2023.3,
+            2067,
+            15,
+            41
+          ],
+          [
+            370,
+            1798.4,
+            2023.3,
+            2067.1,
+            15,
+            8
+          ],
+          [
+            380,
+            1798.4,
+            2023.3,
+            2067.7,
+            17,
+            67
+          ],
+          [
+            390,
+            1798.4,
+            2023.3,
+            2067.7,
+            17,
+            2
+          ],
+          [
+            400,
+            1798.4,
+            2023.3,
+            2069.2,
+            17,
+            10154
+          ]
+        ]
+      },
+      "pauseDetector": {
+        "intervalMs": 50,
+        "thresholdMs": 100,
+        "note": "lateness = how much later than its interval a sleeper woke. dedicatedThread late: the whole process (or the machine) did not run, a blocking collection included; threadPoolTimer late with the dedicated thread on time: the thread pool did not get to its queue",
+        "dedicatedThread": {
+          "maxLatenessMs": 0,
+          "overThreshold": 0,
+          "notKept": 0,
+          "events": []
+        },
+        "threadPoolTimer": {
+          "maxLatenessMs": 0,
+          "overThreshold": 0,
+          "notKept": 0,
+          "events": []
+        },
+        "pausesLogged": 0,
+        "pausesNotKept": 0
+      }
+    },
+    "connections": {
+      "target": 15000,
+      "everWelcomed": 15000,
+      "synced": 15000,
+      "minSteady": 15000,
+      "maxSteady": 15000,
+      "avgSteady": 15000,
+      "connectFailures": 0,
+      "helloFailures": 0,
+      "authFailures": 0,
+      "neverWelcomedBy": {},
+      "evicted": 0,
+      "uncontrolledCloses": 0,
+      "serverReconnects": 0,
+      "initialSyncMs": {
+        "count": 15000,
+        "p50": 27.247,
+        "p99": 457.471,
+        "p999": 558.079,
+        "max": 600.019
+      }
+    },
+    "ports": {
+      "connects": 15259,
+      "connectFailures": 0,
+      "addressInUseRetries": 0,
+      "portSelection": "explicit 20000-44999 per source address",
+      "explicitPortSkips": 0,
+      "portExhaustionErrors": 0,
+      "peakOpenSockets": 15256,
+      "distinctLocalEndpoints": 15259,
+      "connectFailureSeconds": [],
+      "connectFailuresByError": {},
+      "perSourceAddress": [
+        {
+          "index": 0,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 1,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 2,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 3,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 4,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 5,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 6,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 7,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 8,
+          "peakOpenSockets": 954
+        },
+        {
+          "index": 9,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 10,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 11,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 12,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 13,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 14,
+          "peakOpenSockets": 953
+        },
+        {
+          "index": 15,
+          "peakOpenSockets": 953
+        }
+      ]
+    },
+    "streams": {},
+    "delivery": {
+      "firstArrivals": {
+        "live": 0,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "steadyFirstArrivals": {
+        "live": 0,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "duplicates": {
+        "live": 0,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "serverDuplicates": {
+        "live": 0,
+        "liveDuringReplay": 0,
+        "gapFill": 0,
+        "catchUp": 0,
+        "replay": 0,
+        "rebroadcast": 0,
+        "http": 0,
+        "unknown": 0
+      },
+      "latencyByPathMs": {},
+      "idMismatches": 0,
+      "httpFillRequests": 0,
+      "httpFillErrors": 0,
+      "httpFillTruncated": 0,
+      "recoverySyncFailures": 0
+    },
+    "resyncRequired": {
+      "full": 0,
+      "scoped": 0,
+      "conversations": 0
+    },
+    "errors": {
+      "wsRateLimited": 0,
+      "httpRateLimited": 0
+    },
+    "http": {
+      "targetRate": 500,
+      "achievedRate": 500,
+      "scheduled": 150000,
+      "ok": 150000,
+      "errors": 0,
+      "historyMs": {
+        "count": 150000,
+        "p50": 0.878,
+        "p99": 2.527,
+        "p999": 24.287,
+        "max": 60.97
+      },
+      "syncMs": {
+        "count": 0,
+        "p50": null,
+        "p99": null,
+        "p999": null,
+        "max": null
+      },
+      "syncTopDecileMs": {
+        "count": 0,
+        "p50": null,
+        "p99": null,
+        "p999": null,
+        "max": null
+      },
+      "syncTopDecileMembershipsFrom": 0,
+      "statuses": {
+        "200": 180000
+      }
+    },
+    "serverQueueOverflow": "not measured by the generator; see the server dump (docs/load-tools.md)",
+    "checks": [
+      {
+        "name": "connections.minSteady",
+        "value": 15000,
+        "limit": 15000,
+        "passed": true
+      },
+      {
+        "name": "connections.synced",
+        "value": 15000,
+        "limit": 15000,
+        "passed": true
+      },
+      {
+        "name": "http.history.p99Ms",
+        "value": 2.527,
+        "limit": 50,
+        "passed": true
+      },
+      {
+        "name": "http.sync.p99Ms",
+        "value": null,
+        "limit": 100,
+        "passed": true
+      },
+      {
+        "name": "http.errors",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "recovery.syncFailures",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.live",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.liveDuringReplay",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.gapFill",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.catchUp",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.replay",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.rebroadcast",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "duplicates.unknown",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "delivery.unknownPath",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "resyncRequired",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "delivery.steadyOffLiveShare",
+        "value": 0,
+        "limit": 0.0001,
+        "passed": true
+      },
+      {
+        "name": "rateLimited",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      },
+      {
+        "name": "idMismatches",
+        "value": 0,
+        "limit": 0,
+        "passed": true
+      }
+    ],
+    "invalidReasons": [],
+    "valid": true,
+    "passed": true
+  }
+}
