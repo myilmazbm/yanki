@@ -1,3 +1,5 @@
+using Yanki.Core.Data;
+
 namespace Yanki.Core.Conversations;
 
 /// <summary>
@@ -58,9 +60,11 @@ public interface IChatCommands
     /// M3 (K10): the org admin removes a message from the admin panel. The same result on the wire as a moderator
     /// delete (<c>deletedByModerator</c>, a new rev, <see cref="MessageChangedEvent"/>), with the
     /// <c>message.moderator_delete</c> audit row in the same transaction; the admin needs no membership and reads no
-    /// content. The caller (the admin endpoint) has checked <c>AuthzAction.TeamsModerate</c>. Implemented by m3-chat.
+    /// content; it works in an archived channel too (P20 l). The audit row carries the admin's id and client address
+    /// (<paramref name="admin"/>, P20 d). The caller (the admin endpoint) has checked <c>AuthzAction.TeamsModerate</c>.
+    /// Implemented by m3-chat.
     /// </summary>
-    ValueTask<DeleteOutcome> RemoveAsOrgAdminAsync(Guid adminId, Guid conversationId, Guid messageId, CancellationToken cancellationToken) =>
+    ValueTask<DeleteOutcome> RemoveAsOrgAdminAsync(ModerationActor admin, Guid conversationId, Guid messageId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("The admin message removal is not implemented yet (m3-chat).");
 }
 

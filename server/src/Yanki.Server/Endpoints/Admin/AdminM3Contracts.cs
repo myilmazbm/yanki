@@ -114,11 +114,16 @@ public sealed record AdminLossAuditRowDto(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AppVersion = null,
     [property: JsonConverter(typeof(ChatTimestampConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? LastCompletedAt = null);
 
-/// <summary>Response of <c>GET /api/v1/admin/loss-audit?day=YYYY-MM-DD</c>.</summary>
+/// <summary>Response of <c>GET /api/v1/admin/loss-audit?day=YYYY-MM-DD&amp;limit=&amp;cursor=</c>.</summary>
 /// <param name="Day">The UTC day.</param>
 /// <param name="Enabled">Whether the loss audit is on on the answering node.</param>
-/// <param name="Rows">One per session seen that day.</param>
-public sealed record AdminLossAuditResponse(string Day, bool Enabled, IReadOnlyList<AdminLossAuditRowDto> Rows);
+/// <param name="Rows">One per session seen that day, by session id; one page of them.</param>
+/// <param name="NextCursor">The next page's cursor (P20 a); absent on the last page.</param>
+public sealed record AdminLossAuditResponse(
+    string Day,
+    bool Enabled,
+    IReadOnlyList<AdminLossAuditRowDto> Rows,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NextCursor = null);
 
 /// <summary>One audit log row.</summary>
 public sealed record AdminAuditLogDto(
@@ -172,6 +177,16 @@ public sealed record AdminTeamDto(Guid Id, string Name, int OwnerCount, int Memb
 /// <summary>Response of <c>GET /api/v1/admin/teams</c>.</summary>
 public sealed record AdminTeamsResponse(
     IReadOnlyList<AdminTeamDto> Teams,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NextCursor = null);
+
+/// <summary>One member in the administrator's member list (P20 b).</summary>
+/// <param name="UserId">The member.</param>
+/// <param name="Role">In a team's list the team role (<c>owner</c> or <c>member</c>); in a channel's the stored channel role (<c>owner</c>, <c>admin</c> or <c>member</c>).</param>
+public sealed record AdminMemberDto(Guid UserId, [property: JsonConverter(typeof(ChatEnumConverter<ConversationRole>))] ConversationRole Role);
+
+/// <summary>Response of <c>GET /api/v1/admin/teams/{teamId}/members?channelId=&amp;limit=&amp;cursor=</c>: a team's or a public channel's members, by the canonical user id string.</summary>
+public sealed record AdminMembersResponse(
+    IReadOnlyList<AdminMemberDto> Members,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NextCursor = null);
 
 /// <summary>Body of <c>PUT /api/v1/admin/channels/{id}/archived</c>.</summary>

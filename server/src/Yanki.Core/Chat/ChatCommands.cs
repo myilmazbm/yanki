@@ -301,13 +301,16 @@ internal sealed class ChatCommands(
         }
     }
 
-    public async ValueTask<DeleteOutcome> RemoveAsOrgAdminAsync(Guid adminId, Guid conversationId, Guid messageId, CancellationToken cancellationToken)
+    public async ValueTask<DeleteOutcome> RemoveAsOrgAdminAsync(ModerationActor admin, Guid conversationId, Guid messageId, CancellationToken cancellationToken)
     {
-        // K10: no budget (the admin API's own rules apply), no membership; the batch writes the audit row
-        // (message.moderator_delete, ids only) in the delete's transaction.
-        var request = new MessageDeleteRequest(conversationId, messageId, adminId, _options.AllowDeleteOwnMessage, _moderator, ByOrgAdmin: true);
+        ArgumentNullException.ThrowIfNull(admin);
+
+        // K10: no budget (the admin API's own rules apply), no membership, and the archive does not stop it (P20 l); the
+        // batch writes the audit row (message.moderator_delete, ids and the client address) in the delete's transaction.
+        var request = new MessageDeleteRequest(
+            conversationId, messageId, admin.UserId, _options.AllowDeleteOwnMessage, _moderator, ByOrgAdmin: true, ActorAddress: admin.IpAddress);
         DeleteResult result = await writer.DeleteAsync(request, cancellationToken);
-        return await DeleteOutcomeAsync(result, adminId);
+        return await DeleteOutcomeAsync(result, admin.UserId);
     }
 
     /// <summary>The answer of a delete and its event (shared by the member's delete and the admin removal).</summary>

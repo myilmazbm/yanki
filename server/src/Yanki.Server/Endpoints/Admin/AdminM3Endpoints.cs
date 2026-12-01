@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Core.Configuration;
 using Yanki.Core.Conversations;
 using Yanki.Core.Data;
 using Yanki.Core.Diagnostics;
@@ -11,6 +12,7 @@ using Yanki.Core.Domain;
 using Yanki.Core.Identity;
 using Yanki.Core.Operations;
 using Yanki.Core.Search;
+using Yanki.Core.Sessions;
 using Yanki.Identity;
 using Yanki.Identity.Authorization;
 using Yanki.Server.Endpoints.Chat;
@@ -27,7 +29,8 @@ namespace Yanki.Server.Endpoints.Admin;
 /// (RFC 9457, docs/admin-api.md). Order in every body: query and body format (400), then path ids (404), then the
 /// implementation (501 when it is not registered, or registered without this member yet: the interface's default body
 /// throws NotSupportedException), then the read or write (503 on a transient failure). K11 (a): no
-/// answer carries message content, a channel's member list or a private channel's topic.
+/// answer carries message content, a private channel's member list or a private channel's topic (P20 b, e). Every
+/// moderation write passes the acting admin with the client address for its audit row (P20 d).
 /// </summary>
 public static class AdminM3Endpoints
 {
@@ -76,7 +79,7 @@ public static class AdminM3Endpoints
 
         group.MapGet("/loss-audit", ReadLossAuditAsync)
             .WithName("AdminReadLossAudit")
-            .WithSummary("M3: the loss audit rows of one UTC day.")
+            .WithSummary("M3: the loss audit rows of one UTC day, paged.")
             .AdminProblems(StatusCodes.Status400BadRequest)
             .RequireAuthz(AuthzAction.LossAuditRead);
 
@@ -101,6 +104,12 @@ public static class AdminM3Endpoints
         group.MapGet("/teams/{teamId}/channels", ListTeamChannelsAsync)
             .WithName("AdminListTeamChannels")
             .WithSummary("M3: every channel of a team, private ones included (never their content), paged.")
+            .AdminProblems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound)
+            .RequireAuthz(AuthzAction.TeamsModerate);
+
+        group.MapGet("/teams/{teamId}/members", ListMembersAsync)
+            .WithName("AdminListMembers")
+            .WithSummary("M3: the members of a team, or of one public channel of it (never a private channel's), paged.")
             .AdminProblems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound)
             .RequireAuthz(AuthzAction.TeamsModerate);
 
@@ -326,22 +335,39 @@ public static class AdminM3Endpoints
         }
     }
 
-    /// <summary>Query: <c>day</c> (<c>YYYY-MM-DD</c>, UTC).</summary>
-    // Absent day = today on the server's clock.
+    /// <summary>Query: <c>day</c> (<c>YYYY-MM-DD</c>, UTC), <c>limit</c>, <c>cursor</c>.</summary>
+    // Absent day = the cursor's day, or without a cursor today on the server's clock. limit 1-500, default 100; by session
+    // id, a keyset page (P20 a).
     internal static async Task<Results<Ok<AdminLossAuditResponse>, ProblemHttpResult>> ReadLossAuditAsync(
         string? day,
+        string? limit,
+        string? cursor,
         [FromServices] AdminM3EndpointServices services,
         CancellationToken cancellationToken)
     {
-        DateOnly date;
-        if (day is null)
+        DateOnly? requested = null;
+        if (day is not null)
         {
-            date = DateOnly.FromDateTime(services.Time.GetUtcNow().UtcDateTime);
+            if (!AdminM3Http.TryParseDay(day, out DateOnly parsed))
+            {
+                return AdminM3Http.BadRequest("day: a UTC day as YYYY-MM-DD.");
+            }
+
+            requested = parsed;
         }
-        else if (!AdminM3Http.TryParseDay(day, out date))
+
+        if (!AdminM3Http.TryParseLimit(limit, AdminM3Http.DefaultPage, AdminM3Http.MaxPage, out int pageSize))
         {
-            return AdminM3Http.BadRequest("day: a UTC day as YYYY-MM-DD.");
+            return AdminM3Http.BadRequest("limit: 1 to 500.");
         }
+
+        if (!AdminM3Http.TryDecodeLossAudit(cursor, out DateOnly? cursorDay, out LossAuditPosition? after)
+            || (requested is { } named && cursorDay is { } bound && named != bound))
+        {
+            return AdminM3Http.BadRequest("cursor: not a cursor of this list.");
+        }
+
+        DateOnly date = requested ?? cursorDay ?? DateOnly.FromDateTime(services.Time.GetUtcNow().UtcDateTime);
 
         if (services.Operations is not { } operations)
         {
@@ -350,11 +376,12 @@ public static class AdminM3Endpoints
 
         try
         {
-            IReadOnlyList<LossAuditDayRow> rows = await operations.ReadLossAuditDayAsync(date, cancellationToken);
+            LossAuditPage page = await operations.ReadLossAuditAsync(date, after, pageSize, cancellationToken);
             return TypedResults.Ok(new AdminLossAuditResponse(
                 date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 services.LossAuditEnabled,
-                rows.Select(AdminM3Http.ToDto).ToList()));
+                page.Rows.Take(pageSize).Select(AdminM3Http.ToDto).ToList(),
+                page.Next is { } next ? AdminM3Http.EncodeLossAudit(date, next) : null));
         }
         catch (DataUnavailableException ex)
         {
@@ -558,6 +585,81 @@ public static class AdminM3Endpoints
         }
     }
 
+    /// <summary>Query: <c>channelId</c>, <c>limit</c>, <c>cursor</c>.</summary>
+    // P20 (b): without channelId the team's members (team roles); with it, the members of that public channel of the team
+    // (stored channel roles). A private channel's list stays closed (K11 a): 403 with the fixed refusal text, which tells
+    // nothing the channel listing does not (its visibility is shown there). limit 1-1000, default 500 (the member-facing
+    // team list's), by the canonical user id string.
+    internal static async Task<Results<Ok<AdminMembersResponse>, ProblemHttpResult>> ListMembersAsync(
+        string teamId,
+        string? channelId,
+        string? limit,
+        string? cursor,
+        [FromServices] AdminM3EndpointServices services,
+        CancellationToken cancellationToken)
+    {
+        Guid? channel = null;
+        if (channelId is not null)
+        {
+            if (!ChatHttp.TryParseId(channelId, out Guid parsed))
+            {
+                return AdminM3Http.BadRequest("channelId: a channel id.");
+            }
+
+            channel = parsed;
+        }
+
+        if (!AdminM3Http.TryParseLimit(limit, TeamsOptions.MemberPageDefaultLimit, TeamsOptions.MemberPageMaxLimit, out int pageSize))
+        {
+            return AdminM3Http.BadRequest("limit: 1 to 1000.");
+        }
+
+        // The documented order: a malformed cursor is 400 before the path id (404); the cursor's binding to the team and
+        // the scope is checked once the path id is parsed (still 400).
+        if (!AdminM3Http.TryDecodeMembers(cursor, out MembersCursor? position))
+        {
+            return AdminM3Http.BadRequest("cursor: not a cursor of this list.");
+        }
+
+        if (!ChatHttp.TryParseId(teamId, out Guid team))
+        {
+            return AdminM3Http.NotFound();
+        }
+
+        if (!AdminM3Http.IsBoundTo(position, team, channel))
+        {
+            return AdminM3Http.BadRequest("cursor: not a cursor of this list.");
+        }
+
+        Guid? after = position?.AfterUserId;
+
+        if (services.Moderation is not { } moderation)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            AdminMemberPage page = await moderation.ListMembersAsync(team, channel, after, pageSize, cancellationToken);
+            return page.Status switch
+            {
+                AdminMemberListStatus.Ok => TypedResults.Ok(new AdminMembersResponse(
+                    page.Members.Take(pageSize).Select(AdminM3Http.ToDto).ToList(),
+                    page.NextAfterUserId is { } next ? AdminM3Http.EncodeMembers(team, channel, next) : null)),
+                AdminMemberListStatus.Private => AdminM3Http.Refused(),
+                _ => AdminM3Http.NotFound(),
+            };
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/teams/{teamId}/members", ex);
+        }
+        catch (NotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.NotImplemented("GET /api/v1/admin/teams/{teamId}/members");
+        }
+    }
+
     /// <summary>Archives or unarchives a channel.</summary>
     // Body: {"archived": true | false}.
     internal static async Task<Results<Ok<EmptyResponse>, ProblemHttpResult>> SetChannelArchivedAsync(
@@ -597,7 +699,7 @@ public static class AdminM3Endpoints
 
         try
         {
-            ModerationResult result = await moderation.SetChannelArchivedAsync(principal.UserId, channel, archived, cancellationToken);
+            ModerationResult result = await moderation.SetChannelArchivedAsync(Actor(context, principal), channel, archived, cancellationToken);
             return services.Moderated(ModerationActions.ChannelArchive, result.Status);
         }
         catch (DataUnavailableException ex)
@@ -632,7 +734,7 @@ public static class AdminM3Endpoints
 
         try
         {
-            ModerationResult result = await moderation.RemoveChannelMemberAsync(principal.UserId, channel, user, cancellationToken);
+            ModerationResult result = await moderation.RemoveChannelMemberAsync(Actor(context, principal), channel, user, cancellationToken);
             return services.Moderated(ModerationActions.ChannelMemberRemove, result.Status);
         }
         catch (DataUnavailableException ex)
@@ -668,7 +770,7 @@ public static class AdminM3Endpoints
 
         try
         {
-            ModerationResult result = await moderation.RemoveTeamMemberAsync(principal.UserId, team, user, cancellationToken);
+            ModerationResult result = await moderation.RemoveTeamMemberAsync(Actor(context, principal), team, user, cancellationToken);
             return services.Moderated(ModerationActions.TeamMemberRemove, result.Status);
         }
         catch (DataUnavailableException ex)
@@ -716,7 +818,7 @@ public static class AdminM3Endpoints
 
         try
         {
-            ModerationResult result = await moderation.AssignTeamOwnerAsync(principal.UserId, team, user, cancellationToken);
+            ModerationResult result = await moderation.AssignTeamOwnerAsync(Actor(context, principal), team, user, cancellationToken);
             return services.Moderated(ModerationActions.TeamOwnerAssign, result.Status);
         }
         catch (DataUnavailableException ex)
@@ -752,7 +854,7 @@ public static class AdminM3Endpoints
 
         try
         {
-            DeleteOutcome outcome = await chat.RemoveAsOrgAdminAsync(principal.UserId, conversation, message, cancellationToken);
+            DeleteOutcome outcome = await chat.RemoveAsOrgAdminAsync(Actor(context, principal), conversation, message, cancellationToken);
             services.Logger.MessageRemoved(outcome.Status);
             switch (outcome.Status)
             {
@@ -779,6 +881,13 @@ public static class AdminM3Endpoints
             return services.NotImplemented("DELETE /api/v1/admin/conversations/{id}/messages/{messageId}");
         }
     }
+
+    /// <summary>
+    /// The acting administrator of a moderation write (P20 d, as M1's <c>AdminActor</c>): the session's user and the
+    /// request's client address after the forwarded headers, for the audit row only (never logged).
+    /// </summary>
+    private static ModerationActor Actor(HttpContext context, SessionPrincipal principal) =>
+        new(principal.UserId, context.Connection.RemoteIpAddress?.ToString());
 
     /// <summary>Documents 401 and 403 (every admin endpoint), 503 and <paramref name="statusCodes"/> as problem responses.</summary>
     private static RouteHandlerBuilder AdminProblems(this RouteHandlerBuilder builder, params int[] statusCodes)

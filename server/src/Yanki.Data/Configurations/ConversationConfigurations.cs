@@ -16,7 +16,8 @@ internal sealed class ConversationConfiguration : IEntityTypeConfiguration<Conve
         builder.Property(x => x.Slug).HasMaxLength(64);
         // ChatOptions.MaxGroupTitleLength counts code points (at most 1,000), so up to 2,000 UTF-16 units.
         builder.Property(x => x.Title).HasMaxLength(2000);
-        builder.Property(x => x.Topic).HasMaxLength(1024);
+        // The protocol's 1,000 code points are up to 2,000 UTF-16 units (P20 at; widened from 1,024 by M3TextLengths).
+        builder.Property(x => x.Topic).HasMaxLength(2000);
 
         builder.HasIndex(x => new { x.TeamId, x.Slug })
             .IsUnique()

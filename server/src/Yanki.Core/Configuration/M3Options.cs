@@ -190,9 +190,13 @@ public sealed class OperationsOptions
     [Range(1, 3_650)]
     public int LossAuditRetentionDays { get; set; } = 30;
 
-    /// <summary>T11: days completed jobs are kept.</summary>
+    /// <summary>T11: days jobs that succeeded are kept.</summary>
     [Range(1, 3_650)]
     public int CompletedJobRetentionDays { get; set; } = 7;
+
+    /// <summary>Days jobs that ended dead or cancelled are kept for the operator (P20), after <c>completed_at</c>.</summary>
+    [Range(1, 3_650)]
+    public int FailedJobRetentionDays { get; set; } = 30;
 
     /// <summary>How often the retention sweeper runs (minutes).</summary>
     [Range(1, 1_440)]

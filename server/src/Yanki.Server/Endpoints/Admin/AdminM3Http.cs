@@ -64,6 +64,11 @@ internal static class AdminM3Http
     internal const char JobCursor = 'j';
     internal const char TeamCursor = 't';
     internal const char ChannelCursor = 'c';
+    internal const char LossAuditCursor = 'l';
+    internal const char MemberCursor = 'm';
+
+    /// <summary>The scope field of a team member list's cursor (a channel list carries the channel id instead).</summary>
+    private const string TeamScope = "team";
 
     private const char Separator = '|';
 
@@ -270,6 +275,71 @@ internal static class AdminM3Http
         return true;
     }
 
+    // A loss audit cursor is bound to its day: a cursor of another day is a cursor of another list (400). When the request
+    // names no day, the cursor's day is the request's (so a page read before UTC midnight still pages on after it).
+    public static string EncodeLossAudit(DateOnly day, LossAuditPosition position) =>
+        Encode(LossAuditCursor, day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), Id(position.SessionId));
+
+    public static bool TryDecodeLossAudit(string? text, out DateOnly? day, out LossAuditPosition? position)
+    {
+        day = null;
+        position = null;
+        if (text is null)
+        {
+            return true;
+        }
+
+        if (!TryDecode(text, LossAuditCursor, 2, out string[] fields)
+            || !TryParseDay(fields[0], out DateOnly cursorDay)
+            || !TryId(fields[1], out Guid session))
+        {
+            return false;
+        }
+
+        day = cursorDay;
+        position = new LossAuditPosition(session);
+        return true;
+    }
+
+    // A member list's cursor is bound to its team and scope (the team, or one channel of it).
+    public static string EncodeMembers(Guid teamId, Guid? channelId, Guid afterUserId) =>
+        Encode(MemberCursor, Id(teamId), channelId is { } channel ? Id(channel) : TeamScope, Id(afterUserId));
+
+    // Decoding is split from the binding check so the route keeps the documented order: a malformed cursor is 400 before
+    // the path id is looked at (404); a well-formed cursor of another team or scope is 400 once the path id is parsed.
+    public static bool TryDecodeMembers(string? text, out MembersCursor? position)
+    {
+        position = null;
+        if (text is null)
+        {
+            return true;
+        }
+
+        if (!TryDecode(text, MemberCursor, 3, out string[] fields)
+            || !TryId(fields[0], out Guid team)
+            || !TryId(fields[2], out Guid user))
+        {
+            return false;
+        }
+
+        Guid? channel = null;
+        if (!string.Equals(fields[1], TeamScope, StringComparison.Ordinal))
+        {
+            if (!TryId(fields[1], out Guid parsed))
+            {
+                return false;
+            }
+
+            channel = parsed;
+        }
+
+        position = new MembersCursor(team, channel, user);
+        return true;
+    }
+
+    public static bool IsBoundTo(MembersCursor? position, Guid teamId, Guid? channelId) =>
+        position is not { } p || (p.TeamId == teamId && p.ChannelId == channelId);
+
     // ---- mapping ----
 
     public static AdminNodeDto ToDto(ClusterNodeInfo node) => new(
@@ -337,14 +407,18 @@ internal static class AdminM3Http
         job.CompletedAt is { } completed ? Utc(completed) : null,
         job.LastError);
 
+    /// <summary>A team's member with its team role, or a channel's with its stored channel role (the same names on the wire).</summary>
+    public static AdminMemberDto ToDto(AdminMemberRecord member) => new(
+        member.UserId,
+        member.ChannelRole ?? (member.TeamRole == TeamMemberRole.Owner ? ConversationRole.Owner : ConversationRole.Member));
+
     public static AdminTeamDto ToDto(AdminTeamRecord team) =>
         new(team.Id, team.Name, team.OwnerCount, team.MemberCount, team.GeneralChannelId);
 
     /// <summary>
     /// A channel as the admin panel sees it (K11 a): name, owner, member count, visibility, archive state. A private
-    /// channel's topic is left out for now (K11 a read literally: the name, the owner and the member count; P4 shows it
-    /// to a non-member team owner, and which reading holds is open for the lead, docs/admin-api.md "Açık noktalar" e);
-    /// <c>isMember</c> is always false (the listing is not the admin's membership).
+    /// channel's topic is never shown to the administrator (P20 e: K11 (a) read literally; P4 still shows it to a non-member
+    /// team owner); <c>isMember</c> is always false (the listing is not the admin's membership).
     /// </summary>
     public static ChannelDto ToAdminDto(ChannelRecord channel) => new(
         channel.Id,
@@ -431,3 +505,7 @@ internal static class AdminM3Http
         return fields.Length == fieldCount;
     }
 }
+
+/// <summary>A decoded admin member list cursor: the team and scope it was issued for (no channel: the team's list) and the
+/// last user id of the page it ended.</summary>
+internal sealed record MembersCursor(Guid TeamId, Guid? ChannelId, Guid AfterUserId);

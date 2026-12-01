@@ -322,7 +322,8 @@ Bütün kovalar düğüm başınadır. Aralık dışı değer açılışı durdu
 | `Yanki:Operations:MetricsRetentionDays` | int | `30` | 1–3.650 | m3-ops | `metrics_1m` saklama (K11 (c)) |
 | `Yanki:Operations:ClientErrorRetentionDays` | int | `30` | 1–3.650 | m3-ops | `client_errors` saklama (K11 (c)) |
 | `Yanki:Operations:LossAuditRetentionDays` | int | `30` | 1–3.650 | m3-ops | `loss_audits` saklama |
-| `Yanki:Operations:CompletedJobRetentionDays` | int | `7` | 1–3.650 | m3-ops | Tamamlanan işler (T11) |
+| `Yanki:Operations:CompletedJobRetentionDays` | int | `7` | 1–3.650 | m3-ops | Başarıyla tamamlanan işler (T11) |
+| `Yanki:Operations:FailedJobRetentionDays` | int | `30` | 1–3.650 | m3-admin-followups | Ölü kuyruğa düşen ve iptal edilen işler, operatör için (P20) |
 | `Yanki:Operations:RetentionSweepIntervalMinutes` | int | `60` | 1–1.440 | m3-ops | Saklama süpürücüsünün aralığı |
 | `Yanki:Operations:MetricsFlushIntervalSeconds` | int | `60` | 10–600 | m3-ops | Dakikalık metriklerin yazılma aralığı (satırlar yine dakikalıktır) |
 | `Yanki:Operations:ClientErrorsPerMinute`, `ClientErrorBurst` | double, int | `10`, `20` | 0,1–100.000; 1–100.000 | m3-ops | İstemci hata raporu kovası |

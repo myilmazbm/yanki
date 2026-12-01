@@ -36,9 +36,6 @@ public sealed class TeamCommands
     /// <summary>The team role no member holds, passed to SQL when the table lets nobody (default deny).</summary>
     public const TeamMemberRole NobodyRole = (TeamMemberRole)byte.MaxValue;
 
-    /// <summary><c>teams.description</c> and <c>conversations.topic</c> hold at most this many UTF-16 units (nvarchar(1024)).</summary>
-    internal const int TextColumnUnits = 1_024;
-
     private readonly ITeamStore _store;
     private readonly ITeamAccessReader _access;
     private readonly IConversationReader _reader;
@@ -774,12 +771,11 @@ public sealed class TeamCommands
     }
 
     /// <summary>
-    /// A description or topic within 1,000 code points (the protocol's limit) and within its column (1,024 UTF-16 units:
-    /// a text of astral characters can be within the first and over the second; it is refused as too long rather than
-    /// failing in SQL; reported to the lead).
+    /// A description or topic within 1,000 code points, the protocol's limit (P20 at): the columns hold 2,000 UTF-16
+    /// units, so every text the protocol allows fits.
     /// </summary>
     internal static bool FitsText(string? text) =>
-        text is null || (text.Length <= TextColumnUnits && CodePoints(text) <= TeamsOptions.MaxDescriptionLength);
+        text is null || CodePoints(text) <= TeamsOptions.MaxDescriptionLength;
 
     private async Task<TeamOutcome<ChannelMemberChangeResult>> LeaveAsync(ChannelAccess access, Guid userId, CancellationToken cancellationToken)
     {
@@ -863,12 +859,22 @@ public sealed class TeamCommands
         }
     }
 
-    // NewOwnerId is not announced: the protocol names no hint for a channel's heir (as for M2's groups), so the heir and
-    // the other members learn the new owner at their next sync. Open for the lead.
-    private async Task AnnounceAsync(ChannelMembershipChange change)
+    private Task AnnounceAsync(ChannelMembershipChange change) => AnnounceMembershipAsync(_memberships, _events, change);
+
+    /// <summary>
+    /// One channel membership change: the member cache moves past it, <c>MembershipChanged</c> goes to the members, and
+    /// when ownership passed (P20 as; docs/protocol.md "Sahiplik devri") the heir alone gets <c>ConversationUpdated</c>
+    /// on its own connections (the user-scoped route of a settings change), next to the removal's
+    /// <c>MembershipChanged</c>. The other members learn the new owner when they read the member list again.
+    /// </summary>
+    internal static async Task AnnounceMembershipAsync(IConversationMembership memberships, IChatEventSink events, ChannelMembershipChange change)
     {
-        _memberships.Invalidate(change.ConversationId, change.MembersRev);
-        await _events.PublishAsync(new MembershipChangedEvent(change.ConversationId, change.MembersRev, change.AddedUserIds, change.RemovedUserIds), CancellationToken.None);
+        memberships.Invalidate(change.ConversationId, change.MembersRev);
+        await events.PublishAsync(new MembershipChangedEvent(change.ConversationId, change.MembersRev, change.AddedUserIds, change.RemovedUserIds), CancellationToken.None);
+        if (change.NewOwnerId is { } heir)
+        {
+            await events.PublishAsync(new ConversationUpdatedEvent(change.ConversationId, ConversationUpdateScope.OneMember, 0, heir), CancellationToken.None);
+        }
     }
 
     private async Task AnnounceTeamUsersAsync(TeamAccess access, IReadOnlyList<Guid> userIds)

@@ -8,7 +8,9 @@ namespace Yanki.Data.Operations;
 /// <summary>
 /// The retention sweeper of m3-ops (K11 c, T11; docs/data-model.md "Saklama"): on worker nodes, every
 /// <see cref="OperationsOptions.RetentionSweepIntervalMinutes"/>, deletes the rows older than their configured days from
-/// <c>metrics_1m</c>, <c>client_errors</c>, <c>loss_audits</c> and the completed rows of <c>jobs</c>, in batches of
+/// <c>metrics_1m</c>, <c>client_errors</c>, <c>loss_audits</c> and the ended rows of <c>jobs</c> (succeeded after
+/// <see cref="OperationsOptions.CompletedJobRetentionDays"/>, dead or cancelled after
+/// <see cref="OperationsOptions.FailedJobRetentionDays"/>), in batches of
 /// <see cref="BatchSize"/> rows, each its own short statement, with a pause between batches so the sweep never holds a
 /// lock for long or crowds the log. The audit log (<c>audit_logs</c>) is never swept. Idempotent: several worker nodes may
 /// sweep at once.
@@ -81,6 +83,7 @@ public sealed class RetentionSweeper(
         RetentionTable.ClientErrors => "client_errors",
         RetentionTable.LossAudits => "loss_audits",
         RetentionTable.Jobs => "jobs",
+        RetentionTable.FailedJobs => "jobs",
         _ => throw new ArgumentOutOfRangeException(nameof(table), table, null),
     };
 
@@ -109,5 +112,6 @@ public sealed class RetentionSweeper(
         (RetentionTable.ClientErrors, _options.ClientErrorRetentionDays),
         (RetentionTable.LossAudits, _options.LossAuditRetentionDays),
         (RetentionTable.Jobs, _options.CompletedJobRetentionDays),
+        (RetentionTable.FailedJobs, _options.FailedJobRetentionDays),
     ];
 }

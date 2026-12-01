@@ -110,13 +110,14 @@ public sealed record OwnReactionsUpdatedEvent(Guid ConversationId, Guid UserId, 
 /// M3 (T6, P5): a conversation changed in a way the <c>/sync</c> row shows. Becomes the hint <c>ConversationUpdated</c>
 /// (persistent; overflow scoped to the conversation). Two forms, one per <see cref="ConversationUpdateScope"/>:
 /// the conversation itself changed (title, topic, archive: every member, mesh kind <c>EVENT_KIND_CONVERSATION_HINT</c>
-/// with <paramref name="MembersRev"/>), or one member's own settings changed (muted, notify level: that member's
-/// connections only, <c>EVENT_KIND_USER_HINT</c>). Published only when something changed.
+/// with <paramref name="MembersRev"/>), or one member's own row changed (muted, notify level, or the role of an heir when
+/// ownership passed, P20 as: that member's connections only, <c>EVENT_KIND_USER_HINT</c>). Published only when something
+/// changed.
 /// </summary>
 /// <param name="ConversationId">The conversation.</param>
 /// <param name="Scope">Who receives it.</param>
 /// <param name="MembersRev">For <see cref="ConversationUpdateScope.Members"/>: <c>members_rev</c> read with the write (T4); 0 otherwise.</param>
-/// <param name="UserId">For <see cref="ConversationUpdateScope.OneMember"/>: the member whose settings changed.</param>
+/// <param name="UserId">For <see cref="ConversationUpdateScope.OneMember"/>: the member whose own row changed.</param>
 public sealed record ConversationUpdatedEvent(Guid ConversationId, ConversationUpdateScope Scope, long MembersRev, Guid? UserId)
     : ChatEvent(ConversationId);
 
@@ -126,7 +127,7 @@ public enum ConversationUpdateScope
     /// <summary>Every member of the conversation (title, topic or archive changed).</summary>
     Members = 0,
 
-    /// <summary>One member's connections (their own <c>muted</c> or <c>notifyLevel</c> changed).</summary>
+    /// <summary>One member's connections (their own <c>muted</c> or <c>notifyLevel</c> changed, or they inherited a channel's ownership: P20 as).</summary>
     OneMember = 1,
 }
 

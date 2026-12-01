@@ -21,8 +21,12 @@ public interface IOperationsReader
     /// <summary>Client error reports, newest received first, before the opaque position; at most <paramref name="limit"/>.</summary>
     Task<ClientErrorPage> ReadClientErrorsAsync(ClientErrorFilter filter, int limit, CancellationToken cancellationToken) => throw Pending();
 
-    /// <summary>The loss audit rows of one UTC day (one per session), by user then session.</summary>
-    Task<IReadOnlyList<LossAuditDayRow>> ReadLossAuditDayAsync(DateOnly day, CancellationToken cancellationToken) => throw Pending();
+    /// <summary>
+    /// One page of the loss audit rows of a UTC day (one per session), by session id, after <paramref name="after"/>
+    /// (P20 a): a keyset page along the table's clustered key <c>(day, session_id)</c>, so a day of any size is read
+    /// page by page and never whole.
+    /// </summary>
+    Task<LossAuditPage> ReadLossAuditAsync(DateOnly day, LossAuditPosition? after, int limit, CancellationToken cancellationToken) => throw Pending();
 
     /// <summary>Audit log rows, newest first, optionally of one action prefix or one target; keyset-paged.</summary>
     Task<AuditLogPage> ReadAuditLogAsync(AuditLogFilter filter, int limit, CancellationToken cancellationToken) => throw Pending();
@@ -105,8 +109,9 @@ public sealed record ClientErrorRecord(
 public sealed record ClientErrorPage(IReadOnlyList<ClientErrorRecord> Errors, ClientErrorPosition? Next);
 
 /// <summary>
-/// One loss audit row (P17 c, P18 a). <see cref="LastSeenAtLeast"/> is the latest write the row shows (its first
-/// sighting or its last completion): a lower bound of the session's last sighting that day, not a separate column.
+/// One loss audit row (P17 c, P18 a, P20). <see cref="LastSeenAtLeast"/> is the later of the first sighting and the last
+/// completion report (no column keeps the time of a digest request): a lower bound of the session's last sighting that
+/// day, not a separate column.
 /// </summary>
 public sealed record LossAuditDayRow(
     DateOnly Day,
@@ -126,6 +131,14 @@ public sealed record LossAuditDayRow(
     /// <summary>A day row counts toward exit criterion 8 only with at least one completed audit and no mismatch.</summary>
     public bool Complete => AuditsCompleted > 0 && Mismatches == 0;
 }
+
+/// <summary>A keyset position in one day's loss audit rows: the last session listed.</summary>
+public readonly record struct LossAuditPosition(Guid SessionId);
+
+/// <summary>A page of one day's loss audit rows.</summary>
+/// <param name="Rows">By session id.</param>
+/// <param name="Next">Where the next page starts; null on the last page.</param>
+public sealed record LossAuditPage(IReadOnlyList<LossAuditDayRow> Rows, LossAuditPosition? Next);
 
 /// <summary>Which audit log rows to read.</summary>
 /// <param name="ActionPrefix">Only actions starting with this (<c>message.</c>, <c>team.</c>); null = all.</param>

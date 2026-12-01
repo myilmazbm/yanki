@@ -21,13 +21,6 @@ public sealed class SqlOperationsReader(SqlConnectionSource connections) : IOper
     /// <summary>The most series names <see cref="ReadMetricNamesAsync"/> returns.</summary>
     public const int MaxNames = 512;
 
-    /// <summary>
-    /// The most rows of one loss audit day. The frozen interface has neither paging nor a truncation flag, so a day with
-    /// more rows fails the read (<see cref="InvalidOperationException"/>) instead of returning a cut list that would read
-    /// as the whole day (docs/operations.md 12.3).
-    /// </summary>
-    public const int MaxLossAuditRows = 100_000;
-
     /// <inheritdoc />
     public Task<IReadOnlyList<MetricRow>> ReadMetricsAsync(
         IReadOnlyCollection<string> names, DateTime fromUtc, DateTime toUtc, int limit, CancellationToken cancellationToken)
@@ -186,25 +179,28 @@ public sealed class SqlOperationsReader(SqlConnectionSource connections) : IOper
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<LossAuditDayRow>> ReadLossAuditDayAsync(DateOnly day, CancellationToken cancellationToken)
+    public Task<LossAuditPage> ReadLossAuditAsync(DateOnly day, LossAuditPosition? after, int limit, CancellationToken cancellationToken)
     {
-        // The day is the first column of the clustered key: one range.
+        int top = Clamp(limit);
+
+        // The clustered key is (day, session_id): one seek per page, whatever the size of the day (P20 a).
         const string Sql = """
-            SELECT TOP (@max) la.day, la.session_id, la.user_id, la.platform, la.app_version, la.first_seen_at, la.requests,
+            SELECT TOP (@limit) la.day, la.session_id, la.user_id, la.platform, la.app_version, la.first_seen_at, la.requests,
                 la.audits_completed, la.last_completed_at, la.conversations_checked, la.mismatches, la.failed_operations
             FROM loss_audits AS la
-            WHERE la.day = @day
-            ORDER BY la.user_id, la.session_id;
+            WHERE la.day = @day AND (@after IS NULL OR la.session_id > @after)
+            ORDER BY la.session_id;
             """;
-        return ChatSql.RunAsync<IReadOnlyList<LossAuditDayRow>>(
+        return ChatSql.RunAsync(
             connections,
             Sql,
             command =>
             {
-                command.Parameters.Add("@max", SqlDbType.Int).Value = MaxLossAuditRows + 1;
+                command.Parameters.Add("@limit", SqlDbType.Int).Value = top + 1;
                 command.Parameters.Add("@day", SqlDbType.Date).Value = day.ToDateTime(TimeOnly.MinValue);
+                command.Parameters.Add("@after", SqlDbType.UniqueIdentifier).Value = after is { } position ? position.SessionId : DBNull.Value;
             },
-            static async (command, ct) =>
+            async (command, ct) =>
             {
                 var rows = new List<LossAuditDayRow>();
                 await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
@@ -228,13 +224,14 @@ public sealed class SqlOperationsReader(SqlConnectionSource connections) : IOper
                         reader.GetInt32(11)));
                 }
 
-                if (rows.Count > MaxLossAuditRows)
+                LossAuditPosition? next = null;
+                if (rows.Count > top)
                 {
-                    throw new InvalidOperationException(
-                        $"The loss audit day has more than {MaxLossAuditRows} rows; a cut list would read as the whole day, so none is returned.");
+                    rows.RemoveAt(rows.Count - 1);
+                    next = new LossAuditPosition(rows[^1].SessionId);
                 }
 
-                return rows;
+                return new LossAuditPage(rows, next);
             },
             cancellationToken);
     }

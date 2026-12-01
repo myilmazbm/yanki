@@ -2544,6 +2544,7 @@ export class ReferenceServer {
       const { conversation } = this.memberConversation(userId, existing);
       return ok(200, { conversation: this.syncRow(conversation, userId) });
     }
+    if (this.keyUsedElsewhere(requestKey, this.groupByRequestId)) throw notFound();
     if (typeof title === 'string' && codePointLength(title) > MAX_GROUP_TITLE_LENGTH)
       throw limitExceeded('title is too long.');
     this.takeCreateToken(userId);
@@ -2604,15 +2605,18 @@ export class ReferenceServer {
 
   /**
    * Remove one member (no-op when not a member): ownership passes to the oldest member when the
-   * last owner leaves ("Sahiplik devri"), membersRev rises, MembershipChanged goes out.
+   * last owner leaves ("Sahiplik devri"), membersRev rises, MembershipChanged goes out. In a
+   * channel (`hintHeir`) the heir alone also gets ConversationUpdated (P20 as); a group's heir is
+   * not told yet (the M2 flow `group_lifecycle` pins the frames; the lead's decision).
    */
-  private dropMember(conversation: RefConversation, target: string): void {
+  private dropMember(conversation: RefConversation, target: string, hintHeir = false): void {
     const removed = conversation.members.get(target);
     if (removed === undefined) return;
     conversation.members.delete(target);
     const remaining = [...conversation.members.values()];
+    let heir: RefMember | undefined;
     if (removed.role === 'owner' && !remaining.some((m) => m.role === 'owner')) {
-      const heir = remaining.sort(
+      heir = remaining.sort(
         (a, b) => a.joinOrder - b.joinOrder || canonicalCompare(a.userId, b.userId),
       )[0];
       if (heir !== undefined) heir.role = 'owner';
@@ -2620,6 +2624,18 @@ export class ReferenceServer {
     conversation.membersRev += 1;
     for (const connection of this.connectionsOf(target)) connection.focus.delete(conversation.id);
     this.publishMembership(conversation, [], [target]);
+    if (hintHeir && heir !== undefined)
+      this.publishHint({ conversationUpdated: { conversationId: conversation.id } }, [heir.userId]);
+  }
+
+  /**
+   * P20 (au): a creator's request ids form one key space across groups, teams and channels (the
+   * server keeps every key on a conversation row); a key already used for another kind is 404.
+   */
+  private keyUsedElsewhere(requestKey: string, own: Map<string, string>): boolean {
+    return [this.groupByRequestId, this.teamByRequestId, this.channelByRequestId].some(
+      (map) => map !== own && map.has(requestKey),
+    );
   }
 
   /** Add channel members with full history (K7); returns the ones that were added. */
@@ -2743,6 +2759,7 @@ export class ReferenceServer {
       if (general !== undefined) json.general = this.syncRow(general, userId);
       return ok(200, json);
     }
+    if (this.keyUsedElsewhere(requestKey, this.teamByRequestId)) throw notFound();
     if (
       codePointLength(name) > MAX_TEAM_NAME_LENGTH ||
       (description !== undefined && codePointLength(description) > MAX_TEXT_LENGTH)
@@ -2840,7 +2857,7 @@ export class ReferenceServer {
     const channels = this.teamChannels(team)
       .filter((c) => c.members.has(target))
       .sort((a, b) => canonicalCompare(a.id, b.id));
-    for (const channel of channels) this.dropMember(channel, target);
+    for (const channel of channels) this.dropMember(channel, target, true);
     const hinted = [target];
     const remaining = [...team.members.entries()];
     if (removed.role === 'owner' && !remaining.some(([, m]) => m.role === 'owner')) {
@@ -2932,9 +2949,12 @@ export class ReferenceServer {
     const requestKey = `${userId}|${requestId}`;
     const existing = this.channelByRequestId.get(requestKey);
     if (existing !== undefined) {
+      // A channel of another team made with this key is "not yours here".
+      if (this.conversations.get(existing)?.teamId !== team.id) throw notFound();
       const { conversation } = this.memberConversation(userId, existing);
       return ok(200, { conversation: this.syncRow(conversation, userId) });
     }
+    if (this.keyUsedElsewhere(requestKey, this.channelByRequestId)) throw notFound();
     if (
       codePointLength(title) > MAX_GROUP_TITLE_LENGTH ||
       (topic !== undefined && codePointLength(topic) > MAX_TEXT_LENGTH)
@@ -3044,7 +3064,7 @@ export class ReferenceServer {
     if (found?.channel.members.has(userId) !== true) throw notFound();
     if (found.channel.general) throw forbidden('The General channel cannot be left.');
     this.takeManageToken(userId);
-    this.dropMember(found.channel, userId);
+    this.dropMember(found.channel, userId, true);
     return {};
   }
 
@@ -3081,7 +3101,7 @@ export class ReferenceServer {
     if (channel.members.get(target)?.role === 'owner')
       throw forbidden("The channel's owner cannot be removed.");
     this.takeManageToken(userId);
-    this.dropMember(channel, target);
+    this.dropMember(channel, target, true);
     return { membersRev: channel.membersRev.toString() };
   }
 

@@ -59,7 +59,7 @@ public sealed record MinuteSeries(
 /// never once per member of a large channel. Each is one row per node and minute, so the table
 /// grows by at most <see cref="All"/>.Count rows per node per minute and the names form a closed set. No series
 /// carries a user, a session, a conversation or any other id: every filter reads a tag whose values are a closed set
-/// (<see cref="YankiInstruments.Tags"/>, the HTTP status code, the GC generation).
+/// (<see cref="YankiInstruments.Tags"/>, the HTTP status code, the route template, the GC generation).
 /// </summary>
 public static class MinuteSeriesCatalog
 {
@@ -121,6 +121,12 @@ public static class MinuteSeriesCatalog
         new("http.request_ms{route=/api}", AspNetCoreHostingMeter, "http.server.request.duration", MinuteSeriesKind.Distribution,
             "Every HTTP API request (sync, history, search, admin), the host's view.", "http.route",
             static v => v is string route && route.StartsWith("/api/", StringComparison.Ordinal), Scale: 1000d),
+        // The hot HTTP routes, one series each (P20, the m3-ops entry): the same measurement the host records per request,
+        // told apart by its route template (a closed set: the mapped routes), so nothing new is measured on a request.
+        HttpRoute("/api/v1/sync", "GET /sync: a cold start, a reconnect or a periodic reconcile reads every conversation."),
+        HttpRoute("/api/v1/conversations/{id}/messages", "The history page (scrolling back, gap fill, a jump to a seq)."),
+        HttpRoute("/api/v1/conversations/{id}/changes", "The change page (rev catch-up after a reconnect)."),
+        HttpRoute("/api/v1/search", "The search endpoint, the host's view (search.request_ms is the api node's own)."),
         new("http.5xx", AspNetCoreHostingMeter, "http.server.request.duration", MinuteSeriesKind.Occurrences,
             "HTTP answers 500-599 (unavailable SQL, bugs).", "http.response.status_code", static v => v is int code && code >= 500),
 
@@ -156,6 +162,10 @@ public static class MinuteSeriesCatalog
     private static MinuteSeries Request(string type, string reason) =>
         new($"ws.request_ms{{type={type}}}", YankiInstruments.Meters.Realtime, YankiInstruments.Inbound.RequestDuration,
             MinuteSeriesKind.Distribution, reason, YankiInstruments.Tags.Type, v => Is(v, type));
+
+    private static MinuteSeries HttpRoute(string route, string reason) =>
+        new($"http.request_ms{{route={route}}}", AspNetCoreHostingMeter, "http.server.request.duration",
+            MinuteSeriesKind.Distribution, reason, "http.route", v => Is(v, route), Scale: 1000d);
 
     private static MinuteSeries FanOut(string kind, string reason) =>
         new($"delivery.fanout_ms{{kind={kind}}}", YankiInstruments.Meters.Realtime, YankiInstruments.Delivery.FanOutDuration,

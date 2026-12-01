@@ -220,15 +220,22 @@ public enum DeleteStatus
 /// <param name="ByOrgAdmin">
 /// K10: the org admin's removal from the admin panel (docs/protocol.md "Silme (M3)": "telde aynı sonucu üretir"):
 /// membership and role checks are skipped (the admin need not be a member and never reads the content), the result
-/// is a moderator delete with its audit row. Set only by the admin endpoint after <c>AuthzAction.TeamsModerate</c>.
+/// is a moderator delete with its audit row; the archive refuses nobody's removal then (P20 l). Set only by the admin
+/// endpoint after <c>AuthzAction.TeamsModerate</c>.
 /// </param>
+/// <param name="ActorAddress">The client address for the audit row (P20 d; at most 45 characters are stored, never logged); null when unknown.</param>
 public sealed record MessageDeleteRequest(
     Guid ConversationId,
     Guid MessageId,
     Guid ActorId,
     bool AllowOwn,
     ConversationRoleRequirement Moderator,
-    bool ByOrgAdmin = false);
+    bool ByOrgAdmin = false,
+    string? ActorAddress = null)
+{
+    /// <summary>Never the address.</summary>
+    public override string ToString() => $"MessageDeleteRequest {{ ConversationId = {ConversationId}, MessageId = {MessageId}, ByOrgAdmin = {ByOrgAdmin} }}";
+}
 
 /// <summary>M3 (T2): what <see cref="IChatMessageWriter.EditAsync"/> writes.</summary>
 /// <param name="ConversationId">The conversation.</param>

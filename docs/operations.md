@@ -1143,7 +1143,11 @@ Satırın alanları serinin türüne göre okunur:
 Dağılım, toplam ve olay serileri o dakikada ölçüm yoksa satır yazmaz (satır yok = sıfır); düzey, anlık değer ve artış her dakika
 yazılır (artış süreç başladıktan sonraki ikinci dakikadan itibaren). Seri adı süzdüğü etiketi de taşır (`{tür=değer}`); adlar
 64 karakteri geçmez ve kapalı bir kümedir: kullanıcı, oturum, konuşma ya da başka bir kimlik hiçbir seride yoktur. Bir düğüm
-dakikada en çok 34 satır yazar; üç düğümde 30 günlük saklama yaklaşık 4,4M satırdır.
+dakikada en çok 38 satır yazar; üç düğümde 30 günlük saklama yaklaşık 4,9M satırdır. Sıcak HTTP yollarının her biri kendi
+serisini taşır (`docs/m3-plan.md` P20, `m3-ops` girdisi): değer web host'unun her istek için zaten kaydettiği süredir
+(`http.server.request.duration`), seriyi yol şablonu ayırır (kapalı küme: eşlenen yollar); istek başına yeni bir ölçüm yapılmaz.
+Çekirdekte adı geçen `yanki.chat.command_duration` ve `yanki.data.call_duration` ölçü aletleri üretilmez: seriler sıcak yolların
+zaten kaydettiği aletleri okur.
 
 | Seri | Tür | Ne için bakılır |
 |---|---|---|
@@ -1168,6 +1172,10 @@ dakikada en çok 34 satır yazar; üç düğümde 30 günlük saklama yaklaşık
 | `mesh.round_trip_ms` | dağılım | Düğümler arası nabız gidiş-dönüşü (ağ sağlığı) |
 | `mesh.clock_skew_ms` | dağılım | Eşlerle saat farkı (saat hizmetinin sağlığı) |
 | `http.request_ms{route=/api}` | dağılım | HTTP API istekleri (`/sync`, geçmiş, arama, admin), host'un ölçtüğü; WebSocket'in bağlantı boyu süren yükseltme isteği dışarıda |
+| `http.request_ms{route=/api/v1/sync}` | dağılım | `GET /sync`: soğuk açılış, yeniden bağlanma ve dönemsel uzlaşma bütün konuşmaları okur |
+| `http.request_ms{route=/api/v1/conversations/{id}/messages}` | dağılım | Geçmiş sayfası (geriye kaydırma, boşluk doldurma, bir `seq`'e atlama) |
+| `http.request_ms{route=/api/v1/conversations/{id}/changes}` | dağılım | Değişiklik sayfası (yeniden bağlanmadan sonra `rev` yakalaması) |
+| `http.request_ms{route=/api/v1/search}` | dağılım | Arama ucu, host'un ölçtüğü (`search.request_ms` `api` düğümünün kendi ölçümüdür) |
 | `http.5xx` | olay | 500–599 yanıtları (SQL'e ulaşılamaması, hatalar) |
 | `search.request_ms` | dağılım | `api` düğümünde bir arama, yetki okuması ve yedeğe geçiş dahil (p99 bütçesi 100 ms) |
 | `search.failovers` | toplam | Başka bir arama düğümüne gönderilen aramalar (bir arama düğümü sorunlu) |
@@ -1185,7 +1193,9 @@ Dinleyici yalnız bu listedeki ölçü aletlerini açar; her ölçüm bir etiket
 araması, bellek ayırma, saat okuması yok). Alıcı başına ya da yazılan çerçeve başına kaydedilen hiçbir ölçü aletini (`yanki.realtime.frames`) okumaz: bir gönderim dinleyiciye birkaç kez gelir, büyük bir kanalın üye sayısı kadar değil. Gönderim ve fan-out üzerindeki bedel için `m3-ops`'un elinde bir
 mikro ölçüm (ölçüm başına ~52 ns) ve yük üretecinin kendi gecikme sınırını aştığı için geçersiz sayılan bir önce/sonra çifti
 vardır; geçerli bir çift ve `/sync` ile geçmiş üzerindeki host süre ölçüsünün (`http.server.request.duration`) bedeli henüz
-ölçülmedi (açık nokta). Liste koddadır (`MinuteSeriesCatalog`); bir seri eklemek ya da çıkarmak bir kod değişikliğidir. Ayrıntılı, etiket
+ölçülmedi (açık nokta). Sıcak HTTP yollarının dört serisi aynı ölçüme her istekte dört etiket denetimi ve eşleşen serinin
+toplamasını ekler: bir mikro ölçümde (paylaşılan geliştirme makinesi, Release, ölçüm başına 5M kayıt, beşer koşu) ölçüm başına
+24–30 ns'den 62–78 ns'ye (istek başına yaklaşık 40 ns; tanı amaçlı). Liste koddadır (`MinuteSeriesCatalog`); bir seri eklemek ya da çıkarmak bir kod değişikliğidir. Ayrıntılı, etiket
 başına döküm (`Yanki:Realtime:InstrumentDumpPath`) yük ve tanı koşuları içindir ve ayrıca açılır.
 
 ### 12.2 İstemci hata raporları (`POST /api/v1/client-errors`)
@@ -1233,15 +1243,15 @@ biter). Açıkken:
 - Özet isteği (`requests`) ve bitirme bildirimi (`audits_completed`, `last_completed_at`, `conversations_checked` ve
   `mismatches` toplanır; `failed_operations` son bildirilen değerdir; platform ve sürüm) aynı satırı günceller. Satır henüz yoksa
   (ör. gece yarısını WebSocket'te geçiren bir oturum o gün `/sync` yapmadan denetim bildirdiyse) bu güncellemeler de satırı
-  doğurur; hiç denetim yapmayan oturumun satırı raporda **tamamlanmamış** görünür. Bu ek kaynaklar `docs/data-model.md`'nin
-  "yalnız ilk `/sync`" tanımından geniştir ve henüz onaylanmamıştır (açık nokta); gece yarısını WebSocket'te geçirip o gün ne
-  `/sync` ne denetim yapan oturumun o gün için satırı yoktur.
+  doğurur (karar, `docs/m3-plan.md` P20; `docs/data-model.md` "loss_audits"); hiç denetim yapmayan oturumun satırı raporda
+  **tamamlanmamış** görünür. Gece yarısını WebSocket'te geçirip o gün ne `/sync` ne denetim yapan oturumun o gün için satırı
+  yoktur.
 - Rapor satırın ilk görülme anını ve son görülmenin alt sınırı olarak ilk görülme ile son bitirme bildiriminden geç olanını
-  gösterir. Özet istekleri bu alt sınırı ilerletmez: tabloda özet isteğinin zamanı için sütun yoktur. Bu, P18 (a)'nın "son yazım
-  (özet isteği ya da bitirme bildirimi)" tanımından dardır (açık nokta): gün boyu özet isteyip denetimi bitirmeyen bir oturum,
-  ilk görülmesiyle aynı son görülmeyi gösterir.
-- Bir günün raporu en çok 100.000 satır okur. Arayüzde sayfalama ve kesilme işareti olmadığından daha çok satırı olan gün kesik
-  bir liste olarak dönmez, okuma hata verir (pilot ölçeğinde ulaşılmaz; tam ölçekte sayfalama gerekir).
+  gösterir (karar, P20). Özet istekleri bu alt sınırı ilerletmez: tabloda özet isteğinin zamanı için sütun yoktur; gün boyu özet
+  isteyip denetimi bitirmeyen bir oturum, ilk görülmesiyle aynı son görülmeyi gösterir.
+- Rapor sayfalıdır (P20 (a)): admin ucu bir günü oturum kimliği sırasıyla `limit` (1–500, varsayılan 100) satırlık sayfalarla ve
+  `nextCursor` ile verir; okuyucu kümelenmiş anahtar `(day, session_id)` boyunca anahtar kümesiyle okur. Günün satır sayısı ne
+  olursa olsun her okuma sınırlıdır ve hata vermez.
 - SQL geçici olarak yazılamazsa katlanmış değişiklikler bir sonraki tura kalır (en çok 100.000 oturum-gün); düğüm dururken kalan
   kuyruk beş saniye içinde bir kez daha yazılır. Bırakılan değişikliklerin oturum-günleri unutulur: oturumun o düğümdeki bir
   sonraki `/sync`'i satırı yeniden kuyruğa koyar. Kuyruk doluysa (65.536 olay) olay bırakılır ve sayılır
@@ -1257,14 +1267,16 @@ biter). Açıkken:
 | `metrics_1m` | `bucket` (kümelenmiş anahtarın başı) | `MetricsRetentionDays` = 30 gün |
 | `client_errors` | `received_at` | `ClientErrorRetentionDays` = 30 gün |
 | `loss_audits` | `day` (kümelenmiş anahtarın başı) | `LossAuditRetentionDays` = 30 gün |
-| `jobs` | yalnız başarıyla tamamlananlar (`state` = Succeeded), `completed_at` | `CompletedJobRetentionDays` = 7 gün |
+| `jobs` | başarıyla tamamlananlar (`state` = Succeeded), `completed_at` | `CompletedJobRetentionDays` = 7 gün |
+| `jobs` | ölü kuyruğa düşenler ve iptal edilenler (`state` = Dead, Cancelled), `completed_at` | `FailedJobRetentionDays` = 30 gün |
 
 Her silme kendi kısa ifadesidir, en çok 1.000 satır (SQL Server'ın kilit yükseltme eşiğinin altında), iki silme arasında 50 ms
 beklenir; tablo başına bir süpürme en çok 500.000 satır siler, kalanı sonraki süpürmeye kalır. Birden çok `worker` düğümü aynı
 anda süpürebilir. **Denetim kaydı (`audit_logs`) hiçbir zaman silinmez** (K11 (c)); arama değişiklik tablosunu
-(`message_changes`) arama düğümü kendisi süpürür. Deneme hakkını tüketip ölü kuyruğa düşen (`Dead`) ve iptal edilen (`Cancelled`) işler de `completed_at` taşır
-ama silinmez; operatörün incelemesi için kalırlar (ayrı bir saklama süresi açık noktadır). Silinen satırlar `yanki.ops.retention_deleted{table}` ile sayılır ve silme
-olan her tablo için Information düzeyinde bir log satırı yazılır.
+(`message_changes`) arama düğümü kendisi süpürür. Deneme hakkını tüketip ölü kuyruğa düşen (`Dead`) ve iptal edilen
+(`Cancelled`) işler operatörün incelemesi için daha uzun kalır, sonra silinir (P20). Silinen satırlar
+`yanki.ops.retention_deleted{table}` ile sayılır (iki `jobs` süpürmesi aynı `table=jobs` etiketini taşır) ve silme olan her tablo
+için Information düzeyinde bir log satırı yazılır.
 
 ### 12.5 Çıkış kodu
 
@@ -1272,6 +1284,7 @@ olan her tablo için Information düzeyinde bir log satırı yazılır.
 anda görevi başarısız biten bir hizmet varsa (hata ya da durma istenmeden gelen iptal) süreç **4** (`ServiceFailed`) koduyla çıkar; servis olarak çalışırken aynı kod Hizmet Denetim
 Yöneticisi'ne son `SERVICE_STOPPED` durumunda bildirilir (SCM sürecin dönüş değerini değil bu durumu okur). Operatörün ya da
 SCM'nin istediği durdurma 0 ile biter. Kurtarma eylemlerinin bu durumda da çalışması için servisin "hata dışı durmalarda da
-kurtarma" bayrağı açık olmalıdır (`sc.exe failureflag Yanki 1`; kurulum betiği ve MSI ayarı `m3-pilot`'tadır). Bilinen sınır:
-mesh döngüsünün kendi korumasındaki bir çöküş (Critical log, host durur) bir arka plan hizmetinin görevi olmadığı için bugün 0 ile
-biter. Diğer kodlar: 1 genel hata (başlatma dahil), 3 geçersiz yapılandırma.
+kurtarma" bayrağı açık olmalıdır (`sc.exe failureflag Yanki 1`; kurulum betiği ve MSI ayarı `m3-pilot`'tadır). Mesh döngüsünün
+kendi korumasındaki bir çöküş (Critical log, host durur) bir arka plan hizmetinin görevi değildir; koruma durdurmadan önce
+süreç içi bir arıza işaretini (`HostFault`) kaldırır ve çıkış kodunu belirleyen gözlemci onu da okur: süreç yine **4** ile biter
+(T11). Diğer kodlar: 1 genel hata (başlatma dahil), 3 geçersiz yapılandırma.

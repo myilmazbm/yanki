@@ -6,15 +6,12 @@ namespace Yanki.Core.Teams;
 /// <summary>
 /// The organisation administrator's moderation of teams and channels (<see cref="ITeamModeration"/>; K10, K11 (a), P20):
 /// what the admin endpoints call (m3-admin-api authorizes <c>AuthzAction.TeamsModerate</c> first). The SQL
-/// (<see cref="ITeamModerationStore"/>) takes the locks in the order of <see cref="ITeamStore"/> and writes the audit row
-/// in the write's transaction; this class publishes the same hints the member-facing writes publish. The administrator
-/// sees names, owners, member counts and archive states, never content: no message, no member list and no topic of a
-/// private channel (P20 b, e). Singleton, thread-safe.
+/// (<see cref="ITeamModerationStore"/>) takes the locks in the order of <see cref="ITeamStore"/> and writes the audit row,
+/// with the actor's id and client address (P20 d), in the write's transaction; this class publishes the same hints the
+/// member-facing writes publish, the heir's included (P20 as). The administrator sees names, owners, member counts and
+/// archive states, never content: no message, no member list of a private channel and no topic of a private channel
+/// (P20 b, e). Singleton, thread-safe.
 /// </summary>
-/// <remarks>
-/// The audit rows carry the actor's id; the client address enters when the moderation seams receive the addressed actor
-/// record (P20 d, <c>m3-admin-followups</c>): the store's audit insert has the column ready and writes NULL today.
-/// </remarks>
 public sealed class TeamModeration(ITeamModerationStore store, IConversationMembership memberships, IChatEventSink events) : ITeamModeration
 {
     /// <inheritdoc />
@@ -26,9 +23,14 @@ public sealed class TeamModeration(ITeamModerationStore store, IConversationMemb
         store.ListChannelsAsync(teamId, after, limit, cancellationToken);
 
     /// <inheritdoc />
-    public async Task<ModerationResult> SetChannelArchivedAsync(Guid actorId, Guid channelId, bool archived, CancellationToken cancellationToken)
+    public Task<AdminMemberPage> ListMembersAsync(Guid teamId, Guid? channelId, Guid? afterUserId, int limit, CancellationToken cancellationToken) =>
+        store.ListMembersAsync(teamId, channelId, afterUserId, limit, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<ModerationResult> SetChannelArchivedAsync(ModerationActor actor, Guid channelId, bool archived, CancellationToken cancellationToken)
     {
-        ModerationChange change = await store.SetChannelArchivedAsync(actorId, channelId, archived, cancellationToken);
+        ArgumentNullException.ThrowIfNull(actor);
+        ModerationChange change = await store.SetChannelArchivedAsync(actor, channelId, archived, cancellationToken);
         if (change.Status == TeamOutcomeStatus.Changed)
         {
             await events.PublishAsync(new ConversationUpdatedEvent(channelId, ConversationUpdateScope.Members, change.ConversationMembersRev, null), CancellationToken.None);
@@ -38,16 +40,25 @@ public sealed class TeamModeration(ITeamModerationStore store, IConversationMemb
     }
 
     /// <inheritdoc />
-    public async Task<ModerationResult> RemoveChannelMemberAsync(Guid actorId, Guid channelId, Guid userId, CancellationToken cancellationToken) =>
-        await AnnounceAsync(await store.RemoveChannelMemberAsync(actorId, channelId, userId, cancellationToken));
+    public async Task<ModerationResult> RemoveChannelMemberAsync(ModerationActor actor, Guid channelId, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        return await AnnounceAsync(await store.RemoveChannelMemberAsync(actor, channelId, userId, cancellationToken));
+    }
 
     /// <inheritdoc />
-    public async Task<ModerationResult> RemoveTeamMemberAsync(Guid actorId, Guid teamId, Guid userId, CancellationToken cancellationToken) =>
-        await AnnounceAsync(await store.RemoveTeamMemberAsync(actorId, teamId, userId, cancellationToken));
+    public async Task<ModerationResult> RemoveTeamMemberAsync(ModerationActor actor, Guid teamId, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        return await AnnounceAsync(await store.RemoveTeamMemberAsync(actor, teamId, userId, cancellationToken));
+    }
 
     /// <inheritdoc />
-    public async Task<ModerationResult> AssignTeamOwnerAsync(Guid actorId, Guid teamId, Guid userId, CancellationToken cancellationToken) =>
-        await AnnounceAsync(await store.AssignTeamOwnerAsync(actorId, teamId, userId, cancellationToken));
+    public async Task<ModerationResult> AssignTeamOwnerAsync(ModerationActor actor, Guid teamId, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        return await AnnounceAsync(await store.AssignTeamOwnerAsync(actor, teamId, userId, cancellationToken));
+    }
 
     private async Task<ModerationResult> AnnounceAsync(ModerationChange change)
     {
@@ -55,8 +66,7 @@ public sealed class TeamModeration(ITeamModerationStore store, IConversationMemb
         {
             foreach (ChannelMembershipChange channel in change.ChannelChanges)
             {
-                memberships.Invalidate(channel.ConversationId, channel.MembersRev);
-                await events.PublishAsync(new MembershipChangedEvent(channel.ConversationId, channel.MembersRev, channel.AddedUserIds, channel.RemovedUserIds), CancellationToken.None);
+                await TeamCommands.AnnounceMembershipAsync(memberships, events, channel);
             }
 
             if (change.TeamHintUserIds.Count > 0)
