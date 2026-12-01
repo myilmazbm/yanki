@@ -195,6 +195,7 @@ internal static class TurkishRoots
         tereyağı termos testere teyze tilki timsah tırnak toka tokmak topaç torba torpil tulum turna turp tutkal
         tünel tüp tüy uçurtma vantilatör vida vişne yağmurluk yayla yazıhane yelken yelpaze yengeç yosun yumak yumruk
         yün zambak zebra zeytinyağı zümrüt
+        temas kumaş telaş teras atlas sırdaş yoldaş meslektaş ananas proses stres faks tag blog tab thread
         
         """;
 

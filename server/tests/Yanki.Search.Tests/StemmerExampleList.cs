@@ -127,6 +127,16 @@ internal static class StemmerExampleList
         araç: araçlar aracı araca araçta araçtan aracın aracım
         araba: arabalar arabayı arabaya arabada arabadan arabanın arabası arabam
         yol: yollar yolu yola yolda yoldan yolun
+        # Folded, "teması" (its theme) is "temasi", also "temas" (contact) + ı: left out.
+        tema: temalar temada temayı temanın
+        temas: temasa temasta temasın
+        tel: teller teli telde
+        telaş: telaşı telaşa
+        kumaş: kumaşı kumaşlar
+        meslek: mesleği meslekte
+        meslektaş: meslektaşım meslektaşlar meslektaşımız
+        tag: tagler tagi
+        blog: bloga blogda blogu
         # The verb "spread" ("yay" is also a spring, the noun); its past must not fall to "ya".
         yay: yaydı yaydım yaydık yaymak
         bina: binalar binayı binaya binada binadan binanın binası
