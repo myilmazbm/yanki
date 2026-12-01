@@ -136,10 +136,17 @@ export class FakeDatabases {
   blockDelete: string | null = null;
   private readonly waiting = new Map<string, () => void>();
   maxOpen = 0;
+  /** The open connections' `onVersionChange`, by database. */
+  private readonly upgradeListeners = new Map<string, Set<() => void>>();
 
-  storage(name: string, tab: string): Storage {
+  storage(name: string, tab: string, onVersionChange?: () => void): Storage {
     const memory = new MemoryStorage();
     const opened = { value: false };
+    if (onVersionChange !== undefined) {
+      const listeners = this.upgradeListeners.get(name) ?? new Set();
+      listeners.add(onVersionChange);
+      this.upgradeListeners.set(name, listeners);
+    }
     // Only what the data layer and the fake client call: open, close and the key/value area.
     return {
       kv: memory.kv,
@@ -174,6 +181,11 @@ export class FakeDatabases {
     }
     this.existing.delete(name);
     return Promise.resolve();
+  }
+
+  /** A newer version's upgrade: every open connection closes itself and is told so. */
+  upgradeElsewhere(name: string): void {
+    for (const listener of this.upgradeListeners.get(name) ?? []) listener();
   }
 
   unblock(): void {
@@ -267,6 +279,10 @@ export function fakeClient(storage: Storage, startFails = false): FakeClient {
 
 export interface Tab {
   readonly layer: DataLayer;
+  /** The stores this tab created, in order. */
+  readonly storages: Storage[];
+  /** The page is hidden or left (`visibilitychange` to hidden, `pagehide`). */
+  hidePage(): void;
   /** The tab stops running code (frozen): it hears nothing on the channel any more. */
   freeze(): void;
   readonly clients: FakeClient[];
@@ -312,8 +328,14 @@ export function tab(w: World, name: string, options: { startFails?: boolean } = 
   const ended: SessionEndReason[] = [];
   const endOptions: EndSessionOptions[] = [];
   const sent: unknown[] = [];
+  const storages: Storage[] = [];
+  const pageHide = new Set<() => void>();
   const channel = w.bus.channel();
   const result: Tab = {
+    storages,
+    hidePage: () => {
+      for (const listener of pageHide) listener();
+    },
     freeze: () => {
       channel.close();
     },
@@ -335,7 +357,11 @@ export function tab(w: World, name: string, options: { startFails?: boolean } = 
         },
         blockedGraceMs: 20,
       }),
-      createStorage: (db) => w.dbs.storage(db, name),
+      createStorage: (db, _onBlocked, onVersionChange) => {
+        const storage = w.dbs.storage(db, name, onVersionChange);
+        storages.push(storage);
+        return storage;
+      },
       createClient: ({ storage }) => {
         const fake = fakeClient(storage, options.startFails);
         clients.push(fake);
@@ -369,6 +395,12 @@ export function tab(w: World, name: string, options: { startFails?: boolean } = 
       },
       blockedGraceMs: 20,
       takeoverWaitMs: 50,
+      onPageHide: (listener) => {
+        pageHide.add(listener);
+        return () => {
+          pageHide.delete(listener);
+        };
+      },
     }),
   };
   return result;

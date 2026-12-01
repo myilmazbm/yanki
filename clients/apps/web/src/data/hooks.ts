@@ -22,7 +22,7 @@ export function useUserName(userId: string | undefined): string {
  * A conversation's name, by one rule wherever it is shown (the list, the conversation's header):
  * the other person's name for a direct conversation (`peerName`), the title of a group or
  * channel, "General" for a team's General channel (it has no title on the wire), a fallback for a
- * group without one.
+ * group without one, and "Loading name" while the kind is not known yet (no `/sync` row).
  */
 export function useConversationNamer(): (
   view: ConversationView | undefined,
@@ -32,6 +32,8 @@ export function useConversationNamer(): (
   return useCallback(
     (view, peerName) => {
       if (view?.type === 'dm') return peerName;
+      // Known only from a live message so far (no `/sync` row): neither kind is guessed.
+      if (view !== undefined && view.type === undefined) return t('userPending');
       if (view?.title !== undefined && view.title !== '') return view.title;
       if (view?.general === true) return t('generalChannel');
       return t('untitledGroup');
