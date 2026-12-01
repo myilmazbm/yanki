@@ -7,8 +7,9 @@
     STATUS: executed on 2026-11-25 on a lab VM (Windows Server 2025 Datacenter,
     domain member, service as LocalSystem, SQL Server 2022 on another VM), driven over
     PowerShell Direct, with the upgrade sub-leg; all checks passed (docs/plan-v1.md,
-    "M0 durumu"). The checks added in M3 (failure flag, clean stop without restart, index
-    directory ACL, msalruntime.dll, licence and notices) have not run on a VM yet. It
+    "M0 durumu"). The checks added in M3 (failure flag, clean stop without restart, the fault
+    drill's restart, index directory ACL, msalruntime.dll, licence and notices) have not run
+    on a VM yet. It
     installs and removes a Windows service, firewall rules and an event
     log source, so run it only on a throw-away VM, elevated, with -AcknowledgeServiceInstall.
     The machine must not already have a "Yanki" service or an HKLM\SOFTWARE\Yanki key.
@@ -19,7 +20,11 @@
     directory has a protected ACL without BUILTIN\Users, msalruntime.dll is not installed,
     LICENSE.txt and THIRD-PARTY-NOTICES.md are -> a second install run leaves
     appsettings.json byte-identical and the service running -> Stop-Service ends with exit
-    code 0 and the service is still stopped 15 s later -> Uninstall-Yanki.ps1 -RemoveData.
+    code 0 and the service is still stopped 15 s later -> the fault drill
+    (Invoke-YankiFaultDrill.ps1): the node fails on purpose, the service manager records exit
+    code 4 and starts the service again in a new process, the node log names the drill, and
+    the requested stop of the restarted node ends with 0 and is not restarted ->
+    Uninstall-Yanki.ps1 -RemoveData.
 
     MSI leg: msiexec /i /qn exits 0 with the service stopped -> sc.exe qc / qfailure /
     qfailureflag show delayed auto start, restart after 5 s / 10 s / 30 s and the failure
@@ -28,9 +33,8 @@
     yanki migrate -> Start-Service -> ping -> Stop-Service (exit code 0, no restart) ->
     msiexec /x (the remembered values stay).
 
-    Not covered here: that a node ending with exit code 4 is restarted. That needs a way to
-    make a running node fail on purpose, which yanki.exe does not have yet; the MSI
-    rehearsal (msi\Test-Msi.ps1 -RehearseService) carries the check.
+    The restart after exit code 4 is checked on the script path above and, for the MSI, by
+    msi\Test-Msi.ps1 -RehearseService; both use the same drill.
 
     MSI upgrade sub-leg (only with -UpgradeMsiPath): msiexec /i of -MsiPath with
     SERVICE_ACCOUNT=NT AUTHORITY\NetworkService and DATADIR=C:\YankiSmokeData -> msiexec /i
@@ -90,6 +94,7 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Install = Join-Path $PSScriptRoot 'Install-Yanki.ps1'
 $Uninstall = Join-Path $PSScriptRoot 'Uninstall-Yanki.ps1'
+$FaultDrill = Join-Path $PSScriptRoot 'Invoke-YankiFaultDrill.ps1'
 $Url = "http://+:$Port"
 $PingUrl = "http://127.0.0.1:$Port/api/v1/ping"
 $ScriptDataDir = Join-Path $env:ProgramData 'YankiSmoke'
@@ -265,6 +270,16 @@ try {
     Test-Running 'after the second install'
     Test-Ping -NodeId 'smoke-script'
     Test-CleanStopNotRestarted -When '(script install)'
+    Assert-Step 'script'
+
+    # The node fails on purpose (the fault drill, in the service's environment for this step only).
+    $drill = & $FaultDrill -DataDir $ScriptDataDir -Confirm:$false
+    Write-Check $drill.FailedWithCode4 "fault drill: the service ended with exit code 4 (last stopped exit code seen: $($drill.ObservedExitCode))"
+    Write-Check $drill.Restarted 'fault drill: the service manager started the service again in a new process'
+    Write-Check ($drill.LogNamesDrill -eq $true) 'fault drill: the node log names the drill as the failed service (events 3853 and 3851)'
+    Write-Check ($drill.CleanStopExitCode -eq 0 -and $drill.CleanStopStayed) `
+        "fault drill: Stop-Service of the restarted node ends with 0 and is not restarted (exit code $($drill.CleanStopExitCode))"
+    foreach ($line in $drill.ScmEvents) { Write-Host "      System log: $line" }
     Assert-Step 'script'
 
     & $Uninstall -DataDir $ScriptDataDir -RemoveData -Confirm:$false

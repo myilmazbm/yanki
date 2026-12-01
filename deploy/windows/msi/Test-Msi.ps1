@@ -40,11 +40,13 @@
       * the node starts as the service (http lab URL, no SQL Server needed: it answers
         /api/v1/ping and reports not ready) and a stop asked for with Stop-Service ends with
         exit code 0 and is not restarted;
-      * a node that fails while running (exit code 4) is restarted by the service manager:
-        the service ends with exit code 4 and is running again in a new process within the
-        first recovery delay plus margin. yanki.exe has no way yet to make a running node
-        fail on purpose; -FaultDrill names the setting that does it once one exists. Without
-        it this check fails and says so: the restart after exit code 4 is not proven.
+      * a node that fails while running (exit code 4) is restarted by the service manager
+        (..\Invoke-YankiFaultDrill.ps1, the node's fault drill set in the service's
+        environment for this step only): the service manager records the stop with exit
+        code 4, the service is running again in a new process, the node log names the drill
+        as the failed service, and the requested stop of the restarted node ends with 0 and
+        is not restarted. The System log lines Service Control Manager wrote for the failure
+        are printed, so the text an administrator sees is on record.
 
     The rehearsal removes the service and the product again (msiexec /x); the data
     directory and HKLM\SOFTWARE\Yanki stay, as after every uninstall.
@@ -70,11 +72,9 @@
 .PARAMETER AcknowledgeServiceInstall
     Confirms that this machine may get the Yanki service installed and removed.
 
-.PARAMETER FaultDrill
-    An environment variable assignment NAME=VALUE that makes a running node fail on its own a
-    few seconds after it started (a background service that throws), so that the host ends
-    with exit code 4. It is set on the service's environment for the fault step only. yanki.exe
-    has no such setting yet (docs/pilot.md); without it the fault step fails.
+.PARAMETER FaultDrillSeconds
+    Seconds after its start at which the rehearsal node fails on purpose in the fault step
+    (Yanki:Operations:FaultDrillAfterSeconds). Default 10.
 
 .PARAMETER Port
     HTTP port of the rehearsal node's lab URL. Default 18080.
@@ -90,7 +90,7 @@
     On a CI runner or a throw-away VM: the checks, then the real install and the service rehearsal.
 #>
 # Read by Invoke-ServiceRehearsal from the script scope, which PSScriptAnalyzer cannot follow.
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'FaultDrill',
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'FaultDrillSeconds',
     Justification = 'Read from the script scope by Invoke-ServiceRehearsal.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Port',
     Justification = 'Read from the script scope by Invoke-ServiceRehearsal.')]
@@ -102,7 +102,7 @@ param(
     [switch] $SkipWeb,
     [switch] $RehearseService,
     [switch] $AcknowledgeServiceInstall,
-    [ValidatePattern('^[A-Za-z_][A-Za-z0-9_]*=.+$')][string] $FaultDrill,
+    [ValidateRange(1, 300)][int] $FaultDrillSeconds = 10,
     [ValidateRange(1024, 65535)][int] $Port = 18080
 )
 
@@ -455,7 +455,8 @@ function Wait-YankiRunning {
 function Invoke-ServiceRehearsal {
     $sc = "$env:SystemRoot\System32\sc.exe"
     $install = Join-Path (Split-Path -Parent $PSScriptRoot) 'Install-Yanki.ps1'
-    $serviceKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\Yanki'
+    $faultDrill = Join-Path (Split-Path -Parent $PSScriptRoot) 'Invoke-YankiFaultDrill.ps1'
+    $dataDir = Join-Path $env:ProgramData 'Yanki'
     $pingUrl = "http://127.0.0.1:$Port/api/v1/ping"
 
     Write-Host ''
@@ -499,35 +500,15 @@ function Invoke-ServiceRehearsal {
             "Stop-Service: exit code 0 and still stopped 15 s later (state $($after.State), exit code $($after.ExitCode))"
 
         # A node that fails while running ends with exit code 4 and the service manager starts it again.
-        if (-not $FaultDrill) {
-            Assert-True $false ('exit code 4 restarts the service: NOT PROVEN. yanki.exe has no way yet to make a running node ' +
-                'fail on purpose; pass -FaultDrill NAME=VALUE once it has one (docs/pilot.md).')
-            return
-        }
-        New-ItemProperty -Path $serviceKey -Name Environment -PropertyType MultiString -Value @($FaultDrill) -Force | Out-Null
-        try {
-            Start-Service -Name Yanki
-            $started = Wait-YankiRunning
-            $firstProcess = if ($started) { $started.ProcessId } else { 0 }
-            $sawFailure = $false
-            $restarted = $null
-            $deadline = (Get-Date).AddSeconds(120)
-            while ((Get-Date) -lt $deadline -and -not $restarted) {
-                $state = Get-YankiServiceState
-                if (-not $state) { break }
-                if ($state.State -ne 'Running' -and $state.ExitCode -eq 4) { $sawFailure = $true }
-                if ($sawFailure -and $state.State -eq 'Running' -and $state.ProcessId -gt 0 -and $state.ProcessId -ne $firstProcess) {
-                    $restarted = $state
-                }
-                Start-Sleep -Milliseconds 250
-            }
-            Assert-True $sawFailure 'the failing node ended the service with exit code 4'
-            Assert-True ($null -ne $restarted) 'the service manager started the service again in a new process (failure flag and recovery action)'
-        }
-        finally {
-            Remove-ItemProperty -Path $serviceKey -Name Environment -ErrorAction SilentlyContinue
-            Stop-Service -Name Yanki -ErrorAction SilentlyContinue
-        }
+        $drill = & $faultDrill -Seconds $FaultDrillSeconds -DataDir $dataDir -Confirm:$false
+        Assert-True $drill.FailedWithCode4 "the failing node ended the service with exit code 4 (last stopped exit code seen: $($drill.ObservedExitCode))"
+        Assert-True $drill.Restarted 'the service manager started the service again in a new process (failure flag and recovery action)'
+        Assert-True ($drill.LogNamesDrill -eq $true) 'the node log names the fault drill as the failed service (events 3853 and 3851)'
+        Assert-True ($drill.CleanStopExitCode -eq 0 -and $drill.CleanStopStayed) `
+            "Stop-Service of the restarted node: exit code 0 and still stopped 15 s later (exit code $($drill.CleanStopExitCode))"
+        Write-Host '         System log, Service Control Manager, during the drill:'
+        if (@($drill.ScmEvents).Count -eq 0) { Write-Host '           (no 7023/7024/7031/7034 entry for the service)' }
+        foreach ($line in $drill.ScmEvents) { Write-Host "           $line" }
     }
     finally {
         Stop-Service -Name Yanki -ErrorAction SilentlyContinue
