@@ -658,14 +658,41 @@ açılışta (ve yeni kuşağa geçişte) besleme, kesinleşen imlecin 15 dakika
 yeniden uygular: kapanıştan hemen önce ya da kapalıyken geç commit olan mesaj da böylece bulunur. Okumaların hepsi RCSI
 altında tek ifadedir, paylaşılan kilit almaz, ifadeden sonra hiçbir şey tutmaz; parti `FeedBatchSize` satırdır.
 
-**Hazır olma.** Düğüm sorgu alır (`search_nodes.ready`, `/readyz`'deki `search` denetimi) ancak indeks açıksa, saklama
-süresinin içindeyse ve besleme son 30 sn içinde yetişmişse. SQL'e ulaşamayan düğüm silinmiş metni sunmamak için 30 sn
+Okunan her satır indekse yazılır: türü ne olursa olsun, metinsiz satır da (sözcüğü olmayan bir belge olarak) ve silinmiş
+satır da. Silinmiş mesaj bir *yer tutucu* belgedir (kimlik, konuşma, `seq`, zaman; metin, gövde, gönderen yok; hiçbir
+sorgunun sonucu olmaz; P20 (dz)): indekste her konuşmanın beslenen her `seq`'inin tam bir belgesi vardır ve sorgu bir
+konuşmada görünür mesajları buna dayanarak sayar. Bu yüzden `search status`'un ve `search_nodes`'un belge sayısı silinmiş
+mesajları da sayar.
+
+**Aranabilir olma.** Parti uygulamak indeksin okuyucusunu yeniden açmaz (P20 (ef)): okuyucu, son yenilemeden beri bir şey
+uygulandıysa `RefreshIntervalMs`'te bir (varsayılan 500 ms) ve beslemenin her commit'inde (en çok saniyede bir) yenilenir.
+Commit'ten aranabilir olmaya gecikme böylece yoklama aralığı (`FeedPollIntervalMs`, 250 ms) + okuma + yenileme aralığı +
+bir yeniden açılıştır; boşta yarım saniye civarı, en kötüsü kabaca 1 sn artı yeniden açılış (500M belgede ölçülen yeniden
+açılış p50 115–122 ms, en kötüsü 1,5–1,9 sn: `docs/m3-measurements.md` §2.8). Yeni ya da birleşmiş kesimin zaman özeti
+hiçbir sorgu onu görmeden hesaplanır. Düğüm her yenilemeyle konuşma başına "kesintisiz aranabilir son `seq`"i de yayımlar
+(`docs/protocol.md` "Arama", Yetki): o `seq`'in üstündeki mesaj o sorguda görünmez; beslemenin henüz bulamadığı bir
+`seq` (onarım boşluğu) konuşmanın daha yeni mesajlarını onarım okuması bitene kadar (en geç birkaç kez `FeedMarginMs`)
+bekletir, onarım satırı bulamasa da boşluk kapanır.
+
+**Hazır olma.** Düğüm sorgu alır (`search_nodes.ready`, `/readyz`'deki `search` denetimi) ancak indeks açık ve ısıtılmışsa,
+saklama süresinin içindeyse ve besleme son 30 sn içinde yetişmişse. *Isıtma* (P20 (ee); durum `warming_up`): açılan
+indeksin her kesiminin zaman özeti paralel hesaplanır (her zaman sonuna kadar), sonra kesimlerin doc values'ı baştan sona
+bir kez okunur ve terim sözlükleri açılır (konuşma sözlüğü sonuna kadar yürünür), en çok `WarmUpLimitSeconds` (varsayılan
+120 sn) boyunca: ilk sorgular diski ödemesin diye (`docs/m3-measurements.md` §2.8: soğuk ilk sorgu saniyeler, ılık olan
+milisaniyeler). Süre dolarsa düğüm yine hazır olur ve ne kadarını okuduğunu loglar (olay 3622; bitince 3621). Isıtma
+açılışta, düğümün kendi yeniden kurmasından sonra ve başka süreçte yeniden kurulmuş kuşağa geçmeden önce yapılır; son
+durumda eski kuşak ısıtma bitene kadar hizmet vermeyi ve beslenmeyi sürdürür. SQL'e ulaşamayan düğüm silinmiş metni sunmamak için 30 sn
 sonra sorgu almaz. Yalnız `search` rolündeki düğümde hazır olmamak `/readyz`'i 503 yapar; `api` rolünü de taşıyan düğümde
 `Degraded` (200) olur, düğüm sohbete hizmet etmeyi sürdürür. Durduran düğüm satırını `ready = false` yapar.
 
 **İlk açılış ve yeniden kurma.** Hizmet veren kuşak yoksa ya da bu sürümün okuyamadığı bir kuşaksa (başka bir indeks biçimi,
 bozuk dosyalar; olay 3616) düğüm açılışta yenisini kendisi kurar (bu sürede hazır değildir); okunamayan kuşak yer değiştirmeden
-sonra silinir.
+sonra silinir. *Biçim değişikliği:* indeks biçimi 2'dir (yer tutucular, normsuz metin alanları, yeni kök kuralı; P20 (eg)).
+Biçim 1 indeks taşıyan bir düğüm bu sürüme yükseltildiğinde ilk açılışta indeksini okuyamaz ve baştan kurar; bu süre boyunca
+hazır değildir (yaklaşık saniyede 40 bin mesaj: 500M mesajda 3–4 saat). Birden çok arama düğümü varsa onları birer birer
+yükseltin ve sonrakine öncekinin hazır olmasını bekleyerek geçin; tek arama düğümünde arama yeniden kurma bitene kadar
+`503` döner. Yeniden kurmanın SQL'e yükü `RebuildRowsPerSecond` ile sınırlanabilir (varsayılan sınırsız; sınır süreyi
+uzatır, `ChangeRetentionHours` onu yine karşılamalıdır).
 Operatörün kurdurması:
 
 ```powershell
@@ -694,8 +721,9 @@ yüzden süre, ölçülen en uzun yeniden kurma ile izin verilen kesintinin topl
 süpürülmüş olabileceği için yer değiştirmez ve başarısız olur (olay 3606; `rebuild` komutu nedenini yazar); eski indeks
 geçerli kalır, süreyi uzatın.
 
-**Silinen metin.** Silinen ya da kaldırılan mesaj, silme commit olduktan sonra beslemenin bir sonraki turunda aramadan
-düşer (boşta ölçülen: 0,2–0,3 sn). Düzenlenen mesajın eski metni de aynı turda aramadan çıkar. İkisinin de metni (saklanan
+**Silinen metin.** Silinen ya da kaldırılan mesaj, silme commit olduktan sonra beslemenin bir sonraki turundan sonraki ilk
+yenilemede aramadan düşer (yukarıda "Aranabilir olma"); indekste yerini metinsiz yer tutucusu alır. Düzenlenen mesajın eski
+metni de aynı yenilemede aramadan çıkar. İkisinin de metni (saklanan
 gövde ve terimler) indeks dosyalarında, o belgeyi taşıyan kesim (segment) yeniden yazılana kadar durur. Düğüm bunu
 `DeletedTextMaxAgeHours` (varsayılan 168 sa) ile sınırlar: indekse ulaşan ilk silmenin anı indeksin her commit'inde
 saklanır (yeniden başlatmada ve kapalı kalınca sürer); bu silme, sınırdan "son geçişin iki katı (en az 1 sa, en çok sınırın
@@ -726,6 +754,12 @@ mesajı yeniden okuyup uygular; düğüm bu sürede hazır değildir (öteki ara
 yerel LocalDB): saniyede 700 mesajlık canlı hızın 15 dakikası, 630 bin mesaj, yeniden başlatmada 48 sn; ilk açılışta aynı
 630 bin mesajın yeniden kurulması 132 sn. Süre penceredeki mesaj sayısıyla doğrusal büyür (saniyede 200 mesajda yaklaşık
 15 sn).
+
+Isıtma bu süreye eklenir (yukarıda "Hazır olma"): zaman özetleri bütün kesimler için, doc values ve terim sözlükleri en çok
+`WarmUpLimitSeconds` boyunca. Süresi indeksin doc values boyutuyla doğrusal büyür: 300 bin belgelik bir indekste 0,2 sn
+(özetler 21–23 ms, okuma 175–206 ms; tanı amaçlı, paylaşılan makine, dosyalar işletim sisteminin önbelleğinde); 500M
+belgede doc values 11,5 GB'tır ve özetler tek başına 21–27 sn sürmüştür (`docs/m3-measurements.md` §2.8), okuma diskin
+sıralı okuma hızına bağlıdır. Bu yüzden düğümün belleği doc values'ı ve terim dizinini birlikte taşıyacak kadar olmalıdır.
 
 ---
 
