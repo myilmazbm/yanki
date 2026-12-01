@@ -151,3 +151,26 @@ yüklenir. Aynı koşullar (paylaşılan makine, Edge 158, yeni headless, 1920×
 Doğal hızda kare bütçesi tutar (zıplama 0, kareler tam). 4×'te satırlar ağırlaştıkça kaydırma kötüleşir (teslim edilen kare
 %84'ten %68'e, en büyük zıplama 460'tan 584 px'e); bu Spike C'nin açık "zayıf makine" noktasının üstüne gelir ve kayda geçer.
 Satırlar uzadığı için 6 saniyede eklenen satır 544'ten 384'e düşer (aynı kaydırma hızında daha az satır geçer).
+
+**Düzey 3'te, düzeltmeden sonra** (`m3-web-join` okudu). İnceleme satır başına iki depo aboneliği buldu; düzeltme onları
+listeye taşıdı. Aynı tohum ve aynı koşullar, düğümsüz ölçümde etkin düzey 3'e zorlanmış (`--feature-level 3`: işlem
+düğmeleri ve basılabilir çipler çizilir); beşer koşunun ortancası, paylaşılan makine (tanıdır). "Önce" birleşmeden önceki
+`main`, "düzeltmeden önce" paketin ilk hâli, "sonra" düzeltilmiş hâlidir.
+
+|                                           | önce, doğal | düzeltmeden önce, doğal | sonra, doğal | önce, 4× | sonra, 4× |
+| ----------------------------------------- | ----------- | ----------------------- | ------------ | -------- | --------- |
+| belge → liste ilk satır, ms               | 350         | 338                     | 306          | 1182     | 1094      |
+| belge → zaman çizelgesi ilk satır, ms     | 425         | 437                     | 393          | 1477     | 1452      |
+| konuşma geçişi, ms                        | 8,5         | 7,7                     | 7,4          | 134      | 39,0      |
+| 100k konuşmaya geçiş, ms                  | 119         | 127                     | 126          | 296      | 289       |
+| yukarı kaydırma: p99 kare, ms             | 20,8        | 19,2                    | 19,3         | 57,0     | 47,0      |
+| yukarı kaydırma: en büyük zıplama, px     | 0           | 0                       | 0            | 484      | 444       |
+| yukarı kaydırma: eklenen satır (6 sn)     | 544         | 385                     | 384          | 547      | 387       |
+| gönderim, 50 / büyümüş pencere, ms        | 12,6 / 41,8 | 11,1 / 39,2             | 12,4 / 42,9  | 64 / 191 | 77 / 197  |
+| `seq`'e atlama, ms                        | 62,8        | 66,1                    | 67,1         | 159      | 162       |
+| ilk okunmamışta açılış (4.000 geride), ms | 251         | 250                     | 252          | 554      | 625       |
+
+Yargı: doğal hızda satırlar ağırlaşmış olarak bir insanın fark edeceği bir gerileme göstermez (ilk satır, `seq`'e atlama ve
+yukarı kaydırma önceyle aynı aralıkta; atlamadaki 4 ms koşular arası oynamanın içindedir: düzey 0'da da önce 25, sonra 30 ms),
+bu yüzden profil çıkarılmadı. Düzey 3'te atlamanın düzey 0'a göre uzun olması (25'e karşı 63 ms) pakette değil, "önce"de de
+vardır. 4× değerleri kayıttır (kapı doğal hızdadır). Ham sonuçlar ve günlükler paketin geçici klasöründe kaldı.
