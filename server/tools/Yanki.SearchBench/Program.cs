@@ -28,9 +28,9 @@ internal static class Program
                   stream positions either way; --edits re-adds that share of earlier messages with their time.
           query   --index <dir> [--docs n] [--seed n] [--conversations n] [--users n] [--profiles a,b] [--queries a,b]
                   [--forms a,b] [--k n] [--warmup n] [--min n] [--max n] [--budget-ms n] [--pass x] [--no-ref true]
-                  [--mix-index <dir>] [--out <file>]
+                  [--mix-index <dir>] [--out <file>] [--gap-share x]
                   Forms: dv, dvn, bitset, conv (the reference form ref always runs first). Queries: the mix of
-                  QueryMix (names t10 ... gx2).
+                  QueryMix (names t10 ... gx2). --gap-share simulates deleted messages for conv's counting stop.
           live    --index <dir> [--docs n] [--quiet-min x] [--feed-min x] [--burst-min x] [--feed-rate n] [--burst-rate n]
                   [--qps n] [--edit-share x] [--delete-share x] [--reopen-ms n] --out <file>
                   Queries (forms by the selection rule) while a writer feeds, edits and deletes; rolls back at the end.
@@ -113,7 +113,8 @@ internal static class Program
                         Get("--pass", "a"),
                         Get("--no-ref", "false") == "true",
                         named.TryGetValue("--mix-index", out string? mixIndex) ? mixIndex : null,
-                        named.TryGetValue("--out", out string? output) ? output : null),
+                        named.TryGetValue("--out", out string? output) ? output : null,
+                        double.Parse(Get("--gap-share", "0"), CultureInfo.InvariantCulture)),
                     Console.Out,
                     cancel.Token).ConfigureAwait(false);
             case "live":

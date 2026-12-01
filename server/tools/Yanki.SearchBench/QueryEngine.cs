@@ -91,7 +91,9 @@ internal sealed record SearchRequest(Clause[] Clauses, AccessProfile Access, int
 /// <item><c>conv</c>: the conversations' postings drive (third form): per segment, newest first, each scope's
 /// conversation term is looked up and its visible documents collected (a scope with many documents in the segment
 /// is read in backward windows); a scope is done once it has yielded last - bound + 1 visible documents (at most one
-/// live document per seq, so none can be left); the collected documents are then checked against the clauses.</item>
+/// live document per seq, so none can be left); the collected documents are then checked against the clauses. The
+/// count assumes every seq of the visible range has a live document; a deleted message breaks it (see
+/// <see cref="GapShare"/>).</item>
 /// </list>
 /// </summary>
 internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo> leaves, IReadOnlyDictionary<Guid, int> numbers)
@@ -107,6 +109,29 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
     private readonly LeafInfo[] _newestFirst = [.. leaves.OrderByDescending(l => l.MaxTime)];
 
     public DirectoryReader Reader => reader;
+
+    /// <summary>
+    /// Simulated deletions for the conversation form's counting stop (0: none). The protocol keeps a deleted
+    /// message's seq while the index drops its document, so a scope whose visible range holds a deleted message
+    /// never reaches last - bound + 1 live documents and is read to the start of every segment. With share x, a
+    /// scope with v visible messages counts as holding a deleted one with probability 1 - (1 - x)^v (fixed per
+    /// conversation): its expected count is one higher than it can reach. Results do not change, only the work.
+    /// </summary>
+    public double GapShare { get; init; }
+
+    private bool Gapped(int conversation, long visible)
+    {
+        if (GapShare <= 0)
+        {
+            return false;
+        }
+
+        ulong z = unchecked(((ulong)conversation + 0x9E3779B97F4A7C15UL) * 0xBF58476D1CE4E5B9UL);
+        z = unchecked((z ^ (z >> 27)) * 0x94D049BB133111EBUL);
+        z ^= z >> 31;
+        double u = (z >> 11) * (1.0 / (1UL << 53));
+        return u < 1 - Math.Pow(1 - GapShare, visible);
+    }
 
     public QueryResult Run(string form, SearchRequest request) => form switch
     {
@@ -428,6 +453,10 @@ internal sealed class QueryEngine(DirectoryReader reader, IReadOnlyList<LeafInfo
             terms[i] = new BytesRef(hex[i]);
             int s = order[i];
             remaining[i] = access.LastSeq[s] - access.FromSeq[s] + 1;
+            if (Gapped(access.Numbers[s], remaining[i]))
+            {
+                remaining[i]++;
+            }
         }
 
         var active = new List<int>(Enumerable.Range(0, n));

@@ -44,7 +44,7 @@ internal static class QueryBench
         var open = Stopwatch.StartNew();
         IReadOnlyList<LeafInfo> leaves = LeafInfo.Describe(mixReader ?? reader);
         double describeSeconds = open.Elapsed.TotalSeconds;
-        var engine = new QueryEngine(reader, leaves, numbers);
+        var engine = new QueryEngine(reader, leaves, numbers) { GapShare = options.GapShare };
         IReadOnlyList<QuerySpec> mix = QueryMix.Create(mixReader ?? reader, corpus);
         if (options.Queries.Count > 0)
         {
@@ -52,6 +52,12 @@ internal static class QueryBench
         }
 
         string index = Path.GetFileName(options.IndexPath.TrimEnd('\\', '/'));
+        if (options.GapShare > 0)
+        {
+            // Simulated deletions change the conversation form's work, so these rows are kept apart from the index's.
+            index += string.Create(CultureInfo.InvariantCulture, $"-gap{options.GapShare}");
+        }
+
         var head = new StringBuilder();
         head.AppendLine(CultureInfo.InvariantCulture, $"# {started:O} index {index}: {reader.MaxDoc:N0} docs ({reader.NumDocs:N0} live), {leaves.Count} segments; reader open {openSeconds:F1} s, segment scan {describeSeconds:F1} s; {Environment.ProcessorCount} processors, affinity 0x{Affinity():X}; pass {options.Pass}");
         foreach (AccessProfile p in profiles)
@@ -310,4 +316,5 @@ internal sealed record QueryOptions(
     string Pass,
     bool NoReference,
     string? MixIndexPath,
-    string? OutputPath);
+    string? OutputPath,
+    double GapShare = 0);
