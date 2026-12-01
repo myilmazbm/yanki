@@ -161,6 +161,12 @@ bu yüzden tekrar tekrar çağrılması güvenlidir.
 | `InstrumentDumpPath` | yok (kapalı) | Yük ve kaos koşuları için ölçü aleti dökümü: verilirse düğüm açılıştan itibaren bütün Yankı ölçü aletlerini dinler ve dururken toplamları JSON olarak bu tam yollu dosyaya yazar (`docs/m2-plan.md` §6, `docs/load-tools.md`). Yalnız tanı içindir; döküm kimlik taşımaz. Verilmezse dinleyici yoktur. Açıkken çalışma zamanı izleyicisi de çalışır ve her duraklamayı loglar ("Ölçü aleti dökümü", aşağıda). |
 | `AllowDevTokens` | `false` | `dev:<kullanıcı>` jetonlarını kabul eden geliştirme kimlik doğrulayıcısını kaydeder. **Üretimde asla açmayın.** Açıkken açılışta uyarı loglanır; `Development` ortamı dışında ana hat (`yanki.exe`) bunu açılışta reddeder, `Yanki:Server:AllowInsecureHttp=true` olan laboratuvar düğümleri hariç. Kapalıyken ve gerçek doğrulayıcı yokken her `Hello` reddedilir. |
 | `MaxConnectionsPerUser` | `16` | Kullanıcı başına eşzamanlı bağlantı tavanı. |
+| `RequestQueueCapacity` | `8` | Yanıt bekleyen isteklerin bağlantı başına sıralı kuyruğu (1–1.024); dolu kuyruğa gelen istek `RATE_LIMITED` alır ("İstek kuyruğu" aşağıda). |
+| `UserSendPerSecond`, `UserSendBurst` | `10`, `30` | Kullanıcı başına gönderim kovası: `SendMessage`, `DeleteMessage` (M3'te `EditMessage` de); 0,01–10.000 / sn, 1–100.000. |
+| `UserMarkReadPerSecond`, `UserMarkReadBurst` | `5`, `20` | Kullanıcı başına `MarkRead` kovası; 0,01–10.000 / sn, 1–100.000. |
+| `UserFocusPerSecond`, `UserFocusBurst` | `2`, `10` | Kullanıcı başına `Focus` kovası; 0,01–10.000 / sn, 1–100.000. |
+| `UserPresenceSubscribePerSecond`, `UserPresenceSubscribeBurst` | `1`, `5` | Kullanıcı başına `PresenceSubscribe` kovası; 0,01–10.000 / sn, 1–100.000. |
+| `ReplayHellosPerMinute`, `ReplayHelloBurst` | `10`, `10` | Oynatma planı üreten Hello'ların kullanıcı başına kovası (dakikada); 1–10.000, 1–10.000. Boşsa konuşmalar oynatılmadan `ResyncRequired` alır. |
 | `UserReactionPerSecond`, `UserReactionBurst` | `5`, `20` | M3: kullanıcı başına reaksiyon kovası (`AddReaction`, `RemoveReaction`; gönderim kovasından ayrı, "Kovalar" aşağıda). |
 | `TeamUpdatedWindowMs` | `2000` | M3: `TeamUpdated`'in takım başına birleştirme penceresi; 0 kapatır ("M3: ipuçları" aşağıda). |
 

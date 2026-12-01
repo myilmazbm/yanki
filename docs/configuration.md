@@ -286,6 +286,22 @@ döner, API ve `/ws` etkilenmez. `api` rolü olmayan düğüm uygulamayı hiç s
 Klasör web derlemesinin çıktısıdır, önceden sıkıştırılmış `.br`/`.gz` kopyaları dahil; kaynak haritası (`*.map`) içinde
 olsa da sunulmaz (`docs/operations.md` §4.4).
 
+### `Yanki:Realtime` istek kuyruğu ve kullanıcı başına bütçeler (M2)
+
+Gerçek zamanlı uçtaki kovalar (kod: `Yanki.Realtime/Configuration/RealtimeOptions.cs`) kullanıcı başınadır, düğüm başına tutulur ve
+kullanıcının o düğümdeki bağlantıları arasında paylaşılır; boş bir kova isteği `RATE_LIMITED` ile yanıtlar (oynatmalı Hello
+hariç, aşağıda). Hızlar gerçek sayıdır, kova büyüklükleri tamsayıdır. Aralık dışı değer açılışı durdurur (çıkış kodu 3).
+Nasıl uygulandıkları `docs/realtime.md` "İstek kuyruğu" ve "Kovalar"dadır; M3'ün reaksiyon kovası aşağıdaki tablodadır.
+
+| Anahtar | Tür | Varsayılan | Aralık | Açıklama |
+|---|---|---|---|---|
+| `Yanki:Realtime:RequestQueueCapacity` | int | `8` | 1–1.024 | Yanıt bekleyen isteklerin (Ping, Bye ve Typing dışındaki her şey) bağlantı başına sıralı kuyruğu; dolu kuyruğa gelen istek okuma döngüsünden `RATE_LIMITED` alır (T7) |
+| `Yanki:Realtime:UserSendPerSecond`, `UserSendBurst` | double, int | `10`, `30` | 0,01–10.000; 1–100.000 | Gönderim kovası: `SendMessage` ve `DeleteMessage` (M3'te `EditMessage` de); fixture düğmeleri `userSendPerSecond`, `userSendBurst` |
+| `Yanki:Realtime:UserMarkReadPerSecond`, `UserMarkReadBurst` | double, int | `5`, `20` | 0,01–10.000; 1–100.000 | `MarkRead` kovası |
+| `Yanki:Realtime:UserFocusPerSecond`, `UserFocusBurst` | double, int | `2`, `10` | 0,01–10.000; 1–100.000 | `Focus` kovası |
+| `Yanki:Realtime:UserPresenceSubscribePerSecond`, `UserPresenceSubscribeBurst` | double, int | `1`, `5` | 0,01–10.000; 1–100.000 | `PresenceSubscribe` kovası |
+| `Yanki:Realtime:ReplayHellosPerMinute`, `ReplayHelloBurst` | int, int | `10`, `10` | 1–10.000; 1–10.000 | Oynatma planı üreten Hello'ların kovası (dakikada); boşsa Hello reddedilmez, konuşmalar oynatılmadan `ResyncRequired` alır (`docs/protocol.md` "Kullanıcı başına oynatma bütçesi") |
+
 ### M3 seçenekleri (`m3-contracts-seams`)
 
 M3'ün dalga 1 paketlerinin okuduğu bütün anahtarlar burada bir kez yazılıdır (kod: `Yanki.Core/Configuration/M3Options.cs`,
