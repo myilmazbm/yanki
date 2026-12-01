@@ -609,9 +609,10 @@ public static class AdminM3Endpoints
             return AdminM3Http.BadRequest("limit: 1 to 1000.");
         }
 
+        // The cursor is bound to the team and the scope, so its check needs the path id: a malformed one is 404 first.
         if (!ChatHttp.TryParseId(teamId, out Guid team))
         {
-            return cursor is null ? AdminM3Http.NotFound() : AdminM3Http.BadRequest("cursor: not a cursor of this list.");
+            return AdminM3Http.NotFound();
         }
 
         if (!AdminM3Http.TryDecodeMembers(cursor, team, channel, out Guid? after))
