@@ -1,0 +1,162 @@
+// Flows B1 and B2 (flows.md): a team with an open channel that a member finds and joins (one of
+// them reads the screens in English), and a private channel with its management: invitation,
+// name and topic, archive, the notify level.
+import { expect, test } from './fixtures.ts';
+import {
+  composer,
+  chatList,
+  messageRows,
+  send,
+  serverHistory,
+  textsOf,
+  turkishOnScreen,
+} from './chat.ts';
+import { PEOPLE_B } from './people.ts';
+import {
+  addPeople,
+  addToTeam,
+  createChannel,
+  createTeam,
+  openTeam,
+  openTeams,
+  teamChannels,
+} from './teams.ts';
+import { turkishOnlyPhrases } from './text.ts';
+
+test('team and open channel: create, add, join, write both ways', async ({ person }) => {
+  const [ownerOrdinal, memberOrdinal] = PEOPLE_B.openChannel;
+  const ada = await person(ownerOrdinal);
+  const can = await person(memberOrdinal, { locale: 'en' });
+  const t = textsOf(ada);
+  const en = textsOf(can);
+
+  const team = 'Kuzey Ekibi';
+  const teamId = await createTeam(ada.page, t, team, 'Uçtan uca deneme takımı');
+  await addToTeam(ada.page, t, team, [can.displayName]);
+  const channelId = await createChannel(ada.page, t, {
+    name: 'duyurular',
+    topic: 'Haftalık duyurular',
+    visibility: 'public',
+  });
+  await send(ada.page, t, 'Duyurular kanalı açıldı.');
+
+  // Can (English): the team is his, General is his already, the open channel is offered to join.
+  await openTeams(can.page, en);
+  const tree = can.page.getByRole('list', { name: en.teams('channelsOf', { name: team }) });
+  await expect(tree.getByRole('link', { name: en.teams('general') })).toBeVisible();
+  await openTeam(can.page, en, team);
+  const row = teamChannels(can.page, en, team)
+    .getByRole('listitem')
+    .filter({ hasText: 'duyurular' });
+  await expect(row).toContainText('Haftalık duyurular');
+  await row.getByRole('button', { name: en.teams('join') }).click();
+  await expect(can.page).toHaveURL(new RegExp(`/chat/${channelId}`));
+  await expect(messageRows(can.page, en, 'Duyurular kanalı açıldı.')).toBeVisible();
+  await send(can.page, en, 'Joined, thanks.');
+  await expect(messageRows(ada.page, t, 'Joined, thanks.')).toHaveCount(1);
+
+  // No Turkish text of the app on Can's English screens (the channel, the team page).
+  const phrases = turkishOnlyPhrases();
+  expect(await turkishOnScreen(can.page, phrases)).toEqual([]);
+  await openTeam(can.page, en, team);
+  expect(await turkishOnScreen(can.page, phrases)).toEqual([]);
+
+  // The server: both in the channel, the two messages once each.
+  const members = await ada.api.get<{ members: { userId: string }[] }>(
+    `/api/v1/conversations/${channelId}/members`,
+  );
+  expect(members.members.map((member) => member.userId).sort()).toEqual(
+    [ada.userId, can.userId].sort(),
+  );
+  const history = await serverHistory(can.api, channelId);
+  expect(history.map((message) => message.body)).toEqual([
+    'Duyurular kanalı açıldı.',
+    'Joined, thanks.',
+  ]);
+  const teams = await can.api.get<{ teams: { id: string }[] }>('/api/v1/teams');
+  expect(teams.teams.map((entry) => entry.id)).toContain(teamId);
+});
+
+test('private channel: invitation, name and topic, archive, notify level', async ({ person }) => {
+  const [ownerOrdinal, invitedOrdinal, otherOrdinal] = PEOPLE_B.privateChannel;
+  const ada = await person(ownerOrdinal);
+  const can = await person(invitedOrdinal);
+  const dan = await person(otherOrdinal);
+  const t = textsOf(ada);
+
+  const team = 'Güney Ekibi';
+  await createTeam(ada.page, t, team, 'Özel kanal denemesi');
+  await addToTeam(ada.page, t, team, [can.displayName, dan.displayName]);
+  const channelId = await createChannel(ada.page, t, {
+    name: 'bütçe',
+    topic: 'Yalnız davetliler',
+    visibility: 'private',
+  });
+  await send(ada.page, t, 'Bütçe taslağı burada.');
+
+  // Ada invites Can from the channel's details.
+  await openTeam(ada.page, t, team);
+  await ada.page
+    .getByRole('button', { name: t.teams('channelSettings', { name: 'bütçe' }) })
+    .first()
+    .click();
+  const details = ada.page.getByRole('dialog', {
+    name: t.teams('channelDetailsTitle', { name: 'bütçe' }),
+  });
+  await details.getByRole('button', { name: t.teams('addMembers') }).click();
+  await addPeople(
+    ada.page.getByRole('dialog', { name: t.teams('addChannelMembersTitle', { name: 'bütçe' }) }),
+    t,
+    [can.displayName],
+  );
+
+  // Can sees it and its history; Dan, in the same team, does not see it at all.
+  await openTeams(can.page, t);
+  await can.page
+    .getByRole('list', { name: t.teams('channelsOf', { name: team }) })
+    .getByRole('link', { name: 'bütçe' })
+    .click();
+  await expect(messageRows(can.page, t, 'Bütçe taslağı burada.')).toBeVisible();
+  await openTeam(dan.page, t, team);
+  await expect(teamChannels(dan.page, t, team).getByRole('listitem').first()).toBeVisible();
+  await expect(teamChannels(dan.page, t, team).getByText('bütçe')).toHaveCount(0);
+  expect(await dan.api.status('GET', `/api/v1/conversations/${channelId}/messages?limit=1`)).toBe(
+    404,
+  );
+
+  // Can's notify level: only mentions, kept by the server.
+  await can.page.getByRole('link', { name: t.shell('navChat'), exact: true }).click();
+  await can.page.getByRole('button', { name: t.sidebar('options', { name: 'bütçe' }) }).click();
+  await can.page.getByRole('menuitemradio', { name: t.sidebar('notifyMentions') }).click();
+  await expect
+    .poll(async () => {
+      const sync = await can.api.get<{ conversations: { id: string; notifyLevel?: string }[] }>(
+        '/api/v1/sync',
+      );
+      return sync.conversations.find((row) => row.id === channelId)?.notifyLevel;
+    })
+    .toBe('mentions');
+
+  // Ada renames it and changes the topic; Can's list follows.
+  await details.getByRole('textbox', { name: t.teams('channelName') }).fill('bütçe 2027');
+  await details.getByRole('textbox', { name: t.teams('channelTopic') }).fill('Kesinleşen bütçe');
+  await details.getByRole('button', { name: t.teams('save') }).click();
+  // The details now carry the new name.
+  const renamed = ada.page.getByRole('dialog', {
+    name: t.teams('channelDetailsTitle', { name: 'bütçe 2027' }),
+  });
+  await expect(renamed.getByText('Kesinleşen bütçe')).toBeVisible();
+  await expect(chatList(can.page, t).getByRole('link', { name: 'bütçe 2027' })).toBeVisible();
+
+  // Archived after a confirmation: Can can read, not write.
+  await renamed.getByRole('button', { name: t.teams('archive') }).click();
+  const confirm = ada.page.getByRole('dialog', {
+    name: t.teams('archiveTitle', { name: 'bütçe 2027' }),
+  });
+  await confirm.getByRole('button', { name: t.teams('archive') }).click();
+  await expect(confirm).toBeHidden();
+  await chatList(can.page, t).getByRole('link', { name: 'bütçe 2027' }).click();
+  await expect(messageRows(can.page, t, 'Bütçe taslağı burada.')).toBeVisible();
+  await expect(composer(can.page, t)).toBeDisabled();
+  await expect(can.page.getByText(t.composer('archived')).first()).toBeVisible();
+});

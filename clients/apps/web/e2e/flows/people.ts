@@ -20,3 +20,11 @@ export const PEOPLE = {
   firstNotification: [25, 26],
   drafts: [21, 22],
 } as const;
+
+/** Step B: teams, channels, search and the admin panel (three people where a stranger matters). */
+export const PEOPLE_B = {
+  openChannel: [27, 28],
+  privateChannel: [29, 30, 31],
+  search: [32, 33, 34],
+  admin: [35, 36],
+} as const;

@@ -126,3 +126,17 @@ export async function signOut(page: Page, t: Texts, displayName: string): Promis
   await page.getByRole('button', { name: t.shell('account', { name: displayName }) }).click();
   await page.getByRole('menuitem', { name: t.shell('signOut') }).click();
 }
+
+/** Turkish phrases of the catalogs found on the page (text and labels). */
+export function turkishOnScreen(page: Page, phrases: readonly string[]): Promise<string[]> {
+  return page.evaluate((list) => {
+    const labels = [...document.querySelectorAll('[aria-label],[placeholder],[title]')].map(
+      (element) =>
+        ['aria-label', 'placeholder', 'title']
+          .map((name) => element.getAttribute(name) ?? '')
+          .join('\n'),
+    );
+    const shown = `${document.body.innerText}\n${labels.join('\n')}`;
+    return list.filter((phrase) => shown.includes(phrase));
+  }, phrases);
+}

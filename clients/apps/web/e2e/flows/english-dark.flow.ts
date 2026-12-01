@@ -2,7 +2,14 @@
 // follows both with no Turkish text left on the screens, and the settings change and keep them.
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
-import { messageRows, openFromList, send, startDirectChat, textsOf } from './chat.ts';
+import {
+  messageRows,
+  openFromList,
+  send,
+  startDirectChat,
+  textsOf,
+  turkishOnScreen,
+} from './chat.ts';
 import { PEOPLE } from './people.ts';
 import { texts, turkishOnlyPhrases } from './text.ts';
 
@@ -23,20 +30,6 @@ function canvasLuminance(page: Page): Promise<number> {
     };
     return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
   });
-}
-
-/** Turkish phrases of the catalogs found on the page (text and labels). */
-function turkishOnScreen(page: Page, phrases: readonly string[]): Promise<string[]> {
-  return page.evaluate((list) => {
-    const labels = [...document.querySelectorAll('[aria-label],[placeholder],[title]')].map(
-      (element) =>
-        ['aria-label', 'placeholder', 'title']
-          .map((name) => element.getAttribute(name) ?? '')
-          .join('\n'),
-    );
-    const shown = `${document.body.innerText}\n${labels.join('\n')}`;
-    return list.filter((phrase) => shown.includes(phrase));
-  }, phrases);
 }
 
 test('English and the dark theme from the browser, changed and kept in the settings', async ({

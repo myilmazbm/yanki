@@ -52,6 +52,8 @@ export interface Person {
 
 export interface ServerView {
   get<T>(path: string): Promise<T>;
+  /** A JSON write; fails unless the answer is 2xx. */
+  post<T>(path: string, body: unknown): Promise<T>;
   /** Status only (a request that must fail, or a write). */
   status(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<number>;
 }
@@ -72,6 +74,11 @@ function serverView(request: APIRequestContext): ServerView {
     async get<T>(path: string): Promise<T> {
       const response = await request.get(path);
       if (!response.ok()) throw new Error(`GET ${path}: ${String(response.status())}`);
+      return (await response.json()) as T;
+    },
+    async post<T>(path: string, body: unknown): Promise<T> {
+      const response = await request.post(path, { data: body });
+      if (!response.ok()) throw new Error(`POST ${path}: ${String(response.status())}`);
       return (await response.json()) as T;
     },
     async status(method, path, body) {

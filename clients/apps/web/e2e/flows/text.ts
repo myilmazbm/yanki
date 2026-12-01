@@ -4,11 +4,14 @@ import { createTranslator } from '@yanki/i18n';
 import type { Locale } from '@yanki/i18n';
 import { brand } from '@yanki/tokens';
 import { dataMessages } from '../../src/data/messages.ts';
+import { adminMessages } from '../../src/admin/messages.ts';
 import { authMessages } from '../../src/features/auth/messages.ts';
 import { composerMessages } from '../../src/features/composer/messages.ts';
 import { peopleMessages } from '../../src/features/people/messages.ts';
+import { searchMessages } from '../../src/features/search/messages.ts';
 import { settingsMessages } from '../../src/features/settings/messages.ts';
 import { sidebarMessages } from '../../src/features/sidebar/messages.ts';
+import { teamsMessages } from '../../src/features/teams/messages.ts';
 import { timelineMessages } from '../../src/features/timeline/messages.ts';
 import { shellMessages } from '../../src/shell/messages.ts';
 
@@ -16,13 +19,16 @@ export const product = { product: brand.name };
 
 export function texts(locale: Locale) {
   return {
+    admin: createTranslator(adminMessages, locale),
     auth: createTranslator(authMessages, locale),
     composer: createTranslator(composerMessages, locale),
     data: createTranslator(dataMessages, locale),
     people: createTranslator(peopleMessages, locale),
+    search: createTranslator(searchMessages, locale),
     settings: createTranslator(settingsMessages, locale),
     shell: createTranslator(shellMessages, locale),
     sidebar: createTranslator(sidebarMessages, locale),
+    teams: createTranslator(teamsMessages, locale),
     timeline: createTranslator(timelineMessages, locale),
   };
 }
@@ -35,13 +41,16 @@ export type Texts = ReturnType<typeof texts>;
  */
 export function turkishOnlyPhrases(): string[] {
   const bundles = [
+    adminMessages,
     authMessages,
     composerMessages,
     dataMessages,
     peopleMessages,
+    searchMessages,
     settingsMessages,
     shellMessages,
     sidebarMessages,
+    teamsMessages,
     timelineMessages,
   ];
   const phrases = new Set<string>();

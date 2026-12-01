@@ -26,7 +26,7 @@ yoktur, tarayıcı `msedge` kanalıyla sürülür.
 4. Kendi LocalDB örneğini (`YankiWebE2E-<koşu>`) ve dosyaları koşu klasöründe olan veritabanını kurar. Paylaşılan
    `MSSQLLocalDB` kullanılmaz: makinedeki öteki paketlerin yükünden ve adlarından ayrıdır, koşunun sonunda örnekle birlikte
    bütünüyle silinir.
-5. `yanki-seed run` ile şemayı, 32 yük kullanıcısını (`load-000000` …, uydurma) ve her birinin oturumunu yazar; oturum
+5. `yanki-seed run` ile şemayı, 48 yük kullanıcısını (`load-000000` …, uydurma) ve her birinin oturumunu yazar; oturum
    belirteçleri koşu başına üretilen sırdan türer (`YANKILOAD_RUN_SECRET`, `docs/load-tools.md`), hiçbir yere yazılmaz,
    düğümün ortamına girmez. Kullanıcı 0 kurum yöneticisidir.
 6. Düğümü başlatır: `--environment Production`, roller `api,worker,search`, yalnız `127.0.0.1` üzerinde boş bir port,
