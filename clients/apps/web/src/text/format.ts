@@ -386,6 +386,23 @@ function isSpace(char: string): boolean {
   return char === '' || WHITESPACE.test(char);
 }
 
+/**
+ * CommonMark's flanking of a delimiter run between the characters `before` and `after` (`''` at
+ * an edge): left-flanking may open emphasis, right-flanking may close it. Exported for the search
+ * snippet, which drops the half of a mark its window cut off by the same rule.
+ */
+export function flanking(
+  before: string,
+  after: string,
+): { readonly leftFlanking: boolean; readonly rightFlanking: boolean } {
+  return {
+    leftFlanking:
+      !isSpace(after) && (!isPunctuation(after) || isSpace(before) || isPunctuation(before)),
+    rightFlanking:
+      !isSpace(before) && (!isPunctuation(before) || isSpace(after) || isPunctuation(after)),
+  };
+}
+
 /** The code point before `index` (an astral emoji is one character). */
 function charBefore(text: string, index: number): string {
   if (index <= 0) return '';
@@ -491,10 +508,7 @@ function parseInline(text: string, mentions: Mentions): Inline[] {
         const run = new RegExp(`^\\${char}+`).exec(text.slice(index))?.at(0) ?? char;
         const before = charBefore(text, index);
         const after = charAt(text, index + run.length);
-        const leftFlanking =
-          !isSpace(after) && (!isPunctuation(after) || isSpace(before) || isPunctuation(before));
-        const rightFlanking =
-          !isSpace(before) && (!isPunctuation(before) || isSpace(after) || isPunctuation(after));
+        const { leftFlanking, rightFlanking } = flanking(before, after);
         const node = pushText(run);
         index += run.length;
         if (char === '~') {

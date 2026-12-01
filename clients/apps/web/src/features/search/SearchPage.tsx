@@ -3,7 +3,7 @@ import type { ChatState, ConversationView, DirectoryUser, SearchResult } from '@
 import { useChatSelector, useOptionalChatClient } from '@yanki/hooks';
 import { sortByText } from '@yanki/i18n';
 import { CornerDownRight, Search } from 'lucide-react';
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import {
   useChatClient,
@@ -27,6 +27,7 @@ import {
 } from '../../ui/index.ts';
 import { onSearchFocusRequest, SEARCH_SHORTCUTS, takeSearchFocus } from './focus.ts';
 import { searchMessages } from './messages.ts';
+import { snippetPieces } from './snippet.ts';
 import type { SearchTranslate } from './messages.ts';
 import { MAX_FROM, MAX_QUERY_UNITS, MAX_TERMS } from './query.ts';
 import type { SearchControls } from './query.ts';
@@ -527,11 +528,10 @@ function ResultRow({ result }: { readonly result: SearchResult }) {
   );
 }
 
-const MENTION = /<@([\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})>/gi;
-
 /**
- * The snippet as plain text (never HTML, never Markdown) with its highlights marked (`mark`, in
- * bold: not by colour alone). Complete `<@id>` tokens outside a highlight show the person's name.
+ * The snippet as plain text (never HTML) without the marks of the message format, its highlights
+ * marked (`mark`, in bold: not by colour alone); a complete `<@id>` token shows the person's name
+ * ({@link snippetPieces}).
  */
 function Snippet({
   text,
@@ -540,36 +540,18 @@ function Snippet({
   readonly text: string;
   readonly highlights: readonly { start: number; end: number }[];
 }) {
-  const parts: ReactNode[] = [];
-  let at = 0;
-  for (const range of highlights) {
-    const start = Math.max(at, Math.min(range.start, text.length));
-    const end = Math.max(start, Math.min(range.end, text.length));
-    if (start > at) parts.push(<Plain key={`p${String(at)}`} text={text.slice(at, start)} />);
-    if (end > start)
-      parts.push(
-        <mark key={`m${String(start)}`} className="rounded-sm bg-selected font-semibold text-fg">
-          {text.slice(start, end)}
-        </mark>,
-      );
-    at = end;
-  }
-  if (at < text.length) parts.push(<Plain key={`p${String(at)}`} text={text.slice(at)} />);
+  const parts = snippetPieces(text, highlights).map((piece, index) => {
+    const content =
+      piece.mention === undefined ? piece.text : <MentionName userId={piece.mention} />;
+    return piece.highlight ? (
+      <mark key={index} className="rounded-sm bg-selected font-semibold text-fg">
+        {content}
+      </mark>
+    ) : (
+      <Fragment key={index}>{content}</Fragment>
+    );
+  });
   return <span className="text-md break-words whitespace-pre-wrap text-fg">{parts}</span>;
-}
-
-function Plain({ text }: { readonly text: string }) {
-  const parts: ReactNode[] = [];
-  let at = 0;
-  for (const match of text.matchAll(MENTION)) {
-    const index = match.index;
-    if (index > at) parts.push(text.slice(at, index));
-    const [token, id] = match;
-    parts.push(<MentionName key={index} userId={id ?? ''} />);
-    at = index + token.length;
-  }
-  if (at < text.length) parts.push(text.slice(at));
-  return <>{parts}</>;
 }
 
 function MentionName({ userId }: { readonly userId: string }) {
