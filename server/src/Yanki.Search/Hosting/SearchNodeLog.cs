@@ -79,4 +79,7 @@ internal static partial class SearchNodeLog
 
     [LoggerMessage(EventId = 3623, Level = LogLevel.Warning, Message = "The search feed's repair found no row for {Seqs} seq(s) below a committed seq; each got a seq placeholder, so the conversation's count completes.")]
     public static partial void SeqPlaceholders(ILogger logger, int seqs);
+
+    [LoggerMessage(EventId = 3624, Level = LogLevel.Warning, Message = "Search feed configuration: {Problem}")]
+    public static partial void RecheckMargin(ILogger logger, string problem);
 }

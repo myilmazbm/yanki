@@ -130,10 +130,12 @@ public sealed class SearchOptions
     /// P20 (et): the margin of the feed's recheck read (milliseconds). A new message whose row commits after a message with
     /// a later id was read is applied once its id time is this far behind SQL Server's clock, instead of after
     /// <see cref="FeedMarginMs"/>; a row that commits later still is left to the margin read. 0 turns the recheck read
-    /// off. Keep it well below <see cref="FeedMarginMs"/>.
+    /// off. It must exceed <c>Yanki:Cluster:MaxClockSkewMs</c> plus the commit time (an api node whose clock is behind SQL
+    /// Server's makes ids that look older by up to that skew) and stay below <see cref="FeedMarginMs"/> (otherwise the read
+    /// is off); the search node warns at start and <c>doctor</c> (<c>search-feed</c>) flags it otherwise.
     /// </summary>
     [Range(0, 600_000)]
-    public int FeedRecheckMarginMs { get; set; } = 500;
+    public int FeedRecheckMarginMs { get; set; } = 1_000;
 
     /// <summary>
     /// How long <c>message_changes</c> rows are kept (hours). T9: longer than the longest measured rebuild plus the allowed

@@ -646,12 +646,14 @@ klasöre dokunmaz. İndeks diskinin şifrelenmesi pilot kılavuzunda önerilir (
 
 **Besleme.** Yeni mesajlar `messages`'ın zaman sıralı kimlik indeksinden okunur; gönderim yoluna iş eklenmez. Üç okuma vardır:
 *hızlı okuma* commit edilmiş mesajları hemen indeksler (commit'ten aranabilir olmaya hedef ≤ 2 sn); *yeniden bakma okuması*
-(P20 (et)) her turda SQL Server'ın saatine göre `FeedRecheckMarginMs`'ten (varsayılan 500 ms) eski kimlikleri yalnız anahtar
+(P20 (et)) her turda SQL Server'ın saatine göre `FeedRecheckMarginMs`'ten (varsayılan 1.000 ms) eski kimlikleri yalnız anahtar
 olarak okur ve hızlı okumanın atladığını indeksler: kimliği daha büyük bir mesaj okunduktan sonra commit olan satırı
-(eşzamanlı gönderimde olağan; iki `api` düğümünün saat farkı da yol açar); *kesinleşen okuma* aynısını `FeedMarginMs`'ten eski
-kimlikler için yapar ve ikisinin de kaçırdığını (daha da geç commit olanı) indeksler; indeksle birlikte saklanan imleç yalnız
-kesinleşen okumayla ilerler. Bir satır bu okumalardan yalnız biriyle uygulanır. Düzenleme ve silme `message_changes`'tan
-okunur; imleç ilk eksik kimliğin ötesine, o boşluk `FeedMarginMs`'ten eski olmadan geçmez (`docs/data-model.md`); boşluğun
+(eşzamanlı gönderimde olağan; iki `api` düğümünün saat farkı da yol açar). Bu pay `Yanki:Cluster:MaxClockSkewMs` artı commit
+süresinden büyük olmalıdır (saati SQL Server'ınkinin gerisinde olan `api` düğümünün kimlikleri o kadar eski görünür) ve
+`FeedMarginMs`'ten küçük (küçük değilse okuma kapalıdır); bu koşullar tutmazsa düğüm açılışta uyarır (olay 3624), `doctor`
+(`search-feed`) uyarı verir. *Kesinleşen okuma* aynısını `FeedMarginMs`'ten eski kimlikler için yapar ve ikisinin de
+kaçırdığını (daha da geç commit olanı) indeksler; indeksle birlikte saklanan imleç yalnız kesinleşen okumayla ilerler. Bir
+satır bu okumalardan yalnız biriyle uygulanır. Düzenleme ve silme `message_changes`'tan okunur; imleç ilk eksik kimliğin ötesine, o boşluk `FeedMarginMs`'ten eski olmadan geçmez (`docs/data-model.md`); boşluğun
 ötesindeki düzenleme ve silmeler ise beklemeden uygulanır. Payı aşacak kadar geç commit olan bir mesajı konuşmanın boşluksuz
 `seq`'i ele verir (ya da son mesajsa dakikada bir yapılan `last_seq` denetimi; denetim son 15 dakikada görülen konuşmalar
 arasında, en uzun süredir denetlenmeyenden başlayarak döner, turda en çok 5.000 konuşma): o aralık yeniden okunur ve
@@ -974,6 +976,7 @@ Bugün var olan denetimler (tam liste):
 | `os` | İşletim sistemi ve sürümü; istemci Windows sürümü (Windows 10/11) Development dışında uyarıdır ("yalnızca laboratuvar") |
 | `runtime` | .NET çalışma zamanı ve sunucu GC açık mı |
 | `search-index` | (`search` rolünde) İndeks dizini tam yola çözülüyor mu, bu hesap yazabiliyor mu, geniş gruplar (Everyone, Authenticated Users, BUILTIN\Users …) okuyabiliyor mu (Error); hizmet veren kuşak ve boyutu |
+| `search-feed` | (`search` rolünde) `Yanki:Search:FeedRecheckMarginMs` `Yanki:Cluster:MaxClockSkewMs`'ten büyük ve `FeedMarginMs`'ten küçük mü (değilse Warning: sıra dışı commit olan satır yaklaşık `FeedMarginMs` sonra aranabilir olur; 0 bilerek kapatmadır) |
 | `search-retention` | (`search` ya da `worker` rolünde) `message_changes` saklama süresi ölçülen en uzun yeniden kurmadan uzun mu (değilse Error), bir günlük kesinti payı kalıyor mu (değilse Warning); hazır olmayan arama düğümleri (Warning; saklama süresinden uzun süredir yazılmamış satırlar artık olmayan süreçlerindir, yok sayılır ve ayrıca listelenir) |
 | `sql` | Veritabanına erişim (ana bağlantı dizesiyle ve oturum denetimi havuzunun `Application Name`'iyle; ikincisi reddedilirse Error, `docs/configuration.md` "Oturum denetimi havuzu"), beklenen ayarlar (`READ_COMMITTED_SNAPSHOT` ve `AUTO_UPDATE_STATISTICS_ASYNC` açık; kapalıysa uyarı, `docs/data-model.md` "İstatistikler") ve bekleyen göçler (bekleyen göç uyarıdır: `yanki migrate`) |
 

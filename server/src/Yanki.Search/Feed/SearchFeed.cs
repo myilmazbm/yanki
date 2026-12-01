@@ -1,5 +1,7 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Yanki.Core.Configuration;
 using Yanki.Core.Ids;
 using Yanki.Core.Search;
 using Yanki.Data.Search;
@@ -764,9 +766,50 @@ public sealed record SearchFeedSettings(TimeSpan Margin, int BatchSize)
     /// <summary>
     /// The recheck read's margin on SQL Server's clock (<c>FeedRecheckMarginMs</c>, P20 (et)): a row that commits after a
     /// later id was read eagerly is applied once its id is this far behind the clock, instead of after
-    /// <see cref="Margin"/>. Zero (or a value not below <see cref="Margin"/>) turns the recheck read off.
+    /// <see cref="Margin"/>. Zero (or a value not below <see cref="Margin"/>) turns the recheck read off. See
+    /// <see cref="RecheckMarginProblem"/> for what it must exceed.
     /// </summary>
-    public TimeSpan RecheckMargin { get; init; } = TimeSpan.FromMilliseconds(500);
+    public TimeSpan RecheckMargin { get; init; } = TimeSpan.FromMilliseconds(1_000);
+
+    /// <summary>The settings of a search node's feed from <c>Yanki:Search</c>.</summary>
+    public static SearchFeedSettings From(SearchOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return new(TimeSpan.FromMilliseconds(options.FeedMarginMs), options.FeedBatchSize)
+        {
+            RefreshInterval = TimeSpan.FromMilliseconds(options.RefreshIntervalMs),
+            RecheckMargin = TimeSpan.FromMilliseconds(options.FeedRecheckMarginMs),
+        };
+    }
+
+    /// <summary>
+    /// What is wrong with <c>FeedRecheckMarginMs</c>, or null (P20 (et)). The recheck read passes an id once it is the margin
+    /// behind SQL Server's clock; an api node whose clock is behind SQL Server's by up to <c>MaxClockSkewMs</c> makes ids
+    /// that look that much older, so with a margin not above the skew (plus the commit time) such a row can be passed
+    /// before it commits and waits for the settle read (about <c>FeedMarginMs</c>). A margin not below
+    /// <c>FeedMarginMs</c> turns the read off. Zero is a deliberate off.
+    /// </summary>
+    public static string? RecheckMarginProblem(int recheckMarginMs, int feedMarginMs, int maxClockSkewMs)
+    {
+        if (recheckMarginMs <= 0)
+        {
+            return null;
+        }
+
+        if (recheckMarginMs >= feedMarginMs)
+        {
+            return string.Create(CultureInfo.InvariantCulture,
+                $"Yanki:Search:FeedRecheckMarginMs ({recheckMarginMs}) is not below Yanki:Search:FeedMarginMs ({feedMarginMs}): the recheck read is off, and a row that commits after a later id was read waits for the settle read.");
+        }
+
+        if (recheckMarginMs <= maxClockSkewMs)
+        {
+            return string.Create(CultureInfo.InvariantCulture,
+                $"Yanki:Search:FeedRecheckMarginMs ({recheckMarginMs}) is not above Yanki:Cluster:MaxClockSkewMs ({maxClockSkewMs}): a row from an api node whose clock is behind SQL Server's can be passed by the recheck read before it commits and waits for the settle read. Use at least the skew plus 500 ms.");
+        }
+
+        return null;
+    }
 }
 
 /// <summary>The stored-id order of message ids (RFC byte order: time order), which <see cref="Guid.CompareTo(Guid)"/> is not.</summary>
