@@ -92,6 +92,9 @@ export function ConversationList({ label }: { readonly label: string }) {
     <Virtuoso
       ref={virtuoso}
       className="min-h-0 flex-1"
+      // A first guess at a row's height (a little under the real one): without it Virtuoso draws
+      // one probe row first and the rest a frame later, and their names went out in two requests.
+      defaultItemHeight={56}
       totalCount={ids.length}
       computeItemKey={(index) => ids.at(index) ?? index}
       context={context}

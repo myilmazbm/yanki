@@ -1,12 +1,14 @@
 import { Link } from '@tanstack/react-router';
 import type { ConversationView, MessageView } from '@yanki/core';
 import { AtSign, BellOff } from 'lucide-react';
-import { memo } from 'react';
+import { memo, useEffect, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import {
+  NamePlaceholder,
   useConversation,
   useConversationName,
   useDirectoryCache,
+  useDirectoryUser,
   useLastMessage,
   usePresence,
   usePresenceInterest,
@@ -88,6 +90,9 @@ export const RowBody = memo(function RowBody({ id }: { readonly id: string }) {
   const view = useConversation(id);
   const name = useConversationName(view);
   const peer = view?.type === 'dm' ? view.dmPeerId : undefined;
+  // The other person's name not answered yet: a placeholder, not a word that reads like a name.
+  const peerUser = useDirectoryUser(peer);
+  const namePending = peer !== undefined && peerUser === undefined;
   usePresenceInterest(peer === undefined ? [] : [peer]);
   const online = usePresence(peer ?? '');
   const unread = view === undefined ? 0 : Number(view.unread);
@@ -97,7 +102,7 @@ export const RowBody = memo(function RowBody({ id }: { readonly id: string }) {
   return (
     <>
       <Avatar
-        name={name}
+        name={namePending ? '' : name}
         size="md"
         {...(peer === undefined || online === undefined
           ? {}
@@ -106,7 +111,7 @@ export const RowBody = memo(function RowBody({ id }: { readonly id: string }) {
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex items-baseline gap-2">
           <span className={cx('min-w-0 flex-1 truncate', hasUnread && 'font-semibold')}>
-            {name}
+            {namePending ? <NamePlaceholder /> : name}
           </span>
           {view?.lastMessageAt === undefined ? null : (
             <span className={cx('shrink-0 text-xs', hasUnread ? 'text-fg' : 'text-fg-muted')}>
@@ -159,8 +164,13 @@ function Preview({ view }: { readonly view: ConversationView }) {
   const directory = useDirectoryCache();
   const last = useLastMessage(view.id);
   const pending = view.outbox.filter((entry) => entry.parentId === undefined).at(-1);
+  useMentionedUsers((pending === undefined ? last?.displayMentions : pending.mentions)?.userIds);
   const names: MentionNames = {
-    user: (userId) => directory.get(userId)?.displayName ?? t('mentionUnknown'),
+    user: (userId) => {
+      const user = directory.get(userId);
+      // An ellipsis while the name is on its way; a word only for a user the server does not know.
+      return user === undefined ? t('mentionPending') : (user?.displayName ?? t('mentionUnknown'));
+    },
     everyone: t('mentionEveryone'),
   };
   if (pending !== undefined) {
@@ -185,11 +195,36 @@ function LastMessage({
   const self = useSelfId();
   const message = view.stored;
   const sender = useUserName(group ? message?.senderId : undefined);
+  const senderPending = useDirectoryUser(group ? message?.senderId : undefined) === undefined;
   if (message === undefined) return null;
   if (message.deletedAt !== undefined || view.pending.includes('delete'))
     return <>{t('previewDeleted')}</>;
   if (message.kind !== undefined && message.kind !== 0) return <>{t('previewUnknown')}</>;
   const text = plainText(view.displayBody, view.displayMentions, names, PREVIEW_LENGTH);
   if (message.senderId === self) return <>{t('previewYou', { text })}</>;
-  return <>{group ? t('previewSender', { name: sender, text }) : text}</>;
+  // The sender's name not answered yet: the text alone, the name comes in front when it arrives.
+  return <>{group && !senderPending ? t('previewSender', { name: sender, text }) : text}</>;
+}
+
+/**
+ * The users the last line mentions: asked for, and the row drawn again when one of them is
+ * answered (the line is a string, so it reads the cache directly).
+ */
+function useMentionedUsers(userIds: readonly string[] | undefined): void {
+  const directory = useDirectoryCache();
+  const key = userIds === undefined ? '' : userIds.join(',');
+  const [, setAnswered] = useState(0);
+  useEffect(() => {
+    if (key === '') return undefined;
+    const ids = key.split(',');
+    directory.request(ids);
+    const offs = ids.map((id) =>
+      directory.subscribe(id, () => {
+        setAnswered((count) => count + 1);
+      }),
+    );
+    return () => {
+      for (const off of offs) off();
+    };
+  }, [directory, key]);
 }

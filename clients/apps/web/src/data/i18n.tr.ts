@@ -17,7 +17,7 @@ export default defineCatalog({
     'Bazı mesajlarınız ya da değişiklikleriniz henüz sunucuya ulaşmadı. Oturumu şimdi kapatırsanız bunlar bu tarayıcıdan silinir ve gönderilmez.',
   pendingSignOut: 'Yine de oturumu kapat',
   pendingStay: 'Vazgeç',
-  userPending: 'Kullanıcı',
+  userPending: 'Ad yükleniyor',
   untitledGroup: 'Adsız grup',
   generalChannel: 'Genel',
   userUnknown: 'Bilinmeyen kullanıcı',

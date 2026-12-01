@@ -399,8 +399,11 @@ export class DataLayer {
       // Drafts are local data of the user: in the user's store, read before the shell shows.
       const drafts = new DraftStore({ kv: storage.kv, timers: this.deps.timers });
       await drafts.load();
+      // The names kept from earlier sessions, read before the shell shows like the drafts: the
+      // rows draw them at once, and only the ids not held fresh are asked for.
+      const names = await storage.kv.get(DIRECTORY_KEY).catch(() => undefined);
       signal.throwIfAborted();
-      const directory = this.createDirectory(client, storage);
+      const directory = this.createDirectory(client, storage, names);
       this.wire(client);
       this.set({
         phase: 'active',
@@ -501,11 +504,16 @@ export class DataLayer {
     ];
   }
 
-  private createDirectory(client: ChatClient, storage: Storage): DirectoryCache {
+  private createDirectory(
+    client: ChatClient,
+    storage: Storage,
+    names: string | undefined,
+  ): DirectoryCache {
     const directory = new DirectoryCache({
       resolve: (ids) => client.directoryApi.resolve(ids),
       timers: this.deps.timers,
     });
+    if (names !== undefined) directory.importEntries(parseRecords(names));
     const open = () => client.store.getState().featureLevel >= FEATURE_LEVEL_M3;
     directory.setEnabled(open());
     let persistTimer: unknown = null;
@@ -520,12 +528,6 @@ export class DataLayer {
     const offChange = directory.onChange(() => {
       persistTimer ??= this.deps.timers.setTimeout(persist, DIRECTORY_PERSIST_MS);
     });
-    storage.kv
-      .get(DIRECTORY_KEY)
-      .then((text) => {
-        if (text !== undefined) directory.importEntries(parseRecords(text));
-      })
-      .catch(() => undefined);
     this.wiring.push(() => {
       offStore();
       offChange();
