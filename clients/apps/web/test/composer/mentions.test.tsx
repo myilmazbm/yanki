@@ -72,6 +72,34 @@ test('@ offers the members by name; a pick sends the token and the typed list', 
   ]);
 });
 
+/** A key typed as the browser does: the text goes in at the caret, then `input`. */
+function typeAtCaret(element: HTMLTextAreaElement, text: string): void {
+  act(() => {
+    element.setRangeText(text, element.selectionStart, element.selectionEnd, 'end');
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+test('a key typed at once after a pick stays where it was typed', async () => {
+  const chat = new FakeChat();
+  chat.patch({ type: 'group', title: 'Ekip' });
+  chat.members = [{ userId: ALI, role: 'member' }];
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const user = userEvent.setup();
+  await user.type(field(), '@name');
+  const option = await screen.findByRole('option', { name: /Name a1/ });
+  // The pick and the next key in the same task: no timer may run between them.
+  act(() => {
+    option.click();
+  });
+  typeAtCaret(field(), 'n');
+  // Whatever the pick left for later runs now, before the rest is typed.
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  typeAtCaret(field(), 'otlara');
+  expect(field().value).toBe('@Name a1 notlara');
+  expect(document.activeElement).toBe(field());
+});
+
 test('a restored draft keeps its picks and labels; token-shaped text typed by the user stays text', async () => {
   const chat = new FakeChat();
   chat.patch({ type: 'group', title: 'Ekip' });
