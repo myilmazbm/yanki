@@ -12,7 +12,6 @@
 // thread replies), and drives the installed Microsoft Edge through playwright-core (channel
 // "msedge"; nothing is downloaded). No realtime node runs: the app starts from its local store
 // with the connection down, which is what a cold start paints first anyway. See README.md.
-import { execFileSync } from 'node:child_process';
 import {
   createReadStream,
   existsSync,
@@ -22,22 +21,16 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import * as esbuild from 'esbuild';
+import { chromium } from 'playwright-core';
+// The one production build of the web app, shared with the end-to-end rig (apps/web/e2e/rig).
+import { buildWeb } from '../../apps/web/e2e/rig/web-build.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const clients = resolve(here, '../..');
-const webRoot = join(clients, 'apps/web');
-// The tool is not a workspace package (the lockfile is frozen in wave 1): it borrows the
-// dependencies already installed for the web app, the spike harness and the workspace root.
-const fromWeb = createRequire(join(webRoot, 'package.json'));
-const fromSpike = createRequire(join(clients, 'apps/spike-message-list/package.json'));
-const fromRoot = createRequire(join(clients, 'package.json'));
-const { chromium } = fromSpike('playwright-core');
-const esbuild = fromRoot('esbuild');
 
 const { values: args } = parseArgs({
   options: {
@@ -82,32 +75,15 @@ const SEED = {
 
 // ---- Builds -------------------------------------------------------------------------------
 
-function buildVariant(variant) {
+async function buildVariant(variant) {
   const outDir = join(WORK, 'build', variant.replace(/[^a-z0-9-]/gi, '_'));
   if (args['skip-build'] && existsSync(join(outDir, 'index.html'))) return outDir;
-  const vite = join(dirname(fromWeb.resolve('vite/package.json')), 'bin/vite.js');
   console.log(`building ${variant} …`);
-  execFileSync(
-    process.execPath,
-    [
-      vite,
-      'build',
-      '--outDir',
-      outDir,
-      '--emptyOutDir',
-      '--logLevel',
-      'warn',
-      ...(args.profile ? ['--minify', 'false'] : []),
-    ],
-    {
-      cwd: webRoot,
-      stdio: 'inherit',
-      env: {
-        ...process.env,
-        ...(variant === 'fix' ? {} : { VITE_YANKI_TIMELINE_VARIANT: variant }),
-      },
-    },
-  );
+  await buildWeb({
+    outDir,
+    ...(variant === 'fix' ? {} : { env: { VITE_YANKI_TIMELINE_VARIANT: variant } }),
+    ...(args.profile ? { minify: false } : {}),
+  });
   return outDir;
 }
 
@@ -119,7 +95,6 @@ async function seedBundle() {
     format: 'iife',
     platform: 'browser',
     target: 'es2022',
-    nodePaths: [join(webRoot, 'node_modules')],
     logLevel: 'warning',
   });
   return result.outputFiles[0].text;
@@ -466,7 +441,8 @@ function summary(results) {
 // ---- Main -------------------------------------------------------------------------------------
 
 mkdirSync(WORK, { recursive: true });
-const builds = Object.fromEntries(VARIANTS.map((variant) => [variant, buildVariant(variant)]));
+const builds = {};
+for (const variant of VARIANTS) builds[variant] = await buildVariant(variant);
 const bundle = await seedBundleCached();
 const server = await serve();
 const profile = join(WORK, 'profile');
