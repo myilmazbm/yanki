@@ -28,6 +28,6 @@ export default defineCatalog({
   starting: 'Başlatılıyor…',
   startFailed: 'Sohbet başlatılamadı. Yeniden deneyin.',
   startRateLimited: 'Kısa sürede çok sohbet başlatıldı. Biraz bekleyip yeniden deneyin.',
-  startTooMany: 'Bu grup için çok fazla kişi seçildi.',
+  startOverLimit: 'Grubun adı ya da kişi sayısı sınırı aşıyor.',
   startNotFound: 'Seçilen kişilerden biri artık bulunamıyor.',
 });

@@ -257,7 +257,8 @@ function StartForm({
   function errorText(failure: unknown): string {
     if (isYankiApiError(failure)) {
       if (failure.status === 429) return t('startRateLimited');
-      if (failure.status === 422) return t('startTooMany');
+      // 422 is the group name's or the group size's limit; the answer does not say which.
+      if (failure.status === 422) return t('startOverLimit');
       if (failure.status === 404) return t('startNotFound');
     }
     return t('startFailed');

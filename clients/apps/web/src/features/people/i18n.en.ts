@@ -33,6 +33,6 @@ export default {
   starting: 'Starting…',
   startFailed: 'The chat could not be started. Try again.',
   startRateLimited: 'Too many chats started in a short time. Wait a moment and try again.',
-  startTooMany: 'Too many people are selected for this group.',
+  startOverLimit: 'The group name or the number of people is over the limit.',
   startNotFound: 'One of the selected people can no longer be found.',
 } satisfies TranslationOf<typeof tr>;
