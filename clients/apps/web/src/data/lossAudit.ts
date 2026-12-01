@@ -8,8 +8,9 @@
  * when it runs, in the tab that runs the engine:
  *
  * - **First run of a page load:** after the session has the server's list (`listSynced`, the first
- *   `/sync` of this client), 5–15 s later, so neither the first paint nor the first interaction
- *   pays for it, and the page loads of a morning do not ask at the same second. A session that
+ *   `/sync` of this client, which comes after the first screen is drawn), 1–3 s later: short, so
+ *   a session-day of a few seconds (a quick look from a link) still completes one, and spread a
+ *   little so the page loads of a morning do not ask at the same second. A session that
  *   starts close to UTC midnight runs before midnight (the row of that day is born by that
  *   `/sync` and closes only with a completion the same day).
  * - **Once per UTC day:** a completed run is remembered for this session and UTC day in the
@@ -20,7 +21,7 @@
  *   follows the wall clock in steps of at most five minutes, so a computer that slept still runs
  *   the day's audit when it wakes.
  * - **Quiet** while the connection is not open or the browser is offline (it waits for the
- *   connection, then 5–15 s), below feature level 3, and whenever the engine does not run here
+ *   connection, then 1–3 s), below feature level 3, and whenever the engine does not run here
  *   (another tab is the active one, the tab is out of date, no session): the data layer starts
  *   this with the engine and stops it with the engine (`DataLayer`'s wiring).
  * - **A failed run** (the completion report did not reach the server: offline, a 429 of the
@@ -49,9 +50,14 @@ const DAY = 24 * 60 * MINUTE;
 
 /** The schedule's times (milliseconds). */
 export const LOSS_AUDIT_TIMES = {
-  /** First run of a page load (or after the connection came back): this plus up to `firstSpread`. */
-  first: 5 * SECOND,
-  firstSpread: 10 * SECOND,
+  /**
+   * First run of a page load (or after the connection came back): this plus up to `firstSpread`.
+   * Short, so a session-day that lasts a few seconds still completes its audit (§1.3 line 8 fails
+   * the day otherwise); `listSynced` comes after the first screen is drawn, and a run is a few
+   * sequential requests.
+   */
+  first: 1 * SECOND,
+  firstSpread: 2 * SECOND,
   /** The next day's run: this long after UTC midnight plus up to `daySpread`. */
   dayStart: 5 * MINUTE,
   daySpread: 60 * MINUTE,

@@ -119,10 +119,10 @@ test('runs after the list is synced, then once per UTC day and session', async (
   expect(tab.runs).toHaveLength(0); // the list is not the server's yet
 
   tab.set({ listSynced: true });
-  await tab.clock.advance(5 * SECOND);
+  await tab.clock.advance(SECOND);
   expect(tab.runs).toHaveLength(0); // not on the way to the first screen
-  await tab.clock.advance(10 * SECOND);
-  expect(tab.runs).toHaveLength(1);
+  await tab.clock.advance(2 * SECOND);
+  expect(tab.runs).toHaveLength(1); // soon enough for a session-day of a few seconds
   expect(JSON.parse((await tab.storage.kv.get(LOSS_AUDIT_MARK_KEY)) ?? '{}')).toEqual({
     sessionId: 'session-1',
     day: '2026-12-01',

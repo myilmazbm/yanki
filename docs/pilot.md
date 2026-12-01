@@ -264,7 +264,7 @@ Admin paneli: sol şeritte **Yönetim** → **Kayıp denetimi**. "Gün (UTC)" al
 Satırı o oturumun o günkü ilk başarılı eşitlemesi (ya da ilk denetimi) doğurur. O gün hiç bağlanmayan kişinin satırı yoktur;
 bu bir eksik değildir.
 
-Web uygulaması denetimi kendisi başlatır; kullanıcı bir şey yapmaz. Oturum sunucunun sohbet listesini aldıktan 5–15 sn sonra
+Web uygulaması denetimi kendisi başlatır; kullanıcı bir şey yapmaz. Oturum sunucunun sohbet listesini aldıktan 1–3 sn sonra
 (açılış ekranını geciktirmez), oturum başına UTC gününde bir kez: aynı gün yeniden yüklenen sayfa ya da ikinci sekme yeniden
 denetlemez. Açık kalan sekme ertesi UTC gününün ilk saatinde (00:05–01:05 UTC, Türkiye saatiyle 03:05–04:05) yeniden denetler;
 bilgisayar uyuyorsa uyandığında. Bağlantı yokken beklemez, bağlantı dönünce denetler; bildirimi sunucuya ulaşmayan denetim
@@ -278,7 +278,7 @@ Bir gün şu durumların **herhangi birinde** başarısızdır:
 
 1. Ekran o gün için "kapalı" diyor.
 2. Bir satırın Sonucu **"Tamamlanmadı"**: o oturum o gün hiç denetim bitirmedi ya da bitirdiğini bildiremedi. Birkaç saniye
-   yaşamış bir oturum da sayılır (açılıştan sonraki 5–15 sn dolmadan kapanan sekme denetlemez): çıkış kriteri ancak eksiksiz
+   yaşamış bir oturum da sayılır (sohbet listesi geldikten sonraki 1–3 sn dolmadan kapanan sekme denetlemez): çıkış kriteri ancak eksiksiz
    kapsamayla kapanır. Böyle bir satırda "Son denetim" boştur; "İlk görülme" oturumun o günkü ilk eşitlemesidir ve oturumun ne
    kadar yaşadığını söylemez. Bütün gün açık kalmış ama bağlantısı hiç dönmemiş bir sekme de, birkaç saniyelik bir sekme de
    böyle görünür; satırı "kısa ömürlü" diye geçmeyin, araştırın.
