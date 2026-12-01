@@ -12,11 +12,25 @@
 //   remove    stops the pilot and deletes its instance and its work folder
 //   supervise (internal) the supervisor itself
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { deleteInstance, killNode, readState, run } from '../../../apps/web/e2e/rig/run-state.ts';
+import {
+  deleteInstance,
+  isAlive,
+  killNode,
+  readState,
+  run,
+} from '../../../apps/web/e2e/rig/run-state.ts';
 import {
   createDatabase,
   freePort,
@@ -412,6 +426,65 @@ async function remove(p: Paths): Promise<void> {
   say(existsSync(p.work) ? `could not remove all of ${p.work}` : `${p.work} removed`);
 }
 
+/**
+ * The commands that create, start, stop or delete the LocalDB instance run where the supervisor
+ * runs: in a process WMI starts. A shell inside a packaged application (the Claude app) sees a
+ * private copy of the user's registry, in which `sqllocaldb` keeps its instances; an instance made
+ * there does not exist for the supervisor (seen on 2026-12-01). Started through WMI, every command
+ * sees the user's own registry, whoever runs it.
+ */
+const OUTSIDE = new Set(['init', 'stop', 'switch', 'remove']);
+
+async function runOutside(p: Paths, argv: readonly string[]): Promise<number> {
+  // Outside the work folder: `remove` deletes that folder.
+  const log = join(
+    tmpdir(),
+    `yanki-pilot-command-${String(Date.now())}-${String(process.pid)}.log`,
+  );
+  writeFileSync(log, '');
+  const quote = (text: string) => `"${text}"`;
+  const script = process.argv[1];
+  if (script === undefined) throw new Error('no script path');
+  const commandLine = [
+    quote(process.execPath),
+    quote(script),
+    ...argv.map(quote),
+    '--work',
+    quote(p.work),
+    '--outside-log',
+    quote(log),
+  ].join(' ');
+  // Not in the work folder either: a process's current folder cannot be deleted.
+  const pid = await startDetached(commandLine, tmpdir());
+  let shown = 0;
+  const show = () => {
+    const text = readFileSync(log, 'utf8');
+    const fresh = text.slice(shown);
+    shown = text.length;
+    const lines = fresh.split('\n').filter((line) => !line.startsWith('#exit '));
+    if (lines.join('').trim() !== '') process.stdout.write(lines.join('\n'));
+    return /#exit (-?\d+)\s*$/.exec(text);
+  };
+  for (;;) {
+    await sleep(500);
+    const ended = show();
+    if (ended?.[1] !== undefined) {
+      rmSync(log, { force: true });
+      return Number(ended[1]);
+    }
+    if (!isAlive(pid)) {
+      await sleep(500);
+      const late = show();
+      if (late?.[1] !== undefined) {
+        rmSync(log, { force: true });
+        return Number(late[1]);
+      }
+      console.error(`the command ended without an exit code; its output is in ${log}`);
+      return 1;
+    }
+  }
+}
+
 export async function main(argv: readonly string[]): Promise<void> {
   const [command, ...rest] = argv;
   if (command === 'seat') {
@@ -430,9 +503,22 @@ export async function main(argv: readonly string[]): Promise<void> {
       'pause-file': { type: 'string' },
       day: { type: 'string' },
       yes: { type: 'boolean', default: false },
+      'outside-log': { type: 'string' },
     },
   });
   const p = paths(workFolder(values.work));
+  if (command !== undefined && OUTSIDE.has(command) && values['outside-log'] === undefined) {
+    process.exitCode = await runOutside(p, argv);
+    return;
+  }
+  const outsideLog = values['outside-log'];
+  if (outsideLog !== undefined) {
+    const write = (...parts: unknown[]) => {
+      appendFileSync(outsideLog, `${parts.map(String).join(' ')}\n`);
+    };
+    console.log = write;
+    console.error = write;
+  }
   const confine = values.confine;
   const pauseFile = values['pause-file'];
   switch (command) {
@@ -476,7 +562,15 @@ export async function main(argv: readonly string[]): Promise<void> {
   }
 }
 
-main(process.argv.slice(2)).catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
-});
+main(process.argv.slice(2))
+  .catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    // A command run through WMI tells its caller how it ended (runOutside).
+    const at = process.argv.indexOf('--outside-log');
+    const log = at > 0 ? process.argv[at + 1] : undefined;
+    if (log !== undefined)
+      appendFileSync(log, `#exit ${String(Number(process.exitCode ?? 0) || 0)}\n`);
+  });
