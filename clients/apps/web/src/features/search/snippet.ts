@@ -42,8 +42,11 @@ const WINDOW_MIN = SNIPPET_LENGTH - 2;
 // Noncharacters (U+FDD0..U+FDEF) are free for internal use; any in the snippet become U+FFFD.
 const OPEN = '\uFDD0';
 const CLOSE = '\uFDD1';
-const RESERVED = /[\uFDD0-\uFDEF]/g;
-const SENTINELS = /[\uFDD0\uFDD1]/g;
+/** The last noncharacter of the block (the first is {@link OPEN}). */
+const LAST_RESERVED = '\uFDEF';
+// Built from the constants: the range has no literal in a character class.
+const RESERVED = new RegExp(`[${OPEN}-${LAST_RESERVED}]`, 'g');
+const SENTINELS = new RegExp(`[${OPEN}${CLOSE}]`, 'g');
 /**
  * An escaped delimiter (`\*`) becomes one of these before parsing, so a delimiter left in the
  * parser's text is known to be the source's own (a cut half) and an escaped one is not.
@@ -69,7 +72,7 @@ export function snippetPieces(
   const cut = text.length >= WINDOW_MIN;
   let source = mark(text, highlights);
   if (cut) source = trimCutEdges(source);
-  const userIds = [...new Set(Array.from(source.matchAll(MENTION), (match) => match[1] ?? ''))];
+  const userIds = [...new Set(Array.from(source.matchAll(MENTION), ([, userId]) => userId ?? ''))];
   const units = flatten(parseBody(source, { userIds }));
   return pieces(cut ? dropCutDelimiters(units) : units);
 }
@@ -122,7 +125,7 @@ function wholeChar(text: string, index: number, direction: -1 | 1): number {
 
 /** Only the highlight boundaries of `dropped` (they must not get lost with it). */
 function keepSentinels(dropped: string): string {
-  return Array.from(dropped.matchAll(SENTINELS), (match) => match[0]).join('');
+  return Array.from(dropped.matchAll(SENTINELS), ([boundary]) => boundary).join('');
 }
 
 /**
