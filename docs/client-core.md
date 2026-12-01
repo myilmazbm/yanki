@@ -366,7 +366,7 @@ silme, tepki ekleme ve kaldırma. M3'te:
   olarak okunan kod da tanınmayandır. Kalıcı hatada gönderim kaydı `failed` kalır ve ona bağlı işlemler aynı yazımda düşer
   (ayrıca bildirilmez). Kalıcı hataya düşen düzenleme, silme ve tepki işlemi hatayı kaydeden yazımda kuyruktan çıkar (T14
   kural 5, P20 (be)): katmanı kalkar, mesaj sunucudaki hâliyle görünür (`failed` değildir), `operationFailed` bir kez
-  bildirir; saklanan işlemin `failed` durumu artık yazılmaz. Kayıp denetiminin `failedOperations` sayısı başarısız
+  bildirir; saklanan işlemin `failed` durumu artık yazılmaz (eski bir depoda kalanı motor depoyu açarken siler). Kayıp denetiminin `failedOperations` sayısı başarısız
   gönderimlerdir.
 - `hasPendingOperations()` gönderimleri (bekleyen ya da `failed`; başarısız gönderim kullanıcının yeniden denemesini ya da
   atmasını bekler) ve bekleyen işlemleri sayar; ack almış (`acked`, yalnız katmanı bekleyen) işlem sayılmaz. Ack'i gelen
