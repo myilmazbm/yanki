@@ -209,6 +209,32 @@ test('a draft typed just before the page is hidden or left is written then, not 
   expect(await t.storages[0]?.kv.get(DRAFTS_KEY)).toContain('half a sentence');
 });
 
+test("a draft typed just before a reload comes back from the tab's copy, not once the data was deleted", async () => {
+  const w = world();
+  const sessionCopy = { value: undefined as string | undefined };
+  const a = tab(w, 'A', { sessionCopy });
+  await signIn(a, ALICE);
+  a.layer.state.getState().drafts?.set('c1', 'typed just now');
+  a.hidePage(true);
+  // The store's write did not finish before the page went.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await a.storages[0]?.kv.delete(DRAFTS_KEY);
+  w.locks.crash();
+  const reloaded = tab(w, 'A2', { sessionCopy });
+  await signIn(reloaded, ALICE);
+  expect(reloaded.layer.state.getState().drafts?.get('c1')).toBe('typed just now');
+
+  // Left again, and signed out in another tab meanwhile (the database deleted): the copy the
+  // tab still holds is bound to that store and comes back nowhere.
+  reloaded.hidePage(true);
+  expect(sessionCopy.value).toContain('typed just now');
+  w.locks.crash();
+  await w.dbs.destroy(databaseName(ALICE), () => undefined);
+  const again = tab(w, 'A3', { sessionCopy });
+  await signIn(again, ALICE);
+  expect(again.layer.state.getState().drafts?.get('c1')).toBe('');
+});
+
 describe('one active tab', () => {
   test('"use here" opens the store only after the active tab closed it; the old tab shows the screen', async () => {
     const w = world();

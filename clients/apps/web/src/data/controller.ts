@@ -21,7 +21,7 @@
  * hand-over to another tab, a failed start), and an ended session is learnt from the engine's
  * `sessionEnded`; nothing here polls the session.
  */
-import { FEATURE_LEVEL_M3 } from '@yanki/core';
+import { FEATURE_LEVEL_M3, uuidv7 } from '@yanki/core';
 import type {
   ChatClient,
   CurrentSessionResponse,
@@ -113,14 +113,31 @@ export interface DataLayerDeps {
   logger: Logger;
   /**
    * `listener` runs when the page is hidden or left (`visibilitychange` to hidden, `pagehide`):
-   * the drafts written in the last moments go to the store then. Returns the unsubscribe.
+   * the drafts written in the last moments go to the store then; `leaving` on `pagehide`. Returns
+   * the unsubscribe.
    */
-  onPageHide?: (listener: () => void) => () => void;
+  onPageHide?: (listener: (leaving: boolean) => void) => () => void;
+  /**
+   * The drafts' copy in this browser tab across a reload or a navigation (A10): a write to the
+   * store started while the page goes does not finish, so the leaving page also puts what it holds
+   * here, synchronously, and the next page of the tab takes it at its first start. It is bound to
+   * the store it came from (a token in the store's `kv`, deleted with the local data), and only the
+   * page load that took it may use it.
+   */
+  draftCopy?: {
+    /** The copy the previous page of this tab left; once (later calls: `undefined`). */
+    take: () => string | undefined;
+    /** Writes the copy (the page is going). */
+    put: (text: string) => void;
+  };
   /** How long a blocked open may wait before the sign-in step says why. Default 2 s. */
   blockedGraceMs?: number;
   /** How long "use here" waits before telling the user to close the other tab. Default 5 s. */
   takeoverWaitMs?: number;
 }
+
+/** `kv` key of the token the drafts' copy is bound to (deleted with the database). */
+const DRAFT_COPY_TOKEN_KEY = 'yanki.web.draftCopyToken';
 
 /** `kv` key of the persisted directory answers (deleted with the database). */
 const DIRECTORY_KEY = 'yanki.web.directory';
@@ -205,6 +222,8 @@ export class DataLayer {
     if (phase === 'active' || phase === 'other-tab' || phase === 'taking-over') return;
     if (this.starting === null) {
       if (!(await this.deps.lock.tryAcquire())) {
+        // Another tab was active meanwhile and may have changed the drafts: the copy is stale.
+        this.deps.draftCopy?.take();
         this.set({ phase: 'other-tab' });
         return;
       }
@@ -269,6 +288,8 @@ export class DataLayer {
    */
   readonly onSessionState = (state: SessionState): void => {
     if (state.status !== 'signed-out') return;
+    // No session: a copy of drafts the previous page left is not kept (K11 (d), P18 (b)).
+    this.deps.draftCopy?.take();
     if (this.releaseOnSignedOut) {
       // The sign-out held the lock until now (see teardownStep).
       this.releaseOnSignedOut = false;
@@ -421,6 +442,12 @@ export class DataLayer {
       // Drafts are local data of the user: in the user's store, read before the shell shows.
       const drafts = new DraftStore({ kv: storage.kv, timers: this.deps.timers });
       await drafts.load();
+      const copy = this.deps.draftCopy?.take();
+      const copyToken = await this.draftCopyToken(storage);
+      if (copy !== undefined && copyToken !== undefined) {
+        const parsed = parseDraftCopy(copy);
+        if (parsed?.token === copyToken) drafts.restore(parsed.drafts);
+      }
       // The names kept from earlier sessions, read before the shell shows like the drafts: the
       // rows draw them at once, and only the ids not held fresh are asked for.
       const names = await storage.kv.get(DIRECTORY_KEY).catch(() => undefined);
@@ -428,8 +455,11 @@ export class DataLayer {
       const directory = this.createDirectory(client, storage, names);
       this.wire(client);
       // A draft waits a moment before it is written; a reload or a closed tab must not drop it.
-      const offPageHide = this.deps.onPageHide?.(() => {
+      const offPageHide = this.deps.onPageHide?.((leaving) => {
         void drafts.flush();
+        if (leaving && copyToken !== undefined) {
+          this.deps.draftCopy?.put(JSON.stringify({ token: copyToken, drafts: drafts.snapshot() }));
+        }
       });
       if (offPageHide !== undefined) this.wiring.push(offPageHide);
       this.set({
@@ -458,6 +488,20 @@ export class DataLayer {
     if (this.releaseAfterStart) {
       this.releaseAfterStart = false;
       this.onReleaseRequest();
+    }
+  }
+
+  /** The store's drafts-copy token, made once per store; `undefined` when the store refuses. */
+  private async draftCopyToken(storage: Storage): Promise<string | undefined> {
+    if (this.deps.draftCopy === undefined) return undefined;
+    try {
+      const held = await storage.kv.get(DRAFT_COPY_TOKEN_KEY);
+      if (held !== undefined) return held;
+      const token = uuidv7();
+      await storage.kv.set(DRAFT_COPY_TOKEN_KEY, token);
+      return token;
+    } catch {
+      return undefined;
     }
   }
 
@@ -740,4 +784,15 @@ function parseRecords(text: string): DirectoryRecord[] {
 /** An error for a log line: its type and message, never data. */
 function describe(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : typeof error;
+}
+
+/** A drafts' copy as the leaving page wrote it; `undefined` when damaged. */
+function parseDraftCopy(text: string): { token: string; drafts: string } | undefined {
+  try {
+    const parsed = JSON.parse(text) as { token?: unknown; drafts?: unknown } | null;
+    if (typeof parsed?.token !== 'string' || typeof parsed.drafts !== 'string') return undefined;
+    return { token: parsed.token, drafts: parsed.drafts };
+  } catch {
+    return undefined;
+  }
 }

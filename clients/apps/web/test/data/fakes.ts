@@ -136,11 +136,18 @@ export class FakeDatabases {
   blockDelete: string | null = null;
   private readonly waiting = new Map<string, () => void>();
   maxOpen = 0;
+  /** Each database's key/value area: kept across opens, gone with the database. */
+  private readonly kvAreas = new Map<string, MemoryStorage>();
   /** The open connections' `onVersionChange`, by database. */
   private readonly upgradeListeners = new Map<string, Set<() => void>>();
 
   storage(name: string, tab: string, onVersionChange?: () => void): Storage {
     const memory = new MemoryStorage();
+    let area = this.kvAreas.get(name);
+    if (area === undefined) {
+      area = new MemoryStorage();
+      this.kvAreas.set(name, area);
+    }
     const opened = { value: false };
     if (onVersionChange !== undefined) {
       const listeners = this.upgradeListeners.get(name) ?? new Set();
@@ -149,7 +156,7 @@ export class FakeDatabases {
     }
     // Only what the data layer and the fake client call: open, close and the key/value area.
     return {
-      kv: memory.kv,
+      kv: area.kv,
       open: async () => {
         await memory.open();
         if (opened.value) return;
@@ -175,11 +182,13 @@ export class FakeDatabases {
       return new Promise((resolve) => {
         this.waiting.set(name, () => {
           this.existing.delete(name);
+          this.kvAreas.delete(name);
           resolve();
         });
       });
     }
     this.existing.delete(name);
+    this.kvAreas.delete(name);
     return Promise.resolve();
   }
 
@@ -281,8 +290,8 @@ export interface Tab {
   readonly layer: DataLayer;
   /** The stores this tab created, in order. */
   readonly storages: Storage[];
-  /** The page is hidden or left (`visibilitychange` to hidden, `pagehide`). */
-  hidePage(): void;
+  /** The page is hidden (`visibilitychange`), or left when `leaving` (`pagehide`). */
+  hidePage(leaving?: boolean): void;
   /** The tab stops running code (frozen): it hears nothing on the channel any more. */
   freeze(): void;
   readonly clients: FakeClient[];
@@ -323,18 +332,26 @@ export function world(): World {
 }
 
 /** One browser tab of `w`. */
-export function tab(w: World, name: string, options: { startFails?: boolean } = {}): Tab {
+export function tab(
+  w: World,
+  name: string,
+  options: { startFails?: boolean; sessionCopy?: { value: string | undefined } } = {},
+): Tab {
   const clients: FakeClient[] = [];
   const ended: SessionEndReason[] = [];
   const endOptions: EndSessionOptions[] = [];
   const sent: unknown[] = [];
   const storages: Storage[] = [];
-  const pageHide = new Set<() => void>();
+  const pageHide = new Set<(leaving: boolean) => void>();
+  // The tab's session storage: the page takes the drafts' copy out when it loads.
+  const sessionCopy = options.sessionCopy ?? { value: undefined };
+  let heldCopy = sessionCopy.value;
+  sessionCopy.value = undefined;
   const channel = w.bus.channel();
   const result: Tab = {
     storages,
-    hidePage: () => {
-      for (const listener of pageHide) listener();
+    hidePage: (leaving = false) => {
+      for (const listener of pageHide) listener(leaving);
     },
     freeze: () => {
       channel.close();
@@ -395,6 +412,16 @@ export function tab(w: World, name: string, options: { startFails?: boolean } = 
       },
       blockedGraceMs: 20,
       takeoverWaitMs: 50,
+      draftCopy: {
+        take: () => {
+          const copy = heldCopy;
+          heldCopy = undefined;
+          return copy;
+        },
+        put: (text) => {
+          sessionCopy.value = text;
+        },
+      },
       onPageHide: (listener) => {
         pageHide.add(listener);
         return () => {

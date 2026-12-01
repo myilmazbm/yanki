@@ -55,6 +55,37 @@ export class DraftStore {
       return;
     }
     if (text === undefined) return;
+    this.absorb(text);
+  }
+
+  /**
+   * Replaces the drafts with `text`, a {@link DraftStore.snapshot} taken when the page this one
+   * replaces went (it is newer than the store, whose write may not have finished), and writes them.
+   */
+  restore(text: string): void {
+    if (this.closed) return;
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (typeof parsed !== 'object' || parsed === null) return;
+    } catch {
+      return; // A damaged copy: the store's drafts stay.
+    }
+    this.drafts.clear();
+    this.absorb(text);
+    this.dirty = true;
+    void this.flush();
+  }
+
+  /** The drafts as the store holds them once written, synchronously (the page is going). */
+  snapshot(): string {
+    return JSON.stringify(Object.fromEntries(this.kept()));
+  }
+
+  private kept(): [string, Draft][] {
+    return [...this.drafts.entries()].sort(([, a], [, b]) => b.at - a.at).slice(0, this.maxDrafts);
+  }
+
+  private absorb(text: string): void {
     try {
       const parsed: unknown = JSON.parse(text);
       if (typeof parsed !== 'object' || parsed === null) return;
@@ -103,9 +134,7 @@ export class DraftStore {
     }
     if (!this.dirty || this.closed) return this.writing;
     this.dirty = false;
-    const kept = [...this.drafts.entries()]
-      .sort(([, a], [, b]) => b.at - a.at)
-      .slice(0, this.maxDrafts);
+    const kept = this.kept();
     const { kv } = this.options;
     this.writing = this.writing
       .then(() =>

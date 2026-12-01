@@ -52,6 +52,43 @@ try {
   // Storage disabled: there is nothing to remove either.
 }
 
+// The drafts' copy across a reload (`DataLayerDeps.draftCopy`): the tab's session storage holds
+// it only from the leaving page's `pagehide` to the next page's start, which takes it out at once.
+const DRAFT_COPY_KEY = 'yanki.web.draftCopy';
+function sessionStore(): globalThis.Storage | undefined {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return undefined; // Storage disabled: no copy (the store's own write still runs).
+  }
+}
+let draftCopy: string | undefined;
+try {
+  draftCopy = sessionStore()?.getItem(DRAFT_COPY_KEY) ?? undefined;
+  sessionStore()?.removeItem(DRAFT_COPY_KEY);
+} catch {
+  draftCopy = undefined;
+}
+// A page that goes before its start took the copy (a reload right after a reload) passes it on.
+window.addEventListener('pagehide', () => {
+  if (draftCopy === undefined) return;
+  try {
+    sessionStore()?.setItem(DRAFT_COPY_KEY, draftCopy);
+  } catch {
+    // Quota or storage disabled: lost with this page.
+  }
+});
+// A page kept in the back-forward cache comes back running, with its drafts in memory: the copy it
+// left on the way out is not kept.
+window.addEventListener('pageshow', (event) => {
+  if (!event.persisted) return;
+  try {
+    sessionStore()?.removeItem(DRAFT_COPY_KEY);
+  } catch {
+    // Nothing to remove.
+  }
+});
+
 // The engine and the IndexedDB adapter: a chunk of its own, fetched from the start (in parallel
 // with the session check) and awaited by the sign-in step.
 type EngineModule = typeof EngineModuleNs;
@@ -125,14 +162,31 @@ export const dataLayer = new DataLayer({
   // `pagehide` covers a reload or a navigation where no hidden state is reported first.
   onPageHide: (listener) => {
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') listener();
+      if (document.visibilityState === 'hidden') listener(false);
+    };
+    const onPageHide = () => {
+      listener(true);
     };
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', listener);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pagehide', listener);
+      window.removeEventListener('pagehide', onPageHide);
     };
+  },
+  draftCopy: {
+    take: () => {
+      const copy = draftCopy;
+      draftCopy = undefined;
+      return copy;
+    },
+    put: (text) => {
+      try {
+        sessionStore()?.setItem(DRAFT_COPY_KEY, text);
+      } catch {
+        // Quota or storage disabled: the store's own write is all there is.
+      }
+    },
   },
 });
 
