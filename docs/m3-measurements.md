@@ -1456,6 +1456,10 @@ onu ortalamasıyla listeler; 2'nin üstündeki bir örnek evreyi `vmmem`'deki gi
 onun altında tutan sınır tutmuştur. Karşılaştırılan kümeler (temel ve `rev`) aynı koşulda koşar; süreç kümenin ortasında durur ya
 da değişirse eksik olan aynı koşulda yeniden alınır.
 
+Sahip bu ajanı 2026-12-01 yaklaşık 20:50 UTC'de kapattı. Kapandığı sırada süren koşular tutulur ve kapanış anıyla listelenir; ajan
+geri gelirse onun için de katı kural geçer. Bu kurallardan biriyle atılan bir koşunun sayıları, mutlak bir sınırın tuttuğuna kanıt
+olarak yazılabilir ("bozulma altında tuttu"); karşılaştırmada ve kaçırılan bir sınırı açıklamakta hiç kullanılmaz.
+
 ### 4.3 Geçerlilik ve atılanlar
 
 | Koşu | Sonuç | Neden |
@@ -1510,6 +1514,130 @@ Koşulardan önce yazıldı (2026-12-01). Sonuçlar ve geçerlilik aynı bölüm
 | Yeniden kurma sırasında | Temel kümenin koşullarında bir koşu; kararlı durumun başında arama süreçlerinden birinin dizininde `yanki search rebuild` başlar (tarama hızı sınırsız, ürünün varsayılanı). Send→ack p99 kaydedilir; sınırı aşarsa `Yanki:Search:RebuildRowsPerSecond` gerekir (P20 (ac)) |
 | Her koşuda sayılan | Rampada `/sync`'i 503 alan istemci (SQL hatası 233) ve canlı tel çifti: ayrı satırda, ölçüm satırının dışında (lider karar verir) |
 | Geçerlilik | Üretecin kendi kapısı (hız ±%1, zamanlayıcı gecikmesi p99 ≤ 5 ms, işlemci ≤ %80, port tükenmesi 0, kararlı ≥ 20 dk) ve 4.2'nin yabancı süreç kuralı. Üreteç kapısı 8 mantıksal işlemcide tutmazsa kayıttan önce lidere söylenir |
+
+### 5.2 Geçerlilik (2026-12-01, 17:40–21:40 UTC)
+
+| Koşu | Başlangıç (UTC) | Sonuç | Not |
+|---|---|---|---|
+| base-1, base-2, base-3 | 17:41, 18:06, 18:30 | geçerli | Ajan her örnekte 0,8–1,3 (ortalama 1,02); 4.2'nin kuralıyla tutulan tek örnekler: `vmmem` 1,12–1,62 (koşu başına 3–5), `SearchIndexer` 1,11 (base-3) |
+| rebuild-1 | 18:54 | atıldı (`vmmem`) | `vmmem` 19:00:05–19:00:35 arasında ardışık altı örnekte 1,03–1,17. Sayıları "bozulma altında tuttu" olarak yazılır (4.2) |
+| rev-1, rev-2 | 19:59, 20:23 | geçerli | Ajan bütün koşu boyunca 1,02; `vmmem` 1,01–1,07 tek örnekler |
+| rev-3 | 20:47 | atıldı (katı kural) | Ajan kararlı durumun ikinci dakikasında kapandı (son örneği 20:51:49, 0,39–0,50'ye inerek); 20:54:04'te bu oturumun kendi masaüstü uygulaması 1,28 (katı kural). Sayıları gözlem olarak 5.5'te |
+| wavediag-1 | 21:17 | tanı, kayıt değil | Ajan kapalı; `vmmem` 1,06–1,60 tek örnekler |
+
+Her koşunun başında ve sonunda SQL'in maskesi `0xFF00` (iş nesnesi, geri okundu); iki arama süreci her koşunun sonunda çalışıyordu,
+besleme gecikmesi sonda 160–307 ms. Üreteç: zamanlayıcı gecikmesi p99 1,25–2,39 ms, işlemci 8 mantıksal işlemcinin %38–44'ü, port
+tükenmesi 0. Her koşuda 15.000 istemcinin hepsi rampada `/sync`'i tamamladı (rampada 503 yok). Canlı tel çifti: temel ve
+yeniden kurma koşularında 0; `rev` koşularında 1, 8, 2 (hepsi dalga evresinde, M2'nin kaos kaydının izin verdiği aralıkta).
+`rev` koşularından önce iki arama sürecinin de hazır olduğu, bekleyen kuşak ve yeniden kurma olmadığı denetlendi (lider kuralı:
+`rev` temel kümenin durumundan başlar).
+
+### 5.3 Temel küme
+
+Süreler ms, send→ack ve canlı teslim p99.
+
+| Sayı | Sınır | base-1 | base-2 | base-3 | En kötü |
+|---|---|---|---|---|---|
+| Fan-out ack | < 30 | 2,18 | 8,82 | 7,93 | **8,82** |
+| Sohbet ack | < 30 | 5,22 | 11,21 | 10,49 | **11,21** |
+| Fan-out canlı teslim | < 150 | 5,37 | 11,45 | 10,58 | **11,45** |
+| Sohbet canlı teslim | – | 5,46 | 12,27 | 11,56 | 12,27 |
+| En yavaş alıcı (fan-out) | – | 7,06 | 14,67 | 14,20 | 14,67 |
+
+Kuyruk taşması, düşen çerçeve, `ResyncRequired`, `RATE_LIMITED`: üçünde de 0. **Madde 3 arama rolü çalışırken tutar.**
+
+### 5.4 Yeniden kurma sırasında (rebuild-1, atıldı; bozulma altında tuttu)
+
+`yanki search rebuild` kararlı durumun başında (18:57:32 UTC) arama süreci 0'da başladı, 19:57:35'te bitti: yaklaşık 56M satır
+60 dakikada (tarama 3.511 sn, yetişme 92 sn). Koşunun 20 dakikası boyunca: fan-out ack p99 5,93, sohbet ack 8,62, fan-out canlı
+teslim 8,74, en yavaş alıcı 11,89 ms; taşma, `ResyncRequired` ve `RATE_LIMITED` 0. Koşu 4.2'nin `vmmem` kuralıyla atıldı ve yeniden
+alınmadı (lider): bozulma yalnız gecikmeyi artırabilir, sınır onun altında tuttu. **P20 (ac): `Yanki:Search:RebuildRowsPerSecond`
+gerekmiyor**; sınırsız tarama bu düzende sıcak yolu sınırın çok altında bırakır.
+
+### 5.5 `rev` kümesi: tutmadı, ürün kaynaklı
+
+Evre başına p99 (ms). Sürekli = dalga ve patlama dışındaki kararlı durum (1.110 sn), patlama [5 dk, 5 dk 30 sn), dalga
+[12 dk, 13 dk).
+
+| Evre, sayı (sınır) | rev-1 | rev-2 | rev-3 (atıldı, gözlem) |
+|---|---|---|---|
+| Sürekli: fan-out / sohbet ack (< 30) | 6,71 / 9,02 | 5,90 / 7,54 | 5,07 / 6,84 |
+| Sürekli: tepki / düzenleme ack | 7,60 / 8,30 | 7,17 / 8,78 | 6,64 / 8,10 |
+| Sürekli: fan-out canlı teslim (< 150) / değişiklik canlı teslim | 9,23 / 10,04 | 7,99 / 9,18 | 7,40 / 8,52 |
+| Patlama: fan-out / sohbet ack | 8,58 / 8,46 | 5,04 / 5,78 | 4,50 / 5,93 |
+| Patlama: tepki ack / değişiklik canlı teslim | 24,58 / 24,02 | 6,46 / 8,17 | 7,49 / 8,54 |
+| **Dalga: fan-out / sohbet ack** | **3.885 / 2.177** | **3.013 / 2.171** | 3.754 / 3.109 |
+| Dalga: fan-out canlı teslim | 3.887 | 3.033 | 3.762 |
+| Dalga: tepki / düzenleme ack | 3.412 / 3.764 | 2.429 / 2.654 | 3.568 / 4.088 |
+| `ResyncRequired` (hepsi dalgada, hepsi kapsamlı) | 518 | 558 | 602 |
+| Kuyruk taşması / düşen çerçeve | 1 / 257 | 2 / 514 | 1 / 257 |
+| `RATE_LIMITED` (ws) | 945 | 797 | 842 |
+| Yeniden bağlanma: `ReplayComplete` p99 / en çok | 14.295 / 14.600 | 15.000 / 16.451 | 12.591 / 14.399 |
+| `/changes` okumaları: istek / mesaj / p99 | 444 / 35.606 / 4.407 | 424 / 30.804 / 2.519 | 402 / 29.201 / 4.284 |
+
+Sürekli ve patlama evreleri üç koşuda da sınırın çok altında; dalga evresi üçünde de kalır. **Karar: madde 3'ün `rev` satırı
+tutmadı, ürün kaynaklı.** Karar iki geçerli koşuya (rev-1, rev-2) dayanır: "tutmadı" için ürün kaynaklı iki geçerli kalış yeter,
+üç geçerli koşu yalnız "tuttu" için gerekir; bu gece başka `rev` koşusu alınmadı (lider). Dalgada yeniden bağlanan istemcilerin
+yetişme okumaları (önce kaldığı yerden sürdürme okuması, sonra `/sync`) SQL'in işlemcilerini yaklaşık 16–17 sn doyurur ve bütün
+istemcilerin gönderimleri onların arkasında bekler (`LCK_M_U`, zamanlayıcı yol vermeleri); aynısı `rev` trafiği olmadan da olur
+(5.6); M2'nin kapanış yapısında aynı dalga SQL'i doyurmaz ve koşu geçer (5.7).
+
+### 5.6 Dalga tanısı (wavediag-1, 21:17–21:40 UTC; tanı, kayıt değil)
+
+Temel yük ve yalnız dalga (`--wsload:reconnect-at 12m`, `rev` trafiği yok), aynı yapı ve aynı düzen. Koşu dalga yüzünden kalır:
+whole-run fan-out ack p99 100,9 ms, `ReplayComplete` en çok 18.517 ms, `RATE_LIMITED` 86.
+
+- **Gönderene göre ayrım** (üretecin `waveSplit`'i, dalganın dakikası): fan-out ack p99 dalganın kopardığı gönderenlerde 2.181,
+  ötekilerde 2.019 ms; sohbet 2.086 ve 2.601 ms. Bekleme gönderenin kendi yeniden bağlanmasından değil, ortak bir kaynaktan gelir.
+- **Üretecin dağıtımı:** kopan istemci 0–2 sn tekdüze rastgele bekleyip yeniden bağlanır; üretecin zamanlayıcı gecikmesi dalgada en
+  çok 90 ms (koşunun p99'u 1,79 ms). Dalga, üretecin kendi yayılımıyla 2 sn'ye yayılmış 5.000 bağlantıdır.
+- **SQL:** SQL'in 8 mantıksal işlemcisi 21:32:24–21:32:39 arasında 16 saniye boyunca ≥ %90 dolu (saniyelik örnek). Dalgadan 8 sn önce
+  ve 150 sn sonra alınan iki `sys.dm_exec_query_stats` / `sys.dm_os_wait_stats` görüntüsünün farkı (kümenin kendi örneğinde):
+  sürdürme okuması (`@reads` JSON'lu toplu okuma) 6.304 yürütme, yürütme başına 13,2 ms işlemci ve 2.088 mantıksal okuma (toplam
+  83 sn işlemci, iki görüntü arasındaki SQL işlemci süresinin %66'sı); `/sync` okuması 5.479 yürütme, 4,27 ms ve 2.511 okuma (23 sn);
+  gönderimin dört ifadesi birlikte 104.819 yürütme, yürütme başına 0,17 ms işlemci. Bekleme farkları: `LCK_M_U` 328 sn
+  (2.695 bekleme), `SOS_SCHEDULER_YIELD` 241 sn, `PAGEIOLATCH_SH` 228 sn (281.194 bekleme).
+- **Sunucunun sayaçları** (düğümün döküm dosyası): `ResyncRequired` nedene göre `replay_buffer` 305, `replay_plan` 172,
+  `queue_overflow` 1, `replay_abandoned` 1 (toplam 479). Tek kuyruk taşması bir bağlantının tek bir konuşmaya ait giden kuyruğudur
+  (`scope=conversation`, olay 1100 `ConversationOverflow`, 21:32:26 UTC, dalgadan 3 sn sonra): o konuşmanın 257 çerçevesi düştü ve
+  bağlantıya konuşma çapında yeniden eşitleme istendi; konuşmanın kimliği günlüğe yazılmıyor (yakalanmadı). `RATE_LIMITED`'in
+  kaynağı istek kuyruğu bütçesidir (`budget=request_queue`, 86).
+- **Yakalanmayanlar:** sunucunun dakika serileri ve SQL'in istek yuvası beklemeleri.
+- **Düzeneğin payı (olgu olarak, kararı yumuşatmaz):** SQL 8 mantıksal işlemciyle (fiziksel 4 çekirdek) sınırlıdır. Örnek LocalDB'dir
+  (SQL Server 2025 Express): arabellek havuzu Express sınırında, 1.410 MB'ta (`bufferPages` 180.424 sayfa, koşunun başında ve
+  sonunda; dalga tanılarından sonra `sys.dm_os_buffer_descriptors` 1.409 MB); veritabanının kullanılan sayfaları 18,3 GB'tır. `PAGEIOLATCH_SH`'nin 228 sn'si dalganın okumalarının bir kısmının
+  fiziksel olduğunu gösterir; Standard/Enterprise sürümlü ve belleği bol bir üretim sunucusunda bu pay küçülür, işlemci payı
+  (sürdürme okumasının yürütme başına 13 ms'si) kalır.
+
+### 5.7 Aynı dalga M2'nin kapanış yapısında (wavediag-m2, 21:47–22:11 UTC; tanı, kayıt değil)
+
+M2'nin kapanış yapısı (`0e726ba`), aynı veritabanı, aynı yük, dalga kararlı durumun 12. dakikasında, aynı gönderen ayrımı (üretece
+yalnız `waveSplit` eklendi, ürün kodu M2'nin) ve aynı iki SQL görüntüsü (dalgadan 8 sn önce ve 150 sn sonra). SQL aynı iş nesnesiyle
+`0xFF00`'da (sonda geri okundu). Farklar: M2'de arama rolü yok, arama süreçleri çalışmadı; `vmmem` 22:00:06–22:00:36'da 2,0–2,5
+mantıksal işlemci kullandı (dalgadan 2 dk önce; 4.2'ye göre atılırdı, yalnız M2'nin sayılarını kötüleştirebilir), dalganın dakikasında
+yok.
+
+| Sayı | main (wavediag-1) | M2 (wavediag-m2) |
+|---|---|---|
+| Sürdürme okuması: yürütme / yürütme başına işlemci / mantıksal okuma | 6.304 / 13,2 ms / 2.088 | 62 / 0,89 ms / 389 |
+| `/sync` okuması: yürütme / işlemci / okuma | 5.479 / 4,27 ms / 2.511 | 5.000 / 2,05 ms / 2.096 |
+| Gönderim ekleme ifadesi: yürütme / işlemci / okuma | 104.819 / 0,072 ms / 13,4 | 104.869 / 0,068 ms / 13,4 |
+| Gönderimin dört ifadesi birlikte, yürütme başına işlemci | 0,17 ms | 0,16 ms |
+| İki görüntü arasında SQL işlemci süresi | 126 sn | 29 sn |
+| SQL'in ≥ %90 dolu olduğu saniye | 16 | 0 |
+| Bekleme farkı: `LCK_M_U` / `SOS_SCHEDULER_YIELD` / `PAGEIOLATCH_SH` | 328 / 241 / 228 sn | 0 / 1,3 / 34 sn |
+| Dalganın dakikasında fan-out ack p99, kopan / öteki | 2.181 / 2.019 ms | 23,0 / 33,1 ms |
+| Dalganın dakikasında sohbet ack p99, kopan / öteki | 2.086 / 2.601 ms | 20,6 / 34,6 ms |
+| `ResyncRequired` (sunucu, nedene göre) | 479 (`replay_buffer` 305, `replay_plan` 172, `queue_overflow` 1, `replay_abandoned` 1) | 0 |
+| Kuyruk taşması / düşen çerçeve / `RATE_LIMITED` | 1 / 257 / 86 | 0 / 0 / 0 |
+| `ReplayComplete` p99 / en çok | 17.056 / 18.517 ms | 2.056 / 2.175 ms |
+| Sunucuda yeniden oynatma süresi p99 / en çok | 16.384 / 17.652 ms | 108 / 189 ms |
+| Koşunun bütünü: fan-out / sohbet ack p99 | 100,9 / 22,1 ms (kaldı) | 7,36 / 10,09 ms (geçti) |
+
+M2'de dalga SQL'i doyurmaz ve koşu geçer. Fark sürdürme okumasındadır: main'de yeniden bağlanan her istemci için yaklaşık bir kez
+(6.304 yürütme, 5.000 yeniden bağlanma) ve yürütme başına 13 ms işlemciyle koşar, M2'de 62 kez ve 0,9 ms'yle. `/sync` okuması main'de
+yürütme başına iki kat işlemci harcar (4.2'deki `/sync` farkıyla aynı yönde). Gönderim ifadeleri iki yapıda aynıdır; main'deki
+gönderim gecikmesi onların kendi maliyetinden değil, doymuş SQL'de beklemekten gelir.
 
 ## 6. §1.3 madde 7: web bütçeleri (2026-12-01, `m3-measure`)
 
