@@ -306,12 +306,14 @@ export class Seat extends Person {
         )
           .getByRole('button', { name: t.reactionPicker('addReaction') })
           .click();
-        const option = page
-          .getByRole('listbox', { name: t.reactionPicker('pickerLabel') })
-          .getByRole('option', { name: second, exact: true });
+        const list = page.getByRole('listbox', { name: t.reactionPicker('pickerLabel') });
+        // The picker loads when first opened: wait for its options before looking for one.
+        await visible(list.getByRole('option').first());
+        const option = list.getByRole('option', { name: second, exact: true });
         if ((await option.count()) === 0) {
+          const quick = (await list.getByRole('option').allInnerTexts()).slice(0, 8).join(' ');
           await page.keyboard.press('Escape');
-          throw new Error(`the reaction list has no ${second}`);
+          throw new Error(`the reaction list has no ${second}; its first row: ${quick}`);
         }
         await option.first().click();
         return;
@@ -399,6 +401,16 @@ export class Seat extends Person {
             .or(page.getByRole(each, { name }));
           const shown = target.filter({ visible: true });
           if ((await shown.count()) > 0) {
+            // The one user action the pilot cannot take back: a seeded session that is signed
+            // out is revoked, and the pilot has no sign-in page to come back through (P21 (b)).
+            const label = [
+              (await shown.first().getAttribute('aria-label')) ?? '',
+              await shown.first().innerText(),
+            ].map((text) => text.trim().toLocaleLowerCase('tr-TR'));
+            if (label.includes(t.settings('signOut').toLocaleLowerCase('tr-TR')))
+              throw new Error(
+                'signing out is not possible in the pilot: the seat could not sign in again',
+              );
             await shown.first().click({ timeout: STEP_MS });
             return;
           }

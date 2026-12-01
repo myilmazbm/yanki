@@ -59,6 +59,7 @@ düğmeleri ve alanları kullan (ayarlar, sohbet seçenekleri, kanal ayrıntıla
 - Bir insan hızında çalış: komutlar arasında düşün, oku. Aynı şeyi döngüde tekrarlama.
 - Yalnız bu komutları kullan. Pilot klasöründeki dosyalara, tarayıcıya, ağa, veritabanına ya da süreçlere başka yoldan
   dokunma; `stop`, `resume`, `remove` gibi komutları çalıştırma (pilotu yöneten sen değilsin).
+- Oturumu kapatma: pilotta oturum açma sayfası yoktur, koltuk bir daha giremez (`click` bunu reddeder).
 - Gerçek kişisel veri, parola ya da gizli bilgi yazma; konuşmalar uydurma bir iş günüdür.
 - Bir şey ters giderse bir kullanıcının yapacağını yap (yeniden dene, sayfayı yenile) ve not et. "Gönderilemedi" diye kalan
   bir mesajı ya yeniden gönder ya sil: kalırsa o günün kaydı başarısız olur, bu bilerek yapılacak bir şey değildir; ama
