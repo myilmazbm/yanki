@@ -193,13 +193,14 @@ public sealed class InboundM3RequestTests
     [Fact]
     public async Task Welcome_announces_m3_and_its_limits_only_at_level_three_and_requests_are_processed_at_any_level()
     {
-        using (var m2 = new InboundHarness(featureLevel: 0))
+        using (var m2 = new InboundHarness(featureLevel: 0, lossAudit: true))
         {
             FakeConnection connection = await m2.ConnectAsync(Alice);
             Welcome welcome = (await connection.NextAsync()).Welcome;
             Assert.Equal(0u, welcome.FeatureLevel);
             Assert.Equal(0u, welcome.Limits.MaxMentionsPerMessage);
             Assert.Equal(0u, welcome.Limits.ReactionsPerSecond);
+            Assert.False(welcome.Limits.LossAuditEnabled);
 
             // P19 b: the level gates the announcement only.
             await m2.SendAsync(connection, React("r", "👍"));
@@ -213,6 +214,11 @@ public sealed class InboundM3RequestTests
             (20u, 20u, 900u, 100u, 3u, 20u),
             (announced.Limits.MaxMentionsPerMessage, announced.Limits.MaxReactionsPerMessage, announced.Limits.EditWindowSeconds,
                 announced.Limits.EveryoneMaxMembers, announced.Limits.ReactionsPerSecond, announced.Limits.ReactionBurst));
+
+        // T12: the loss audit is announced from the node's option, absent (false) while it is off (the default).
+        Assert.False(announced.Limits.LossAuditEnabled);
+        using var audited = new InboundHarness(lossAudit: true, featureLevel: NodeFeatureLevel.M3);
+        Assert.True((await (await audited.ConnectAsync(Alice)).NextAsync()).Welcome.Limits.LossAuditEnabled);
     }
 
     [Fact]

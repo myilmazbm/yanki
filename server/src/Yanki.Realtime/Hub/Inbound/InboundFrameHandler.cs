@@ -214,7 +214,8 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
 
     /// <summary>
     /// <c>Welcome</c> with <c>limits</c> and, from M3, <c>featureLevel</c>. A node whose level is at least 3 fills every
-    /// M3 limit (docs/protocol.md "Sınırlar ve hız (M3)"); the reaction rate is announced rounded up (P15 c). The level
+    /// M3 limit (docs/protocol.md "Sınırlar ve hız (M3)") and announces whether it runs the loss audit ("Kayıp denetimi
+    /// özeti (T12)"); the reaction rate is announced rounded up (P15 c). The level
     /// gates this announcement only (P19 b): every request is processed whatever it says.
     /// </summary>
     private ServerFrame Welcome(IRealtimeConnection connection, SessionPrincipal principal)
@@ -237,6 +238,10 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
             limits.EveryoneMaxMembers = (uint)_chat.EveryoneMaxMembers;
             limits.ReactionsPerSecond = RateAnnouncement.ToWelcome(_options.UserReactionPerSecond);
             limits.ReactionBurst = (uint)_options.UserReactionBurst;
+
+            // T12: not a limit; false (the default) is absent on the wire, so a node with the audit off sends the
+            // bytes it sent before the field existed.
+            limits.LossAuditEnabled = _services.LossAuditEnabled;
         }
 
         ServerFrame welcome = ServerFrames.Welcome(
