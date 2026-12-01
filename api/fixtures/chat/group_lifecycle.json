@@ -487,16 +487,24 @@
     {
       "actor": "bob",
       "dir": "s2c",
-      "json": {
-        "id": "…",
-        "membershipChanged": {
-          "conversationId": "{{ref:g}}",
-          "membersRev": "3",
-          "removedUserIds": [
-            "{{user:alice}}"
-          ]
+      "unordered": [
+        {
+          "id": "…",
+          "membershipChanged": {
+            "conversationId": "{{ref:g}}",
+            "membersRev": "3",
+            "removedUserIds": [
+              "{{user:alice}}"
+            ]
+          }
+        },
+        {
+          "id": "…",
+          "conversationUpdated": {
+            "conversationId": "{{ref:g}}"
+          }
         }
-      }
+      ]
     },
     {
       "actor": "carol",

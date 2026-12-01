@@ -2605,11 +2605,10 @@ export class ReferenceServer {
 
   /**
    * Remove one member (no-op when not a member): ownership passes to the oldest member when the
-   * last owner leaves ("Sahiplik devri"), membersRev rises, MembershipChanged goes out. In a
-   * channel (`hintHeir`) the heir alone also gets ConversationUpdated (P20 as); a group's heir is
-   * not told yet (the M2 flow `group_lifecycle` pins the frames; the lead's decision).
+   * last owner leaves ("Sahiplik devri"), membersRev rises, MembershipChanged goes out, and the
+   * heir alone also gets ConversationUpdated, in a channel as in a group (P20 as, bs).
    */
-  private dropMember(conversation: RefConversation, target: string, hintHeir = false): void {
+  private dropMember(conversation: RefConversation, target: string): void {
     const removed = conversation.members.get(target);
     if (removed === undefined) return;
     conversation.members.delete(target);
@@ -2624,7 +2623,7 @@ export class ReferenceServer {
     conversation.membersRev += 1;
     for (const connection of this.connectionsOf(target)) connection.focus.delete(conversation.id);
     this.publishMembership(conversation, [], [target]);
-    if (hintHeir && heir !== undefined)
+    if (heir !== undefined)
       this.publishHint({ conversationUpdated: { conversationId: conversation.id } }, [heir.userId]);
   }
 
@@ -2857,7 +2856,7 @@ export class ReferenceServer {
     const channels = this.teamChannels(team)
       .filter((c) => c.members.has(target))
       .sort((a, b) => canonicalCompare(a.id, b.id));
-    for (const channel of channels) this.dropMember(channel, target, true);
+    for (const channel of channels) this.dropMember(channel, target);
     const hinted = [target];
     const remaining = [...team.members.entries()];
     if (removed.role === 'owner' && !remaining.some(([, m]) => m.role === 'owner')) {
@@ -3064,7 +3063,7 @@ export class ReferenceServer {
     if (found?.channel.members.has(userId) !== true) throw notFound();
     if (found.channel.general) throw forbidden('The General channel cannot be left.');
     this.takeManageToken(userId);
-    this.dropMember(found.channel, userId, true);
+    this.dropMember(found.channel, userId);
     return {};
   }
 
@@ -3101,7 +3100,7 @@ export class ReferenceServer {
     if (channel.members.get(target)?.role === 'owner')
       throw forbidden("The channel's owner cannot be removed.");
     this.takeManageToken(userId);
-    this.dropMember(channel, target, true);
+    this.dropMember(channel, target);
     return { membersRev: channel.membersRev.toString() };
   }
 
