@@ -319,15 +319,17 @@ async function runOnce(profile, seed, variant, throttle, run) {
       async ([id, seq]) => {
         // A build that cannot open there (it pages back at most 2,000 rows) never paints the row:
         // its time is null, and the time until its timeline shows rows of this conversation is kept.
+        // Only rows of the list this navigation drew count (probe.js, `freshRow`): the previous
+        // conversation's rows are still in the DOM when the path changes.
+        const before = window.__perf.feeds();
         const started = window.__perf.navigate(`/chat/${id}`);
         const shown = (test) => window.__perf.when(test, 15_000).catch(() => null);
         const settled = await shown(
           () =>
             document.querySelector('[aria-busy="true"]') === null &&
-            window.__perf.timelineRows() > 0 &&
-            document.querySelector(`[data-row][data-seq]`) !== null,
+            window.__perf.freshRow('[data-row][data-seq]', before),
         );
-        const painted = await shown(() => document.querySelector(`[data-seq="${seq}"]`) !== null);
+        const painted = await shown(() => window.__perf.freshRow(`[data-seq="${seq}"]`, before));
         return {
           ms: painted === null ? null : painted - started,
           settledMs: settled === null ? null : settled - started,

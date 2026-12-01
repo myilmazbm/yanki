@@ -36,13 +36,24 @@ node clients/tools/web-perf/measure.mjs --skip-build --profile  # kaydırırken 
 | Soğuk açılış → ilk satır     | Gezinmenin başından (`performance.now()` = 0) bir konuşmanın ilk zaman çizelgesi satırının boyanmasına                                                                                                                               |
 | Soğuk açılış → yazmaya hazır | Yazma alanı etkin ve satırlar boyanmış                                                                                                                                                                                               |
 | Belge → ilk satır            | Sayfanın HTML'inin gelişinden (gezinme zamanlamasının `responseEnd`'i) ilk satırın boyanmasına: uygulamanın kendi payı (aşağıdaki açık noktalara bakın)                                                                              |
-| Konuşma geçişi               | Yol değişiminden yeni konuşmanın en yeni satırının boyanmasına (koşu başına 5 geçişin ortancası)                                                                                                                                     |
+| Konuşma geçişi               | Yol değişiminden yeni konuşmanın en yeni satırının boyanmasına (koşu başına 5 geçişin ortancası); yalnız gezinmenin çizdiği listenin satırı sayılır (aşağıya bakın)                                                                  |
+| Geri geçiş                   | Aynı beş konuşmaya ikinci kez, aynı tanımla (mesajları bir kez yerel depodan okunmuştur; ürün ikinci açılışta da yeni bir pencere kurup depoyu okur)                                                                                 |
 | 100k açılış                  | Aynı şekilde, 100.000 mesajlık konuşmaya geçiş                                                                                                                                                                                       |
 | Yukarı kaydırma (S4b)        | En alttan 6 sn, 5.000 px/sn; geçmiş cihazdan sayfa sayfa üste eklenir. Teslim edilen 60 Hz kare, 20 ms'yi aşan kare, p99 ve en uzun kare, izlenen satırın kaydırma adımından sapması (zıplama), eklenen satır, DOM'daki en çok satır |
 | Gönderim                     | 50 satırlık pencerede ve kaydırmadan sonra büyümüş pencerede: Enter'dan bekleyen satırın boyanmasına ve o sırada en uzun kare (pencerenin tümden yeniden okunmasının bedeli)                                                         |
 | Atlama                       | `/chat/<id>?seq=` ile hedef satırın boyanmasına                                                                                                                                                                                      |
 | Liste → ilk satır            | Soğuk açılışta konuşma listesinin ilk satırının boyanması (§6: yerel depodan ≤ 500 ms); uygulamanın payı belge gelişinden ölçülür                                                                                                    |
 | İlk okunmamışta açılış       | 4.000 mesaj gerideki ilk okunmamış mesajın satırının boyanmasına; DOM'daki satır sayısı. Oraya ulaşamayan derlemede süre boştur (eski kod en çok 2.000 satır geriye sayfalıyordu)                                                    |
+
+Bir gezinmeden sonra satır bekleyen her ölçü (geçiş, geri geçiş, 100k açılış, atlama, ilk okunmamışta açılış) yalnız
+gezinmenin çizdiği listedeki satırı sayar: gezinmeden önce DOM'da olmayan bir `role="feed"` içindeki satır (`probe.js`,
+`freshRow`). Zaman çizelgesi listesini başka konuşma için (konuşma kimliğiyle anahtarlı) ve her yeni yerleştirmede (atlama
+dahil, yerleştirmenin dönemiyle anahtarlı) yeniden kurar; önceki konuşmanın ya da önceki yerleştirmenin satırı bu yüzden
+yapısı gereği eşleşemez. Tohumdaki her konuşmanın en yeni satırı aynı `seq`'i (200) taşır: yalnız `seq`'e bakan eski
+denetim, yol değiştiğinde ekranda duran önceki konuşmanın satırını buluyordu.
+
+**2026-12-01:** bu değişiklikten önce alınan konuşma geçişi ve geri geçiş sayıları, önceki konuşmanın satırıyla eşleşmiş
+geçişlerle (yaklaşık 5–8 ms) gerçek geçişlerin karışımıdır ve geçerli değildir.
 
 Gönderilen mesajlar koşu sonunda kuyruktan silinir (`seed.ts`, `__yankiClearOutbox`), sonraki koşu aynı yerden başlar.
 
