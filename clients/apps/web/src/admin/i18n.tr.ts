@@ -166,7 +166,12 @@ export default defineCatalog({
   colActions: 'İşlemler',
   showConfig: 'Göster',
   syncNow: 'Şimdi eşitle',
-  syncQueued: '{name} için eşitleme sıraya girdi (iş {job}).',
+  syncQueued:
+    '{name} için eşitleme istendi (iş {job}); bekleyen ya da süren bir eşitleme varsa o iş sürer. Durumu Arka plan işleri ekranındadır.',
+  syncGone:
+    '{name} eşitlenemedi: kaynak silinmiş ya da devre dışı bırakılmış olabilir. Liste yeniden okundu.',
+  syncNoDirectory: 'Bu kaynağın eşitlenecek bir dizini yok.',
+  syncDisabled: 'Kaynak devre dışı; eşitlenmez.',
 
   // Jobs.
   jobsTitle: 'Arka plan işleri',

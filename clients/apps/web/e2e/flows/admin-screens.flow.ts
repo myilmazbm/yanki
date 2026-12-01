@@ -197,11 +197,6 @@ test('admin screens: metrics, client errors, loss audit, identity sources, jobs,
 });
 
 test('admin screens: no "sync now" for a source without a directory', async ({ person }) => {
-  // Known defect (reported by m3-quality, fix round): the identity sources screen offers "sync
-  // now" for every enabled source, the seed's `local` one too; the server syncs only directory
-  // sources and answers 404, which the panel reads as "target not found". Remove with the fix.
-  // The assertion expected to fail is the last one: the button is enabled.
-  test.fail(true, 'the panel offers a directory sync for a local source');
   const admin = await person(ADMIN);
   const t = textsOf(admin);
   const { page } = admin;
