@@ -705,6 +705,23 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   (`/chat/$conversationId`) gezinme paketinde yer tutucuyla tanımlıdır; zaman çizelgesi birleşince yönlendiricide ona bağlanır
   (özellikler birbirini içe aktaramaz). Dizin kaydında unvan ve birim yoktur (protokol ad, UPN ve etkinlik döndürür); kişi
   seçici bunlarla yetinir. (bj)–(bm) iki ekran paketi birleşince tek küçük işte yapılır (`m3-web-stitch`).
+  *`m3-search-join`* (birleşti; `m3-search-node` onunla girdi): (bn) Ortak test sunucuları ve akış sunucusu arama rolü olmadan
+  çalışır (api, worker, push-relay) ve indeks klasörleri geçici klasördedir; arama testi kendi düğümünü kurar. `search_wire`
+  akışı için akış sunucusuna arama rolünü `m3-integration` verir. (bo) Silinen metnin temizliği: silme içeren her kesim tek
+  başına yeniden yazılır (zaman sırası korunur, kesim büyümez), kesim başına bir birleştirme ve her kesimden sonra commit;
+  besleme geçiş boyunca çalışır (inceleme, bütün kesimlerin birden sıraya konmasının beslemeyi 13 sn durdurduğunu ölçtü;
+  düzeltildi: en yavaş uygulama 110 ms). Ölçüm (tanı): 1 milyon belge 5–6 sn, 3 milyon 20 sn; 500 milyonda geçiş başına tahmini
+  45–60 dk, haftada bir; kesin sayı `m3-measure`'da. Başarısız ya da yarım kalan geçiş bir "öncü süre" (en az 1 saat) beklemeden
+  yeniden denenmez. Birleştirme zamanlayıcısının sırası 2'den 3'e çıktı (kabul; uygulama gecikmesini `m3-measure` doğrular).
+  (bp) Kuşak değişimi sırasında indeksi kapanan sorgu yeni indekste yeniden koşar (en çok 3 deneme; 3.629 sorguda 0 hata).
+  Açılamayan ya da biçimi uyuşmayan indeks yeniden kurulur. (bq) Başlangıç bedeli: 15 dakikalık yeniden uygulama 700 mesaj/sn
+  hızında 48 sn hazır olmama demektir (200 mesaj/sn'de yaklaşık 15 sn); kabul. (br) Düzenleme ve silme gecikmesi mesh üzerinden
+  0,2–0,3 sn ölçüldü (hedef 2 sn), ama test değişiklik satırlarını elle yazıyordu; ürünün partileriyle sınamak
+  `m3-integration`'dadır. Süzgeç biçimi sabitleri yeniden ölçüldü (iki seçim iyileşti); 500 milyonluk ölçüm bitince bir daha
+  bakılır.
+  *`m3-web-followups`* (birleşti): (am) yapıldı. Sayfa yüklenirken oturum ucuna tek istek gider; silinemeyen yerel veri oturum
+  açma sayfasında söylenir (borç bir sonraki oturum açmada ödenir); çizim hataları yönlendiricinin ortak yakalayıcısından
+  raporlanır, bu yüzden özellik rotaları kendi `onCatch`'ini koymaz.
 
 ## 4. İş paketleri
 
