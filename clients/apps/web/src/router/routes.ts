@@ -14,12 +14,16 @@ const homeRoute = createRoute({
 });
 
 /**
- * `/c/$conversationId`: a conversation open in the Chat section. `?seq=<seq>` shows that message in
- * its surroundings (P19 (f)): the one entry point of a jump (search results, Activity items).
+ * `/chat/$conversationId`: a conversation open in the Chat section. `?seq=<seq>` shows that message
+ * in its surroundings (P19 (f)): the one entry point of a jump (search results, Activity items).
+ *
+ * Interim, this branch only: m3-web-nav defines this path in `features/sidebar/routes.ts` on
+ * `main`; at the merge (m3-web-stitch, P20 (bm)) its route takes this `validateSearch` and these
+ * components, and this route and `shell/ConversationScreen.tsx` go.
  */
 export const conversationRoute = createRoute({
   getParentRoute: () => appRoute,
-  path: 'c/$conversationId',
+  path: 'chat/$conversationId',
   validateSearch: (search: Record<string, unknown>): { seq?: string } => {
     const seq = parseSeq(search.seq);
     return seq === undefined ? {} : { seq: seq.toString() };
