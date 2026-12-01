@@ -1,9 +1,14 @@
 import { useNavigate } from '@tanstack/react-router';
 import type { ChatState, ConversationView } from '@yanki/core';
-import { useChatSelector } from '@yanki/hooks';
+import { useChatSelector, useDirectoryUser } from '@yanki/hooks';
 import { foldForMatch } from '@yanki/i18n';
 import { useEffect, useId, useState } from 'react';
-import { useConversationNamer, useDirectoryCache } from '../../data/index.ts';
+import {
+  NamePlaceholder,
+  useConversationNamer,
+  useDirectoryCache,
+  useUserName,
+} from '../../data/index.ts';
 import { cx, Dialog, TextField, useListNavigation, useLocale, useT } from '../../ui/index.ts';
 import { sidebarMessages } from './messages.ts';
 
@@ -17,7 +22,8 @@ const allConversations = (state: ChatState): readonly ConversationView[] => stat
  * folded name (`isik` finds `Işık`). Matches keep the list's order (newest activity first), those
  * where a word starts with the text first. Arrow keys move, Enter opens, Escape closes. Names of
  * direct conversations come from the directory cache; the ones it does not hold are asked for
- * once when the dialog opens.
+ * once when the dialog opens. A name not known yet is the quiet placeholder of the list (P20 (cn))
+ * and matches only the empty text, like a person the directory does not know.
  */
 export function JumpDialog({
   open,
@@ -50,13 +56,19 @@ export function JumpDialog({
   }, [open, directory, conversations]);
 
   const needle = foldForMatch(query.trim(), locale);
-  const starts: { id: string; name: string }[] = [];
-  const contains: { id: string; name: string }[] = [];
+  const starts: Match[] = [];
+  const contains: Match[] = [];
   for (const view of conversations) {
     if (starts.length >= MAX_RESULTS) break;
-    const peer =
-      view.type === 'dm' && view.dmPeerId !== undefined ? directory.get(view.dmPeerId) : undefined;
-    const name = conversationName(view, peer?.displayName ?? t('mentionUnknown'));
+    const peerId = view.type === 'dm' ? view.dmPeerId : undefined;
+    const peer = peerId === undefined ? undefined : directory.get(peerId);
+    // The other person's name not answered yet (`undefined`) or not known (`null`), or the
+    // conversation's kind not known yet (no `/sync` row): no name to match, as in the list.
+    if (view.type === undefined || (view.type === 'dm' && typeof peer?.displayName !== 'string')) {
+      if (needle === '') starts.push({ id: view.id, name: '', unnamed: true, peerId });
+      continue;
+    }
+    const name = conversationName(view, peer?.displayName ?? '');
     if (needle === '') {
       starts.push({ id: view.id, name });
       continue;
@@ -153,11 +165,32 @@ export function JumpDialog({
                 go(match.id);
               }}
             >
-              {match.name}
+              {match.unnamed !== true ? (
+                match.name
+              ) : match.peerId === undefined ? (
+                <NamePlaceholder />
+              ) : (
+                <PeerName userId={match.peerId} />
+              )}
             </li>
           ))}
         </ul>
       </div>
     </Dialog>
   );
+}
+
+interface Match {
+  readonly id: string;
+  readonly name: string;
+  /** No name to show yet: the other person's (`peerId`) has not arrived, or the kind is unknown. */
+  readonly unnamed?: boolean;
+  readonly peerId?: string | undefined;
+}
+
+/** A direct conversation's other person without a name yet: the placeholder, or "Unknown user". */
+function PeerName({ userId }: { readonly userId: string }) {
+  const user = useDirectoryUser(userId);
+  const name = useUserName(userId);
+  return user === undefined ? <NamePlaceholder /> : <>{name}</>;
 }
