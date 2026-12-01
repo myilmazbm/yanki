@@ -135,6 +135,10 @@ public sealed class AdminM3EndpointTests(AdminM3Host host) : IClassFixture<Admin
         Assert.Equal(400, (await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/teams/{Id}/members?channelId={Id}&cursor={next}")).Status);
         Assert.Equal(400, (await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/teams/{AdminM3Host.PrivateChannel}/members?cursor={next}")).Status);
 
+        // The documented order: query format (400) before the path id (404).
+        Assert.Equal(400, (await ChatHttpAnswer.SendAsync(admin, "GET", "/api/v1/admin/teams/not-an-id/members?cursor=bad")).Status);
+        Assert.Equal(404, (await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/teams/not-an-id/members?cursor={next}")).Status);
+
         // A public channel's list: stored channel roles.
         ChatHttpAnswer channel = await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/teams/{Id}/members?channelId={Id}");
         Assert.Equal(["owner"], channel.Json.GetProperty("members").EnumerateArray().Select(static m => m.GetProperty("role").GetString()));
@@ -164,6 +168,10 @@ public sealed class AdminM3EndpointTests(AdminM3Host host) : IClassFixture<Admin
         Assert.Equal(200, second.Status);
         Assert.Equal((new DateOnly(2026, 11, 30), (LossAuditPosition?)AdminM3Host.LossAuditNext, 100), host.Operations.LastLossAudit);
         Assert.Equal(400, (await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/loss-audit?day=2026-12-01&cursor={next}")).Status);
+
+        // Without a day the cursor's day is read, not the server's today (paging across UTC midnight).
+        Assert.Equal(200, (await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/loss-audit?cursor={next}")).Status);
+        Assert.Equal(new DateOnly(2026, 11, 30), host.Operations.LastLossAudit.Day);
         Assert.Equal(400, (await ChatHttpAnswer.SendAsync(admin, "GET", "/api/v1/admin/loss-audit?limit=501")).Status);
     }
 

@@ -275,12 +275,14 @@ internal static class AdminM3Http
         return true;
     }
 
-    // A loss audit cursor is bound to its day: a cursor of another day is a cursor of another list (400).
+    // A loss audit cursor is bound to its day: a cursor of another day is a cursor of another list (400). When the request
+    // names no day, the cursor's day is the request's (so a page read before UTC midnight still pages on after it).
     public static string EncodeLossAudit(DateOnly day, LossAuditPosition position) =>
         Encode(LossAuditCursor, day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), Id(position.SessionId));
 
-    public static bool TryDecodeLossAudit(string? text, DateOnly day, out LossAuditPosition? position)
+    public static bool TryDecodeLossAudit(string? text, out DateOnly? day, out LossAuditPosition? position)
     {
+        day = null;
         position = null;
         if (text is null)
         {
@@ -289,12 +291,12 @@ internal static class AdminM3Http
 
         if (!TryDecode(text, LossAuditCursor, 2, out string[] fields)
             || !TryParseDay(fields[0], out DateOnly cursorDay)
-            || cursorDay != day
             || !TryId(fields[1], out Guid session))
         {
             return false;
         }
 
+        day = cursorDay;
         position = new LossAuditPosition(session);
         return true;
     }
@@ -303,27 +305,40 @@ internal static class AdminM3Http
     public static string EncodeMembers(Guid teamId, Guid? channelId, Guid afterUserId) =>
         Encode(MemberCursor, Id(teamId), channelId is { } channel ? Id(channel) : TeamScope, Id(afterUserId));
 
-    public static bool TryDecodeMembers(string? text, Guid teamId, Guid? channelId, out Guid? afterUserId)
+    // Decoding is split from the binding check so the route keeps the documented order: a malformed cursor is 400 before
+    // the path id is looked at (404); a well-formed cursor of another team or scope is 400 once the path id is parsed.
+    public static bool TryDecodeMembers(string? text, out MembersCursor? position)
     {
-        afterUserId = null;
+        position = null;
         if (text is null)
         {
             return true;
         }
 
-        string scope = channelId is { } channel ? Id(channel) : TeamScope;
         if (!TryDecode(text, MemberCursor, 3, out string[] fields)
             || !TryId(fields[0], out Guid team)
-            || team != teamId
-            || !string.Equals(fields[1], scope, StringComparison.Ordinal)
             || !TryId(fields[2], out Guid user))
         {
             return false;
         }
 
-        afterUserId = user;
+        Guid? channel = null;
+        if (!string.Equals(fields[1], TeamScope, StringComparison.Ordinal))
+        {
+            if (!TryId(fields[1], out Guid parsed))
+            {
+                return false;
+            }
+
+            channel = parsed;
+        }
+
+        position = new MembersCursor(team, channel, user);
         return true;
     }
+
+    public static bool IsBoundTo(MembersCursor? position, Guid teamId, Guid? channelId) =>
+        position is not { } p || (p.TeamId == teamId && p.ChannelId == channelId);
 
     // ---- mapping ----
 
@@ -490,3 +505,7 @@ internal static class AdminM3Http
         return fields.Length == fieldCount;
     }
 }
+
+/// <summary>A decoded admin member list cursor: the team and scope it was issued for (no channel: the team's list) and the
+/// last user id of the page it ended.</summary>
+internal sealed record MembersCursor(Guid TeamId, Guid? ChannelId, Guid AfterUserId);

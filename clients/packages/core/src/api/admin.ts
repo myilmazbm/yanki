@@ -50,8 +50,9 @@ export interface AdminApi {
     query: AdminTimeRange & PageQuery & { kind?: string },
   ): Promise<Page<AdminClientError>>;
   /**
-   * `day`: a UTC day `YYYY-MM-DD`; the server's today when absent. One page of the day's rows (by
-   * session id); `nextCursor` on the answer reads the next page of the same day.
+   * `day`: a UTC day `YYYY-MM-DD`; when absent, the cursor's day, or the server's today without a
+   * cursor. One page of the day's rows (by session id); `nextCursor` on the answer reads the next
+   * page of the same day, with or without `day`.
    */
   lossAudit(day?: string, page?: PageQuery): Promise<AdminLossAudit>;
   auditLog(

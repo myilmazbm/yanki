@@ -336,7 +336,8 @@ public static class AdminM3Endpoints
     }
 
     /// <summary>Query: <c>day</c> (<c>YYYY-MM-DD</c>, UTC), <c>limit</c>, <c>cursor</c>.</summary>
-    // Absent day = today on the server's clock. limit 1-500, default 100; by session id, a keyset page (P20 a).
+    // Absent day = the cursor's day, or without a cursor today on the server's clock. limit 1-500, default 100; by session
+    // id, a keyset page (P20 a).
     internal static async Task<Results<Ok<AdminLossAuditResponse>, ProblemHttpResult>> ReadLossAuditAsync(
         string? day,
         string? limit,
@@ -344,14 +345,15 @@ public static class AdminM3Endpoints
         [FromServices] AdminM3EndpointServices services,
         CancellationToken cancellationToken)
     {
-        DateOnly date;
-        if (day is null)
+        DateOnly? requested = null;
+        if (day is not null)
         {
-            date = DateOnly.FromDateTime(services.Time.GetUtcNow().UtcDateTime);
-        }
-        else if (!AdminM3Http.TryParseDay(day, out date))
-        {
-            return AdminM3Http.BadRequest("day: a UTC day as YYYY-MM-DD.");
+            if (!AdminM3Http.TryParseDay(day, out DateOnly parsed))
+            {
+                return AdminM3Http.BadRequest("day: a UTC day as YYYY-MM-DD.");
+            }
+
+            requested = parsed;
         }
 
         if (!AdminM3Http.TryParseLimit(limit, AdminM3Http.DefaultPage, AdminM3Http.MaxPage, out int pageSize))
@@ -359,10 +361,13 @@ public static class AdminM3Endpoints
             return AdminM3Http.BadRequest("limit: 1 to 500.");
         }
 
-        if (!AdminM3Http.TryDecodeLossAudit(cursor, date, out LossAuditPosition? after))
+        if (!AdminM3Http.TryDecodeLossAudit(cursor, out DateOnly? cursorDay, out LossAuditPosition? after)
+            || (requested is { } named && cursorDay is { } bound && named != bound))
         {
             return AdminM3Http.BadRequest("cursor: not a cursor of this list.");
         }
+
+        DateOnly date = requested ?? cursorDay ?? DateOnly.FromDateTime(services.Time.GetUtcNow().UtcDateTime);
 
         if (services.Operations is not { } operations)
         {
@@ -609,16 +614,24 @@ public static class AdminM3Endpoints
             return AdminM3Http.BadRequest("limit: 1 to 1000.");
         }
 
-        // The cursor is bound to the team and the scope, so its check needs the path id: a malformed one is 404 first.
+        // The documented order: a malformed cursor is 400 before the path id (404); the cursor's binding to the team and
+        // the scope is checked once the path id is parsed (still 400).
+        if (!AdminM3Http.TryDecodeMembers(cursor, out MembersCursor? position))
+        {
+            return AdminM3Http.BadRequest("cursor: not a cursor of this list.");
+        }
+
         if (!ChatHttp.TryParseId(teamId, out Guid team))
         {
             return AdminM3Http.NotFound();
         }
 
-        if (!AdminM3Http.TryDecodeMembers(cursor, team, channel, out Guid? after))
+        if (!AdminM3Http.IsBoundTo(position, team, channel))
         {
             return AdminM3Http.BadRequest("cursor: not a cursor of this list.");
         }
+
+        Guid? after = position?.AfterUserId;
 
         if (services.Moderation is not { } moderation)
         {
