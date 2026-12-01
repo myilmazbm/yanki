@@ -63,7 +63,7 @@ public sealed class ChatOptions
     /// create per minute (token bucket). K9. M3 (P15 c): a real number like every rate option; the burst is
     /// <see cref="ConversationCreateBurst"/>, equal to the rate unless set (M2's rule).
     /// </summary>
-    [Range(0.01, 10_000d)]
+    [Range(0.001, 10_000d)]
     public double ConversationCreatesPerMinute { get; set; } = 10;
 
     /// <summary>

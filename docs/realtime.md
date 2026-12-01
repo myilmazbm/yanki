@@ -161,6 +161,12 @@ bu yüzden tekrar tekrar çağrılması güvenlidir.
 | `InstrumentDumpPath` | yok (kapalı) | Yük ve kaos koşuları için ölçü aleti dökümü: verilirse düğüm açılıştan itibaren bütün Yankı ölçü aletlerini dinler ve dururken toplamları JSON olarak bu tam yollu dosyaya yazar (`docs/m2-plan.md` §6, `docs/load-tools.md`). Yalnız tanı içindir; döküm kimlik taşımaz. Verilmezse dinleyici yoktur. Açıkken çalışma zamanı izleyicisi de çalışır ve her duraklamayı loglar ("Ölçü aleti dökümü", aşağıda). |
 | `AllowDevTokens` | `false` | `dev:<kullanıcı>` jetonlarını kabul eden geliştirme kimlik doğrulayıcısını kaydeder. **Üretimde asla açmayın.** Açıkken açılışta uyarı loglanır; `Development` ortamı dışında ana hat (`yanki.exe`) bunu açılışta reddeder, `Yanki:Server:AllowInsecureHttp=true` olan laboratuvar düğümleri hariç. Kapalıyken ve gerçek doğrulayıcı yokken her `Hello` reddedilir. |
 | `MaxConnectionsPerUser` | `16` | Kullanıcı başına eşzamanlı bağlantı tavanı. |
+| `RequestQueueCapacity` | `8` | Yanıt bekleyen isteklerin bağlantı başına sıralı kuyruğu (1–1.024); dolu kuyruğa gelen istek `RATE_LIMITED` alır ("İstek kuyruğu" aşağıda). |
+| `UserSendPerSecond`, `UserSendBurst` | `10`, `30` | Kullanıcı başına gönderim kovası: `SendMessage`, `DeleteMessage` (M3'te `EditMessage` de); 0,01–10.000 / sn, 1–100.000. |
+| `UserMarkReadPerSecond`, `UserMarkReadBurst` | `5`, `20` | Kullanıcı başına `MarkRead` kovası; 0,01–10.000 / sn, 1–100.000. |
+| `UserFocusPerSecond`, `UserFocusBurst` | `2`, `10` | Kullanıcı başına `Focus` kovası; 0,01–10.000 / sn, 1–100.000. |
+| `UserPresenceSubscribePerSecond`, `UserPresenceSubscribeBurst` | `1`, `5` | Kullanıcı başına `PresenceSubscribe` kovası; 0,01–10.000 / sn, 1–100.000. |
+| `ReplayHellosPerMinute`, `ReplayHelloBurst` | `10`, `10` | Oynatma planı üreten Hello'ların kullanıcı başına kovası (dakikada); 1–10.000, 1–10.000. Boşsa konuşmalar oynatılmadan `ResyncRequired` alır. |
 | `UserReactionPerSecond`, `UserReactionBurst` | `5`, `20` | M3: kullanıcı başına reaksiyon kovası (`AddReaction`, `RemoveReaction`; gönderim kovasından ayrı, "Kovalar" aşağıda). |
 | `TeamUpdatedWindowMs` | `2000` | M3: `TeamUpdated`'in takım başına birleştirme penceresi; 0 kapatır ("M3: ipuçları" aşağıda). |
 
@@ -283,10 +289,9 @@ doğrudan yazar; mesaj alanlarında "M3 ekleri" kullanan (yanıt, mention, herke
 mesajlarını, tepkilerini, düzenlemelerini, silmelerini ve okuma imleçlerini ürünün kendi partilerinden geçirir (thread özeti,
 sayaçlar, tepki özeti ve değişiklik satırları gönderim yolunun yazdığıdır); öteki konuşmalar M2'nin satırlarını alır. Önceki
 akışların kullanıcıları devre dışı bırakılır: kullanıcı dizini kurum başına tektir. Fixture düğmeleri seçeneklere olduğu gibi,
-hızlar gerçek sayı olarak uygulanır; seçeneğin doğruladığı alt sınırın altındaki bir hız o sınıra çekilir ("tazelenmesi önemsiz"
-anlamında yazılmıştır: `rate_limited`'ın 0,01/sn'si, `management_bucket`'ın dakikada 0,1'i). Bu çekme fixture değeri ile
-seçeneğin aralığı arasındaki açık bir dikişi örter (ürün `management_bucket`'ın 0,001'iyle yapılandırılamaz; hangi tarafın
-değişeceğine lider karar verir). Host `TeamUpdatedWindowMs`'i 0 yapar.
+hızlar gerçek sayı olarak, fixture'ın kendi değeriyle uygulanır: koşucu bir hızı yükseltmez, seçeneklerin alt sınırları fixture'ların
+yazdığı en küçük hızı kabul eder (yönetim yazmaları, konuşma oluşturma ve reaksiyon 0,001'e iner; `management_bucket` dakikada
+0,001 ile koşar, P20 (cg)). Host `TeamUpdatedWindowMs`'i 0 yapar.
 `index-sync` adımı olan akışın host'u (`search_wire`) arama rolünü de alır, indeksini geçici klasörde kendi dizininde kurar
 (`FeedMarginMs` 100) ve `index-sync`, düğümün dizinin yanına yazdığı güvenli noktanın (`SafeAt`) eylemden önce okunan SQL
 saatine ulaşmasını bekler. Bir çerçeve 15 sn içinde gelmezse akış adımın adıyla düşer.
@@ -295,8 +300,10 @@ saatine ulaşmasını bekler. Bir çerçeve 15 sn içinde gelmezse akış adım�
 emoji kümesi, kayıp denetimi vektörleri) içerik özetleriyle (SHA-256, LF satır sonları), dondurulmayan fixture'ları da nedeniyle
 listeler. `ContractLockTests` değişen ya da eksilen dondurulmuş dosyayı, iki listede de olmayan fixture'ı ve dondurulmuş olup
 sunucunun oynatabildiği halde koşulmayan akışı reddeder. Yalnız istemcide koşan (`serverReplay: false`) dondurulmuş akışları
-sunucu tarafı yalnız var ve özeti tutuyor diye denetler; çekirdeğin Vitest koşucusunun onları gerçekten koştuğunu denetleyen
-TS yarısı henüz yoktur (açık, lider atar). Dondurulmuş bir dosyayı değiştirmek ayrı bir commit'tir ve özetleri
+sunucu tarafı yalnız var ve özeti tutuyor diye denetler; onları gerçekten koştuğunu istemci çekirdeğinin Vitest koşucusu
+denetler (TS yarısı, P20 (cf)): `clients/packages/core/test/chat-flows.test.ts`'in son testi kilidi okur ve böyle bir akış
+koşucuda kayıtlı değilse, atlanmış (`it.skip`, kapı) kaydedildiyse ya da o koşuda sonuna kadar koşmadıysa düşer
+(`-t` ile süzülmüş bir koşuda da düşer: akışlar o koşuda koşmamıştır). Dondurulmuş bir dosyayı değiştirmek ayrı bir commit'tir ve özetleri
 `YANKI_UPDATE_CONTRACT_LOCK=1` ile yeniden yazar (listeleri değil).
 
 ## Yük aracı: `yanki-wsload`

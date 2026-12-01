@@ -24,7 +24,7 @@ public sealed class TeamsOptions
     /// P6: the management bucket, one per user and node, shared by every team and channel management write (name,
     /// description, topic, archive, roles, member add and remove, join, leave, settings): writes per minute.
     /// </summary>
-    [Range(0.1, 100_000d)]
+    [Range(0.001, 100_000d)]
     public double ManagementWritesPerMinute { get; set; } = 30;
 
     /// <summary>P6: burst of the management bucket.</summary>
