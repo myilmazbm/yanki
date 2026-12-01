@@ -7,7 +7,9 @@ oluşturulur; `Migrations/20261126133041_M1Identity` M1 kimlik kolonlarını ve 
 görünürlük sınırını, grup anahtarını ve zaman sıralı mesaj kimliğini getirir (aşağıda "M2Chat göçünde elle yazılan adımlar");
 `Migrations/20261130170356_M3Messaging` M3'ün sütun ve tablolarını ekler: reaksiyon özeti, mention listesi, moderatör silmesi,
 kanal görünürlüğü, herkese seslenme ve üye sayısı, takımın genel kanalı, değişiklik tablosu, arama düğümü durumu, kayıp denetimi
-(aşağıda "M3Messaging göçü"; yalnız ekleme, büyük tabloda yalnız meta veri değişikliği).
+(aşağıda "M3Messaging göçü"; yalnız ekleme, büyük tabloda yalnız meta veri değişikliği); `Migrations/20261201002435_M3TextLengths`
+`teams.description` ve `conversations.topic`'i protokolün sınırına genişletir (`docs/m3-plan.md` P20 (at): yalnız uzunluk artışı,
+hiçbir satır yazılmaz, hiçbir indekse dokunulmaz).
 
 Hedef: **SQL Server 2025** (üretimde Always On AG, geliştirmede `(localdb)\MSSQLLocalDB` 17.0).
 10.000–50.000 kullanıcı, tek `yanki.exe`, ayrı bir kuyruk/önbellek ürünü yok: iş kuyruğu da küme
@@ -120,6 +122,11 @@ emekli bir anahtar, bir zamanlar koruduğunu çözmek için hâlâ gerekir. Yaln
 ### Takımlar
 
 **`teams`** — Kanal ve üyelik sahibi. `UQ (home_domain, slug)`.
+- `slug nvarchar(64)`: federasyon ona bir anlam verene kadar yer tutucudur ve takımın kendi kimliğini (kanonik, küçük harfli)
+  taşır; oluşturan hakkında hiçbir şey taşımaz (P20 (au)). Takım oluşturmanın idempotentlik anahtarı burada değil, Genel kanalın
+  `conversations` satırındadır (aşağıda `create_request_id`).
+- `name nvarchar(256)` (100 kod noktası = en çok 200 UTF-16 birimi), `description nvarchar(2000)` (M3TextLengths'ten önce 1.024):
+  protokolün 1.000 kod noktası en çok 2.000 UTF-16 birimidir (P20 (at)).
 - `general_conversation_id uniqueidentifier NULL` (M3, K4 (b)): takımın "Genel" kanalı; takıma giren herkes ona da üye olur.
   Yalnız takımı oluşturan transaction'ın içinde, takım satırı ile kanal satırı arasında boştur. `FK → conversations`
   (`NO ACTION`: genel kanal silinemez; `conversations.team_id` ters yönü gösterir, iki yan da kaskad olmadığı için SQL Server
@@ -143,7 +150,11 @@ emekli bir anahtar, bir zamanlar koruduğunu çözmek için hâlâ gerekir. Yaln
 - `title nvarchar(2000)`: grup başlığı sınırı kod noktası sayar (`Yanki:Chat:MaxGroupTitleLength`, en çok 1.000), yani
   en çok 2.000 UTF-16 birimi.
 - `create_request_id uniqueidentifier NULL` + `UQ (created_by, create_request_id) WHERE create_request_id IS NOT NULL`
-  (M2, T10): grup oluşturmanın idempotentlik anahtarı; grup var oldukça saklanır.
+  (M2, T10; M3 P20 (au)): oluşturmanın idempotentlik anahtarı; konuşma var oldukça saklanır. Oluşturan başına tek anahtar
+  uzayıdır: grubun ve kanalın anahtarı kendi satırında, takımınki takımın Genel kanalının satırındadır. Oluşturanın başka bir şey
+  için kullandığı anahtarla gelen istek (grup, kanal, takım; başka takımın kanalı) "senin değil" diye `404` alır, o şeyi asla
+  döndürmez.
+- `topic nvarchar(2000)` (M3TextLengths'ten önce 1.024): kanal konusu, protokolün 1.000 kod noktası (P20 (at)).
 - `UQ (team_id, slug) WHERE team_id IS NOT NULL AND slug IS NOT NULL`: kanal kısa adı takım içinde benzersiz.
 - `visibility tinyint NULL` (M3, T6, `ChannelVisibility`): kanalın görünürlüğü, 0 açık, 1 özel. DM ve grupta NULL; kanal
   oluşturulurken yazılır.
@@ -366,12 +377,15 @@ satırı yoktur).
     çok bir kez yazar. Yeniden bağlanma dalgası tek satırlık bir yazma
     dalgasına dönüşmesin diye eklemeler toplanarak, parti halinde yazılır. `Hello` (WS) yolunda yazma yoktur.
   - *Güncelleyenler:* özet isteği (`requests`) ve istemcinin "denetimi bitirdim" bildirimi (`audits_completed`,
-    `last_completed_at`, `conversations_checked`, `mismatches`, `failed_operations`) aynı satırı günceller. Hiç denetim yapmayan
-    istemcinin satırı raporda **tamamlanmamış** olarak görünür.
+    `last_completed_at`, `conversations_checked`, `mismatches`, `failed_operations`) aynı satırı günceller. İkisi de o günün
+    satırı yoksa onu da doğurur (yoksa-ekle; `/sync`'in satırı başka bir düğümde parti beklerken gelen istek kaybolmaz). Hiç
+    denetim yapmayan istemcinin satırı raporda **tamamlanmamış** olarak görünür.
   - *Rapor* oturumun o günkü ilk ve son görülme anını da gösterir (birkaç saniye yaşamış bir oturum öyle okunur). Son
-    görülme ayrı bir sütun değildir, göç değişmez (`docs/m3-plan.md` P18 (a)): rapor satırın ilk görülme anını
-    (`first_seen_at`) ve satıra yapılan son yazımın anını (özet isteği ya da bitirme bildirimi) gösterir. Bu, oturumun son
-    görüldüğü anın alt sınırıdır.
+    görülme ayrı bir sütun değildir, göç değişmez (`docs/m3-plan.md` P18 (a), P20): rapor `first_seen_at`'i ve
+    `first_seen_at` ile `last_completed_at`'ten geç olanı gösterir. Özet isteğinin anını tutan sütun yoktur; gösterilen an
+    oturumun son görüldüğü anın alt sınırıdır.
+  - *Okuma* bir günü kümelenmiş anahtar boyunca, oturum kimliği sırasıyla sayfa sayfa okur (P20 (a); admin ucu `limit` ve
+    `cursor` alır): günün satır sayısı ne olursa olsun bir okuma sınırlıdır ve hata vermez.
   - *Seçenek:* kayıp denetimi bir seçenektir, **varsayılanı kapalıdır** ve pilotta açılır. Kapalıyken hiçbir yola iş eklemez
     (`/sync` satır doğurmaz, tabloya yazılmaz).
   - *Kim yazar:* dikişi `m3-contracts-seams` tanımlar; yazıcı `m3-ops`'tadır, `/sync` ucu onu çağırır. Bu belge yalnız kuralı
@@ -397,11 +411,12 @@ kayıt anlamlı kalsın. Sıralı GUID PK sayesinde ekleme kümelenmiş indeksin
   | `message.moderator_delete` | `message` / mesaj kimliği | Gönderenden başkası mesajı siler (kanal sahibi ya da yöneticisi, takım sahibi, kurum yöneticisi) |
   | `conversation.archive` | `conversation` / konuşma kimliği | Kurum yöneticisi kanalı arşivler (kanalın ya da takımın sahibi arşivlediğinde yazılmaz) |
   | `conversation.unarchive` | `conversation` / konuşma kimliği | Kurum yöneticisi kanalı arşivden çıkarır (P20 (d); kanalın ya da takımın sahibi çıkardığında yazılmaz) |
-  | `conversation.member_remove` | `conversation` / konuşma kimliği | Kurum yöneticisi kanaldan üye çıkarır; `data` çıkarılanı taşır |
+  | `conversation.member_remove` | `conversation` / konuşma kimliği | Kurum yöneticisi kanaldan üye çıkarır (kayıtlı sahibi de, Genel dışında; P20 (av)); `data` çıkarılanı taşır |
   | `team.member_remove` | `team` / takım kimliği | Kurum yöneticisi takımdan üye çıkarır; `data` çıkarılanı taşır |
   | `team.owner_assign` | `team` / takım kimliği | Kurum yöneticisi sahipsiz takıma sahip atar; `data` atananı taşır |
 
-  `data` kimlik taşır, mesaj gövdesi ya da başka kişisel veri taşımaz.
+  `data` kimlik taşır, mesaj gövdesi ya da başka kişisel veri taşımaz. Kurum yöneticisinin satırları M1'in admin satırları gibi
+  isteğin istemci adresini `ip_address`'te taşır (P20 (d)); WebSocket'ten gelen moderatör silmesinin satırında adres yoktur.
 
 **`federation_peers`** — v1.1 için şema yer tutucusu. v1'de hiçbir kod okumaz; federasyonu açan
 göçün tamamen ekleme (additive) olması için şimdiden vardır. `UQ (domain)`.
@@ -682,7 +697,8 @@ Kurallar:
   satırlar.
 - `attachments` silinmeden önce blob dosya deposundan kaldırılır; sıra tersine olursa yetim blob kalır.
 - Diğer tablolar zaman kolonlarının indeksi boyunca aynı `DELETE TOP (n)` kalıbıyla süpürülür:
-  `sessions` (`expires_at`), `jobs` (`completed_at`), `metrics_1m` (`bucket`),
+  `sessions` (`expires_at`), `jobs` (`completed_at`: başarıyla bitenler 7 gün, ölü ya da iptal edilenler 30 gün sonra;
+  `Yanki:Operations:CompletedJobRetentionDays`, `FailedJobRetentionDays`), `metrics_1m` (`bucket`),
   `client_errors` (`received_at`), `calls` (`started_at`), `loss_audits` (`day`, kümelenmiş anahtarın ilk sütunu),
   `message_changes` (`changed_at`, kümelenmiş anahtarın başından; süresi yukarıda).
 - `audit_logs` yalnız açık bir saklama politikasıyla ve ayrı bir onayla süpürülür; varsayılan

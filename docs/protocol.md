@@ -1053,7 +1053,8 @@ kullanıcıyı atlatabilir ya da iki kez gösterebilir.
 **M3 değişikliği** (M2 "Silme"): M2'de yalnız gönderen siler. M3'te **moderatör silmesi** eklenir: kanalda (`type = channel`)
 kanal sahibi, kanal yöneticisi (`role: admin`) ve kanalın takımının sahibi, kanal üyesiyse başkasının mesajını da siler. Grupta ve
 DM'de yalnız gönderen siler. Takım rolü konuşma kilidinin altında kilitsiz okunur; silme partisi `teams`'i kilitlemez ("Takımlar ve
-kanallar", Kilit sırası). Kurum yöneticisinin kaldırması admin API'sindendir (`docs/admin-api.md`) ve telde aynı sonucu üretir.
+kanallar", Kilit sırası). Kurum yöneticisinin kaldırması admin API'sindendir (`docs/admin-api.md`) ve telde aynı sonucu üretir;
+arşivlenmiş konuşmada da çalışır (arşiv adımı yalnız onu atlar, uyum amaçlı kaldırma engellenmez; P20 (l)).
 M3 sırası (M2 sırasına eklenenler işaretli):
 
 çerçeve → hız → üyelik (`NOT_FOUND`) → konuşma başına bütçe → mesaj yok ya da görünürlük dışında (`NOT_FOUND`) → çağıran gönderen
@@ -1209,7 +1210,9 @@ arşivlenemez.
 
 **Sahiplik devri.** Takımın ya da kanalın son sahibi ayrılırsa ve başka üye varsa sahiplik en eski katılan üyeye (eşitlikte
 kanonik kimlik dizgesi en küçük olana) geçer (K9'un grup kuralı). Takımın sahipliğini devralan, rolü değiştiği için `TeamUpdated`
-alır ("İpuçları (M3)"). Dizinden devre dışı bırakılan sahip yüzünden sahipsiz kalan
+alır ("İpuçları (M3)"). Kanalın sahipliğini devralan (kayıtlı sahip ayrıldığında, takımdan çıkarıldığında ya da kurum yöneticisi
+onu kanaldan çıkardığında) kendi bağlantılarında `ConversationUpdated` alır, kaldırmanın `MembershipChanged`'inin yanında; öteki
+üyeler yeni sahibi üye listesini yeniden okuyunca öğrenir (P20 (as)). Dizinden devre dışı bırakılan sahip yüzünden sahipsiz kalan
 takıma sahibi kurum yöneticisi atar (admin API).
 
 HTTP uçları "HTTP API (M3)"tedir; ipuçları "İpuçları (M3)"tedir. Kanal ve takım olaylarının doğrusu HTTP okumalarıdır; düğümlerde
@@ -1226,6 +1229,7 @@ başlangıç, yeniden bağlanma, bağlıyken periyodik) `GET /api/v1/teams`'i de
 | `OwnReactionsUpdated` | kullanıcının bir mesajdaki kendi tepkileri değişti | o kullanıcının her bağlantısı | "Benim tepkim" kaynak 2 |
 | `ConversationUpdated` | konuşmanın adı, konusu ya da arşiv durumu değişti | konuşmanın her üyesi | `/sync` (`[0, 2 sn]` jitter, birleştirilmiş) |
 | `ConversationUpdated` | bir üyenin kendi `muted`/`notifyLevel` ayarı değişti | o üyenin her bağlantısı | `/sync` (aynı) |
+| `ConversationUpdated` | alıcı bir kanalın sahipliğini devraldı ("Sahiplik devri") | yalnız devralanın her bağlantısı | `/sync` (aynı) |
 | `TeamUpdated` | takımın kendisi değişti (adı ya da açıklaması) | takımın her üyesi (değişiklikten sonraki Genel üyeleri) | `GET /api/v1/teams` (`[0, 10 sn]` düzgün rastgele gecikme, birleştirilmiş) |
 | `TeamUpdated` | alıcının kendi takım üyeliği ya da rolü değişti: takımı oluşturdu, takıma eklendi, takımdan çıkarıldı ya da ayrıldı, rolü değişti | yalnız o kullanıcının her bağlantısı | aynı |
 | `MembershipChanged` (M2) | M2'deki gibi; M3'te kanal oluşturma, kanala katılma, ayrılma, ekleme, çıkarma, kanal yöneticisi rolünün değişmesi ve takım üyeliğinin Genel'e ve kanallara yansıması da | M2 kuralı | M2 kuralı ("Üyelik ipuçları", M3 değişikliği) |
