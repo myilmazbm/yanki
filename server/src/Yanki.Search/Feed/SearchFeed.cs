@@ -1,5 +1,7 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Yanki.Core.Configuration;
 using Yanki.Core.Ids;
 using Yanki.Core.Search;
 using Yanki.Data.Search;
@@ -32,14 +34,18 @@ namespace Yanki.Search.Feed;
 /// <para><b>Placeholders.</b> Every row a read returns is applied, a deleted one as a deletion (its placeholder, P20
 /// (dz)): the index keeps one document per seq on every path (eager, settle, repair, changes).</para>
 /// <para><b>Searchable.</b> Applying does not make a row searchable (P20 (ef)). <see cref="RefreshIfDue"/> refreshes the
-/// index when something was applied (or a searchable-through value changed) and <see cref="SearchFeedSettings.RefreshInterval"/>
+/// index when something was applied (or a published value changed) and <see cref="SearchFeedSettings.RefreshInterval"/>
 /// has passed since the last refresh, and <see cref="CommitAsync"/> refreshes before it returns, so a committed position
-/// (and the safe point the node publishes with it) is searchable. Each refresh publishes the tracker's searchable-through
-/// values, computed before it (<see cref="SeqGapTracker.TakeSearchable"/>). Commit to searchable is thus at most the
-/// poll interval, a read, the refresh interval and one reopen, except behind a gap: a row the eager read skipped (a
-/// later id committed first and an eager read ran in between) holds its conversation's searchable-through value, and so
-/// every newer message of that conversation, until the settle read reaches it (about the margin, 10 s by default), and a
-/// row really missed holds it until its repair (at least twice the margin). Not settled against the 2 s lag line.</para>
+/// (and the safe point the node publishes with it) is searchable. Each refresh publishes, per conversation, the highest
+/// seq applied and the seqs below it no read has applied yet (P20 (es); <see cref="SeqGapTracker.TakeSearchable"/>),
+/// computed before it. A request sees what the value calls applied, so a row the feed applied is visible after one
+/// refresh, and an open gap hides only its own seqs, never the newer messages. Commit to searchable is thus at most the
+/// poll interval, a read, the refresh interval and one reopen, except for the row behind a gap itself: a row the eager
+/// read skipped (a later id committed first and an eager read ran in between) becomes searchable when the settle read
+/// reaches it (about the margin, 10 s by default); <see cref="SettleFound"/> counts them (P20 (et)).</para>
+/// <para><b>Seq placeholders.</b> A seq the repair finds no row for gets a placeholder under a key derived from the
+/// conversation and the seq (<see cref="IndexFields.SeqPlaceholder"/>), so every seq the tracker knows of keeps one
+/// document and the conversation's count completes.</para>
 /// </remarks>
 public sealed class SearchFeed
 {
@@ -57,6 +63,8 @@ public sealed class SearchFeed
     private readonly List<PersistedGap> _repairedSinceCommit = [];
     private Guid? _settled;
     private Guid? _eager;
+    private Guid? _recheck;
+    private readonly Guid? _replayThrough;
     private long _changeCursor;
     private long _lastAudit;
     private long _lastRefresh;
@@ -105,7 +113,9 @@ public sealed class SearchFeed
         _settled = start.MessageId is { } committed && settings.StartReplay > TimeSpan.Zero
             ? SearchRebuilder.LargestIdAt(UuidV7.TimeOf(committed).UtcDateTime - settings.StartReplay)
             : start.MessageId;
+        _replayThrough = _settled != start.MessageId ? start.MessageId : null;
         _eager = start.MessageId;
+        _recheck = start.MessageId;
         _changeCursor = start.ChangeId;
         Committed = start;
         SafeAt = safeAt;
@@ -127,6 +137,22 @@ public sealed class SearchFeed
 
     /// <summary>Messages the repair path found missed, since this feed was created.</summary>
     public long Repaired { get; private set; }
+
+    /// <summary>
+    /// Rows the settle read found that no earlier read had applied, since this feed was created, outside the start replay
+    /// (rows that committed after a later id was read eagerly and after the recheck read passed them; P20 (et)). Exported
+    /// as <c>yanki.search.feed_late_rows{kind=settle}</c>.
+    /// </summary>
+    public long SettleFound { get; private set; }
+
+    /// <summary>
+    /// Rows the recheck read found that the eager read had passed, since this feed was created (P20 (et); see
+    /// <see cref="SearchFeedSettings.RecheckMargin"/>). Exported as <c>yanki.search.feed_late_rows{kind=recheck}</c>.
+    /// </summary>
+    public long RecheckFound { get; private set; }
+
+    /// <summary>Seq placeholders the repair wrote, since this feed was created (<c>yanki.search.feed_seq_placeholders</c>, event 3623).</summary>
+    public long SeqPlaceholders { get; private set; }
 
     /// <summary>
     /// SQL Server's clock at a moment the committed change cursor was caught up (see <see cref="Hosting.FeedState.SafeAt"/>);
@@ -230,6 +256,20 @@ public sealed class SearchFeed
         if (missed is not null)
         {
             applied += await ApplyRowsAsync(ToRanges(missed), SearchNodeMetrics.Kinds.New, cancellationToken);
+
+            // The start replay's rows (at or below the committed cursor) are not late: the previous process applied them.
+            int late = 0;
+            foreach (MessageKey key in missed)
+            {
+                if (_replayThrough is not { } replayed || MessageIdOrder.Compare(key.MessageId, replayed) > 0)
+                {
+                    late++;
+                    LateLag(key.MessageId, SearchNodeMetrics.Kinds.Settle);
+                }
+            }
+
+            SettleFound += late;
+            _metrics?.LateRows(SearchNodeMetrics.Kinds.Settle, late);
         }
 
         if (keys.Keys.Count > 0)
@@ -250,6 +290,13 @@ public sealed class SearchFeed
         }
         else
         {
+            // The settle read has caught up, so it has passed the committed cursor: the start replay is done and the
+            // conversations restored from the persisted gaps know their highest seqs again (SeqGapTracker, after a restart).
+            if (_gaps.HoldsRestored)
+            {
+                _gaps.ReleaseRestored();
+            }
+
             // 3. Repairs: a gap found a margin before the start of this window (plus a margin for the id clock's skew)
             // would have been filled by now if its rows had ids above the settled cursor.
             IReadOnlyList<PersistedGap> due = _gaps.TakeDue(keys.BoundNow - (2 * _settings.Margin));
@@ -257,13 +304,20 @@ public sealed class SearchFeed
             {
                 // Persisted with the open gaps until the commit that holds their repair (OpenGaps).
                 _repairedSinceCommit.AddRange(due);
-                int found = await ApplyRowsAsync(Chunk(due), SearchNodeMetrics.Kinds.Repair, cancellationToken);
-                applied += found;
+                (int found, int placeholders) = await RepairAsync(due, cancellationToken);
+                applied += found + placeholders;
                 Repaired += found;
+                SeqPlaceholders += placeholders;
                 _metrics?.Repaired(found);
+                _metrics?.SeqPlaceholders(placeholders);
                 if (found > 0)
                 {
                     SearchNodeLog.Repaired(_logger, found, due.Count);
+                }
+
+                if (placeholders > 0)
+                {
+                    SearchNodeLog.SeqPlaceholders(_logger, placeholders);
                 }
             }
 
@@ -278,7 +332,7 @@ public sealed class SearchFeed
                     _metrics?.Applied(SearchNodeMetrics.Kinds.Delete, page.Deletions.Count);
                     applied += page.Documents.Count + page.Deletions.Count;
 
-                    // The tracker learns the applied seqs at once (searchable-through, SeqGapTracker); a seq below one of
+                    // The tracker learns the applied seqs at once (what is searchable, SeqGapTracker); a seq below one of
                     // them that no read applied yet becomes a gap, found no earlier than this round's settle read, so its
                     // repair waits for the settle window like any other.
                     foreach (SearchDocument document in page.Documents)
@@ -305,15 +359,26 @@ public sealed class SearchFeed
                 {
                     more = true;
                 }
-                else if (page.Documents.Count > 0)
+                else
                 {
-                    double lag = (_time.GetUtcNow() - UuidV7.TimeOf(page.Documents[^1].MessageId)).TotalMilliseconds;
-                    LastLagMs = (int)Math.Clamp(lag, 0, int.MaxValue);
-                    _metrics?.Lag(lag);
+                    if (page.Documents.Count > 0)
+                    {
+                        double lag = (_time.GetUtcNow() - UuidV7.TimeOf(page.Documents[^1].MessageId)).TotalMilliseconds;
+                        LastLagMs = (int)Math.Clamp(lag, 0, int.MaxValue);
+                        _metrics?.Lag(lag, SearchNodeMetrics.Kinds.New);
+                    }
+
+                    // 5. The recheck read, once the eager read is caught up.
+                    if (_settings.RecheckMargin > TimeSpan.Zero && _settings.RecheckMargin < _settings.Margin)
+                    {
+                        (int found, bool full) = await RecheckAsync(batch, cancellationToken);
+                        applied += found;
+                        more |= full;
+                    }
                 }
             }
 
-            // 5. The tail audit: a missed last message of a conversation has no later seq to reveal it.
+            // 6. The tail audit: a missed last message of a conversation has no later seq to reveal it.
             if (!more && _time.GetElapsedTime(_lastAudit) >= _settings.AuditInterval)
             {
                 _lastAudit = _time.GetTimestamp();
@@ -404,14 +469,19 @@ public sealed class SearchFeed
 
         _dirty = true;
         await _handle.ApplyAsync(new SearchIndexBatch(upserts, deletions), cancellationToken);
+
+        // The change feed observes nothing (its rows are old seqs), but a row it applied fills a gap that holds its seq
+        // (a late row edited or deleted before the settle read reached it): visible at the next refresh.
         foreach (SearchDocument document in upserts)
         {
             _changesApplied[document.MessageId] = document;
+            _gaps.Filled(document.ConversationId, document.Seq);
         }
 
         foreach (SearchDeletion deletion in deletions)
         {
             _changesApplied[deletion.MessageId] = null;
+            _gaps.Filled(deletion.ConversationId, deletion.Seq);
         }
 
         _metrics?.Applied(SearchNodeMetrics.Kinds.Edit, upserts.Count);
@@ -472,6 +542,137 @@ public sealed class SearchFeed
         return found;
     }
 
+    /// <summary>
+    /// The recheck read (P20 (et)): the keys committed up to SQL Server's clock minus
+    /// <see cref="SearchFeedSettings.RecheckMargin"/>, after the recheck cursor and up to the eager cursor (keys only, the
+    /// settle read's statement). A key the eager read did not apply belongs to a row that committed after a later id was
+    /// read eagerly: it is read and applied now, instead of a <see cref="SearchFeedSettings.Margin"/> later by the settle
+    /// read, and remembered with the eager ids so the settle read does not apply it again. A row that commits later than
+    /// the recheck margin after its id was made is still the settle read's (the backstop); one the recheck applied is
+    /// never applied twice, one it passes is never lost.
+    /// </summary>
+    /// <returns>Rows applied, and whether the read was full (more to read in this round's sense).</returns>
+    private async Task<(int Found, bool Full)> RecheckAsync(int batch, CancellationToken cancellationToken)
+    {
+        if (_eager is not { } eager)
+        {
+            return (0, false);
+        }
+
+        if (_recheck is null || (_settled is { } settled && MessageIdOrder.Compare(_recheck.Value, settled) < 0))
+        {
+            _recheck = _settled; // the settle read has passed it: what lies behind is the settle read's
+        }
+
+        SettledKeysPage recent = await _sql.ReadSettledKeysAsync(_recheck, _settings.RecheckMargin, batch, cancellationToken);
+        List<MessageKey>? late = null;
+        Guid? last = null;
+        foreach (MessageKey key in recent.Keys)
+        {
+            if (MessageIdOrder.Compare(key.MessageId, eager) > 0)
+            {
+                break; // beyond the eager cursor: the eager read's to apply
+            }
+
+            last = key.MessageId;
+            if (!_ahead.Contains(key.MessageId))
+            {
+                (late ??= []).Add(key);
+            }
+        }
+
+        int found = 0;
+        if (late is not null)
+        {
+            found = await ApplyRowsAsync(ToRanges(late), SearchNodeMetrics.Kinds.New, cancellationToken);
+            foreach (MessageKey key in late)
+            {
+                _ahead.Add(key.MessageId);
+                _gaps.Observe(key.ConversationId, key.Seq, recent.ReadAt);
+                LateLag(key.MessageId, SearchNodeMetrics.Kinds.Recheck);
+            }
+
+            RecheckFound += late.Count;
+            _metrics?.LateRows(SearchNodeMetrics.Kinds.Recheck, late.Count);
+        }
+
+        if (last is not null)
+        {
+            _recheck = last;
+        }
+
+        return (found, recent.Keys.Count >= batch && last == recent.Keys[^1].MessageId);
+    }
+
+    /// <summary>
+    /// The repair: reads the due gaps' ranges again and applies what they hold; a seq with no row gets a seq placeholder
+    /// (P20 (es)): the seq is below a committed one of its conversation, so the row was committed before the gap was found
+    /// and SQL will not gain it later (rows are never inserted with an old seq).
+    /// </summary>
+    /// <returns>The rows found and the placeholders written.</returns>
+    private async Task<(int Found, int Placeholders)> RepairAsync(IReadOnlyList<PersistedGap> due, CancellationToken cancellationToken)
+    {
+        var ranges = new List<(SeqRange Range, DateTime FoundAt)>();
+        foreach (PersistedGap gap in due)
+        {
+            for (long from = gap.From; from <= gap.Through; from += SqlSearchNodeSql.MaxSeqsPerRange)
+            {
+                ranges.Add((new SeqRange(gap.ConversationId, from, Math.Min(gap.Through, from + SqlSearchNodeSql.MaxSeqsPerRange - 1)), gap.FoundAt));
+            }
+        }
+
+        int found = 0;
+        int placeholders = 0;
+        for (int i = 0; i < ranges.Count; i += _settings.RangesPerRead)
+        {
+            List<(SeqRange Range, DateTime FoundAt)> part = [.. ranges.Skip(i).Take(_settings.RangesPerRead)];
+            IReadOnlyList<SearchRow> rows = await _sql.ReadMessagesAsync([.. part.Select(p => p.Range)], cancellationToken);
+            var documents = new List<SearchDocument>(rows.Count);
+            var deletions = new List<SearchDeletion>();
+            var seen = new HashSet<(Guid, long)>(rows.Count);
+            foreach (SearchRow row in rows)
+            {
+                seen.Add((row.ConversationId, row.Seq));
+                if (row.Document is { } document)
+                {
+                    documents.Add(document);
+                }
+                else
+                {
+                    deletions.Add(row.AsDeletion());
+                }
+            }
+
+            int missing = 0;
+            foreach ((SeqRange range, DateTime foundAt) in part)
+            {
+                for (long seq = range.FromSeq; seq <= range.ThroughSeq; seq++)
+                {
+                    if (!seen.Contains((range.ConversationId, seq)))
+                    {
+                        deletions.Add(IndexFields.SeqPlaceholder(range.ConversationId, seq, foundAt));
+                        missing++;
+                    }
+                }
+            }
+
+            if (documents.Count + deletions.Count == 0)
+            {
+                continue;
+            }
+
+            // Time order for the index (docs/m3-measurements.md §1.9 item 2).
+            documents.Sort(static (a, b) => MessageIdOrder.Compare(a.MessageId, b.MessageId));
+            await ApplyAsync(documents, deletions, cancellationToken);
+            _metrics?.Applied(SearchNodeMetrics.Kinds.Repair, documents.Count);
+            _metrics?.Applied(SearchNodeMetrics.Kinds.Delete, deletions.Count - missing);
+            found += rows.Count;
+            placeholders += missing;
+        }
+
+        return (found, placeholders);
+    }
+
     /// <summary>Applies what the message reads (eager, settle, repair) found; the change path's memory of those ids is dropped.</summary>
     private ValueTask ApplyAsync(IReadOnlyList<SearchDocument> upserts, IReadOnlyList<SearchDeletion> deletions, CancellationToken cancellationToken)
     {
@@ -492,10 +693,22 @@ public sealed class SearchFeed
         return _handle.ApplyAsync(new SearchIndexBatch(upserts, deletions), cancellationToken);
     }
 
+    /// <summary>
+    /// One lag sample per late row (few; the eager read samples once per caught-up page): from its id time to applied, the
+    /// same measure as the eager sample, tagged with the read that applied it.
+    /// </summary>
+    private void LateLag(Guid messageId, string kind)
+    {
+        if (_metrics is not null)
+        {
+            _metrics.Lag((_time.GetUtcNow() - UuidV7.TimeOf(messageId)).TotalMilliseconds, kind);
+        }
+    }
+
     /// <summary>One refresh: the values first (they count only what was applied before it), then the reopen and their publication.</summary>
     private void Refresh()
     {
-        IReadOnlyList<SearchableThrough> values = _gaps.TakeSearchable();
+        IReadOnlyList<SearchableUpdate> values = _gaps.TakeSearchable();
         _serving!.Refresh(values);
         _lastRefresh = _time.GetTimestamp();
     }
@@ -510,20 +723,6 @@ public sealed class SearchFeed
         }
 
         return ranges;
-    }
-
-    private static List<SeqRange> Chunk(IReadOnlyList<PersistedGap> gaps)
-    {
-        var chunks = new List<SeqRange>(gaps.Count);
-        foreach (PersistedGap gap in gaps)
-        {
-            for (long from = gap.From; from <= gap.Through; from += SqlSearchNodeSql.MaxSeqsPerRange)
-            {
-                chunks.Add(new SeqRange(gap.ConversationId, from, Math.Min(gap.Through, from + SqlSearchNodeSql.MaxSeqsPerRange - 1)));
-            }
-        }
-
-        return chunks;
     }
 }
 
@@ -563,6 +762,54 @@ public sealed record SearchFeedSettings(TimeSpan Margin, int BatchSize)
 
     /// <summary>Least time between two refreshes of the index by <see cref="SearchFeed.RefreshIfDue"/> (<c>RefreshIntervalMs</c>, P20 (ef)).</summary>
     public TimeSpan RefreshInterval { get; init; } = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// The recheck read's margin on SQL Server's clock (<c>FeedRecheckMarginMs</c>, P20 (et)): a row that commits after a
+    /// later id was read eagerly is applied once its id is this far behind the clock, instead of after
+    /// <see cref="Margin"/>. Zero (or a value not below <see cref="Margin"/>) turns the recheck read off. See
+    /// <see cref="RecheckMarginProblem"/> for what it must exceed.
+    /// </summary>
+    public TimeSpan RecheckMargin { get; init; } = TimeSpan.FromMilliseconds(1_000);
+
+    /// <summary>The settings of a search node's feed from <c>Yanki:Search</c>.</summary>
+    public static SearchFeedSettings From(SearchOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return new(TimeSpan.FromMilliseconds(options.FeedMarginMs), options.FeedBatchSize)
+        {
+            RefreshInterval = TimeSpan.FromMilliseconds(options.RefreshIntervalMs),
+            RecheckMargin = TimeSpan.FromMilliseconds(options.FeedRecheckMarginMs),
+        };
+    }
+
+    /// <summary>
+    /// What is wrong with <c>FeedRecheckMarginMs</c>, or null (P20 (et)). The recheck read passes an id once it is the margin
+    /// behind SQL Server's clock; an api node whose clock is behind SQL Server's by up to <c>MaxClockSkewMs</c> makes ids
+    /// that look that much older, so with a margin not above the skew (plus the commit time) such a row can be passed
+    /// before it commits and waits for the settle read (about <c>FeedMarginMs</c>). A margin not below
+    /// <c>FeedMarginMs</c> turns the read off. Zero is a deliberate off.
+    /// </summary>
+    public static string? RecheckMarginProblem(int recheckMarginMs, int feedMarginMs, int maxClockSkewMs)
+    {
+        if (recheckMarginMs <= 0)
+        {
+            return null;
+        }
+
+        if (recheckMarginMs >= feedMarginMs)
+        {
+            return string.Create(CultureInfo.InvariantCulture,
+                $"Yanki:Search:FeedRecheckMarginMs ({recheckMarginMs}) is not below Yanki:Search:FeedMarginMs ({feedMarginMs}): the recheck read is off, and a row that commits after a later id was read waits for the settle read.");
+        }
+
+        if (recheckMarginMs <= maxClockSkewMs)
+        {
+            return string.Create(CultureInfo.InvariantCulture,
+                $"Yanki:Search:FeedRecheckMarginMs ({recheckMarginMs}) is not above Yanki:Cluster:MaxClockSkewMs ({maxClockSkewMs}): a row from an api node whose clock is behind SQL Server's can be passed by the recheck read before it commits and waits for the settle read. Use at least the skew plus 500 ms.");
+        }
+
+        return null;
+    }
 }
 
 /// <summary>The stored-id order of message ids (RFC byte order: time order), which <see cref="Guid.CompareTo(Guid)"/> is not.</summary>

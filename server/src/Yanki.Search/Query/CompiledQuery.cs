@@ -61,15 +61,15 @@ internal sealed class CompiledQuery
     /// <summary>The same query as a typo-tolerant list, with the alternatives of each clause.</summary>
     public CompiledQuery WithTypo(IReadOnlyList<string>[] typo) => new(Text, Scopes, Senders, AfterTicks, BeforeTicks, Limit, Cursor, typo, typoMode: true);
 
-    /// <summary>A request without searchable-through values (see the other overload).</summary>
+    /// <summary>A request without published values of the node (see the other overload).</summary>
     public static SearchIndexStatus TryCompile(SearchIndexQuery query, out CompiledQuery? compiled) => TryCompile(query, [], out compiled);
 
     /// <summary>
     /// Checks the request against the contract's bounds (<see cref="SearchIndexQuery"/>) and P10's text rule, and the
-    /// cursor as untrusted input. <paramref name="through"/> is the node's searchable-through value per scope, in scope
-    /// order, or empty (<see cref="ScopeFilter.Create"/>).
+    /// cursor as untrusted input. <paramref name="searchable"/> is the node's published value per scope, in scope order,
+    /// or empty (<see cref="ScopeFilter.Create"/>).
     /// </summary>
-    public static SearchIndexStatus TryCompile(SearchIndexQuery query, ReadOnlySpan<long> through, out CompiledQuery? compiled)
+    public static SearchIndexStatus TryCompile(SearchIndexQuery query, ReadOnlySpan<SearchableSeqs?> searchable, out CompiledQuery? compiled)
     {
         compiled = null;
         if (query is null || query.Scopes is null || query.SenderIds is null
@@ -100,7 +100,7 @@ internal sealed class CompiledQuery
         HashSet<(long, long)>? senders = query.SenderIds.Count == 0 ? null : [.. query.SenderIds.Select(IndexFields.Split)];
         compiled = new CompiledQuery(
             text,
-            ScopeFilter.Create(query.Scopes, through),
+            ScopeFilter.Create(query.Scopes, searchable),
             senders,
             query.After is DateTime after ? IndexFields.UtcTicks(after) : long.MinValue,
             query.Before is DateTime before ? IndexFields.UtcTicks(before) : long.MaxValue,

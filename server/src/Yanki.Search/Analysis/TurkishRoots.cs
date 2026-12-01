@@ -196,6 +196,10 @@ internal static class TurkishRoots
         tünel tüp tüy uçurtma vantilatör vida vişne yağmurluk yayla yazıhane yelken yelpaze yengeç yosun yumak yumruk
         yün zambak zebra zeytinyağı zümrüt
         temas kumaş telaş teras atlas sırdaş yoldaş meslektaş ananas proses stres faks tag blog tab thread
+        id uuid guid cloud pod prod node feed upload download payload workload load grid hybrid method field hub
+        github gitlab lab flag debug plug plugin config ping string staging testing logging routing tracking hosting
+        streaming onboarding trend weekend card record standard keyboard head lead seed speed blob crud android
+        command append period png jpeg ssd hdd dialog catalog changelog
         
         """;
 

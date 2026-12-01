@@ -343,6 +343,42 @@ internal static class StemmerExampleList
         excel: excelde excelden exceli excele
         pdf: pdfler pdfi pdfe pdfte pdfin
         mail: mailler maili maile mailde mailden mailin mailim
+        id: idler id'si id'yi id'ye id'de idsi idleri
+        uuid: uuidler uuid'si uuid'yi
+        cloud: cloudda cloudu cloud'a clouddaki cloudlar
+        pod: podlar podu poda podda podun
+        prod: prodda proda produ prod'a prod'da
+        node: nodelar node'u nodeda node'a node'un
+        feed: feedler feedi feede feedde feed'i
+        thread: threadler threadi threade threadde
+        upload: uploadlar uploadu upload'u
+        download: downloadlar downloadu
+        payload: payloadu payloadlar
+        grid: gridde gridi grid'i
+        method: methodlar methodu
+        field: fieldlar fieldi
+        hub: hubda hubı huba
+        github: githuba githubda githubdaki
+        lab: laba labda labdaki
+        flag: flagler flagi
+        debug: debugda debugı
+        plugin: pluginler plugini
+        config: configler configi config'i
+        ping: pingler pingi
+        string: stringler stringi
+        staging: stagingde staging'e stagingi
+        trend: trendler trendi
+        card: cardlar cardı
+        record: recordlar recordu
+        keyboard: keyboardu keyboardlar
+        lead: leadler leadi
+        blob: bloblar blobu
+        android: androidde androidi
+        command: commandlar commandı
+        period: periodu periodlar
+        png: pngler png'yi
+        jpeg: jpegler jpeg'i
+        dialog: dialoglar dialogu
         email: emails emailler emaili emaile
         dashboard: dashboards dashboardlar dashboardu dashboarda dashboardda
         laptop: laptoplar laptopu laptopa laptopta laptopun laptopum

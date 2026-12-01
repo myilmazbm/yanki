@@ -100,10 +100,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
     public string State => IsReady ? SearchNodeStates.Ready : (_state == SearchNodeStates.Ready ? SearchNodeStates.CatchingUp : _state);
 
     /// <summary>The feed settings from <c>Yanki:Search</c>.</summary>
-    public SearchFeedSettings Settings => new(TimeSpan.FromMilliseconds(_options.FeedMarginMs), _options.FeedBatchSize)
-    {
-        RefreshInterval = TimeSpan.FromMilliseconds(_options.RefreshIntervalMs),
-    };
+    public SearchFeedSettings Settings => SearchFeedSettings.From(_options);
 
     /// <inheritdoc />
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
@@ -121,6 +118,12 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         {
             _state = SearchNodeStates.InvalidDirectory;
             return;
+        }
+
+        int maxClockSkewMs = _services.GetService<IOptions<ClusterOptions>>()?.Value.MaxClockSkewMs ?? new ClusterOptions().MaxClockSkewMs;
+        if (SearchFeedSettings.RecheckMarginProblem(_options.FeedRecheckMarginMs, _options.FeedMarginMs, maxClockSkewMs) is { } problem)
+        {
+            SearchNodeLog.RecheckMargin(_logger, problem);
         }
 
         var root = new SearchIndexRoot(path);

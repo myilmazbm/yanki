@@ -109,6 +109,39 @@ public sealed class SearchIndexDoctorCheck(INodeInfo node, IOptions<SearchOption
 }
 
 /// <summary>
+/// <c>yanki doctor</c>'s <c>search-feed</c> check, on a node with the <c>search</c> role: the recheck read's margin
+/// (<c>FeedRecheckMarginMs</c>, P20 (et)) is above the allowed clock skew and below the settle margin
+/// (<see cref="Feed.SearchFeedSettings.RecheckMarginProblem"/>). A Warning: the feed stays correct, only rows that commit
+/// out of id order become searchable after about <c>FeedMarginMs</c> instead of about a second.
+/// </summary>
+public sealed class SearchFeedDoctorCheck(INodeInfo node, IOptions<SearchOptions> options, IOptions<ClusterOptions> cluster) : IDoctorCheck
+{
+    /// <inheritdoc />
+    public string Name => "search-feed";
+
+    /// <inheritdoc />
+    public Task<DoctorResult> RunAsync(CancellationToken cancellationToken)
+    {
+        if (!node.HasRole(NodeRole.Search))
+        {
+            return Task.FromResult(DoctorResult.Ok("Not a search node."));
+        }
+
+        SearchOptions search = options.Value;
+        int skew = cluster.Value.MaxClockSkewMs;
+        var details = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["feedRecheckMarginMs"] = search.FeedRecheckMarginMs.ToString(CultureInfo.InvariantCulture),
+            ["feedMarginMs"] = search.FeedMarginMs.ToString(CultureInfo.InvariantCulture),
+            ["maxClockSkewMs"] = skew.ToString(CultureInfo.InvariantCulture),
+        };
+        return Task.FromResult(Feed.SearchFeedSettings.RecheckMarginProblem(search.FeedRecheckMarginMs, search.FeedMarginMs, skew) is { } problem
+            ? DoctorResult.Warning(problem, details)
+            : DoctorResult.Ok(search.FeedRecheckMarginMs == 0 ? "The recheck read is off (FeedRecheckMarginMs = 0)." : "The feed's margins are consistent.", details));
+    }
+}
+
+/// <summary>
 /// <c>yanki doctor</c>'s <c>search-retention</c> check (T9): <c>message_changes</c> is kept longer than the longest measured
 /// rebuild plus the allowed outage (<see cref="AllowedOutage"/>), and every search node is ready. Read from
 /// <c>search_nodes</c>; runs on every node (the retention is a cluster setting).

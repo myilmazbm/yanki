@@ -200,8 +200,14 @@ public static class YankiInstruments
         /// <summary>m3-search-node: counter, <c>{document}</c>: documents applied by the feed. Tag <see cref="Tags.Kind"/> (<c>new</c>, <c>edit</c>, <c>delete</c>, <c>repair</c>).</summary>
         public const string FeedDocuments = "yanki.search.feed_documents";
 
-        /// <summary>m3-search-node: histogram, <c>ms</c>: from a message's commit (SQL clock) to searchable, sampled per batch.</summary>
+        /// <summary>m3-search-node: histogram, <c>ms</c>: from a message's id time to applied. Tag <see cref="Tags.Kind"/>: <c>new</c> (the eager read, sampled per caught-up page), <c>recheck</c> and <c>settle</c> (late rows, each; m3-search-followups2).</summary>
         public const string FeedLag = "yanki.search.feed_lag";
+
+        /// <summary>m3-search-followups2: counter, <c>{row}</c>: rows that committed after the eager read passed their id (P20 (et)). Tag <see cref="Tags.Kind"/> (<c>recheck</c>, <c>settle</c>: the read that found them; the start replay is not counted).</summary>
+        public const string FeedLateRows = "yanki.search.feed_late_rows";
+
+        /// <summary>m3-search-followups2: counter, <c>{seq}</c>: seqs the repair found no row for, each given a seq placeholder (P20 (es)).</summary>
+        public const string FeedSeqPlaceholders = "yanki.search.feed_seq_placeholders";
 
         /// <summary>m3-search-node: counter, <c>{message}</c>: messages the repair path found missed by the window (T9).</summary>
         public const string FeedRepairs = "yanki.search.feed_repairs";
@@ -251,7 +257,8 @@ public static class YankiInstruments
         /// <summary>
         /// Event kind: <c>message_appended</c>, <c>message_changed</c>, <c>membership_changed</c>, <c>read_updated</c>,
         /// <c>typing</c>, <c>presence</c>, <c>control</c>; M3 hints <c>own_reactions_updated</c>, <c>conversation_updated</c>,
-        /// <c>team_updated</c>. Search feed: <c>new</c>, <c>edit</c>, <c>delete</c>, <c>repair</c>. Client error: the
+        /// <c>team_updated</c>. Search feed: <c>new</c>, <c>edit</c>, <c>delete</c>, <c>repair</c>; late rows and their lag:
+        /// <c>recheck</c>, <c>settle</c>. Client error: the
         /// <c>ClientErrorKinds</c> values.
         /// </summary>
         public const string Kind = "kind";

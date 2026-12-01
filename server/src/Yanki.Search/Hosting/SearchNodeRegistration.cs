@@ -13,7 +13,7 @@ namespace Yanki.Search.Hosting;
 /// Registration of the search node (m3-search-node owns this file and <c>Yanki.Search/{Feed,Hosting,Rebuild}</c>;
 /// called once from <c>Modules.AddModules</c>, m3-contracts-seams): <see cref="ISearchIndexProvider"/> (the
 /// <see cref="SearchIndexHost"/>, started on <c>search</c> nodes), the change sweep (started on <c>worker</c> nodes), the
-/// <c>search</c> readiness check and the <c>search-index</c> and <c>search-retention</c> doctor checks.
+/// <c>search</c> readiness check and the <c>search-index</c>, <c>search-feed</c> and <c>search-retention</c> doctor checks.
 /// </summary>
 public static class SearchNodeRegistration
 {
@@ -30,6 +30,7 @@ public static class SearchNodeRegistration
         services.AddHostedServiceForRole<ChangeSweepService>(NodeRole.Worker);
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDoctorCheck, SearchIndexDoctorCheck>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDoctorCheck, SearchFeedDoctorCheck>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDoctorCheck, SearchRetentionDoctorCheck>());
         services.AddHealthChecks().AddCheck<SearchNodeHealthCheck>(SearchNodeHealthCheck.Name, HealthStatus.Unhealthy, ["ready"]);
         return services;

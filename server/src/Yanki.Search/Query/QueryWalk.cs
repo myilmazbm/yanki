@@ -403,20 +403,24 @@ internal sealed class SortedCandidates(List<int> docs) : ICandidates
 /// <summary>
 /// The conversation-driven form (P20 (dz); the measured form, <c>server/tools/Yanki.SearchBench/QueryEngine.cs</c>
 /// <c>ConversationDriven</c>): per segment, newest first, each scope still open is looked up in the segment's
-/// conversation terms and its postings are read from the segment's end backwards in growing windows; every document in
-/// the scope's range (<see cref="ScopeFilter.Allows"/>' seq bounds) is a candidate and, for a countable scope, counts
-/// its seq once. A scope whose count is complete has had every seq of its range read, so it is not looked up again in
+/// conversation terms and its postings are read from the segment's end backwards in growing windows; every document the
+/// scope's visibility rule admits (<see cref="ScopeFilter.Visible"/>: its seq range less the node's open gaps) is a
+/// candidate and, for a countable scope, counts its seq once. A gap seq is neither a candidate nor counted: the target
+/// (<see cref="ScopeFilter.CountOf"/>) leaves it out. A scope whose count is complete has had every seq of its range read, so it is not looked up again in
 /// older segments; the walk ends when no scope is open.
 /// </summary>
 /// <remarks>
 /// <para><b>Exact whatever the order.</b> Nothing here assumes that doc id order is seq order: an edit or a deletion
 /// re-adds a document at the newest end, the feed may deliver two rows of a conversation out of seq order. The count is
 /// of distinct seqs (a bit per seq of the range), so it completes only once every seq of the range has been seen, in
-/// whatever order; a document outside the range is never counted. When the index lacks a seq of the range (the
+/// whatever order; a document outside the visible range is never counted. When the index lacks a seq of the range (the
 /// invariant is broken), the scope's count never completes and it is read to the end of every visited segment, as an
-/// uncountable scope is: slower, never wrong. Two live documents with the same seq (a fault: the index then disagrees with
-/// SQL, which holds one message per seq) count once: both are candidates when read, but the count may complete before the
-/// second is read.</para>
+/// uncountable scope is: slower, never wrong. Two live documents with the same seq count once: both are candidates when
+/// read, but the count may complete before the second is read. That needs a fault (the index then disagrees with SQL,
+/// which holds one message per seq), or a seq placeholder beside a real row: a placeholder the repair wrote for a seq SQL
+/// had no row for (<see cref="IndexFields.SeqPlaceholder"/>) cannot meet a real row later, because SQL never gains
+/// a row with an old seq (the seq is taken under the conversation's lock in the transaction that inserts the row, and
+/// the repair reads after a later seq of the conversation was committed).</para>
 /// <para><b>Memory.</b> The seq bits come from one pooled array, at most <see cref="MaxWords"/> words for a query
 /// (16.7 million seqs): a scope that does not fit is read like an uncountable one. The conversation form is chosen for
 /// few visible documents, so the budget is far above what a chosen query needs.</para>
@@ -448,7 +452,7 @@ internal sealed class ScopeCounter : IDisposable
         {
             int scope = order[p];
             long count = scopes.CountOf(scope);
-            long need = (count / 64) + 1; // Not (count + 63) / 64: a last seq near long.MaxValue would overflow.
+            long need = (scopes.SpanOf(scope) / 64) + 1; // Not (span + 63) / 64: a last seq near long.MaxValue would overflow.
             if (scopes.Countable(scope) && count == 0)
             {
                 continue; // Nothing visible: done before the first segment.
@@ -530,6 +534,7 @@ internal sealed class ScopeCounter : IDisposable
     {
         long from = _scopes.CountFrom(scope);
         long last = _scopes.LastOf(scope);
+        SearchableSeqs? gaps = _scopes.GapsOf(scope);
         if (_remaining[scope] < 0)
         {
             reuse = termsEnum.Docs(live, reuse, DocsFlags.NONE);
@@ -538,7 +543,7 @@ internal sealed class ScopeCounter : IDisposable
                 work.Postings++;
                 work.Step();
                 long q = seq.Get(doc);
-                if (q >= from && q <= last)
+                if (q >= from && q <= last && gaps?.InGap(q) != true)
                 {
                     _candidates.Add(doc);
                 }
@@ -561,9 +566,9 @@ internal sealed class ScopeCounter : IDisposable
                 work.Postings++;
                 work.Step();
                 long q = seq.Get(doc);
-                if (q < from || q > last)
+                if (q < from || q > last || gaps?.InGap(q) == true)
                 {
-                    continue;
+                    continue; // Not visible: neither a candidate nor counted (a gap seq is left out of the target).
                 }
 
                 long bit = q - from;
