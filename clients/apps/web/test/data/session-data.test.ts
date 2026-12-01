@@ -118,22 +118,29 @@ describe('local data and the session', () => {
     await waitFor(() => {
       expect(failed.marked).toBe(1);
     });
-    w.dbs.unblock();
 
-    // The next page load, no reason given: the debt is still there (paid at the next sign-in).
+    // The next page load, no reason given, the data still here: the debt is said again.
     const next = tab(w, 'B');
     next.layer.onSessionState({ status: 'signed-out', check: { status: 'none' } });
     await waitFor(() => {
       expect(next.marked).toBe(1);
     });
-    await signIn(next, ALICE);
-    expect(JSON.parse(w.store.get('yanki.data.owedDeletions') ?? '[]')).toEqual([]);
 
-    // Paid: a later load says nothing.
+    // A sign-in endpoint answered but the check after it found no session: the refreshed state
+    // lost the sentence, the debt is still owed, so it is said again.
+    next.layer.onSessionState({ status: 'signed-out', check: { status: 'none' } });
+    await waitFor(() => {
+      expect(next.marked).toBe(2);
+    });
+
+    // The other connection closes: the queued deletion completes after all. A later load says
+    // nothing, and the name is no longer owed.
+    w.dbs.unblock();
     const later = tab(w, 'C');
     later.layer.onSessionState({ status: 'signed-out', check: { status: 'none' } });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(later.marked).toBe(0);
+    expect(JSON.parse(w.store.get('yanki.data.owedDeletions') ?? '[]')).toEqual([]);
   });
 
   test('page load with a revoked session and an immediate sign-in: the deletion finishes before the store opens', async () => {

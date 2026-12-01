@@ -246,7 +246,8 @@ export class DataLayer {
    * Every change of the app's session state (`subscribeSession`). A page load that found no
    * session (`signed-out` with the session check's answer, before any sign-in in this page)
    * applies P18 (b) to the data left in this browser, by the reason that answer carries (no second
-   * request); a session that ended some other way stops the engine here.
+   * request); a later check that found no session says an owed deletion again; a session that
+   * ended some other way stops the engine here.
    */
   readonly onSessionState = (state: SessionState): void => {
     if (state.status !== 'signed-out') return;
@@ -262,13 +263,17 @@ export class DataLayer {
       return;
     }
     this.stopReporting();
-    if (
-      !this.sawSession &&
-      state.ended === undefined &&
-      state.check !== undefined &&
-      this.loadCleanUp === null
-    ) {
+    if (state.ended !== undefined || state.check === undefined) return;
+    if (!this.sawSession && this.loadCleanUp === null) {
       this.loadCleanUp = this.cleanUpAtLoad(state.check);
+    } else if (state.cleanupIncomplete !== true) {
+      // A later check that found no session (a sign-in endpoint answered without creating one):
+      // the state was asked for afresh and no longer says what is owed; say it again.
+      const loadCleanUp = this.loadCleanUp;
+      void (async () => {
+        await loadCleanUp;
+        await this.markIfOwed();
+      })();
     }
   };
 
@@ -620,7 +625,12 @@ export class DataLayer {
         this.deps.logger.error('local data deletion at load failed', { error: describe(error) });
       }
     }
-    if (this.deps.local.owed().length > 0) this.deps.markCleanupIncomplete();
+    await this.markIfOwed();
+  }
+
+  /** While signed out: the sign-in page says so when a deletion is owed and its data still here. */
+  private async markIfOwed(): Promise<void> {
+    if ((await this.deps.local.owedOnDevice()).length > 0) this.deps.markCleanupIncomplete();
   }
 
   private stopReporting(): void {
