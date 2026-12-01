@@ -31,7 +31,7 @@ public sealed class MeshFeatureLevelTests
         Assert.Null(MeshHandshake.Validate(m3Hello, self, NodeFeatureLevel.M3, Cluster, null, out _));
         Assert.Null(MeshHandshake.Validate(aboveHello, self, NodeFeatureLevel.M3, Cluster, null, out _));
 
-        // Before the lead raises NodeFeatureLevel.Current the build announces 0 and links with both.
+        // A node that announces 0 (a build before NodeFeatureLevel.Current was raised to M3) links with both.
         Assert.Null(MeshHandshake.Validate(m2Hello, self, 0, Cluster, null, out _));
         Assert.Null(MeshHandshake.Validate(m3Hello, self, 0, Cluster, null, out _));
     }

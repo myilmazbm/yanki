@@ -5,8 +5,7 @@ namespace Yanki.Core.Hosting;
 /// in <c>Welcome.featureLevel</c> (m3-hub) and to peers in <c>NodeHello.feature_level</c> (m3-search-query, which also
 /// refuses a peer below <see cref="M3"/> once this node announces it). Singleton; registered by <c>Modules.AddModules</c>
 /// with <see cref="Current"/> through <c>TryAdd</c>. It is not an operator option: tests raise it with the integration
-/// tests' one helper (<c>Yanki.IntegrationTests.Host.FeatureLevelTestHost</c>, which replaces the registration), and the
-/// lead raises <see cref="Current"/> in one commit when wave 1 of M3 is merged.
+/// tests' one helper (<c>Yanki.IntegrationTests.Host.FeatureLevelTestHost</c>, which replaces the registration).
 /// </summary>
 /// <remarks>
 /// The level gates the announcement only (docs/m3-plan.md P19 b): a node accepts every request it implements, and
@@ -19,10 +18,10 @@ namespace Yanki.Core.Hosting;
 public sealed record NodeFeatureLevel(int Level)
 {
     /// <summary>
-    /// The level every node of this build announces. M2's meaning (0: no <c>featureLevel</c>, no <c>feature_level</c>)
-    /// until the lead raises it to <see cref="M3"/>; the one constant of P1.
+    /// The level every node of this build announces; the one constant of P1. It was 0 (M2's meaning: no
+    /// <c>featureLevel</c>, no <c>feature_level</c>) until wave 1 of M3 was merged.
     /// </summary>
-    public const int Current = 0;
+    public const int Current = M3;
 
     /// <summary>The level of M3: edits, reactions, threads, mentions, teams and channels, and the M3 HTTP routes.</summary>
     public const int M3 = 3;
