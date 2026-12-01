@@ -1,0 +1,189 @@
+import { Link } from '@tanstack/react-router';
+import type { ConversationView, StoredMessage } from '@yanki/core';
+import { AtSign, BellOff } from 'lucide-react';
+import { memo } from 'react';
+import type { KeyboardEvent } from 'react';
+import {
+  useConversation,
+  useDirectoryCache,
+  usePresence,
+  usePresenceInterest,
+  useSelfId,
+  useUserName,
+} from '../../data/index.ts';
+import type { ListItemProps } from '../../ui/index.ts';
+import { Avatar, Badge, cx, useFormatters, useT } from '../../ui/index.ts';
+import { ConversationMenu } from './ConversationMenu.tsx';
+import { useConversationName, useLastMessage } from './conversation.ts';
+import { listTime, useDayStart } from './day.ts';
+import { sidebarMessages } from './messages.ts';
+import { plainText } from '../../text/plainText.ts';
+import type { MentionNames } from '../../text/plainText.ts';
+
+/** Code points of a body the row's last line carries at most (the row truncates visually too). */
+const PREVIEW_LENGTH = 140;
+
+/**
+ * One row of the conversation list. The row itself is thin: the link with the list's keyboard
+ * props (which change with the row's position) around {@link RowBody} and {@link RowMenu}, which
+ * depend on the conversation id only. A message in another conversation, or this row moving up
+ * the list, does not draw the row's content again; a change of this conversation does.
+ */
+export function ConversationRow({
+  id,
+  active,
+  itemProps,
+  onKeyDown,
+}: {
+  readonly id: string;
+  readonly active: boolean;
+  readonly itemProps: ListItemProps;
+  /** The list's arrow keys (`useListNavigation`), on the link that has the focus. */
+  readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
+}) {
+  return (
+    <div className="group relative flex items-center">
+      <Link
+        to="/chat/$conversationId"
+        params={{ conversationId: id }}
+        {...itemProps}
+        onKeyDown={onKeyDown}
+        className="focus-inset flex min-w-0 flex-1 items-center gap-3 rounded-md px-3 py-2 pe-10 text-fg hover:bg-hover data-[status=active]:selected-row"
+      >
+        <RowBody id={id} />
+      </Link>
+      <div className="absolute end-1.5 top-1/2 -translate-y-1/2">
+        <RowMenu id={id} tabIndex={active ? 0 : -1} />
+      </div>
+    </div>
+  );
+}
+
+const RowMenu = memo(function RowMenu({
+  id,
+  tabIndex,
+}: {
+  readonly id: string;
+  readonly tabIndex: number;
+}) {
+  const view = useConversation(id);
+  const name = useConversationName(view);
+  return (
+    <ConversationMenu
+      conversationId={id}
+      name={name}
+      muted={view?.muted === true}
+      notifyLevel={view?.notifyLevel ?? 'all'}
+      tabIndex={tabIndex}
+    />
+  );
+});
+
+/** The drawn content of a row; re-renders only when its own conversation's view changes. */
+export const RowBody = memo(function RowBody({ id }: { readonly id: string }) {
+  const t = useT(sidebarMessages);
+  const format = useFormatters();
+  const today = useDayStart();
+  const view = useConversation(id);
+  const name = useConversationName(view);
+  const peer = view?.type === 'dm' ? view.dmPeerId : undefined;
+  usePresenceInterest(peer === undefined ? [] : [peer]);
+  const online = usePresence(peer ?? '');
+  const unread = view === undefined ? 0 : Number(view.unread);
+  const muted = view?.muted === true;
+  const mentions = view?.mentionCount ?? 0;
+  const hasUnread = unread > 0;
+  return (
+    <>
+      <Avatar
+        name={name}
+        size="md"
+        {...(peer === undefined || online === undefined
+          ? {}
+          : { presence: online ? ('online' as const) : ('offline' as const) })}
+      />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex items-baseline gap-2">
+          <span className={cx('min-w-0 flex-1 truncate', hasUnread && 'font-semibold')}>
+            {name}
+          </span>
+          {view?.lastMessageAt === undefined ? null : (
+            <span className={cx('shrink-0 text-xs', hasUnread ? 'text-fg' : 'text-fg-muted')}>
+              {listTime(view.lastMessageAt, today, format)}
+            </span>
+          )}
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span
+            className={cx(
+              'min-w-0 flex-1 truncate text-sm',
+              hasUnread && !muted ? 'text-fg' : 'text-fg-muted',
+            )}
+          >
+            {view === undefined ? null : <Preview view={view} />}
+          </span>
+          {muted ? (
+            <span className="flex shrink-0 text-fg-muted [&_svg]:size-(--yk-size-icon-sm)">
+              <BellOff aria-hidden />
+              <span className="sr-only">{t('muted')}</span>
+            </span>
+          ) : null}
+          {mentions > 0 || view?.everyoneMention === true ? (
+            <span className="flex shrink-0 text-accent-fg [&_svg]:size-(--yk-size-icon-sm)">
+              <AtSign aria-hidden />
+              <span className="sr-only">{t(mentions > 0 ? 'mentioned' : 'everyoneMentioned')}</span>
+            </span>
+          ) : null}
+          {hasUnread ? (
+            <Badge
+              count={unread}
+              label={t('unread', { count: unread })}
+              tone={muted ? 'neutral' : 'accent'}
+            />
+          ) : null}
+        </span>
+      </span>
+    </>
+  );
+});
+
+/**
+ * The last message's short form: an own pending or failed send of the main timeline first, then
+ * the newest message of the main timeline held (thread replies are not the conversation's last
+ * line, like they are not counted as unread).
+ */
+function Preview({ view }: { readonly view: ConversationView }) {
+  const t = useT(sidebarMessages);
+  const directory = useDirectoryCache();
+  const last = useLastMessage(view.id, view.messagesVersion);
+  const pending = view.outbox.filter((entry) => entry.parentId === undefined).at(-1);
+  const names: MentionNames = {
+    user: (userId) => directory.get(userId)?.displayName ?? t('mentionUnknown'),
+    everyone: t('mentionEveryone'),
+  };
+  if (pending !== undefined) {
+    const text = plainText(pending.body, pending.mentions, names, PREVIEW_LENGTH);
+    return <>{t(pending.state === 'failed' ? 'previewFailed' : 'previewPending', { text })}</>;
+  }
+  if (last === null) return view.lastMessageAt === undefined ? <>{t('previewNone')}</> : null;
+  return <LastMessage message={last} group={view.type !== 'dm'} names={names} />;
+}
+
+function LastMessage({
+  message,
+  group,
+  names,
+}: {
+  readonly message: StoredMessage;
+  readonly group: boolean;
+  readonly names: MentionNames;
+}) {
+  const t = useT(sidebarMessages);
+  const self = useSelfId();
+  const sender = useUserName(group ? message.senderId : undefined);
+  if (message.deletedAt !== undefined) return <>{t('previewDeleted')}</>;
+  if (message.kind !== undefined && message.kind !== 0) return <>{t('previewUnknown')}</>;
+  const text = plainText(message.body, message.mentions, names, PREVIEW_LENGTH);
+  if (message.senderId === self) return <>{t('previewYou', { text })}</>;
+  return <>{group ? t('previewSender', { name: sender, text }) : text}</>;
+}

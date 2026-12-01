@@ -1,0 +1,33 @@
+// Texts of finding people and starting a conversation: the source catalog (Turkish).
+import { defineCatalog } from '@yanki/i18n';
+
+export default defineCatalog({
+  title: 'Yeni sohbet',
+  back: 'Sohbetlere dön',
+  searchLabel: 'Kişi ara',
+  searchHint: 'Adın ya da kullanıcı adının başını yazın.',
+  results: 'Bulunan kişiler',
+  searching: 'Aranıyor…',
+  noResults: 'Bu adla kimse bulunamadı.',
+  resultCount: { '=0': 'Kimse bulunamadı.', other: '{count} kişi bulundu.' },
+  searchFailed: 'Arama yapılamadı. Biraz sonra yeniden deneyin.',
+  searchRateLimited: 'Çok sık arandı. Biraz bekleyip yeniden deneyin.',
+  unavailable: 'Kişi arama sunucu güncellenince kullanılabilir.',
+  online: 'çevrimiçi',
+  offline: 'çevrimdışı',
+  selected: 'Seçilen kişiler',
+  nobodySelected: 'Sohbete başlamak için bir ya da birkaç kişi seçin.',
+  remove: '{name} kişisini çıkar',
+  added: '{name} eklendi.',
+  removed: '{name} çıkarıldı.',
+  groupName: 'Grup adı',
+  groupNameHint: 'Birden çok kişiyle başlayan sohbet bir gruptur; ona bir ad verin.',
+  groupNameTooLong: 'Grup adı en çok {max} karakter olabilir.',
+  startChat: 'Sohbeti başlat',
+  createGroup: 'Grubu oluştur',
+  starting: 'Başlatılıyor…',
+  startFailed: 'Sohbet başlatılamadı. Yeniden deneyin.',
+  startRateLimited: 'Kısa sürede çok sohbet başlatıldı. Biraz bekleyip yeniden deneyin.',
+  startOverLimit: 'Grubun adı ya da kişi sayısı sınırı aşıyor.',
+  startNotFound: 'Seçilen kişilerden biri artık bulunamıyor.',
+});

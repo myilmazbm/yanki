@@ -1,0 +1,349 @@
+import { useNavigate } from '@tanstack/react-router';
+import { FEATURE_LEVEL_M3, isYankiApiError, uuidv7 } from '@yanki/core';
+import type { ChatState, DirectoryUser } from '@yanki/core';
+import { useChatSelector, useOptionalChatClient } from '@yanki/hooks';
+import { ArrowLeft, Check, X } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
+import {
+  useChatClient,
+  useFeatureLevel,
+  usePresence,
+  usePresenceInterest,
+  useSelfId,
+} from '../../data/index.ts';
+import { SectionLayout } from '../../shell/SectionLayout.tsx';
+import {
+  announce,
+  Avatar,
+  Banner,
+  Button,
+  cx,
+  IconButton,
+  Spinner,
+  TextField,
+  useListNavigation,
+  useT,
+} from '../../ui/index.ts';
+import { peopleMessages } from './messages.ts';
+import { usePeopleSearch } from './usePeopleSearch.ts';
+
+/** `Yanki:Chat:MaxGroupTitleLength` default; the server answers 422 above its own setting. */
+const MAX_GROUP_TITLE = 200;
+
+/**
+ * `/chat/new`: find people in the directory and start a conversation with them. One person opens
+ * the direct conversation (the existing one when there is one: looked up here first, and the
+ * server's `POST …/dm` returns the existing one too); several people and a name make a group.
+ */
+export function NewChatPage() {
+  const t = useT(peopleMessages);
+  const client = useOptionalChatClient();
+  const [selected, setSelected] = useState<readonly DirectoryUser[]>([]);
+  if (client === null) {
+    return (
+      <SectionLayout
+        listLabel={t('title')}
+        list={<Spinner size="sm" className="m-4" />}
+        main={null}
+      />
+    );
+  }
+  return (
+    <SectionLayout
+      listLabel={t('title')}
+      list={<Picker selected={selected} onSelectedChange={setSelected} />}
+      main={<StartForm selected={selected} onSelectedChange={setSelected} />}
+    />
+  );
+}
+
+function Picker({
+  selected,
+  onSelectedChange,
+}: {
+  readonly selected: readonly DirectoryUser[];
+  readonly onSelectedChange: (users: readonly DirectoryUser[]) => void;
+}) {
+  const t = useT(peopleMessages);
+  const navigate = useNavigate();
+  const self = useSelfId();
+  const available = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const search = usePeopleSearch(query, available);
+  const listId = useId();
+  const users = 'users' in search ? search.users.filter((user) => user.id !== self) : [];
+  usePresenceInterest(users.map((user) => user.id));
+  const active = Math.min(activeIndex, Math.max(0, users.length - 1));
+  const selectedIds = new Set(selected.map((user) => user.id));
+
+  function toggle(user: DirectoryUser) {
+    if (selectedIds.has(user.id)) {
+      onSelectedChange(selected.filter((other) => other.id !== user.id));
+      announce(t('removed', { name: user.displayName }));
+    } else {
+      onSelectedChange([...selected, user]);
+      announce(t('added', { name: user.displayName }));
+    }
+  }
+
+  const navigation = useListNavigation({
+    count: users.length,
+    activeIndex: active,
+    onActiveIndexChange: setActiveIndex,
+    focus: 'none',
+  });
+
+  return (
+    <div className="flex h-full flex-col gap-3 p-3">
+      <div className="flex items-center gap-1">
+        <IconButton
+          label={t('back')}
+          icon={<ArrowLeft aria-hidden />}
+          size="sm"
+          onClick={() => {
+            void navigate({ to: '/chat' });
+          }}
+        />
+        <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">{t('title')}</h1>
+      </div>
+      <TextField
+        label={t('searchLabel')}
+        hint={available ? t('searchHint') : t('unavailable')}
+        disabled={!available}
+        value={query}
+        role="combobox"
+        aria-expanded={users.length > 0}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        {...(users.length === 0 ? {} : { 'aria-activedescendant': navigation.itemId(active) })}
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(event) => {
+          setQuery(event.currentTarget.value);
+          setActiveIndex(0);
+        }}
+        onKeyDown={(event) => {
+          navigation.onKeyDown(event);
+          if (event.key === 'Enter' && !event.defaultPrevented) {
+            const user = users.at(active);
+            if (user !== undefined) {
+              event.preventDefault();
+              toggle(user);
+            }
+          } else if (event.key === 'Escape' && query !== '') {
+            event.preventDefault();
+            setQuery('');
+          }
+        }}
+      />
+      <p role="status" className="text-sm text-fg-muted">
+        {search.status === 'searching' ? (
+          <Spinner size="sm" label={t('searching')} />
+        ) : search.status === 'failed' ? (
+          t('searchFailed')
+        ) : search.status === 'rate-limited' ? (
+          t('searchRateLimited')
+        ) : search.status === 'done' ? (
+          t('resultCount', { count: users.length })
+        ) : null}
+      </p>
+      <ul
+        id={listId}
+        role="listbox"
+        aria-label={t('results')}
+        aria-multiselectable
+        className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto"
+      >
+        {users.map((user, index) => (
+          <PersonOption
+            key={user.id}
+            user={user}
+            id={navigation.itemId(index)}
+            active={index === active}
+            selected={selectedIds.has(user.id)}
+            onToggle={() => {
+              setActiveIndex(index);
+              toggle(user);
+            }}
+          />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PersonOption({
+  user,
+  id,
+  active,
+  selected,
+  onToggle,
+}: {
+  readonly user: DirectoryUser;
+  readonly id: string;
+  readonly active: boolean;
+  readonly selected: boolean;
+  readonly onToggle: () => void;
+}) {
+  const t = useT(peopleMessages);
+  const online = usePresence(user.id);
+  return (
+    // Keys belong to the combobox's field (aria-activedescendant); the pointer toggles here.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events
+    <li
+      id={id}
+      role="option"
+      aria-selected={selected}
+      className={cx(
+        'flex cursor-pointer items-center gap-3 rounded-md border px-2 py-1.5',
+        active ? 'border-line-strong bg-hover' : 'border-transparent hover:bg-hover',
+      )}
+      onPointerDown={(event) => {
+        // The field keeps the focus (combobox).
+        event.preventDefault();
+      }}
+      onClick={onToggle}
+    >
+      <Avatar
+        name={user.displayName}
+        size="sm"
+        {...(online === undefined
+          ? {}
+          : { presence: online ? ('online' as const) : ('offline' as const) })}
+      />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-md">{user.displayName}</span>
+        {user.upn === undefined ? null : (
+          <span className="truncate text-sm text-fg-muted">{user.upn}</span>
+        )}
+      </span>
+      {online === undefined ? null : (
+        <span className="sr-only">{t(online ? 'online' : 'offline')}</span>
+      )}
+      <span
+        className={cx('flex shrink-0 [&_svg]:size-(--yk-size-icon-sm)', !selected && 'invisible')}
+      >
+        <Check aria-hidden />
+      </span>
+    </li>
+  );
+}
+
+const allConversations = (state: ChatState) => state.conversations;
+
+function StartForm({
+  selected,
+  onSelectedChange,
+}: {
+  readonly selected: readonly DirectoryUser[];
+  readonly onSelectedChange: (users: readonly DirectoryUser[]) => void;
+}) {
+  const t = useT(peopleMessages);
+  const client = useChatClient();
+  const navigate = useNavigate();
+  const conversations = useChatSelector(allConversations);
+  const [title, setTitle] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // One idempotency key per group being created: a retry after a lost answer returns the group
+  // the first attempt made instead of a second one. A new selection or name is a new group.
+  const groupKey = useRef<{ readonly signature: string; readonly requestId: string } | null>(null);
+  const group = selected.length > 1;
+  const trimmed = title.trim();
+  const titleTooLong = Array.from(trimmed).length > MAX_GROUP_TITLE;
+  const canStart = selected.length > 0 && !busy && (!group || (trimmed !== '' && !titleTooLong));
+
+  function errorText(failure: unknown): string {
+    if (isYankiApiError(failure)) {
+      if (failure.status === 429) return t('startRateLimited');
+      // 422 is the group name's or the group size's limit; the answer does not say which.
+      if (failure.status === 422) return t('startOverLimit');
+      if (failure.status === 404) return t('startNotFound');
+    }
+    return t('startFailed');
+  }
+
+  async function start() {
+    if (!canStart) return;
+    setBusy(true);
+    setError(null);
+    try {
+      let conversationId: string;
+      const [only] = selected;
+      if (!group && only !== undefined) {
+        const existing = conversations.find(
+          (view) => view.type === 'dm' && view.dmPeerId === only.id,
+        );
+        conversationId = existing?.id ?? (await client.createDm(only.id)).conversation.id;
+      } else {
+        const memberIds = selected.map((user) => user.id);
+        const signature = `${memberIds.join(',')}\n${trimmed}`;
+        if (groupKey.current?.signature !== signature) {
+          groupKey.current = { signature, requestId: uuidv7() };
+        }
+        const created = await client.createGroup(memberIds, trimmed, groupKey.current.requestId);
+        conversationId = created.conversation.id;
+      }
+      await navigate({ to: '/chat/$conversationId', params: { conversationId } });
+    } catch (failure) {
+      setError(errorText(failure));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      className="flex max-w-(--yk-layout-dialog-md) flex-col gap-4 p-6"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void start();
+      }}
+    >
+      <h2 className="text-lg font-semibold">{t('selected')}</h2>
+      {selected.length === 0 ? (
+        <p className="text-md text-fg-muted">{t('nobodySelected')}</p>
+      ) : (
+        <ul aria-label={t('selected')} className="flex flex-wrap gap-2">
+          {selected.map((user) => (
+            <li
+              key={user.id}
+              className="flex items-center gap-2 rounded-full border border-line bg-surface py-0.5 ps-1 pe-0.5"
+            >
+              <Avatar name={user.displayName} size="sm" />
+              <span className="text-md">{user.displayName}</span>
+              <IconButton
+                label={t('remove', { name: user.displayName })}
+                icon={<X aria-hidden />}
+                size="sm"
+                onClick={() => {
+                  onSelectedChange(selected.filter((other) => other.id !== user.id));
+                  announce(t('removed', { name: user.displayName }));
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      {group ? (
+        <TextField
+          label={t('groupName')}
+          hint={t('groupNameHint')}
+          value={title}
+          required
+          {...(titleTooLong ? { error: t('groupNameTooLong', { max: MAX_GROUP_TITLE }) } : {})}
+          onChange={(event) => {
+            setTitle(event.currentTarget.value);
+          }}
+        />
+      ) : null}
+      {error === null ? null : <Banner tone="danger">{error}</Banner>}
+      <div className="flex items-center gap-3">
+        <Button type="submit" variant="primary" disabled={!canStart}>
+          {group ? t('createGroup') : t('startChat')}
+        </Button>
+        {busy ? <Spinner size="sm" label={t('starting')} /> : null}
+      </div>
+    </form>
+  );
+}

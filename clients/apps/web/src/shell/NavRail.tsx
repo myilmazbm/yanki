@@ -33,7 +33,6 @@ export function NavRail({ isOrgAdmin }: { isOrgAdmin: boolean }) {
               ) : (
                 <Link
                   to={entry.to}
-                  activeOptions={{ exact: entry.to === '/' }}
                   className={`${entryClass} text-fg hover:bg-hover data-[status=active]:font-semibold data-[status=active]:text-accent-fg data-[status=active]:selected-row`}
                 >
                   <Icon aria-hidden />
