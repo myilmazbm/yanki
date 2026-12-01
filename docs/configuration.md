@@ -302,13 +302,13 @@ Bütün kovalar düğüm başınadır. Aralık dışı değer açılışı durdu
 | `Yanki:Chat:EveryoneMaxMembers` | int | `100` | 2–1.000.000 | m3-chat | Bu üye sayısına kadar herkes herkese seslenebilir (K6); `everyoneMaxMembers` |
 | `Yanki:Chat:ReactionDetailRequestsPerMinute`, `ReactionDetailBurst` | double, int | `60`, `20` | 0,1–100.000; 1–100.000 | m3-chat | Reaksiyon ayrıntısı kovası |
 | `Yanki:Chat:LossAuditRequestsPerDay` | int | `2000` | 1–1.000.000 | m3-chat | Kayıp denetimi özeti kovası (kullanıcı başına, günde; düğüm başına bellekte, yaklaşık: birden çok düğümde etkin sınır düğüm sayısıyla çarpılır, yeniden başlatma doldurur; `loss_audits.requests` rapor içindir, P19 (d)) |
-| `Yanki:Chat:ConversationCreatesPerMinute` | double (M2'de int) | `10` | 0,01–10.000 | m2/m3-chat, m3-teams | M2'nin oluşturma kovası; M3'te takım ve kanal oluşturma da buradan düşer |
+| `Yanki:Chat:ConversationCreatesPerMinute` | double (M2'de int) | `10` | 0,001–10.000 | m2/m3-chat, m3-teams | M2'nin oluşturma kovası; M3'te takım ve kanal oluşturma da buradan düşer |
 | `Yanki:Chat:ConversationCreateBurst` | int? | yok (= hız, M2 kuralı) | 1–10.000 | m2/m3-chat, m3-teams | Oluşturma kovasının anlık değeri; yazılmazsa hızın yukarı yuvarlanmışıdır (M2'deki gibi) |
 | `Yanki:Realtime:UserReactionPerSecond`, `UserReactionBurst` | double, int | `5`, `20` | 0,001–10.000; 1–100.000 | m3-hub | Kullanıcı başına reaksiyon bütçesi (gönderim bütçesinden ayrı); `reactionsPerSecond`, `reactionBurst` |
 | `Yanki:Realtime:TeamUpdatedWindowMs` | int | `2000` | 0–60.000 | m3-hub | `TeamUpdated`'in takım başına birleştirme penceresi (P5); 0 kapatır (akış koşucuları) |
 | `Yanki:Teams:CreateRestrictedToAdmins` | bool | `false` | – | m3-teams | Takımı yalnız kurum yöneticisi oluşturur (K4 (a)) |
 | `Yanki:Teams:MaxChannelsPerTeam` | int | `1000` | 1–100.000 | m3-teams | Takım başına kanal (arşivliler ve Genel dahil) |
-| `Yanki:Teams:ManagementWritesPerMinute`, `ManagementBurst` | double, int | `30`, `10` | 0,1–100.000; 1–100.000 | m3-teams | Yönetim kovası (P6): takım ve kanal yönetim yazmaları ve kişisel ayarlar |
+| `Yanki:Teams:ManagementWritesPerMinute`, `ManagementBurst` | double, int | `30`, `10` | 0,001–100.000; 1–100.000 | m3-teams | Yönetim kovası (P6): takım ve kanal yönetim yazmaları ve kişisel ayarlar |
 | `Yanki:Users:RequestsPerSecond`, `Burst` | double, int | `5`, `20` | 0,1–100.000; 1–100.000 | m3-users | Dizin kovası (`users/resolve` ve `users/search` ortak) |
 | `Yanki:Search:RequestsPerSecond`, `Burst` | double, int | `2`, `10` | 0,1–100.000; 1–100.000 | m3-search-query | Arama kovası (`api` düğümünde) |
 | `Yanki:Search:QueryTimeoutMs` | int | `2000` | 100–60.000 | m3-search-query | Bir aramaya verilen süre, yedeğe geçiş dahil; dolarsa 503 |

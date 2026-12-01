@@ -61,17 +61,11 @@ internal interface IFlowHost : IAsyncDisposable
 
 /// <summary>
 /// Maps the fixture knobs (<see cref="FlowFixture.LimitKeys"/>) onto the options. Rates are real numbers and map as
-/// written (P15 c); bursts are whole numbers. A rate below the lower bound its option validates is raised to that bound:
-/// the fixtures write such a rate only to say "a refill too slow to matter here", which the bound still is.
+/// written (P15 c), with the fixture's own value (every rate option validates down to the smallest rate a fixture
+/// writes, 0.001); bursts are whole numbers.
 /// </summary>
 internal static class FlowLimits
 {
-    /// <summary>Lower bound of <see cref="TeamsOptions.ManagementWritesPerMinute"/> (its <c>Range</c>).</summary>
-    private const double MinManagementWritesPerMinute = 0.1;
-
-    /// <summary>Lower bound of <see cref="ChatOptions.ConversationCreatesPerMinute"/> (its <c>Range</c>).</summary>
-    private const double MinConversationCreatesPerMinute = 0.01;
-
     /// <summary>The realtime knobs.</summary>
     public static void Apply(IReadOnlyDictionary<string, double> limits, RealtimeOptions options)
     {
@@ -134,7 +128,7 @@ internal static class FlowLimits
                     options.EveryoneMaxMembers = Whole(key, value);
                     break;
                 case "userCreatePerMinute":
-                    options.ConversationCreatesPerMinute = Math.Max(value, MinConversationCreatesPerMinute);
+                    options.ConversationCreatesPerMinute = value;
                     break;
                 case "userCreateBurst":
                     options.ConversationCreateBurst = Whole(key, value);
@@ -153,7 +147,7 @@ internal static class FlowLimits
             switch (key)
             {
                 case "userManagePerMinute":
-                    options.ManagementWritesPerMinute = Math.Max(value, MinManagementWritesPerMinute);
+                    options.ManagementWritesPerMinute = value;
                     break;
                 case "userManageBurst":
                     options.ManagementBurst = Whole(key, value);
