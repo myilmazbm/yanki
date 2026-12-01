@@ -76,10 +76,19 @@ internal sealed class QueryWalk
                 break;
             }
 
-            // A segment newer than anything that can still be a result: skipped unread (its documents are not counted,
-            // so a scope with one there cannot complete its count; slower, never wrong).
+            // A segment newer than anything that can still be a result (a later page's cursor day, a `before` bound):
+            // none of its documents is offered, but the conversation form still counts them, since a scope's visible
+            // range is a range of seqs, not of times. A recent message, or an edit or a placeholder re-added at the
+            // newest end, would otherwise keep its scope's count from completing and the scope would be read to the
+            // end of every older segment.
             if (info.MinTicks > _upper)
             {
+                if (counter is not null)
+                {
+                    _work.Segments++;
+                    _ = counter.Collect(context.AtomicReader, _work);
+                }
+
                 continue;
             }
 

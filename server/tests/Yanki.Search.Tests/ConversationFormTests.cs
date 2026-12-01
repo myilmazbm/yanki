@@ -1,6 +1,7 @@
 using Lucene.Net.Index;
 using Lucene.Net.Store;
 using Yanki.Core.Search;
+using Yanki.Search.Index;
 using Yanki.Search.Query;
 
 namespace Yanki.Search.Tests;
@@ -55,6 +56,45 @@ public sealed class ConversationFormTests
         Assert.True(countedWork.Segments < unknownWork.Segments);
     }
 
+    [Fact]
+    public async Task A_segment_newer_than_the_time_bound_is_still_counted()
+    {
+        await using TestIndex index = await TestIndex.OpenAsync();
+        Guid[] conversations = [.. Enumerable.Range(0, 20).Select(_ => Guid.NewGuid())];
+        int minute = 0;
+        DateTime newestBatch = Start;
+        for (int batch = 0; batch < 60; batch++)
+        {
+            newestBatch = Start.AddMinutes(minute);
+            var documents = new List<SearchDocument>();
+            for (int i = 0; i < 10; i++)
+            {
+                foreach (Guid conversation in conversations)
+                {
+                    long seq = (batch * 10) + i + 1;
+                    documents.Add(TestIndex.Doc(conversation, seq, "olagan mesaj", Start.AddMinutes(minute++)));
+                }
+            }
+
+            await index.ApplyAsync(documents);
+        }
+
+        await index.Handle.CommitAsync(new SearchFeedPosition(null, 1), CancellationToken.None);
+        using DirectoryReader reader = DirectoryReader.Open(FSDirectory.Open(index.Path));
+        long bound = IndexFields.UtcTicks(newestBatch);
+        Assert.Contains(reader.Leaves, l => LeafTimeInfo.Of(l.AtomicReader).MinTicks >= bound);
+
+        // Every visible message lies in the newest segment, after `before` (as on a later page whose cursor day ends
+        // before it): no result, and the count completes there, so no older segment is read.
+        SearchScope[] scopes = [.. conversations.Select(c => TestIndex.Scope(c, 599, 600))];
+        (IReadOnlyList<Collected> first, QueryWork firstWork) = Walk(reader, scopes);
+        (IReadOnlyList<Collected> bounded, QueryWork boundedWork) = Walk(reader, scopes, before: newestBatch);
+
+        Assert.Equal(40, first.Count);
+        Assert.Empty(bounded);
+        Assert.True(boundedWork.Postings <= firstWork.Postings, $"{boundedWork.Postings} postings read with `before`, {firstWork.Postings} without");
+    }
+
     [Theory]
     [InlineData((int)FilterForm.TermDriven)]
     [InlineData((int)FilterForm.ConversationDriven)]
@@ -79,9 +119,9 @@ public sealed class ConversationFormTests
         Assert.InRange(work.Postings + work.Candidates, 1, 4 * QueryWork.CheckEvery);
     }
 
-    private static (IReadOnlyList<Collected> Hits, QueryWork Work) Walk(DirectoryReader reader, SearchScope[] scopes)
+    private static (IReadOnlyList<Collected> Hits, QueryWork Work) Walk(DirectoryReader reader, SearchScope[] scopes, DateTime? before = null)
     {
-        var query = new SearchIndexQuery("olagan", scopes, [], null, null, 50, default);
+        var query = new SearchIndexQuery("olagan", scopes, [], null, before, 50, default);
         Assert.Equal(SearchIndexStatus.Ok, CompiledQuery.TryCompile(query, out CompiledQuery? compiled));
         var work = new QueryWork(CancellationToken.None);
         return (QueryWalk.Run(reader, compiled!, FilterForm.ConversationDriven, QueryPolicy.Default, work), work);
