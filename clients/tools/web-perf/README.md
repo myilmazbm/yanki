@@ -105,6 +105,8 @@ kökleri tutar ve sınırlıdır (yaklaşık 200 satır).
 | -------------------------------------------- | ----------- | ------------ | ----------- | --------- |
 | belge → liste ilk satır, ms (`main`)         | 346         | 316          | 1095        | 1262      |
 | belge → zaman çizelgesi ilk satır, ms        | 281         | 364          | 1158        | 1552      |
+| belge → yazmaya hazır, ms                    | 294         | 370          | 1192        | 1602      |
+| soğuk açılış → yazmaya hazır, ms             | 1271        | 1350         | 2175        | 2504      |
 | konuşma geçişi, ms                           | 6,8 (*)     | 26,4         | 42,3        | 46,2      |
 | 100k konuşmaya geçiş, ms                     | 23,1        | 28,0         | 162         | 167       |
 | yukarı kaydırma: en büyük zıplama, px        | 0           | 0            | 336         | 396       |
@@ -114,8 +116,12 @@ kökleri tutar ve sınırlıdır (yaklaşık 200 satır).
 | ilk okunmamışta açılış (4.000 geride), ms    | ulaşılamadı | 27,3         | ulaşılamadı | 183       |
 | o açılışta DOM'daki satır                    | 21          | 15           | 21          | 15        |
 
-(_) Tohumdaki her konuşmanın en yeni satırı aynı `seq`'i (200) taşır; eski ekranda denetim yol değişimi işlenmeden önceki
-konuşmanın satırını bulabiliyor (en çok 21,8; `m3-web-chat`'in kendi ölçümü 20,6). (**) Pencere yukarı kaydırırken alttan
-satır bırakır; gönderim pencereyi en yeni mesajlara yeniden yerleştirir (okuma ve liste yeniden kurulumu). (**_) Atlama artık
-her zaman bir yerleştirmedir (yerel okuma ya da `loadAround`), eskisi tutulan satırlar arasında kaydırıyordu. 4×'teki
+(\*) Tohumdaki her konuşmanın en yeni satırı aynı `seq`'i (200) taşır; eski ekranda denetim yol değişimi işlenmeden önceki
+konuşmanın satırını bulabiliyor (en çok 21,8; `m3-web-chat`'in kendi ölçümü 20,6). (\*\*) Pencere yukarı kaydırırken alttan
+satır bırakır; gönderim pencereyi en yeni mesajlara yeniden yerleştirir (okuma ve liste yeniden kurulumu). (\*\*\*) Atlama
+artık her zaman bir yerleştirmedir (yerel okuma ya da `loadAround`), eskisi tutulan satırlar arasında kaydırıyordu. 4×'teki
 kaydırma ve soğuk açılış farkları kayda geçer (kapı doğal hızdadır).
+
+"Yazmaya hazır" iki satırı aynı koşulardandır: "belge →" sayfanın HTML'inin gelişinden, "soğuk açılış →" gezinmenin başından
+ölçer ve tarayıcı sürecinin yaklaşık 950 ms'lik bekleyişini içerir (yukarıdaki açık noktalar; "sonra"nın doğal koşularından
+biri bu bekleyişsiz 406 ms'dir). §6'nın 1,5 sn'lik satırı doğal hızda iki ölçümle de tutar.
