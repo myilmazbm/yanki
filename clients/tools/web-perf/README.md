@@ -125,3 +125,29 @@ kaydırma ve soğuk açılış farkları kayda geçer (kapı doğal hızdadır).
 "Yazmaya hazır" iki satırı aynı koşulardandır: "belge →" sayfanın HTML'inin gelişinden, "soğuk açılış →" gezinmenin başından
 ölçer ve tarayıcı sürecinin yaklaşık 950 ms'lik bekleyişini içerir (yukarıdaki açık noktalar; "sonra"nın doğal koşularından
 biri bu bekleyişsiz 406 ms'dir). §6'nın 1,5 sn'lik satırı doğal hızda iki ölçümle de tutar.
+
+## `m3-web-features` önce/sonra (2026-12-01)
+
+Tohum değişti: mesajların üçte biri yine thread yanıtıdır, ayrıca beş mesajdan ikisi bir ile üç emojilik bir tepki özeti
+taşır ve her kökün thread tabanı vardır (satır türetilmiş özeti gösterir). "Önce" bu tohumla birleşmeden önceki `main`'dir
+(tepki ve özet saklıdır ama çizilmez), "sonra" tepki çipleri, thread özeti ve satırın M3 parçalarıyla aynı derlemedir. Ölçüm
+düğümsüzdür, etkin özellik düzeyi 0'dır: çipler basılamaz biçimde çizilir, işlem düğmeleri yalnız satır üzerine gelince
+yüklenir. Aynı koşullar (paylaşılan makine, Edge 158, yeni headless, 1920×1080; tanıdır), beşer koşunun ortancası.
+
+|                                              | önce, doğal | sonra, doğal | önce, 4× | sonra, 4× |
+| -------------------------------------------- | ----------- | ------------ | -------- | --------- |
+| belge → liste ilk satır, ms                  | 298         | 352          | 1027     | 1211      |
+| belge → zaman çizelgesi ilk satır, ms        | 352         | 434          | 1305     | 1620      |
+| konuşma geçişi, ms                           | 7,4         | 8,4          | 35,1     | 48,6      |
+| 100k konuşmaya geçiş, ms                     | 78,6        | 93,7         | 291      | 288       |
+| yukarı kaydırma: teslim edilen 60 Hz kare, % | 99,7        | 100          | 83,9     | 68,0      |
+| yukarı kaydırma: p99 kare, ms                | 20,5        | 20,7         | 54,5     | 64,1      |
+| yukarı kaydırma: en büyük zıplama, px        | 0           | 0            | 460      | 584       |
+| yukarı kaydırma: eklenen satır (6 sn)        | 544         | 384          | 545      | 384       |
+| gönderim, 50 / büyümüş pencere, ms           | 11,3 / 42,1 | 14,6 / 44,8  | 72 / 175 | 81 / 233  |
+| `seq`'e atlama, ms                           | 27,5        | 31,5         | 128      | 177       |
+| ilk okunmamışta açılış (4.000 geride), ms    | 207         | 240          | 586      | 660       |
+
+Doğal hızda kare bütçesi tutar (zıplama 0, kareler tam). 4×'te satırlar ağırlaştıkça kaydırma kötüleşir (teslim edilen kare
+%84'ten %68'e, en büyük zıplama 460'tan 584 px'e); bu Spike C'nin açık "zayıf makine" noktasının üstüne gelir ve kayda geçer.
+Satırlar uzadığı için 6 saniyede eklenen satır 544'ten 384'e düşer (aynı kaydırma hızında daha az satır geçer).
