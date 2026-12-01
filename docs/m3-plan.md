@@ -880,6 +880,22 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   gün yazım ve bir gün denemedir.
   *`m3-web-fixes3`* (birleşti): (di) ve (df) yapıldı: "Şimdi eşitle" yalnız etkin bir dizin kaynağında sunulur; ad önbelleği
   bağlantı dönünce beklemeyi keser (yanıt verip reddeden sunucuda bekleme sürer).
+  *`m3-web-fixes4`* (birleşti): bahsetme seçildikten hemen sonra yazılan tuş, imlecin gecikmeli yerleşmesi yüzünden yanlış
+  yere düşüyordu (uçtan uca akış yakaladı); imleç artık metinle aynı çizimde yerleşir.
+  *`m3-web-lossaudit`* (birleşti): (do) yapıldı. Web istemcisi denetimi oturum ve UTC günü başına bir kez koşar (liste
+  eşitlendikten 1–3 sn sonra; açık kalan sekme gece yarısından sonra 00:05–01:05 UTC arasında; başarısız koşu büyüyen
+  aralarla yeniden denenir; etkin olmayan, eskimiş ya da oturumsuz sekme susar), admin raporunun sonuç sütunu "Tamam,
+  Tamamlanmadı, Uyuşmazlık, Kalıcı hatalı işlem" der ve bir uçtan uca akış yolu kanıtlar. Kararlar: (dv) *Satır, oturumun o
+  günkü son durumunu gösterir:* başarısız gönderim sayısı değişince denetim 30 sn içinde yeniden koşar; aynı gün çözülen hata
+  günü başarısız yapmaz, geç düşüp çözülmeyen yapar (§1.3 madde 8'in "kullanıcının çözmediği" sözüyle uyumlu); gece yarısından
+  önceki son 30 sn'deki hata ertesi günün satırına düşer: kabul. (dw) *Denetim sunucuda kapalıyken de koşuyordu* (istemci
+  kapalı olduğunu bilemiyordu; P17 (c)'nin "kapalıyken hiçbir yola iş eklemez" kuralı istemci yanından bozuluyordu):
+  `ServerLimits`'e `loss_audit_enabled` alanı eklenir, düğüm seçeneğinden duyurur, çekirdek duyurulmamışsa denetlemez ve
+  iptal edilen koşu tamamlanma bildirimi göndermez (`m3-lossaudit-flag`; sözleşme değişikliği, kilit ayrı commit'te).
+  *`m3-fault-drill`* (inceleme ve düzeltme bitti; birleşmeyi bekliyor): (dp) yapıldı (`Yanki:Operations:FaultDrillAfterSeconds`).
+  (dx) Hata ile duran düğüm hizmet yöneticisine 1067 (ERROR_PROCESS_ABORTED) bildirir, sürecin çıkış kodu 4 kalır: Sistem
+  günlüğü "dosya açılamıyor" yerine "işlem beklenmedik biçimde sonlandı" der. (dy) Çözülemeyen yapılandırma değeri hiçbir
+  komutta ve logda değeriyle birlikte yazılmaz (yanlış anahtara yazılmış bir sır olabilir).
   *Liderin bugünkü `main`'de gördükleri (2026-12-01), arama takip işine:* (dt) "vardiya" araması yalnız "var" geçen mesajı da
   getiriyor (kök bulucunun aşırı kırpması): kök alanının kuralı arama ön çalışmasının ikinci adımındaki "kök yok" ölçümleriyle
   birlikte karara bağlanır. (du) Arama kesiti biçim işaretlerini ham gösterir (`**`, `-`, `>`): kesit düz metne çevrilerek
