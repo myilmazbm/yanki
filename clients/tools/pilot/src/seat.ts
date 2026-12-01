@@ -19,7 +19,6 @@ import {
   openTeam,
   rail,
   rowActions,
-  rowMenu,
   search,
   startChat,
   threadPane,
@@ -223,6 +222,23 @@ export class Seat extends Person {
     }
   }
 
+  /** A message's "more actions" menu item; says so plainly when the menu does not offer it. */
+  async #menu(row: Locator, item: string): Promise<void> {
+    const actions = await rowActions(row, this.t);
+    await actions.getByRole('button', { name: this.t.actions('moreActions') }).click();
+    const entry = this.page.getByRole('menuitem', { name: item });
+    try {
+      await visible(entry, 5_000);
+    } catch {
+      const offered = await this.page.getByRole('menuitem').allInnerTexts();
+      await this.page.keyboard.press('Escape');
+      throw new Error(
+        `this message's menu has no "${item}" (it offers: ${offered.join(', ') || 'nothing'}); only your own messages can be edited or deleted`,
+      );
+    }
+    await entry.click();
+  }
+
   async #command(command: string, args: readonly string[]): Promise<void> {
     const page = this.page;
     const t = this.t;
@@ -320,7 +336,7 @@ export class Seat extends Person {
       }
       case 'edit': {
         const row = await this.#shownMessage(first);
-        await rowMenu(page, row, t, t.actions('edit'));
+        await this.#menu(row, t.actions('edit'));
         const editor = page.getByRole('textbox', { name: t.composer('editLabel') });
         await visible(editor);
         await editor.fill('');
@@ -330,7 +346,7 @@ export class Seat extends Person {
       }
       case 'delete': {
         const row = await this.#shownMessage(first);
-        await rowMenu(page, row, t, t.actions('delete'));
+        await this.#menu(row, t.actions('delete'));
         const dialog = page.getByRole('dialog', { name: t.actions('deleteTitle') });
         await dialog.getByRole('button', { name: t.actions('confirmDelete') }).click();
         await gone(dialog);
