@@ -994,6 +994,20 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   (ez) Onarımın bulamadığı `seq`'in yer tutucusu ile gerçek satırın birlikte bulunamayacağı kabul edildi: `seq`, ekleyen
   işlemde konuşma satırının kilidi altında alınır; kodda ayrıca savunulmaz. CLI'ın yeniden kurması da besleme ayarlarını
   seçeneklerden alır (liderin tek satırı).
+  *`m3-measure`, dalga 1'in önce/sonra çifti (M2 biçimli veri; 2026-12-01, kayıt dalında, henüz birleşmedi):* (fa) M2'nin
+  kapanış derlemesi ile `main` (`3ffa576`), M2 madde 3'ün trafiği, 50M mesaj, küçültülmüş işlemci düzeni, iki yanda en az üç
+  geçerli koşu. Gönderim, fan-out ve geçmişte fark yok (en kötü koşular: fan-out send→ack p99 12,06'ya karşı 12,66 ms; sohbet
+  send→ack 14,80'e karşı 15,02 ms; teslim 15,62'ye karşı 16,56 ms; geçmiş 2,70'e karşı 2,54 ms). `/sync` `main`'de tutarlı
+  biçimde daha yavaş (p50 +0,7 ms; en kötü p99 6,03'e karşı 7,54 ms; en üst onda birlik dilim 7,64'e karşı 10,04 ms): sınırın
+  çok altında ve gönderim yolunda değil; nedeni ayrıştırılmadı (ilk şüpheli M3'ün `/sync` satırına eklediği alanlar), kabul
+  edildi. Aşırı biçimli çift henüz koşmadı. (fb) *İki yanda da görülen iki denetim hatası* (dalga 1'in getirdiği değil):
+  yükselme sırasında bir istemcinin ilk `/sync`'i 503 aldı (bağlantı açılırken SQL hatası 233; M2'nin dördüncü bulgusunun
+  deseni) ve bir canlı mesaj bir istemciye iki kez ulaştı. İkisi de ölçüm sürerken sayılır; kayıtlı kümede yinelenirse ele
+  alınır. (fc) *M2'nin kaydına düzeltme notu:* ölçüm aracı SQL Server'ın işlemci ayarını sürece dışarıdan veriyordu ve SQL
+  Server bunu bir dakika içinde geri alıyordu; M2'nin kayıtlı kümelerinde SQL kendisine ayrılan işlemcilerde kalmadı (sayılar
+  ölçüldüğü gibidir, yanlış olan düzenin tarifidir). Araç artık ayarı SQL'in içinden verir ve koşunun başında ve sonunda
+  doğrular. Sıcak yolun kayıtlı kümesinin düzeni: üreteç mantıksal 0–7, SQL 8–15 (SQL'in içinden bağlı), düğüm ve iki arama
+  süreci 16–31; M2'nin sayılarıyla karşılaştırma bu yüzden yalnız yaklaşıktır, madde 3 mutlak bir satırdır.
   Paketler: `m3-search-followups` (iki mühendis sırayla: indeks ve düğüm, sonra sorgu), `m3-search-stem`, `m3-web-fixes5`.
   `m3-measure`'ın arama adımı ilk ikisinin birleşmesini bekler.
 
