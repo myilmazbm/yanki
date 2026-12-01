@@ -142,6 +142,7 @@ export const dataLayer = new DataLayer({
   createStorage: (name, onBlocked, onVersionChange) =>
     engineModule().openStorage(name, onBlocked, onVersionChange),
   createClient: (context) => engineModule().createClient(context),
+  scheduleLossAudit: (context) => engineModule().scheduleClientLossAudit(context),
   createReporter: (services) =>
     new ErrorReporter({
       send: async (report) => {

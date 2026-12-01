@@ -184,6 +184,9 @@ function nodeArguments(spec: NodeSpec): string[] {
     // A closed minute's metrics are written within 10 s of its end (the option's least; a row is
     // still one minute), not up to a minute later: the admin flow waits for the first one.
     'Yanki:Operations:MetricsFlushIntervalSeconds=10',
+    // The loss audit is on, as in the pilot (it is off by default): B12 follows a person's audit
+    // to the panel, B10 reads "on".
+    'Yanki:Operations:LossAuditEnabled=true',
   ];
   return [
     'serve',

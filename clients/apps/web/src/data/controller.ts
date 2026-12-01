@@ -19,7 +19,8 @@
  *
  * The engine is stopped through `ChatClient.shutdown` in every path (sign-out, end of session,
  * hand-over to another tab, a failed start), and an ended session is learnt from the engine's
- * `sessionEnded`; nothing here polls the session.
+ * `sessionEnded`; nothing here polls the session. The loss audit's schedule (`lossAudit.ts`) is
+ * started with the engine and stopped with it in each of those paths (the wiring).
  */
 import { FEATURE_LEVEL_M3, uuidv7 } from '@yanki/core';
 import type {
@@ -100,6 +101,18 @@ export interface DataLayerDeps {
     services: AppServices;
     storage: Storage;
   }) => ChatClient;
+  /**
+   * Starts the loss audit's schedule beside the running client (`lossAudit.ts`, in the lazy chunk
+   * like `createClient`); the returned function stops it when the client stops. Absent: no audit.
+   */
+  scheduleLossAudit?: (context: {
+    client: ChatClient;
+    kv: Storage['kv'];
+    sessionId: string;
+    timers: TimerHost;
+    network: NetworkMonitor;
+    logger: Logger;
+  }) => () => void;
   /** The session's error reporter (reports need a session). */
   createReporter: (services: AppServices) => ErrorReporter;
   /** The warning without the shell's dialog (a sign-out from an error screen). */
@@ -458,6 +471,16 @@ export class DataLayer {
       signal.throwIfAborted();
       const directory = this.createDirectory(client, storage, names);
       this.wire(client);
+      // The loss audit (T12) runs only beside this engine: it stops with the wiring.
+      const offAudit = this.deps.scheduleLossAudit?.({
+        client,
+        kv: storage.kv,
+        sessionId: session.sessionId,
+        timers: this.deps.timers,
+        network: this.deps.network,
+        logger: this.deps.logger,
+      });
+      if (offAudit !== undefined) this.wiring.push(offAudit);
       // A draft waits a moment before it is written; a reload or a closed tab must not drop it.
       const offPageHide = this.deps.onPageHide?.((leaving) => {
         void drafts.flush();
