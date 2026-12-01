@@ -961,6 +961,25 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   yabancı sözcükler sertleşir ("id" → "it", "cloud" → "clout"): sık geçen teknik sözcükler listeye eklenir. Kök kuralındaki ya
   da listedeki her değişiklik indekslenen terimleri değiştirir: indeks biçimi artmadan kök çıktısının değişmesini bir test
   yakalar. İkisi `m3-search-followups` birleşince tek küçük pakette yapılır, 500M'lik indeks kurulmadan önce.
+  *`m3-search-followups`* (birleşti): (dz)–(eh) yapıldı; indeks biçimi 2'dir. 3M mesajlık seyrek profilde (tanı amaçlı) konuşma
+  biçimi seyrek terimde 123–150 ms ve 3.000.000 posting'den 7–8 ms ve 20.300 posting'e indi; silinmiş mesaj sayımı bozmuyor.
+  (es) *(ea) değişti: "kesintisiz aranabilir son `seq`" kuralı kalkar.* İnceleme gösterdi: hevesli okuma marjsız olduğu için,
+  kimliği küçük ama sonra commit'lenen satır atlanır ve yerleşme okumasıyla `FeedMarginMs` (10 sn) sonra gelir; kural o süre
+  boyunca konuşmanın bütün yeni mesajlarını aramadan gizliyordu. Yeni kural: düğüm konuşma başına aranabilir kıldığı en yüksek
+  `seq`'i ve onun altında henüz almadığı `seq`'leri (açık boşluklar) yayınlar; istek, sınır ≤ `seq` ≤ min(son, en yüksek) olan
+  ve açık boşlukta olmayan mesajı görür; sayım hedefi açık boşlukları dışarıda bırakır. Aranabilir olan hiçbir mesaj bir
+  yenilemeden uzun gizlenmez. Onarımın bulamadığı `seq` için (konuşma, `seq`) çiftinden türetilen anahtarla yer tutucu yazılır.
+  (et) *Sırası bozuk commit'lenen satırın kendi gecikmesi* (10 sn) gecikme satırını (p99 ≤ 2 sn) tehdit eder: payı ölçülür;
+  binde üçün üstündeyse böyle bir satır yaklaşık bir saniyede aranabilir kılınır (yerleşme okuması yedek kalır). (eu) (er)'in
+  iki işi: kök listesine sık geçen teknik sözcükler, ve kök çıktısının parmak iziyle indeks biçimini birlikte sabitleyen test;
+  bu değişiklikle biçim 3 olur. (es)–(eu) `m3-search-followups2`'dedir; `m3-measure` 500M'lik indeksi ondan sonra kurar.
+  (ev) *Kabul edilenler:* yeniden kurulan kuşak hizmet verenin yanında açılır, ısıtılır ve kendi beslemesiyle yetişir, sonra
+  yer değiştirir (o sırada iki besleme SQL'i okur); imleç ya da `before` yüzünden atlanan yeni segment sayıma katılır; `api`
+  düğümü yanıtı süzerken yalnız kapsamı ve alt sınırı denetler (üst sınır görünürlüktür, yetki değil); arama hizmetinin ileti
+  boyutu 4 MiB'dir (20.000 kapsamlı en büyük istek üç kez sığar); metinsiz sorguda görülen 0,5 ms'lik fark soğuk ölçümdü,
+  gerileme değil. (ew) *Makine paylaşımı düzeltildi:* SQL Server, sürece dışarıdan verilen işlemci ayarını bir dakika içinde
+  geri alır; öteki paketlerin .NET testleri, zamanlayıcıları SQL'in içinden 24–31'e bağlanmış ayrı bir LocalDB örneğinde koşar,
+  SDK'nın ortak derleyici sunucusu da orada tutulur; web akışları ölçümün verdiği arada koşar.
   Paketler: `m3-search-followups` (iki mühendis sırayla: indeks ve düğüm, sonra sorgu), `m3-search-stem`, `m3-web-fixes5`.
   `m3-measure`'ın arama adımı ilk ikisinin birleşmesini bekler.
 
