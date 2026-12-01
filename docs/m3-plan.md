@@ -944,6 +944,12 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   (em) *Ölçüm sırası:* sıcak yolun kayıtlı kümesi (§1.3 madde 3) arama takip paketleri birleştikten sonraki `main`'de koşar
   (satır milestone'un kapandığı kodla ölçülür). Web bütçeleri betiğin kendi durağan sunucusu ve WebSocket vekiliyle kaydedilir
   (bütçeler istemci yanının satırlarıdır; gerçek düğüm yolunu akışlar kapsar) ve kayıtta öyle yazılır.
+  *`m3-web-fixes5`* (birleşti): (ek) yapıldı; atlama penceresi sessiz ad yer tutucusunu kullanır. (en) İstemci, kesitin
+  başının kesilip kesilmediğini K9'un pencere kuralından çıkarır (pencere ilk vurgudan 40 birim önce başlar): kural değişirse
+  `snippet.ts`'teki sabit de değişir. 198–200 birimlik bütün bir gövdenin sonu pencere sonundan ayırt edilemez; sondaki tek
+  `<` ya da `*` gösterilmez (kabul: tel biçimine "sonu kesildi" işareti eklenmez). (eo) Gönderimi başarısız olan metin yeni
+  yazılanın üstüne konur, kullanıcı alandan ayrılmışsa taslağa geri yazılır; kullanıcı yerel yazma hata vermeden aynı
+  konuşmaya dönmüşse yeni alan o taslağın üstüne yazabilir (kabul).
   Paketler: `m3-search-followups` (iki mühendis sırayla: indeks ve düğüm, sonra sorgu), `m3-search-stem`, `m3-web-fixes5`.
   `m3-measure`'ın arama adımı ilk ikisinin birleşmesini bekler.
 
