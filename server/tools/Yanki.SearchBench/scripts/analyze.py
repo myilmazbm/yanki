@@ -238,6 +238,22 @@ def forms(rs, index, profiles, queries):
             print(f"| `{p}` | `{q}` | " + " | ".join(row) + " |")
 
 
+def cold(rs, warm_index="f500m"):
+    """First and second run after the cold copy (each cold pass), against the warm p50 of the same cell."""
+    cells = worst(rs)
+    runs = collections.defaultdict(dict)
+    passes = sorted({r["pass"].split("-")[0] for r in rs if r["pass"].startswith("cold")})
+    for r in rs:
+        if r["pass"].startswith("cold"):
+            runs[(r["profile"], r["query"], r["form"])][r["pass"]] = r["p50_us"]
+    print("| Profil | Sorgu | Biçim | " + " | ".join(f"{p}: 1. / 2. koşu" for p in passes) + " | Sıcak p50 |")
+    print("|---|---|---|" + "---|" * len(passes) + "---|")
+    for (profile, query, form), v in runs.items():
+        warm = cells.get((warm_index, profile, query, form))
+        cols = [f"{ms(v[p + '-1'])} / {ms(v[p + '-2'])}" if p + "-1" in v else "-" for p in passes]
+        print(f"| `{profile}` | `{query}` | `{form}` | " + " | ".join(cols) + f" | {ms(warm['p50_us']) if warm else '-'} |")
+
+
 def best(rs, index, budget=60000):
     cells = worst(rs)
     g = collections.defaultdict(dict)
@@ -329,6 +345,9 @@ def live(path):
 
     print("| Faz | Sorgu | p50 | p99 | en kötü | > 60 ms |")
     print("|---|---|---|---|---|---|")
+    warm = [float(r["latency_us"]) for r in recs if float(r["due_s"]) < 20]
+    print(f"| ilk 20 sn (ısınma) | {len(warm)} | {ms(pct(warm, 0.5))} | {ms(pct(warm, 0.99))} | {ms(max(warm))} | {sum(1 for x in warm if x > 60000)} |")
+    recs = [r for r in recs if float(r["due_s"]) >= 20]
     for phase in ["quiet", "feed", "burst", "feed2"]:
         for label, sel in [("hepsi", lambda r: True), ("50 MB+ birleştirme sürerken", lambda r: float(r["merging_mb"]) >= 50)]:
             v = [float(r["latency_us"]) for r in recs if r["phase"] == phase and sel(r)]
@@ -363,6 +382,8 @@ if __name__ == "__main__":
         forms(data, sys.argv[3], sys.argv[4].split(","), sys.argv[5].split(","))
     elif cmd == "live":
         live(sys.argv[3])
+    elif cmd == "cold":
+        cold(data)
     elif cmd == "best":
         best(data, sys.argv[3])
     elif cmd == "table":

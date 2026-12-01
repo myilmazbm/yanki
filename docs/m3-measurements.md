@@ -2,8 +2,8 @@
 
 Bu belge M3'ün her sayısını ölçüm koşullarıyla birlikte tutar (`docs/m3-plan.md` §1.1 "Kanıt", §6). İlk bölüm
 `m3-search-spike`'ın ilk adımıdır: Lucene.NET'in bugün .NET 10'dan kullanılıp kullanılamayacağı ve onlarca milyon belgede hangi
-indeks düzeni ile sorgu biçiminin "yeniden eskiye ilk 50" sorgusunu erken durdurabildiği. İkinci adım (500M belge, makine
-penceresi) ve `m3-measure` sonraki bölümleri ekler.
+indeks düzeni ile sorgu biçiminin "yeniden eskiye ilk 50" sorgusunu erken durdurabildiği. İkinci bölüm ikinci adımdır (500M
+belge: süzgeç biçimleri ve seçim kuralı, tek terimin ötesi, işletim); `m3-measure` sonraki bölümleri ekler.
 
 ## 1. Arama ön çalışması, ilk adım (2026-11-30)
 
@@ -638,3 +638,592 @@ df (10M): `daha` 977.027, `thanks` 100.029, `kaydetmis` 10.016, `kaar` 932
 - `feed-log-nrt-dis (düzeltme)` (24 segment; silinmiş 21.612): 20,00M karışık (2.414.964 belge 1 saatten çok geride, en çok 479,41 g) -0,0–486,7; 2,00M karışık (243.190 belge 1 saatten çok geride, en çok 534,22 g) 0,1–535,4; 2,00M karışık (242.885 belge 1 saatten çok geride, en çok 573,70 g) 0,6–584,0; 2,00M karışık (242.329 belge 1 saatten çok geride, en çok 625,60 g) 0,2–632,7; 2,00M karışık (242.965 belge 1 saatten çok geride, en çok 676,82 g) 0,9–681,4; 201k karışık (24.208 belge 1 saatten çok geride, en çok 683,51 g) 0,6–686,2; 201k karışık (24.320 belge 1 saatten çok geride, en çok 686,30 g) 3,6–691,1; 201k karışık (24.263 belge 1 saatten çok geride, en çok 686,89 g) 7,2–696,0; 201k karışık (24.051 belge 1 saatten çok geride, en çok 693,26 g) 6,5–700,8; 201k karışık (24.487 belge 1 saatten çok geride, en çok 691,61 g) 9,9–705,7; 201k karışık (24.078 belge 1 saatten çok geride, en çok 704,39 g) 3,2–710,6; 201k karışık (24.494 belge 1 saatten çok geride, en çok 711,59 g) 0,5–715,4; 201k karışık (24.316 belge 1 saatten çok geride, en çok 710,69 g) 5,1–720,3; 201k karışık (24.253 belge 1 saatten çok geride, en çok 719,63 g) 3,9–725,2; 20k karışık (2.399 belge 1 saatten çok geride, en çok 628,35 g) 97,1–725,6; 20k karışık (2.412 belge 1 saatten çok geride, en çok 710,66 g) 15,1–726,1; 20k karışık (2.331 belge 1 saatten çok geride, en çok 570,04 g) 156,2–726,6; 20k karışık (2.426 belge 1 saatten çok geride, en çok 570,70 g) 156,0–727,1; 20k karışık (2.330 belge 1 saatten çok geride, en çok 718,42 g) 8,9–727,6; 20k karışık (2.401 belge 1 saatten çok geride, en çok 544,19 g) 183,6–728,1; 20k karışık (2.519 belge 1 saatten çok geride, en çok 706,09 g) 22,0–728,6; 20k karışık (2.475 belge 1 saatten çok geride, en çok 727,24 g) 1,5–729,0; 20k karışık (2.490 belge 1 saatten çok geride, en çok 493,91 g) 235,6–729,5; 20k karışık (2.477 belge 1 saatten çok geride, en çok 673,63 g) 56,0–730,0
 - `feed-log-dis (düzeltme)` (12 segment; silinmiş 96.242): 20,25M karışık (2.445.189 belge 1 saatten çok geride, en çok 480,06 g) -0,0–492,7; 2,03M karışık (246.872 belge 1 saatten çok geride, en çok 535,26 g) 0,1–541,6; 2,03M karışık (246.064 belge 1 saatten çok geride, en çok 576,18 g) 0,6–590,6; 2,03M karışık (245.714 belge 1 saatten çok geride, en çok 637,90 g) 0,2–639,5; 2,03M karışık (246.129 belge 1 saatten çok geride, en çok 683,51 g) 0,6–688,4; 1,42M karışık (172.466 belge 1 saatten çok geride, en çok 717,41 g) 0,5–722,7; 201k karışık (23.894 belge 1 saatten çok geride, en çok 719,63 g) 4,3–727,6; 20k karışık (2.401 belge 1 saatten çok geride, en çok 544,19 g) 183,6–728,1; 20k karışık (2.519 belge 1 saatten çok geride, en çok 706,09 g) 22,0–728,6; 20k karışık (2.475 belge 1 saatten çok geride, en çok 727,24 g) 1,5–729,0; 20k karışık (2.490 belge 1 saatten çok geride, en çok 493,91 g) 235,6–729,5; 20k karışık (2.477 belge 1 saatten çok geride, en çok 673,63 g) 56,0–730,0
 - `feed-log-nrt-dis 10M (düzeltme)` (23 segment; silinmiş 12.513): 2,00M karışık (1.376.695 belge 1 saatten çok geride, en çok 135,85 g) -0,1–146,1; 2,00M karışık (1.377.928 belge 1 saatten çok geride, en çok 285,77 g) 0,0–292,1; 2,00M karışık (1.378.141 belge 1 saatten çok geride, en çok 430,50 g) 0,1–438,1; 2,00M karışık (1.378.914 belge 1 saatten çok geride, en çok 573,48 g) 0,8–584,1; 201k karışık (138.212 belge 1 saatten çok geride, en çok 579,80 g) 12,7–598,7; 201k karışık (137.983 belge 1 saatten çok geride, en çok 603,78 g) 2,3–613,3; 201k karışık (137.709 belge 1 saatten çok geride, en çok 613,19 g) 3,7–627,9; 201k karışık (138.272 belge 1 saatten çok geride, en çok 629,37 g) 10,9–642,5; 201k karışık (138.106 belge 1 saatten çok geride, en çok 652,46 g) 3,0–657,1; 201k karışık (137.831 belge 1 saatten çok geride, en çok 658,15 g) 9,0–671,7; 201k karışık (138.183 belge 1 saatten çok geride, en çok 660,11 g) 14,8–686,3; 201k karışık (138.116 belge 1 saatten çok geride, en çok 679,21 g) 11,5–700,9; 201k karışık (137.999 belge 1 saatten çok geride, en çok 704,89 g) 1,2–715,5; 20k karışık (13.815 belge 1 saatten çok geride, en çok 659,40 g) 57,0–716,9; 20k karışık (13.840 belge 1 saatten çok geride, en çok 697,73 g) 19,6–718,4; 20k karışık (13.775 belge 1 saatten çok geride, en çok 633,58 g) 85,1–719,9; 20k karışık (13.782 belge 1 saatten çok geride, en çok 586,33 g) 133,9–721,3; 20k karışık (13.852 belge 1 saatten çok geride, en çok 701,76 g) 19,7–722,8; 20k karışık (13.849 belge 1 saatten çok geride, en çok 620,78 g) 102,4–724,2; 20k karışık (13.866 belge 1 saatten çok geride, en çok 662,56 g) 61,7–725,7; 20k karışık (13.838 belge 1 saatten çok geride, en çok 707,27 g) 19,1–727,1; 20k karışık (13.903 belge 1 saatten çok geride, en çok 669,89 g) 57,4–728,6; 20k karışık (13.838 belge 1 saatten çok geride, en çok 705,87 g) 24,0–730,1
+
+## 2. Arama ön çalışması, ikinci adım (2026-12-01)
+
+### 2.1 Soru ve kısa yanıt
+
+Soru (plan §4, `m3-search-spike`, "İkinci adım"; P18 (e)–(g)): önerilen düzende (zaman sırasıyla beslenen, log birleştirme
+politikalı) 500M belgede (1) ilk adımın erken durması tutuyor mu, duramayan sorgular (orta ve düşük df'li terim, kullanıcının
+görmediği terim) ne tutuyor; (2) P18 (f)'nin üç süzgeç biçimi nerede kazanıyor, düğümün sorgudan önce bildikleriyle hangisi
+seçilir, seyrek köşe 20.000 ve 100.000 kapsamda ve kapsam listesinin kendisi P10'un sınırında ne tutuyor; (3) tek terimin ötesi
+(P10: 16 terim, öbek; K9: yeniden eskiye, aynı günde tam eşleşme önce, kök bulma, hatalı yazımda ikinci sorgu; imleçle ikinci
+sayfa) hangi biçimle erken duruyor; (4) işletmenin ve beslemenin göreceği: indeks boyutu, kurma hızı, zaman sırasıyla yeniden kurma
+süresi, soğuk önbellek, besleme altında sorgu, birleştirmenin en yavaş sorgulara etkisi; (5) `m3-search-index` için öneri. Bütçe:
+indeks tarafında p99 ≤ 60 ms (plan §4). Bu sayılar tasarımlar arasında seçer; hiçbir ölçüt satırını kapatmaz.
+
+Kısa yanıt:
+
+- **500M ölçüldü**, tek yazarla, önerilen düzende: 3 sa 23 dk (41.500 belge/sn), 100,7 GB (belge başına 201 bayt), 26 segment.
+  İkinci boy 100M (aynı nüfus). Bütün kesin biçimler bütün hücrelerde başvuruyla aynı sonucu verdi (§2.3).
+- **Erken durma 500M'de tutuyor ve belge sayısından bağımsız.** Okunan posting ~k / pay'dır; 100M ile 500M arasında, nüfus ve pay
+  aynıyken, erken duran her hücrede aynı kaldı (`member-1000`/`daha`: 25.611 → 19.588; §2.5). Duramayan sorgu (k'dan az eşleşme)
+  terimin bütün postinglerini okur ve df'le, yani belge sayısıyla büyür: %0,01'lik terim (`kaar`, 52.320) 500M'de terimle sürülen
+  biçimde en çok 57 ms; %0,1'lik terimi (500.000) görebildiği payı küçük bir kullanıcı ararsa 108–323 ms. Orada konuşmalarla sürülen
+  biçim 27–80 ms'dir.
+- **Süzgeç: iki biçim yeter, üçüncüsü (`bitset`) hiçbir hücrede kararlı kazanmadı.** 500M'nin 240 hücresinin (10 profil × 24 sorgu)
+  en hızlısı: terimle sürülen 166 (`dv` 105, `dvn` 61), konuşmalarla sürülen 66, `bitset` 8; `bitset`'in kazandıkları
+  birinde 1,6 kat, ötekilerde 1,5 katın içinde (kararsız) ve hepsi 15 ms'nin altındaki hücrelerde, ve çok kapsamlı profillerde 0,2–4 sn'ye çıkıyor. **Seçim kuralı** (§2.6) dört sabitle iki biçimin işini
+  tahmin eder: df, kapsam sayısı, görünür toplam ve kapsam başına görünür sayı (istekteki son `seq`'ten), belge ve segment sayısı.
+  100M'ye uyduruldu, 500M'de denetlendi: 240 hücrenin 205'inde hızlıyı, 11'inde ona yakını seçti; 24 hücrede yavaşı seçti ve
+  bunların 13'ünde öteki biçim 60 ms'nin altındayken seçileni üstündeydi (hepsi `thin-20000` ve `quiet-20000`'de: §2.6).
+- **Seyrek köşe 500M'de çoğunlukla bütçede, kenarda.** `thin-20000` ve `thin-100000` (her kapsamda 1–3 görünür mesaj) tek terimde
+  en iyi biçimle p50 ≤ 80 ms; üç hücre p99'da 60 ms'yi aşıyor (`thin-20000`/`t01` 80 / 91 ms, `/s01` 84 / 97, `thin-100000`/`t001`
+  45 / 68). Kapsam listesinin kendisi 100.000 kapsamda: istek ~3,3 MB, harita 2–9 ms, konuşma biçiminin sıralı terim listesi
+  21–38 ms (§2.6). P10'un 100.000 sınırı ve 422 eşiği indeks tarafında **tek terim için** tutuyor; çok terimli sorgu için tutmuyor
+  (sonraki madde) ve bu kapsam sayısına bağlı değil.
+- **Tek terimin ötesi.** Kök (`s*`), aynı günde tam eşleşme önce (`x*`), hatalı yazımda ikinci sorgu (`f*`), ikinci ve beşinci sayfa
+  (`g*`) ve öbek erken duruyor ve bütçede (çoğu birkaç ms, en çok ~41 ms; `quiet-20000`'in öbekleri dışında). **Erken duramayan:** ortak
+  eşleşmesi az olan VE (`a4`: iki yaygın + iki %1'lik sözcük, payı büyük profillerde 140–170 ms; `a16w`: en sık 16 sözcük 0,1–1 sn) ve seyrek öbek
+  `quiet-20000`'de (100–124 ms). Bunlar en seyrek maddenin bütün postinglerini okur; maliyet o maddenin df'iyle büyür (100M'de `a4`
+  28–37 ms). Yapıştırılmış cümle (`a16s`) p50 20–28 ms, ama p99 75–162 ms (indeks belleğe sığmıyor: 100M'de aynı hücre p99 5–23 ms).
+- **İşletim** (§2.4, §2.8): K9'un alanlarıyla boyut belge başına 201–207 bayt; bunun 71'i saklanan gövde, 37'si mesaj kimliği anahtarı, 23'ü gövdenin konumları, 14'ü kök alanı (normlar kapalı: açık olsa +2); zaman sırasıyla tam yeniden kurma tek yazarla 41.500 belge/sn
+  (500M ≈ 3,4 sa; ürünün 700 mesaj/sn'lik beslemesinin ~60 katı). **Soğuk önbellek pahalıdır:** yeniden başlatılmış düğümde ilk
+  sorgular aynı işin 10–500 katı sürer (`member-1000`/`kaar`: 9,6 sn'ye karşı ısınmış 20 ms), çünkü posting başına doc values okuması
+  rastgele disk okumasıdır. Besleme altında (700 mesaj/sn, %2 düzenleme, %0,5 silme; saniyede 20 sorgu) p50 değişmiyor (14 → 16–17 ms), p99 43–46 ms'den 62–69 ms'ye çıkıyor; 10.000 mesaj/sn'lik yakalamada ve 320–360 MB'lık birleştirmeler sürerken p99 71–83 ms (iki koşu).
+- **Öneri** (§2.9): sorgu döngüsü ilk adımın yürüyüşüdür, çok maddeye genişletilmiş haliyle; iki biçim ve seçim kuralı; konuşma
+  numarası tek doc value olsun (posting başına maliyet yarıya iner); norm yok, `stem` alanı yalnız belge; düğüm açılışta doc
+  values'u ısıtsın; VE sorgusu için bir iş sınırı gerekir (ürün kararı). Ölçüte kalanlar §2.10'dadır.
+
+**§1 ile ilişki.** Bu bölümün hiçbir sayısı §1'deki bir sayıyla çelişmiyor; §1 değiştirilmedi. İki fark çelişki değildir: §1.8'in
+"500M'de ~75 GB (154 B/belge)" tahmini ilk adımın şemasıyladır, bu adımın şeması (kök alanı, mesaj kimliği anahtarı, yoğun konuşma
+numarası) 201 B/belge verir (§2.4); §1.7'nin ~0,2 µs/posting'i 30M'lik, belleğe sığan indekste ölçüldü, 500M'de (belleğe sığmayan)
+posting başına süre 0,25–0,6 µs'dir. §1.8'in "500M'de `kaydetmis` (%0,1) ~500.000 posting, ~100 ms tahmini" ölçümle uyumlu
+(%0,1'lik terim payı küçük kullanıcıda 500.000 posting, 108–320 ms).
+
+### 2.2 Ortam ve koşullar
+
+| Kalem | Değer |
+|---|---|
+| Makine | §1.3'teki makine: 16 çekirdek / 32 iş parçacığı masaüstü işlemci (iki çekirdek kümesi), 127 GB RAM, NVMe SSD. Ölçüm boyunca boş bellek çoğunlukla 20–30 GB, en düşük 7 GB (yük kaydı): 500M indeks (100,7 GB) belleğe sığmaz, 100M indeks (20,2 GB) kısmen sığar |
+| İşlemci kümesi | Aracın her süreci 20–31 numaralı 12 mantıksal işlemciye bağlıdır (ikinci çekirdek kümesinin altı çekirdeği): sunucu GC'si başlamadan önce ortam değişkenleriyle aynı kümeye (12 yığın), süreç başladıktan hemen sonra süreç yakınlığıyla (`scripts/run-pinned.ps1`). Kalan 20 işlemci başka paketlerindir. Sorgu ölçümleri tek iş parçacıklıdır; kümenin geri kalanı GC'ye ve kurmada metin üretimine gider |
+| Yük kaydı | `scripts/sample-load.ps1` 15 sn'de bir yazar: kümenin ve kümenin dışındaki işlemcilerin ortalama CPU'su, boş bellek, makinenin ne kadarının başka işlerin derleme/test süreçlerinde (dotnet, MSBuild, derleyici sunucusu, node, test sunucusu, SQL Server) ve geri kalan her şeyde olduğu. Süreç adı yazılmaz. Koşu başına özet `results/load.tsv`'dedir; her tablonun altında koşularının satırı anılır |
+| Çalışma zamanı | .NET SDK 11.0.100, hedef net10.0, Release, sunucu GC (12 yığın), kademeli JIT açık; Lucene.NET 4.8.0-beta00018, `MMapDirectory`, varsayılan codec, bileşik dosya yok, RAM tamponu 512 MB |
+| Yerler | İndeksler ve ham çıktılar kullanıcının geçici dizinindeki paket çalışma klasöründe (depo dışında, NVMe). Başlangıçta sürücüde 685 GB boş; en düşük boş alan ~460 GB (500M ve 100M indeksleri ve soğuk kopya birlikteyken; hesap) |
+
+### 2.3 Yöntem
+
+**Araç** (`server/tools/Yanki.SearchBench`, ürün değildir; ilk adımın aracının devamı). Komutlar: `build`, `query`, `live`
+(bu adımda), `sample`, `clauses`. Her komut satırı §2.11'dedir. İlk adımın komutları bu sürümle aynı sayıyı vermez (şema, nüfus ve
+sorgu döngüsü değişti); ilk adımın sayıları `8990a4b`'deki araçla yeniden üretilir.
+
+**Derlem ve nüfus.** İlk adımın üreteci ve metni (§1.4) aynen; nüfus planın ölçeğinin üst ucuna çıkarıldı: 500.000 konuşma (375.000
+DM, 112.500 grup, 12.500 kanal; 22 büyük kanal aynı), 50.000 gönderen. İki boy aynı nüfusla kuruldu: **500M** (hedef) ve **100M**
+(büyüme yasası için ikinci boy; seçim kuralının uydurulduğu indeks). Mesaj zamanı akıştaki yerinden en çok ±1.000 sıra kayar
+(§1.10'un karışık beslemesi; 500M'de ±126 sn); düzenleme ve silme kurmada değil canlı koşuda (§2.8) uygulandı, çünkü yeniden kurma
+her mesajı güncel gövdesiyle bir kez ekler.
+
+**Şema** (ilk adımdan farkı; K9'un alan seçenekleri §2.4'te ayrı ayrı ölçüldü):
+
+| Alan | Nasıl | Neden |
+|---|---|---|
+| `body` | `StandardTokenizer` → Türkçe küçük harf → ASCII katlama; konumlarla, saklanan; norm yok | Tam (köksüz) eşleşme, öbek, parçacık. Sıralama zamandır, puan yoktur: norm gereksiz |
+| `stem` | `StandardTokenizer` → kesme işareti eki silme → Türkçe küçük harf → Snowball Türkçe kök bulucu → ASCII katlama; yalnız belge (konum ve sıklık yok), saklanmaz, norm yok | K9'un "ekler çözülür"ü. Durak sözcük yok (yaygın sözcük aranabilir kalır: sorgu için en pahalı durum) |
+| `conv` | Konuşma kimliği, terim | Konuşmayla ve süzgeçle sürülen biçimler |
+| `key` | Mesaj kimliği (32 onaltılık), terim | Ürünün düzenleme ve silmede belgeyi bulduğu anahtar; boyuta dahil |
+| doc values | `conv_hi`/`conv_lo` (kimliğin iki yarısı), `conv_n` (konuşmanın yoğun numarası), `seq`, `time` | Posting başına süzgeç, sıralama, eşitlik kırma (konuşma numarası, `seq`) |
+| `id`, `sender` | Saklanan 16 bayt; gönderen terimi | İlk adımdaki gibi |
+
+**Kurma.** İki çözümleyici zinciri işçi iş parçacıklarında çalışır ve belirteçleri kaydeder; tek yazar iş parçacığı belgeleri akış
+sırasıyla ekler ve kayıtlı belirteçleri yeniden oynatır (`ReplayTokenStream`). Böylece segment içinde belge kimliği sırası ekleme
+sırasıdır ve kök bulmanın maliyeti yazarı yavaşlatmaz. Düzen `feed-log`'dur (§1.4): akışın %99'u büyük flush'larla zaman sırasıyla,
+son %1'i canlı besleme gibi her 2.000 belgede NRT yeniden açmayla; `LogByteSizeMergePolicy` (varsayılan ayarlar).
+
+**Sorgu karışımı** (önceden yazılı; `QueryMix`, indeksten ve 300.000 gövdelik bir örneklemden belirlenimci seçilir; seçilen terimler
+§2.11'deki dosyaların başında):
+
+| Ad | Ne |
+|---|---|
+| `t10`, `t1`, `t01`, `t001`, `t0001` | Tek `body` terimi; df'i belge sayısının %10, %1, %0,1, %0,01, %0,001'ine en yakın olan (500M'de `daha` 48,8M; `https` 5,0M; `tablodan` 500k; `kaar` 52k; `paif` 5k) |
+| `s10`, `s1`, `s01` | Çekimli bir sözcük, `stem` alanında (kökünün df'i katmana yakın ve kendi biçiminin en az 1,5 katı: `projeyi` → `proje` 27,6M; `listede` → `liste` 5,0M; `planladım` → `planladi` 500k) |
+| `x10`, `x1` | `s10`/`s1`, K9 (a) sıralamasıyla: aynı UTC gününün sonuçları içinde tam (`body`) eşleşme önce |
+| `a2`, `a2r`, `a4`, `a16w`, `a16s` | VE: iki yaygın; yaygın + %0,1'lik; iki yaygın + iki %1'lik; en sık 16 sözcük; üretilmiş bir gövdeden 16 farklı sözcük (yapıştırılmış cümle) |
+| `p2`, `p2r`, `p3` | Tırnaklı öbek: en sık iki sözcüklük, daha seyrek iki sözcüklük, en sık üç sözcüklük (`"bir icin"`, `"ama icin"`, `"bir toplanti odasi"`) |
+| `f1`, `f10` | Hatalı yazım (bir iç harf düşmüş: `htps`, `dha`); ilk sorgu 10'dan az sonuç bulunca ikinci sorgu terimin yazım toleranslı genişlemeleriyle (Lucene `FuzzyQuery` yeniden yazımı: en çok 2 düzenleme, ilk harf sabit, en çok 50 terim); süre ikisi birlikte |
+| `g2`, `g5`, `g2r`, `gx2` | İmleçle sonraki sayfa: `t10`'un 2. ve 5. sayfası, `t1`'in 2. sayfası, `x10`'un 2. sayfası. İmleç önceki sayfanın son anahtarıdır (zaman, konuşma numarası, `seq`); yalnız son sayfa ölçülür |
+
+**Erişim profilleri** (ilk adımın tanımları, büyük nüfusta; `sparse-*` P18 (f)'den sonra `quiet-1000`'in aynısıdır, çünkü `api`
+düğümü görünür mesajı olmayan kapsamları isteğe koymaz: ölçülmedi). Yeni: **`thin-20000`, `thin-100000`**: üye sayısıyla ağırlıklı
+20.000 / 100.000 konuşma, her birinde son 1–3 mesaj görünür (geçmişsiz katılım). P18 (f)'den sonraki seyrek köşe budur: her kapsam
+istektedir, görünür toplam kapsam başına birkaç mesajdır.
+
+| Profil | Kapsam | Görünür (500M) | Pay |
+|---|---|---|---|
+| `member-100` | 100 | 140.609 | %0,028 |
+| `member-1000` | 1.000 | 1.327.838 | %0,27 |
+| `heavy-1000` | 1.000 (22 büyük kanal dahil) | 1.755.993 | %0,35 |
+| `quiet-1000` | 1.000 (en sessiz) | 3.215 | %0,0006 |
+| `member-20000` | 19.999 | 23.379.859 | %4,7 |
+| `member-100000` | 99.984 | 108.674.591 | %21,7 |
+| `quiet-20000` | 20.000 | 274.011 | %0,055 |
+| `quiet-100000` | 100.000 | 4.578.950 | %0,92 |
+| `thin-20000` | 20.000 | 40.042 | %0,008 |
+| `thin-100000` | 100.000 | 199.399 | %0,040 |
+
+**Biçimler** (hepsi kesin; görünürlük bound ≤ `seq` ≤ last; sonuç K9 (a) sırasıyla ilk 50):
+
+| Biçim | Ne yapar |
+|---|---|
+| `ref` | Başvuru: en seyrek maddenin postingleri bütün segmentlerde, duruş ve atlama yok. Her hücrede önce koşar (bir kez); öteki biçimlerin sonucu ona eşit olmalıdır |
+| `dv` | Terimle sürülen (P18 (f) birinci biçim): ilk adımın `dv`'si, çok maddeye genişletilmiş. Öncü en seyrek maddedir (segment başına); öteki maddeler en seyrekten başlayarak sıçramalı denetlenir; öbekte konumlar, K9 (a)'da günün sınırı ve tam eşleşme bayrağı, imleçte imleçten yeni bloklar okunmadan atlanır (segment başına blokların "sondan en küçük zamanı") |
+| `dvn` | `dv`, ama konuşma tek bir yoğun numarayla (bir doc value) ve tamsayı anahtarlı haritayla denetlenir; kimlik → numara eşlemesi sorgunun içinde |
+| `bitset` | Süzgeçle sürülen (ikinci biçim): ilk adımdaki gibi |
+| `conv` | Konuşmalarla sürülen (üçüncü biçim, yeni): segmentler yeniden eskiye; her segmentte her etkin kapsamın konuşma terimi aranır, görünür belgeleri toplanır (segmentte 256'dan çok belgesi olan konuşma sondan geriye pencerelerle okunur); bir kapsam last − bound + 1 görünür belge verdiğinde biter (her `seq`'in en çok bir canlı belgesi vardır: geri kalan olamaz); toplanan belgeler sıralanıp maddelerle denetlenir. Duruş: k sonuç doluysa ve segmentin en büyük zamanı k'ıncıyı geçemiyorsa |
+
+**Koşu.** Tek iş parçacığı, kapalı döngü; hücre başına bir ısınma koşusu, sonra en az 10, en çok 100 ölçüm ya da 1 sn; ilk koşusu
+0,3 sn'yi aşan hücre 3 kez, 2 sn'yi aşan 1 kez ölçülür. Süre bütün sorgudur (haritaların, süzgecin, sıralı terim listesinin kurulması
+dahil; ağ, SQL ve parçacık hariç). Her hücre kesin iş sayaçlarını yazar: ziyaret edilen segment, geriye pencere, terim arama
+(`seeks`), okunan posting (konuşma biçiminde okunan görünür belge), kabul edilen belge. Her boy iki geçişte ölçüldü (a, b; ayrı
+süreçler, farklı saatler; b başvuruyu yeniden koşmaz, analiz a'nınkiyle karşılaştırır). Tablolarda iki geçişin **kötüsü** vardır.
+
+**Doğruluk.** Bütün geçişlerde 4.640 satır (480'i başvuru; 2 boy × 10 profil × 24 sorgu × 4 biçim × 2 geçiş ve soğuk geçişler): her
+kesin biçimin sonuç parmak izi aynı hücrenin başvurusununkine eşit, `MISMATCH` 0; soğuk kopyadaki 320 satır 500M'nin başvurusuyla aynı;
+iki geçiş arasında iş sayacı farklı hücre 0 (`scripts/analyze.py check`).
+
+**Hangi farklar karar verir.** Aynı hücrenin iki geçişi arasında p50 oranı (100M, 951 hücre): ortanca 1,08, hücrelerin %80'i
+0,84–1,49. Bu yüzden iki biçim arasında 1,5 kattan küçük süre farkı **karar değildir** (kayıtta "kararsız"); iş sayaçları kesindir.
+
+### 2.4 Kurma, boyut ve yeniden kurma
+
+| İndeks | Komut | Süre | Hız | Boyut | Segment | Yük (`results/load.tsv`) |
+|---|---|---|---|---|---|---|
+| `f500m` | `build --layout feed-log --docs 500000000 --jitter 1000 --ram-mb 512` | 12.192 sn (3 sa 23 dk): derlem 13 sn, gövde 11.927 sn, kuyruk 251 sn | gövde 41.500 belge/sn (ilk 100M'de 46.000, sonda 41.600: birleştirmeler büyüdükçe); kuyruk (NRT, her 2.000 belgede) 19.900 belge/sn | 100,70 GB (201,4 B/belge) | 26: 16 × ~30,5M (her biri ~45 gün, hepsi zaman sırasında, ±126 sn kayıkla), 2 × 3,05M, 681k, 2 × 2M, 5 × 200k | `build-500m`: kümenin ortanca CPU'su %39 (yazar iş parçacığı ve birleştirmeler), dışındakilerin ortancası %10 (en çok %100), boş bellek en az 15 GB |
+| `f100m` | aynı, `--docs 100000000` | 2.532 sn: gövde 2.482 sn, kuyruk 45 sn | gövde 39.900 belge/sn | 20,18 GB (201,8 B/belge) | 11 | `build-100m`: kümenin ortancası %44, dışındakilerin %11 |
+
+Okunuşu: (a) **yazar tek iş parçacığıdır ve darboğaz odur**: kurma boyunca küme ortalama %39 doluydu (12 işlemciden ~5'i); metin
+üretimi ve iki çözümleyici zinciri işçi iş parçacıklarında yazarın gerisinde kalmadı. Kök bulucu yazarın yükü değildir (§2.3).
+(b) `LogByteSizeMergePolicy`'nin varsayılan 2 GB sınırı birleştirmeye **girecek** segmentin boyudur: on ~600 MB'lık segment ~6 GB'lık
+bir segmente birleşir ve orada kalır; 500M 26 segment verdi (ilk adımın 30M'lik indeksinde 24 vardı). (c) **Zaman sırasıyla tam
+yeniden kurma** bu yazarla 500M için 3,4 saattir, belge sayısıyla doğrusal (100M: 42 dk); SQL'i zaman sırasıyla okumanın maliyeti
+buna eklenir ve ölçülmedi (§2.10). Yazar iş parçacığını çoğaltmanın sıra bozmayan bir yolu, zamanı P parçaya bölüp parçaları ayrı
+yazarlarla ayrı dizinlere kurmak ve sonra `AddIndexes` ile sırayla eklemektir (her segment yine zaman sırasındadır); ölçülmedi.
+
+**Dosya türüne göre boyut (500M, belge başına bayt):** saklanan alanlar (`fdt`: gövde + 16 B kimlik) 89,1; postingler (`doc`)
+36,1; terim sözlüğü (`tim`) 35,7; doc values (`dvd`) 22,9; konumlar (`pos`) 17,3; terim indeksi (`tip`) 0,3; saklanan alan indeksi
+(`fdx`) 0,03. 100M'de aynı oranlar (201,8 B/belge). Terim sözlüğünün büyüklüğü mesaj kimliği anahtarındandır: her belge bir benzersiz
+32 karakterlik terim ekler (§2.4'ün alan seçenekleri tablosu).
+
+**K9'un alan seçenekleri** (10M, aynı nüfus ve kayma, her biri ayrı kurma; belge başına bayt ve kurma hızı; `results/size-*.build.json`):
+
+| Kurma (`--fields`) | Ne değişir | B/belge | Varsayılana göre | Değişen dosyalar (B/belge) | Gövde kurma hızı (tek koşu) |
+|---|---|---|---|---|---|
+| `default` | Bu adımın şeması (§2.3) | 206,7 | – | `fdt` 89,1, `doc` 36,0, `tim` 41,1, `dvd` 22,9, `pos` 17,3 | 38.800 belge/sn |
+| `no-stem` | Kök alanı yok | 193,0 | −13,7 | `doc` 23,7, `tim` 39,7 | 48.900 belge/sn |
+| `stem-positions` | Kök alanı konumlarla (kök üzerinde öbek) | 229,0 | +22,3 | `doc` 40,8, `pos` 34,5 | 42.200 belge/sn |
+| `no-store` | Gövde saklanmaz (parçacık indeksten gelemez) | 135,7 | −71,0 | `fdt` 18,2 | 43.900 belge/sn |
+| `no-positions` | Gövdede konum yok (öbek olamaz) | 183,9 | −22,8 | `doc` 31,4, `pos` 0, `tim` 40,1 | 44.200 belge/sn |
+| `norms` | Normlar açık (Lucene'in varsayılanı) | 208,7 | +2,0 | `nvd` 2,0 | 42.300 belge/sn |
+| `no-key` | Mesaj kimliği anahtarı yok | 169,8 | −36,9 | `tim` 4,3 | 55.900 belge/sn |
+
+### 2.5 Tek terim: erken durma 500M'de ve duramayan sorgular
+
+Terimle sürülen biçim (`dv`), iki geçişin kötüsü: 500M'de p50 / p99 ms, parantez içinde okunan posting **100M → 500M** (kesin;
+nüfus ve pay iki boyda aynı). Terimler: `t10` `daha` (df 500M'de 48,8M), `t1` `https` (5,0M), `t01` `tablodan` (500k; 100M'de
+`profilde`), `t001` `kaar` (52k), `t0001` `paif` (5k).
+
+| Profil | `t10` | `t1` | `t01` | `t001` | `t0001` |
+|---|---|---|---|---|---|
+| `member-100` | 43,6 / 80,3 (199.306 → 199.831) | 96,0 / 101 (160.521 → 193.263) | 108 / 114 (100.008 → 179.204) | 37,7 / 44,5 (10.402 → 52.320) | 5,8 / 6,9 (1.000 → 5.001) |
+| `member-1000` | 4,3 / 5,2 (25.611 → 19.588) | 14,2 / 18,3 (20.477 → 30.064) | 6,5 / 9,2 (23.537 → 19.403) | 9,8 / 14,8 (10.402 → 20.430) | 1,7 / 6,1 (1.000 → 5.001) |
+| `heavy-1000` | 4,9 / 7,4 (19.500 → 19.588) | 8,6 / 10,2 (10.646 → 15.183) | 11,5 / 15,2 (12.136 → 19.403) | 10,4 / 13,6 (10.402 → 13.978) | 5,9 / 6,9 (1.000 → 5.001) |
+| `quiet-1000` | 1764 / 1782 (4.169.628 → 7.846.261) | 2569 / 2569 (999.874 → 4.999.068) | 294 / 321 (100.008 → 499.605) | 39,9 / 44,3 (10.402 → 52.320) | 6,8 / 7,3 (1.000 → 5.001) |
+| `member-20000` | 0,7 / 17,1 (1.209 → 1.189) | 1,1 / 1,6 (1.967 → 1.992) | 1,4 / 17,4 (1.002 → 2.995) | 0,9 / 1,3 (4.083 → 1.196) | 0,9 / 9,4 (1.000 → 1.021) |
+| `member-100000` | 2,5 / 16,7 (417 → 412) | 3,7 / 16,6 (1.967 → 1.992) | 3,5 / 14,8 (203 → 402) | 2,5 / 13,0 (279 → 328) | 3,3 / 17,4 (376 → 438) |
+| `quiet-20000` | 33,5 / 35,3 (79.503 → 123.267) | 47,7 / 52,4 (84.425 → 86.740) | 62,3 / 66,9 (69.369 → 76.528) | 52,7 / 64,2 (10.402 → 52.320) | 3,2 / 41,8 (1.000 → 5.001) |
+| `quiet-100000` | 4,2 / 17,4 (6.008 → 5.980) | 5,4 / 23,9 (5.949 → 5.906) | 4,4 / 10,9 (5.324 → 4.989) | 5,3 / 9,9 (7.300 → 4.388) | 9,3 / 16,3 (1.000 → 5.001) |
+| `thin-20000` | 0,8 / 1,0 (1.209 → 2.799) | 0,9 / 1,0 (1.967 → 1.992) | 323 / 325 (100.008 → 499.605) | 42,6 / 47,7 (10.402 → 52.320) | 1,8 / 11,9 (1.000 → 5.001) |
+| `thin-100000` | 2,8 / 20,0 (417 → 412) | 3,4 / 16,5 (1.967 → 1.992) | 4,9 / 25,3 (411 → 794) | 56,8 / 69,9 (10.402 → 52.320) | 9,7 / 27,1 (1.000 → 5.001) |
+
+Koşular: `q-500m-a`, `q-500m-b`, `q-100m-a`, `q-100m-b` (`results/load.tsv`: kümenin dışındaki işlemcilerin ortanca CPU'su %8–9,
+en çok %67–94; boş bellek en az 7 GB).
+
+Okunuşu:
+- **Erken duran hücrelerde posting sayısı boyla değişmiyor** (`member-1000`, `heavy-1000`, `member-20000`, `member-100000`,
+  `quiet-100000` ve yaygın terimde her profil): k / pay. Süre de çoğunlukla değişmiyor (`member-1000`/`daha` 100M'de 5,7, 500M'de
+  4,3 ms). İlk adımın "belge sayısından bağımsız" çıkarımı 100M → 500M'de doğrulandı; nüfus 500.000 konuşmaya çıkınca pay küçüldü
+  ve posting sayısı onunla büyüdü (`member-1000`: 30M'de %0,85 pay, 5.949 posting; burada %0,27 pay, ~20.000 posting).
+- **Duramayan hücreler df'le büyür**: k'dan az eşleşen sorgu terimin bütün postinglerini okur (`t001`, `t0001` her profilde;
+  `t01` payı küçük profillerde): 100M → 500M ×5. 500M'de terimle sürülen biçimin bu yüzden aştığı hücreler: `quiet-1000` (pay
+  %0,0006: yaygın terimde bile 7,8M posting, 1,8 sn), `member-100` (`t1`/`t01` ~100 ms), `quiet-20000` (`t01`/`t001` 52–62 ms),
+  `thin-20000`/`t01` (323 ms). Hepsinde konuşmalarla sürülen biçim ya da yoğun numara (`dvn`) bütçeye getiriyor (aşağıda ve §2.6),
+  `thin-20000`/`t01` ve `thin-100000`/`t001` dışında.
+- **Kullanıcının görmediği terim** (eşleşme 0): kullanıcının hiç sonucu olmayan sorgu terimin bütün postinglerini okur; maliyeti
+  df'tir. Ölçülen hücrelerde `quiet-1000`'in `t001`'i ve `t0001`'i (0 sonuç) 40 ve 6,8 ms, `t1`'i (30 sonuç) 2,6 sn: görünmez
+  terimin maliyeti onun df'iyle sınırlıdır, yaygın terimde terimle sürülen biçim kabul edilemez, konuşmalarla sürülen biçim görünür mesaj
+  sayısıyla sınırlıdır (`quiet-1000`: 3.216 belge, 25–28 ms).
+- **Posting başına süre** 500M'de 0,2–0,6 µs (`dv`; 30M'de ~0,2 µs, §1.7): indeks belleğe sığmadığı için doc values okumaları
+  sayfa hatası yapabiliyor. Yoğun konuşma numarası (`dvn`, tek doc value) posting başına süreyi yaklaşık yarıya indiriyor (`quiet-1000`
+  /`daha`: 1.764'e karşı 860 ms, aynı 7,8M posting); ama kapsam sayısı büyükken kimlik → numara eşlemesi sorgu başına 3–15 ms ekliyor
+  (§2.6) ve kazanç kayboluyor. İki biçimin farkı 500M'de 240 hücrenin 94'ünde `dvn` lehine, 72'sinde `dv` lehine 1,5 katı aşıyor (100M: 92 ve 82).
+
+### 2.6 Süzgeç biçimleri, seçim kuralı ve seyrek köşe
+
+**Her hücrenin en hızlı biçimi** (500M, iki geçişin kötüsü; `d` = `dv`, `n` = `dvn`, `b` = `bitset`, `c` = `conv`; p50 / p99 ms;
+kalın: en hızlı biçimin p99'u 60 ms'nin üstünde):
+
+| Sorgu | `member-100` | `member-1000` | `heavy-1000` | `quiet-1000` | `member-20000` | `member-100000` | `quiet-20000` | `quiet-100000` | `thin-20000` | `thin-100000` |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `t10` | c 1,2 / 1,7 | c 1,2 / 1,4 | c 1,2 / 1,6 | c 13,3 / 16,4 | d 0,7 / 17,1 | d 2,5 / 16,7 | n 19,0 / 21,2 | d 4,2 / 17,4 | d 0,8 / 1,0 | d 2,8 / 20,0 |
+| `t1` | b 5,3 / 10,5 | n 3,5 / 7,8 | n 3,8 / 5,6 | c 27,7 / 30,1 | d 1,1 / 1,6 | d 3,7 / 16,6 | n 26,1 / 37,5 | d 5,4 / 23,9 | d 0,9 / 1,0 | d 3,4 / 16,5 |
+| `t01` | b 17,0 / 21,6 | n 2,6 / 4,9 | n 6,6 / 7,6 | c 27,1 / 30,3 | d 1,4 / 17,4 | d 3,5 / 14,8 | n 40,1 / 47,2 | d 4,4 / 10,9 | **c 79,7 / 91,1** | d 4,9 / 25,3 |
+| `t001` | n 19,5 / 24,0 | n 2,8 / 4,8 | n 2,2 / 5,2 | n 21,3 / 24,3 | d 0,9 / 1,3 | d 2,5 / 13,0 | n 31,5 / 46,1 | d 5,3 / 9,9 | n 25,9 / 31,1 | **n 45,0 / 68,2** |
+| `t0001` | n 2,5 / 4,0 | n 0,9 / 1,2 | n 1,5 / 4,5 | n 4,0 / 5,3 | d 0,9 / 9,4 | d 3,3 / 17,4 | d 3,2 / 41,8 | d 9,3 / 16,3 | n 1,6 / 4,1 | d 9,7 / 27,1 |
+| `s10` | c 1,0 / 1,2 | n 1,5 / 1,6 | c 2,2 / 3,2 | c 15,5 / 29,1 | d 0,8 / 1,1 | d 2,5 / 19,2 | n 18,9 / 23,9 | d 4,1 / 19,8 | d 0,8 / 1,1 | d 2,6 / 16,4 |
+| `x10` | c 1,6 / 1,9 | n 3,7 / 4,8 | n 4,8 / 5,3 | c 15,7 / 16,8 | d 3,8 / 11,9 | d 4,3 / 18,5 | n 19,6 / 21,6 | d 13,4 / 34,5 | n 2,6 / 10,9 | d 3,8 / 13,8 |
+| `s1` | b 5,7 / 7,4 | n 5,0 / 8,0 | n 3,3 / 4,4 | c 28,8 / 30,7 | d 0,9 / 14,5 | d 3,7 / 22,8 | n 23,6 / 27,3 | d 5,0 / 15,9 | d 0,9 / 7,7 | d 2,9 / 19,6 |
+| `x1` | b 5,3 / 56,6 | c 6,8 / 8,5 | n 3,1 / 5,6 | c 27,4 / 33,1 | d 3,4 / 4,7 | d 5,9 / 22,5 | n 24,8 / 29,1 | d 5,9 / 12,2 | n 1,7 / 7,9 | d 3,0 / 14,3 |
+| `s01` | b 11,8 / 16,2 | n 2,8 / 6,4 | n 6,1 / 6,8 | c 26,3 / 39,0 | d 1,4 / 16,4 | d 2,2 / 15,0 | n 42,9 / 51,0 | d 7,4 / 18,5 | **c 84,3 / 97,4** | d 3,2 / 17,0 |
+| `a2` | c 1,4 / 2,3 | c 0,9 / 1,3 | c 1,1 / 1,2 | c 13,8 / 21,0 | d 1,1 / 1,3 | d 2,5 / 19,5 | n 27,6 / 36,6 | d 4,7 / 14,5 | d 1,1 / 11,4 | d 2,4 / 17,3 |
+| `a2r` | c 37,7 / 42,2 | n 17,2 / 44,8 | n 18,1 / 22,6 | c 26,2 / 34,3 | n 2,5 / 4,6 | d 2,5 / 20,5 | **n 102 / 105** | d 12,4 / 35,0 | **c 79,2 / 87,8** | d 4,0 / 15,4 |
+| `a4` | **c 58,3 / 139** | **d 140 / 160** | **d 154 / 230** | c 27,9 / 30,6 | **n 157 / 174** | **d 153 / 175** | **n 156 / 171** | **d 168 / 181** | **c 84,1 / 93,7** | **d 145 / 174** |
+| `a16w` | **c 102 / 105** | **c 482 / 491** | **c 590 / 595** | c 30,4 / 35,5 | **d 786 / 815** | **d 897 / 910** | **c 464 / 482** | **n 951 / 966** | **c 85,4 / 103** | **c 471 / 495** |
+| `a16s` | **n 20,3 / 91,8** | **d 24,2 / 147** | **d 23,7 / 162** | **n 22,6 / 104** | **d 23,4 / 121** | **d 26,8 / 87,3** | **d 23,0 / 85,0** | **d 26,8 / 75,6** | **d 22,3 / 81,4** | **d 28,5 / 80,9** |
+| `p2` | c 2,5 / 3,3 | c 3,4 / 5,1 | c 3,0 / 3,6 | c 21,1 / 21,8 | n 1,6 / 13,0 | d 3,0 / 17,2 | **c 38,2 / 86,1** | d 12,1 / 24,4 | d 3,3 / 11,3 | d 3,7 / 13,2 |
+| `p2r` | c 23,9 / 32,1 | c 15,8 / 16,9 | c 16,6 / 18,9 | c 34,0 / 37,4 | n 6,4 / 10,1 | d 6,2 / 19,5 | **c 112 / 124** | d 40,6 / 46,4 | n 8,7 / 10,1 | d 5,8 / 15,1 |
+| `p3` | c 19,6 / 21,4 | c 21,6 / 26,6 | c 23,8 / 26,1 | c 26,0 / 44,9 | d 5,5 / 7,3 | d 7,0 / 27,3 | **c 100 / 109** | d 34,6 / 50,2 | n 32,8 / 48,1 | d 7,8 / 15,3 |
+| `f1` | b 4,4 / 6,0 | n 8,6 / 9,4 | n 3,4 / 6,5 | c 27,9 / 33,4 | d 1,6 / 16,3 | d 8,0 / 29,8 | n 31,9 / 57,4 | d 8,7 / 27,4 | d 1,7 / 10,1 | d 7,3 / 25,4 |
+| `f10` | c 1,0 / 1,2 | c 2,2 / 2,7 | c 1,9 / 2,5 | c 13,0 / 21,5 | d 1,6 / 22,8 | d 6,5 / 24,9 | n 20,5 / 22,9 | d 7,7 / 26,4 | d 1,6 / 12,4 | d 5,8 / 25,3 |
+| `g2` | b 1,0 / 1,5 | c 1,9 / 2,4 | c 2,4 / 3,3 | c 5,0 / 5,4 | d 0,9 / 1,7 | d 5,5 / 23,5 | c 14,7 / 28,1 | d 4,3 / 16,1 | d 1,2 / 1,7 | d 2,0 / 22,7 |
+| `g5` | c 0,5 / 0,7 | c 2,3 / 2,7 | c 0,9 / 1,2 | c 5,8 / 6,6 | d 0,7 / 7,6 | d 3,1 / 18,3 | c 13,5 / 52,5 | d 7,0 / 12,7 | d 1,2 / 11,6 | d 2,3 / 16,2 |
+| `g2r` | b 1,2 / 1,6 | n 2,0 / 3,9 | n 1,4 / 1,6 | c 1,2 / 1,3 | n 1,1 / 6,9 | d 2,7 / 23,4 | n 34,0 / 44,3 | d 5,2 / 14,3 | d 1,5 / 9,3 | d 2,7 / 14,2 |
+| `gx2` | c 0,9 / 1,0 | n 4,0 / 4,7 | n 3,1 / 3,4 | c 8,3 / 9,4 | n 4,7 / 11,5 | d 4,5 / 18,8 | n 16,6 / 28,4 | d 12,9 / 29,6 | n 9,0 / 17,5 | d 4,0 / 16,1 |
+
+100M'nin aynı tablosu `scripts/analyze.py matrix f100m` ile üretilir (en hızlı biçimin p99'u 60 ms'nin üstünde olan hücre 13: `a16w`'nin
+sekizi, `quiet-20000`'in `g2`, `p2`, `p2r`, `p3`'ü ve `thin-20000`/`a2r`; `a4` 100M'de bütçede).
+
+**Biçimler yan yana** (500M; p50 / p99 ms; parantez içinde okunan posting ya da görünür belge; terim arama sayısı):
+
+| Profil | Sorgu | `dv` | `dvn` | `bitset` | `conv` |
+|---|---|---|---|---|---|
+| `member-100` | `t10` | 43,6 / 80,3 (199.831; 44) | 21,8 / 26,2 (199.831; 44) | 1,6 / 2,2 (696; 44) | 1,2 / 1,7 (887; 612) |
+| `member-100` | `t01` | 108 / 114 (179.204; 102) | 62,2 / 65,3 (179.204; 102) | 17,0 / 21,6 (40.633; 102) | 17,4 / 19,7 (55.866; 1.623) |
+| `member-100` | `t001` | 37,7 / 44,5 (52.320; 52) | 19,5 / 24,0 (52.320; 52) | 38,6 / 44,5 (38.613; 52) | 39,0 / 45,2 (140.856; 2.591) |
+| `member-1000` | `t10` | 4,3 / 5,2 (19.588; 7) | 2,1 / 2,5 (19.588; 7) | 1,7 / 2,2 (595; 7) | 1,2 / 1,4 (538; 1.002) |
+| `member-1000` | `t01` | 6,5 / 9,2 (19.403; 31) | 2,6 / 4,9 (19.403; 31) | 16,4 / 24,8 (14.302; 31) | 35,0 / 39,7 (114.784; 11.018) |
+| `member-1000` | `t001` | 9,8 / 14,8 (20.430; 32) | 2,8 / 4,8 (20.430; 32) | 30,9 / 37,6 (19.698; 32) | 130 / 155 (527.580; 15.977) |
+| `quiet-1000` | `t10` | 1764 / 1782 (7.846.261; 125) | 860 / 878 (7.846.261; 125) | 14,3 / 18,4 (654; 101) | 13,3 / 16,4 (696; 12.960) |
+| `quiet-1000` | `t01` | 294 / 321 (499.605; 244) | 170 / 181 (499.605; 244) | 39,9 / 187 (3.433; 240) | 27,1 / 30,3 (3.216; 21.784) |
+| `quiet-1000` | `t001` | 39,9 / 44,3 (52.320; 52) | 21,3 / 24,3 (52.320; 52) | 38,1 / 141 (3.075; 48) | 26,3 / 29,1 (3.216; 21.784) |
+| `quiet-20000` | `t10` | 33,5 / 35,3 (123.267; 42) | 19,0 / 21,2 (123.267; 42) | 71,5 / 83,7 (748; 42) | 44,7 / 49,4 (1.660; 120.012) |
+| `quiet-20000` | `t01` | 62,3 / 66,9 (76.528; 58) | 40,1 / 47,2 (76.528; 58) | 132 / 178 (27.345; 58) | 161 / 184 (57.066; 259.820) |
+| `quiet-20000` | `t001` | 52,7 / 64,2 (52.320; 52) | 31,5 / 46,1 (52.320; 52) | 317 / 382 (44.103; 52) | 336 / 356 (274.176; 495.968) |
+| `thin-20000` | `t10` | 0,8 / 1,0 (2.799; 4) | 0,9 / 4,8 (2.799; 4) | 33,8 / 48,4 (1.096; 4) | 13,2 / 16,1 (9.802; 20.002) |
+| `thin-20000` | `t01` | 323 / 325 (499.605; 244) | 192 / 197 (499.605; 244) | 1057 / 1115 (490.869; 244) | 79,7 / 91,1 (63.788; 123.469) |
+| `thin-20000` | `t001` | 42,6 / 47,7 (52.320; 52) | 25,9 / 31,1 (52.320; 52) | 942 / 1037 (52.226; 52) | 74,7 / 91,7 (63.788; 123.469) |
+| `thin-100000` | `t10` | 2,8 / 20,0 (412; 2) | 13,2 / 22,1 (412; 2) | 224 / 262 (344; 2) | 86,9 / 164 (44.582; 100.002) |
+| `thin-100000` | `t01` | 4,9 / 25,3 (794; 8) | 17,4 / 29,1 (794; 8) | 377 / 391 (794; 8) | 197 / 206 (92.904; 343.005) |
+| `thin-100000` | `t001` | 56,8 / 69,9 (52.320; 52) | 45,0 / 68,2 (52.320; 52) | 4402 / 4402 (52.307; 52) | 339 / 365 (318.247; 627.197) |
+| `member-100000` | `t10` | 2,5 / 16,7 (412; 2) | 7,9 / 18,8 (412; 2) | 245 / 288 (345; 2) | 85,9 / 95,8 (45.382; 99.986) |
+| `member-100000` | `t01` | 3,5 / 14,8 (402; 4) | 15,2 / 30,1 (402; 4) | 282 / 297 (402; 4) | 123 / 126 (90.184; 199.968) |
+| `member-100000` | `t001` | 2,5 / 13,0 (328; 12) | 10,0 / 34,8 (328; 12) | 433 / 443 (328; 12) | 424 / 434 (678.216; 599.875) |
+
+Okunuşu:
+- **Terimle sürülen biçim** (`dv`/`dvn`), payın büyük olduğu ya da sonuçların yakın zamanda olduğu her yerde en ucuzudur; maliyeti
+  ~min(df, k / pay) posting × 0,25 µs + kapsam başına ~0,03 µs (harita).
+- **Konuşmalarla sürülen biçim** (`conv`) payın küçük olduğu yerde (`member-100`, `quiet-1000`, yaygın terimde) ve görünür toplamın
+  df'ten küçük olduğu yerde kazanır; maliyeti terim araması başına ~0,4 µs + okunan görünür belge başına ~0,2 µs'dir. Terim araması
+  sayısı kapsam × ziyaret edilen segmenttir: görünür mesajı eskiye yayılmış sessiz konuşmalar her segmentte aranır (`quiet-20000`:
+  20.000 kapsam, 120.000–500.000 arama), son mesajları yeni olanlar bir iki segmentte biter (`thin-20000`/`daha`: 20.002 arama).
+- **Süzgeçle sürülen biçim** (`bitset`) 500M'de 240 hücrenin 8'inde en hızlı: yedisinde ikinci biçimden 1,5 kattan az farkla
+  (kararsız), birinde 1,6 kat (`member-100`/`s01`, 10,0'a karşı 14,6 ms; iki geçişin kötüsü). 100M'de 9 hücrede, birinde 5 kat
+  (`member-100`/`g5`, 1,4'e karşı 7,1 ms). Hepsi `member-100` ve `member-1000`'de ve hepsinde öteki biçimler de 15 ms'nin altında.
+  Kapsam sayısı büyüyünce 0,2–4,4 sn. Her segmentte her kapsamı arar ve konuşmanın **bütün** belgeleri için bit kurar (görünür
+  olmayanlar dahil). P18 (f)'nin üçüncü biçimi onu her durumda karşılıyor: **önerilmez**.
+- **Seyrek köşe.** `thin-20000`: 20.000 kapsam, 40.042 görünür mesaj (%0,008). Yaygın terimde terimle sürülen biçim 0,8 ms (görünür
+  mesajlar her konuşmanın en yenileri, yani indeksin en yeni ucunda); `t01`'de (500k posting, 244 eşleşme) terim biçimi 192–323 ms,
+  konuşma biçimi 80 / 91 ms: 500M'de bütçeyi aşan tek terimli üç hücreden biri. `thin-100000`: yaygın terimde 2,8 ms; `t001`'de
+  (52k posting) `dvn` 45 / 68 ms, konuşma biçimi 339 ms (100.000 kapsam × birkaç segment arama). `quiet-20000`/`quiet-100000`
+  bütün tek terimlerde p50 ≤ 45 ms.
+- **Kapsam listesinin maliyeti** (100.000 kapsam, `results/h-f500m.tsv` başlığı, 5 koşunun ortancası): (kimlik → kapsam) karma
+  tablosu 2,3–8,7 ms, kimlik → yoğun numara eşlemesiyle 3,5–14,5 ms, konuşma biçiminin sıralı terim listesi (onaltılık metin,
+  sıralama, `BytesRef`) 21–38 ms; isteğin teldeki boyu ~3,3 MB (kapsam başına 16 B kimlik + iki 8 B `seq` + çerçeve). 20.000 kapsamda
+  sırasıyla 0,5–1,7, 0,6–4 ve 3–8 ms. Sıralı terim listesi konuşma biçiminin 100.000 kapsamdaki sabit maliyetinin yarısıdır: istek
+  kapsamları sıralı getirirse ya da düğüm konuşma numarasıyla tutarsa düşer.
+
+**Seçim kuralı.** Düğüm sorgudan önce şunları bilir: maddelerin df'i (hatalı yazımda genişlemelerin toplamı), kapsam sayısı S,
+istekteki her kapsamın `last − bound + 1`'i (görünür toplam V ve kapsam başına görünür sayı), belge sayısı N, segment sayısı G.
+Kural iki biçimin süresini tahmin eder ve küçüğünü seçer (`Selection.cs`):
+
+- terim biçimi: 0,025 µs × S + 0,254 µs × min(df, k·N / V)
+- konuşma biçimi: 0,425 µs × A + 0,206 µs × R; R = min(V, k·N / df) (yeniden eskiye okunan görünür belge: k eşleşme bulunana kadar
+  ya da hepsi), A = max(S, Σ min(G, kapsamın görünür sayısı) × R / V) (terim araması)
+
+Dört sabit 100M'nin a geçişinin 80 tek terimli hücresinden, iş sayaçlarına (okunan posting, arama) en küçük kareler ile uyduruldu
+(`scripts/analyze.py fit`); iki geçişle uydurmada 0,035 / 0,262 / 0,482 / 0,228 çıkar ve seçimler değişmez. **Denetim
+(500M, uydurulmadığı hücreler; `scripts/analyze.py rule f100m f500m dv 0.025 0.254 0.425 0.206`):** 240 hücrenin 205'inde hızlı
+olanı, 11'inde ona 1,5 kat ya da 2 ms yakın olanı, 24'ünde yavaşı seçti. Yanılgıların 13'ünde seçilen biçimin p99'u 60 ms'yi
+aşarken öteki aşmıyordu: 9'u `thin-20000`'de (kural terim biçimini pahalı sanıyor: görünür mesajlar indeksin en yeni ucunda, pay
+küçük görünse de terim biçimi birkaç bin postingte duruyor; seçilen konuşma biçimi p50 10–34 ms ama p99'u 64–177 ms), 4'ü
+`quiet-20000`'de (konuşma biçiminin araması eksik tahmin ediliyor: 120.000–260.000 arama). Tek terimli 80 hücrede 70 doğru, 5 yakın,
+5 yanlış. **Kuralın eksik bilgisi** zamandır: görünür mesajların indeksin hangi ucunda olduğu. Düğüm her konuşmanın en yeni
+indekslenmiş zamanını bellekte tutabilir (besleme zaten görüyor); kuralın bunu kullanan bir biçimi ölçülmedi.
+
+### 2.7 Tek terimin ötesi
+
+Yukarıdaki tablonun `s*`, `x*`, `a*`, `p*`, `f*`, `g*` satırları. Biçimler yan yana, seçilmiş hücreler (500M):
+
+| Profil | Sorgu | `dv` | `dvn` | `bitset` | `conv` |
+|---|---|---|---|---|---|
+| `member-1000` | `a4` | 140 / 160 (2.518.408; 1.140) | 149 / 221 (2.518.408; 1.140) | 224 / 254 (2.518.408; 1.140) | 385 / 397 (1.329.628; 25.622) |
+| `member-1000` | `a16w` | 877 / 991 (11.984.703; 4.960) | 816 / 905 (11.984.703; 4.960) | 909 / 954 (11.984.703; 4.960) | 482 / 491 (1.329.628; 26.246) |
+| `member-1000` | `a16s` | 24,2 / 147 (139.239; 3.904) | 28,6 / 105 (139.239; 3.904) | 145 / 494 (139.239; 3.904) | 370 / 385 (1.329.628; 26.246) |
+| `member-1000` | `p2r` | 69,7 / 79,6 (402.351; 108) | 39,4 / 43,2 (402.351; 108) | 17,2 / 119 (23.354; 108) | 15,8 / 16,9 (13.869; 7.028) |
+| `member-1000` | `x10` | 9,1 / 11,8 (36.353; 52) | 3,7 / 4,8 (36.353; 52) | 4,5 / 5,7 (1.950; 52) | 3,9 / 4,8 (2.247; 4.016) |
+| `member-1000` | `gx2` | 8,5 / 15,3 (28.264; 48) | 4,0 / 4,7 (28.264; 48) | 5,7 / 7,4 (1.555; 48) | 5,2 / 7,2 (2.247; 4.016) |
+| `quiet-1000` | `a4` | 156 / 167 (2.518.408; 1.140) | 153 / 162 (2.518.408; 1.140) | 185 / 209 (2.514.427; 1.124) | 27,9 / 30,6 (3.216; 21.928) |
+| `quiet-1000` | `a16w` | 934 / 958 (11.984.703; 4.960) | 891 / 929 (11.984.703; 4.960) | 914 / 935 (11.965.676; 4.576) | 30,4 / 35,5 (3.216; 22.504) |
+| `quiet-1000` | `a16s` | 23,0 / 87,9 (139.239; 3.904) | 22,6 / 104 (139.239; 3.904) | 51,2 / 80,0 (139.009; 3.840) | 26,6 / 28,6 (3.216; 22.504) |
+| `quiet-1000` | `p2r` | 8876 / 8876 (49.828.309; 620) | 4597 / 4597 (49.828.309; 620) | 51,8 / 85,3 (7.477; 572) | 34,0 / 37,4 (3.216; 21.832) |
+| `quiet-1000` | `x10` | 2075 / 2111 (7.392.215; 282) | 861 / 866 (7.392.215; 282) | 20,1 / 37,2 (1.036; 234) | 15,7 / 16,8 (880; 13.928) |
+| `quiet-1000` | `gx2` | 1862 / 1873 (7.346.908; 154) | 802 / 838 (7.346.908; 154) | 12,6 / 37,3 (966; 154) | 8,3 / 9,4 (1.164; 5.814) |
+| `member-100000` | `a4` | 153 / 175 (2.518.408; 1.140) | 161 / 175 (2.518.408; 1.140) | 3889 / 3889 (2.518.408; 1.140) | 27457 / 27457 (108.850.677; 2.536.431) |
+| `member-100000` | `a16w` | 897 / 910 (11.984.703; 4.960) | 933 / 941 (11.984.703; 4.960) | 6497 / 6497 (11.984.703; 4.960) | 29554 / 29554 (108.850.677; 2.537.055) |
+| `member-100000` | `a16s` | 26,8 / 87,3 (139.239; 3.904) | 37,0 / 174 (139.239; 3.904) | 4947 / 4947 (139.239; 3.904) | 26650 / 26650 (108.850.677; 2.537.055) |
+| `member-100000` | `p2r` | 6,2 / 19,5 (12.598; 12) | 15,3 / 31,4 (12.598; 12) | 242 / 310 (11.204; 12) | 101 / 208 (45.382; 99.988) |
+| `member-100000` | `x10` | 4,3 / 18,5 (3.415; 10) | 14,3 / 27,9 (3.415; 10) | 229 / 256 (3.004; 10) | 78,0 / 154 (45.382; 99.988) |
+| `member-100000` | `gx2` | 4,5 / 18,8 (6.990; 12) | 14,7 / 28,0 (6.990; 12) | 230 / 261 (6.143; 12) | 82,3 / 188 (45.382; 99.988) |
+| `thin-20000` | `a4` | 145 / 154 (2.518.408; 1.140) | 146 / 164 (2.518.408; 1.140) | 985 / 1019 (2.518.408; 1.140) | 84,1 / 93,7 (63.788; 123.625) |
+| `thin-20000` | `a16w` | 846 / 857 (11.984.703; 4.960) | 789 / 797 (11.984.703; 4.960) | 1726 / 1915 (11.984.703; 4.960) | 85,4 / 103 (63.788; 124.249) |
+| `thin-20000` | `a16s` | 22,3 / 81,4 (139.239; 3.904) | 24,6 / 465 (139.239; 3.904) | 1063 / 1199 (139.239; 3.904) | 89,2 / 99,6 (63.788; 124.249) |
+| `thin-20000` | `p2r` | 9,6 / 12,7 (52.322; 40) | 8,7 / 10,1 (52.322; 40) | 48,2 / 67,0 (28.612; 40) | 28,8 / 33,2 (17.501; 53.479) |
+| `thin-20000` | `x10` | 3,0 / 3,8 (10.947; 14) | 2,6 / 10,9 (10.947; 14) | 29,7 / 64,3 (5.698; 14) | 11,0 / 144 (9.802; 20.004) |
+| `thin-20000` | `gx2` | 11,6 / 20,4 (34.631; 50) | 9,0 / 17,5 (34.631; 50) | 60,5 / 99,7 (17.901; 50) | 35,0 / 72,7 (19.864; 68.088) |
+
+Okunuşu:
+- **Kök bulma** (`s10`, `s1`, `s01`): kökün df'i yüzey biçiminin 1,5 katından çok (`liste`: 5,0M; `listede` tek başına çok daha az);
+  erken duran sorguda ucuzlatıcı, duramayanda df oranında pahalılaştırıcı. Yaygın ve %1'lik kökte her profil bütçede; %0,1'lik
+  kök (`s01`, 500k) `thin-20000`'de 84 / 97 ms.
+- **Aynı günde tam eşleşme önce** (`x10`, `x1`, K9 (a)): duruş k'ıncı sonucun günü bitene kadar sürer ve her aday için tam biçimin
+  postingi de denetlenir. `s*`'a göre 1–4 kat (`member-1000`: `x10` 3,7 / 4,8 ms, `s10` 1,5 / 1,6 ms; `quiet-100000`: 13,4'e karşı
+  4,1 ms). Bütün profillerde p50 ≤ 28 ms.
+- **Çok terimli VE** erken durur, ama yalnız k ortak eşleşme bulunduktan sonra. Ortak eşleşmesi çok olan (`a2`: `daha bir`) 1–28 ms;
+  biri seyrek olan (`a2r`) seyrek terimin bütün postinglerini okur (500k: 2,5–102 ms). **Ortak eşleşmesi az, her biri yaygın**
+  maddeler (`a4`: 5M'lik iki madde; `a16w`: en seyrek maddesi 18M) en seyrek maddenin bütün postinglerini okur: payı büyük profillerde `a4` 140–170 ms (p99 230'a kadar),
+  `a16w` 0,8–0,95 sn; payı küçük profillerde konuşma biçimi daha ucuz (`member-100`/`a16w` 102 ms, `quiet-1000` 30 ms). 100M'de
+  `a4` 28–37 ms, `a16w` 83–190 ms: df'le doğrusal. Hiçbir biçim bunu 500M'de bütçeye getirmiyor. Gerçek bir sorgu karışımında böyle
+  sorgunun payı bilinmiyor; maddeleri yalnız yaygın sözcükler olan 16 terimlik sorgu en kötü durumdur. **Yapıştırılmış cümle**
+  (`a16s`: 16 sözcük, biri seyrek) seyrek maddeyle sürer: p50 20–28 ms.
+- **Öbek** (`p2`, `p2r`, `p3`): konumlar yalnız bütün maddeleri eşleşen adayda okunur. Yaygın öbek yaygın terim gibidir (1,6–21 ms);
+  daha seyrek öbek (`p2r`, `p3`) 5,5–41 ms; `quiet-20000`'de 38–112 ms (aşan tek profil).
+- **Hatalı yazım** (`f1`: `htps`, `f10`: `dha`; ilk sorgu 0 sonuç): ilk sorgu birkaç segmentte terimi bulamaz (ucuz); genişletme
+  (`FuzzyQuery` yeniden yazımı, 26 segmentin sözlüğünde) ve ikinci sorgu birlikte `f1` 1,6–32 ms, `f10` 1–21 ms. Genişleme bu
+  derlemde dar (`htps` → `https`; `dha` → `da`, `daha`): gerçek sözlükte genişleme daha çok terim verir ve ikinci sorgu bir
+  birleşimdir (§2.10).
+- **İmleçle sonraki sayfa** (`g2`, `g5`, `g2r`, `gx2`): imleçten yeni bloklar okunmadan atlanır (segment başına "sondan en küçük
+  zaman"), yürüyüş imlecin altından başlar: ikinci ve beşinci sayfa birinci sayfa kadar sürer (`member-1000`: `g2` 1,9, `g5` 2,3 ms).
+
+### 2.8 İşletim: soğuk önbellek, besleme altında sorgu, birleştirme
+
+**Soğuk önbellek.** Sistem önbelleğini boşaltmak yönetici aracı ister (yapılmadı). Bunun yerine 500M indeks önbelleği atlayan
+kopyayla (`robocopy /E /J`: tamponsuz okuma ve yazma; 100,7 GB 39–50 sn) yeni bir dizine kopyalandı ve sorgular o kopyaya, kopyadan
+hemen sonra koştu; segment özetleri ve sorgu karışımı özgün indeksten alındı (`--mix-index`), yani ilk sorgudan önce kopyadan
+okuma açılıştan ibaretti (okuyucuyu açmak 1,9–2,2 sn). Her hücre bir kez, hemen ardından bir kez daha koştu. İki soğuk geçiş
+(`cold1` 03:53, `cold2` 04:42 UTC), sonuçların hepsi 500M'nin başvurusuyla aynı. p50 ms:
+
+| Profil | Sorgu | Biçim | cold1: 1. / 2. koşu | cold2: 1. / 2. koşu | Sıcak p50 |
+|---|---|---|---|---|---|
+| `member-1000` | `t10` | `dv` | 40,3 / 7,0 | 67,6 / 6,2 | 4,3 |
+| `member-1000` | `t10` | `conv` | 9,3 / 2,0 | 16,8 / 1,4 | 1,2 |
+| `member-1000` | `t1` | `dv` | 174 / 19,2 | 640 / 15,4 | 14,2 |
+| `member-1000` | `t1` | `conv` | 96,6 / 10,4 | 98,8 / 7,6 | 7,2 |
+| `member-1000` | `t01` | `dv` | 2222 / 12,7 | 2008 / 12,7 | 6,5 |
+| `member-1000` | `t01` | `conv` | 579 / 37,6 | 474 / 34,0 | 35,0 |
+| `member-1000` | `t001` | `dv` | 9607 / 19,8 | 6317 / 14,0 | 9,8 |
+| `member-1000` | `t001` | `conv` | 1590 / 184 | 1137 / 119 | 130 |
+| `member-1000` | `x10` | `dv` | 17,0 / 14,8 | 10,6 / 8,5 | 9,1 |
+| `member-1000` | `x10` | `conv` | 5,6 / 33,9 | 3,7 / 18,9 | 3,9 |
+| `member-1000` | `s1` | `dv` | 20,8 / 20,2 | 15,0 / 12,2 | 14,5 |
+| `member-1000` | `s1` | `conv` | 12,0 / 9,5 | 6,4 / 6,2 | 6,9 |
+| `member-1000` | `a2` | `dv` | 8,2 / 6,3 | 5,7 / 3,9 | 4,9 |
+| `member-1000` | `a2` | `conv` | 1,8 / 1,8 | 1,0 / 0,9 | 0,9 |
+| `member-1000` | `p2` | `dv` | 38,2 / 30,2 | 28,3 / 20,6 | 20,1 |
+| `member-1000` | `p2` | `conv` | 7,4 / 7,1 | 5,5 / 4,6 | 3,4 |
+| `member-1000` | `f1` | `dv` | 74,6 / 23,4 | 50,0 / 16,3 | 16,8 |
+| `member-1000` | `f1` | `conv` | 12,2 / 12,5 | 7,4 / 7,4 | 8,9 |
+| `member-1000` | `g2` | `dv` | 5,4 / 4,4 | 3,8 / 3,8 | 4,9 |
+| `member-1000` | `g2` | `conv` | 2,3 / 2,0 | 1,7 / 1,3 | 1,9 |
+| `quiet-1000` | `t10` | `dv` | 1699 / 1653 | 1371 / 1350 | 1764 |
+| `quiet-1000` | `t10` | `conv` | 104 / 11,1 | 81,4 / 10,3 | 13,3 |
+| `quiet-1000` | `t1` | `dv` | 2473 / 2533 | 2207 / 2190 | 2569 |
+| `quiet-1000` | `t1` | `conv` | 325 / 25,2 | 321 / 20,9 | 27,7 |
+| `quiet-1000` | `t01` | `dv` | 305 / 275 | 263 / 248 | 294 |
+| `quiet-1000` | `t01` | `conv` | 19,4 / 21,6 | 19,4 / 18,6 | 27,1 |
+| `quiet-1000` | `t001` | `dv` | 36,2 / 34,3 | 48,7 / 30,0 | 39,9 |
+| `quiet-1000` | `t001` | `conv` | 23,4 / 22,7 | 18,6 / 19,6 | 26,3 |
+| `quiet-1000` | `x10` | `dv` | 1883 / 1766 | 1498 / 1469 | 2075 |
+| `quiet-1000` | `x10` | `conv` | 15,4 / 14,9 | 11,6 / 11,7 | 15,7 |
+| `quiet-1000` | `s1` | `dv` | 2629 / 2792 | 2206 / 2174 | 2915 |
+| `quiet-1000` | `s1` | `conv` | 28,1 / 27,0 | 34,9 / 20,6 | 28,8 |
+| `quiet-1000` | `a2` | `dv` | 2599 / 2380 | 1841 / 1724 | 3081 |
+| `quiet-1000` | `a2` | `conv` | 37,8 / 16,8 | 12,9 / 10,5 | 13,8 |
+| `quiet-1000` | `p2` | `dv` | 8421 / 7918 | 5709 / 5700 | 7251 |
+| `quiet-1000` | `p2` | `conv` | 41,5 / 20,3 | 32,4 / 15,6 | 21,1 |
+| `quiet-1000` | `f1` | `dv` | 2651 / 2603 | 2185 / 2241 | 2462 |
+| `quiet-1000` | `f1` | `conv` | 27,9 / 25,3 | 21,9 / 51,3 | 27,9 |
+| `quiet-1000` | `g2` | `dv` | 1997 / 1973 | 1569 / 1730 | 1938 |
+| `quiet-1000` | `g2` | `conv` | 5,8 / 28,7 | 7,6 / 3,7 | 5,0 |
+| `member-20000` | `t10` | `dv` | 1,0 / 0,8 | 1,1 / 0,8 | 0,7 |
+| `member-20000` | `t10` | `conv` | 20,2 / 17,5 | 18,6 / 12,1 | 18,8 |
+| `member-20000` | `t1` | `dv` | 1,5 / 0,9 | 1,5 / 1,4 | 1,1 |
+| `member-20000` | `t1` | `conv` | 10,4 / 14,6 | 12,3 / 11,5 | 20,0 |
+| `member-20000` | `t01` | `dv` | 3,1 / 1,8 | 5,2 / 2,3 | 1,4 |
+| `member-20000` | `t01` | `conv` | 109 / 89,3 | 149 / 69,8 | 89,4 |
+| `member-20000` | `t001` | `dv` | 2,3 / 1,2 | 1,5 / 1,1 | 0,9 |
+| `member-20000` | `t001` | `conv` | 277 / 236 | 499 / 286 | 228 |
+| `member-20000` | `x10` | `dv` | 3,5 / 3,8 | 3,9 / 3,8 | 3,8 |
+| `member-20000` | `x10` | `conv` | 15,7 / 15,8 | 12,4 / 11,9 | 15,3 |
+| `member-20000` | `s1` | `dv` | 1,6 / 1,1 | 1,3 / 1,3 | 0,9 |
+| `member-20000` | `s1` | `conv` | 15,1 / 16,1 | 12,2 / 10,8 | 14,0 |
+| `member-20000` | `a2` | `dv` | 1,3 / 1,2 | 1,0 / 1,2 | 1,1 |
+| `member-20000` | `a2` | `conv` | 16,3 / 16,4 | 12,6 / 11,5 | 15,2 |
+| `member-20000` | `p2` | `dv` | 2,3 / 2,2 | 1,6 / 2,1 | 1,9 |
+| `member-20000` | `p2` | `conv` | 17,9 / 17,3 | 13,8 / 12,8 | 13,6 |
+| `member-20000` | `f1` | `dv` | 2,9 / 22,6 | 3,0 / 19,5 | 1,6 |
+| `member-20000` | `f1` | `conv` | 24,0 / 24,1 | 18,2 / 18,4 | 17,8 |
+| `member-20000` | `g2` | `dv` | 1,0 / 0,8 | 0,8 / 0,8 | 0,9 |
+| `member-20000` | `g2` | `conv` | 14,6 / 13,4 | 13,0 / 10,0 | 16,3 |
+| `thin-20000` | `t10` | `dv` | 0,8 / 0,7 | 0,7 / 0,6 | 0,8 |
+| `thin-20000` | `t10` | `conv` | 12,3 / 13,6 | 9,3 / 8,9 | 13,2 |
+| `thin-20000` | `t1` | `dv` | 1,4 / 1,4 | 1,5 / 1,0 | 0,9 |
+| `thin-20000` | `t1` | `conv` | 182 / 12,4 | 9,1 / 13,0 | 12,6 |
+| `thin-20000` | `t01` | `dv` | 299 / 319 | 275 / 269 | 323 |
+| `thin-20000` | `t01` | `conv` | 264 / 97,6 | 205 / 59,8 | 79,7 |
+| `thin-20000` | `t001` | `dv` | 41,9 / 39,2 | 38,7 / 32,9 | 42,6 |
+| `thin-20000` | `t001` | `conv` | 70,1 / 72,4 | 54,2 / 56,8 | 74,7 |
+| `thin-20000` | `x10` | `dv` | 3,1 / 3,0 | 3,4 / 2,5 | 3,0 |
+| `thin-20000` | `x10` | `conv` | 11,3 / 13,8 | 11,6 / 9,2 | 11,0 |
+| `thin-20000` | `s1` | `dv` | 1,3 / 0,7 | 1,3 / 0,9 | 0,9 |
+| `thin-20000` | `s1` | `conv` | 13,1 / 11,0 | 11,4 / 8,9 | 11,2 |
+| `thin-20000` | `a2` | `dv` | 0,9 / 0,9 | 1,0 / 0,9 | 1,1 |
+| `thin-20000` | `a2` | `conv` | 13,1 / 13,2 | 9,7 / 9,5 | 12,5 |
+| `thin-20000` | `p2` | `dv` | 3,1 / 3,5 | 3,1 / 2,8 | 3,3 |
+| `thin-20000` | `p2` | `conv` | 12,1 / 11,4 | 10,1 / 9,7 | 13,6 |
+| `thin-20000` | `f1` | `dv` | 2,2 / 2,1 | 2,1 / 1,6 | 1,7 |
+| `thin-20000` | `f1` | `conv` | 18,5 / 18,7 | 12,5 / 14,6 | 16,5 |
+| `thin-20000` | `g2` | `dv` | 1,5 / 1,3 | 0,9 / 0,8 | 1,2 |
+| `thin-20000` | `g2` | `conv` | 15,6 / 14,2 | 9,5 / 9,3 | 14,0 |
+
+Okunuşu: soğuk açılıştan sonraki **ilk sorgular** aynı işin 2–600 katı sürüyor: ilk profilin (`member-1000`) `t01`'i 2,0–2,2 sn,
+`t001`'i 6,3–9,6 sn (ısınmış 6,5 ve 9,8 ms). Sorgu başına okunan posting az (20.000), ama her posting üç doc value okur ve bunlar
+diskten rastgele sayfalardır. Bir iki dakika ve birkaç düzine sorgudan sonra doc values'un sık kullanılan kısmı önbellektedir ve
+sonraki profillerin ilk koşusu ısınmışa yakındır. Ürün için anlamı: düğüm açılışta doc values'u (500M'de 11,5 GB) ve terim
+indeksini sıralı okuyarak ısıtmalı ve sorgu almaya ondan sonra başlamalıdır; indeksin bu kısımları belleğe sığmalıdır.
+
+**Besleme altında sorgu** (`live`; 500M; yazar indeksin üstünde açılır, hiç commit etmez, sonunda geri alır: diskteki indeks
+ölçülen indekstir). Sorgular açık döngü, saniyede 20, sabit anlarda; gecikme planlanan andan bitişe (kuyruk dahil). Hücreler 5
+profil (`member-100`, `member-1000`, `heavy-1000`, `quiet-1000`, `member-20000`) × 9 sorgu (`t10`, `t1`, `t01`, `t001`, `s1`, `x10`,
+`a2`, `p2`, `f1`) sırayla; biçimi seçim kuralı seçer. Fazlar: 4 dk sessiz, 5 dk besleme (700 mesaj/sn; gönderilen mesajların %2'si
+daha önceki bir mesajı düzenler: özgün zaman ve `seq` ile yeniden ekleme, eskisi silinir; %0,5'i bir mesajı siler; uzaklık
+log-düzgün), 4 dk yakalama (10.000 mesaj/sn: kesintiden sonra besleme; birleştirmeleri büyütür), 5 dk besleme. NRT yeniden açma
+saniyede bir. Her istek kapsamların o anki son `seq`'ini taşır.
+
+| Faz | Sorgu (A / B) | p50 ms (A / B) | p99 ms (A / B) | En kötü ms (A / B) | > 60 ms (A / B) |
+|---|---|---|---|---|---|
+| İlk 20 sn (açılış, ısınma) | 400 / 400 | 762 / 1.640 | 16.726 / 17.872 | 18.556 / 19.720 | 323 / 347 |
+| Sessiz (besleme yok) | 4.400 / 4.400 | 14,1 / 14,5 | 43,1 / 45,5 | 151 / 166 | 2 / 10 |
+| Besleme 700/sn + %2 düzenleme + %0,5 silme | 6.000 / 6.000 | 16,4 / 17,2 | 61,5 / 68,5 | 91,9 / 109 | 73 / 173 |
+| Yakalama 10.000/sn | 4.800 / 4.800 | 16,6 / 16,9 | 71,4 / 75,1 | 103 / 114 | 186 / 221 |
+| … bunlardan 50 MB+ birleştirme sürerken başlayan | 495 / 516 | 16,8 / 18,0 | 76,6 / 82,5 | 79,7 / 100 | 23 / 30 |
+| Besleme yeniden | 6.000 / 6.000 | 16,5 / 16,2 | 66,7 / 62,5 | 94,3 / 86,2 | 162 / 84 |
+
+Koşular: A 04:23–04:42 UTC, B 04:45–05:04 UTC (`results/load.tsv`: `live-500m-A`, `live-500m-B`). Her koşuda 2,82M mesaj eklendi,
+56.500 düzenleme, 14.000 silme; en büyük birleştirmeler A'da 347 ve 323 MB, B'de 363 ve 322 MB. Yeniden açma p50 115 / 122 ms, en
+çok 1,5 / 1,9 sn.
+
+Okunuşu:
+- Sessiz fazda p50 14 ms, p99 43–45 ms; beslemede p50 değişmiyor (16 ms), p99 60–67 ms; yakalama hızında 71–75 ms. 60 ms'yi aşan
+  sorgular çoğunlukla zaten sınırda olan hücreler: `member-100`/`t001` (terim biçimi bütün 52k postingi okur; sessizde ~40 ms) ve
+  `quiet-1000`'in konuşma biçimli sorguları.
+- **Birleştirmenin etkisi:** yakalama fazında en büyük birleştirmeler 320–350 MB (1,5–1,6M belge, 11–12 sn). 50 MB'tan büyük bir
+  birleştirme sürerken başlayan sorguların p99'u (77 ms) bütün yakalama fazınınkine (71 ms) yakın: birleştirme, aynı anda süren
+  10.000 mesaj/sn'lik eklemeden ayrı bir etki göstermiyor. Varsayılan politikada on ~600 MB'lık segment ~6 GB'lık bir
+  segmentte birleşir ve o bir daha birleşmez; 700 mesaj/sn'lik sürekli beslemede böyle bir birleştirme ~12 saatte bir olur (30,5M
+  belge / 700; hesap). Bu boyda bir birleştirme sırasında sorgu ölçülmedi.
+- **Yeniden açma** (NRT: flush, silmelerin uygulanması, yeni segmentlerin özeti) p50 115 ms, en çok 1,5 sn (A); 500M'de silme ve
+  düzenleme mesaj kimliği terimini 26 segmentin her birinde arar. Görünürlük gecikmesine eklenir; ayrıştırılmadı (`m3-measure`).
+- **İlk canlı koşu geçersiz sayıldı** (`live-f500m-1.tsv`): istek kapsamların son `seq`'ini sorgu başında değil koşu başında
+  taşıyordu; beslemenin eklediği mesajlar görünmez kalınca terim biçimi en yeni segmentlerde görünmez postingleri okudu (besleme
+  sonrası p99 173 ms). Araç düzeltildi, iki koşu (A, B) düzeltilmiş araçla. A'nın ilk ~45 saniyesi bu paketin başka bir adımıyla
+  (500M'nin soğuk kopyası, bir önceki betiğin durdurulamayan kısmı) çakıştı: o sırada kuyruk birikti (ilk 20 sn p50 0,8 sn); tablolarda
+  ilk 20 sn ayrı satırdır ve fazlara katılmadı.
+
+### 2.9 Öneri: `m3-search-index`
+
+1. **Sorgu döngüsü** ilk adımın yürüyüşüdür (§1.9 madde 2), bu adımda çok maddeye genişletilmiş ve 500M'de doğrulanmış haliyle:
+   segmentler en büyük zamanlarına göre yeniden eskiye; segment başına 1.024 belgelik bloklar için "öncekilerin en büyük zamanı"
+   (duruş) ve "sondan en küçük zaman" (imleç); sondan geriye büyüyen pencereler; öncü en seyrek madde, ötekiler en seyrekten
+   başlayarak sıçramalı; öbek konumları yalnız bütün maddeleri tutan adayda; K9 (a) için anahtar (UTC günü — ürün kullanıcının saat
+   dilimini kaydırır —, tam eşleşme, zaman, eşitlik kırıcı) ve duruş "kalanların en büyük olası anahtarı k'ıncıyı geçemiyor"; imleç
+   önceki sayfanın son anahtarıdır (zaman, konuşma, `seq`), istemciden geldiği için ayrıştırması sınırlı (P10). Bunların her biri bu
+   adımda başvuruyla aynı sonucu verdi.
+2. **Süzgeç: iki biçim.** Terimle sürülen (posting başına konuşma ve `seq` denetimi) ve konuşmalarla sürülen (kapsam başına konuşma
+   terimi, görünür belgeler, last − bound + 1 sayısıyla duruş). Süzgeçle sürülen biçim (`TermsFilter`) gerekmez: `Lucene.Net.Queries`
+   üründe gereksizdir. Konuşma biçiminin sayarak durması **istekteki son `seq`'e** dayanır (P18 (f)'nin eklediği alan) ve görünürlüğü
+   bound ≤ `seq` ≤ last diye tanımlar: istekten sonra gelen mesaj o istekte görünmez (sonraki sorguda görünür). Bu, protokolün arama
+   metnine bir cümle olarak girmeli (lider).
+3. **Seçim kuralı** §2.6'daki gibi: iki tahmin, dört sabit, ürünün kendi ölçümüyle yeniden uydurulur (sabitler bu aracın bu makinedeki
+   değerleridir). Kuralın eksik girdisi görünür mesajların zamanıdır; düğüm konuşma başına en yeni indekslenmiş zamanı tutarsa kural
+   `thin-*` türü kullanıcıda yanılmaz (ölçülmedi).
+4. **Konuşma numarası tek doc value olsun.** İki 64 bitlik yarı yerine tek yoğun numara posting başına süreyi yaklaşık yarıya indirdi
+   (§2.5) ve iki 64 bitlik doc value'nun yerini alır (bu adımın şemasında üçü birlikte vardı; boyut kazancı ölçülmedi). Numarayı kim
+   verir (SQL'de konuşmanın bir tamsayı sütunu mu, düğümün kalıcı eşlemesi mi) ürün kararıdır; eşleme sorgu başına kapsam sayısıyla
+   ölçeklenir (100.000 kapsamda 3–15 ms). Karar verilene kadar iki yarı çalışır.
+5. **İndeks ayarları.** Zaman sırasıyla ekleme, `LogByteSizeMergePolicy` (varsayılan: 500M'de 26 segment); norm yok (+2 B/belge,
+   kullanılmaz); `stem` alanı yalnız belge (konumlu kök +22 B/belge ve öbek kökte gerekmez); gövde saklanır (parçacık için; 71
+   B/belge) ve konumlu (öbek için; 23 B/belge). **Mesaj kimliği anahtarı** belge başına 37 bayt ve kurma hızının ~%30'udur (onaltılık
+   32 karakter): 16 baytlık ikili terim ya da (konuşma numarası, `seq`) tek bir sayı olarak daha küçüktür (ölçülmedi).
+6. **Çözümleyici zincirinde maliyeti belirleyen.** Kök bulucu yazarın iş parçacığında çalışırsa kurmayı yavaşlatır: belirteçleri
+   işçilerde üretip yazara kaydedilmiş vermek (bu araçtaki gibi) yazarı tek iş yapar halde tutar. Kök bulma df'i yükseltir (`proje`
+   kökü 27,6M; yüzey biçimi çok daha az): erken duran sorguda zararsız, duramayanda df oranında pahalı. Durak sözcük yok varsayımıyla
+   ölçüldü. ASCII katlama kökten sonra yapıldı; "gorusme" yazanın kökü Türkçe harfli biçimin köküyle her zaman aynı değildir
+   (kalite sorusu, `m3-search-index`'in derlemiyle denetlenir).
+7. **VE sorgusu için iş sınırı.** Ortak eşleşmesi az, her maddesi yaygın sorgu 500M'de 0,15–1 sn'dir ve hiçbir biçim bunu bütçeye
+   getirmez. Seçenekler (ürün kararı, lider/sahip): sorgu başına okunan posting sınırı ve "daha fazlası olabilir" işaretli kısmi sonuç;
+   ya da maddelerin en yaygın olanlarını (df > N/20 gibi) sorgudan düşürmek. Bu kayıt seçmez.
+8. **Açılış ve bellek.** Doc values (500M'de 11,5 GB) ve terim indeksi belleğe sığmalı ve düğüm açılışta ısıtılmalıdır (sıralı
+   okuma); soğuk açılışta ilk sorgular 10–500 kat yavaştır (§2.8). Segment başına zaman özetleri (blok başına en büyük ve en küçük
+   zaman) açılışta zaman doc value'sunun bütün taramasıyla hesaplandı (500M: 21–27 sn); ürün bunları segmentle birlikte yazmalı.
+
+### 2.10 Bilinmeyenler ve ölçüte kalanlar
+
+- **SQL tarafı.** Yeniden kurmanın SQL'i zaman sırasıyla okuma maliyeti (P18 (e) bunu bu adıma vermişti) ölçülmedi: görev bu adıma
+  ürünün indeks biçimini ve eşleşen SQL satırlarını vermedi (`m3-measure`'ındır). Yeniden kurma süresi yalnız indeks tarafıdır.
+- **Ürünün yolu.** Sayılar sorgunun indeks tarafıdır (harita, süzgeç, yürüyüş); yetki okuması, düğümler arası çağrı, HTTP ve parçacık
+  dahil değil (§6'nın p99'u istemci tarafındadır, `m3-measure`).
+- **Sözlük ve dağılım.** Üretecin sözlüğü dardır (§1.4): gerçek sözlükte terim sayısı, hatalı yazım genişlemesi ve orta sıklıktaki
+  terimlerin dağılımı farklıdır. Hatalı yazım genişlemesi burada 1–2 terimdi; 50 terimlik birleşimin maliyeti ölçülmedi.
+- **Kuralın zaman girdisi**, iki biçimli kuralın `thin-*` türü kullanıcıdaki yanılgısını gidermesi beklenir; ölçülmedi.
+- **Paralel yeniden kurma** (zaman dilimlerine bölünmüş yazarlar, `AddIndexes`) ve 16 baytlık anahtar ölçülmedi.
+- **Bellek sınıfı.** Makinede 20–30 GB boş bellekle ölçüldü; ürün düğümünün belleği ve indeksin belleğe sığan payı `m3-measure`'da
+  kaydedilir. p99'un p50'den 5–7 kat sapan hücreleri (`a16s`, çok kapsamlı profiller) 500M'de belleğe sığmamayla uyumlu (100M'de
+  yok); tek başına ayrılmadı.
+- **Tek düğüm, tek indeks.** Birden çok arama düğümü, düğüm öldürme ve silmenin yansıma gecikmesi bu adımda yoktur.
+
+### 2.11 Ek: izlenebilirlik
+
+Bu bölümün her sayısı aşağıdaki dosyalardan ya da onlardan `scripts/analyze.py` ile üretilen tablolardan gelir (hepsi
+`server/tools/Yanki.SearchBench/results/` altında; yollar ve makine adı yok).
+
+| Dosya | Ne | Üreten komut |
+|---|---|---|
+| `build-f500m.json`, `build-f100m.json` | Kurma raporu: süreler, boyut, dosya türüne göre bayt, segment dökümü | `build --layout feed-log --index <kök>/f500m --docs 500000000 --jitter 1000 --ram-mb 512` (100M: `--docs 100000000`) |
+| `size-*.build.json` | Alan seçenekleri, 10M | `build --layout feed-log --index <kök>/s10m-<ad> --docs 10000000 --jitter 1000 --ram-mb 512 [--fields <ad>]` |
+| `q-f500m-a.tsv`, `q-f500m-b.tsv`, `q-f100m-a.tsv`, `q-f100m-b.tsv` | Sorgu geçişleri (başlıkta profiller, kapsam listesi maliyeti, seçilen terimler, hatalı yazım genişlemesi) | `query --index <kök>/f500m --docs 500000000 --profiles <10 profil> --budget-ms 1000 --max 100 --pass a` (b: `--pass b --no-ref true`) |
+| `h-f500m.tsv` | 500M a geçişinin başlığında olmayan yayılım ve kapsam listesi maliyeti | `query ... --queries t0001 --forms dv --pass h` |
+| `q-f500m-cold1.tsv`, `q-f500m-cold2.tsv` | Soğuk geçişler | `robocopy <kök>/f500m <kök>/f500m-cold /E /J`, sonra `query --index <kök>/f500m-cold --mix-index <kök>/f500m --profiles member-1000,quiet-1000,member-20000,thin-20000 --queries t10,t1,t01,t001,s1,x10,a2,p2,f1,g2 --forms dv,conv --pass cold<n>` |
+| `live-f500m-A.tsv`, `live-f500m-B.tsv` | Besleme altında sorgu: sorgu başına kayıt, birleştirme ve yavaş yeniden açma günlüğü | `live --index <kök>/f500m --docs 500000000 --quiet-min 4 --feed-min 5 --burst-min 4` |
+| `live-f500m-1.tsv` | Geçersiz sayılan ilk canlı koşu (§2.8) | aynı, düzeltmeden önceki araçla |
+| `load.tsv` | Koşu başına makine yükü | `scripts/sample-load.ps1`, `scripts/analyze.py load` |
+
+Tablolar: §2.5 `analyze.py growth t10,t1,t01,t001,t0001 dv` (konuşma biçimi için `... conv`); §2.6 `analyze.py matrix f500m`,
+`analyze.py forms f500m <profiller> t10,t01,t001`, kural `analyze.py rule f100m f500m dv 0.025 0.254 0.425 0.206`; §2.7
+`analyze.py forms f500m member-1000,quiet-1000,member-100000,thin-20000 a4,a16w,a16s,p2r,x10,gx2`; §2.8 `analyze.py cold`,
+`analyze.py live <dosya>`; doğruluk `analyze.py check`. Her komut `results/` dizininde koşar. Araç sürümü: bu dalın son commit'i;
+ölçümlerin ikili dosyaları bu dalın ara commit'lerinin kodudur: kurmalar `a7153b8`, 500M a geçişi `572f325`, 100M geçişleri
+`41888cd`, 500M b geçişi, soğuk 1 ve alan seçenekleri `8ececa8`, canlı A/B ve soğuk 2 `09ef92d`. Sorgu döngüsü `572f325`'ten beri
+değişmedi.
+
+**Makinede kalan** (paket çalışma klasöründe, depo dışında): 500M indeks (`f500m`, 100,7 GB, 26 segment; kurması
+3,4 sa sürer) ve kurma raporları, günlükler, ham çıktılar ve son araç ikilisi (birlikte ~30 MB). İndeks bilerek bırakıldı: bir izleme
+ölçümü (ör. kuralın zaman girdisi, 16 baytlık anahtar, VE için iş sınırı) onu yeniden kurmadan kullanabilir; kimse kullanmayacaksa
+silinmelidir (lider kararı). 100M ve 10M indeksleri, soğuk kopyalar ve ara ikililer silindi. Arka planda süreç yok.
