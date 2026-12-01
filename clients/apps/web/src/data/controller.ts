@@ -574,7 +574,15 @@ export class DataLayer {
       timers: this.deps.timers,
     });
     if (names !== undefined) directory.importEntries(parseRecords(names));
-    const open = () => client.store.getState().featureLevel >= FEATURE_LEVEL_M3;
+    // Open at feature level 3 once a connection of this client's lifetime opened: at a level
+    // remembered from an earlier page load (P20 ct) a resolve sent before that fails offline and
+    // would hold the names back for the directory's retry wait after the connection comes up.
+    let connected = false;
+    const open = () => {
+      const state = client.store.getState();
+      if (state.connection === 'open') connected = true;
+      return connected && state.featureLevel >= FEATURE_LEVEL_M3;
+    };
     directory.setEnabled(open());
     let persistTimer: unknown = null;
     const persist = () => {
