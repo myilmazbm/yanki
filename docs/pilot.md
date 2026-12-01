@@ -253,7 +253,8 @@ o gün açık kalan sekmelerin son denetimlerine zaman tanımak için sabah iş 
 Admin paneli: sol şeritte **Yönetim** → **Kayıp denetimi**. "Gün (UTC)" alanında dünü seçin. Ekran şunları gösterir:
 
 - "<gün>: kayıp denetimi yanıtlayan düğümde açık." **"kapalı" yazıyorsa o günün kanıtı yoktur** (§3.4).
-- "Yüklenen N satırın M tanesi tamamlanmamış." Bu sayı **yalnız yüklenmiş satırları** sayar: "Listenin sonu" yazana kadar
+- "Yüklenen N satırın M tanesi günü başarısız yapıyor." M, Sonucu "Tamamlanmadı", "Uyuşmazlık" ya da "Kalıcı hatalı işlem"
+  olan satırların toplamıdır (§6.2). Bu sayı **yalnız yüklenmiş satırları** sayar: "Listenin sonu" yazana kadar
   "Sonraki sayfa"ya basın (20 kişide genellikle tek sayfadır; sayfa 200 satırdır).
 - Satır başına (oturum başına bir satır; aynı kişinin iki tarayıcısı ya da iki girişi iki satırdır): **Sonuç**, kullanıcı,
   oturum, platform, sürüm, ilk görülme, son denetim, denetimler / özet istekleri, denetlenen konuşma, **uyuşmazlık**, **kalıcı
