@@ -9,7 +9,8 @@
 //
 // Inputs, read locally; the script makes no network request:
 //   server/src/Yanki.Server/obj/project.assets.json    the restore output of yanki.exe (`dotnet restore server/Yanki.slnx`)
-//   clients/pnpm-lock.yaml                             the npm lock file; the closure of @yanki/web's dependencies
+//   clients/pnpm-lock.yaml                             the npm lock file; the closure of @yanki/web's dependencies and
+//                                                      the build tools that write code into the bundle (BUILD_INJECTED)
 //   the platform manifests of the shared frameworks    <dotnet root>/packs/<framework>.Ref/<version>/data
 //   (generation only) the NuGet package folder         licence metadata (.nuspec) and licence and notice files
 //   (generation only) clients/node_modules             licence field and licence and notice files (`pnpm install`)
@@ -54,6 +55,17 @@ const PERMISSIVE = new Set([
   'Unicode-3.0',
   'Zlib',
 ]);
+
+// Development tools of @yanki/web whose own code `vite build` writes into the published files. A parent names the
+// package whose lock entry resolves the version; without one it is a devDependency of @yanki/web.
+const BUILD_INJECTED = [
+  // The generated stylesheet: preflight and the utility classes.
+  { name: 'tailwindcss' },
+  // The module preload helper and polyfill.
+  { name: 'vite' },
+  // Vite's bundler: the runtime helpers for CommonJS interop (React is CommonJS).
+  { name: 'rolldown', parent: 'vite' },
+];
 
 // NuGet packages whose nuspec names a licence file instead of an SPDX expression: read and classified by hand. A
 // package with a licence file that is not listed here is reported, never guessed.
@@ -241,15 +253,16 @@ function parseLock(text) {
     const unquote = (value) => value.replace(/^'(.*)'$/, '$1');
     if (section === 'importers') {
       if (indent === 2) {
-        current = { dependencies: new Map() };
+        current = { dependencies: new Map(), devDependencies: new Map() };
         importers.set(unquote(content.replace(/:$/, '')), current);
       } else if (indent === 4) {
         field = content.replace(/:$/, '');
         depName = undefined;
       } else if (indent === 6) {
-        depName = current && (field === 'dependencies' || field === 'optionalDependencies') ? unquote(content.replace(/:$/, '')) : undefined;
+        depName = current && (field === 'dependencies' || field === 'optionalDependencies' || field === 'devDependencies') ? unquote(content.replace(/:$/, '')) : undefined;
       } else if (indent === 8 && current && depName && content.startsWith('version:')) {
-        current.dependencies.set(depName, content.slice('version:'.length).trim());
+        const target = field === 'devDependencies' ? current.devDependencies : current.dependencies;
+        target.set(depName, content.slice('version:'.length).trim());
       }
     } else if (section === 'snapshots') {
       if (indent === 2) {
@@ -352,6 +365,23 @@ function readWebPackages(withFolders) {
   };
 
   visitImporter(webImporter);
+
+  // Build tools whose own code the build writes into the bundle: the package itself is listed, not its dependencies
+  // (they run at build time only).
+  const injected = new Map();
+  for (const { name, parent } of BUILD_INJECTED) {
+    const from = parent ? injected.get(parent) : undefined;
+    const version = parent
+      ? snapshots.get(from.key)?.dependencies.get(name)
+      : importers.get(webImporter).devDependencies.get(name);
+    if (!version) fail(`${name} not found in ${relative(repoRoot, lockPath)} (${parent ? `a dependency of ${parent}` : `a devDependency of ${webImporter}`}).`);
+    const key = `${name}@${version}`;
+    const dir = !withFolders ? undefined : parent ? from.dir && resolveFrom(from.dir, name) : resolveFrom(join(clientsRoot, webImporter), name);
+    injected.set(name, { key, dir });
+    const id = `${name}@${splitKey(key).version}`;
+    if (!found.has(id)) found.set(id, { ecosystem: 'npm', name, version: splitKey(key).version, dir, keys: new Set([key]) });
+  }
+
   if (missing.length > 0) fail(`not in ${relative(repoRoot, lockPath)}: ${missing.join(', ')}`);
   const packages = [...found.values()].map(({ keys, ...pkg }) => pkg);
   packages.sort((a, b) => compareOrdinal(`${a.name}@${a.version}`, `${b.name}@${b.version}`));
@@ -474,7 +504,8 @@ function render(server, web, runtime) {
   lines.push(WEB_HEADING, '');
   lines.push(
     'The published web application (`clients/apps/web`, served by yanki.exe from the folder `web`) bundles the production',
-    'dependencies of `@yanki/web` and of the workspace packages it uses, as `clients/pnpm-lock.yaml` resolves them. Type',
+    'dependencies of `@yanki/web` and of the workspace packages it uses, as `clients/pnpm-lock.yaml` resolves them, and the',
+    `build tools whose own code the build writes into it (${BUILD_INJECTED.map(({ name }) => `\`${name}\``).join(', ')}). Type`,
     'declarations (`@types/*`) are compile-time only and not listed. The packages:',
     '',
     table(web),
