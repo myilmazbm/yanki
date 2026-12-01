@@ -211,6 +211,8 @@ const OWNER_KEY = 'yanki.sync.owner';
 const PRUNE_PAGE = 1_000;
 /** Replies read to decide whether the user has a reply in a thread (an Activity item). */
 const OWN_REPLY_SCAN = 500;
+/** Roots remembered per conversation for the Activity rule's "my thread" (P19 h). */
+const MY_THREADS_PER_CONVERSATION = 5_000;
 
 function maxBig(a: bigint, b: bigint): bigint {
   return a > b ? a : b;
@@ -404,6 +406,19 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   /** Committed operations by `opId`. */
   private readonly operationMirror = new Map<string, StoredOperation>();
   private readonly unreadIndex = new Map<string, UnreadIndex>();
+  /**
+   * The Activity rule's "my thread" (P19 h), per conversation: `rootId → true` when the root is
+   * the user's or a reply of the user's to it is held; `false` when a scan found none. Every
+   * message this engine stores passes {@link commit}, which records the user's own ones, so a
+   * `false` stays true until then.
+   */
+  private readonly myThreads = new Map<string, Map<string, boolean>>();
+  /**
+   * `lastSeq` of each conversation when the store was opened (or when its held messages were
+   * evicted): a root above it can have no reply held from before, so without a recorded own
+   * reply it is not "my thread" and needs no scan. Absent: every held message passed commit.
+   */
+  private readonly heldBefore = new Map<string, bigint>();
   private activityOrder = 1;
   private userId: string | null = null;
   private opened = false;
@@ -505,6 +520,9 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     for (const operation of operations) this.operationMirror.set(operation.opId, operation);
     this.activityOrder = (newest[0]?.order ?? 0) + 1;
     this.unreadIndex.clear();
+    this.myThreads.clear();
+    this.heldBefore.clear();
+    for (const c of conversations) this.heldBefore.set(c.id, c.lastSeq);
     this.opened = true;
     this.emitSafe('changed', { conversations: [...this.mirror.keys()], messages: [], removed: [] });
     void this.buildUnreadIndex(conversations);
@@ -677,6 +695,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         this.outboxIndex.clear();
         this.operationMirror.clear();
         this.unreadIndex.clear();
+        this.myThreads.clear();
+        this.heldBefore.clear();
         this.emitSafe('reset');
       }
       this.userId = userId;
@@ -1376,16 +1396,28 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       if (!tx.drafts.has(id)) removed.push(id);
       this.mirror.delete(id);
       this.unreadIndex.delete(id);
+      this.myThreads.delete(id);
+      // Removed or reset with its messages: whatever it holds from now on passes commit.
+      this.heldBefore.delete(id);
       this.clearFill(id);
     }
     for (const [id, draft] of tx.drafts) this.mirror.set(id, draft);
     for (const span of tx.spanDelete) {
+      // Evicted messages may include an own reply: what is "my thread" is scanned again.
+      this.myThreads.delete(span.conversationId);
+      const evicted = this.mirror.get(span.conversationId);
+      if (evicted !== undefined) this.heldBefore.set(span.conversationId, evicted.lastSeq);
       const index = this.unreadIndex.get(span.conversationId);
       for (const set of index === undefined ? [] : [index.replies, index.own]) {
         for (const seq of [...set]) if (seq >= span.from && seq <= span.to) set.delete(seq);
       }
     }
-    for (const message of tx.dirtyMessages.values()) this.indexUnread(message);
+    for (const message of tx.dirtyMessages.values()) {
+      this.indexUnread(message);
+      if (message.senderId === this.userId) {
+        this.noteMyThread(message.conversationId, message.parentId ?? message.id, true);
+      }
+    }
     // Only entries this write removed: the own event and the Ack of one send both delete it,
     // and the second must not report it resolved again.
     const resolved = [...tx.outboxDelete].filter((id) => this.outboxIndex.has(id));
@@ -1739,22 +1771,53 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     }
   }
 
-  /** The root held here is the user's, or a reply of the user's to it is held here. */
+  /**
+   * The root held here is the user's, or a reply of the user's to it is held here. Known roots
+   * are answered from {@link myThreads}; a root above {@link heldBefore} without a recorded own
+   * reply is not; only the rest is scanned, once per root.
+   */
   private async inMyThread(
     tx: Transaction,
     conversationId: string,
     rootId: string,
     self: string,
   ): Promise<boolean> {
+    const known = this.myThreads.get(conversationId)?.get(rootId);
+    if (known === true) return true;
     await tx.load([rootId]);
-    if (tx.message(rootId)?.senderId === self) return true;
+    const root = tx.message(rootId);
+    if (root?.senderId === self) return true;
     for (const m of tx.dirtyMessages.values()) {
       if (m.parentId === rootId && m.senderId === self) return true;
     }
+    if (known === false) return false;
+    const before = this.heldBefore.get(conversationId);
+    if (before === undefined || (root !== undefined && root.seq >= before)) return false;
     const replies = await this.storage.listThread(conversationId, rootId, {
       limit: OWN_REPLY_SCAN,
     });
-    return replies.some((m) => m.senderId === self);
+    const mine = replies.some((m) => m.senderId === self);
+    // The scan read the committed store: valid until a later commit records an own reply.
+    this.noteMyThread(conversationId, rootId, mine);
+    return mine;
+  }
+
+  private noteMyThread(conversationId: string, rootId: string, mine: boolean): void {
+    let roots = this.myThreads.get(conversationId);
+    if (roots === undefined) {
+      roots = new Map();
+      this.myThreads.set(conversationId, roots);
+    }
+    if (roots.size >= MY_THREADS_PER_CONVERSATION && !roots.has(rootId)) {
+      // Bounded: the oldest entry goes (a Map keeps insertion order). Its root may hold an own
+      // reply that is no longer recorded, so every root held now is scanned again when asked.
+      const oldest = roots.keys().next();
+      if (oldest.done !== true) roots.delete(oldest.value);
+      const lastSeq = this.mirror.get(conversationId)?.lastSeq ?? 0n;
+      const before = this.heldBefore.get(conversationId) ?? 0n;
+      this.heldBefore.set(conversationId, maxBig(before, lastSeq));
+    }
+    if (mine || roots.get(rootId) !== true) roots.set(rootId, mine);
   }
 
   /** A page's `myReactions` envelope: exact sets at each message's rev ("Benim tepkim" 3). */

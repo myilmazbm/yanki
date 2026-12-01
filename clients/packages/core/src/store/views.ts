@@ -122,14 +122,40 @@ export async function derivedThread(
   root: StoredMessage,
   base: ThreadSummary | undefined,
 ): Promise<{ thread?: ThreadSummary; stale?: boolean }> {
-  if (base === undefined || root.parentId !== undefined) return {};
-  if (c === undefined) return { thread: base };
-  const b = base.lastReplySeq > root.seq ? base.lastReplySeq : root.seq;
-  if (b < c.historyFrontier) return { thread: base, stale: true };
-  if (c.seqWatermark <= b) return { thread: base };
+  const plan = threadPlan(c, root, base);
+  if (plan.kind === 'done') return plan.result;
+  if (c === undefined) return { thread: plan.base };
   const replies = (
-    await engine.listThread(c.id, root.id, { afterSeq: b, limit: 1_000_000 })
+    await engine.listThread(c.id, root.id, { afterSeq: plan.after, limit: 1_000_000 })
   ).filter((m) => m.seq <= c.seqWatermark);
+  return withReplies(plan.base, replies);
+}
+
+/**
+ * What rule 3 needs for one root: a result without reading (`done`), or the held replies above
+ * `after` up to `W` (`read`).
+ */
+type ThreadPlan =
+  | { kind: 'done'; result: { thread?: ThreadSummary; stale?: boolean } }
+  | { kind: 'read'; base: ThreadSummary; after: bigint };
+
+function threadPlan(
+  c: StoredConversation | undefined,
+  root: StoredMessage,
+  base: ThreadSummary | undefined,
+): ThreadPlan {
+  if (base === undefined || root.parentId !== undefined) return { kind: 'done', result: {} };
+  if (c === undefined) return { kind: 'done', result: { thread: base } };
+  const b = base.lastReplySeq > root.seq ? base.lastReplySeq : root.seq;
+  if (b < c.historyFrontier) return { kind: 'done', result: { thread: base, stale: true } };
+  if (c.seqWatermark <= b) return { kind: 'done', result: { thread: base } };
+  return { kind: 'read', base, after: b };
+}
+
+function withReplies(
+  base: ThreadSummary,
+  replies: readonly StoredMessage[],
+): { thread?: ThreadSummary; stale?: boolean } {
   const last = replies.at(-1);
   if (last === undefined) return { thread: base };
   return {
@@ -139,6 +165,53 @@ export async function derivedThread(
       lastReplyAt: last.createdAt,
     },
   };
+}
+
+/** A view rebuild reads the replies of all its roots in one range read up to this many seqs. */
+const SHARED_REPLY_RANGE = 5_000n;
+
+/**
+ * {@link derivedThread} for several roots of one conversation, keyed by root id. The replies all
+ * of them need are read in ONE range read of `(min after, W]` when that range is at most
+ * {@link SHARED_REPLY_RANGE} seqs (a view near the live end); otherwise one read per root.
+ */
+export async function derivedThreads(
+  engine: SyncEngine,
+  c: StoredConversation | undefined,
+  roots: readonly { root: StoredMessage; base: ThreadSummary | undefined }[],
+): Promise<Map<string, { thread?: ThreadSummary; stale?: boolean }>> {
+  const out = new Map<string, { thread?: ThreadSummary; stale?: boolean }>();
+  const reads = new Map<string, Extract<ThreadPlan, { kind: 'read' }>>();
+  let low: bigint | undefined;
+  for (const { root, base } of roots) {
+    const plan = threadPlan(c, root, base);
+    if (plan.kind === 'done') {
+      out.set(root.id, plan.result);
+    } else {
+      reads.set(root.id, plan);
+      if (low === undefined || plan.after < low) low = plan.after;
+    }
+  }
+  if (reads.size === 0 || c === undefined || low === undefined) return out;
+  const W = c.seqWatermark;
+  if (W - low > SHARED_REPLY_RANGE || reads.size === 1) {
+    for (const { root, base } of roots) {
+      if (reads.has(root.id)) out.set(root.id, await derivedThread(engine, c, root, base));
+    }
+    return out;
+  }
+  const byRoot = new Map<string, StoredMessage[]>();
+  const held = await engine.listMessages(c.id, { afterSeq: low, limit: Number(W - low) });
+  for (const m of held) {
+    if (m.seq > W || m.parentId === undefined) continue;
+    const plan = reads.get(m.parentId);
+    if (plan === undefined || m.seq <= plan.after) continue;
+    const list = byRoot.get(m.parentId);
+    if (list === undefined) byRoot.set(m.parentId, [m]);
+    else list.push(m);
+  }
+  for (const [id, plan] of reads) out.set(id, withReplies(plan.base, byRoot.get(id) ?? []));
+  return out;
 }
 
 /**
@@ -156,10 +229,15 @@ export async function viewsOf(
   const locals = await engine.getMessageLocals(messages.map((m) => m.id));
   const c = engine.conversation(conversationId);
   const operations = engine.operations().filter((op) => op.conversationId === conversationId);
+  const threads = await derivedThreads(
+    engine,
+    c,
+    messages.map((root, index) => ({ root, base: locals[index]?.threadBase })),
+  );
   const views: MessageView[] = [];
   for (const [index, stored] of messages.entries()) {
     const local = locals[index];
-    const { thread, stale } = await derivedThread(engine, c, stored, local?.threadBase);
+    const { thread, stale } = threads.get(stored.id) ?? {};
     const source: ViewSource = {
       conversationId,
       stored,

@@ -4,7 +4,7 @@ import type { FakeChatActor, FakeMessageJson, FakeTruth } from '@yanki/test-util
 import { allowedMyReaction } from '@yanki/test-utils';
 import type { StoredMessage } from '../src/index.js';
 import { myReaction } from '../src/sync/rules.js';
-import { derivedThread } from '../src/store/views.js';
+import { derivedThread, derivedThreads } from '../src/store/views.js';
 import type { ChatHarness, ChatHarnessOptions, ClientView } from './chat-harness.js';
 import { clientView, createChatHarness, divergence, watermarkViolations } from './chat-harness.js';
 
@@ -173,6 +173,11 @@ export function replayParameters(): { seed?: number; path?: string } {
   };
 }
 
+/** JSON with bigints as decimal strings, for comparing derived values. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
+}
+
 /** Fails with every problem listed (an empty list passes). */
 function none(problems: readonly string[]): void {
   if (problems.length > 0) throw new Error(problems.join('\n'));
@@ -200,6 +205,12 @@ async function m3Divergence(
     const server = new Map((truth.messages.get(id) ?? []).map((m) => [m.id, m] as const));
     const held = view.messages.get(id) ?? [];
     const locals = await h.storage.getMessageLocals(held.map((m) => m.id));
+    // The views derive every summary of a rebuild from one read; it must agree with rule 3 per root.
+    const threads = await derivedThreads(
+      h.client.engine,
+      c,
+      held.map((root, index) => ({ root, base: locals[index]?.threadBase })),
+    );
     for (const [index, m] of held.entries()) {
       const s = server.get(m.id);
       if (s === undefined) continue;
@@ -239,6 +250,9 @@ async function m3Divergence(
       const rolledBack = old !== undefined && BigInt(s.seq) <= old.seq;
       if (s.parentId === undefined && s.thread !== undefined && !rolledBack) {
         const { thread, stale } = await derivedThread(h.client.engine, c, m, local?.threadBase);
+        const shared = threads.get(m.id) ?? {};
+        if (canonical(shared) !== canonical({ thread, stale }))
+          problems.push(`${where} the shared read derives another summary`);
         const replyCount = s.thread.replyCount ?? 0;
         const lastReplySeq = BigInt(s.thread.lastReplySeq ?? '0');
         if (thread === undefined) {

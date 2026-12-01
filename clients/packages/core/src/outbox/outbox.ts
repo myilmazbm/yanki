@@ -245,7 +245,8 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
       try {
         await this.options.engine.writeOutbox({ put: [next] });
       } catch (error) {
-        if (this.entries.get(entry.clientMsgId) === next) this.entries.set(entry.clientMsgId, entry);
+        if (this.entries.get(entry.clientMsgId) === next)
+          this.entries.set(entry.clientMsgId, entry);
         throw error;
       }
       this.emitChanged();
