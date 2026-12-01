@@ -1,4 +1,5 @@
-import type { TimelineEntry } from '../../data/index.ts';
+import { latestFailure } from '../../data/index.ts';
+import type { FailureNote, TimelineEntry } from '../../data/index.ts';
 
 /** Consecutive messages of one sender within this time share a header (Spike C's rule). */
 export const GROUP_WINDOW_MS = 5 * 60 * 1000;
@@ -71,4 +72,16 @@ export function groupingOf(
 /** Something of this row waits for the connection: a send, or a change of the message. */
 export function queued(entry: TimelineEntry): boolean {
   return entry.kind === 'pending' || entry.view.pending.length > 0;
+}
+
+/**
+ * The refused edit, delete or reaction of a stored entry, from its conversation's notes (read
+ * once by the list, `useOperationFailures`); a send's failure is the pending row's own.
+ */
+export function failureOf(
+  notes: readonly FailureNote[],
+  entry: TimelineEntry,
+): FailureNote | undefined {
+  if (notes.length === 0 || entry.kind !== 'message') return undefined;
+  return latestFailure(notes, entry.view.id, entry.view.clientMsgId);
 }

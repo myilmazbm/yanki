@@ -47,8 +47,10 @@ export type { Activity, ActivitySnapshot } from './activity.js';
 export {
   failureLogOf,
   FailureLog,
+  latestFailure,
   useFailureLog,
   useOperationFailure,
   useOperationFailureListener,
+  useOperationFailures,
 } from './failures.js';
 export type { FailureNote } from './failures.js';

@@ -1,9 +1,15 @@
+import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useConnectionState, useSelfId } from '../../data/index.ts';
+import {
+  useConnectionState,
+  useFeatureLevel,
+  useOperationFailures,
+  useSelfId,
+} from '../../data/index.ts';
 import type { TimelineEntry } from '../../data/index.ts';
 import { useListNavigation } from '../../ui/index.ts';
 import { MessageRow, RowNavigation } from './MessageRow.tsx';
-import { groupingOf, queued } from './rows.ts';
+import { failureOf, groupingOf, queued } from './rows.ts';
 
 /**
  * A short list of messages drawn with the timeline's rows, without a virtual list: the thread
@@ -20,6 +26,16 @@ export function MessageList({
 }) {
   const self = useSelfId();
   const offline = useConnectionState() !== 'online';
+  // Read once here and handed to the rows: a row holds no subscription of its own.
+  const m3 = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const first = entries.at(0);
+  const failures = useOperationFailures(
+    first === undefined
+      ? ''
+      : first.kind === 'message'
+        ? first.message.conversationId
+        : first.entry.conversationId,
+  );
   const [activeKey, setActiveKey] = useState<string>();
   const activeIndex =
     activeKey === undefined ? -1 : entries.findIndex((entry) => entry.key === activeKey);
@@ -73,6 +89,8 @@ export function MessageList({
               firstUnread={false}
               highlighted={false}
               offline={offline && queued(entry)}
+              m3={m3}
+              failure={failureOf(failures, entry)}
             />
           );
         })}

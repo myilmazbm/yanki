@@ -1,12 +1,11 @@
-import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { MessageView, StoredMessage } from '@yanki/core';
 import { AlertCircle, Check, Clock } from 'lucide-react';
 import { createContext, lazy, memo, Suspense, use, useId, useState } from 'react';
 import type { FocusEvent } from 'react';
 import type { ListItemProps } from '../../ui/index.ts';
 import { Avatar, Button, cx, useFormatters, useT } from '../../ui/index.ts';
-import { useChatClient, useFeatureLevel, useUserName } from '../../data/index.ts';
-import type { TimelineEntry } from '../../data/index.ts';
+import { useChatClient, useUserName } from '../../data/index.ts';
+import type { FailureNote as FailureNoteData, TimelineEntry } from '../../data/index.ts';
 import { Body } from './Body.tsx';
 import { FailureNote } from './FailureNote.tsx';
 import type { RowActionHandlers } from './MessageActions.tsx';
@@ -49,6 +48,13 @@ export interface MessageRowProps {
   readonly highlighted: boolean;
   /** The connection is down (passed only to rows with something queued: a send or a change). */
   readonly offline: boolean;
+  /**
+   * The effective feature level is at least 3 (read once by the list: a row holds no
+   * subscription of its own).
+   */
+  readonly m3: boolean;
+  /** This message's refused edit, delete or reaction (the list reads the conversation's notes). */
+  readonly failure: FailureNoteData | undefined;
 }
 
 type RowDialog =
@@ -70,6 +76,8 @@ export const MessageRow = memo(function MessageRow({
   firstUnread,
   highlighted,
   offline,
+  m3,
+  failure,
 }: MessageRowProps) {
   const t = useT(timelineMessages);
   const format = useFormatters();
@@ -184,6 +192,8 @@ export const MessageRow = memo(function MessageRow({
               message={stored.message}
               own={stored.own}
               offline={offline}
+              m3={m3}
+              failure={failure}
               tabIndex={tabIndex}
               editing={editing}
               onEditDone={() => {
@@ -234,6 +244,8 @@ function StoredContent({
   message,
   own,
   offline,
+  m3,
+  failure,
   tabIndex,
   editing,
   onEditDone,
@@ -243,13 +255,14 @@ function StoredContent({
   message: StoredMessage;
   own: boolean;
   offline: boolean;
+  m3: boolean;
+  failure: FailureNoteData | undefined;
   tabIndex: number;
   editing: boolean;
   onEditDone: () => void;
 }) {
   const t = useT(timelineMessages);
   const slots = use(MessageSlotsContext);
-  const m3 = useFeatureLevel() >= FEATURE_LEVEL_M3;
   const conversationId = message.conversationId;
   // The view: an own edit or delete still in the queue shows at once (the pending layer).
   const deleted = message.deletedAt !== undefined || view.pending.includes('delete');
@@ -293,7 +306,7 @@ function StoredContent({
           }}
         />
       ) : null}
-      <FailureNote conversationId={conversationId} view={view} tabIndex={tabIndex} />
+      {failure === undefined ? null : <FailureNote note={failure} tabIndex={tabIndex} />}
     </>
   );
 }

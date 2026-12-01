@@ -24,7 +24,8 @@
  * - actions: `useChatClient()` (send, retry, discard, delete, create a DM or a group, …).
  * - M3 (m3-web-features): a thread for the thread panel, `useThread(conversationId, rootId)` (it
  *   never marks anything read); the Activity view, `useActivity()`; the failed edits, deletes and
- *   reactions, `useOperationFailure(conversationId, messageId, clientMsgId)` near a message and
+ *   reactions, `useOperationFailure(conversationId, messageId, clientMsgId)` near a message (or,
+ *   in a list, `useOperationFailures(conversationId)` once and `latestFailure` per row) and
  *   `useOperationFailureListener` to announce them (`useFailureLog()` to dismiss or forget one);
  *   a message's link, `formatMessageLink` / `parseMessageLink` (the admin panel takes it).
  */
@@ -50,9 +51,11 @@ export {
   useUnreadConversationCount,
   TIMELINE_BASE_INDEX,
   useActivity,
+  latestFailure,
   useFailureLog,
   useOperationFailure,
   useOperationFailureListener,
+  useOperationFailures,
   useThread,
 } from '@yanki/hooks';
 export type {

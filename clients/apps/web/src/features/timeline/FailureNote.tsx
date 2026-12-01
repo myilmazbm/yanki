@@ -1,12 +1,7 @@
-import type { MessageView } from '@yanki/core';
 import type { Translate } from '@yanki/i18n';
 import { AlertCircle, X } from 'lucide-react';
 import { useCallback } from 'react';
-import {
-  useFailureLog,
-  useOperationFailure,
-  useOperationFailureListener,
-} from '../../data/index.ts';
+import { useFailureLog, useOperationFailureListener } from '../../data/index.ts';
 import type { FailureNote as Note } from '../../data/index.ts';
 import { announce, IconButton, useT } from '../../ui/index.ts';
 import type tr from './i18n.tr.ts';
@@ -49,21 +44,18 @@ function reasonOf(note: Note): Reason {
 /**
  * A refused edit, delete or reaction, told near its message (T14 rule 5): the operation has left
  * the queue and the row is back at its server state; the note stays until dismissed or until a
- * new change of that message is queued.
+ * new change of that message is queued. The list reads the conversation's notes once and hands
+ * each row its own (`useOperationFailures`, `latestFailure`): no subscription per row.
  */
 export function FailureNote({
-  conversationId,
-  view,
+  note,
   tabIndex,
 }: {
-  readonly conversationId: string;
-  readonly view: MessageView;
+  readonly note: Note;
   readonly tabIndex: number;
 }) {
   const t = useT(timelineMessages);
   const log = useFailureLog();
-  const note = useOperationFailure(conversationId, view.id, view.clientMsgId);
-  if (note === undefined) return null;
   return (
     <div className="mt-1 flex items-center gap-2 text-xs text-danger-fg">
       <AlertCircle aria-hidden className="size-(--yk-size-icon-sm) shrink-0" />

@@ -22,6 +22,10 @@ const MAX_NOTES = 50;
  */
 export class FailureLog {
   private notes: readonly FailureNote[] = [];
+  private readonly byConversation = new Map<
+    string,
+    { readonly from: readonly FailureNote[]; readonly notes: readonly FailureNote[] }
+  >();
   private serial = 0;
   private readonly listeners = new Set<() => void>();
   private readonly failureListeners = new Set<(note: FailureNote) => void>();
@@ -49,16 +53,21 @@ export class FailureLog {
 
   /** The latest note of a message, by its id or the `clientMsgId` of its send. */
   find(conversationId: string, messageId?: string, clientMsgId?: string): FailureNote | undefined {
+    return latestFailure(this.notesOf(conversationId), messageId, clientMsgId);
+  }
+
+  /**
+   * The notes of one conversation, oldest first: the same array while they are unchanged, so a
+   * list reads them once and hands each row its note ({@link latestFailure}).
+   */
+  notesOf(conversationId: string): readonly FailureNote[] {
     const cid = normalizeId(conversationId);
-    const mid = messageId === undefined ? undefined : normalizeId(messageId);
-    for (let index = this.notes.length - 1; index >= 0; index -= 1) {
-      const note = this.notes[index];
-      if (note === undefined || normalizeId(note.conversationId) !== cid) continue;
-      if (mid !== undefined && note.messageId !== undefined && normalizeId(note.messageId) === mid)
-        return note;
-      if (clientMsgId !== undefined && note.clientMsgId === clientMsgId) return note;
-    }
-    return undefined;
+    const cached = this.byConversation.get(cid);
+    if (cached?.from === this.notes) return cached.notes;
+    const notes = this.notes.filter((note) => normalizeId(note.conversationId) === cid);
+    const kept = cached !== undefined && sameNotes(cached.notes, notes) ? cached.notes : notes;
+    this.byConversation.set(cid, { from: this.notes, notes: kept });
+    return kept;
   }
 
   dismiss(note: FailureNote): void {
@@ -88,6 +97,31 @@ export class FailureLog {
     this.notes = notes;
     for (const listener of [...this.listeners]) listener();
   }
+}
+
+function sameNotes(a: readonly FailureNote[], b: readonly FailureNote[]): boolean {
+  return a.length === b.length && a.every((note, index) => note === b[index]);
+}
+
+/**
+ * The latest of `notes` (one conversation's, {@link FailureLog.notesOf}) for a message, by its id
+ * or the `clientMsgId` of its send; `undefined` without one.
+ */
+export function latestFailure(
+  notes: readonly FailureNote[],
+  messageId: string | undefined,
+  clientMsgId: string | undefined,
+): FailureNote | undefined {
+  if (notes.length === 0) return undefined;
+  const mid = messageId === undefined ? undefined : normalizeId(messageId);
+  for (let index = notes.length - 1; index >= 0; index -= 1) {
+    const note = notes[index];
+    if (note === undefined) continue;
+    if (mid !== undefined && note.messageId !== undefined && normalizeId(note.messageId) === mid)
+      return note;
+    if (clientMsgId !== undefined && note.clientMsgId === clientMsgId) return note;
+  }
+  return undefined;
 }
 
 const logs = new WeakMap<ChatClient, FailureLog>();
@@ -121,6 +155,17 @@ export function useOperationFailure(
     () => log.find(conversationId, messageId, clientMsgId),
     [log, conversationId, messageId, clientMsgId],
   );
+  return useSyncExternalStore(log.subscribe, getSnapshot);
+}
+
+/**
+ * The failed edits, deletes and reactions of one conversation ({@link FailureLog.notesOf}), for a
+ * list that hands each row its note ({@link latestFailure}) instead of a subscription per row.
+ * Re-renders only when that conversation's notes change.
+ */
+export function useOperationFailures(conversationId: string): readonly FailureNote[] {
+  const log = useFailureLog();
+  const getSnapshot = useCallback(() => log.notesOf(conversationId), [log, conversationId]);
   return useSyncExternalStore(log.subscribe, getSnapshot);
 }
 

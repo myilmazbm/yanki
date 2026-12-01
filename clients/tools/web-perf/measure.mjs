@@ -49,6 +49,10 @@ const { values: args } = parseArgs({
     // Sample the main thread while scrolling up (an unminified build, so names are readable).
     profile: { type: 'boolean', default: false },
     port: { type: 'string', default: '5199' },
+    // The effective feature level the app runs at: 0 (no node, as before) or 3, where an in-page
+    // stand-in for the WebSocket answers Hello with a Welcome of that level, then ReplayComplete,
+    // and stays silent (the M3 rows: pressable reactions, thread summaries, the M3 actions).
+    'feature-level': { type: 'string', default: '0' },
   },
 });
 const RUNS = Number(args.runs);
@@ -177,6 +181,49 @@ function serve() {
 // ---- Browser ----------------------------------------------------------------------------------
 
 const probe = readFileSync(join(here, 'probe.js'), 'utf8');
+const FEATURE_LEVEL = Number(args['feature-level']);
+
+/**
+ * The WebSocket stand-in for `--feature-level`: the frames are the protocol's proto3 JSON. The
+ * Welcome's heartbeat interval is an hour, so the client never finds the link dead while measuring.
+ */
+function welcomeScript(level) {
+  const welcome = JSON.stringify({
+    welcome: {
+      sessionId: SESSION.sessionId,
+      userId: USER_ID,
+      nodeId: 'perf',
+      heartbeatIntervalMs: 3_600_000,
+      featureLevel: level,
+    },
+  });
+  const replayComplete = JSON.stringify({ replayComplete: {} });
+  return `(() => {
+  class StandInSocket {
+    constructor(url) {
+      this.url = url; this.readyState = 0; this.protocol = ''; this.extensions = '';
+      this.binaryType = 'blob'; this.bufferedAmount = 0;
+      this.onopen = null; this.onmessage = null; this.onclose = null; this.onerror = null;
+      setTimeout(() => { this.readyState = 1; this.onopen?.({ type: 'open' }); }, 0);
+    }
+    send(text) {
+      if (this.welcomed || !String(text).includes('"hello"')) return;
+      this.welcomed = true;
+      setTimeout(() => {
+        this.onmessage?.({ data: ${JSON.stringify(welcome)} });
+        this.onmessage?.({ data: ${JSON.stringify(replayComplete)} });
+      }, 0);
+    }
+    close(code = 1000, reason = '') {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      setTimeout(() => { this.onclose?.({ code, reason, wasClean: true }); }, 0);
+    }
+  }
+  Object.assign(StandInSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
+  window.WebSocket = StandInSocket;
+})();`;
+}
 
 async function launch(profile) {
   const context = await chromium.launchPersistentContext(profile, {
@@ -189,6 +236,7 @@ async function launch(profile) {
     args: ['--disable-gpu-vsync', '--disable-frame-rate-limit'],
   });
   await context.addInitScript({ content: probe });
+  if (FEATURE_LEVEL > 0) await context.addInitScript({ content: welcomeScript(FEATURE_LEVEL) });
   const page = context.pages()[0] ?? (await context.newPage());
   page.on('pageerror', (error) => console.error(`  page error: ${error.message}`));
   return { context, page };
@@ -264,6 +312,10 @@ async function runOnce(profile, seed, variant, throttle, run) {
     };
     // A build without the timeline on the conversation's route (before m3-web-stitch): the list only.
     if (cold.firstRow === null) return listOnly;
+    // What the rows were drawn at: pressable reaction chips exist only at feature level 3.
+    listOnly.pressableChips = await page.evaluate(
+      () => document.querySelectorAll('[data-row] button[aria-pressed]').length,
+    );
     // Conversation switch: the route changes, until the newest row of the other one is painted.
     const switches = [];
     for (let index = 0; index < 5; index += 1) {
@@ -486,7 +538,7 @@ try {
         console.log(
           result.coldFirstRowMs === undefined
             ? `list ${String(Math.round(result.coldListMs))} ms (no timeline on the route)`
-            : `list ${String(Math.round(result.coldListMs))} ms, first row ${result.coldFirstRowMs.toFixed(0)} ms (app ${result.coldAppFirstRowMs.toFixed(0)}), jump ${result.scroll.maxJumpPx.toFixed(0)} px`,
+            : `list ${String(Math.round(result.coldListMs))} ms, first row ${result.coldFirstRowMs.toFixed(0)} ms (app ${result.coldAppFirstRowMs.toFixed(0)}), jump ${result.scroll.maxJumpPx.toFixed(0)} px, pressable chips ${String(result.pressableChips)}`,
         );
         results.push(result);
       }
