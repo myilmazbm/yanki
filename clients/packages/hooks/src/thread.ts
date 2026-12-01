@@ -1,4 +1,4 @@
-import { isYankiApiError } from '@yanki/core';
+import { FEATURE_LEVEL_M3, isYankiApiError, isYankiFeatureLevelError } from '@yanki/core';
 import type { ChatClient, MessageView, OutboxEntry } from '@yanki/core';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { useChatClient } from './context.js';
@@ -81,6 +81,8 @@ export class ThreadWindow {
   private generation = 0;
   private chain: Promise<void> = Promise.resolve();
   private readQueued = false;
+  /** The effective feature level was at least 3 at the last store change. */
+  private level = false;
   private unsubscribe: (() => void) | null = null;
   private readonly listeners = new Set<() => void>();
   private readonly entryCache = new Map<string, TimelineEntry>();
@@ -122,7 +124,17 @@ export class ThreadWindow {
     const view = this.client.store.conversation(this.conversationId);
     this.outbox = this.repliesOf(view?.outbox);
     this.version = view?.messagesVersion ?? -1;
+    this.level = this.m3();
     this.queueRead();
+  }
+
+  /**
+   * The thread page is an M3 route: below the effective level 3 (before the first `Welcome` of a
+   * page load, or an M2 node) it is not read and nothing is shown as failed; the read waits for
+   * the level to rise.
+   */
+  private m3(): boolean {
+    return this.client.store.getState().featureLevel >= FEATURE_LEVEL_M3;
   }
 
   stop(): void {
@@ -158,12 +170,25 @@ export class ThreadWindow {
   }
 
   private onStore(): void {
+    const level = this.m3();
+    if (level !== this.level) {
+      this.level = level;
+      // The level reached 3 (the first Welcome after a reload): the read that waited is made now.
+      if (level) this.queueRead();
+    }
     const view = this.client.store.conversation(this.conversationId);
     if (view === undefined) return;
     const outbox = this.repliesOf(view.outbox);
     if (outbox !== this.outbox) {
       const next = new Set(outbox.map((entry) => entry.clientMsgId));
-      this.kept = [...this.kept, ...this.outbox.filter((entry) => !next.has(entry.clientMsgId))];
+      // Only a send still on its way can be stored next; a failed one that left was discarded by
+      // the user and is never stored, so it is dropped at once.
+      this.kept = [
+        ...this.kept,
+        ...this.outbox.filter(
+          (entry) => entry.state === 'pending' && !next.has(entry.clientMsgId),
+        ),
+      ];
       this.outbox = outbox;
       this.rebuild();
       this.queueRead();
@@ -208,7 +233,7 @@ export class ThreadWindow {
 
   /** The newest page, when the device cannot show the thread as its summary says. */
   private async maybeReadNewest(generation: number): Promise<void> {
-    if (generation !== this.generation || this.loading) return;
+    if (generation !== this.generation || this.loading || !this.m3()) return;
     const root = this.root;
     const summary = root?.thread;
     const counted = summary?.replyCount ?? 0;
@@ -250,9 +275,13 @@ export class ThreadWindow {
       if (generation !== this.generation) return;
       if (isYankiApiError(error) && error.status === 404) {
         this.missing = true;
+      } else if (isYankiFeatureLevelError(error)) {
+        // The level fell below 3 while the read was queued: not a failure. The newest page is
+        // read again when the level rises (the summary's state is forgotten).
+        this.readFor = null;
       } else {
-        // Offline, a busy server, or the connection's feature level below 3: shown, retried by
-        // the user (or by the next change of the summary).
+        // Offline or a busy server: shown, retried by the user (or by the next change of the
+        // summary).
         this.failed = true;
         this.failedRead = () => {
           this.enqueue(() => this.readPage(this.generation, query));

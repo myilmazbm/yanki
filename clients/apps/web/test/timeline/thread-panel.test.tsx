@@ -7,7 +7,7 @@ import type { TimelineEntry } from '../../src/data/index.ts';
 import { Composer } from '../../src/features/composer/index.ts';
 import ThreadPanel from '../../src/features/threads/ThreadPanel.tsx';
 import { MessageList } from '../../src/features/timeline/MessageList.tsx';
-import { CONVERSATION, FakeChat, message, providers } from './chat.tsx';
+import { CONVERSATION, FakeChat, message, pendingSend, providers } from './chat.tsx';
 
 beforeEach(() => {
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
@@ -75,6 +75,42 @@ test('fewer replies held than counted: the newest page once; nothing is marked r
   expect(chat.threadReads).toHaveLength(2);
   // The panel never moves the read cursor.
   expect(chat.reads).toEqual([]);
+});
+
+test('a reload before the first Welcome: no read and no failure below level 3, one read at 3', async () => {
+  const chat = new FakeChat();
+  chat.publish({ featureLevel: 0 });
+  chat.viewPatches.set(ROOT.id, { thread: { replyCount: 1, lastReplySeq: 6n } });
+  chat.threadPage = {
+    hasMore: false,
+    rootVisible: true,
+    replies: [ROOT, message(6, { parentId: ROOT.id })],
+  };
+  panel(chat);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(chat.threadReads).toEqual([]);
+  expect(screen.queryByText(/could not|okunamadı/i)).toBeNull();
+
+  act(() => {
+    chat.publish({ featureLevel: 3 });
+  });
+  await screen.findByText('message 6');
+  expect(chat.threadReads).toEqual([[ROOT.id, undefined]]);
+});
+
+test('a failed reply the user discards leaves the panel at once', async () => {
+  const chat = new FakeChat();
+  chat.add(ROOT);
+  chat.patch({ outbox: [pendingSend('failed-reply', { parentId: ROOT.id, state: 'failed' })] });
+  panel(chat);
+  await screen.findByText('on its way');
+
+  act(() => {
+    chat.patch({ outbox: [] });
+  });
+  await waitFor(() => {
+    expect(screen.queryByText('on its way')).toBeNull();
+  });
 });
 
 test('a root below the user visibility: a placeholder above the replies it can see', async () => {
