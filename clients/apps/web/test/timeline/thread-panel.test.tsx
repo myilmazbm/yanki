@@ -77,9 +77,9 @@ test('fewer replies held than counted: the newest page once; nothing is marked r
   expect(chat.reads).toEqual([]);
 });
 
-test('a reload before the first Welcome: no read and no failure below level 3, one read at 3', async () => {
+test('no level known yet (a first load): no read and no failure, one read at 3', async () => {
   const chat = new FakeChat();
-  chat.publish({ featureLevel: 0 });
+  chat.publish({ featureLevel: 0, featureLevelKnown: false });
   chat.viewPatches.set(ROOT.id, { thread: { replyCount: 1, lastReplySeq: 6n } });
   chat.threadPage = {
     hasMore: false,
@@ -92,10 +92,73 @@ test('a reload before the first Welcome: no read and no failure below level 3, o
   expect(screen.queryByText(/could not|okunamadı/i)).toBeNull();
 
   act(() => {
-    chat.publish({ featureLevel: 3 });
+    chat.publish({ featureLevel: 3, featureLevelKnown: true });
   });
   await screen.findByText('message 6');
   expect(chat.threadReads).toEqual([[ROOT.id, undefined]]);
+});
+
+test('a held root without a summary: the page once, even when it leaves the summary stale', async () => {
+  const chat = new FakeChat();
+  chat.add(ROOT);
+  chat.threadPage = {
+    hasMore: false,
+    rootVisible: true,
+    replies: [message(6, { parentId: ROOT.id }), message(7, { parentId: ROOT.id })],
+  };
+  // The root sits below the history frontier (a jump): the summary the page leaves is the base
+  // alone, marked stale. The page just read is that state; it is not read a second time.
+  const read = chat.client.loadThread.bind(chat.client);
+  Object.assign(chat.client, {
+    loadThread: (...args: Parameters<typeof read>) => {
+      chat.viewPatches.set(ROOT.id, {
+        thread: { replyCount: 2, lastReplySeq: 7n },
+        threadStale: true,
+      });
+      return read(...args);
+    },
+  });
+  panel(chat);
+  await screen.findByText('message 7');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(chat.threadReads).toEqual([[ROOT.id, undefined]]);
+  // A later change of the summary still reads again.
+  chat.viewPatches.set(ROOT.id, { thread: { replyCount: 3, lastReplySeq: 9n }, threadStale: true });
+  act(() => {
+    chat.patch({ messagesVersion: 60 });
+  });
+  await waitFor(() => {
+    expect(chat.threadReads).toHaveLength(2);
+  });
+});
+
+test('a read that failed while offline is made again when the connection opens', async () => {
+  const chat = new FakeChat();
+  chat.publish({ connection: 'reconnecting' });
+  chat.viewPatches.set(ROOT.id, { thread: { replyCount: 1, lastReplySeq: 6n } });
+  chat.add(ROOT);
+  chat.threadPage = {
+    hasMore: false,
+    rootVisible: true,
+    replies: [message(6, { parentId: ROOT.id })],
+  };
+  const read = chat.client.loadThread.bind(chat.client);
+  let offline = true;
+  Object.assign(chat.client, {
+    loadThread: (...args: Parameters<typeof read>) => {
+      if (!offline) return read(...args);
+      chat.threadReads.push([ROOT.id, undefined]);
+      return Promise.reject(new TypeError('Failed to fetch'));
+    },
+  });
+  panel(chat);
+  await screen.findByText(/could not be read|okunamadı/i);
+  offline = false;
+  act(() => {
+    chat.publish({ connection: 'open' });
+  });
+  await screen.findByText('message 6');
+  expect(chat.threadReads).toHaveLength(2);
 });
 
 test('a failed reply the user discards leaves the panel at once', async () => {
