@@ -1458,7 +1458,16 @@ da değişirse eksik olan aynı koşulda yeniden alınır.
 
 Sahip bu ajanı 2026-12-01 yaklaşık 20:50 UTC'de kapattı. Kapandığı sırada süren koşular tutulur ve kapanış anıyla listelenir; ajan
 geri gelirse onun için de katı kural geçer. Bu kurallardan biriyle atılan bir koşunun sayıları, mutlak bir sınırın tuttuğuna kanıt
-olarak yazılabilir ("bozulma altında tuttu"); karşılaştırmada ve kaçırılan bir sınırı açıklamakta hiç kullanılmaz.
+olarak yazılabilir ("bozulma altında tuttu"); karşılaştırmada ve kaçırılan bir sınırı açıklamakta hiç kullanılmaz. Çekirdeğin
+`System` sürecinin örnekleri (ölçülen süreçlerin kendi G/Ç'si, örneğin belleğe sığmayan bir indeksin okunması) listelenir ve bir
+koşuyu hiç atmaz (lider, 2026-12-01); `vmmem` kendi kuralında kalır. Bir satır yalnız üç geçerli koşuyla "tuttu" olur; geçerli,
+ürün kaynaklı bir kalışla ve geçerli ya da atılmış öteki her deneme aynı biçimde kaldığında "tutmadı" olur; atılmış koşular tek
+başına iki yönde de karar vermez (lider, 2026-12-02).
+
+**Sahibin sanal makinelerinin ritmi** (2026-12-01 akşamı, arama koşularında görülen): `vmmem` yaklaşık 20 dakikada bir, bir dakika
+kadar 1–1,7 mantıksal işlemci kullanır (23:09:31–23:10:11 ve 23:30:53–23:31:53 UTC; öncesinde 22:00:06–22:00:36'da 2,0–2,5).
+10 dakikalık bir ölçüm penceresi bu yüzden nadiren temiz çıkar. Bu makinede bir satırı yeniden alan, pencereyi bir patlamanın hemen
+ardından başlatmalı ya da sanal makinelerin sahibinden o süre için kapatılmasını istemelidir.
 
 ### 4.3 Geçerlilik ve atılanlar
 
@@ -1804,8 +1813,8 @@ Geçiş başına 1.326 istek; terim biçimine zorlanınca 154'ü, konuşma biçi
 - **Konuşma tahminini f katıyla ölçekleyince** (terim aynı) doğru pay ve kayıp p99: f = 0,5 → %93,8 / 19,7 ms; 1 → %97,1 /
   11,5 ms; 2 → %97,9 / 4,6 ms; 4 → %97,0 / 9,1 ms; 9 → %97,0 / 9,9 ms. En büyük kayıp 1 ve 2'de 48 ms, 4 ve 9'da 19 ms.
 - **Öneri:** eski sabitler 500M'de yeterlidir. Konuşma sabitlerini (`SeekMicros`, `VisibleMicros`) iki katına çıkarmak kayıp
-  p99'unu 11,5 ms'den 4,6 ms'ye indirir; bu küçük bir kazançtır, karar liderindir. Kayıtlı koşular (7.6) ürünün eski sabitleriyle
-  koştu.
+  p99'unu 11,5 ms'den 4,6 ms'ye indirir; bu küçük bir kazançtır. **Karar (lider):** mevcut sabitler kalır; iki konuşma sabitinin iki katı
+  aday olarak kaydedilir, uygulanmaz. Kayıtlı koşular ürünün mevcut sabitleriyle koştu.
 
 ### 7.5 Gecikme, düzenleme ve silme, yeniden kurma, düğüm öldürme (SQL'in tuttuğu boyutta: bölüm 3'ün 50M'lik veritabanı)
 
@@ -1826,3 +1835,39 @@ söylenir.
   beklemeleri (küçük ölçekte öldürmede ve 7–8 sn'de, süreç ~15 sn'de canlılar listesinden çıkana kadar) ürünün davranışıdır (liderin
   izleme listesinde), satırın başarısızlığı değildir: ilk 20 sn'nin bu yavaş isteklerinin sayısı ve süreleri kaydedilir.
 - P20 (bo): silinen metin temizliğinin maliyeti; P20 (bq): başlangıç maliyeti ısınma dahil (500M'de).
+
+### 7.6 Kayıtlı koşular: 500M'de arama, madde 3'ün yükü yanında (2026-12-01, 22:38–23:51 UTC)
+
+Düzen 7.3'teki gibi: tek arama süreci (mesh açık, 16-31), api düğümü 16-31, SQL 8-15 (iş nesnesi), üreteçler 0-7; arama
+istemcisi yükün kararlı durumunun 2. dakikasında başlar (ısınma 1 dk, kararlı 10 dk, saniyede 20 sorgu, sonda açık). Seçim kuralı
+ürünün mevcut sabitleriyle. `RefreshIntervalMs` varsayılan (500).
+
+| Koşu | Geçerlilik | p50 | p90 | **p99** | En çok | 503 | Ağır kullanıcılar p99 | Üst onda bir p99 |
+|---|---|---|---|---|---|---|---|---|
+| s3-1 | geçerli (`vmmem` 1,45 ve 1,19 tek örnek; `System` 1,04 ve 1,10, listelenir) | 62 | 158 | **369** | 1.591 | 95 | 124 | 462 |
+| s3-2 | atıldı (`vmmem` 1,02–1,70, 23:09:31–23:10:11, dokuz ardışık örnek) | 62 | 158 | 383 | 2.002 | 93 | 123 | 490 |
+| s3-3 | atıldı (`vmmem` 1,03–1,25, 23:30:53–23:31:53, 13 ardışık örnek) | 61 | 164 | 399 | 2.033 | 94 | 119 | 506 |
+
+Süreler ms, uçtan uca. Her koşuda 13.335 kararlı istek. 503'ler api düğümünün 2 sn'lik sorgu süresinin dolmasıdır (ağır
+kullanıcıların payı 86–87); 20.000'den çok üyelikli kullanıcının 22 isteğinin hepsi 422. s3-1'de sorgu başına p99: tek terim ve
+sayfalar (`t10`…`t0001`, `s1`, `g`/`p` sayfaları, `f1`, `f10`) 112–175; `a2` 326; `a4` 448; `a16` 1.248 (21 × 503); `t10from`
+480 (74 × 503); `t1in` 43. "Üst onda bir": üyelik sayısına göre en üst onda birlik dilimdeki olağan kullanıcılar.
+
+**Karar: madde 4'ün arama satırı tutmadı (p99 < 100 ms), ürün kaynaklı.** Karar geçerli koşu s3-1'e dayanır (p99 369 ms, 95 zaman
+aşımı). s3-2 ve s3-3 `vmmem` kuralıyla atıldı ve gözlem olarak yazıldı (383 ve 399 ms): geçerli koşuyla aynı biçimde kalırlar;
+bir dakikalık 1–2 işlemcilik yabancı yük 3,7 katlık bir kalışı açıklayamaz (4.2'nin kuralı). Başka kayıtlı arama koşusu alınmadı
+(lider). Nedenler 7.7'nin tanılarında ayrılır.
+
+**Görünürlük (sonda, aynı koşular):** p99 ms, (yeni / düzenleme-eski / düzenleme-yeni / silme): s3-1 715 / 643 / 643 / 685;
+s3-2 715 / 640 / 639 / 652; s3-3 664 / 654 / 654 / 657. Koşu başına 259–261 örnek, hiçbiri 30 sn'de zaman aşımına uğramadı, en çok
+1.268 ms. Sınır (≤ 2 sn) hepsinde rahatça tutar. Geçerli koşu yalnız s3-1'dir; s3-2 ve s3-3 bozulma altında tuttu (4.2: atılmış
+koşu bir mutlak sınırın tuttuğuna kanıt olabilir). 4.2'ye göre "tuttu" için üç geçerli koşu gerekir: satır s3-1 ve bozulma altındaki
+iki koşuyla tutar görünür, karar liderindir.
+
+**Yanındaki madde 3 yükü** her üç koşuda kaldı: fan-out ack p99 47,2 / 49,3 / 48,7 ms, sohbet 40,5 / 42,0 / 42,1 ms (sınır 30);
+fan-out canlı teslim 47,7 / 49,8 / 49,3 ms (sınır 150, tuttu). Aynı yük arama sorgusu olmadan 500M'lik kümede ölçülmedi; bölüm 5'in
+50M'lik kümesinde (arama süreçleri yalnız besleme uygularken) sınırın çok altındaydı. Bekleme türleri 7.7'deki yüklü tanıda.
+
+**Başlangıç maliyeti (P20 (bq), 500M, 55 kesim, NVMe):** ilk açılıştan hazıra 45 sn (ısınma 42 sn: belge değerleri ve terim
+sözlükleri 38,0 sn, zaman özetleri 4,1 sn); sonraki açılışlar 35–37 sn; üç yüklü koşudan sonraki açılış 77 sn (dosya önbelleği yerinden edilmişken). `WarmUpLimitSeconds`'a
+ulaşılmadı (olay 3622 yok). Arama sürecinin çalışma kümesi ısınmadan sonra ~17,5 GB; indeks 104,0 GB; makinenin belleği 127 GB.
