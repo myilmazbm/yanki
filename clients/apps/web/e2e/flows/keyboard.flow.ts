@@ -22,17 +22,21 @@ async function moveFocusTo(
   throw new Error(`focus did not reach the target with ${String(most)} presses of ${key}`);
 }
 
-test('keyboard only: the skip link, the list, writing and sending', async ({ pair }) => {
+test('keyboard only: the skip link, the list, writing and sending', async ({ pair, person }) => {
   const [ada, can] = await pair(PEOPLE.keyboard);
+  const dora = await person(PEOPLE.keyboardSecond);
   const t = textsOf(ada);
 
-  // Can writes first (with the mouse).
+  // Two conversations for Ada (written with the mouse): Dora's first, then Can's, which is on top.
+  const list = ada.page.getByRole('list', { name: t.sidebar('listLabel') });
+  await startDirectChat(dora.page, t, ada.displayName);
+  await send(dora.page, t, 'ikinci satırdan merhaba');
+  await expect(list.getByRole('link', { name: dora.displayName })).toBeVisible();
   await startDirectChat(can.page, t, ada.displayName);
   await send(can.page, t, 'klavyeyle yanıtlar mısın?');
 
   // Ada, keyboard only from here on.
   const { page } = ada;
-  const list = page.getByRole('list', { name: t.sidebar('listLabel') });
   await expect(list.getByRole('link', { name: can.displayName })).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: t.shell('skipToContent') })).toBeFocused();
@@ -40,6 +44,14 @@ test('keyboard only: the skip link, the list, writing and sending', async ({ pai
   // The list: its row takes the focus, the arrow keys move, Enter opens.
   await moveFocusTo(page, list);
   await page.keyboard.press('End');
+  await page.keyboard.press('Home');
+  await expect(list.getByRole('link', { name: can.displayName })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(list.getByRole('link', { name: dora.displayName })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(messageRows(page, t, 'ikinci satırdan merhaba')).toBeVisible();
+
+  await moveFocusTo(page, list, 'Shift+Tab');
   await page.keyboard.press('Home');
   await expect(list.getByRole('link', { name: can.displayName })).toBeFocused();
   await page.keyboard.press('Enter');
@@ -50,6 +62,7 @@ test('keyboard only: the skip link, the list, writing and sending', async ({ pai
   await page.keyboard.press('Enter');
   await expect(messageRows(page, t, 'Evet, yalnız klavyeyle.')).toContainText(t.timeline('sent'));
   await expect(messageRows(can.page, t, 'Evet, yalnız klavyeyle.')).toHaveCount(1);
+  await expect(messageRows(dora.page, t, 'Evet, yalnız klavyeyle.')).toHaveCount(0);
 });
 
 test('keyboard only: "go to a chat" (Ctrl+K), type, Enter', async ({ pair }) => {

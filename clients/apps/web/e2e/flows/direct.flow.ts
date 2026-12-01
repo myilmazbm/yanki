@@ -13,6 +13,16 @@ import {
   timeline,
 } from './chat.ts';
 import { PEOPLE } from './people.ts';
+import type { Texts } from './text.ts';
+
+/** Any "<n> unread message(s)" text of the list, whatever the number. */
+function unreadText(t: Texts): RegExp {
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const forms = [1, 2].map((count) =>
+    escape(t.sidebar('unread', { count })).replace(String(count), '\\d+'),
+  );
+  return new RegExp(forms.join('|'));
+}
 
 test('direct conversation: start, write both ways, format drawn safely', async ({ pair }) => {
   const [ada, can] = await pair(PEOPLE.dm);
@@ -44,9 +54,19 @@ test('direct conversation: start, write both ways, format drawn safely', async (
   const reply = 'Evet, 10:00 uygun.';
   await send(can.page, t, reply);
   await expect(messageRows(ada.page, t, reply)).toHaveCount(1);
+  // Read: the row carries no unread count at all, and the server's read cursor is at the end.
   await expect(
     chatList(can.page, t).getByRole('link', { name: ada.displayName }),
-  ).not.toContainText(t.sidebar('unread', { count: 1 }));
+  ).not.toContainText(unreadText(t));
+  await expect
+    .poll(async () => {
+      const sync = await can.api.get<{
+        conversations: { id: string; lastSeq: string; lastReadSeq: string }[];
+      }>('/api/v1/sync');
+      const state = sync.conversations.find((entry) => entry.id === conversationId);
+      return state === undefined ? null : state.lastReadSeq === state.lastSeq;
+    })
+    .toBe(true);
 
   // The server holds the three messages once each, in order.
   const history = await serverHistory(ada.api, conversationId);

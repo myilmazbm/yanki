@@ -52,8 +52,26 @@ export function updateState(runDir: string, patch: Partial<RunState>): RunState 
   const next = { ...readState(runDir), ...patch } as RunState;
   const temporary = join(runDir, `${STATE}.tmp`);
   writeFileSync(temporary, JSON.stringify(next, null, 2));
-  renameSync(temporary, join(runDir, STATE));
+  replaceFile(temporary, join(runDir, STATE));
   return next;
+}
+
+/**
+ * Renames `from` over `to`. Windows refuses (EPERM, EBUSY, EACCES) while another process (the
+ * watchdog, a virus scanner) has `to` open for a moment; tried again for up to 2 s.
+ */
+function replaceFile(from: string, to: string): void {
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 40 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw error;
+      Atomics.wait(pause, 0, 0, 50);
+    }
+  }
 }
 
 /** A new run folder with its state file, owned by this process. */

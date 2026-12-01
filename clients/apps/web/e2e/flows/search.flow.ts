@@ -2,7 +2,7 @@
 // opens the conversation at the message (`?seq=`); someone outside the conversation finds nothing.
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
-import { messageRows, send, serverHistory, startDirectChat, textsOf } from './chat.ts';
+import { messageRows, send, serverHistory, startDirectChat, textsOf, timeline } from './chat.ts';
 import { PEOPLE_B } from './people.ts';
 import type { Texts } from './text.ts';
 
@@ -48,6 +48,13 @@ test('search: found without Turkish letters, opens at the message, closed to out
   await expect(ada.page).toHaveURL(new RegExp(`/chat/${conversationId}`));
   expect(decodeURIComponent(new URL(ada.page.url()).search)).toContain(`seq="${target.seq}"`);
   await expect(messageRows(ada.page, t, 'Yarınki görüşme notları hazır.')).toBeVisible();
+  // The jumped-to message is marked, and only it: the row carries the selection colour (the mark
+  // has no other form on the row). The "showing the message" notice ends at once here: the whole
+  // short conversation is in view, so the jump has reached the newest message (by design).
+  await expect(messageRows(ada.page, t, 'Yarınki görüşme notları hazır.')).toHaveClass(
+    /\bbg-selected\b/,
+  );
+  await expect(timeline(ada.page, t).locator('article.bg-selected')).toHaveCount(1);
 
   // Dan is in no conversation with it: nothing, although the index has it.
   await search(dan.page, t, 'gorusme');
