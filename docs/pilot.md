@@ -17,7 +17,7 @@ Kılavuz ürünü bugünkü hâliyle anlatır. Aşağıdakiler ürünün eksikle
 
 | # | Açık | Sonucu | Ne zamana kadar |
 |---|---|---|---|
-| A1 | **Web istemcisi kayıp denetimini hiç başlatmıyor.** İstemci çekirdeğinde denetim vardır (`ChatClient.runLossAudit`), ama web uygulaması onu çağırmaz. | Kayıp denetimi raporundaki her satır **"Tamamlanmadı"** görünür; çıkış kriterinin kanıtı üretilemez. | Düzeltilmeden pilot başlatılmaz (kurulum ve deneme yapılabilir). |
+| A1 | Kapandı: web uygulaması kayıp denetimini kendisi başlatır (ne zaman: §6.1). | — | — |
 | A2 | Çalışan bir düğümü bilerek düşürmenin yolu yok. | Hata bayrağı kuruludur ve denetlenir, ama "4 koduyla biten düğüm yeniden başlatılır" bir servis kurulumunda henüz görülmedi (§3.6). | Pilotu durdurmaz; ilk gerçek arızada §6.4'teki kayıtlardan görülür. |
 | A3 | Üç bağımlılığın lisansı karar bekliyor (`THIRD-PARTY-NOTICES.md`, "Not plainly permissive"). | Bir sürüm etiketi ve dışarıya MSI dağıtımı yapılmaz. | Pilot kurumun içinde, depodan derlenen yayınla kurulabilir; dağıtım kararı sahibindir. |
 | A4 | `yanki config validate` M3 seçeneklerini (kayıp denetimi dahil) yazdırmaz; geçersiz bir `true`/`false` değerinde yığın izi basar. | Kayıp denetiminin açık olduğu düğüm logundan ve admin panelinden görülür (§3.4). | Pilotu durdurmaz. |
@@ -255,12 +255,21 @@ Admin paneli: sol şeritte **Yönetim** → **Kayıp denetimi**. "Gün (UTC)" al
 - "<gün>: kayıp denetimi yanıtlayan düğümde açık." **"kapalı" yazıyorsa o günün kanıtı yoktur** (§3.4).
 - "Yüklenen N satırın M tanesi tamamlanmamış." Bu sayı **yalnız yüklenmiş satırları** sayar: "Listenin sonu" yazana kadar
   "Sonraki sayfa"ya basın (20 kişide genellikle tek sayfadır; sayfa 200 satırdır).
-- Satır başına (oturum başına bir satır; aynı kişinin iki tarayıcısı ya da iki girişi iki satırdır): **Sonuç** ("Tamam" ya da
-  "Tamamlanmadı"), kullanıcı, oturum, platform, sürüm, ilk görülme, son görülme (en az), son denetim, denetimler / özet
-  istekleri, denetlenen konuşma, **uyuşmazlık**, **kalıcı hatalı işlem**.
+- Satır başına (oturum başına bir satır; aynı kişinin iki tarayıcısı ya da iki girişi iki satırdır): **Sonuç**, kullanıcı,
+  oturum, platform, sürüm, ilk görülme, son denetim, denetimler / özet istekleri, denetlenen konuşma, **uyuşmazlık**, **kalıcı
+  hatalı işlem**. Sonuç "Tamam" ise satır temizdir; öteki üç değer ("Tamamlanmadı", "Uyuşmazlık", "Kalıcı hatalı işlem")
+  günü başarısız yapar (§6.2). Saatler tarayıcının saat dilimindedir (ekranın üstünde yazar); gün UTC günüdür.
 
 Satırı o oturumun o günkü ilk başarılı eşitlemesi (ya da ilk denetimi) doğurur. O gün hiç bağlanmayan kişinin satırı yoktur;
 bu bir eksik değildir.
+
+Web uygulaması denetimi kendisi başlatır; kullanıcı bir şey yapmaz. Oturum sunucunun sohbet listesini aldıktan 5–15 sn sonra
+(açılış ekranını geciktirmez), oturum başına UTC gününde bir kez: aynı gün yeniden yüklenen sayfa ya da ikinci sekme yeniden
+denetlemez. Açık kalan sekme ertesi UTC gününün ilk saatinde (00:05–01:05 UTC, Türkiye saatiyle 03:05–04:05) yeniden denetler;
+bilgisayar uyuyorsa uyandığında. Bağlantı yokken beklemez, bağlantı dönünce denetler; bildirimi sunucuya ulaşmayan denetim
+1, 2, 4 … 30 dakikalık aralarla yeniden denenir. UTC gece yarısından hemen önce açılan oturum denetimi gece yarısından önce
+bitirmeye çalışır. Denetim yalnız son denetimden beri değişen konuşmalara özet ister (elli konuşmalı biri için sıradan bir
+günde birkaç on istek, sunucunun kişi başına günlük 2.000 bütçesinin çok altında).
 
 ### 6.2 Başarısız gün (§1.3 madde 8)
 
@@ -268,18 +277,18 @@ Bir gün şu durumların **herhangi birinde** başarısızdır:
 
 1. Ekran o gün için "kapalı" diyor.
 2. Bir satırın Sonucu **"Tamamlanmadı"**: o oturum o gün hiç denetim bitirmedi ya da bitirdiğini bildiremedi. Birkaç saniye
-   yaşamış bir oturum da sayılır: çıkış kriteri ancak eksiksiz kapsamayla kapanır. Açık A1 düzeltilene kadar her satır
-   böyledir. **Böyle bir satırda ilk görülme ile son görülme her zaman aynıdır** (son görülme, ilk görülmeyle son
-   tamamlanma bildiriminin geç olanıdır ve tamamlanma yoktur): bu iki zaman oturumun ne kadar yaşadığını söylemez. Bütün gün
-   açık kalmış bir sekme de, birkaç saniyelik bir sekme de böyle görünür; satırı "kısa ömürlü" diye geçmeyin, araştırın.
+   yaşamış bir oturum da sayılır (açılıştan sonraki 5–15 sn dolmadan kapanan sekme denetlemez): çıkış kriteri ancak eksiksiz
+   kapsamayla kapanır. Böyle bir satırda "Son denetim" boştur; "İlk görülme" oturumun o günkü ilk eşitlemesidir ve oturumun ne
+   kadar yaşadığını söylemez. Bütün gün açık kalmış ama bağlantısı hiç dönmemiş bir sekme de, birkaç saniyelik bir sekme de
+   böyle görünür; satırı "kısa ömürlü" diye geçmeyin, araştırın.
    Ürün bir oturumun o günkü etkinliğini başka bir yerde göstermez (düğüm logu oturum başına satır yazmaz). Bakılacaklar:
    **Yönetim → Oturumlar**'da kullanıcıyı arayın (oturum hâlâ etkinse "Açılış" zamanı ve tarayıcısı görünür), aynı oturumun
    İstemci hataları ekranındaki raporları ve kullanıcının kendisi (o gün sekme açık mıydı, ne kadar).
-3. Bir satırda **Uyuşmazlık > 0**: istemcinin elindeki mesajlar sunucudakilerle tutmadı. Bu, kayıp şüphesidir; o gün
+3. Sonuç **"Uyuşmazlık"** (Uyuşmazlık sütunu > 0): istemcinin elindeki mesajlar sunucudakilerle tutmadı. Bu, kayıp şüphesidir; o gün
    §6.4'teki her şeyi toplayın.
-4. Bir satırda **Kalıcı hatalı işlem > 0**: istemcinin son denetiminde, gönderilemeyip kalıcı hataya düşmüş ve kullanıcının
-   henüz çözmediği (yeniden denemediği ya da silmediği) gönderimler vardı. **"Sonuç" sütunu bunu hesaba katmaz**
-   ("Tamam" yazsa bile bu sütuna bakın).
+4. Sonuç **"Kalıcı hatalı işlem"** (o sütun > 0): istemcinin son denetiminde, gönderilemeyip kalıcı hataya düşmüş ve
+   kullanıcının henüz çözmediği (yeniden denemediği ya da silmediği) gönderimler vardı. (Sunucunun kendi "tamam" bayrağı bunu
+   saymaz; ekranın Sonuç sütunu sayar.)
 
 Ayrıca kaydedin (günü kendiliğinden başarısız yapmaz, sahibe sorulur): İstemci hataları ekranında `operation_failed`
 türündeki raporlar. Kalıcı hataya düşen bir düzenleme, silme ya da tepki kuyruktan çıkar ve mesaj sunucudaki hâline döner;

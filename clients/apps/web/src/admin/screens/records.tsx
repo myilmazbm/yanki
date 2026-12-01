@@ -157,9 +157,26 @@ function utcToday(): string {
 }
 
 /**
+ * A row's verdict against exit criterion 8 (docs/m3-plan.md §1.3 line 8): the server's `complete`
+ * (at least one finished audit and no mismatch) does not count the sends left in a permanent
+ * failure, which also fail the day; the result column says which of the three failed.
+ */
+type LossVerdict = 'lossComplete' | 'lossIncomplete' | 'lossMismatch' | 'lossFailedOperations';
+
+function lossVerdict(row: AdminLossAuditRow): LossVerdict {
+  if (Number(row.auditsCompleted) === 0) return 'lossIncomplete';
+  if (!row.complete || Number(row.mismatches) > 0) return 'lossMismatch';
+  if (Number(row.failedOperations) > 0) return 'lossFailedOperations';
+  return 'lossComplete';
+}
+
+/**
  * `GET /admin/loss-audit`: the pilot's loss evidence (T12, exit criterion 8): one row per (UTC day,
- * session), paged by session id. A row is complete with at least one finished audit and no
- * mismatch. No conversation id and no digest is shown (the API returns none).
+ * session), paged by session id. A row is clean with at least one finished audit, no mismatch and
+ * no send left in a permanent failure. No conversation id and no digest is shown (the API returns
+ * none). The row's "last seen (at least)" is not shown: it is the later of the first sighting and
+ * the last completion (P20 az), so it repeats one of the two shown columns and, on a row without a
+ * completion, reads as if the session had lived a moment.
  */
 export function LossAuditScreen() {
   const t = useT(adminMessages);
@@ -180,7 +197,7 @@ export function LossAuditScreen() {
     },
     200,
   );
-  const incomplete = rows.items.filter((row) => !row.complete).length;
+  const incomplete = rows.items.filter((row) => lossVerdict(row) !== 'lossComplete').length;
   return (
     <section className="flex flex-col gap-3">
       <ScreenHeader
@@ -221,11 +238,16 @@ export function LossAuditScreen() {
           columns={[
             {
               header: t('colComplete'),
-              cell: (row) => (
-                <span className={row.complete ? '' : 'font-semibold text-danger-fg'}>
-                  {row.complete ? t('lossComplete') : t('lossIncomplete')}
-                </span>
-              ),
+              cell: (row) => {
+                const verdict = lossVerdict(row);
+                return (
+                  <span
+                    className={verdict === 'lossComplete' ? '' : 'font-semibold text-danger-fg'}
+                  >
+                    {t(verdict)}
+                  </span>
+                );
+              },
             },
             { header: t('colUser'), cell: (row) => <UserCell userId={row.userId} /> },
             {
@@ -235,7 +257,6 @@ export function LossAuditScreen() {
             { header: t('colPlatform'), cell: (row) => row.platform ?? t('none') },
             { header: t('colVersion'), cell: (row) => row.appVersion ?? t('none') },
             { header: t('colFirstSeen'), cell: (row) => f.time(row.firstSeenAt) },
-            { header: t('colLastSeenAtLeast'), cell: (row) => f.time(row.lastSeenAtLeast) },
             { header: t('colLastCompleted'), cell: (row) => f.time(row.lastCompletedAt) },
             {
               header: t('colAudits'),
