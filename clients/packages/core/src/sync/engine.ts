@@ -1575,6 +1575,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private readCursorReached(tx: Transaction, conversationId: string, seq: bigint): void {
     const current = tx.peek(conversationId);
     if (current === undefined) return;
+    // OPEN (lead decision, fix round F2): on an equal seq the /sync base wins (T4), so reading to
+    // the base's own lastSeq with nothing newer keeps the base's count until the next /sync.
     const end = maxBig(baseSeq(current), current.seqWatermark);
     const reset = seq >= end && end > baseSeq(current);
     if (seq <= current.lastReadSeq && !reset) return;
@@ -1841,7 +1843,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     }
   }
 
-  /** Keep the unread index in step with a stored message. */
+  /**
+   * Keep the unread index in step with a stored message. OPEN (lead decision, fix round F8): a
+   * message of a detached range counts here too, as the protocol's formula says, while P19 (f)
+   * says a detached range does not affect the unread count.
+   */
   private indexUnread(message: StoredMessage): void {
     const own = message.senderId === this.userId;
     if (message.parentId === undefined && !own) return;

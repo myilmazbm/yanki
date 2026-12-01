@@ -358,9 +358,17 @@ silme, tepki ekleme ve kaldırma. M3'te:
   anılır, ack ya da kendi olayı onu mesaj kimliğine çevirir).
 - M3 istekleri (düzenleme, tepki, yanıt ya da mention taşıyan gönderim) etkin düzey 3'ün altındayken bekler; bekleyen bir
   M3 gönderimi konuşmanın sonraki gönderimlerini de bekletir. Silme M2 isteğidir.
-- Tanınmayan hata kodu o istek için kalıcıdır. Kalıcı hatada gönderim kaydı `failed` kalır ve ona bağlı işlemler aynı
-  yazımda düşer (ayrıca bildirilmez); öteki işlemler `failed` olarak kalır, katmanları kalkar, `operationFailed` olayı
-  bildirir. Aynı mesajda aynı türden yeni bir işlem başarısız olanın yerini alır.
+- Tanınmayan hata kodu o istek için kalıcıdır; telde ad olarak geldiği ve istemci onu çözemediği için `UNSPECIFIED` (0)
+  olarak okunan kod da tanınmayandır. Kalıcı hatada gönderim kaydı `failed` kalır ve ona bağlı işlemler aynı yazımda düşer
+  (ayrıca bildirilmez); öteki işlemler `failed` olarak kalır, katmanları kalkar, `operationFailed` olayı bildirir. Aynı
+  mesajda aynı türden yeni bir işlem başarısız olanın yerini alır. **Açık (lider kararı):** protokolün T14 kural 5'i bu
+  işlemlerin kuyruktan çıkmasını söyler; `failed` olarak kalmaları `hasPendingOperations()`'ı ve denetimin
+  `failedOperations` sayısını kalıcı yapar.
+- `hasPendingOperations()` gönderimleri (bekleyen ya da `failed`) ve ack almamış işlemleri sayar; ack almış (`acked`,
+  yalnız katmanı bekleyen) işlem sayılmaz. Ack'i gelen işlemin mesajı yerelde tutulmuyorsa işlem hemen kuyruktan çıkar
+  (katmanın gösterileceği yer yoktur; sonra okunan durum ack'ten eski olamaz).
+- Ack almış bir gönderimin `clientMsgId`'si ile anılan ve son 500 mesajda bulunamayan mesaja işlem reddedilmez:
+  `operationFailed` `ERROR_CODE_NOT_FOUND` ile bildirir.
 - Bekleyen katman `MessageView`'dadır: `displayBody`, `displayMentions`, `displayReactions`, `pending`, `failed`.
   `MessageView.myReactions` katmansız "benim tepkim"dir.
 
@@ -624,10 +632,10 @@ pnpm --filter @yanki/protocol run breaking:proto  # buf breaking, main dalına k
 
 | Giriş | ham | gzip | brotli | bütçe (gzip) |
 | --- | --- | --- | --- | --- |
-| yalnızca `createChatClient`, yalnızca çekirdek | 99,64 kB | **30,65 kB** | 27,08 kB | 25 kB (M3 sonrası aşıldı, lidere yazıldı) |
-| yalnızca `createWsClient`, yalnızca çekirdek | 15,30 kB | 5,10 kB | 4,58 kB | 15 kB |
-| tüm genel API, yalnızca çekirdek | 115,98 kB | 35,90 kB | 31,24 kB | — |
-| tüm genel API, bağımlılıklar dahil | 319,74 kB | 78,88 kB | 63,11 kB | — |
+| yalnızca `createChatClient`, yalnızca çekirdek | 102,82 kB | **31,64 kB** | 27,87 kB | 25 kB (M3 sonrası aşıldı; açık, lider kararı) |
+| yalnızca `createWsClient`, yalnızca çekirdek | 16,01 kB | 5,33 kB | 4,79 kB | 15 kB |
+| tüm genel API, yalnızca çekirdek | 119,13 kB | 36,81 kB | 32,02 kB | — |
+| tüm genel API, bağımlılıklar dahil | 322,06 kB | 79,54 kB | 63,78 kB | — |
 
 Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
 WebSocket istemcisi) için 25 kB gzip'tir. Yalnız WebSocket girişi aynı koşuda ek maliyetsiz
@@ -647,11 +655,19 @@ konuşmalar için tutulan en yeni aralık (`max(H + 1, visibleFromSeq, W − 999
 yapılır (`W ≥ B'`, `Wr ≥ R`, aralık `H`'nin üstünde). Yetişilmemişse ya da fark varsa olağan doldurma yapılır ve aynı aralık
 bir kez daha istenir; ancak ikinci denetimde de süren fark `audit_mismatch` olarak bildirilir (konuşma kimliği taşımadan:
 aralık ve sayılar). Bitiş `audit_completed` ile, kalıcı hataya düşmüş gönderim ve işlem sayısıyla bildirilir. Günlük istek
-bütçesi (`LossAuditBudget`, varsayılan 1.000) ve son denetimin izi `kv`'dedir (`yanki.audit.v1`).
+bütçesi (`LossAuditBudget`, varsayılan 1.000) ve son denetimin izi `kv`'dedir (`yanki.audit.v1`). Sunucu bir özet isteğine
+`429` dönerse (ya da etkin düzey 3'ün altına inmişse) koşu orada durur ve o ana kadar denetleneni bildirir. Yakınsama özelliği
+denetimi karmaşa altında ve sakinleşmeden sonra koşar; hiçbir `audit_mismatch` beklenmez.
 
 **Oturumun sona ermesi.** Bağlantı `Error{UNAUTHENTICATED}` ya da 1008 ile kalıcı olarak kapanırsa istemci durur ve
 `sessionEnded` yayar; neden `checkSession` seçeneğinden gelir (`revoked` ya da `expired`). `shutdown()` durdurur ve
-istemcinin uçuştaki yazımı kalmayınca çözülür.
+istemcinin uçuştaki yazımı kalmayınca çözülür. Durdurulmuş motor yeni yazım kabul etmez: geç gelen bir sayfa, `/sync` ya da ack
+silinmekte olan veritabanına yazılmaz (reddedilir, yeniden denenmez).
+
+**Açık noktalar (lider kararı, düzeltme turu).** (1) T4: `/sync` tabanı eşit `seq`'te kazandığı için, son `/sync`'ten beri
+yeni mesaj gelmemiş bir konuşmayı sonuna kadar okumak mention sayacını sıfırlamaz; sayı sonraki `/sync`'e kadar kalır.
+(2) Kopuk aralığın mesajları okunmamış sayısındaki dışlamalara girer (protokolün formülü); P19 (f) kopuk aralığın okunmamış
+sayısını etkilemediğini söyler. (3) Paket boyutu bütçesi (aşağıda).
 
 | Yüzey | Yer | Dolduran |
 |---|---|---|

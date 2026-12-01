@@ -177,9 +177,15 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     return this.options.engine.operations();
   }
 
-  /** The queue holds something not done: a send (pending or failed) or an operation. */
+  /**
+   * The queue holds something the server has not answered: a send (pending or failed) or an
+   * operation not acknowledged. An acknowledged one (`acked`, only its layer waits) does not
+   * count. OPEN (lead decision, fix round F3): a `failed` operation counts and stays.
+   */
   hasPending(): boolean {
-    return this.entries.size > 0 || this.options.engine.operations().length > 0;
+    return (
+      this.entries.size > 0 || this.options.engine.operations().some((op) => op.state !== 'acked')
+    );
   }
 
   /**
