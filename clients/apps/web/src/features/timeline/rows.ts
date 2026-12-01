@@ -1,0 +1,52 @@
+import type { TimelineEntry } from '../../data/index.ts';
+
+/** Consecutive messages of one sender within this time share a header (Spike C's rule). */
+export const GROUP_WINDOW_MS = 5 * 60 * 1000;
+
+/** What a row of the timeline shows of an entry, independent of its neighbours. */
+export interface RowFacts {
+  readonly senderId: string;
+  /** Server time of a stored message; local send time of a pending one; `0` when unknown. */
+  readonly at: number;
+  readonly seq: bigint | undefined;
+  /** Deleted or of a kind the client cannot draw: never part of a group. */
+  readonly plain: boolean;
+}
+
+export function rowFacts(entry: TimelineEntry, self: string | null): RowFacts {
+  if (entry.kind === 'pending')
+    return { senderId: self ?? '', at: entry.entry.createdAt, seq: undefined, plain: false };
+  const { message } = entry;
+  return {
+    senderId: message.senderId,
+    at: message.createdAt,
+    seq: message.seq,
+    plain: message.deletedAt !== undefined || !isKnownKind(message.kind),
+  };
+}
+
+/** `MessageKind` values this client draws (docs/protocol.md: an unknown kind is a placeholder). */
+export function isKnownKind(kind: number | undefined): boolean {
+  return kind === undefined || kind === 0;
+}
+
+/** Local calendar day of a time, as a comparable number (`0` for an unknown time). */
+export function dayOf(at: number): number {
+  if (at <= 0) return 0;
+  const date = new Date(at);
+  return date.getFullYear() * 10_000 + (date.getMonth() + 1) * 100 + date.getDate();
+}
+
+/** The row starts a new day: a day separator goes above it. */
+export function startsDay(row: RowFacts, previous: RowFacts | undefined): boolean {
+  if (row.at <= 0) return false;
+  return previous === undefined || dayOf(previous.at) !== dayOf(row.at);
+}
+
+/** The row continues the previous one's group: no avatar, name or header line. */
+export function continuesGroup(row: RowFacts, previous: RowFacts | undefined): boolean {
+  if (previous === undefined || row.plain || previous.plain) return false;
+  if (row.senderId !== previous.senderId || row.at <= 0 || previous.at <= 0) return false;
+  if (dayOf(row.at) !== dayOf(previous.at)) return false;
+  return row.at - previous.at >= 0 && row.at - previous.at < GROUP_WINDOW_MS;
+}

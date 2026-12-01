@@ -1,0 +1,139 @@
+import { memo } from 'react';
+import type { ReactNode } from 'react';
+import { useSelfId, useUserName } from '../../../data/index.ts';
+import { cx, useT } from '../../../ui/index.ts';
+import { timelineMessages } from '../messages.ts';
+import { parseBody } from './parse.ts';
+import type { Block, Inline, MentionList } from './parse.ts';
+
+/**
+ * A message body drawn from the K12 format. The body is parsed into nodes and every node becomes
+ * a React element whose text is a child, so nothing of a body ever reaches the DOM as HTML (T13).
+ * Links carry only the schemes the parser allowed and open in a new tab without an opener or a
+ * referrer.
+ */
+export const Body = memo(function Body({
+  body,
+  mentions,
+}: {
+  body: string;
+  mentions?: MentionList | undefined;
+}) {
+  const blocks = parseBody(body, mentions);
+  return <div className="min-w-0 break-words">{renderBlocks(blocks, 'b')}</div>;
+});
+
+function renderBlocks(blocks: readonly Block[], prefix: string): ReactNode[] {
+  return blocks.map((block, index) => {
+    const key = `${prefix}${String(index)}`;
+    switch (block.t) {
+      case 'p':
+        // `pre-wrap`: indentation and runs of spaces are text (closed structures keep their source).
+        return (
+          <p key={key} className="whitespace-pre-wrap">
+            {renderInlines(block.c, key, false)}
+          </p>
+        );
+      case 'pre':
+        return (
+          <pre
+            key={key}
+            className="my-1 overflow-x-auto rounded-md border border-line bg-sunken p-2 font-mono text-sm"
+            {...(block.lang === undefined ? {} : { 'data-lang': block.lang })}
+          >
+            <code>{block.v}</code>
+          </pre>
+        );
+      case 'quote':
+        return (
+          <blockquote key={key} className="my-1 border-s-2 border-line-strong ps-3 text-fg-muted">
+            {renderBlocks(block.c, key)}
+          </blockquote>
+        );
+      case 'list': {
+        const items = block.items.map((item, itemIndex) => (
+          <li key={`${key}i${String(itemIndex)}`}>
+            {renderBlocks(item, `${key}i${String(itemIndex)}`)}
+          </li>
+        ));
+        return block.ordered ? (
+          <ol key={key} start={block.start} className="my-1 list-decimal ps-6">
+            {items}
+          </ol>
+        ) : (
+          <ul key={key} className="my-1 list-disc ps-6">
+            {items}
+          </ul>
+        );
+      }
+    }
+  });
+}
+
+function renderInlines(nodes: readonly Inline[], prefix: string, inLink: boolean): ReactNode[] {
+  return nodes.map((node, index) => {
+    const key = `${prefix}.${String(index)}`;
+    switch (node.t) {
+      case 'text':
+        return node.v;
+      case 'br':
+        return <br key={key} />;
+      case 'code':
+        return (
+          <code key={key} className="rounded-sm bg-sunken px-1 font-mono text-sm">
+            {node.v}
+          </code>
+        );
+      case 'em':
+        return <em key={key}>{renderInlines(node.c, key, inLink)}</em>;
+      case 'strong':
+        return (
+          <strong key={key} className="font-semibold">
+            {renderInlines(node.c, key, inLink)}
+          </strong>
+        );
+      case 'del':
+        return <del key={key}>{renderInlines(node.c, key, inLink)}</del>;
+      case 'link':
+        // A bare address inside a link's text stays text: links do not nest.
+        if (inLink) return <span key={key}>{renderInlines(node.c, key, true)}</span>;
+        return (
+          <a
+            key={key}
+            href={node.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent-fg underline underline-offset-2 hover:text-accent-hover"
+          >
+            {renderInlines(node.c, key, true)}
+          </a>
+        );
+      case 'mention':
+        return <Mention key={key} userId={node.userId} />;
+      case 'everyone':
+        return <Everyone key={key} />;
+    }
+  });
+}
+
+const mentionClass = 'rounded-sm px-0.5 font-semibold';
+
+function Mention({ userId }: { userId: string }) {
+  const name = useUserName(userId);
+  const self = useSelfId();
+  return (
+    <span
+      className={cx(
+        mentionClass,
+        userId === self ? 'bg-selected text-accent-fg' : 'text-accent-fg',
+      )}
+    >
+      @{name}
+    </span>
+  );
+}
+
+function Everyone() {
+  const t = useT(timelineMessages);
+  return <span className={cx(mentionClass, 'bg-selected text-accent-fg')}>{t('everyone')}</span>;
+}
