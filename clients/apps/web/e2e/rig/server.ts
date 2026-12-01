@@ -224,10 +224,7 @@ export function nodeArguments(spec: NodeSpec): string[] {
 }
 
 /** The node's environment: nothing inherited maps into its configuration, no run secret. */
-export function nodeEnvironment(
-  instance: string,
-  database: string = DATABASE,
-): NodeJS.ProcessEnv {
+export function nodeEnvironment(instance: string, database: string = DATABASE): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
     const upper = key.toUpperCase();
