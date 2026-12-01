@@ -93,14 +93,14 @@ Bileşen bazında "ne yerine ne":
 
 ### 3.5 Veri modeli (SQL Server 2025)
 - **ID'ler UUIDv7** (süreç başına tek monoton kaynak `UuidV7.Shared`; `docs/protocol.md` "Mesh (M2)"), mesajlar ayrıca `(conversation_id, seq)`.
-- Tablolar (özet): `identity_sources`, `users` (`source_id`, `object_guid`, `sid`, `upn`, `home_domain`, …), `teams`, `team_members`, `conversations` (`type dm|group|channel`, `last_seq`, `home_domain`), `dm_pairs`, `conversation_members` (`last_read_seq`, `mention_count`, `muted`, `notify_level`), **`messages`** (clustered PK `(conversation_id, seq)`, unique `(sender_id, client_msg_id)`, `parent_id` thread kökü, `body`, `metadata json`, `deleted_at`), `thread_meta`, `reactions`, `attachments`, `calls`, `call_participants`, `devices`, `sessions`, `jobs`, `cluster_nodes`, `metrics_1m`, `client_errors`, `audit_log`, `federation_peers` (v1.1 için şema yeri).
+- Tablolar (özet): `identity_sources`, `users` (`source_id`, `object_guid`, `sid`, `upn`, `home_domain`, …), `teams`, `team_members`, `conversations` (`type dm|group|channel`, `last_seq`, `home_domain`), `dm_pairs`, `conversation_members` (`last_read_seq`, `mention_count`, `muted`, `notify_level`), **`messages`** (clustered PK `(conversation_id, seq)`, unique `(sender_id, client_msg_id)`, `parent_id` thread kökü, `body`, `metadata json`, `deleted_at`), `thread_meta`, `reactions`, `attachments`, `calls`, `call_participants`, `devices`, `sessions`, `jobs`, `cluster_nodes`, `metrics_1m`, `client_errors`, `audit_logs`, `federation_peers` (v1.1 için şema yeri); M3 bunlara `message_changes`, `search_nodes` ve `loss_audits`'i ekledi (`docs/data-model.md`).
 - Sıcak sorgular: geçmiş = PK aralık taraması; **okunmamış = `last_seq − last_read_seq`** (sayım yok); konuşma listesi = `conversation_members(user_id)` join.
 - Hacim (50k kullanıcı × ~50 mesaj/gün ≈ 900M satır/yıl): page compression; bölümleme v1'de yok (bölümleme `created_at`'i anahtara sokar ve sıcak sorguyu 24 bölüme yayar). Retention silme clustered anahtar boyunca `DELETE TOP(5000) WHERE conversation_id=@c AND seq<@keep` partileriyle, mesai dışı.
 - Erişim: **EF Core 10** (model + migrations + CRUD) ve 5–6 sıcak yol için ham SQL (`SqlQuery`). Tek kütüphane, Dapper yok.
 
 #### 3.5.1 Büyük kurumda geçmiş neden "çile"ye dönmez
 - "Bu konuşmanın son 50 mesajı" = clustered `(conversation_id, seq)` üzerinde aralık taraması → tablo 100M de olsa 3B de olsa **3–5 sayfa okuma**; maliyet tablo boyutundan bağımsız. Sonraki sayfalar keyset (`seq < @before`), asla `OFFSET`.
-- Sayım yok: okunmamış = `last_seq − last_read_seq`; thread sayıları `thread_meta`'da denormalize; konuşma listesi `last_message_at` denormalize. Mesaj tablosunda hiçbir `COUNT(*)`/`GROUP BY` yolu yok.
+- Sayım yok: okunmamış = `last_seq − last_read_seq`; thread sayıları `thread_meta`'da denormalize; konuşma listesi `last_message_at` denormalize. Mesaj tablosunda hiçbir `COUNT(*)`/`GROUP BY` yolu yok; tek, ölçülmüş ve adlandırılmış istisna pilotun kayıp denetimi özetidir (M3 T12: istek başına en çok 1.000 `seq`).
 - Yazma yükü: 900M/yıl ≈ ortalama 30 insert/sn, tepe ~500/sn → SQL Server için düşük. Log/tempdb ayrı NVMe, `READ_COMMITTED_SNAPSHOT` açık (okuyucular yazarları bloklamaz).
 - İstemci tarafı: son 200 mesaj/konuşma yerel cache'te; kanal geçişi çoğunlukla sunucuya gitmez.
 - **Kanıt zorunlu**: M2 çıkış kriterine 500M satırlık sentetik `messages` tablosunda geçmiş p99 <50 ms ve `/sync` p99 <100 ms eklendi (§9).
@@ -108,8 +108,8 @@ Bileşen bazında "ne yerine ne":
 ### 3.5.2 Arama: gömülü Lucene.NET (`--role search`)
 - **Neden SQL FTS değil**: `CONTAINSTABLE` önce tüm konuşmalarda eşleşir, yetki filtresi sonra gelir → yaygın kelimede yüz milyonlarca aday; yazım toleransı yok; Türkçe ek çözümü zayıf; sıralama kalitesi düşük. 10k kullanıcı altında kabul edilebilir, 50k'da global arama çileye döner. Elasticsearch/OpenSearch (JVM küme) yönetilebilirlik kısıtına aykırı; Meilisearch ~100M belge üstünde uygun değil.
 - **Tasarım**: her `search` node kendi Lucene.NET 4.8 indeksini yerel NVMe'de tutar ve **SQL'deki olay akışından bağımsız olarak inşa eder** (doc id = message_id, idempotent) → node'lar birebir aynı içeriğe sahip, dosya replikasyonu yok; sorgu herhangi sağlıklı node'a mesh üzerinden gider. 2 node = HA. Indeks bir cache'tir: bozulursa/versiyon değişirse SQL'den yeniden inşa (`yanki search rebuild`, 1B mesaj için saatler, standby'da çalışır).
-- **İndeks içeriği**: `message_id, conversation_id, sender_id, created_at, has_attachment, body (analyzed), body_stored` (snippet için). Analizör: `TurkishAnalyzer` (İ/ı doğru küçük harf) + İngilizce; `FuzzyQuery` (1 edit) ile yazım toleransı; `TermInSetQuery(conversation_id ∈ kullanıcının konuşmaları)` ile **ACL indeks içinde** filtrelenir; filtreler `from:`, `in:`, `before:/after:`, `has:file`.
-- **Gecikme**: `msg.new/edit/delete` → `jobs` → indeks ≤2 sn. Silinen mesaj indeksten anında düşer.
+- **İndeks içeriği**: `message_id, conversation_id, sender_id, created_at, has_attachment, body (analyzed), body_stored` (snippet için). Analizör: `TurkishAnalyzer` (İ/ı doğru küçük harf) + İngilizce; yazım toleransı yalnız kısa kalan ilk sayfada ikinci bir sorguyla denenir (M3 P20 (x)); **ACL indeks içinde** uygulanır: `api` düğümü kullanıcının konuşmalarını ve görünürlük sınırlarını her sorguda SQL'den okur, arama düğümü süzgecin biçimini sorgu başına üç biçimden seçer (terimin kayıtlarından, süzgeçten ya da konuşmaların kayıtlarından yürüyen; M3 P18 (f)); filtreler `from:`, `in:`, `before:/after:`, `has:file` (M4).
+- **Gecikme** (M3 T9): iş kuyruğu kullanılmaz; her arama düğümü yeni mesajları SQL'den zaman sıralı kimlikle bir payla, düzenleme ve silmeleri eklemeli `message_changes` tablosundan kendisi okur; commit'ten aranabilir olmaya ≤2 sn. Silinen mesaj sonuçlardan aynı sürede düşer, eski metni indeks dosyalarından en geç 7 günde çıkar (P20 (w)).
 - **Boyut**: ~60–80 GB/yıl (gövde saklanarak); node 16 vCPU / 64 GB / 1 TB NVMe. mmap ile sıcak sorgular <100 ms.
 - Arayüz `ISearchIndex` (tek implementasyon; SQL FTS alternatifi yazılmaz, test matrisi ikilenmez). Gelecek: SQL Server 2025 vektör tipi ile semantik arama v2.
 
@@ -150,7 +150,7 @@ Bileşen bazında "ne yerine ne":
 ### 3.10 Bildirimler
 - **Push relay**: `yanki.exe --role push-relay` DMZ'de; yalnız `api.push.apple.com:443` ve `fcm.googleapis.com:443` çıkışı. İçeriksiz payload `{cid, msgId}`; istemci uyanınca çeker. Web push VAPID. Aktif WS oturumu varken push yok; masaüstünde aktifken mobil push 10 sn geciktirilir.
 - iOS gelen arama: PushKit → APNs → internet çıkışı şart; çıkış reddedilirse iOS yalnız ön plandayken çalar (yazılı kabul alınır). Android: WS ön plan servisi ile çıkışsız çalabilir.
-- Sayım kuralları: okunmamış = `seq > lastReadSeq && sender != me`; düzenleme/reaksiyon/kendi mesajı saymaz; thread yanıtı kanalı değil Activity'yi artırır; badge = DM + grup + kanal mention'ları. Okundu işareti yalnız pencere odaklı + konuşma açık + satır ≥500 ms görünür + 1 sn debounce.
+- Sayım kuralları (M3 T1 ile): sunucunun `last_seq − last_read_seq`'i yanıtları ve kullanıcının kendi mesajlarını da sayan bir üst sınırdır; istemci elindeki mesajlardan kendi mesajlarını ve thread yanıtlarını düşer (`seq > lastReadSeq && sender != me`, yanıt değil); düzenleme/reaksiyon saymaz; okuma imleci konuşma başına tektir ve thread yanıtı kanalı değil Activity'yi (istemcide türetilen görünüm) artırır; badge = DM + grup + kanal mention'ları. Okundu işareti yalnız pencere odaklı + konuşma açık + satır ≥500 ms görünür + 1 sn debounce.
 
 ---
 
@@ -158,17 +158,17 @@ Bileşen bazında "ne yerine ne":
 
 ### 4.1 Monorepo
 - `/server` (.NET sln) ve `/clients` (pnpm workspace + Turborepo) tek repoda: proto/OpenAPI, C# ve TS aynı PR'da değişir.
-- `clients/packages/protocol` (yalnız üretilmiş tipler, commit'li, drift'te CI kırılır), `core` (DOM/RN import'suz: `ws/` resume, `api/`, `store/` Zustand vanilla, `sync/` olay reducer + gap + backfill, `outbox/`, `storage/` arayüz ve bellek uygulaması, `auth/`, `platform/` arayüz), `storage-idb` (IndexedDB deposu, M2), `config`, `test-utils` (fixture oynatan sahte WS sunucusu, durum tutan sahte sohbet sunucusu, asgari başvuru sunucusu); `hooks`, `tokens`, `i18n` (tr kaynak, en takip) arayüzle (M3) gelir.
+- `clients/packages/protocol` (yalnız üretilmiş tipler, commit'li, drift'te CI kırılır), `core` (DOM/RN import'suz: `ws/` resume, `api/`, `store/` düz abone olunabilir store (M2 T11; Zustand dilimleri uygulamadadır), `sync/` tek yazma yolu + gap + backfill, `outbox/`, `storage/` arayüz ve bellek uygulaması, `auth/`, `platform/` arayüz), `storage-idb` (IndexedDB deposu, M2), `config`, `test-utils` (fixture oynatan sahte WS sunucusu, durum tutan sahte sohbet sunucusu, asgari başvuru sunucusu); `hooks`, `tokens`, `i18n` (tr kaynak, en takip) M3'te geldi.
 - `clients/tools/`: düğüme karşı çalışan uçtan uca araçlar (`signin-probe` M1, `chat-probe` M2).
-- `apps/web` (Vite), `apps/desktop` (`src-tauri/` — frontend `apps/web`'in `PLATFORM=desktop` build'i), `apps/mobile` (Expo) M3 ve sonrasında gelir; bugün yalnız `apps/spike-message-list` (M0 spike'ı) vardır.
+- `apps/web` (Vite), `apps/desktop` (`src-tauri/` — frontend `apps/web`'in `PLATFORM=desktop` build'i), `apps/mobile` (Expo) M3 ve sonrasında gelir; bugün `apps/web` (M3) ve `apps/spike-message-list` (M0 spike'ı) vardır.
 - **Paylaşım stratejisi**: yalnız mantık paylaşılır (core+hooks+tokens+i18n); UI web/masaüstü %100 ortak, mobil ayrı. Evrensel UI (Tamagui/RNW) liste performansı ve build kırılganlığı nedeniyle reddedildi.
 
 ### 4.2 Web
 - React 19 + Vite + TS strict + React Compiler; TanStack Router (tipli search params); Zustand dilimleri (`session`, `users`, `conversations`, `timeline(convId)` LRU 50, `ephemeral`, `ui`).
-- **Sync motoru** (TanStack Query yerine): tek yazma yolu `applyEvents()`; WS olayları ve REST sayfaları aynı olaya dönüşür; timeline = bitişik seq aralıkları, delik = `gap` işareti → backfill. Query yalnız arama/ayarlar/admin için.
+- **Sync motoru** (TanStack Query yerine): tek yazma yolu `SyncEngine` (`@yanki/core`; görev kuyruğu, tek atomik depolama yazımı); WS olayları ve REST sayfaları aynı yoldan yazılır; timeline = bitişik seq aralıkları, delik = `gap` işareti → backfill. Query yalnız arama/ayarlar/admin için.
 - Liste: **react-virtuoso** (`firstItemIndex` ile zıplamasız prepend, `followOutput`, `rangeChanged` okundu). Editör: **TipTap** (mention/emoji/markdown kısayolları). Stil: Tailwind v4 + Radix/shadcn. İlk bundle ≤250 KB gz; TipTap, livekit-client, pdf.js, emoji verisi lazy.
-- Kalıcılık: Dexie 4 Web Worker içinde (comlink); son 200 mesaj/konuşma (500 konuşma, ~50 MB), tam kullanıcı dizini, taslaklar, outbox. **Outbox**: `clientMsgId` compose'da; optimistik render'dan ÖNCE persist; 3 hatadan sonra "gönderilemedi, yeniden dene" ama asla düşürülmez.
-- Çoklu sekme: Web Locks lider seçimi, tek WS, BroadcastChannel.
+- Kalıcılık: IndexedDB (`@yanki/storage-idb`, Dexie 4) ana iş parçacığında (M3 T13; işçiye taşıma ancak bütçe ölçümü gerektirirse); son 200 mesaj/konuşma ve 500 konuşma sınırı M7'de; çözülmüş dizin kayıtları, taslaklar, sıralı işlem kuyruğu (outbox). **Outbox**: `clientMsgId` compose'da; optimistik render'dan ÖNCE persist; 3 hatadan sonra "gönderilemedi, yeniden dene" ama asla düşürülmez.
+- Çoklu sekme: M3'te tek etkin sekme (Web Locks; ikinci sekme "burada kullan" ile devralır, T13); lider sekme, tek WS ve BroadcastChannel M7'de.
 - Giriş: intranet bölgesinde `fetch('/auth/negotiate')` ile sessiz Kerberos; olmazsa sunucunun OIDC akışına yönlendirme (sunucu ADFS'e RP'dir, istemcide OIDC kütüphanesi yok) veya LDAP formu.
 
 ### 4.3 Masaüstü (Tauri 2, Windows öncelikli)
@@ -208,7 +208,7 @@ Bileşen bazında "ne yerine ne":
 | geçmiş sayfa p99 | <50 ms | clustered PK aralık taraması, gönderen bilgisi cache'ten |
 | `/sync` p99 | <100 ms | tek sorgu, okunmamış aritmetik |
 | arama p99 (1B mesaj, global) | <100 ms | Lucene mmap, ACL indeks içinde, limit 50 |
-| arama indeks gecikmesi | ≤2 s | `jobs` tabanlı indexer |
+| arama indeks gecikmesi | ≤2 s | SQL'den beslenen indeksleyici (zaman sıralı kimlik + `message_changes`, T9) |
 | Web soğuk TTI (sıcak cache) | ≤1.5 s | IndexedDB'den liste ≤500 ms, WS'ten önce |
 | Masaüstü açılış → boyanmış UI | ≤1.0 s | pencere ilk paint'e kadar gizli |
 | Kanal geçişi | ≤50 ms bellekten, ≤120 ms diskten | LRU 50 timeline |
@@ -257,8 +257,8 @@ yanki/
     openapi/yanki.v1.json                testte sunucudan üretilir
     fixtures/ws/*.json, fixtures/chat/*.json   altın akışlar (v1, v2)
   clients/
-    packages/{protocol,core,storage-idb,config,test-utils}   (hooks, tokens, i18n: M3)
-    apps/{web,desktop,mobile}                                (M3+; bugün spike-message-list)
+    packages/{protocol,core,storage-idb,config,test-utils,hooks,tokens,i18n}   (son üçü M3)
+    apps/{web,desktop,mobile}                                (bugün web (M3) ve spike-message-list)
     tools/{signin-probe,chat-probe}
   deploy/
     windows/  msi/ (WiX, Yanki.Server.wxs), Install-Yanki.ps1, Set-YankiFirewall.ps1, Test-Yanki*.ps1
@@ -291,7 +291,7 @@ Süreler göstergedir (2 backend, 2 frontend, 1 mobil, 1 DevOps/QA varsayımı).
 | **M0 İskelet + spike'lar** (2–3 hf) | Repo, CI, MSI + Windows servisi, EF şema v0, WS echo, proto→C#/TS üretimi, `yanki doctor`. **Spike A**: LiveKit Windows Server'da `lk load-test`. **Spike B**: 2-forest lab'de Negotiate + trust. **Spike C**: react-virtuoso 100k mesaj | `msiexec` ile kurulan servis `/api/v1/ping` döner; LiveKit Windows kararı (kal / Hyper-V appliance) verildi; çok-forest Kerberos girişi çalıştı; 100k listede 60 fps |
 | **M1 Kimlik** (3 hf) | `identity_sources`, çok-forest sync, Negotiate + OIDC (ADFS) + LDAP bind, oturumlar, RBAC, admin: kaynak yönetimi | Trust'lı ve trust'sız forest kullanıcıları web + RN'de giriş yapar; admin oturum iptal eder, WS 1 sn'de düşer |
 | **M2 Gerçek zamanlı çekirdek** (4 hf, en riskli) | WS hub, zarf, DM/grup/kanal gönderim, seq/ack/idempotency, resume, geçmiş, okundu, **gRPC mesh** 2+ node, presence/typing; istemci `core` (sync motoru, outbox) sözleşme testleriyle | 15k bağlantı yük testi ve node-kill kaosu §6/§7 hedeflerini karşılar; **500M satırlık sentetik `messages` ile geçmiş p99 <50 ms, `/sync` p99 <100 ms**; Vitest + xUnit sözleşme paketi yeşil |
-| **M3 Mesajlaşma tamamlama + Web** (4 hf) | Takım/kanal yönetimi, thread, reaksiyon, düzenle/sil, mention, **Lucene.NET arama rolü** (indexer, Türkçe analizör, ACL filtresi, rebuild komutu), admin paneli v1 (metrikler, hata raporları, indeks durumu); web UI tam kapsam, TR/EN, tema | Sözleşme fixture'ları v1 dondurulur; 20 kişilik pilot 1 hafta 0 kayıp; **500M mesajda global arama p99 <100 ms, indeks gecikmesi ≤2 s, rebuild tatbikatı**; bundle/perf bütçeleri CI'da |
+| **M3 Mesajlaşma tamamlama + Web** (4 hf) | Takım/kanal yönetimi, thread, reaksiyon, düzenle/sil, mention, **Lucene.NET arama rolü** (indexer, Türkçe analizör, ACL filtresi, rebuild komutu), admin paneli v1 (metrikler, hata raporları, indeks durumu); web UI tam kapsam, TR/EN, tema | Sözleşme fixture'ları v1 dondurulur (`api/fixtures/v1.lock.json`, T15); 20 kişilik pilot 1 hafta 0 kayıp; **500M mesajda global arama p99 <100 ms, indeks gecikmesi ≤2 s, rebuild tatbikatı**; paket boyutu CI'da kapı, süre ve kare hızı depodaki betikle ölçülüp kayda geçer (M3 K1 (b)); kesin yazım `docs/m3-plan.md` §1.3 |
 | **M4 Masaüstü + Dosyalar** (3 hf) | Tauri kabuk, MSI + imza, updater (`/updates`), GPO sessiz kurulum, WebView2 offline; chunk'lı upload, AMSI, önizleme, blurhash, sürükle-bırak | İmzalı güncelleme turu; 3 offline makinede proxy/CA ile kurulum; 100 MB yükleme ağ kesintisinden kurtulur |
 | **M5 Aramalar + Toplantılar + Push** (5 hf) | Oda/token/webhook, arama durum makinesi, çalma, cihaz seçimi; grid/speaker, ekran paylaşımı (WebView2), host kontrolleri, webinar modu; push-relay, web push | 1:1 kurulum <2 s; 100 sıralı arama 0 hata; 25 katılımcılı toplantı bellek tavanında; UDP kapalı istemci TURN/TLS ile <3 s katılır |
 | **M6 Mobil** (6 hf, M3 sonrası paralel) | RN uygulaması, SQLite önbellek, push, callkeep, biyometrik, MDM config, Maestro | Push gecikmesi <5 s; öldürülmüş iOS uygulaması VoIP push ile çalar (<4 s); arka plan resume 0 kayıp; pilotta crash-free ≥99.5 % |

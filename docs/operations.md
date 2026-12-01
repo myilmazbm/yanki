@@ -249,8 +249,9 @@ açmada yüklenir; SQL Server'a Integrated Security ile bağlanan bir düğüm o
 `yanki migrate` ve `/api/v1/ping`'in çalıştığını laboratuvar VM'inde doğruladı. İki yayın ön
 koşulu **henüz karşılanmadı**:
 
-- Yayın sırasında üretilen bir `THIRD-PARTY-NOTICES` dosyası (MSI'nin taşıdığı açık kaynak
-  bileşenlerin ve Microsoft.Data.SqlClient SNI kütüphanesinin lisans ve bildirimleri) yok.
+- MSI'nin taşıdığı açık kaynak bileşenlerin ve Microsoft.Data.SqlClient SNI kütüphanesinin lisans ve bildirimlerini
+  eksiksiz taşıyan bir `THIRD-PARTY-NOTICES` dosyası yok: depodaki `THIRD-PARTY-NOTICES.md` M3'te başladı (ilk girdi emoji
+  verisi, `docs/m3-plan.md` P15 (f)) ve `m3-pilot`'ta tamamlanır.
 - Bu dosya var olana kadar **hiçbir `v*` etiketi push edilmez**: bir `v*` etiketi CI'da MSI'yi
   derler ve iş akışı yapıtı olarak yayımlar. El ile tetiklenen çalıştırma (`workflow_dispatch`,
   MSI provası için) da MSI'yi yapıt olarak yükler; bu dosya gelmeden prova yapılırsa yapıt

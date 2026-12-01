@@ -153,24 +153,25 @@ public sealed class SearchEndToEndTests(YankiDatabaseFixture fixture, ITestOutpu
         using HttpClient asAlice = nodes.Http(0, await nodes.TokenAsync(alice));
         Assert.Null(nodes[0].Services.GetService<ISearchIndexProvider>()?.Current);
 
+        var writer = fixture.Resolve<IChatMessageWriter>();
         var edits = new List<double>();
         var deletions = new List<double>();
         for (int round = 0; round < 5; round++)
         {
             string word = "kaplan" + (char)('a' + round);
-            (Guid id, long seq) = await SearchSeed.SendAsync(fixture, shared, bob, $"{word} ilk");
+            (Guid id, _) = await SearchSeed.SendAsync(fixture, shared, bob, $"{word} ilk");
             await SearchAnswer.WaitAsync(asAlice, "q=" + word, a => a.Hits.Any(h => h.MessageId == id), Wait);
 
-            // Not the product's edit and delete batches: on this base IChatMessageWriter.EditAsync and the M3 DeleteAsync
-            // still throw (m3-message-data). SearchSqlKit writes the message and its message_changes row as
-            // docs/data-model.md says those batches do, so this shows the feed and the mesh, not that the real batches
-            // write the rows the feed reads. Switch to the writer once m3-message-data is on main (m3-integration).
-            await SearchSqlKit.EditAsync(fixture, shared, seq, $"aslan{round} duzeltildi");
+            // The product's edit and delete batches: what they write to message_changes is what the feed reads (the seam).
+            MessageWriteResult edited = await writer.EditAsync(
+                new MessageEditRequest(shared, id, bob, $"aslan{round} duzeltildi", null, fixture.Clock.GetUtcNow().UtcDateTime, 0, NoEveryone, int.MaxValue),
+                CancellationToken.None);
+            Assert.Equal(MessageWriteStatus.Written, edited.Status);
             (_, TimeSpan edit) = await SearchAnswer.WaitAsync(asAlice, $"q=aslan{round}", a => a.Hits.Any(h => h.MessageId == id), Wait);
             Assert.Empty((await SearchAnswer.GetAsync(asAlice, "q=" + word)).Hits);
             edits.Add(edit.TotalMilliseconds);
 
-            await SearchSqlKit.DeleteAsync(fixture, shared, seq);
+            Assert.Equal(DeleteStatus.Deleted, (await writer.DeleteAsync(shared, id, bob, CancellationToken.None)).Status);
             (_, TimeSpan deletion) = await SearchAnswer.WaitAsync(asAlice, $"q=aslan{round}", a => a.Hits.Count == 0, Wait);
             deletions.Add(deletion.TotalMilliseconds);
         }
@@ -202,6 +203,8 @@ public sealed class SearchEndToEndTests(YankiDatabaseFixture fixture, ITestOutpu
             Assert.True(watch.ElapsedMilliseconds < 500 + 1_000, $"{watch.ElapsedMilliseconds} ms");
         }
     }
+
+    private static readonly EveryoneMentionRule NoEveryone = new(0, Yanki.Core.Identity.ConversationRoleRequirement.Nobody);
 
     /// <summary>Makes <paramref name="directory"/>'s current generation a Lucene index that says it has format 0.</summary>
     private static string WriteForeignIndex(string directory)

@@ -145,6 +145,8 @@ internal sealed class FakeConnection(Guid userId, int capacity) : IRealtimeConne
 
     public string Platform => string.Empty;
 
+    public string? RemoteAddress => null;
+
     public DateTimeOffset ConnectedAt => DateTimeOffset.UtcNow;
 
     public bool IsClosing { get; set; }

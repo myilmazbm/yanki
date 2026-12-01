@@ -15,10 +15,8 @@ using Yanki.Testing.Realtime;
 namespace Yanki.ContractTests.Flows.Runner;
 
 /// <summary>
-/// Writes a flow's seed into the database a <see cref="ServerFlowHost"/> runs on (<see cref="SqlFlowSeeder"/>
-/// against the M2 schema: users, conversations with their type, owner, members, roles and
-/// <c>visibleFromSeq</c>, messages with body <c>"seed &lt;seq&gt;"</c> advancing the sender's read cursor,
-/// deletions in order, <c>lastRead</c>; <c>membersRev = 1</c> afterwards; docs/protocol.md "Tohum").
+/// Writes a flow's seed into the database a <see cref="ServerFlowHost"/> runs on (<see cref="SqlFlowSeeder"/>:
+/// docs/protocol.md "Tohum" and "M3 ekleri").
 /// </summary>
 internal interface IFlowSeeder
 {
@@ -34,7 +32,7 @@ internal interface IFlowSeeder
 /// Builds the real composition root of <c>yanki.exe</c> (<c>Yanki.Server.Program</c>, every module, real
 /// SQL) for one flow: the flow's limits on the options, the replay pause points and the fault hooks (<see cref="FlowFaults"/>) registered, the database
 /// given by <see cref="ConnectionString"/> migrated on startup. This is the host the M2 flows run on
-/// (<see cref="M2FlowTests"/>): <c>FlowRunner.RunAsync(flow, new ServerFlowHostBuilder { … }.StartAsync, ct)</c>.
+/// (<see cref="ContractFlowTests"/>): <c>FlowRunner.RunAsync(flow, new ServerFlowHostBuilder { … }.StartAsync, ct)</c>.
 /// </summary>
 /// <remarks>
 /// The host reads its configuration stack itself, so the process-wide parts are environment variables set
@@ -59,27 +57,70 @@ internal sealed class ServerFlowHostBuilder
     public async Task<IFlowHost> StartAsync(FlowFixture fixture)
     {
         ArgumentNullException.ThrowIfNull(fixture);
-        if (FlowLimits.Unsupported(fixture.Limits) is { } reason)
-        {
-            throw new NotSupportedException($"{fixture.Name}: {reason}");
-        }
-
         EnsureProcessEnvironment();
+
+        // The search role only for a flow that waits for the index (P20 bn): no other flow builds one. Its index lives in
+        // a directory of its own under temp, removed with the host.
+        bool search = fixture.Steps.Any(s => s is { Dir: "server-action", Action: "index-sync" });
+        string? indexDirectory = search ? Path.Combine(Path.GetTempPath(), "yanki-flow-tests", "search-" + Guid.NewGuid().ToString("N")) : null;
+
         var pauses = new FlowReplayPauses();
         var faults = new FlowFaults();
-        var factory = new FlowApplicationFactory(this, fixture, pauses, faults);
+        var factory = new FlowApplicationFactory(this, fixture, pauses, faults, indexDirectory);
+        await BuildGate.WaitAsync();
         try
         {
+            // Roles are fixed while the host builds (HostingPlan reads them before the container): the environment
+            // variable is set for this build only, under the gate every host of this process builds behind.
+            Environment.SetEnvironmentVariable("YANKI_Node__Roles", search ? SearchRoles : DefaultRoles);
+
             // Builds and starts the host; the migration runs here.
             _ = factory.Server;
         }
         catch
         {
             await factory.DisposeAsync();
+            DeleteIndex(indexDirectory);
             throw;
         }
+        finally
+        {
+            Environment.SetEnvironmentVariable("YANKI_Node__Roles", DefaultRoles);
+            BuildGate.Release();
+        }
 
-        return new ServerFlowHost(factory, Seeder, pauses, faults);
+        return new ServerFlowHost(factory, Seeder, pauses, faults, indexDirectory);
+    }
+
+    /// <summary>The roles of every flow host but a searching one: the default role is all, and its index would go under %ProgramData%.</summary>
+    private const string DefaultRoles = "api,worker,push-relay";
+
+    private const string SearchRoles = "api,worker,push-relay,search";
+
+    private static readonly SemaphoreSlim BuildGate = new(1, 1);
+
+    internal static void DeleteIndex(string? directory)
+    {
+        if (directory is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // A file still held open by the closing index; the folder is under temp.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // As above.
+        }
     }
 
     private static void EnsureProcessEnvironment()
@@ -97,16 +138,16 @@ internal sealed class ServerFlowHostBuilder
             Environment.SetEnvironmentVariable("YANKI_Logging__Console", "false");
             Environment.SetEnvironmentVariable("YANKI_Logging__EventLog", "false");
             Environment.SetEnvironmentVariable("YANKI_Logging__MinimumLevel", "Warning");
+            Environment.SetEnvironmentVariable("YANKI_Node__Roles", DefaultRoles);
 
-            // No search role until a flow needs the index (search_wire's index-sync, m3-integration): the default role
-            // is all, and the index would go under %ProgramData%. Should the role be taken, the index stays in temp.
-            Environment.SetEnvironmentVariable("YANKI_Node__Roles", "api,worker,push-relay");
-            Environment.SetEnvironmentVariable("YANKI_Search__IndexDirectory", Path.Combine(Path.GetTempPath(), "yanki-flow-tests", "search-" + Guid.NewGuid().ToString("N")));
+            // Never %ProgramData%: a host that takes the search role is given its own directory (PostConfigure).
+            Environment.SetEnvironmentVariable("YANKI_Search__IndexDirectory", Path.Combine(Path.GetTempPath(), "yanki-flow-tests", "search-unused"));
             _environmentSet = true;
         }
     }
 
-    private sealed class FlowApplicationFactory(ServerFlowHostBuilder owner, FlowFixture fixture, FlowReplayPauses pauses, FlowFaults faults)
+    private sealed class FlowApplicationFactory(
+        ServerFlowHostBuilder owner, FlowFixture fixture, FlowReplayPauses pauses, FlowFaults faults, string? indexDirectory)
         : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -120,10 +161,33 @@ internal sealed class ServerFlowHostBuilder
                     o.MigrateOnStartup = true;
                     o.CommandTimeoutSeconds = Math.Max(o.CommandTimeoutSeconds, 30);
                 });
-                services.PostConfigure<RealtimeOptions>(o => FlowLimits.Apply(fixture.Limits, o));
+                services.PostConfigure<RealtimeOptions>(o =>
+                {
+                    FlowLimits.Apply(fixture.Limits, o);
+
+                    // docs/protocol.md "Koşucuların M3 sorumlulukları": every TeamUpdated goes at once (P20 ar).
+                    o.TeamUpdatedWindowMs = 0;
+                });
                 services.PostConfigure<ChatOptions>(o => FlowLimits.Apply(fixture.Limits, o));
+                services.PostConfigure<TeamsOptions>(o => FlowLimits.Apply(fixture.Limits, o));
+                if (indexDirectory is not null)
+                {
+                    services.PostConfigure<SearchOptions>(o =>
+                    {
+                        o.IndexDirectory = indexDirectory;
+
+                        // A message is settled a moment after its commit instead of ten seconds (index-sync waits for it).
+                        o.FeedMarginMs = 100;
+                    });
+                }
+
                 services.AddSingleton<IReplayPausePoints>(pauses);
-                faults.Install(services);
+
+                // The fault decorators only for a flow that arms one: every other flow runs on the product's services alone.
+                if (fixture.Steps.Any(s => s is { Dir: "server-action", Action: "unavailable-next" or "lose-next-live" }))
+                {
+                    faults.Install(services);
+                }
                 owner.ConfigureServices?.Invoke(services);
             });
         }
@@ -136,10 +200,13 @@ internal sealed class ServerFlowHost : IFlowHost
     private readonly WebApplicationFactory<Program> _factory;
     private readonly IFlowSeeder _seeder;
 
-    internal ServerFlowHost(WebApplicationFactory<Program> factory, IFlowSeeder seeder, FlowReplayPauses pauses, FlowFaults faults)
+    private readonly string? _indexDirectory;
+
+    internal ServerFlowHost(WebApplicationFactory<Program> factory, IFlowSeeder seeder, FlowReplayPauses pauses, FlowFaults faults, string? indexDirectory)
     {
         _factory = factory;
         _seeder = seeder;
+        _indexDirectory = indexDirectory;
         Pauses = pauses;
         Faults = faults;
     }
@@ -171,9 +238,17 @@ internal sealed class ServerFlowHost : IFlowHost
         return world;
     }
 
-    public async Task<RealtimeTestClient> ConnectAsync(CancellationToken cancellationToken)
+    public Task<RealtimeTestClient> ConnectAsync(CancellationToken cancellationToken) => ConnectFromAsync(null, cancellationToken);
+
+    /// <summary>Opens a WebSocket whose transport reports <paramref name="remoteAddress"/> as the client's address.</summary>
+    public async Task<RealtimeTestClient> ConnectFromAsync(System.Net.IPAddress? remoteAddress, CancellationToken cancellationToken)
     {
         WebSocketClient client = _factory.Server.CreateWebSocketClient();
+        if (remoteAddress is not null)
+        {
+            client.ConfigureRequest = request => request.HttpContext.Connection.RemoteIpAddress = remoteAddress;
+        }
+
         System.Net.WebSockets.WebSocket socket = await client.ConnectAsync(new Uri("ws://localhost/ws"), cancellationToken);
         return new RealtimeTestClient(socket);
     }
@@ -186,5 +261,14 @@ internal sealed class ServerFlowHost : IFlowHost
     public Task RevokeSessionAsync(Guid connectionId, CancellationToken cancellationToken) =>
         FlowHostActions.RevokeAsync(_factory.Services, connectionId);
 
-    public ValueTask DisposeAsync() => _factory.DisposeAsync();
+    public Task IndexSyncAsync(CancellationToken cancellationToken) =>
+        _indexDirectory is null
+            ? throw new InvalidOperationException("This host has no search role (the flow has no index-sync step).")
+            : FlowIndexSync.WaitAsync(_factory.Services, _indexDirectory, cancellationToken);
+
+    public async ValueTask DisposeAsync()
+    {
+        await _factory.DisposeAsync();
+        ServerFlowHostBuilder.DeleteIndex(_indexDirectory);
+    }
 }

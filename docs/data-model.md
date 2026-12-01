@@ -418,8 +418,8 @@ kayıt anlamlı kalsın. Sıralı GUID PK sayesinde ekleme kümelenmiş indeksin
   | `team.owner_assign` | `team` / takım kimliği | Kurum yöneticisi sahipsiz takıma sahip atar; `data` atananı taşır |
 
   `data` kimlik taşır, mesaj gövdesi ya da başka kişisel veri taşımaz. Kurum yöneticisinin satırları M1'in admin satırları gibi
-  isteğin istemci adresini `ip_address`'te taşır (P20 (d)). Açık nokta (P20 (d), lider kararı bekler): WebSocket'ten gelen
-  moderatör silmesinin satırı bu derlemede adres taşımıyor (`docs/admin-api.md` "Moderasyonun denetim kaydı"); bu bir kural değildir.
+  isteğin istemci adresini `ip_address`'te taşır (P20 (d)); WebSocket'ten gelen moderatör silmesinin satırı da bağlantının
+  istemci adresini taşır (P20 (bt); `docs/admin-api.md` "Moderasyonun denetim kaydı").
 
 **`federation_peers`** — v1.1 için şema yer tutucusu. v1'de hiçbir kod okumaz; federasyonu açan
 göçün tamamen ekleme (additive) olması için şimdiden vardır. `UQ (domain)`.

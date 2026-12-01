@@ -268,6 +268,14 @@ public sealed class ConversationCommands
         {
             case MemberChangeStatus.Changed:
                 await AnnounceMembershipAsync(new MembershipChangedEvent(conversationId, result.MembersRev, [], [targetUserId]));
+
+                // P20 (as, bs): when ownership passed, the heir alone is told on its own connections, as a channel's heir
+                // is (docs/protocol.md "Sahiplik devri"); the other members learn it from the member list.
+                if (result.NewOwnerId is { } heir)
+                {
+                    await _events.PublishAsync(new ConversationUpdatedEvent(conversationId, ConversationUpdateScope.OneMember, 0, heir), CancellationToken.None);
+                }
+
                 return new MemberChangeOutcome(ConversationOutcomeStatus.Ok, result.MembersRev, []);
 
             case MemberChangeStatus.NoChange:

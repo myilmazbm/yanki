@@ -3,40 +3,45 @@ using Yanki.ContractTests.Flows.Runner;
 namespace Yanki.ContractTests.Flows;
 
 /// <summary>
-/// The M2 exit criterion's contract half (docs/m2-plan.md §1.3 item 1): every flow of <c>api/fixtures/chat</c>,
-/// unchanged, on the real composition root of <c>yanki.exe</c> over real SQL (<see cref="ServerFlowHostBuilder"/>,
-/// seeded by <see cref="SqlFlowSeeder"/>). One database for the class; each flow seeds fresh users.
-/// The flows the server runner does not run today are reported as skipped rows with the reason
-/// (<see cref="FlowServerSupport"/>): client-only flows always, <c>featureLevel</c> 3 flows until m3-integration.
+/// The contract half of the exit criteria (docs/m2-plan.md §1.3 item 1, docs/m3-plan.md §1.3 item 1): every flow of
+/// <c>api/fixtures/chat</c> a server can replay, M2 and M3, unchanged, on the real composition root of <c>yanki.exe</c>
+/// over real SQL (<see cref="ServerFlowHostBuilder"/>, seeded by <see cref="SqlFlowSeeder"/>; the search role only for
+/// a flow with <c>index-sync</c>). One database for the class; each flow seeds fresh users. Client-only flows are
+/// reported as skipped rows with the reason (<see cref="FlowServerSupport"/>): the client core's harness runs them.
 /// </summary>
-public sealed class M2FlowTests(M2FlowTests.Database database) : IClassFixture<M2FlowTests.Database>
+public sealed class ContractFlowTests(ContractFlowTests.Database database) : IClassFixture<ContractFlowTests.Database>
 {
     private static readonly string FixturesRoot = Path.GetDirectoryName(Realtime.WsFixture.Directory)!;
 
     /// <summary>Format-2 flows the server runner runs.</summary>
-    public static TheoryData<string> M2Flows => Flows(reason => reason is null);
-
-    /// <summary><c>featureLevel</c> 3 flows a server can replay; they wait for m3-integration.</summary>
-    public static TheoryData<string> M3Flows => Flows(reason => reason == FlowServerSupport.WaitsForM3IntegrationReason);
+    public static TheoryData<string> ServerFlows => Flows(reason => reason is null);
 
     /// <summary><c>serverReplay: false</c> flows.</summary>
     public static TheoryData<string> ClientOnlyFlows => Flows(reason => reason == FlowServerSupport.ClientOnlyReason);
 
     [Theory]
-    [MemberData(nameof(M2Flows))]
-    [MemberData(nameof(M3Flows), Skip = FlowServerSupport.WaitsForM3IntegrationReason)]
+    [MemberData(nameof(ServerFlows))]
     [MemberData(nameof(ClientOnlyFlows), Skip = FlowServerSupport.ClientOnlyReason)]
-    public async Task M2FlowRunsOnTheSqlBackedHost(string name)
+    public async Task FlowRunsOnTheSqlBackedHost(string name)
     {
         if (Database.Skipped)
         {
             return;
         }
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         FlowFixture flow = FlowFixtureParser.Load(FixturesRoot, name);
         var builder = new ServerFlowHostBuilder { ConnectionString = database.ConnectionString, Seeder = new SqlFlowSeeder() };
         await FlowRunner.RunAsync(flow, builder.StartAsync, cts.Token);
+    }
+
+    [Fact]
+    public void EveryServerReplayableFlowRuns()
+    {
+        // A flow above the level the node announces would be skipped silently by the theory's data: there is none.
+        Assert.DoesNotContain(
+            FlowFixtureParser.LoadEach(FixturesRoot).Select(l => l.Flow).OfType<FlowFixture>(),
+            f => FlowServerSupport.WhyNotRun(f) is { } reason && reason != FlowServerSupport.ClientOnlyReason);
     }
 
     private static TheoryData<string> Flows(Func<string?, bool> select)

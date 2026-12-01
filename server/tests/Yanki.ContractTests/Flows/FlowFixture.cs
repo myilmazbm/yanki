@@ -30,6 +30,9 @@ internal sealed record FlowFixture(
     /// <summary>The feature level an M2 server announces; the highest level an M2 flow may need.</summary>
     public const int M2FeatureLevel = 2;
 
+    /// <summary>The feature level of M3 (P1): what an M3 node announces and an M3 flow needs.</summary>
+    public const int M3FeatureLevel = 3;
+
     /// <summary>Fixture knobs a runner maps onto its own options (M2, then "M3 ekleri").</summary>
     public static readonly IReadOnlySet<string> LimitKeys = new HashSet<string>(StringComparer.Ordinal)
     {

@@ -627,7 +627,9 @@ kez üretilir ve her denemede aynıdır (`clientMsgId` gibi). Anahtar `(oluştur
 başka kullanıcının aynı `requestId`'si ayrı bir anahtardır. Aynı anahtarla gelen tekrar, ilk isteğin oluşturduğu grubu döndürür:
 `200 {"conversation": <sync satırı>}` (güncel hâliyle), `MembershipChanged` ve `membersRev` artışı yok, oluşturma kovasından düşmez;
 tekrarın `memberUserIds`/`title`'ı yok sayılır, ilk istek kazanır. Oluşturan o grubun artık üyesi değilse (ayrıldı ya da çıkarıldı) tekrar `404 not_found` alır
-("Üye olmayana yanıt"). Aynı anahtarla eşzamanlı iki istek tek grup oluşturur; ikisi de aynı grubu alır.
+("Üye olmayana yanıt"). Anahtar alanı oluşturan başına tektir ve gruplar, takımlar ve kanallar arasında ortaktır (M3): aynı
+oluşturanın bir takım ya da kanal için kullandığı `requestId` burada `404 not_found` alır (P20 (au), (bu)). Aynı anahtarla
+eşzamanlı iki istek tek grup oluşturur; ikisi de aynı grubu alır.
 
 Sıra (ilk başarısız adımın yanıtı döner): gövde biçimi (nesne değil, `requestId` yok ya da biçimce geçersiz, liste dizi değil,
 listede biçimce geçersiz kimlik, `title` dizge değil ya da boş) → `400 bad_request`; anahtar zaten varsa → yukarıdaki `200` ya da
@@ -1212,9 +1214,9 @@ arşivlenemez.
 
 **Sahiplik devri.** Takımın ya da kanalın son sahibi ayrılırsa ve başka üye varsa sahiplik en eski katılan üyeye (eşitlikte
 kanonik kimlik dizgesi en küçük olana) geçer (K9'un grup kuralı). Takımın sahipliğini devralan, rolü değiştiği için `TeamUpdated`
-alır ("İpuçları (M3)"). Kanalın sahipliğini devralan (kayıtlı sahip ayrıldığında, takımdan çıkarıldığında ya da kurum yöneticisi
-onu kanaldan çıkardığında) kendi bağlantılarında `ConversationUpdated` alır, kaldırmanın `MembershipChanged`'inin yanında; öteki
-üyeler yeni sahibi üye listesini yeniden okuyunca öğrenir (P20 (as)). Dizinden devre dışı bırakılan sahip yüzünden sahipsiz kalan
+alır ("İpuçları (M3)"). Bir kanalın ya da grubun sahipliğini devralan (kayıtlı sahip ayrıldığında, takımdan çıkarıldığında ya da kurum
+yöneticisi onu kanaldan çıkardığında; grupta sahip ayrıldığında) kendi bağlantılarında `ConversationUpdated` alır, kaldırmanın
+`MembershipChanged`'inin yanında; öteki üyeler yeni sahibi üye listesini yeniden okuyunca öğrenir (P20 (as), (bs)). Dizinden devre dışı bırakılan sahip yüzünden sahipsiz kalan
 takıma sahibi kurum yöneticisi atar (admin API).
 
 HTTP uçları "HTTP API (M3)"tedir; ipuçları "İpuçları (M3)"tedir. Kanal ve takım olaylarının doğrusu HTTP okumalarıdır; düğümlerde
@@ -1231,7 +1233,7 @@ başlangıç, yeniden bağlanma, bağlıyken periyodik) `GET /api/v1/teams`'i de
 | `OwnReactionsUpdated` | kullanıcının bir mesajdaki kendi tepkileri değişti | o kullanıcının her bağlantısı | "Benim tepkim" kaynak 2 |
 | `ConversationUpdated` | konuşmanın adı, konusu ya da arşiv durumu değişti | konuşmanın her üyesi | `/sync` (`[0, 2 sn]` jitter, birleştirilmiş) |
 | `ConversationUpdated` | bir üyenin kendi `muted`/`notifyLevel` ayarı değişti | o üyenin her bağlantısı | `/sync` (aynı) |
-| `ConversationUpdated` | alıcı bir kanalın sahipliğini devraldı ("Sahiplik devri") | yalnız devralanın her bağlantısı | `/sync` (aynı) |
+| `ConversationUpdated` | alıcı bir kanalın ya da grubun sahipliğini devraldı ("Sahiplik devri") | yalnız devralanın her bağlantısı | `/sync` (aynı) |
 | `TeamUpdated` | takımın kendisi değişti (adı ya da açıklaması) | takımın her üyesi (değişiklikten sonraki Genel üyeleri) | `GET /api/v1/teams` (`[0, 10 sn]` düzgün rastgele gecikme, birleştirilmiş) |
 | `TeamUpdated` | alıcının kendi takım üyeliği ya da rolü değişti: takımı oluşturdu, takıma eklendi, takımdan çıkarıldı ya da ayrıldı, rolü değişti | yalnız o kullanıcının her bağlantısı | aynı |
 | `MembershipChanged` (M2) | M2'deki gibi; M3'te kanal oluşturma, kanala katılma, ayrılma, ekleme, çıkarma, kanal yöneticisi rolünün değişmesi ve takım üyeliğinin Genel'e ve kanallara yansıması da | M2 kuralı | M2 kuralı ("Üyelik ipuçları", M3 değişikliği) |
@@ -1319,7 +1321,7 @@ ulaşan istek, sonunda bir şey değiştirmese de kovadan düşer.
 | Uç | Gövde → yanıt | Sıra (ilk başarısız adımın yanıtı döner) |
 |---|---|---|
 | `GET /api/v1/teams` | → `{"teams": [Takım]}` (çağıranın takımları) | — |
-| `POST /api/v1/teams` | `{"requestId", "name", "description"?}` → `201 {"team", "general": <sync satırı>}`; aynı `(oluşturan, requestId)` → `200` aynı gövde | biçim (`requestId` UUID, `name` boş değil) → `400`; anahtar var → `200` (çağıran artık takım üyesi değilse `404`); `name` > 100 ya da `description` > 1.000 kod noktası → `422`; yönetici kısıtı → `403`; oluşturma kovası (M2'nin konuşma oluşturma kovası) → `429`; oluşturma (takım, sahip, Genel kanal; Genel için `MembershipChanged{membersRev: 1}`; oluşturana `TeamUpdated`) |
+| `POST /api/v1/teams` | `{"requestId", "name", "description"?}` → `201 {"team", "general": <sync satırı>}`; aynı `(oluşturan, requestId)` → `200` aynı gövde | biçim (`requestId` UUID, `name` boş değil) → `400`; anahtar var → `200` (çağıran artık takım üyesi değilse `404`; anahtar aynı oluşturanın bir grubuna ya da kanalına aitse `404`); `name` > 100 ya da `description` > 1.000 kod noktası → `422`; yönetici kısıtı → `403`; oluşturma kovası (M2'nin konuşma oluşturma kovası) → `429`; oluşturma (takım, sahip, Genel kanal; Genel için `MembershipChanged{membersRev: 1}`; oluşturana `TeamUpdated`) |
 | `GET /api/v1/teams/{teamId}` | → `{"team": Takım}` | takım yok ya da üye değil → `404` |
 | `PATCH /api/v1/teams/{teamId}` | `{"name"?, "description"?}` → `200 {"team"}`; boş `description` açıklamayı siler | üye değil → `404`; biçim → `400`; sahip değil → `403`; uzunluk → `422`; yönetim kovası → `429`; yazma; değiştiyse takımın her üyesine `TeamUpdated` |
 | `GET /api/v1/teams/{teamId}/members` | sayfalı (`limit` 1–1.000, varsayılan 500) → `{"members": [{"userId", "role"}], "nextCursor"?}` | üye değil → `404`; biçim → `400` |
@@ -1327,7 +1329,7 @@ ulaşan istek, sonunda bir şey değiştirmese de kovadan düşer.
 | `DELETE /api/v1/teams/{teamId}/members/{userId}` | → `200 {}` | üye değil → `404`; hedef çağıran değil ve çağıran sahip değil → `403`; yönetim kovası → `429`; hedef üye değil → `200` (değişiklik yok); çıkarma ya da (hedef çağıransa) ayrılma: bütün kanal üyelikleri kilit sırasıyla (her biri `MembershipChanged`), çıkana `TeamUpdated`, sahiplik devri |
 | `PUT /api/v1/teams/{teamId}/members/{userId}/role` | `{"role": "owner" \| "member"}` → `200 {}` | üye değil → `404`; biçim → `400`; sahip değil → `403`; hedef takım üyesi değil → `404`; son sahibi `member` yapmak → `403`; yönetim kovası → `429`; yazma; değiştiyse rolü değişen kullanıcıya `TeamUpdated` |
 | `GET /api/v1/teams/{teamId}/channels` | sayfalı (`limit` 1–200, varsayılan 100) → `{"channels": [Kanal], "nextCursor"?}`: bütün açık kanallar ve çağıranın üyesi olduğu özel kanallar (takım sahibine bütün özel kanallar). Sıra: Genel önce, sonra katlanmış `title`'ın (dizindeki katlama, "Kullanıcı dizini") sıra (ordinal) karşılaştırması, eşitlikte kanonik kimlik dizgesi | üye değil → `404`; biçim (`limit`, `cursor`) → `400` |
-| `POST /api/v1/teams/{teamId}/channels` | `{"requestId", "title", "visibility", "topic"?}` → `201 {"conversation": <sync satırı>}`; aynı anahtar → `200` | üye değil → `404`; biçim → `400`; anahtar var → `200` (çağıran artık kanalın üyesi değilse `404`); `title` grup başlığı sınırını, `topic` 1.000 kod noktasını aşıyor → `422`; oluşturma kovası → `429`; takımın kanal sayısı sınırda → `422`; oluşturma (oluşturan kanal sahibi; oluşturana `MembershipChanged{membersRev: 1}`; `TeamUpdated` yok) |
+| `POST /api/v1/teams/{teamId}/channels` | `{"requestId", "title", "visibility", "topic"?}` → `201 {"conversation": <sync satırı>}`; aynı anahtar → `200` | üye değil → `404`; biçim → `400`; anahtar var → `200` (çağıran artık kanalın üyesi değilse `404`; anahtar aynı oluşturanın bir grubuna, takımına ya da başka bir takımın kanalına aitse `404`); `title` grup başlığı sınırını, `topic` 1.000 kod noktasını aşıyor → `422`; oluşturma kovası → `429`; takımın kanal sayısı sınırda → `422`; oluşturma (oluşturan kanal sahibi; oluşturana `MembershipChanged{membersRev: 1}`; `TeamUpdated` yok) |
 | `POST /api/v1/channels/{id}/join` | → `200 {"conversation": <sync satırı>}` | kanal yok ya da çağıran takım üyesi değil → `404`; çağıran zaten kanalın üyesi → `200` (açık ya da özel; olay yok, kovadan düşmez); kanal özel ve çağıran takım sahibi → `403` (P4: kendini ekleyemez); kanal özel → `404`; yönetim kovası → `429`; katılma (`visibleFromSeq = 1`, `lastReadSeq` = o anki `lastSeq`, `MembershipChanged`) |
 | `POST /api/v1/channels/{id}/leave` | → `200 {}` | üye değil → `404`; Genel → `403`; yönetim kovası → `429`; ayrılma (`MembershipChanged`, sahiplik devri) |
 | `POST /api/v1/channels/{id}/members` | `{"userIds": […]}` → `200 {"membersRev", "added": […]}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim → `400`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; etkin rol yetmiyor → `403`; yinelenenler çıkarıldıktan sonra 250'den çok kimlik → `422`; yönetim kovası → `429`; bilinmeyen, etkin olmayan ya da takım üyesi olmayan kullanıcı → `404`; ekleme (`visibleFromSeq = 1`, `lastReadSeq` = o anki `lastSeq`, `MembershipChanged`) |
