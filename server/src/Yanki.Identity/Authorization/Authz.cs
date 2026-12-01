@@ -22,9 +22,9 @@ namespace Yanki.Identity.Authorization;
 /// <para>M3 (T5): the conversation and team rule tables live here once, in <see cref="ConversationRules"/> and
 /// <see cref="TeamRules"/> (docs/protocol.md "Takımlar ve kanallar", the table, P4, P13 (a)). The write batches take the
 /// entry as a parameter and compare it with the committed role under their lock. <see cref="Permits"/> is that
-/// comparison, written out for the tests and for <see cref="IsAllowedAsync(SessionPrincipal, ConversationAction, Guid, CancellationToken)"/>;
-/// it is internal to this assembly, so the batches (Yanki.Data, mostly SQL) and the team code restate it and must keep
-/// its three rules: (1) a caller with no stored role is permitted only with
+/// comparison (its one C# home is <see cref="ConversationRoleRequirement.Permits"/> in Core, which the team use cases call
+/// too), used by the tests and by <see cref="IsAllowedAsync(SessionPrincipal, ConversationAction, Guid, CancellationToken)"/>;
+/// the batches (Yanki.Data, SQL) restate it and must keep its three rules: (1) a caller with no stored role is permitted only with
 /// <see cref="ConversationRoleRequirement.TeamOwnerWithoutMembership"/> and only as the channel's team owner; (2) the
 /// team owner is raised to <c>owner</c> only in a channel; (3) roles compare by their order
 /// <c>member &lt; admin &lt; owner</c> (the stored tinyint order). Only the table is shared; the rows of
@@ -175,18 +175,6 @@ internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership m
     internal static bool Permits(ConversationRoleRequirement requirement, ConversationType type, ConversationRole? storedRole, bool isTeamOwner)
     {
         ArgumentNullException.ThrowIfNull(requirement);
-        if (requirement.For(type) is not { } least)
-        {
-            return false;
-        }
-
-        bool teamOwner = type == ConversationType.Channel && isTeamOwner;
-        if (storedRole is not { } role)
-        {
-            return teamOwner && requirement.TeamOwnerWithoutMembership;
-        }
-
-        ConversationRole effective = teamOwner ? ConversationRole.Owner : role;
-        return effective >= least;
+        return requirement.Permits(type, storedRole, isTeamOwner);
     }
 }

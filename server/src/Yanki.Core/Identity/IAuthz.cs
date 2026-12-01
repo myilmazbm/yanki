@@ -147,6 +147,33 @@ public sealed record ConversationRoleRequirement(
         ConversationType.Channel => Channel,
         _ => null,
     };
+
+    /// <summary>
+    /// The one comparison of this requirement with a caller (docs/protocol.md "Takımlar ve kanallar", "Yetki"), its three
+    /// rules: (1) a caller with no stored role is permitted only as the channel's team owner and only where
+    /// <see cref="TeamOwnerWithoutMembership"/> says so; (2) the team owner is raised to <c>owner</c> only in a channel;
+    /// (3) roles compare in the order <c>member &lt; admin &lt; owner</c>. <c>Authz</c> and the team use cases call this;
+    /// the SQL batches restate it with the requirement as parameters (the oracle: <c>ConversationRuleTableTests</c>).
+    /// </summary>
+    /// <param name="type">The conversation's type.</param>
+    /// <param name="storedRole">The caller's stored role; <see langword="null"/> when the caller is not a member.</param>
+    /// <param name="isTeamOwner">The caller owns the channel's team (channels only).</param>
+    public bool Permits(ConversationType type, ConversationRole? storedRole, bool isTeamOwner)
+    {
+        if (For(type) is not { } least)
+        {
+            return false;
+        }
+
+        bool teamOwner = type == ConversationType.Channel && isTeamOwner;
+        if (storedRole is not { } role)
+        {
+            return teamOwner && TeamOwnerWithoutMembership;
+        }
+
+        ConversationRole effective = teamOwner ? ConversationRole.Owner : role;
+        return effective >= least;
+    }
 }
 
 /// <summary>M3 (T5): team-scoped actions (docs/protocol.md "Takımlar ve kanallar", the table). Values are only ever appended.</summary>

@@ -51,6 +51,23 @@ public sealed class M3EndpointSkeletonTests(YankiApplicationFactory factory) : I
         $"GET /api/v1/conversations/{Id}/threads/{Id}", // m3-chat
         $"GET /api/v1/conversations/{Id}/messages/{Id}/reactions?emoji=%F0%9F%91%8D", // m3-chat
         $"GET /api/v1/conversations/{Id}/audit?fromSeq=1&toSeq=2", // m3-chat
+        $"PUT /api/v1/conversations/{Id}/settings", // m3-teams, as every team and channel route below
+        "GET /api/v1/teams",
+        "POST /api/v1/teams",
+        $"GET /api/v1/teams/{Id}",
+        $"PATCH /api/v1/teams/{Id}",
+        $"GET /api/v1/teams/{Id}/members",
+        $"POST /api/v1/teams/{Id}/members",
+        $"DELETE /api/v1/teams/{Id}/members/{Id}",
+        $"PUT /api/v1/teams/{Id}/members/{Id}/role",
+        $"GET /api/v1/teams/{Id}/channels",
+        $"POST /api/v1/teams/{Id}/channels",
+        $"POST /api/v1/channels/{Id}/join",
+        $"POST /api/v1/channels/{Id}/leave",
+        $"POST /api/v1/channels/{Id}/members",
+        $"DELETE /api/v1/channels/{Id}/members/{Id}",
+        $"PUT /api/v1/channels/{Id}/members/{Id}/role",
+        $"PATCH /api/v1/channels/{Id}",
         "POST /api/v1/users/resolve", // m3-users
         "GET /api/v1/users/search?q=a", // m3-users
         "GET /api/v1/search?q=a", // m3-search-query

@@ -396,6 +396,7 @@ kayıt anlamlı kalsın. Sıralı GUID PK sayesinde ekleme kümelenmiş indeksin
   |---|---|---|
   | `message.moderator_delete` | `message` / mesaj kimliği | Gönderenden başkası mesajı siler (kanal sahibi ya da yöneticisi, takım sahibi, kurum yöneticisi) |
   | `conversation.archive` | `conversation` / konuşma kimliği | Kurum yöneticisi kanalı arşivler (kanalın ya da takımın sahibi arşivlediğinde yazılmaz) |
+  | `conversation.unarchive` | `conversation` / konuşma kimliği | Kurum yöneticisi kanalı arşivden çıkarır (P20 (d); kanalın ya da takımın sahibi çıkardığında yazılmaz) |
   | `conversation.member_remove` | `conversation` / konuşma kimliği | Kurum yöneticisi kanaldan üye çıkarır; `data` çıkarılanı taşır |
   | `team.member_remove` | `team` / takım kimliği | Kurum yöneticisi takımdan üye çıkarır; `data` çıkarılanı taşır |
   | `team.owner_assign` | `team` / takım kimliği | Kurum yöneticisi sahipsiz takıma sahip atar; `data` atananı taşır |
