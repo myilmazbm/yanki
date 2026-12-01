@@ -1330,7 +1330,9 @@ Yeniden başlatma provası bu satırların gerçek metnini çıktısına yazar.
 (`docs/configuration.md`, M3 seçenekleri): düğüm açıldıktan o kadar saniye sonra bir arka plan hizmeti bilerek hata verir
 ve süreç gerçek arızadaki yoldan (aynı gözlemci, olay 3851, kod 4) biter; düğüm logunda önce 3852 (açılışta, Warning)
 ve 3853 (tatbikat şimdi düşürüyor) görünür. **Normal işletimde asla ayarlanmaz**: ayarlı bir düğüm her açılışından sonra
-yeniden düşer (kurtarma eylemleri 5, 10, 30 sn sonra yeniden başlatır, sonra servis durur). `doctor`'ın `config` satırı
+yeniden düşer (kurtarma eylemleri 5, 10, 30 sn sonra yeniden başlatır; ondan sonraki her düşüşte son eylem, 30 sn sonra
+yeniden başlatma, tekrarlanır; sayaç ancak 24 saat hiç düşüş olmazsa sıfırlanır: servis kendiliğinden durmaz, ayar
+kaldırılana kadar düşüp yeniden başlar ve her döngünün bir kısmında kapalıdır). `doctor`'ın `config` satırı
 ayarlıyken Error verir. Prova `deploy\windows\Invoke-YankiFaultDrill.ps1` ile yapılır (yalnız atılabilir makinede):
 değişkeni yalnız durmuş servisin ortamına koyar, servisin 4 ile bitip yeni bir süreçte yeniden başladığını görür,
 değişkeni kaldırır ve istenen durdurmanın 0 ile bittiğini ve yeniden başlatılmadığını denetler. `msi\Test-Msi.ps1
