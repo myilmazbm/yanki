@@ -1,0 +1,189 @@
+// The loss audit's schedule (src/data/lossAudit.ts): after the list is synced, once per UTC day
+// and session, before midnight for a session that starts just before it, quiet until the
+// connection is open, and a failed run tried again with a growing pause, never two at once.
+import { MemoryStorage, noopLogger } from '@yanki/core';
+import type { ChatClient, LossAuditResult, NetworkMonitor, TimerHost } from '@yanki/core';
+import { expect, test } from 'vitest';
+import { LOSS_AUDIT_MARK_KEY, scheduleLossAudit } from '../../src/data/lossAudit.ts';
+
+const SECOND = 1_000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+const DAY_1 = Date.parse('2026-12-01T00:00:00Z');
+const DAY_2 = Date.parse('2026-12-02T00:00:00Z');
+
+const settle = () =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+
+/** A virtual wall clock with its timers. */
+class Clock implements TimerHost {
+  private readonly timers = new Map<number, { at: number; run: () => void }>();
+  private id = 0;
+  constructor(public time: number) {}
+  setTimeout(run: () => void, ms: number): unknown {
+    this.id += 1;
+    this.timers.set(this.id, { at: this.time + ms, run });
+    return this.id;
+  }
+  clearTimeout(handle: unknown): void {
+    this.timers.delete(handle as number);
+  }
+  now(): number {
+    return this.time;
+  }
+  async advance(ms: number): Promise<void> {
+    const end = this.time + ms;
+    for (;;) {
+      await settle();
+      let due: [number, { at: number; run: () => void }] | undefined;
+      for (const entry of this.timers) {
+        if (entry[1].at <= end && (due === undefined || entry[1].at < due[1].at)) due = entry;
+      }
+      if (due === undefined) break;
+      this.timers.delete(due[0]);
+      this.time = Math.max(this.time, due[1].at);
+      due[1].run();
+    }
+    this.time = end;
+    await settle();
+  }
+}
+
+function result(reported: boolean): LossAuditResult {
+  return {
+    conversationsChecked: 1,
+    mismatches: 0,
+    failedOperations: 0,
+    requests: 1,
+    budgetExhausted: false,
+    reported,
+  };
+}
+
+interface StoreState {
+  listSynced: boolean;
+  connection: string;
+  featureLevel: number;
+}
+
+function rig(start: number, options: { sessionId?: string; storage?: MemoryStorage } = {}) {
+  const clock = new Clock(start);
+  const storage = options.storage ?? new MemoryStorage();
+  let state: StoreState = { listSynced: false, connection: 'open', featureLevel: 3 };
+  const listeners = new Set<() => void>();
+  const runs: { at: number; signal: { readonly aborted: boolean } }[] = [];
+  let answer: () => Promise<LossAuditResult> = () => Promise.resolve(result(true));
+  const client = {
+    store: {
+      getState: () => state,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+    runLossAudit: (run?: { signal?: { readonly aborted: boolean } }) => {
+      runs.push({ at: clock.time, signal: run?.signal ?? { aborted: false } });
+      return answer();
+    },
+  } as unknown as Pick<ChatClient, 'store' | 'runLossAudit'>;
+  const network: NetworkMonitor = { online: true, subscribe: () => () => undefined };
+  const stop = scheduleLossAudit({
+    client,
+    kv: storage.kv,
+    sessionId: options.sessionId ?? 'session-1',
+    timers: clock,
+    network,
+    logger: noopLogger,
+    random: () => 0.5,
+  });
+  return {
+    clock,
+    storage,
+    runs,
+    stop,
+    set(partial: Partial<StoreState>) {
+      state = { ...state, ...partial };
+      for (const listener of listeners) listener();
+    },
+    answer(next: () => Promise<LossAuditResult>) {
+      answer = next;
+    },
+  };
+}
+
+test('runs after the list is synced, then once per UTC day and session', async () => {
+  const tab = rig(DAY_1 + 10 * HOUR);
+  await tab.clock.advance(MINUTE);
+  expect(tab.runs).toHaveLength(0); // the list is not the server's yet
+
+  tab.set({ listSynced: true });
+  await tab.clock.advance(5 * SECOND);
+  expect(tab.runs).toHaveLength(0); // not on the way to the first screen
+  await tab.clock.advance(10 * SECOND);
+  expect(tab.runs).toHaveLength(1);
+  expect(JSON.parse((await tab.storage.kv.get(LOSS_AUDIT_MARK_KEY)) ?? '{}')).toEqual({
+    sessionId: 'session-1',
+    day: '2026-12-01',
+  });
+
+  // A reload of the same session that day: nothing more.
+  tab.stop();
+  const reload = rig(tab.clock.time, { storage: tab.storage });
+  reload.set({ listSynced: true });
+  await reload.clock.advance(HOUR);
+  expect(reload.runs).toHaveLength(0);
+
+  // The tab stays open: the next UTC day's run comes in its first hour, by the wall clock.
+  await reload.clock.advance(DAY_2 - reload.clock.time + 4 * MINUTE);
+  expect(reload.runs).toHaveLength(0);
+  await reload.clock.advance(HOUR);
+  expect(reload.runs).toHaveLength(1);
+  reload.stop();
+
+  // Another session of the same user on this device runs its own.
+  const other = rig(reload.clock.time, { storage: tab.storage, sessionId: 'session-2' });
+  other.set({ listSynced: true });
+  await other.clock.advance(20 * SECOND);
+  expect(other.runs).toHaveLength(1);
+  other.stop();
+});
+
+test('a session that starts just before UTC midnight runs before it', async () => {
+  const tab = rig(DAY_2 - 12 * SECOND);
+  tab.set({ listSynced: true });
+  await tab.clock.advance(SECOND);
+  expect(tab.runs.map((run) => new Date(run.at).toISOString().slice(0, 10))).toEqual([
+    '2026-12-01',
+  ]);
+  tab.stop();
+});
+
+test('quiet until the connection is open; a failed run waits longer each time, never twice at once', async () => {
+  const tab = rig(DAY_1 + 9 * HOUR);
+  tab.set({ listSynced: true, connection: 'connecting' });
+  await tab.clock.advance(10 * MINUTE);
+  expect(tab.runs).toHaveLength(0);
+
+  tab.answer(() => Promise.resolve(result(false))); // the report did not reach the server
+  tab.set({ connection: 'open' });
+  await tab.clock.advance(15 * SECOND);
+  expect(tab.runs).toHaveLength(1);
+  await tab.clock.advance(MINUTE);
+  expect(tab.runs).toHaveLength(2);
+  await tab.clock.advance(MINUTE);
+  expect(tab.runs).toHaveLength(2); // the second pause is two minutes
+  await tab.clock.advance(MINUTE);
+  expect(tab.runs).toHaveLength(3);
+
+  // A run that does not end holds every later one back; stopping aborts it.
+  tab.answer(() => new Promise<LossAuditResult>(() => undefined));
+  await tab.clock.advance(4 * MINUTE);
+  expect(tab.runs).toHaveLength(4);
+  await tab.clock.advance(3 * HOUR);
+  expect(tab.runs).toHaveLength(4);
+  tab.stop();
+  expect(tab.runs[3]?.signal.aborted).toBe(true);
+  expect(await tab.storage.kv.get(LOSS_AUDIT_MARK_KEY)).toBeUndefined();
+});
