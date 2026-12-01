@@ -278,6 +278,14 @@ public sealed class SeqGapTracker
             .Take(Math.Max(_states.Count - target, 1))];
         if (_dropped.Count + drop.Count > _capacity)
         {
+            // Forgotten: their published values are withdrawn at the next TakeSearchable (Unknown), so the handle's map
+            // stays as bounded as this tracker. A forgotten conversation had no open gap, so the index holds every seq
+            // the feed was given for it and the request's last seq is a correct bound for it.
+            foreach (Guid id in _dropped.Keys)
+            {
+                _changed.Add(id);
+            }
+
             _dropped.Clear();
         }
 

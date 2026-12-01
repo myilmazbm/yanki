@@ -25,7 +25,9 @@ internal readonly record struct SearchableThrough(Guid ConversationId, long Seq)
 /// rows searchable completed, and readers only move forward, so the reader acquired afterwards holds every applied row of
 /// that conversation up to the value. The value may be older than the reader (rows above it may already be searchable);
 /// it is never newer. A conversation absent from the map has no value (<see cref="Unknown"/>).</para>
-/// <para><b>Size.</b> One entry per conversation fed since the open (a dictionary entry each); dropped with the handle.</para>
+/// <para><b>Size.</b> One entry per conversation the feed's tracker holds or keeps the highest seq of (at most twice its
+/// capacity, <see cref="Feed.SearchFeedSettings.TrackerCapacity"/>): a conversation the tracker forgets is published as
+/// <see cref="Unknown"/>, which removes its entry. Dropped with the handle.</para>
 /// </remarks>
 internal sealed class SearchableThroughMap
 {

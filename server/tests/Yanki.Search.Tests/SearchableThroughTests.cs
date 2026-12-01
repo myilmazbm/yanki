@@ -53,4 +53,22 @@ public sealed class SearchableThroughTests
         Assert.Empty(tracker.TakeSearchable());
         Assert.Equal(0, tracker.OpenGaps);
     }
+
+    [Fact]
+    public void A_conversation_the_tracker_forgets_leaves_the_published_values()
+    {
+        // A long-running node: many quiet conversations, each fed once. The published map stays as bounded as the tracker.
+        var tracker = new SeqGapTracker(16);
+        var map = new SearchableThroughMap();
+        Guid[] conversations = [.. Enumerable.Range(0, 200).Select(_ => Guid.NewGuid())];
+        for (int i = 0; i < conversations.Length; i++)
+        {
+            tracker.Observe(conversations[i], 1, At.AddSeconds(i));
+            map.Publish(tracker.TakeSearchable());
+        }
+
+        Assert.InRange(map.Count, 1, 2 * 16);
+        Assert.Equal(1, map.Get(conversations[^1]));
+        Assert.Equal(SearchableThroughMap.Unknown, map.Get(conversations[0]));
+    }
 }
