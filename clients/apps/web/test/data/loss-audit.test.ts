@@ -5,7 +5,9 @@
 import { MemoryStorage, noopLogger } from '@yanki/core';
 import type { ChatClient, LossAuditResult, NetworkMonitor, TimerHost } from '@yanki/core';
 import { expect, test } from 'vitest';
+import { createClient, scheduleClientLossAudit } from '../../src/data/engine.ts';
 import { LOSS_AUDIT_MARK_KEY, scheduleLossAudit } from '../../src/data/lossAudit.ts';
+import type { AppServices } from '../../src/platform/services.tsx';
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -222,4 +224,54 @@ test('quiet until the connection is open; a failed run waits longer each time, n
   tab.stop();
   expect(tab.runs[3]?.signal.aborted).toBe(true);
   expect(await tab.storage.kv.get(LOSS_AUDIT_MARK_KEY)).toBeUndefined();
+});
+
+test('once the schedule stops with its client, a report of a run still in flight never goes out', async () => {
+  // The data layer stops the schedule before `shutdown` (sign-out, hand-over, out of date): a run
+  // aborted mid-way still ends with its completion report (the core reports what it checked),
+  // and that report must not reach the server under the next session's cookie.
+  const requests: string[] = [];
+  const services = {
+    origin: 'http://localhost',
+    fetch: (url: string) => {
+      requests.push(url);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    },
+    auth: {
+      getToken: () => Promise.resolve(undefined),
+      checkSession: () => Promise.resolve({ status: 'unknown' }),
+    },
+  } as unknown as AppServices;
+  const storage = new MemoryStorage();
+  const client = createClient({
+    session: {
+      sessionId: '0193a2b4-0000-7000-8000-0000000000c3',
+      userId: '0193a2b4-0000-7000-8000-0000000000a1',
+      homeDomain: 'corp.example',
+      displayName: 'Test User',
+      isOrgAdmin: false,
+    },
+    services,
+    storage,
+  });
+  const report = {
+    kind: 'audit_completed' as const,
+    message: 'loss audit completed',
+    occurredAt: DAY_1,
+    audit: { conversationsChecked: 0, mismatches: 0, failedOperations: 0 },
+  };
+  const stop = scheduleClientLossAudit({
+    client,
+    kv: storage.kv,
+    sessionId: 'session-1',
+    timers: new Clock(DAY_1),
+    network: { online: true, subscribe: () => () => undefined },
+    logger: noopLogger,
+  });
+  await client.opsApi.reportClientError(report);
+  expect(requests).toHaveLength(1);
+
+  stop();
+  await expect(client.opsApi.reportClientError(report)).rejects.toThrow();
+  expect(requests).toHaveLength(1);
 });
