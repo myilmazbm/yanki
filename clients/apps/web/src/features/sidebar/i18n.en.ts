@@ -36,7 +36,7 @@ export default {
   previewSender: '{name}: {text}',
   previewDeleted: 'This message was deleted',
   previewUnknown: 'Message',
-  mentionEveryone: 'everyone',
+  mentionEveryone: 'channel',
   mentionUnknown: 'User',
   previewNone: 'No messages yet',
   previewPending: 'Sending: {text}',

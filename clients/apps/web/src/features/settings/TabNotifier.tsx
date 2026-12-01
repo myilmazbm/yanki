@@ -17,6 +17,7 @@ import type settingsCatalog from './i18n.tr.ts';
 import { settingsMessages } from './messages.ts';
 import { MessageNotifier } from './notifier.ts';
 import { getNotifyPrefs, notificationsAllowed } from './notifyPrefs.ts';
+import { plainText } from '../../text/plainText.ts';
 
 type T = Translate<typeof settingsCatalog>;
 
@@ -64,22 +65,6 @@ function useTitleCounter(): void {
 /** Code points of message text a notification carries at most. */
 const MAX_BODY = 120;
 
-/**
- * Plain text of a message body for a notification: mention tokens as `@name`, the K12 markers
- * dropped, whitespace collapsed, cut. A notification shows text, never markup.
- */
-function plainText(body: string, nameOf: (id: string) => string): string {
-  const text = body
-    .slice(0, 1_000)
-    .replace(/<@([\w-]+)>/g, (_token, id: string) => `@${nameOf(id)}`)
-    .replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
-    .replace(/[*_~`>#]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const points = Array.from(text);
-  return points.length > MAX_BODY ? `${points.slice(0, MAX_BODY).join('').trimEnd()}…` : text;
-}
-
 function nameOf(lookup: DirectoryLookup, t: T): string {
   return lookup?.displayName ?? t('notifyUser');
 }
@@ -101,8 +86,11 @@ export function describe(
         ? view.title
         : t(view.general === true ? 'notifyGeneral' : 'notifyGroup');
   if (content === 'sender') return { title: conversation, body: t('notifyNewMessage') };
-  const text = plainText(message.body, (id) =>
-    id === 'everyone' ? t('notifyEveryone') : nameOf(lookup(id), t),
+  const text = plainText(
+    message.body,
+    message.mentions,
+    { user: (id) => nameOf(lookup(id), t), everyone: t('notifyEveryone') },
+    MAX_BODY,
   );
   return {
     title: conversation,

@@ -17,9 +17,11 @@ import { ConversationMenu } from './ConversationMenu.tsx';
 import { useConversationName, useLastMessage } from './conversation.ts';
 import { listTime, useDayStart } from './day.ts';
 import { sidebarMessages } from './messages.ts';
-import { shortForm } from './preview.ts';
+import { plainText } from '../../text/plainText.ts';
+import type { MentionNames } from '../../text/plainText.ts';
 
-const EVERYONE = 'everyone';
+/** Code points of a body the row's last line carries at most (the row truncates visually too). */
+const PREVIEW_LENGTH = 140;
 
 /**
  * One row of the conversation list. The row itself is thin: the link with the list's keyboard
@@ -145,39 +147,43 @@ export const RowBody = memo(function RowBody({ id }: { readonly id: string }) {
   );
 });
 
-/** The last message's short form: an own pending or failed send first, then the newest held. */
+/**
+ * The last message's short form: an own pending or failed send of the main timeline first, then
+ * the newest message of the main timeline held (thread replies are not the conversation's last
+ * line, like they are not counted as unread).
+ */
 function Preview({ view }: { readonly view: ConversationView }) {
   const t = useT(sidebarMessages);
   const directory = useDirectoryCache();
   const last = useLastMessage(view.id, view.messagesVersion);
-  const pending = view.outbox.at(-1);
-  const nameOf = (userId: string): string =>
-    userId === EVERYONE
-      ? t('mentionEveryone')
-      : (directory.get(userId)?.displayName ?? t('mentionUnknown'));
+  const pending = view.outbox.filter((entry) => entry.parentId === undefined).at(-1);
+  const names: MentionNames = {
+    user: (userId) => directory.get(userId)?.displayName ?? t('mentionUnknown'),
+    everyone: t('mentionEveryone'),
+  };
   if (pending !== undefined) {
-    const text = shortForm(pending.body, nameOf);
+    const text = plainText(pending.body, pending.mentions, names, PREVIEW_LENGTH);
     return <>{t(pending.state === 'failed' ? 'previewFailed' : 'previewPending', { text })}</>;
   }
   if (last === null) return view.lastMessageAt === undefined ? <>{t('previewNone')}</> : null;
-  return <LastMessage message={last} group={view.type !== 'dm'} nameOf={nameOf} />;
+  return <LastMessage message={last} group={view.type !== 'dm'} names={names} />;
 }
 
 function LastMessage({
   message,
   group,
-  nameOf,
+  names,
 }: {
   readonly message: StoredMessage;
   readonly group: boolean;
-  readonly nameOf: (userId: string) => string;
+  readonly names: MentionNames;
 }) {
   const t = useT(sidebarMessages);
   const self = useSelfId();
   const sender = useUserName(group ? message.senderId : undefined);
   if (message.deletedAt !== undefined) return <>{t('previewDeleted')}</>;
   if (message.kind !== undefined && message.kind !== 0) return <>{t('previewUnknown')}</>;
-  const text = shortForm(message.body, nameOf);
+  const text = plainText(message.body, message.mentions, names, PREVIEW_LENGTH);
   if (message.senderId === self) return <>{t('previewYou', { text })}</>;
   return <>{group ? t('previewSender', { name: sender, text }) : text}</>;
 }

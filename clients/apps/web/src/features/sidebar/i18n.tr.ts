@@ -36,7 +36,7 @@ export default defineCatalog({
   previewSender: '{name}: {text}',
   previewDeleted: 'Bu mesaj silindi',
   previewUnknown: 'Mesaj',
-  mentionEveryone: 'herkes',
+  mentionEveryone: 'kanal',
   mentionUnknown: 'Kullanıcı',
   previewNone: 'Henüz mesaj yok',
   previewPending: 'Gönderiliyor: {text}',

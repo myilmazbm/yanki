@@ -37,7 +37,7 @@ export default {
   notifyHiddenBody: 'You have a new message.',
   notifySender: '{name}: {text}',
   notifyUser: 'User',
-  notifyEveryone: 'everyone',
+  notifyEveryone: 'channel',
   notifyGroup: 'Group',
   notifyGeneral: 'General',
 } satisfies TranslationOf<typeof tr>;
