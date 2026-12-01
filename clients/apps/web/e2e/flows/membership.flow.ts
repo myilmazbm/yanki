@@ -85,8 +85,10 @@ test('membership: leave a channel, make an owner, removed by the administrator, 
   });
 
   // Deniz leaves the channel from its details, after a confirmation; stays in the team.
+  // The team page's button: the tree on the left offers the same details once it lists the channel.
   await openTeam(deniz.page, t, team);
   await deniz.page
+    .getByRole('main')
     .getByRole('button', { name: t.teams('channelSettings', { name: 'proje' }) })
     .click();
   await deniz.page
