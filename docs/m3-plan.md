@@ -941,6 +941,9 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   kesiti ham metin kalır (K9 kutusu değişmez); istemci biçim işaretlerini göstermez, vurgular doğru sözcükte kalır
   (`m3-web-fixes5`; protokole yazıldı). (el) *Makine paylaşımı:* ölçüm sürerken öteki paketler derleme ve testlerini mantıksal
   işlemci 24–31'de koşturur; kayıtlı koşu makineyi bir bayrak dosyasıyla ayırır, o sırada öteki paketler derleme başlatmaz.
+  (em) *Ölçüm sırası:* sıcak yolun kayıtlı kümesi (§1.3 madde 3) arama takip paketleri birleştikten sonraki `main`'de koşar
+  (satır milestone'un kapandığı kodla ölçülür). Web bütçeleri betiğin kendi durağan sunucusu ve WebSocket vekiliyle kaydedilir
+  (bütçeler istemci yanının satırlarıdır; gerçek düğüm yolunu akışlar kapsar) ve kayıtta öyle yazılır.
   Paketler: `m3-search-followups` (iki mühendis sırayla: indeks ve düğüm, sonra sorgu), `m3-search-stem`, `m3-web-fixes5`.
   `m3-measure`'ın arama adımı ilk ikisinin birleşmesini bekler.
 
