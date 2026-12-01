@@ -250,6 +250,24 @@ describe('timeline window', () => {
     expect(chat.reads).toEqual([[C, 300n]]);
   });
 
+  test('a jump to a reply whose old root the device does not hold shows the root', async () => {
+    // The device holds 251..300 (the frontier is 250); the root, seq 10, is only on the server.
+    const chat = setUp(50, 250);
+    chat.frontier.set(C, 250n);
+    const reply = { ...message(C, 280), parentId: 'm-10' };
+    const stored = chat.stored.get(C) ?? [];
+    stored[stored.findIndex((m) => m.seq === 280n)] = reply;
+    const { result } = renderHook(() => useTimeline(C, { start: { at: 'seq', seq: 280n } }), {
+      wrapper: wrapper(chat),
+    });
+    await waitFor(() => {
+      expect(result.current.jump?.state).toBe('shown');
+    });
+    expect(result.current.jump?.key).toBe('m:m-10');
+    expect(result.current.hasNewer).toBe(true);
+    expect(chat.reads).toEqual([]);
+  });
+
   test('a jump near the newest messages ends once the reader sees the newest one', async () => {
     const chat = setUp(300, 0);
     const { result } = renderHook(() => useTimeline(C, { start: { at: 'seq', seq: 290n } }), {

@@ -625,9 +625,26 @@ export class TimelineWindow {
     }
     const parentId = found?.stored?.parentId;
     if (parentId === undefined) return found;
-    // A thread reply: its root is the row of the main timeline (the thread opens from there).
-    const root = await this.client.messageView(this.conversationId, { messageId: parentId });
-    this.check(generation);
+    // A thread reply: its root is the row of the main timeline (the thread opens from there). An
+    // old root the device does not hold is read with the thread's first page (it moves no
+    // watermark), then its surroundings like any other target.
+    const rootView = async (): Promise<MessageView | undefined> => {
+      const view = await this.client.messageView(this.conversationId, { messageId: parentId });
+      this.check(generation);
+      return view;
+    };
+    let root = await rootView();
+    if (root?.seq === undefined) {
+      const thread = await this.client.loadThread(this.conversationId, parentId, { limit: 1 });
+      this.check(generation);
+      if (!thread.rootVisible) return undefined;
+      root = await rootView();
+    }
+    if (root?.seq !== undefined && this.heldAt(root.seq) === undefined) {
+      await this.client.loadAround(this.conversationId, root.seq);
+      this.check(generation);
+      root = await rootView();
+    }
     return root?.seq !== undefined && this.heldAt(root.seq) !== undefined ? root : undefined;
   }
 

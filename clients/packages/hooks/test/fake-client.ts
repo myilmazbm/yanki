@@ -6,6 +6,7 @@ import type {
   ChatState,
   ConversationView,
   MessageQuery,
+  MessageRef,
   MessageView,
   OutboxEntry,
   StoredMessage,
@@ -82,6 +83,11 @@ export class FakeChat {
   readonly stored = new Map<string, StoredMessage[]>();
   /** What `loadOlder` brings from the "server", per conversation, `seq` ascending. */
   readonly server = new Map<string, StoredMessage[]>();
+  /**
+   * The history frontier, when a test fixes it (`loadAround`, `loadThread`); otherwise it is just
+   * below the lowest stored message while the "server" holds more.
+   */
+  readonly frontier = new Map<string, bigint>();
   readonly reads: [string, bigint][] = [];
   /** Every `focus` request, in order. */
   readonly focused: (readonly string[])[] = [];
@@ -109,7 +115,8 @@ export class FakeChat {
           const lowest = this.stored.get(id)?.at(0)?.seq;
           const below = (this.server.get(id)?.length ?? 0) > 0;
           return {
-            historyFrontier: below && lowest !== undefined ? lowest - 1n : 0n,
+            historyFrontier:
+              this.frontier.get(id) ?? (below && lowest !== undefined ? lowest - 1n : 0n),
             visibleFromSeq: 1n,
           };
         },
@@ -117,6 +124,28 @@ export class FakeChat {
       listMessages: (id: string, query: MessageQuery) => Promise.resolve(this.window(id, query)),
       messageViews: (id: string, query: MessageQuery) =>
         Promise.resolve(this.window(id, query).map(viewOf)),
+      messageView: (id: string, ref: MessageRef) => {
+        const found = (this.stored.get(id) ?? []).find((m) =>
+          'messageId' in ref ? m.id === ref.messageId : m.clientMsgId === ref.clientMsgId,
+        );
+        return Promise.resolve(found === undefined ? undefined : viewOf(found));
+      },
+      // A thread page stores its root (the replies do not matter here).
+      loadThread: (id: string, rootId: string) => {
+        const root = (this.server.get(id) ?? []).find((m) => m.id === rootId);
+        if (root !== undefined) this.keep(id, [root]);
+        return Promise.resolve({ hasMore: false, rootVisible: root !== undefined });
+      },
+      // The page around `seq` becomes a detached range (the frontier is fixed by the test).
+      loadAround: (id: string, seq: bigint) => {
+        const page = (this.server.get(id) ?? []).filter(
+          (m) => m.seq > seq - 25n && m.seq <= seq + 25n,
+        );
+        const range = { from: page.at(0)?.seq ?? seq, to: page.at(-1)?.seq ?? seq };
+        this.keep(id, page);
+        this.patch(id, { detachedRanges: [range] });
+        return Promise.resolve({ range, hasOlder: range.from > 1n, hasNewer: true });
+      },
       reconcile: () => Promise.resolve(),
       loadOlder: (id: string, limit = 50) => {
         const older = this.server.get(id) ?? [];
@@ -154,6 +183,16 @@ export class FakeChat {
     );
     this.state = { ...this.state, conversations, ...partial };
     for (const listener of [...this.listeners]) listener();
+  }
+
+  /** Stores messages read from the "server" (it keeps them), `seq` ascending, once each. */
+  private keep(id: string, messages: readonly StoredMessage[]): void {
+    const byId = new Map((this.stored.get(id) ?? []).map((m) => [m.id, m]));
+    for (const m of messages) byId.set(m.id, m);
+    this.stored.set(
+      id,
+      [...byId.values()].sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0)),
+    );
   }
 
   private window(id: string, query: MessageQuery): StoredMessage[] {
