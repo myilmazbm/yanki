@@ -1043,6 +1043,25 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   koşunun dosyalarına düşer. (fi) *İzleme listesine:* öldürülen arama düğümüne yönlenen istek öteki düğüme geçmeden önce
   yaklaşık 1 sn bekler ve bu, düğüm canlı listesinden düşene kadar (yaklaşık 15 sn) birkaç kez yinelenir (başarısız sorgu
   yok); düğümsüz açılan web uygulamasında tam çizilmiş zaman çizelgesi "meşgul" işaretli kalıyor.
+  *Pilot düzeneğinin duman koşusunda görülenlerin ayıklanması (2026-12-01; altı okuyucu, bir karşı okuyucu; yalnız okuma):*
+  (fj) **Kusur: presence aboneliği reddedilince yeniden denenmiyor.** `PresenceSubscribe` hız sınırına takılınca
+  (`RATE_LIMITED`; kova 1/sn, patlama 5; liste her yeniden dizildiğinde abonelik kümesi değişir) ne çekirdek ne `@yanki/hooks`
+  yeniden dener; sunucuda eski küme kalır ve çevrimiçi olan kişi listede "Çevrimdışı" görünmeyi sürdürür. Protokolün hata
+  tablosu "`retryAfterMs` sonra yeniden" der. Karar: çekirdek en güncel kümeyi `retryAfterMs` sonra bir kez daha gönderir
+  (okundu imlecindeki gibi), hooks abonelik değişikliklerini kısa bir pencerede birleştirir; kova değişmez. Dolu kuyrukta düşen
+  geçici presence güncellemesi (protokolün yazılı kuralı) izleme listesindedir. (fk) *Karar: istemcinin kendi bağlantısı açık
+  değilken presence bilinmez sayılır* (bugün son bilinen değer, "Çevrimiçi" dahil, gösterilmeye devam ediyor): depo bağlantı
+  açık olmaktan çıkınca presence'ı boşaltır, yeniden bağlanınca abonelik görüntüsü doldurur; `docs/client-core.md`'ye yazılır.
+  (fl) *Karar: seçilen bahsetmeden sonra eklenen boşluk, hemen ardından noktalama ya da kesme işareti yazılırsa kalkar*
+  ("@Ad Soyad." ve Türkçe ek için "@Ad Soyad'a"; bugün "@Ad Soyad ." oluyor). (fm) *Belge hatası, ürün değil:* istemcinin
+  `operation_failed` türünde hata bildirimi göndermesi hiç kararlaştırılmadı (kalıcı gönderim hatası denetim satırındaki
+  sayıdadır, P20 (cd), (dv); başarısız düzenleme, silme ve tepki yalnız kullanıcının ekranındadır); `docs/pilot.md` §6.2–6.3
+  ve `docs/operations.md` §12.2 böyle bir bildirimi okutur: belgeler düzeltilir (`ws_close` için de aynı), M3'te yeni bildirim
+  eklenmez. (fn) *Kusur değil:* silinmiş köke thread yanıtı protokolün kuralıdır ("Silinmiş köke yanıt verilebilir"), eylemin
+  sunulması doğrudur; "meşgul" işaretinin takılı kalması kodda doğrulanamadı (yükleme başarısız olunca işaret kalkıyor).
+  İzleme listesine: HTTP katmanında istemci yanı zaman aşımı yok (bağlantıyı kabul edip yanıt vermeyen düğümde geçmiş
+  yüklemesi tarayıcının ağ zaman aşımına kadar bekler). (fj)–(fm) `m3-web-fixes6` paketidir (ölçümden sonra); pilot haftası
+  onu beklemeden başlar ve birleşince yükseltilir.
   Paketler: `m3-search-followups` (iki mühendis sırayla: indeks ve düğüm, sonra sorgu), `m3-search-stem`, `m3-web-fixes5`.
   `m3-measure`'ın arama adımı ilk ikisinin birleşmesini bekler.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
