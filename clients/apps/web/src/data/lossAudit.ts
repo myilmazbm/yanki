@@ -40,8 +40,9 @@
  *   UTC day ends while that day has no completed run. Never two runs at once.
  *
  * The core obeys the announcement too (`runLossAudit` on a node that did not announce it sends
- * nothing and says `disabled`), so a run that starts just as a new `Welcome` turned it off waits
- * like the quiet states above instead of counting as a failure.
+ * nothing and says `disabled`; a new `Welcome` without it during a run ends the run between two
+ * conversations the same way), so such a run waits like the quiet states above instead of
+ * counting as a failure.
  *
  * Stopping aborts a run between its conversations, and an aborted run sends no completion report;
  * the engine chunk's wrapper also closes the client's HTTP then (`engine.ts`), so nothing of a

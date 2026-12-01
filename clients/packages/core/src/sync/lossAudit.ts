@@ -44,7 +44,11 @@ export interface LossAuditOptions {
   /**
    * Aborts the run between conversations. An aborted run sends no completion report and keeps
    * none of its conversations as checked (the next run checks them again); the digest requests
-   * it made still count against the day's budget.
+   * it made still count against the day's budget. An `audit_mismatch` it already sent is not
+   * taken back: when the difference remains, the next completed run reports it once more (the
+   * server's error list may show it twice for one session-day), so that the completion report
+   * that counts mismatches still counts it. A run that the node stops announcing during it ends
+   * the same way.
    */
   signal?: { readonly aborted: boolean };
 }
@@ -52,7 +56,9 @@ export interface LossAuditOptions {
 /**
  * The outcome of one run. A run on a node that did not announce the loss audit (the latest
  * `Welcome` of this client did not carry `limits.lossAuditEnabled`) does nothing: `disabled` is
- * `true` and every count is 0. Otherwise the conversations changed since the last completed run were compared
+ * `true` and every count is 0. A run during which a new `Welcome` stopped announcing it ends
+ * between two conversations like an aborted one: `disabled` is `true`, nothing is reported, and
+ * its counts are what it did before. Otherwise the conversations changed since the last completed run were compared
  * where the client had caught up (`W ≥ B'`, no open hole in `[A, B']`, `Wr ≥ R`), each mismatch
  * re-checked once after the usual fill. The counts are what the completion report carries
  * (`kind: 'audit_completed'`); each lasting mismatch was reported as `audit_mismatch`.
@@ -75,8 +81,9 @@ export interface LossAuditResult {
   /** `true` when the completion report reached the server. */
   reported: boolean;
   /**
-   * `true` when the node did not announce the loss audit: nothing was asked and nothing reported
-   * (docs/protocol.md "Kayıp denetimi özeti (T12)", the announcement).
+   * `true` when the node did not announce the loss audit, or stopped announcing it during the run:
+   * nothing (more) was asked and nothing reported (docs/protocol.md "Kayıp denetimi özeti (T12)",
+   * the announcement).
    */
   disabled: boolean;
 }

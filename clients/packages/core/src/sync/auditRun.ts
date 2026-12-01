@@ -24,7 +24,9 @@ import { auditDigest, DEFAULT_LOSS_AUDIT_BUDGET } from './lossAudit.js';
  *
  * Only on a node that announced the audit (`Welcome.limits.lossAuditEnabled`, P17 (c): while the
  * node's option is off the audit adds work to no path): otherwise a run asks nothing and reports
- * nothing. An aborted run (the client stopped) sends no completion report either.
+ * nothing. The announcement is read again between conversations: a reconnect whose `Welcome` no
+ * longer carries it ends the run like an abort, and the result says `disabled`. An aborted run
+ * (the client stopped) sends no completion report either.
  */
 
 const STATE_KEY = 'yanki.audit.v1';
@@ -53,7 +55,8 @@ export interface AuditDeps {
   failedOperations: () => number;
   /**
    * Whether the latest `Welcome` of this client announced the loss audit
-   * (`limits.lossAuditEnabled`). While it did not, a run sends nothing.
+   * (`limits.lossAuditEnabled`). While it did not, a run sends nothing; read before the run and
+   * again between conversations.
    */
   announced: () => boolean;
 }
@@ -181,8 +184,14 @@ export async function runLossAudit(
     .conversations()
     .filter((c) => c.synced)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  /** The latest `Welcome` stopped announcing the audit during this run. */
+  let withdrawn = false;
   for (const c of targets) {
     if (options.signal?.aborted === true) break;
+    if (!deps.announced()) {
+      withdrawn = true;
+      break;
+    }
     const mark = `${c.lastSeq.toString()}:${c.lastRev.toString()}`;
     if (state.checked[c.id] === mark) continue;
     if (c.seqWatermark <= c.historyFrontier) {
@@ -212,9 +221,13 @@ export async function runLossAudit(
     if (outcome === 'mismatch') mismatches += 1;
     state.checked[c.id] = mark;
   }
-  const aborted = options.signal?.aborted === true;
+  // A reconnect during the last conversation may have withdrawn it too.
+  if (!withdrawn && !deps.announced()) withdrawn = true;
+  const aborted = options.signal?.aborted === true || withdrawn;
   if (aborted) {
-    // Its counts are partial: the next run checks these conversations again and reports them.
+    // Its counts are partial: the next run checks these conversations again and reports them. An
+    // audit_mismatch already sent is sent again then if the difference remains: dropping its mark
+    // keeps the mismatch in the completion report's counts (LossAuditOptions.signal).
     state.checked = checkedBefore;
   } else {
     // Conversations the user left are not checked again.
@@ -246,6 +259,6 @@ export async function runLossAudit(
     requests,
     budgetExhausted,
     reported,
-    disabled: false,
+    disabled: withdrawn,
   };
 }

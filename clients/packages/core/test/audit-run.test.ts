@@ -71,56 +71,64 @@ describe('loss audit run', () => {
     expect(reports.map((r) => r.kind)).toEqual(['audit_completed']);
   });
 
-  it('an aborted run sends no completion report and keeps nothing as checked', async () => {
-    const storage = new MemoryStorage();
-    await storage.open();
-    const signal = { aborted: false };
-    let asked = 0;
-    const reports: ClientErrorReport[] = [];
-    const engine = {
-      conversations: () => [conversation(1), conversation(2)],
-    } as unknown as SyncEngine;
-    const api = {
-      auditDigest: () => {
-        asked += 1;
-        signal.aborted = true; // the client stops while the first request is out
-        return Promise.reject(new Error('the client stopped'));
-      },
-    } as unknown as ChatApi;
-    const ops: OpsApi = {
-      reportClientError: (report) => {
-        reports.push(report);
-        return Promise.resolve();
-      },
-    };
-    const result = await runLossAudit(
-      {
-        engine,
-        api,
-        ops,
-        kv: storage.kv,
-        timers: {
-          setTimeout: () => 0,
-          clearTimeout: () => undefined,
-          now: () => 1_780_000_000_000,
+  // `withdrawn`: a reconnect's Welcome stops announcing the audit while the run is under way.
+  it.each(['aborted', 'withdrawn'] as const)(
+    'a run that is %s sends no completion report and keeps nothing as checked',
+    async (end) => {
+      const storage = new MemoryStorage();
+      await storage.open();
+      const signal = { aborted: false };
+      let announced = true;
+      let asked = 0;
+      const reports: ClientErrorReport[] = [];
+      const engine = {
+        conversations: () => [conversation(1), conversation(2)],
+      } as unknown as SyncEngine;
+      const api = {
+        auditDigest: () => {
+          asked += 1;
+          // The client stops, or the node stops announcing, while the first request is out.
+          if (end === 'aborted') signal.aborted = true;
+          else announced = false;
+          return Promise.reject(new Error('the client stopped'));
         },
-        logger: noopLogger,
-        failedOperations: () => 0,
-        announced: () => true,
-      },
-      { signal },
-    );
-    expect({ asked, reports, reported: result.reported }).toEqual({
-      asked: 1,
-      reports: [],
-      reported: false,
-    });
-    // The request counts against the day's budget; no conversation is marked as checked.
-    expect(JSON.parse((await storage.kv.get('yanki.audit.v1')) ?? '{}')).toMatchObject({
-      requests: 1,
-      checked: {},
-    });
-  });
+      } as unknown as ChatApi;
+      const ops: OpsApi = {
+        reportClientError: (report) => {
+          reports.push(report);
+          return Promise.resolve();
+        },
+      };
+      const result = await runLossAudit(
+        {
+          engine,
+          api,
+          ops,
+          kv: storage.kv,
+          timers: {
+            setTimeout: () => 0,
+            clearTimeout: () => undefined,
+            now: () => 1_780_000_000_000,
+          },
+          logger: noopLogger,
+          failedOperations: () => 0,
+          announced: () => announced,
+        },
+        { signal },
+      );
+      expect({ asked, reports, reported: result.reported, disabled: result.disabled }).toEqual({
+        asked: 1,
+        reports: [],
+        reported: false,
+        disabled: end === 'withdrawn',
+      });
+      // The request counts against the day's budget; no conversation is marked as checked.
+      expect(JSON.parse((await storage.kv.get('yanki.audit.v1')) ?? '{}')).toMatchObject({
+        requests: 1,
+        checked: {},
+      });
+    },
+  );
 });
 
 /** A synced client on a fake node with one group that has a message; the audit run's result. */
