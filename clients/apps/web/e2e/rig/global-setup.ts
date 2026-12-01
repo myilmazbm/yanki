@@ -44,10 +44,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const teardown = async () => {
     const node = readState(runDir)?.nodePid;
     await killNode(node);
-    // The node's log is kept with the test results (the worktree's ignored folder) for a look
+    // The node's log is kept with the test results (in the work root, outside the checkout) for a look
     // after a failure; it holds no token, no message body and no personal data (logging rules).
     const logs = join(runDir, 'logs');
-    const kept = join(import.meta.dirname, '..', '.results', 'node-logs');
+    const kept = join(workRoot(), 'results', 'node-logs');
     rmSync(kept, { recursive: true, force: true });
     if (existsSync(logs)) cpSync(logs, kept, { recursive: true });
     const left = await cleanUp(runDir);
