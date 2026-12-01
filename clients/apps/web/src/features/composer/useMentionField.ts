@@ -1,6 +1,6 @@
 import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { MessageMentions } from '@yanki/core';
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent, RefObject, SyntheticEvent } from 'react';
 import { useDirectoryCache, useFeatureLevel } from '../../data/index.ts';
 import { useT } from '../../ui/index.ts';
@@ -101,6 +101,19 @@ export function useMentionField(
   const [dismissed, setDismissed] = useState<number>();
   const [activeId, setActiveId] = useState<string>();
   const handleRef = useRef<PickerHandle | null>(null);
+  // The caret a pick puts after the inserted name. It is set in the same commit that writes the
+  // pick's text, before the browser handles another key: a later step (a timer) would move the
+  // caret back over what the user typed in between.
+  const pendingCaret = useRef<number | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    const caret = pendingCaret.current;
+    const element = field.current;
+    if (caret === undefined || element === null) return;
+    pendingCaret.current = undefined;
+    element.focus();
+    element.setSelectionRange(caret, caret);
+  }, [state, field]);
 
   const query: MentionQuery | undefined = enabled
     ? mentionQuery(state.text, state.caret)
@@ -133,14 +146,7 @@ export function useMentionField(
       picked: existing === undefined ? [...state.picked, { id: choice.id, label }] : state.picked,
     });
     setActiveId(undefined);
-    const element = field.current;
-    if (element !== null) {
-      // After React wrote the new value: the caret goes after the inserted name, focus stays.
-      setTimeout(() => {
-        element.focus();
-        element.setSelectionRange(next.caret, next.caret);
-      }, 0);
-    }
+    pendingCaret.current = next.caret;
   };
 
   const onPickerKey = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
