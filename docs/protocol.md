@@ -821,7 +821,8 @@ kuralını değiştirdiği her yerde M2 kuralının yanında "**M3 değişikliğ
 
 - **Özellik düzeyi** (`docs/m3-plan.md` P1). Sürümü tek bir sayı anlatır: **özellik düzeyi**; M3 = 3. Düğüm onu istemciye
   `Welcome.featureLevel`'da, eşlerine mesh el sıkışmasında (`NodeHello.feature_level`, "Mesh (M3)") duyurur. M2 düğümünde ikisi
-  de yoktur (0). Düzeyi 3 olan düğüm `Welcome.limits`'in M3 alanlarının hepsini doldurur ("Sınırlar ve hız (M3)").
+  de yoktur (0). Düzeyi 3 olan düğüm `Welcome.limits`'in M3 alanlarının hepsini doldurur
+  (`lossAuditEnabled` hariç; "Sınırlar ve hız (M3)").
 - **Karışık sürüm yoktur** (v1 yayımlanana kadar). Bir kümenin bütün düğümleri aynı yapıyı koşar; M3 göçü düğümler durmuşken
   uygulanır (M2'den M3'e kademeli yükseltme yoktur). M3 düğümü düzeyi 3'ün altındaki eşi reddeder; M2 ve M3 düğümleri aynı mesh'te
   sessizce birlikte çalışamaz. **İlke** (v1'den sonraki her düzey için): bir küme N düzeyini ancak yaşayan bütün düğümleri N'yi
