@@ -1,6 +1,9 @@
 import { createRoute, notFound } from '@tanstack/react-router';
+import { createElement } from 'react';
 import { signInRoute } from '../features/auth/routes.ts';
+import { parseSeq } from '../features/timeline/index.ts';
 import { ChatPlaceholder } from '../shell/ChatPlaceholder.tsx';
+import { ConversationScreen } from '../shell/ConversationScreen.tsx';
 import { appRoute, rootRoute } from './roots.ts';
 
 /** `/`: the Chat section (placeholder until m3-web-nav and m3-web-chat). */
@@ -8,6 +11,31 @@ const homeRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/',
   component: ChatPlaceholder,
+});
+
+/**
+ * `/c/$conversationId`: a conversation open in the Chat section. `?seq=<seq>` shows that message in
+ * its surroundings (P19 (f)): the one entry point of a jump (search results, Activity items).
+ */
+export const conversationRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: 'c/$conversationId',
+  validateSearch: (search: Record<string, unknown>): { seq?: string } => {
+    const seq = parseSeq(search.seq);
+    return seq === undefined ? {} : { seq: seq.toString() };
+  },
+  component: function ConversationRoute() {
+    const { conversationId } = conversationRoute.useParams();
+    const { seq } = conversationRoute.useSearch();
+    const navigate = conversationRoute.useNavigate();
+    return createElement(ConversationScreen, {
+      conversationId,
+      targetSeq: parseSeq(seq),
+      onLeaveTarget: () => {
+        void navigate({ search: {}, replace: true });
+      },
+    });
+  },
 });
 
 /**
@@ -26,5 +54,5 @@ const adminRoute = createRoute({
 /** The route tree: the router and the shell only collect what features define. */
 export const routeTree = rootRoute.addChildren([
   signInRoute,
-  appRoute.addChildren([homeRoute, adminRoute]),
+  appRoute.addChildren([homeRoute, conversationRoute, adminRoute]),
 ]);
