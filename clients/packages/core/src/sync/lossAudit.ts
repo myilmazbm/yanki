@@ -41,12 +41,18 @@ export const DEFAULT_LOSS_AUDIT_BUDGET: Readonly<LossAuditBudget> = { requestsPe
 /** Options of one audit run. */
 export interface LossAuditOptions {
   budget?: LossAuditBudget;
-  /** Aborts the run between requests; what was checked so far is still reported. */
+  /**
+   * Aborts the run between conversations. An aborted run sends no completion report and keeps
+   * none of its conversations as checked (the next run checks them again); the digest requests
+   * it made still count against the day's budget.
+   */
   signal?: { readonly aborted: boolean };
 }
 
 /**
- * The outcome of one run: the conversations changed since the last completed run were compared
+ * The outcome of one run. A run on a node that did not announce the loss audit (the latest
+ * `Welcome` of this client did not carry `limits.lossAuditEnabled`) does nothing: `disabled` is
+ * `true` and every count is 0. Otherwise the conversations changed since the last completed run were compared
  * where the client had caught up (`W ≥ B'`, no open hole in `[A, B']`, `Wr ≥ R`), each mismatch
  * re-checked once after the usual fill. The counts are what the completion report carries
  * (`kind: 'audit_completed'`); each lasting mismatch was reported as `audit_mismatch`.
@@ -68,6 +74,11 @@ export interface LossAuditResult {
   budgetExhausted: boolean;
   /** `true` when the completion report reached the server. */
   reported: boolean;
+  /**
+   * `true` when the node did not announce the loss audit: nothing was asked and nothing reported
+   * (docs/protocol.md "Kayıp denetimi özeti (T12)", the announcement).
+   */
+  disabled: boolean;
 }
 
 // ---- SHA-256 (FIPS 180-4) without a platform API: the core has neither WebCrypto nor Node. ----

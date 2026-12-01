@@ -21,6 +21,10 @@ import { auditDigest, DEFAULT_LOSS_AUDIT_BUDGET } from './lossAudit.js';
  * frontier the local digest leaves out is known only from it. That step is not in the protocol's
  * audit rule yet (open for the lead, docs/client-core.md). Completion is reported with the counts
  * (`audit_completed`). The day's request budget is kept in the key/value area.
+ *
+ * Only on a node that announced the audit (`Welcome.limits.lossAuditEnabled`, P17 (c): while the
+ * node's option is off the audit adds work to no path): otherwise a run asks nothing and reports
+ * nothing. An aborted run (the client stopped) sends no completion report either.
  */
 
 const STATE_KEY = 'yanki.audit.v1';
@@ -47,6 +51,11 @@ export interface AuditDeps {
    * reaction leaves the queue, T14 rule 5).
    */
   failedOperations: () => number;
+  /**
+   * Whether the latest `Welcome` of this client announced the loss audit
+   * (`limits.lossAuditEnabled`). While it did not, a run sends nothing.
+   */
+  announced: () => boolean;
 }
 
 function day(ms: number): string {
@@ -72,8 +81,21 @@ export async function runLossAudit(
   options: LossAuditOptions = {},
 ): Promise<LossAuditResult> {
   const { engine, api, kv, timers } = deps;
+  if (!deps.announced()) {
+    return {
+      conversationsChecked: 0,
+      mismatches: 0,
+      failedOperations: 0,
+      requests: 0,
+      budgetExhausted: false,
+      reported: false,
+      disabled: true,
+    };
+  }
   const budget = options.budget?.requestsPerDay ?? DEFAULT_LOSS_AUDIT_BUDGET.requestsPerDay;
   const state = await readState(kv, day(timers.now()));
+  /** What was checked before this run: an aborted run keeps none of its own marks. */
+  const checkedBefore = { ...state.checked };
   let requests = 0;
   let checked = 0;
   let mismatches = 0;
@@ -190,24 +212,32 @@ export async function runLossAudit(
     if (outcome === 'mismatch') mismatches += 1;
     state.checked[c.id] = mark;
   }
-  // Conversations the user left are not checked again.
-  const present = new Set(targets.map((c) => c.id));
-  for (const id of Object.keys(state.checked)) {
-    if (!present.has(id)) Reflect.deleteProperty(state.checked, id);
+  const aborted = options.signal?.aborted === true;
+  if (aborted) {
+    // Its counts are partial: the next run checks these conversations again and reports them.
+    state.checked = checkedBefore;
+  } else {
+    // Conversations the user left are not checked again.
+    const present = new Set(targets.map((c) => c.id));
+    for (const id of Object.keys(state.checked)) {
+      if (!present.has(id)) Reflect.deleteProperty(state.checked, id);
+    }
   }
   await kv.set(STATE_KEY, JSON.stringify(state)).catch(() => undefined);
   const failedOperations = deps.failedOperations();
   let reported = false;
-  try {
-    await deps.ops.reportClientError({
-      kind: 'audit_completed',
-      message: 'loss audit completed',
-      occurredAt: timers.now(),
-      audit: { conversationsChecked: checked, mismatches, failedOperations },
-    });
-    reported = true;
-  } catch (error) {
-    deps.logger.warn('the loss audit report did not reach the server', { error });
+  if (!aborted) {
+    try {
+      await deps.ops.reportClientError({
+        kind: 'audit_completed',
+        message: 'loss audit completed',
+        occurredAt: timers.now(),
+        audit: { conversationsChecked: checked, mismatches, failedOperations },
+      });
+      reported = true;
+    } catch (error) {
+      deps.logger.warn('the loss audit report did not reach the server', { error });
+    }
   }
   return {
     conversationsChecked: checked,
@@ -216,5 +246,6 @@ export async function runLossAudit(
     requests,
     budgetExhausted,
     reported,
+    disabled: false,
   };
 }

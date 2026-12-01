@@ -57,6 +57,13 @@ export interface MessageLimits extends SendLimits {
   everyoneMaxMembers: number;
   reactionsPerSecond: number;
   reactionBurst: number;
+  /**
+   * Not a limit: the node runs the loss audit and expects this client to audit (T12; docs/protocol.md
+   * "Kayıp denetimi özeti (T12)"). `false` until the first `Welcome` of this client's lifetime and
+   * whenever the latest one did not carry it; never remembered across page loads. While `false`,
+   * `ChatClient.runLossAudit` sends nothing.
+   */
+  lossAuditEnabled: boolean;
 }
 
 /** The protocol's defaults of {@link MessageLimits}. */
@@ -68,18 +75,22 @@ export const DEFAULT_MESSAGE_LIMITS: Readonly<MessageLimits> = {
   everyoneMaxMembers: 100,
   reactionsPerSecond: 5,
   reactionBurst: 20,
+  lossAuditEnabled: false,
 };
 
 /**
  * The one mapping of `Welcome.limits` (`yanki.v1.ServerLimits`, whose field names these are) to
  * {@link MessageLimits}: a value of 0 means "not announced" and takes the default, except
- * `editWindowSeconds`, where 0 means no limit (proto). `undefined` (no `limits`) gives the
- * defaults. The send check, the engine's checks and `ChatState.limits` all read its result.
+ * `editWindowSeconds`, where 0 means no limit (proto), and `lossAuditEnabled`, which is `true` only
+ * when announced. `undefined` (no `limits`) gives the defaults. The send check, the engine's
+ * checks and `ChatState.limits` all read its result.
  */
 export function messageLimitsFrom(
   announced: Readonly<Partial<MessageLimits>> | undefined,
 ): Readonly<MessageLimits> {
-  const pick = (key: Exclude<keyof MessageLimits, 'editWindowSeconds'>): number => {
+  const pick = (
+    key: Exclude<keyof MessageLimits, 'editWindowSeconds' | 'lossAuditEnabled'>,
+  ): number => {
     const value = announced?.[key];
     return value !== undefined && value > 0 ? value : DEFAULT_MESSAGE_LIMITS[key];
   };
@@ -92,6 +103,7 @@ export function messageLimitsFrom(
     everyoneMaxMembers: pick('everyoneMaxMembers'),
     reactionsPerSecond: pick('reactionsPerSecond'),
     reactionBurst: pick('reactionBurst'),
+    lossAuditEnabled: announced?.lossAuditEnabled === true,
   };
 }
 
