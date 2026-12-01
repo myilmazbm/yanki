@@ -423,7 +423,9 @@ internal static class StemmerExampleList
 
     /// <summary>
     /// A second list, written after the first had shaped the protected roots and before the roots were extended to their
-    /// final size: how the rule does on words it was not tuned on. Its numbers are reported, not tuned against.
+    /// final size. The extension made most of its bases protected roots, so the product's figure on it measures the
+    /// lexicon; the test also scores it with those bases taken out of the lexicon, which is how the rule does on words
+    /// it does not know. Its numbers are reported, not tuned against.
     /// </summary>
     internal const string HeldOut = """
         ekstre: ekstreler ekstreyi ekstreye ekstrede ekstrenin ekstresi

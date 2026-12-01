@@ -28,9 +28,11 @@ internal sealed class StemLexicon
         MaxSuffixLength = _suffixes.Keys.Max(s => s.Length);
     }
 
-    // Nouns whose last vowel drops or whose last consonant doubles before a vowel-initial suffix: the stem such a
-    // suffix leaves, and the root ("izni", "izne" → izn → izin; "hakkı" → hakk → hak).
-    private static readonly (string Stem, string Root)[] Alternations =
+    /// <summary>
+    /// Nouns whose last vowel drops or whose last consonant doubles before a vowel-initial suffix: the stem such a
+    /// suffix leaves, and the root ("izni", "izne" → izn → izin; "hakkı" → hakk → hak).
+    /// </summary>
+    internal static readonly (string Stem, string Root)[] Alternations =
     [
         ("kayd", "kayıt"), ("ism", "isim"), ("şehr", "şehir"), ("fikr", "fikir"), ("vakt", "vakit"), ("ağz", "ağız"),
         ("akl", "akıl"), ("burn", "burun"), ("oğl", "oğul"), ("emr", "emir"), ("keyf", "keyif"), ("kayb", "kayıp"),

@@ -33,15 +33,28 @@ public sealed class StemmerQualityTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Words_the_rule_was_not_tuned_on_fare_no_worse_than_before()
+    public void Held_out_words_fare_no_worse_than_before()
     {
         List<Entry> entries = Parse(StemmerExampleList.HeldOut);
         string[] common = [.. Words(StemmerExampleList.Common).Select(Fold)];
 
+        // Most held-out bases entered the protected roots when the lists were extended, so the product's figure measures
+        // the lexicon; the rule on words it does not know is measured with the held-out bases taken out of it.
+        var held = new HashSet<string>(entries.Select(e => e.Base), StringComparer.Ordinal);
+        string Without(string list) => string.Join(' ', Words(list).Where(w => !held.Contains(StemLexicon.Fold(w))));
+        StemLexicon unseen = StemLexicon.Build(
+            Without(TurkishRoots.Nominal),
+            Without(TurkishRoots.Verbal),
+            StemLexicon.Alternations.Where(a => !held.Contains(StemLexicon.Fold(a.Root))));
+        int protectedBases = held.Count(b => StemLexicon.Default.Roots.ContainsKey(b));
+        output.WriteLine($"held out: {protectedBases} of {held.Count} bases are protected roots of the product");
+
         Score before = Measure(entries, common, LegacyTextStemmer.Stem);
         Score after = Measure(entries, common, TextStemmer.Stem);
+        Score rule = Measure(entries, common, token => TextStemmer.StemWith(token, unseen));
         Report("held out, before", before);
         Report("held out, after", after);
+        Report("held out, after, their bases not protected", rule);
 
         Assert.True(after.Reached >= before.Reached, $"recall fell from {before.Reached} to {after.Reached}");
         Assert.True(after.Collisions.Count <= before.Collisions.Count, $"collisions rose from {before.Collisions.Count} to {after.Collisions.Count}");
