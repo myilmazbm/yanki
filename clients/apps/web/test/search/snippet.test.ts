@@ -69,6 +69,9 @@ test('text that only looks like a mark stays', () => {
   expect(shown(window('5 * 3 ve \\*\\*değil ', ' a_b'), ['değil'])).toBe(
     `5 * 3 ve **[değil] ${'x'.repeat(SNIPPET_LENGTH - 23)} a_b`,
   );
+  expect(shown(window('evet:) tamam', ' <3'), ['tamam'])).toBe(
+    `evet:) [tamam]${'x'.repeat(SNIPPET_LENGTH - 15)} <3`,
+  );
   // A whole body (shorter than a window) keeps a mark it never closed: so does the timeline.
   expect(shown('**yarım', ['yarım'])).toBe('**[yarım]');
 });

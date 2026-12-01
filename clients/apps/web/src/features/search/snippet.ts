@@ -40,19 +40,19 @@ export const SNIPPET_LENGTH = 200;
 const WINDOW_MIN = SNIPPET_LENGTH - 2;
 
 // Noncharacters (U+FDD0..U+FDEF) are free for internal use; any in the snippet become U+FFFD.
-const OPEN = '﷐';
-const CLOSE = '﷑';
-const RESERVED = /[﷐-﷯]/g;
-const SENTINELS = /[﷐﷑]/g;
+const OPEN = '\uFDD0';
+const CLOSE = '\uFDD1';
+const RESERVED = /[\uFDD0-\uFDEF]/g;
+const SENTINELS = /[\uFDD0\uFDD1]/g;
 /**
  * An escaped delimiter (`\*`) becomes one of these before parsing, so a delimiter left in the
  * parser's text is known to be the source's own (a cut half) and an escaped one is not.
  */
 const ESCAPED: Readonly<Record<string, string>> = {
-  '*': '﷒',
-  _: '﷓',
-  '~': '﷔',
-  '`': '﷕',
+  '*': '\uFDD2',
+  _: '\uFDD3',
+  '~': '\uFDD4',
+  '`': '\uFDD5',
 };
 const UNESCAPED: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(ESCAPED).map(([char, mark]) => [mark, char]),
@@ -65,7 +65,7 @@ export function snippetPieces(
   snippet: string,
   highlights: readonly SnippetRange[],
 ): readonly SnippetPiece[] {
-  const text = snippet.replace(RESERVED, '�');
+  const text = snippet.replace(RESERVED, '\uFFFD');
   const cut = text.length >= WINDOW_MIN;
   let source = mark(text, highlights);
   if (cut) source = trimCutEdges(source);
@@ -147,7 +147,7 @@ function trimCutEdges(source: string): string {
       // `text]` alone is a link's text only when a tail follows; else the `]` is the text's own.
       tail === undefined ? whole : kept + keepSentinels(tail),
   );
-  text = text.replace(/^[^\s()<>[\]]*[/.:][^\s()<>[\]]*[)>]/, (dropped) => keepSentinels(dropped));
+  text = text.replace(/^[^\s()<>[\]]*[/.:][^\s()<>[\]]+[)>]/, (dropped) => keepSentinels(dropped));
   text = text.replace(/^([^\s<>]+)>/, (whole: string, rest: string) =>
     isTokenTail(rest.replace(SENTINELS, '')) ? keepSentinels(rest) : whole,
   );
