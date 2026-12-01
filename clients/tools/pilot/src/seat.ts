@@ -131,6 +131,7 @@ export class Seat extends Person {
       }
       await this.#withTimeout(this.#command(command, args));
       await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await this.noteFailedSends().catch(() => undefined);
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       outcome = `ERROR: ${(text.split('\n')[0] ?? '').slice(0, 400)}`;
@@ -450,6 +451,24 @@ export class Seat extends Person {
       case 'press': {
         const key = first ?? '';
         if (!KEYS.has(key)) throw new Error(`press takes one of ${[...KEYS].join(', ')}`);
+        // Enter or Space on a focused sign-out button is the same refused action as clicking it.
+        if (key === 'Enter' || key === 'Space') {
+          const focused = page.locator(':focus');
+          const label =
+            (await focused.count()) === 0
+              ? []
+              : [
+                  (await focused.first().getAttribute('aria-label')) ?? '',
+                  await focused
+                    .first()
+                    .innerText()
+                    .catch(() => ''),
+                ].map((text) => text.trim().toLocaleLowerCase('tr-TR'));
+          if (label.includes(t.settings('signOut').toLocaleLowerCase('tr-TR')))
+            throw new Error(
+              'signing out is not possible in the pilot: the seat could not sign in again',
+            );
+        }
         await page.keyboard.press(key === 'Space' ? ' ' : key);
         return;
       }

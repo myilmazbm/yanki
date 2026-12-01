@@ -6,7 +6,7 @@
 // brings everything down on a stop. Its control endpoint and the seats' command surface listen on
 // 127.0.0.1 only.
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -23,9 +23,11 @@ import type { JournalEvent } from './journal.ts';
 import { paths, readJson, readPilot, readSecret, utcDay, writeJson } from './layout.ts';
 import type { Paths, PilotPerson, PilotState, SupervisorState } from './layout.ts';
 import {
+  affinityOf,
   bindInstance,
   confineProcess,
   imageOf,
+  isElevated,
   killTree,
   processesUnder,
   startInstance,
@@ -36,12 +38,22 @@ import { Seat } from './seat.ts';
 
 /** A day's row is read this long after the UTC day ended (its open tabs' last audits are in). */
 const DAY_SETTLE_MS = 90 * 60_000;
+/**
+ * A first reading that fails is read once more this long after the day ended before it stands: an
+ * open tab's audit starts by 01:05 UTC and a report that did not reach the server is retried for
+ * up to 30 min at a time, so a late completion can come after the first reading.
+ */
+const DAY_REREAD_MS = 6 * 3600_000;
+/** A seat an agent left offline longer than this gets its network back (its next audit). */
+const SEAT_OFFLINE_MS = 15 * 60_000;
 const TICK_MS = 30_000;
 
 export interface SuperviseOptions {
   readonly work: string;
   readonly confine?: string;
   readonly pauseFile?: string;
+  /** Run even when the token is elevated (refused otherwise). */
+  readonly allowElevated?: boolean;
 }
 
 export function readDays(p: Paths): DayRow[] {
@@ -95,6 +107,7 @@ export async function evidenceFor(
     report = { error: error instanceof Error ? error.message : String(error) };
   }
   const events: JournalEvent[] = journal.read(day);
+  const firstDay = journal.days()[0];
   const row = judgeDay(
     {
       day,
@@ -103,6 +116,7 @@ export async function evidenceFor(
       people: pilot.people,
       events,
       report,
+      ...(firstDay === undefined ? {} : { firstDay }),
     },
     buildAtStartOf(journal, day),
   );
@@ -175,6 +189,10 @@ class Supervisor {
       await confineProcess(process.pid, this.#options.confine);
       this.log(`confined to processors ${this.#options.confine}`);
     }
+    // What this process really got: its token and its processor mask (inherited by all it starts).
+    const elevated = await isElevated();
+    const affinity = await affinityOf(process.pid);
+    this.#save({ elevated, affinity });
     this.#control = await this.#listen((request, response) => this.#onControl(request, response));
     this.#seatServer = await this.#listen((request, response) => this.#onSeat(request, response));
     this.#save({
@@ -185,9 +203,22 @@ class Supervisor {
       build: this.#pilot.currentBuild,
       pid: process.pid,
       confine: this.#options.confine ?? null,
+      affinity,
+      elevated,
       pauseFile: this.#options.pauseFile !== undefined,
     });
-    this.log(`started, build ${this.#pilot.currentBuild}`);
+    this.log(
+      `started, build ${this.#pilot.currentBuild}, token ${elevated ? 'ELEVATED' : 'not elevated'}, processors ${affinity}`,
+    );
+    if (elevated && this.#options.allowElevated !== true) {
+      this.#journal.write('problem', {
+        message:
+          'the supervisor runs elevated; refused (start it from an ordinary terminal, or pass --allow-elevated)',
+      });
+      this.#save({ problem: 'the supervisor runs with an elevated token; refused' });
+      await this.stop('refused: elevated token');
+      return;
+    }
 
     while (!this.#stopping) {
       try {
@@ -260,6 +291,7 @@ class Supervisor {
       secret: this.#secret,
       profileDir: this.#p.profile(person.ordinal),
       journal: this.#journal,
+      memoryFile: join(this.#p.state, `person-${String(person.ordinal).padStart(2, '0')}.json`),
     });
     this.#clients = watched
       .filter((person) => person.role === 'client')
@@ -367,6 +399,17 @@ class Supervisor {
       if (recent.length >= 5) throw new Error('the node ended five times in ten minutes');
       await this.#startNode(true);
     }
+    // A seat an agent left offline too long gets its network back: its next audit needs it.
+    for (const seat of this.#seats.values()) {
+      const since = seat.cutSince;
+      if (since !== null && Date.now() - since > SEAT_OFFLINE_MS) {
+        await seat.restore().catch(() => undefined);
+        this.#journal.write('seat-restored', {
+          ordinal: seat.ordinal,
+          minutes: Math.round((Date.now() - since) / 60_000),
+        });
+      }
+    }
     // A seat whose browser ended is opened again.
     for (const seat of this.#seats.values()) {
       if (!seat.browserRunning) {
@@ -400,12 +443,26 @@ class Supervisor {
       if (recorded.has(day)) continue;
       const end = Date.parse(`${day}T00:00:00Z`) + 24 * 3600_000;
       if (Date.now() < end + DAY_SETTLE_MS) continue;
-      const row = await evidenceFor(this.#p, this.#pilot, this.#journal, this.#secret, day, true);
-      const unread = row.reasons.some((reason) =>
+      const pending = join(this.#p.evidence, `first-reading-${day}.json`);
+      const first = readJson<DayRow>(pending);
+      if (first !== null && Date.now() < end + DAY_REREAD_MS) continue;
+      const read = await evidenceFor(this.#p, this.#pilot, this.#journal, this.#secret, day, true);
+      const unread = read.reasons.some((reason) =>
         reason.startsWith('the loss-audit report could not be read'),
       );
       if (unread && Date.now() < end + DAY_SETTLE_MS + 24 * 3600_000) continue;
+      // A failed first reading is kept and read once more later; the second reading stands.
+      if (read.verdict === 'failed' && first === null && Date.now() < end + DAY_REREAD_MS) {
+        writeJson(pending, read);
+        this.log(`day ${day}: first reading failed (${read.reasons.join('; ')}); read again later`);
+        continue;
+      }
+      const row: DayRow =
+        first === null
+          ? read
+          : { ...read, reread: { firstReadAt: first.readAt, firstReasons: first.reasons } };
       recordDay(this.#p, this.#journal, row);
+      rmSync(pending, { force: true });
       this.log(
         `day ${day}: ${row.verdict}${row.reasons.length > 0 ? ` (${row.reasons.join('; ')})` : ''}`,
       );
@@ -436,6 +493,8 @@ class Supervisor {
       nodePid: this.#nodePid ?? null,
       node: this.#baseUrl,
       confine: this.#options.confine ?? null,
+      affinity: this.#state.affinity ?? null,
+      elevated: this.#state.elevated ?? null,
       pauseFile: this.#options.pauseFile ?? null,
       clients: this.#clients.map((client) => client.status()),
       seats: [...this.#seats.values()].map((seat) => ({
@@ -484,6 +543,17 @@ class Supervisor {
     const match = /^\/seat\/(\d+)$/.exec(request.url ?? '');
     if (request.method !== 'POST' || match?.[1] === undefined) {
       response.writeHead(404).end();
+      return;
+    }
+    // Only a shell's request: JSON, and no Origin (a web page's cross-site request carries one).
+    if (request.headers.origin !== undefined) {
+      response.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+      response.end('requests from a web page are refused');
+      return;
+    }
+    if (!/^application\/json\s*(;|$)/i.test(request.headers['content-type'] ?? '')) {
+      response.writeHead(415, { 'content-type': 'text/plain; charset=utf-8' });
+      response.end('the body must be application/json');
       return;
     }
     const chunks: Buffer[] = [];

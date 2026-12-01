@@ -28,6 +28,10 @@ export type EventKind =
   | 'recovery'
   /** A send the person tried again three times and then left failed (the rig never deletes it). */
   | 'failed-send-left'
+  /** A send first seen failed ("Gönderilemedi") on a person's screen, resolved later or not. */
+  | 'failed-send-seen'
+  /** A seat left offline too long was given its network back by the supervisor. */
+  | 'seat-restored'
   /** An uncaught error in a page or a browser that ended. */
   | 'page-error'
   | 'browser-exit'
@@ -49,8 +53,8 @@ export class Journal {
     mkdirSync(dir, { recursive: true });
   }
 
-  write(kind: EventKind, fields: Record<string, unknown> = {}): void {
-    const at = new Date();
+  /** Writes an event; `at` other than now files it under that moment's UTC day. */
+  write(kind: EventKind, fields: Record<string, unknown> = {}, at = new Date()): void {
     const line = `${JSON.stringify({ at: at.toISOString(), kind, ...fields })}\n`;
     try {
       appendFileSync(join(this.#dir, `${utcDay(at)}.jsonl`), line);

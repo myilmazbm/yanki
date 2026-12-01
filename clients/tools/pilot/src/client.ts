@@ -6,7 +6,7 @@
 import type { Locator, Page } from 'playwright-core';
 import { product } from '../../../apps/web/e2e/flows/text.ts';
 import type { PilotPerson } from './layout.ts';
-import { Person } from './person.ts';
+import { Person, failedKey } from './person.ts';
 import type { PersonEnvironment } from './person.ts';
 import {
   STEP_MS,
@@ -98,7 +98,6 @@ export class ScriptedClient extends Person {
   readonly #peers: readonly string[];
   readonly #sent = new Map<string, Sent[]>();
   readonly #teams: string[] = [];
-  readonly #retried = new Map<string, number>();
   #counter = 0;
   #stopping = false;
   #wake: (() => void) | null = null;
@@ -362,16 +361,20 @@ export class ScriptedClient extends Person {
     }
     // A send that failed is sent again (up to three times per message, a step apart); after that
     // the person leaves it failed. The rig never deletes a failed send: that would clear the
-    // product's count of unresolved failures by the rig's hand, and the day must show it.
+    // product's count of unresolved failures by the rig's hand, and the day must show it. The
+    // count is kept per message (its body) across stops and resumes.
+    await this.noteFailedSends();
     const rows = timeline(page, t).getByRole('article');
     const again = rows.getByRole('button', { name: t.timeline('retry'), exact: true });
     const failedRows = rows.filter({ has: again });
     const shown = await failedRows.count().catch(() => 0);
     for (let index = 0; index < shown; index += 1) {
       const row = failedRows.nth(index);
-      const body = ((await row.innerText().catch(() => '')).split('\n')[0] ?? '').trim();
-      const tries = (this.#retried.get(body) ?? 0) + 1;
-      this.#retried.set(body, tries);
+      const key = await failedKey(row);
+      const memory = this.memory();
+      const tries = (memory.retried[key] ?? 0) + 1;
+      memory.retried[key] = tries;
+      this.remember();
       if (tries > 3) {
         if (tries === 4) this.note('failed-send-left', { tries: 3 });
         continue;

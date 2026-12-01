@@ -96,6 +96,10 @@ export interface SupervisorState {
   /** Set when the supervisor ended by a stop (not a crash). */
   readonly stoppedAt?: string | undefined;
   readonly problem?: string | undefined;
+  /** The supervisor's token was elevated (read by the supervisor itself at start). */
+  readonly elevated?: boolean | undefined;
+  /** The processor mask the supervisor got (hex), inherited by all it starts. */
+  readonly affinity?: string | undefined;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- the caller names the file's shape

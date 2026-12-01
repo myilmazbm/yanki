@@ -48,7 +48,7 @@ gönderilecek"** (bağlantı yok, sırada), **"Gönderildi"**, **"Gönderilemedi
 | `click <erişilebilir ad> [rol]`                         | Ekranda bu adı taşıyan düğmeye, bağlantıya, menü öğesine, sekmeye, seçeneğe tıklar.                                             |
 | `fill <alan etiketi> <metin>`                           | Bu etiketli alana yazar (gönderMEZ; gerekirse `press Enter`).                                                                   |
 | `press <tuş>`                                           | Enter, Shift+Enter, Escape, Tab, Shift+Tab, oklar, PageUp, PageDown, Home, End, Space, Backspace, Delete, Control+K, Control+E. |
-| `offline` / `online`                                    | Ağı keser / geri verir (trende tünele girmek gibi).                                                                             |
+| `offline` / `online`                                    | Ağı keser / geri verir (trende tünele girmek gibi). 15 dakikadan uzun kesik kalırsa düzenek geri verir.                         |
 | `reload`, `close-tab`, `open-tab`                       | Sayfayı yeniler; sekmeyi kapatır; yeniden açar.                                                                                 |
 | `open-link <adres>`                                     | Uygulamanın kendi adreslerinden birini açar (ör. "Mesajın bağlantısını kopyala"dan gelen).                                      |
 
@@ -62,9 +62,9 @@ düğmeleri ve alanları kullan (ayarlar, sohbet seçenekleri, kanal ayrıntıla
   dokunma; `stop`, `resume`, `remove` gibi komutları çalıştırma (pilotu yöneten sen değilsin).
 - Oturumu kapatma: pilotta oturum açma sayfası yoktur, koltuk bir daha giremez (`click` bunu reddeder).
 - Gerçek kişisel veri, parola ya da gizli bilgi yazma; konuşmalar uydurma bir iş günüdür.
-- Bir şey ters giderse bir kullanıcının yapacağını yap (yeniden dene, sayfayı yenile) ve not et. "Gönderilemedi" diye kalan
-  bir mesajı ya yeniden gönder ya sil: kalırsa o günün kaydı başarısız olur, bu bilerek yapılacak bir şey değildir; ama
-  çözemediysen olduğu gibi bırak ve raporuna yaz.
+- Bir şey ters giderse bir kullanıcının yapacağını yap (yeniden dene, sayfayı yenile) ve not et. Gördüğün her
+  "Gönderilemedi" mesajını raporuna yaz (ne zaman, hangi sohbette, ekrandaki neden) ve onu bir kullanıcının yapacağı gibi
+  çöz: çoğu kişi önce "Yeniden gönder"e basar.
 
 ## Ne raporlarsın
 

@@ -1,7 +1,8 @@
 # Yankı M3 pilotu: düzenek ve kayıt
 
-Durum: düzenek hazır ve kısa bir duman koşusundan geçti (aşağıda "Deneme koşusu"); UTC gün dönümünü içeren deneme ve hafta
-henüz başlamadı, tablo boştur.
+Durum: düzenek hazır ve kısa duman koşularından geçti (§6); hafta henüz başlamadı, tablo boştur. Ayrı bir gün dönümü
+denemesi yoktur: haftanın ilk gece yarısı düzeneğin de ilk gün dönümüdür; orada düzenekten kaynaklanan bir kusur çıkarsa
+düzeltilir ve hafta yeniden başlar.
 
 Bu belge M3'ün çıkış kriterinin 8. satırının (`docs/m3-plan.md` §1.3: **20 istemci, bir hafta, kayıp 0**) kaydıdır. Biçim
 sahibin 2026-12-01 yanıtlarından sonra liderin P21 kararıdır; kuralın kendisi `docs/protocol.md` "Kayıp denetimi özeti
@@ -25,19 +26,28 @@ ikisi gerçek pilotla birlikte M4'ün başına adlandırılmış istisna olarak 
 - **Bir şey başarısız olunca** istemci bir insanın yapacağını yapar ve olay günlüğe yazılır: gönderilemeyen mesajı
   "Yeniden gönder" ile yeniden gönderir (aynı mesaj için en çok üç kez; sonra olduğu gibi bırakır ve günlüğe
   `failed-send-left` yazar: düzenek gönderilemeyen bir mesajı **asla silmez**, çünkü silmek ürünün "çözülmemiş işlem
-  hatası" sayısını düzeneğin eliyle sıfırlar ve gün olduğundan temiz görünür), reddedilen
-  düzenleme, silme ya da tepkinin notunu kapatıp işi bir kez daha yapar, takılan ekranda Escape'e basar, üst üste üç
-  başarısızlıkta sayfayı yeniler, altıda tarayıcıyı yeniden açar, liste "Gönderilemedi" gösterirse o sohbeti açar.
+  hatası" sayısını düzeneğin eliyle sıfırlar ve gün olduğundan temiz görünür; yeniden deneme sayısı mesaj başına tutulur ve
+  durdurup sürdürmeden etkilenmez). Sunucunun reddettiği bir düzenleme, silme ya da tepkinin notunu kapatır ve işi yeniden
+  yapmaz: ürün mesajı sunucudaki hâline döndürür ve bunu çözülmemiş hata saymaz (`docs/pilot.md` §6.2). Düzeneğin kendi
+  adımı arayüzde tutmazsa (bir düğme beklenen sürede çıkmadı) yazma işini (gönderme, yanıt, tepki, düzenleme, silme,
+  bahsetme) bir kez daha yapar. Takılan ekranda Escape'e basar, üst üste üç başarısızlıkta sayfayı yeniler, altıda
+  tarayıcıyı yeniden açar, liste "Gönderilemedi" gösterirse o sohbeti açar.
   Sayıyı güzelleştirmek için hiçbir şey arayüzün dışından yapılmaz; sayan ürünün kendi kayıp denetimidir.
 - **Üst katman: ajan kullanıcılar.** On koltuk: aynı düğümün on kullanıcısı daha, her biri düzeneğin açık tuttuğu bir
   tarayıcı; Sonnet ve Haiku ajanları onları `127.0.0.1`'deki küçük bir komut yüzeyinden kabukla sürer (talimat:
   `clients/tools/pilot/AGENT.md`; kişilikleri ve işleri lider yazar). Komutların her biri bir kullanıcı eylemidir (tık,
   yazı, tuş); sayfada betik çalıştıran, depoyu okuyan ya da API çağıran komut yoktur. Her komut ekranın sonraki hâlini
   erişilebilirlik ağacı olarak döner (ekran okuyucunun duyduğu metin; mesaj durumları dahil). Sahip yeri belirleyince
-  birkaç gerçek kişi de katılır; kayıp denetimi hepsi için aynıdır.
-- **Hafta** yedi UTC günüdür (Türkiye saatiyle 03:00'ten 03:00'e). Satırı düşüren: bir uyuşmazlık, kapsanmamış bir
-  istemci-günü ya da kullanıcının çözmediği kalıcı bir işlem hatası; neden bulunup düzeltilince hafta yeniden başlar
-  (P21 (d)). Makinenin yeniden başlaması koşuyu keser: o günün kapsaması eksik kalır ve kayda yazılır. Hafta içinde düğüm
+  birkaç gerçek kişi de katılır; kayıp denetimi hepsi için aynıdır. Bir ajanın 15 dakikadan uzun çevrimdışı bıraktığı
+  koltuğa gözetmen ağı geri verir ve bunu günlüğe ve satırın kesintilerine yazar (çevrimdışı kalan koltuk ertesi günün
+  denetimini yapamaz; o, düzeneğin nedeniyle düşen bir gün olurdu).
+- **Hafta** yedi UTC gününün trafiğidir (gün 1–7; Türkiye saatiyle 03:00'ten 03:00'e) ve **gün 2–8'in satırlarıyla**
+  yargılanır. Ürün her oturumu UTC gününde bir kez, son denetiminden beri değişenlerle denetler: D gününün satırı D'nin ilk
+  denetimlerinin (açık sekmelerde 00:05–01:05 UTC) gördüğünü, yani büyük ölçüde D−1'in trafiğini gösterir; D'nin kendi
+  trafiği D+1'in satırındadır. Gün 1'in satırı tabandır (pilotun önceki trafiği yoktur). İstemciler gün 8'in satırı
+  yazılana kadar açık kalır (gün 9, 01:30 UTC; ilk okuma başarısızsa 06:00 UTC); ondan önceki son bir durdurma gün 7'nin
+  trafiğini kanıtsız bırakır ve kayıt bunu böyle yazar. Satırı düşüren: bir uyuşmazlık, kapsanmamış bir istemci-günü ya da
+  kullanıcının çözmediği kalıcı bir işlem hatası; neden bulunup düzeltilince hafta yeniden başlar (P21 (d)). Makinenin yeniden başlaması koşuyu keser: o günün kapsaması eksik kalır ve kayda yazılır. Hafta içinde düğüm
   yeni bir derlemeye geçebilir; kayıt hangi gün hangi derlemenin koştuğunu yazar, kayıp 0 yükseltmenin üzerinden de
   tutmalıdır.
 - **Ajanların bulguları** ürün geri bildirimidir: lider ayıklar, kusur olanlar düzeltme paketine gider. Satırı yalnız
@@ -73,19 +83,29 @@ ve `upgrade` iki seçenek daha alır, ikisi de varsayılanda kapalıdır:
   kalkınca kendiliğinden sürer; iki olay da günlüğe ve kayda kesinti olarak yazılır. Makine bir ölçüme ayrıldığında
   kullanılır.
 
-**Süreçler Claude uygulamasına ve kabuğa bağlı değildir.** `resume` gözetmeni WMI ile (`Win32_Process.Create`, gizli
-pencere) başlatır: gözetmenin üst süreci WMI sağlayıcısıdır, çağıranın iş nesnesinde (job) değildir, onu başlatan kabuk ya
-da uygulama kapanınca yaşamaya devam eder. Düğüm ve tarayıcılar gözetmenin alt süreçleridir ve yalnız gözetmenin tuttuğu bir
-iş nesnesindedir: gözetmen biterse onlar da biter, `resume` hepsini yeniden açar. WMI'nin başlattığı süreç çağıranın işlemci
-bağını devralmaz; düzenek çağıranınkini ona hemen verir (paylaşılan makinede kısıtlanmış bir kabuktan başlatılan pilot aynı
-işlemcilerde kalır). LocalDB örneğini kuran, durduran ya da silen komutlar (`init`, `stop`, `switch`, `remove`) da WMI ile
-koşar ve çıktılarını çağırana aktarır: paketlenmiş bir uygulamanın (Claude uygulaması) kabuğu kullanıcının kayıt defterinin
-özel bir kopyasını görür ve `sqllocaldb` örneklerini orada tutar; orada kurulan örnek gözetmen için yoktur (2026-12-01'de
-görüldü). Böylece her komut, kim çalıştırırsa çalıştırsın, aynı örnekleri görür. Makine yeniden başlarsa ya da kullanıcı
-oturumu kapatırsa pilot
-durur; `resume` kaldığı yerden sürer (aynı veritabanı, aynı kullanıcılar, aynı tarayıcı profilleri) ve kesinti kayda
-"önceki koşu durdurulmadan bitti" olarak geçer. Hiçbir şey kurulmaz ve yükseltme gerekmez (yönetici yetkisi gerektiren bir
-adım yoktur).
+**Süreçler Claude uygulamasına ve kabuğa bağlı değildir.** `resume` gözetmeni çağıranın süreç ağacının dışında başlatır:
+çağıran yönetici yetkisiyle (yükseltilmiş) çalışmıyorsa WMI ile (`Win32_Process.Create`, gizli pencere; üst süreç WMI
+sağlayıcısı), yükseltilmişse masaüstü kabuğuyla (Explorer'ın otomasyon nesnesinin `ShellExecute`'u; üst süreç Explorer):
+WMI çağıranın belirtecini aynen verir, Explorer kullanıcının sıradan belirtecini. **Pilot yükseltilmiş çalışmaz:** gözetmen
+her başlangıçta kendi belirtecini ve işlemci maskesini okur, günlüğe yazar (`supervisor-start`: `elevated`, `affinity`) ve
+`status` gösterir; belirteç yükseltilmişse günlüğe yazıp durur. Yalnız `--allow-elevated` bunu açar. Masaüstü kabuğu
+kullanılamazsa komut durur ve pilotu sıradan bir terminalden başlatmayı söyler:
+`node clients/tools/pilot/src/main.ts start --work <klasör>` (ya da `node <klasör>\pilot.mjs resume`).
+
+Gözetmen çağıranın iş nesnesinde (job) değildir; onu başlatan kabuk ya da uygulama kapanınca yaşamaya devam eder. Düğüm ve
+tarayıcılar gözetmenin alt süreçleridir ve yalnız gözetmenin tuttuğu bir iş nesnesindedir: gözetmen biterse onlar da biter,
+`resume` hepsini yeniden açar. Gözetmen işlemci maskesinin tamamını alır; `--confine` verilirse kendini o işlemcilere bağlar
+(alt süreçler devralır). Bağ yükseltmede taşınmaz: `upgrade` `--confine`'sız çalıştırılırsa yeni derleme bağsız koşar.
+LocalDB örneğini kuran, durduran ya da silen komutlar (`init`, `stop`, `switch`, `remove`) da aynı yoldan koşar ve
+çıktılarını çağırana aktarır: paketlenmiş bir uygulamanın (Claude uygulaması) kabuğu kullanıcının kayıt defterinin özel
+bir kopyasını görür ve `sqllocaldb` örneklerini orada tutar; orada kurulan örnek gözetmen için yoktur (2026-12-01'de
+görüldü). Böylece her komut, kim çalıştırırsa çalıştırsın, aynı örnekleri görür. Çalışma klasörü de iki tarafın aynı
+gördüğü bir yerde olmalıdır (`%LOCALAPPDATA%\Temp` altı öyledir; 2026-12-01'de denendi).
+
+Makine yeniden başlarsa ya da kullanıcı oturumu kapatırsa pilot durur; `resume` kaldığı yerden sürer (aynı veritabanı, aynı
+kullanıcılar, aynı tarayıcı profilleri). Kesinti hem `resume`'un günündeki hem koşunun son yaşam belirtisinin günündeki
+günlüğe yazılır ("koşu durdurulmadan bitti"), böylece kesilen günün satırı onu gösterir; gözetmeni bir sorun yüzünden
+indiren her `problem` olayı da kesintidir. Hiçbir şey kurulmaz; yönetici yetkisi gerektiren bir adım yoktur.
 
 **Sır:** tohumlanmış oturumların türediği sır yalnız `<klasör>\secret\run-secret`'tadır; dosyanın izni yalnız o kullanıcıya
 verilmiştir (miras kapalı). Hiçbir log, günlük ya da komut çıktısı onu ya da bir oturum belirtecini yazmaz. Tarayıcı
@@ -99,11 +119,21 @@ eder (bekleyen gönderim yeniden yollanır; P21 (c)'nin "kaldığı yerden" söz
 ## 3. Günün satırı
 
 Gözetmen her UTC gününün satırını gün bittikten 90 dk sonra (Türkiye saatiyle 04:30; açık sekmelerin gece yarısından sonraki
-denetimleri 00:05–01:05 UTC'de biter) bir kez yazar: admin API'den (`GET /api/v1/admin/loss-audit?day=…`, pilotun
-yöneticisiyle, bütün sayfalar) okur, ham yanıtları `<klasör>\evidence\raw\<gün>\`'e saklar, satırı
-`<klasör>\evidence\days.jsonl`'e ve tabloyu `<klasör>\evidence\table.md`'ye yazar. Rapor okunamazsa sonraki dakikalarda
-yeniden dener; bir gün sonra hâlâ okunamıyorsa gün "rapor okunamadı" diye başarısız yazılır. Pilotun hiç çalışmadığı gün de
-satır alır ("pilot o gün çalışmadı").
+denetimleri 00:05–01:05 UTC'de başlar) okur: admin API'den (`GET /api/v1/admin/loss-audit?day=…`, pilotun yöneticisiyle,
+bütün sayfalar), ham yanıtları `<klasör>\evidence\raw\<gün>\`'e saklar. Okuma temizse satırı
+`<klasör>\evidence\days.jsonl`'e ve tabloyu `<klasör>\evidence\table.md`'ye yazar. **Başarısız bir ilk okuma hemen
+durmaz:** ulaşamayan bir denetim bildirimi 30 dakikaya kadar aralarla yeniden denendiğinden geç tamamlanabilir; gözetmen
+günü gün bittikten 6 saat sonra (Türkiye saatiyle 09:00) bir kez daha okur, iki ham yanıtı da saklar, ikinci okuma geçer ve
+satır "yeniden okundu" der, ilk okumanın nedenleriyle. Rapor okunamazsa sonraki dakikalarda yeniden dener; bir gün sonra
+hâlâ okunamıyorsa gün "rapor okunamadı" diye başarısız yazılır. Pilotun hiç çalışmadığı gün de satır alır ("pilot o gün
+çalışmadı").
+
+"Kapsadığı trafik" sütunu satırın yargıladığı günü yazar (bir önceki UTC günü; pilotun ilk gününde "taban"). "Karşılaşılan
+kalıcı hata (çözülenler dahil)" sütunu o gün kişilerin ekranında ilk kez "Gönderilemedi" olarak görünen gönderimleri sayar,
+sonradan yeniden gönderilip gidenler dahil (`failed-send-seen`; betikli istemciler her adımdan, koltuklar her komuttan sonra
+bakar). Ürünün kendi kaydı bunu tutmaz: kayıp denetiminin sayacı yalnız o günün son denetimindeki çözülmemişleri gösterir ve
+web uygulaması `operation_failed` türünde istemci hatası raporu göndermez (`docs/pilot.md` §6.2 onu okumayı söyler; rapor
+gelmez). Bu sütun günü başarısız yapmaz; görünsün diye oradadır.
 
 Gün şu durumların **her birinde** başarısızdır ve nedeni düz sözle yazılır (`docs/pilot.md` §6.2):
 
@@ -120,10 +150,11 @@ derlemeleri (yayın zamanı ve commit) yazar.
 
 ## 4. Kayıt (hafta başlayınca dolar)
 
-| Gün (UTC) | Sonuç | Oturum açan / beklenen | Kapsanan | Tamamlanan denetim | Uyuşmazlık | Çözülmemiş işlem hatası | Kesintiler | Derleme | Neden |
-|---|---|---|---|---|---|---|---|---|---|
+| Gün (UTC) | Kapsadığı trafik | Sonuç | Oturum açan / beklenen | Kapsanan | Tamamlanan denetim | Uyuşmazlık | Çözülmemiş işlem hatası | Karşılaşılan kalıcı hata (çözülenler dahil) | Kesintiler | Derleme | Neden |
+|---|---|---|---|---|---|---|---|---|---|---|---|
 
-Satırlar `<klasör>\evidence\table.md`'den buraya taşınır; "Neden" sütunu boş değilse gün başarısızdır.
+Satırlar `<klasör>\evidence\table.md`'den buraya taşınır; "Neden" sütunu boş değilse gün başarısızdır. Hafta gün 2–8'in
+satırları temizse kapanır; gün 8'in satırı yazılmadan pilot son kez durdurulduysa kayıt "gün 7'nin trafiği kanıtsız" der.
 
 ## 5. Bulgular
 
@@ -141,7 +172,7 @@ durduruldu ve sürdürüldü (13:58), bir kez aynı ürün kaynağının yeni de
 yok"; derlemeler yalnız düzeneğin düzeltmeleriyle ayrışır). Kanıt komutuyla (`report`) okunan gün satırı: 22/22 oturum açtı,
 22 kapsandı, 22 tamamlanan denetim, uyuşmazlık 0, çözülmemiş işlem hatası 0. Denetim oturum başına UTC gününde bir kez koştuğu
 için bu satır her oturumun yalnız açılıştaki hâlini denetler; gün içindeki trafiği ertesi günün 00:05–01:05 UTC denetimi
-kapsar. Bunu gösterecek olan gün dönümlü deneme henüz yapılmadı.
+kapsar (§1, "Hafta").
 
 Koşunun bulduğu ve düzeltilen düzenek hataları: LocalDB örneği paketlenmiş uygulamanın kabuğunda kurulunca gözetmen onu
 göremedi (§2); son sekmesi kapanıp yeniden açılan bir tarayıcı süresiz oturum çerezini kaybedip oturum açma sayfasına düştü

@@ -42,6 +42,8 @@ export interface DayInput {
   readonly events: readonly JournalEvent[];
   /** The report, or why it could not be read. */
   readonly report: DayReport | { readonly error: string };
+  /** The pilot's first UTC day: its row is the baseline (no traffic of the pilot before it). */
+  readonly firstDay?: string;
 }
 
 export interface PersonDay {
@@ -59,6 +61,20 @@ export interface PersonDay {
 
 export interface DayRow {
   readonly day: string;
+  /**
+   * The UTC day whose traffic this row judges. The product audits each session once per UTC
+   * day, comparing what changed since its last audit: day D's audits (00:05-01:05 UTC for open
+   * tabs) check the state D-1's traffic left. The pilot's first day is the baseline (null).
+   */
+  readonly coversTrafficOf: string | null;
+  /**
+   * Sends the people met in a permanent failure that day ("Gönderilemedi" first seen on a row),
+   * resolved ones included (rig journal: the web app files no operation_failed report). Shown,
+   * never failing the day by itself.
+   */
+  readonly failuresMet: number;
+  /** Set when a failed first reading was read again before the row stood (its first reasons). */
+  readonly reread?: { readonly firstReadAt: string; readonly firstReasons: readonly string[] };
   readonly readAt: string;
   readonly final: boolean;
   readonly verdict: 'clean' | 'failed';
@@ -101,7 +117,15 @@ export function interruptionsOf(events: readonly JournalEvent[]): string[] {
       lines.push(`${time} started (build ${text(event.build)})`);
     else if (event.kind === 'supervisor-lost')
       lines.push(
-        `${time} found the previous run gone without a stop (last sign of life ${text(event.lastAlive ?? 'unknown')})`,
+        event.foundAt === undefined
+          ? `${time} found the previous run gone without a stop (last sign of life ${text(event.lastAlive ?? 'unknown')})`
+          : `${time} the run ended without a stop (its last sign of life; found by a resume at ${text(event.foundAt)})`,
+      );
+    else if (event.kind === 'problem')
+      lines.push(`${time} a problem took the pilot down: ${text(event.message ?? '')}`);
+    else if (event.kind === 'seat-restored')
+      lines.push(
+        `${time} seat ${text(event.ordinal)} had been offline ${text(event.minutes)} min; the supervisor gave its network back`,
       );
     else if (event.kind === 'node-exit' && event.expected !== true)
       lines.push(`${time} the node ended unexpectedly (exit ${text(event.code)})`);
@@ -215,8 +239,13 @@ export function judgeDay(input: DayInput, runningAtStart?: string): DayRow {
 
   const sum = (pick: (row: ReportRow) => number | string) =>
     rows.reduce((total, row) => total + count(pick(row)), 0);
+  const previous = new Date(Date.parse(`${input.day}T00:00:00Z`) - 24 * 3600_000)
+    .toISOString()
+    .slice(0, 10);
   return {
     day: input.day,
+    coversTrafficOf: input.firstDay !== undefined && input.day <= input.firstDay ? null : previous,
+    failuresMet: input.events.filter((event) => event.kind === 'failed-send-seen').length,
     readAt: input.readAt,
     final: input.final,
     verdict: reasons.length === 0 ? 'clean' : 'failed',
@@ -235,18 +264,28 @@ export function judgeDay(input: DayInput, runningAtStart?: string): DayRow {
   };
 }
 
+function reasonsOf(row: DayRow): string {
+  const reread =
+    row.reread === undefined
+      ? []
+      : [
+          `yeniden okundu; ilk okuma ${row.reread.firstReadAt}: ${row.reread.firstReasons.join('; ') || '-'}`,
+        ];
+  return [...row.reasons, ...reread].join('; ');
+}
+
 /** The record's table (docs/m3-pilot.md), one line per day. */
 export function tableOf(rows: readonly DayRow[]): string {
   const header =
-    '| Gün (UTC) | Sonuç | Oturum açan / beklenen | Kapsanan | Tamamlanan denetim | Uyuşmazlık | Çözülmemiş işlem hatası | Kesintiler | Derleme | Neden |\n' +
-    '|---|---|---|---|---|---|---|---|---|---|\n';
+    '| Gün (UTC) | Kapsadığı trafik | Sonuç | Oturum açan / beklenen | Kapsanan | Tamamlanan denetim | Uyuşmazlık | Çözülmemiş işlem hatası | Karşılaşılan kalıcı hata (çözülenler dahil) | Kesintiler | Derleme | Neden |\n' +
+    '|---|---|---|---|---|---|---|---|---|---|---|---|\n';
   const cell = (text: string) => text.replaceAll('|', '/').replaceAll('\n', ' ');
   return (
     header +
     rows
       .map(
         (row) =>
-          `| ${row.day}${row.final ? '' : ' (sürüyor)'} | ${row.verdict === 'clean' ? 'temiz' : '**başarısız**'} | ${String(row.signedIn)} / ${String(row.expected)} | ${String(row.covered)} | ${String(row.auditsCompleted)} | ${String(row.mismatches)} | ${String(row.failedOperations)} | ${cell(row.interruptions.join('; ') || '-')} | ${cell(row.builds.join(', ') || '-')} | ${cell(row.reasons.join('; ') || '-')} |`,
+          `| ${row.day}${row.final ? '' : ' (sürüyor)'} | ${row.coversTrafficOf ?? 'taban (yok)'} | ${row.verdict === 'clean' ? 'temiz' : '**başarısız**'} | ${String(row.signedIn)} / ${String(row.expected)} | ${String(row.covered)} | ${String(row.auditsCompleted)} | ${String(row.mismatches)} | ${String(row.failedOperations)} | ${String(row.failuresMet)} | ${cell(row.interruptions.join('; ') || '-')} | ${cell(row.builds.join(', ') || '-')} | ${cell(reasonsOf(row) || '-')} |`,
       )
       .join('\n') +
     '\n'

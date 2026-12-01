@@ -4,12 +4,14 @@
 // session as the session cookie (clients/apps/web/e2e/flows/fixtures.ts). The app's WebSocket
 // goes through a route that forwards it unchanged, so the connection can be cut like a lost
 // network and given back (the rig's `cuttable` people).
+import { createHash } from 'node:crypto';
 import { chromium } from 'playwright-core';
-import type { BrowserContext, Page } from 'playwright-core';
+import type { BrowserContext, Locator, Page } from 'playwright-core';
 import { SESSION_COOKIE, sessionToken } from '../../../apps/web/e2e/rig/rig-info.ts';
 import { texts } from '../../../apps/web/e2e/flows/text.ts';
 import type { Texts } from '../../../apps/web/e2e/flows/text.ts';
 import type { Journal } from './journal.ts';
+import { readJson, writeJson } from './layout.ts';
 import type { BrowserName, PilotPerson } from './layout.ts';
 
 export interface PersonEnvironment {
@@ -17,9 +19,28 @@ export interface PersonEnvironment {
   readonly secret: string;
   readonly profileDir: string;
   readonly journal: Journal;
+  /** What the person remembers across stops and resumes (failed sends seen and retried). */
+  readonly memoryFile: string;
+}
+
+/** Keyed by a hash of the message body: no body is written to disk by the rig. */
+interface Memory {
+  readonly retried: Record<string, number>;
+  readonly seen: string[];
 }
 
 const HEARTBEAT_MS = 10 * 60_000;
+
+/** A message row's own text (its body paragraph), not its hidden "name, HH:MM" label. */
+export async function failedKey(row: Locator): Promise<string> {
+  const body = await row
+    .getByRole('paragraph')
+    .first()
+    .innerText({ timeout: 2_000 })
+    .catch(() => '');
+  const text = body.trim();
+  return text === '' ? '' : createHash('sha256').update(text).digest('base64url').slice(0, 22);
+}
 /** Shorter than the seeded sessions' lifetime (cli.ts, 60 days). */
 const COOKIE_DAYS = 30;
 
@@ -33,6 +54,8 @@ export class Person {
   protected context: BrowserContext | null = null;
   #page: Page | null = null;
   #cut = false;
+  #cutAt: number | null = null;
+  #memory: Memory | null = null;
   readonly #routed = new Set<{ close: () => Promise<void> }>();
   #heartbeat: NodeJS.Timeout | null = null;
 
@@ -55,6 +78,41 @@ export class Person {
 
   get isCut(): boolean {
     return this.#cut;
+  }
+
+  /** When the network was cut (ms), or null. */
+  get cutSince(): number | null {
+    return this.#cutAt;
+  }
+
+  /**
+   * Notes each send shown failed ("Gönderilemedi", with its "Yeniden gönder") the first time this
+   * person sees it, resolved later or not: the row's "permanent failures met" column.
+   */
+  protected async noteFailedSends(): Promise<void> {
+    if (!this.hasPage) return;
+    const rows = this.page.getByRole('article').filter({
+      has: this.page.getByRole('button', { name: this.t.timeline('retry'), exact: true }),
+    });
+    const count = await rows.count().catch(() => 0);
+    for (let index = 0; index < count; index += 1) {
+      const key = await failedKey(rows.nth(index));
+      const memory = this.memory();
+      if (key === '' || memory.seen.includes(key)) continue;
+      memory.seen.push(key);
+      if (memory.seen.length > 500) memory.seen.splice(0, memory.seen.length - 500);
+      this.remember();
+      this.note('failed-send-seen');
+    }
+  }
+
+  protected memory(): Memory {
+    this.#memory ??= readJson<Memory>(this.env.memoryFile) ?? { retried: {}, seen: [] };
+    return this.#memory;
+  }
+
+  protected remember(): void {
+    if (this.#memory !== null) writeJson(this.env.memoryFile, this.#memory);
   }
 
   protected note(kind: Parameters<Journal['write']>[0], fields: Record<string, unknown> = {}) {
@@ -189,12 +247,14 @@ export class Person {
   async cut(): Promise<void> {
     if (this.context === null) return;
     this.#cut = true;
+    this.#cutAt ??= Date.now();
     await this.context.setOffline(true);
     for (const link of [...this.#routed]) await link.close();
   }
 
   async restore(): Promise<void> {
     this.#cut = false;
+    this.#cutAt = null;
     if (this.context !== null) await this.context.setOffline(false);
   }
 

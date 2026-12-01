@@ -102,6 +102,22 @@ describe('judgeDay', () => {
     }
   });
 
+  it("names the traffic a row judges, counts failures met, lists a problem's take-down", () => {
+    const events: JournalEvent[] = [
+      ...[1, 2, 3].map(open),
+      { at: '2026-12-02T09:00:00.000Z', kind: 'failed-send-seen', ordinal: 1 },
+      { at: '2026-12-02T10:00:00.000Z', kind: 'problem', message: 'boom' },
+    ];
+    const report = { enabled: true, rows: [row(1), row(2), row(3)] };
+    const input = { day: '2026-12-02', readAt: 'x', final: true, people, events, report };
+    const later = judgeDay({ ...input, firstDay: '2026-12-01' });
+    expect(later.coversTrafficOf).toBe('2026-12-01');
+    expect(later.failuresMet).toBe(1);
+    expect(later.verdict).toBe('clean');
+    expect(later.interruptions.join()).toMatch(/problem took the pilot down/);
+    expect(judgeDay({ ...input, firstDay: '2026-12-02' }).coversTrafficOf).toBeNull();
+  });
+
   it('says once that the pilot did not run on a day without any event', () => {
     const verdict = day({ enabled: true, rows: [] }, []);
     expect(verdict.verdict).toBe('failed');

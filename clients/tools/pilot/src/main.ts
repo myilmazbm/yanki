@@ -151,12 +151,14 @@ async function main(argv: readonly string[]): Promise<number> {
       seats: { type: 'string', default: '10' },
       confine: { type: 'string' },
       'pause-file': { type: 'string' },
+      'allow-elevated': { type: 'boolean', default: false },
     },
   });
   const p = paths(workFolder(values.work));
   const options = [
     ...(values.confine === undefined ? [] : ['--confine', values.confine]),
     ...(values['pause-file'] === undefined ? [] : ['--pause-file', values['pause-file']]),
+    ...(values['allow-elevated'] ? ['--allow-elevated'] : []),
   ];
   if (command === 'start' && existsSync(p.pilotFile))
     throw new Error(`${p.work} already holds a pilot: use resume (or upgrade).`);
@@ -168,7 +170,16 @@ async function main(argv: readonly string[]): Promise<number> {
   if (command === 'upgrade') return node(bundle, ['switch', '--build', id, ...options], p.work);
   const initialised = await node(
     bundle,
-    ['init', '--build', id, '--clients', values.clients, '--seats', values.seats],
+    [
+      'init',
+      '--build',
+      id,
+      '--clients',
+      values.clients,
+      '--seats',
+      values.seats,
+      ...(values['allow-elevated'] ? ['--allow-elevated'] : []),
+    ],
     p.work,
   );
   if (initialised !== 0) return initialised;

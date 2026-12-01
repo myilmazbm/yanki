@@ -194,23 +194,41 @@ async function resume(p: Paths, confine: string | undefined, pauseFile: string |
   }
   const journal = new Journal(p.journal);
   const previous = readJson<SupervisorState>(p.supervisorFile);
-  if (previous !== null && previous.stoppedAt === undefined)
+  if (previous !== null && previous.stoppedAt === undefined) {
     journal.write('supervisor-lost', { previousPid: previous.pid, lastAlive: previous.aliveAt });
+    // Also on the day the run died (its last sign of life), so that day's row shows the gap.
+    const lastAlive = new Date(previous.aliveAt);
+    if (!Number.isNaN(lastAlive.getTime()) && utcDay(lastAlive) !== utcDay(new Date()))
+      journal.write(
+        'supervisor-lost',
+        {
+          previousPid: previous.pid,
+          lastAlive: previous.aliveAt,
+          foundAt: new Date().toISOString(),
+        },
+        lastAlive,
+      );
+  }
   await cleanLeftovers(p);
 
   const bundle = join(p.build(pilot.currentBuild), 'pilot', 'pilot.mjs');
-  const quote = (text: string) => `"${text}"`;
-  const commandLine = [
-    quote(process.execPath),
-    quote(bundle),
-    'supervise',
-    '--work',
-    quote(p.work),
-    ...(confine === undefined ? [] : ['--confine', confine]),
-    ...(pauseFile === undefined ? [] : ['--pause-file', quote(pauseFile)]),
-  ].join(' ');
-  const pid = await startDetached(commandLine, p.work);
-  say(`supervisor ${String(pid)} started (build ${pilot.currentBuild}); waiting for it to come up`);
+  const { pid, how } = await startDetached(
+    process.execPath,
+    [
+      bundle,
+      'supervise',
+      '--work',
+      p.work,
+      ...(confine === undefined ? [] : ['--confine', confine]),
+      ...(pauseFile === undefined ? [] : ['--pause-file', pauseFile]),
+      ...(allowElevated ? ['--allow-elevated'] : []),
+    ],
+    p.work,
+    allowElevated,
+  );
+  say(
+    `supervisor ${String(pid)} started by ${how === 'wmi' ? 'WMI' : 'the desktop shell (an ordinary token)'} (build ${pilot.currentBuild}); waiting for it to come up`,
+  );
   const deadline = Date.now() + 15 * 60_000;
   let last = '';
   while (Date.now() < deadline) {
@@ -299,6 +317,8 @@ async function status(p: Paths): Promise<void> {
       const answer = (await (await control(state, p, 'GET', '/status')).json()) as {
         nodePid: number | null;
         confine: string | null;
+        affinity: string | null;
+        elevated: boolean | null;
         clients: {
           ordinal: number;
           name: string;
@@ -312,7 +332,9 @@ async function status(p: Paths): Promise<void> {
         }[];
         seats: { ordinal: number; name: string; running: boolean }[];
       };
-      say(`node pid ${String(answer.nodePid)}; confinement ${answer.confine ?? 'off'}`);
+      say(
+        `node pid ${String(answer.nodePid)}; confinement ${answer.confine ?? 'off'}; processors (mask) ${answer.affinity ?? 'unknown'}; token ${answer.elevated === null ? 'unknown' : answer.elevated ? 'ELEVATED' : 'not elevated'}`,
+      );
       for (const client of answer.clients)
         say(
           `  client ${String(client.ordinal).padStart(2)} ${client.name.padEnd(22)} ${client.browser.padEnd(6)} ${client.phase.padEnd(8)} ${String(client.actions).padStart(5)} actions ${String(client.failures).padStart(3)} failed ${String(client.recoveries).padStart(3)} recovered  ${client.action ?? ''}`,
@@ -337,6 +359,20 @@ async function status(p: Paths): Promise<void> {
       false,
     );
     say(`\ntoday so far (provisional)\n${tableOf([row])}`);
+  }
+  // The week's rule (P21, docs/m3-pilot.md §3): a day's traffic is judged by the next day's row.
+  const first = new Journal(p.journal).days()[0];
+  if (first !== undefined) {
+    const at = (offset: number) =>
+      new Date(Date.parse(`${first}T00:00:00Z`) + offset * 24 * 3600_000)
+        .toISOString()
+        .slice(0, 10);
+    say(
+      `\nthe week: traffic of ${at(0)} to ${at(6)} (days 1-7) is judged by the rows of ${at(1)} to ${at(7)}; ` +
+        `${at(0)}'s row is the baseline. Keep the clients open until ${at(7)}'s row is written ` +
+        `(${at(8)} about 01:30 UTC, about 06:00 UTC when a failed first reading is read again); ` +
+        `a final stop before that leaves ${at(6)}'s traffic unproven.`,
+    );
   }
 }
 
@@ -405,7 +441,8 @@ async function switchBuild(
   });
   new Journal(p.journal).write('upgrade', { from: pilot.currentBuild, to: build });
   say(`build ${pilot.currentBuild} -> ${build}`);
-  await resume(p, confine ?? keep?.confine, pauseFile ?? keep?.pauseFile);
+  // The processor binding is not carried over: without --confine the new build runs unbound.
+  await resume(p, confine, pauseFile ?? keep?.pauseFile);
 }
 
 async function remove(p: Paths): Promise<void> {
@@ -433,6 +470,9 @@ async function remove(p: Paths): Promise<void> {
  * there does not exist for the supervisor (seen on 2026-12-01). Started through WMI, every command
  * sees the user's own registry, whoever runs it.
  */
+/** `--allow-elevated`: an elevated caller starts the pilot elevated (refused otherwise). */
+let allowElevated = false;
+
 const OUTSIDE = new Set(['init', 'stop', 'switch', 'remove']);
 
 async function runOutside(p: Paths, argv: readonly string[]): Promise<number> {
@@ -442,20 +482,15 @@ async function runOutside(p: Paths, argv: readonly string[]): Promise<number> {
     `yanki-pilot-command-${String(Date.now())}-${String(process.pid)}.log`,
   );
   writeFileSync(log, '');
-  const quote = (text: string) => `"${text}"`;
   const script = process.argv[1];
   if (script === undefined) throw new Error('no script path');
-  const commandLine = [
-    quote(process.execPath),
-    quote(script),
-    ...argv.map(quote),
-    '--work',
-    quote(p.work),
-    '--outside-log',
-    quote(log),
-  ].join(' ');
   // Not in the work folder either: a process's current folder cannot be deleted.
-  const pid = await startDetached(commandLine, tmpdir());
+  const { pid } = await startDetached(
+    process.execPath,
+    [script, ...argv, '--work', p.work, '--outside-log', log],
+    tmpdir(),
+    allowElevated,
+  );
   let shown = 0;
   const show = () => {
     const text = readFileSync(log, 'utf8');
@@ -504,9 +539,12 @@ export async function main(argv: readonly string[]): Promise<void> {
       day: { type: 'string' },
       yes: { type: 'boolean', default: false },
       'outside-log': { type: 'string' },
+      'allow-elevated': { type: 'boolean', default: false },
+      'launch-id': { type: 'string' },
     },
   });
   const p = paths(workFolder(values.work));
+  allowElevated = values['allow-elevated'];
   if (command !== undefined && OUTSIDE.has(command) && values['outside-log'] === undefined) {
     process.exitCode = await runOutside(p, argv);
     return;
@@ -552,12 +590,13 @@ export async function main(argv: readonly string[]): Promise<void> {
         work: p.work,
         ...(confine === undefined ? {} : { confine }),
         ...(pauseFile === undefined ? {} : { pauseFile }),
+        allowElevated,
       });
       return;
     case undefined:
     default:
       throw new Error(
-        'commands: resume [--confine 24-31] [--pause-file <file>], stop, status, report [--day YYYY-MM-DD], seat <n> <command> ..., remove --yes',
+        'commands: resume [--confine 24-31] [--pause-file <file>] [--allow-elevated], stop, status, report [--day YYYY-MM-DD], seat <n> <command> ..., remove --yes',
       );
   }
 }
