@@ -1542,20 +1542,23 @@ kullandı (ilk doğal koşular); ortanca kuralı bu koşuları atmaz, burada yaz
 | İlk yükleme paketi, gzip (`apps/web` `size`) | ≤ 250 KB | 235,12 KB | **tutuyor** | – |
 | HTML gelişi → konuşma listesinin yerel depodan ilk satırı | ≤ 500 ms | 428 (406–455) | **tutuyor** | 1.527 (1.437–1.615) |
 | Soğuk açılış → yazmaya hazır | ≤ 1,5 sn | gezinmenin başından 1.447 (1.421–1.485); HTML gelişinden zaman çizelgesinin ilk satırı 501 | **tutuyor** | 2.024 gezinmeden |
-| Kanal geçişi diskten: mesajları bellekte olmayan konuşmanın ilk açılışı → en yeni satır | ≤ 120 ms | 8,8 (koşu ortancaları 66,5 / 9,2 / 8,8 / 7,5 / 8,8) | **tutuyor** | 57,8 (51,9–61,3) |
-| Kanal geçişi bellekten: aynı konuşmaya ikinci geçiş → en yeni satır | ≤ 50 ms | **63,6** (koşu ortancaları 7,8 / 68,4 / 58,6 / 63,6 / 69,7) | **tutmuyor** | 220 (209–244) |
+| Kanal geçişi diskten: mesajları bellekte olmayan konuşmanın ilk açılışı → en yeni satır | ≤ 120 ms | 8,8 (geçersiz, aşağıda) | **yeniden alınacak** (ölçü düzeltildi, 2026-12-01) | 57,8 (geçersiz) |
+| Kanal geçişi bellekten: aynı konuşmaya ikinci geçiş → en yeni satır | ≤ 50 ms | 63,6 (geçersiz, aşağıda) | **yeniden alınacak** (ölçü düzeltildi, 2026-12-01) | 220 (geçersiz) |
 | 100k konuşmada 60 fps (yukarı kaydırma 6 sn, 5.000 px/sn) | 60 fps | teslim edilen 60 Hz kare %99,72 (99,44–99,72); 20 ms'yi aşan kare %1,11; p99 kare 20,1 ms; en uzun 27,5; zıplama 0 px | **tutuyor** (kare kaybı %0,3) | %52,4; zıplama 594 px |
 
-Ek sayı (satırın ölçüsü değil, adıyla): 100k mesajlık konuşmanın ilk açılışı → en yeni satır 146 ms (140–160), ilk kümede 141; 4×'te
-371. Öteki ölçüler (doğal / 4×): gönderim → bekleyen satır 50 satırlık pencerede 14,8 / 92,8 ms, büyümüş pencerede 49,8 / 269 ms;
+**Geçiş ölçüleri geçersiz (yeniden alınacak, ölçü 2026-12-01'de düzeltildi).** `probe.js` gezinmeden sonra `[data-seq="200"]`'ü
+bekler; tohumda her konuşmanın en yeni satırı 200'dür, önceki konuşmanın satırı ekrandayken denetim hemen tutar ve geçiş yeni
+konuşma boyanmadan 5–8 ms'de "biter" (geçişler sahte–gerçek sırayla gelir; iki modlu dağılımın nedeni budur). Aynı nedenle 100k
+konuşmanın ilk açılışı (146 ms, ilk kümede 141; 4×'te 371) da yeniden alınacaktır. Ayrıca ikinci küme (13:06–13:09) temiz değildi:
+bu kümeden hemen önce başlattığım iki arama süreci (adım 2'nin hazırlığı, 50M'lik indeksi SQL'den kuruyordu) 16-23'te çalışıyordu
+ve tarayıcıya 0-23 açıktı; kümenin SQL'i o sırada sınırsızdı. Öteki ölçüler (doğal / 4×): gönderim → bekleyen satır 50 satırlık pencerede 14,8 / 92,8 ms, büyümüş pencerede 49,8 / 269 ms;
 `seq`'e atlama 70,8 / 204 ms; 4.000 geride ilk okunmamışta açılış 305 / 838 ms (beş koşunun beşinde ulaşıldı); basılabilir tepki
 çipleri her koşuda 6 (düzey 3 etkin).
 
 ### 6.4 Karar
 
-- Doğal hızda paket, liste (≤ 500 ms), yazmaya hazır (≤ 1,5 sn), diskten geçiş (≤ 120 ms) ve 100k'da kare bütçesi **tutuyor**.
-- **Bellekten geçiş (≤ 50 ms) tutmuyor: 63,6 ms.** İkinci geçiş, ilk açılıştan tutarlı olarak yavaştır (dört koşuda ~60–70 ms'ye
-  karşı ~8 ms; yalnız ilk koşuda tersi). Neden bu ölçümde ayrıştırılmadı; ilk aday, bellekteki pencereye dönüşte yapılan iş
-  (kaydırma konumunun ya da pencerenin yeniden kurulması). Satır sağlanmamıştır.
+- Doğal hızda paket, liste (≤ 500 ms), yazmaya hazır (≤ 1,5 sn) ve 100k'da kare bütçesi tutuyor; düzeltilmiş ölçüyle yeniden
+  alınacak kümede yeniden yazılır.
+- İki geçiş satırı ve 100k ilk açılışı: ölçü hatalıydı, sonuç yazılmaz; düzeltilmiş `probe.js` ile sessiz makinede yeniden alınır.
 - 4× kısıtlamada liste, yazmaya hazır, bellekten geçiş, kaydırmadaki zıplama ve kare teslimi sınırların dışındadır (kayıttır, kapı
   değildir; Spike C'nin "zayıf makine" açık noktası sürer).
