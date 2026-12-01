@@ -195,6 +195,17 @@ test('a send that fails or is resolved after the day’s run makes it run again 
   reload.set({ conversations: [{ outbox: [] }] });
   await reload.clock.advance(30 * SECOND);
   expect(reload.runs).toHaveLength(1);
+
+  // A re-run whose report fails keeps its growing pause, whatever changes meanwhile.
+  reload.answer(() => Promise.resolve(result(false)));
+  reload.set({ conversations: [{ outbox: [{ state: 'failed' }] }] });
+  await reload.clock.advance(30 * SECOND);
+  expect(reload.runs).toHaveLength(2);
+  reload.set({ conversations: [{ outbox: [{ state: 'failed' }, { state: 'failed' }] }] });
+  await reload.clock.advance(50 * SECOND);
+  expect(reload.runs).toHaveLength(2); // the first pause is a minute
+  await reload.clock.advance(10 * SECOND);
+  expect(reload.runs).toHaveLength(3);
   reload.stop();
 });
 

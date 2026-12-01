@@ -283,8 +283,9 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
       arm();
       return;
     }
+    // Not after a failed run: its growing pause holds (a 429 or 503 is not asked again sooner).
     const now = timers.now();
-    if (!waiting && dueAt > now + LOSS_AUDIT_TIMES.recheck && owesRecheck(now)) {
+    if (!waiting && failures === 0 && dueAt > now + LOSS_AUDIT_TIMES.recheck && owesRecheck(now)) {
       dueAt = now + LOSS_AUDIT_TIMES.recheck;
       arm();
     }
