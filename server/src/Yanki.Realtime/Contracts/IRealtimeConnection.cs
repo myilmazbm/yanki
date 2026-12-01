@@ -33,6 +33,12 @@ public interface IRealtimeConnection
     /// <summary><c>Hello.client.platform</c>; empty when unknown.</summary>
     string Platform { get; }
 
+    /// <summary>
+    /// The client address the transport reported; null when unknown. For an audit row only (P20 bt: a moderator's
+    /// delete over the WebSocket records it like the admin panel's removal); never logged with a user.
+    /// </summary>
+    string? RemoteAddress { get; }
+
     /// <summary>When the WebSocket was accepted.</summary>
     DateTimeOffset ConnectedAt { get; }
 

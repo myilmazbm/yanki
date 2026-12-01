@@ -136,7 +136,8 @@ internal sealed class ChatCommands(
                 : new DeleteOutcome(ChatCommandStatus.NotFound);
         }
 
-        var request = new MessageDeleteRequest(command.ConversationId, command.MessageId, command.ActorId, _options.AllowDeleteOwnMessage, _moderator);
+        var request = new MessageDeleteRequest(
+            command.ConversationId, command.MessageId, command.ActorId, _options.AllowDeleteOwnMessage, _moderator, ActorAddress: command.ActorAddress);
         DeleteResult result = await writer.DeleteAsync(request, cancellationToken);
         if (budgetMembers > 0 && result.Status == DeleteStatus.NotMember)
         {

@@ -330,7 +330,7 @@ internal sealed class InboundRequestProcessor(
             return RateLimited(state, rid, retryAfter, "user_send");
         }
 
-        DeleteOutcome outcome = await services.Commands.DeleteAsync(new DeleteCommand(state.UserId, conversationId, messageId), cancellationToken);
+        DeleteOutcome outcome = await services.Commands.DeleteAsync(new DeleteCommand(state.UserId, conversationId, messageId, state.Connection.RemoteAddress), cancellationToken);
         switch (outcome.Status)
         {
             case ChatCommandStatus.Ok:

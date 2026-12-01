@@ -222,10 +222,9 @@ uygulaması yazar (`ITeamModeration`: `m3-teams`; `RemoveAsOrgAdminAsync`: `m3-c
 `docs/data-model.md` "`audit_logs`" tablosundadır: `conversation.archive`, `conversation.unarchive`, `conversation.member_remove`,
 `team.member_remove`, `team.owner_assign`, `message.moderator_delete`. `data` yalnız kimlik taşır (çıkarılan, atanan; mesaj
 kaldırmada konuşma); gövde taşımaz. Hiçbir şeyi değiştirmeyen çağrı satır yazmaz; reddedilen (`401`/`403`) istek hiçbir arayüze
-ulaşmaz. **Açık nokta (P20 (d), lider kararı bekler):** admin panelinin dışında, kanal sahibinin ya da yöneticisinin
-WebSocket'ten yaptığı moderatör silmesinin satırı bu derlemede adres taşımıyor, çünkü WebSocket bağlantısının sohbet use case'ine
-verdiği istek (dondurulmuş `IRealtimeConnection` üzerinden) adres içermiyor. Bu bir kural değil, kapatılması beklenen bir eksiktir;
-P20 (d) bu satırların da adres taşımasını ister.
+ulaşmaz. Admin panelinin dışında, kanal sahibinin ya da yöneticisinin WebSocket'ten yaptığı moderatör silmesinin satırı da
+istemci adresini taşır (P20 (bt)): bağlantı, taşıma katmanının bildirdiği adresi (`IRealtimeConnection.RemoteAddress`) silme
+komutuna koyar, komut partiye verir; uzunluk ve `NULL` kuralı aynıdır, adres log satırına girmez.
 
 ### Metriklerde sayfa yok
 

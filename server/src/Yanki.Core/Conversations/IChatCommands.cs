@@ -94,7 +94,18 @@ public sealed record SendCommand(
 }
 
 /// <summary>A validated <c>DeleteMessage</c>.</summary>
-public sealed record DeleteCommand(Guid ActorId, Guid ConversationId, Guid MessageId);
+/// <param name="ActorId">Who deletes.</param>
+/// <param name="ConversationId">The conversation.</param>
+/// <param name="MessageId">The message.</param>
+/// <param name="ActorAddress">
+/// The client address of the connection the request came on, for a moderator delete's audit row (P20 d, bt); null when
+/// unknown. Never logged.
+/// </param>
+public sealed record DeleteCommand(Guid ActorId, Guid ConversationId, Guid MessageId, string? ActorAddress = null)
+{
+    /// <summary>Never the address.</summary>
+    public override string ToString() => $"DeleteCommand {{ ConversationId = {ConversationId}, MessageId = {MessageId} }}";
+}
 
 /// <summary>A validated <c>MarkRead</c> (<paramref name="Seq"/> ≥ 0).</summary>
 public sealed record MarkReadCommand(Guid ReaderId, Guid ConversationId, long Seq);

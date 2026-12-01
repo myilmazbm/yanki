@@ -85,7 +85,7 @@ public sealed class ClientConnection : IRealtimeConnection
     /// <summary>Stable UUIDv7 identifying this connection; also the <c>Welcome.sessionId</c>.</summary>
     public Guid ConnectionId { get; }
 
-    /// <summary>Remote address as reported by the transport, for logging only.</summary>
+    /// <summary>Remote address as reported by the transport: the connection log and a moderator delete's audit row.</summary>
     public string? RemoteAddress { get; }
 
     /// <summary>When the WebSocket handshake completed.</summary>

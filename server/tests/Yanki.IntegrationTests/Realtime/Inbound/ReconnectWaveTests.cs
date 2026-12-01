@@ -170,6 +170,8 @@ public sealed class ReconnectWaveTests(ITestOutputHelper output)
 
         public string Platform => string.Empty;
 
+        public string? RemoteAddress => null;
+
         public DateTimeOffset ConnectedAt => DateTimeOffset.UtcNow;
 
         public bool IsClosing => false;
