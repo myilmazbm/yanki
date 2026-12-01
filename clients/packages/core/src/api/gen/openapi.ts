@@ -828,7 +828,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Query: `day` (`YYYY-MM-DD`, UTC). */
+    /** Query: `day` (`YYYY-MM-DD`, UTC), `limit`, `cursor`. */
     get: operations['AdminReadLossAudit'];
     put?: never;
     post?: never;
@@ -898,6 +898,23 @@ export interface paths {
     };
     /** Query: `limit`, `cursor`. */
     get: operations['AdminListTeamChannels'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/teams/{teamId}/members': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Query: `channelId`, `limit`, `cursor`. */
+    get: operations['AdminListMembers'];
     put?: never;
     post?: never;
     delete?: never;
@@ -1094,14 +1111,16 @@ export interface components {
       jobs: components['schemas']['AdminJobDto'][];
       nextCursor?: null | string;
     };
-    /** @description Response of `GET /api/v1/admin/loss-audit?day=YYYY-MM-DD`. */
+    /** @description Response of `GET /api/v1/admin/loss-audit?day=YYYY-MM-DD&amp;limit=&amp;cursor=`. */
     AdminLossAuditResponse: {
       /** @description The UTC day. */
       day: string;
       /** @description Whether the loss audit is on on the answering node. */
       enabled: boolean;
-      /** @description One per session seen that day. */
+      /** @description One per session seen that day, by session id; one page of them. */
       rows: components['schemas']['AdminLossAuditRowDto'][];
+      /** @description The next page's cursor (P20 a); absent on the last page. */
+      nextCursor?: null | string;
     };
     /** @description One (UTC day, session) row of the loss audit (P17 c, P18 a). */
     AdminLossAuditRowDto: {
@@ -1161,6 +1180,21 @@ export interface components {
        * @description The last completion report; omitted before one.
        */
       lastCompletedAt?: null | string;
+    };
+    /** @description One member in the administrator's member list (P20 b). */
+    AdminMemberDto: {
+      /**
+       * Format: uuid
+       * @description The member.
+       */
+      userId: string;
+      /** @description In a team's list the team role (`owner` or `member`); in a channel's the stored channel role (`owner`, `admin` or `member`). */
+      role: components['schemas']['ConversationRole'];
+    };
+    /** @description Response of `GET /api/v1/admin/teams/{teamId}/members?channelId=&amp;limit=&amp;cursor=`: a team's or a public channel's members, by the canonical user id string. */
+    AdminMembersResponse: {
+      members: components['schemas']['AdminMemberDto'][];
+      nextCursor?: null | string;
     };
     /** @description Response of `DELETE /api/v1/admin/conversations/{id}/messages/{messageId}`. */
     AdminMessageRemovedResponse: {
@@ -5643,6 +5677,8 @@ export interface operations {
     parameters: {
       query?: {
         day?: string;
+        limit?: string;
+        cursor?: string;
       };
       header?: never;
       path?: never;
@@ -5899,6 +5935,77 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['AdminChannelsResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminListMembers: {
+    parameters: {
+      query?: {
+        channelId?: string;
+        limit?: string;
+        cursor?: string;
+      };
+      header?: never;
+      path: {
+        teamId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminMembersResponse'];
         };
       };
       /** @description Bad Request */

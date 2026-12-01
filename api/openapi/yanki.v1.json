@@ -4286,11 +4286,25 @@
         "tags": [
           "admin"
         ],
-        "summary": "Query: `day` (`YYYY-MM-DD`, UTC).",
+        "summary": "Query: `day` (`YYYY-MM-DD`, UTC), `limit`, `cursor`.",
         "operationId": "AdminReadLossAudit",
         "parameters": [
           {
             "name": "day",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
             "in": "query",
             "schema": {
               "type": "string"
@@ -4648,6 +4662,108 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminChannelsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/teams/{teamId}/members": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Query: `channelId`, `limit`, `cursor`.",
+        "operationId": "AdminListMembers",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "channelId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMembersResponse"
                 }
               }
             }
@@ -5483,10 +5599,17 @@
             "items": {
               "$ref": "#/components/schemas/AdminLossAuditRowDto"
             },
-            "description": "One per session seen that day."
+            "description": "One per session seen that day, by session id; one page of them."
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The next page's cursor (P20 a); absent on the last page."
           }
         },
-        "description": "Response of `GET /api/v1/admin/loss-audit?day=YYYY-MM-DD`."
+        "description": "Response of `GET /api/v1/admin/loss-audit?day=YYYY-MM-DD&amp;limit=&amp;cursor=`."
       },
       "AdminLossAuditRowDto": {
         "required": [
@@ -5594,6 +5717,46 @@
           }
         },
         "description": "One (UTC day, session) row of the loss audit (P17 c, P18 a)."
+      },
+      "AdminMemberDto": {
+        "required": [
+          "userId",
+          "role"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "The member.",
+            "format": "uuid"
+          },
+          "role": {
+            "description": "In a team's list the team role (`owner` or `member`); in a channel's the stored channel role (`owner`, `admin` or `member`).",
+            "$ref": "#/components/schemas/ConversationRole"
+          }
+        },
+        "description": "One member in the administrator's member list (P20 b)."
+      },
+      "AdminMembersResponse": {
+        "required": [
+          "members"
+        ],
+        "type": "object",
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminMemberDto"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "description": "Response of `GET /api/v1/admin/teams/{teamId}/members?channelId=&amp;limit=&amp;cursor=`: a team's or a public channel's members, by the canonical user id string."
       },
       "AdminMessageRemovedResponse": {
         "required": [

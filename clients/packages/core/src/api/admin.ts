@@ -5,7 +5,9 @@ import {
   BodyError,
   nextCursor,
   parseChannel,
+  parseRole,
   requireArray,
+  requireId,
   requireInt64,
   requireRecord,
 } from './parse.js';
@@ -28,6 +30,7 @@ import type {
   AdminTimeRange,
   AdminUpdateIdentitySource,
   Channel,
+  ConversationMember,
   Page,
   PageQuery,
 } from './types.js';
@@ -46,14 +49,26 @@ export interface AdminApi {
   clientErrors(
     query: AdminTimeRange & PageQuery & { kind?: string },
   ): Promise<Page<AdminClientError>>;
-  /** `day`: a UTC day `YYYY-MM-DD`; the server's today when absent. */
-  lossAudit(day?: string): Promise<AdminLossAudit>;
+  /**
+   * `day`: a UTC day `YYYY-MM-DD`; the server's today when absent. One page of the day's rows (by
+   * session id); `nextCursor` on the answer reads the next page of the same day.
+   */
+  lossAudit(day?: string, page?: PageQuery): Promise<AdminLossAudit>;
   auditLog(
     query: PageQuery & { action?: string; targetType?: string; targetId?: string },
   ): Promise<Page<AdminAuditLogEntry>>;
   jobs(query: PageQuery & { state?: AdminJobState }): Promise<Page<AdminJob>>;
   teams(page?: PageQuery): Promise<Page<AdminTeam>>;
   teamChannels(teamId: string, page?: PageQuery): Promise<Page<Channel>>;
+  /**
+   * `GET /api/v1/admin/teams/{teamId}/members`: the team's members (`role` the team role, `owner`
+   * or `member`) or, with `channelId`, one public channel's (the stored channel role). A private
+   * channel's list is closed to the administrator (`403`); the order is the canonical user id.
+   */
+  members(
+    teamId: string,
+    query?: PageQuery & { channelId?: string },
+  ): Promise<Page<ConversationMember>>;
   setChannelArchived(channelId: string, archived: boolean): Promise<void>;
   removeChannelMember(channelId: string, userId: string): Promise<void>;
   removeTeamMember(teamId: string, userId: string): Promise<void>;
@@ -157,11 +172,20 @@ export function createAdminApi(options: ApiOptions): AdminApi {
         page<AdminClientError>('errors'),
       ),
 
-    lossAudit: (day) =>
-      http.object('GET', withQuery('/api/v1/admin/loss-audit', { day }), [200], (body) => {
-        list<AdminLossAuditRow>('rows')(body);
-        return body as AdminLossAudit;
-      }),
+    lossAudit: (day, query = {}) =>
+      http.object(
+        'GET',
+        withQuery('/api/v1/admin/loss-audit', {
+          day,
+          limit: query.limit,
+          cursor: query.cursor,
+        }),
+        [200],
+        (body) => {
+          list<AdminLossAuditRow>('rows')(body);
+          return body as AdminLossAudit;
+        },
+      ),
 
     auditLog: (query) =>
       http.object(
@@ -207,6 +231,25 @@ export function createAdminApi(options: ApiOptions): AdminApi {
         [200],
         (body): Page<Channel> => {
           const items = requireArray(body, 'channels').map(parseChannel);
+          const cursor = nextCursor(body);
+          return cursor === undefined ? { items } : { items, nextCursor: cursor };
+        },
+      ),
+
+    members: (teamId, query = {}) =>
+      http.object(
+        'GET',
+        withQuery(`/api/v1/admin/teams/${segment(teamId)}/members`, {
+          channelId: query.channelId,
+          limit: query.limit,
+          cursor: query.cursor,
+        }),
+        [200],
+        (body): Page<ConversationMember> => {
+          const items = requireArray(body, 'members').map((raw): ConversationMember => {
+            const member = requireRecord(raw, 'a member');
+            return { userId: requireId(member, 'userId'), role: parseRole(member.role) };
+          });
           const cursor = nextCursor(body);
           return cursor === undefined ? { items } : { items, nextCursor: cursor };
         },
