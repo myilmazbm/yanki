@@ -110,6 +110,8 @@ export class ScriptedClient extends Person {
   #failures = 0;
   #recoveries = 0;
   #inARow = 0;
+  /** Why the last action was skipped (journal only). */
+  #skipWhy: string | null = null;
   /** Conversations in the list when it was last seen (-1: not seen yet). */
   #known = -1;
 
@@ -239,11 +241,18 @@ export class ScriptedClient extends Person {
   async #perform(action: string): Promise<void> {
     this.#action = action;
     const started = Date.now();
+    this.#skipWhy = null;
     try {
       const outcome = await withTimeout(this.#do(action), ACTION_TIMEOUT_MS, action);
       this.#actions += 1;
       this.#inARow = 0;
-      this.note('action', { action, ok: true, outcome, ms: Date.now() - started });
+      this.note('action', {
+        action,
+        ok: true,
+        outcome,
+        ms: Date.now() - started,
+        ...(outcome === 'skipped' && this.#skipWhy !== null ? { why: this.#skipWhy } : {}),
+      });
     } catch (error) {
       this.#failures += 1;
       this.#inARow += 1;
@@ -458,7 +467,9 @@ export class ScriptedClient extends Person {
 
   async #ensureConversation(): Promise<boolean> {
     if ((await this.#inConversation()) && Math.random() < 0.6) return true;
-    return this.#openSome(true);
+    const opened = await this.#openSome(true);
+    if (!opened) this.#skipWhy = 'the chat list is empty';
+    return opened;
   }
 
   #remember(body: string): void {
@@ -500,7 +511,10 @@ export class ScriptedClient extends Person {
   async #someRow(): Promise<Locator | null> {
     const rows = timeline(this.page, this.t).getByRole('article');
     const total = await rows.count();
-    if (total === 0) return null;
+    if (total === 0) {
+      this.#skipWhy = 'no message rows';
+      return null;
+    }
     const candidates = Array.from({ length: Math.min(8, total) }, (_, index) => total - 1 - index);
     for (let attempt = 0; attempt < 3 && candidates.length > 0; attempt += 1) {
       const at = candidates.splice(Math.floor(Math.random() * candidates.length), 1)[0] ?? 0;
@@ -511,13 +525,16 @@ export class ScriptedClient extends Person {
         text.includes(this.t.timeline('deletedByModerator')) ||
         text.includes(this.t.timeline('pending')) ||
         text.includes(this.t.timeline('failed'))
-      )
+      ) {
+        this.#skipWhy = 'rows tried were deleted, pending or failed';
         continue;
+      }
       try {
         await rowActions(row, this.t);
         return row;
       } catch {
         // No actions on this one (a pending row, a system line): try another.
+        this.#skipWhy = 'no actions showed on hover';
       }
     }
     return null;
