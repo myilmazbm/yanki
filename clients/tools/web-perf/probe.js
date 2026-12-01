@@ -254,10 +254,9 @@
    * conversation's row whenever it was still on screen when the path changed.
    */
   function freshRow(selector, before) {
-    for (const row of document.querySelectorAll(selector)) {
-      const feed = row.closest('[role="feed"]');
-      if (feed !== null && !before.has(feed)) return true;
-    }
+    // Only the new feeds are searched: the old one's rows are never walked inside the measured time.
+    for (const feed of document.querySelectorAll('[role="feed"]'))
+      if (!before.has(feed) && feed.querySelector(selector) !== null) return true;
     return false;
   }
 
