@@ -206,7 +206,11 @@ export class MockSession implements MockConnection {
       case 'focus':
       case 'typing':
       case 'presenceSubscribe':
-        // M2 requests: answered by scripts (or `autoAck`); the mock keeps no chat state.
+      case 'editMessage':
+      case 'addReaction':
+      case 'removeReaction':
+        // M2 and M3 requests: answered by scripts (or `autoAck`); the mock keeps no chat state
+        // and, like a level-3 node, knows the M3 frames (it never refuses them by itself).
         break;
     }
     this.runScripts(frame);

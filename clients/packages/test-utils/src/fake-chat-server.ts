@@ -80,13 +80,19 @@ export interface FakeChatChaos {
   liveThread?: number;
   /**
    * Probability that, before a live frame, the node sends something the client does not know: a
-   * frame with an unknown body, a frame with no body, an `Error` without `rid` whose code no
-   * `ErrorCode` names, or (instead of an extra frame) the live frame itself with an unknown field.
+   * frame with an unknown body, a frame with no body, an `Error` without `rid` whose code name no
+   * `ErrorCode` has (by name, as the server writes enums), or (instead of an extra frame) the live
+   * frame itself with an unknown field.
    */
   unknownFrames?: number;
 }
 
 export interface FakeChatServerOptions {
+  /**
+   * Called synchronously with every fault decision (whether or not `trace` is on), before its
+   * effect reaches the client: a test can look at the client's state at that instant.
+   */
+  onFault?: (event: FakeChatEvent) => void;
   /** Seeds the id source and, unless `random` is given, the fault decisions. Default `0x5eed`. */
   seed?: number;
   /** Uniform source in `[0, 1)` for every fault decision. Default: a PRNG seeded with `seed`. */
@@ -115,6 +121,8 @@ export interface FakeChatStats {
   unknownFrames: number;
   /** Replies held back behind live frames by `ackLate`. */
   lateReplies: number;
+  /** Queued replies a whole-queue overflow dropped (never sent; the request times out). */
+  droppedReplies: number;
 }
 
 /** One fault decision, recorded when `trace` is on: what happened to which kind of frame. */
@@ -128,8 +136,14 @@ export interface FakeChatEvent {
     | 'unknown-frame'
     | 'http-failure'
     | 'drop'
-    | 'late-reply';
-  /** The frame's body case (`messageAppended`, `teamUpdated`, …) or the HTTP path. */
+    | 'late-reply'
+    | 'dropped-reply'
+    | 'replay-complete-void'
+    | 'replay-complete-absent';
+  /**
+   * The frame's body case (`messageAppended`, `teamUpdated`, …) or the HTTP path. For
+   * `dropped-reply`, the body case of the request the dropped reply answered (`editMessage`, …).
+   */
   subject: string;
 }
 
@@ -160,6 +174,8 @@ export interface FakeMessageJson {
   deletedAt?: string;
   /** M3: absent on a root and below feature level 3. */
   parentId?: string;
+  /** The `MessageKind` name; absent for text (only {@link FakeSendOptions.kind} writes one). */
+  kind?: string;
   editedAt?: string;
   mentions?: { userIds?: string[]; everyone?: boolean };
   reactions?: { emoji: string; count: number; userIds?: string[] }[];
@@ -303,6 +319,28 @@ function asksForReplay(data: string): boolean {
   return Object.keys(hello.since ?? {}).length + Object.keys(hello.sinceRev ?? {}).length > 0;
 }
 
+/** The rid and body case of a client request (a frame with a rid), or `undefined`. */
+function requestOf(data: string): { rid: string; kind: string } | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(data);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return undefined;
+  const frame = parsed as Json;
+  const rid = frame.rid;
+  if (typeof rid !== 'string' || rid === '') return undefined;
+  return { rid, kind: Object.keys(frame).find((key) => key !== 'rid') ?? 'empty' };
+}
+
+/** The rid of a reply (`Ack`, or `Error` with a rid), or `undefined`. */
+function replyRid(text: string): string | undefined {
+  const frame = JSON.parse(text) as ServerFrameJson;
+  const rid = frame.ack?.rid ?? frame.error?.rid;
+  return rid === undefined || rid === '' ? undefined : rid;
+}
+
 class FakeChatSocket implements WebSocketLike {
   readyState = CONNECTING;
   onopen: ((event: unknown) => void) | null = null;
@@ -315,6 +353,8 @@ class FakeChatSocket implements WebSocketLike {
   readonly late: string[] = [];
   /** Live frames still to be delivered before {@link late} is released. */
   lateCountdown = 0;
+  /** `rid → body case` of the requests sent on this socket (to name a dropped reply). */
+  readonly requests = new Map<string, string>();
   /** The Hello carried `since` or `sinceRev`: a replay follows its Welcome. */
   replayExpected = false;
   /** From the Welcome of a Hello that asked for a replay (or the first replay frame) to `ReplayComplete`. */
@@ -346,6 +386,8 @@ class FakeChatSocket implements WebSocketLike {
   send(data: string): void {
     if (this.readyState !== OPEN) throw new Error('FakeChatSocket.send: the socket is not open');
     if (!this.replayExpected) this.replayExpected = asksForReplay(data);
+    const request = requestOf(data);
+    if (request !== undefined) this.requests.set(request.rid, request.kind);
     queueMicrotask(() => {
       if (this.readyState !== OPEN) return;
       this.server.reference.receive(this.refId, data);
@@ -404,6 +446,11 @@ class FakeChatSocket implements WebSocketLike {
 /** Options of an actor's send (M3 fields are ignored by a node below feature level 3). */
 export interface FakeSendOptions {
   parentId?: string;
+  /**
+   * The `MessageKind` name the message is written with (a test hook: no request carries a kind).
+   * A name no client knows is how a newer node's kind reaches a client (P1).
+   */
+  kind?: string;
   /** User ids listed in `mentions.userIds`. */
   mentions?: string[];
   everyone?: boolean;
@@ -441,6 +488,8 @@ export class FakeChatActor {
       if (options.everyone === true) mentions.everyone = true;
       send.mentions = mentions;
     }
+    if (options.kind !== undefined)
+      this.server.reference.setNextMessageKind(this.userId, options.kind);
     const ack = this.ask({ sendMessage: send });
     return { id: String(ack.id), seq: Number(ack.seq) };
   }
@@ -545,11 +594,13 @@ export class FakeChatServer {
     overflowed: 0,
     unknownFrames: 0,
     lateReplies: 0,
+    droppedReplies: 0,
   };
   /** Every fault decision, in order, when `trace` is on. */
   readonly events: FakeChatEvent[] = [];
   private readonly random: () => number;
   private readonly trace: boolean;
+  private readonly onFault: ((event: FakeChatEvent) => void) | undefined;
   private readonly sockets: FakeChatSocket[] = [];
   private readonly actors: FakeChatActor[] = [];
   private readonly tokens = new Map<string, string>(); // userId → token
@@ -564,6 +615,7 @@ export class FakeChatServer {
     // A different stream than the id source's, so ids and faults do not shift each other.
     this.random = options.random ?? seededRandom(this.seed ^ 0x9e3779b9);
     this.trace = options.trace ?? false;
+    this.onFault = options.onFault;
     this.chaos = { ...options.chaos };
     this.webSocketFactory = (url) => {
       const socket = new FakeChatSocket(url, this);
@@ -689,13 +741,15 @@ export class FakeChatServer {
 
   /**
    * The next WebSocket request of `userId` is answered with `Error{code, rid}` and changes
-   * nothing. A number no `ErrorCode` names is an unknown code (P1: permanent for that request).
+   * nothing. The server writes codes by name: a name no `ErrorCode` has (for example
+   * `ERROR_CODE_FROM_THE_FUTURE`) is an unknown code (P1: permanent for that request); a number
+   * stays possible where a test wants that form.
    * With `options.kind`, only the next request of that kind is refused (for example an
    * `editMessage`, so that the client's automatic `markRead` or `focus` does not take it).
    */
   rejectNext(
     userId: string,
-    code: ErrorCodeJson | number,
+    code: ErrorCodeJson | `ERROR_CODE_${string}` | number,
     options: { kind?: RequestKind } = {},
   ): void {
     this.reference.rejectNextRequest(userId, code, options.kind);
@@ -825,6 +879,7 @@ export class FakeChatServer {
 
   private record(fault: FakeChatEvent['fault'], subject: string): void {
     if (this.trace) this.events.push({ fault, subject });
+    this.onFault?.({ fault, subject });
   }
 
   private route(socket: FakeChatSocket, frame: ServerFrameJson): void {
@@ -909,7 +964,10 @@ export class FakeChatServer {
         return { text: JSON.stringify({ id }), replaces: false };
       case 2:
         return {
-          text: JSON.stringify({ id, error: { code: 4242, message: 'A future error.' } }),
+          text: JSON.stringify({
+            id,
+            error: { code: 'ERROR_CODE_FROM_THE_FUTURE', message: 'A future error.' },
+          }),
           replaces: false,
         };
       default:
@@ -978,11 +1036,15 @@ export class FakeChatServer {
         if (emptied !== undefined) {
           // Queued before the overflow and dropped with it, or queued after it with the
           // cursors of the conversations finished before it (void by rule 2 either way).
-          if (this.random() < 0.5) return;
+          if (this.random() < 0.5) {
+            this.record('replay-complete-absent', 'replayComplete');
+            return;
+          }
           const cursors = frame.replayComplete.cursors ?? [];
           const cut = cursors.findIndex((c) => c.conversationId === emptied.cutoff);
           const kept = cut < 0 ? [] : cursors.slice(0, cut);
           out = JSON.stringify({ ...frame, replayComplete: { cursors: kept } });
+          this.record('replay-complete-void', 'replayComplete');
         }
       }
       if (kind.reply === true) {
@@ -1011,6 +1073,12 @@ export class FakeChatServer {
    */
   private emptyQueue(socket: FakeChatSocket): void {
     socket.held.length = 0;
+    for (const text of socket.late) {
+      const rid = replyRid(text);
+      if (rid === undefined) continue;
+      this.stats.droppedReplies += 1;
+      this.record('dropped-reply', socket.requests.get(rid) ?? 'unknown');
+    }
     socket.late.length = 0;
     socket.lateCountdown = 0;
     if (socket.replaying) socket.replayEmptied = { cutoff: socket.replayCurrent };

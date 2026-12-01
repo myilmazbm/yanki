@@ -32,7 +32,11 @@ export interface ViewSource {
   threadStale?: boolean;
 }
 
-/** An operation whose effect is not in the stored state yet: queued, or acknowledged awaiting it. */
+/**
+ * An operation whose effect is not in the stored state yet: queued, or acknowledged awaiting it.
+ * A failed operation leaves the queue in the write that records the failure (T14 rule 5); a
+ * `failed` one a store written before that change may still hold is not a layer.
+ */
 function layered(op: StoredOperation): boolean {
   return op.state === 'pending' || op.state === 'acked';
 }
@@ -97,7 +101,7 @@ export function buildMessageView(source: ViewSource, userId: string): MessageVie
     displayReactions: reactions,
     myReactions,
     pending,
-    failed: entry?.state === 'failed' || source.operations.some((op) => op.state === 'failed'),
+    failed: entry?.state === 'failed',
   };
   if (stored !== undefined) {
     view.id = stored.id;

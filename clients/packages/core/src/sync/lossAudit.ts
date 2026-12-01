@@ -54,7 +54,10 @@ export interface LossAuditOptions {
 export interface LossAuditResult {
   conversationsChecked: number;
   mismatches: number;
-  /** Operations of the queue in permanent failure when the run ended. */
+  /**
+   * Entries of the queue in permanent failure when the run ended: the failed sends (a failed
+   * edit, delete or reaction leaves the queue, T14 rule 5).
+   */
   failedOperations: number;
   /** Digest requests made in this run. */
   requests: number;

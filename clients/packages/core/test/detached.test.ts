@@ -1,3 +1,4 @@
+import { flush } from '@yanki/test-utils';
 import { describe, expect, it } from 'vitest';
 import { MAX_DETACHED_RANGES, MemoryStorage, SyncEngine } from '../src/index.js';
 import type { ChatApi, HistoryQuery, MessagePage, StoredMessage, TimerHost } from '../src/index.js';
@@ -18,18 +19,32 @@ let tick = 0;
 // Every reading is later than the one before, so "least recently used" is well defined.
 const timers: TimerHost = { setTimeout: () => 0, clearTimeout: () => undefined, now: () => ++tick };
 
+function messageId(seq: number): string {
+  return `0190f0a1-0000-7000-8000-${seq.toString(16).padStart(12, '0')}`;
+}
+
+/** Every fifth message is the user's own, every seventh a reply to seq 1: the unread exclusions. */
 function message(seq: number): StoredMessage {
-  return {
-    id: `0190f0a1-0000-7000-8000-${seq.toString(16).padStart(12, '0')}`,
+  const m: StoredMessage = {
+    id: messageId(seq),
     conversationId: C,
     seq: BigInt(seq),
     rev: 0n,
-    senderId: OTHER,
+    senderId: seq % 5 === 0 ? ME : OTHER,
     clientMsgId: `0190f0a1-0000-7000-9000-${seq.toString(16).padStart(12, '0')}`,
     body: `m${seq.toString()}`,
     metadata: '',
     createdAt: seq,
   };
+  if (seq % 7 === 0) m.parentId = messageId(1);
+  return m;
+}
+
+/** Messages of `(from, to]` the unread count leaves out (own or replies). */
+function excluded(from: number, to: number): number {
+  let count = 0;
+  for (let seq = from + 1; seq <= to; seq += 1) if (seq % 5 === 0 || seq % 7 === 0) count += 1;
+  return count;
 }
 
 function page(query: HistoryQuery): MessagePage {
@@ -48,7 +63,7 @@ function page(query: HistoryQuery): MessagePage {
   return { messages, rangeFrom: BigInt(from), rangeTo: BigInt(to), hasMore: from > 1 };
 }
 
-async function setup(): Promise<{ engine: SyncEngine; storage: MemoryStorage }> {
+async function setup(lastReadSeq = 950n): Promise<{ engine: SyncEngine; storage: MemoryStorage }> {
   const storage = new MemoryStorage();
   await storage.open();
   const held = [];
@@ -62,7 +77,7 @@ async function setup(): Promise<{ engine: SyncEngine; storage: MemoryStorage }> 
         role: 'member',
         lastSeq: BigInt(LAST),
         lastRev: 0n,
-        lastReadSeq: 950n,
+        lastReadSeq,
         visibleFromSeq: 1n,
         membersRev: 1n,
         historyFrontier: 900n,
@@ -106,6 +121,36 @@ describe('detached ranges', () => {
     expect(await storage.listMessages(C, { afterSeq: 475n, limit: 1 })).toEqual([
       expect.objectContaining({ seq: 901n }),
     ]);
+  });
+
+  it('leave the unread count alone: a jump, an eviction, a thread page (P19 f, P20 bf)', async () => {
+    // The cursor far below the frontier: the jump lands in the unread region.
+    const { engine } = await setup(100n);
+    for (let i = 0; i < 4; i += 1) await flush(); // the unread index is read after open
+    const exclusions = (): number => engine.unreadExclusions(C, 100n, 1_000n);
+    expect(exclusions()).toBe(excluded(900, 1_000));
+
+    await engine.loadAround(C, 500n);
+    expect(exclusions()).toBe(excluded(900, 1_000));
+    for (let i = 0; i <= MAX_DETACHED_RANGES; i += 1)
+      await engine.loadAround(C, BigInt(150 + 40 * i), 'around', 10);
+    expect(exclusions()).toBe(excluded(900, 1_000));
+    await engine.applyThreadPage(C, {
+      root: message(1),
+      replies: [message(140), message(147)],
+      rangeFrom: 140n,
+      rangeTo: 147n,
+      hasMore: true,
+      myReactions: new Map(),
+    });
+    expect(exclusions()).toBe(excluded(900, 1_000));
+
+    // Once the window reaches a range, its messages are the window's and count.
+    await engine.loadAround(C, 880n, 'around', 20);
+    expect(exclusions()).toBe(excluded(900, 1_000));
+    await engine.loadOlder(C, 30);
+    expect(engine.conversation(C)?.historyFrontier).toBe(870n);
+    expect(exclusions()).toBe(excluded(870, 1_000));
   });
 
   it('merge into the live window when the frontier reaches them', async () => {

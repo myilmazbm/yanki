@@ -275,6 +275,82 @@ describe('sync engine (review fixes)', () => {
     t.engine.dispose();
   });
 
+  it('names an operation queued on a clientMsgId whose message a page already stored (rule 3)', async () => {
+    const t = setup(10n);
+    await t.engine.open(USER);
+    await t.engine.applySync({ conversations: [row(10n)], serverTime: 0 }, new Map());
+    const clientMsgId = messageId(9_997n);
+    await t.engine.writeOutbox({
+      put: [
+        {
+          clientMsgId,
+          conversationId: CONV,
+          body: 'mine',
+          metadata: '',
+          order: 1,
+          createdAt: 0,
+          state: 'pending',
+          transmitted: true,
+        },
+      ],
+    });
+    // The send's Ack was lost; a history page brings the own message first.
+    const own: StoredMessage = { ...message(10n), senderId: USER, clientMsgId, body: 'mine' };
+    await t.engine.applyHistoryPage(
+      CONV,
+      { beforeSeq: 11n, limit: 10 },
+      { messages: [own], rangeFrom: 10n, rangeTo: 10n, hasMore: true },
+    );
+    const edit = {
+      kind: 'edit' as const,
+      conversationId: CONV,
+      createdAt: 0,
+      state: 'pending' as const,
+    };
+    await t.engine.writeQueue({
+      putOperations: [{ ...edit, opId: 'op-1', clientMsgId, body: 'first', order: 2 }],
+    });
+    await t.engine.writeQueue({
+      putOperations: [{ ...edit, opId: 'op-2', messageId: own.id, body: 'second', order: 3 }],
+    });
+    // Both name the message, in queue order: the first cannot wait for an Ack and fall behind.
+    expect(
+      t.engine.operations().map((op) => [op.opId, op.messageId, op.clientMsgId, op.body]),
+    ).toEqual([
+      ['op-1', own.id, undefined, 'first'],
+      ['op-2', own.id, undefined, 'second'],
+    ]);
+    expect((await t.storage.listOperations()).find((op) => op.opId === 'op-1')).not.toHaveProperty(
+      'clientMsgId',
+    );
+    t.engine.dispose();
+  });
+
+  it('removes operations a store from before P20 (be) still holds as failed', async () => {
+    const storage = new FlakyStorage();
+    await storage.open();
+    await storage.write({
+      putOperations: [
+        {
+          opId: 'op-old',
+          kind: 'edit',
+          conversationId: CONV,
+          messageId: messageId(1n),
+          body: 'x',
+          createdAt: 0,
+          order: 1,
+          state: 'failed',
+          error: 'ERROR_CODE_FORBIDDEN',
+        },
+      ],
+    });
+    const t = setup(0n, storage);
+    await t.engine.open(USER);
+    expect(t.engine.operations()).toEqual([]);
+    expect(await storage.listOperations()).toEqual([]);
+    t.engine.dispose();
+  });
+
   it('writes nothing after dispose: a late page is refused and flush waits only for the queue', async () => {
     const storage = new FlakyStorage();
     const t = setup(0n, storage);
@@ -374,6 +450,72 @@ describe('sync engine (review fixes)', () => {
     t.engine.handleFrame(reply(10n, 3n)); // still not
     await t.settle();
     expect(await kinds()).toEqual(['4:threadReply', '9:threadReply']);
+    t.engine.dispose();
+  });
+});
+
+describe('mention base: on an equal seq the reset point wins (P20 bd)', () => {
+  const base = (t: ReturnType<typeof setup>): unknown => t.engine.conversation(CONV)?.mentionBase;
+  const synced = (lastSeq: bigint, mentionCount?: number, lastReadSeq = 0n): SyncResult => ({
+    conversations: [
+      { ...row(lastSeq), lastReadSeq, ...(mentionCount === undefined ? {} : { mentionCount }) },
+    ],
+    serverTime: 0,
+  });
+
+  it('in every order of a /sync row and a read to the end', async () => {
+    const t = setup(5n);
+    await t.engine.open(USER);
+    await t.engine.applySync(synced(5n, 2));
+    expect(base(t)).toEqual({ count: 2, seq: 5n });
+    // Read to the end with nothing newer held: a reset point at the row's own seq, at once.
+    await t.engine.markReadAcked(CONV, 5n);
+    expect(base(t)).toEqual({ count: 0, seq: 5n });
+    // A /sync read before the reset arrives late: the old count does not come back.
+    await t.engine.applySync(synced(5n, 2, 2n));
+    expect(base(t)).toEqual({ count: 0, seq: 5n });
+    // One read after it carries 0 anyway.
+    await t.engine.applySync(synced(5n, 0, 5n));
+    expect(base(t)).toEqual({ count: 0, seq: 5n });
+    t.engine.dispose();
+  });
+
+  it('for a read on another device and an own root, before or after the row', async () => {
+    const t = setup(6n);
+    await t.engine.open(USER);
+    await t.engine.applySync(synced(5n, 1));
+    await t.connect();
+    // Another device read to the end (ReadUpdated), then a /sync from before it.
+    t.engine.handleFrame(
+      create(ServerFrameSchema, {
+        body: { case: 'readUpdated', value: { conversationId: CONV, lastReadSeq: 5n } },
+      }),
+    );
+    await t.settle();
+    await t.engine.applySync(synced(5n, 1));
+    expect(base(t)).toEqual({ count: 0, seq: 5n });
+    // An own root from another device at 6 is a reset point; a row at 6 cannot undo it.
+    const own = appended(6n);
+    if (own.body.case === 'messageAppended' && own.body.value.message !== undefined)
+      own.body.value.message.senderId = USER;
+    t.engine.handleFrame(own);
+    await t.settle();
+    expect(base(t)).toEqual({ count: 0, seq: 6n });
+    await t.engine.applySync(synced(6n, 3, 2n));
+    expect([base(t), t.engine.conversation(CONV)?.lastReadSeq]).toEqual([
+      { count: 0, seq: 6n },
+      6n,
+    ]);
+    t.engine.dispose();
+  });
+
+  it('but a row of a node below level 3 (no mentionCount) is no reset point', async () => {
+    const t = setup(5n);
+    await t.engine.open(USER);
+    await t.engine.applySync(synced(5n));
+    expect(base(t)).toEqual({ count: 0, seq: 5n });
+    await t.engine.applySync(synced(5n, 2));
+    expect(base(t)).toEqual({ count: 2, seq: 5n });
     t.engine.dispose();
   });
 });

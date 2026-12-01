@@ -4,7 +4,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fromJson, toJson } from '@bufbuild/protobuf';
 import type { JsonValue } from '@bufbuild/protobuf';
-import { ClientFrameSchema, ServerFrameSchema } from '@yanki/protocol/v1';
+import {
+  ClientFrameSchema,
+  ErrorCodeSchema,
+  MessageKindSchema,
+  ServerFrameSchema,
+} from '@yanki/protocol/v1';
 import type {
   ClientFrameJson,
   ErrorCodeJson,
@@ -172,6 +177,12 @@ interface RefReactionGroup {
   userIds: string[];
 }
 
+/** The enum names this schema knows (a frame may carry a newer node's, see `canonical`). */
+const ERROR_CODE_NAMES: ReadonlySet<string> = new Set(ErrorCodeSchema.values.map((v) => v.name));
+const MESSAGE_KIND_NAMES: ReadonlySet<string> = new Set(
+  MessageKindSchema.values.map((v) => v.name),
+);
+
 interface RefMessage {
   id: string;
   conversationId: string;
@@ -193,6 +204,11 @@ interface RefMessage {
   /** M3: every reactor of every emoji, in the order they were added (the detail endpoint). */
   reactors: Map<string, string[]>;
   deletedByModerator: boolean;
+  /**
+   * The `MessageKind` name the message was written with; absent = text (omitted on the wire). Set
+   * only through {@link ReferenceServer.setNextMessageKind}, as a newer node would (P1).
+   */
+  kind?: string;
   /** M3: thread summary of a root. */
   replyCount: number;
   lastReplySeq: number;
@@ -283,7 +299,7 @@ export type RequestKind =
 
 /** A pending {@link ReferenceServer.rejectNextRequest}. */
 interface Rejection {
-  code: ErrorCodeJson | number;
+  code: ErrorCodeJson | `ERROR_CODE_${string}` | number;
   /** Only a request of this kind is refused; absent: the next request of any kind. */
   kind?: RequestKind;
 }
@@ -508,6 +524,8 @@ export class ReferenceServer {
   private readonly unavailable = new Set<string>();
   /** Users whose next WebSocket request is answered with this error code (test hook). */
   private readonly rejectNext = new Map<string, Rejection>();
+  /** Users whose next send is written with this `MessageKind` name (test hook). */
+  private readonly nextKind = new Map<string, string>();
   /** Org admins (`Yanki:Teams:CreateRestrictedToAdmins`). */
   private readonly orgAdmins = new Set<string>();
   private nextConnectionId = 1;
@@ -574,15 +592,30 @@ export class ReferenceServer {
 
   /**
    * The next WebSocket request of `userId` (one with a rid) is answered with `Error{code, rid}`
-   * without touching state. `code` may be a number no `ErrorCode` names: that is how an unknown
-   * error code (P1, "Bilinmeyen `ErrorCode`") reaches a client. With `kind`, only the next
-   * request with that body case is refused; requests of other kinds pass untouched (a client's
-   * automatic `MarkRead` or `Focus` does not take a rejection meant for an edit).
+   * without touching state. The real server writes enum values by name, so an unknown error code
+   * (P1, "Bilinmeyen `ErrorCode`") reaches a client as a name no `ErrorCode` has (for example
+   * `ERROR_CODE_FROM_THE_FUTURE`); a number stays possible for a test that wants that form. With
+   * `kind`, only the next request with that body case is refused; requests of other kinds pass
+   * untouched (a client's automatic `MarkRead` or `Focus` does not take a rejection meant for an
+   * edit).
    */
-  rejectNextRequest(userId: string, code: ErrorCodeJson | number, kind?: RequestKind): void {
+  rejectNextRequest(
+    userId: string,
+    code: ErrorCodeJson | `ERROR_CODE_${string}` | number,
+    kind?: RequestKind,
+  ): void {
     const rejection: Rejection = { code };
     if (kind !== undefined) rejection.kind = kind;
     this.rejectNext.set(userId, rejection);
+  }
+
+  /**
+   * The next message `userId` sends is written with the `MessageKind` name `kind`, as a newer node
+   * would write a kind this client does not know (P1, "Mesaj nesnesinin M3 alanları": the client
+   * shows it as unsupported). Written by name on every read of the message at feature level 3.
+   */
+  setNextMessageKind(userId: string, kind: string): void {
+    this.nextKind.set(userId, kind);
   }
 
   /** Build a server configured with a flow's `limits`. */
@@ -1054,13 +1087,41 @@ export class ReferenceServer {
     connection.out.push({ frame });
   }
 
-  /** Validate a server frame against the schema and return its canonical proto3 JSON. */
+  /**
+   * Validate a server frame against the schema and return its canonical proto3 JSON. An enum name
+   * this schema does not know (a newer node's error code or message kind, set by a test hook) is
+   * left out of the validation and written back by name, as the server writes enums.
+   */
   private canonical(frame: Json): ServerFrameJson {
-    const withId = { id: this.newId(), ...frame };
-    const message = fromJson(ServerFrameSchema, withId as JsonValue, {
+    const withId: Json = { id: this.newId(), ...frame };
+    const restore: ((out: Json) => void)[] = [];
+    const error = withId.error as Json | undefined;
+    if (typeof error?.code === 'string' && !ERROR_CODE_NAMES.has(error.code)) {
+      const code = error.code;
+      withId.error = { ...error, code: 0 };
+      restore.push((out) => {
+        (out.error as Json).code = code;
+      });
+    }
+    for (const key of ['messageAppended', 'messageChanged'] as const) {
+      const body = withId[key] as Json | undefined;
+      const message = body?.message as Json | undefined;
+      if (body === undefined || message === undefined) continue;
+      if (typeof message.kind !== 'string' || MESSAGE_KIND_NAMES.has(message.kind)) continue;
+      const kind = message.kind;
+      const rest = { ...message };
+      delete rest.kind;
+      withId[key] = { ...body, message: rest };
+      restore.push((out) => {
+        ((out[key] as Json).message as Json).kind = kind;
+      });
+    }
+    const parsed = fromJson(ServerFrameSchema, withId as JsonValue, {
       ignoreUnknownFields: false,
     });
-    return toJson(ServerFrameSchema, message);
+    const out = toJson(ServerFrameSchema, parsed);
+    for (const put of restore) put(out);
+    return out;
   }
 
   private close(connection: RefConnection, code: number, reason: string): void {
@@ -1547,6 +1608,7 @@ export class ReferenceServer {
     // An M2 node reads the columns it knows: the body an edit wrote, not the M3 fields.
     if (!this.m3) return json;
     if (message.parentId !== undefined) json.parentId = message.parentId;
+    if (message.kind !== undefined) json.kind = message.kind;
     if (message.editedAt !== undefined) json.editedAt = iso(message.editedAt);
     if (message.mentions.userIds.length > 0 || message.mentions.everyone) {
       const mentions: MentionsJson = {};
@@ -1831,6 +1893,11 @@ export class ReferenceServer {
     const options: AppendOptions = { mentions };
     if (parentId !== undefined) options.parentId = parentId;
     const message = this.appendMessage(conversation, userId, clientMsgId, body, metadata, options);
+    const kind = this.nextKind.get(userId);
+    if (kind !== undefined) {
+      this.nextKind.delete(userId);
+      message.kind = kind;
+    }
     this.emit(connection, {
       ack: { rid, id: message.id, seq: message.seq.toString(), createdAt: iso(message.createdAt) },
     });

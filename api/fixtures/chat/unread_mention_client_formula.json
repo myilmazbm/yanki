@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 3,
-  "description": "DRAFT (M3, T1 unread count, T4 client counter rule). The client's unread count is the server's upper bound minus the held thread replies and own messages above the read cursor; its mention count is the /sync base plus the held messages after the base's lastSeq that mention it, were sent by someone else and were first applied at rev 0 (a message first seen at rev > 0, here seq 9 filled from SQL after an edit with path GAP_FILL, is not counted); everyone mentions light the indicator; a read cursor reaching the end resets count and indicator. Client-only: the s2c frames and the /sync answer fix the numbers.",
+  "description": "DRAFT (M3, T1 unread count, T4 client counter rule). The client's unread count is the server's upper bound minus the held thread replies and own messages above the read cursor; its mention count is the /sync base plus the held messages after the base's lastSeq that mention it, were sent by someone else and were first applied at rev 0 (a message first seen at rev > 0, here seq 9 filled from SQL after an edit with path GAP_FILL, is not counted); everyone mentions light the indicator; a read cursor reaching the end resets count and indicator. On an equal seq the reset point wins over the /sync base (P20 bd): a /sync read before the reset does not bring the old count back, and reading to the end of a conversation whose last /sync is at that very seq (nothing newer held) resets the count at once. Client-only: the s2c frames and the /sync answer fix the numbers.",
   "serverReplay": false,
   "clientActor": "alice",
   "seed": {
@@ -138,6 +138,54 @@
       "actor": "alice",
       "dir": "client-expect",
       "view": { "conversation": "c1", "expect": { "lastReadSeq": "9", "unread": 0, "mentionCount": 0, "everyoneMention": false } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": {
+        "status": 200,
+        "json": { "conversations": [{ "id": "{{conv:c1}}", "type": "group", "lastSeq": "9", "lastRev": "1", "lastReadSeq": "2", "mentionCount": 2, "lastEveryoneSeq": "8" }] }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "lastReadSeq": "9", "unread": 0, "mentionCount": 0, "everyoneMention": false } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "messageAppended": {
+          "message": { "id": "0190f0a1-0000-7000-8000-500000000910", "conversationId": "{{conv:c1}}", "seq": "10", "senderId": "{{user:bob}}", "body": "<@{{user:alice}}> son", "mentions": { "userIds": ["{{user:alice}}"] }, "createdAt": "…" }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": {
+        "status": 200,
+        "json": { "conversations": [{ "id": "{{conv:c1}}", "type": "group", "lastSeq": "10", "lastRev": "1", "lastReadSeq": "9", "mentionCount": 1, "lastEveryoneSeq": "8" }] }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "seqWatermark": "10", "unread": 1, "mentionCount": 1 } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "readUpdated": { "conversationId": "{{conv:c1}}", "lastReadSeq": "10" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "client-expect",
+      "view": { "conversation": "c1", "expect": { "lastReadSeq": "10", "unread": 0, "mentionCount": 0 } }
     }
   ]
 }

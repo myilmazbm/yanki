@@ -1,7 +1,14 @@
 import fc from 'fast-check';
 import { expect } from 'vitest';
-import type { FakeChatActor, FakeMessageJson, FakeTruth } from '@yanki/test-utils';
+import type {
+  FakeChatActor,
+  FakeChatChaos,
+  FakeChatEvent,
+  FakeMessageJson,
+  FakeTruth,
+} from '@yanki/test-utils';
 import { allowedMyReaction } from '@yanki/test-utils';
+import { UNKNOWN_MESSAGE_KIND } from '../src/index.js';
 import type { StoredMessage } from '../src/index.js';
 import { myReaction } from '../src/sync/rules.js';
 import { derivedThread, derivedThreads } from '../src/store/views.js';
@@ -15,9 +22,13 @@ import { clientView, createChatHarness, divergence, watermarkViolations } from '
  * connections, failing HTTP calls and client crashes, the client's committed state converges to
  * the server's, judged by the protocol's rules: the message state including every M3 field, the
  * derived thread summary ("Thread (T1)" rule 3), "my reaction" by the oracle `allowedMyReaction`,
- * the mention counter, the everyone indicator and the unread count by their client formulas. The
+ * the mention counter, the everyone indicator and the unread count by their client formulas
+ * (reads to the end on this device and on another, the user's own roots from either, and `/sync`
+ * rows before and after them, interleaved; the unread count across jumps and thread pages). The
  * operation queue loses, duplicates or reorders nothing: every send lands exactly once and in
- * order, the last edit and the last reaction of each message are what the server holds.
+ * order, the last edit and the last reaction of each message are what the server holds; a failed
+ * edit, delete or reaction leaves the queue and is reported once, a failed send stays. A message
+ * of a kind no client knows (a newer node's, written by name) is held as unsupported.
  *
  * The property runs in `convergence.property.test.ts`; the IndexedDB adapter runs it on its own
  * store (`@yanki/storage-idb`). A failure prints fast-check's seed and path; set
@@ -38,6 +49,7 @@ export type Command =
     }
   | { kind: 'other-reply'; conversation: number; actor: number; pick: number }
   | { kind: 'other-mention'; conversation: number; actor: number; everyone: boolean }
+  | { kind: 'other-future-kind'; conversation: number; actor: number }
   | { kind: 'client-send'; conversation: number }
   | { kind: 'client-delete'; conversation: number; pick: number }
   | { kind: 'client-edit'; conversation: number; pick: number }
@@ -47,6 +59,9 @@ export type Command =
   | { kind: 'client-mention'; conversation: number; everyone: boolean }
   | { kind: 'client-thread'; conversation: number; pick: number }
   | { kind: 'client-jump'; conversation: number; pick: number }
+  | { kind: 'client-read'; conversation: number }
+  | { kind: 'device-read'; conversation: number }
+  | { kind: 'device-send'; conversation: number }
   | { kind: 'new-group'; actor: number }
   | { kind: 'membership'; conversation: number; includeHistory: boolean }
   | { kind: 'audit' }
@@ -57,6 +72,8 @@ export type Command =
 
 /** A few emojis of the standard set. */
 const EMOJIS = ['👍', '🎉', '😀'] as const;
+/** A `MessageKind` name a newer node might write; this client does not know it (P1). */
+const FUTURE_KIND = 'MESSAGE_KIND_FROM_THE_FUTURE';
 
 const conversation = fc.nat(3);
 const actor = fc.nat(1);
@@ -99,6 +116,10 @@ export const command: fc.Arbitrary<Command> = fc.oneof(
       actor,
       everyone: fc.boolean(),
     }),
+  },
+  {
+    weight: 1,
+    arbitrary: fc.record({ kind: fc.constant('other-future-kind' as const), conversation, actor }),
   },
   { weight: 4, arbitrary: fc.record({ kind: fc.constant('client-send' as const), conversation }) },
   {
@@ -143,6 +164,9 @@ export const command: fc.Arbitrary<Command> = fc.oneof(
     weight: 1,
     arbitrary: fc.record({ kind: fc.constant('client-jump' as const), conversation, pick }),
   },
+  { weight: 2, arbitrary: fc.record({ kind: fc.constant('client-read' as const), conversation }) },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant('device-read' as const), conversation }) },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant('device-send' as const), conversation }) },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant('new-group' as const), actor }) },
   {
     weight: 1,
@@ -221,6 +245,9 @@ async function m3Divergence(
       if (old !== undefined && BigInt(s.seq) <= old.seq && BigInt(s.rev ?? '0') <= old.rev)
         continue;
       if (m.parentId !== s.parentId) problems.push(`${where} parentId differs`);
+      // The only kind the fake writes is one no client knows: held as unsupported.
+      const kind = s.kind === undefined ? undefined : UNKNOWN_MESSAGE_KIND;
+      if (m.kind !== kind) problems.push(`${where} kind ${String(m.kind)} != ${String(kind)}`);
       if ((m.editedAt !== undefined) !== (s.editedAt !== undefined))
         problems.push(`${where} editedAt differs`);
       if ((m.deletedByModerator ?? false) !== (s.deletedByModerator ?? false))
@@ -291,31 +318,63 @@ function counterDivergence(h: ChatHarness, truth: FakeTruth, exempt: Exempt): st
     const atE = messages.find((m) => BigInt(m.seq) === everyoneSeq);
     const everyone = everyoneSeq > lastRead && atE?.senderId !== h.userId;
     if (shown.everyoneMention !== everyone) problems.push(`${id}: everyone indicator differs`);
-    // The unread formula is exact when every seq above the cursor is held (T1).
-    // Replies read from an M2 node during a rollback lack parentId and count as unread.
+    // The unread formula ("Okunmamış sayısı (istemci)"): the server's upper bound less the
+    // replies and own messages above the cursor held in the contiguous window (H, W] only (P19 f,
+    // P20 bf): what a detached range or a thread page holds below H does not count. With the
+    // cursor at or above H it is the exact count. Replies read from an M2 node during a rollback
+    // lack parentId and count as unread.
     const old = exempt.get(id);
-    if (lastRead >= c.historyFrontier && (old === undefined || lastRead >= old.seq)) {
-      const unread = messages.filter(
-        (m: FakeMessageJson) =>
-          BigInt(m.seq) > lastRead && m.parentId === undefined && m.senderId !== h.userId,
-      ).length;
-      if (shown.unread !== BigInt(unread))
+    if (old === undefined || lastRead >= old.seq) {
+      const lastSeq = BigInt(String(row.lastSeq));
+      const end = lastSeq > c.seqWatermark ? lastSeq : c.seqWatermark;
+      const low = lastRead > c.historyFrontier ? lastRead : c.historyFrontier;
+      const excluded = messages.filter((m: FakeMessageJson) => {
+        const seq = BigInt(m.seq);
+        return (
+          seq > low &&
+          seq <= c.seqWatermark &&
+          (m.parentId !== undefined || m.senderId === h.userId)
+        );
+      }).length;
+      const upper = end > lastRead ? end - lastRead : 0n;
+      const unread = upper > BigInt(excluded) ? upper - BigInt(excluded) : 0n;
+      if (shown.unread !== unread)
         problems.push(`${id}: unread ${shown.unread.toString()} != ${unread.toString()}`);
     }
   }
   return problems;
 }
 
+/** What a run of the property can be asked to report besides passing. */
+export interface ConvergenceOptions extends Pick<ChatHarnessOptions, 'openStorage'> {
+  /**
+   * Every fault decision of the fake server, synchronously, with the harness: the client's state
+   * at that instant can be read (which operations are in the queue when a reply is dropped).
+   */
+  onFault?: (event: FakeChatEvent, h: ChatHarness) => void;
+  /** Fault rates instead of the property's own (a test that needs some fault more often). */
+  chaos?: FakeChatChaos;
+}
+
 /** One run of the property: the commands under chaos, then the convergence checks. */
 export async function runConvergence(
   seed: number,
   commands: readonly Command[],
-  options: Pick<ChatHarnessOptions, 'openStorage'> = {},
+  options: ConvergenceOptions = {},
 ): Promise<void> {
+  const { onFault, chaos, ...harness } = options;
+  const observed: { h?: ChatHarness } = {};
   const h = createChatHarness({
-    ...options,
+    ...harness,
+    ...(onFault === undefined
+      ? {}
+      : {
+          onFault: (event: FakeChatEvent): void => {
+            if (observed.h !== undefined) onFault(event, observed.h);
+          },
+        }),
     seed,
-    chaos: {
+    chaos: chaos ?? {
       loss: 0.2,
       duplicate: 0.2,
       reorder: 0.25,
@@ -326,10 +385,14 @@ export async function runConvergence(
       unknownFrames: 0.05,
     },
   });
+  observed.h = h;
   try {
     const bob = h.server.addUser('bob');
     const carol = h.server.addUser('carol');
     const actors: FakeChatActor[] = [h.server.actor(bob), h.server.actor(carol)];
+    // The user's other device: reads and roots of its own reach the client as events (T4).
+    const device = h.server.actor(h.userId);
+    const deviceIds = new Set<string>(); // messages the other device sent
     const conversations = [
       h.server.createGroup(bob, [h.userId, carol], 'Ekip'),
       h.server.createGroup(carol, [h.userId, bob]),
@@ -342,6 +405,7 @@ export async function runConvergence(
     const sendEdits = new Map<string, string>(); // clientMsgId → the body after its edit
     const exempt: Exempt = new Map();
     const reactions = new Map<string, boolean>(); // `${message id}|${emoji}` → last op was add
+    const readTo = new Map<string, bigint>(); // conversation → the end this device read to
     let counter = 0;
     let level = 3;
     const audits: Awaited<ReturnType<typeof h.client.runLossAudit>>[] = [];
@@ -367,6 +431,21 @@ export async function runConvergence(
       } catch {
         // Refused (a deleted target, the node below level 3): nothing changed.
       }
+    };
+    /**
+     * A loss audit; timers due now run meanwhile (a difference goes through the engine's
+     * reconciliation, which is timer-driven). After 20 steps at the same instant the clock moves
+     * 1 s per step while the audit has not finished, whatever it waits on (a `/sync` retry, a
+     * request timeout, a fill or operation retry), for at most 180 s: those timers can fire
+     * during an audit command.
+     */
+    const runAudit = async (): Promise<Awaited<ReturnType<typeof h.client.runLossAudit>>> => {
+      const state = { done: false };
+      const run = h.client.runLossAudit().finally(() => {
+        state.done = true;
+      });
+      for (let i = 0; i < 200 && !state.done; i += 1) await h.advance(i < 20 ? 0 : 1_000);
+      return run;
     };
     const clientSend = async (
       c: string,
@@ -432,6 +511,16 @@ export async function runConvergence(
               everyone: step.everyone,
             }),
           );
+          break;
+        }
+        case 'other-future-kind': {
+          if (who === undefined) break;
+          counter += 1;
+          quietly(() => {
+            const { id } = who.send(c, `future ${counter.toString()}`, { kind: FUTURE_KIND });
+            const key = `${who.userId}|${c}`;
+            own.set(key, [...(own.get(key) ?? []), id]);
+          });
           break;
         }
         case 'client-send': {
@@ -512,6 +601,33 @@ export async function runConvergence(
               .catch(() => undefined);
           break;
         }
+        case 'client-read': {
+          // Read to what this device holds (a reset point of the mention counter on the Ack, T4).
+          const w = h.client.engine.conversation(c)?.seqWatermark ?? 0n;
+          if (removed.has(c) || w === 0n) break;
+          h.client.markRead(c, w);
+          if (w > (readTo.get(c) ?? 0n)) readTo.set(c, w);
+          break;
+        }
+        case 'device-read': {
+          // Another device reads to the end: ReadUpdated here, a reset point (T4 base source 2 a).
+          if (removed.has(c)) break;
+          const row = h.server.truth(h.userId).conversations.find((r) => String(r.id) === c);
+          const last = Number(row?.lastSeq ?? 0);
+          if (last > 0) {
+            quietly(() => {
+              device.markRead(c, last);
+            });
+          }
+          break;
+        }
+        case 'device-send': {
+          // An own root from another device: the read cursor and a reset point (T4 source 2 b).
+          if (removed.has(c)) break;
+          counter += 1;
+          quietly(() => deviceIds.add(device.send(c, `device ${counter.toString()}`).id));
+          break;
+        }
         case 'new-group': {
           const owner = who?.userId ?? bob;
           conversations.push(h.server.createGroup(owner, [h.userId, bob, carol]));
@@ -533,7 +649,7 @@ export async function runConvergence(
         case 'audit': {
           // The loss audit under disorder (T12): it compares only where the client caught up, so
           // a correct client never reports a lasting difference.
-          const result = await h.client.runLossAudit().catch(() => undefined);
+          const result = await runAudit().catch(() => undefined);
           if (result !== undefined) audits.push(result);
           break;
         }
@@ -566,6 +682,13 @@ export async function runConvergence(
     // see is filled over HTTP by then (rule 4).
     h.server.chaos = {};
     h.server.releaseHeld();
+    // The app sends MarkRead whenever a conversation's end is in view and focused: it shows each
+    // one it read once more, so a read a crash lost reaches the server. OPEN (lead decision, fix
+    // round F1): this loop plays the app's part. The engine does not heal a MarkRead lost between
+    // the local write and the Ack (`/sync` keeps the higher local cursor and nothing resends it);
+    // without the loop the property fails (a lastReadSeq difference after client-read, then crash).
+    // If the engine is made to heal it, the loop goes so that the property judges it again.
+    for (const [c, seq] of readTo) if (!removed.has(c)) h.client.markRead(c, seq);
     await h.advance(30_000);
     for (const view of (await clientView(h.storage)).conversations.values()) {
       if (view.synced)
@@ -583,7 +706,7 @@ export async function runConvergence(
     none(await m3Divergence(h, truth, view, exempt));
 
     // The loss audit after quiesce: every conversation compares and matches.
-    const final = await h.client.runLossAudit();
+    const final = await runAudit();
     audits.push(final);
     expect({ mismatches: final.mismatches, reported: final.reported }).toEqual({
       mismatches: 0,
@@ -600,33 +723,46 @@ export async function runConvergence(
     );
     for (const a of audits) expect(a.mismatches).toBe(0);
 
-    // The queue: nothing left pending; a refusal only because the target went away.
+    // The queue: nothing left, a failed operation included (T14 rule 5, P20 be); a refusal only
+    // because the target went away, reported through operationFailed. A failed send stays.
     const operations = await h.storage.listOperations();
     none(
-      operations
-        .filter((op) => op.state !== 'failed')
-        .map(
-          (op) =>
-            `${op.kind} ${op.state} ${op.conversationId} ${op.messageId ?? op.clientMsgId ?? ''}`,
-        ),
+      operations.map(
+        (op) =>
+          `left in the queue: ${op.kind} ${op.state} ${op.conversationId} ${op.messageId ?? op.clientMsgId ?? ''}`,
+      ),
     );
-    for (const op of operations) expect(op.error).toBe('ERROR_CODE_NOT_FOUND');
-    const failedOps = new Set(operations.map((op) => `${op.messageId ?? ''}|${op.kind}`));
+    for (const failure of h.operationFailures) expect(failure.code).toBe('ERROR_CODE_NOT_FOUND');
+    const failedOps = new Set(
+      h.operationFailures
+        .filter((failure) => failure.kind !== 'send')
+        .flatMap((failure) => [
+          `${failure.messageId ?? ''}|${failure.kind}`,
+          `${failure.clientMsgId ?? ''}|${failure.kind}`,
+        ]),
+    );
     const failed = (await h.storage.listOutbox()).filter((entry) => entry.state === 'failed');
     for (const entry of failed) expect(entry.error).toBe('ERROR_CODE_NOT_FOUND');
+    // Signing out would lose exactly the failed sends (they wait for the user).
+    expect(h.client.hasPendingOperations()).toBe(failed.length > 0);
     const refused = new Set(failed.map((entry) => entry.clientMsgId));
     // Exactly once and in send order, per conversation, as the owner (always a member) sees it.
     for (const [c, ids] of sent) {
       const expected = ids.filter((id) => !refused.has(id));
       const owner = owners[conversations.indexOf(c)] ?? bob;
       const onServer = (h.server.truth(owner).messages.get(c) ?? []).filter(
-        (m) => m.senderId === h.userId,
+        (m) => m.senderId === h.userId && !deviceIds.has(m.id),
       );
       expect(onServer.map((m) => m.clientMsgId)).toEqual(expected);
       // An edit of a send lands, whether it rewrote the entry or followed it.
       for (const m of onServer) {
         const body = sendEdits.get(m.clientMsgId);
-        if (body !== undefined && m.deletedAt === undefined && !failedOps.has(`${m.id}|edit`))
+        if (
+          body !== undefined &&
+          m.deletedAt === undefined &&
+          !failedOps.has(`${m.id}|edit`) &&
+          !failedOps.has(`${m.clientMsgId}|edit`)
+        )
           expect(m.body).toBe(body);
       }
     }
@@ -661,6 +797,46 @@ export async function runConvergence(
       const root = roots[0];
       if (root !== undefined)
         actors[1]?.send(c, `late reply ${counter.toString()}`, { parentId: root.id });
+    }
+    await h.advance(2_000);
+    none(counterDivergence(h, h.server.truth(h.userId), exempt));
+
+    // Jumps below the history frontier and thread pages change no count (P19 f, P20 bf): the
+    // unread count stays, and the formula over the window still holds. Not where a rollback left
+    // replies without parentId above the cursor: a page read at level 3 heals those.
+    for (const c of conversations) {
+      const before = h.client.store.conversation(c);
+      const frontier = h.client.engine.conversation(c)?.historyFrontier ?? 0n;
+      if (removed.has(c) || before === undefined || frontier === 0n) continue;
+      const old = exempt.get(c);
+      if (old !== undefined && before.lastReadSeq < old.seq) continue;
+      // Pages of four that end below H (a page reaching the window would merge into it).
+      for (let seq = 2n; seq + 2n < frontier; seq += 7n)
+        await h.client.loadAround(c, seq, 'around', 4).catch(() => undefined);
+      const roots = serverMessages(h.userId, c).filter(
+        (m) => m.parentId === undefined && BigInt(m.seq) <= frontier,
+      );
+      for (const root of roots.slice(0, 3))
+        await h.client.loadThread(c, root.id).catch(() => undefined);
+      await h.settle();
+      // A page that reached the window merged into it (H went down): the window grew, and its
+      // count follows the formula below; otherwise nothing a user sees may have changed.
+      if (h.client.engine.conversation(c)?.historyFrontier !== frontier) continue;
+      expect({ c, unread: h.client.store.conversation(c)?.unread }).toEqual({
+        c,
+        unread: before.unread,
+      });
+    }
+    none(counterDivergence(h, h.server.truth(h.userId), exempt));
+
+    // Read to the end with nothing newer than the last /sync: the read is a reset point that wins
+    // over the /sync base of the same seq (P20 bd), so the badge goes out at once.
+    const synced = h.client.reconcile();
+    await h.advance(2_000);
+    await synced;
+    for (const c of conversations) {
+      const w = h.client.engine.conversation(c)?.seqWatermark ?? 0n;
+      if (!removed.has(c) && w > 0n) h.client.markRead(c, w);
     }
     await h.advance(2_000);
     none(counterDivergence(h, h.server.truth(h.userId), exempt));

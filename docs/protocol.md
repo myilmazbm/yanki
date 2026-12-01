@@ -924,8 +924,8 @@ thread sayfası, oynatma ve canlı teslim kökü ve yanıtı ayrı ayrı süzer.
   paneli `MarkRead` göndermez.
 
 **Okunmamış sayısı (istemci).** Sunucunun `lastSeq − lastReadSeq`'i yanıtları ve kullanıcının kendi yanıtlarını da sayan bir üst
-sınırdır. İstemci gösterir: `L = max(/sync lastSeq, W)`; `unread = max(0, (L − lastReadSeq) − |X|)`, `X` istemcinin tuttuğu,
-`lastReadSeq < seq ≤ L` olan ve `parentId` taşıyan **ya da** `senderId`'si kendisi olan mesajlardır.
+sınırdır. İstemci gösterir: `L = max(/sync lastSeq, W)`; `unread = max(0, (L − lastReadSeq) − |X|)`, `X` istemcide kesintisiz
+pencerede (`H < seq ≤ W`) tutulan, `lastReadSeq < seq ≤ L` olan ve `parentId` taşıyan **ya da** `senderId`'si kendisi olan mesajlardır.
 
 ### Gönderim (M3)
 
@@ -1100,7 +1100,7 @@ sonra alırsa ack'inkinin üzerine uygular; iki durumda da `deletedByModerator` 
   mesajı **ilk kez** uyguladığında, uyguladığı durumun `rev`'i 0 ise ve `mentions.userIds` kendisini içeriyorsa ve `senderId`
   kendisi değilse mesajı "beni anıyor" diye işaretler ve bu kararı saklar (sonraki düzenleme ya da silme kararı değiştirmez; ilk
   kez `rev > 0` ile görülen mesaj işaretlenmez). Gösterilen sayı `B + |{işaretli m : seq(m) > Bs}|`'dir. Taban iki kaynaktan gelir
-  ve ikinci bileşeni büyük olan geçerlidir (eşitse `/sync`'inki):
+  ve ikinci bileşeni büyük olan geçerlidir (eşitse sıfırlama noktasınınki):
   1. `/sync` satırı: `(mentionCount, lastSeq)`.
   2. Bilinen bir **sıfırlama noktası** `r`: taban `(0, r)`. (a) İstemcinin okuma imleci `max(/sync lastSeq, W)`'ye ulaşınca
      (`MarkRead` ack'i, `ReadUpdated`): `r` o değerdir. (b) Kendi **kök** gönderimi `seq = s` ile: kendi `SendMessage` ack'i ya da

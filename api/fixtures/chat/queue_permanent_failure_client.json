@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 3,
-  "description": "DRAFT (M3, T14 rules 4 and 5, T8 unknown ErrorCode). Operations on a send that has no Ack yet wait for its id; when the send fails permanently they drop with it (never sent, no error of their own) and the message shows failed with no pending layer; the next send of the conversation still goes out. A permanently failed edit of an existing message leaves the queue and its pending layer disappears. An Error whose code the client does not know is a permanent failure of that request: no retry, the queue moves on. Client-only: the s2c frames choose the errors.",
+  "description": "DRAFT (M3, T14 rules 4 and 5, T8 unknown ErrorCode). Operations on a send that has no Ack yet wait for its id; when the send fails permanently they drop with it (never sent, no error of their own) and the message shows failed with no pending layer; the next send of the conversation still goes out. A permanently failed edit of an existing message leaves the queue in the write that records the failure: its pending layer disappears and the message shows its stored state again, not as failed (the failure is reported once, through operationFailed). An Error whose code the client does not know (sent by name, as the server writes enums) is a permanent failure of that request: no retry, the queue moves on. Client-only: the s2c frames choose the errors.",
   "serverReplay": false,
   "clientActor": "alice",
   "seed": {
@@ -103,7 +103,7 @@
     {
       "actor": "alice",
       "dir": "client-expect",
-      "view": { "conversation": "c1", "seq": 2, "expect": { "rev": "0", "body": "seed 2", "displayBody": "seed 2", "pending": [], "failed": true } }
+      "view": { "conversation": "c1", "seq": 2, "expect": { "rev": "0", "body": "seed 2", "displayBody": "seed 2", "pending": [], "failed": false } }
     },
     {
       "actor": "alice",
@@ -116,13 +116,13 @@
     {
       "actor": "alice",
       "dir": "s2c",
-      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000003203", "code": 99, "message": "A code added after feature level 3." } }
+      "json": { "id": "…", "error": { "rid": "0190f0a1-0000-7000-8000-300000003203", "code": "ERROR_CODE_FROM_THE_FUTURE", "message": "A code added after feature level 3." } }
     },
     { "actor": "alice", "dir": "client-expect", "quiet": true },
     {
       "actor": "alice",
       "dir": "client-expect",
-      "view": { "conversation": "c1", "seq": 1, "expect": { "body": "seed 1", "displayBody": "seed 1", "pending": [], "failed": true } }
+      "view": { "conversation": "c1", "seq": 1, "expect": { "body": "seed 1", "displayBody": "seed 1", "pending": [], "failed": false } }
     },
     {
       "actor": "alice",
