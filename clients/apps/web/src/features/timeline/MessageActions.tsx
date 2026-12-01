@@ -127,7 +127,9 @@ export function MessageActions({
         <MenuItem icon={<Link aria-hidden />} onSelect={copyLink}>
           {t('copyLink')}
         </MenuItem>
-        {(own || moderator) && !deleted ? (
+        {/* An archived conversation refuses every delete over the wire ("Silme (M3)": the archive
+            step; only the org admin's removal through the admin API skips it, P20 (l)). */}
+        {(own || moderator) && !deleted && !archived ? (
           <>
             <MenuSeparator />
             <MenuItem
