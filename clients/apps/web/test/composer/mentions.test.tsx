@@ -1,0 +1,157 @@
+// Mentions in the writing field (T4, K6): the token and the typed list sent as the protocol says,
+// who is offered "everyone", a reply sent with its parent, nothing offered below feature level 3.
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, test } from 'vitest';
+import { Composer } from '../../src/features/composer/index.ts';
+import { fromWire, mentionQuery, toWire } from '../../src/features/composer/mentionText.ts';
+import { CONVERSATION, FakeChat, OTHER, providers, SELF } from '../timeline/chat.tsx';
+
+afterEach(cleanup);
+
+const ALI = '0193a2b4-0000-7000-8000-0000000000a1';
+const ALIVE = '0193a2b4-0000-7000-8000-0000000000a2';
+
+test('the field form and the wire form: tokens, longest label first, an edited label is text', () => {
+  const picked = [
+    { id: ALI, label: '@Ali' },
+    { id: ALIVE, label: '@Ali Veli' },
+    { id: 'everyone', label: '@kanal' },
+  ];
+  expect(toWire('@Ali Veli ve @Ali, @kanal; @Alican değil', picked)).toEqual({
+    body: `<@${ALIVE}> ve <@${ALI}>, <@everyone>; @Alican değil`,
+    mentions: { userIds: [ALI, ALIVE], everyone: true },
+  });
+  // A label edited away is no longer a mention, and is not in the list.
+  expect(toWire('@Al merhaba', picked)).toEqual({
+    body: '@Al merhaba',
+    mentions: { userIds: [], everyone: false },
+  });
+  // An edit: only the listed ids are mentions; an unlisted or escaped token stays its text.
+  const edit = fromWire(
+    `<@${ALI}> ve <@${ALIVE}> \\<@${ALI}>`,
+    { userIds: [ALI], everyone: false },
+    (id) => (id === ALI ? '@Ali' : '@?'),
+  );
+  expect(edit.text).toBe(`@Ali ve <@${ALIVE}> \\<@${ALI}>`);
+  expect(toWire(edit.text, edit.picked).body).toBe(`<@${ALI}> ve <@${ALIVE}> \\<@${ALI}>`);
+  // The query being typed: after a space or at the start, not inside a word or an address.
+  expect(mentionQuery('selam @al', 9)).toEqual({ start: 6, query: 'al' });
+  expect(mentionQuery('a@corp.example', 14)).toBeUndefined();
+  expect(mentionQuery('@ali\nx', 6)).toBeUndefined();
+});
+
+function field(): HTMLTextAreaElement {
+  return screen.getByRole<HTMLTextAreaElement>('textbox');
+}
+
+test('@ offers the members by name; a pick sends the token and the typed list', async () => {
+  const chat = new FakeChat();
+  chat.patch({ type: 'group', title: 'Ekip' });
+  chat.members = [
+    { userId: SELF, role: 'member' },
+    { userId: OTHER, role: 'member' },
+    { userId: ALI, role: 'member' },
+  ];
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const user = userEvent.setup();
+  await user.type(field(), 'bak @name');
+  // The fake directory names a user `Name <last two characters>`; the user is not offered.
+  const list = await screen.findByRole('listbox');
+  await waitFor(() => {
+    expect(list.querySelectorAll('[role="option"]')).toHaveLength(2);
+  });
+  expect(screen.queryByRole('option', { name: /Name 0a/ })).toBeNull();
+  expect(field().getAttribute('aria-expanded')).toBe('true');
+  // Down to the second (Name a1), Enter picks it.
+  await user.keyboard('{ArrowDown}{Enter}');
+  expect(field().value).toBe('bak @Name a1 ');
+  await user.type(field(), 'tamam{Enter}');
+  expect(chat.sendsWith).toEqual([
+    [`bak <@${ALI}> tamam`, undefined, { userIds: [ALI], everyone: false }],
+  ]);
+});
+
+test('a restored draft keeps its picks and labels; token-shaped text typed by the user stays text', async () => {
+  const chat = new FakeChat();
+  chat.patch({ type: 'group', title: 'Ekip' });
+  chat.members = [{ userId: ALI, role: 'member' }];
+  const first = render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const user = userEvent.setup();
+  await user.type(field(), '@name');
+  await screen.findByRole('option', { name: /Name a1/ });
+  await user.keyboard('{Enter}');
+  await user.type(field(), `<@everyone> <@${OTHER}>`);
+  first.unmount();
+
+  // Switching away and back: the same text, the pick still a pick, the typed tokens still text.
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  expect(field().value).toBe(`@Name a1 <@everyone> <@${OTHER}>`);
+  await user.type(field(), '{Enter}');
+  expect(chat.sendsWith).toEqual([
+    [`<@${ALI}> <@everyone> <@${OTHER}>`, undefined, { userIds: [ALI], everyone: false }],
+  ]);
+});
+
+test('everyone is offered up to the announced size, beyond it to owners and admins only; never in a DM', async () => {
+  const chat = new FakeChat();
+  chat.patch({ type: 'group', role: 'member' });
+  chat.members = [
+    { userId: SELF, role: 'member' },
+    { userId: OTHER, role: 'member' },
+  ];
+  const { unmount } = render(<Composer conversationId={CONVERSATION} />, {
+    wrapper: providers(chat),
+  });
+  const user = userEvent.setup();
+  await user.type(field(), '@');
+  await screen.findByRole('option', { name: /@kanal|@channel/ });
+  await user.keyboard('{Enter}hepiniz{Enter}');
+  expect(chat.sendsWith.at(-1)).toEqual([
+    '<@everyone> hepiniz',
+    undefined,
+    { userIds: [], everyone: true },
+  ]);
+  unmount();
+
+  // Over `everyoneMaxMembers` as a member: not offered; as an admin: offered.
+  chat.publish({ limits: { ...chat.client.store.getState().limits, everyoneMaxMembers: 1 } });
+  const second = render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  await user.type(field(), '@');
+  await screen.findByRole('option', { name: /Name 0b/ });
+  expect(screen.queryByRole('option', { name: /@kanal|@channel/ })).toBeNull();
+  second.unmount();
+  chat.patch({ role: 'admin' });
+  const third = render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  await user.type(field(), '@');
+  await screen.findByRole('option', { name: /@kanal|@channel/ });
+  third.unmount();
+
+  chat.patch({ type: 'dm', role: 'owner' });
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  await user.type(field(), '@');
+  await screen.findByRole('option', { name: /Name 0b/ });
+  expect(screen.queryByRole('option', { name: /@kanal|@channel/ })).toBeNull();
+});
+
+test('a thread field sends its replies with the parent; below level 3 it is closed and offers no one', async () => {
+  const chat = new FakeChat();
+  chat.members = [{ userId: OTHER, role: 'member' }];
+  const root = '0193a2b4-0000-7000-9000-000000000005';
+  render(<Composer conversationId={CONVERSATION} parentId={root} />, {
+    wrapper: providers(chat),
+  });
+  const user = userEvent.setup();
+  await user.type(field(), 'yanıt{Enter}');
+  expect(chat.sendsWith).toEqual([['yanıt', root, undefined]]);
+
+  act(() => {
+    chat.publish({ featureLevel: 2 });
+  });
+  expect(field().disabled).toBe(true);
+  cleanup();
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  await user.type(field(), '@na');
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect(field().getAttribute('aria-expanded')).toBe('false');
+});

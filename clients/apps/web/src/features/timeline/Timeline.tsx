@@ -1,3 +1,4 @@
+import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import { ArrowDown } from 'lucide-react';
 import { forwardRef, memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, Ref } from 'react';
@@ -8,6 +9,8 @@ import {
   useConversationFocus,
   useConversationStatus,
   useDirectoryCache,
+  useFeatureLevel,
+  useOperationFailures,
   usePageReadable,
   useSelfId,
   useTimeline,
@@ -16,6 +19,7 @@ import type { Timeline, TimelineEntry, TimelineStart } from '../../data/index.ts
 import type { ListProps } from '../../ui/index.ts';
 import { announce, Banner, Button, Spinner, useListNavigation, useT } from '../../ui/index.ts';
 import { MessageRow, RowNavigation } from './MessageRow.tsx';
+import { failureOf, groupingOf, queued } from './rows.ts';
 import { timelineMessages } from './messages.ts';
 
 /**
@@ -194,6 +198,9 @@ function TimelineList({
   const t = useT(timelineMessages);
   const self = useSelfId();
   const offline = useConnectionState() !== 'online';
+  // Read once here and handed to the rows: a row holds no subscription of its own.
+  const m3 = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const failures = useOperationFailures(timeline.conversationId);
   const virtuoso = useRef<VirtuosoHandle>(null);
   const scroller = useRef<HTMLElement | null>(null);
   const { entries, firstItemIndex, placement, jump, hasNewer } = timeline;
@@ -423,15 +430,23 @@ function TimelineList({
           components={COMPONENTS}
           itemContent={(index, entry) => {
             const position = index - firstItemIndex;
+            const grouping = groupingOf(
+              entry,
+              position > 0 ? entries.at(position - 1) : undefined,
+              self,
+            );
             return (
               <MessageRow
                 entry={entry}
-                previous={position > 0 ? entries.at(position - 1) : undefined}
+                continued={grouping.continued}
+                newDay={grouping.newDay}
                 index={position}
                 self={self}
                 firstUnread={entry.key === firstUnreadKey}
                 highlighted={entry.key === highlight}
-                offline={offline && entry.kind === 'pending'}
+                offline={offline && queued(entry)}
+                m3={m3}
+                failure={failureOf(failures, entry)}
               />
             );
           }}

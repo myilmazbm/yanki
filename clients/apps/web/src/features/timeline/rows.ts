@@ -1,4 +1,5 @@
-import type { TimelineEntry } from '../../data/index.ts';
+import { latestFailure } from '../../data/index.ts';
+import type { FailureNote, TimelineEntry } from '../../data/index.ts';
 
 /** Consecutive messages of one sender within this time share a header (Spike C's rule). */
 export const GROUP_WINDOW_MS = 5 * 60 * 1000;
@@ -52,4 +53,35 @@ export function continuesGroup(row: RowFacts, previous: RowFacts | undefined): b
   if (row.senderId !== previous.senderId || row.at <= 0 || previous.at <= 0) return false;
   if (dayOf(row.at) !== dayOf(previous.at)) return false;
   return row.at - previous.at >= 0 && row.at - previous.at < GROUP_WINDOW_MS;
+}
+
+/**
+ * How a row joins the row above it, as two flags: a row gets these instead of its neighbour, so
+ * a change of one message (a reaction, an edit) does not render the row below it.
+ */
+export function groupingOf(
+  entry: TimelineEntry,
+  previous: TimelineEntry | undefined,
+  self: string | null,
+): { readonly continued: boolean; readonly newDay: boolean } {
+  const row = rowFacts(entry, self);
+  const above = previous === undefined ? undefined : rowFacts(previous, self);
+  return { continued: continuesGroup(row, above), newDay: startsDay(row, above) };
+}
+
+/** Something of this row waits for the connection: a send, or a change of the message. */
+export function queued(entry: TimelineEntry): boolean {
+  return entry.kind === 'pending' || entry.view.pending.length > 0;
+}
+
+/**
+ * The refused edit, delete or reaction of a stored entry, from its conversation's notes (read
+ * once by the list, `useOperationFailures`); a send's failure is the pending row's own.
+ */
+export function failureOf(
+  notes: readonly FailureNote[],
+  entry: TimelineEntry,
+): FailureNote | undefined {
+  if (notes.length === 0 || entry.kind !== 'message') return undefined;
+  return latestFailure(notes, entry.view.id, entry.view.clientMsgId);
 }

@@ -1,0 +1,200 @@
+import { Link } from '@tanstack/react-router';
+import { FEATURE_LEVEL_M3 } from '@yanki/core';
+import type { ActivityView } from '@yanki/core';
+import { AtSign, Bell, Megaphone, MessageSquareReply } from 'lucide-react';
+import { memo, useState } from 'react';
+import type { KeyboardEvent } from 'react';
+import {
+  useActivity,
+  useConversation,
+  useConversationName,
+  useDirectoryCache,
+  useFeatureLevel,
+  useUserName,
+} from '../../data/index.ts';
+import type { ListItemProps } from '../../ui/index.ts';
+import { SectionLayout } from '../../shell/SectionLayout.tsx';
+import { plainText } from '../../text/plainText.ts';
+import {
+  Banner,
+  Button,
+  cx,
+  Spinner,
+  useFormatters,
+  useListNavigation,
+  useT,
+} from '../../ui/index.ts';
+import { activityMessages } from './messages.ts';
+
+/** Characters of a message's line in an item. */
+const PREVIEW_LENGTH = 140;
+
+/**
+ * The Activity section (K3's rail; docs/m3-plan.md P19 (h); loads when first opened): what the
+ * engine noted for the user on this device, newest first: mentions by name, everyone mentions
+ * where the notification level allows them, replies in threads the user started or replied in.
+ * A click (or Enter) opens the message in its conversation through the timeline's one entry point
+ * (`/chat/<id>?seq=`), a reply with its thread. Built from the messages the device holds (no
+ * server feed in M3): it may miss an old reply in a conversation never opened here.
+ */
+export function ActivityPage() {
+  const t = useT(activityMessages);
+  return (
+    <SectionLayout
+      listLabel={t('listLabel')}
+      list={<ActivityList />}
+      main={
+        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-fg-muted">
+          <Bell aria-hidden className="size-(--yk-size-control-lg)" />
+          <p className="text-md">{t('choose')}</p>
+        </div>
+      }
+    />
+  );
+}
+
+function ActivityList() {
+  const t = useT(activityMessages);
+  const m3 = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const activity = useActivity();
+  const { items } = activity;
+  const [activeKey, setActiveKey] = useState<string>();
+  const found =
+    activeKey === undefined ? -1 : items.findIndex((view) => view.item.messageId === activeKey);
+  const activeIndex = found < 0 ? 0 : found;
+  const navigation = useListNavigation({
+    count: items.length,
+    activeIndex,
+    onActiveIndexChange: (index) => {
+      setActiveKey(items.at(index)?.item.messageId);
+    },
+  });
+  const listProps = navigation.getListProps();
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex h-12 shrink-0 items-center px-3">
+        <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{t('title')}</h2>
+      </div>
+      {m3 ? null : (
+        <div className="px-3 pb-2">
+          <Banner tone="info">{t('unavailable')}</Banner>
+        </div>
+      )}
+      {!activity.loaded ? (
+        <Spinner size="sm" label={t('loading')} className="m-4" />
+      ) : items.length === 0 ? (
+        <p className="p-4 text-sm text-fg-muted">{t('empty')}</p>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <ul
+            aria-label={t('listLabel')}
+            ref={(element) => listProps.ref(element)}
+            onFocus={(event) => {
+              listProps.onFocus(event);
+            }}
+            className="flex flex-col gap-0.5 px-1.5 pb-2"
+          >
+            {items.map((view, index) => (
+              <ActivityRow
+                key={view.item.messageId}
+                view={view}
+                itemProps={navigation.getItemProps(index)}
+                onKeyDown={navigation.onKeyDown}
+              />
+            ))}
+          </ul>
+          {activity.hasMore ? (
+            <div className="flex justify-center p-2">
+              <Button size="sm" variant="ghost" onClick={activity.loadMore}>
+                {t('more')}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const ICONS = { mention: AtSign, everyone: Megaphone, threadReply: MessageSquareReply } as const;
+
+/**
+ * One item: who and where, the message's line as it is now (edited, deleted), when; bold while the
+ * message is above the conversation's read cursor. Re-renders only when its item, its message or
+ * its conversation's row changes.
+ */
+const ActivityRow = memo(function ActivityRow({
+  view,
+  itemProps,
+  onKeyDown,
+}: {
+  readonly view: ActivityView;
+  readonly itemProps: ListItemProps;
+  readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
+}) {
+  const t = useT(activityMessages);
+  const format = useFormatters();
+  const directory = useDirectoryCache();
+  const { item, message } = view;
+  const conversation = useConversation(item.conversationId);
+  const where = useConversationName(conversation);
+  const who = useUserName(item.senderId);
+  const unread = conversation !== undefined && item.seq > conversation.lastReadSeq;
+  const Icon = ICONS[item.kind];
+  const title =
+    item.kind === 'mention'
+      ? t('mentioned', { name: who, where })
+      : item.kind === 'everyone'
+        ? t('everyone', { name: who, where })
+        : t('replied', { name: who, where });
+  const stored = message?.stored;
+  const line =
+    message === undefined || stored === undefined
+      ? t('notHeld')
+      : stored.deletedAt !== undefined || message.pending.includes('delete')
+        ? t('deleted')
+        : plainText(
+            message.displayBody,
+            message.displayMentions,
+            {
+              user: (userId) => directory.get(userId)?.displayName ?? t('someone'),
+              everyone: t('everyoneWord'),
+            },
+            PREVIEW_LENGTH,
+          );
+  return (
+    <li>
+      <Link
+        {...itemProps}
+        to="/chat/$conversationId"
+        params={{ conversationId: item.conversationId }}
+        search={{
+          seq: item.seq.toString(),
+          ...(item.parentId === undefined ? {} : { thread: item.parentId }),
+        }}
+        onKeyDown={onKeyDown}
+        className="flex gap-3 rounded-md px-2 py-2 text-fg outline-none focus-inset hover:bg-hover focus-visible:outline-solid"
+      >
+        <span className="flex shrink-0 pt-0.5 text-accent-fg [&_svg]:size-(--yk-size-icon-md)">
+          <Icon aria-hidden />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex items-baseline gap-2">
+            <span className={cx('min-w-0 flex-1 truncate text-sm', unread && 'font-semibold')}>
+              {title}
+            </span>
+            <time
+              dateTime={new Date(item.createdAt).toISOString()}
+              className="shrink-0 text-xs text-fg-muted"
+            >
+              {format.dateTime(item.createdAt)}
+            </time>
+          </span>
+          <span className="truncate text-sm text-fg-muted">{line}</span>
+          {unread ? <span className="sr-only">{t('unread')}</span> : null}
+        </span>
+      </Link>
+    </li>
+  );
+});

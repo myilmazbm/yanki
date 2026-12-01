@@ -1,0 +1,151 @@
+import { FEATURE_LEVEL_M3 } from '@yanki/core';
+import { X } from 'lucide-react';
+import { useEffect, useMemo, useRef } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
+import {
+  useConversation,
+  useConversationName,
+  useFeatureLevel,
+  useSelfId,
+  useThread,
+} from '../../data/index.ts';
+import type { TimelineEntry } from '../../data/index.ts';
+import { Banner, Button, IconButton, Spinner, useT } from '../../ui/index.ts';
+import { threadMessages } from './messages.ts';
+
+export interface ThreadPanelProps {
+  readonly conversationId: string;
+  readonly rootId: string;
+  readonly onClose: () => void;
+  /** Draws the root and the replies (the shell gives the timeline's message list). */
+  readonly renderList: (entries: readonly TimelineEntry[], label: string) => ReactNode;
+  /** The thread's writing field (the shell gives the composer with `parentId`). */
+  readonly composer: ReactNode;
+}
+
+/**
+ * The thread panel in the side pane (K3, "Thread (T1)"; loads when first opened): the root and
+ * its replies, older replies on demand, and its own writing field, whose replies are sent with
+ * their parent. It reads the thread's page when the device cannot show the thread as its summary
+ * says (`useThread`), and it marks nothing as read: the read cursor belongs to the main timeline,
+ * and nothing here moves the reader's place there. The route keeps it open (`?thread=`), so it
+ * survives a reload. Escape (outside the field and the menus) closes it.
+ */
+export default function ThreadPanel({
+  conversationId,
+  rootId,
+  onClose,
+  renderList,
+  composer,
+}: ThreadPanelProps) {
+  const t = useT(threadMessages);
+  const self = useSelfId();
+  const conversation = useConversation(conversationId);
+  const name = useConversationName(conversation);
+  const m3 = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const thread = useThread(conversationId, rootId);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  // Opening the panel (or another thread) takes the focus to its heading.
+  useEffect(() => {
+    heading.current?.focus();
+  }, [rootId]);
+
+  const { root } = thread;
+  const rootEntry = useMemo<TimelineEntry | undefined>(
+    () =>
+      root?.stored === undefined
+        ? undefined
+        : {
+            kind: 'message',
+            key: `r:${root.stored.id}`,
+            view: root,
+            message: root.stored,
+            own: root.stored.senderId === self,
+          },
+    [root, self],
+  );
+  const entries = useMemo(
+    () => (rootEntry === undefined ? thread.entries : [rootEntry, ...thread.entries]),
+    [rootEntry, thread.entries],
+  );
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    const target = event.target;
+    if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) return;
+    event.preventDefault();
+    onClose();
+  };
+
+  let body: ReactNode;
+  if (!thread.loaded || (thread.rootState === 'loading' && thread.entries.length === 0)) {
+    body = (
+      <div className="flex justify-center p-6" aria-busy>
+        <Spinner label={t('loading')} />
+      </div>
+    );
+  } else if (thread.rootState === 'missing' && thread.entries.length === 0) {
+    body = <p className="p-4 text-sm text-fg-muted">{t('missing')}</p>;
+  } else {
+    body = (
+      <>
+        {thread.rootState === 'hidden' ? (
+          <p className="px-4 pt-3 text-sm text-fg-muted italic">{t('hidden')}</p>
+        ) : null}
+        {thread.hasOlder ? (
+          <div className="flex justify-center px-4 py-2">
+            {thread.loading ? (
+              <Spinner size="sm" label={t('olderLoading')} />
+            ) : (
+              <Button size="sm" variant="ghost" onClick={thread.loadOlder}>
+                {t('olderReplies')}
+              </Button>
+            )}
+          </div>
+        ) : null}
+        {renderList(entries, t('repliesLabel'))}
+        {thread.entries.length === 0 && thread.rootState === 'shown' ? (
+          <p className="px-4 py-2 text-sm text-fg-muted">{t('noReplies')}</p>
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    // Escape anywhere in the panel but the field closes it.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- a key shortcut, not a control
+    <div className="flex h-full min-h-0 flex-col" onKeyDown={onKeyDown}>
+      <header className="flex h-(--yk-size-control-lg) shrink-0 items-center gap-2 border-b border-line px-4">
+        <div className="min-w-0 flex-1">
+          <h2 ref={heading} tabIndex={-1} className="truncate text-md font-semibold outline-none">
+            {t('panelTitle')}
+          </h2>
+          <p className="truncate text-xs text-fg-muted">{name}</p>
+        </div>
+        <IconButton label={t('close')} icon={<X aria-hidden />} size="sm" onClick={onClose} />
+      </header>
+      {m3 ? null : (
+        <div className="p-2">
+          <Banner tone="info">{t('unavailable')}</Banner>
+        </div>
+      )}
+      {thread.failed ? (
+        <div className="p-2">
+          <Banner
+            tone="warning"
+            action={
+              <Button size="sm" variant="secondary" onClick={thread.retry}>
+                {t('retry')}
+              </Button>
+            }
+          >
+            {t('failed')}
+          </Banner>
+        </div>
+      ) : null}
+      <div className="min-h-0 flex-1 overflow-y-auto py-2">{body}</div>
+      {composer}
+    </div>
+  );
+}

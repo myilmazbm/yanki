@@ -1,12 +1,28 @@
+import type { MessageView, StoredMessage } from '@yanki/core';
 import { AlertCircle, Check, Clock } from 'lucide-react';
-import { createContext, memo, use, useId } from 'react';
+import { createContext, lazy, memo, Suspense, use, useId, useState } from 'react';
+import type { FocusEvent } from 'react';
 import type { ListItemProps } from '../../ui/index.ts';
 import { Avatar, Button, cx, useFormatters, useT } from '../../ui/index.ts';
 import { NamePlaceholder, useChatClient, useDirectoryUser, useUserName } from '../../data/index.ts';
-import type { TimelineEntry } from '../../data/index.ts';
+import type { FailureNote as FailureNoteData, TimelineEntry } from '../../data/index.ts';
 import { Body } from './Body.tsx';
+import { FailureNote } from './FailureNote.tsx';
+import type { RowActionHandlers } from './MessageActions.tsx';
 import { timelineMessages } from './messages.ts';
-import { continuesGroup, dayOf, isKnownKind, rowFacts, startsDay } from './rows.ts';
+import { dayOf, isKnownKind, rowFacts } from './rows.ts';
+import { MessageSlotsContext } from './slots.ts';
+
+/**
+ * A message's actions and its delete dialog load when a row is first hovered or focused (out of
+ * the first load; a row at rest carries neither).
+ */
+const MessageActions = lazy(() =>
+  import('./MessageActions.tsx').then((module) => ({ default: module.MessageActions })),
+);
+const DeleteDialog = lazy(() =>
+  import('./DeleteDialog.tsx').then((module) => ({ default: module.DeleteDialog })),
+);
 
 /**
  * The keyboard movement of the timeline (the kit's `useListNavigation`), handed to the rows. Its
@@ -19,32 +35,49 @@ export const RowNavigation = createContext<{
 
 export interface MessageRowProps {
   readonly entry: TimelineEntry;
-  /** The entry above it (day separator and grouping). */
-  readonly previous: TimelineEntry | undefined;
-  /** Position in the timeline window (the keyboard movement's index). */
+  /** It continues the group of the row above (no avatar, name or header line). */
+  readonly continued: boolean;
+  /** It starts a new day: a day separator goes above it. */
+  readonly newDay: boolean;
+  /** Position in the list (the keyboard movement's index). */
   readonly index: number;
   readonly self: string | null;
   /** The first unread message: the "new messages" divider goes above it. */
   readonly firstUnread: boolean;
   /** The target of a jump to a `seq`. */
   readonly highlighted: boolean;
-  /** A pending send while the connection is down (only pending rows get `true`). */
+  /** The connection is down (passed only to rows with something queued: a send or a change). */
   readonly offline: boolean;
+  /**
+   * The effective feature level is at least 3 (read once by the list: a row holds no
+   * subscription of its own).
+   */
+  readonly m3: boolean;
+  /** This message's refused edit, delete or reaction (the list reads the conversation's notes). */
+  readonly failure: FailureNoteData | undefined;
 }
 
+type RowDialog =
+  { readonly kind: 'delete'; readonly moderator: boolean } | { readonly kind: 'reactions' };
+
 /**
- * One row of the timeline: optional day separator and unread divider, then the message. Memoized:
- * an entry keeps its object while its message is unchanged (the data layer's contract), so a new
- * message renders its own row and the row below it changes nothing above.
+ * One row of the timeline: optional day separator and unread divider, then the message with its
+ * reactions, its thread summary (a root) and, while hovered or focused, its actions. Memoized: an
+ * entry keeps its object while its message is unchanged (the data layer's contract) and the row
+ * gets its grouping as two flags, so a change of one message (a new reaction, an edit) renders
+ * that row only, not its neighbours.
  */
 export const MessageRow = memo(function MessageRow({
   entry,
-  previous,
+  continued,
+  newDay,
   index,
   self,
   firstUnread,
   highlighted,
   offline,
+  m3,
+  failure,
 }: MessageRowProps) {
   const t = useT(timelineMessages);
   const format = useFormatters();
@@ -52,14 +85,46 @@ export const MessageRow = memo(function MessageRow({
   const labelId = useId();
   const bodyId = useId();
   const row = rowFacts(entry, self);
-  const above = previous === undefined ? undefined : rowFacts(previous, self);
-  const continued = continuesGroup(row, above);
   const name = useUserName(row.senderId === '' ? undefined : row.senderId);
   // The sender's name not answered yet: drawn as a placeholder (the row's label says it loads).
   const namePending =
     useDirectoryUser(row.senderId === '' ? undefined : row.senderId) === undefined;
   const itemProps = navigation?.getItemProps(index);
   const time = row.at > 0 ? format.time(row.at) : '';
+  // The actions mount while the row is hovered or holds the focus (and while one of its menus or
+  // dialogs is open): a row at rest carries none of them.
+  const [hover, setHover] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [dialog, setDialog] = useState<RowDialog | null>(null);
+  const tabIndex = navigation === null || navigation.activeIndex === index ? 0 : -1;
+  const stored = entry.kind === 'message' ? entry : undefined;
+  const mentionsMe =
+    stored !== undefined && !stored.own && self !== null && mentions(stored.view, self);
+  const hot = hover || focused || pinned || dialog !== null;
+
+  const onFocus = (event: FocusEvent<HTMLElement>): void => {
+    itemProps?.onFocus(event);
+    setFocused(true);
+  };
+  const onBlur = (event: FocusEvent<HTMLElement>): void => {
+    if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
+      setFocused(false);
+  };
+  const handlers: RowActionHandlers = {
+    onEdit: () => {
+      setEditing(true);
+    },
+    onDelete: (moderator) => {
+      setDialog({ kind: 'delete', moderator });
+    },
+    onShowReactions: () => {
+      setDialog({ kind: 'reactions' });
+    },
+    onOpenChange: setPinned,
+  };
+
   return (
     <div
       // Padding, never margin, at the row's edges: the list measures the row's box, and a margin
@@ -68,19 +133,29 @@ export const MessageRow = memo(function MessageRow({
       data-row={entry.key}
       {...(row.seq === undefined ? {} : { 'data-seq': row.seq.toString() })}
     >
-      {startsDay(row, above) ? <DaySeparator at={row.at} /> : null}
+      {newDay ? <DaySeparator at={row.at} /> : null}
       {firstUnread ? <UnreadDivider /> : null}
       <article
         {...itemProps}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onPointerEnter={() => {
+          setHover(true);
+        }}
+        onPointerLeave={() => {
+          setHover(false);
+        }}
         aria-labelledby={labelId}
         aria-describedby={bodyId}
         className={cx(
-          'group relative flex gap-3 rounded-md px-2 py-0.5 outline-none focus-inset focus-visible:outline-solid hover:bg-hover',
+          'group relative flex gap-3 rounded-md border-s-2 px-2 py-0.5 outline-none focus-inset focus-visible:outline-solid hover:bg-hover',
+          mentionsMe ? 'border-accent' : 'border-transparent',
           highlighted ? 'bg-selected' : '',
         )}
       >
         <span id={labelId} className="sr-only">
           {t('messageFrom', { name, time })}
+          {mentionsMe ? `, ${t('mentionsYou')}` : ''}
         </span>
         <div className="flex w-(--yk-size-avatar-md) shrink-0 justify-center">
           {continued ? (
@@ -111,61 +186,231 @@ export const MessageRow = memo(function MessageRow({
               ) : null}
             </div>
           )}
-          <div id={bodyId}>
-            <RowContent entry={entry} offline={offline} />
-          </div>
+          {stored === undefined ? (
+            <div id={bodyId}>
+              <PendingContent entry={entry} offline={offline} />
+            </div>
+          ) : (
+            <StoredContent
+              bodyId={bodyId}
+              view={stored.view}
+              message={stored.message}
+              own={stored.own}
+              offline={offline}
+              m3={m3}
+              failure={failure}
+              tabIndex={tabIndex}
+              editing={editing}
+              onEditDone={() => {
+                setEditing(false);
+              }}
+            />
+          )}
         </div>
-        {/* The row's action area: the reactions, thread and edit controls of the next wave. */}
-        <div data-row-actions className="shrink-0" />
+        {/* The row's action area: shown while the row is hovered or focused. */}
+        <div data-row-actions className="absolute end-2 top-0.5">
+          {hot && stored !== undefined && !editing ? (
+            <Suspense fallback={null}>
+              <MessageActions
+                conversationId={stored.message.conversationId}
+                view={stored.view}
+                message={stored.message}
+                own={stored.own}
+                tabIndex={tabIndex}
+                handlers={handlers}
+              />
+            </Suspense>
+          ) : null}
+        </div>
       </article>
+      {stored === undefined ? null : (
+        <RowDialogs
+          dialog={dialog}
+          view={stored.view}
+          message={stored.message}
+          onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
     </div>
   );
 });
 
-function RowContent({ entry, offline }: { entry: TimelineEntry; offline: boolean }) {
+/** The message names the user, or everyone (drawn from the list the body is shown with). */
+function mentions(view: MessageView, self: string): boolean {
+  const list = view.displayMentions;
+  return list !== undefined && (list.everyone || list.userIds.includes(self));
+}
+
+function StoredContent({
+  bodyId,
+  view,
+  message,
+  own,
+  offline,
+  m3,
+  failure,
+  tabIndex,
+  editing,
+  onEditDone,
+}: {
+  bodyId: string;
+  view: MessageView;
+  message: StoredMessage;
+  own: boolean;
+  offline: boolean;
+  m3: boolean;
+  failure: FailureNoteData | undefined;
+  tabIndex: number;
+  editing: boolean;
+  onEditDone: () => void;
+}) {
   const t = useT(timelineMessages);
-  if (entry.kind === 'pending') {
-    const { entry: send } = entry;
-    return (
-      <>
-        <div className="text-fg-muted">
-          <Body body={send.body} mentions={send.mentions} />
-        </div>
-        {send.state === 'failed' ? (
-          <FailedSend clientMsgId={send.clientMsgId} error={send.error} />
-        ) : (
-          <p className="flex items-center gap-1 text-xs text-fg-muted">
-            <Clock aria-hidden className="size-(--yk-size-icon-sm)" />
-            {t(offline ? 'pendingOffline' : 'pending')}
-          </p>
-        )}
-      </>
-    );
-  }
+  const slots = use(MessageSlotsContext);
+  const conversationId = message.conversationId;
   // The view: an own edit or delete still in the queue shows at once (the pending layer).
-  const { message, view, own } = entry;
-  if (message.deletedAt !== undefined || view.pending.includes('delete'))
-    return (
-      <p className="text-sm text-fg-muted italic">
-        {t(message.deletedByModerator === true ? 'deletedByModerator' : 'deleted')}
-      </p>
-    );
-  if (!isKnownKind(message.kind))
-    return <p className="text-sm text-fg-muted italic">{t('unsupportedKind')}</p>;
+  const deleted = message.deletedAt !== undefined || view.pending.includes('delete');
+  const known = isKnownKind(message.kind);
+  const { Editor, Reactions, ThreadSummary, openThread } = slots;
+  const thread = view.thread;
   return (
     <>
-      <Body body={view.displayBody} mentions={view.displayMentions} />
-      {message.editedAt !== undefined || own ? (
-        <p className="flex items-center gap-1 text-xs text-fg-muted">
-          {message.editedAt === undefined ? null : <span>{t('edited')}</span>}
-          {own ? (
-            <span className="inline-flex items-center gap-1">
-              <Check aria-hidden className="size-(--yk-size-icon-sm)" />
-              <span className="sr-only">{t('sent')}</span>
-            </span>
-          ) : null}
-        </p>
+      <div id={bodyId}>
+        {deleted ? (
+          <p className="text-sm text-fg-muted italic">
+            {t(message.deletedByModerator === true ? 'deletedByModerator' : 'deleted')}
+          </p>
+        ) : !known ? (
+          <p className="text-sm text-fg-muted italic">{t('unsupportedKind')}</p>
+        ) : editing && Editor !== undefined ? (
+          <Suspense fallback={<Body body={view.displayBody} mentions={view.displayMentions} />}>
+            <Editor conversationId={conversationId} view={view} onDone={onEditDone} />
+          </Suspense>
+        ) : (
+          <>
+            <Body body={view.displayBody} mentions={view.displayMentions} />
+            <Status view={view} message={message} own={own} offline={offline} />
+          </>
+        )}
+      </div>
+      {!deleted && Reactions !== undefined && view.displayReactions.length > 0 ? (
+        <Reactions conversationId={conversationId} view={view} tabIndex={tabIndex} enabled={m3} />
       ) : null}
+      {message.parentId === undefined &&
+      thread !== undefined &&
+      thread.replyCount > 0 &&
+      ThreadSummary !== undefined &&
+      openThread !== undefined ? (
+        <ThreadSummary
+          conversationId={conversationId}
+          view={view}
+          tabIndex={tabIndex}
+          onOpen={() => {
+            openThread(message.id);
+          }}
+        />
+      ) : null}
+      {failure === undefined ? null : <FailureNote note={failure} tabIndex={tabIndex} />}
+    </>
+  );
+}
+
+/** "Edited", an edit on its way, and the sent mark of an own message. */
+function Status({
+  view,
+  message,
+  own,
+  offline,
+}: {
+  view: MessageView;
+  message: StoredMessage;
+  own: boolean;
+  offline: boolean;
+}) {
+  const t = useT(timelineMessages);
+  const saving = view.pending.includes('edit');
+  if (!saving && message.editedAt === undefined && !own) return null;
+  return (
+    <p className="flex items-center gap-1 text-xs text-fg-muted">
+      {saving ? (
+        <span className="inline-flex items-center gap-1">
+          <Clock aria-hidden className="size-(--yk-size-icon-sm)" />
+          {t(offline ? 'savingOffline' : 'saving')}
+        </span>
+      ) : message.editedAt === undefined ? null : (
+        <span>{t('edited')}</span>
+      )}
+      {own ? (
+        <span className="inline-flex items-center gap-1">
+          <Check aria-hidden className="size-(--yk-size-icon-sm)" />
+          <span className="sr-only">{t('sent')}</span>
+        </span>
+      ) : null}
+    </p>
+  );
+}
+
+function RowDialogs({
+  dialog,
+  view,
+  message,
+  onClose,
+}: {
+  dialog: RowDialog | null;
+  view: MessageView;
+  message: StoredMessage;
+  onClose: () => void;
+}) {
+  const { ReactionDetail } = use(MessageSlotsContext);
+  // A dialog stays mounted once opened, so closing it returns the focus where it came from.
+  const [used, setUsed] = useState<{ readonly delete: boolean; readonly reactions: boolean }>({
+    delete: false,
+    reactions: false,
+  });
+  if (dialog !== null && !used[dialog.kind]) setUsed({ ...used, [dialog.kind]: true });
+  const onOpenChange = (open: boolean): void => {
+    if (!open) onClose();
+  };
+  return (
+    <Suspense fallback={null}>
+      {used.delete ? (
+        <DeleteDialog
+          open={dialog?.kind === 'delete'}
+          moderator={dialog?.kind === 'delete' && dialog.moderator}
+          message={message}
+          onOpenChange={onOpenChange}
+        />
+      ) : null}
+      {ReactionDetail === undefined || !used.reactions ? null : (
+        <ReactionDetail
+          conversationId={message.conversationId}
+          view={view}
+          open={dialog?.kind === 'reactions'}
+          onOpenChange={onOpenChange}
+        />
+      )}
+    </Suspense>
+  );
+}
+
+function PendingContent({ entry, offline }: { entry: TimelineEntry; offline: boolean }) {
+  const t = useT(timelineMessages);
+  if (entry.kind !== 'pending') return null;
+  const { entry: send } = entry;
+  return (
+    <>
+      <div className="text-fg-muted">
+        <Body body={send.body} mentions={send.mentions} />
+      </div>
+      {send.state === 'failed' ? (
+        <FailedSend clientMsgId={send.clientMsgId} error={send.error} />
+      ) : (
+        <p className="flex items-center gap-1 text-xs text-fg-muted">
+          <Clock aria-hidden className="size-(--yk-size-icon-sm)" />
+          {t(offline ? 'pendingOffline' : 'pending')}
+        </p>
+      )}
     </>
   );
 }

@@ -32,4 +32,6 @@ export default {
     '{product} can be used in one tab at a time. If you use it here, the other tab waits.',
   useHere: 'Use here',
   takingOver: 'Moving to this tab…',
+  threadPane: 'Thread',
+  threadLoading: 'Loading the thread',
 } satisfies TranslationOf<typeof tr>;
