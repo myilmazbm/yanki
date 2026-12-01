@@ -32,9 +32,14 @@ export function readRigInfo(): RigInfo {
   return JSON.parse(readFileSync(join(runDir, 'rig.json'), 'utf8')) as RigInfo;
 }
 
-/** The session token of seeded user `ordinal` (base64url HMAC-SHA256, docs/load-tools.md). */
-export function sessionToken(ordinal: number): string {
-  const secret = process.env.YANKILOAD_RUN_SECRET ?? '';
+/**
+ * The session token of seeded user `ordinal` (base64url HMAC-SHA256, docs/load-tools.md), from
+ * the run secret of this process unless the caller holds it (the pilot rig, clients/tools/pilot).
+ */
+export function sessionToken(
+  ordinal: number,
+  secret: string = process.env.YANKILOAD_RUN_SECRET ?? '',
+): string {
   if (secret.length < 32) throw new Error('YANKILOAD_RUN_SECRET is not set');
   return createHmac('sha256', secret)
     .update(`yanki-load-session/v1/${String(ordinal)}`, 'ascii')

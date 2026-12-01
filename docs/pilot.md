@@ -429,3 +429,17 @@ renk karşıtlığı testi okunamayan bir rengi reddeder). Ondan türetilmeyen, 
 | Sayfa başlığı | `clients/apps/web/index.html` (`<title>`) | Açılıştaki başlık. Uygulama açıldıktan sonra başlığı `brand.ts`'deki adla kendisi yazar (okunmamış sayacıyla: "(3) Yankı"). |
 | Kurulum simgesi | yok | MSI'nin Programlar listesindeki simgesi (`ARPPRODUCTICON`) ve `yanki.exe`'nin simgesi (`ApplicationIcon`) bugün tanımlı değildir; eklenirse `deploy/windows/msi/Yanki.Server.wxs` ve `server/src/Yanki.Server/Yanki.Server.csproj`'a girer. MSI'nin üretici adı ve Programlar listesindeki bağlantıları da (`Manufacturer`, `ARPHELPLINK`, `ARPURLINFOABOUT`, `ARPCONTACT`) aynı `.wxs` dosyasındadır. |
 | Masaüstü simgeleri | yok | Masaüstü istemcisi M4'tedir. |
+
+## 11. Sahibin kararına kadarki biçim: geliştirme makinesinde betikli istemciler ve ajanlar (K2 (b), P21)
+
+Sahip pilotun yerini seçene kadar pilot bu kılavuzun kurulumuyla değil, geliştirme makinesinde bir düzenekle koşar
+(`docs/m3-pilot.md`; düzenek `clients/tools/pilot`): tek düğüm, bütün roller, `Production` ortamı, kayıp denetimi açık
+(§3.4); depodan §3.1'deki gibi yayınlanmış `yanki.exe`, hizmet olarak değil süreç olarak; yalnız `127.0.0.1`'de; kendi LocalDB
+örneğinde kendi veritabanı. Kullanıcılar 20 betikli istemci (kurulu Edge ve Chrome'da web uygulaması) ve Sonnet ve Haiku
+ajanlarının sürdüğü koltuklardır; oturumlar uçtan uca düzeneğin yolundan, tohumlanmış oturumla açılır (dizin yok).
+
+Bu kılavuzdan değişmeden geçenler: günün raporu ve okunuşu (§6.1), başarısız günün tanımı (§6.2), yükseltmenin sırası
+(§7: yayınla, durdur, `yanki migrate`, başlat; düzenekte tek komut). Bu biçimin **sınamadıkları**: §3'teki kurulum (betik,
+MSI, hizmet hesabı, sertifika, güvenlik duvarı), §3.6'daki hizmetin yeniden başlatılması (düzenekte düğümü gözetmen yeniden
+başlatır), §4'teki dizinle oturum açma (Kerberos, LDAP, OIDC) ve §8'deki yedek. Bunlar gerçek pilotla birlikte M4'ün başına
+adlandırılmış istisna olarak geçer (P21 (b)).
