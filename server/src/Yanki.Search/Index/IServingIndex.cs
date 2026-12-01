@@ -2,7 +2,8 @@ namespace Yanki.Search.Index;
 
 /// <summary>
 /// What the search node does to an open index beyond <see cref="Core.Search.ISearchIndexHandle"/> (P20 (ea), (ee), (ef)):
-/// it decides when applied rows become searchable and publishes the searchable-through values with them, and it warms the
+/// it decides when applied rows become searchable and publishes what is searchable of each conversation with them
+/// (<see cref="SearchableMap"/>, P20 (es)), and it warms the
 /// index before the node reports ready. An index handle of this build implements it; a handle that does not (a test
 /// fake) is searchable as soon as a batch is applied and needs no warm-up.
 /// </summary>
@@ -16,7 +17,7 @@ internal interface IServingIndex
     /// computed before any query sees them), then publishes <paramref name="searchable"/>, which the caller computed
     /// before the call. The caller serializes it with its own applies; a deleted-text purge may refresh concurrently.
     /// </summary>
-    void Refresh(IReadOnlyList<SearchableThrough> searchable);
+    void Refresh(IReadOnlyList<SearchableUpdate> searchable);
 
     /// <summary>
     /// Computes the time summary of every segment of the current reader, in parallel, then reads every segment's doc values

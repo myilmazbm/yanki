@@ -76,4 +76,7 @@ internal static partial class SearchNodeLog
 
     [LoggerMessage(EventId = 3622, Level = LogLevel.Warning, Message = "Search index {Generation}: the warm-up's read limit of {LimitSeconds} s ran out after {SegmentsRead} of {Segments} segments (time summaries all done in {SummarySeconds:F1} s, reading {ReadSeconds:F1} s); the node serves anyway, the first queries on the rest read from disk.")]
     public static partial void WarmUpLimited(ILogger logger, string generation, int segmentsRead, int segments, double summarySeconds, double readSeconds, int limitSeconds);
+
+    [LoggerMessage(EventId = 3623, Level = LogLevel.Warning, Message = "The search feed's repair found no row for {Seqs} seq(s) below a committed seq; each got a seq placeholder, so the conversation's count completes.")]
+    public static partial void SeqPlaceholders(ILogger logger, int seqs);
 }

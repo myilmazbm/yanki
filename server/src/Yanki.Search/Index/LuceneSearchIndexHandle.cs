@@ -18,7 +18,7 @@ namespace Yanki.Search.Index;
 /// (<see cref="TimeOrderMergePolicy"/>: only adjacent segments merge, so doc id order stays close to the order of
 /// addition, P18 (e)); queries read a near-real-time reader. Applying a batch does not reopen it (P20 (ef)): a batch is
 /// searchable after the next <see cref="Refresh"/>, which the feed calls on its own cadence together with the
-/// searchable-through values (<see cref="SearchableThroughMap"/>), and durable once <see cref="CommitAsync"/> returns.
+/// values of what is searchable per conversation (<see cref="SearchableMap"/>), and durable once <see cref="CommitAsync"/> returns.
 /// Every refreshed reader's segments have their time summaries before a query can acquire it
 /// (<see cref="WarmingReaderManager"/>; merged segments get theirs from the writer's merged-segment warmer, off the
 /// refresh). Readers are reference counted: a query holds its reader until its page is built, a refresh never closes a
@@ -50,7 +50,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     private readonly IndexWriter _writer;
     private readonly TimeOrderMergePolicy _mergePolicy;
     private readonly WarmingReaderManager _readers;
-    private readonly SearchableThroughMap _searchable = new();
+    private readonly SearchableMap _searchable = new();
     private readonly QueryPolicy _policy;
     private readonly SearchIndexMetrics _metrics;
     private readonly TimeProvider _time;
@@ -179,8 +179,8 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     /// <inheritdoc />
     public bool HasUnrefreshed => Volatile.Read(ref _unrefreshed) != 0;
 
-    /// <summary>The searchable-through values published with the refreshes (read before a query acquires its reader).</summary>
-    internal SearchableThroughMap Searchable => _searchable;
+    /// <summary>The values published with the refreshes (read before a query acquires its reader).</summary>
+    internal SearchableMap Searchable => _searchable;
 
     /// <summary>Whether every segment of the current reader has its time summary (a query would otherwise compute one; tests).</summary>
     internal bool EverySegmentSummarized()
@@ -242,7 +242,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     }
 
     /// <inheritdoc />
-    public void Refresh(IReadOnlyList<SearchableThrough> searchable)
+    public void Refresh(IReadOnlyList<SearchableUpdate> searchable)
     {
         ArgumentNullException.ThrowIfNull(searchable);
         Enter();
@@ -253,8 +253,8 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
             Volatile.Write(ref _unrefreshed, 0);
             _readers.MaybeRefreshBlocking();
 
-            // Only now: every row a value counts was applied before this refresh began, so the reader a query acquires
-            // after reading the value holds it (SearchableThroughMap).
+            // Only now: every seq a value calls applied was applied before this refresh began, so the reader a query
+            // acquires after reading the value holds it (SearchableMap).
             _searchable.Publish(searchable);
 
             // The purge clock starts when a deletion (or an edit's old document) becomes visible.
@@ -448,19 +448,19 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         Enter();
         long started = _time.GetTimestamp();
 
-        // Searchable-through for the scopes, read before the reader is acquired: never newer than that reader
-        // (SearchableThroughMap). Up to 20,000 scopes: pooled, not an allocation per query. A request outside the bounds
-        // reads none; the compile refuses it.
+        // What is searchable of each scope, read before the reader is acquired: never newer than that reader
+        // (SearchableMap). Up to 20,000 scopes: pooled, not an allocation per query. A request outside the bounds reads
+        // none; the compile refuses it.
         int scopeCount = query?.Scopes is { Count: > 0 and <= SearchOptions.MaxScopes } scopes ? scopes.Count : 0;
-        long[] through = ArrayPool<long>.Shared.Rent(Math.Max(1, scopeCount));
+        SearchableSeqs?[] searchable = ArrayPool<SearchableSeqs?>.Shared.Rent(Math.Max(1, scopeCount));
         try
         {
             if (scopeCount > 0)
             {
-                _searchable.Read(query!.Scopes, through);
+                _searchable.Read(query!.Scopes, searchable);
             }
 
-            SearchIndexStatus status = CompiledQuery.TryCompile(query!, through.AsSpan(0, scopeCount), out CompiledQuery? compiled);
+            SearchIndexStatus status = CompiledQuery.TryCompile(query!, searchable.AsSpan(0, scopeCount), out CompiledQuery? compiled);
             if (status != SearchIndexStatus.Ok || compiled is null)
             {
                 string refused = status == SearchIndexStatus.InvalidCursor ? SearchIndexMetrics.InvalidCursor : SearchIndexMetrics.InvalidQuery;
@@ -492,7 +492,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         }
         finally
         {
-            ArrayPool<long>.Shared.Return(through);
+            ArrayPool<SearchableSeqs?>.Shared.Return(searchable, clearArray: true);
             Exit();
         }
     }

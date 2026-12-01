@@ -7,11 +7,11 @@ using Yanki.Search.Index;
 namespace Yanki.Search.Tests;
 
 /// <summary>
-/// Index format 2 and the serving index (P20 (dz), (ea), (ee), (ef), (eg)): one live document per seq with placeholders
-/// for deleted messages, refreshes apart from applies with searchable-through published after them, time summaries off
-/// the query path, the warm-up's limit, and the refusal of a format-1 index.
+/// Index format 3 and the serving index (P20 (dz), (ee), (ef), (eg), (er), (es)): one live document per seq with
+/// placeholders for deleted messages, refreshes apart from applies with what is searchable published after them, time
+/// summaries off the query path, the warm-up's limit, and the refusal of an index of an older format.
 /// </summary>
-public sealed class IndexFormatTwoTests
+public sealed class IndexFormatTests
 {
     private static readonly DateTime At = new(2026, 11, 20, 10, 0, 0, DateTimeKind.Utc);
 
@@ -59,7 +59,7 @@ public sealed class IndexFormatTwoTests
     }
 
     [Fact]
-    public async Task Applying_does_not_refresh_and_searchable_through_is_published_with_the_refresh()
+    public async Task Applying_does_not_refresh_and_what_is_searchable_is_published_with_the_refresh()
     {
         await using TestIndex index = await TestIndex.OpenAsync();
         var handle = (LuceneSearchIndexHandle)index.Handle;
@@ -69,19 +69,20 @@ public sealed class IndexFormatTwoTests
 
         Assert.True(handle.HasUnrefreshed);
         Assert.Empty((await index.SearchAsync("kaplan", scopes)).Hits);
-        Assert.Equal(SearchableThroughMap.Unknown, handle.Searchable.Get(conversation));
+        Assert.Null(handle.Searchable.Get(conversation));
 
-        index.Refresh(new SearchableThrough(conversation, 1));
+        index.Refresh(TestIndex.Seqs(conversation, 1));
 
         Assert.False(handle.HasUnrefreshed);
         Assert.Single((await index.SearchAsync("kaplan", scopes)).Hits);
-        long[] through = new long[2];
-        handle.Searchable.Read([scopes[0], TestIndex.Scope(Guid.NewGuid())], through);
-        Assert.Equal([1L, SearchableThroughMap.Unknown], through);
+        var read = new SearchableSeqs?[2];
+        handle.Searchable.Read([scopes[0], TestIndex.Scope(Guid.NewGuid())], read);
+        Assert.Equal(1, read[0]!.High);
+        Assert.Null(read[1]);
 
         // A value the feed no longer knows is removed rather than kept.
-        index.Refresh(new SearchableThrough(conversation, SearchableThroughMap.Unknown));
-        Assert.Equal(SearchableThroughMap.Unknown, handle.Searchable.Get(conversation));
+        index.Refresh(new SearchableUpdate(conversation, null));
+        Assert.Null(handle.Searchable.Get(conversation));
     }
 
     [Fact]
@@ -136,7 +137,7 @@ public sealed class IndexFormatTwoTests
     }
 
     [Fact]
-    public async Task An_index_of_format_one_is_refused()
+    public async Task An_index_of_an_older_format_is_refused()
     {
         await using TestIndex index = await TestIndex.OpenAsync();
         await index.Handle.CommitAsync(new SearchFeedPosition(null, 1), CancellationToken.None);

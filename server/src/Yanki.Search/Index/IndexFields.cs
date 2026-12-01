@@ -13,10 +13,12 @@ namespace Yanki.Search.Index;
 /// being exact (<see cref="LeafTimeInfo"/>).
 /// </summary>
 /// <remarks>
-/// Index format 2 (P20 (dz), (eg)): every seq of a conversation the index was fed has exactly one live document. A deleted
-/// message is a <see cref="CreatePlaceholder">placeholder</see>: the key, the conversation (term and halves), the seq,
-/// the time, the id halves and <see cref="Placeholder"/> = 1; no text field, no stored body, no parent, no sender. It
-/// matches no text and is never a result; it is there to be counted. Text fields carry no norms (nothing scores).
+/// Index format 3 (P20 (dz), (eg), (er), (es)): every seq of a conversation the index was fed has exactly one live
+/// document. A deleted message is a <see cref="CreatePlaceholder">placeholder</see>: the key, the conversation (term and
+/// halves), the seq, the time, the id halves and <see cref="Placeholder"/> = 1; no text field, no stored body, no parent,
+/// no sender. A seq the repair found no row for is a <see cref="SeqPlaceholder">seq placeholder</see>: the same
+/// fields under a key derived from the conversation and the seq, <see cref="Placeholder"/> = 2. Neither matches text or
+/// is ever a result; they are there to be counted. Text fields carry no norms (nothing scores).
 /// </remarks>
 internal static class IndexFields
 {
@@ -63,10 +65,13 @@ internal static class IndexFields
     public const string IdLow = "i_lo";
 
     /// <summary>
-    /// Doc values: 1 on a deleted message's placeholder; absent (read as 0) on a message. A segment with no placeholder has
-    /// no such field: read it with <see cref="PlaceholderMarks"/>.
+    /// Doc values: 1 on a deleted message's placeholder, 2 on a seq placeholder; absent (read as 0) on a message. A segment
+    /// with no placeholder has no such field: read it with <see cref="PlaceholderMarks"/>.
     /// </summary>
     public const string Placeholder = "ph";
+
+    /// <summary><see cref="Placeholder"/>'s value on a seq placeholder.</summary>
+    public const long SeqPlaceholderMark = 2;
 
     /// <summary>The stored fields a hit reads.</summary>
     public static readonly ISet<string> HitStoredFields = new HashSet<string>(StringComparer.Ordinal) { Body, Parent };
@@ -74,7 +79,7 @@ internal static class IndexFields
     /// <summary>The text fields' type: tokenized with positions (phrases, K9), not stored, no norms (P20 (eg)).</summary>
     private static readonly FieldType TextType = CreateTextType();
 
-    /// <summary>A segment's <see cref="Placeholder"/> values: 1 marks a placeholder, 0 a message (also when the segment has none).</summary>
+    /// <summary>A segment's <see cref="Placeholder"/> values: not 0 marks a placeholder, 0 a message (also when the segment has none).</summary>
     public static NumericDocValues PlaceholderMarks(AtomicReader leaf)
     {
         ArgumentNullException.ThrowIfNull(leaf);
@@ -160,9 +165,43 @@ internal static class IndexFields
             new NumericDocValuesField(Ticks, UtcTicks(deletion.CreatedAt)),
             new NumericDocValuesField(IdHigh, idHigh),
             new NumericDocValuesField(IdLow, idLow),
-            new NumericDocValuesField(Placeholder, 1),
+            new NumericDocValuesField(Placeholder, IsSeqKey(deletion.MessageId) ? SeqPlaceholderMark : 1),
         };
     }
+
+    /// <summary>
+    /// The key of the seq placeholder of <paramref name="seq"/> in <paramref name="conversationId"/>: 16 bytes of
+    /// SHA-256 over the pair, with the version nibble 8 (RFC 9562's custom version), so it never equals a message id (a
+    /// UUIDv7) and the same pair always gives the same key (a repair that writes it again replaces it).
+    /// </summary>
+    public static Guid SeqKey(Guid conversationId, long seq)
+    {
+        Span<byte> input = stackalloc byte[24];
+        conversationId.TryWriteBytes(input, bigEndian: true, out _);
+        BinaryPrimitives.WriteInt64BigEndian(input[16..], seq);
+        Span<byte> hash = stackalloc byte[32];
+        System.Security.Cryptography.SHA256.HashData(input, hash);
+        hash[6] = (byte)(0x80 | (hash[6] & 0x0F));
+        hash[8] = (byte)(0x80 | (hash[8] & 0x3F));
+        return new Guid(hash[..16], bigEndian: true);
+    }
+
+    /// <summary>Whether <paramref name="key"/> is a <see cref="SeqKey"/> (version 8), not a message id.</summary>
+    public static bool IsSeqKey(Guid key)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        key.TryWriteBytes(bytes, bigEndian: true, out _);
+        return (bytes[6] >> 4) == 8;
+    }
+
+    /// <summary>
+    /// The seq placeholder of <paramref name="seq"/> in <paramref name="conversationId"/> (P20 (es)), as the deletion
+    /// that writes it: the repair writes one when it finds no row for a seq the feed knows was committed, so the
+    /// one-document-per-seq invariant holds without a message id and the conversation's count can complete. Keyed by
+    /// <see cref="SeqKey"/>; it stands at <paramref name="at"/> (when its gap was found) in the time order.
+    /// </summary>
+    public static SearchDeletion SeqPlaceholder(Guid conversationId, long seq, DateTime at) =>
+        new(SeqKey(conversationId, seq), conversationId, seq, at);
 
     private static FieldType CreateTextType()
     {

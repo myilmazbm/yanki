@@ -46,7 +46,10 @@ internal sealed class TestIndex : IAsyncDisposable
     }
 
     /// <summary>Makes what was applied searchable, publishing <paramref name="searchable"/> with it.</summary>
-    public void Refresh(params SearchableThrough[] searchable) => ((IServingIndex)Handle).Refresh(searchable);
+    public void Refresh(params SearchableUpdate[] searchable) => ((IServingIndex)Handle).Refresh(searchable);
+
+    /// <summary>A published value: highest seq <paramref name="high"/>, without the seqs of <paramref name="gaps"/> (pairs).</summary>
+    public static SearchableUpdate Seqs(Guid conversation, long high, params long[] gaps) => new(conversation, new SearchableSeqs(high, gaps));
 
     public static SearchDeletion Deletion(SearchDocument message) => new(message.MessageId, message.ConversationId, message.Seq, message.CreatedAt);
 

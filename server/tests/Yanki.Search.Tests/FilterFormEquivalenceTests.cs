@@ -12,8 +12,9 @@ namespace Yanki.Search.Tests;
 /// plain reference computes without any walk, stop or index (P20 (dz)–(eb)) — on generated data whose doc id order is
 /// only close to time order (jitter) and whose batches are applied shuffled (a conversation's rows out of seq order),
 /// with edits that re-add old messages at the end, deletions (placeholders), equal times, rows never indexed (the
-/// one-document-per-seq invariant broken on purpose), searchable-through values below some conversations' last seq,
-/// scopes with an unknown, a current and a stale last seq, and segments small enough that the backward windows, the
+/// one-document-per-seq invariant broken on purpose in one conversation, kept by seq placeholders in another), published
+/// highest seqs below some conversations' last seq, open gaps whose rows the reader already holds (P20 (es): not visible
+/// yet), scopes with an unknown, a current and a stale last seq, and segments small enough that the backward windows, the
 /// early stop and the counting stop run.
 /// </summary>
 public sealed class FilterFormEquivalenceTests
@@ -65,7 +66,7 @@ public sealed class FilterFormEquivalenceTests
         private readonly Guid[] _conversations;
         private readonly Guid[] _senders;
         private readonly Dictionary<Guid, long> _lastSeq = [];
-        private readonly Dictionary<Guid, long> _through = [];
+        private readonly Dictionary<Guid, SearchableSeqs> _published = [];
 
         private Corpus(int seed)
         {
@@ -86,6 +87,7 @@ public sealed class FilterFormEquivalenceTests
             long previousTicks = 0;
             var batch = new List<SearchDocument>();
             var deletions = new List<SearchDocument>();
+            var seqPlaceholders = new List<SearchDeletion>();
             for (int i = 0; i < Messages; i++)
             {
                 Guid conversation = corpus._conversations[corpus._random.Next(corpus._conversations.Length)];
@@ -105,13 +107,18 @@ public sealed class FilterFormEquivalenceTests
                     null,
                     corpus.Body());
 
-                // A row the index never gets (its seq has no document: the invariant broken on purpose, in a few
-                // conversations only, so the other scopes still complete their counts).
+                // A row the index never gets: in conversation 3 its seq has no document (the invariant broken on purpose,
+                // so that scope's count never completes); in conversation 11 a seq placeholder stands in for it, as the
+                // repair writes one when SQL has no row (P20 (es)).
                 bool lost = (conversation == corpus._conversations[3] || conversation == corpus._conversations[11]) && seq % 97 == 50;
                 if (!lost)
                 {
                     batch.Add(document);
                     corpus._live[document.MessageId] = document;
+                }
+                else if (conversation == corpus._conversations[11])
+                {
+                    seqPlaceholders.Add(IndexFields.SeqPlaceholder(conversation, seq, document.CreatedAt));
                 }
 
                 // Edits re-add an older message (original time and seq) at the end of the doc id order; deletions remove one.
@@ -139,22 +146,28 @@ public sealed class FilterFormEquivalenceTests
                     List<SearchDocument> latest = [.. batch.GroupBy(d => d.MessageId).Select(g => g.Last())];
                     corpus._random.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(latest));
                     await index.ApplyAsync(latest, [.. deletions]);
+                    await index.Handle.ApplyAsync(new SearchIndexBatch([], [.. seqPlaceholders]), CancellationToken.None);
                     batch.Clear();
                     deletions.Clear();
+                    seqPlaceholders.Clear();
                 }
             }
 
-            // Searchable-through below the last seq in some conversations (rows above it are not visible yet), one at 0.
-            var through = new List<SearchableThrough>();
+            // Published highest seqs below the last seq in some conversations (rows above them are not visible yet), one
+            // at 0; in every other one of them open gaps a little below the highest (and one in the visible tail of the
+            // thin profile), whose documents the reader already holds: not visible yet, and their seqs count as seen.
+            var published = new List<SearchableUpdate>();
             for (int c = 0; c < corpus._conversations.Length; c += 4)
             {
                 Guid conversation = corpus._conversations[c];
-                long value = c == 8 ? 0 : Math.Max(0, corpus._lastSeq.GetValueOrDefault(conversation) - corpus._random.Next(0, 6));
-                corpus._through[conversation] = value;
-                through.Add(new SearchableThrough(conversation, value));
+                long high = c == 8 ? 0 : Math.Max(0, corpus._lastSeq.GetValueOrDefault(conversation) - corpus._random.Next(0, 6));
+                long[] gaps = c % 8 == 0 && high > 40 ? [high - 30, high - 28, high - 1, high - 1] : [];
+                var value = new SearchableSeqs(high, gaps);
+                corpus._published[conversation] = value;
+                published.Add(new SearchableUpdate(conversation, value));
             }
 
-            index.Refresh([.. through]);
+            index.Refresh([.. published]);
             return corpus;
         }
 
@@ -196,16 +209,16 @@ public sealed class FilterFormEquivalenceTests
         {
             QueryText text = QueryText.Parse(query.Text)!;
 
-            // The visibility rule (P20 (ea)): frontier <= seq <= effective last, the smaller of the request's last seq (0:
-            // none) and the searchable-through value (when the node has one); a conversation named twice keeps the
-            // narrower bounds.
+            // The visibility rule (P20 (ea), (es)): frontier <= seq <= effective last, the smaller of the request's last seq
+            // (0: none) and the published highest seq (when the node has one), outside the published gaps; a conversation
+            // named twice keeps the narrower bounds.
             var ranges = new Dictionary<Guid, (long From, long Last)>();
             foreach (SearchScope scope in query.Scopes)
             {
                 long last = scope.LastSeq > 0 ? scope.LastSeq : long.MaxValue;
-                if (_through.TryGetValue(scope.ConversationId, out long through))
+                if (_published.TryGetValue(scope.ConversationId, out SearchableSeqs? published))
                 {
-                    last = Math.Min(last, through);
+                    last = Math.Min(last, published.High);
                 }
 
                 ranges[scope.ConversationId] = ranges.TryGetValue(scope.ConversationId, out (long From, long Last) r)
@@ -217,6 +230,7 @@ public sealed class FilterFormEquivalenceTests
             foreach (SearchDocument document in _live.Values)
             {
                 if (!ranges.TryGetValue(document.ConversationId, out (long From, long Last) range) || document.Seq < range.From || document.Seq > range.Last
+                    || (_published.TryGetValue(document.ConversationId, out SearchableSeqs? gaps) && gaps.InGap(document.Seq))
                     || (query.SenderIds.Count > 0 && !query.SenderIds.Contains(document.SenderId))
                     || (query.After is DateTime after && document.CreatedAt < after)
                     || (query.Before is DateTime before && document.CreatedAt >= before))
