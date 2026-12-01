@@ -405,7 +405,6 @@ export async function runConvergence(
     const sendEdits = new Map<string, string>(); // clientMsgId → the body after its edit
     const exempt: Exempt = new Map();
     const reactions = new Map<string, boolean>(); // `${message id}|${emoji}` → last op was add
-    const readTo = new Map<string, bigint>(); // conversation → the end this device read to
     let counter = 0;
     let level = 3;
     const audits: Awaited<ReturnType<typeof h.client.runLossAudit>>[] = [];
@@ -606,7 +605,6 @@ export async function runConvergence(
           const w = h.client.engine.conversation(c)?.seqWatermark ?? 0n;
           if (removed.has(c) || w === 0n) break;
           h.client.markRead(c, w);
-          if (w > (readTo.get(c) ?? 0n)) readTo.set(c, w);
           break;
         }
         case 'device-read': {
@@ -682,13 +680,9 @@ export async function runConvergence(
     // see is filled over HTTP by then (rule 4).
     h.server.chaos = {};
     h.server.releaseHeld();
-    // The app sends MarkRead whenever a conversation's end is in view and focused: it shows each
-    // one it read once more, so a read a crash lost reaches the server. OPEN (lead decision, fix
-    // round F1): this loop plays the app's part. The engine does not heal a MarkRead lost between
-    // the local write and the Ack (`/sync` keeps the higher local cursor and nothing resends it);
-    // without the loop the property fails (a lastReadSeq difference after client-read, then crash).
-    // If the engine is made to heal it, the loop goes so that the property judges it again.
-    for (const [c, seq] of readTo) if (!removed.has(c)) h.client.markRead(c, seq);
+    // Nothing reads again here: a MarkRead lost between the local write and the Ack (a crash, a
+    // dropped connection) reaches the server only through the engine's healing (a `/sync` row
+    // below the local cursor sends it again), which the comparisons below judge.
     await h.advance(30_000);
     for (const view of (await clientView(h.storage)).conversations.values()) {
       if (view.synced)

@@ -9,12 +9,18 @@ import { seededRandom } from './helpers.js';
 const USER = '0190f0a1-0000-7000-8000-00000000a11c';
 const C1 = '0190f0a1-0000-7000-8000-0000000000c1';
 
+/** The server's cursors of the group when set; otherwise both are the committed count. */
+interface SyncRow {
+  lastSeq?: number;
+  lastReadSeq?: number;
+}
+
 /**
  * `/sync` lists the one group with the server's current lastSeq; every other call hangs
  * (nothing else is under test here).
  */
 const syncFetch =
-  (committed: readonly string[]): HttpFetch =>
+  (committed: readonly string[], row: SyncRow): HttpFetch =>
   (url) =>
     url.endsWith('/api/v1/sync')
       ? Promise.resolve({
@@ -28,9 +34,9 @@ const syncFetch =
                     id: C1,
                     type: 'group',
                     role: 'member',
-                    lastSeq: committed.length.toString(),
+                    lastSeq: (row.lastSeq ?? committed.length).toString(),
                     lastRev: '0',
-                    lastReadSeq: committed.length.toString(),
+                    lastReadSeq: (row.lastReadSeq ?? committed.length).toString(),
                     visibleFromSeq: '1',
                     membersRev: '1',
                   },
@@ -49,6 +55,8 @@ interface Setup {
   received: { clientMsgId: string; body: string }[];
   /** Committed by the server, in seq order. */
   committed: string[];
+  /** Overrides of the `/sync` row's cursors. */
+  row: SyncRow;
   client(): ChatClient;
   restart(): Promise<void>;
   settle(): Promise<void>;
@@ -67,6 +75,7 @@ async function setup(
   const storage = new MemoryStorage();
   const received: { clientMsgId: string; body: string }[] = [];
   const committed: string[] = [];
+  const row: SyncRow = {};
   const attempts = new Map<string, number>();
   server.onRequest('sendMessage', (frame: ClientFrameJson) => {
     const send = frame.sendMessage ?? {};
@@ -94,14 +103,16 @@ async function setup(
     };
   });
   let current: ChatClient | null = null;
-  let dead = false;
+  // Per process: a dead process's timers stay dead after the next one starts.
+  let life = { dead: false };
   const make = (): ChatClient => {
-    dead = false;
-    const alive = (): boolean => !dead;
+    const mine = { dead: false };
+    life = mine;
+    const alive = (): boolean => !mine.dead;
     return createChatClient({
       endpoints: ['ws://n1.corp.example/ws'],
       baseUrl: 'https://yanki.corp.example',
-      fetch: syncFetch(committed),
+      fetch: syncFetch(committed, row),
       getToken: () => Promise.resolve('token'),
       deviceId: '5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33',
       userId: USER,
@@ -143,13 +154,14 @@ async function setup(
     storage,
     received,
     committed,
+    row,
     client: () => {
       if (current === null) throw new Error('no client');
       return current;
     },
     async restart() {
       // The process dies: no Bye, no further timer, the socket just goes away.
-      dead = true;
+      life.dead = true;
       server.dropConnection();
       await settle();
       current = make();
@@ -302,6 +314,44 @@ describe('outbox', () => {
     await s.clock.advanceAsync(1);
     await s.settle();
     expect(reads).toEqual(['3', '3']);
+    s.client().stop();
+  });
+
+  it('sends a read again when /sync shows the server behind the local cursor', async () => {
+    const s = await setup(() => 'ack');
+    const reads: string[] = [];
+    let answer = false;
+    s.server.onRequest('markRead', (frame: ClientFrameJson) => {
+      const seq = frame.markRead?.seq ?? '';
+      reads.push(seq);
+      if (!answer) return undefined; // the process dies before the Ack
+      s.row.lastReadSeq = Number(seq);
+      return { ack: {} };
+    });
+    s.row.lastSeq = 5;
+    s.row.lastReadSeq = 2;
+    const synced = s.client().reconcile();
+    await s.clock.advanceAsync(0);
+    await s.settle();
+    await synced;
+    s.client().markRead(C1, 5n);
+    await s.settle();
+    expect(reads).toEqual(['5']);
+    // The local cursor moved before the Ack; the new process holds it and the server does not.
+    answer = true;
+    await s.restart();
+    await s.settle();
+    expect(s.client().engine.conversation(C1)?.lastReadSeq).toBe(5n);
+    // The first /sync of the new process shows 2 < 5: the engine sends the read again, once.
+    expect(reads).toEqual(['5', '5']);
+    expect(s.row.lastReadSeq).toBe(5);
+    // The app reading the same end sends nothing, nor does a /sync that agrees.
+    s.client().markRead(C1, 5n);
+    const again = s.client().reconcile();
+    await s.clock.advanceAsync(2_000);
+    await s.settle();
+    await again;
+    expect(reads).toEqual(['5', '5']);
     s.client().stop();
   });
 });
