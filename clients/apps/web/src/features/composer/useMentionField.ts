@@ -81,8 +81,7 @@ export function useMentionField(
   conversationId: string,
   field: RefObject<HTMLTextAreaElement | null>,
   initial:
-    | { readonly draft: string }
-    | { readonly body: string; readonly mentions: MessageMentions },
+    { readonly draft: string } | { readonly body: string; readonly mentions: MessageMentions },
 ): MentionField {
   const t = useT(composerMessages);
   const directory = useDirectoryCache();

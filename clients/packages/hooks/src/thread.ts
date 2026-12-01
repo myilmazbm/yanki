@@ -185,9 +185,7 @@ export class ThreadWindow {
       // the user and is never stored, so it is dropped at once.
       this.kept = [
         ...this.kept,
-        ...this.outbox.filter(
-          (entry) => entry.state === 'pending' && !next.has(entry.clientMsgId),
-        ),
+        ...this.outbox.filter((entry) => entry.state === 'pending' && !next.has(entry.clientMsgId)),
       ];
       this.outbox = outbox;
       this.rebuild();
