@@ -296,7 +296,10 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         {
             foreach (ClusterNodeInfo node in nodes)
             {
-                if (string.Equals(node.NodeId, _node.NodeId, StringComparison.Ordinal) || (node.Roles & NodeRole.Api) == 0)
+                // Peers are the other api nodes that run the mesh listener: a row with port 0 is a node without it (the
+                // mesh is off there; NodeRecordService), which is neither dialed nor waited for.
+                if (string.Equals(node.NodeId, _node.NodeId, StringComparison.Ordinal) || (node.Roles & NodeRole.Api) == 0
+                    || node.GrpcPort <= 0)
                 {
                     continue;
                 }
@@ -392,6 +395,15 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         {
             MeshLog.PeerGone(_logger, peer.NodeId, "not_alive");
             RaisePeerGone(incarnation);
+        }
+    }
+
+    /// <summary>Whether <paramref name="nodeId"/> is in the peer table (tests).</summary>
+    internal bool HasPeer(string nodeId)
+    {
+        lock (_peersGate)
+        {
+            return _peers.ContainsKey(nodeId);
         }
     }
 

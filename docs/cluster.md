@@ -29,7 +29,9 @@ bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır.
   öldürülen düğümünki canlılık penceresinden düşer. `last_seen_at` ve ilk kayıtta `started_at` **veritabanının saatiyle** (`SYSUTCDATETIME()`) yazılır. Canlılık sınırı da aynı ifadede veritabanı
   saatinden hesaplanır (`NodeAliveWindowMs`, varsayılan 15 sn). Böylece uygulama düğümleri arasındaki saat kayması canlı
   bir düğümü ölü ya da ölü bir düğümü canlı göstermez.
-- Liste yalnız keşif içindir; adres kimlik değildir. Mesh listede `api` rolü olmayan düğümleri atlar.
+- Liste yalnız keşif içindir; adres kimlik değildir. Mesh listede `api` rolü olmayan düğümleri ve `grpc_port`'u `0` olan
+  satırları (mesh dinleyicisi olmayan düğüm) atlar: onları aramaz, peer saymaz, yakalama da beklemez. Arama dizini ve
+  `yanki doctor`'ın `mesh-peers` satırı da port 0'lı satırı atlar.
 - SQL okuması başarısız olursa önceki liste korunur: okunamayan bir anda hiçbir peer "gitti" sayılmaz.
 - Üyelik döngüsü bakım döngüsünden ayrıdır; yavaş bir SQL gidiş-dönüşü bağlantı heartbeat'lerini geciktirmez.
 - Listeden düşen ve bağlantısı olmayan peer aranmaz; enkarnasyonu için `OnPeerGone` çağrılır (presence girdileri silinir).

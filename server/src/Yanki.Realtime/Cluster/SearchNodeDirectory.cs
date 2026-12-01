@@ -16,7 +16,8 @@ internal sealed record SearchNodeTarget(string NodeId, string HostName, int Port
 
 /// <summary>
 /// Which other nodes take search requests (docs/protocol.md "Mesh (M3)"): alive in <c>cluster_nodes</c> with the
-/// <c>search</c> role (the mesh's alive window, judged by the database clock) and ready by their own <c>search_nodes</c>
+/// <c>search</c> role (the mesh's alive window, judged by the database clock), with a mesh port (0 is a node without the
+/// listener, which only a search node with the mesh off writes; seen from a mesh node that is a misconfiguration) and ready by their own <c>search_nodes</c>
 /// row (T9). This is discovery, never access: no membership or scope is read or kept here. The list is kept for
 /// <see cref="RefreshInterval"/> and refreshed in the background, so a query never waits for these two reads once a
 /// list exists; a failed read keeps the previous list (a node that is gone or no longer ready answers
@@ -128,7 +129,8 @@ internal sealed class SearchNodeDirectory : IDisposable
         IClusterNodeRegistry registry = _services.GetRequiredService<IClusterNodeRegistry>();
         IReadOnlyList<ClusterNodeInfo> alive = await registry.ListAliveAsync(_options.NodeAliveWindow, cancellationToken);
         var candidates = alive
-            .Where(n => (n.Roles & NodeRole.Search) == NodeRole.Search && !string.Equals(n.NodeId, _node.NodeId, StringComparison.Ordinal))
+            .Where(n => (n.Roles & NodeRole.Search) == NodeRole.Search && n.GrpcPort > 0
+                && !string.Equals(n.NodeId, _node.NodeId, StringComparison.Ordinal))
             .ToList();
         if (candidates.Count == 0)
         {

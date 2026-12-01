@@ -14,8 +14,8 @@ namespace Yanki.Server.Diagnostics;
 
 /// <summary>
 /// <c>mesh-peers</c>: on an api node, dials the mesh port of every other api or search node (the nodes it dials:
-/// broadcast links and search requests) that is alive in <c>cluster_nodes</c>, with
-/// this node's mesh certificate, and completes a mutual TLS handshake and one HTTP/2 request. A peer passes
+/// broadcast links and search requests) that is alive in <c>cluster_nodes</c> with a mesh port (a row with port 0 is a
+/// node without the mesh listener: not a peer, not counted), with this node's mesh certificate, and completes a mutual TLS handshake and one HTTP/2 request. A peer passes
 /// when both sides accept each other (K4: both directions verify); the request itself is answered with 404
 /// by the peer's port gate and opens no mesh stream.
 /// </summary>
@@ -57,11 +57,11 @@ internal sealed class MeshPeersDoctorCheck(
         }
 
         var peers = alive
-            .Where(peer => (peer.Roles & (NodeRole.Api | NodeRole.Search)) != NodeRole.None && !IsThisMachine(peer))
+            .Where(peer => (peer.Roles & (NodeRole.Api | NodeRole.Search)) != NodeRole.None && peer.GrpcPort > 0 && !IsThisMachine(peer))
             .ToList();
         if (peers.Count == 0)
         {
-            return DoctorResult.Warning("No other api or search node is alive in cluster_nodes; nothing to dial.");
+            return DoctorResult.Warning("No other api or search node with a mesh listener is alive in cluster_nodes; nothing to dial.");
         }
 
         using var mesh = new MeshCertificate(cluster);
