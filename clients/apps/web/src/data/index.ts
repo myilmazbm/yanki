@@ -56,6 +56,10 @@ export type {
   TimelineSnapshot,
   TimelineStart,
 } from '@yanki/hooks';
+// Two helpers of the lazily loaded screens (teams, search, admin) are imported from their own
+// modules, not from here, so they stay out of the first load: the people picker over the
+// directory, `./people/UserPicker.tsx` (`UserPicker`, `useUserSearch`), and a list endpoint read
+// page by page, `./paged.ts` (`usePaged`).
 export { useConnectionState } from '../platform/connection.ts';
 export { useSession } from '../platform/session.ts';
 export {

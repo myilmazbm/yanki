@@ -27,7 +27,6 @@ export default {
   notFound: 'This page was not found.',
   goHome: 'Go to the start page',
   adminTitle: 'Administration',
-  adminPlaceholder: 'The administration screens will be here.',
   otherTabTitle: '{product} is open in another tab',
   otherTabBody:
     '{product} can be used in one tab at a time. If you use it here, the other tab waits.',
