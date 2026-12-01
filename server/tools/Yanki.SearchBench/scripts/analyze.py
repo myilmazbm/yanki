@@ -239,9 +239,22 @@ PROFILES = ["member-100", "member-1000", "heavy-1000", "quiet-1000", "member-200
 SHORT = {"dv": "d", "dvn": "n", "bitset": "b", "conv": "c"}
 
 
+def straddling(rs, index, budget=60000):
+    """Cells (profile, query, form) whose passes a and b lie on both sides of the budget at p99."""
+    by = collections.defaultdict(dict)
+    for r in rs:
+        if r["index"] == index and r["pass"] in ("a", "b"):
+            by[(r["profile"], r["query"], r["form"])][r["pass"]] = r["p99_us"]
+    return {k for k, v in by.items() if len(v) == 2 and min(v.values()) <= budget < max(v.values())}
+
+
 def matrix(rs, index, queries=None):
-    """Queries x profiles: the fastest form (by p50, worse pass) and its p50 / p99 in ms."""
+    """
+    Queries x profiles: the fastest form (by p50, worse pass) and its p50 / p99 in ms. Bold: p99 over 60 ms in both
+    passes; '?': one pass over, the other not (undecided against the budget).
+    """
     cells = worst(rs)
+    undecided = straddling(rs, index)
     g = collections.defaultdict(dict)
     order = []
     for c in cells.values():
@@ -256,8 +269,9 @@ def matrix(rs, index, queries=None):
         for p in PROFILES:
             f = g[(q, p)]
             b = min(f, key=lambda x: f[x]["p50_us"])
-            mark = "**" if f[b]["p99_us"] > 60000 else ""
-            row.append(f"{mark}{SHORT[b]} {ms(f[b]['p50_us'])} / {ms(f[b]['p99_us'])}{mark}")
+            unsure = (p, q, b) in undecided
+            mark = "**" if f[b]["p99_us"] > 60000 and not unsure else ""
+            row.append(f"{mark}{SHORT[b]} {ms(f[b]['p50_us'])} / {ms(f[b]['p99_us'])}{' ?' if unsure else ''}{mark}")
         print(f"| `{q}` | " + " | ".join(row) + " |")
 
 
