@@ -175,6 +175,9 @@ internal sealed class SearchRun(Options options, List<SearchUser> users, List<Mi
     private readonly ConcurrentQueue<ProbeSample> _probes = new();
     private readonly ConcurrentDictionary<string, string> _tokens = new();
     private readonly long _start = Stopwatch.GetTimestamp();
+
+    /// <summary>The UTC moment every <c>at_s</c> counts from (drills line their events up against it).</summary>
+    public DateTime StartedUtc { get; } = DateTime.UtcNow;
     private long _lateFires;
     private long _overLimitAsked;
     private long _overLimitWrong;
@@ -510,6 +513,7 @@ internal sealed class SearchRun(Options options, List<SearchUser> users, List<Mi
         }
 
         return new SearchRunReport(
+            StartedUtc,
             options,
             steady,
             [.. _probes],
@@ -523,6 +527,7 @@ internal sealed class SearchRun(Options options, List<SearchUser> users, List<Mi
 }
 
 internal sealed record SearchRunReport(
+    DateTime StartedUtc,
     Options Options,
     SearchSample[] Steady,
     ProbeSample[] Probes,
@@ -569,6 +574,7 @@ internal sealed record SearchRunReport(
         {
             json.WriteStartObject();
             json.WriteString("runId", Options.RunId);
+            json.WriteString("startedUtc", StartedUtc.ToString("O", CultureInfo.InvariantCulture));
             json.WriteNumber("rate", Options.Rate);
             json.WriteNumber("warmupSeconds", Options.Warmup.TotalSeconds);
             json.WriteNumber("steadySeconds", Options.Duration.TotalSeconds);
