@@ -323,9 +323,18 @@ jobs:
         shell: pwsh
         run: ./deploy/windows/msi/Test-Msi.ps1
 
+      # The one place a real service installation is exercised: the package is installed on this
+      # throw-away runner, the service's failure flag and a clean stop are checked, and the fault
+      # drill makes the node end with its failure code to see the service manager start it again
+      # (docs/operations.md, the service's recovery; it prints the System log's own lines).
+      - name: Rehearse the installed service (failure flag, clean stop, restart after a failure)
+        shell: pwsh
+        run: ./deploy/windows/msi/Test-Msi.ps1 -RehearseService -AcknowledgeServiceInstall
+
       # Only release tags publish the package. A manual run is a rehearsal: on a public
-      # repository its artifact would be a public download of an MSI that does not carry the
-      # third-party notices yet (docs/operations.md, release prerequisites).
+      # repository its artifact would be a public download of an MSI. The package carries the
+      # licence and the third-party notices; a release still waits for the owner's decision on
+      # the dependencies the notices name as not plainly permissive (docs/pilot.md, section 0).
       - name: Upload MSI
         if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v7
