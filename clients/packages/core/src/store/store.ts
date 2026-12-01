@@ -202,6 +202,12 @@ export interface ChatState {
    * re-read it when this grows. The engine's write path raises it.
    */
   activityVersion: number;
+  /**
+   * `true` once a `/sync` of this client's lifetime answered and was applied (not persisted): the
+   * conversation list is the server's, so a conversation missing from it is unknown, not on its
+   * way. A failed `/sync` leaves it as it was; another user's sign-in on the device clears it.
+   */
+  listSynced: boolean;
 }
 
 /**
@@ -262,6 +268,7 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
     limits: DEFAULT_MESSAGE_LIMITS,
     teams: [],
     activityVersion: 0,
+    listSynced: false,
   };
 
   function viewOf(c: StoredConversation): ConversationView {
@@ -433,7 +440,10 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
     engine.on('reset', () => {
       views.clear();
       versions.clear();
-      publish({});
+      publish({ listSynced: false });
+    }),
+    engine.on('synced', () => {
+      if (!state.listSynced) publish({ listSynced: true });
     }),
     engine.on('teams', (teams) => {
       teamRoles.clear();

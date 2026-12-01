@@ -91,6 +91,7 @@ export class FakeChat {
     limits: DEFAULT_MESSAGE_LIMITS,
     teams: [],
     activityVersion: 0,
+    listSynced: false,
   };
   /** The conversations the store knows; `CONVERSATION` unless a test adds or drops one. */
   private readonly views = new Map([[CONVERSATION, conversationView()]]);
@@ -159,7 +160,11 @@ export class FakeChat {
         );
         return Promise.resolve(found === undefined ? undefined : viewOf(found));
       },
-      reconcile: () => this.synced,
+      // A `/sync` that answers sets the flag; one a test rejects leaves it unset.
+      reconcile: () =>
+        this.synced.then(() => {
+          this.publish({ listSynced: true });
+        }),
       loadOlder: (id: string, limit = 50) => {
         if (this.loadOlderFails) return Promise.reject(new Error('offline'));
         const below = this.serverOnly.filter((m) => m.seq <= this.frontier);

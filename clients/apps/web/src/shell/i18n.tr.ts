@@ -26,7 +26,6 @@ export default defineCatalog({
   notFound: 'Bu sayfa bulunamadı.',
   goHome: 'Ana sayfaya dön',
   adminTitle: 'Yönetim paneli',
-  adminPlaceholder: 'Yönetim ekranları burada olacak.',
   otherTabTitle: '{product} başka bir sekmede açık',
   otherTabBody:
     '{product} aynı anda yalnız bir sekmede kullanılabilir. Burada kullanırsanız öteki sekme beklemeye geçer.',

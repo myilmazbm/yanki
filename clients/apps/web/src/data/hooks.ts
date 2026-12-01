@@ -5,9 +5,11 @@ import { useT } from '../ui/index.ts';
 import { dataMessages } from './messages.ts';
 
 /**
- * A user's display name: the name once the directory answered, a sober placeholder before
- * ("User") and for an id the directory does not know ("Unknown user"). Never an error: the
- * directory opens with the server's feature level 3 and may be unreachable for a while.
+ * A user's display name: the name once the directory answered, "Loading name" before (a string
+ * for labels and running text; where the name is drawn on its own, `NamePlaceholder` is drawn
+ * instead while `useDirectoryUser` is `undefined`), and "Unknown user" for an id the directory
+ * does not know. Never an error: the directory opens with the server's feature level 3 and may
+ * be unreachable for a while.
  */
 export function useUserName(userId: string | undefined): string {
   const t = useT(dataMessages);

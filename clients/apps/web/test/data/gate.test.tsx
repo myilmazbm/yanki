@@ -27,7 +27,7 @@ test('the gate: the other-tab screen, "use here", then the shell with the client
   await userEvent.click(screen.getByRole('button', { name: 'Use here' }));
   // The directory is closed below feature level 3: the name is the placeholder, not an error.
   await waitFor(() => {
-    expect(screen.getByText('User open')).toBeDefined();
+    expect(screen.getByText('Loading name open')).toBeDefined();
   });
   // The old tab went back to the screen.
   expect(a.layer.state.getState().phase).toBe('other-tab');

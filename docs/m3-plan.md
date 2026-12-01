@@ -786,6 +786,25 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   "Dün" der. Üçü küçük bir iştedir (`m3-first-screens`). (cl) Ekranda olmayan bir tarayıcı bölmesinde süre ölçülmez (saniyede
   yaklaşık bir kare çizer, sanal liste kare bekler; lider bir konuşmanın açılışını böyle 3–4 sn sandı, istek 8–20 ms'de gidip
   geliyordu): hız yalnız `clients/tools/web-perf` ile, gerçek tarayıcıda yargılanır.
+  *`m3-first-screens`* (birleşti): (ck) yapıldı. (cm) İstemci çekirdeğinin dondurulmuş tiplerine iki ekleme kabul edildi:
+  `ChatState.listSynced` ve motorun `synced` olayı (bir `/sync` yanıtlandı ve uygulandı; kalıcı değildir, başka kullanıcı
+  oturum açınca sıfırlanır). `/sync` başarısız oldukça bilinmeyen konuşmaya giden bağlantı "bulunamadı" demez, "Konuşma
+  yükleniyor" der ve kabuğun bağlantı göstergesi durumu söyler; ayrı bir "hâlâ deniyor" durumu M3'te eklenmez. (cn) Adlar:
+  cihazda saklanan adlar kabuk gösterilmeden önce okunur, ilk yükte görünen satırların adları tek istekte sorulur, yoldaki ad
+  sessiz bir yer tutucudur (ekran okuyucuya "Ad yükleniyor"), çözümlenemeyen kullanıcı "Bilinmeyen kullanıcı"dır; satırın son
+  mesajındaki bahsetmenin adı hiç sorulmuyordu, düzeltildi.
+  *`m3-web-teams-search-admin`* (dalga 2; birleşti): takımlar ve kanallar (ağaç, kanal tarayıcısı, üyeler, roller, oluşturma,
+  arşiv; denetimlerin kuralı tek modülde), arama (yazılan süzgeçler ve denetimleri, imleçle sayfalama, mesaja atlama,
+  her yerden kısayol) ve admin panelinin on ekranı (tembel parça) vardır; ilk yük 222 kB'tır. Kararlar: (co) Özellik düzeyi
+  3'ün altında takım ve arama bölümleri nedenini söyleyen bir şeritle kapalıdır; admin paneli kapının dışındadır (P20 (g)) ve
+  düğümün vermediği veri için ekran bunu söyler: kabul. (cp) Kanal bugün `/chat/<id>`'de açılır ve takım ağacının yerine
+  sohbet listesi gelir; K3'ün üç bölmesi ağacın yerinde kalmasını ister: takım bölümünün altında konuşma ekranını gösteren bir
+  yol, `m3-web-features` birleşince küçük bir işte eklenir (`m3-web-join`). Aynı iş admin panelinin mesaj bağlantısını tek
+  çözümleyiciyle okumasını sağlar (geçici okuyucu kalkar). (cq) Paneldeki kişi seçici yalnız etkin kullanıcıları bulur (dizin
+  aramasının kuralı): devre dışı bir kullanıcı seçilemez; oturumlarını dizin eşitlemesi zaten sonlandırır, sınır kayda geçer.
+  (cr) Sahip atandıktan sonra panel takımı yeniden okuyamaz (tek takım okuması yoktur); üye sayısı listeye dönülene kadar bir
+  eksik görünebilir: admin API'si bunun için genişletilmez. (cs) Yenilenen sayfalı liste gösterdiği sayfa kadar okuma yapar
+  (kanal tarayıcısında dakikada en çok on): kabul.
 
 ## 4. İş paketleri
 

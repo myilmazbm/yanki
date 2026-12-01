@@ -710,6 +710,9 @@ başlar ve durur; bağlantı durumu `client.ws.state` ve `client.ws.on('stateCha
 oturum kapatma uyarısı `hasPendingOperations()`'a bakar; yerel veritabanı `Storage.destroy()` ile silinir; sunucunun
 sonlandırdığı oturum `client.on('sessionEnded', reason)` ile gelir (`checkSession` seçeneğiyle `revoked` ayırt edilir);
 oturumsuz açılışta nedeni `AuthClient.lastSessionCheck()` verir.
+`ChatState.listSynced`, istemcinin bu ömründe bir `/sync` yanıtı uygulanınca `true` olur (kalıcı değildir; başarısız
+`/sync` onu değiştirmez, cihazda başka kullanıcının oturum açması sıfırlar, motor olayı `synced`): cihazın tutmadığı bir
+konuşmaya bağlantı ancak bundan sonra "bulunamadı" der, o zamana kadar beklemededir.
 
 HTTP'den ya da çerçeveden gelen mesaj `ChatMessageRecord`'dur: `StoredMessage` artı kökün `thread` özeti. Özet `rev`
 durumunun parçası olmadığından mesaj deposuna yazılmaz; tek yazma yolu onu `StoredMessageLocal.threadBase`'e katar (P8).

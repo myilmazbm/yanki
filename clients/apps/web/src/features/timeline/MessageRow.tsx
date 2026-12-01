@@ -2,7 +2,7 @@ import { AlertCircle, Check, Clock } from 'lucide-react';
 import { createContext, memo, use, useId } from 'react';
 import type { ListItemProps } from '../../ui/index.ts';
 import { Avatar, Button, cx, useFormatters, useT } from '../../ui/index.ts';
-import { useChatClient, useUserName } from '../../data/index.ts';
+import { NamePlaceholder, useChatClient, useDirectoryUser, useUserName } from '../../data/index.ts';
 import type { TimelineEntry } from '../../data/index.ts';
 import { Body } from './Body.tsx';
 import { timelineMessages } from './messages.ts';
@@ -55,6 +55,9 @@ export const MessageRow = memo(function MessageRow({
   const above = previous === undefined ? undefined : rowFacts(previous, self);
   const continued = continuesGroup(row, above);
   const name = useUserName(row.senderId === '' ? undefined : row.senderId);
+  // The sender's name not answered yet: drawn as a placeholder (the row's label says it loads).
+  const namePending =
+    useDirectoryUser(row.senderId === '' ? undefined : row.senderId) === undefined;
   const itemProps = navigation?.getItemProps(index);
   const time = row.at > 0 ? format.time(row.at) : '';
   return (
@@ -88,13 +91,15 @@ export const MessageRow = memo(function MessageRow({
               {time}
             </time>
           ) : (
-            <Avatar name={name} size="md" />
+            <Avatar name={namePending ? '' : name} size="md" />
           )}
         </div>
         <div className="min-w-0 flex-1">
           {continued ? null : (
             <div aria-hidden className="flex items-baseline gap-2">
-              <span className="truncate text-sm font-semibold">{name}</span>
+              <span className="truncate text-sm font-semibold">
+                {namePending ? <NamePlaceholder /> : name}
+              </span>
               {row.at > 0 ? (
                 <time
                   dateTime={new Date(row.at).toISOString()}

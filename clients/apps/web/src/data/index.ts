@@ -18,7 +18,7 @@
  *   arrive only for focused conversations), `useTyping(id)`, `usePresenceInterest(ids)` with
  *   `usePresence(userId)`;
  * - names: `useUserName(userId)` (a sober placeholder until known), `useDirectoryUser(userId)`
- *   for the whole entry;
+ *   for the whole entry; where a name is drawn, `<NamePlaceholder />` while that is `undefined`;
  * - connection: `useConnectionState()` (the shell's indicator), `useRealtimeState()`;
  * - the session: `useSession()`; the feature level: `useFeatureLevel()`;
  * - actions: `useChatClient()` (send, retry, discard, delete, create a DM or a group, …).
@@ -56,6 +56,10 @@ export type {
   TimelineSnapshot,
   TimelineStart,
 } from '@yanki/hooks';
+// Two helpers of the lazily loaded screens (teams, search, admin) are imported from their own
+// modules, not from here, so they stay out of the first load: the people picker over the
+// directory, `./people/UserPicker.tsx` (`UserPicker`, `useUserSearch`), and a list endpoint read
+// page by page, `./paged.ts` (`usePaged`).
 export { useConnectionState } from '../platform/connection.ts';
 export { useSession } from '../platform/session.ts';
 export {
@@ -64,3 +68,4 @@ export {
   usePageReadable,
   useUserName,
 } from './hooks.ts';
+export { NamePlaceholder } from './NamePlaceholder.tsx';
