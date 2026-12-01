@@ -31,7 +31,7 @@ import type {
   Storage,
   TimerHost,
 } from '@yanki/core';
-import { DirectoryCache, DraftStore } from '@yanki/hooks';
+import { DirectoryCache, DraftStore, failureLogOf } from '@yanki/hooks';
 import type { DirectoryRecord } from '@yanki/hooks';
 import { createTranslator } from '@yanki/i18n';
 import { brand } from '@yanki/tokens';
@@ -411,6 +411,10 @@ export class DataLayer {
       );
       storage = opened;
       client = this.deps.createClient({ session, services, storage });
+      // The log of refused edits, deletes and reactions listens from the engine's start: an
+      // operation queued in an earlier session may be refused right after the connection comes
+      // up, before any conversation screen renders (it lives and goes with the client).
+      failureLogOf(client);
       try {
         await client.start();
       } catch (error) {

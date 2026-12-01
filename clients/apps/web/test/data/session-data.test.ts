@@ -1,7 +1,7 @@
 // The engine's life against every way a session ends, and what is on disk afterwards (T13,
 // K11 (d), P18 (b)); the single active tab under a takeover, a crash and a race.
 import { waitFor } from '@testing-library/react';
-import { DRAFTS_KEY } from '@yanki/hooks';
+import { DRAFTS_KEY, failureLogOf } from '@yanki/hooks';
 import { describe, expect, test } from 'vitest';
 import { databaseName } from '../../src/data/localData.ts';
 import { SignInStepError } from '../../src/platform/session.ts';
@@ -207,6 +207,24 @@ test('a draft typed just before the page is hidden or left is written then, not 
   // Well inside the 400 ms pause the store would otherwise wait for.
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(await t.storages[0]?.kv.get(DRAFTS_KEY)).toContain('half a sentence');
+});
+
+test('a change refused right after the engine starts is kept before any screen renders', async () => {
+  const w = world();
+  const t = tab(w, 'A');
+  await signIn(t, ALICE);
+  const fake = t.clients[0];
+  if (fake === undefined) throw new Error('no client');
+  // An edit queued in an earlier session, refused as soon as the connection is up.
+  fake.emit('operationFailed', {
+    kind: 'edit',
+    conversationId: 'c1',
+    messageId: 'm1',
+    code: 'ERROR_CODE_FORBIDDEN',
+  });
+  expect(failureLogOf(fake.client).notesOf('c1')).toMatchObject([
+    { kind: 'edit', messageId: 'm1' },
+  ]);
 });
 
 describe('one active tab', () => {
