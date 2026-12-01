@@ -158,9 +158,9 @@ Bileşen bazında "ne yerine ne":
 
 ### 4.1 Monorepo
 - `/server` (.NET sln) ve `/clients` (pnpm workspace + Turborepo) tek repoda: proto/OpenAPI, C# ve TS aynı PR'da değişir.
-- `clients/packages/protocol` (yalnız üretilmiş tipler, commit'li, drift'te CI kırılır), `core` (DOM/RN import'suz: `ws/` resume, `api/`, `store/` düz abone olunabilir store (M2 T11; Zustand dilimleri uygulamadadır), `sync/` tek yazma yolu + gap + backfill, `outbox/`, `storage/` arayüz ve bellek uygulaması, `auth/`, `platform/` arayüz), `storage-idb` (IndexedDB deposu, M2), `config`, `test-utils` (fixture oynatan sahte WS sunucusu, durum tutan sahte sohbet sunucusu, asgari başvuru sunucusu); `hooks`, `tokens`, `i18n` (tr kaynak, en takip) arayüzle (M3) gelir.
+- `clients/packages/protocol` (yalnız üretilmiş tipler, commit'li, drift'te CI kırılır), `core` (DOM/RN import'suz: `ws/` resume, `api/`, `store/` düz abone olunabilir store (M2 T11; Zustand dilimleri uygulamadadır), `sync/` tek yazma yolu + gap + backfill, `outbox/`, `storage/` arayüz ve bellek uygulaması, `auth/`, `platform/` arayüz), `storage-idb` (IndexedDB deposu, M2), `config`, `test-utils` (fixture oynatan sahte WS sunucusu, durum tutan sahte sohbet sunucusu, asgari başvuru sunucusu); `hooks`, `tokens`, `i18n` (tr kaynak, en takip) M3'te geldi.
 - `clients/tools/`: düğüme karşı çalışan uçtan uca araçlar (`signin-probe` M1, `chat-probe` M2).
-- `apps/web` (Vite), `apps/desktop` (`src-tauri/` — frontend `apps/web`'in `PLATFORM=desktop` build'i), `apps/mobile` (Expo) M3 ve sonrasında gelir; bugün yalnız `apps/spike-message-list` (M0 spike'ı) vardır.
+- `apps/web` (Vite), `apps/desktop` (`src-tauri/` — frontend `apps/web`'in `PLATFORM=desktop` build'i), `apps/mobile` (Expo) M3 ve sonrasında gelir; bugün `apps/web` (M3) ve `apps/spike-message-list` (M0 spike'ı) vardır.
 - **Paylaşım stratejisi**: yalnız mantık paylaşılır (core+hooks+tokens+i18n); UI web/masaüstü %100 ortak, mobil ayrı. Evrensel UI (Tamagui/RNW) liste performansı ve build kırılganlığı nedeniyle reddedildi.
 
 ### 4.2 Web
@@ -257,8 +257,8 @@ yanki/
     openapi/yanki.v1.json                testte sunucudan üretilir
     fixtures/ws/*.json, fixtures/chat/*.json   altın akışlar (v1, v2)
   clients/
-    packages/{protocol,core,storage-idb,config,test-utils}   (hooks, tokens, i18n: M3)
-    apps/{web,desktop,mobile}                                (M3+; bugün spike-message-list)
+    packages/{protocol,core,storage-idb,config,test-utils,hooks,tokens,i18n}   (son üçü M3)
+    apps/{web,desktop,mobile}                                (bugün web (M3) ve spike-message-list)
     tools/{signin-probe,chat-probe}
   deploy/
     windows/  msi/ (WiX, Yanki.Server.wxs), Install-Yanki.ps1, Set-YankiFirewall.ps1, Test-Yanki*.ps1
