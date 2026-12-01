@@ -66,7 +66,7 @@ export async function addToTeam(page: Page, t: Texts, team: string, names: reado
   for (const name of names) await expect(members.getByText(name)).toBeVisible();
 }
 
-/** On the open team page: creates a channel; the channel opens; returns its id. */
+/** On the open team page: creates a channel; the channel opens in the section; returns its id. */
 export async function createChannel(
   page: Page,
   t: Texts,
@@ -79,9 +79,10 @@ export async function createChannel(
   await dialog.getByRole('textbox', { name: t.teams('channelTopic') }).fill(channel.topic);
   await dialog.getByRole('radio', { name: t.teams(channel.visibility) }).check();
   await dialog.getByRole('button', { name: t.teams('create') }).click();
-  await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}/);
+  // A channel opened from the teams section keeps the team tree beside it.
+  await expect(page).toHaveURL(/\/teams\/channel\/[0-9a-f-]{36}/);
   await expect(composer(page, t)).toBeEnabled();
-  const match = /\/chat\/([0-9a-f-]{36})/.exec(page.url());
+  const match = /\/teams\/channel\/([0-9a-f-]{36})/.exec(page.url());
   if (match?.[1] === undefined) throw new Error('no channel open');
   return match[1];
 }

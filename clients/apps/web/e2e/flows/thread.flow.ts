@@ -21,7 +21,7 @@ function pane(page: Page, t: Texts) {
 }
 
 function replies(page: Page, t: Texts) {
-  return pane(page, t).getByRole('feed', { name: t.threads('repliesLabel') });
+  return pane(page, t).getByRole('feed', { name: t.threadPanel('repliesLabel') });
 }
 
 test('thread: replies in the side pane, counted on the root, live both ways', async ({ pair }) => {
@@ -33,7 +33,7 @@ test('thread: replies in the side pane, counted on the root, live both ways', as
 
   // Ada opens the thread from the row's actions (the mouse) and replies there.
   const actions = await rowActions(ada.page, t, 'Toplantı notları ekte');
-  await actions.getByRole('button', { name: t.timeline('replyInThread') }).click();
+  await actions.getByRole('button', { name: t.actions('replyInThread') }).click();
   await expect(pane(ada.page, t)).toBeVisible();
   await expect(ada.page).toHaveURL(/[?&]thread=/);
   const paneField = pane(ada.page, t).getByRole('textbox', { name: t.composer('replyLabel') });

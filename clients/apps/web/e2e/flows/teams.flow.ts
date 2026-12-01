@@ -50,7 +50,7 @@ test('team and open channel: create, add, join, write both ways', async ({ perso
     .filter({ hasText: 'duyurular' });
   await expect(row).toContainText('Haftalık duyurular');
   await row.getByRole('button', { name: en.teams('join') }).click();
-  await expect(can.page).toHaveURL(new RegExp(`/chat/${channelId}`));
+  await expect(can.page).toHaveURL(new RegExp(`/teams/channel/${channelId}`));
   await expect(messageRows(can.page, en, 'Duyurular kanalı açıldı.')).toBeVisible();
   await send(can.page, en, 'Joined, thanks.');
   await expect(messageRows(ada.page, t, 'Joined, thanks.')).toHaveCount(1);

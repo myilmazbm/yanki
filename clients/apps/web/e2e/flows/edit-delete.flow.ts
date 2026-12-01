@@ -32,7 +32,7 @@ test('edit, delete, moderator removal, administrator removal by link', async ({
   const idOf = (body: string) => before.find((message) => message.body === body)?.id;
 
   // Ada edits her message (the menu, opened with the mouse): Can sees the new text, "edited".
-  await rowMenu(ada.page, t, 'Toplantı saat 9', t.timeline('edit'));
+  await rowMenu(ada.page, t, 'Toplantı saat 9', t.actions('edit'));
   const editor = ada.page.getByRole('textbox', { name: t.composer('editLabel') });
   await editor.fill('Toplantı saat 10');
   await editor.press('Enter');
@@ -40,16 +40,16 @@ test('edit, delete, moderator removal, administrator removal by link', async ({
   await expect(messageRows(can.page, t, 'Toplantı saat 9')).toHaveCount(0);
 
   // Ada deletes her other message after the confirmation.
-  await rowMenu(ada.page, t, 'Bunu yanlış yazdım', t.timeline('delete'));
-  const deleting = ada.page.getByRole('dialog', { name: t.timeline('deleteTitle') });
-  await deleting.getByRole('button', { name: t.timeline('confirmDelete') }).click();
+  await rowMenu(ada.page, t, 'Bunu yanlış yazdım', t.actions('delete'));
+  const deleting = ada.page.getByRole('dialog', { name: t.actions('deleteTitle') });
+  await deleting.getByRole('button', { name: t.actions('confirmDelete') }).click();
   await expect(messageRows(can.page, t, 'Bunu yanlış yazdım')).toHaveCount(0);
   await expect(messageRows(can.page, t, t.timeline('deleted'))).toHaveCount(1);
 
   // Ada, the channel's owner, removes Can's message as a moderator.
-  await rowMenu(ada.page, t, 'Konu dışı bir mesaj', t.timeline('removeAsModerator'));
-  const removing = ada.page.getByRole('dialog', { name: t.timeline('removeTitle') });
-  await removing.getByRole('button', { name: t.timeline('confirmRemove') }).click();
+  await rowMenu(ada.page, t, 'Konu dışı bir mesaj', t.actions('removeAsModerator'));
+  const removing = ada.page.getByRole('dialog', { name: t.actions('removeTitle') });
+  await removing.getByRole('button', { name: t.actions('confirmRemove') }).click();
   await expect(messageRows(can.page, t, 'Konu dışı bir mesaj')).toHaveCount(0);
   await expect(messageRows(can.page, t, t.timeline('deletedByModerator'))).toHaveCount(1);
 
@@ -57,7 +57,7 @@ test('edit, delete, moderator removal, administrator removal by link', async ({
   await can.context.grantPermissions(['clipboard-read', 'clipboard-write'], {
     origin: rig.baseUrl,
   });
-  await rowMenu(can.page, t, 'Yöneticiye gidecek mesaj', t.timeline('copyLink'));
+  await rowMenu(can.page, t, 'Yöneticiye gidecek mesaj', t.actions('copyLink'));
   const target = before.find((message) => message.body === 'Yöneticiye gidecek mesaj');
   const link = await can.page.evaluate(() => navigator.clipboard.readText());
   expect(link).toBe(

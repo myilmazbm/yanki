@@ -35,9 +35,9 @@ test('reaction: add from the picker, count live, take back, who reacted', async 
 
   // Ada reacts from the row's picker (the mouse).
   const actions = await rowActions(ada.page, t, BODY);
-  await actions.getByRole('button', { name: t.reactions('addReaction') }).click();
+  await actions.getByRole('button', { name: t.reactionPicker('addReaction') }).click();
   await ada.page
-    .getByRole('listbox', { name: t.reactions('pickerLabel') })
+    .getByRole('listbox', { name: t.reactionPicker('pickerLabel') })
     .getByRole('option', { name: EMOJI, exact: true })
     .click();
   await expect(chip(ada.page, t, 1)).toHaveAttribute('aria-pressed', 'true');
@@ -54,10 +54,10 @@ test('reaction: add from the picker, count live, take back, who reacted', async 
   await expect(chip(can.page, t, 1)).toHaveAttribute('aria-pressed', 'true');
 
   // Who reacted, from the menu opened with the mouse.
-  await rowMenu(ada.page, t, BODY, t.timeline('showReactions'));
-  const detail = ada.page.getByRole('dialog', { name: t.reactions('detailTitle') });
+  await rowMenu(ada.page, t, BODY, t.actions('showReactions'));
+  const detail = ada.page.getByRole('dialog', { name: t.reactionPicker('detailTitle') });
   await expect(
-    detail.getByRole('list', { name: t.reactions('detailListLabel', { emoji: EMOJI }) }),
+    detail.getByRole('list', { name: t.reactionPicker('detailListLabel', { emoji: EMOJI }) }),
   ).toContainText(can.displayName);
   await expect(detail).not.toContainText(ada.displayName);
 

@@ -150,7 +150,7 @@ export function turkishOnScreen(page: Page, phrases: readonly string[]): Promise
 export async function rowActions(page: Page, t: Texts, body: string): Promise<Locator> {
   const row = messageRows(page, t, body);
   await row.hover();
-  const actions = row.getByRole('group', { name: t.timeline('actionsLabel') });
+  const actions = row.getByRole('group', { name: t.actions('actionsLabel') });
   await expect(actions).toBeVisible();
   return actions;
 }
@@ -158,7 +158,7 @@ export async function rowActions(page: Page, t: Texts, body: string): Promise<Lo
 /** Opens a row's "more actions" menu with the mouse and picks `item`. */
 export async function rowMenu(page: Page, t: Texts, body: string, item: string): Promise<void> {
   const actions = await rowActions(page, t, body);
-  await actions.getByRole('button', { name: t.timeline('moreActions') }).click();
+  await actions.getByRole('button', { name: t.actions('moreActions') }).click();
   await page.getByRole('menuitem', { name: item }).click();
 }
 
