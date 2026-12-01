@@ -71,9 +71,7 @@ export function usePaged<T>(
         let cursor: string | undefined;
         let read = 0;
         do {
-          const page = await readRef.current(
-            cursor === undefined ? { limit } : { limit, cursor },
-          );
+          const page = await readRef.current(cursor === undefined ? { limit } : { limit, cursor });
           if (mine !== generation.current) return;
           items.push(...page.items);
           cursor = page.nextCursor;
