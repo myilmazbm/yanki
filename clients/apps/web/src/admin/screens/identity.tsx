@@ -2,6 +2,7 @@ import type { AdminIdentitySource, AdminSession, DirectoryUser } from '@yanki/co
 import { useState } from 'react';
 import { UserPicker } from '../../data/people/UserPicker.tsx';
 import { announce, Banner, Button, useT } from '../../ui/index.ts';
+import { isYankiApiError } from '@yanki/core';
 import { adminProblem, useAdminApi } from '../api.ts';
 import { adminMessages } from '../messages.ts';
 import {
@@ -14,9 +15,17 @@ import {
 } from '../parts.tsx';
 
 /**
+ * Only an enabled Active Directory source has a directory to synchronise: the server's trigger
+ * refuses every other kind and a disabled source with 404 (docs/identity-directory.md "Sync").
+ */
+function syncable(source: AdminIdentitySource): boolean {
+  return source.kind === 'active-directory' && source.enabled;
+}
+
+/**
  * `GET /admin/identity-sources` and the directory sync of each (`POST …/{id}/sync`, a queued job:
- * its progress is in the Jobs screen). Secrets are never returned; the redacted configuration is
- * shown as the server gives it.
+ * its progress is in the Jobs screen; a sync already pending or running answers with its job).
+ * Secrets are never returned; the redacted configuration is shown as the server gives it.
  */
 export function IdentitySourcesScreen() {
   const t = useT(adminMessages);
@@ -38,7 +47,10 @@ export function IdentitySourcesScreen() {
       },
       (error: unknown) => {
         setBusy(null);
-        const text = adminProblem(t, error, true);
+        // 404: the source was deleted or disabled since the list was read; the list is read again.
+        const gone = isYankiApiError(error) && error.reason === 'http' && error.status === 404;
+        const text = gone ? t('syncGone', { name: source.name }) : adminProblem(t, error, true);
+        if (gone) sources.reload();
         setResult({ tone: 'danger', text });
         announce(text, 'assertive');
       },
@@ -84,7 +96,14 @@ export function IdentitySourcesScreen() {
               cell: (source) => (
                 <Button
                   size="sm"
-                  disabled={busy === source.id || !source.enabled}
+                  disabled={busy === source.id || !syncable(source)}
+                  title={
+                    source.kind !== 'active-directory'
+                      ? t('syncNoDirectory')
+                      : source.enabled
+                        ? undefined
+                        : t('syncDisabled')
+                  }
                   onClick={() => {
                     sync(source);
                   }}

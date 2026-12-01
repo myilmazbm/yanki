@@ -45,7 +45,9 @@ function sameUser(a: DirectoryUser | null, b: DirectoryUser | null): boolean {
  * for an id it holds fresh or is asking for. A stale answer stays shown while it is asked again.
  * While the directory is closed ({@link DirectoryCache.setEnabled}: the effective feature level
  * is below 3) lookups wait. A failed request is retried after a pause; the screens keep their
- * placeholder meanwhile, never an error.
+ * placeholder meanwhile, never an error. The pause after a request that got no answer (offline)
+ * ends when the connection is open again ({@link DirectoryCache.connectionOpened}); the pause
+ * after a server's refusal (a rate limit, a passing failure) always runs out.
  */
 export class DirectoryCache {
   private readonly entries = new Map<string, Entry>();
@@ -63,6 +65,10 @@ export class DirectoryCache {
   private timer: unknown = null;
   private armed = false;
   private blockedUntil = 0;
+  /** The current pause follows a request that got no answer (`transport`), not a refusal. */
+  private offlineWait = false;
+  /** Counts {@link connectionOpened}; a request that fails offline after one does not pause. */
+  private openings = 0;
   private enabled = false;
   private disposed = false;
 
@@ -127,6 +133,23 @@ export class DirectoryCache {
   /** Opens or closes the directory (the effective feature level reached 3, or fell below). */
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
+    this.schedule();
+  }
+
+  /**
+   * The connection to the server is open again: a pause that followed a request with no answer
+   * ends, and what is pending is asked at once. A pause after a refusal is kept (it protects a
+   * server that is up).
+   */
+  connectionOpened(): void {
+    this.openings++;
+    if (!this.offlineWait) return;
+    this.offlineWait = false;
+    this.blockedUntil = 0;
+    if (this.armed) {
+      this.timers.clearTimeout(this.timer);
+      this.armed = false;
+    }
     this.schedule();
   }
 
@@ -203,6 +226,7 @@ export class DirectoryCache {
       this.wanted.delete(id);
       this.inFlight.add(id);
     }
+    const openings = this.openings;
     this.options
       .resolve(batch)
       .then((users) => {
@@ -217,11 +241,16 @@ export class DirectoryCache {
         // Asked again later (a closed directory, a rate limit, no network). The screens keep
         // their placeholder; a name is never shown as an error.
         for (const id of batch) this.wanted.add(id);
+        const offline = isYankiApiError(error) && error.reason === 'transport';
+        // No answer, and the connection opened again while it was out: asked again at once
+        // (once: a second failure under an open connection pauses).
+        if (offline && openings !== this.openings) return;
         const wait =
           isYankiApiError(error) && error.retryAfterMs !== undefined
             ? error.retryAfterMs
             : this.retryAfterMs;
         this.blockedUntil = this.timers.now() + wait;
+        this.offlineWait = offline;
       })
       .finally(() => {
         for (const id of batch) this.inFlight.delete(id);

@@ -161,7 +161,12 @@ export default {
   colActions: 'Actions',
   showConfig: 'Show',
   syncNow: 'Synchronise now',
-  syncQueued: 'Synchronisation of {name} queued (job {job}).',
+  syncQueued:
+    'Synchronisation of {name} requested (job {job}); if one was already pending or running, that job goes on. Its state is on the Background jobs screen.',
+  syncGone:
+    '{name} could not be synchronised: the source may have been deleted or disabled. The list was read again.',
+  syncNoDirectory: 'This source has no directory to synchronise.',
+  syncDisabled: 'The source is disabled; it is not synchronised.',
 
   jobsTitle: 'Background jobs',
   jobsHint: 'Newest first; the job’s payload is not shown.',

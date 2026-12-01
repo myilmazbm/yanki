@@ -121,4 +121,48 @@ describe('directory cache', () => {
     expect(heard).toEqual(['u1']);
     cache.dispose();
   });
+
+  test('a wait after a request sent offline ends when the connection opens; a refusal keeps its pause', async () => {
+    const clock = createFakeClock();
+    const offline = () =>
+      Promise.reject(new YankiApiError({ reason: 'transport', message: 'no network' }));
+    const refused = () =>
+      Promise.reject(new YankiApiError({ reason: 'http', status: 503, message: 'busy' }));
+    const one = () => Promise.resolve([{ id: 'u1', displayName: 'One', active: true }]);
+    const two = () => Promise.resolve([{ id: 'u2', displayName: 'Two', active: true }]);
+    const answers: (() => Promise<DirectoryUser[]>)[] = [offline, one, refused, two];
+    let asked = 0;
+    const cache = new DirectoryCache({
+      resolve: () => {
+        const answer = answers[asked++];
+        if (answer === undefined) throw new Error('asked too often');
+        return answer();
+      },
+      timers: clock,
+    });
+    cache.setEnabled(true);
+
+    // Offline: the 30 s pause ends with the connection, not with the clock.
+    cache.request(['u1']);
+    await advance(clock, 20);
+    expect(asked).toBe(1);
+    await advance(clock, 5_000);
+    expect(asked).toBe(1);
+    cache.connectionOpened();
+    await advance(clock, 20);
+    expect(asked).toBe(2);
+    expect(cache.get('u1')?.displayName).toBe('One');
+
+    // Refused by a server that is up: the connection opening does not shorten the pause.
+    cache.request(['u2']);
+    await advance(clock, 20);
+    expect(asked).toBe(3);
+    cache.connectionOpened();
+    await advance(clock, 29_000);
+    expect(asked).toBe(3);
+    await advance(clock, 1_100);
+    expect(asked).toBe(4);
+    expect(cache.get('u2')?.displayName).toBe('Two');
+    cache.dispose();
+  });
 });
