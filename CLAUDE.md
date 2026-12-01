@@ -25,6 +25,11 @@ cd clients && pnpm install && pnpm format:check && pnpm gen && pnpm typecheck &&
   durdur ve sürümü elle yaz: csproj'a `<PackageReference Include="X" />`, `server/Directory.Packages.props`'a
   `<PackageVersion Include="X" Version="…" />`. En son kararlı sürüm:
   `node -e "fetch('https://api.nuget.org/v3-flatcontainer/<küçük-harf-id>/index.json').then(r=>r.json()).then(j=>console.log(j.versions.filter(v=>!v.includes('-')).pop()))"`
+  Komut ön sürümleri eler: kararlı hattı eski kalmış pakette yanlış sürümü gösterir (Lucene.Net için 3.0.3 verir, kullanılan
+  4.8.0-beta00018'dir), yalnız ön sürümü olan pakette `undefined` yazar. Böyle paketlerde `j.versions`'ın tamamına bakılır, sürümü
+  lider seçer ve yan paketler aynı ön sürüme sabitlenir (`docs/m3-plan.md` P18).
+- Dondurulmuş sözleşme dosyası (akış, proto, OpenAPI) bilerek değişince kilit ayrı bir commit'te güncellenir:
+  `YANKI_UPDATE_CONTRACT_LOCK=1 dotnet test server/tests/Yanki.ContractTests --filter ContractLockTests` (`api/fixtures/v1.lock.json`).
 - `dotnet build` ve `dotnet test`'i `timeout` ile çalıştır. `-m:1 -p:NodeReuse=false` CI ile aynıdır ve soğuk derlemeye birkaç saniye ekler
   (çok düğümlü derleme SDK 10'da asılabiliyordu; SDK 11.0.100 ile 2026-11-28'de beş denemede asılmadı). Uzun süren bir komut arka
   plana alınırsa önce görevi durdur (yalnızca alt süreçleri öldürmek betiği durdurmaz); asılabilecek komutları `|| true` ile maskeleme.
