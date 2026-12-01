@@ -34,7 +34,8 @@ public sealed class OperationsDataTests(YankiDatabaseFixture fixture) : IClassFi
     {
         LossAuditRecorder recorder = EnabledRecorder();
         LossAuditWriter writer = Writer(recorder);
-        DateTime first = Now();
+        // Mid-day of the clock's UTC day: the sightings below span 11 minutes and must not cross midnight.
+        DateTime first = DateTime.SpecifyKind(Now().Date.AddHours(12), DateTimeKind.Utc);
         DateOnly day = DateOnly.FromDateTime(first);
         Guid user = Guid.CreateVersion7();
         Guid session = Guid.CreateVersion7();
