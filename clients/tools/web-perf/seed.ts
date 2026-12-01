@@ -13,11 +13,18 @@ export interface SeedSpec {
   readonly messagesEach: number;
   /** One more conversation of this many messages (Spike C's frame measurement: 100k). */
   readonly bigMessages: number;
+  /**
+   * One more conversation of this many messages whose read cursor is far behind
+   * (`unreadFrom` − 1): opening it opens at its first unread message.
+   */
+  readonly unreadMessages: number;
+  readonly unreadFrom: number;
 }
 
 export interface SeedResult {
   readonly conversationIds: readonly string[];
   readonly bigId: string;
+  readonly unreadId: string;
   readonly messages: number;
   readonly ms: number;
 }
@@ -108,6 +115,7 @@ function conversationRow(
   title: string,
   count: number,
   lastMessageAt: number,
+  lastReadSeq = count,
 ): StoredConversation {
   const last = BigInt(count);
   return {
@@ -118,7 +126,7 @@ function conversationRow(
     title,
     lastSeq: last,
     lastRev: 0n,
-    lastReadSeq: last,
+    lastReadSeq: BigInt(lastReadSeq),
     visibleFromSeq: 1n,
     membersRev: 1n,
     lastMessageAt,
@@ -142,7 +150,7 @@ async function seed(spec: SeedSpec): Promise<SeedResult> {
   const conversationIds: string[] = [];
   let total = 0;
   const now = Date.now();
-  const write = async (conversation: number, title: string, count: number) => {
+  const write = async (conversation: number, title: string, count: number, lastRead = count) => {
     const conversationId = id(3, conversation, conversation);
     const start = now - count * 400_000;
     const messages = messagesOf(
@@ -158,7 +166,7 @@ async function seed(spec: SeedSpec): Promise<SeedResult> {
       await storage.write({ putMessages: messages.slice(from, from + 5_000) });
     await storage.write({
       putConversations: [
-        conversationRow(conversationId, title, count, messages.at(-1)?.createdAt ?? now),
+        conversationRow(conversationId, title, count, messages.at(-1)?.createdAt ?? now, lastRead),
       ],
     });
     total += messages.length;
@@ -169,8 +177,14 @@ async function seed(spec: SeedSpec): Promise<SeedResult> {
       await write(conversation, `Konuşma ${String(conversation)}`, spec.messagesEach),
     );
   const bigId = await write(spec.conversations + 1, 'Büyük kanal', spec.bigMessages);
+  const unreadId = await write(
+    spec.conversations + 2,
+    'Okunmamış kanal',
+    spec.unreadMessages,
+    spec.unreadFrom - 1,
+  );
   await storage.close();
-  return { conversationIds, bigId, messages: total, ms: performance.now() - started };
+  return { conversationIds, bigId, unreadId, messages: total, ms: performance.now() - started };
 }
 
 /** Drops the queued sends a run left (no node answers them), so the next run starts alike. */

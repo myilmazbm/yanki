@@ -31,7 +31,7 @@ import type {
   Storage,
   TimerHost,
 } from '@yanki/core';
-import { DirectoryCache } from '@yanki/hooks';
+import { DirectoryCache, DraftStore } from '@yanki/hooks';
 import type { DirectoryRecord } from '@yanki/hooks';
 import { createTranslator } from '@yanki/i18n';
 import { brand } from '@yanki/tokens';
@@ -67,6 +67,8 @@ export interface DataState {
   /** The running client while `active`. */
   readonly client: ChatClient | null;
   readonly directory: DirectoryCache | null;
+  /** The writing fields' drafts while `active` (in the user's local store, `@yanki/hooks`). */
+  readonly drafts: DraftStore | null;
   /** Opening the store waits for another tab's connection (P20 h: tell the user to close it). */
   readonly blocked: boolean;
   /** "Use here" has waited a while: the other tab does not answer (frozen); tell the user. */
@@ -127,6 +129,7 @@ const INITIAL: DataState = {
   phase: 'idle',
   client: null,
   directory: null,
+  drafts: null,
   blocked: false,
   takeoverWaiting: false,
   takeoverFailed: false,
@@ -393,12 +396,17 @@ export class DataLayer {
       }
       signal.throwIfAborted();
       this.storage = storage;
+      // Drafts are local data of the user: in the user's store, read before the shell shows.
+      const drafts = new DraftStore({ kv: storage.kv, timers: this.deps.timers });
+      await drafts.load();
+      signal.throwIfAborted();
       const directory = this.createDirectory(client, storage);
       this.wire(client);
       this.set({
         phase: 'active',
         client,
         directory,
+        drafts,
         blocked: false,
         takeoverWaiting: false,
         takeoverFailed: false,
@@ -540,16 +548,19 @@ export class DataLayer {
       if (!keepLock) this.deps.lock.release();
       return;
     }
+    const { drafts } = this.state.getState();
     this.set({ phase: 'stopping' });
     // The wiring goes first: the close this causes is not a session end.
     for (const off of this.wiring.splice(0)) off();
     try {
+      // What was typed last is written before the store closes (an expired session keeps it).
+      await drafts?.close();
       await client.shutdown();
       await this.storage?.close();
     } finally {
       this.storage = null;
       if (!keepLock) this.deps.lock.release();
-      this.set({ client: null, directory: null });
+      this.set({ client: null, directory: null, drafts: null });
     }
   }
 

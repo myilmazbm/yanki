@@ -41,6 +41,31 @@ da köken istisnası eklenmez.
   Büyük-küçük harf ve sıralama `@yanki/i18n`'den geçer (ESLint çıplak `toUpperCase`, `toLowerCase`, `localeCompare` ve
   karşılaştırıcısız `sort`'u reddeder).
 
+## Sohbet ekranı
+
+Sohbet bölümü tek ekrandır (K3): solda konuşma listesi, yanında açık konuşma (başlık, zaman çizelgesi, yazıyor satırı,
+yazma alanı). Yollar: `/chat` (hiçbir konuşma açık değil), `/chat/$conversationId` (açık konuşma) ve `/chat/new` (yeni
+sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu kabuktadır (`shell/conversationRoute.ts`),
+çünkü birbirini içe aktaramayan iki özelliği (zaman çizelgesi ve yazma alanı) birleştirir.
+
+- **Bir mesaja atlamanın tek giriş noktası** konuşmanın yoludur: `/chat/<conversationId>?seq=<seq>` (P19 (f)). Arama
+  sonucu, Etkinlik öğesi ya da mesaj bağlantısı oraya gider (`search: { seq: String(seq) }` ile); cihazda olmayan
+  mesajın çevresini zaman çizelgesi `ChatClient.loadAround` ile okur. Atlama okundu imlecini ve okunmamış sayısını
+  değiştirmez; okuyucu oradan en yeni mesaja varıp onu görünce atlama biter ve görülen yine okundu sayılır. Thread
+  yanıtına atlama kökünü gösterir. "En yeni mesajlara dön" ve atlamanın bitişi adresten `seq`'i kaldırır (geçmiş
+  girdisinin yerine); Geri düğmesi `seq`'li bir adrese dönerse yeniden atlar.
+- **Zaman çizelgesi penceresi** `@yanki/hooks`'un `useTimeline`'ıdır: yalnız ana akış (kök ve düz mesajlar; thread yanıtı
+  satır değildir, T1), mesaj görünümleri (kuyruktaki kendi düzenleme ya da silme hemen görünür), sınırlı (yaklaşık 200
+  satır; ekrandan uzak satırlar büyüdüğü yönün karşısından düşer). Okunmamışı çok geride olan konuşma ilk okunmamış
+  mesajda, sayfa sayfa yüklenmeden açılır.
+- **Mesaj biçiminin tek ayrıştırıcısı** `src/text/format.ts`'tir: zaman çizelgesi düğümlerini çizer, liste satırı ve
+  bildirim metni (`src/text/plainText.ts`) aynı düğümlerden türetilir; mention belirteci her yerde tek kuralla okunur.
+- **Taslaklar** kullanıcının yerel deposundadır (`useDrafts()`, `Storage.kv`): yerel veriyi silen her yol (oturumu
+  kapatma, iptal, sayfa açılışında bulunan iptal, başka kullanıcının girişi) onları da siler.
+- **Bildirim tercihi** tarayıcıda kullanıcı başına tutulur ve o kullanıcı açana kadar kapalıdır; gösterilmiş bildirimler
+  oturum kapatılınca ya da iptal edilince kapanır. Dil ve tema tarayıcı başınadır. Sekme başlığındaki sayaç bildirim
+  düzeyine uyar (`countsAsUnread`).
+
 ## Veri katmanının bağlanması (P17 (g))
 
 `main.tsx`, varsa `src/data/attach.ts`'i ilk çizimden önce içe aktarır; o modül `platform/lifecycle.ts` üzerinden kaydolur

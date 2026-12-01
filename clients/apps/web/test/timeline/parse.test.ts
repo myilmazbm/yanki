@@ -1,8 +1,8 @@
 // The body format of K12 (docs/protocol.md "Mesaj gövdesinin biçimi (K12)"): what becomes a
 // structure, what stays source text, and what never becomes a link.
 import { describe, expect, test } from 'vitest';
-import { isAllowedHref, parseBody } from '../../src/features/timeline/format/parse.ts';
-import type { Block, Inline } from '../../src/features/timeline/format/parse.ts';
+import { isAllowedHref, parseBody } from '../../src/text/format.ts';
+import type { Block, Inline } from '../../src/text/format.ts';
 
 const ALICE = '0193a2b4-0000-7000-8000-0000000000a1';
 

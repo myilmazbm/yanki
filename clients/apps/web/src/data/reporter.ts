@@ -160,6 +160,23 @@ function kindOf(error: unknown): ClientErrorKind {
 }
 
 /**
+ * The browser's benign "ResizeObserver loop" notice (Chrome and Edge: "ResizeObserver loop
+ * completed with undelivered notifications", older: "... limit exceeded"): an observer's callback
+ * changed a layout the browser then measured again in the next frame. The virtual lists' settings
+ * (resize corrections in the same frame) cause it; nothing failed. It has no error object; nothing
+ * else is filtered.
+ */
+function isResizeObserverLoop(event: ErrorEvent): boolean {
+  return (
+    (event.error === null || event.error === undefined) &&
+    typeof event.message === 'string' &&
+    /^ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/.test(
+      event.message,
+    )
+  );
+}
+
+/**
  * Reports the page's uncaught errors, unhandled rejections and CSP violations to `reporter`.
  * Returns the function that stops it.
  */
@@ -169,6 +186,7 @@ export function watchErrors(
 ): () => void {
   const onError = (event: Event) => {
     const error = (event as ErrorEvent).error as unknown;
+    if (isResizeObserverLoop(event as ErrorEvent)) return;
     reporter()?.report(error ?? new Error((event as ErrorEvent).message), 'error', kindOf(error));
   };
   const onRejection = (event: Event) => {

@@ -4,7 +4,6 @@ import type tr from './i18n.tr.ts';
 
 export default {
   timelineLabel: 'Messages',
-  conversationUntitled: 'Untitled conversation',
   conversationLoading: 'Loading the conversation',
   conversationUnknown: 'This conversation was not found, or you are no longer a member.',
   conversationUnknownTitle: 'Conversation not found',
@@ -13,6 +12,9 @@ export default {
   historyLoading: 'Loading older messages',
   historyFailed: 'Older messages could not be loaded.',
   historyRetry: 'Try again',
+  newerLoading: 'Loading newer messages',
+  newerFailed: 'Newer messages could not be loaded.',
+  jumpLoading: 'Loading the message you looked for',
   today: 'Today',
   yesterday: 'Yesterday',
   newMessagesDivider: 'New messages',
@@ -22,8 +24,6 @@ export default {
     other: '{count} new messages',
   },
   jumpToLatest: 'Back to the newest messages',
-  jumpUnavailable:
-    'This message cannot be shown in this version: it is older than the part of the conversation that can be loaded.',
   jumpNotFound: 'This message was not found or was deleted.',
   jumpOffline:
     'This message cannot be loaded now: there is no connection or the server did not answer.',

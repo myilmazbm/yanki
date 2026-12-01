@@ -101,7 +101,10 @@ function General({ id }: { readonly id: string }) {
 
 function Notifications({ id }: { readonly id: string }) {
   const t = useT(settingsMessages);
-  const prefs = useNotifyPrefs();
+  const session = useSession();
+  // The choice is the signed-in user's (P20 (bk)), not the browser's.
+  const userId = session.status === 'signed-in' ? session.session.userId : null;
+  const prefs = useNotifyPrefs(userId);
   const permission = useNotifyPermission();
   const [asking, setAsking] = useState(false);
   const blocked = permission === 'denied' || permission === 'unsupported';
@@ -115,7 +118,7 @@ function Notifications({ id }: { readonly id: string }) {
       setAsking(false);
       if (answer !== 'granted') return;
     }
-    setNotifyPrefs({ enabled: true });
+    if (userId !== null) setNotifyPrefs(userId, { enabled: true });
   }
 
   return (
@@ -133,10 +136,10 @@ function Notifications({ id }: { readonly id: string }) {
               : t('notifyEnableHint')
         }
         checked={on}
-        disabled={blocked || asking}
+        disabled={blocked || asking || userId === null}
         onCheckedChange={(checked) => {
           if (checked) void turnOn();
-          else setNotifyPrefs({ enabled: false });
+          else if (userId !== null) setNotifyPrefs(userId, { enabled: false });
         }}
       />
       {asking ? <Spinner size="sm" label={t('notifyAsking')} /> : null}
@@ -144,7 +147,7 @@ function Notifications({ id }: { readonly id: string }) {
         legend={t('notifyContent')}
         value={prefs.content}
         onValueChange={(content) => {
-          setNotifyPrefs({ content });
+          if (userId !== null) setNotifyPrefs(userId, { content });
         }}
         options={[
           { value: 'full', label: t('contentFull') },
@@ -152,7 +155,7 @@ function Notifications({ id }: { readonly id: string }) {
           { value: 'hidden', label: t('contentHidden'), description: t('contentHiddenHint') },
         ]}
       />
-      <p className="text-sm text-fg-muted">{t('keptHere')}</p>
+      <p className="text-sm text-fg-muted">{t('keptForYou')}</p>
     </section>
   );
 }

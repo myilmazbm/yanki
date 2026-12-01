@@ -3,14 +3,24 @@
 // the screens show, send and re-render.
 import { DEFAULT_MESSAGE_LIMITS } from '@yanki/core';
 import type {
+  AroundDirection,
   ChatClient,
   ChatState,
   ConversationView,
   MessageQuery,
+  MessageRef,
+  MessageView,
   OutboxEntry,
   StoredMessage,
+  ValueSpan,
 } from '@yanki/core';
-import { ChatClientProvider, DirectoryCache, DirectoryProvider } from '@yanki/hooks';
+import {
+  ChatClientProvider,
+  DirectoryCache,
+  DirectoryProvider,
+  DraftProvider,
+  DraftStore,
+} from '@yanki/hooks';
 import type { ReactNode } from 'react';
 import { VirtuosoMockContext } from 'react-virtuoso';
 import { UiProvider } from '../../src/ui/index.ts';
@@ -91,10 +101,30 @@ export class FakeChat {
   readonly typings: string[] = [];
   /** While set, `send` rejects as the core does when the store cannot be written. */
   sendFails = false;
-  /** While set, `loadOlder` rejects as the core does when the server cannot be reached. */
+  /** While set, `loadOlder` and `loadAround` reject as the core does when offline. */
   loadOlderFails = false;
-  /** Messages only the server holds: `loadOlder` stores them. */
+  /** Messages only the server holds: `loadOlder` and `loadAround` store them. */
   serverOnly: StoredMessage[] = [];
+  /** The history frontier `H`: the live window holds every message above it. */
+  frontier = 0n;
+  /** What `reconcile` (a `/sync`) waits for; a test may hold it. */
+  synced: Promise<void> = Promise.resolve();
+  /** Every `loadAround` call: `[seq, direction]`. */
+  readonly arounds: [bigint, AroundDirection][] = [];
+  /** The user's local store (`Storage.kv`) and the drafts kept in it. */
+  readonly kv = new Map<string, string>();
+  readonly kvStore = {
+    get: (key: string) => Promise.resolve(this.kv.get(key)),
+    set: (key: string, value: string) => {
+      this.kv.set(key, value);
+      return Promise.resolve();
+    },
+    delete: (key: string) => {
+      this.kv.delete(key);
+      return Promise.resolve();
+    },
+  };
+  readonly drafts = new DraftStore({ kv: this.kvStore, saveDelayMs: 0 });
   readonly client: ChatClient;
   readonly directory = new DirectoryCache({
     resolve: (ids) =>
@@ -115,13 +145,63 @@ export class FakeChat {
     };
     const client: Partial<ChatClient> = {
       store,
+      engine: {
+        conversation: () => ({ historyFrontier: this.frontier, visibleFromSeq: 1n }),
+      } as unknown as ChatClient['engine'],
       listMessages: (id: string, query: MessageQuery) => Promise.resolve(this.window(id, query)),
-      loadOlder: () => {
+      messageViews: (id: string, query: MessageQuery) =>
+        Promise.resolve(this.window(id, query).map(viewOf)),
+      messageView: (id: string, ref: MessageRef) => {
+        const found = this.stored.find(
+          (m) =>
+            m.conversationId === id &&
+            ('messageId' in ref ? m.id === ref.messageId : m.clientMsgId === ref.clientMsgId),
+        );
+        return Promise.resolve(found === undefined ? undefined : viewOf(found));
+      },
+      reconcile: () => this.synced,
+      loadOlder: (id: string, limit = 50) => {
         if (this.loadOlderFails) return Promise.reject(new Error('offline'));
-        const fetched = this.serverOnly;
-        this.serverOnly = [];
-        if (fetched.length > 0) this.add(...fetched);
-        return Promise.resolve(false);
+        const below = this.serverOnly.filter((m) => m.seq <= this.frontier);
+        const page = below.slice(Math.max(0, below.length - limit));
+        this.serverOnly = this.serverOnly.filter((m) => !page.includes(m));
+        this.frontier = page.length === below.length ? 0n : (page.at(0)?.seq ?? 1n) - 1n;
+        if (page.length > 0) this.add(...page);
+        else this.patch({}, id);
+        return Promise.resolve(this.frontier > 0n);
+      },
+      loadAround: (id: string, seq: bigint, direction: AroundDirection = 'around', limit = 50) => {
+        this.arounds.push([seq, direction]);
+        if (this.loadOlderFails) return Promise.reject(new Error('offline'));
+        const half = BigInt(Math.floor(limit / 2));
+        const from =
+          direction === 'newer' ? seq + 1n : seq - (direction === 'older' ? 2n * half : half);
+        const to =
+          direction === 'older' ? seq - 1n : seq + (direction === 'newer' ? 2n * half : half);
+        const page = this.serverOnly.filter((m) => m.seq >= from && m.seq <= to);
+        this.serverOnly = this.serverOnly.filter((m) => !page.includes(m));
+        const view = this.views.get(id) ?? conversationView({ id });
+        let ranges: ValueSpan[] = [...view.detachedRanges, { from: from < 1n ? 1n : from, to }];
+        ranges.sort((a, b) => Number(a.from - b.from));
+        ranges = ranges.reduce<ValueSpan[]>((out, range) => {
+          const last = out.at(-1);
+          if (last !== undefined && last.to + 1n >= range.from) {
+            out[out.length - 1] = { from: last.from, to: range.to > last.to ? range.to : last.to };
+          } else out.push(range);
+          return out;
+        }, []);
+        // A range that reaches the live window merges into it.
+        const top = ranges.at(-1);
+        if (top !== undefined && top.to >= this.frontier) {
+          this.frontier = top.from - 1n;
+          ranges = ranges.slice(0, -1);
+        }
+        this.stored = [...this.stored, ...page].sort((a, b) => Number(a.seq - b.seq));
+        this.patch({ detachedRanges: ranges, messagesVersion: view.messagesVersion + 1 }, id);
+        return Promise.resolve({
+          hasOlder: this.serverOnly.some((m) => m.seq < from),
+          hasNewer: this.serverOnly.some((m) => m.seq > to && m.seq <= this.frontier),
+        });
       },
       markRead: (_id: string, seq: bigint) => {
         this.reads.push(seq);
@@ -175,7 +255,9 @@ export class FakeChat {
   }
 
   private window(id: string, query: MessageQuery): StoredMessage[] {
-    const all = this.stored.filter((m) => m.conversationId === id);
+    const all = this.stored.filter(
+      (m) => m.conversationId === id && (query.roots !== true || m.parentId === undefined),
+    );
     if (query.afterSeq !== undefined) {
       const after = query.afterSeq;
       return all.filter((m) => m.seq > after).slice(0, query.limit);
@@ -184,6 +266,23 @@ export class FakeChat {
     const below = before === undefined ? all : all.filter((m) => m.seq < before);
     return below.slice(Math.max(0, below.length - query.limit));
   }
+}
+
+/** A stored message as its view shows it (no pending layer). */
+export function viewOf(message: StoredMessage): MessageView {
+  return {
+    conversationId: message.conversationId,
+    clientMsgId: message.clientMsgId,
+    id: message.id,
+    seq: message.seq,
+    stored: message,
+    displayBody: message.body,
+    ...(message.mentions === undefined ? {} : { displayMentions: message.mentions }),
+    displayReactions: message.reactions ?? [],
+    myReactions: new Map(),
+    pending: [],
+    failed: false,
+  };
 }
 
 /**
@@ -196,9 +295,11 @@ export function providers(chat: FakeChat) {
       <UiProvider>
         <ChatClientProvider client={chat.client}>
           <DirectoryProvider cache={chat.directory}>
-            <VirtuosoMockContext value={{ viewportHeight: 4000, itemHeight: 40 }}>
-              {children}
-            </VirtuosoMockContext>
+            <DraftProvider drafts={chat.drafts}>
+              <VirtuosoMockContext value={{ viewportHeight: 4000, itemHeight: 40 }}>
+                {children}
+              </VirtuosoMockContext>
+            </DraftProvider>
           </DirectoryProvider>
         </ChatClientProvider>
       </UiProvider>

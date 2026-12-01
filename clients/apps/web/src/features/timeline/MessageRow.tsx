@@ -4,7 +4,7 @@ import type { ListItemProps } from '../../ui/index.ts';
 import { Avatar, Button, cx, useFormatters, useT } from '../../ui/index.ts';
 import { useChatClient, useUserName } from '../../data/index.ts';
 import type { TimelineEntry } from '../../data/index.ts';
-import { Body } from './format/Body.tsx';
+import { Body } from './Body.tsx';
 import { timelineMessages } from './messages.ts';
 import { continuesGroup, dayOf, isKnownKind, rowFacts, startsDay } from './rows.ts';
 
@@ -137,8 +137,9 @@ function RowContent({ entry, offline }: { entry: TimelineEntry; offline: boolean
       </>
     );
   }
-  const { message, own } = entry;
-  if (message.deletedAt !== undefined)
+  // The view: an own edit or delete still in the queue shows at once (the pending layer).
+  const { message, view, own } = entry;
+  if (message.deletedAt !== undefined || view.pending.includes('delete'))
     return (
       <p className="text-sm text-fg-muted italic">
         {t(message.deletedByModerator === true ? 'deletedByModerator' : 'deleted')}
@@ -148,7 +149,7 @@ function RowContent({ entry, offline }: { entry: TimelineEntry; offline: boolean
     return <p className="text-sm text-fg-muted italic">{t('unsupportedKind')}</p>;
   return (
     <>
-      <Body body={message.body} mentions={message.mentions} />
+      <Body body={view.displayBody} mentions={view.displayMentions} />
       {message.editedAt !== undefined || own ? (
         <p className="flex items-center gap-1 text-xs text-fg-muted">
           {message.editedAt === undefined ? null : <span>{t('edited')}</span>}

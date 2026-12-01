@@ -1,37 +1,13 @@
 // The writing field: Enter and Shift+Enter, the length limit, drafts per conversation that survive
-// a switch, belong to one user and go with sign-out.
-import { cleanup, render, screen } from '@testing-library/react';
+// a switch and a reload in the user's own local store, and are not written once it closes.
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DEFAULT_MESSAGE_LIMITS } from '@yanki/core';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { DRAFTS_KEY, DraftStore } from '@yanki/hooks';
+import { afterEach, expect, test } from 'vitest';
 import { Composer } from '../../src/features/composer/index.ts';
-import { DraftStore, watchSession } from '../../src/features/composer/drafts.ts';
-import type * as Lifecycle from '../../src/platform/lifecycle.ts';
-import type { SessionState } from '../../src/platform/lifecycle.ts';
-import { CONVERSATION, FakeChat, OTHER_CONVERSATION, providers, SELF } from '../timeline/chat.tsx';
+import { CONVERSATION, FakeChat, OTHER_CONVERSATION, providers } from '../timeline/chat.tsx';
 
-const SIGNED_IN: SessionState = {
-  status: 'signed-in',
-  session: {
-    sessionId: SELF,
-    userId: SELF,
-    homeDomain: 'corp.example',
-    displayName: 'Test User',
-    isOrgAdmin: false,
-  },
-};
-
-// The app's session state as the drafts read it (they write only while signed in).
-const session = vi.hoisted((): { now: SessionState } => ({ now: { status: 'unknown' } }));
-vi.mock('../../src/platform/lifecycle.ts', async (original) => ({
-  ...(await original<typeof Lifecycle>()),
-  getSessionState: () => session.now,
-}));
-
-beforeEach(() => {
-  window.localStorage.clear();
-  session.now = SIGNED_IN;
-});
 afterEach(cleanup);
 
 function field(): HTMLTextAreaElement {
@@ -71,9 +47,9 @@ test('a message that could not be queued comes back into the field', async () =>
   expect(field().value).toBe('keep me');
 });
 
-test('drafts: kept per conversation across a switch, never shown to another user', async () => {
+test('drafts: kept per conversation across a switch and a reload, in the user store', async () => {
   const chat = new FakeChat();
-  const { rerender } = render(<Composer conversationId={CONVERSATION} />, {
+  const { rerender, unmount } = render(<Composer conversationId={CONVERSATION} />, {
     wrapper: providers(chat),
   });
   const user = userEvent.setup();
@@ -82,64 +58,26 @@ test('drafts: kept per conversation across a switch, never shown to another user
   expect(field().value).toBe('');
   rerender(<Composer conversationId={CONVERSATION} />);
   expect(field().value).toBe('half written');
-
-  const store = new DraftStore(window.localStorage);
-  expect(store.read(SELF, CONVERSATION)).toBe('half written');
-  expect(store.read('0193a2b4-0000-7000-8000-0000000000ff', CONVERSATION)).toBe('');
-  // Reading as another user dropped them.
-  expect(store.read(SELF, CONVERSATION)).toBe('');
-});
-
-test('drafts go with a sign-out and a revoked session, and stay when it expired', () => {
-  const store = new DraftStore(window.localStorage, () => true);
-  let state: SessionState = { status: 'unknown' };
-  const listeners = new Set<() => void>();
-  const watched = {
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    get: () => state,
-  };
-  const move = (next: SessionState) => {
-    state = next;
-    for (const listener of listeners) listener();
-  };
-  watchSession(store, watched);
-  for (const [ended, kept] of [
-    ['expired', true],
-    ['revoked', false],
-    [undefined, false],
-  ] as const) {
-    move(SIGNED_IN);
-    store.write(SELF, CONVERSATION, 'text', 1);
-    move(ended === undefined ? { status: 'signed-out' } : { status: 'signed-out', ended });
-    expect(store.read(SELF, CONVERSATION)).toBe(kept ? 'text' : '');
-  }
-  // The page loaded without a session: kept, unless the check says it was revoked (P18 (b)),
-  // also when that state is already there as the watching starts.
-  for (const [reason, kept] of [
-    [undefined, true],
-    ['revoked', false],
-  ] as const) {
-    state = { status: 'unknown' };
-    store.write(SELF, CONVERSATION, 'text', 1);
-    const check = reason === undefined ? { status: 'none' } : { status: 'none', reason };
-    state = { status: 'signed-out', check } as SessionState;
-    watchSession(store, watched)();
-    expect(store.read(SELF, CONVERSATION)).toBe(kept ? 'text' : '');
-  }
-});
-
-test('the open field does not write its draft back after the session ended', async () => {
-  const chat = new FakeChat();
-  const { unmount } = render(<Composer conversationId={CONVERSATION} />, {
-    wrapper: providers(chat),
-  });
-  await userEvent.setup().type(field(), 'secret draft');
-  // The sign-out deleted the drafts and the shell goes away with the field in it.
-  session.now = { status: 'signed-out' };
-  new DraftStore(window.localStorage).clear();
   unmount();
-  expect(window.localStorage.getItem('yanki.composer.drafts')).toBeNull();
+
+  // Written to the user's local store (deleted with it), not to the browser's plain storage.
+  await chat.drafts.flush();
+  expect(window.localStorage.length).toBe(0);
+  expect(chat.kv.get(DRAFTS_KEY)).toContain('half written');
+  // The next start of the same user's engine reads them again.
+  const reloaded = new DraftStore({ kv: chat.kvStore });
+  await reloaded.load();
+  expect(reloaded.get(CONVERSATION)).toBe('half written');
+});
+
+test('a closed draft store writes nothing more (the engine stopped: the session ended)', async () => {
+  const chat = new FakeChat();
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  await userEvent.setup().type(field(), 'secret draft');
+  await act(() => chat.drafts.close());
+  const before = chat.kv.get(DRAFTS_KEY);
+  // The field still on screen while the shell goes away changes it once more.
+  chat.drafts.set(CONVERSATION, 'written after the end');
+  await chat.drafts.flush();
+  expect(chat.kv.get(DRAFTS_KEY)).toBe(before);
 });

@@ -2,12 +2,8 @@ import { createRoute, notFound } from '@tanstack/react-router';
 import { signInRoute } from '../features/auth/routes.ts';
 import { newChatRoute } from '../features/people/routes.ts';
 import { settingsRoute } from '../features/settings/routes.ts';
-import {
-  chatIndexRoute,
-  chatRoute,
-  conversationRoute,
-  homeRoute,
-} from '../features/sidebar/routes.ts';
+import { chatIndexRoute, chatRoute, homeRoute } from '../features/sidebar/routes.ts';
+import { conversationRoute } from '../shell/conversationRoute.ts';
 import { appRoute, rootRoute } from './roots.ts';
 
 /**

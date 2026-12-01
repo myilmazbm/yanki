@@ -12,12 +12,15 @@ import {
   useUnreadConversationCount,
 } from '../../data/index.ts';
 import type { DirectoryLookup } from '../../data/index.ts';
+import { getSessionState, subscribeSession } from '../../platform/lifecycle.ts';
+import type { SessionState } from '../../platform/lifecycle.ts';
+import { plainText } from '../../text/plainText.ts';
 import { useFormatters, useT } from '../../ui/index.ts';
 import type settingsCatalog from './i18n.tr.ts';
 import { settingsMessages } from './messages.ts';
 import { MessageNotifier } from './notifier.ts';
 import { getNotifyPrefs, notificationsAllowed } from './notifyPrefs.ts';
-import { plainText } from '../../text/plainText.ts';
+import type { NotifyContent } from './notifyPrefs.ts';
 
 type T = Translate<typeof settingsCatalog>;
 
@@ -44,9 +47,9 @@ export function TabNotifier() {
 }
 
 /**
- * The page title carries how many conversations have unread messages, by the hooks' rule
- * (`useUnreadConversationCount`: unread and not muted): "(3) Yankı". The notify level does not
- * enter the count yet: that rule is open for the lead and belongs in the hook, not here.
+ * The page title carries how many conversations count as unread, by the shared hooks' rule
+ * (`useUnreadConversationCount`, P20 (bj): not muted, and unread at notify level "all", or
+ * mentioned at level "mentions"; never at "none"): "(3) Yankı".
  */
 function useTitleCounter(): void {
   const count = useUnreadConversationCount();
@@ -76,8 +79,8 @@ export function describe(
   message: StoredMessage,
   lookup: (userId: string) => DirectoryLookup,
   t: T,
+  content: NotifyContent,
 ): { title: string; body: string } {
-  const content = getNotifyPrefs().content;
   if (content === 'hidden') return { title: brand.name, body: t('notifyHiddenBody') };
   const sender = nameOf(lookup(message.senderId), t);
   const conversation =
@@ -121,10 +124,17 @@ function useMessageNotifications(): void {
     notifier.current = new MessageNotifier({
       listMessages: (id, query) => client.listMessages(id, query),
       selfId: () => client.store.getState().userId,
-      allowed: notificationsAllowed,
+      allowed: () => notificationsAllowed(client.store.getState().userId),
       viewing: (id) => live.current.readable && live.current.open === id,
       show: (view, message) => {
-        const { title, body } = describe(view, message, (id) => directory.get(id), live.current.t);
+        const { content } = getNotifyPrefs(client.store.getState().userId);
+        const { title, body } = describe(
+          view,
+          message,
+          (id) => directory.get(id),
+          live.current.t,
+          content,
+        );
         let shown: Notification;
         try {
           // `tag`: a newer message of the same conversation replaces the older notification.
@@ -132,6 +142,7 @@ function useMessageNotifications(): void {
         } catch {
           return;
         }
+        track(shown);
         shown.onclick = () => {
           window.focus();
           shown.close();
@@ -150,4 +161,42 @@ function useMessageNotifications(): void {
   useEffect(() => {
     notifier.current?.update(conversations);
   }, [client, conversations]);
+}
+
+/** The notifications this page showed and that are still open. */
+const shownNotifications = new Set<Notification>();
+
+function track(notification: Notification): void {
+  shownNotifications.add(notification);
+  notification.addEventListener('close', () => {
+    shownNotifications.delete(notification);
+  });
+}
+
+/** Closes every notification this page showed and that is still open. */
+export function closeShownNotifications(): void {
+  for (const notification of shownNotifications) notification.close();
+  shownNotifications.clear();
+}
+
+/**
+ * Closes the notifications shown in this page when the session ends by the user's sign-out or by
+ * revocation (P20 (bk)): the next user of a shared computer does not find the previous one's
+ * messages on the screen. An expired session keeps them (K11 (d)). Returns the function that stops
+ * watching.
+ */
+export function watchSessionEnd(
+  session: {
+    readonly subscribe: (listener: () => void) => () => void;
+    readonly get: () => SessionState;
+  } = { subscribe: subscribeSession, get: getSessionState },
+  close: () => void = closeShownNotifications,
+): () => void {
+  let previous = session.get().status;
+  return session.subscribe(() => {
+    const state = session.get();
+    if (state.status === 'signed-out' && previous === 'signed-in' && state.ended !== 'expired')
+      close();
+    previous = state.status;
+  });
 }

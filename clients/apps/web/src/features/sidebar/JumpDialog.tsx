@@ -3,9 +3,8 @@ import type { ChatState, ConversationView } from '@yanki/core';
 import { useChatSelector } from '@yanki/hooks';
 import { foldForMatch } from '@yanki/i18n';
 import { useEffect, useId, useState } from 'react';
-import { useDirectoryCache } from '../../data/index.ts';
+import { useConversationNamer, useDirectoryCache } from '../../data/index.ts';
 import { cx, Dialog, TextField, useListNavigation, useLocale, useT } from '../../ui/index.ts';
-import { conversationName } from './conversation.ts';
 import { sidebarMessages } from './messages.ts';
 
 /** At most this many matches are drawn; typing more narrows them. */
@@ -31,6 +30,7 @@ export function JumpDialog({
   const locale = useLocale();
   const navigate = useNavigate();
   const directory = useDirectoryCache();
+  const conversationName = useConversationNamer();
   const conversations = useChatSelector(allConversations);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -56,7 +56,7 @@ export function JumpDialog({
     if (starts.length >= MAX_RESULTS) break;
     const peer =
       view.type === 'dm' && view.dmPeerId !== undefined ? directory.get(view.dmPeerId) : undefined;
-    const name = conversationName(view, peer?.displayName ?? t('mentionUnknown'), t);
+    const name = conversationName(view, peer?.displayName ?? t('mentionUnknown'));
     if (needle === '') {
       starts.push({ id: view.id, name });
       continue;

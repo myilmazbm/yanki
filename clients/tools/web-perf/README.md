@@ -16,13 +16,14 @@ node clients/tools/web-perf/measure.mjs --skip-build --profile  # kaydırırken 
 1. Web uygulamasını iki kez derler (`vite build`, çıktı geçici klasöre): ürün derlemesi (`fix`) ve zaman çizelgesi listesinin
    yalnız Spike C ayarlarıyla derlemesi (`spike-c`, `VITE_YANKI_TIMELINE_VARIANT`; yukarı kaydırmadaki zıplamanın "önce"si).
 2. Derlemeyi `localhost`'ta sunar ve konuşmaları Sohbet bölümünün yolundan açar (`/chat/<id>`, atlama `?seq=` ile; P20 (bm)).
-   Bu dalda yol geçicidir (`router/routes.ts`); birleşmede (`m3-web-stitch`) aynı yol gezinme paketinin rotası olur. Oturum
+   Yol Sohbet bölümünün tek yoludur (liste solda, konuşma yanında; `shell/conversationRoute.ts`). Oturum
    sorusuna (`GET /api/v1/auth/session`) sabit bir oturumla yanıt verir; öteki `/api` çağrıları 503, WebSocket reddedilir.
    **Gerçek düğüm yoktur**: uygulama yerel deposundan, bağlantısı kurulamamış hâlde açılır (soğuk açılışın ilk boyadığı da
    budur).
 3. Bir tarayıcı profilinde uygulamanın IndexedDB deposunu bir kez tohumlar (`seed.ts`, `@yanki/storage-idb` ile, motorun
    yazdığı biçimde): 500 konuşma × 200 mesaj ve 100.000 mesajlık bir konuşma; mesajların üçte biri thread yanıtı; gövde
-   karışımı Spike C'ninki (kısa, orta, uzun, biçimli). Belirlenimcidir.
+   karışımı Spike C'ninki (kısa, orta, uzun, biçimli); ayrıca okuma imleci 4.000 mesaj geride kalmış 5.000 mesajlık bir
+   konuşma. Belirlenimcidir.
 4. Kurulu Microsoft Edge'i `playwright-core` ile sürer (`msedge` kanalı; hiçbir şey indirilmez), Spike C'nin koşullarıyla:
    yeni headless, GPU bileşimi, `--disable-gpu-vsync --disable-frame-rate-limit`, sanal 60 Hz saat, 1920×1080, ölçek 1.
    Her koşu yeni bir tarayıcı sürecidir (aynı profil): `probe.js` sayfaya uygulamadan önce enjekte edilir.
@@ -39,13 +40,13 @@ node clients/tools/web-perf/measure.mjs --skip-build --profile  # kaydırırken 
 | Yukarı kaydırma (S4b)        | En alttan 6 sn, 5.000 px/sn; geçmiş cihazdan sayfa sayfa üste eklenir. Teslim edilen 60 Hz kare, 20 ms'yi aşan kare, p99 ve en uzun kare, izlenen satırın kaydırma adımından sapması (zıplama), eklenen satır, DOM'daki en çok satır |
 | Gönderim                     | 50 satırlık pencerede ve kaydırmadan sonra büyümüş pencerede: Enter'dan bekleyen satırın boyanmasına ve o sırada en uzun kare (pencerenin tümden yeniden okunmasının bedeli)                                                         |
 | Atlama                       | `/chat/<id>?seq=` ile hedef satırın boyanmasına                                                                                                                                                                                      |
+| Liste → ilk satır            | Soğuk açılışta konuşma listesinin ilk satırının boyanması (§6: yerel depodan ≤ 500 ms); uygulamanın payı belge gelişinden ölçülür                                                                                                    |
+| İlk okunmamışta açılış       | 4.000 mesaj gerideki ilk okunmamış mesajın satırının boyanmasına; DOM'daki satır sayısı. Oraya ulaşamayan derlemede süre boştur (eski kod en çok 2.000 satır geriye sayfalıyordu)                                                    |
 
 Gönderilen mesajlar koşu sonunda kuyruktan silinir (`seed.ts`, `__yankiClearOutbox`), sonraki koşu aynı yerden başlar.
 
 ## Bu betik neyi ölçmez
 
-- Konuşma listesinin ilk boyanmasını (§6'nın 500 ms satırı): liste `m3-web-nav`'ındır; birleşince betiğe seçicisi eklenir.
-  Bugünkü "ilk satır" zaman çizelgesinin ilk satırıdır.
 - Canlı mesajları (Spike C'nin S5a/S5b'si): düğüm yoktur. Altta dururken ve yukarıdayken yeni mesaj davranışı bileşen
   testlerindedir (`apps/web/test/timeline`); kare ölçümü `m3-measure`'ın gerçek düğümlü koşusunda yapılır.
 - Gerçek bir ekranı, başka tarayıcıları ve zayıf bir GPU'yu (Spike C §7 aynen geçerlidir).
@@ -92,3 +93,35 @@ ilk satır 255 ms (247–333), 4×'te 965 ms (903–1786); 4×'te en büyük zı
 - **Thread yanıtları sıradan satır olarak çizilir.** Tohumdaki mesajların üçte biri yanıttır; zaman çizelgesi penceresi
   (`@yanki/hooks`) bugün onları ana akışa koyar (T1 okumaz). Kare ve satır sayıları ürünün sahip olmayacağı bir karışımla
   alınmıştır; pencere yanıtları dışarıda bırakınca yeniden ölçülmelidir.
+
+## `m3-web-stitch` önce/sonra (2026-12-01)
+
+Aynı koşullar (paylaşılan makine, Edge 158, yeni headless, 1920×1080; tanıdır), beşer koşunun ortancası. "Önce" iki
+derlemedir: zaman çizelgesi için `m3-web-chat`'in birleşmeden önceki ucu (geçici rotasıyla; listesi yer tutucu), liste için
+birleşmiş `main` (zaman çizelgesi rotada yoktu). "Sonra" birleştirilmiş ekrandır: liste ve konuşma yan yana, pencere yalnız
+kökleri tutar ve sınırlıdır (yaklaşık 200 satır).
+
+|                                              | önce, doğal | sonra, doğal | önce, 4×    | sonra, 4× |
+| -------------------------------------------- | ----------- | ------------ | ----------- | --------- |
+| belge → liste ilk satır, ms (`main`)         | 346         | 316          | 1095        | 1262      |
+| belge → zaman çizelgesi ilk satır, ms        | 281         | 364          | 1158        | 1552      |
+| belge → yazmaya hazır, ms                    | 294         | 370          | 1192        | 1602      |
+| soğuk açılış → yazmaya hazır, ms             | 1271        | 1350         | 2175        | 2504      |
+| konuşma geçişi, ms                           | 6,8 (*)     | 26,4         | 42,3        | 46,2      |
+| 100k konuşmaya geçiş, ms                     | 23,1        | 28,0         | 162         | 167       |
+| yukarı kaydırma: en büyük zıplama, px        | 0           | 0            | 336         | 396       |
+| yukarı kaydırma: teslim edilen 60 Hz kare, % | 100         | 100          | 87,8        | 75,0      |
+| gönderim, büyümüş pencere, ms                | 10,0        | 30,6 (**)    | 71,7        | 172       |
+| `seq`'e atlama, ms                           | 9,9         | 23,5 (***)   | 46,9        | 158       |
+| ilk okunmamışta açılış (4.000 geride), ms    | ulaşılamadı | 27,3         | ulaşılamadı | 183       |
+| o açılışta DOM'daki satır                    | 21          | 15           | 21          | 15        |
+
+(\*) Tohumdaki her konuşmanın en yeni satırı aynı `seq`'i (200) taşır; eski ekranda denetim yol değişimi işlenmeden önceki
+konuşmanın satırını bulabiliyor (en çok 21,8; `m3-web-chat`'in kendi ölçümü 20,6). (\*\*) Pencere yukarı kaydırırken alttan
+satır bırakır; gönderim pencereyi en yeni mesajlara yeniden yerleştirir (okuma ve liste yeniden kurulumu). (\*\*\*) Atlama
+artık her zaman bir yerleştirmedir (yerel okuma ya da `loadAround`), eskisi tutulan satırlar arasında kaydırıyordu. 4×'teki
+kaydırma ve soğuk açılış farkları kayda geçer (kapı doğal hızdadır).
+
+"Yazmaya hazır" iki satırı aynı koşulardandır: "belge →" sayfanın HTML'inin gelişinden, "soğuk açılış →" gezinmenin başından
+ölçer ve tarayıcı sürecinin yaklaşık 950 ms'lik bekleyişini içerir (yukarıdaki açık noktalar; "sonra"nın doğal koşularından
+biri bu bekleyişsiz 406 ms'dir). §6'nın 1,5 sn'lik satırı doğal hızda iki ölçümle de tutar.
