@@ -1063,6 +1063,16 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   (e) *Ajan kullanıcıların bulguları* ürün geri bildirimidir: lider ayıklar, kusur olanlar düzeltme paketine gider; satırı
   yalnız kayıp denetimi kapatır. (f) Kayıt `docs/m3-pilot.md`'dir: gün gün tablo (oturum açan istemci, tamamlanan denetim,
   uyuşmazlık, çözülmemiş işlem hatası, kesinti, derleme) ve bulgular. Düzenek `m3-pilot-b` paketidir.
+  (g) *Hangi satır hangi günü kanıtlar (düzeneğin incelemesinden, 2026-12-01):* ürün her oturumu UTC günü başına bir kez ve
+  yalnız son denetimden beri değişeni denetler; D gününün satırı bu yüzden çoğunlukla D−1'in trafiğini sınar, D'nin trafiği
+  D+1'in gece yarısından sonraki denetimiyle sınanır. Hafta yedi UTC gününün trafiğidir (1.–7. gün) ve **2.–8. günlerin
+  satırlarıyla** yargılanır; 1. günün satırı başlangıç çizgisidir; istemciler 8. günün satırı yazılana kadar açık kalır,
+  ondan önce durdurulan koşuda 7. gün kanıtsız kalır. (h) Ayrı bir deneme koşusu yoktur: pilot başlatılır, ilk gece yarısı
+  (günlük satırın kendiliğinden yazılması, ikinci günün denetimi) geçerse hafta sürer; düzeneğin bir kusuru çıkarsa
+  düzeltilir ve hafta yeniden başlar. (i) Pilot yükseltilmiş yetkiyle koşmaz: düzenek, çağıran yükseltilmiş olsa da süreçleri
+  kullanıcının olağan yetkisiyle başlatır ve her başlangıçta yetki durumunu kayda yazar. (j) Tabloya "karşılaşılan kalıcı
+  hata (çözülenler dahil)" sütunu eklenir: yeniden denemeyle çözülen gönderim hatası günü düşürmez ama görünür kalır; ajan
+  kullanıcılar gördükleri her başarısız gönderimi bildirir ve bir insanın yapacağı gibi çözer.
 
 ## 4. İş paketleri
 
