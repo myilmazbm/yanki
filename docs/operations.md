@@ -670,9 +670,13 @@ Commit'ten aranabilir olmaya gecikme böylece yoklama aralığı (`FeedPollInter
 bir yeniden açılıştır; boşta yarım saniye civarı, en kötüsü kabaca 1 sn artı yeniden açılış (500M belgede ölçülen yeniden
 açılış p50 115–122 ms, en kötüsü 1,5–1,9 sn: `docs/m3-measurements.md` §2.8). Yeni ya da birleşmiş kesimin zaman özeti
 hiçbir sorgu onu görmeden hesaplanır. Düğüm her yenilemeyle konuşma başına "kesintisiz aranabilir son `seq`"i de yayımlar
-(`docs/protocol.md` "Arama", Yetki): o `seq`'in üstündeki mesaj o sorguda görünmez; beslemenin henüz bulamadığı bir
-`seq` (onarım boşluğu) konuşmanın daha yeni mesajlarını onarım okuması bitene kadar (en geç birkaç kez `FeedMarginMs`)
-bekletir, onarım satırı bulamasa da boşluk kapanır.
+(`docs/protocol.md` "Arama", Yetki): o `seq`'in üstündeki mesaj o sorguda görünmez; beslemenin henüz uygulamadığı bir
+`seq` konuşmanın daha yeni mesajlarını bekletir. Hızlı okumanın atladığı bir mesaj (kimliği daha büyük bir mesaj ondan önce
+commit olduysa ve arada bir hızlı okuma geçtiyse; yoğun yükte olağan) kesinleşen okuma ona ulaşana kadar, yani yaklaşık
+`FeedMarginMs` (varsayılan 10 sn) boyunca konuşmasının daha yeni mesajlarını aramadan saklar; gerçekten kaçırılmış bir satır
+onarım okumasına kadar, en az 2 × `FeedMarginMs` (yaklaşık 20 sn). Bu bekleme yukarıdaki gecikmeye dahil değildir ve 2 sn'lik
+gecikme hedefini (`docs/m3-plan.md` §1.3) o konuşmalar için aşar. Onarım satırı bulamasa da boşluk kapanır, değer kalıcı
+olarak takılmaz.
 
 **Hazır olma.** Düğüm sorgu alır (`search_nodes.ready`, `/readyz`'deki `search` denetimi) ancak indeks açık ve ısıtılmışsa,
 saklama süresinin içindeyse ve besleme son 30 sn içinde yetişmişse. *Isıtma* (P20 (ee); durum `warming_up`): açılan

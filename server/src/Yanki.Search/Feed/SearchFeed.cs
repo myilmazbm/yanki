@@ -36,7 +36,10 @@ namespace Yanki.Search.Feed;
 /// has passed since the last refresh, and <see cref="CommitAsync"/> refreshes before it returns, so a committed position
 /// (and the safe point the node publishes with it) is searchable. Each refresh publishes the tracker's searchable-through
 /// values, computed before it (<see cref="SeqGapTracker.TakeSearchable"/>). Commit to searchable is thus at most the
-/// poll interval, a read, the refresh interval and one reopen.</para>
+/// poll interval, a read, the refresh interval and one reopen, except behind a gap: a row the eager read skipped (a
+/// later id committed first and an eager read ran in between) holds its conversation's searchable-through value, and so
+/// every newer message of that conversation, until the settle read reaches it (about the margin, 10 s by default), and a
+/// row really missed holds it until its repair (at least twice the margin). Not settled against the 2 s lag line.</para>
 /// </remarks>
 public sealed class SearchFeed
 {
