@@ -53,3 +53,22 @@ export function continuesGroup(row: RowFacts, previous: RowFacts | undefined): b
   if (dayOf(row.at) !== dayOf(previous.at)) return false;
   return row.at - previous.at >= 0 && row.at - previous.at < GROUP_WINDOW_MS;
 }
+
+/**
+ * How a row joins the row above it, as two flags: a row gets these instead of its neighbour, so
+ * a change of one message (a reaction, an edit) does not render the row below it.
+ */
+export function groupingOf(
+  entry: TimelineEntry,
+  previous: TimelineEntry | undefined,
+  self: string | null,
+): { readonly continued: boolean; readonly newDay: boolean } {
+  const row = rowFacts(entry, self);
+  const above = previous === undefined ? undefined : rowFacts(previous, self);
+  return { continued: continuesGroup(row, above), newDay: startsDay(row, above) };
+}
+
+/** Something of this row waits for the connection: a send, or a change of the message. */
+export function queued(entry: TimelineEntry): boolean {
+  return entry.kind === 'pending' || entry.view.pending.length > 0;
+}

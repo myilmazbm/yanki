@@ -10,3 +10,17 @@ export { ConversationTimeline } from './Timeline.tsx';
 export type { ConversationTimelineProps } from './Timeline.tsx';
 export { TypingIndicator } from './TypingIndicator.tsx';
 export { parseSeq } from './target.ts';
+// M3 (m3-web-features): the parts other features draw in a row (the shell fills them), the list
+// the thread panel draws its messages with, and the announcement of refused changes.
+export { MessageList } from './MessageList.tsx';
+export { OperationFailureAnnouncer } from './FailureNote.tsx';
+export { MessageSlotsContext } from './slots.ts';
+export type {
+  EditorProps,
+  MessageSlots,
+  ReactButtonProps,
+  ReactionDetailProps,
+  ReactionsPartProps,
+  RowPartProps,
+  ThreadSummaryProps,
+} from './slots.ts';

@@ -1,10 +1,14 @@
 // A hand-driven chat client for the timeline and composer tests: the store, the stored messages of
 // a conversation, the read cursor and the calls the screens make. Tests change it and look at what
 // the screens show, send and re-render.
-import { DEFAULT_MESSAGE_LIMITS } from '@yanki/core';
+import { createEmitter, DEFAULT_MESSAGE_LIMITS } from '@yanki/core';
 import type {
+  ActivityView,
   AroundDirection,
   ChatClient,
+  ChatClientEvents,
+  ConversationMember,
+  MessageMentions,
   ChatState,
   ConversationView,
   MessageQuery,
@@ -125,6 +129,26 @@ export class FakeChat {
     },
   };
   readonly drafts = new DraftStore({ kv: this.kvStore, saveDelayMs: 0 });
+  /** The client's events (`operationFailed`, …): a test emits them. */
+  readonly events = createEmitter<ChatClientEvents>();
+  /** What a test lays over the view of a message (thread summary, "my reaction", the layer). */
+  readonly viewPatches = new Map<string, Partial<MessageView>>();
+  /** Every queued change: `[kind, messageId or clientMsgId, detail]`. */
+  readonly changes: [string, string, string][] = [];
+  /** Every send with its extras: `[body, parentId, mentions]`. */
+  readonly sendsWith: [string, string | undefined, MessageMentions | undefined][] = [];
+  /** Every thread page read: `[rootId, beforeSeq]`. */
+  readonly threadReads: [string, bigint | undefined][] = [];
+  /** What the next thread page read does (stores `threadPage` and answers). */
+  threadPage: { hasMore: boolean; rootVisible: boolean; replies: StoredMessage[] } = {
+    hasMore: false,
+    rootVisible: true,
+    replies: [],
+  };
+  /** The conversation's members (`client.members`). */
+  members: ConversationMember[] = [];
+  /** The Activity log's views, newest first. */
+  activity: ActivityView[] = [];
   readonly client: ChatClient;
   readonly directory = new DirectoryCache({
     resolve: (ids) =>
@@ -150,14 +174,48 @@ export class FakeChat {
       } as unknown as ChatClient['engine'],
       listMessages: (id: string, query: MessageQuery) => Promise.resolve(this.window(id, query)),
       messageViews: (id: string, query: MessageQuery) =>
-        Promise.resolve(this.window(id, query).map(viewOf)),
+        Promise.resolve(this.window(id, query).map((m) => this.viewOf(m))),
       messageView: (id: string, ref: MessageRef) => {
         const found = this.stored.find(
           (m) =>
             m.conversationId === id &&
             ('messageId' in ref ? m.id === ref.messageId : m.clientMsgId === ref.clientMsgId),
         );
-        return Promise.resolve(found === undefined ? undefined : viewOf(found));
+        return Promise.resolve(found === undefined ? undefined : this.viewOf(found));
+      },
+      threadViews: (id: string, rootId: string, query: MessageQuery) => {
+        const replies = this.stored.filter((m) => m.conversationId === id && m.parentId === rootId);
+        return Promise.resolve(
+          replies.slice(Math.max(0, replies.length - query.limit)).map((m) => this.viewOf(m)),
+        );
+      },
+      loadThread: (_id: string, rootId: string, query?: { beforeSeq?: bigint }) => {
+        this.threadReads.push([rootId, query?.beforeSeq]);
+        const page = this.threadPage;
+        if (page.replies.length > 0) this.add(...page.replies);
+        return Promise.resolve({ hasMore: page.hasMore, rootVisible: page.rootVisible });
+      },
+      editMessage: (_id: string, ref: MessageRef, body: string) => {
+        this.changes.push(['edit', refText(ref), body]);
+        return Promise.resolve();
+      },
+      deleteMessage: (_id: string, ref: string | MessageRef) => {
+        this.changes.push(['delete', typeof ref === 'string' ? ref : refText(ref), '']);
+        return Promise.resolve();
+      },
+      addReaction: (_id: string, ref: MessageRef, emoji: string) => {
+        this.changes.push(['addReaction', refText(ref), emoji]);
+        return Promise.resolve();
+      },
+      removeReaction: (_id: string, ref: MessageRef, emoji: string) => {
+        this.changes.push(['removeReaction', refText(ref), emoji]);
+        return Promise.resolve();
+      },
+      members: () => Promise.resolve({ membersRev: 1n, members: this.members }),
+      activityViews: () => Promise.resolve(this.activity),
+      on: (event, listener) => this.events.on(event, listener),
+      off: (event, listener) => {
+        this.events.off(event, listener);
       },
       reconcile: () => this.synced,
       loadOlder: (id: string, limit = 50) => {
@@ -211,9 +269,15 @@ export class FakeChat {
       typing: (id: string) => {
         this.typings.push(id);
       },
-      send: (_id: string, body: string) => {
+      send: (
+        _id: string,
+        body: string,
+        _metadata?: string,
+        extras?: { parentId?: string; mentions?: MessageMentions },
+      ) => {
         if (this.sendFails) return Promise.reject(new Error('storage failed'));
         this.sends.push(body);
+        this.sendsWith.push([body, extras?.parentId, extras?.mentions]);
         return Promise.resolve('client-msg-id');
       },
       retrySend: () => Promise.resolve(),
@@ -254,6 +318,11 @@ export class FakeChat {
     for (const listener of [...this.listeners]) listener();
   }
 
+  /** A stored message's view with the test's patch laid over it. */
+  viewOf(message: StoredMessage): MessageView {
+    return { ...viewOf(message), ...this.viewPatches.get(message.id) };
+  }
+
   private window(id: string, query: MessageQuery): StoredMessage[] {
     const all = this.stored.filter(
       (m) => m.conversationId === id && (query.roots !== true || m.parentId === undefined),
@@ -266,6 +335,10 @@ export class FakeChat {
     const below = before === undefined ? all : all.filter((m) => m.seq < before);
     return below.slice(Math.max(0, below.length - query.limit));
   }
+}
+
+function refText(ref: MessageRef): string {
+  return 'messageId' in ref ? ref.messageId : ref.clientMsgId;
 }
 
 /** A stored message as its view shows it (no pending layer). */

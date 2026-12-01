@@ -1,4 +1,5 @@
 import { createRoute, notFound } from '@tanstack/react-router';
+import { activityRoute } from '../features/activity/routes.ts';
 import { signInRoute } from '../features/auth/routes.ts';
 import { newChatRoute } from '../features/people/routes.ts';
 import { settingsRoute } from '../features/settings/routes.ts';
@@ -26,6 +27,7 @@ export const routeTree = rootRoute.addChildren([
     homeRoute,
     chatRoute.addChildren([chatIndexRoute, conversationRoute]),
     newChatRoute,
+    activityRoute,
     settingsRoute,
     adminRoute,
   ]),

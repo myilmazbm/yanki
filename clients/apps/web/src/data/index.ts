@@ -22,6 +22,11 @@
  * - connection: `useConnectionState()` (the shell's indicator), `useRealtimeState()`;
  * - the session: `useSession()`; the feature level: `useFeatureLevel()`;
  * - actions: `useChatClient()` (send, retry, discard, delete, create a DM or a group, …).
+ * - M3 (m3-web-features): a thread for the thread panel, `useThread(conversationId, rootId)` (it
+ *   never marks anything read); the Activity view, `useActivity()`; the failed edits, deletes and
+ *   reactions, `useOperationFailure(conversationId, messageId, clientMsgId)` near a message and
+ *   `useOperationFailureListener` to announce them (`useFailureLog()` to dismiss or forget one);
+ *   a message's link, `formatMessageLink` / `parseMessageLink` (the admin panel takes it).
  */
 export {
   useChatClient,
@@ -44,6 +49,11 @@ export {
   useTyping,
   useUnreadConversationCount,
   TIMELINE_BASE_INDEX,
+  useActivity,
+  useFailureLog,
+  useOperationFailure,
+  useOperationFailureListener,
+  useThread,
 } from '@yanki/hooks';
 export type {
   ConversationStatus,
@@ -55,7 +65,14 @@ export type {
   TimelineOptions,
   TimelineSnapshot,
   TimelineStart,
+  Activity,
+  FailureLog,
+  FailureNote,
+  Thread,
+  ThreadRootState,
 } from '@yanki/hooks';
+export { formatMessageLink, parseMessageLink } from './messageLink.ts';
+export type { MessageLink } from './messageLink.ts';
 export { useConnectionState } from '../platform/connection.ts';
 export { useSession } from '../platform/session.ts';
 export {

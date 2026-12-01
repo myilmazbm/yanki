@@ -16,6 +16,7 @@ import type { Timeline, TimelineEntry, TimelineStart } from '../../data/index.ts
 import type { ListProps } from '../../ui/index.ts';
 import { announce, Banner, Button, Spinner, useListNavigation, useT } from '../../ui/index.ts';
 import { MessageRow, RowNavigation } from './MessageRow.tsx';
+import { groupingOf, queued } from './rows.ts';
 import { timelineMessages } from './messages.ts';
 
 /**
@@ -423,15 +424,21 @@ function TimelineList({
           components={COMPONENTS}
           itemContent={(index, entry) => {
             const position = index - firstItemIndex;
+            const grouping = groupingOf(
+              entry,
+              position > 0 ? entries.at(position - 1) : undefined,
+              self,
+            );
             return (
               <MessageRow
                 entry={entry}
-                previous={position > 0 ? entries.at(position - 1) : undefined}
+                continued={grouping.continued}
+                newDay={grouping.newDay}
                 index={position}
                 self={self}
                 firstUnread={entry.key === firstUnreadKey}
                 highlighted={entry.key === highlight}
-                offline={offline && entry.kind === 'pending'}
+                offline={offline && queued(entry)}
               />
             );
           }}
