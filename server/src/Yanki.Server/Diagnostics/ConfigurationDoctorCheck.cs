@@ -14,6 +14,7 @@ namespace Yanki.Server.Diagnostics;
 /// <c>Yanki:Realtime</c>). Invalid host sections (<c>Yanki:Node</c>, <c>Yanki:Server</c>,
 /// <c>Yanki:Logging</c>) and invalid <c>Yanki:Database</c> options end doctor with exit code 3
 /// before any row is printed: they fail while the host or the checks are being constructed.
+/// A set fault drill (<c>Yanki:Operations:FaultDrillAfterSeconds</c>) is an error row: the node would stop itself.
 /// </summary>
 internal sealed class ConfigurationDoctorCheck(
     IStartupValidator startupValidator,
@@ -21,6 +22,7 @@ internal sealed class ConfigurationDoctorCheck(
     IOptions<NodeOptions> node,
     IOptions<ServerOptions> server,
     IOptions<LoggingOptions> logging,
+    IOptions<OperationsOptions> operations,
     IHostEnvironment environment) : IDoctorCheck
 {
     /// <inheritdoc />
@@ -51,11 +53,29 @@ internal sealed class ConfigurationDoctorCheck(
                 ["logDirectory"] = Logging.YankiLogging.ExpandDirectory(loggingOptions.Directory),
             };
 
+            // The fault drill makes the node stop itself after every start: never left set by accident.
+            int drill = operations.Value.FaultDrillAfterSeconds;
+            if (drill > 0)
+            {
+                details[Metrics.FaultDrillService.Key] = drill.ToString(CultureInfo.InvariantCulture);
+                return Task.FromResult(DoctorResult.Error(
+                    $"The fault drill is set ({Metrics.FaultDrillService.Key}): this node stops itself with exit code 4 " +
+                    $"{drill.ToString(CultureInfo.InvariantCulture)} s after every start. It is for the restart rehearsal only; remove it.",
+                    details));
+            }
+
             return Task.FromResult(DoctorResult.Ok("Configuration binds and validates.", details));
         }
         catch (YankiStartupException ex)
         {
             return Task.FromResult(DoctorResult.Error(ex.Message));
+        }
+        catch (InvalidOperationException ex) when (ConfigurationValueError.TryDescribe(ex, out string? line))
+        {
+            return Task.FromResult(DoctorResult.Error("Configuration is invalid.", new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["failures"] = line,
+            }));
         }
         catch (OptionsValidationException ex)
         {

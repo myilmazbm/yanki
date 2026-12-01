@@ -93,6 +93,12 @@ internal static class YankiCommandLine
         {
             return ExitCode.Success;
         }
+        catch (Exception ex) when (ConfigurationValueError.TryDescribe(ex, out string? line))
+        {
+            // A value the binder cannot convert (boolean, number, duration, enumeration), wherever it was bound.
+            await ReportFailureAsync(DescribeInvalidConfiguration([line]), parseResult);
+            return ExitCode.InvalidConfiguration;
+        }
         catch (Exception ex)
         {
             await ReportFailureAsync([$"yanki failed unexpectedly: {ex}"], parseResult);

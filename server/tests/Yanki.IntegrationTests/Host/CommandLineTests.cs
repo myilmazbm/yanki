@@ -87,6 +87,16 @@ public sealed class CommandLineTests
     }
 
     [Fact]
+    public async Task A_value_the_binder_cannot_convert_is_a_configuration_error_not_a_crash()
+    {
+        Assert.Equal(
+            ExitCode.InvalidConfiguration,
+            await YankiCommandLine.RunAsync(
+                ["config", "validate", "--set", "Yanki:Operations:LossAuditEnabled=yes"],
+                CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Malformed_connection_string_is_reported_by_doctor_as_a_configuration_error()
     {
         Assert.Equal(

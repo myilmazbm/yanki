@@ -24,9 +24,13 @@ public sealed partial class HostExitMonitor(
     HostFault? fault = null) : IHostedService
 {
     private int _exitCode = Cli.ExitCode.Success;
+    private string? _failed;
 
     /// <summary>The code the process should end with: <see cref="ExitCode.Success"/> unless a background service failed.</summary>
     public int ExitCode => Volatile.Read(ref _exitCode);
+
+    /// <summary>What the stop was decided on: the host fault's source or the failed service's type name; null for a requested stop.</summary>
+    public string? FailedSource => Volatile.Read(ref _failed);
 
     /// <inheritdoc />
     public Task StartAsync(CancellationToken cancellationToken)
@@ -46,6 +50,7 @@ public sealed partial class HostExitMonitor(
             return;
         }
 
+        Volatile.Write(ref _failed, failed);
         Volatile.Write(ref _exitCode, Cli.ExitCode.ServiceFailed);
         LogServiceFailed(logger, failed, Cli.ExitCode.ServiceFailed);
         if (OperatingSystem.IsWindows() && services.GetService<IHostLifetime>() is ServiceBase service)
