@@ -840,6 +840,29 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   `Welcome`'ından önce gelen bir M3 okumasına 404 verebilir; v1'den önce karışık sürüm desteklenmediği için (P1) kalır. (df)
   Açık küçük iş: kesintiden sonra ad önbelleği yeniden sormadan önce 30 sn'ye kadar bekleyebilir; bağlantı dönünce bekleme
   sıfırlanmalıdır.
+  *`m3-quality`* (dalga 2; birleşti): web uygulamasının 28 uçtan uca akışı gerçek bir düğüme karşı, kurulu Edge'de koşar
+  (yaklaşık 3 dk; kendi LocalDB örneği, üretim derlemesi ve üretimin içerik güvenliği politikası; ihlal akışı kırar; kayıp ve çift
+  sunucunun geçmişiyle karşılaştırılır; hiçbir şey indirilmez). Liste `clients/apps/web/e2e/flows.md`'dedir, lider onayladı;
+  gerçek tarayıcıda Negotiate, OIDC ve LDAP girişinin laboratuvar denetim listesi `lab-signin.md`'dir (koşulmadı; laboratuvar
+  penceresi sahibindir). CI'da windows e2e işinde koşar. Bağımsız inceleme sekiz bulgu çıkardı (en önemlisi: okunmamışın
+  sıfırlanmasını denetleyen adım hiçbir şeyi kanıtlamıyordu) ve düzeltildi. Kararlar: (dg) İçerik güvenliği politikasının
+  tamamını sunucunun testi direktif direktif sabitler; akışların bekçisi betik kısmına ve ihlal olaylarına bakar. (dh) Son
+  sahip ayrılırken kuralı görür (sahiplik en önce katılan üyeye geçer), devralanın adı gösterilmez: kararı sunucu verir. (di)
+  Açık kusur: admin paneli dizini olmayan yerel kimlik kaynağında da "Şimdi eşitle"yi sunar (sunucu 404 verir); akışı
+  işaretlidir, küçük bir işte düzeltilir. (dj) Eski sekme akışı depolamanın ikinci şema sürümü doğunca iki derlemeyle yeniden
+  yazılır.
+  *`m3-web-fixes2`* (birleşti): (dk) *Yeni bir kanalda aynı anda yazılan ilk mesajlardan biri yeniden yüklemeye kadar
+  görünmüyordu.* Sunucu ve motor doğruydu (mesaj cihaza gelmiş ve saklanmıştı, boşluk yoktu); hata zaman çizelgesi
+  penceresindeydi: değişiklikte yalnız en alt satırının üstünü yeniden okuyordu ve ilk yerleşme sırasında gelen değişikliği
+  yutuyordu. İkisi de paylaşılan kancaların testiyle sabittir. Var olan bir sohbette ilki yalnız geciken mesajın altında satır
+  yokken, ikincisi bir sonraki değişikliğe kadar süren bir gecikme olarak görülebilirdi. (dl) Taslak: giden sayfa taslakları
+  sekmenin oturum deposuna da yazar; kopya kullanıcının yerel deposundaki bir jetona bağlıdır ve jeton yerel veriyle silinir.
+  Başka sekmede oturum kapanırsa kopyanın metni o sekme uygulamaya dönene ya da kapanana kadar durur ama hiçbir yere geri
+  yüklenemez: kabul (yerel verinin silinmesi de ancak uygulamanın kodu çalışınca olur). (dm) Bildirimin başlığı gönderenin adını
+  konuşma satırının beklendiği aynı sınırda bekler; ad gelmezse başlık ürünün adıdır.
+  *`m3-nodes-single`* (birleşti): (dn) Her düğüm, her rolde, kendi düğüm kaydını yazar (mesh açık bir `api` düğümünde mesh'in
+  döngüsü, ötekilerde `NodeRecordService`); mesh dinleyicisi olmayan düğümün `grpc_port`'u 0'dır ve mesh, arama dizini ve
+  `yanki doctor`'ın `mesh-peers` satırı böyle bir satırı atlar. Tek düğümlü kurulum (pilotun yapısı) admin panelinde listelenir.
 
 ## 4. İş paketleri
 
