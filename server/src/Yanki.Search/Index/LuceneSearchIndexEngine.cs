@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Yanki.Core.Configuration;
 using Yanki.Core.Search;
 using Yanki.Search.Analysis;
 using Yanki.Search.Query;
@@ -20,8 +22,8 @@ internal sealed class LuceneSearchIndexEngine : ISearchIndexEngine
     private readonly TimeProvider _time;
     private readonly QueryPolicy _policy;
 
-    public LuceneSearchIndexEngine(ILogger<LuceneSearchIndexEngine> logger, IMeterFactory meterFactory, TimeProvider time)
-        : this(logger, meterFactory, time, QueryPolicy.Default)
+    public LuceneSearchIndexEngine(ILogger<LuceneSearchIndexEngine> logger, IMeterFactory meterFactory, TimeProvider time, IOptions<SearchOptions> options)
+        : this(logger, meterFactory, time, QueryPolicy.ForOptions(options?.Value.ForceFilterForm))
     {
     }
 
@@ -34,6 +36,10 @@ internal sealed class LuceneSearchIndexEngine : ISearchIndexEngine
         _metrics = new SearchIndexMetrics(meterFactory);
         _time = time;
         _policy = policy;
+        if (policy.ForcedForm is FilterForm forced)
+        {
+            SearchIndexLog.FilterFormForced(logger, forced);
+        }
     }
 
     /// <inheritdoc />

@@ -167,6 +167,14 @@ public sealed class SearchOptions
     [Range(0, 3_600)]
     public int WarmUpLimitSeconds { get; set; } = 120;
 
+    /// <summary>
+    /// P20 (eb), a diagnostic: the filter form every query of a search node runs in, whatever the selection rule says.
+    /// Empty (the default): the rule chooses; <c>term</c> or <c>conversation</c>: that form. For refitting the rule's
+    /// constants on a real index (<c>m3-measure</c>), never for normal operation; read once at start.
+    /// </summary>
+    [RegularExpression("^(term|conversation)$")]
+    public string? ForceFilterForm { get; set; }
+
     /// <summary>Most conversation scopes one request to a search node carries (P10); a user above it without <c>in</c> gets 422.</summary>
     public const int MaxScopes = 100_000;
 

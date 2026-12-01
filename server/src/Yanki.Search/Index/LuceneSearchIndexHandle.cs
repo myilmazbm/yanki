@@ -1,11 +1,11 @@
 using System.Buffers;
-using System.Diagnostics;
 using System.Globalization;
 using Lucene.Net.Documents;
 using Lucene.Net.Index;
 using Lucene.Net.Store;
 using Lucene.Net.Util;
 using Microsoft.Extensions.Logging;
+using Yanki.Core.Configuration;
 using Yanki.Core.Search;
 using Yanki.Search.Analysis;
 using Yanki.Search.Query;
@@ -447,9 +447,20 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         cancellationToken.ThrowIfCancellationRequested();
         Enter();
         long started = _time.GetTimestamp();
+
+        // Searchable-through for the scopes, read before the reader is acquired: never newer than that reader
+        // (SearchableThroughMap). Up to 20,000 scopes: pooled, not an allocation per query. A request outside the bounds
+        // reads none; the compile refuses it.
+        int scopeCount = query?.Scopes is { Count: > 0 and <= SearchOptions.MaxScopes } scopes ? scopes.Count : 0;
+        long[] through = ArrayPool<long>.Shared.Rent(Math.Max(1, scopeCount));
         try
         {
-            SearchIndexStatus status = CompiledQuery.TryCompile(query, out CompiledQuery? compiled);
+            if (scopeCount > 0)
+            {
+                _searchable.Read(query!.Scopes, through);
+            }
+
+            SearchIndexStatus status = CompiledQuery.TryCompile(query!, through.AsSpan(0, scopeCount), out CompiledQuery? compiled);
             if (status != SearchIndexStatus.Ok || compiled is null)
             {
                 string refused = status == SearchIndexStatus.InvalidCursor ? SearchIndexMetrics.InvalidCursor : SearchIndexMetrics.InvalidQuery;
@@ -458,14 +469,10 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
                 return ValueTask.FromResult(new SearchIndexPage(status, [], ReadOnlyMemory<byte>.Empty));
             }
 
-            // Searchable-through for the scopes, read before the reader is acquired: never newer than that reader
-            // (SearchableThroughMap). Up to 20,000 scopes: pooled, not a large-object allocation per query.
-            long[] through = ArrayPool<long>.Shared.Rent(Math.Max(1, query.Scopes.Count));
-            _searchable.Read(query.Scopes, through);
             DirectoryReader reader = _readers.Acquire();
             try
             {
-                SearchIndexPage page = Search(reader, query, compiled, through, cancellationToken);
+                SearchIndexPage page = Search(reader, query!, compiled, cancellationToken);
                 _metrics.Query(_time.GetElapsedTime(started).TotalMilliseconds, SearchIndexMetrics.Ok);
                 return ValueTask.FromResult(page);
             }
@@ -481,11 +488,11 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
             finally
             {
                 _readers.Release(reader);
-                ArrayPool<long>.Shared.Return(through);
             }
         }
         finally
         {
+            ArrayPool<long>.Shared.Return(through);
             Exit();
         }
     }
@@ -557,20 +564,11 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         return true;
     }
 
-    /// <param name="reader">The query's reader.</param>
-    /// <param name="query">The request.</param>
-    /// <param name="compiled">The compiled request.</param>
-    /// <param name="through">
-    /// Searchable-through per scope, in <c>query.Scopes</c> order (<see cref="SearchableThroughMap.Unknown"/>: no value);
-    /// at least as long as the scopes. Not read yet: the query walk's counting stop and upper bound use it (P20 (ea)).
-    /// </param>
-    /// <param name="cancellationToken">Cancellation.</param>
-    private SearchIndexPage Search(DirectoryReader reader, SearchIndexQuery query, CompiledQuery compiled, long[] through, CancellationToken cancellationToken)
+    private SearchIndexPage Search(DirectoryReader reader, SearchIndexQuery query, CompiledQuery compiled, CancellationToken cancellationToken)
     {
-        Debug.Assert(through.Length >= query.Scopes.Count, "one searchable-through value per scope");
         if (compiled.Cursor?.Typo == true)
         {
-            compiled = compiled.WithTypo(TypoExpansion.Expand(reader, compiled, _policy));
+            compiled = compiled.WithTypo(TypoExpansion.Expand(reader, compiled, _policy, new QueryWork(cancellationToken, _policy.CancellationProbe)));
         }
 
         IReadOnlyList<Collected> hits = Walk(reader, compiled, cancellationToken);
@@ -578,7 +576,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         {
             // K9: typo tolerance only when results are few. The typo-tolerant list holds every strict result too
             // (each clause keeps its exact and stem forms), so the first page is simply replaced.
-            IReadOnlyList<string>[] typo = TypoExpansion.Expand(reader, compiled, _policy);
+            IReadOnlyList<string>[] typo = TypoExpansion.Expand(reader, compiled, _policy, new QueryWork(cancellationToken, _policy.CancellationProbe));
             if (typo.Any(t => t.Count > 0))
             {
                 compiled = compiled.WithTypo(typo);
@@ -599,8 +597,13 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         return new SearchIndexPage(SearchIndexStatus.Ok, results, next);
     }
 
+    /// <summary>
+    /// One walk: the form (P20 (eb): the rule, or the forced form), the walk, and its log line (the form, both
+    /// estimates and the work; no text, no id).
+    /// </summary>
     private IReadOnlyList<Collected> Walk(DirectoryReader reader, CompiledQuery compiled, CancellationToken cancellationToken)
     {
+        long started = _time.GetTimestamp();
         long driving = reader.NumDocs;
         if (compiled.Text.Clauses.Count > 0)
         {
@@ -609,10 +612,24 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
                 .Min();
         }
 
-        var shape = new QueryShape(reader.NumDocs, driving, compiled.Scopes.VisibleDocuments, compiled.Scopes.Count, reader.Leaves.Count, compiled.Limit + 1);
-        FilterForm form = _policy.Selector.Select(shape);
-        IReadOnlyList<Collected> hits = QueryWalk.Run(reader, compiled, form, _policy, cancellationToken, out long candidates);
-        SearchIndexLog.Walked(_logger, form, candidates, hits.Count);
+        int segments = reader.Leaves.Count;
+        var shape = new QueryShape(reader.NumDocs, driving, compiled.Scopes.VisibleDocuments, compiled.Scopes.Spread(segments), compiled.Scopes.Count, segments, compiled.Limit + 1);
+        FormChoice choice = FormSelection.Choose(shape, _policy.ForcedForm);
+        var work = new QueryWork(cancellationToken, _policy.CancellationProbe);
+        IReadOnlyList<Collected> hits = QueryWalk.Run(reader, compiled, choice.Form, _policy, work);
+        double elapsedMs = _time.GetElapsedTime(started).TotalMilliseconds;
+        SearchIndexLog.Walked(
+            _logger,
+            choice.Form,
+            choice.Forced,
+            choice.TermCost,
+            choice.ConversationCost,
+            work.Segments,
+            work.Seeks,
+            work.Postings,
+            work.Candidates,
+            hits.Count,
+            elapsedMs);
         return hits;
     }
 

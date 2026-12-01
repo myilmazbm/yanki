@@ -17,24 +17,25 @@ namespace Yanki.Search.Query;
 /// </summary>
 internal static class TypoExpansion
 {
-    /// <summary>The alternatives per clause; all empty when nothing expands.</summary>
-    public static IReadOnlyList<string>[] Expand(IndexReader reader, CompiledQuery query, QueryPolicy policy)
+    /// <summary>The alternatives per clause; all empty when nothing expands. Checks <paramref name="work"/>'s cancellation per clause and per candidate term (at most 256 a clause).</summary>
+    public static IReadOnlyList<string>[] Expand(IndexReader reader, CompiledQuery query, QueryPolicy policy, QueryWork work)
     {
         var result = new IReadOnlyList<string>[query.Text.Clauses.Count];
         Terms? terms = MultiFields.GetTerms(reader, IndexFields.Stem);
         for (int i = 0; i < result.Length; i++)
         {
+            work.Check();
             QueryClause clause = query.Text.Clauses[i];
             string stem = clause.Tokens[0].Stem;
             result[i] = terms is null || clause.IsPhrase || clause.Quoted || stem.Length < policy.TypoMinLength
                 ? []
-                : Candidates(terms, stem, policy);
+                : Candidates(terms, stem, policy, work);
         }
 
         return result;
     }
 
-    private static string[] Candidates(Terms terms, string stem, QueryPolicy policy)
+    private static string[] Candidates(Terms terms, string stem, QueryPolicy policy, QueryWork work)
     {
         int edits = stem.Length >= policy.TypoTwoEditsLength ? 2 : 1;
         var fuzzy = new FuzzyTermsEnum(terms, new AttributeSource(), new Term(IndexFields.Stem, stem), edits, 1, true);
@@ -43,6 +44,8 @@ internal static class TypoExpansion
         while (examined < policy.TypoMaxCandidates && fuzzy.MoveNext())
         {
             examined++;
+            work.Seeks++;
+            work.Check();
             string text = fuzzy.Term.Utf8ToString();
             if (!string.Equals(text, stem, StringComparison.Ordinal))
             {

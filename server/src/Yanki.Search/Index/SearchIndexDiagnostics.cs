@@ -49,7 +49,15 @@ internal static partial class SearchIndexLog
         Message = "Search query refused: {Result}.")]
     public static partial void Refused(ILogger logger, string result);
 
+    /// <summary>
+    /// One walk (P20 (eb)): what <c>m3-measure</c> refits the form selection from. Closed numbers only: no query text,
+    /// no user, no conversation.
+    /// </summary>
     [LoggerMessage(EventId = YankiLogEventIds.SearchIndexFirst + 3, Level = LogLevel.Debug,
-        Message = "Search walk: form {Form}, {Candidates} candidates, {Results} results.")]
-    public static partial void Walked(ILogger logger, FilterForm form, long candidates, int results);
+        Message = "Search walk: form {Form} (forced: {Forced}), estimated term {TermCostMicros:F0} us, conversation {ConversationCostMicros:F0} us; {Segments} segments, {Seeks} seeks, {Postings} postings, {Candidates} candidates, {Results} results in {ElapsedMs:F2} ms.")]
+    public static partial void Walked(ILogger logger, FilterForm form, bool forced, double termCostMicros, double conversationCostMicros, long segments, long seeks, long postings, long candidates, int results, double elapsedMs);
+
+    [LoggerMessage(EventId = YankiLogEventIds.SearchIndexFirst + 4, Level = LogLevel.Warning,
+        Message = "Yanki:Search:ForceFilterForm is set: every query runs in the {Form} form whatever the selection rule says (a diagnostic; leave it empty in normal operation).")]
+    public static partial void FilterFormForced(ILogger logger, FilterForm form);
 }
