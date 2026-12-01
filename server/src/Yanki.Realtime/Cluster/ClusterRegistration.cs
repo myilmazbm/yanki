@@ -18,9 +18,10 @@ namespace Yanki.Realtime.Cluster;
 /// services through <c>AddHostedServiceForRole</c> with <c>NodeRole.Api</c>.
 /// M3 (m3-search-query, T10): the search request path is registered on every node, mesh or not: the mesh
 /// <c>SearchService</c> (<see cref="SearchMeshService"/>, served on the mesh listener of a node with the <c>search</c>
-/// role), the api node's <see cref="ISearchMeshClient"/> (in process on a node with both roles) and, with the mesh,
-/// the <c>cluster_nodes</c> row of a search-only node (<see cref="SearchNodeMembershipService"/>, role
-/// <c>search</c>), which never joins the broadcast.
+/// role) and the api node's <see cref="ISearchMeshClient"/> (in process on a node with both roles).
+/// Every node, mesh or not and whatever its roles, keeps its <c>cluster_nodes</c> row: the mesh's membership loop on an
+/// api node with the mesh, <see cref="NodeRecordService"/> on every other node (a single node without the mesh, and a
+/// search, worker or push-relay node, which never joins the broadcast).
 /// </summary>
 /// <remarks>
 /// <para><c>AddGrpc</c> registers the gRPC server services only; nothing is reachable until m2-hosting maps
@@ -62,6 +63,9 @@ internal static class ClusterRegistration
             sp.GetRequiredService<IOptions<ClusterOptions>>().Value,
             sp.GetRequiredService<TimeProvider>()));
 
+        // This node's cluster_nodes row where the mesh does not write it (every role, so not role-gated).
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, NodeRecordService>());
+
         var probe = new ClusterOptions();
         configuration.GetSection(ClusterOptions.SectionName).Bind(probe);
         if (!probe.Enabled)
@@ -73,7 +77,6 @@ internal static class ClusterRegistration
         services.TryAddSingleton<MeshNode>();
         services.TryAddSingleton<IClusterBus>(static sp => sp.GetRequiredService<MeshNode>());
         services.AddHostedServiceForRole<MeshHostedService>(NodeRole.Api);
-        services.AddHostedServiceForRole<SearchNodeMembershipService>(NodeRole.Search);
 
         // Before the host's drain service (Modules come first), so its StoppingAsync runs after the drain.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, MeshLeaveHostedService>());
