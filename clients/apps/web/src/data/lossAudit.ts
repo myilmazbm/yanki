@@ -26,6 +26,11 @@
  *   last completed run (a send failed later, or one was retried or discarded), the audit runs
  *   again 30 s later. Only conversations changed since then are digested, so such a run is mostly
  *   its completion report.
+ * - **Quiet** on a node that does not run the audit (the latest `Welcome` of this page did not
+ *   announce `limits.lossAuditEnabled`; the node's option is off by default, P17 (c)): no run, no
+ *   retry, no mark; a later `Welcome` of the same page that announces it starts the schedule like a
+ *   connection that came back. The announcement is not remembered across page loads (the core's
+ *   `ChatState.limits`), so a reload waits for its own `Welcome`.
  * - **Quiet** while the connection is not open or the browser is offline (it waits for the
  *   connection, then 1–3 s), below feature level 3, and whenever the engine does not run here
  *   (another tab is the active one, the tab is out of date, no session): the data layer starts
@@ -34,13 +39,13 @@
  *   intake's bucket, a 503) is tried again after 1, 2, 4 … up to 30 min (±25 %), and before the
  *   UTC day ends while that day has no completed run. Never two runs at once.
  *
- * Open (lead): the schedule cannot tell a node with the loss audit off (the default): such a node
- * still answers the digests (200) and the completion (204) and records nothing, so every session
- * runs its daily audit there too. Nothing on the wire that a user's client reads carries the
- * option today; a flag in `Welcome`/`ServerLimits` would let this skip the run (zero requests).
+ * The core obeys the announcement too (`runLossAudit` on a node that did not announce it sends
+ * nothing and says `disabled`), so a run that starts just as a new `Welcome` turned it off waits
+ * like the quiet states above instead of counting as a failure.
  *
- * Stopping aborts a run between its requests; the engine chunk's wrapper also closes the client's
- * HTTP then (`engine.ts`), so nothing of a stopped run reaches the server under a later session.
+ * Stopping aborts a run between its conversations, and an aborted run sends no completion report;
+ * the engine chunk's wrapper also closes the client's HTTP then (`engine.ts`), so nothing of a
+ * stopped run reaches the server under a later session.
  */
 import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type {
@@ -159,6 +164,7 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
       state.listSynced &&
       state.connection === 'open' &&
       state.featureLevel >= FEATURE_LEVEL_M3 &&
+      state.limits.lossAuditEnabled &&
       network.online
     );
   };
@@ -224,6 +230,12 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
     }
     running = false;
     if (stopped) return;
+    if (result?.disabled === true) {
+      // The node stopped announcing the audit between the check and the run: not a failure; the
+      // next change of the store that makes it ready schedules the run again.
+      waiting = true;
+      return;
+    }
     const now = timers.now();
     if (result?.reported === true) {
       failures = 0;

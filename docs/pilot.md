@@ -143,7 +143,7 @@ betiği ona hiç dokunmaz (`appsettings.json` `-Force` ile yeniden üretilebilir
 
 | Anahtar | Varsayılan | Pilotta | Neden |
 |---|---|---|---|
-| `Yanki:Operations:LossAuditEnabled` | `false` | `true` | Kayıp denetimi; kapalıyken hiçbir yola iş eklemez (`docs/operations.md` §12.3). Açılışta bir kez okunur. |
+| `Yanki:Operations:LossAuditEnabled` | `false` | `true` | Kayıp denetimi; kapalıyken hiçbir yola iş eklemez (`docs/operations.md` §12.3). Açılışta bir kez okunur. Düğüm değeri her bağlantının açılışında tarayıcılara duyurur; tarayıcı denetimi yalnız açık düğümde koşar. |
 | `Yanki:Identity:KeyRing:ProtectionDescriptor` | yok | `LOCAL=machine` | Kimlik sırlarının korunması; yoksa `doctor` `keyring` Error verir, OIDC kapalı kalır (§2). |
 
 Değiştirmeyin, varsayılanı pilota uygundur: `Yanki:Chat:LossAuditRequestsPerDay` (`2000`, 1–1.000.000; kullanıcı başına
@@ -161,7 +161,8 @@ Select-String -Path D:\YankiData\logs\yanki*.log -Pattern '"Id":3805' | Select-O
 ```
 
 3805 satırı yoksa kayıp denetimi kapalıdır. Admin panelinin "Kayıp denetimi" ekranı da yanıtlayan düğüm için "kayıp
-denetimi yanıtlayan düğümde açık" ya da "kapalı" der.
+denetimi yanıtlayan düğümde açık" ya da "kapalı" der. Tarayıcılar seçeneği bağlantı açılırken öğrenir: hizmetin yeniden
+başlatılması bağlantıları düşürür, yeniden bağlanan açık sekmeler de denetlemeye başlar; sayfayı yenilemek gerekmez.
 
 ### 3.5 Kimlik kaynağı, ilk yönetici, doğrulama
 
