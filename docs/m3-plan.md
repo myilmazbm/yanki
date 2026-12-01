@@ -892,7 +892,11 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   kapalı olduğunu bilemiyordu; P17 (c)'nin "kapalıyken hiçbir yola iş eklemez" kuralı istemci yanından bozuluyordu):
   `ServerLimits`'e `loss_audit_enabled` alanı eklenir, düğüm seçeneğinden duyurur, çekirdek duyurulmamışsa denetlemez ve
   iptal edilen koşu tamamlanma bildirimi göndermez (`m3-lossaudit-flag`; sözleşme değişikliği, kilit ayrı commit'te).
-  *`m3-fault-drill`* (inceleme ve düzeltme bitti; birleşmeyi bekliyor): (dp) yapıldı (`Yanki:Operations:FaultDrillAfterSeconds`).
+  *`m3-lossaudit-flag`* (birleşti): (dw) yapıldı. Alan yalnız özellik düzeyi 3'ü duyuran `Welcome`'da doldurulur; istemci
+  değeri sayfanın ömrü boyunca tutar (özellik düzeyinin tersine sayfa yüklemeleri arasında saklanmaz); koşu sırasında gelen
+  bir `Welcome` duyuruyu geri çekerse koşu iptal gibi biter; iptal edilen koşudan sonra aynı aralık için ikinci bir uyuşmazlık
+  bildirimi gidebilir (eksik saymaktansa fazla bildirmek seçildi). Kapalı denetimde `Welcome`'ın baytları değişmez.
+  *`m3-fault-drill`* (birleşti): (dp) yapıldı (`Yanki:Operations:FaultDrillAfterSeconds`); MSI provası CI'ın msi işindedir.
   (dx) Hata ile duran düğüm hizmet yöneticisine 1067 (ERROR_PROCESS_ABORTED) bildirir, sürecin çıkış kodu 4 kalır: Sistem
   günlüğü "dosya açılamıyor" yerine "işlem beklenmedik biçimde sonlandı" der. (dy) Çözülemeyen yapılandırma değeri hiçbir
   komutta ve logda değeriyle birlikte yazılmaz (yanlış anahtara yazılmış bir sır olabilir).

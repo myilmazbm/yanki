@@ -1258,7 +1258,8 @@ Admin paneli raporları yeniden eskiye, türe ve zamana göre süzerek okur. Öl
 
 Pilotun kayıp kanıtıdır (çıkış kriteri 8, `docs/data-model.md` "loss_audits"). `Yanki:Operations:LossAuditEnabled` varsayılan
 olarak kapalıdır ve pilotta açılır; kapalıyken hiçbir yola iş eklemez (kayıt yapan nesne kuyruk bile kurmaz, yazıcısı hemen
-biter). Açıkken:
+biter). Düğüm seçeneği her `Welcome`'da istemcilere duyurur (`limits.lossAuditEnabled`): duyurulmamışsa istemci denetlemez,
+özet ucunu çağırmaz ve tamamlanma bildirimi göndermez (`docs/protocol.md`, "Kayıp denetimi özeti (T12)"). Açıkken:
 
 - Bir (UTC gün, oturum) satırını o oturumun o günkü **ilk başarılı `/sync` yanıtı** doğurur: kayıt yanıt gönderildikten sonra,
   yanıt yolunun dışında, yalnız bir kuyruğa ekleme olarak yapılır. Bir düğüm bir oturum-gün için ilk görmeyi en çok bir kez
