@@ -71,6 +71,9 @@ tarayıcı profilleri, günlük, kanıt. Klasör dışında kalan tek şey Local
 | Bir koltuğa komut | `node <klasör>\pilot.mjs seat <n> <komut> …` (`AGENT.md`) |
 | Kaldır (durdur, örneği ve klasörü sil) | `node <klasör>\pilot.mjs remove --yes` |
 
+Hafta boş bir çalışma klasörüyle başlar: günlüğün ilk günü pilotun 1. günüdür (taban). Önceki bir koşunun klasörü varsa önce
+`remove --yes` ile kaldırılır.
+
 `start` ve `upgrade` checkout'tan çalışır (`pnpm install` yapılmış olmalı); ötekiler çalışma klasöründeki derlemeden
 çalışır ve checkout'a ihtiyaç duymaz. `start` seçenekleri: `--clients 20 --seats 10` (varsayılan). `start`, `resume`
 ve `upgrade` iki seçenek daha alır, ikisi de varsayılanda kapalıdır:
@@ -178,3 +181,12 @@ Koşunun bulduğu ve düzeltilen düzenek hataları: LocalDB örneği paketlenmi
 göremedi (§2); son sekmesi kapanıp yeniden açılan bir tarayıcı süresiz oturum çerezini kaybedip oturum açma sayfasına düştü
 (çerez artık ürününki gibi kalıcıdır); koltukta tepki seçicisi yüklenmeden aranan emoji bulunamadı; menüsünde olmayan bir
 işlem 30 sn bekleyip anlamsız bir zaman aşımıyla döndü.
+
+**Düzeltme turu, 2026-12-01, 14:36–14:53 UTC.** Aynı klasörde iki yükseltme, bir durdurma ve sürdürme. Yönetici yetkili bir
+oturumdan verilen `upgrade` ve `resume` gözetmeni sıradan belirteçle başlattı (günlükte `"elevated":false`; süreçlerin
+belirteci dışarıdan okundu: gözetmen, düğüm ve tarayıcılar yükseltilmemiş; doğrudan `resume`'da gözetmenin üst süreci
+Explorer). Gözetmenin işlemci maskesi tamdı (`FFFFFFFF`). Koltuk yüzeyi `Origin` taşıyan isteği 403, JSON olmayanı 415 ile
+reddetti. Betikli istemcilerin yanıt ve tepkilerinin yarısının atlanmasının nedeni günlükte "no message rows" çıktı (yeni
+açılan sohbetin satırları henüz çizilmemişti); istemci artık bir an bekler ve sonraki 6 dakikada 21 tepki ve 19 yanıtın
+hiçbiri atlanmadı. Çevrimdışı koltuğun 15 dakika sonra geri verilmesi ve gün satırının yeniden okunması bu koşularda
+sınanmadı (süreleri koşulardan uzundur).
