@@ -36,6 +36,7 @@ export default {
   mentionEveryone: 'channel',
   mentionUnknown: 'User',
   previewNone: 'No messages yet',
+  yesterday: 'Yesterday',
   previewPending: 'Sending: {text}',
   previewFailed: 'Not sent: {text}',
 } satisfies TranslationOf<typeof tr>;

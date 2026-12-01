@@ -110,7 +110,7 @@ export const RowBody = memo(function RowBody({ id }: { readonly id: string }) {
           </span>
           {view?.lastMessageAt === undefined ? null : (
             <span className={cx('shrink-0 text-xs', hasUnread ? 'text-fg' : 'text-fg-muted')}>
-              {listTime(view.lastMessageAt, today, format)}
+              {listTime(view.lastMessageAt, today, format, t('yesterday'))}
             </span>
           )}
         </span>

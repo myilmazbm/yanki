@@ -36,6 +36,7 @@ export default defineCatalog({
   mentionEveryone: 'kanal',
   mentionUnknown: 'Kullanıcı',
   previewNone: 'Henüz mesaj yok',
+  yesterday: 'Dün',
   previewPending: 'Gönderiliyor: {text}',
   previewFailed: 'Gönderilemedi: {text}',
 });
