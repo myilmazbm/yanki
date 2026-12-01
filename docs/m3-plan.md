@@ -544,7 +544,8 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   aralıkların arasını delik işaretiyle verir, deliğe doğru kaydırma iki yönde doldurur, birbirine değen aralıklar birleşir;
   konuşma başına tutulan kopuk aralık sayısı sınırlıdır (en eski kullanılan atılır). Depolama `m3-client-model`, motor
   `m3-client-engine`, kullanım `m3-web-chat`. (g) *Etkin özellik düzeyi* `min(Welcome'ın duyurduğu, istemcinin desteklediği)`'dir
-  ve `ChatState.featureLevel` bunu taşır. Kapı tektir ve çekirdektedir: M3 uçlarının modülleri etkin düzey 3'ün altındayken yerelde
+  ve `ChatState.featureLevel` bunu taşır (ilk `Welcome`'a kadar geçerli olan düzey P20 (ct) ile değişti). Kapı tektir ve
+  çekirdektedir: M3 uçlarının modülleri etkin düzey 3'ün altındayken yerelde
   tipli bir hatayla reddeder; web paketleri ayrıca denetlemez. Kullanıcı dizini de M3 ucudur ve yükseltmeyi bekler (testler düzeyi
   kendi sunucularında yükseltir). (h) *Etkinlik görünümü* istemcide tutulan sınırlı bir günlüktür (en çok 500 öğe, yeniden
   eskiye): motorun tek yazma yolu, cihaza ilk kez saklanan ve o an okundu imlecinin üstünde olan bir mesaj (1) beni adımla
