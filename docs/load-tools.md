@@ -747,6 +747,32 @@ yükte sorgu almaz); ilk açılış indeksi SQL'den kurar, `up` hazır olana kad
 koşunun başında ve sonunda `search_nodes` satırlarını (hazır, belge, besleme gecikmesi, indeks boyutu) rapora yazar
 (`search`) ve koşu sonunda biri durmuşsa koşuyu geçersiz sayar.
 
+`search up --mesh on` arama süreçlerini sorgu alır yapar (arama adımı): api düğümü ve arama süreçleri mesh açık başlar ve
+birbirlerinin sertifikalarına izin verir (`SearchMesh`, küme tanımında kalır; `--mesh off` geri alır).
+
+**SQL'in işlemci sınırı** (`--sql-cores`, `de2bb23`'ten beri): LocalDB `ALTER SERVER CONFIGURATION SET PROCESS AFFINITY`'yi hatasız
+kabul eder ama uygulamaz (`affinity_type` `AUTO` kalır) ve dışarıdan konan süreç maskesini bir dakika içinde geri alır. Araç SQL
+sürecini yakınlık sınırı olan kendi iş nesnesine (job object) koyar: sınırı çekirdek uygular, süreç yaşadıkça sürer. `load`
+koşunun sonunda süreç maskesini ve SQL Server'ın kendi görüşünü (`process_physical_affinity`) okur, tutmayan koşu geçersizdir
+(`sqlAffinityAtEnd`).
+
+**Arama ölçümünün nüfusu ve indeksi** (`yanki-seed`): `--index-only` her şeyi yazar ama mesajları yazmaz (konuşmaların `last_seq`'i
+planlanan sayıdır); `--heavy-users n` son sıralara 10.000–20.000 (eşit aralıklı, ikisi dahil) üyelikli kullanıcılar, `--over-limit-users n`
+20.001 üyelikli kullanıcılar ekler (yalnız grup ve kanallarda; olağan çekilişe katılmazlar, sıfır verilince plan değişmez).
+`yanki-seed index --index-dir <dizin> [--rows-per-second n] [--feed-batch n] [--report f]` böyle bir tohumun indeksini ürünün
+`SearchRebuilder`'ıyla kurar: tarama `messages` yerine üretilen mesajları okur (zaman sırasında; konuşma, kalan mesaj sayısıyla
+orantılı bir Fenwick ağacından çekilir ve tam `last_seq`'inde biter; gövde arama ön çalışmasının `RealisticText`'i; kimlik
+milisaniye + konum, UUIDv7 düzeninde), yakalama ve sonraki besleme SQL'i okur. Hız ürünün uygulama yolunun hızıdır (tek iş
+parçacığı; geliştirme makinesinde boşta ~32.000, yükte ~21.000 belge/sn).
+
+**Arama trafiği** (`yanki-wsload search --url <api http> --ws <api ws> --users <tsv> --mix <json> --out <rapor>`): açık döngü
+`GET /api/v1/search` (`--rate 20`, `--warmup`, `--duration`, `--heavy-share 0.1`); gecikme planlanan andan son bayta. Kullanıcı
+dosyası SQL'den (sıra, kimlik, üyelik sayısı, kullanıcının bir konuşması, o konuşmanın başka bir üyesi); karışım dosyası ad, tür,
+`q`, süzgeç (`none`, `in`, `from`, `recent`), sayfa, ağırlık. 20.000'den çok üyelikli kullanıcı 30 sn'de bir sorar, 422 beklenir.
+Sonda (`--probe-users a,b,… --probe-conversation <id> [--probe-poll-ms 125] [--probe-timeout 30s]`): yeni, düzenlenmiş ve silinmiş
+mesajın aramada görünme gecikmesi (Ack'ten). Rapor: bütün, sorgu başına, üyelik onda birlikleri, ağır kullanıcılar, sonda;
+`--raw` istek başına satır. `yanki-searchbench product-mix --index <kuşak dizini>` ürünün indeksinden karışım dosyasını yazar.
+
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 
 - `yanki-seed run` 1M mesaj, 1.000 kullanıcı, varsayılan plan: 8.680 konuşma, 21.340 üyelik, toplu yükleme ~134.000 satır/sn,
