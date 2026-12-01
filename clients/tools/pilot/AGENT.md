@@ -11,7 +11,8 @@ sürersin. Koltuk numaran (`<n>`) ve adın sana ayrıca verilir. Ekran Türkçed
 node <pilot klasörü>\pilot.mjs seat <n> <komut> [argümanlar...]
 ```
 
-Argümanlarda boşluk varsa tırnak içine al: `seat 21 write "Toplantı 10'da, unutmayın"`.
+Argümanlarda boşluk varsa tırnak içine al: `seat 21 write "Toplantı 10'da, unutmayın"`. Git Bash `/` ile başlayan bir
+argümanı Windows yoluna çevirir: `open-link`'e tam adresi (`http://127.0.0.1:…/chat/…`) ver.
 
 ## Ne görürsün
 

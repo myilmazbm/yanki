@@ -1,6 +1,7 @@
 # Yankı M3 pilotu: düzenek ve kayıt
 
-Durum: düzenek hazır ve bir deneme koşusundan geçti (aşağıda "Deneme koşusu"); hafta henüz başlamadı, tablo boştur.
+Durum: düzenek hazır ve kısa bir duman koşusundan geçti (aşağıda "Deneme koşusu"); UTC gün dönümünü içeren deneme ve hafta
+henüz başlamadı, tablo boştur.
 
 Bu belge M3'ün çıkış kriterinin 8. satırının (`docs/m3-plan.md` §1.3: **20 istemci, bir hafta, kayıp 0**) kaydıdır. Biçim
 sahibin 2026-12-01 yanıtlarından sonra liderin P21 kararıdır; kuralın kendisi `docs/protocol.md` "Kayıp denetimi özeti
@@ -133,6 +134,16 @@ ekran metni), kusur mu değil mi, giderse hangi pakete.
 | # | Kaynak | Bulgu | Kanıt | Karar |
 |---|---|---|---|---|
 
-## 6. Deneme koşusu (m3-pilot-b, 2026-12-01/02)
+## 6. Deneme koşusu (m3-pilot-b)
 
-(Koşunun sonucu buraya yazılır.)
+**Duman koşusu, 2026-12-01, 13:45–14:16 UTC (31 dk).** 20 betikli istemci (10 Edge, 10 Chrome) ve 2 koltuk. Ortada bir kez
+durduruldu ve sürdürüldü (13:58), bir kez aynı ürün kaynağının yeni derlemesine yükseltildi (14:00; göç "yapılacak bir şey
+yok"; derlemeler yalnız düzeneğin düzeltmeleriyle ayrışır). Kanıt komutuyla (`report`) okunan gün satırı: 22/22 oturum açtı,
+22 kapsandı, 22 tamamlanan denetim, uyuşmazlık 0, çözülmemiş işlem hatası 0. Denetim oturum başına UTC gününde bir kez koştuğu
+için bu satır her oturumun yalnız açılıştaki hâlini denetler; gün içindeki trafiği ertesi günün 00:05–01:05 UTC denetimi
+kapsar. Bunu gösterecek olan gün dönümlü deneme henüz yapılmadı.
+
+Koşunun bulduğu ve düzeltilen düzenek hataları: LocalDB örneği paketlenmiş uygulamanın kabuğunda kurulunca gözetmen onu
+göremedi (§2); son sekmesi kapanıp yeniden açılan bir tarayıcı süresiz oturum çerezini kaybedip oturum açma sayfasına düştü
+(çerez artık ürününki gibi kalıcıdır); koltukta tepki seçicisi yüklenmeden aranan emoji bulunamadı; menüsünde olmayan bir
+işlem 30 sn bekleyip anlamsız bir zaman aşımıyla döndü.
