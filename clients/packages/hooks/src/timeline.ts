@@ -228,6 +228,8 @@ export class TimelineWindow {
   /** Grows with every stop and every placement: work of an older one is dropped. */
   private generation = 0;
   private refreshQueued = false;
+  /** The store changed before the first placement finished: re-read once it has. */
+  private changedWhilePlacing = false;
   private running = false;
   private unsubscribe: (() => void) | null = null;
   private readable = true;
@@ -417,7 +419,13 @@ export class TimelineWindow {
   }
 
   private queueRefresh(): void {
-    if (this.refreshQueued || !this.loaded) return;
+    if (!this.loaded) {
+      // The placement's read may have run before this change (an Ack or an event that arrived
+      // while the conversation opened): it is read again once the window stands.
+      this.changedWhilePlacing = true;
+      return;
+    }
+    if (this.refreshQueued) return;
     this.refreshQueued = true;
     this.enqueue(async (generation) => {
       this.refreshQueued = false;
@@ -691,6 +699,10 @@ export class TimelineWindow {
     this.loaded = true;
     this.trim(place.key === undefined ? 'top' : 'both');
     this.rebuild();
+    if (this.changedWhilePlacing) {
+      this.changedWhilePlacing = false;
+      this.queueRefresh();
+    }
   }
 
   // ---- Growing and re-reading -----------------------------------------------------------------

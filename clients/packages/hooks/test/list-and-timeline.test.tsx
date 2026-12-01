@@ -229,6 +229,26 @@ describe('timeline window', () => {
     expect(result.current.firstItemIndex).toBe(firstIndex - 1);
   });
 
+  test('a message stored while the window is first placed is shown (flow B9)', async () => {
+    const chat = setUp(0, 0);
+    // The Ack or event lands after the placement read the device and before it stood.
+    const read = chat.client.messageViews.bind(chat.client);
+    let first = true;
+    chat.client.messageViews = async (id, query) => {
+      const views = await read(id, query);
+      if (first) {
+        first = false;
+        chat.stored.set(C, [message(C, 1)]);
+        chat.patch(C, { messagesVersion: 1, lastSeq: 1n });
+      }
+      return views;
+    };
+    const { result } = renderHook(() => useTimeline(C), { wrapper: wrapper(chat) });
+    await waitFor(() => {
+      expect(result.current.entries.map((e) => e.key)).toEqual(['m:m-1']);
+    });
+  });
+
   test('what was seen moves the read cursor only while the timeline is readable', async () => {
     const chat = setUp(5, 0);
     const { result, rerender } = renderHook(
