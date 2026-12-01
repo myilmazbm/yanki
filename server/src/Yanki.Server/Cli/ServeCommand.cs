@@ -31,9 +31,13 @@ internal static class ServeCommand
         YankiHostFactory.ConfigureApplication(app);
         Modules.MapModules(app);
 
+        // Resolved before the host runs: whoever owns the host (a test factory, say) may dispose its services as it
+        // stops it, and the monitor's decision is a field of the singleton that outlives the container.
+        var exitMonitor = app.Services.GetService<Diagnostics.Metrics.HostExitMonitor>();
+
         await app.StartAsync(cancellationToken);
         await app.WaitForShutdownAsync(cancellationToken);
 
-        return app.Services.GetService<Diagnostics.Metrics.HostExitMonitor>()?.ExitCode ?? ExitCode.Success;
+        return exitMonitor?.ExitCode ?? ExitCode.Success;
     }
 }
