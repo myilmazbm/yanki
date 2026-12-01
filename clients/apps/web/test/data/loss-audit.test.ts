@@ -1,5 +1,6 @@
 // The loss audit's schedule (src/data/lossAudit.ts): after the list is synced, once per UTC day
-// and session, before midnight for a session that starts just before it, quiet until the
+// and session (again when the failed sends change), before midnight for a session that starts
+// just before it, quiet until the
 // connection is open, and a failed run tried again with a growing pause, never two at once.
 import { MemoryStorage, noopLogger } from '@yanki/core';
 import type { ChatClient, LossAuditResult, NetworkMonitor, TimerHost } from '@yanki/core';
@@ -66,12 +67,18 @@ interface StoreState {
   listSynced: boolean;
   connection: string;
   featureLevel: number;
+  conversations: { outbox: { state: string }[] }[];
 }
 
 function rig(start: number, options: { sessionId?: string; storage?: MemoryStorage } = {}) {
   const clock = new Clock(start);
   const storage = options.storage ?? new MemoryStorage();
-  let state: StoreState = { listSynced: false, connection: 'open', featureLevel: 3 };
+  let state: StoreState = {
+    listSynced: false,
+    connection: 'open',
+    featureLevel: 3,
+    conversations: [{ outbox: [] }],
+  };
   const listeners = new Set<() => void>();
   const runs: { at: number; signal: { readonly aborted: boolean } }[] = [];
   let answer: () => Promise<LossAuditResult> = () => Promise.resolve(result(true));
@@ -126,6 +133,7 @@ test('runs after the list is synced, then once per UTC day and session', async (
   expect(JSON.parse((await tab.storage.kv.get(LOSS_AUDIT_MARK_KEY)) ?? '{}')).toEqual({
     sessionId: 'session-1',
     day: '2026-12-01',
+    failed: 0,
   });
 
   // A reload of the same session that day: nothing more.
@@ -158,6 +166,34 @@ test('a session that starts just before UTC midnight runs before it', async () =
     '2026-12-01',
   ]);
   tab.stop();
+});
+
+test('a send that fails or is resolved after the day’s run makes it run again the same day', async () => {
+  const tab = rig(DAY_1 + 10 * HOUR);
+  tab.set({ listSynced: true });
+  await tab.clock.advance(3 * SECOND);
+  expect(tab.runs).toHaveLength(1);
+
+  // A send fails an hour later: the row would keep the morning's 0 without another run.
+  await tab.clock.advance(HOUR);
+  tab.set({ conversations: [{ outbox: [{ state: 'failed' }] }] });
+  await tab.clock.advance(29 * SECOND);
+  expect(tab.runs).toHaveLength(1);
+  await tab.clock.advance(SECOND);
+  expect(tab.runs).toHaveLength(2);
+  await tab.clock.advance(HOUR);
+  expect(tab.runs).toHaveLength(2); // nothing changed since
+
+  // A reload with the same failed send runs nothing more; the user discards it: one more run.
+  tab.stop();
+  const reload = rig(tab.clock.time, { storage: tab.storage });
+  reload.set({ listSynced: true, conversations: [{ outbox: [{ state: 'failed' }] }] });
+  await reload.clock.advance(HOUR);
+  expect(reload.runs).toHaveLength(0);
+  reload.set({ conversations: [{ outbox: [] }] });
+  await reload.clock.advance(30 * SECOND);
+  expect(reload.runs).toHaveLength(1);
+  reload.stop();
 });
 
 test('quiet until the connection is open; a failed run waits longer each time, never twice at once', async () => {

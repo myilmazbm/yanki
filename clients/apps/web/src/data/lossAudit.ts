@@ -20,6 +20,12 @@
  *   tabs does not ask at once, and late enough for a client clock a few minutes off). The wait
  *   follows the wall clock in steps of at most five minutes, so a computer that slept still runs
  *   the day's audit when it wakes.
+ * - **Again the same day when the failed sends change:** the server's row keeps the failed-send
+ *   count of the session's latest completion that day, and §1.3 line 8 counts the ones the user did
+ *   not resolve. So when the number of failed sends differs from the one at this session-day's
+ *   last completed run (a send failed later, or one was retried or discarded), the audit runs
+ *   again 30 s later. Only conversations changed since then are digested, so such a run is mostly
+ *   its completion report.
  * - **Quiet** while the connection is not open or the browser is offline (it waits for the
  *   connection, then 1–3 s), below feature level 3, and whenever the engine does not run here
  *   (another tab is the active one, the tab is out of date, no session): the data layer starts
@@ -41,7 +47,10 @@ import type {
   TimerHost,
 } from '@yanki/core';
 
-/** `kv` key of the last completed run: `{ sessionId, day }` (deleted with the local data). */
+/**
+ * `kv` key of the last completed run: `{ sessionId, day, failed }`, `failed` the number of failed
+ * sends seen when it completed (deleted with the local data).
+ */
 export const LOSS_AUDIT_MARK_KEY = 'yanki.web.lossAudit';
 
 const SECOND = 1_000;
@@ -58,6 +67,8 @@ export const LOSS_AUDIT_TIMES = {
    */
   first: 1 * SECOND,
   firstSpread: 2 * SECOND,
+  /** A completed run today, then the number of failed sends changed: run again this much later. */
+  recheck: 30 * SECOND,
   /** The next day's run: this long after UTC midnight plus up to `daySpread`. */
   dayStart: 5 * MINUTE,
   daySpread: 60 * MINUTE,
@@ -91,12 +102,19 @@ function nextMidnight(ms: number): number {
   return (Math.floor(ms / DAY) + 1) * DAY;
 }
 
-function parseMark(text: string | undefined): { sessionId: string; day: string } | undefined {
+function parseMark(
+  text: string | undefined,
+): { sessionId: string; day: string; failed?: number } | undefined {
   if (text === undefined) return undefined;
   try {
-    const parsed = JSON.parse(text) as { sessionId?: unknown; day?: unknown } | null;
+    const parsed = JSON.parse(text) as { sessionId?: unknown; day?: unknown; failed?: unknown } | null;
     if (typeof parsed?.sessionId !== 'string' || typeof parsed.day !== 'string') return undefined;
-    return { sessionId: parsed.sessionId, day: parsed.day };
+    const mark: { sessionId: string; day: string; failed?: number } = {
+      sessionId: parsed.sessionId,
+      day: parsed.day,
+    };
+    if (typeof parsed.failed === 'number') mark.failed = parsed.failed;
+    return mark;
   } catch {
     return undefined;
   }
@@ -120,6 +138,8 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
   let failures = 0;
   /** The UTC day of this session's last completed run. */
   let doneDay: string | undefined;
+  /** The failed sends seen when that run completed; unknown: no same-day re-run. */
+  let doneFailed: number | undefined;
   /** Wall-clock time of the next run; `null` until the list is synced. */
   let dueAt: number | null = null;
   let timer: unknown = null;
@@ -133,6 +153,23 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
       network.online
     );
   };
+
+  /**
+   * The failed sends now, from the store's view of the queue. The schedule compares this with
+   * itself (the count at the last completion), never with the core's reported number, so a send
+   * the views do not show cannot make it run again and again.
+   */
+  const failedNow = (): number => {
+    let count = 0;
+    for (const conversation of client.store.getState().conversations) {
+      for (const entry of conversation.outbox) if (entry.state === 'failed') count += 1;
+    }
+    return count;
+  };
+
+  /** Today's run is done, but the failed sends changed since: it runs again (§1.3 line 8). */
+  const owesRecheck = (now: number): boolean =>
+    doneFailed !== undefined && doneDay === utcDay(now) && failedNow() !== doneFailed;
 
   /** A short wait, ending before UTC midnight when the day's run is still owed. */
   const soon = (now: number): number => {
@@ -182,6 +219,7 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
     if (result?.reported === true) {
       failures = 0;
       doneDay = utcDay(now);
+      doneFailed = failedNow();
       logger.info('loss audit completed', {
         conversationsChecked: result.conversationsChecked,
         mismatches: result.mismatches,
@@ -192,7 +230,7 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
       dueAt = nextDay(now);
       arm();
       await kv
-        .set(LOSS_AUDIT_MARK_KEY, JSON.stringify({ sessionId, day: doneDay }))
+        .set(LOSS_AUDIT_MARK_KEY, JSON.stringify({ sessionId, day: doneDay, failed: doneFailed }))
         .catch(() => undefined);
       return;
     }
@@ -209,7 +247,7 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
       arm();
       return;
     }
-    if (doneDay === utcDay(now)) {
+    if (doneDay === utcDay(now) && !owesRecheck(now)) {
       dueAt = nextDay(now);
       arm();
       return;
@@ -234,6 +272,12 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
       waiting = false;
       dueAt = soon(timers.now());
       arm();
+      return;
+    }
+    const now = timers.now();
+    if (!waiting && dueAt > now + LOSS_AUDIT_TIMES.recheck && owesRecheck(now)) {
+      dueAt = now + LOSS_AUDIT_TIMES.recheck;
+      arm();
     }
   };
 
@@ -241,7 +285,10 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
   const offNetwork = network.subscribe(onChange);
   void (async () => {
     const mark = parseMark(await kv.get(LOSS_AUDIT_MARK_KEY).catch(() => undefined));
-    if (mark?.sessionId === sessionId) doneDay = mark.day;
+    if (mark?.sessionId === sessionId) {
+      doneDay = mark.day;
+      doneFailed = mark.failed;
+    }
     loaded = true;
     onChange();
   })();

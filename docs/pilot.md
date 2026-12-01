@@ -270,7 +270,9 @@ denetlemez. Açık kalan sekme ertesi UTC gününün ilk saatinde (00:05–01:05
 bilgisayar uyuyorsa uyandığında. Bağlantı yokken beklemez, bağlantı dönünce denetler; bildirimi sunucuya ulaşmayan denetim
 1, 2, 4 … 30 dakikalık aralarla yeniden denenir. UTC gece yarısından hemen önce açılan oturum denetimi gece yarısından önce
 bitirmeye çalışır. Denetim yalnız son denetimden beri değişen konuşmalara özet ister (elli konuşmalı biri için sıradan bir
-günde birkaç on istek, sunucunun kişi başına günlük 2.000 bütçesinin çok altında).
+günde birkaç on istek, sunucunun kişi başına günlük 2.000 bütçesinin çok altında). O gün denetim bittikten sonra kalıcı hatalı
+gönderimlerin sayısı değişirse (bir gönderim sonradan kalıcı hataya düşer ya da kullanıcı birini yeniden dener veya siler)
+sekme 30 sn sonra yeniden denetler; satır o günün son denetiminin sayısını gösterir.
 
 ### 6.2 Başarısız gün (§1.3 madde 8)
 
@@ -278,8 +280,8 @@ Bir gün şu durumların **herhangi birinde** başarısızdır:
 
 1. Ekran o gün için "kapalı" diyor.
 2. Bir satırın Sonucu **"Tamamlanmadı"**: o oturum o gün hiç denetim bitirmedi ya da bitirdiğini bildiremedi. Birkaç saniye
-   yaşamış bir oturum da sayılır (sohbet listesi geldikten sonraki 1–3 sn dolmadan kapanan sekme denetlemez): çıkış kriteri ancak eksiksiz
-   kapsamayla kapanır. Böyle bir satırda "Son denetim" boştur; "İlk görülme" oturumun o günkü ilk eşitlemesidir ve oturumun ne
+   yaşamış bir oturum da sayılır (sohbet listesi geldikten sonraki 1–3 sn dolmadan kapanan sekme denetlemez): çıkış kriteri
+   ancak eksiksiz kapsamayla kapanır. Böyle bir satırda "Son denetim" boştur; "İlk görülme" oturumun o günkü ilk eşitlemesidir ve oturumun ne
    kadar yaşadığını söylemez. Bütün gün açık kalmış ama bağlantısı hiç dönmemiş bir sekme de, birkaç saniyelik bir sekme de
    böyle görünür; satırı "kısa ömürlü" diye geçmeyin, araştırın.
    Ürün bir oturumun o günkü etkinliğini başka bir yerde göstermez (düğüm logu oturum başına satır yazmaz). Bakılacaklar:
@@ -287,9 +289,10 @@ Bir gün şu durumların **herhangi birinde** başarısızdır:
    İstemci hataları ekranındaki raporları ve kullanıcının kendisi (o gün sekme açık mıydı, ne kadar).
 3. Sonuç **"Uyuşmazlık"** (Uyuşmazlık sütunu > 0): istemcinin elindeki mesajlar sunucudakilerle tutmadı. Bu, kayıp şüphesidir; o gün
    §6.4'teki her şeyi toplayın.
-4. Sonuç **"Kalıcı hatalı işlem"** (o sütun > 0): istemcinin son denetiminde, gönderilemeyip kalıcı hataya düşmüş ve
-   kullanıcının henüz çözmediği (yeniden denemediği ya da silmediği) gönderimler vardı. (Sunucunun kendi "tamam" bayrağı bunu
-   saymaz; ekranın Sonuç sütunu sayar.)
+4. Sonuç **"Kalıcı hatalı işlem"** (o sütun > 0): istemcinin o günkü son denetiminde, gönderilemeyip kalıcı hataya düşmüş
+   ve kullanıcının henüz çözmediği (yeniden denemediği ya da silmediği) gönderimler vardı. Sayı değiştikçe istemci yeniden
+   denetlediğinden (§6.1) bu, oturumun o günkü son durumudur; gün içinde düşüp aynı gün çözülen bir gönderim sayılmaz.
+   (Sunucunun kendi "tamam" bayrağı bunu saymaz; ekranın Sonuç sütunu sayar.)
 
 Ayrıca kaydedin (günü kendiliğinden başarısız yapmaz, sahibe sorulur): İstemci hataları ekranında `operation_failed`
 türündeki raporlar. Kalıcı hataya düşen bir düzenleme, silme ya da tepki kuyruktan çıkar ve mesaj sunucudaki hâline döner;
