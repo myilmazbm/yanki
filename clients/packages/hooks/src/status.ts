@@ -43,6 +43,11 @@ class ListSync {
   /**
    * `reconcile` also resolves when the `/sync` failed. A sync that ran while the connection was
    * down proves nothing: the next time the connection is up, it is asked again.
+   *
+   * Known limit (open for the lead): a `/sync` that failed while the connection was up (a 503, a
+   * timeout) counts as synchronised here, because the core exposes no signal of a successful
+   * `/sync`; a link to a conversation the device does not know can then say "not found" until a
+   * later `/sync` lists it. The proposed fix is a flag in `ChatState` set by a successful `/sync`.
    */
   private settle(): void {
     if (this.client.store.getState().connection === 'open') {
@@ -97,8 +102,9 @@ export type ConversationStatus =
  * A conversation's view, and whether its absence means something. One the store knew and then
  * dropped (the user was removed: the protocol drops it from the list) is unknown at once. One it
  * never knew (a link to a conversation this device has not seen) is unknown only once the list
- * has been synchronised with the server; until then it is pending, so a link never says "not
- * found" while the first synchronisation runs.
+ * has been synchronised with the server; until then it is pending, so a link does not say "not
+ * found" while the first synchronisation runs (except after a failed `/sync`, see
+ * {@link ListSync}'s known limit).
  */
 export function useConversationStatus(conversationId: string): ConversationStatus {
   const id = normalizeId(conversationId);
