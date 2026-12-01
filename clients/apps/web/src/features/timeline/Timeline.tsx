@@ -26,7 +26,8 @@ import { useConversationStatus } from './status.ts';
  * are asked for while the reader is still `prefetchRows` rows below the window's top, so a page is
  * prepended above the rendered rows instead of at the screen's edge, and rows not measured yet are
  * estimated at one line. With both the jump is gone at native speed (0 px, against 238 px with
- * Spike C's settings alone); `increaseViewportBy` did not help and is not used.
+ * Spike C's settings alone); `increaseViewportBy` did not help and is not used. Under 4x CPU
+ * throttling it is not gone (the README's open points): fewer frames jump, the largest is larger.
  *
  * `VITE_YANKI_TIMELINE_VARIANT=spike-c` exists for that tool only, which builds the app once more
  * to measure the jump before the change; a product build never sets it.

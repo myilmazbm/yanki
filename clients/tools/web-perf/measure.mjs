@@ -244,7 +244,7 @@ async function runOnce(profile, seed, variant, throttle, run) {
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle });
     const [first, ...others] = seed.conversationIds;
     // Cold start: a new browser process opening a conversation from the local store.
-    await page.goto(`${BASE}/c/${first}`);
+    await page.goto(`${BASE}/chat/${first}`);
     const cold = await page.evaluate(() => window.__perf.coldStart);
     // Conversation switch: the route changes, until the newest row of the other one is painted.
     const switches = [];
@@ -252,7 +252,7 @@ async function runOnce(profile, seed, variant, throttle, run) {
       const target = others[(run * 5 + index) % others.length];
       switches.push(
         await page.evaluate(
-          ([id, seq]) => window.__perf.open(`/c/${id}`, seq),
+          ([id, seq]) => window.__perf.open(`/chat/${id}`, seq),
           [target, SEED.messagesEach],
         ),
       );
@@ -260,7 +260,7 @@ async function runOnce(profile, seed, variant, throttle, run) {
     // The 100k conversation: open, write at a window of one page, scroll up through history
     // (pages prepend from the device), write again at the grown window, jump to a seq.
     const bigOpen = await page.evaluate(
-      ([id, seq]) => window.__perf.open(`/c/${id}`, seq),
+      ([id, seq]) => window.__perf.open(`/chat/${id}`, seq),
       [seed.bigId, SEED.bigMessages],
     );
     await page.waitForTimeout(500);
@@ -300,7 +300,7 @@ async function runOnce(profile, seed, variant, throttle, run) {
     );
     const jumpSeq = SEED.bigMessages - 150;
     const jump = await page.evaluate(
-      ([id, seq]) => window.__perf.open(`/c/${id}?seq=${String(seq)}`, seq),
+      ([id, seq]) => window.__perf.open(`/chat/${id}?seq=${String(seq)}`, seq),
       [seed.bigId, jumpSeq],
     );
     // The two sends stay queued (no node): drop them so the next run starts alike.
@@ -314,6 +314,8 @@ async function runOnce(profile, seed, variant, throttle, run) {
       run,
       coldFirstRowMs: cold.firstRow,
       coldReadyMs: cold.ready,
+      coldDocumentMs: cold.documentAt,
+      coldAppFirstRowMs: cold.firstRow - cold.documentAt,
       switchMs: median(switches),
       bigOpenMs: bigOpen,
       sendSmallMs: sendSmall.sent.ms,
@@ -372,6 +374,14 @@ function summary(results) {
   };
   metric('cold start → first timeline row painted, ms', (r) => r.coldFirstRowMs);
   metric('cold start → ready to write, ms', (r) => r.coldReadyMs);
+  metric(
+    'cold start: the page HTML arrived, ms (a browser-side wait in some runs)',
+    (r) => r.coldDocumentMs,
+  );
+  metric(
+    'cold start: HTML arrived → first timeline row painted, ms (the app)',
+    (r) => r.coldAppFirstRowMs,
+  );
   metric('conversation switch → newest row painted, ms (median of 5 per run)', (r) => r.switchMs);
   metric('100k conversation open → newest row painted, ms', (r) => r.bigOpenMs);
   metric(
@@ -415,7 +425,7 @@ try {
         );
         const result = await runOnce(profile, seed, variant, throttle, run);
         console.log(
-          `first row ${result.coldFirstRowMs.toFixed(0)} ms, jump ${result.scroll.maxJumpPx.toFixed(0)} px`,
+          `first row ${result.coldFirstRowMs.toFixed(0)} ms (app ${result.coldAppFirstRowMs.toFixed(0)}), jump ${result.scroll.maxJumpPx.toFixed(0)} px`,
         );
         results.push(result);
       }

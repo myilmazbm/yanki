@@ -15,9 +15,11 @@ node clients/tools/web-perf/measure.mjs --skip-build --profile  # kaydırırken 
 
 1. Web uygulamasını iki kez derler (`vite build`, çıktı geçici klasöre): ürün derlemesi (`fix`) ve zaman çizelgesi listesinin
    yalnız Spike C ayarlarıyla derlemesi (`spike-c`, `VITE_YANKI_TIMELINE_VARIANT`; yukarı kaydırmadaki zıplamanın "önce"si).
-2. Derlemeyi `localhost`'ta sunar. Oturum sorusuna (`GET /api/v1/auth/session`) sabit bir oturumla yanıt verir; öteki `/api`
-   çağrıları 503, WebSocket reddedilir. **Gerçek düğüm yoktur**: uygulama yerel deposundan, bağlantısı kurulamamış hâlde açılır
-   (soğuk açılışın ilk boyadığı da budur).
+2. Derlemeyi `localhost`'ta sunar ve konuşmaları Sohbet bölümünün yolundan açar (`/chat/<id>`, atlama `?seq=` ile; P20 (bm)).
+   Bu dalda yol geçicidir (`router/routes.ts`); birleşmede (`m3-web-stitch`) aynı yol gezinme paketinin rotası olur. Oturum
+   sorusuna (`GET /api/v1/auth/session`) sabit bir oturumla yanıt verir; öteki `/api` çağrıları 503, WebSocket reddedilir.
+   **Gerçek düğüm yoktur**: uygulama yerel deposundan, bağlantısı kurulamamış hâlde açılır (soğuk açılışın ilk boyadığı da
+   budur).
 3. Bir tarayıcı profilinde uygulamanın IndexedDB deposunu bir kez tohumlar (`seed.ts`, `@yanki/storage-idb` ile, motorun
    yazdığı biçimde): 500 konuşma × 200 mesaj ve 100.000 mesajlık bir konuşma; mesajların üçte biri thread yanıtı; gövde
    karışımı Spike C'ninki (kısa, orta, uzun, biçimli). Belirlenimcidir.
@@ -31,11 +33,12 @@ node clients/tools/web-perf/measure.mjs --skip-build --profile  # kaydırırken 
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Soğuk açılış → ilk satır     | Gezinmenin başından (`performance.now()` = 0) bir konuşmanın ilk zaman çizelgesi satırının boyanmasına                                                                                                                               |
 | Soğuk açılış → yazmaya hazır | Yazma alanı etkin ve satırlar boyanmış                                                                                                                                                                                               |
+| Belge → ilk satır            | Sayfanın HTML'inin gelişinden (gezinme zamanlamasının `responseEnd`'i) ilk satırın boyanmasına: uygulamanın kendi payı (aşağıdaki açık noktalara bakın)                                                                              |
 | Konuşma geçişi               | Yol değişiminden yeni konuşmanın en yeni satırının boyanmasına (koşu başına 5 geçişin ortancası)                                                                                                                                     |
 | 100k açılış                  | Aynı şekilde, 100.000 mesajlık konuşmaya geçiş                                                                                                                                                                                       |
 | Yukarı kaydırma (S4b)        | En alttan 6 sn, 5.000 px/sn; geçmiş cihazdan sayfa sayfa üste eklenir. Teslim edilen 60 Hz kare, 20 ms'yi aşan kare, p99 ve en uzun kare, izlenen satırın kaydırma adımından sapması (zıplama), eklenen satır, DOM'daki en çok satır |
 | Gönderim                     | 50 satırlık pencerede ve kaydırmadan sonra büyümüş pencerede: Enter'dan bekleyen satırın boyanmasına ve o sırada en uzun kare (pencerenin tümden yeniden okunmasının bedeli)                                                         |
-| Atlama                       | `/c/<id>?seq=` ile hedef satırın boyanmasına                                                                                                                                                                                         |
+| Atlama                       | `/chat/<id>?seq=` ile hedef satırın boyanmasına                                                                                                                                                                                      |
 
 Gönderilen mesajlar koşu sonunda kuyruktan silinir (`seed.ts`, `__yankiClearOutbox`), sonraki koşu aynı yerden başlar.
 
@@ -70,3 +73,22 @@ testleriyle paylaşılıyordu (tanıdır, kayıt değildir). Beşer koşunun ort
 | 100k konuşmaya geçiş, ms                                  | 22,0            | 14,3           | 123,8            | 78,2             |
 | gönderim → bekleyen satır, 50 / ~600 satırlık pencere, ms | 9,1 / 11,8      | 8,1 / 14,2     | 42,0 / 64,3      | 54,8 / 72,7      |
 | `seq`'e atlama, ms                                        | 9,0             | 9,4            | 43,3             | 45,0             |
+
+`fix` ölçümü 2026-12-01'de, bu paketin düzeltme turundan sonra yeniden alındı (aynı koşullar, beşer koşu): doğalda belge →
+ilk satır 255 ms (247–333), 4×'te 965 ms (903–1786); 4×'te en büyük zıplama 376 px (326–380), zıplamalı kare 166 (103–170).
+
+## Açık noktalar (kapanmadı)
+
+- **4× kısıtlamada yukarı kaydırmadaki zıplama.** Düzeltme doğal hızda zıplamayı kaldırır, 4×'te kaldırmaz: zıplamalı kare
+  azalır (78'e karşı 130), ama en büyük zıplama Spike C ayarlarından büyüktür (352 ve yeniden ölçümde 376 px'e karşı 296).
+  Spike C'nin "zayıf makine" noktası açıktır.
+- **Soğuk açılışın iki kipi tarayıcınındır, uygulamanın değil.** Yavaş koşularda gezinme zamanlamasında `fetchStart` ile
+  `domainLookupStart` arasında yaklaşık 950 ms vardır: yeni tarayıcı süreci sayfa isteğine başlamadan bekler; hızlı koşularda bu
+  aralık 0'dır. Uygulamanın kendi payı (belge → ilk satır) iki kipte de aynıdır (doğalda yaklaşık 250 ms). "Soğuk açılış → ilk
+  satır" satırı bu bekleyişi içerir; `m3-measure` belge → ilk satır satırını ya da gerçek bir tarayıcı başlangıcını kullanmalıdır.
+  4×'te uygulamanın payı yaklaşık 1 sn'dir; §6'nın 500 ms satırının zayıf makinede tutup tutmadığı `m3-measure`'ındır.
+- **Tohumda okunmamış mesaj yoktur.** Açılış ve geçiş hep en yeni mesajdan ölçülür; ilk okunmamışa uzak bir konuşmanın açılışı
+  (sayfa sayfa yükleme, `Timeline.tsx`'teki `REACH_LIMIT`) ölçülmez.
+- **Thread yanıtları sıradan satır olarak çizilir.** Tohumdaki mesajların üçte biri yanıttır; zaman çizelgesi penceresi
+  (`@yanki/hooks`) bugün onları ana akışa koyar (T1 okumaz). Kare ve satır sayıları ürünün sahip olmayacağı bir karışımla
+  alınmıştır; pencere yanıtları dışarıda bırakınca yeniden ölçülmelidir.

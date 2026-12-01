@@ -39,13 +39,17 @@
     });
   }
 
-  // ---- Cold start: recorded from the first script of the page on.
-  const cold = { firstRow: null, ready: null };
+  // ---- Cold start: recorded from the first script of the page on. `documentAt` is when the page's
+  // HTML had arrived: a new browser process sometimes waits about a second before it even starts
+  // the navigation's request (navigation timing: `fetchStart` → `domainLookupStart`), which is the
+  // browser's, not the app's; the time after it is the app's own part.
+  const cold = { firstRow: null, ready: null, documentAt: null };
   const coldStart = (async () => {
     await new Promise((resolve) => {
       if (document.body !== null) resolve();
       else document.addEventListener('DOMContentLoaded', () => resolve(), { once: true });
     });
+    cold.documentAt = performance.getEntriesByType('navigation')[0]?.responseEnd ?? 0;
     cold.firstRow = await when(() => document.querySelector('[data-row]') !== null);
     cold.ready = await when(() => {
       const field = document.querySelector('textarea');
