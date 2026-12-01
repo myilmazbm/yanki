@@ -20,12 +20,34 @@
       * SERVICE_ACCOUNT and DATADIR are remembered under HKLM\SOFTWARE\Yanki (a permanent
         component writes them, AppSearch reads them back) and a command-line value wins
         over the remembered one; SERVICE_ACCOUNT falls back to LocalSystem;
+      * the failure flag (recovery also after a stop with a non-zero exit code) comes from the
+        deferred, non-impersonated custom action ConfigureServiceFailureFlag running
+        sc.exe failureflag after ConfigureServiceRecovery;
+      * the project's LICENSE.txt and THIRD-PARTY-NOTICES.md are laid down next to the host;
       * the MSI opens no firewall port (Set-YankiFirewall.ps1 owns the firewall);
       * SERVICE_PASSWORD stays empty, hidden and is never written to the registry
         (gMSA accounts are passwordless);
       * UpgradeCode and ARP metadata are what operations expects.
 
-    No service is registered and nothing is written outside the temp folder.
+    Without -RehearseService no service is registered and nothing is written outside the
+    temp folder.
+
+    -RehearseService (a throw-away machine only: a CI runner or a lab VM) then installs the
+    MSI for real and proves what reading cannot:
+
+      * sc.exe qfailureflag reports the failure flag on the installed service, and
+        sc.exe qfailure the 5 s / 10 s / 30 s restarts;
+      * the node starts as the service (http lab URL, no SQL Server needed: it answers
+        /api/v1/ping and reports not ready) and a stop asked for with Stop-Service ends with
+        exit code 0 and is not restarted;
+      * a node that fails while running (exit code 4) is restarted by the service manager:
+        the service ends with exit code 4 and is running again in a new process within the
+        first recovery delay plus margin. yanki.exe has no way yet to make a running node
+        fail on purpose; -FaultDrill names the setting that does it once one exists. Without
+        it this check fails and says so: the restart after exit code 4 is not proven.
+
+    The rehearsal removes the service and the product again (msiexec /x); the data
+    directory and HKLM\SOFTWARE\Yanki stay, as after every uninstall.
 
 .PARAMETER MsiPath
     MSI to validate. Defaults to the newest artifacts\Yanki.Server-*.msi.
@@ -40,18 +62,48 @@
 .PARAMETER SkipWeb
     The MSI was built with Build-Msi.ps1 -SkipWeb: assert that it carries no web folder instead.
 
+.PARAMETER RehearseService
+    After the checks above, install the MSI for real and rehearse the service (see the
+    description). Needs an elevated session, -AcknowledgeServiceInstall and a machine without
+    a Yanki service and without HKLM\SOFTWARE\Yanki.
+
+.PARAMETER AcknowledgeServiceInstall
+    Confirms that this machine may get the Yanki service installed and removed.
+
+.PARAMETER FaultDrill
+    An environment variable assignment NAME=VALUE that makes a running node fail on its own a
+    few seconds after it started (a background service that throws), so that the host ends
+    with exit code 4. It is set on the service's environment for the fault step only. yanki.exe
+    has no such setting yet (docs/pilot.md); without it the fault step fails.
+
+.PARAMETER Port
+    HTTP port of the rehearsal node's lab URL. Default 18080.
+
 .EXAMPLE
     .\Test-Msi.ps1 -Verbose
 
 .EXAMPLE
     .\Test-Msi.ps1 -MsiPath D:\drop\Yanki.Server-1.0.0.msi -KeepWorkDir
+
+.EXAMPLE
+    .\Test-Msi.ps1 -RehearseService -AcknowledgeServiceInstall
+    On a CI runner or a throw-away VM: the checks, then the real install and the service rehearsal.
 #>
+# Read by Invoke-ServiceRehearsal from the script scope, which PSScriptAnalyzer cannot follow.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'FaultDrill',
+    Justification = 'Read from the script scope by Invoke-ServiceRehearsal.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Port',
+    Justification = 'Read from the script scope by Invoke-ServiceRehearsal.')]
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [string] $MsiPath,
     [string] $WorkDir,
     [switch] $KeepWorkDir,
-    [switch] $SkipWeb
+    [switch] $SkipWeb,
+    [switch] $RehearseService,
+    [switch] $AcknowledgeServiceInstall,
+    [ValidatePattern('^[A-Za-z_][A-Za-z0-9_]*=.+$')][string] $FaultDrill,
+    [ValidateRange(1024, 65535)][int] $Port = 18080
 )
 
 Set-StrictMode -Version Latest
@@ -66,6 +118,18 @@ if (-not $MsiPath) {
     $MsiPath = $candidate.FullName
 }
 $MsiPath = (Resolve-Path -LiteralPath $MsiPath).Path
+
+if ($RehearseService) {
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw '-RehearseService installs a service and must run elevated.'
+    }
+    if (-not $AcknowledgeServiceInstall) {
+        throw '-RehearseService installs and removes the Yanki service. Run it on a CI runner or a throw-away VM with -AcknowledgeServiceInstall.'
+    }
+    if (Get-Service -Name Yanki -ErrorAction SilentlyContinue) { throw 'A Yanki service already exists on this machine; use a clean machine.' }
+    if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Yanki') { throw 'HKLM\SOFTWARE\Yanki exists (an earlier MSI install); use a clean machine.' }
+}
 
 if (-not $WorkDir) {
     $WorkDir = Join-Path $env:TEMP ('yanki-msi-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -159,6 +223,12 @@ if ($PSCmdlet.ShouldProcess($WorkDir, 'Administrative install (msiexec /a) extra
     Assert-True ($appSettings.Count -ge 1) 'appsettings.json laid down in the install folder'
     $msalExtracted = @(Get-ChildItem -LiteralPath $WorkDir -Recurse -Filter 'msalruntime*.dll' -ErrorAction SilentlyContinue)
     Assert-True ($msalExtracted.Count -eq 0) "msalruntime.dll not laid down (no redistribution grant; actual: $($msalExtracted.Count))"
+    if ($exe) {
+        foreach ($name in 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md') {
+            $file = Join-Path $exe.DirectoryName $name
+            Assert-True ((Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).Length -gt 0) "$name laid down next to the host"
+        }
+    }
 }
 
 # --- Metadata assertions (read straight from the MSI, no extraction required) ---
@@ -264,6 +334,29 @@ Assert-True ($caSeq -gt 0 -and $executeSeq['ConfigureServiceRecovery'][1] -ceq '
     'ConfigureServiceRecovery is conditioned NOT REMOVE~="ALL" (install, repair, upgrade; not uninstall)'
 Assert-True (-not $uiSeq.ContainsKey('ConfigureServiceRecovery')) 'ConfigureServiceRecovery is not in the UI sequence'
 
+# --- Failure flag ----------------------------------------------------------------------
+# Same as Install-Yanki.ps1: recovery also after a stop with a non-zero exit code (the node's 4).
+$flagTarget = '"[System64Folder]sc.exe" failureflag Yanki 1'
+$flagCa = if ($customActions.ContainsKey('ConfigureServiceFailureFlag')) { $customActions['ConfigureServiceFailureFlag'] } else { $null }
+Assert-True ($null -ne $flagCa) 'custom action ConfigureServiceFailureFlag exists'
+if ($flagCa) {
+    Assert-True ($flagCa[1] -eq '3106') "ConfigureServiceFailureFlag is type 34, deferred, not impersonated, return checked (Type 3106; actual: $($flagCa[1]))"
+    Assert-True ($flagCa[2] -eq 'System64Folder') "ConfigureServiceFailureFlag runs in System64Folder (actual: $($flagCa[2]))"
+    Assert-True ($flagCa[3] -ceq $flagTarget) "ConfigureServiceFailureFlag command line is: $flagTarget (actual: $($flagCa[3]))"
+}
+$flagSeq = Get-Seq $executeSeq 'ConfigureServiceFailureFlag'
+Assert-True ($flagSeq -gt $caSeq -and $caSeq -gt 0 -and $flagSeq -lt $finalizeSeq) `
+    "ConfigureServiceFailureFlag runs after ConfigureServiceRecovery and before InstallFinalize (sequence $flagSeq)"
+Assert-True ($flagSeq -gt 0 -and $executeSeq['ConfigureServiceFailureFlag'][1] -ceq 'NOT REMOVE~="ALL"') `
+    'ConfigureServiceFailureFlag is conditioned NOT REMOVE~="ALL" (install, repair, upgrade; not uninstall)'
+Assert-True (-not $uiSeq.ContainsKey('ConfigureServiceFailureFlag')) 'ConfigureServiceFailureFlag is not in the UI sequence'
+
+# --- Licence and notices ---------------------------------------------------------------
+$fileNames = @((Get-MsiTable -Path $MsiPath -Query 'SELECT `FileName` FROM `File`' -ColumnCount 1) | ForEach-Object { ($_[0] -split '\|')[-1] })
+foreach ($name in 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md') {
+    Assert-True ($fileNames -contains $name) "$name is in the File table"
+}
+
 # --- Remembered SERVICE_ACCOUNT / DATADIR ------------------------------------------------
 $registry = Get-MsiTable -Path $MsiPath -Query 'SELECT `Root`,`Key`,`Name`,`Value`,`Component_` FROM `Registry`' -ColumnCount 5
 function Find-RegistryRow {
@@ -337,6 +430,118 @@ Assert-True ($fwTables.Count -eq 0) 'the MSI opens no firewall port'
 if (-not $KeepWorkDir -and (Test-Path -LiteralPath $WorkDir)) {
     if ($PSCmdlet.ShouldProcess($WorkDir, 'Remove extraction folder')) {
         Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# --- Service rehearsal (-RehearseService): a real install on a throw-away machine -------------
+
+function Get-YankiServiceState {
+    $svc = Get-CimInstance -ClassName Win32_Service -Filter "Name='Yanki'"
+    if (-not $svc) { return $null }
+    return [pscustomobject]@{ State = $svc.State; ProcessId = [int]$svc.ProcessId; ExitCode = [int]$svc.ExitCode }
+}
+
+function Wait-YankiRunning {
+    param([int] $Seconds = 60)
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        $state = Get-YankiServiceState
+        if ($state -and $state.State -eq 'Running' -and $state.ProcessId -gt 0) { return $state }
+        Start-Sleep -Milliseconds 500
+    }
+    return Get-YankiServiceState
+}
+
+function Invoke-ServiceRehearsal {
+    $sc = "$env:SystemRoot\System32\sc.exe"
+    $install = Join-Path (Split-Path -Parent $PSScriptRoot) 'Install-Yanki.ps1'
+    $serviceKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\Yanki'
+    $pingUrl = "http://127.0.0.1:$Port/api/v1/ping"
+
+    Write-Host ''
+    Write-Host '--- service rehearsal (real install) ---'
+    $log = Join-Path $env:TEMP 'yanki-rehearsal-msi-install.log'
+    # /norestart: with /qn msiexec would otherwise reboot the machine by itself if it decides one is needed.
+    $proc = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" `
+        -ArgumentList @('/i', "`"$MsiPath`"", '/qn', '/norestart', '/l*v', "`"$log`"") -Wait -PassThru
+    Assert-True ($proc.ExitCode -eq 0) "msiexec /i exited with 0 (actual: $($proc.ExitCode); log: $log)"
+    if ($proc.ExitCode -ne 0) { return }
+
+    try {
+        $flag = & $sc qfailureflag Yanki | Out-String
+        Assert-True ($flag -match 'FAILURE_ACTIONS_ON_NONCRASH_FAILURES\s*:\s*TRUE') 'installed service: failure flag on (sc.exe qfailureflag)'
+        $qf = & $sc qfailure Yanki | Out-String
+        $delays = @([regex]::Matches($qf, 'RESTART -- Delay = (\d+)') | ForEach-Object { $_.Groups[1].Value })
+        Assert-True (($delays -join '/') -eq '5000/10000/30000') "installed service: restart after 5 s / 10 s / 30 s (actual: '$($delays -join '/')')"
+
+        # A lab node without SQL Server: it starts, answers ping and reports not ready, which is all the
+        # service manager sees.
+        & $install -AclOnly -Confirm:$false | Out-Null
+        & $install -ConfigOnly -Urls "http://+:$Port" -NodeId 'rehearsal' -Confirm:$false `
+            -SqlConnectionString 'Server=127.0.0.1,1;Database=YankiRehearsal;Integrated Security=true;Encrypt=false;Connect Timeout=2' | Out-Null
+
+        Start-Service -Name Yanki
+        $first = Wait-YankiRunning
+        $nodeSeen = $null
+        for ($i = 0; $i -lt 30 -and -not $nodeSeen; $i++) {
+            try { $nodeSeen = (Invoke-RestMethod -Uri $pingUrl -TimeoutSec 5).nodeId }
+            catch { Start-Sleep -Seconds 2 }
+        }
+        Assert-True ($null -ne $first -and $first.State -eq 'Running' -and $nodeSeen -eq 'rehearsal') `
+            "the node runs as the service and answers $pingUrl (state $($first.State), node '$nodeSeen')"
+
+        # A requested stop ends with 0 and is not restarted (the first recovery action would run after 5 s).
+        Stop-Service -Name Yanki
+        (Get-Service -Name Yanki).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(90))
+        Start-Sleep -Seconds 15
+        $after = Get-YankiServiceState
+        Assert-True ($after.State -eq 'Stopped' -and $after.ExitCode -eq 0) `
+            "Stop-Service: exit code 0 and still stopped 15 s later (state $($after.State), exit code $($after.ExitCode))"
+
+        # A node that fails while running ends with exit code 4 and the service manager starts it again.
+        if (-not $FaultDrill) {
+            Assert-True $false ('exit code 4 restarts the service: NOT PROVEN. yanki.exe has no way yet to make a running node ' +
+                'fail on purpose; pass -FaultDrill NAME=VALUE once it has one (docs/pilot.md).')
+            return
+        }
+        New-ItemProperty -Path $serviceKey -Name Environment -PropertyType MultiString -Value @($FaultDrill) -Force | Out-Null
+        try {
+            Start-Service -Name Yanki
+            $started = Wait-YankiRunning
+            $firstProcess = if ($started) { $started.ProcessId } else { 0 }
+            $sawFailure = $false
+            $restarted = $null
+            $deadline = (Get-Date).AddSeconds(120)
+            while ((Get-Date) -lt $deadline -and -not $restarted) {
+                $state = Get-YankiServiceState
+                if (-not $state) { break }
+                if ($state.State -ne 'Running' -and $state.ExitCode -eq 4) { $sawFailure = $true }
+                if ($sawFailure -and $state.State -eq 'Running' -and $state.ProcessId -gt 0 -and $state.ProcessId -ne $firstProcess) {
+                    $restarted = $state
+                }
+                Start-Sleep -Milliseconds 250
+            }
+            Assert-True $sawFailure 'the failing node ended the service with exit code 4'
+            Assert-True ($null -ne $restarted) 'the service manager started the service again in a new process (failure flag and recovery action)'
+        }
+        finally {
+            Remove-ItemProperty -Path $serviceKey -Name Environment -ErrorAction SilentlyContinue
+            Stop-Service -Name Yanki -ErrorAction SilentlyContinue
+        }
+    }
+    finally {
+        Stop-Service -Name Yanki -ErrorAction SilentlyContinue
+        $proc = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList @('/x', "`"$MsiPath`"", '/qn', '/norestart') -Wait -PassThru
+        Assert-True ($proc.ExitCode -eq 0) "msiexec /x exited with 0 (actual: $($proc.ExitCode))"
+    }
+}
+
+if ($RehearseService) {
+    if ($script:Failures.Count -gt 0) {
+        Write-Host 'Service rehearsal skipped: the checks above failed.'
+    }
+    elseif ($PSCmdlet.ShouldProcess('Yanki service', 'Install the MSI for real and rehearse the service')) {
+        Invoke-ServiceRehearsal
     }
 }
 
