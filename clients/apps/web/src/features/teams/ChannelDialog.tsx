@@ -17,13 +17,7 @@ import {
   TextField,
   useT,
 } from '../../ui/index.ts';
-import {
-  AddPeopleDialog,
-  ConfirmDialog,
-  MAX_CHANNEL_TITLE,
-  MAX_DESCRIPTION,
-  TextArea,
-} from './dialogs.tsx';
+import { AddPeopleDialog, ConfirmDialog, MAX_DESCRIPTION, TextArea } from './dialogs.tsx';
 import { teamsMessages } from './messages.ts';
 import type { TeamsTranslate } from './messages.ts';
 import { problemText } from './problems.ts';
@@ -95,7 +89,6 @@ export function ChannelDialog({
   const [adding, setAdding] = useState(false);
   const members = useChannelMembers(channel.id, canReadChannel(access) && open);
 
-  const titleTooLong = Array.from(title.trim()).length > MAX_CHANNEL_TITLE;
   const topicTooLong = Array.from(topic.trim()).length > MAX_DESCRIPTION;
   const changed =
     (!channel.general && title.trim() !== (channel.title ?? '')) ||
@@ -114,8 +107,7 @@ export function ChannelDialog({
   }
 
   async function save() {
-    if (!changed || titleTooLong || topicTooLong || (!channel.general && title.trim() === ''))
-      return;
+    if (!changed || topicTooLong || (!channel.general && title.trim() === '')) return;
     setSaving(true);
     try {
       await act('editChannel', async () => {
@@ -229,7 +221,6 @@ export function ChannelDialog({
                 label={t('channelName')}
                 value={title}
                 required
-                {...(titleTooLong ? { error: t('tooLong', { max: MAX_CHANNEL_TITLE }) } : {})}
                 onChange={(event) => {
                   setTitle(event.currentTarget.value);
                 }}
@@ -242,11 +233,7 @@ export function ChannelDialog({
               onChange={setTopic}
             />
             <div className="flex items-center gap-2">
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={!changed || saving || titleTooLong || topicTooLong}
-              >
+              <Button type="submit" variant="primary" disabled={!changed || saving || topicTooLong}>
                 {t('save')}
               </Button>
               {saving ? <Spinner size="sm" label={t('saving')} /> : null}

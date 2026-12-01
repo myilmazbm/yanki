@@ -23,8 +23,8 @@ import type { TeamAction } from './problems.ts';
 /** docs/protocol.md "Sınırlar ve hız (M3)": team name 100, description and topic 1,000 code points. */
 export const MAX_TEAM_NAME = 100;
 export const MAX_DESCRIPTION = 1000;
-/** `Yanki:Chat:MaxGroupTitleLength` default; the server answers 422 above its own setting. */
-export const MAX_CHANNEL_TITLE = 200;
+// A channel title's limit is `Yanki:Chat:MaxGroupTitleLength` (200 by default, up to 1,000) and is
+// not announced to the client: the server's 422 says when a title is too long.
 /** People per add request after de-duplication. */
 export const MAX_ADD = 250;
 
@@ -290,9 +290,8 @@ export function CreateChannelDialog({
   const submit = useSubmit('createChannel');
   const key = useRef<{ signature: string; requestId: string } | null>(null);
   const trimmed = title.trim();
-  const titleTooLong = codePoints(trimmed) > MAX_CHANNEL_TITLE;
   const topicTooLong = codePoints(topic.trim()) > MAX_DESCRIPTION;
-  const valid = trimmed !== '' && !titleTooLong && !topicTooLong;
+  const valid = trimmed !== '' && !topicTooLong;
 
   function close(next: boolean) {
     if (!next) {
@@ -361,7 +360,6 @@ export function CreateChannelDialog({
           label={t('channelName')}
           value={title}
           required
-          {...(titleTooLong ? { error: t('tooLong', { max: MAX_CHANNEL_TITLE }) } : {})}
           onChange={(event) => {
             setTitle(event.currentTarget.value);
           }}
