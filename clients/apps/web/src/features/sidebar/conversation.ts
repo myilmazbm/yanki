@@ -30,12 +30,15 @@ export function conversationName(
 }
 
 /**
- * The newest message this device holds of a conversation, read again whenever the conversation's
- * messages version grows (and only then): one storage read per change of that conversation. The
- * previous value stays shown while the next is read, so a row does not flicker.
+ * The newest message of the main timeline (no thread reply) this device holds of a conversation,
+ * read again whenever the conversation's messages version grows (and only then): one storage read
+ * per change of that conversation. The previous value stays shown while the next is read, so a
+ * row does not flicker.
  *
  * `null` while nothing is held. The client's public read (`ChatClient.listMessages`) is used
- * because no hook gives a conversation's last message yet; see the package report.
+ * because no hook gives a conversation's last message yet; see the package report. It reads the
+ * stored layer, so an own edit or delete shows once acknowledged, until a hook gives the message
+ * view.
  */
 export function useLastMessage(
   conversationId: string,
@@ -47,7 +50,7 @@ export function useLastMessage(
   );
   useEffect(() => {
     let live = true;
-    client.listMessages(conversationId, { limit: 1 }).then(
+    client.listMessages(conversationId, { limit: 1, roots: true }).then(
       (messages) => {
         if (live) setLast({ id: conversationId, message: messages.at(-1) ?? null });
       },
