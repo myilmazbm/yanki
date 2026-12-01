@@ -249,9 +249,13 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         }
     }
 
+    /// <summary>The reconnect wave aborted this client (the wave split of the report).</summary>
+    public bool WaveAborted { get; private set; }
+
     /// <summary>Drops the connection without a close handshake (reconnect wave); the reconnect is timed from here.</summary>
     public void Abort()
     {
+        WaveAborted = true;
         Interlocked.CompareExchange(ref _kill, Stopwatch.GetTimestamp(), 0);
         _socket?.Abort();
     }
@@ -1302,6 +1306,12 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         {
             stream.AckLatency.RecordTicks(now - pending.Intended);
             Interlocked.Increment(ref stream.Acked);
+        }
+
+        if (pending.Stream is StreamKind.Fanout or StreamKind.Chat
+            && pending.Intended >= Interlocked.Read(ref metrics.WaveSplitFrom) && pending.Intended < Interlocked.Read(ref metrics.WaveSplitTo))
+        {
+            metrics.WaveSplit[pending.Stream == StreamKind.Fanout ? 0 : 1][WaveAborted ? 1 : 0].RecordTicks(now - pending.Intended);
         }
 
         // Warm-up and steady state alike: a slow acknowledgement is placed in time (finding 3).

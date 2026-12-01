@@ -85,6 +85,13 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
             _metrics.Rev.SetBurst(from, from + Ticks.Of(options.ReactBurstWindow + RevPhase.BurstTail));
         }
 
+        if (options.ReconnectAt is { } splitAt)
+        {
+            long from = steadyStart + Ticks.Of(splitAt);
+            Interlocked.Exchange(ref _metrics.WaveSplitFrom, from);
+            Interlocked.Exchange(ref _metrics.WaveSplitTo, from + Ticks.Of(RevPhase.WaveSpan));
+        }
+
         if (options.HasRev && options.ReconnectAt is { } waveAt)
         {
             long from = steadyStart + Ticks.Of(waveAt);

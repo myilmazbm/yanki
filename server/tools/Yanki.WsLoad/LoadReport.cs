@@ -342,6 +342,21 @@ internal static class LoadReport
             WriteRev(json, s, options, rev);
         }
 
+        if (s.WaveSplit is { } split)
+        {
+            json.WriteStartObject("waveSplit");
+            json.WriteString("window", "intended send in [wave, wave + 60 s); aborted = senders the wave aborted");
+            foreach ((string name, int k) in new[] { ("fanout", 0), ("chat", 1) })
+            {
+                json.WriteStartObject(name);
+                WriteDist(json, "othersAckMs", Dist.Of(split[k][0]));
+                WriteDist(json, "abortedAckMs", Dist.Of(split[k][1]));
+                json.WriteEndObject();
+            }
+
+            json.WriteEndObject();
+        }
+
         json.WriteStartObject("resyncRequired");
         json.WriteNumber("full", s.ResyncFull);
         json.WriteNumber("scoped", s.ResyncScoped);

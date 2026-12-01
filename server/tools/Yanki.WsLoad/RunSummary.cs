@@ -133,6 +133,9 @@ internal sealed record RunSummary
     /// </summary>
     public long[]? WsDuplicatesInWave { get; init; }
 
+    /// <summary>Send→ack in the wave's minute: [fan-out, chat][not aborted, aborted]; null without a wave.</summary>
+    public Histogram[][]? WaveSplit { get; init; }
+
     public Dist[] DeliveryByPath { get; init; } = [.. Enumerable.Repeat(Dist.Empty, DeliveryPaths.Count)];
 
     public long IdMismatches { get; init; }
@@ -244,6 +247,7 @@ internal sealed record RunSummary
             Reaction = options.HasRev ? Stream(metrics, StreamKind.Reaction, "reaction", options.ReactionRate, steady, [], isFanout: false) : null,
             Edit = options.HasRev ? Stream(metrics, StreamKind.Edit, "edit", options.EditRate, steady, [], isFanout: false) : null,
             Rev = options.HasRev ? metrics.Rev : null,
+            WaveSplit = options.ReconnectAt is not null ? metrics.WaveSplit : null,
             FirstArrivals = [.. metrics.FirstArrivals],
             SteadyFirstArrivals = SteadyPaths(metrics),
             Duplicates = [.. metrics.Duplicates],
