@@ -658,6 +658,18 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   (ar) `TeamUpdated` çıkış düğümünde, mesh'e yayından önce takım başına birleştirilir (ilk değişiklik hemen, sonra pencere
   başına en çok bir birleşik yayın); ipuçları görünürlük sınırına bakmadan bütün üyelere gider (mesaj adı taşımazlar).
   Sözleşme sunucusu akışlar için `TeamUpdatedWindowMs=0` kullanır (`m3-integration`).
+  *`m3-teams`* (birleşti): (as) Kanalın ya da grubun sahipliği devredildiğinde (sahip ayrılır, takımdan çıkarılır ya da
+  yönetici çıkarır) devralan üye kendi bağlantılarında `ConversationUpdated` alır (ayar değişikliğinin kullandığı yol); öteki
+  üyeler yeni sahibi üye listesini yeniden okuyunca öğrenir. M2'nin grup devri de aynı kurala girer. (at) Açıklama ve konu
+  protokolün dediği gibi 1.000 kod noktası tutar: sütunlar yeni bir geçişle genişletilir (yalnız uzunluk artışı), sunucudaki
+  1.024 birimlik ret kalkar. (au) Takım oluşturmanın yineleme anahtarı `teams.slug`'da durmaz: Genel kanalın konuşma satırında
+  durur (grup ve kanalda olduğu gibi); `slug` federasyon anlam verene kadar takımın kimliğini taşır. Aynı oluşturucunun başka
+  bir şey için kullandığı `requestId` takımda da kanalda da 404 alır. (av) (c)'yi düzeltir: kurum yöneticisi bir kanalın
+  kayıtlı sahibini kanaldan çıkarabilir (Genel dışında), sahiplik en eski üyeye geçer; "sahip değiştir" ucu yine yoktur.
+  (aw) Takım üye listesi kanonik kimlik sırasında kalır (50 bin üyede sayfa başına 20–30 ms; sık kullanılan bir yol değil;
+  SQL'in kimlik sırasını protokole taşımaktan iyidir). (ax) Ayar yazımı ne takım ne konuşma satırını kilitler (yalnız
+  çağıranın üye satırı). Üye yoksa ve son sahip ayrıldıysa takım sahipsiz ve üyesiz kalır; yönetici sahip atar.
+  (as), (at), (au) ile (a), (b), (d), (l), (ak) tek pakette yapılır: `m3-admin-followups` (`m3-ops` birleşince başlar).
 
 ## 4. İş paketleri
 
