@@ -1,5 +1,5 @@
 import { ArrowDown } from 'lucide-react';
-import { forwardRef, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, Ref } from 'react';
 import { Virtuoso } from 'react-virtuoso';
 import type { ListProps as VirtuosoListProps, VirtuosoHandle } from 'react-virtuoso';
@@ -155,10 +155,17 @@ const OpenTimeline = memo(function OpenTimeline({
     }
     left.current = undefined;
   }, [targetSeq, jumpTo, showLatest]);
-  const leave = useCallback(() => {
-    left.current = target.current;
-    onLeaveTarget?.();
-  }, [onLeaveTarget]);
+  // The jump ended in the window (back to the newest, or a new own message went there): the
+  // address drops its `seq`, so a reload does not jump again.
+  const jumping = timeline.jump !== undefined;
+  const hadJump = useRef(jumping);
+  useEffect(() => {
+    if (hadJump.current && !jumping && target.current !== undefined) {
+      left.current = target.current;
+      onLeaveTarget?.();
+    }
+    hadJump.current = jumping;
+  }, [jumping, onLeaveTarget]);
 
   if (!timeline.loaded)
     return (
@@ -166,7 +173,7 @@ const OpenTimeline = memo(function OpenTimeline({
         <Spinner label={t('conversationLoading')} />
       </div>
     );
-  return <TimelineList timeline={timeline} unreadAfter={unreadAfter} onLeaveTarget={leave} />;
+  return <TimelineList timeline={timeline} unreadAfter={unreadAfter} />;
 });
 
 interface ListContext {
@@ -179,11 +186,9 @@ interface ListContext {
 function TimelineList({
   timeline,
   unreadAfter,
-  onLeaveTarget,
 }: {
   timeline: Timeline;
   unreadAfter: bigint | undefined;
-  onLeaveTarget: () => void;
 }) {
   const t = useT(timelineMessages);
   const self = useSelfId();
@@ -228,10 +233,10 @@ function TimelineList({
     return bottom ? 'auto' : false;
   };
 
+  // A jump ends here too (the address then drops its `seq`, see OpenTimeline).
   const goToLatest = (): void => {
     if (hasNewer || jump !== undefined) timeline.showLatest();
     else virtuoso.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' });
-    if (jump !== undefined) onLeaveTarget();
   };
 
   // ---- What was seen: the lowest fully visible row's `seq`, while the page is readable (the
