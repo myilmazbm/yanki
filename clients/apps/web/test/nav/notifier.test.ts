@@ -5,7 +5,11 @@ import type { ConversationView, StoredMessage } from '@yanki/core';
 import { expect, test } from 'vitest';
 import { MessageNotifier } from '../../src/features/settings/notifier.ts';
 import { getNotifyPrefs, setNotifyPrefs } from '../../src/features/settings/notifyPrefs.ts';
-import { watchSessionEnd } from '../../src/features/settings/TabNotifier.tsx';
+import { describe, watchSessionEnd } from '../../src/features/settings/TabNotifier.tsx';
+import { settingsMessages } from '../../src/features/settings/messages.ts';
+import type { DirectoryLookup } from '../../src/data/index.ts';
+import { createTranslator } from '@yanki/i18n';
+import { brand } from '@yanki/tokens';
 import type { SessionState } from '../../src/platform/lifecycle.ts';
 import { message, OTHER, SELF, view } from './fake-chat.ts';
 
@@ -80,6 +84,60 @@ test('the rule of notifications', async () => {
   await flush();
   expect(shown.at(-1)).toEqual(['new', 1n]);
   expect(shown).toHaveLength(3);
+});
+
+test('a conversation known only from a live message waits for its row; without it in time, no kind is guessed', async () => {
+  const stored = new Map<string, StoredMessage[]>([
+    ['fresh', [message('fresh', 1, { senderId: OTHER, body: 'hello' })]],
+    ['late', [message('late', 1, { senderId: OTHER, body: 'hello' })]],
+  ]);
+  const shown: ConversationView[] = [];
+  const timers: (() => void)[] = [];
+  const notifier = new MessageNotifier({
+    listMessages: (id) => Promise.resolve(stored.get(id) ?? []),
+    selfId: () => SELF,
+    allowed: () => true,
+    viewing: () => false,
+    show: (shownView) => {
+      shown.push(shownView);
+    },
+    setTimer: (run) => {
+      timers.push(run);
+      return () => {
+        timers.splice(timers.indexOf(run), 1);
+      };
+    },
+  });
+  notifier.update([]);
+  // Stubs: a message applied, no `/sync` row (no kind, no title).
+  const stub = (id: string): ConversationView => {
+    const bare = view(id, { synced: false, lastSeq: 1n });
+    delete bare.type;
+    delete bare.title;
+    return bare;
+  };
+  notifier.update([stub('fresh'), stub('late')]);
+  await flush();
+  expect(shown).toEqual([]);
+  // The direct conversation's row arrives: shown as what it is.
+  notifier.update([{ ...stub('fresh'), synced: true, type: 'dm', dmPeerId: OTHER }, stub('late')]);
+  await flush();
+  expect(shown.map((v) => [v.id, v.type])).toEqual([['fresh', 'dm']]);
+  // The other one's row does not come in time: shown without it, worded for either kind.
+  expect(timers).toHaveLength(1);
+  timers[0]?.();
+  await flush();
+  const late = shown.at(-1);
+  if (late === undefined) throw new Error('not shown');
+  const t = createTranslator(settingsMessages, 'en');
+  const said = describe(
+    late,
+    message('late', 1, { senderId: OTHER, body: 'hello' }),
+    () => ({ displayName: 'Can' }) as DirectoryLookup,
+    t,
+    'full',
+  );
+  expect(said).toEqual({ title: brand.name, body: 'Can: hello' });
 });
 
 test("the notification choice is each user's, off until that user turns it on", () => {

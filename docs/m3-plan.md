@@ -544,7 +544,8 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   aralıkların arasını delik işaretiyle verir, deliğe doğru kaydırma iki yönde doldurur, birbirine değen aralıklar birleşir;
   konuşma başına tutulan kopuk aralık sayısı sınırlıdır (en eski kullanılan atılır). Depolama `m3-client-model`, motor
   `m3-client-engine`, kullanım `m3-web-chat`. (g) *Etkin özellik düzeyi* `min(Welcome'ın duyurduğu, istemcinin desteklediği)`'dir
-  ve `ChatState.featureLevel` bunu taşır. Kapı tektir ve çekirdektedir: M3 uçlarının modülleri etkin düzey 3'ün altındayken yerelde
+  ve `ChatState.featureLevel` bunu taşır (ilk `Welcome`'a kadar geçerli olan düzey P20 (ct) ile değişti). Kapı tektir ve
+  çekirdektedir: M3 uçlarının modülleri etkin düzey 3'ün altındayken yerelde
   tipli bir hatayla reddeder; web paketleri ayrıca denetlemez. Kullanıcı dizini de M3 ucudur ve yükseltmeyi bekler (testler düzeyi
   kendi sunucularında yükseltir). (h) *Etkinlik görünümü* istemcide tutulan sınırlı bir günlüktür (en çok 500 öğe, yeniden
   eskiye): motorun tek yazma yolu, cihaza ilk kez saklanan ve o an okundu imlecinin üstünde olan bir mesaj (1) beni adımla
@@ -805,6 +806,27 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   (cr) Sahip atandıktan sonra panel takımı yeniden okuyamaz (tek takım okuması yoktur); üye sayısı listeye dönülene kadar bir
   eksik görünebilir: admin API'si bunun için genişletilmez. (cs) Yenilenen sayfalı liste gösterdiği sayfa kadar okuma yapar
   (kanal tarayıcısında dakikada en çok on): kabul.
+  *`m3-web-features`* (dalga 2; birleşti): satırın eylemleri (tepki, thread'de yanıt, düzenleme, silme ya da moderatör
+  kaldırması, kim tepki verdi, bağlantıyı kopyala), tepki rozetleri, kökte thread özeti, yan bölmede thread paneli
+  (`?thread=`; yeniden yüklemede kalır, okundu göndermez), yazarken `@` seçicisi (düz yazma alanında; TipTap kullanılmadı,
+  bağımlılık eklenmedi), Etkinlik görünümü vardır; ilk yük 231 kB'tır. Mesaj bağlantısının biçimi
+  `<köken>/chat/<konuşma>?seq=<seq>&message=<mesaj>`'dır. Kararlar: (ct) *P19 (g) değişir:* etkin özellik düzeyi ilk
+  `Welcome`'a kadar 0 sayılıyordu; her yeniden yüklemede ve çevrimdışıyken M3 denetimleri gizleniyor, neden olarak da yanlış
+  bir cümle ("sunucu güncellenince") gösteriliyordu. İstemci son `Welcome`'ın düzeyini kullanıcı için cihazda saklar ve bir
+  sonraki `Welcome`'a kadar onu kullanır; saklanan yoksa düzey "bilinmiyor"dur, "düşük" değil; neden cümlesi yalnız düğüm
+  gerçekten düşük bir düzey duyurduğunda gösterilir. Kapı yine tektir ve çekirdektedir (`m3-web-join`). (cu) Satırların
+  ağırlaşması: inceleme satır başına iki depo aboneliği buldu, düzeltme bunları listeye taşıdı; önce/sonra çifti düzey 3'te
+  okunur, doğal hızda fark edilir bir gerileme kalırsa nedeni profille bulunur (`m3-web-join`); 4× değerleri kayıttır.
+  (cv) Arşivli konuşmada silme ve moderatör kaldırması menüde sunulmaz (sunucu zaten reddeder; yalnız admin API'sinin
+  kaldırması arşivi aşar, P20 (l)). (cw) Taslak, yazma alanının kendi metnidir (seçilmiş bahsetmeler etiketleriyle);
+  kullanıcının elle yazdığı belirteç biçimli metin bahsetmeye dönüşmez.
+  *`m3-quality` adım A ve `m3-web-fixes1`* (birleşti: yalnız düzeltmeler; akışlar adım B'den sonra birleşir): ilk on beş
+  uçtan uca akış dört kusur buldu ve dördü düzeltildi: (cx) taslak, sayfa gizlenince ya da terk edilince hemen yazılır
+  (`pagehide`'da başlayan yazmanın bitmesi her tarayıcıda güvence değildir; taslak yine yalnız kullanıcının yerel deposunda
+  durur); (cy) metin alanı olan pencere odağı o alana verir (kit); (cz) bildirim, konuşmanın satırı cihaza gelmeden türünü
+  tahmin etmez: satırı en çok 5 sn bekler, gelmezse iki tür için de doğru olan biçimi kullanır; (da) yerel deposu yeni bir
+  sürümce kapatılan eski sekme bunu söyler ve yeniden yüklemeyi önerir, motor durur, hiçbir şey sıraya alınmış gibi
+  gösterilmez (depolamanın eklemeli işareti `onVersionChange`).
 
 ## 4. İş paketleri
 

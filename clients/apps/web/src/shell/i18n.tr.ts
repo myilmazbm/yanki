@@ -31,4 +31,6 @@ export default defineCatalog({
     '{product} aynı anda yalnız bir sekmede kullanılabilir. Burada kullanırsanız öteki sekme beklemeye geçer.',
   useHere: 'Burada kullan',
   takingOver: 'Bu sekmeye alınıyor…',
+  threadPane: 'Yanıt dizisi',
+  threadLoading: 'Yanıt dizisi yükleniyor',
 });

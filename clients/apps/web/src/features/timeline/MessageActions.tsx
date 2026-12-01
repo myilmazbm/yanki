@@ -1,0 +1,149 @@
+import { FEATURE_LEVEL_M3 } from '@yanki/core';
+import type { MessageView, StoredMessage } from '@yanki/core';
+import { Link, MessageSquareReply, MoreHorizontal, Pencil, Trash2, Users } from 'lucide-react';
+import { use, useState } from 'react';
+import {
+  formatMessageLink,
+  useConversation,
+  useFeatureLevel,
+  useMessageLimits,
+} from '../../data/index.ts';
+import { announce, IconButton, Menu, MenuItem, MenuSeparator, useT } from '../../ui/index.ts';
+import { timelineMessages } from './messages.ts';
+import { isModerator, withinEditWindow } from './permissions.ts';
+import { MessageSlotsContext } from './slots.ts';
+
+/** What the row does when an action is chosen (its dialogs and its editor live in the row). */
+export interface RowActionHandlers {
+  readonly onEdit: () => void;
+  readonly onDelete: (asModerator: boolean) => void;
+  readonly onShowReactions: () => void;
+  /** A menu or picker opened or closed: the row keeps its actions shown while one is open. */
+  readonly onOpenChange: (open: boolean) => void;
+}
+
+/**
+ * The actions of a stored message, shown while the row is hovered or has the focus: add a
+ * reaction, reply in the thread, and the menu (edit, delete or remove as a moderator, who reacted,
+ * copy the message's link). Below feature level 3 the M3 actions are absent (the core would hold
+ * them in the queue until the server announces level 3; the menu offers what works now). Each
+ * control has its name; the menu is the kit's (arrow keys, Escape returns the focus).
+ */
+export function MessageActions({
+  conversationId,
+  view,
+  message,
+  own,
+  tabIndex,
+  handlers,
+}: {
+  readonly conversationId: string;
+  readonly view: MessageView;
+  readonly message: StoredMessage;
+  readonly own: boolean;
+  readonly tabIndex: number;
+  readonly handlers: RowActionHandlers;
+}) {
+  const t = useT(timelineMessages);
+  const slots = use(MessageSlotsContext);
+  const m3 = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const conversation = useConversation(conversationId);
+  const limits = useMessageLimits();
+  const deleted = message.deletedAt !== undefined || view.pending.includes('delete');
+  const known = message.kind === undefined || message.kind === 0;
+  const moderator = m3 && !own && isModerator(conversation);
+  const archived = conversation?.archived === true;
+  const ReactButton = slots.ReactButton;
+  const openThread = slots.openThread;
+  const root = message.parentId === undefined;
+  const editable = own && known && !deleted;
+  // The clock when the actions appeared (they mount on hover or focus, so it is fresh).
+  const [shownAt] = useState(Date.now);
+  const editOpen = withinEditWindow(message, limits, shownAt);
+
+  const copyLink = (): void => {
+    const link = formatMessageLink(window.location.origin, {
+      conversationId,
+      messageId: message.id,
+      seq: message.seq,
+    });
+    navigator.clipboard.writeText(link).then(
+      () => {
+        announce(t('linkCopied'));
+      },
+      () => {
+        announce(t('linkCopyFailed'), 'assertive');
+      },
+    );
+  };
+
+  return (
+    <div
+      role="group"
+      aria-label={t('actionsLabel')}
+      className="flex items-center gap-0.5 rounded-md border border-line bg-raised p-0.5 shadow-popover"
+    >
+      {m3 && !deleted && known && !archived && ReactButton !== undefined ? (
+        <ReactButton
+          conversationId={conversationId}
+          view={view}
+          tabIndex={tabIndex}
+          onOpenChange={handlers.onOpenChange}
+        />
+      ) : null}
+      {m3 && root && openThread !== undefined ? (
+        <IconButton
+          label={t('replyInThread')}
+          icon={<MessageSquareReply aria-hidden />}
+          size="sm"
+          tabIndex={tabIndex}
+          onClick={() => {
+            openThread(message.id);
+          }}
+        />
+      ) : null}
+      <Menu
+        align="end"
+        onOpenChange={handlers.onOpenChange}
+        trigger={
+          <IconButton
+            label={t('moreActions')}
+            icon={<MoreHorizontal aria-hidden />}
+            size="sm"
+            tabIndex={tabIndex}
+          />
+        }
+      >
+        {m3 && editable && !archived ? (
+          <MenuItem icon={<Pencil aria-hidden />} disabled={!editOpen} onSelect={handlers.onEdit}>
+            {editOpen ? t('edit') : t('editWindowPassed')}
+          </MenuItem>
+        ) : null}
+        {m3 && view.displayReactions.length > 0 && !deleted ? (
+          <MenuItem icon={<Users aria-hidden />} onSelect={handlers.onShowReactions}>
+            {t('showReactions')}
+          </MenuItem>
+        ) : null}
+        <MenuItem icon={<Link aria-hidden />} onSelect={copyLink}>
+          {t('copyLink')}
+        </MenuItem>
+        {/* An archived conversation refuses every delete over the wire ("Silme (M3)": the archive
+            step; only the org admin's removal through the admin API skips it, P20 (l)). */}
+        {(own || moderator) && !deleted && !archived ? (
+          <>
+            <MenuSeparator />
+            <MenuItem
+              icon={<Trash2 aria-hidden />}
+              danger
+              onSelect={() => {
+                handlers.onDelete(!own);
+              }}
+            >
+              {own ? t('delete') : t('removeAsModerator')}
+            </MenuItem>
+          </>
+        ) : null}
+      </Menu>
+    </div>
+  );
+}

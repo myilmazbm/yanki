@@ -102,7 +102,8 @@ export const dataLayer = new DataLayer({
       },
     },
   }),
-  createStorage: (name, onBlocked) => engineModule().openStorage(name, onBlocked),
+  createStorage: (name, onBlocked, onVersionChange) =>
+    engineModule().openStorage(name, onBlocked, onVersionChange),
   createClient: (context) => engineModule().createClient(context),
   createReporter: (services) =>
     new ErrorReporter({
@@ -120,6 +121,19 @@ export const dataLayer = new DataLayer({
   network: browserNetwork,
   timers: systemTimerHost,
   logger: consoleLogger,
+  // Hidden comes first and also covers a tab sent to the background that is then discarded;
+  // `pagehide` covers a reload or a navigation where no hidden state is reported first.
+  onPageHide: (listener) => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') listener();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', listener);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', listener);
+    };
+  },
 });
 
 function Gate({ children }: { readonly children: ReactNode }) {

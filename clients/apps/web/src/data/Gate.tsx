@@ -9,10 +9,20 @@ import { Banner, Button, Dialog, DialogClose, useT } from '../ui/index.ts';
 import type { DataLayer } from './controller.ts';
 import { dataMessages } from './messages.ts';
 
-function Notice({ children }: { readonly children: ReactNode }) {
+function Notice({
+  children,
+  action,
+}: {
+  readonly children: ReactNode;
+  readonly action?: ReactNode;
+}) {
   return (
     <div className="pointer-events-none fixed inset-x-0 top-0 z-(--yk-z-popover) flex justify-center p-4">
-      <Banner tone="warning" className="pointer-events-auto w-full max-w-(--yk-layout-dialog-sm)">
+      <Banner
+        tone="warning"
+        className="pointer-events-auto w-full max-w-(--yk-layout-dialog-sm)"
+        {...(action === undefined ? {} : { action })}
+      >
         {children}
       </Banner>
     </div>
@@ -45,6 +55,24 @@ export function DataGate({
   ) {
     return (
       <>
+        {/* Out of date (a newer version took the store over): said first, the shell stays drawn
+            under it so what was typed can still be read and copied before the reload. */}
+        {state.outdated ? (
+          <Notice
+            action={
+              <Button
+                size="sm"
+                onClick={() => {
+                  window.location.reload();
+                }}
+              >
+                {t('reload')}
+              </Button>
+            }
+          >
+            {t('outdated', product)}
+          </Notice>
+        ) : null}
         {/* A render error below is caught and reported by the router's error components
             (platform/errors.ts). */}
         <ChatClientProvider client={state.client}>

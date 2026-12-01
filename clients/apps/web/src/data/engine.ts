@@ -10,8 +10,12 @@ import { IdbStorage } from '@yanki/storage-idb';
 import type { AppServices } from '../platform/services.tsx';
 import { clientDescriptor, consoleLogger, deviceId, realtimeUrl } from '../platform/webPlatform.ts';
 
-export function openStorage(name: string, onBlocked: () => void): Storage {
-  return new IdbStorage({ name, onBlocked });
+export function openStorage(
+  name: string,
+  onBlocked: () => void,
+  onVersionChange: () => void,
+): Storage {
+  return new IdbStorage({ name, onBlocked, onVersionChange });
 }
 
 export function destroyDatabase(name: string, onBlocked: () => void): Promise<void> {

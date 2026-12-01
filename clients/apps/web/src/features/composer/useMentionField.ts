@@ -1,0 +1,201 @@
+import { FEATURE_LEVEL_M3 } from '@yanki/core';
+import type { MessageMentions } from '@yanki/core';
+import { useId, useRef, useState } from 'react';
+import type { ChangeEvent, KeyboardEvent, RefObject, SyntheticEvent } from 'react';
+import { useDirectoryCache, useFeatureLevel } from '../../data/index.ts';
+import { useT } from '../../ui/index.ts';
+import { composerMessages } from './messages.ts';
+import {
+  fromDraft,
+  fromWire,
+  insertMention,
+  mentionQuery,
+  toDraft,
+  toWire,
+  uniqueLabel,
+} from './mentionText.ts';
+import type { MentionQuery, PickedMention } from './mentionText.ts';
+
+/** What the (lazy) mention picker gives the field to drive it from the keyboard. */
+export interface PickerHandle {
+  /** Suggestions shown now. */
+  readonly count: number;
+  move(delta: number): void;
+  /** Picks the active suggestion; `false` when there is none. */
+  pick(): boolean;
+}
+
+/** A suggestion chosen in the picker. */
+export interface MentionChoice {
+  /** A canonical user id, or `everyone`. */
+  readonly id: string;
+  /** The name the field shows after `@`. */
+  readonly name: string;
+}
+
+/** What the field hands the picker while an `@name` is typed. */
+export interface PickerProps {
+  readonly conversationId: string;
+  readonly query: string;
+  readonly listId: string;
+  readonly handleRef: RefObject<PickerHandle | null>;
+  readonly onPick: (choice: MentionChoice) => void;
+  readonly onActiveChange: (optionId: string | undefined) => void;
+}
+
+export interface MentionField {
+  readonly text: string;
+  readonly picked: readonly PickedMention[];
+  readonly setText: (text: string) => void;
+  /** The textarea's handlers and the combobox attributes while the picker is open. */
+  readonly fieldProps: {
+    readonly value: string;
+    readonly onChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
+    readonly onSelect: (event: SyntheticEvent<HTMLTextAreaElement>) => void;
+    readonly 'aria-autocomplete': 'list';
+    readonly 'aria-expanded': boolean;
+    readonly 'aria-controls'?: string;
+    readonly 'aria-activedescendant'?: string;
+  };
+  /** Keys of the picker (arrows, Enter, Tab, Escape); `true` when the key was the picker's. */
+  readonly onPickerKey: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  /** Present while an `@name` is typed (feature level 3): render the picker with these. */
+  readonly picker: PickerProps | undefined;
+  /** The body and typed list of what the field holds now. */
+  readonly wire: () => { readonly body: string; readonly mentions: MessageMentions };
+  /** What the field holds now as a draft ({@link toDraft}). */
+  readonly draft: () => string;
+}
+
+/**
+ * A writing field with mentions (K6, T4): typing `@` offers people of the conversation (and,
+ * where the writer may use it, everyone) in a picker that loads when first used; the arrow keys
+ * move in it, Enter or Tab picks, Escape closes it. A pick puts `@Name` in the field; what is sent
+ * is the body with tokens and the typed list ({@link toWire}). Below feature level 3 nothing is
+ * offered (a mention would wait in the queue until the server announces level 3).
+ *
+ * `initial` is a draft ({@link toDraft}: the field's own text with its picked people), or the
+ * message being edited: its body in the wire form with its typed list.
+ */
+export function useMentionField(
+  conversationId: string,
+  field: RefObject<HTMLTextAreaElement | null>,
+  initial:
+    { readonly draft: string } | { readonly body: string; readonly mentions: MessageMentions },
+): MentionField {
+  const t = useT(composerMessages);
+  const directory = useDirectoryCache();
+  const enabled = useFeatureLevel() >= FEATURE_LEVEL_M3;
+  const listId = useId();
+  const [state, setState] = useState(() => {
+    const read =
+      'draft' in initial
+        ? fromDraft(initial.draft)
+        : fromWire(initial.body, initial.mentions, (id) =>
+            id === 'everyone'
+              ? t('everyone')
+              : `@${directory.get(id)?.displayName ?? t('someone')}`,
+          );
+    return { text: read.text, picked: read.picked, caret: read.text.length };
+  });
+  const [dismissed, setDismissed] = useState<number>();
+  const [activeId, setActiveId] = useState<string>();
+  const handleRef = useRef<PickerHandle | null>(null);
+
+  const query: MentionQuery | undefined = enabled
+    ? mentionQuery(state.text, state.caret)
+    : undefined;
+  const open = query !== undefined && query.start !== dismissed;
+
+  const setText = (text: string): void => {
+    setState((previous) => ({ ...previous, text, caret: text.length }));
+  };
+
+  const onChange = (event: ChangeEvent<HTMLTextAreaElement>): void => {
+    const { value, selectionStart } = event.target;
+    setState((previous) => ({ ...previous, text: value, caret: selectionStart }));
+  };
+
+  const onSelect = (event: SyntheticEvent<HTMLTextAreaElement>): void => {
+    const caret = event.currentTarget.selectionStart;
+    setState((previous) => (previous.caret === caret ? previous : { ...previous, caret }));
+  };
+
+  const onPick = (choice: MentionChoice): void => {
+    if (query === undefined) return;
+    const existing = state.picked.find((mention) => mention.id === choice.id);
+    const wanted = choice.id === 'everyone' ? choice.name : `@${choice.name}`;
+    const label = existing?.label ?? uniqueLabel(wanted, choice.id, state.picked);
+    const next = insertMention(state.text, query, state.caret, label);
+    setState({
+      text: next.text,
+      caret: next.caret,
+      picked: existing === undefined ? [...state.picked, { id: choice.id, label }] : state.picked,
+    });
+    setActiveId(undefined);
+    const element = field.current;
+    if (element !== null) {
+      // After React wrote the new value: the caret goes after the inserted name, focus stays.
+      setTimeout(() => {
+        element.focus();
+        element.setSelectionRange(next.caret, next.caret);
+      }, 0);
+    }
+  };
+
+  const onPickerKey = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (!open || event.nativeEvent.isComposing) return false;
+    const handle = handleRef.current;
+    switch (event.key) {
+      case 'ArrowDown':
+      case 'ArrowUp':
+        if (handle === null || handle.count === 0) return false;
+        event.preventDefault();
+        handle.move(event.key === 'ArrowDown' ? 1 : -1);
+        return true;
+      case 'Enter':
+      case 'Tab':
+        if (event.shiftKey || handle?.pick() !== true) return false;
+        event.preventDefault();
+        return true;
+      case 'Escape':
+        event.preventDefault();
+        event.stopPropagation();
+        setDismissed(query.start);
+        setActiveId(undefined);
+        return true;
+      default:
+        return false;
+    }
+  };
+
+  const picker: PickerProps | undefined = open
+    ? {
+        conversationId,
+        query: query.query,
+        listId,
+        handleRef,
+        onPick,
+        onActiveChange: setActiveId,
+      }
+    : undefined;
+
+  return {
+    text: state.text,
+    picked: state.picked,
+    setText,
+    fieldProps: {
+      value: state.text,
+      onChange,
+      onSelect,
+      'aria-autocomplete': 'list',
+      'aria-expanded': open,
+      ...(open ? { 'aria-controls': listId } : {}),
+      ...(open && activeId !== undefined ? { 'aria-activedescendant': activeId } : {}),
+    },
+    onPickerKey,
+    picker,
+    wire: () => toWire(state.text, state.picked),
+    draft: () => toDraft(state.text, state.picked),
+  };
+}

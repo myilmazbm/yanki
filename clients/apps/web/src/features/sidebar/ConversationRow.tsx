@@ -90,9 +90,12 @@ export const RowBody = memo(function RowBody({ id }: { readonly id: string }) {
   const view = useConversation(id);
   const name = useConversationName(view);
   const peer = view?.type === 'dm' ? view.dmPeerId : undefined;
-  // The other person's name not answered yet: a placeholder, not a word that reads like a name.
+  // The other person's name not answered yet, or the conversation's kind not known yet (no
+  // `/sync` row): a placeholder, not a word that reads like a name.
   const peerUser = useDirectoryUser(peer);
-  const namePending = peer !== undefined && peerUser === undefined;
+  const namePending =
+    (peer !== undefined && peerUser === undefined) ||
+    (view !== undefined && view.type === undefined);
   usePresenceInterest(peer === undefined ? [] : [peer]);
   const online = usePresence(peer ?? '');
   const unread = view === undefined ? 0 : Number(view.unread);
@@ -179,7 +182,11 @@ function Preview({ view }: { readonly view: ConversationView }) {
   }
   if (last?.stored === undefined)
     return view.lastMessageAt === undefined ? <>{t('previewNone')}</> : null;
-  return <LastMessage view={last} group={view.type !== 'dm'} names={names} />;
+  // A kind not known yet (no `/sync` row): the text alone, as for a direct conversation; a
+  // group's sender comes in front when the row arrives.
+  return (
+    <LastMessage view={last} group={view.type !== undefined && view.type !== 'dm'} names={names} />
+  );
 }
 
 function LastMessage({

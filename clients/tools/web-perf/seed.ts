@@ -2,7 +2,12 @@
 // run once in a page of the app's origin): the IndexedDB database the web app opens for the
 // signed-in user, written through `@yanki/storage-idb` like the engine writes it. Deterministic:
 // the same seed gives the same rows on every machine.
-import type { StoredConversation, StoredMessage } from '@yanki/core';
+import type {
+  ReactionGroup,
+  StoredConversation,
+  StoredMessage,
+  StoredMessageLocal,
+} from '@yanki/core';
 import { IdbStorage } from '@yanki/storage-idb';
 
 export interface SeedSpec {
@@ -73,6 +78,28 @@ function body(next: () => number): string {
   return `**${sentence(next, 2)}** ${sentence(next, 4)}\n- ${sentence(next, 3)}\n- \`${sentence(next, 1)}\` https://corp.example/${sentence(next, 1)}`;
 }
 
+/** A few common emoji of the standard set (K8): the reaction summaries of the rows. */
+const EMOJI = ['👍', '❤️', '😂', '🎉', '👀', '🙏', '✅', '🔥'];
+
+/**
+ * Reactions on many rows (the lead's condition for the frame measurement of m3-web-features): two
+ * messages in five carry a summary of one to three emoji, counts up to 12, ids by the server's
+ * rule (at most 5 per entry and 20 in all, here fewer).
+ */
+function reactionsOf(next: () => number, people: readonly string[]): ReactionGroup[] | undefined {
+  if (next() >= 0.4) return undefined;
+  const groups: ReactionGroup[] = [];
+  const kinds = 1 + Math.floor(next() * 3);
+  const first = Math.floor(next() * EMOJI.length);
+  for (let index = 0; index < kinds; index += 1) {
+    const emoji = EMOJI[(first + index) % EMOJI.length] ?? '👍';
+    const count = 1 + Math.floor(next() * 12);
+    const userIds = people.slice(index * 5, index * 5 + Math.min(count, 5));
+    groups.push({ emoji, count, userIds });
+  }
+  return groups;
+}
+
 function messagesOf(
   conversation: number,
   conversationId: string,
@@ -105,6 +132,8 @@ function messagesOf(
     const root = messages.at(-1 - Math.floor(next() * 5));
     if (seq % 3 === 0 && root !== undefined && root.parentId === undefined)
       message.parentId = root.id;
+    const reactions = reactionsOf(next, people);
+    if (reactions !== undefined) message.reactions = reactions;
     messages.push(message);
   }
   return messages;
@@ -162,8 +191,19 @@ async function seed(spec: SeedSpec): Promise<SeedResult> {
       next,
       start,
     );
-    for (let from = 0; from < messages.length; from += 5_000)
-      await storage.write({ putMessages: messages.slice(from, from + 5_000) });
+    // Every root has a thread base (what the engine keeps for a root it stored live), so the rows
+    // show the summary derived from the replies held here ("Thread (T1)" rule 3).
+    for (let from = 0; from < messages.length; from += 5_000) {
+      const slice = messages.slice(from, from + 5_000);
+      const locals: StoredMessageLocal[] = slice
+        .filter((message) => message.parentId === undefined)
+        .map((message) => ({
+          id: message.id,
+          conversationId,
+          threadBase: { replyCount: 0, lastReplySeq: 0n },
+        }));
+      await storage.write({ putMessages: slice, putMessageLocals: locals });
+    }
     await storage.write({
       putConversations: [
         conversationRow(conversationId, title, count, messages.at(-1)?.createdAt ?? now, lastRead),

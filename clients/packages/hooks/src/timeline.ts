@@ -1012,7 +1012,7 @@ function inRange(view: MessageView, range: Held): boolean {
 }
 
 /** Two views of one message show the same thing (a re-read keeps the older object then). */
-function sameView(a: MessageView, b: MessageView): boolean {
+export function sameView(a: MessageView, b: MessageView): boolean {
   if (a === b) return true;
   const sa = a.stored;
   const sb = b.stored;

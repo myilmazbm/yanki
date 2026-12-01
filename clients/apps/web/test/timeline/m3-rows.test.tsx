@@ -1,0 +1,287 @@
+// A message row's M3 parts against a hand-driven client: reactions with the pending layer and the
+// unknown state, what a reaction re-renders, edit and delete through the actions, a refused change
+// told near its message, the moderator's removal, and the row below feature level 3.
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { MessageView } from '@yanki/core';
+import { useState } from 'react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { formatMessageLink, parseMessageLink } from '../../src/data/index.ts';
+import { MessageEditor } from '../../src/features/composer/MessageEditor.tsx';
+import { ReactionBar, ReactionDetail } from '../../src/features/reactions/index.ts';
+import { ReactButton } from '../../src/features/reactions/ReactButton.tsx';
+import { ThreadSummary } from '../../src/features/threads/index.ts';
+import {
+  ConversationTimeline,
+  MessageSlotsContext,
+  OperationFailureAnnouncer,
+} from '../../src/features/timeline/index.ts';
+import type { MessageSlots, ReactionsPartProps } from '../../src/features/timeline/index.ts';
+import { CONVERSATION, FakeChat, message, OTHER, providers, SELF } from './chat.tsx';
+
+beforeEach(() => {
+  HTMLElement.prototype.scrollBy = () => undefined;
+  HTMLElement.prototype.scrollTo = () => undefined;
+  HTMLElement.prototype.scrollIntoView = () => undefined;
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+/** How often each message's reaction summary rendered (a row renders it with itself). */
+const renders = new Map<string, number>();
+function CountedReactions(props: ReactionsPartProps) {
+  const id = props.view.id ?? '';
+  renders.set(id, (renders.get(id) ?? 0) + 1);
+  return <ReactionBar {...props} />;
+}
+
+function Screen({ opened }: { opened?: (rootId: string) => void }) {
+  const [slots] = useState<MessageSlots>(() => ({
+    Reactions: CountedReactions,
+    ReactButton,
+    ReactionDetail,
+    ThreadSummary,
+    Editor: MessageEditor,
+    openThread: (rootId) => opened?.(rootId),
+  }));
+  return (
+    <MessageSlotsContext value={slots}>
+      <OperationFailureAnnouncer />
+      <ConversationTimeline conversationId={CONVERSATION} />
+    </MessageSlotsContext>
+  );
+}
+
+function rowOf(text: string): HTMLElement {
+  const row = screen.getByText(text).closest('article');
+  if (row === null) throw new Error(`no row for ${text}`);
+  return row;
+}
+
+/** Opens a row's menu from the keyboard: its button is in the tab order while the row is focused. */
+async function openMenu(user: ReturnType<typeof userEvent.setup>, row: HTMLElement): Promise<void> {
+  await user.hover(row);
+  const more = await within(row).findByRole('button', { name: /More|Diğer/, hidden: true });
+  more.focus();
+  await user.keyboard('{Enter}');
+}
+
+/** A control of a row by the start of its label (the chips' labels carry an emoji). */
+function labelled(row: HTMLElement, prefix: string): HTMLElement | null {
+  return (
+    [...row.querySelectorAll<HTMLElement>('[aria-label]')].find((element) =>
+      element.getAttribute('aria-label')?.startsWith(prefix),
+    ) ?? null
+  );
+}
+
+function control(row: HTMLElement, ...prefixes: string[]): HTMLElement {
+  for (const prefix of prefixes) {
+    const found = labelled(row, prefix);
+    if (found !== null) return found;
+  }
+  throw new Error(`no control ${prefixes.join(' | ')}`);
+}
+
+/** A button of a row by its text. */
+function buttonWith(row: HTMLElement, text: RegExp): HTMLElement {
+  const button = within(row).getByText(text).closest('button');
+  if (button === null) throw new Error(`no button ${String(text)}`);
+  return button;
+}
+
+function patchView(chat: FakeChat, seq: number, patch: Partial<MessageView>): void {
+  const target = message(seq);
+  chat.viewPatches.set(target.id, patch);
+  act(() => {
+    chat.patch({
+      messagesVersion: (chat.client.store.conversation(CONVERSATION)?.messagesVersion ?? 0) + 1,
+    });
+  });
+}
+
+test('reactions: counts, mine pressed, unknown calm, a click queues the right change, the layer shows at once; one row re-renders', async () => {
+  renders.clear();
+  const chat = new FakeChat();
+  const thumbs = { emoji: '👍', count: 7, userIds: [OTHER] };
+  chat.add(
+    message(1, { reactions: [thumbs] }),
+    message(2, { reactions: [{ emoji: '🎉', count: 2, userIds: [OTHER, SELF] }] }),
+    message(3, { reactions: [{ emoji: '👀', count: 1, userIds: [OTHER] }] }),
+  );
+  // 1: the list of 👍 is incomplete and does not name the user: unknown. 2: complete, mine.
+  chat.viewPatches.set(message(1).id, { myReactions: new Map([['👍', 'unknown']]) });
+  chat.viewPatches.set(message(2).id, { myReactions: new Map([['🎉', 'yes']]) });
+  render(<Screen />, { wrapper: providers(chat) });
+  await screen.findByText('message 3');
+  const unknown = control(rowOf('message 1'), '👍 7');
+  expect(unknown.getAttribute('aria-pressed')).toBe('false');
+  const mine = control(rowOf('message 2'), '🎉 2');
+  expect(mine.getAttribute('aria-pressed')).toBe('true');
+
+  const user = userEvent.setup();
+  await user.click(unknown);
+  await user.click(mine);
+  expect(chat.changes).toEqual([
+    ['addReaction', message(1).id, '👍'],
+    ['removeReaction', message(2).id, '🎉'],
+  ]);
+
+  // The engine's pending layer for message 1 (an own add): pressed and marked as on its way, at
+  // once; only that row renders again.
+  renders.clear();
+  patchView(chat, 1, {
+    myReactions: new Map([['👍', 'unknown']]),
+    displayReactions: [{ ...thumbs, count: 8, userIds: [OTHER, SELF] }],
+    pending: ['addReaction'],
+  });
+  await waitFor(() => {
+    const chip = control(rowOf('message 1'), '👍 8');
+    expect(chip.getAttribute('aria-pressed')).toBe('true');
+    expect(chip.getAttribute('aria-label')).toMatch(/saving|kaydediliyor/);
+  });
+  expect([...renders.keys()]).toEqual([message(1).id]);
+});
+
+test('edit in place and delete through the actions; pending shown until the state arrives', async () => {
+  const chat = new FakeChat();
+  chat.add(message(1, { senderId: SELF, body: 'eski metin' }), message(2));
+  render(<Screen />, { wrapper: providers(chat) });
+  await screen.findByText('eski metin');
+  const user = userEvent.setup();
+
+  await openMenu(user, rowOf('eski metin'));
+  await user.click(await screen.findByRole('menuitem', { name: /^Edit$|^Düzenle$/ }));
+  const editor = await screen.findByRole('textbox', { name: /Edit message|Mesajı düzenle/ });
+  await user.clear(editor);
+  await user.type(editor, 'yeni metin{Enter}');
+  expect(chat.changes).toEqual([['edit', message(1).id, 'yeni metin']]);
+
+  // The engine's layer: the new text with "saving" until its event arrives, "edited" after.
+  patchView(chat, 1, { displayBody: 'yeni metin', pending: ['edit'] });
+  await screen.findByText('yeni metin');
+  expect(within(rowOf('yeni metin')).getByText(/^Saving$|^Kaydediliyor$/)).toBeDefined();
+  chat.viewPatches.delete(message(1).id);
+  act(() => {
+    chat.stored = chat.stored.map((m) =>
+      m.seq === 1n ? { ...m, body: 'yeni metin', rev: 1n, editedAt: Date.now() } : m,
+    );
+    chat.patch({ messagesVersion: 99 });
+  });
+  await waitFor(() => {
+    expect(within(rowOf('yeni metin')).queryByText(/^Saving$|^Kaydediliyor$/)).toBeNull();
+  });
+  expect(within(rowOf('yeni metin')).getByText(/^edited$|^düzenlendi$/)).toBeDefined();
+
+  // Delete asks first.
+  await openMenu(user, rowOf('yeni metin'));
+  await user.click(await screen.findByRole('menuitem', { name: /^Delete$|^Sil$/ }));
+  const dialog = await screen.findByRole('dialog');
+  expect(chat.changes).toHaveLength(1);
+  await user.click(within(dialog).getByRole('button', { name: /^Delete$|^Sil$/ }));
+  expect(chat.changes.at(-1)).toEqual(['delete', message(1).id, '']);
+});
+
+test('a refused change is told once near its message and announced; the row is at its server state', async () => {
+  const chat = new FakeChat();
+  chat.add(message(1, { senderId: SELF, body: 'benim' }), message(2));
+  render(<Screen />, { wrapper: providers(chat) });
+  await screen.findByText('benim');
+  act(() => {
+    chat.events.emit('operationFailed', {
+      kind: 'edit',
+      conversationId: CONVERSATION,
+      messageId: message(1).id,
+      code: 'ERROR_CODE_FORBIDDEN',
+    });
+  });
+  const note = await within(rowOf('benim')).findByText(
+    /edit was not saved|Düzenleme kaydedilemedi/,
+  );
+  expect(note).toBeDefined();
+  expect(within(rowOf('message 2')).queryByText(/not saved|kaydedilemedi/)).toBeNull();
+  await waitFor(() => {
+    expect(document.querySelector('[data-announcer="assertive"]')?.textContent).toMatch(
+      /edit was not saved|Düzenleme kaydedilemedi/,
+    );
+  });
+  const user = userEvent.setup();
+  await user.click(labelled(rowOf('benim'), 'Dismiss') ?? control(rowOf('benim'), 'Kapat'));
+  expect(within(rowOf('benim')).queryByText(/not saved|kaydedilemedi/)).toBeNull();
+});
+
+test("a channel moderator removes another person's message; a member may not; a root opens its thread", async () => {
+  const chat = new FakeChat();
+  chat.patch({ type: 'channel', role: 'admin' });
+  chat.add(message(1, { body: 'başkasının' }));
+  chat.viewPatches.set(message(1).id, { thread: { replyCount: 2, lastReplySeq: 3n } });
+  const opened: string[] = [];
+  render(<Screen opened={(id) => opened.push(id)} />, { wrapper: providers(chat) });
+  await screen.findByText('başkasının');
+  const user = userEvent.setup();
+  await user.click(buttonWith(rowOf('başkasının'), /2 replies|2 yanıt/));
+  expect(opened).toEqual([message(1).id]);
+
+  await openMenu(user, rowOf('başkasının'));
+  expect(await screen.findByRole('menuitem', { name: /moderator|Yönetici/ })).toBeDefined();
+  expect(screen.queryByRole('menuitem', { name: /^Edit$|^Düzenle$/ })).toBeNull();
+  await user.keyboard('{Escape}');
+
+  act(() => {
+    chat.patch({ role: 'member' });
+  });
+  await openMenu(user, rowOf('başkasının'));
+  await screen.findByRole('menuitem', { name: /link|bağlantı/ });
+  expect(screen.queryByRole('menuitem', { name: /moderator|Yönetici/ })).toBeNull();
+  await user.keyboard('{Escape}');
+
+  // An archived channel refuses every delete over the wire: the moderator is not offered one.
+  act(() => {
+    chat.patch({ role: 'admin', archived: true });
+  });
+  await openMenu(user, rowOf('başkasının'));
+  await screen.findByRole('menuitem', { name: /link|bağlantı/ });
+  expect(screen.queryByRole('menuitem', { name: /moderator|Yönetici/ })).toBeNull();
+});
+
+test('below feature level 3: no M3 action, reactions shown but not pressable', async () => {
+  const chat = new FakeChat();
+  chat.publish({ featureLevel: 2 });
+  chat.add(
+    message(1, { senderId: SELF, reactions: [{ emoji: '👍', count: 1, userIds: [OTHER] }] }),
+  );
+  render(<Screen />, { wrapper: providers(chat) });
+  await screen.findByText('message 1');
+  expect(rowOf('message 1').querySelector('button[aria-label^="👍"]')).toBeNull();
+  expect(labelled(rowOf('message 1'), '👍 1')).not.toBeNull();
+  const user = userEvent.setup();
+  await openMenu(user, rowOf('message 1'));
+  await screen.findByRole('menuitem', { name: /^Delete$|^Sil$/ });
+  expect(screen.queryByRole('menuitem', { name: /^Edit$|^Düzenle$/ })).toBeNull();
+  expect(
+    within(rowOf('message 1')).queryByRole('button', { name: /reaction|Tepki/, hidden: true }),
+  ).toBeNull();
+  expect(
+    within(rowOf('message 1')).queryByRole('button', { name: /thread|dizisinde/, hidden: true }),
+  ).toBeNull();
+});
+
+test('a message link names the conversation and the message and opens through the jump route', () => {
+  const link = formatMessageLink('https://yanki.corp.example', {
+    conversationId: CONVERSATION,
+    messageId: message(7).id,
+    seq: 7n,
+  });
+  expect(link).toBe(
+    `https://yanki.corp.example/chat/${CONVERSATION}?seq=7&message=${message(7).id}`,
+  );
+  expect(parseMessageLink(` ${link} `)).toEqual({
+    conversationId: CONVERSATION,
+    messageId: message(7).id,
+    seq: 7n,
+  });
+  expect(parseMessageLink('https://yanki.corp.example/chat/x?seq=7')).toBeUndefined();
+});

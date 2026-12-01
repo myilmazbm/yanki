@@ -1,52 +1,85 @@
+import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import { SendHorizontal } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent } from 'react';
 import {
   useChatClient,
   useConnectionState,
   useConversation,
   useDrafts,
+  useFeatureLevel,
   useMessageLimits,
   useSelfId,
 } from '../../data/index.ts';
 import { cx, IconButton, useFormatters, useT } from '../../ui/index.ts';
 import { composerMessages } from './messages.ts';
+import { useMentionField } from './useMentionField.ts';
+
+/** The mention picker loads when `@` is first typed (out of the first load). */
+export const MentionPicker = lazy(() => import('./MentionPicker.tsx'));
 
 /** The counter appears when this share of the length limit is used. */
 const COUNTER_FROM = 0.9;
 
 /**
- * The writing field of a conversation. Enter sends, Shift+Enter breaks the line. What is written
- * is kept as a draft per conversation (switching and reloading keep it), in the user's local store
- * (`useDrafts`): it goes with the local data and no other user sees it. Sending works while the
- * connection is down: the message is queued durably and the timeline shows it as pending until the
- * server stores it. The typing signal goes out through the client, which applies M2's rule (at
- * most every 3 s, only after the conversation's `Focus` was acknowledged).
+ * The writing field of a conversation, or of a thread when `parentId` names its root (the thread
+ * panel's field: the reply is sent with its parent, and nothing of the main timeline moves). Enter
+ * sends, Shift+Enter breaks the line, `@` offers people to mention. What is written is kept as a
+ * draft per conversation and per thread (switching and reloading keep it), in the user's local
+ * store (`useDrafts`): it goes with the local data and no other user sees it. Sending works while
+ * the connection is down: the message is queued durably and shown as pending until the server
+ * stores it. The typing signal goes out through the client, which applies M2's rule (at most every
+ * 3 s, only after the conversation's `Focus` was acknowledged).
  */
-export function Composer({ conversationId }: { conversationId: string }) {
+export function Composer({
+  conversationId,
+  parentId,
+}: {
+  conversationId: string;
+  parentId?: string | undefined;
+}) {
   const self = useSelfId();
   if (self === null) return null;
-  return <Field key={`${self}:${conversationId}`} conversationId={conversationId} />;
+  return (
+    <Field
+      key={`${self}:${conversationId}:${parentId ?? ''}`}
+      conversationId={conversationId}
+      parentId={parentId}
+    />
+  );
 }
 
-function Field({ conversationId }: { conversationId: string }) {
+function Field({
+  conversationId,
+  parentId,
+}: {
+  conversationId: string;
+  parentId: string | undefined;
+}) {
   const t = useT(composerMessages);
   const format = useFormatters();
   const client = useChatClient();
   const view = useConversation(conversationId);
-  const { maxBodyLength } = useMessageLimits();
+  const { maxBodyLength, maxMentionsPerMessage } = useMessageLimits();
+  const m3 = useFeatureLevel() >= FEATURE_LEVEL_M3;
   const online = useConnectionState() === 'online';
   const drafts = useDrafts();
-  const [text, setText] = useState(() => drafts?.get(conversationId) ?? '');
-  const [error, setError] = useState<string>();
+  const draftKey = parentId === undefined ? conversationId : `${conversationId}/${parentId}`;
   const field = useRef<HTMLTextAreaElement>(null);
+  const mention = useMentionField(conversationId, field, { draft: drafts?.get(draftKey) ?? '' });
+  const [error, setError] = useState<string>();
   const counterId = useId();
   const hintId = useId();
+  const { text } = mention;
+  const wire = mention.wire();
 
-  // The draft follows the field (a memory write; the drafts' store is written shortly after).
+  // The draft follows the field, as the field's own text with its picked people (a memory write;
+  // the drafts' store is written shortly after). Not the wire form: a restored draft must not turn
+  // token-shaped text the user typed into a mention.
+  const draft = mention.draft();
   useEffect(() => {
-    drafts?.set(conversationId, text);
-  }, [drafts, conversationId, text]);
+    drafts?.set(draftKey, draft);
+  }, [drafts, draftKey, draft]);
 
   // The field grows with its text up to its maximum height (then it scrolls).
   useLayoutEffect(() => {
@@ -57,25 +90,39 @@ function Field({ conversationId }: { conversationId: string }) {
   }, [text]);
 
   const archived = view?.archived === true;
+  // A reply needs the server's feature level 3 (it would wait in the queue until then).
+  const noThreads = parentId !== undefined && !m3;
   // Not in the store (still on its way, unknown, or the user was removed): nothing can be sent
   // there; the timeline says why. What is written stays as the draft.
-  const closed = archived || view === undefined;
-  const body = normalize(text);
+  const closed = archived || view === undefined || noThreads;
+  const body = normalize(wire.body);
   const over = body.length > maxBodyLength;
+  const tooManyMentions = wire.mentions.userIds.length > maxMentionsPerMessage;
   const showCounter = body.length >= maxBodyLength * COUNTER_FROM;
 
   const send = (): void => {
     if (body === '' || over || closed) return;
-    setText('');
+    if (tooManyMentions) {
+      setError(t('tooManyMentions', { max: maxMentionsPerMessage }));
+      return;
+    }
+    const mentions = wire.mentions;
+    const listed = mentions.everyone || mentions.userIds.length > 0;
+    mention.setText('');
     setError(undefined);
-    client.send(conversationId, body).catch((failure: unknown) => {
+    const extras = {
+      ...(parentId === undefined ? {} : { parentId }),
+      ...(listed ? { mentions } : {}),
+    };
+    client.send(conversationId, body, undefined, extras).catch((failure: unknown) => {
       // Not queued: the text comes back so nothing the user wrote is lost.
-      setText((current) => (current === '' ? text : current));
+      mention.setText(text);
       setError(sendErrorReason(failure) === 'body-too-long' ? t('tooLong') : t('notQueued'));
     });
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (mention.onPickerKey(event)) return;
     // Enter while an input method composes a word belongs to the input method.
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
@@ -84,37 +131,60 @@ function Field({ conversationId }: { conversationId: string }) {
 
   const onChange = (event: ChangeEvent<HTMLTextAreaElement>): void => {
     const next = event.target.value;
-    setText(next);
+    mention.fieldProps.onChange(event);
     if (error !== undefined) setError(undefined);
     if (next.trim() !== '' && next.length > text.length) client.typing(conversationId);
   };
 
   const describedBy = [showCounter ? counterId : '', hintId].filter((id) => id !== '').join(' ');
+  const placeholder = archived
+    ? t('archived')
+    : noThreads
+      ? t('threadsUnavailable')
+      : parentId === undefined
+        ? t('placeholder')
+        : t('replyPlaceholder');
+  const hint =
+    error ??
+    (archived
+      ? t('archived')
+      : noThreads
+        ? t('threadsUnavailable')
+        : online
+          ? m3
+            ? t('hintMentions')
+            : t('hint')
+          : t('offlineHint'));
   return (
     <div className="border-t border-line bg-surface px-4 pt-2 pb-3">
       <div
         className={cx(
-          'flex items-end gap-2 rounded-lg border bg-canvas px-3 py-2 focus-within:border-accent',
+          'relative flex items-end gap-2 rounded-lg border bg-canvas px-3 py-2 focus-within:border-accent',
           over || error !== undefined ? 'border-danger' : 'border-line-strong',
         )}
       >
-        {/* Extension point: the formatting, mention and attachment controls of later waves. */}
+        {mention.picker === undefined ? null : (
+          <Suspense fallback={null}>
+            <MentionPicker {...mention.picker} />
+          </Suspense>
+        )}
+        {/* Extension point: the formatting and attachment controls of later waves. */}
         <div data-composer-extensions className="contents" />
         <textarea
           ref={field}
           rows={1}
-          value={text}
+          {...mention.fieldProps}
           disabled={closed}
           onChange={onChange}
           onKeyDown={onKeyDown}
-          aria-label={t('fieldLabel')}
+          aria-label={parentId === undefined ? t('fieldLabel') : t('replyLabel')}
           aria-describedby={describedBy}
           aria-invalid={over}
-          placeholder={archived ? t('archived') : t('placeholder')}
+          placeholder={placeholder}
           className="max-h-48 min-h-(--yk-size-control-sm) flex-1 resize-none overflow-y-auto bg-transparent text-md outline-none placeholder:text-fg-muted disabled:cursor-not-allowed"
         />
         <IconButton
-          label={t('send')}
+          label={parentId === undefined ? t('send') : t('sendReply')}
           icon={<SendHorizontal aria-hidden />}
           variant="primary"
           size="sm"
@@ -124,7 +194,7 @@ function Field({ conversationId }: { conversationId: string }) {
       </div>
       <div className="mt-1 flex min-h-(--yk-size-icon-sm) items-center justify-between gap-2 text-xs text-fg-muted">
         <span id={hintId} className={error === undefined ? '' : 'text-danger-fg'}>
-          {error ?? (archived ? t('archived') : online ? t('hint') : t('offlineHint'))}
+          {hint}
         </span>
         {showCounter ? (
           <span id={counterId} className={over ? 'font-semibold text-danger-fg' : ''}>
@@ -143,7 +213,7 @@ function Field({ conversationId }: { conversationId: string }) {
  * `YankiSendError.reason` without importing the core: the engine is a lazy chunk, out of the first
  * load (the class is identified by its name).
  */
-function sendErrorReason(failure: unknown): string | undefined {
+export function sendErrorReason(failure: unknown): string | undefined {
   if (!(failure instanceof Error) || failure.name !== 'YankiSendError') return undefined;
   const { reason } = failure as Error & { reason?: unknown };
   return typeof reason === 'string' ? reason : undefined;

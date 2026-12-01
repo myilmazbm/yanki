@@ -11,19 +11,28 @@ export interface MenuProps {
   readonly children: ReactNode;
   readonly align?: 'start' | 'center' | 'end';
   readonly side?: 'top' | 'right' | 'bottom' | 'left';
+  /** The menu opened or closed (a caller that shows its button only on hover keeps it then). */
+  readonly onOpenChange?: (open: boolean) => void;
 }
 
 /**
  * Menu of actions (Radix): opens with Enter, Space or Arrow Down on its button, arrow keys and
  * type-ahead move between items, Escape closes and returns focus.
  */
-export function Menu({ trigger, children, align = 'start', side = 'bottom' }: MenuProps) {
+export function Menu({
+  trigger,
+  children,
+  align = 'start',
+  side = 'bottom',
+  onOpenChange,
+}: MenuProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   return (
     <DropdownMenu.Root
       onOpenChange={(open) => {
         // A dialog opened from one of the items returns focus to this button (focus-return.ts).
         if (open) rememberMenuTrigger(triggerRef.current);
+        onOpenChange?.(open);
       }}
     >
       <DropdownMenu.Trigger ref={triggerRef} asChild>

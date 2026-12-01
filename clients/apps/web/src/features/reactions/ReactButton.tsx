@@ -1,0 +1,69 @@
+import type { MessageView } from '@yanki/core';
+import { SmilePlus } from 'lucide-react';
+import { Popover } from 'radix-ui';
+import { lazy, Suspense, useState } from 'react';
+import { useChatClient, useFailureLog } from '../../data/index.ts';
+import { announce, IconButton, Spinner, useT } from '../../ui/index.ts';
+import { reactionMessages } from './messages.ts';
+import { toggleReaction } from './toggle.ts';
+
+/** The standard set's picker loads when first opened (out of the first load). */
+const EmojiPicker = lazy(() => import('./EmojiPicker.tsx'));
+
+/**
+ * "Add a reaction" among a message's actions: opens the picker of the standard set (K8: no custom
+ * emoji) in a popover; a pick adds the user's reaction (or removes it when it is theirs already)
+ * and closes it. Escape closes it and returns the focus to this button.
+ */
+export function ReactButton({
+  view,
+  tabIndex,
+  onOpenChange,
+}: {
+  readonly conversationId: string;
+  readonly view: MessageView;
+  readonly tabIndex: number;
+  readonly onOpenChange: (open: boolean) => void;
+}) {
+  const t = useT(reactionMessages);
+  const client = useChatClient();
+  const failures = useFailureLog();
+  const [open, setOpen] = useState(false);
+  const change = (next: boolean): void => {
+    setOpen(next);
+    onOpenChange(next);
+  };
+  return (
+    <Popover.Root open={open} onOpenChange={change}>
+      <Popover.Trigger asChild>
+        <IconButton
+          label={t('addReaction')}
+          icon={<SmilePlus aria-hidden />}
+          size="sm"
+          tabIndex={tabIndex}
+        />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          side="top"
+          align="end"
+          sideOffset={6}
+          collisionPadding={8}
+          aria-label={t('pickerLabel')}
+          className="z-(--yk-z-popover) rounded-md border border-line bg-raised p-2 text-fg shadow-popover data-[state=open]:animate-fade-in"
+        >
+          <Suspense fallback={<Spinner size="sm" label={t('pickerLoading')} className="m-4" />}>
+            <EmojiPicker
+              onPick={(emoji) => {
+                change(false);
+                toggleReaction(client, failures, view, emoji).catch(() => {
+                  announce(t('notQueued'), 'assertive');
+                });
+              }}
+            />
+          </Suspense>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
