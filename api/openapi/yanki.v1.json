@@ -5693,7 +5693,7 @@
               "integer",
               "string"
             ],
-            "description": "Operations in permanent failure (latest report).",
+            "description": "Sends held in a permanent failure (latest report; a failed edit, delete or reaction leaves the queue).",
             "format": "int32"
           },
           "complete": {
@@ -6128,7 +6128,7 @@
           },
           "failedOperations": {
             "type": "integer",
-            "description": "Operations held in a permanent failure.",
+            "description": "Sends held in a permanent failure (a failed edit, delete or reaction leaves the queue).",
             "format": "int32"
           }
         },

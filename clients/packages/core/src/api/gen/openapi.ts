@@ -1168,7 +1168,7 @@ export interface components {
       mismatches: number | string;
       /**
        * Format: int32
-       * @description Operations in permanent failure (latest report).
+       * @description Sends held in a permanent failure (latest report; a failed edit, delete or reaction leaves the queue).
        */
       failedOperations: number | string;
       /** @description At least one completed audit and no mismatch (exit criterion 8). */
@@ -1333,7 +1333,7 @@ export interface components {
       mismatches: number;
       /**
        * Format: int32
-       * @description Operations held in a permanent failure.
+       * @description Sends held in a permanent failure (a failed edit, delete or reaction leaves the queue).
        */
       failedOperations: number;
     };

@@ -228,8 +228,9 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
   removeReaction(conversationId: string, message: MessageRef, emoji: string): Promise<void>;
   /**
    * Move the read cursor; sent at most once a second per conversation, and again after a lost
-   * connection or a timeout. A value this process already asked for is not sent twice; a new
-   * process sends it once even when the local cursor is already there (a crash may have lost it).
+   * connection or a timeout. A value this process already asked for, or one the local cursor
+   * already reached, is not sent; a read the server never got (a crash between the local move and
+   * the Ack) is sent again by the engine when a `/sync` row shows the server's cursor behind.
    */
   markRead(conversationId: string, seq: bigint): void;
   /** Replace the connection's focus set (re-sent after every reconnect). */
@@ -461,11 +462,17 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   const lastTyping = new Map<string, number>();
   /**
    * `MarkRead` per conversation in this process: the last send, the value waiting for the
-   * interval or a connection, and the highest value asked for.
+   * interval or a connection, the highest value asked for and the highest one not yet answered.
    */
   const reads = new Map<
     string,
-    { sentAt: number; pending: bigint | null; asked: bigint; timer: OneShotTimer }
+    {
+      sentAt: number;
+      pending: bigint | null;
+      asked: bigint;
+      inFlight: bigint | null;
+      timer: OneShotTimer;
+    }
   >();
   let stopped = false;
   let authRefused = false;
@@ -505,7 +512,11 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     const seq = state.pending;
     state.pending = null;
     state.sentAt = now;
+    if (state.inFlight === null || seq > state.inFlight) state.inFlight = seq;
     ws.request({ case: 'markRead', value: create(MarkReadSchema, { conversationId, seq }) })
+      .finally(() => {
+        if (state.inFlight === seq) state.inFlight = null;
+      })
       // The Ack: the cursor is there, a reset point of the mention counter (T4).
       .then(() => engine.markReadAcked(conversationId, seq))
       .catch((error: unknown) => {
@@ -529,6 +540,24 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
         }
         flushRead(conversationId);
       });
+  }
+
+  /** Queue `MarkRead{seq}` (the interval and the connection decide when it goes). */
+  function requestRead(conversationId: string, seq: bigint): void {
+    let state = reads.get(conversationId);
+    if (state === undefined) {
+      state = {
+        sentAt: Number.NEGATIVE_INFINITY,
+        pending: null,
+        asked: seq,
+        inFlight: null,
+        timer: new OneShotTimer(timers),
+      };
+      reads.set(conversationId, state);
+    }
+    if (seq > state.asked) state.asked = seq;
+    if (state.pending === null || seq > state.pending) state.pending = seq;
+    flushRead(conversationId);
   }
 
   function stop(): void {
@@ -594,6 +623,15 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   });
   engine.on('reset', () => {
     outbox.handleReset();
+  });
+  // A read the server never got ("Okundu"): sent again through the same path and limits, unless
+  // a request carrying as much is waiting or unanswered (its failure path sends it again).
+  engine.on('readBehind', (conversationId, seq) => {
+    if (stopped) return;
+    const state = reads.get(conversationId);
+    if (state !== undefined && ((state.pending ?? -1n) >= seq || (state.inFlight ?? -1n) >= seq))
+      return;
+    requestRead(conversationId, seq);
   });
   outbox.on('failed', (failure) => {
     emit('operationFailed', failure);
@@ -690,27 +728,14 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
 
     markRead(conversationId, seq) {
       const cid = lower(conversationId);
-      let state = reads.get(cid);
-      // Asked once per process, not deduplicated against the local cursor: that cursor moves
-      // before the server answers, so after a crash it may be ahead of the server's, and the next
-      // read of the same end must still reach the server (it keeps the maximum; no event then).
+      const state = reads.get(cid);
       if (state !== undefined && seq <= state.asked) return;
+      // A local cursor already there needs no request: the server's is there too, or a read was
+      // lost before its Ack, and the next `/sync` row shows it behind (the engine's readBehind).
       const known = engine.conversation(cid);
-      if (known === undefined || seq > known.lastReadSeq) {
-        void engine.markReadLocal(cid, seq).catch(() => undefined);
-      }
-      if (state === undefined) {
-        state = {
-          sentAt: Number.NEGATIVE_INFINITY,
-          pending: null,
-          asked: seq,
-          timer: new OneShotTimer(timers),
-        };
-        reads.set(cid, state);
-      }
-      state.asked = seq;
-      state.pending = state.pending === null || seq > state.pending ? seq : state.pending;
-      flushRead(cid);
+      if (known !== undefined && seq <= known.lastReadSeq) return;
+      void engine.markReadLocal(cid, seq).catch(() => undefined);
+      requestRead(cid, seq);
     },
 
     async focus(conversationIds) {

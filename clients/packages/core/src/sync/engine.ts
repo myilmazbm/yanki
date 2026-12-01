@@ -147,6 +147,12 @@ export interface SyncEngineEvents extends Record<string, unknown[]> {
   presence: [entries: readonly PresenceChange[]];
   /** A storage write or an HTTP call failed; the engine recovers by itself. */
   error: [error: unknown];
+  /**
+   * A `/sync` row showed the server's read cursor below the local one, which was already ahead
+   * when the request left: a `MarkRead` was lost (a crash or a dropped connection between the
+   * local write and the Ack). The chat client sends `seq`, the local cursor, again ("Okundu").
+   */
+  readBehind: [conversationId: string, seq: bigint];
 }
 
 /** The cursors of a conversation when a `/sync` request left (rule 5 and removal need it). */
@@ -155,6 +161,8 @@ interface SyncSnapshotRow {
   rev: bigint;
   lastSeq: bigint;
   lastRev: bigint;
+  /** The local read cursor: a row below it shows a read the server never got. */
+  lastReadSeq: bigint;
 }
 
 type SyncSnapshot = ReadonlyMap<string, SyncSnapshotRow>;
@@ -1169,13 +1177,14 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   /** Apply a `/sync` response. `snapshot` is the watermark state when the request left. */
   applySync(result: SyncResult, snapshot: SyncSnapshot = this.snapshot()): Promise<void> {
+    const behind = new Map<string, bigint>();
     return this.enqueueOp(async (tx) => {
       const listed = new Set<string>();
       const teams = new Set(this.teamList.map((t) => t.id));
       for (const row of result.conversations) {
         listed.add(row.id);
         await this.pruneStub(tx, row);
-        this.applySyncRow(tx, row, snapshot.get(row.id));
+        this.applySyncRow(tx, row, snapshot.get(row.id), behind);
         // P5: a team this client does not know → read the teams.
         if (row.teamId !== undefined && !teams.has(row.teamId)) tx.needTeams = true;
       }
@@ -1184,6 +1193,9 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       for (const id of snapshot.keys()) {
         if (!listed.has(id) && tx.peek(id) !== undefined) tx.deleteConversation(id);
       }
+    }).then(() => {
+      // Committed: the reads the server never got go again (one request per finding).
+      for (const [id, seq] of behind) this.emitSafe('readBehind', id, seq);
     });
   }
 
@@ -1984,6 +1996,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     tx: Transaction,
     row: SyncConversation,
     snapshot: SyncSnapshotRow | undefined,
+    behind: Map<string, bigint>,
   ): void {
     const current = tx.peek(row.id);
     if (current === undefined) {
@@ -2023,6 +2036,10 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     c.lastSeq = maxBig(c.lastSeq, row.lastSeq);
     c.lastRev = maxBig(c.lastRev, row.lastRev);
     c.lastReadSeq = maxBig(c.lastReadSeq, row.lastReadSeq);
+    // The local cursor was ahead when the request left and the server's is still behind: a read
+    // it never got (a move made while the request was out has its own MarkRead on the way).
+    if (snapshot !== undefined && row.lastReadSeq < snapshot.lastReadSeq)
+      behind.set(row.id, c.lastReadSeq);
     c.visibleFromSeq = row.visibleFromSeq;
     if (row.membersRev > c.membersRev) {
       c.membersRev = row.membersRev;
@@ -2041,6 +2058,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         rev: c.revWatermark,
         lastSeq: c.lastSeq,
         lastRev: c.lastRev,
+        lastReadSeq: c.lastReadSeq,
       });
     }
     return snapshot;
