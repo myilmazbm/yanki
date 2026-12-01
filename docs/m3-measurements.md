@@ -1449,6 +1449,13 @@ yazılır. Tutulan evre tam sayılır (kaçırdığı sınır kaçırılmıştı
 ≥ 1). Örnekleyici 12:05 UTC'den sonra ≥ 1 kullanan yabancı sürecin komut satırını (ilk 200 karakter) ve üst sürecini de yazar.
 Kural çiftin iki yanına aynen uygulanır.
 
+**Sürekli yük kuralı** (lider, 2026-12-01 akşamı): sahibin makinesindeki bir çevre birimi üreticisinin yazılımına ait arka plan
+ajanı 16:54 UTC'den beri sürekli ~1,0 mantıksal işlemci kullanıyor (sabitlenmemiş, 32 mantıksal işlemciden biri; sahibin yazılımı,
+sınırlanmaz). Bu tek süreç için koşu, yükü her örnekte 0,8–1,3 mantıksal işlemci arasında kaldığı sürece tutulur ve tutulan her koşu
+onu ortalamasıyla listeler; 2'nin üstündeki bir örnek evreyi `vmmem`'deki gibi atar. Gerekçe: yalnız gecikmeleri artırabilir,
+onun altında tutan sınır tutmuştur. Karşılaştırılan kümeler (temel ve `rev`) aynı koşulda koşar; süreç kümenin ortasında durur ya
+da değişirse eksik olan aynı koşulda yeniden alınır.
+
 ### 4.3 Geçerlilik ve atılanlar
 
 | Koşu | Sonuç | Neden |
@@ -1541,7 +1548,7 @@ Liderin sözüyle: `main` `cd89230`'ün betiği (geçiş ve yeniden ziyaret yaln
 sayar; ilk okunmamışta açılış da; 100k açılışı, atlama, soğuk açılış, gönderim ve kaydırma değişmedi), aynı derleme (`deaddec`'in
 web uygulaması; `cd89230`'dan sonra web'de değişiklik yok), tarayıcı ve alt süreçleri **sınırsız**, makinede bizim başka hiçbir
 şeyimiz yoktu (500M kurulumu bitmişti, arama süreçleri ve SQL örnekleri durdurulmuştu), başka paket yoktu, bayrak açıktı. Yabancı
-yük: sahibin `logioptionsplus_agent` süreci koşu boyunca sürekli ~1,0 mantıksal işlemci (sahibin masaüstü yazılımı); `vmmem` tek
+yük: sahibin makinesindeki bir çevre birimi üreticisinin yazılımına ait arka plan ajanı koşu boyunca sürekli ~1,0 mantıksal işlemci (16:54 UTC'den beri; aşağıdaki sürekli yük kuralı); `vmmem` tek
 örnekte 1,16. **Bu küme kayıttır; 6.2'nin iki kümesinin bütün sayıları onun yerine geçmiştir.** Ham çıktı
 `docs/m3-runs/web/web-perf-2026-12-01-c.txt`.
 
