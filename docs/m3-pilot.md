@@ -22,7 +22,9 @@ ikisi gerçek pilotla birlikte M4'ün başına adlandırılmış istisna olarak 
   arada arama, arada yeni grup, takım ve kanal; bağlantının kopup dönmesi, sekmenin kapanıp açılması, ikinci sekme
   (bazen devralarak). Her şey arayüzden yapılır; düzenek kişi adına API çağırmaz, uygulamanın deposuna dokunmaz.
 - **Bir şey başarısız olunca** istemci bir insanın yapacağını yapar ve olay günlüğe yazılır: gönderilemeyen mesajı
-  "Yeniden gönder" ile yeniden gönderir (aynı metin ikinci kez düşerse siler: kullanıcı onu çözmüş olur), reddedilen
+  "Yeniden gönder" ile yeniden gönderir (aynı mesaj için en çok üç kez; sonra olduğu gibi bırakır ve günlüğe
+  `failed-send-left` yazar: düzenek gönderilemeyen bir mesajı **asla silmez**, çünkü silmek ürünün "çözülmemiş işlem
+  hatası" sayısını düzeneğin eliyle sıfırlar ve gün olduğundan temiz görünür), reddedilen
   düzenleme, silme ya da tepkinin notunu kapatıp işi bir kez daha yapar, takılan ekranda Escape'e basar, üst üste üç
   başarısızlıkta sayfayı yeniler, altıda tarayıcıyı yeniden açar, liste "Gönderilemedi" gösterirse o sohbeti açar.
   Sayıyı güzelleştirmek için hiçbir şey arayüzün dışından yapılmaz; sayan ürünün kendi kayıp denetimidir.

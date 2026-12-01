@@ -323,8 +323,8 @@ export class ScriptedClient extends Person {
 
   /**
    * After every step, what a person on this screen would see to: the "open in another tab"
-   * screen, a reload offer, a send that failed (send again; a second failure of the same text is
-   * deleted), a refused edit, delete or reaction (dismissed), a route error.
+   * screen, a reload offer, a send that failed (sent again, at most three times; never deleted),
+   * a refused edit, delete or reaction (dismissed), a route error.
    */
   async #tend(): Promise<void> {
     if (!this.hasPage) return;
@@ -346,20 +346,25 @@ export class ScriptedClient extends Person {
       await routeRetry.click();
       this.#recovered('try again offered by the app');
     }
+    // A send that failed is sent again (up to three times per message, a step apart); after that
+    // the person leaves it failed. The rig never deletes a failed send: that would clear the
+    // product's count of unresolved failures by the rig's hand, and the day must show it.
     const rows = timeline(page, t).getByRole('article');
     const again = rows.getByRole('button', { name: t.timeline('retry'), exact: true });
-    for (let index = 0; index < 3 && (await isShown(again)); index += 1) {
-      const row = rows.filter({ has: again }).first();
+    const failedRows = rows.filter({ has: again });
+    const shown = await failedRows.count().catch(() => 0);
+    for (let index = 0; index < shown; index += 1) {
+      const row = failedRows.nth(index);
       const body = ((await row.innerText().catch(() => '')).split('\n')[0] ?? '').trim();
       const tries = (this.#retried.get(body) ?? 0) + 1;
       this.#retried.set(body, tries);
-      if (tries > 1) {
-        await row.getByRole('button', { name: t.timeline('discard'), exact: true }).click();
-        this.#recovered('failed send deleted', { tries });
-      } else {
-        await again.first().click();
-        this.#recovered('send again');
+      if (tries > 3) {
+        if (tries === 4) this.note('failed-send-left', { tries: 3 });
+        continue;
       }
+      await row.getByRole('button', { name: t.timeline('retry'), exact: true }).click();
+      this.#recovered('send again', { tries });
+      break;
     }
     const dismiss = rows.getByRole('button', { name: t.actions('dismiss'), exact: true });
     for (let index = 0; index < 3 && (await isShown(dismiss)); index += 1) {

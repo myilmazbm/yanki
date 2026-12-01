@@ -26,6 +26,8 @@ export type EventKind =
   | 'action'
   /** What the person did about a failure (send again, dismiss and redo, reload, relaunch). */
   | 'recovery'
+  /** A send the person tried again three times and then left failed (the rig never deletes it). */
+  | 'failed-send-left'
   /** An uncaught error in a page or a browser that ended. */
   | 'page-error'
   | 'browser-exit'

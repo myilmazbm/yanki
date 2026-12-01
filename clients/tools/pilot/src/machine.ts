@@ -25,12 +25,18 @@ async function powershell(script: string, env: Record<string, string> = {}): Pro
  * Starts `commandLine` through WMI (`Win32_Process.Create`, hidden window): the new process's
  * parent is the WMI provider host, it is in no job of the caller, and it outlives the caller, its
  * shell and the application that started that shell. Returns its pid.
+ *
+ * A process WMI starts does not inherit the caller's processor affinity (its parent is the WMI
+ * host): the caller's own affinity is given to it at once, so that a command started confined
+ * (a shared machine) keeps the pilot inside the same processors, as a child would be.
  */
 export async function startDetached(commandLine: string, directory: string): Promise<number> {
   const output = await powershell(
-    '$startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }; ' +
+    '$mask = [System.Diagnostics.Process]::GetCurrentProcess().ProcessorAffinity; ' +
+      '$startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }; ' +
       '$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:PILOT_COMMAND; CurrentDirectory = $env:PILOT_DIR; ProcessStartupInformation = $startup }; ' +
-      "if ($r.ReturnValue -ne 0) { throw ('Win32_Process.Create returned ' + $r.ReturnValue) }; $r.ProcessId",
+      "if ($r.ReturnValue -ne 0) { throw ('Win32_Process.Create returned ' + $r.ReturnValue) }; " +
+      '(Get-Process -Id $r.ProcessId).ProcessorAffinity = $mask; $r.ProcessId',
     { PILOT_COMMAND: commandLine, PILOT_DIR: directory },
   );
   const pid = Number(output.split(/\s+/).at(-1));

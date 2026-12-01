@@ -445,6 +445,9 @@ export class Seat extends Person {
         const target = new URL(first ?? '', this.env.baseUrl);
         if (target.origin !== new URL(this.env.baseUrl).origin)
           throw new Error('only addresses of this server open here');
+        // The app's own pages only: the API answers a browser too, but that is not using the app.
+        if (/^\/(api|ws|readyz|healthz|metrics)(\/|$)/i.test(target.pathname))
+          throw new Error('only pages of the app open here, not its API');
         await page.goto(target.href, { timeout: 60_000 });
         return;
       }
