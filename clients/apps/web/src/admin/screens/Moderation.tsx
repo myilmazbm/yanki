@@ -188,7 +188,11 @@ function TeamModeration({
   const [open, setOpen] = useState<Channel | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [owner, setOwner] = useState<readonly DirectoryUser[]>([]);
-  const ownerless = Number(team.ownerCount) === 0;
+  // The team row was read with the list; an owner assigned here is known without reading it again
+  // (the admin API has no single-team read), so the block that assigns one goes.
+  const [assigned, setAssigned] = useState(false);
+  const ownerCount = assigned ? 1 : Number(team.ownerCount);
+  const ownerless = ownerCount === 0;
   const refresh = () => {
     setRound((value) => value + 1);
   };
@@ -209,7 +213,7 @@ function TeamModeration({
       </div>
       <p className="text-sm text-fg-muted">
         {t('teamCounts', {
-          owners: f.number(team.ownerCount),
+          owners: f.number(ownerCount),
           members: f.number(team.memberCount),
         })}
       </p>
@@ -384,6 +388,7 @@ function TeamModeration({
               case 'assignOwner':
                 await api.assignTeamOwner(team.id, pending.userId);
                 setOwner([]);
+                setAssigned(true);
                 break;
             }
             refresh();
