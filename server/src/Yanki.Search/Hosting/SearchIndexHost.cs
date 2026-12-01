@@ -103,6 +103,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
     public SearchFeedSettings Settings => new(TimeSpan.FromMilliseconds(_options.FeedMarginMs), _options.FeedBatchSize)
     {
         RefreshInterval = TimeSpan.FromMilliseconds(_options.RefreshIntervalMs),
+        RecheckMargin = TimeSpan.FromMilliseconds(_options.FeedRecheckMarginMs),
     };
 
     /// <inheritdoc />

@@ -644,19 +644,22 @@ metni taşır. Önceden var olan dizine dokunmaz; `doctor` (`search-index`) geni
 okuma veren ACL'iyle açıyordu; `doctor` bunu hata sayardı). Yapılandırmada başka bir `IndexDirectory` yazılıysa betik o
 klasöre dokunmaz. İndeks diskinin şifrelenmesi pilot kılavuzunda önerilir (`docs/pilot.md`).
 
-**Besleme.** Yeni mesajlar `messages`'ın zaman sıralı kimlik indeksinden okunur; gönderim yoluna iş eklenmez. İki imleç
-vardır: *hızlı okuma* commit edilmiş mesajları hemen indeksler (commit'ten aranabilir olmaya hedef ≤ 2 sn), *kesinleşen
-okuma* SQL Server'ın saatine göre `FeedMarginMs`'ten eski kimlikleri yalnız anahtar olarak okur ve hızlı okumanın
-kaçırdığını (geç commit olanı) indeksler; indeksle birlikte saklanan imleç yalnız kesinleşen okumayla ilerler.
-Düzenleme ve silme `message_changes`'tan okunur; imleç ilk eksik kimliğin ötesine, o boşluk `FeedMarginMs`'ten eski
-olmadan geçmez (`docs/data-model.md`); boşluğun ötesindeki düzenleme ve silmeler ise beklemeden uygulanır. Payı aşacak
-kadar geç commit olan bir mesajı konuşmanın boşluksuz `seq`'i ele verir (ya da son mesajsa dakikada bir yapılan `last_seq`
-denetimi; denetim son 15 dakikada görülen konuşmalar arasında, en uzun süredir denetlenmeyenden başlayarak döner, turda en
-çok 5.000 konuşma): o aralık yeniden okunur ve indekslenir (onarım yolu; logda olay 3607, ölçü aleti
-`yanki.search.feed_repairs`). Açık onarım boşlukları her commit'ten önce ve sonra `<kuşak>.feed.json`'a yazılır. Her
-açılışta (ve yeni kuşağa geçişte) besleme, kesinleşen imlecin 15 dakika gerisinden başlar ve o penceredeki mesajları
-yeniden uygular: kapanıştan hemen önce ya da kapalıyken geç commit olan mesaj da böylece bulunur. Okumaların hepsi RCSI
-altında tek ifadedir, paylaşılan kilit almaz, ifadeden sonra hiçbir şey tutmaz; parti `FeedBatchSize` satırdır.
+**Besleme.** Yeni mesajlar `messages`'ın zaman sıralı kimlik indeksinden okunur; gönderim yoluna iş eklenmez. Üç okuma vardır:
+*hızlı okuma* commit edilmiş mesajları hemen indeksler (commit'ten aranabilir olmaya hedef ≤ 2 sn); *yeniden bakma okuması*
+(P20 (et)) her turda SQL Server'ın saatine göre `FeedRecheckMarginMs`'ten (varsayılan 500 ms) eski kimlikleri yalnız anahtar
+olarak okur ve hızlı okumanın atladığını indeksler: kimliği daha büyük bir mesaj okunduktan sonra commit olan satırı
+(eşzamanlı gönderimde olağan; iki `api` düğümünün saat farkı da yol açar); *kesinleşen okuma* aynısını `FeedMarginMs`'ten eski
+kimlikler için yapar ve ikisinin de kaçırdığını (daha da geç commit olanı) indeksler; indeksle birlikte saklanan imleç yalnız
+kesinleşen okumayla ilerler. Bir satır bu okumalardan yalnız biriyle uygulanır. Düzenleme ve silme `message_changes`'tan
+okunur; imleç ilk eksik kimliğin ötesine, o boşluk `FeedMarginMs`'ten eski olmadan geçmez (`docs/data-model.md`); boşluğun
+ötesindeki düzenleme ve silmeler ise beklemeden uygulanır. Payı aşacak kadar geç commit olan bir mesajı konuşmanın boşluksuz
+`seq`'i ele verir (ya da son mesajsa dakikada bir yapılan `last_seq` denetimi; denetim son 15 dakikada görülen konuşmalar
+arasında, en uzun süredir denetlenmeyenden başlayarak döner, turda en çok 5.000 konuşma): o aralık yeniden okunur ve
+indekslenir (onarım yolu; logda olay 3607, ölçü aleti `yanki.search.feed_repairs`). Açık onarım boşlukları her commit'ten önce
+ve sonra `<kuşak>.feed.json`'a yazılır. Her açılışta (ve yeni kuşağa geçişte) besleme, kesinleşen imlecin 15 dakika gerisinden
+başlar ve o penceredeki mesajları yeniden uygular: kapanıştan hemen önce ya da kapalıyken geç commit olan mesaj da böylece
+bulunur. Okumaların hepsi RCSI altında tek ifadedir, paylaşılan kilit almaz, ifadeden sonra hiçbir şey tutmaz; parti
+`FeedBatchSize` satırdır.
 
 Okunan her satır indekse yazılır: türü ne olursa olsun, metinsiz satır da (sözcüğü olmayan bir belge olarak) ve silinmiş
 satır da. Silinmiş mesaj bir *yer tutucu* belgedir (kimlik, konuşma, `seq`, zaman; metin, gövde, gönderen yok; hiçbir
@@ -666,17 +669,19 @@ mesajları da sayar.
 
 **Aranabilir olma.** Parti uygulamak indeksin okuyucusunu yeniden açmaz (P20 (ef)): okuyucu, son yenilemeden beri bir şey
 uygulandıysa `RefreshIntervalMs`'te bir (varsayılan 500 ms) ve beslemenin her commit'inde (en çok saniyede bir) yenilenir.
-Commit'ten aranabilir olmaya gecikme böylece yoklama aralığı (`FeedPollIntervalMs`, 250 ms) + okuma + yenileme aralığı +
-bir yeniden açılıştır; boşta yarım saniye civarı, en kötüsü kabaca 1 sn artı yeniden açılış (500M belgede ölçülen yeniden
-açılış p50 115–122 ms, en kötüsü 1,5–1,9 sn: `docs/m3-measurements.md` §2.8). Yeni ya da birleşmiş kesimin zaman özeti
-hiçbir sorgu onu görmeden hesaplanır. Düğüm her yenilemeyle konuşma başına "kesintisiz aranabilir son `seq`"i de yayımlar
-(`docs/protocol.md` "Arama", Yetki): o `seq`'in üstündeki mesaj o sorguda görünmez; beslemenin henüz uygulamadığı bir
-`seq` konuşmanın daha yeni mesajlarını bekletir. Hızlı okumanın atladığı bir mesaj (kimliği daha büyük bir mesaj ondan önce
-commit olduysa ve arada bir hızlı okuma geçtiyse; yoğun yükte olağan) kesinleşen okuma ona ulaşana kadar, yani yaklaşık
-`FeedMarginMs` (varsayılan 10 sn) boyunca konuşmasının daha yeni mesajlarını aramadan saklar; gerçekten kaçırılmış bir satır
-onarım okumasına kadar, en az 2 × `FeedMarginMs` (yaklaşık 20 sn). Bu bekleme yukarıdaki gecikmeye dahil değildir ve 2 sn'lik
-gecikme hedefini (`docs/m3-plan.md` §1.3) o konuşmalar için aşar. Onarım satırı bulamasa da boşluk kapanır, değer kalıcı
-olarak takılmaz.
+Commit'ten aranabilir olmaya gecikme böylece yoklama aralığı (`FeedPollIntervalMs`, 250 ms) + okuma + yenileme aralığı + bir
+yeniden açılıştır; boşta yarım saniye civarı, en kötüsü kabaca 1 sn artı yeniden açılış (500M belgede ölçülen yeniden açılış
+p50 115–122 ms, en kötüsü 1,5–1,9 sn: `docs/m3-measurements.md` §2.8). Yeni ya da birleşmiş kesimin zaman özeti hiçbir sorgu
+onu görmeden hesaplanır. Düğüm her yenilemeyle konuşma başına uyguladığı en büyük `seq`'i ve onun altında henüz hiçbir
+okumanın uygulamadığı `seq`'leri (açık boşluklar; az ve kısa ömürlü) de yayımlar (P20 (es); `docs/protocol.md` "Arama",
+Yetki): bir mesaj o sorguda `seq`'i bu en büyük `seq`'i aşmıyorsa ve bir boşlukta değilse görünür. Boşluk yalnız kendi
+`seq`'lerini saklar, konuşmanın daha yeni mesajlarını saklamaz; aranabilir olan hiçbir şey bir yenilemeden uzun saklanmaz.
+Sorgunun sayarak durması boşluk `seq`'lerini görülmüş sayar, boşluk kapsamın tamamlanmasını engellemez. Hızlı okumanın
+atladığı satırın kendisi yeniden bakma okumasıyla, kimliği `FeedRecheckMarginMs` eskiyince uygulanır (gecikmesi yaklaşık bu
+pay + yoklama aralığı + yenileme aralığı); daha da geç commit olan satır kesinleşen okumaya, yaklaşık `FeedMarginMs`'e
+(varsayılan 10 sn) kalır, gerçekten kaçırılmış satır onarım okumasına (en az 2 × `FeedMarginMs`). Onarım bir `seq` için satır
+bulamazsa o konuşma ve `seq` için türetilmiş anahtarlı bir yer tutucu yazar (olay 3623): her `seq`'in belgesi olur, boşluk
+kapanır.
 
 **Hazır olma.** Düğüm sorgu alır (`search_nodes.ready`, `/readyz`'deki `search` denetimi) ancak indeks açık ve ısıtılmışsa,
 saklama süresinin içindeyse ve besleme son 30 sn içinde yetişmişse. *Isıtma* (P20 (ee); durum `warming_up`): açılan

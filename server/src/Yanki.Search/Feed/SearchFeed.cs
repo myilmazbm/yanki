@@ -61,6 +61,7 @@ public sealed class SearchFeed
     private readonly List<PersistedGap> _repairedSinceCommit = [];
     private Guid? _settled;
     private Guid? _eager;
+    private Guid? _recheck;
     private long _changeCursor;
     private long _lastAudit;
     private long _lastRefresh;
@@ -110,6 +111,7 @@ public sealed class SearchFeed
             ? SearchRebuilder.LargestIdAt(UuidV7.TimeOf(committed).UtcDateTime - settings.StartReplay)
             : start.MessageId;
         _eager = start.MessageId;
+        _recheck = start.MessageId;
         _changeCursor = start.ChangeId;
         Committed = start;
         SafeAt = safeAt;
@@ -137,6 +139,12 @@ public sealed class SearchFeed
     /// rows that committed after a later id was read eagerly; P20 (et)).
     /// </summary>
     public long SettleFound { get; private set; }
+
+    /// <summary>
+    /// Rows the recheck read found that the eager read had passed, since this feed was created (P20 (et); see
+    /// <see cref="SearchFeedSettings.RecheckMargin"/>).
+    /// </summary>
+    public long RecheckFound { get; private set; }
 
     /// <summary>Seq placeholders the repair wrote, since this feed was created.</summary>
     public long SeqPlaceholders { get; private set; }
@@ -325,15 +333,26 @@ public sealed class SearchFeed
                 {
                     more = true;
                 }
-                else if (page.Documents.Count > 0)
+                else
                 {
-                    double lag = (_time.GetUtcNow() - UuidV7.TimeOf(page.Documents[^1].MessageId)).TotalMilliseconds;
-                    LastLagMs = (int)Math.Clamp(lag, 0, int.MaxValue);
-                    _metrics?.Lag(lag);
+                    if (page.Documents.Count > 0)
+                    {
+                        double lag = (_time.GetUtcNow() - UuidV7.TimeOf(page.Documents[^1].MessageId)).TotalMilliseconds;
+                        LastLagMs = (int)Math.Clamp(lag, 0, int.MaxValue);
+                        _metrics?.Lag(lag);
+                    }
+
+                    // 5. The recheck read, once the eager read is caught up.
+                    if (_settings.RecheckMargin > TimeSpan.Zero && _settings.RecheckMargin < _settings.Margin)
+                    {
+                        (int found, bool full) = await RecheckAsync(batch, cancellationToken);
+                        applied += found;
+                        more |= full;
+                    }
                 }
             }
 
-            // 5. The tail audit: a missed last message of a conversation has no later seq to reveal it.
+            // 6. The tail audit: a missed last message of a conversation has no later seq to reveal it.
             if (!more && _time.GetElapsedTime(_lastAudit) >= _settings.AuditInterval)
             {
                 _lastAudit = _time.GetTimestamp();
@@ -498,6 +517,66 @@ public sealed class SearchFeed
     }
 
     /// <summary>
+    /// The recheck read (P20 (et)): the keys committed up to SQL Server's clock minus
+    /// <see cref="SearchFeedSettings.RecheckMargin"/>, after the recheck cursor and up to the eager cursor (keys only, the
+    /// settle read's statement). A key the eager read did not apply belongs to a row that committed after a later id was
+    /// read eagerly: it is read and applied now, instead of a <see cref="SearchFeedSettings.Margin"/> later by the settle
+    /// read, and remembered with the eager ids so the settle read does not apply it again. A row that commits later than
+    /// the recheck margin after its id was made is still the settle read's (the backstop); one the recheck applied is
+    /// never applied twice, one it passes is never lost.
+    /// </summary>
+    /// <returns>Rows applied, and whether the read was full (more to read in this round's sense).</returns>
+    private async Task<(int Found, bool Full)> RecheckAsync(int batch, CancellationToken cancellationToken)
+    {
+        if (_eager is not { } eager)
+        {
+            return (0, false);
+        }
+
+        if (_recheck is null || (_settled is { } settled && MessageIdOrder.Compare(_recheck.Value, settled) < 0))
+        {
+            _recheck = _settled; // the settle read has passed it: what lies behind is the settle read's
+        }
+
+        SettledKeysPage recent = await _sql.ReadSettledKeysAsync(_recheck, _settings.RecheckMargin, batch, cancellationToken);
+        List<MessageKey>? late = null;
+        Guid? last = null;
+        foreach (MessageKey key in recent.Keys)
+        {
+            if (MessageIdOrder.Compare(key.MessageId, eager) > 0)
+            {
+                break; // beyond the eager cursor: the eager read's to apply
+            }
+
+            last = key.MessageId;
+            if (!_ahead.Contains(key.MessageId))
+            {
+                (late ??= []).Add(key);
+            }
+        }
+
+        int found = 0;
+        if (late is not null)
+        {
+            found = await ApplyRowsAsync(ToRanges(late), SearchNodeMetrics.Kinds.New, cancellationToken);
+            foreach (MessageKey key in late)
+            {
+                _ahead.Add(key.MessageId);
+                _gaps.Observe(key.ConversationId, key.Seq, recent.ReadAt);
+            }
+
+            RecheckFound += late.Count;
+        }
+
+        if (last is not null)
+        {
+            _recheck = last;
+        }
+
+        return (found, recent.Keys.Count >= batch && last == recent.Keys[^1].MessageId);
+    }
+
+    /// <summary>
     /// The repair: reads the due gaps' ranges again and applies what they hold; a seq with no row gets a seq placeholder
     /// (P20 (es)): the seq is below a committed one of its conversation, so the row was committed before the gap was found
     /// and SQL will not gain it later (rows are never inserted with an old seq).
@@ -643,6 +722,13 @@ public sealed record SearchFeedSettings(TimeSpan Margin, int BatchSize)
 
     /// <summary>Least time between two refreshes of the index by <see cref="SearchFeed.RefreshIfDue"/> (<c>RefreshIntervalMs</c>, P20 (ef)).</summary>
     public TimeSpan RefreshInterval { get; init; } = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// The recheck read's margin on SQL Server's clock (<c>FeedRecheckMarginMs</c>, P20 (et)): a row that commits after a
+    /// later id was read eagerly is applied once its id is this far behind the clock, instead of after
+    /// <see cref="Margin"/>. Zero (or a value not below <see cref="Margin"/>) turns the recheck read off.
+    /// </summary>
+    public TimeSpan RecheckMargin { get; init; } = TimeSpan.FromMilliseconds(500);
 }
 
 /// <summary>The stored-id order of message ids (RFC byte order: time order), which <see cref="Guid.CompareTo(Guid)"/> is not.</summary>

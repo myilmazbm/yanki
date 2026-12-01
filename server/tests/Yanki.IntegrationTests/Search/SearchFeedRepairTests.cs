@@ -36,9 +36,13 @@ public sealed class SearchFeedRepairTests(YankiDatabaseFixture fixture) : IClass
         await SearchSqlKit.InsertMessageAsync(fixture, c, 2, c2, "c two, late");
         await SearchSqlKit.InsertMessageAsync(fixture, e, 2, e2, "e two, late and last");
 
-        // c3 reveals the hole at seq 2; e has no later message, the tail audit compares last_seq.
+        // c3 reveals the hole at seq 2; e has no later message, the tail audit compares last_seq. f's seq 2 has no row at
+        // all (as if it were gone): the repair writes a seq placeholder for it (P20 (es)).
         Guid c3 = SearchSqlKit.IdAt(t.AddSeconds(20));
         await SearchSqlKit.InsertMessageAsync(fixture, c, 3, c3, "c three");
+        Guid f = await fixture.CreateConversationAsync(CancellationToken.None);
+        await SearchSqlKit.InsertMessageAsync(fixture, f, 1, SearchSqlKit.IdAt(t.AddSeconds(21)), "f one");
+        await SearchSqlKit.InsertMessageAsync(fixture, f, 3, SearchSqlKit.IdAt(t.AddSeconds(22)), "f three");
         await FeedTestKit.PollUntilCaughtUpAsync(feed);
         Assert.True(index.Live.ContainsKey(c3));
         Assert.False(index.Live.ContainsKey(c2));
@@ -52,7 +56,49 @@ public sealed class SearchFeedRepairTests(YankiDatabaseFixture fixture) : IClass
         Assert.True(index.Live.ContainsKey(c2));
         Assert.True(index.Live.ContainsKey(e2));
         Assert.Equal(2, feed.Repaired);
+        Assert.Equal(1, feed.SeqPlaceholders);
+        Assert.Equal(8, Assert.Single(index.DeletedOrder).Version); // the derived key, never a message id (a UUIDv7)
         Assert.Equal(0, feed.OpenGapCount);
+    }
+}
+
+/// <summary>
+/// The recheck read (P20 (et)): a row that commits after a later id was read eagerly is applied once its id is the recheck
+/// margin behind SQL Server's clock, long before the settle read's margin, and the settle read does not apply it again.
+/// Its own database.
+/// </summary>
+public sealed class SearchFeedRecheckTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
+{
+    [RequiresSqlServerFact]
+    public async Task A_row_committed_behind_the_eager_cursor_is_applied_by_the_recheck_once()
+    {
+        DateTimeOffset now = await SearchSqlKit.SqlNowAsync(fixture);
+        var index = (FakeIndexHandle)await new FakeIndexEngine().OpenAsync(Path.Combine(Path.GetTempPath(), "yanki-search-test-" + Guid.NewGuid().ToString("N")), CancellationToken.None);
+        Directory.Delete(index.Directory);
+        var settings = new SearchFeedSettings(TimeSpan.FromSeconds(3), 1_000) { RecheckMargin = TimeSpan.FromMilliseconds(300), StartReplay = TimeSpan.Zero };
+        var feed = new SearchFeed(index, fixture.Resolve<ISearchFeedReader>(), fixture.Resolve<ISearchNodeSql>(), settings, new SearchFeedPosition(SearchRebuilder.LargestIdAt(now.UtcDateTime.AddSeconds(-1)), await SearchSqlKit.MaxChangeIdAsync(fixture)), TimeProvider.System);
+        Guid c = await fixture.CreateConversationAsync(CancellationToken.None);
+        Guid d = await fixture.CreateConversationAsync(CancellationToken.None);
+
+        // d1 is read eagerly; c1's id is older but its row commits only afterwards (a send whose commit came late).
+        now = await SearchSqlKit.SqlNowAsync(fixture);
+        Guid c1 = SearchSqlKit.IdAt(now.AddMilliseconds(-100));
+        Guid d1 = SearchSqlKit.IdAt(now);
+        await SearchSqlKit.InsertMessageAsync(fixture, d, 1, d1, "d one");
+        await FeedTestKit.PollUntilCaughtUpAsync(feed);
+        Assert.True(index.Live.ContainsKey(d1));
+        await SearchSqlKit.InsertMessageAsync(fixture, c, 1, c1, "c one, late");
+
+        // The eager cursor has passed it: a recheck margin later the recheck read applies it; the settle read, a margin later still, passes it without applying it again.
+        await Task.Delay(TimeSpan.FromMilliseconds(600));
+        await FeedTestKit.PollUntilCaughtUpAsync(feed);
+        Assert.True(index.Live.ContainsKey(c1));
+        Assert.Equal(1, feed.RecheckFound);
+        await Task.Delay(TimeSpan.FromSeconds(4));
+        await FeedTestKit.PollUntilCaughtUpAsync(feed);
+        Assert.Equal(0, feed.SettleFound);
+        Assert.Equal(1, index.AppliedOrder.Count(id => id == c1));
+        Assert.Equal(1, index.AppliedOrder.Count(id => id == d1));
     }
 }
 
