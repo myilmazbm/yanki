@@ -65,6 +65,11 @@ export interface ChatHarnessOptions {
   openStorage?: () => Storage;
   /** The fake server's `onFault`: every fault decision, synchronously. */
   onFault?: (event: FakeChatEvent) => void;
+  /**
+   * The node's `Yanki:Operations:LossAuditEnabled`, announced in `Welcome` (T12). Default `true`:
+   * the harness is a pilot node, where clients audit.
+   */
+  lossAuditEnabled?: boolean;
 }
 
 class DeadProcess extends Error {}
@@ -152,6 +157,7 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
   const server = startFakeChatServer({
     random,
     chaos: options.chaos ?? {},
+    server: { lossAuditEnabled: options.lossAuditEnabled ?? true },
     ...(options.onFault === undefined ? {} : { onFault: options.onFault }),
   });
   const clock = createFakeClock();

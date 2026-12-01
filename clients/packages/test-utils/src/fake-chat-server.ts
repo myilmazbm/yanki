@@ -104,7 +104,10 @@ export interface FakeChatServerOptions {
   /** The node's feature level (default 3); see {@link FakeChatServer.setFeatureLevel}. */
   featureLevel?: number;
   /** The reference server's other switches. */
-  server?: Pick<ReferenceServerOptions, 'allowDeleteOwnMessage' | 'createTeamsRestrictedToAdmins'>;
+  server?: Pick<
+    ReferenceServerOptions,
+    'allowDeleteOwnMessage' | 'createTeamsRestrictedToAdmins' | 'lossAuditEnabled'
+  >;
   /** Record every fault decision in {@link FakeChatServer.events}. */
   trace?: boolean;
 }

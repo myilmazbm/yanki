@@ -665,10 +665,15 @@ bir kez daha istenir; ancak ikinci denetimde de süren fark `audit_mismatch` ola
 aralık ve sayılar). Bitiş `audit_completed` ile, kalıcı hataya düşmüş gönderim sayısıyla bildirilir (`failedOperations`;
 kalıcı hataya düşen düzenleme, silme ve tepki kuyruktan çıktığından yalnız gönderimler kalır, P20 (be)). Günlük istek
 bütçesi (`LossAuditBudget`, varsayılan 1.000) ve son denetimin izi `kv`'dedir (`yanki.audit.v1`). Sunucu bir özet isteğine
-`429` dönerse (ya da etkin düzey 3'ün altına inmişse) koşu orada durur ve o ana kadar denetleneni bildirir. Yakınsama özelliği
+`429` dönerse (ya da etkin düzey 3'ün altına inmişse) koşu orada durur ve o ana kadar denetleneni bildirir. **Duyuru:**
+koşu yalnız bu istemcinin son `Welcome`'ı `limits.lossAuditEnabled` duyurduysa yapılır (`ChatState.limits.lossAuditEnabled`;
+sayfa yüklemeleri arasında saklanmaz, ilk `Welcome`'a kadar `false`); duyurulmadıysa hiçbir istek ve bildirim gitmez, sonuç
+`disabled: true` der. Kural çekirdektedir, böylece web, masaüstü ve mobil kendi kodu olmadan uyar. **İptal:** `signal` ile
+durdurulan koşu (konuşmalar arasında) bitirme bildirimi göndermez ve hiçbir konuşmayı denetlenmiş saymaz (sonraki koşu onları
+yeniden denetler); yaptığı istekler günlük bütçeden düşer. Yakınsama özelliği
 denetimi karmaşa altında ve sakinleşmeden sonra koşar; hiçbir `audit_mismatch` beklenmez. Denetimi ne zaman koşacağını
 uygulama seçer; web'de `clients/apps/web/src/data/lossAudit.ts` (ilk `/sync`'ten sonra, oturum başına UTC gününde bir kez;
-`docs/pilot.md` §6.1).
+denetimi duyurmayan düğümde susar ve aynı sayfanın sonraki bir `Welcome`'ı duyurunca başlar; `docs/pilot.md` §6.1).
 
 **Oturumun sona ermesi.** Bağlantı `Error{UNAUTHENTICATED}` ya da 1008 ile kalıcı olarak kapanırsa istemci durur ve
 `sessionEnded` yayar; neden `checkSession` seçeneğinden gelir (`revoked` ya da `expired`). `shutdown()` durdurur ve

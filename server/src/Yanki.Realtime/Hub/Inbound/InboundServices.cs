@@ -3,6 +3,7 @@ using Yanki.Core.Conversations;
 using Yanki.Core.Data;
 using Yanki.Core.Hosting;
 using Yanki.Core.Identity;
+using Yanki.Core.Operations;
 using Yanki.Realtime.Contracts;
 using Yanki.Realtime.Diagnostics;
 
@@ -24,6 +25,7 @@ internal sealed class InboundServices(IServiceProvider services)
     private readonly Lazy<IReplayPausePoints?> _pause = new(services.GetService<IReplayPausePoints>);
     private readonly Lazy<NodeFeatureLevel> _featureLevel = new(() => services.GetService<NodeFeatureLevel>() ?? new NodeFeatureLevel(NodeFeatureLevel.Current));
     private readonly Lazy<DeliveryMetrics?> _deliveryMetrics = new(services.GetService<DeliveryMetrics>);
+    private readonly Lazy<bool> _lossAudit = new(() => services.GetService<ILossAuditRecorder>()?.Enabled ?? false);
 
     /// <summary>Local delivery; null only while no delivery is registered (then nothing is delivered or replayed).</summary>
     public IHubDelivery? Delivery => _delivery.Value;
@@ -49,4 +51,11 @@ internal sealed class InboundServices(IServiceProvider services)
     /// instrument, every path); null on a host without delivery.
     /// </summary>
     public DeliveryMetrics? DeliveryMetrics => _deliveryMetrics.Value;
+
+    /// <summary>
+    /// M3 (T12, P17 c): whether this node runs the loss audit, announced in <c>Welcome.limits.loss_audit_enabled</c>.
+    /// Read from the recorder the rest of the node uses (<see cref="ILossAuditRecorder.Enabled"/>, constant for the
+    /// process, <c>Yanki:Operations:LossAuditEnabled</c>), once; false on a host that registered none.
+    /// </summary>
+    public bool LossAuditEnabled => _lossAudit.Value;
 }

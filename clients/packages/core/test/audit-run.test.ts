@@ -7,6 +7,7 @@ import { MemoryStorage, noopLogger } from '../src/index.js';
 import type { StoredConversation } from '../src/index.js';
 import type { SyncEngine } from '../src/sync/engine.js';
 import { runLossAudit } from '../src/sync/auditRun.js';
+import { createChatHarness } from './chat-harness.js';
 
 function conversation(n: number): StoredConversation {
   return {
@@ -59,6 +60,7 @@ describe('loss audit run', () => {
       timers: { setTimeout: () => 0, clearTimeout: () => undefined, now: () => 1_780_000_000_000 },
       logger: noopLogger,
       failedOperations: () => 0,
+      announced: () => true,
     });
     expect(asked).toBe(1);
     expect(result).toMatchObject({
@@ -68,4 +70,109 @@ describe('loss audit run', () => {
     });
     expect(reports.map((r) => r.kind)).toEqual(['audit_completed']);
   });
+
+  // `withdrawn`: a reconnect's Welcome stops announcing the audit while the run is under way.
+  it.each(['aborted', 'withdrawn'] as const)(
+    'a run that is %s sends no completion report and keeps nothing as checked',
+    async (end) => {
+      const storage = new MemoryStorage();
+      await storage.open();
+      const signal = { aborted: false };
+      let announced = true;
+      let asked = 0;
+      const reports: ClientErrorReport[] = [];
+      const engine = {
+        conversations: () => [conversation(1), conversation(2)],
+      } as unknown as SyncEngine;
+      const api = {
+        auditDigest: () => {
+          asked += 1;
+          // The client stops, or the node stops announcing, while the first request is out.
+          if (end === 'aborted') signal.aborted = true;
+          else announced = false;
+          return Promise.reject(new Error('the client stopped'));
+        },
+      } as unknown as ChatApi;
+      const ops: OpsApi = {
+        reportClientError: (report) => {
+          reports.push(report);
+          return Promise.resolve();
+        },
+      };
+      const result = await runLossAudit(
+        {
+          engine,
+          api,
+          ops,
+          kv: storage.kv,
+          timers: {
+            setTimeout: () => 0,
+            clearTimeout: () => undefined,
+            now: () => 1_780_000_000_000,
+          },
+          logger: noopLogger,
+          failedOperations: () => 0,
+          announced: () => announced,
+        },
+        { signal },
+      );
+      expect({ asked, reports, reported: result.reported, disabled: result.disabled }).toEqual({
+        asked: 1,
+        reports: [],
+        reported: false,
+        disabled: end === 'withdrawn',
+      });
+      // The request counts against the day's budget; no conversation is marked as checked.
+      expect(JSON.parse((await storage.kv.get('yanki.audit.v1')) ?? '{}')).toMatchObject({
+        requests: 1,
+        checked: {},
+      });
+    },
+  );
+});
+
+/** A synced client on a fake node with one group that has a message; the audit run's result. */
+async function auditOn(lossAuditEnabled: boolean) {
+  const h = createChatHarness({ lossAuditEnabled });
+  try {
+    const bob = h.server.addUser('bob');
+    const group = h.server.createGroup(bob, [h.userId]);
+    await h.start();
+    for (let i = 0; i < 60 && !h.client.store.getState().listSynced; i += 1) await h.advance(500);
+    // Delivered live, so the client holds it (a seq above its history frontier) and can compare.
+    h.server.actor(bob).send(group, 'hello');
+    for (let i = 0; i < 20 && h.client.engine.conversation(group)?.seqWatermark !== 1n; i += 1)
+      await h.advance(250);
+    expect(h.client.engine.conversation(group)?.seqWatermark).toBe(1n);
+    const state = { done: false };
+    const run = h.client.runLossAudit().finally(() => {
+      state.done = true;
+    });
+    for (let i = 0; i < 60 && !state.done; i += 1) await h.advance(i < 10 ? 0 : 1_000);
+    const result = await run;
+    return { result, reports: h.clientErrors.map((report) => report.kind) };
+  } finally {
+    h.dispose();
+  }
+}
+
+// P17 (c), T12: on a node that did not announce the audit, a client of the core that calls the
+// audit sends nothing: no digest request, no completion report. Through the real client, so the
+// wiring of the announcement is pinned with the rule; the same setup on a node that announces it
+// audits, so the first half cannot pass for another reason.
+it('a node without the loss audit receives no digest request and no report', async () => {
+  const off = await auditOn(false);
+  expect({
+    disabled: off.result.disabled,
+    requests: off.result.requests,
+    reports: off.reports,
+  }).toEqual({ disabled: true, requests: 0, reports: [] });
+
+  const on = await auditOn(true);
+  expect({
+    disabled: on.result.disabled,
+    requests: on.result.requests,
+    checked: on.result.conversationsChecked,
+    reports: on.reports,
+  }).toEqual({ disabled: false, requests: 1, checked: 1, reports: ['audit_completed'] });
 });

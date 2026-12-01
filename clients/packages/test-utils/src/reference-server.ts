@@ -108,6 +108,12 @@ export interface ReferenceServerOptions {
    * event, at feature level 3, for roots only. Default: never (what the flows expect).
    */
   liveThread?: () => boolean;
+  /**
+   * `Yanki:Operations:LossAuditEnabled` (default false, as on a node): a level-3 node announces it
+   * in `Welcome.limits.lossAuditEnabled` (docs/protocol.md "Kayıp denetimi özeti (T12)"). The
+   * digest route answers either way, as on a node.
+   */
+  lossAuditEnabled?: boolean;
 }
 
 export const DEFAULT_REFERENCE_LIMITS: Readonly<ReferenceLimits> = {
@@ -550,6 +556,7 @@ export class ReferenceServer {
   private readonly allowDeleteOwnMessage: boolean;
   private readonly createTeamsRestrictedToAdmins: boolean;
   private readonly liveThread: () => boolean;
+  private readonly lossAuditEnabled: boolean;
 
   constructor(limits: Partial<ReferenceLimits> = {}, options: ReferenceServerOptions = {}) {
     this.limits = { ...DEFAULT_REFERENCE_LIMITS, ...limits };
@@ -559,6 +566,7 @@ export class ReferenceServer {
     this.allowDeleteOwnMessage = options.allowDeleteOwnMessage ?? true;
     this.createTeamsRestrictedToAdmins = options.createTeamsRestrictedToAdmins ?? false;
     this.liveThread = options.liveThread ?? ((): boolean => false);
+    this.lossAuditEnabled = options.lossAuditEnabled ?? false;
   }
 
   /** The node speaks M3 (feature level ≥ 3). The one switch every M3 behaviour checks. */
@@ -1368,6 +1376,8 @@ export class ReferenceServer {
       limits.everyoneMaxMembers = this.limits.everyoneMaxMembers;
       limits.reactionsPerSecond = this.announced(this.limits.userReactionPerSecond);
       limits.reactionBurst = this.announced(this.limits.userReactionBurst);
+      // Not a limit (T12): only `true` is written, so a node with the audit off sends what it did.
+      if (this.lossAuditEnabled) limits.lossAuditEnabled = true;
     }
     if (this.limits.maxBodyLength > 0) limits.maxBodyLength = this.limits.maxBodyLength;
     const welcome: Json = {

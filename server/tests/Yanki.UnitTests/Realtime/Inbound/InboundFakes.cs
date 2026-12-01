@@ -7,6 +7,7 @@ using Yanki.Core.Conversations;
 using Yanki.Core.Data;
 using Yanki.Core.Hosting;
 using Yanki.Core.Identity;
+using Yanki.Core.Operations;
 using Yanki.Core.Sessions;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Configuration;
@@ -23,13 +24,18 @@ internal sealed class InboundHarness : IDisposable
     private readonly ServiceProvider _services;
     private readonly TestMeterFactory _meters = new();
 
-    public InboundHarness(Action<RealtimeOptions>? configure = null, Action<ChatOptions>? configureChat = null, int featureLevel = NodeFeatureLevel.Current)
+    public InboundHarness(
+        Action<RealtimeOptions>? configure = null,
+        Action<ChatOptions>? configureChat = null,
+        int featureLevel = NodeFeatureLevel.Current,
+        bool lossAudit = false)
     {
         configure?.Invoke(Options);
         configureChat?.Invoke(Chat);
         DeliveryMetrics = new DeliveryMetrics(_meters);
         _services = new ServiceCollection()
             .AddSingleton(new NodeFeatureLevel(featureLevel))
+            .AddSingleton<ILossAuditRecorder>(lossAudit ? new EnabledLossAuditRecorder() : new DisabledLossAuditRecorder())
             .AddSingleton(DeliveryMetrics)
             .AddSingleton<IHubDelivery>(Delivery)
             .AddSingleton<IChatCommands>(Commands)
@@ -633,5 +639,23 @@ internal sealed class FakeReader : IDeliveryReader
         public List<ChatMessageRecord> Messages { get; } = [];
 
         public long LastRev { get; set; }
+    }
+}
+
+/// <summary>The recorder of a node with <c>Yanki:Operations:LossAuditEnabled</c> on; records nothing here.</summary>
+internal sealed class EnabledLossAuditRecorder : ILossAuditRecorder
+{
+    public bool Enabled => true;
+
+    public void Synced(LossAuditSighting sighting)
+    {
+    }
+
+    public void DigestRequested(LossAuditSighting sighting)
+    {
+    }
+
+    public void Completed(LossAuditCompletion completion)
+    {
     }
 }

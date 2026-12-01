@@ -333,6 +333,8 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
   /**
    * M3: run the loss audit (T12) over the conversations changed since the last completed run,
    * within the day's budget, and report mismatches and completion through the client error intake.
+   * Only when the latest `Welcome` announced it (`ChatState.limits.lossAuditEnabled`); otherwise
+   * it sends nothing and resolves with `disabled: true`.
    */
   runLossAudit(options?: LossAuditOptions): Promise<LossAuditResult>;
 
@@ -925,6 +927,8 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
           logger,
           // Failed sends: a failed edit, delete or reaction leaves the queue (T14 rule 5).
           failedOperations: () => outbox.list().filter((e) => e.state === 'failed').length,
+          // The latest Welcome of this client lifetime (T12): no audit on a node that did not ask.
+          announced: () => store.getState().limits.lossAuditEnabled,
         },
         auditOptions,
       ),

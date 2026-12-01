@@ -1,7 +1,8 @@
 // The loss audit's schedule (src/data/lossAudit.ts): after the list is synced, once per UTC day
 // and session (again when the failed sends change), before midnight for a session that starts
 // just before it, quiet until the
-// connection is open, and a failed run tried again with a growing pause, never two at once.
+// connection is open, and a failed run tried again with a growing pause, never two at once;
+// silent on a node that does not announce the audit.
 import { MemoryStorage, noopLogger } from '@yanki/core';
 import type { ChatClient, LossAuditResult, NetworkMonitor, TimerHost } from '@yanki/core';
 import { expect, test } from 'vitest';
@@ -14,6 +15,7 @@ const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const DAY_1 = Date.parse('2026-12-01T00:00:00Z');
 const DAY_2 = Date.parse('2026-12-02T00:00:00Z');
+const DAY_3 = Date.parse('2026-12-03T00:00:00Z');
 
 const settle = () =>
   new Promise<void>((resolve) => {
@@ -35,6 +37,9 @@ class Clock implements TimerHost {
   }
   now(): number {
     return this.time;
+  }
+  pending(): number {
+    return this.timers.size;
   }
   async advance(ms: number): Promise<void> {
     const end = this.time + ms;
@@ -62,6 +67,7 @@ function result(reported: boolean): LossAuditResult {
     requests: 1,
     budgetExhausted: false,
     reported,
+    disabled: false,
   };
 }
 
@@ -69,6 +75,7 @@ interface StoreState {
   listSynced: boolean;
   connection: string;
   featureLevel: number;
+  limits: { lossAuditEnabled: boolean };
   conversations: { outbox: { state: string }[] }[];
 }
 
@@ -79,6 +86,7 @@ function rig(start: number, options: { sessionId?: string; storage?: MemoryStora
     listSynced: false,
     connection: 'open',
     featureLevel: 3,
+    limits: { lossAuditEnabled: true },
     conversations: [{ outbox: [] }],
   };
   const listeners = new Set<() => void>();
@@ -237,10 +245,45 @@ test('quiet until the connection is open; a failed run waits longer each time, n
   expect(await tab.storage.kv.get(LOSS_AUDIT_MARK_KEY)).toBeUndefined();
 });
 
+test('silent on a node without the audit; starts when a later Welcome of the page announces it', async () => {
+  const tab = rig(DAY_1 + 10 * HOUR);
+  tab.set({ listSynced: true, limits: { lossAuditEnabled: false } });
+  await tab.clock.advance(DAY_2 + 2 * HOUR - tab.clock.time); // past the next day's window
+  expect(tab.runs).toHaveLength(0);
+  expect(await tab.storage.kv.get(LOSS_AUDIT_MARK_KEY)).toBeUndefined();
+  expect(tab.clock.pending()).toBe(0); // no retry loop, no timer left
+
+  // A reconnect to a node that runs it (same page): the usual first run, then the day is done.
+  tab.set({ connection: 'connecting', limits: { lossAuditEnabled: true } });
+  tab.set({ connection: 'open' });
+  await tab.clock.advance(3 * SECOND);
+  expect(tab.runs).toHaveLength(1);
+
+  // The next connection's node has it off again: the next day's run waits, quietly.
+  tab.set({ limits: { lossAuditEnabled: false } });
+  await tab.clock.advance(DAY_3 + 2 * HOUR - tab.clock.time);
+  expect(tab.runs).toHaveLength(1);
+  expect(tab.clock.pending()).toBe(0);
+
+  // The core says it did nothing (the announcement went away just before the run): no failure.
+  tab.answer(() =>
+    Promise.resolve({ ...result(false), conversationsChecked: 0, requests: 0, disabled: true }),
+  );
+  tab.set({ limits: { lossAuditEnabled: true } });
+  await tab.clock.advance(3 * SECOND);
+  expect(tab.runs).toHaveLength(2);
+  await tab.clock.advance(HOUR);
+  expect(tab.runs).toHaveLength(2); // waits for a change, no retry
+  expect(tab.clock.pending()).toBe(0);
+  tab.stop();
+});
+
 test('once the schedule stops with its client, a report of a run still in flight never goes out', async () => {
-  // The data layer stops the schedule before `shutdown` (sign-out, hand-over, out of date): a run
-  // aborted mid-way still ends with its completion report (the core reports what it checked),
-  // and that report must not reach the server under the next session's cookie.
+  // The data layer stops the schedule before `shutdown` (sign-out, hand-over, out of date). An
+  // aborted run sends no completion report (the core), but a request of it may still be under way
+  // or follow (a digest request in flight, an `audit_mismatch` after its fill): the schedule's stop
+  // closes the client's HTTP, so nothing of a stopped run reaches the server under the next
+  // session's cookie. Any report stands in for those requests here.
   const requests: string[] = [];
   const services = {
     origin: 'http://localhost',
