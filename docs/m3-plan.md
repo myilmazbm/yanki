@@ -681,6 +681,20 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   silinmiyor); başarıyla bitenler 7 gün. (bc) Ölçü toplamanın bedeli: ölçüm başına yaklaşık 52 ns (mikro ölçüm); paketin
   önce/sonra çifti geçersizdi. (ag)'deki tek çift dinleyici açıkken koşar; kayma görülürse ilk ayrıştırma dinleyiciyi kapatıp
   yinelemektir. (ay), (ba), (bb) ve belgelerdeki (az) `m3-admin-followups`'tadır.
+  *`m3-client-engine`* (birleşti): (bd) Mention sayacında taban seçimi: ikinci bileşen eşitse **sıfırlama noktası** kazanır
+  (protokol "eşitse `/sync`'inki" diyordu; iki sırada da yanlıştı: taze bir `/sync` o noktada zaten 0 taşır, sıfırlamadan önce
+  hesaplanmış bir `/sync` eski sayıyı geri getirmemelidir; bugün sessiz bir konuşmayı sonuna kadar okuyan kullanıcının rozeti
+  sonraki `/sync`'e kadar kalıyordu). (be) Kalıcı hatayla sonuçlanan düzenleme, silme ve tepki işlemi kuyruktan çıkar
+  (protokolün T14 kural 5'i geçerlidir); uygulama `operationFailed`'la öğrenir, mesaj sunucudaki hâline döner. Başarısız
+  gönderim M2'deki gibi kalır. Ayrı bir "hatayı kapat" çağrısı gerekmez. (bf) P19 (f) geçerlidir: okunmamış sayısının
+  dışlamaları yalnız kesintisiz pencerede tutulan mesajları sayar; kopuk aralık ve thread sayfası sayıyı değiştirmez.
+  (bg) `createChatClient` bütçesi 34 kB gzip'tir (M2 motoru için 25'ti; M3 motoru 31,6 kB; web'de bağlayıcı kapı ilk
+  yüklemenin 250 kB'sidir ve motor tembel parçadır). (bh) Sahte sunucular gerçek sunucu gibi konuşur: bilinmeyen hata kodu ve
+  mesaj türü adla gönderilir (sunucu enum adını yazar; motorun incelemesi tam bu yüzden bir hata buldu), edilgen sahte sunucu
+  M3 istemci çerçevelerini tanır. (bi) Kabul edilen sınır: onaylanmış bir gönderime `clientMsgId` ile verilen başvuru en yeni
+  500 mesaj içinde aranır; bulunamazsa işlem kuyruğa girmez ve `operationFailed` `NOT_FOUND` verir.
+  (bd)–(bf), (bh) ve taşma sözleşmesinin (ao) motorla sınanması `m3-engine-followups`'ta; kabuktaki ekler (am)
+  `m3-web-followups`'ta.
 
 ## 4. İş paketleri
 
