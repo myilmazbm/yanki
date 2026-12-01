@@ -16,7 +16,7 @@ import type * as DataIndex from '../../src/data/index.ts';
 import { ConversationList } from '../../src/features/sidebar/ConversationList.tsx';
 import { sidebarMessages } from '../../src/features/sidebar/messages.ts';
 import { UiProvider } from '../../src/ui/index.ts';
-import { FakeChat, view } from './fake-chat.ts';
+import { FakeChat, message, SELF, view } from './fake-chat.ts';
 
 type DataModule = typeof DataIndex;
 
@@ -128,4 +128,26 @@ test('the list is one tab stop and the arrow keys move between conversations', a
   // Muted and unread are said in text, not by colour alone.
   expect(b?.textContent).toContain(t('muted'));
   expect(b?.textContent).toContain(t('unread', { count: 3 }));
+});
+
+test("the last line is the message's view: an own edit or delete in the queue shows at once", async () => {
+  const chat = new FakeChat();
+  const mine = message('a', 1, { senderId: SELF, body: 'first text' });
+  chat.stored.set('a', [mine, message('a', 2, { parentId: mine.id, body: 'a reply' })]);
+  chat.put(view('a', { lastMessageAt: 30, lastSeq: 2n, messagesVersion: 1 }));
+  renderList(chat, '/chat/a');
+  await screen.findByText(/first text/);
+  // The edit is queued: the pending layer changes the view and the conversation's version.
+  chat.layers.set(mine.id, { displayBody: 'second text', pending: ['edit'] });
+  act(() => {
+    chat.patch('a', { messagesVersion: 2 });
+  });
+  await screen.findByText(/second text/);
+  chat.layers.set(mine.id, { pending: ['delete'] });
+  act(() => {
+    chat.patch('a', { messagesVersion: 3 });
+  });
+  await screen.findByText(t('previewDeleted'));
+  // The thread reply is not the conversation's last line.
+  expect(screen.queryByText(/a reply/)).toBeNull();
 });

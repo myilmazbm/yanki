@@ -16,12 +16,15 @@ export interface RowFacts {
 export function rowFacts(entry: TimelineEntry, self: string | null): RowFacts {
   if (entry.kind === 'pending')
     return { senderId: self ?? '', at: entry.entry.createdAt, seq: undefined, plain: false };
-  const { message } = entry;
+  const { message, view } = entry;
   return {
     senderId: message.senderId,
     at: message.createdAt,
     seq: message.seq,
-    plain: message.deletedAt !== undefined || !isKnownKind(message.kind),
+    plain:
+      message.deletedAt !== undefined ||
+      view.pending.includes('delete') ||
+      !isKnownKind(message.kind),
   };
 }
 

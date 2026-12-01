@@ -1,11 +1,13 @@
 import { Link } from '@tanstack/react-router';
-import type { ConversationView, StoredMessage } from '@yanki/core';
+import type { ConversationView, MessageView } from '@yanki/core';
 import { AtSign, BellOff } from 'lucide-react';
 import { memo } from 'react';
 import type { KeyboardEvent } from 'react';
 import {
   useConversation,
+  useConversationName,
   useDirectoryCache,
+  useLastMessage,
   usePresence,
   usePresenceInterest,
   useSelfId,
@@ -14,7 +16,6 @@ import {
 import type { ListItemProps } from '../../ui/index.ts';
 import { Avatar, Badge, cx, useFormatters, useT } from '../../ui/index.ts';
 import { ConversationMenu } from './ConversationMenu.tsx';
-import { useConversationName, useLastMessage } from './conversation.ts';
 import { listTime, useDayStart } from './day.ts';
 import { sidebarMessages } from './messages.ts';
 import { plainText } from '../../text/plainText.ts';
@@ -149,13 +150,14 @@ export const RowBody = memo(function RowBody({ id }: { readonly id: string }) {
 
 /**
  * The last message's short form: an own pending or failed send of the main timeline first, then
- * the newest message of the main timeline held (thread replies are not the conversation's last
- * line, like they are not counted as unread).
+ * the newest message of the main timeline held, as its view shows it (an own edit or delete still
+ * in the queue shows at once; thread replies are not the conversation's last line, like they are
+ * not counted as unread).
  */
 function Preview({ view }: { readonly view: ConversationView }) {
   const t = useT(sidebarMessages);
   const directory = useDirectoryCache();
-  const last = useLastMessage(view.id, view.messagesVersion);
+  const last = useLastMessage(view.id);
   const pending = view.outbox.filter((entry) => entry.parentId === undefined).at(-1);
   const names: MentionNames = {
     user: (userId) => directory.get(userId)?.displayName ?? t('mentionUnknown'),
@@ -165,25 +167,29 @@ function Preview({ view }: { readonly view: ConversationView }) {
     const text = plainText(pending.body, pending.mentions, names, PREVIEW_LENGTH);
     return <>{t(pending.state === 'failed' ? 'previewFailed' : 'previewPending', { text })}</>;
   }
-  if (last === null) return view.lastMessageAt === undefined ? <>{t('previewNone')}</> : null;
-  return <LastMessage message={last} group={view.type !== 'dm'} names={names} />;
+  if (last?.stored === undefined)
+    return view.lastMessageAt === undefined ? <>{t('previewNone')}</> : null;
+  return <LastMessage view={last} group={view.type !== 'dm'} names={names} />;
 }
 
 function LastMessage({
-  message,
+  view,
   group,
   names,
 }: {
-  readonly message: StoredMessage;
+  readonly view: MessageView;
   readonly group: boolean;
   readonly names: MentionNames;
 }) {
   const t = useT(sidebarMessages);
   const self = useSelfId();
-  const sender = useUserName(group ? message.senderId : undefined);
-  if (message.deletedAt !== undefined) return <>{t('previewDeleted')}</>;
+  const message = view.stored;
+  const sender = useUserName(group ? message?.senderId : undefined);
+  if (message === undefined) return null;
+  if (message.deletedAt !== undefined || view.pending.includes('delete'))
+    return <>{t('previewDeleted')}</>;
   if (message.kind !== undefined && message.kind !== 0) return <>{t('previewUnknown')}</>;
-  const text = plainText(message.body, message.mentions, names, PREVIEW_LENGTH);
+  const text = plainText(view.displayBody, view.displayMentions, names, PREVIEW_LENGTH);
   if (message.senderId === self) return <>{t('previewYou', { text })}</>;
   return <>{group ? t('previewSender', { name: sender, text }) : text}</>;
 }

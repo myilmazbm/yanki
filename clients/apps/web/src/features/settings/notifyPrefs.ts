@@ -1,10 +1,12 @@
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 /**
- * The user's choice about browser notifications, kept in this browser (like the language and the
- * theme): whether to show them at all, and how much of a message they may carry. The browser's
- * own permission is separate: it is asked only from the settings screen, when the user turns
- * notifications on (never on load), and a notification is shown only when both say yes.
+ * A user's choice about browser notifications (P20 (bk)): whether to show them at all, and how
+ * much of a message they may carry. Kept in this browser **per user** and off until that user
+ * turns it on, so on a shared computer the next user does not inherit the previous one's choice
+ * (the language and the theme stay per browser). The browser's own permission is separate: it is
+ * asked only from the settings screen, when the user turns notifications on (never on load), and a
+ * notification is shown only when both say yes.
  */
 export type NotifyContent = 'full' | 'sender' | 'hidden';
 
@@ -15,16 +17,28 @@ export interface NotifyPrefs {
 
 export type NotifyPermission = NotificationPermission | 'unsupported';
 
-const STORAGE_KEY = 'yanki.notifications';
+const KEY_PREFIX = 'yanki.notifications.';
+/** The first builds kept one choice for the whole browser; it is not read (and is removed). */
+const BROWSER_WIDE_KEY = 'yanki.notifications';
 const DEFAULTS: NotifyPrefs = { enabled: false, content: 'full' };
 const contents: readonly string[] = ['full', 'sender', 'hidden'] satisfies NotifyContent[];
 
 const listeners = new Set<() => void>();
-let prefs: NotifyPrefs | null = null;
+const cache = new Map<string, NotifyPrefs>();
 
-function read(): NotifyPrefs {
+try {
+  window.localStorage.removeItem(BROWSER_WIDE_KEY);
+} catch {
+  // Storage disabled: there is nothing to remove either.
+}
+
+function keyOf(userId: string): string {
+  return `${KEY_PREFIX}${userId}`;
+}
+
+function read(userId: string): NotifyPrefs {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(keyOf(userId));
     if (raw === null) return DEFAULTS;
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== 'object' || parsed === null) return DEFAULTS;
@@ -42,16 +56,23 @@ function read(): NotifyPrefs {
   }
 }
 
-export function getNotifyPrefs(): NotifyPrefs {
-  prefs ??= read();
+/** The choice of a user (`null`: no one signed in, notifications off). */
+export function getNotifyPrefs(userId: string | null): NotifyPrefs {
+  if (userId === null) return DEFAULTS;
+  let prefs = cache.get(userId);
+  if (prefs === undefined) {
+    prefs = read(userId);
+    cache.set(userId, prefs);
+  }
   return prefs;
 }
 
-/** Applies and remembers a change (settings screen). */
-export function setNotifyPrefs(change: Partial<NotifyPrefs>): void {
-  prefs = { ...getNotifyPrefs(), ...change };
+/** Applies and remembers a change of the user's choice (settings screen). */
+export function setNotifyPrefs(userId: string, change: Partial<NotifyPrefs>): void {
+  const prefs = { ...getNotifyPrefs(userId), ...change };
+  cache.set(userId, prefs);
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    window.localStorage.setItem(keyOf(userId), JSON.stringify(prefs));
   } catch {
     // Not remembered across reloads; still applied to this page.
   }
@@ -72,8 +93,9 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-export function useNotifyPrefs(): NotifyPrefs {
-  return useSyncExternalStore(subscribe, getNotifyPrefs);
+export function useNotifyPrefs(userId: string | null): NotifyPrefs {
+  const get = useCallback(() => getNotifyPrefs(userId), [userId]);
+  return useSyncExternalStore(subscribe, get);
 }
 
 export function getNotifyPermission(): NotifyPermission {
@@ -92,7 +114,7 @@ export async function requestNotifyPermission(): Promise<NotifyPermission> {
   return answer;
 }
 
-/** Notifications may be shown now: the user turned them on and the browser allows them. */
-export function notificationsAllowed(): boolean {
-  return getNotifyPrefs().enabled && getNotifyPermission() === 'granted';
+/** Notifications may be shown to this user now: they turned them on and the browser allows them. */
+export function notificationsAllowed(userId: string | null): boolean {
+  return getNotifyPrefs(userId).enabled && getNotifyPermission() === 'granted';
 }

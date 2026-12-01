@@ -1,22 +1,22 @@
 import { ArrowDown } from 'lucide-react';
-import { forwardRef, memo, useEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, Ref } from 'react';
 import { Virtuoso } from 'react-virtuoso';
 import type { ListProps as VirtuosoListProps, VirtuosoHandle } from 'react-virtuoso';
 import {
   useConnectionState,
   useConversationFocus,
+  useConversationStatus,
   useDirectoryCache,
   usePageReadable,
   useSelfId,
   useTimeline,
 } from '../../data/index.ts';
-import type { Timeline, TimelineEntry } from '../../data/index.ts';
+import type { Timeline, TimelineEntry, TimelineStart } from '../../data/index.ts';
 import type { ListProps } from '../../ui/index.ts';
 import { announce, Banner, Button, Spinner, useListNavigation, useT } from '../../ui/index.ts';
 import { MessageRow, RowNavigation } from './MessageRow.tsx';
 import { timelineMessages } from './messages.ts';
-import { useConversationStatus } from './status.ts';
 
 /**
  * The virtual list's settings. Spike C's (docs/spike-c-message-list.md §6): measured rows, a
@@ -40,16 +40,6 @@ const LIST_SETTINGS =
         prefetchRows: 25,
       };
 
-/**
- * How far a jump or the first unread message may reach into history by loading pages (the plan
- * keeps a timeline window to about 2k messages, §6). A target further back waits for the
- * engine's detached ranges (`loadAround`, P19 f). Open point for the lead: reaching a first unread
- * message far back loads up to 40 pages one after another behind a spinner, and the window then
- * keeps every row it loaded (each store change re-reads it); capping the unread reach is a
- * decision about where a busy conversation opens.
- */
-const REACH_LIMIT = 2_000;
-
 /** What is on screen is read this long after the list last moved. */
 const SEEN_DELAY_MS = 150;
 
@@ -61,7 +51,7 @@ export interface ConversationTimelineProps {
   /**
    * Show the message with this `seq` in its surroundings (P19 (f): a search result, an Activity
    * item). The conversation route's `seq` search parameter passes it (see `index.ts`); a new value
-   * jumps again.
+   * jumps again, and its removal (Back) returns to the newest messages.
    */
   readonly targetSeq?: bigint | undefined;
   /** The user went back to the newest messages: the caller drops the target (the URL's `seq`). */
@@ -70,9 +60,10 @@ export interface ConversationTimelineProps {
 
 /**
  * The timeline of one conversation: opens at the newest message, at the first unread one or at a
- * target `seq`; loads history on the way up without moving what is on screen; follows new
- * messages only while the reader is at the bottom; reports what was seen. A conversation the user
- * does not know or no longer belongs to says so instead.
+ * target `seq` (in its surroundings, without paging there: the window is the shared hooks'
+ * bounded one); loads history on the way up and newer messages on the way down without moving
+ * what is on screen; follows new messages only while the reader is at the bottom; reports what
+ * was seen. A conversation the user does not know or no longer belongs to says so instead.
  */
 export function ConversationTimeline({
   conversationId,
@@ -135,36 +126,48 @@ const OpenTimeline = memo(function OpenTimeline({
   onLeaveTarget: (() => void) | undefined;
 }) {
   const readable = usePageReadable();
-  const timeline = useTimeline(conversationId, { readable });
+  // Where the window opens; later targets move it (below).
+  const [start] = useState<TimelineStart>(() =>
+    targetSeq !== undefined
+      ? { at: 'seq', seq: targetSeq }
+      : unreadAfter !== undefined
+        ? { at: 'unread', after: unreadAfter }
+        : { at: 'latest' },
+  );
+  const timeline = useTimeline(conversationId, { readable, start });
+  const { jumpTo, showLatest } = timeline;
   const t = useT(timelineMessages);
   useAnnouncements(timeline.entries, timeline.loaded, readable);
+
+  // A new target jumps; a target that goes away (Back to the address without one) returns to the
+  // newest messages. `left` is the target the user left with "back to the newest": its removal
+  // from the address is not a second request.
+  const target = useRef(targetSeq);
+  const left = useRef<bigint>(undefined);
+  useEffect(() => {
+    const previous = target.current;
+    target.current = targetSeq;
+    if (targetSeq === previous) return;
+    if (targetSeq !== undefined) {
+      jumpTo(targetSeq);
+    } else if (previous !== left.current) {
+      showLatest();
+    }
+    left.current = undefined;
+  }, [targetSeq, jumpTo, showLatest]);
+  const leave = useCallback(() => {
+    left.current = target.current;
+    onLeaveTarget?.();
+  }, [onLeaveTarget]);
+
   if (!timeline.loaded)
     return (
       <div className="flex h-full items-center justify-center" aria-busy>
         <Spinner label={t('conversationLoading')} />
       </div>
     );
-  return (
-    <TimelineList
-      timeline={timeline}
-      unreadAfter={unreadAfter}
-      targetSeq={targetSeq}
-      onLeaveTarget={onLeaveTarget}
-    />
-  );
+  return <TimelineList timeline={timeline} unreadAfter={unreadAfter} onLeaveTarget={leave} />;
 });
-
-type Placement =
-  | {
-      readonly kind: 'latest';
-      readonly notice?: 'jumpUnavailable' | 'jumpNotFound' | 'jumpOffline';
-    }
-  | {
-      readonly kind: 'index';
-      readonly index: number;
-      readonly key: string;
-      readonly jump: boolean;
-    };
 
 interface ListContext {
   readonly timeline: Timeline;
@@ -176,77 +179,48 @@ interface ListContext {
 function TimelineList({
   timeline,
   unreadAfter,
-  targetSeq,
   onLeaveTarget,
 }: {
   timeline: Timeline;
   unreadAfter: bigint | undefined;
-  targetSeq: bigint | undefined;
-  onLeaveTarget: (() => void) | undefined;
+  onLeaveTarget: () => void;
 }) {
   const t = useT(timelineMessages);
   const self = useSelfId();
   const offline = useConnectionState() !== 'online';
   const virtuoso = useRef<VirtuosoHandle>(null);
   const scroller = useRef<HTMLElement | null>(null);
-  const { entries, firstItemIndex } = timeline;
+  const { entries, firstItemIndex, placement, jump, hasNewer } = timeline;
 
-  // ---- Where the list opens and where a jump goes.
+  // ---- Where the list opens: the placement's row (a jump's target, the first unread message)
+  // or the newest row. A new placement is another stretch of the conversation: the list starts
+  // again (keyed by the epoch).
   const firstUnreadKey = useMemo(() => {
     if (unreadAfter === undefined) return undefined;
     return entries.find(
       (entry) => entry.kind === 'message' && !entry.own && entry.message.seq > unreadAfter,
     )?.key;
   }, [entries, unreadAfter]);
-  const [request, setRequest] = useState<{ readonly seq: bigint | undefined; readonly id: number }>(
-    () => ({ seq: targetSeq, id: 0 }),
-  );
-  if (targetSeq !== request.seq) setRequest({ seq: targetSeq, id: request.id + 1 });
-  const outcome = locate(timeline, request.seq, unreadAfter, self);
-  const resolved = outcome === 'load' ? undefined : outcome;
-  // An older page first: the window loads it, the next render locates again.
-  const needsOlder = outcome === 'load' && !timeline.loadingOlder;
-  useEffect(() => {
-    if (needsOlder) timeline.loadOlder();
-  }, [needsOlder, timeline]);
-  // The list mounts once, at the first placement; later requests move it in place.
-  const [initial, setInitial] = useState<Placement>();
-  if (initial === undefined && resolved !== undefined) setInitial(resolved);
-  const resolvedIndex = resolved?.kind === 'index' ? resolved.index : -1;
-  const scrolled = useRef(0);
-  useEffect(() => {
-    if (resolved === undefined || request.id === 0 || scrolled.current === request.id) return;
-    scrolled.current = request.id;
-    virtuoso.current?.scrollToIndex(
-      resolvedIndex >= 0
-        ? { index: resolvedIndex, align: 'center' }
-        : { index: 'LAST', align: 'end' },
-    );
-  }, [resolved, resolvedIndex, request.id]);
-  // The jump's target stays marked until the user goes back to the newest messages.
-  const [dismissed, setDismissed] = useState(-1);
-  const highlight =
-    resolved?.kind === 'index' && resolved.jump && dismissed !== request.id
-      ? resolved.key
-      : undefined;
-  const notice =
-    resolved?.kind === 'latest' && dismissed !== request.id ? resolved.notice : undefined;
+  const placedIndex =
+    placement.key === undefined ? -1 : entries.findIndex((entry) => entry.key === placement.key);
+  const highlight = jump?.state === 'shown' ? jump.key : undefined;
 
   // ---- Following new messages, the "new messages" button.
   const [atBottom, setAtBottom] = useState(true);
   const [bottomSeq, setBottomSeq] = useState<bigint>(() => newestSeq(entries));
   const unseen = useMemo(() => {
-    if (atBottom) return 0;
+    if (atBottom || hasNewer) return 0;
     let count = 0;
     for (const entry of entries)
       if (entry.kind === 'message' && !entry.own && entry.message.seq > bottomSeq) count += 1;
     return count;
-  }, [atBottom, entries, bottomSeq]);
+  }, [atBottom, hasNewer, entries, bottomSeq]);
   // An own send just appended: follow it even when scrolled up (the user wrote it).
   const tail = entries.at(-1);
   const tailSend = tail?.kind === 'pending' ? tail.key : undefined;
   const followedSend = useRef(tailSend);
   const followOutput = (bottom: boolean): 'auto' | false => {
+    if (hasNewer) return false;
     if (tailSend !== undefined && tailSend !== followedSend.current) {
       followedSend.current = tailSend;
       return 'auto';
@@ -255,19 +229,15 @@ function TimelineList({
   };
 
   const goToLatest = (): void => {
-    setDismissed(request.id);
-    virtuoso.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' });
-    onLeaveTarget?.();
-  };
-  // The target's page could not be fetched: ask again, and move to the target once it is there.
-  const retryTarget = (): void => {
-    setRequest({ seq: request.seq, id: request.id + 1 });
-    timeline.loadOlder();
+    if (hasNewer || jump !== undefined) timeline.showLatest();
+    else virtuoso.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' });
+    if (jump !== undefined) onLeaveTarget();
   };
 
-  // ---- What was seen: the lowest fully visible row's `seq`, while the page is readable.
-  // Read once the list is still: reading row boxes while it scrolls would force a layout in every
-  // frame (measured: the largest script cost of a fast scroll under 4x throttling).
+  // ---- What was seen: the lowest fully visible row's `seq`, while the page is readable (the
+  // window ignores it while a jump is shown). Read once the list is still: reading row boxes
+  // while it scrolls would force a layout in every frame (measured: the largest script cost of a
+  // fast scroll under 4x throttling).
   const seenTimer = useRef(0);
   const reportSeen = (): void => {
     window.clearTimeout(seenTimer.current);
@@ -313,7 +283,7 @@ function TimelineList({
       getItemProps: (index: number) => latestNavigation.current.getItemProps(index),
       activeIndex,
     }),
-    // Rows re-render when the active row moves or the window grows at the top (their index).
+    // Rows re-render when the active row moves or the window changes at the top (their index).
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the latest navigation is read through the ref
     [activeIndex, firstItemIndex],
   );
@@ -335,29 +305,44 @@ function TimelineList({
     label: t('timelineLabel'),
   };
 
-  if (initial === undefined)
-    return (
+  if (entries.length === 0)
+    return timeline.loadingOlder || hasNewer ? (
       <div className="flex h-full items-center justify-center" aria-busy>
         <Spinner label={t('conversationLoading')} />
       </div>
-    );
-  if (entries.length === 0)
-    return (
+    ) : (
       <div className="flex h-full items-center justify-center p-6 text-fg-muted">
         <p>{t('emptyConversation')}</p>
       </div>
     );
 
+  const notice =
+    jump === undefined
+      ? undefined
+      : jump.state === 'loading'
+        ? 'jumpLoading'
+        : jump.state === 'shown'
+          ? 'jumpShown'
+          : jump.state === 'notFound'
+            ? 'jumpNotFound'
+            : 'jumpOffline';
+
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      {notice === undefined && highlight === undefined ? null : (
+      {notice === undefined || jump === undefined ? null : (
         <div className="border-b border-line p-2">
           <Banner
-            tone={notice === undefined ? 'info' : 'warning'}
+            tone={jump.state === 'notFound' || jump.state === 'failed' ? 'warning' : 'info'}
             action={
               <div className="flex flex-wrap gap-2">
-                {notice === 'jumpOffline' ? (
-                  <Button size="sm" variant="secondary" onClick={retryTarget}>
+                {jump.state === 'failed' ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      timeline.jumpTo(jump.seq);
+                    }}
+                  >
                     {t('historyRetry')}
                   </Button>
                 ) : null}
@@ -367,12 +352,13 @@ function TimelineList({
               </div>
             }
           >
-            {notice === undefined ? t('jumpShown') : t(notice)}
+            {t(notice)}
           </Banner>
         </div>
       )}
       <RowNavigation value={rowNavigation}>
         <Virtuoso<TimelineEntry, ListContext>
+          key={placement.epoch}
           ref={virtuoso}
           scrollerRef={(element) => {
             scroller.current = element instanceof HTMLElement ? element : null;
@@ -384,8 +370,8 @@ function TimelineList({
           context={context}
           firstItemIndex={firstItemIndex}
           initialTopMostItemIndex={
-            initial.kind === 'index'
-              ? { index: initial.index, align: initial.jump ? 'center' : 'start' }
+            placedIndex >= 0
+              ? { index: placedIndex, align: placement.align }
               : { index: 'LAST', align: 'end' }
           }
           computeItemKey={(_index, entry) => entry.key}
@@ -397,19 +383,29 @@ function TimelineList({
           }}
           atBottomThreshold={48}
           rangeChanged={(range) => {
+            timeline.setVisibleRange(range.startIndex, range.endIndex);
             reportSeen();
             // Older pages come while the reader is still some rows below the window's top: the
             // rows they add are above the rendered range, so the list keeps the reader's place
-            // without a correction on screen.
+            // without a correction on screen. Newer pages likewise while some rows above the end.
             if (
               range.startIndex - firstItemIndex < LIST_SETTINGS.prefetchRows &&
               timeline.hasOlder &&
               !timeline.olderFailed
             )
               timeline.loadOlder();
+            if (
+              hasNewer &&
+              !timeline.newerFailed &&
+              firstItemIndex + entries.length - 1 - range.endIndex < LIST_SETTINGS.prefetchRows
+            )
+              timeline.loadNewer();
           }}
           startReached={() => {
             if (timeline.hasOlder && !timeline.olderFailed) timeline.loadOlder();
+          }}
+          endReached={() => {
+            if (hasNewer && !timeline.newerFailed) timeline.loadNewer();
           }}
           components={COMPONENTS}
           itemContent={(index, entry) => {
@@ -429,7 +425,7 @@ function TimelineList({
           {...LIST_SETTINGS.list}
         />
       </RowNavigation>
-      {atBottom ? null : (
+      {atBottom && !hasNewer ? null : (
         <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
           <Button
             size="sm"
@@ -444,53 +440,6 @@ function TimelineList({
       )}
     </div>
   );
-}
-
-/** Where the list opens for a request; `load` when an older page must come first. */
-function locate(
-  timeline: Timeline,
-  targetSeq: bigint | undefined,
-  unreadAfter: bigint | undefined,
-  self: string | null,
-): Placement | 'load' {
-  const { entries } = timeline;
-  const lowest = lowestSeq(entries);
-  const canLoad = timeline.hasOlder && !timeline.olderFailed && entries.length < REACH_LIMIT;
-  if (targetSeq !== undefined) {
-    const index = entries.findIndex(
-      (entry) => entry.kind === 'message' && entry.message.seq === targetSeq,
-    );
-    const entry = entries.at(index);
-    if (index >= 0 && entry !== undefined)
-      return { kind: 'index', index, key: entry.key, jump: true };
-    if (lowest === undefined || targetSeq < lowest) {
-      if (canLoad || timeline.loadingOlder) return 'load';
-      // The server could not be reached for the page that holds it (offline, or it refused).
-      if (timeline.olderFailed && entries.length < REACH_LIMIT)
-        return { kind: 'latest', notice: 'jumpOffline' };
-      return { kind: 'latest', notice: 'jumpUnavailable' };
-    }
-    return { kind: 'latest', notice: 'jumpNotFound' };
-  }
-  if (unreadAfter !== undefined) {
-    const index = entries.findIndex(
-      (entry) =>
-        entry.kind === 'message' &&
-        entry.message.senderId !== self &&
-        entry.message.seq > unreadAfter,
-    );
-    const entry = entries.at(index);
-    const reached = lowest !== undefined && lowest <= unreadAfter + 1n;
-    if (index >= 0 && entry !== undefined && (reached || !canLoad))
-      return { kind: 'index', index, key: entry.key, jump: false };
-    if (!reached && (canLoad || timeline.loadingOlder)) return 'load';
-  }
-  return { kind: 'latest' };
-}
-
-function lowestSeq(entries: readonly TimelineEntry[]): bigint | undefined {
-  for (const entry of entries) if (entry.kind === 'message') return entry.message.seq;
-  return undefined;
 }
 
 function newestSeq(entries: readonly TimelineEntry[]): bigint {
@@ -629,8 +578,31 @@ function HistoryHeader({ context }: { context: ListContext }) {
   );
 }
 
-function Footer() {
-  return <div className="h-2" />;
+function Footer({ context }: { context: ListContext }) {
+  const t = useT(timelineMessages);
+  const { timeline } = context;
+  if (!timeline.hasNewer) return <div className="h-2" />;
+  // Below a window that does not reach the newest messages: one height in every state.
+  return (
+    <div className="flex h-(--yk-size-control-lg) items-center justify-center gap-2 px-4 text-xs text-fg-muted">
+      {timeline.newerFailed ? (
+        <>
+          <span>{t('newerFailed')}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              timeline.loadNewer();
+            }}
+          >
+            {t('historyRetry')}
+          </Button>
+        </>
+      ) : timeline.loadingNewer ? (
+        <Spinner size="sm" label={t('newerLoading')} />
+      ) : null}
+    </div>
+  );
 }
 
 const COMPONENTS = {

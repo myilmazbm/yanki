@@ -13,8 +13,6 @@ export default {
   navAdmin: 'Administration',
   comingSoon: 'coming soon',
   listLabel: 'List',
-  chatListPlaceholder: 'Your chats will be listed here.',
-  chatMainPlaceholder: 'Select a chat.',
   connecting: 'Connecting…',
   offline: 'You are offline. The app reconnects when the connection is back.',
   account: "{name}'s account",

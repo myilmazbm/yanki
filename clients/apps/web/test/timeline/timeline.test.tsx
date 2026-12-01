@@ -3,8 +3,8 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { parseBody } from '../../src/features/timeline/format/parse.ts';
-import type * as ParseModule from '../../src/features/timeline/format/parse.ts';
+import { parseBody } from '../../src/text/format.ts';
+import type * as ParseModule from '../../src/text/format.ts';
 import { Composer } from '../../src/features/composer/index.ts';
 import {
   ConversationHeader,
@@ -22,7 +22,7 @@ import {
   SELF,
 } from './chat.tsx';
 
-vi.mock('../../src/features/timeline/format/parse.ts', async (original) => {
+vi.mock('../../src/text/format.ts', async (original) => {
   const actual = await original<typeof ParseModule>();
   return { ...actual, parseBody: vi.fn(actual.parseBody) };
 });
@@ -157,7 +157,33 @@ test('switching keeps nothing of the previous conversation: its own first unread
   expect(await divider()).toBe('51');
 });
 
-test('a conversation the user does not belong to (any more) says so and takes no message', async () => {
+test('a link to a conversation the device does not know waits for the list to be synchronised', async () => {
+  const chat = new FakeChat();
+  chat.add(...messages(1, 5));
+  let synced = (): void => undefined;
+  chat.synced = new Promise((resolve) => {
+    synced = resolve;
+  });
+  const NEW = '0193a2b4-0000-7000-8000-0000000000c4';
+  render(<ConversationTimeline conversationId={NEW} />, { wrapper: providers(chat) });
+  // The connection is up and the list holds conversations, but the first /sync still runs.
+  await screen.findByRole('status', { hidden: true }).catch(() => undefined);
+  expect(screen.queryByText(/no longer a member|artık üyesi değilsiniz/)).toBeNull();
+  // The sync lists it (the user was just added): it opens.
+  act(() => {
+    chat.add(message(1, { conversationId: NEW, id: '0193a2b4-0000-7000-9000-2000000000001' }));
+  });
+  await screen.findByText('message 1');
+  synced();
+  // Another link, after the sync: not found at once.
+  cleanup();
+  render(<ConversationTimeline conversationId={OTHER_CONVERSATION} />, {
+    wrapper: providers(chat),
+  });
+  await screen.findByText(/no longer a member|artık üyesi değilsiniz/);
+});
+
+test('a conversation the user no longer belongs to says so and takes no message', async () => {
   const chat = new FakeChat();
   chat.add(...messages(1, 5));
   const screenOf = (id: string) => (
@@ -167,7 +193,7 @@ test('a conversation the user does not belong to (any more) says so and takes no
       <Composer conversationId={id} />
     </>
   );
-  const { rerender } = render(screenOf(CONVERSATION), { wrapper: providers(chat) });
+  render(screenOf(CONVERSATION), { wrapper: providers(chat) });
   await screen.findByText('message 5');
   expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(false);
   // Removed while it is open: the store drops it.
@@ -177,47 +203,83 @@ test('a conversation the user does not belong to (any more) says so and takes no
   await screen.findByText(/no longer a member|artık üyesi değilsiniz/);
   expect(screen.getByRole('heading', { name: /not found|bulunamadı/i })).toBeDefined();
   expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(true);
-  // A link to one it never knew, once the list is there (another conversation in it).
-  act(() => {
-    chat.patch({}, '0193a2b4-0000-7000-8000-0000000000c3');
-  });
-  rerender(screenOf(OTHER_CONVERSATION));
-  await screen.findByText(/no longer a member|artık üyesi değilsiniz/);
 });
 
-test('a jump shows the target in its surroundings and returns to the newest', async () => {
+test('thread replies are not rows of the main timeline', async () => {
   const chat = new FakeChat();
-  chat.add(...messages(1, 60));
+  const root = message(1);
+  chat.add(root, message(2, { parentId: root.id, body: 'a reply' }), message(3));
+  render(<ConversationTimeline conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  await screen.findByText('message 3');
+  expect(screen.queryByText('a reply')).toBeNull();
+});
+
+test('opening far behind: at the first unread message, in a bounded window, without paging there', async () => {
+  const chat = new FakeChat();
+  // 3,000 messages; the device holds the newest 500 (H = 2,500), the reader stopped at 100.
+  const all = messages(1, 3000);
+  chat.serverOnly = all.slice(0, 2500);
+  chat.frontier = 2500n;
+  chat.add(...all.slice(2500));
+  chat.patch({ lastReadSeq: 100n, unread: 2900n });
+  render(<ConversationTimeline conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const divider = await screen.findByRole('separator', {
+    name: /new messages|yeni mesajlar/i,
+    hidden: true,
+  });
+  expect(divider.closest('[data-seq]')?.getAttribute('data-seq')).toBe('101');
+  // Its surroundings were read (a detached range), not 48 pages from the newest one; the window
+  // stays bounded (this list renders every row it holds: its viewport is tall).
+  expect(chat.arounds.at(0)).toEqual([101n, 'around']);
+  expect(chat.stored.filter((m) => m.seq < 2400n).length).toBeLessThan(500);
+  expect(document.querySelectorAll('[data-seq]').length).toBeLessThanOrEqual(260);
+  // Reading it moves the read cursor (this is not a jump).
+  await waitFor(() => {
+    expect(chat.reads.length).toBeGreaterThan(0);
+  });
+});
+
+test('a jump outside the held window: its surroundings, the cursor untouched, the way back', async () => {
+  const chat = new FakeChat();
+  const all = messages(1, 1000);
+  chat.serverOnly = all.slice(0, 900);
+  chat.frontier = 900n;
+  chat.add(...all.slice(900));
+  chat.patch({ lastReadSeq: 1000n });
   const leave = vi.fn();
-  render(
-    <ConversationTimeline conversationId={CONVERSATION} targetSeq={12n} onLeaveTarget={leave} />,
+  const { rerender } = render(
+    <ConversationTimeline conversationId={CONVERSATION} targetSeq={300n} onLeaveTarget={leave} />,
     { wrapper: providers(chat) },
   );
-  const target = await screen.findByText('message 12');
+  const target = await screen.findByText('message 300');
   expect(target.closest('article')?.className).toContain('bg-selected');
+  expect(chat.arounds.at(0)).toEqual([300n, 'around']);
+  // Only the surroundings were read; the newest messages are not in the window.
+  expect(screen.queryByText('message 1000')).toBeNull();
+  // The read cursor did not move while the jump is shown.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(chat.reads).toEqual([]);
+
   await userEvent.click(screen.getByText(/^(Back to the newest messages|En yeni mesajlara dön)$/));
   expect(leave).toHaveBeenCalledTimes(1);
+  rerender(<ConversationTimeline conversationId={CONVERSATION} onLeaveTarget={leave} />);
+  await screen.findByText('message 1000');
+  expect(screen.queryByText('message 300')).toBeNull();
+  expect(screen.queryByText(/^(Back to the newest messages|En yeni mesajlara dön)$/)).toBeNull();
+});
 
-  // Older than what can be loaded: the newest messages, with the reason.
-  cleanup();
-  const later = new FakeChat();
-  later.add(...messages(6, 60));
+test('a jump that cannot be loaded names the connection; a retry gets there', async () => {
+  const chat = new FakeChat();
+  const all = messages(1, 60);
+  chat.serverOnly = all.slice(0, 5);
+  chat.frontier = 5n;
+  chat.add(...all.slice(5));
+  chat.loadOlderFails = true;
   render(<ConversationTimeline conversationId={CONVERSATION} targetSeq={2n} />, {
-    wrapper: providers(later),
-  });
-  await screen.findByText(/cannot be shown in this version|bu sürümde gösterilemiyor/i);
-
-  // The server holds it but cannot be reached: the connection is named, and a retry gets there.
-  cleanup();
-  const offline = new FakeChat();
-  offline.add(...messages(6, 60));
-  offline.serverOnly = messages(1, 5);
-  offline.loadOlderFails = true;
-  render(<ConversationTimeline conversationId={CONVERSATION} targetSeq={2n} />, {
-    wrapper: providers(offline),
+    wrapper: providers(chat),
   });
   await screen.findByText(/no connection|bağlantı yok/i);
-  offline.loadOlderFails = false;
+  chat.loadOlderFails = false;
   // The banner's retry (the history header above the rows offers one too).
   const [retry] = screen.getAllByRole('button', {
     name: /^(Try again|Yeniden dene)$/,
@@ -229,4 +291,14 @@ test('a jump shows the target in its surroundings and returns to the newest', as
   await waitFor(() => {
     expect(reached.closest('article')?.className).toContain('bg-selected');
   });
+
+  // A seq no visible message has: not found, the newest messages shown.
+  cleanup();
+  const gone = new FakeChat();
+  gone.add(...messages(1, 10), ...messages(12, 20));
+  render(<ConversationTimeline conversationId={CONVERSATION} targetSeq={11n} />, {
+    wrapper: providers(gone),
+  });
+  await screen.findByText(/not found or was deleted|bulunamadı ya da silindi/i);
+  await screen.findByText('message 20');
 });

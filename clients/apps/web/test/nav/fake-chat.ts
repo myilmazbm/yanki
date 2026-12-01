@@ -8,6 +8,7 @@ import type {
   ConversationView,
   DirectoryUser,
   MessageQuery,
+  MessageView,
   StoredMessage,
 } from '@yanki/core';
 import { DirectoryCache } from '@yanki/hooks';
@@ -53,6 +54,24 @@ export function message(
   };
 }
 
+/** A stored message as its view shows it; `patch` adds a pending layer. */
+export function viewOf(message: StoredMessage, patch: Partial<MessageView> = {}): MessageView {
+  return {
+    conversationId: message.conversationId,
+    clientMsgId: message.clientMsgId,
+    id: message.id,
+    seq: message.seq,
+    stored: message,
+    displayBody: message.body,
+    ...(message.mentions === undefined ? {} : { displayMentions: message.mentions }),
+    displayReactions: [],
+    myReactions: new Map(),
+    pending: [],
+    failed: false,
+    ...patch,
+  };
+}
+
 export class FakeChat {
   private state: ChatState = {
     connection: 'open',
@@ -68,6 +87,8 @@ export class FakeChat {
   private readonly views = new Map<string, ConversationView>();
   private readonly listeners = new Set<() => void>();
   readonly stored = new Map<string, StoredMessage[]>();
+  /** A pending layer per message id (an own edit or delete in the queue). */
+  readonly layers = new Map<string, Partial<MessageView>>();
   readonly searches: string[] = [];
   searchResult: DirectoryUser[] = [];
   readonly dmRequests: string[] = [];
@@ -94,6 +115,18 @@ export class FakeChat {
         const before = query.beforeSeq;
         if (before !== undefined) all = all.filter((m) => m.seq < before);
         return Promise.resolve(all.slice(Math.max(0, all.length - query.limit)));
+      },
+      messageViews: (id: string, query: MessageQuery) => {
+        let all = (this.stored.get(id) ?? []).filter(
+          (m) => query.roots !== true || m.parentId === undefined,
+        );
+        const before = query.beforeSeq;
+        if (before !== undefined) all = all.filter((m) => m.seq < before);
+        return Promise.resolve(
+          all
+            .slice(Math.max(0, all.length - query.limit))
+            .map((m) => viewOf(m, this.layers.get(m.id))),
+        );
       },
       subscribePresence: () => Promise.resolve(),
       focus: () => Promise.resolve(),

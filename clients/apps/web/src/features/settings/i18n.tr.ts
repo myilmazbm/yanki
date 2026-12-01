@@ -15,6 +15,7 @@ export default defineCatalog({
   themeLight: 'Açık',
   themeDark: 'Koyu',
   keptHere: 'Bu seçim bu tarayıcıda saklanır.',
+  keptForYou: 'Bu seçim bu tarayıcıda yalnız sizin için saklanır.',
   notifications: 'Bildirimler',
   notifyEnable: 'Masaüstü bildirimlerini göster',
   notifyEnableHint:

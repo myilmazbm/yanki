@@ -44,6 +44,14 @@ const browserStore: SmallStore = {
   },
 };
 
+// The first builds of the writing field kept drafts in the browser's plain storage; they live in
+// the user's local store now (`DraftStore`, deleted with the local data). The old key goes.
+try {
+  window.localStorage.removeItem('yanki.composer.drafts');
+} catch {
+  // Storage disabled: there is nothing to remove either.
+}
+
 // The engine and the IndexedDB adapter: a chunk of its own, fetched from the start (in parallel
 // with the session check) and awaited by the sign-in step.
 type EngineModule = typeof EngineModuleNs;

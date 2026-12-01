@@ -7,9 +7,13 @@
  *
  * - the conversation list: `useConversationIds()` for the order, `useConversation(id)` per row
  *   (a new message re-renders the list and that one row);
- * - one conversation: `useConversation(id)`; its timeline: `useTimeline(id, { readable })`
+ * - one conversation: `useConversation(id)`, or `useConversationStatus(id)` where its absence
+ *   matters (a link: "not found" only once the list is synchronised); its name:
+ *   `useConversationName(view)`; its last line: `useLastMessage(id)` (the message view: an own
+ *   edit or delete in the queue shows at once); its timeline: `useTimeline(id, { readable, start })`
  *   (`TimelineSnapshot` has the contract a virtualized list relies on), with `usePageReadable()`
  *   for `readable`;
+ * - the writing field's drafts: `useDrafts()` (in the user's local store, deleted with it);
  * - typing and presence: `useConversationFocus(id)` while a conversation is open (indicators
  *   arrive only for focused conversations), `useTyping(id)`, `usePresenceInterest(ids)` with
  *   `usePresence(userId)`;
@@ -21,12 +25,16 @@
  */
 export {
   useChatClient,
+  useChatSelector,
   useConversation,
   useConversationFocus,
   useConversationIds,
+  useConversationStatus,
   useDirectoryCache,
   useDirectoryUser,
+  useDrafts,
   useFeatureLevel,
+  useLastMessage,
   useMessageLimits,
   usePresence,
   usePresenceInterest,
@@ -38,12 +46,21 @@ export {
   TIMELINE_BASE_INDEX,
 } from '@yanki/hooks';
 export type {
+  ConversationStatus,
   DirectoryLookup,
+  DraftStore,
   Timeline,
   TimelineEntry,
+  TimelineJump,
   TimelineOptions,
   TimelineSnapshot,
+  TimelineStart,
 } from '@yanki/hooks';
 export { useConnectionState } from '../platform/connection.ts';
 export { useSession } from '../platform/session.ts';
-export { usePageReadable, useUserName } from './hooks.ts';
+export {
+  useConversationName,
+  useConversationNamer,
+  usePageReadable,
+  useUserName,
+} from './hooks.ts';

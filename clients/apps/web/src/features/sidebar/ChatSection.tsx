@@ -1,12 +1,11 @@
-import { Link, Outlet, useNavigate, useParams } from '@tanstack/react-router';
+import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import { useOptionalChatClient } from '@yanki/hooks';
 import { MessagesSquare, Search, SquarePen } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useConversation, useConversationIds } from '../../data/index.ts';
+import { useConversationIds } from '../../data/index.ts';
 import { SectionLayout } from '../../shell/SectionLayout.tsx';
 import { IconButton, Spinner, useT } from '../../ui/index.ts';
 import { ConversationList } from './ConversationList.tsx';
-import { useConversationName } from './conversation.ts';
 import { JumpDialog } from './JumpDialog.tsx';
 import { sidebarMessages } from './messages.ts';
 
@@ -112,24 +111,6 @@ export function NoConversation() {
     <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-fg-muted">
       <MessagesSquare aria-hidden className="size-(--yk-size-control-lg)" />
       <p className="text-md">{t('chooseConversation')}</p>
-    </div>
-  );
-}
-
-/**
- * `/chat/$conversationId` until the timeline (m3-web-chat) takes the main pane: the conversation's
- * name. The lead puts the timeline's component on this route when the two packages meet.
- */
-export function ConversationPane() {
-  const t = useT(sidebarMessages);
-  const { conversationId } = useParams({ from: '/_app/chat/$conversationId' });
-  const view = useConversation(conversationId);
-  const name = useConversationName(view);
-  return (
-    <div className="flex h-full flex-col">
-      <h1 className="flex h-12 shrink-0 items-center border-b border-line px-4 text-lg font-semibold">
-        {view === undefined ? t('conversationPending') : name}
-      </h1>
     </div>
   );
 }

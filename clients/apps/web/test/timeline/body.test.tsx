@@ -2,7 +2,7 @@
 // the allowed schemes and without opener or referrer (T13).
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
-import { Body } from '../../src/features/timeline/format/Body.tsx';
+import { Body } from '../../src/features/timeline/Body.tsx';
 import { FakeChat, OTHER, providers } from './chat.tsx';
 
 afterEach(cleanup);

@@ -1,7 +1,9 @@
 /**
  * The message body format of K12 (docs/protocol.md "Mesaj gövdesinin biçimi (K12)"), parsed into
- * plain data nodes. Nothing here produces HTML: `Body.tsx` turns the nodes into React elements, so
- * every character of a body reaches the DOM as text (T13).
+ * plain data nodes: the app's one parser of it (P20 (bl)). Nothing here produces HTML: the
+ * timeline's `Body.tsx` (and the thread panel's) turns the nodes into React elements, so every
+ * character of a body reaches the DOM as text (T13); `plainText.ts` derives the one-line form of
+ * the conversation list and the notification from the same nodes.
  *
  * The meaning is CommonMark 0.31.2 restricted to the open structures: emphasis, strong, GFM
  * strikethrough (`~~x~~`), inline code, fenced code blocks, inline links `[text](dest)`, `<https://…>`

@@ -4,6 +4,9 @@
 import type { ConversationView, StoredMessage } from '@yanki/core';
 import { expect, test } from 'vitest';
 import { MessageNotifier } from '../../src/features/settings/notifier.ts';
+import { getNotifyPrefs, setNotifyPrefs } from '../../src/features/settings/notifyPrefs.ts';
+import { watchSessionEnd } from '../../src/features/settings/TabNotifier.tsx';
+import type { SessionState } from '../../src/platform/lifecycle.ts';
 import { message, OTHER, SELF, view } from './fake-chat.ts';
 
 function setUp(stored: Map<string, StoredMessage[]>, viewing: string | null = null) {
@@ -77,4 +80,53 @@ test('the rule of notifications', async () => {
   await flush();
   expect(shown.at(-1)).toEqual(['new', 1n]);
   expect(shown).toHaveLength(3);
+});
+
+test("the notification choice is each user's, off until that user turns it on", () => {
+  setNotifyPrefs(SELF, { enabled: true, content: 'sender' });
+  expect(getNotifyPrefs(SELF)).toEqual({ enabled: true, content: 'sender' });
+  // The next user of this browser starts with notifications off.
+  expect(getNotifyPrefs(OTHER).enabled).toBe(false);
+  expect(getNotifyPrefs(null).enabled).toBe(false);
+});
+
+test('shown notifications close when the session ends by sign-out or revocation, not by expiry', () => {
+  let state: SessionState = { status: 'unknown' };
+  const listeners = new Set<() => void>();
+  let closed = 0;
+  watchSessionEnd(
+    {
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      get: () => state,
+    },
+    () => {
+      closed += 1;
+    },
+  );
+  const move = (next: SessionState) => {
+    state = next;
+    for (const listener of listeners) listener();
+  };
+  const signedIn: SessionState = {
+    status: 'signed-in',
+    session: {
+      sessionId: SELF,
+      userId: SELF,
+      homeDomain: 'corp.example',
+      displayName: 'Test User',
+      isOrgAdmin: false,
+    },
+  };
+  move(signedIn);
+  move({ status: 'signed-out', ended: 'expired' });
+  expect(closed).toBe(0);
+  move(signedIn);
+  move({ status: 'signed-out', ended: 'revoked' });
+  expect(closed).toBe(1);
+  move(signedIn);
+  move({ status: 'signed-out' });
+  expect(closed).toBe(2);
 });

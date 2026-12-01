@@ -18,5 +18,7 @@ export default defineCatalog({
   pendingSignOut: 'Yine de oturumu kapat',
   pendingStay: 'Vazgeç',
   userPending: 'Kullanıcı',
+  untitledGroup: 'Adsız grup',
+  generalChannel: 'Genel',
   userUnknown: 'Bilinmeyen kullanıcı',
 });

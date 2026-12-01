@@ -15,6 +15,7 @@ export default {
   themeLight: 'Light',
   themeDark: 'Dark',
   keptHere: 'This choice is kept in this browser.',
+  keptForYou: 'This choice is kept in this browser, for you only.',
   notifications: 'Notifications',
   notifyEnable: 'Show desktop notifications',
   notifyEnableHint:

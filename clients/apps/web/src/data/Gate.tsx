@@ -1,4 +1,4 @@
-import { ChatClientProvider, DirectoryProvider } from '@yanki/hooks';
+import { ChatClientProvider, DirectoryProvider, DraftProvider } from '@yanki/hooks';
 import { brand } from '@yanki/tokens';
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
@@ -21,7 +21,7 @@ function Notice({ children }: { readonly children: ReactNode }) {
 
 /**
  * The shell gate of the chat data layer (`platform/lifecycle.ts`): the shell with the running
- * client and the directory cache while this tab is the active one; the other-tab screen while
+ * client, the directory cache and the drafts while this tab is the active one; the other-tab screen while
  * another tab is; a pending screen while the engine starts or stops. It also holds the sign-out
  * warning about operations not sent yet.
  */
@@ -37,13 +37,20 @@ export function DataGate({
   useEffect(() => layer.gateMounted(), [layer]);
   const product = { product: brand.name };
 
-  if (state.phase === 'active' && state.client !== null && state.directory !== null) {
+  if (
+    state.phase === 'active' &&
+    state.client !== null &&
+    state.directory !== null &&
+    state.drafts !== null
+  ) {
     return (
       <>
         {/* A render error below is caught and reported by the router's error components
             (platform/errors.ts). */}
         <ChatClientProvider client={state.client}>
-          <DirectoryProvider cache={state.directory}>{children}</DirectoryProvider>
+          <DirectoryProvider cache={state.directory}>
+            <DraftProvider drafts={state.drafts}>{children}</DraftProvider>
+          </DirectoryProvider>
         </ChatClientProvider>
         <Dialog
           open={state.confirmingSignOut}

@@ -19,5 +19,7 @@ export default {
   pendingSignOut: 'Sign out anyway',
   pendingStay: 'Cancel',
   userPending: 'User',
+  untitledGroup: 'Untitled group',
+  generalChannel: 'General',
   userUnknown: 'Unknown user',
 } satisfies TranslationOf<typeof tr>;

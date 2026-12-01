@@ -1,5 +1,6 @@
+import type { ConversationView } from '@yanki/core';
 import { useDirectoryUser } from '@yanki/hooks';
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import { useT } from '../ui/index.ts';
 import { dataMessages } from './messages.ts';
 
@@ -13,6 +14,35 @@ export function useUserName(userId: string | undefined): string {
   const user = useDirectoryUser(userId);
   if (user === null) return t('userUnknown');
   return user?.displayName ?? t('userPending');
+}
+
+/**
+ * A conversation's name, by one rule wherever it is shown (the list, the conversation's header):
+ * the other person's name for a direct conversation (`peerName`), the title of a group or
+ * channel, "General" for a team's General channel (it has no title on the wire), a fallback for a
+ * group without one.
+ */
+export function useConversationNamer(): (
+  view: ConversationView | undefined,
+  peerName: string,
+) => string {
+  const t = useT(dataMessages);
+  return useCallback(
+    (view, peerName) => {
+      if (view?.type === 'dm') return peerName;
+      if (view?.title !== undefined && view.title !== '') return view.title;
+      if (view?.general === true) return t('generalChannel');
+      return t('untitledGroup');
+    },
+    [t],
+  );
+}
+
+/** {@link useConversationNamer} for one conversation, the peer's name read from the directory. */
+export function useConversationName(view: ConversationView | undefined): string {
+  const name = useConversationNamer();
+  const peerName = useUserName(view?.type === 'dm' ? view.dmPeerId : undefined);
+  return name(view, peerName);
 }
 
 function subscribeReadable(listener: () => void): () => void {

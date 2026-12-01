@@ -1,6 +1,6 @@
 import type { ClientErrorReport } from '@yanki/core';
 import { expect, test } from 'vitest';
-import { ErrorReporter } from '../../src/data/reporter.ts';
+import { ErrorReporter, watchErrors } from '../../src/data/reporter.ts';
 
 function reporter() {
   const sent: ClientErrorReport[] = [];
@@ -64,4 +64,33 @@ test('the same error once in ten minutes, a burst of five, then one every twenty
   advance(10 * 60_000);
   instance.report(new Error('same'), 'error');
   expect(sent.at(-1)?.message).toBe('Error: same');
+});
+
+test("the browser's benign ResizeObserver loop notice is not reported; other errors are", () => {
+  const sent: ClientErrorReport[] = [];
+  const reporter = new ErrorReporter({
+    send: (report) => {
+      sent.push(report);
+      return Promise.resolve();
+    },
+    appVersion: 'test',
+    origin: 'https://chat.corp.example',
+  });
+  const target = new EventTarget();
+  const stop = watchErrors(target, () => reporter);
+  for (const message of [
+    'ResizeObserver loop completed with undelivered notifications.',
+    'ResizeObserver loop limit exceeded',
+  ])
+    target.dispatchEvent(new ErrorEvent('error', { message }));
+  expect(sent).toEqual([]);
+  // A thrown error that merely mentions it is still reported.
+  target.dispatchEvent(
+    new ErrorEvent('error', {
+      message: 'x',
+      error: new Error('ResizeObserver loop limit exceeded'),
+    }),
+  );
+  expect(sent).toHaveLength(1);
+  stop();
 });

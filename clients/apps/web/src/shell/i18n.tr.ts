@@ -12,8 +12,6 @@ export default defineCatalog({
   navAdmin: 'Yönetim',
   comingSoon: 'yakında',
   listLabel: 'Liste',
-  chatListPlaceholder: 'Sohbetleriniz burada listelenecek.',
-  chatMainPlaceholder: 'Bir sohbet seçin.',
   connecting: 'Bağlanıyor…',
   offline: 'Çevrimdışısınız. Bağlantı geri gelince yeniden bağlanılacak.',
   account: '{name} hesabı',

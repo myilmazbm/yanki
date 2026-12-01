@@ -3,7 +3,6 @@ import { defineCatalog } from '@yanki/i18n';
 
 export default defineCatalog({
   timelineLabel: 'Mesajlar',
-  conversationUntitled: 'Adsız konuşma',
   conversationLoading: 'Konuşma yükleniyor',
   conversationUnknown: 'Bu konuşma bulunamadı ya da artık üyesi değilsiniz.',
   conversationUnknownTitle: 'Konuşma bulunamadı',
@@ -12,13 +11,14 @@ export default defineCatalog({
   historyLoading: 'Eski mesajlar yükleniyor',
   historyFailed: 'Eski mesajlar yüklenemedi.',
   historyRetry: 'Yeniden dene',
+  newerLoading: 'Daha yeni mesajlar yükleniyor',
+  newerFailed: 'Daha yeni mesajlar yüklenemedi.',
+  jumpLoading: 'Aranan mesaj yükleniyor',
   today: 'Bugün',
   yesterday: 'Dün',
   newMessagesDivider: 'Yeni mesajlar',
   newMessagesButton: { '=0': 'En yeni mesajlara git', other: '{count} yeni mesaj' },
   jumpToLatest: 'En yeni mesajlara dön',
-  jumpUnavailable:
-    'Bu mesaj bu sürümde gösterilemiyor: konuşmanın yüklenebilen kısmından daha eski.',
   jumpNotFound: 'Bu mesaj bulunamadı ya da silindi.',
   jumpOffline: 'Bu mesaj şu an yüklenemiyor: bağlantı yok ya da sunucu yanıt vermedi.',
   everyone: '@kanal',

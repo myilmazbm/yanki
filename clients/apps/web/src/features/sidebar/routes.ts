@@ -1,6 +1,6 @@
 import { createRoute, redirect } from '@tanstack/react-router';
 import { appRoute } from '../../router/roots.ts';
-import { ChatSection, ConversationPane, NoConversation } from './ChatSection.tsx';
+import { ChatSection, NoConversation } from './ChatSection.tsx';
 
 /** `/`: the app opens on the Chat section. */
 export const homeRoute = createRoute({
@@ -14,7 +14,10 @@ export const homeRoute = createRoute({
 
 /**
  * `/chat`: the Chat section (the conversation list beside the main pane). The rail's Chat entry
- * points here and stays marked for every path below it, `/chat/new` included.
+ * points here and stays marked for every path below it, `/chat/new` included. The open
+ * conversation (`/chat/$conversationId`) is a child route the shell defines
+ * (`shell/conversationRoute.ts`): it joins the timeline and the writing field, which this feature
+ * may not import.
  */
 export const chatRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -27,14 +30,4 @@ export const chatIndexRoute = createRoute({
   getParentRoute: () => chatRoute,
   path: '/',
   component: NoConversation,
-});
-
-/**
- * `/chat/$conversationId`: one conversation in the main pane. Its component is a stand-in until
- * the timeline (m3-web-chat) is put on this route; the list marks the row of this id.
- */
-export const conversationRoute = createRoute({
-  getParentRoute: () => chatRoute,
-  path: '$conversationId',
-  component: ConversationPane,
 });

@@ -5,11 +5,11 @@ import {
   useChatClient,
   useConnectionState,
   useConversation,
+  useDrafts,
   useMessageLimits,
   useSelfId,
 } from '../../data/index.ts';
 import { cx, IconButton, useFormatters, useT } from '../../ui/index.ts';
-import { DRAFT_SAVE_DELAY_MS, drafts } from './drafts.ts';
 import { composerMessages } from './messages.ts';
 
 /** The counter appears when this share of the length limit is used. */
@@ -17,7 +17,8 @@ const COUNTER_FROM = 0.9;
 
 /**
  * The writing field of a conversation. Enter sends, Shift+Enter breaks the line. What is written
- * is kept as a draft per conversation (switching and reloading keep it). Sending works while the
+ * is kept as a draft per conversation (switching and reloading keep it), in the user's local store
+ * (`useDrafts`): it goes with the local data and no other user sees it. Sending works while the
  * connection is down: the message is queued durably and the timeline shows it as pending until the
  * server stores it. The typing signal goes out through the client, which applies M2's rule (at
  * most every 3 s, only after the conversation's `Focus` was acknowledged).
@@ -25,39 +26,27 @@ const COUNTER_FROM = 0.9;
 export function Composer({ conversationId }: { conversationId: string }) {
   const self = useSelfId();
   if (self === null) return null;
-  return <Field key={`${self}:${conversationId}`} conversationId={conversationId} self={self} />;
+  return <Field key={`${self}:${conversationId}`} conversationId={conversationId} />;
 }
 
-function Field({ conversationId, self }: { conversationId: string; self: string }) {
+function Field({ conversationId }: { conversationId: string }) {
   const t = useT(composerMessages);
   const format = useFormatters();
   const client = useChatClient();
   const view = useConversation(conversationId);
   const { maxBodyLength } = useMessageLimits();
   const online = useConnectionState() === 'online';
-  const [text, setText] = useState(() => drafts.read(self, conversationId));
+  const drafts = useDrafts();
+  const [text, setText] = useState(() => drafts?.get(conversationId) ?? '');
   const [error, setError] = useState<string>();
   const field = useRef<HTMLTextAreaElement>(null);
   const counterId = useId();
   const hintId = useId();
 
-  // The draft: written shortly after typing stops, and when the field goes away.
-  const latest = useRef(text);
+  // The draft follows the field (a memory write; the drafts' store is written shortly after).
   useEffect(() => {
-    latest.current = text;
-    const timer = window.setTimeout(() => {
-      drafts.write(self, conversationId, text, Date.now());
-    }, DRAFT_SAVE_DELAY_MS);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [self, conversationId, text]);
-  useEffect(
-    () => () => {
-      drafts.write(self, conversationId, latest.current, Date.now());
-    },
-    [self, conversationId],
-  );
+    drafts?.set(conversationId, text);
+  }, [drafts, conversationId, text]);
 
   // The field grows with its text up to its maximum height (then it scrolls).
   useLayoutEffect(() => {
@@ -79,7 +68,6 @@ function Field({ conversationId, self }: { conversationId: string; self: string 
     if (body === '' || over || closed) return;
     setText('');
     setError(undefined);
-    drafts.write(self, conversationId, '', Date.now());
     client.send(conversationId, body).catch((failure: unknown) => {
       // Not queued: the text comes back so nothing the user wrote is lost.
       setText((current) => (current === '' ? text : current));

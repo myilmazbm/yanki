@@ -1,10 +1,10 @@
 import { memo } from 'react';
 import type { ReactNode } from 'react';
-import { useSelfId, useUserName } from '../../../data/index.ts';
-import { cx, useT } from '../../../ui/index.ts';
-import { timelineMessages } from '../messages.ts';
-import { parseBody } from './parse.ts';
-import type { Block, Inline, MentionList } from './parse.ts';
+import { useSelfId, useUserName } from '../../data/index.ts';
+import { cx, useT } from '../../ui/index.ts';
+import { parseBody } from '../../text/format.ts';
+import type { Block, Inline, MentionList } from '../../text/format.ts';
+import { timelineMessages } from './messages.ts';
 
 /**
  * A message body drawn from the K12 format. The body is parsed into nodes and every node becomes
