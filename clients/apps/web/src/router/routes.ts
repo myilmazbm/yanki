@@ -6,7 +6,7 @@ import { settingsRoute } from '../features/settings/routes.ts';
 import { searchRoute } from '../features/search/routes.ts';
 import { chatIndexRoute, chatRoute, homeRoute } from '../features/sidebar/routes.ts';
 import { teamRoute, teamsIndexRoute, teamsRoute } from '../features/teams/routes.ts';
-import { conversationRoute } from '../shell/conversationRoute.ts';
+import { conversationRoute, teamChannelRoute } from '../shell/conversationRoute.ts';
 import { appRoute, rootRoute } from './roots.ts';
 
 /**
@@ -29,7 +29,7 @@ export const routeTree = rootRoute.addChildren([
     homeRoute,
     chatRoute.addChildren([chatIndexRoute, conversationRoute]),
     newChatRoute,
-    teamsRoute.addChildren([teamsIndexRoute, teamRoute]),
+    teamsRoute.addChildren([teamsIndexRoute, teamRoute, teamChannelRoute]),
     activityRoute,
     searchRoute,
     settingsRoute,

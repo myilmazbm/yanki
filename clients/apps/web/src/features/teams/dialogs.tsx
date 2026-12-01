@@ -350,7 +350,7 @@ export function CreateChannelDialog({
             announce(t('channelCreated', { name: trimmed }));
             close(false);
             await navigate({
-              to: '/chat/$conversationId',
+              to: '/teams/channel/$conversationId',
               params: { conversationId: created.conversation.id },
             });
           });

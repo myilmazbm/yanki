@@ -1,10 +1,9 @@
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
-import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { ChatState, TeamView } from '@yanki/core';
 import { useChatSelector, useOptionalChatClient } from '@yanki/hooks';
 import { Archive, ChevronDown, ChevronRight, Lock, Plus, Settings2, Users } from 'lucide-react';
 import { useState } from 'react';
-import { useConversation, useConversationName, useFeatureLevel } from '../../data/index.ts';
+import { useConversation, useConversationName, useM3Gate } from '../../data/index.ts';
 import { SectionLayout } from '../../shell/SectionLayout.tsx';
 import { Badge, Banner, cx, IconButton, Spinner, useT } from '../../ui/index.ts';
 import { CreateTeamDialog } from './dialogs.tsx';
@@ -33,15 +32,19 @@ export function TeamsSection() {
 
 function ReadySection() {
   const t = useT(teamsMessages);
-  const available = useFeatureLevel() >= FEATURE_LEVEL_M3;
-  if (!available) {
+  const gate = useM3Gate();
+  if (gate !== 'open') {
     return (
       <SectionLayout
         listLabel={t('sectionLabel')}
         list={
           <div className="flex flex-col gap-3 p-3">
             <h2 className="text-lg font-semibold">{t('sectionTitle')}</h2>
-            <Banner tone="info">{t('unavailable')}</Banner>
+            {gate === 'closed' ? (
+              <Banner tone="info">{t('unavailable')}</Banner>
+            ) : (
+              <Spinner size="sm" label={t('loading')} />
+            )}
           </div>
         }
         main={null}
@@ -153,7 +156,10 @@ function TeamNode({
   );
 }
 
-/** One channel the caller is in: opens on the Chat section's conversation route. */
+/**
+ * One channel the caller is in: opens in this section's main pane, beside the tree
+ * (`/teams/channel/<id>`, K3), and is marked while open.
+ */
 function ChannelRow({
   teamId,
   channelId,
@@ -170,9 +176,10 @@ function ChannelRow({
   return (
     <li className="group flex items-center">
       <Link
-        to="/chat/$conversationId"
+        to="/teams/channel/$conversationId"
         params={{ conversationId: channelId }}
-        className="focus-inset flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-md text-fg hover:bg-hover"
+        activeOptions={{ includeSearch: false }}
+        className="focus-inset flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-md text-fg hover:bg-hover aria-[current=page]:selected-row"
       >
         <span className={cx('min-w-0 flex-1 truncate', unread > 0 && 'font-semibold')}>{name}</span>
         {view?.visibility === 'private' ? (
