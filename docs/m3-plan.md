@@ -722,6 +722,16 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   *`m3-web-followups`* (birleşti): (am) yapıldı. Sayfa yüklenirken oturum ucuna tek istek gider; silinemeyen yerel veri oturum
   açma sayfasında söylenir (borç bir sonraki oturum açmada ödenir); çizim hataları yönlendiricinin ortak yakalayıcısından
   raporlanır, bu yüzden özellik rotaları kendi `onCatch`'ini koymaz.
+  *`m3-admin-followups`* (birleşti): (a), (b), (d), (l), (ak), (as)–(av), (ay)–(bb) yapıldı. Yeni admin ucu
+  `GET /api/v1/admin/teams/{teamId}/members` (kanal için `channelId`; özel kanalda 403, üye satırı okunmaz); kayıp denetimi
+  raporu oturum kimliğiyle sayfalanır; yeni geçiş `M3TextLengths` (açıklama ve konu 2.000 birim, yalnız uzunluk artışı);
+  dört sıcak rota serisi dinleyicinin istek başına bedelini 24–30 ns'den 62–78 ns'ye çıkardı (mikro ölçüm). Paketin durduğu üç
+  nokta karara bağlandı ve `m3-integration`'a verildi: (bs) M2 grubunun devralanı da `ConversationUpdated` alır
+  (`group_lifecycle` akışının adımı, grup çıkarma yolu, referans sunucu ve protokolün "kanalın ya da grubun" sözü birlikte
+  değişir). (bt) WebSocket'ten gelen moderatör silmesi de denetim satırına istemci adresini yazar: bağlantı sözleşmesine adres
+  eklenir, silme komutu taşır. (bu) Oluşturucunun başka bir tür için kullandığı oluşturma anahtarı grupta da 404 alır (M2
+  o konuşmayı döndürüyordu); protokolün üç yerine birer cümle.
+  **Dalga 1'in sunucu yanı tamamdır; düğüm özellik düzeyi 3'ü duyurur (2026-12-01).**
 
 ## 4. İş paketleri
 
