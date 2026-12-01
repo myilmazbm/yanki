@@ -15,6 +15,7 @@ import sys
 FORMS = ["dv", "dvn", "bitset", "conv"]
 
 
+
 def rows(directory, pattern="q-*.tsv"):
     out = []
     for path in sorted(glob.glob(os.path.join(directory, pattern))):
@@ -83,75 +84,119 @@ def check(rs):
 
 
 def segments(directory):
+    """Per index: segment count and documents; per (index, profile): spread; per (index, query): typo df."""
     seg = {}
-    for path in glob.glob(os.path.join(directory, "q-*.tsv")):
+    for path in glob.glob(os.path.join(directory, "*.tsv")):
         with open(path, encoding="utf-8") as f:
             first = f.readline()
-        # "# <utc> index <name>: <docs> docs (...), <n> segments; ..."
-        name = first.split(" index ")[1].split(":")[0]
-        seg[name] = int(first.split(" segments")[0].split(", ")[-1])
-        docs = int(first.split(": ")[1].split(" docs")[0].replace(",", ""))
-        seg[name + ":docs"] = docs
+            if " index " not in first:
+                continue
+            name = first.split(" index ")[1].split(":")[0]
+            seg[name] = int(first.split(" segments")[0].split(", ")[-1])
+            seg[name + ":docs"] = int(first.split(": ")[1].split(" docs")[0].replace(",", ""))
+            for line in f:
+                if line.startswith("# profile ") and "spread " in line:
+                    profile = line.split()[2].rstrip(":")
+                    seg[(name, profile)] = int(line.split("spread ")[1].split(";")[0].replace(",", ""))
+                elif line.startswith("# typo "):
+                    query = line.split()[2].rstrip(":")
+                    seg[(name, "typo", query)] = int(line.split(" df ")[1].split(":")[0])
+                elif not line.startswith("#"):
+                    break
     return seg
 
 
 def features(c, seg):
+    """What the rule knows before the query: documents, segments, df (typo: the expansions'), estimates."""
     n = seg[c["index"] + ":docs"]
     s = seg[c["index"]]
-    est_postings = min(c["df"], 50.0 * n / max(1, c["visible"]))
-    return n, s, est_postings
+    df = seg.get((c["index"], "typo", c["query"]), c["df"]) if c["kind"] == "typo" else c["df"]
+    visible = max(1, c["visible"])
+    est_postings = min(df, 50.0 * n / visible)
+    reads = min(visible, 50.0 * n / max(1, df))
+    spread = seg.get((c["index"], c["profile"]), c["scopes"] * s)
+    seeks = max(c["scopes"], spread * reads / visible)
+    return n, s, est_postings, reads, seeks
 
 
-def fit(rs, directory, index):
-    """Least squares (no intercept) of p50 on the work estimates the rule can know before the query."""
-    seg = segments(directory)
+def lsq(xs, ys):
+    """Least squares without intercept for two columns, weighted by 1/y (relative error matters, not absolute)."""
+    w = [1.0 / max(y, 200.0) for y in ys]
+    a11 = sum(wi * x[0] * x[0] for wi, x in zip(w, xs)); a12 = sum(wi * x[0] * x[1] for wi, x in zip(w, xs)); a22 = sum(wi * x[1] * x[1] for wi, x in zip(w, xs))
+    b1 = sum(wi * x[0] * y for wi, x, y in zip(w, xs, ys)); b2 = sum(wi * x[1] * y for wi, x, y in zip(w, xs, ys))
+    det = a11 * a22 - a12 * a12
+    return (b1 * a22 - b2 * a12) / det, (a11 * b2 - a12 * b1) / det
+
+
+def fit(rs, directory, index, term_form="dv"):
+    """
+    Unit costs of the selection rule from one index's single-term cells, fitted on the exact work counters:
+    term form: time ~ c1 * scopes + c2 * postings read; conv: time ~ c1 * seeks + c2 * documents read. The rule
+    then applies them to what it can estimate before the query (see features()).
+    """
     cells = [c for c in worst(rs).values() if c["index"] == index and c["kind"] in ("term", "stem")]
-    for form, cols in [("dvn", ["scopes", "est"]), ("dv", ["scopes", "est"]), ("conv", ["seekest", "visible"])]:
+    out = {}
+    for form in (term_form, "conv"):
         xs, ys = [], []
         for c in cells:
             if c["form"] != form:
                 continue
-            n, s, est = features(c, seg)
-            vec = {"scopes": c["scopes"], "est": est, "seekest": c["scopes"] * s, "visible": c["visible"]}
-            xs.append([vec[k] for k in cols])
+            xs.append([c["scopes"] if form != "conv" else c["seeks"], c["postings"]])
             ys.append(c["p50_us"])
-        # normal equations for two columns
-        a11 = sum(x[0] * x[0] for x in xs); a12 = sum(x[0] * x[1] for x in xs); a22 = sum(x[1] * x[1] for x in xs)
-        b1 = sum(x[0] * y for x, y in zip(xs, ys)); b2 = sum(x[1] * y for x, y in zip(xs, ys))
-        det = a11 * a22 - a12 * a12
-        k1 = (b1 * a22 - b2 * a12) / det
-        k2 = (a11 * b2 - a12 * b1) / det
-        print(f"{form}: p50_us ~ {k1:.4f} * {cols[0]} + {k2:.4f} * {cols[1]} (cells {len(xs)})")
+        k1, k2 = lsq(xs, ys)
+        out[form] = (k1, k2)
+        print(f"{form}: p50_us ~ {k1:.4f} * {'scopes' if form != 'conv' else 'seeks'} + {k2:.4f} * {'postings' if form != 'conv' else 'documents read'} (cells {len(xs)})")
+    return out
 
 
-def rule(rs, directory, index, c_scope, c_post, c_seek, c_vis, term_form="dvn"):
+def rule(rs, directory, index, constants, term_form="dv", kinds=None, verbose=True):
+    """The rule's pick per cell against the fastest of (term form, conv); misses listed with their times."""
     seg = segments(directory)
     cells = worst(rs)
     groups = collections.defaultdict(dict)
     for c in cells.values():
-        if c["index"] == index and c["form"] in FORMS:
+        if c["index"] == index and c["form"] in FORMS and (kinds is None or c["kind"] in kinds):
             groups[(c["profile"], c["query"])][c["form"]] = c
     hit = near = miss = 0
+    over_rule = over_best = 0
     worse = []
     for (profile, query), forms in groups.items():
         any_c = next(iter(forms.values()))
-        n, s, est = features(any_c, seg)
-        term = c_scope * any_c["scopes"] + c_post * est
-        conv = c_seek * any_c["scopes"] * s + c_vis * any_c["visible"]
-        pick = "conv" if conv < term else term_form
-        cand = {f: forms[f]["p50_us"] for f in (term_form, "conv", "bitset") if f in forms}
-        best = min(cand, key=cand.get)
-        got = cand[pick]
+        n, s, est_p, est_v, est_seeks = features(any_c, seg)
+        t = constants[term_form][0] * any_c["scopes"] + constants[term_form][1] * est_p
+        v = constants["conv"][0] * est_seeks + constants["conv"][1] * est_v
+        pick = "conv" if v < t else term_form
+        cand = {f: forms[f] for f in (term_form, "conv") if f in forms}
+        best = min(cand, key=lambda f: cand[f]["p50_us"])
+        got, top = cand[pick], cand[best]
+        over_rule += got["p99_us"] > 60000
+        over_best += top["p99_us"] > 60000
         if pick == best:
             hit += 1
-        elif got <= cand[best] * 1.5 or got - cand[best] < 2000:
+        elif got["p50_us"] <= top["p50_us"] * 1.5 or got["p50_us"] - top["p50_us"] < 2000:
             near += 1
         else:
             miss += 1
-            worse.append((profile, query, pick, ms(got), best, ms(cand[best])))
-    print(f"{index}: rule picks the fastest in {hit}, within 1.5x or 2 ms in {near}, worse in {miss} of {hit + near + miss} cells")
-    for w in worse:
-        print("  ", *w)
+            worse.append((profile, query, pick, ms(got["p50_us"]), ms(got["p99_us"]), best, ms(top["p50_us"]), ms(top["p99_us"])))
+    print(f"{index}: picks the faster form in {hit}, within 1.5x or 2 ms in {near}, slower in {miss} of {hit + near + miss} cells; p99 over 60 ms: {over_rule} with the pick, {over_best} with the faster form")
+    if verbose:
+        for w in worse:
+            print("   ", *w)
+
+
+def best(rs, index, budget=60000):
+    cells = worst(rs)
+    g = collections.defaultdict(dict)
+    for c in cells.values():
+        if c["index"] == index and c["form"] in FORMS:
+            g[(c["profile"], c["query"])][c["form"]] = c
+    wins = collections.Counter()
+    for (profile, query), forms in sorted(g.items()):
+        b = min(forms, key=lambda f: forms[f]["p50_us"])
+        wins[b] += 1
+        if forms[b]["p99_us"] > budget:
+            print(f"| `{profile}` | `{query}` | `{b}` {ms(forms[b]['p50_us'])} / {ms(forms[b]['p99_us'])} | " + ", ".join(f"`{f}` {ms(forms[f]['p50_us'])}" for f in FORMS if f in forms) + " |")
+    print(dict(wins))
 
 
 def table(rs, index, queries, forms, profiles=None):
@@ -181,8 +226,13 @@ if __name__ == "__main__":
     if cmd == "check":
         check(data)
     elif cmd == "fit":
-        fit(data, d, sys.argv[3])
+        fit(data, d, sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "dv")
     elif cmd == "rule":
-        rule(data, d, sys.argv[3], *map(float, sys.argv[4:8]))
+        form = sys.argv[5] if len(sys.argv) > 5 else "dv"
+        constants = fit(data, d, sys.argv[3], form)
+        rule(data, d, sys.argv[4], constants, form, None)
+        rule(data, d, sys.argv[4], constants, form, ("term", "stem"), False)
+    elif cmd == "best":
+        best(data, sys.argv[3])
     elif cmd == "table":
         table(data, sys.argv[3], sys.argv[4].split(","), sys.argv[5].split(","), sys.argv[6].split(",") if len(sys.argv) > 6 else None)

@@ -49,12 +49,18 @@ internal static class QueryBench
         head.AppendLine(CultureInfo.InvariantCulture, $"# {started:O} index {index}: {reader.MaxDoc:N0} docs ({reader.NumDocs:N0} live), {leaves.Count} segments; segment scan {describeSeconds:F1} s; {Environment.ProcessorCount} processors, affinity 0x{Affinity():X}; pass {options.Pass}");
         foreach (AccessProfile p in profiles)
         {
-            head.AppendLine(CultureInfo.InvariantCulture, $"# profile {p.Name}: {p.Conversations.Length} scopes ({p.Pruned} left out: nothing visible), visible {p.VisibleDocuments:N0} ({p.Share(reader.MaxDoc):P4}); prep {Prep(p, numbers)}");
+            head.AppendLine(CultureInfo.InvariantCulture, $"# profile {p.Name}: {p.Conversations.Length} scopes ({p.Pruned} left out: nothing visible), visible {p.VisibleDocuments:N0} ({p.Share(reader.MaxDoc):P4}); spread {Selection.Spread(p, leaves.Count):N0}; prep {Prep(p, numbers)}");
         }
 
         foreach (QuerySpec q in mix)
         {
             head.AppendLine(CultureInfo.InvariantCulture, $"# query {q}; df {string.Join(" / ", q.Clauses.Select(c => DocFreq(reader, c).ToString(CultureInfo.InvariantCulture)))}");
+            if (q.Typo)
+            {
+                string typo = q.Clauses[0].Terms[0];
+                string[] expansions = engine.Expand(typo, typo.Length >= 6 ? 2 : 1, 1, 50);
+                head.AppendLine(CultureInfo.InvariantCulture, $"# typo {q.Name}: {expansions.Length} expansions, df {DocFreq(reader, Clause.AnyOf(Fields.Body, [typo, .. expansions]))}: {string.Join(' ', expansions.Take(12))}");
+            }
         }
 
         head.AppendLine("index\tpass\tprofile\tscopes\tvisible\tquery\tkind\tdf\tform\tn\tp50_us\tp90_us\tp99_us\tmax_us\tleaves\twindows\tseeks\tpostings\taccepted\tresult\tcheck");
