@@ -155,7 +155,8 @@ const OpenTimeline = memo(function OpenTimeline({
     }
     left.current = undefined;
   }, [targetSeq, jumpTo, showLatest]);
-  // The jump ended in the window (back to the newest, or a new own message went there): the
+  // The jump ended in the window (back to the newest, a new own message went there, or the reader
+  // reached the newest message): the
   // address drops its `seq`, so a reload does not jump again.
   const jumping = timeline.jump !== undefined;
   const hadJump = useRef(jumping);
@@ -208,7 +209,14 @@ function TimelineList({
   }, [entries, unreadAfter]);
   const placedIndex =
     placement.key === undefined ? -1 : entries.findIndex((entry) => entry.key === placement.key);
-  const highlight = jump?.state === 'shown' ? jump.key : undefined;
+  // The jump's target stays marked after the jump ended at the newest messages (a centred
+  // placement is a jump's; `showLatest` and a new jump place the window anew).
+  const highlight =
+    jump?.state === 'shown'
+      ? jump.key
+      : jump === undefined && placement.align === 'center'
+        ? placement.key
+        : undefined;
 
   // ---- Following new messages, the "new messages" button.
   const [atBottom, setAtBottom] = useState(true);
@@ -240,7 +248,7 @@ function TimelineList({
   };
 
   // ---- What was seen: the lowest fully visible row's `seq`, while the page is readable (the
-  // window ignores it while a jump is shown). Read once the list is still: reading row boxes
+  // window ignores it while a jump is shown, until the newest message is seen). Read once the list is still: reading row boxes
   // while it scrolls would force a layout in every frame (measured: the largest script cost of a
   // fast scroll under 4x throttling).
   const seenTimer = useRef(0);

@@ -51,7 +51,8 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
 - **Bir mesaja atlamanın tek giriş noktası** konuşmanın yoludur: `/chat/<conversationId>?seq=<seq>` (P19 (f)). Arama
   sonucu, Etkinlik öğesi ya da mesaj bağlantısı oraya gider (`search: { seq: String(seq) }` ile); cihazda olmayan
   mesajın çevresini zaman çizelgesi `ChatClient.loadAround` ile okur. Atlama okundu imlecini ve okunmamış sayısını
-  değiştirmez; thread yanıtına atlama kökünü gösterir. "En yeni mesajlara dön" adresten `seq`'i kaldırır (geçmiş
+  değiştirmez; okuyucu oradan en yeni mesaja varıp onu görünce atlama biter ve görülen yine okundu sayılır. Thread
+  yanıtına atlama kökünü gösterir. "En yeni mesajlara dön" ve atlamanın bitişi adresten `seq`'i kaldırır (geçmiş
   girdisinin yerine); Geri düğmesi `seq`'li bir adrese dönerse yeniden atlar.
 - **Zaman çizelgesi penceresi** `@yanki/hooks`'un `useTimeline`'ıdır: yalnız ana akış (kök ve düz mesajlar; thread yanıtı
   satır değildir, T1), mesaj görünümleri (kuyruktaki kendi düzenleme ya da silme hemen görünür), sınırlı (yaklaşık 200

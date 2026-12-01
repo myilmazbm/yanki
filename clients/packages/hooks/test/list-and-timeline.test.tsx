@@ -249,6 +249,27 @@ describe('timeline window', () => {
     });
     expect(chat.reads).toEqual([[C, 300n]]);
   });
+
+  test('a jump near the newest messages ends once the reader sees the newest one', async () => {
+    const chat = setUp(300, 0);
+    const { result } = renderHook(() => useTimeline(C, { start: { at: 'seq', seq: 290n } }), {
+      wrapper: wrapper(chat),
+    });
+    await waitFor(() => {
+      expect(result.current.jump?.state).toBe('shown');
+    });
+    expect(result.current.hasNewer).toBe(false);
+    act(() => {
+      result.current.markSeen(295n);
+    });
+    expect(chat.reads).toEqual([]);
+    act(() => {
+      result.current.markSeen(300n);
+    });
+    expect(result.current.jump).toBeUndefined();
+    expect(result.current.placement.key).toBe('m:m-290');
+    expect(chat.reads).toEqual([[C, 300n]]);
+  });
 });
 
 test('the title counter follows the notify level', () => {

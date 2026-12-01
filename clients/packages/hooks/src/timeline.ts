@@ -100,7 +100,10 @@ export interface TimelineSnapshot {
   /** The first placement finished; before it `entries` is empty for lack of reading. */
   readonly loaded: boolean;
   readonly placement: TimelinePlacement;
-  /** The current jump; absent while the window is not a jump's (cleared by `showLatest`). */
+  /**
+   * The current jump; absent while the window is not a jump's (cleared by `showLatest`, and when
+   * the reader of a shown jump reaches the newest message, see {@link Timeline.jumpTo}).
+   */
   readonly jump?: TimelineJump;
   /** Older messages may exist (on the device or on the server); `loadOlder` fetches them. */
   readonly hasOlder: boolean;
@@ -123,7 +126,9 @@ export interface Timeline extends TimelineSnapshot {
    * Place the window around the message with this `seq` (P19 (f)): from the device when it holds
    * it, otherwise its surroundings are read with `ChatClient.loadAround` (a detached range). A
    * thread reply is shown at its root. Neither this nor reading the jump's window moves the read
-   * cursor: `markSeen` is ignored while a jump is `loading` or `shown`.
+   * cursor: `markSeen` is ignored while a jump is `loading` or `shown`, until the reader sees the
+   * newest message (the window reaches it and `markSeen` reports it): the jump then ends (`jump`
+   * is cleared, `placement` keeps the target's key) and what was seen counts again.
    */
   readonly jumpTo: (seq: bigint) => void;
   /** Place the window at the newest messages (and end the jump). */
@@ -221,6 +226,8 @@ export class TimelineWindow {
   private unsubscribe: (() => void) | null = null;
   private readable = true;
   private seen = -1n;
+  /** The highest `seq` seen since the window was last placed (ends a jump at the newest row). */
+  private seenHere = -1n;
   private initial: TimelineStart;
 
   constructor(
@@ -319,6 +326,7 @@ export class TimelineWindow {
 
   readonly markSeen = (seq: bigint): void => {
     if (seq > this.seen) this.seen = seq;
+    if (seq > this.seenHere) this.seenHere = seq;
     this.flushSeen();
   };
 
@@ -335,8 +343,16 @@ export class TimelineWindow {
 
   private flushSeen(): void {
     if (!this.running || !this.readable || this.seen < 0n) return;
-    // A jump moves neither the read cursor nor the unread count (P19 (f)).
-    if (this.jump?.state === 'loading' || this.jump?.state === 'shown') return;
+    // A jump moves neither the read cursor nor the unread count (P19 (f)) ...
+    if (this.jump?.state === 'loading') return;
+    if (this.jump?.state === 'shown') {
+      // ... until the reader reaches the newest message from there: the jump ends, and the
+      // conversation is read like any other (new messages included).
+      const newest = this.rows.at(-1)?.seq;
+      if (!this.tail || newest === undefined || this.seenHere < newest) return;
+      this.jump = undefined;
+      this.rebuild();
+    }
     const view = this.client.store.conversation(this.conversationId);
     if (view !== undefined && this.seen <= view.lastReadSeq) return;
     this.client.markRead(this.conversationId, this.seen);
@@ -640,6 +656,7 @@ export class TimelineWindow {
       ...(place.key === undefined ? {} : { key: place.key }),
     };
     this.jump = jump;
+    this.seenHere = -1n;
     this.loaded = true;
     this.trim(place.key === undefined ? 'top' : 'both');
     this.rebuild();
