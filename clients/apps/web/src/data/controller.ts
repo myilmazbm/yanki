@@ -634,8 +634,14 @@ export class DataLayer {
       const records = directory.exportEntries().slice(-DIRECTORY_PERSIST_MAX);
       storage.kv.set(DIRECTORY_KEY, JSON.stringify(records)).catch(() => undefined);
     };
+    // A connection that opens again ends the directory's wait after a resolve sent offline.
+    let connection = client.store.getState().connection;
     const offStore = client.store.subscribe(() => {
       directory.setEnabled(open());
+      const now = client.store.getState().connection;
+      if (now === connection) return;
+      connection = now;
+      if (now === 'open') directory.connectionOpened();
     });
     const offChange = directory.onChange(() => {
       persistTimer ??= this.deps.timers.setTimeout(persist, DIRECTORY_PERSIST_MS);
