@@ -17,7 +17,7 @@
     "@yanki/storage-idb": "workspace:*",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
-    "playwright-core": "^1.65.1",
+    "playwright-core": "1.65.1",
     "typescript": "^5.9.3"
   }
 }
