@@ -6,7 +6,7 @@
 .DESCRIPTION
     Uses the node's fault drill, Yanki:Operations:FaultDrillAfterSeconds (docs/configuration.md):
     a node with it set fails that many seconds after it started, through the path a failed
-    background service takes, and ends with exit code 4. The drill is set as the environment
+    background service takes, and ends with process exit code 4. The drill is set as the environment
     variable YANKI_Operations__FaultDrillAfterSeconds in the service's own environment (the
     Environment value of HKLM\SYSTEM\CurrentControlSet\Services\Yanki), never in a
     configuration file, and removed again before this script returns (an earlier Environment
@@ -14,9 +14,10 @@
 
     With the service stopped, the script:
       1. sets the variable and starts the service;
-      2. watches Win32_Service until the service is Stopped with exit code 4 (the node's
-         failure code as the service manager recorded it), then until it is Running again in
-         a new process (the failure flag and the first recovery action, 5 s);
+      2. watches Win32_Service until the service is Stopped with exit code 1067 (the code the
+         node reports to the service manager for a failure, ERROR_PROCESS_ABORTED; the process
+         itself still ends with 4), then until it is Running again in a new process (the
+         failure flag and the first recovery action, 5 s);
       3. removes the variable and stops the service; the requested stop must end with exit
          code 0 and the service must still be stopped 15 s later (no recovery restart);
       4. reads the node's log (<DataDir>\logs) for the drill's event 3853 and the exit
@@ -53,6 +54,9 @@ $ErrorActionPreference = 'Stop'
 $ServiceName = 'Yanki'
 $ServiceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
 $Variable = 'YANKI_Operations__FaultDrillAfterSeconds'
+# What the node reports to the service manager for a failure (HostExitMonitor.ServiceFailedWin32ExitCode):
+# ERROR_PROCESS_ABORTED, whose system text is true; the process exit code (4) reads "cannot open the file".
+$ServiceFailedExitCode = 1067
 
 function Get-ServiceState {
     $svc = Get-CimInstance -ClassName Win32_Service -Filter "Name='$ServiceName'"
@@ -78,7 +82,7 @@ if (-not $state) { throw "No $ServiceName service on this machine." }
 if ($state.State -ne 'Stopped') { throw "Stop the $ServiceName service first (state: $($state.State))." }
 
 $result = [pscustomobject]@{
-    FailedWithCode4    = $false
+    FailedWithCode1067 = $false
     ObservedExitCode   = $null
     Restarted          = $false
     CleanStopExitCode  = $null
@@ -108,9 +112,9 @@ try {
         if (-not $now) { break }
         if ($now.State -eq 'Stopped') {
             $result.ObservedExitCode = $now.ExitCode
-            if ($now.ExitCode -eq 4) { $result.FailedWithCode4 = $true }
+            if ($now.ExitCode -eq $ServiceFailedExitCode) { $result.FailedWithCode1067 = $true }
         }
-        if ($result.FailedWithCode4 -and $now.State -eq 'Running' -and $now.ProcessId -gt 0 -and $now.ProcessId -ne $firstProcess) {
+        if ($result.FailedWithCode1067 -and $now.State -eq 'Running' -and $now.ProcessId -gt 0 -and $now.ProcessId -ne $firstProcess) {
             $result.Restarted = $true
         }
         Start-Sleep -Milliseconds 250

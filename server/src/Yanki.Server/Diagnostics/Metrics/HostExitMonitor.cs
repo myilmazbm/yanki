@@ -7,9 +7,10 @@ namespace Yanki.Server.Diagnostics.Metrics;
 /// <summary>
 /// T11: tells the service manager why the process ended. When the host begins to stop, the monitor looks at every
 /// background service (registered directly or behind the role gate): if one has failed, the stop is that failure's,
-/// and the process ends with <see cref="ExitCode.ServiceFailed"/> instead of 0. As a Windows service the same code is
+/// and the process ends with <see cref="ExitCode.ServiceFailed"/> instead of 0. As a Windows service the failure is also
 /// reported to the service control manager in the final <c>SERVICE_STOPPED</c> status (the process's return value is
-/// not what the SCM reads), so the service's recovery actions restart it; a stop the SCM or an operator asked for stays 0.
+/// not what the SCM reads), as <see cref="ServiceFailedWin32ExitCode"/>, so the service's recovery actions restart it;
+/// a stop the SCM or an operator asked for stays 0.
 /// </summary>
 /// <remarks>
 /// The decision is taken once, at the moment the stop begins (<see cref="IHostApplicationLifetime.ApplicationStopping"/>):
@@ -23,6 +24,16 @@ public sealed partial class HostExitMonitor(
     ILogger<HostExitMonitor> logger,
     HostFault? fault = null) : IHostedService
 {
+    /// <summary>
+    /// The exit code reported to the service control manager when a failure ends the node: ERROR_PROCESS_ABORTED (1067).
+    /// It differs from the process exit code (<see cref="ExitCode.ServiceFailed"/>, 4) on purpose: <see cref="ServiceBase"/>
+    /// reports its code as a Win32 error (<c>dwWin32ExitCode</c>), and the SCM writes that error's system text in event
+    /// 7023. For 4 the text is "The system cannot open the file", which sends an administrator after a file problem;
+    /// 1067's text, "The process terminated unexpectedly", is true. With the service's failure flag set, any non-zero
+    /// code runs the recovery actions.
+    /// </summary>
+    public const int ServiceFailedWin32ExitCode = 1067;
+
     private int _exitCode = Cli.ExitCode.Success;
     private string? _failed;
 
@@ -42,7 +53,10 @@ public sealed partial class HostExitMonitor(
     /// <inheritdoc />
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    /// <summary>Looks for a host fault or a failed background service and records the exit code (also on the Windows service status).</summary>
+    /// <summary>
+    /// Looks for a host fault or a failed background service and records the exit code; as a Windows service it also
+    /// sets <see cref="ServiceFailedWin32ExitCode"/> on the service status.
+    /// </summary>
     internal void Decide()
     {
         if ((fault?.Source ?? FindFailedService()) is not { } failed)
@@ -55,7 +69,7 @@ public sealed partial class HostExitMonitor(
         LogServiceFailed(logger, failed, Cli.ExitCode.ServiceFailed);
         if (OperatingSystem.IsWindows() && services.GetService<IHostLifetime>() is ServiceBase service)
         {
-            service.ExitCode = Cli.ExitCode.ServiceFailed;
+            service.ExitCode = ServiceFailedWin32ExitCode;
         }
     }
 

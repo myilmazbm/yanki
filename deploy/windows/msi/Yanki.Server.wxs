@@ -112,7 +112,7 @@
 
     <!-- The failure flag: without it the service manager runs the recovery actions only when the
          process crashes. The node stops itself when a background service or the mesh fails and
-         reports exit code 4 in its final SERVICE_STOPPED status (T11); the flag makes that stop
+         reports exit code 1067 in its final SERVICE_STOPPED status (T11); the flag makes that stop
          count as a failure too. A requested stop ends with 0 and is not restarted. Same as
          Install-Yanki.ps1; same kind of action as ConfigureServiceRecovery. -->
     <CustomAction Id="ConfigureServiceFailureFlag"

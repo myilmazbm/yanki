@@ -22,7 +22,7 @@
     appsettings.json byte-identical and the service running -> Stop-Service ends with exit
     code 0 and the service is still stopped 15 s later -> the fault drill
     (Invoke-YankiFaultDrill.ps1): the node fails on purpose, the service manager records exit
-    code 4 and starts the service again in a new process, the node log names the drill, and
+    code 1067 (the node's process ends with 4) and starts the service again in a new process, the node log names the drill, and
     the requested stop of the restarted node ends with 0 and is not restarted ->
     Uninstall-Yanki.ps1 -RemoveData.
 
@@ -33,7 +33,7 @@
     yanki migrate -> Start-Service -> ping -> Stop-Service (exit code 0, no restart) ->
     msiexec /x (the remembered values stay).
 
-    The restart after exit code 4 is checked on the script path above and, for the MSI, by
+    The restart after a failure is checked on the script path above and, for the MSI, by
     msi\Test-Msi.ps1 -RehearseService; both use the same drill.
 
     MSI upgrade sub-leg (only with -UpgradeMsiPath): msiexec /i of -MsiPath with
@@ -274,7 +274,7 @@ try {
 
     # The node fails on purpose (the fault drill, in the service's environment for this step only).
     $drill = & $FaultDrill -DataDir $ScriptDataDir -Confirm:$false
-    Write-Check $drill.FailedWithCode4 "fault drill: the service ended with exit code 4 (last stopped exit code seen: $($drill.ObservedExitCode))"
+    Write-Check $drill.FailedWithCode1067 "fault drill: the service ended with exit code 1067 (last stopped exit code seen: $($drill.ObservedExitCode))"
     Write-Check $drill.Restarted 'fault drill: the service manager started the service again in a new process'
     Write-Check ($drill.LogNamesDrill -eq $true) 'fault drill: the node log names the drill as the failed service (events 3853 and 3851)'
     Write-Check ($drill.CleanStopExitCode -eq 0 -and $drill.CleanStopStayed) `

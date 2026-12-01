@@ -18,7 +18,7 @@ Kılavuz ürünü bugünkü hâliyle anlatır. Aşağıdakiler ürünün eksikle
 | # | Açık | Sonucu | Ne zamana kadar |
 |---|---|---|---|
 | A1 | **Web istemcisi kayıp denetimini hiç başlatmıyor.** İstemci çekirdeğinde denetim vardır (`ChatClient.runLossAudit`), ama web uygulaması onu çağırmaz. | Kayıp denetimi raporundaki her satır **"Tamamlanmadı"** görünür; çıkış kriterinin kanıtı üretilemez. | Düzeltilmeden pilot başlatılmaz (kurulum ve deneme yapılabilir). |
-| A2 | Düğümü bilerek düşürmenin yolu artık var (arıza tatbikatı, `Yanki:Operations:FaultDrillAfterSeconds`) ve prova onu kullanır, ama prova gerçek bir servis kurulumunda henüz koşmadı. | "4 koduyla biten düğüm yeniden başlatılır" ancak `Test-Msi.ps1 -RehearseService` CI'da (ya da atılabilir bir VM'de) koşunca kanıtlanır (§3.6). | Pilotu durdurmaz. Pilot düğümünde tatbikat **ayarlanmaz**. |
+| A2 | Düğümü bilerek düşürmenin yolu artık var (arıza tatbikatı, `Yanki:Operations:FaultDrillAfterSeconds`) ve prova onu kullanır, ama prova gerçek bir servis kurulumunda henüz koşmadı. | "Kendini durduran (süreç kodu 4, SCM'ye 1067) düğüm yeniden başlatılır" ancak `Test-Msi.ps1 -RehearseService` CI'da (ya da atılabilir bir VM'de) koşunca kanıtlanır (§3.6). | Pilotu durdurmaz. Pilot düğümünde tatbikat **ayarlanmaz**. |
 | A3 | Üç bağımlılığın lisansı karar bekliyor (`THIRD-PARTY-NOTICES.md`, "Not plainly permissive"). | Bir sürüm etiketi ve dışarıya MSI dağıtımı yapılmaz. | Pilot kurumun içinde, depodan derlenen yayınla kurulabilir; dağıtım kararı sahibindir. |
 | A4 | Kapandı: `yanki config validate` düğümün bağladığı her bölümü (kayıp denetimi dahil) yazdırır; türüne çevrilemeyen bir değer (bool, sayı, süre, enum) anahtarı ve beklenen biçimi söyleyen tek satır ve çıkış kodu 3'tür. | – | – |
 
@@ -183,7 +183,7 @@ sc.exe qfailureflag Yanki   # FAILURE_ACTIONS_ON_NONCRASH_FAILURES: TRUE
 
 Düğüm, bir arka plan hizmeti ya da mesh döngüsü çöktüğünde kendini durdurur ve **4** koduyla biter (`docs/operations.md`
 §12.5). Windows kurtarma eylemlerini varsayılan olarak yalnız süreç çöktüğünde çalıştırır; bu bir çökme değildir. Bu
-yüzden kurulum (betik de MSI de) servisin hata bayrağını açar: 4 ile biten servis 5 sn sonra yeniden başlar (sonra 10 sn,
+yüzden kurulum (betik de MSI de) servisin hata bayrağını açar: böyle biten servis (SCM'ye 1067 bildirir) 5 sn sonra yeniden başlar (sonra 10 sn,
 30 sn; sayaç günde bir sıfırlanır). `Stop-Service` ile istenen durdurma 0 ile biter ve yeniden başlatılmaz.
 
 Neyin kanıtlandığı:
@@ -194,13 +194,14 @@ Neyin kanıtlandığı:
 | MSI bayrağı ayarlar | `Test-Msi.ps1`'in tablo denetimleri: `ConfigureServiceFailureFlag` eylemi, türü, komutu, sırası ve koşulu (bu geliştirme makinesinde derlenen MSI'de geçti; MSI kurulmadı). |
 | Kurulu serviste bayrak açık, temiz durdurma yeniden başlatılmaz | Henüz görülmedi. `Test-Msi.ps1 -RehearseService -AcknowledgeServiceInstall` (CI koşucusu ya da atılabilir VM) ve `Test-YankiInstall.ps1` denetler. |
 | Düğüm bilerek 4 koduyla düşer | Bu geliştirme makinesinde, düğüm sıradan bir süreç olarak `--set Yanki:Operations:FaultDrillAfterSeconds=3` ile çalıştırıldı: 3 sn sonra olay 3853 ve 3851 (`FaultDrillService`), çıkış kodu 4. Bir entegrasyon testi aynı yolu sınar. |
-| 4 ile biten servis yeniden başlatılır, temiz durdurma başlatılmaz | Yalnız prova CI'da koşunca kanıtlanır (açık A2): `Test-Msi.ps1 -RehearseService` tatbikatı servisin ortamına koyar, SCM'nin 4'ü kaydettiğini, servisin yeni bir süreçte yeniden çalıştığını, logun tatbikatı adlandırdığını ve ardından istenen durdurmanın 0 ile bitip yeniden başlatılmadığını denetler; `Test-YankiInstall.ps1` aynısını betik yolunda yapar. |
+| Kendini durduran servis yeniden başlatılır, temiz durdurma başlatılmaz | Yalnız prova CI'da koşunca kanıtlanır (açık A2): `Test-Msi.ps1 -RehearseService` tatbikatı servisin ortamına koyar, SCM'nin 1067'yi kaydettiğini, servisin yeni bir süreçte yeniden çalıştığını, logun tatbikatı adlandırdığını ve ardından istenen durdurmanın 0 ile bitip yeniden başlatılmadığını denetler; `Test-YankiInstall.ps1` aynısını betik yolunda yapar. |
 
 Bir yeniden başlatma olduğunda iz şuradadır: düğüm logunda olay **3851** (Critical; hangi hizmetin düştüğünü adlandırır),
-Uygulama günlüğünde (kaynak `Yanki`) aynı satır, Sistem günlüğünde Service Control Manager'ın olayı (7023). Windows 4
-kodunu kendi hata metniyle yazar: *"The Yanki service terminated with the following error: The system cannot open the
-file."* Bu **dosya hatası değildir**, Yankı'nın "bir arka plan hizmeti düştü" kodudur; .NET'in servis yaşam döngüsü kodu
-servise özgü hata olarak bildirmenin açık bir yolunu sunmaz (`docs/operations.md` §12.5). 3851'deki ad
+Uygulama günlüğünde (kaynak `Yanki`) aynı satır, Sistem günlüğünde Service Control Manager'ın olayı (7023), şuna benzer:
+*"The Yanki service terminated with the following error: The process terminated unexpectedly."* Düğüm SCM'ye 1067
+(ERROR_PROCESS_ABORTED) bildirir, çünkü SCM kodu bir Win32 hatasının metniyle yazar ve sürecin kodu 4 orada yanlış bir
+"dosya açılamıyor" metni olurdu; satır sebebi söylemez, sebep 3851'dedir (`docs/operations.md` §12.5). Gerçek satır prova
+CI'da koşunca kayda geçer. 3851'deki ad
 `FaultDrillService` ise tatbikat ayarı unutulmuştur: kaldırın.
 
 ## 4. İlk oturum açma

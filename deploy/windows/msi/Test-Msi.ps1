@@ -40,12 +40,13 @@
       * the node starts as the service (http lab URL, no SQL Server needed: it answers
         /api/v1/ping and reports not ready) and a stop asked for with Stop-Service ends with
         exit code 0 and is not restarted;
-      * a node that fails while running (exit code 4) is restarted by the service manager
-        (..\Invoke-YankiFaultDrill.ps1, the node's fault drill set in the service's
+      * a node that fails while running (process exit code 4) is restarted by the service
+        manager (..\Invoke-YankiFaultDrill.ps1, the node's fault drill set in the service's
         environment for this step only): the service manager records the stop with exit
-        code 4, the service is running again in a new process, the node log names the drill
-        as the failed service, and the requested stop of the restarted node ends with 0 and
-        is not restarted. The System log lines Service Control Manager wrote for the failure
+        code 1067 (ERROR_PROCESS_ABORTED, what the node reports for a failure), the service
+        is running again in a new process, the node log names the drill as the failed
+        service, and the requested stop of the restarted node ends with 0 and is not
+        restarted. The System log lines Service Control Manager wrote for the failure
         are printed, so the text an administrator sees is on record.
 
     The rehearsal removes the service and the product again (msiexec /x); the data
@@ -499,9 +500,10 @@ function Invoke-ServiceRehearsal {
         Assert-True ($after.State -eq 'Stopped' -and $after.ExitCode -eq 0) `
             "Stop-Service: exit code 0 and still stopped 15 s later (state $($after.State), exit code $($after.ExitCode))"
 
-        # A node that fails while running ends with exit code 4 and the service manager starts it again.
+        # A node that fails while running reports 1067 to the service manager (its process ends with 4),
+        # and the service manager starts it again.
         $drill = & $faultDrill -Seconds $FaultDrillSeconds -DataDir $dataDir -Confirm:$false
-        Assert-True $drill.FailedWithCode4 "the failing node ended the service with exit code 4 (last stopped exit code seen: $($drill.ObservedExitCode))"
+        Assert-True $drill.FailedWithCode1067 "the failing node ended the service with exit code 1067 (last stopped exit code seen: $($drill.ObservedExitCode))"
         Assert-True $drill.Restarted 'the service manager started the service again in a new process (failure flag and recovery action)'
         Assert-True ($drill.LogNamesDrill -eq $true) 'the node log names the fault drill as the failed service (events 3853 and 3851)'
         Assert-True ($drill.CleanStopExitCode -eq 0 -and $drill.CleanStopStayed) `

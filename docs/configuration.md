@@ -96,7 +96,7 @@ doğrudan host builder'a geçer; dağıtım betikleri ve ASP.NET Core test host'
 | 1 | Komut çalıştı ama başarısız bildirdi (`doctor` bir Error buldu, `migrate` başarısız oldu, bilinmeyen komut veya seçenek, beklenmeyen bir hata). |
 | 2 | **Ayrılmış** (eskiden "gerekli servis kayıtlı değil"; artık üretilmez, başka anlamda kullanılmaz). |
 | 3 | Yapılandırma geçersiz; host başlamayı reddetti (doğrulama hatası, türüne çevrilemeyen değer, geçersiz JSON, eksik `--config` dosyası, sertifika veya özel anahtar sorunu, başlangıç koruması). |
-| 4 | Yalnız `serve` (ve servis): bir arka plan hizmeti ya da mesh döngüsü çöktü ve düğüm kendini durdurdu; servis yöneticisi onu yeniden başlatır (`docs/operations.md` §12.5). |
+| 4 | Yalnız `serve` (ve servis): bir arka plan hizmeti ya da mesh döngüsü çöktü ve düğüm kendini durdurdu; servis yöneticisi onu yeniden başlatır (`docs/operations.md` §12.5). Servis yöneticisine bildirilen kod 4 değil **1067**'dir (ERROR_PROCESS_ABORTED; Sistem günlüğünde 4'ün metni yanlış bir dosya hatası olurdu); sürecin kodu 4'tür. |
 
 Süreci bitiren her hata stderr'e yazılır. Süreç Windows servisi olarak çalışıyorsa (stderr görünmez)
 aynı metin ayrıca en iyi çabayla Windows olay günlüğüne (kaynak `Yanki`, Error) ve
