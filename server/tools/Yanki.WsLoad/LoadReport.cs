@@ -144,7 +144,9 @@ internal static class LoadReport
         {
             if (p != DeliveryPaths.Http)
             {
-                checks.Add(new Check("duplicates." + DeliveryPaths.Names[p], s.WsDuplicates[p], 0, s.WsDuplicates[p] == 0));
+                // Rev scenario with a wave: duplicates inside the wave phase are counted (report), outside they fail.
+                long outside = s.WsDuplicates[p] - (s.WsDuplicatesInWave?[p] ?? 0);
+                checks.Add(new Check("duplicates." + DeliveryPaths.Names[p] + (s.WsDuplicatesInWave is null ? string.Empty : ".outsideWave"), outside, 0, outside == 0));
             }
         }
 
@@ -497,6 +499,17 @@ internal static class LoadReport
 
         json.WriteEndObject();
         long withArrivals = rev.Changes.Values.Count(static c => Interlocked.Read(ref c.Arrivals) > 0);
+        if (s.WsDuplicatesInWave is { } inWave)
+        {
+            json.WriteStartObject("wireDuplicatesInWave");
+            for (int p = 0; p < DeliveryPaths.Count; p++)
+            {
+                json.WriteNumber(DeliveryPaths.Names[p], inWave[p]);
+            }
+
+            json.WriteEndObject();
+        }
+
         json.WriteNumber("changes", rev.Changes.Count);
         json.WriteNumber("changesWithLiveArrivals", withArrivals);
         json.WriteNumber("repeatAcks", Interlocked.Read(ref rev.RepeatAcks));

@@ -127,6 +127,12 @@ internal sealed record RunSummary
 
     public long[] WsDuplicates { get; init; } = new long[DeliveryPaths.Count];
 
+    /// <summary>
+    /// Rev scenario with a wave: the wire duplicates by path that arrived inside the wave phase (a reconnect's replay
+    /// overlapping live, as M2's chaos record allows inside its intervals); null otherwise. Outside it they still fail.
+    /// </summary>
+    public long[]? WsDuplicatesInWave { get; init; }
+
     public Dist[] DeliveryByPath { get; init; } = [.. Enumerable.Repeat(Dist.Empty, DeliveryPaths.Count)];
 
     public long IdMismatches { get; init; }
@@ -242,6 +248,7 @@ internal sealed record RunSummary
             SteadyFirstArrivals = SteadyPaths(metrics),
             Duplicates = [.. metrics.Duplicates],
             WsDuplicates = [.. metrics.WsDuplicates],
+            WsDuplicatesInWave = options.HasRev && options.HasWave ? InWindow(metrics.WireDuplicates, metrics.Rev.WaveFromTicks, metrics.Rev.WaveToTicks) : null,
             DeliveryByPath = [.. metrics.DeliveryByPath.Select(Dist.Of)],
             IdMismatches = Interlocked.Read(ref metrics.IdMismatches),
             ResyncFull = Interlocked.Read(ref metrics.ResyncFull),
@@ -319,6 +326,27 @@ internal sealed record RunSummary
             SlowAckCount = s.SlowAcks.Count,
             SlowAcks = [.. s.SlowAcks.Snapshot().Select(e => (metrics.ToUtc(e.Intended), e.LatencyTicks * 1000.0 / Stopwatch.Frequency))],
         };
+    }
+
+    /// <summary>Per path, the timeline's counts in the buckets that lie inside [<paramref name="from"/>, <paramref name="to"/>).</summary>
+    private static long[] InWindow(ArrivalTimeline timeline, long from, long to)
+    {
+        var counts = new long[DeliveryPaths.Count];
+        long bucket = Stopwatch.Frequency * ArrivalTimeline.BucketMs / 1000;
+        for (int p = 0; p < DeliveryPaths.Count; p++)
+        {
+            long[] series = timeline.Counts[p];
+            for (int b = 0; b < series.Length; b++)
+            {
+                long start = timeline.Origin + (b * bucket);
+                if (start >= from && start + bucket <= to)
+                {
+                    counts[p] += Interlocked.Read(ref series[b]);
+                }
+            }
+        }
+
+        return counts;
     }
 
     private static long[] SteadyPaths(RunMetrics metrics)
