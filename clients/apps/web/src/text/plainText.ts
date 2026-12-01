@@ -25,7 +25,7 @@ const READ_LIMIT = 2_000;
 const FENCE = /^ {0,3}(?:`{3,}|~{3,})/;
 const LINE_MARKERS = /^(?: {0,3}>[ \t]?)*(?: {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+)?/;
 
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const UUID = '[\\da-f]{8}-[\\da-f]{4}-[\\da-f]{4}-[\\da-f]{4}-[\\da-f]{12}';
 
 /**
  * Inline scan, left to right, one alternative per structure: a code span (its text, no tokens),
