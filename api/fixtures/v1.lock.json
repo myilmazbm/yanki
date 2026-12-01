@@ -28,7 +28,7 @@
     "api/fixtures/chat/presence.json": "51196181f287d7398e2bc8523f8792fba11377b8d66d932fd80c7d7d4f26f045",
     "api/fixtures/chat/queue_edit_before_after_send_client.json": "99cdbe0bcc3d01f830cb59b619a56abe71f8399420f6b167e415d60fd19b25e5",
     "api/fixtures/chat/queue_ops_order_client.json": "44b9d5b5361d07ca0fdec153f84d250d96d603986237558c73d197ed2d8c51ed",
-    "api/fixtures/chat/queue_permanent_failure_client.json": "79dc36a48fc1e890104c0f4d47392f68fe1be3694e20486deca9b4d550d5d4a4",
+    "api/fixtures/chat/queue_permanent_failure_client.json": "7fccbdb119b9f9ba95db6efaba136520c8827eef9863753a11baeccf334ced99",
     "api/fixtures/chat/rate_limited.json": "7044a7d74df0666d0933f8c5c2163948e2ae44c618fe70759af22fcbd254f77a",
     "api/fixtures/chat/reaction_add_remove.json": "2dc32eb64b0ac60d5da90c42863c31fb30535ae55ccca14a20ed1a18e3d6606d",
     "api/fixtures/chat/reaction_budget.json": "c374bf45762c5e012827cdd05396b9fd310eb8ac183f9c1bf067efadefa7e263",
@@ -53,7 +53,7 @@
     "api/fixtures/chat/thread_summary_merge_client.json": "b34ef8d1ade0980305dd983ffc3c6800d3717ba7574f8232f3fc1b19e3ede1a9",
     "api/fixtures/chat/thread_visibility.json": "b7620922b9363c8cbb6875ea79af2420ae79a70bb1ebf4530c669f134b870017",
     "api/fixtures/chat/typing_focus.json": "9f8755abdd3f979ade33428163c3b1464ad35a4b9bcb094c2ed5ea027d9641e0",
-    "api/fixtures/chat/unread_mention_client_formula.json": "a2b01c194cc54d43b52f6d620643740f7b992103ee8ba6ce508081f7f5b94a21",
+    "api/fixtures/chat/unread_mention_client_formula.json": "bf580fb54fba4bd0c10958bf049d9e1829a6fe940697cdb157cbe56cf929a2be",
     "api/fixtures/chat/users_directory.json": "7113c33b8687399cef00a20fbc8897b0a4bbb3f2c472604af5bc2be1a9d9f29e",
     "api/fixtures/chat/visibility_watermark.json": "c1bc3e196aa6c331e82146ea0c53332e19b05e20241d0332d0ae73c635b61abb",
     "api/fixtures/ws/already_authenticated.json": "15bdde36311d01b6ca0c6b88f76b3356a3f1d9a6448a602c88cd671f45cccca4",
@@ -68,7 +68,7 @@
   },
   "files": {
     "api/proto/yanki/v1/frames.proto": "751abac3919d64edbb5008c18f77c956ea38440a721af8761a1d017558cf5fb9",
-    "api/openapi/yanki.v1.json": "ec0d20d43c364f5b9c810ffc72b7709faa80bd5654d34dbfb115c4160d7b2ae0",
+    "api/openapi/yanki.v1.json": "43680f10537bf9e9c7ed59cd3f4194890f687e9c161a7cc16cefca6b052cea6d",
     "api/emoji/emoji-15.1.txt": "7d02b0c0e712bc884b98cd9b84244695b9b003ca1002ff6ecc5ab3d7acb7d725",
     "api/fixtures/audit/digest_vectors.json": "9263e74b2ae1010b5e7196dd8c99c67c6fa6c8cc7df6f8ba79a00c192d14a2ee"
   },
