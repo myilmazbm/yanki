@@ -1029,6 +1029,20 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   (500 konuşma, 200'er mesaj) soğuk açılıştan sonra, mesajları henüz bellekte olmayan bir konuşmanın ilk açılışı, tıklamadan
   görünen son satırın boyanmasına; betiğe bu ölçü eklenir ve satırı o sayı kapatır ya da kapatmaz. 100k'lık konuşmanın yerel
   depodan ilk açılışı (141 ms) ek bir kayıttır, satırın ölçüsü değildir (§6, 100k'lık kanalı yalnız kare ölçümü için adlandırır).
+  (fg) *Düzeltme (aynı gün): yukarıdaki geçiş sayıları geçersizdir.* Betik, gezinmeden sonra `seq`'i 200 olan satırı bekliyordu
+  ve tohumdaki her konuşmanın en yeni satırı o `seq`'i taşır: önceki konuşmanın satırı hâlâ ekrandayken denetim onu yakalıyor,
+  hiç boyanmamış bir geçişi 5–8 ms diye yazıyordu (sahte ve gerçek sonuçlar sırayla geldiği için geri dönüş ilk açılıştan
+  yavaş görünüyordu). Üründe gecikme yoktur (`m3-web-switch`: ürün değişmedi). Betik düzeltildi: geçiş yalnız gezinmeden önce
+  sayfada olmayan bir listenin satırı boyanınca biter; ilk açılışın yanına geri dönüş ölçüsü eklendi. Üründe geri dönüş
+  bellekten gelmez: her geçiş yeni bir zaman çizelgesi penceresi kurar ve yerel depoyu okur; bu yüzden "bellekten ≤ 50 ms"
+  geri dönüşle, "diskten ≤ 120 ms" ilk açılışla yargılanır. Tanı koşularında ikisi de 26–30 ms'dir. Web bütçelerinin kayıtlı
+  kümesi düzeltilmiş betikle, sessiz makinede bütünüyle yeniden alınır (ilk küme tarayıcı indeks kurulumunun yanında ve
+  kısıtlıyken alınmıştı). Geri dönüş sınırı aşarsa son açılan pencereleri bellekte tutmak seçenektir (`@yanki/hooks`; riski:
+  yeniden yerleştirme, dururken gelen değişikliklerin uzlaştırılması, bellek); karar o ölçümden sonra verilir. (fh) Ölçüm
+  koşusunun tanı dökümü arama sayaçlarını da dinler (liderin tek satırı): gecikmenin türe göre dökümü ve geç satır sayısı
+  koşunun dosyalarına düşer. (fi) *İzleme listesine:* öldürülen arama düğümüne yönlenen istek öteki düğüme geçmeden önce
+  yaklaşık 1 sn bekler ve bu, düğüm canlı listesinden düşene kadar (yaklaşık 15 sn) birkaç kez yinelenir (başarısız sorgu
+  yok); düğümsüz açılan web uygulamasında tam çizilmiş zaman çizelgesi "meşgul" işaretli kalıyor.
   Paketler: `m3-search-followups` (iki mühendis sırayla: indeks ve düğüm, sonra sorgu), `m3-search-stem`, `m3-web-fixes5`.
   `m3-measure`'ın arama adımı ilk ikisinin birleşmesini bekler.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
