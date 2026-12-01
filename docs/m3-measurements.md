@@ -791,7 +791,7 @@ iki geçiş arasında iş sayacı farklı hücre 0 (`scripts/analyze.py check`).
 | `f100m` | aynı, `--docs 100000000` | 2.532 sn: gövde 2.482 sn, kuyruk 45 sn | gövde 39.900 belge/sn | 20,18 GB (201,8 B/belge) | 11 | `build-100m`: kümenin ortancası %44, dışındakilerin %11 |
 
 Kurmalar birer kez yapıldı (500M'yi ikinci kez kurmak 3,4 saat daha ister): hızları tanıdır; üç boyun gövde hızı (500M 41.500,
-100M 39.900, 10M 38.800 belge/sn) birbirini tutuyor. Boyutlar belirlenimcidir (aynı tohum, aynı sıra).
+100M 39.900, 10M 38.800 belge/sn) birbirini tutuyor. Boyutlar girdiye bağlıdır (aynı tohum, aynı sıra); birleştirme zamanlaması segment yapısını biraz oynatabilir.
 
 Okunuşu: (a) **yazar tek iş parçacığıdır ve darboğaz odur**: kurma boyunca küme ortalama %39 doluydu (12 işlemciden ~5'i); metin
 üretimi ve iki çözümleyici zinciri işçi iş parçacıklarında yazarın gerisinde kalmadı. Kök bulucu yazarın yükü değildir (§2.3).
