@@ -758,7 +758,18 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   bekler (görünürlük sınırını istemci yalnız `/sync`'ten öğrenir); bu olağan bir `/sync`'tir, özet bütçesinin dışındadır;
   protokolün T12 bölümüne cümlesi yazılır. (cd) `failedOperations` başarısız gönderimleri sayar; sunucunun sözleşme
   açıklamaları ve OpenAPI buna göre düzeltilir. Eski motorun `failed` durumunda sakladığı işlemler açılışta silinir.
-  (cb)–(cd) küçük bir işte (`m3-engine-heal`).
+  (cb)–(cd) küçük bir işte yapıldı (`m3-engine-heal`, birleşti): onarım `/sync` satırı başına bir karşılaştırmadır; test,
+  onarım kapatılınca üç koşuda kırılıyor.
+  *`m3-integration`* (dalga 2; birleşti): sözleşmenin sunucuda koşabilen 48 akışının tamamı (27 M2, 21 M3) gerçek bileşim
+  kökünde, SQL üzerinde geçer; atlanan yalnız istemciye özgü 10 akıştır (onları istemci çekirdeğinin düzeneği koşar).
+  (bs), (bt), (bu) yapıldı. (ce) T15'in dondurma düzeneği vardır: `api/fixtures/v1.lock.json` akışları, protoyu, OpenAPI
+  belgesini, emoji kümesini ve denetim vektörlerini özetleriyle tutar; dondurulmuş bir dosya bilerek değişince kilit ayrı bir
+  commit'te güncellenir (komut `CLAUDE.md`'de). Kilidin dışında bırakılan dört akış uygulamaya özgüdür
+  (`internal_sequencer_gap_fill` ve oynatmayı durduran üç akış); liste onaylandı. v1'e kadar kilit bir tuzak telidir, donma
+  değil. (cf) Düzeneğin TypeScript yarısı (dondurulmuş istemci akışlarının gerçekten koşulduğunun denetimi) küçük bir işte
+  eklenir. (cg) Hız seçeneklerinin alt sınırları 0,001'e iner (yönetim yazmaları ve konuşma oluşturma; akış koşucusundaki
+  yükseltme kalkar): sözleşmenin akışı sunucuda kendi değeriyle koşar. (ch) Grubun devralanına giden ipucu, sahibi çıkaran
+  `MembershipChanged`'dan önce de gelebilir (ipuçları sırasızdır); akış adımı sırasız yazıldı.
 
 ## 4. İş paketleri
 
