@@ -49,6 +49,7 @@ export type Command =
   | { kind: 'client-jump'; conversation: number; pick: number }
   | { kind: 'new-group'; actor: number }
   | { kind: 'membership'; conversation: number; includeHistory: boolean }
+  | { kind: 'audit' }
   | { kind: 'level' }
   | { kind: 'drop' }
   | { kind: 'crash' }
@@ -151,6 +152,7 @@ export const command: fc.Arbitrary<Command> = fc.oneof(
       includeHistory: fc.boolean(),
     }),
   },
+  { weight: 1, arbitrary: fc.constant({ kind: 'audit' as const }) },
   { weight: 1, arbitrary: fc.constant({ kind: 'level' as const }) },
   { weight: 1, arbitrary: fc.constant({ kind: 'drop' as const }) },
   { weight: 1, arbitrary: fc.constant({ kind: 'crash' as const }) },
@@ -342,6 +344,7 @@ export async function runConvergence(
     const reactions = new Map<string, boolean>(); // `${message id}|${emoji}` → last op was add
     let counter = 0;
     let level = 3;
+    const audits: Awaited<ReturnType<typeof h.client.runLossAudit>>[] = [];
     /** The node is back at level 3: what was read from the M2 node keeps its defaults. */
     const recordUpgrade = (): void => {
       for (const row of h.server.truth(h.userId).conversations) {
@@ -527,6 +530,13 @@ export async function runConvergence(
           }
           break;
         }
+        case 'audit': {
+          // The loss audit under disorder (T12): it compares only where the client caught up, so
+          // a correct client never reports a lasting difference.
+          const result = await h.client.runLossAudit().catch(() => undefined);
+          if (result !== undefined) audits.push(result);
+          break;
+        }
         case 'level':
           // A rollback to an M2 node, or the upgrade back (T8, P1): M3 requests wait meanwhile.
           level = level === 3 ? 2 : 3;
@@ -571,6 +581,24 @@ export async function runConvergence(
     const view = await clientView(h.storage);
     none(divergence(truth, view));
     none(await m3Divergence(h, truth, view, exempt));
+
+    // The loss audit after quiesce: every conversation compares and matches.
+    const final = await h.client.runLossAudit();
+    audits.push(final);
+    expect({ mismatches: final.mismatches, reported: final.reported }).toEqual({
+      mismatches: 0,
+      reported: true,
+    });
+    none(
+      h.clientErrors
+        .filter((report) => report.kind === 'audit_mismatch')
+        .map((report) => `audit_mismatch reported: ${JSON.stringify(report)}`),
+    );
+    // One completion report per run that says it reported.
+    expect(h.clientErrors.filter((report) => report.kind === 'audit_completed')).toHaveLength(
+      audits.filter((a) => a.reported).length,
+    );
+    for (const a of audits) expect(a.mismatches).toBe(0);
 
     // The queue: nothing left pending; a refusal only because the target went away.
     const operations = await h.storage.listOperations();

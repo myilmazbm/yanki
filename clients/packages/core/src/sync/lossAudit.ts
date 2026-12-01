@@ -58,7 +58,10 @@ export interface LossAuditResult {
   failedOperations: number;
   /** Digest requests made in this run. */
   requests: number;
-  /** `true` when the day's budget stopped the run before every changed conversation was checked. */
+  /**
+   * `true` when a budget stopped the run before every changed conversation was checked: this
+   * device's day budget, or the server's (`429`).
+   */
   budgetExhausted: boolean;
   /** `true` when the completion report reached the server. */
   reported: boolean;

@@ -35,6 +35,11 @@ export interface ChatHarness {
   /** Faults off, held frames out, then enough virtual time for every recovery path. */
   quiesce(): Promise<void>;
   dispose(): void;
+  /**
+   * The bodies of `POST /api/v1/client-errors` that reached the server (the fake has no such
+   * route; the harness answers it with 204 and keeps the body here).
+   */
+  readonly clientErrors: { kind?: string; audit?: Record<string, unknown> }[];
 }
 
 export interface ChatHarnessOptions {
@@ -59,6 +64,7 @@ function killable(
   storage: Storage,
   server: FakeChatServer,
   inflight: { count: number },
+  clientErrors: ChatHarness['clientErrors'],
 ): {
   timers: TimerHost;
   storage: Storage;
@@ -111,8 +117,18 @@ function killable(
       listOperations: () => guard(() => storage.listOperations()),
       listActivity: (query) => guard(() => storage.listActivity(query)),
     },
-    fetch: (url, init) =>
-      dead ? never() : server.fetch(url, init).then((r) => (dead ? never() : r)),
+    fetch: (url, init) => {
+      if (dead) return never();
+      if (init.method === 'POST' && new URL(url).pathname === '/api/v1/client-errors') {
+        clientErrors.push(JSON.parse(init.body ?? '{}') as ChatHarness['clientErrors'][number]);
+        return Promise.resolve({
+          status: 204,
+          headers: { get: () => null },
+          text: () => Promise.resolve(''),
+        });
+      }
+      return server.fetch(url, init).then((r) => (dead ? never() : r));
+    },
     webSocketFactory: (url) => server.webSocketFactory(url),
     kill: () => {
       dead = true;
@@ -130,12 +146,13 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
   /** Storage calls not yet settled; an asynchronous store needs event-loop turns to finish. */
   const inflight = { count: 0 };
   const userId = server.addUser('client');
+  const clientErrors: ChatHarness['clientErrors'] = [];
   let kill: () => void = () => undefined;
   let client: ChatClient;
 
   const make = (): ChatClient => {
     storage = openStorage();
-    const seams = killable(clock, storage, server, inflight);
+    const seams = killable(clock, storage, server, inflight, clientErrors);
     kill = seams.kill;
     return createChatClient({
       endpoints: ['ws://n1.corp.example/ws', 'ws://n2.corp.example/ws'],
@@ -191,6 +208,7 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
   return {
     server,
     clock,
+    clientErrors,
     get storage() {
       return storage;
     },

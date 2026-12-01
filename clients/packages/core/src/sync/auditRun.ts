@@ -1,4 +1,5 @@
 import type { ChatApi } from '../api/client.js';
+import { isYankiApiError } from '../api/errors.js';
 import type { OpsApi } from '../api/ops.js';
 import type { AuditDigest } from '../api/types.js';
 import type { Logger } from '../logger.js';
@@ -6,6 +7,7 @@ import type { KvStore, StoredConversation } from '../storage/Storage.js';
 import type { TimerHost } from '../time.js';
 import type { SyncEngine } from './engine.js';
 import type { LossAuditOptions, LossAuditResult } from './lossAudit.js';
+import { isYankiFeatureLevelError } from './featureLevel.js';
 import { auditDigest, DEFAULT_LOSS_AUDIT_BUDGET } from './lossAudit.js';
 
 /**
@@ -151,6 +153,13 @@ export async function runLossAudit(
       outcome = await audit(c);
     } catch (error) {
       deps.logger.warn('a loss audit request failed', { error });
+      // The server's budget is spent (429), or the node is below level 3: every further request
+      // would fail the same way, so the run stops here and reports what it checked.
+      if (isYankiApiError(error) && error.status === 429) {
+        budgetExhausted = true;
+        break;
+      }
+      if (isYankiFeatureLevelError(error)) break;
       continue;
     }
     if (outcome === 'budget') {
