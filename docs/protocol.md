@@ -1371,7 +1371,7 @@ denetimini koşup koşmadığını söyler (yalnız `true` taşınır; yoksa `fa
 
 Duyurulmayan sabitler: özet öğesi başına 5, özet başına 20 kimlik; thread sayfası `limit` 1–100; dizin çözümlemesi 200 kimlik;
 takım ve kanal üye ekleme isteği başına 250 kimlik; takım adı 100, açıklama ve konu 1.000 kod noktası; kanal listesi sayfası
-`limit` 1–200 (varsayılan 100); takım başına kanal 1.000 (ayarlanabilir); arama sorgusunda 16 terim, istek başına 100.000
+`limit` 1–200 (varsayılan 100); takım başına kanal 1.000 (ayarlanabilir); arama sorgusunda 16 terim, istek başına 20.000
 konuşma kapsamı, arama imleci 1.024 karakter.
 
 **Hız sınırları** (M2'deki gibi düğüm başına; değerler seçenek sınıfının işidir; verilmiş varsayılanlar dışındakiler örnektir).
@@ -1402,7 +1402,7 @@ Yeni hata kodu yoktur. M2 tablosunun satırlarına eklenen durumlar:
 | `INVALID_FRAME` / `400` | standart küme dışında emoji; yinelenen mention kimliği; geçersiz `parentId` |
 | `FORBIDDEN` / `403` | başkasının mesajını düzenleme; düzenleme süresi geçmiş; arşivlenmiş konuşmaya yazma; herkese seslenme yetkisi yok; moderatör olmayanın başkasının mesajını silmesi; takım ya da kanal rolü yetmiyor; kanalın üyesi olmayan takım sahibinin o kanalda üyelik yazması (ekleme, çıkarma, rol) ya da özel kanala katılması; kanal sahibinin rolünü ya da kendi rolünü değiştirme; Genel'den ayrılma, Genel'i arşivleme ya da yeniden adlandırma; yönetici kısıtlı takım oluşturma |
 | `NOT_FOUND` / `404` | kök yok, başka konuşmada, yanıt; görünürlük sınırının altındaki, görünür yanıtı olmayan kökün thread sayfası; silinmiş mesajı düzenleme ya da ona tepki; takım, özel kanal ya da kanal uçlarında kanal olmayan konuşma (varlık sızmaz) |
-| `LIMIT_EXCEEDED` / `422` | mention sayısı; mesaj başına ayrı emoji; düzenlenmiş ya da tepki almış hâlin olayı `MaxFrameBytes`'a sığmıyor; takım ve kanal metin uzunlukları; üye ekleme isteğinde 250'den çok kimlik; takımın kanal sayısı; arama sorgusunun uzunluğu ya da terim sayısı; `in`'siz aramada 100.000'den çok üyelik |
+| `LIMIT_EXCEEDED` / `422` | mention sayısı; mesaj başına ayrı emoji; düzenlenmiş ya da tepki almış hâlin olayı `MaxFrameBytes`'a sığmıyor; takım ve kanal metin uzunlukları; üye ekleme isteğinde 250'den çok kimlik; takımın kanal sayısı; arama sorgusunun uzunluğu ya da terim sayısı; `in`'siz aramada 20.000'den çok üyelik |
 | `RATE_LIMITED` / `429` | reaksiyon bütçesi; yönetim kovası; ayrıntı, dizin, arama ve kayıp denetimi bütçeleri |
 | `UNAVAILABLE` / `503` | arama: hazır arama düğümü yok |
 
@@ -1479,8 +1479,9 @@ düğümüne olduğu gibi verir; arama düğümü ayrıştırmayı sınırlar ve
 aynı yerden sürer; `docs/m3-plan.md` P20 (z)). İmleç yetki taşımaz: kapsam her sayfada SQL'den yeniden okunur, sahte bir imleç
 kapsamın dışına çıkamaz.
 
-**Kapsam sınırı.** Bir istekte arama düğümüne en çok 100.000 konuşma kapsamı gider (arama hizmetinin ileti boyutu buna göre açıkça
-ayarlanır, `mesh.proto`). `in` süzgeci olmayan ve 100.000'den çok üyeliği olan kullanıcının araması `422 limit_exceeded` alır.
+**Kapsam sınırı.** Bir istekte arama düğümüne en çok 20.000 konuşma kapsamı gider (arama hizmetinin ileti boyutu buna göre açıkça
+ayarlanır, `mesh.proto`). `in` süzgeci olmayan ve 20.000'den çok üyeliği olan kullanıcının araması `422 limit_exceeded` alır
+(`docs/m3-plan.md` P20 (ec): sınırın üstünde yanıt süresi tutulamıyor; böyle bir hesap aramasını bir konuşmaya daraltır).
 
 Yanıt:
 
@@ -1491,16 +1492,20 @@ Yanıt:
 
 - `snippet` mesaj gövdesinin indeksteki ham metninden bir parçadır (en çok 200 UTF-16 birimi; nasıl seçildiği K9 kutusundadır;
   Markdown çizilmez); istemci onu düz
-  metin olarak gösterir, tam `<@kimlik>` belirteçlerini adla çizebilir. `highlights` `snippet` içinde UTF-16 birimiyle `[start,
+  metin olarak gösterir, tam `<@kimlik>` belirteçlerini adla çizebilir ve biçim işaretlerini (kalın, eğik, üstü çizili, kod,
+  alıntı ve liste işaretleri, bağlantının adresi) göstermeyebilir; pencerenin kestiği yarım işaret de gösterilmez. `highlights` `snippet` içinde UTF-16 birimiyle `[start,
   end)` aralıklarıdır, artan ve çakışmasız. `parentId` yalnız yanıtlarda vardır.
 - **Sıra** (ilk başarısız adımın yanıtı döner): biçim (`from`/`in` geçersiz kimlik, zaman biçimi, `limit` aralığı, `cursor`
   biçimi, `q` boş ve hiçbir süzgeç yok) → `400 bad_request`; `q` uzunluğu, terim sayısı ya da `from` sayısı → `422`; arama
   bütçesi → `429`; `in` var ve çağıran o konuşmanın üyesi değil ya da konuşma yok → `404 not_found`; yetki okuması (`in` yok ve
-  üyelik sayısı 100.000'i aşıyor → `422`); arama düğümü: imleci reddetti → `400 bad_request`, hazır arama düğümü yok ya da hiçbiri
+  üyelik sayısı 20.000'i aşıyor → `422`); arama düğümü: imleci reddetti → `400 bad_request`, hazır arama düğümü yok ya da hiçbiri
   yanıt vermedi → `503 unavailable`; yanıt.
 - **Yetki**: `api` düğümü kullanıcının konuşmalarını ve görünürlük sınırlarını her sorguda SQL'den okur (`/sync`'in okuduğu indeks)
   ve sorguyla birlikte arama düğümüne verir; süzme indeksin içinde, konuşma ve `seq` sınırı üzerinden yapılır. Önbelleğe alınmış
   üyelikle içerik döndürülmez. Sonuçta yalnız çağıranın bugünkü üyeliklerinde ve görünürlüğünde olan mesajlar vardır.
+  Görünürlüğün üst sınırı da vardır: `seq`'i, bu yetki okumasında konuşmanın son `seq`'inden büyük olan mesaj (okumadan sonra
+  gönderilmiş) o istekte görünmez; arama düğümü ayrıca bir konuşmada kesintisiz aranabilir kıldığı son `seq`'in üstündeki
+  mesajları o istekte dışarıda bırakır (aşağıdaki gecikmenin parçasıdır). Sonraki sorgu onları görür.
 - **Gecikme**: indeks SQL'in bir önbelleğidir; yeni, düzenlenen ya da silinen mesaj indekse ölçülen gecikmeyle yansır
   (`docs/m3-plan.md` §1.3 madde 4). Bu sürede sonuç silinmiş bir mesajı ya da eski metni gösterebilir; istemci sonuca tıklayınca
   mesajı olağan yoldan (geçmiş sayfası) okur ve güncel hâlini gösterir.
@@ -1530,7 +1535,8 @@ Yanıt:
 >   toleransıyla eşleşenler; bunların içinde `createdAt` yeniden eskiye; son eşitlikte mesaj kimliği (sabit bir toplam sıra).
 >   `q`'suz (yalnız süzgeçli) aramada her sonuç tam sayılır: yeniden eskiye.
 > - **`nextCursor`** bu sıradaki son döndürülen sonucun yerini adlar; sonraki sayfa o yerden sonrakilerdir. Sonuç kalmadıysa
->   `nextCursor` yoktur.
+>   `nextCursor` yoktur. İki sayfa arasında düzenlenen bir mesaj eşleşme sınıfını değiştirirse (tam ↔ kök) imlecin öte yanına
+>   geçebilir: sonraki sayfada yinelenebilir ya da hiç görünmeyebilir.
 > - **`snippet`.** Gövde en çok 200 UTF-16 birimiyse gövdenin tamamıdır. Daha uzunsa 200 birimlik bir penceredir: ilk vurgudan 40
 >   birim önce başlar (vurgu yoksa gövdenin başında), gövdenin sonu pencereye sığmıyorsa pencere 200 birimi doldurmak için daha
 >   önce başlar; vekil çifti bölünmez. `highlights` pencerenin içinde tam biçimi, kökü ya da toleranslı seçeneği sorgunun bir
@@ -1599,8 +1605,9 @@ yeni istemci denetlemez. Denetim koşusu iptal edildiyse (istemci durduruldu) bi
   satırından, T9); `UNAVAILABLE` ya da süre aşımında öteki hazır düğüme gider (en çok bir kez her düğüme, kendi süresi
   içinde). Hazır olmayan düğüm (imleci değişiklik tablosunun saklama süresinden eski, ya da indeksi yok) sorgu almaz ve sorgu
   gelirse `UNAVAILABLE` döner (T9). İstekteki her konuşma kapsamı görünürlük sınırının yanında konuşmanın aynı ifadede okunan
-  son `seq`'ini de taşır (`SearchScope.last_seq`; arama düğümü süzme biçimini onunla seçer, kapsamı genişletmez); `api` düğümü
-  görünür mesajı olmayan kapsamı isteğe koymaz (`docs/m3-plan.md` P18 (f)). Ayrıntılar `mesh.proto`'nun yorumlarındadır.
+  son `seq`'ini de taşır (`SearchScope.last_seq`; arama düğümü süzme biçimini onunla seçer ve görünürlüğün üst sınırı olarak
+  kullanır, kapsamı genişletmez; 0 "bilinmiyor"dur: üst sınır uygulanmaz); `api` düğümü görünür mesajı olmayan kapsamı isteğe
+  koymaz (`docs/m3-plan.md` P18 (f), P20 (dz)–(eb)). Ayrıntılar `mesh.proto`'nun yorumlarındadır.
 
 ## Altın fixture biçimi (v1)
 

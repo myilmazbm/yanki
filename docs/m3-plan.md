@@ -411,7 +411,7 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   bulanık ve düzenli ifade sözdizimi yorumlanmaz; en çok 16 terim. Yazım toleransını sunucu seçer ve genişlemesi sınırlıdır. İmleç
   istemciden geldiği için güvenilmez girdidir: arama düğümü ayrıştırmayı sınırlar, bozuk imleç 400'dür. Bir istekte en çok 100.000
   konuşma kapsamı taşınır (arama hizmetinin ileti boyutu buna göre açıkça ayarlanır); daha çok üyeliği olan kullanıcının `in`
-  süzgeçsiz araması 422 alır.
+  süzgeçsiz araması 422 alır. *(Sınır P20 (ec) ile 20.000'e indi.)*
 - **P11. Emoji kümesi tek bir veri dosyasıdır (K8).** Standart küme (Unicode Emoji 15.1, tam nitelikli diziler) depoda tek bir
   dosyada durur (`api/emoji/`); C# ve TypeScript aynı dosyadan okur ve bayt bayt karşılaştırır. Dosya, sürümü sabitlenmiş bir npm
   veri paketinden depodaki bir betikle üretilir (elle indirme yok); kaynağı ve lisansı yanında yazılır ve üçüncü taraf bildirimlerine
@@ -512,7 +512,7 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   başvurur (`Queries` ve `Misc` araçta kalır). İndeks zaman sırasıyla beslenir ve log birleştirme politikasıyla tutulur; yeniden
   kurma da zaman sırasıyla ekler (tarama sırasıyla kurulan indeks erken duramaz; SQL'i zaman sırasıyla okumanın maliyeti ikinci
   adımda ölçülür). Sorgu yeniden eskiye yürür ve k'ıncı sonuç kalan belgelerin hepsinden yeni olduğunda durur; bu sınama sırası
-  bozuk beslemede de kesindir. (f) *Yetki süzgecinin biçimi sorgu başına seçilir* ve üç biçim vardır: terimin kayıtlarından yürüyen
+  bozuk beslemede de kesindir. (f) *Yetki süzgecinin biçimi sorgu başına seçilir* ve üç biçim vardır (P20 (eb) ile ikiye indi): terimin kayıtlarından yürüyen
   (görünür pay büyükken), süzgeçten yürüyen (konuşma sayısı azken) ve konuşmaların kayıtlarından yürüyen (görünür belge toplamı
   küçükken). Üçüncüsü ön çalışmanın "çok konuşma, çok az görünür mesaj" köşesi için zorunludur: öteki iki biçim orada 30M belgede
   170–270 ms ve üstüdür, indeks bütçesi 60 ms'dir. Seçim için arama düğümüne giden istek her konuşma kapsamında görünürlük sınırıyla
@@ -904,6 +904,45 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   getiriyor (kök bulucunun aşırı kırpması): kök alanının kuralı arama ön çalışmasının ikinci adımındaki "kök yok" ölçümleriyle
   birlikte karara bağlanır. (du) Arama kesiti biçim işaretlerini ham gösterir (`**`, `-`, `>`): kesit düz metne çevrilerek
   çizilir.
+  *Arama ölçümünün ikinci adımı* (birleşti; `docs/m3-measurements.md` §2, 500M belge) *ve ürünün arama kodunun o kayıtla
+  karşılaştırması (2026-12-01).* Bulunan: ürünün konuşmalardan yürüyen biçimi sayarak durmuyor ve her kapsamın geçmişini
+  görünürlük sınırının altı dahil okuyor (seçim kuralı bu biçimi tam da seyrek köşede seçiyor: orada saniyeler); indeksi kimse
+  ısıtmıyor ve zaman özetleri sorgu yolunda hesaplanıyor; okuyucu her besleme partisinde yeniden açılıyor. Kararlar:
+  (dz) *Silinmiş mesaj indekste yer tutucu belge olarak kalır* (kimlik, konuşma, `seq`, zaman; metin, gövde ve gönderen yok;
+  hiçbir sorgunun sonucu olamaz). Değişmez: her konuşmada her `seq`'in tam bir canlı belgesi vardır (besleme ve yeniden kurma
+  metinsiz ve silinmiş satırları da yazar). Konuşmalardan yürüyen biçim bu değişmezle sayarak durur (ölçüm aracındaki biçim:
+  kapsam başına kalan = son − sınır + 1, segmentin sonundan geriye büyüyen pencereler). Değişmez bozulursa (eksik belge) sayım
+  tamamlanmaz: sorgu yavaşlar, sonucu doğru kalır. Kaydın öteki iki seçeneği (segment başına konuşma özeti, istekte silinmiş
+  sayısı) düzenlemede yanlış ya da SQL'de pahalıdır. (ea) *Görünürlüğün üst sınırı:* mesaj bir isteğe, `seq`'i isteğin yetki
+  okumasındaki son `seq`'i aşmıyorsa görünür; arama düğümü ayrıca konuşmada kesintisiz aranabilir kıldığı son `seq`'in üstünü
+  o istekte dışarıda bırakır (gecikmenin parçası; canlı beslenen konuşmada sayımın tamamlanması buna bağlıdır). Kural bütün
+  biçimlerde aynıdır; protokole yazıldı. (eb) *İki süzgeç biçimi* (P18 (f) değişti): terimden yürüyen ve konuşmalardan yürüyen;
+  süzgeçten yürüyen biçim kalkar (500M'de hiçbir hücrede kararlı kazanmadı). Seçim kuralı kaydın iki biçimli kuralıdır ve
+  sabitleri başlangıç değeridir: `m3-measure` ürünün 500M'lik indeksinde her biçimi zorlayarak (tanı seçeneği) sabitleri bir
+  kez yeniden uydurur, kayıtlı koşuyu ondan sonra yapar. (ec) *P10 değişti: kapsam sınırı 100.000'den 20.000'e iner.* P18
+  (f)'nin koşulu gerçekleşti: 100.000 kapsamda indeksten önce yaklaşık 300 ms (P20 (i)), indekste en iyi durumda 340 ms;
+  20.000'de en kötü durum birkaç yüz ms'de kalır. 20.000'den çok üyeliği olan hesabın `in`'siz araması 422 alır. (ed) *VE
+  sorgusuna iş sınırı M3'te konmaz:* bütün terimleri yaygın olan VE sorgusu 500M'de 0,15–1 sn'dir ve kayıtlı bir maliyettir
+  (kısmi sonuç sözleşme ve arayüz değişikliğidir; M3 sonrasına). Sorgu döngüsü iptali aday okurken de denetler: `api`'nin
+  bıraktığı sorgu arama düğümünde çalışmayı sürdürmez. Eşzamanlı sorgu sınırı da M3'te konmaz. (ee) *Isıtma ve zaman
+  özetleri:* arama düğümü hazır olmadan önce (açılışta ve yeniden kurmanın yer değiştirmesinde) zaman özetlerini hesaplar,
+  doc values ile terim dizinini bir kez okur (süresi seçenekle sınırlı: sınır dolunca düğüm yine hazır olur ve bunu loglar);
+  yeni ve birleşmiş segmentin özeti hiçbir sorgu onu görmeden hesaplanır. Özetlerin segmentle birlikte saklanması, başlangıç
+  süresi ölçülünce (P20 (bq)) karara bağlanır. (ef) *Okuyucu besleme partisinden bağımsız yenilenir*
+  (`Yanki:Search:RefreshIntervalMs`, varsayılan 500; kayıt saniyede bir yenilemeyle ölçtü, gecikme satırı 2 sn'dir);
+  `m3-measure` değeri gecikme ve sorgu p99'uyla birlikte kaydeder. (eg) *İndeks biçimi 2:* yer tutucu belge, normsuz metin
+  alanları ve (ej)'nin kök kuralı; eski biçimli indeks bugünkü gibi reddedilir ve yeniden kurulur. Yoğun konuşma numarası ve
+  ikili mesaj anahtarı M3'te yapılmaz (kazancı karışık ya da ölçülmedi, ölçüt onlara bağlı değil; v1'den önce tek bir biçim
+  değişikliğinde birlikte ele alınır). Kök alanı konumlu kalır (K9'un öbek kuralı kökle eşleşmeyi ister). (eh) Yeniden kurma
+  taramasına hız sınırı seçeneği eklenir (`Yanki:Search:RebuildRowsPerSecond`, varsayılan sınırsız); gerekip gerekmediğini
+  P20 (ac)'nin koşusu gösterir. (ei) K9 kutusuna bir cümle: iki sayfa arasında düzenlenen mesaj eşleşme sınıfını değiştirirse
+  imlecin öte yanına geçebilir. (ej) *Kök bulma* (dt): K9'un kabul edilmiş davranışı değişmez ("toplantıda" yazan
+  "toplantı"yı bulur: iki yan da köke iner); aşırı kırpma `m3-search-stem`'de daraltılır. (ek) *Arama kesiti* (du): sunucunun
+  kesiti ham metin kalır (K9 kutusu değişmez); istemci biçim işaretlerini göstermez, vurgular doğru sözcükte kalır
+  (`m3-web-fixes5`; protokole yazıldı). (el) *Makine paylaşımı:* ölçüm sürerken öteki paketler derleme ve testlerini mantıksal
+  işlemci 24–31'de koşturur; kayıtlı koşu makineyi bir bayrak dosyasıyla ayırır, o sırada öteki paketler derleme başlatmaz.
+  Paketler: `m3-search-followups` (iki mühendis sırayla: indeks ve düğüm, sonra sorgu), `m3-search-stem`, `m3-web-fixes5`.
+  `m3-measure`'ın arama adımı ilk ikisinin birleşmesini bekler.
 
 ## 4. İş paketleri
 
