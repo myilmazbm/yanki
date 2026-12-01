@@ -168,6 +168,12 @@ message ServerLimits {
   // an upper bound for the client's pacing. RATE_LIMITED with retry_after_ms is what counts.
   uint32 reactions_per_second = 10;
   uint32 reaction_burst = 11;
+  // M3 (T12). Not a limit: the node runs the loss audit (Yanki:Operations:LossAuditEnabled) and
+  // expects its clients to audit. Absent or false: the client runs no audit, calls no digest
+  // route and sends no completion report. A client keeps the value of its last Welcome for the
+  // life of the process (a page load) and does not remember it beyond (docs/protocol.md
+  // "Kayıp denetimi özeti (T12)").
+  bool loss_audit_enabled = 12;
 }
 
 message Ping {

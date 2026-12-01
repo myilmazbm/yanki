@@ -1364,6 +1364,10 @@ ulaşan istek, sonunda bir şey değiştirmese de kovadan düşer.
 | `everyoneMaxMembers` | 100 (K6) | herkese seslenme yetkisi (`FORBIDDEN`) |
 | `reactionsPerSecond`, `reactionBurst` | 5, 20 | kullanıcı başına reaksiyon bütçesi (hız, `RATE_LIMITED`) |
 
+`Welcome.limits.lossAuditEnabled` (alan 12, `bool`) bir sınır değildir ve "hepsini doldurur" kuralına girmez: düğümün kayıp
+denetimini koşup koşmadığını söyler (yalnız `true` taşınır; yoksa `false`); anlamı ve istemcinin kuralı "Kayıp denetimi özeti
+(T12)"dedir.
+
 Duyurulmayan sabitler: özet öğesi başına 5, özet başına 20 kimlik; thread sayfası `limit` 1–100; dizin çözümlemesi 200 kimlik;
 takım ve kanal üye ekleme isteği başına 250 kimlik; takım adı 100, açıklama ve konu 1.000 kod noktası; kanal listesi sayfası
 `limit` 1–200 (varsayılan 100); takım başına kanal 1.000 (ayarlanabilir); arama sorgusunda 16 terim, istek başına 100.000
@@ -1555,6 +1559,18 @@ bir `/sync`'ten sonra yeniden karşılaştırılır (görünürlük sınırını
 bütçesine girmez). Fark ve sonuç istemci hata raporuyla bildirilir
 (`docs/m3-plan.md` T12; raporun biçimi işletim sözleşmesindedir). Akışlar özetin değerini `{{audit:…}}` yer tutucusuyla
 denetler ("M3 ekleri"); istemcinin "yalnız yetiştiğinde karşılaştır" kuralını yakınsama özellik testi kanıtlar.
+
+**Duyuru** (`Welcome.limits.lossAuditEnabled`). Denetim bir pilot özelliğidir ve düğüm seçeneğiyle açılır
+(`Yanki:Operations:LossAuditEnabled`, varsayılanı kapalı). Seçeneği açık olan düzeyi 3 düğüm her `Welcome`'da
+`lossAuditEnabled: true` duyurur; kapalıysa alan yoktur (`false`), bu yüzden kapalı düğümün `Welcome`'ı alan eklenmeden önceki
+baytların aynısıdır. İstemci denetimi yalnız aldığı **en son** `Welcome` `featureLevel ≥ 3` ile birlikte `lossAuditEnabled: true`
+taşıdıysa koşar; değilse özet ucunu çağırmaz ve ne `audit_mismatch` ne bitirme bildirimi (`audit_completed`) gönderir. Değer
+özellik düzeyinden farklı olarak saklanmaz: istemci onu sürecin (bir sayfa yüklemesinin) ömrü boyunca son `Welcome`'dan alır, o
+sürecin ilk `Welcome`'ına kadar `false` sayar; her yeni `Welcome` onu değiştirir (bekleyen denetim bağlantıyı bekler, hiçbir
+şey kaybolmaz; saklanan bir "açık" seçeneği kapatılmış düğümü denetlerdi). Sunucunun davranışı duyurudan bağımsızdır: özet ucu
+ve bitirme bildirimi her düğümde yukarıdaki gibi yanıtlanır (alanı tanımayan eski istemci ya da betik için); seçenek kapalıyken
+düğüm hiçbir şey kaydetmez. Alanı tanımayan eski istemci onu yok sayar ve eskisi gibi denetler; alanı göndermeyen eski düğümde
+yeni istemci denetlemez. Denetim koşusu iptal edildiyse (istemci durduruldu) bitirme bildirimi gönderilmez.
 
 ### Mesh (M3)
 
