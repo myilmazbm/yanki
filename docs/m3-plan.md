@@ -695,6 +695,16 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   500 mesaj içinde aranır; bulunamazsa işlem kuyruğa girmez ve `operationFailed` `NOT_FOUND` verir.
   (bd)–(bf), (bh) ve taşma sözleşmesinin (ao) motorla sınanması `m3-engine-followups`'ta; kabuktaki ekler (am)
   `m3-web-followups`'ta.
+  *`m3-web-nav`* (birleşti): (bj) Sekme başlığındaki sayaç bildirim düzeyine uyar: konuşma, sessize alınmamışsa ve düzeyi
+  "hepsi" ise ya da düzeyi "anmalar" olup anma sayacı sıfırdan büyükse (ya da herkese seslenme göstergesi yanıyorsa) sayılır;
+  "hiçbiri" düzeyinde sayılmaz. Kural ortak kancadadır (`useUnreadConversationCount`). (bk) Bildirim tercihi (açık/kapalı ve
+  içerik) tarayıcıda **kullanıcı başına** tutulur ve varsayılanı kapalıdır; oturum kapanınca ya da iptal edilince gösterilmiş
+  bildirimler kapatılır (ortak bilgisayarda bir sonraki kullanıcı öncekinin tercihini ve bildirimlerini devralmaz, K11 (d)'nin
+  ruhu). Dil ve tema tarayıcı başına kalır. (bl) Mention belirtecinin çizimi için uygulamada tek kural olur: zaman
+  çizelgesinin ayrıştırıcısı özelliklerin dışına taşınır, liste satırı ve bildirim metni ondan türetilir. (bm) Sohbet rotası
+  (`/chat/$conversationId`) gezinme paketinde yer tutucuyla tanımlıdır; zaman çizelgesi birleşince yönlendiricide ona bağlanır
+  (özellikler birbirini içe aktaramaz). Dizin kaydında unvan ve birim yoktur (protokol ad, UPN ve etkinlik döndürür); kişi
+  seçici bunlarla yetinir. (bj)–(bm) iki ekran paketi birleşince tek küçük işte yapılır (`m3-web-stitch`).
 
 ## 4. İş paketleri
 
