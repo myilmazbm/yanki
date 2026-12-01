@@ -45,7 +45,8 @@ export function TabNotifier() {
 
 /**
  * The page title carries how many conversations have unread messages, by the hooks' rule
- * (`useUnreadConversationCount`: unread and not muted): "(3) Yankı".
+ * (`useUnreadConversationCount`: unread and not muted): "(3) Yankı". The notify level does not
+ * enter the count yet: that rule is open for the lead and belongs in the hook, not here.
  */
 function useTitleCounter(): void {
   const count = useUnreadConversationCount();
