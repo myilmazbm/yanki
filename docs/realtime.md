@@ -161,6 +161,10 @@ bu yüzden tekrar tekrar çağrılması güvenlidir.
 | `InstrumentDumpPath` | yok (kapalı) | Yük ve kaos koşuları için ölçü aleti dökümü: verilirse düğüm açılıştan itibaren bütün Yankı ölçü aletlerini dinler ve dururken toplamları JSON olarak bu tam yollu dosyaya yazar (`docs/m2-plan.md` §6, `docs/load-tools.md`). Yalnız tanı içindir; döküm kimlik taşımaz. Verilmezse dinleyici yoktur. Açıkken çalışma zamanı izleyicisi de çalışır ve her duraklamayı loglar ("Ölçü aleti dökümü", aşağıda). |
 | `AllowDevTokens` | `false` | `dev:<kullanıcı>` jetonlarını kabul eden geliştirme kimlik doğrulayıcısını kaydeder. **Üretimde asla açmayın.** Açıkken açılışta uyarı loglanır; `Development` ortamı dışında ana hat (`yanki.exe`) bunu açılışta reddeder, `Yanki:Server:AllowInsecureHttp=true` olan laboratuvar düğümleri hariç. Kapalıyken ve gerçek doğrulayıcı yokken her `Hello` reddedilir. |
 | `MaxConnectionsPerUser` | `16` | Kullanıcı başına eşzamanlı bağlantı tavanı. |
+| `UserReactionPerSecond`, `UserReactionBurst` | `5`, `20` | M3: kullanıcı başına reaksiyon kovası (`AddReaction`, `RemoveReaction`; gönderim kovasından ayrı, "Kovalar" aşağıda). |
+| `TeamUpdatedWindowMs` | `2000` | M3: `TeamUpdated`'in takım başına birleştirme penceresi; 0 kapatır ("M3: ipuçları" aşağıda). |
+
+M3'ün düğmeleri aralıklarıyla `docs/configuration.md` "M3 seçenekleri"ndedir.
 
 Değerler DataAnnotations ile sınırlıdır ve `ValidateOnStart` sayesinde hatalı bir yapılandırma
 süreç açılışında, ilk istekte değil, patlar.
@@ -328,7 +332,7 @@ yanıtını tutar; geri kalan her şey `IInboundFrameHandler`'dır (`InboundFram
 `docs/protocol.md` "Sınırlar ve hız" ve "Resume (M2)" bölümlerindedir; burada nasıl uygulandıkları var.
 
 **İstek kuyruğu.** Yanıt bekleyen istekler (`SendMessage`, `DeleteMessage`, `MarkRead`, `Focus`,
-`PresenceSubscribe`) bağlantı başına `RequestQueueCapacity` (8) büyüklüğünde sınırlı bir kanala girer ve
+`PresenceSubscribe`; M3'te `EditMessage`, `AddReaction`, `RemoveReaction` de) bağlantı başına `RequestQueueCapacity` (8) büyüklüğünde sınırlı bir kanala girer ve
 bağlantının **tek** işçisi onları geliş sırasıyla yanıtlar; yanıtlar da bu sıradadır. Okuma döngüsü hiçbir
 zaman SQL beklemez: kanala yazamazsa isteği hemen `RATE_LIMITED` (`retryAfterMs` 100) ile yanıtlar, `rid`'siz
 isteğe `rid`'siz `INVALID_FRAME` verir; bu iki yanıt sıranın dışındadır. İşçi ilk istekle başlar (boşta
@@ -338,8 +342,8 @@ bekleyen bağlantının işçisi yoktur). Her istek protokolün sırasını izle
 denetlenir; yalnız sınıra yakın gövde ve metadata bir kez kodlanıp ölçülür. `DataUnavailableException`
 `UNAVAILABLE`, beklenmeyen hata `INTERNAL` olur; bağlantı açık kalır.
 
-**Kovalar.** Kullanıcı başına gönderim (gönderim ve silme), `MarkRead`, `Focus`, `PresenceSubscribe` ve
-oynatmalı Hello kovaları düğüm başınadır ve kullanıcının bu düğümdeki bağlantıları arasında paylaşılır.
+**Kovalar.** Kullanıcı başına gönderim (gönderim, silme ve M3'te düzenleme), `MarkRead`, `Focus`, `PresenceSubscribe`,
+oynatmalı Hello ve M3'ün reaksiyon kovası (`AddReaction` ve `RemoveReaction`; gönderim kovasından harcamaz) düğüm başınadır ve kullanıcının bu düğümdeki bağlantıları arasında paylaşılır.
 Bağlantısı kalmamış ve bütün kovaları dolmuş kullanıcının girdisi dakikada en çok bir kez süpürülür;
 bağlantıyı kapatıp açmak bir kovayı erken doldurmaz.
 
