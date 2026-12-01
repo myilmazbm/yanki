@@ -227,6 +227,16 @@ jobs:
         working-directory: clients
         run: pnpm --filter @yanki/storage-idb test:browser
 
+      # The web application's end-to-end flows (clients/apps/web/e2e): a production node on a LocalDB
+      # instance of its own, driven through the runner's Edge; nothing is downloaded. The work folder
+      # is set so that the results can be uploaded. Traces stay off (they would carry a session
+      # cookie); the people in the screenshots are the seed's made-up load users.
+      - name: Web flows against a real node
+        working-directory: clients
+        env:
+          YANKIE2E_WORK: ${{ runner.temp }}/yanki-web-e2e
+        run: pnpm --filter @yanki/web e2e
+
       # The report carries no secret, no name, no address and no path.
       - name: Upload the probe report
         if: always()
@@ -235,6 +245,16 @@ jobs:
           name: chat-probe-report
           path: artifacts/chat-probe.json
           if-no-files-found: warn
+
+      - name: Upload the web flows' results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-flows-results
+          path: |
+            ${{ runner.temp }}/yanki-web-e2e/results/flows
+            ${{ runner.temp }}/yanki-web-e2e/results/node-logs
+          if-no-files-found: ignore
 
   msi:
     name: msi (windows, tags and manual runs)
