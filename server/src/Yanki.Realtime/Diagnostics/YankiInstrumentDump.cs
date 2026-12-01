@@ -27,6 +27,7 @@ public sealed class YankiInstrumentDump : IDisposable
         YankiInstruments.Meters.Chat,
         YankiInstruments.Meters.Data,
         YankiInstruments.Meters.Identity,
+        YankiInstruments.Meters.Search,
     ];
 
     /// <summary>The instrument name of the dump's runtime element (<see cref="Runtime"/>); it carries no count or sum of its own.</summary>
