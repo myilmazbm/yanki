@@ -5,8 +5,10 @@
  * A draft is message text, so it follows the local data rule (K11 (d), T13): it is deleted when
  * the user signs out and when the server revoked the session; it stays when the session merely
  * expired, for the same user; drafts of another user are never shown and are dropped when a
- * different user's field reads them. The data layer's store (`Storage.kv`, deleted with the local
- * database) would be the better home; no hook offers it to features yet (reported to the lead).
+ * different user's field reads them. Nothing is written while no session is signed in: the field
+ * that unmounts because the session just ended must not put back what the sign-out deleted. The
+ * data layer's store (`Storage.kv`, deleted with the local database) would be the better home; no
+ * hook offers it to features yet (reported to the lead).
  */
 import { getSessionState, subscribeSession } from '../../platform/lifecycle.ts';
 import type { SessionState } from '../../platform/lifecycle.ts';
@@ -38,15 +40,23 @@ function browserArea(): DraftArea | undefined {
   }
 }
 
+function signedIn(): boolean {
+  return getSessionState().status === 'signed-in';
+}
+
 export class DraftStore {
-  constructor(private readonly area: DraftArea | undefined = browserArea()) {}
+  constructor(
+    private readonly area: DraftArea | undefined = browserArea(),
+    /** Whether a session is signed in now; writes are dropped otherwise. */
+    private readonly active: () => boolean = signedIn,
+  ) {}
 
   read(userId: string, conversationId: string): string {
     return this.load(userId)?.drafts[conversationId]?.text ?? '';
   }
 
   write(userId: string, conversationId: string, text: string, now: number): void {
-    if (this.area === undefined) return;
+    if (this.area === undefined || !this.active()) return;
     const saved = this.load(userId);
     const others = Object.entries(saved?.drafts ?? {}).filter(([id]) => id !== conversationId);
     const all =
@@ -94,8 +104,12 @@ export class DraftStore {
 export const drafts = new DraftStore();
 
 /**
- * Deletes the drafts when the user signs out (signed in → signed out without an end reason) or
- * the server revoked the session. Returns the function that stops watching.
+ * Deletes the drafts whenever the app reaches a signed-out state that ends the local data (K11
+ * (d), P18 (b)): the user signed out (signed in → signed out, no end reason, no session check),
+ * the server revoked the session while it was used (`ended: 'revoked'`), or the session check at
+ * page load says the presented session was revoked (`check.reason === 'revoked'`). An expired
+ * session or a page that simply found no session keeps them for the same user. The state at the
+ * time of the call is checked too. Returns the function that stops watching.
  */
 export function watchSession(
   store: DraftStore = drafts,
@@ -104,11 +118,26 @@ export function watchSession(
     readonly get: () => SessionState;
   } = { subscribe: subscribeSession, get: getSessionState },
 ): () => void {
-  let previous = session.get().status;
-  return session.subscribe(() => {
+  let previous: SessionState['status'] = 'unknown';
+  const check = (): void => {
     const state = session.get();
-    if (previous === 'signed-in' && state.status === 'signed-out' && state.ended !== 'expired')
-      store.clear();
+    if (state.status === 'signed-out' && endsLocalData(state, previous)) store.clear();
     previous = state.status;
-  });
+  };
+  check();
+  return session.subscribe(check);
+}
+
+function endsLocalData(
+  state: Extract<SessionState, { status: 'signed-out' }>,
+  previous: SessionState['status'],
+): boolean {
+  if (state.ended === 'revoked') return true;
+  if (state.ended !== undefined) return false;
+  // The page-load answer of P18 (b): `SessionState.check` comes with m3-web-followups (read
+  // structurally until this branch meets it; the lead may type it at merge).
+  const { check } = state as { readonly check?: { readonly reason?: unknown } };
+  if (check !== undefined) return check.reason === 'revoked';
+  // No end reason and no check: the user's own sign-out.
+  return previous === 'signed-in';
 }

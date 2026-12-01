@@ -3,16 +3,36 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DEFAULT_MESSAGE_LIMITS } from '@yanki/core';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Composer } from '../../src/features/composer/index.ts';
 import { DraftStore, watchSession } from '../../src/features/composer/drafts.ts';
+import type * as Lifecycle from '../../src/platform/lifecycle.ts';
 import type { SessionState } from '../../src/platform/lifecycle.ts';
 import { CONVERSATION, FakeChat, providers, SELF } from '../timeline/chat.tsx';
 
 const OTHER_CONVERSATION = '0193a2b4-0000-7000-8000-0000000000c2';
 
+const SIGNED_IN: SessionState = {
+  status: 'signed-in',
+  session: {
+    sessionId: SELF,
+    userId: SELF,
+    homeDomain: 'corp.example',
+    displayName: 'Test User',
+    isOrgAdmin: false,
+  },
+};
+
+// The app's session state as the drafts read it (they write only while signed in).
+const session = vi.hoisted((): { now: SessionState } => ({ now: { status: 'unknown' } }));
+vi.mock('../../src/platform/lifecycle.ts', async (original) => ({
+  ...(await original<typeof Lifecycle>()),
+  getSessionState: () => session.now,
+}));
+
 beforeEach(() => {
   window.localStorage.clear();
+  session.now = SIGNED_IN;
 });
 afterEach(cleanup);
 
@@ -73,10 +93,10 @@ test('drafts: kept per conversation across a switch, never shown to another user
 });
 
 test('drafts go with a sign-out and a revoked session, and stay when it expired', () => {
-  const store = new DraftStore(window.localStorage);
+  const store = new DraftStore(window.localStorage, () => true);
   let state: SessionState = { status: 'unknown' };
   const listeners = new Set<() => void>();
-  const session = {
+  const watched = {
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -87,25 +107,41 @@ test('drafts go with a sign-out and a revoked session, and stay when it expired'
     state = next;
     for (const listener of listeners) listener();
   };
-  const signedIn: SessionState = {
-    status: 'signed-in',
-    session: {
-      sessionId: SELF,
-      userId: SELF,
-      homeDomain: 'corp.example',
-      displayName: 'Test User',
-      isOrgAdmin: false,
-    },
-  };
-  watchSession(store, session);
+  watchSession(store, watched);
   for (const [ended, kept] of [
     ['expired', true],
     ['revoked', false],
     [undefined, false],
   ] as const) {
-    move(signedIn);
+    move(SIGNED_IN);
     store.write(SELF, CONVERSATION, 'text', 1);
     move(ended === undefined ? { status: 'signed-out' } : { status: 'signed-out', ended });
     expect(store.read(SELF, CONVERSATION)).toBe(kept ? 'text' : '');
   }
+  // The page loaded without a session: kept, unless the check says it was revoked (P18 (b)),
+  // also when that state is already there as the watching starts.
+  for (const [reason, kept] of [
+    [undefined, true],
+    ['revoked', false],
+  ] as const) {
+    state = { status: 'unknown' };
+    store.write(SELF, CONVERSATION, 'text', 1);
+    const check = reason === undefined ? { status: 'none' } : { status: 'none', reason };
+    state = { status: 'signed-out', check } as SessionState;
+    watchSession(store, watched)();
+    expect(store.read(SELF, CONVERSATION)).toBe(kept ? 'text' : '');
+  }
+});
+
+test('the open field does not write its draft back after the session ended', async () => {
+  const chat = new FakeChat();
+  const { unmount } = render(<Composer conversationId={CONVERSATION} />, {
+    wrapper: providers(chat),
+  });
+  await userEvent.setup().type(field(), 'secret draft');
+  // The sign-out deleted the drafts and the shell goes away with the field in it.
+  session.now = { status: 'signed-out' };
+  new DraftStore(window.localStorage).clear();
+  unmount();
+  expect(window.localStorage.getItem('yanki.composer.drafts')).toBeNull();
 });
