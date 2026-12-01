@@ -240,10 +240,34 @@
     return started;
   }
 
-  /** Navigates and resolves when the row with `seq` is painted; the time since the navigation. */
+  /** The timeline feeds in the DOM now (taken before a navigation, see {@link freshRow}). */
+  function feeds() {
+    return new Set(document.querySelectorAll('[role="feed"]'));
+  }
+
+  /**
+   * Whether a row matching `selector` is drawn in a feed that was not in `before`: the list the
+   * navigation drew. The timeline remounts its feed for another conversation (keyed by its id) and
+   * for every new placement (keyed by the placement's epoch, a jump included), so a row of the
+   * previous conversation, or of the previous placement, never matches. Rows of every seeded
+   * conversation share their newest `seq`: matching on `seq` alone found the previous
+   * conversation's row whenever it was still on screen when the path changed.
+   */
+  function freshRow(selector, before) {
+    // Only the new feeds are searched: the old one's rows are never walked inside the measured time.
+    for (const feed of document.querySelectorAll('[role="feed"]'))
+      if (!before.has(feed) && feed.querySelector(selector) !== null) return true;
+    return false;
+  }
+
+  /**
+   * Navigates and resolves when the row with `seq` of the list the navigation opened is painted;
+   * the time since the navigation (the path change).
+   */
   async function open(path, seq) {
+    const before = feeds();
     const started = navigate(path);
-    const painted = await when(() => document.querySelector(`[data-seq="${seq}"]`) !== null);
+    const painted = await when(() => freshRow(`[data-seq="${seq}"]`, before));
     return painted - started;
   }
 
@@ -273,6 +297,8 @@
     record,
     navigate,
     open,
+    feeds,
+    freshRow,
     send,
     afterPaint,
     when,
