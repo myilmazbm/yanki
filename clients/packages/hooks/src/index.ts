@@ -39,3 +39,16 @@ export type {
   TimelineSnapshot,
   TimelineStart,
 } from './timeline.js';
+// M3 (m3-web-features): the thread panel's window, the Activity view, the failed operations.
+export { ThreadWindow, useThread } from './thread.js';
+export type { Thread, ThreadRootState, ThreadSnapshot } from './thread.js';
+export { ActivityFeed, useActivity } from './activity.js';
+export type { Activity, ActivitySnapshot } from './activity.js';
+export {
+  failureLogOf,
+  FailureLog,
+  useFailureLog,
+  useOperationFailure,
+  useOperationFailureListener,
+} from './failures.js';
+export type { FailureNote } from './failures.js';
