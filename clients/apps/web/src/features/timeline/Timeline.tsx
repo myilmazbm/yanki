@@ -19,30 +19,25 @@ import { MessageRow, RowNavigation } from './MessageRow.tsx';
 import { timelineMessages } from './messages.ts';
 
 /**
- * Spike C's settings for the virtual list (docs/spike-c-message-list.md §6): measured rows, a
- * prepend that lowers `firstItemIndex`, resize corrections applied in the same frame. The
- * jump while scrolling up through history is measured by `clients/tools/web-perf`; its settings
- * are the ones below (see that tool's README for the numbers).
+ * The virtual list's settings. Spike C's (docs/spike-c-message-list.md §6): measured rows, a
+ * prepend that lowers `firstItemIndex`, resize corrections applied in the same frame
+ * (`skipAnimationFrameInResizeObserver`). Added by this package after measuring the jump while
+ * scrolling up through history (`clients/tools/web-perf`, its README has the numbers): older pages
+ * are asked for while the reader is still `prefetchRows` rows below the window's top, so a page is
+ * prepended above the rendered rows instead of at the screen's edge, and rows not measured yet are
+ * estimated at one line. With both the jump is gone at native speed (0 px, against 238 px with
+ * Spike C's settings alone); `increaseViewportBy` did not help and is not used.
+ *
+ * `VITE_YANKI_TIMELINE_VARIANT=spike-c` exists for that tool only, which builds the app once more
+ * to measure the jump before the change; a product build never sets it.
  */
-const LIST_SETTINGS = listSettings(
-  import.meta.env.VITE_YANKI_TIMELINE_VARIANT as string | undefined,
-);
-
-/**
- * The list's settings. `VITE_YANKI_TIMELINE_VARIANT` exists for `clients/tools/web-perf` only, which
- * builds the app once more with `spike-c` to measure the jump before the fix; a product build never
- * sets it.
- */
-function listSettings(variant: string | undefined) {
-  if (variant === 'spike-c') return { skipAnimationFrameInResizeObserver: true } as const;
-  return {
-    skipAnimationFrameInResizeObserver: true,
-    /** A one-line message row: the estimate for rows not measured yet. */
-    defaultItemHeight: 28,
-    /** Rows rendered above the viewport ahead of a scroll up, so they are measured off screen. */
-    increaseViewportBy: { top: 400, bottom: 0 },
-  } as const;
-}
+const LIST_SETTINGS =
+  (import.meta.env.VITE_YANKI_TIMELINE_VARIANT as string | undefined) === 'spike-c'
+    ? { list: { skipAnimationFrameInResizeObserver: true }, prefetchRows: 0 }
+    : {
+        list: { skipAnimationFrameInResizeObserver: true, defaultItemHeight: 28 },
+        prefetchRows: 25,
+      };
 
 /**
  * How far a jump or the first unread message may reach into history by loading pages (the plan
@@ -50,6 +45,9 @@ function listSettings(variant: string | undefined) {
  * engine's detached ranges (`loadAround`, P19 f).
  */
 const REACH_LIMIT = 2_000;
+
+/** What is on screen is read this long after the list last moved. */
+const SEEN_DELAY_MS = 150;
 
 /** New messages arriving within this window are announced together. */
 const ANNOUNCE_DELAY_MS = 1_500;
@@ -207,23 +205,24 @@ function TimelineList({
   };
 
   // ---- What was seen: the lowest fully visible row's `seq`, while the page is readable.
-  const seenFrame = useRef(0);
+  // Read once the list is still: reading row boxes while it scrolls would force a layout in every
+  // frame (measured: the largest script cost of a fast scroll under 4x throttling).
+  const seenTimer = useRef(0);
   const reportSeen = (): void => {
-    if (seenFrame.current !== 0) return;
-    seenFrame.current = requestAnimationFrame(() => {
-      seenFrame.current = 0;
+    window.clearTimeout(seenTimer.current);
+    seenTimer.current = window.setTimeout(() => {
       const element = scroller.current;
       if (element === null) return;
       const seq = lowestVisibleSeq(element);
       if (seq !== undefined) timeline.markSeen(seq);
-    });
+    }, SEEN_DELAY_MS);
   };
   useEffect(() => {
     reportSeen();
   });
   useEffect(
     () => () => {
-      cancelAnimationFrame(seenFrame.current);
+      window.clearTimeout(seenTimer.current);
     },
     [],
   );
@@ -241,7 +240,7 @@ function TimelineList({
       setActiveKey(entries.at(index)?.key);
     },
     ensureVisible: (index) => {
-      virtuoso.current?.scrollIntoView({ index, behavior: 'auto' });
+      if (index >= 0) virtuoso.current?.scrollIntoView({ index, behavior: 'auto' });
     },
   });
   const latestNavigation = useRef(navigation);
@@ -311,6 +310,8 @@ function TimelineList({
             scroller.current = element instanceof HTMLElement ? element : null;
           }}
           className="min-h-0 flex-1"
+          // One tab stop: the feed inside (its arrow, Page and Home/End keys move between messages).
+          tabIndex={-1}
           data={entries}
           context={context}
           firstItemIndex={firstItemIndex}
@@ -327,7 +328,18 @@ function TimelineList({
             reportSeen();
           }}
           atBottomThreshold={48}
-          rangeChanged={reportSeen}
+          rangeChanged={(range) => {
+            reportSeen();
+            // Older pages come while the reader is still some rows below the window's top: the
+            // rows they add are above the rendered range, so the list keeps the reader's place
+            // without a correction on screen.
+            if (
+              range.startIndex - firstItemIndex < LIST_SETTINGS.prefetchRows &&
+              timeline.hasOlder &&
+              !timeline.olderFailed
+            )
+              timeline.loadOlder();
+          }}
           startReached={() => {
             if (timeline.hasOlder && !timeline.olderFailed) timeline.loadOlder();
           }}
@@ -346,7 +358,7 @@ function TimelineList({
               />
             );
           }}
-          {...LIST_SETTINGS}
+          {...LIST_SETTINGS.list}
         />
       </RowNavigation>
       {atBottom ? null : (

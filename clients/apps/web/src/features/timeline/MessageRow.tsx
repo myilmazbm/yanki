@@ -59,7 +59,9 @@ export const MessageRow = memo(function MessageRow({
   const time = row.at > 0 ? format.time(row.at) : '';
   return (
     <div
-      className="px-4 pb-0.5"
+      // Padding, never margin, at the row's edges: the list measures the row's box, and a margin
+      // would collapse out of it (Spike C §6).
+      className={cx('px-4 pb-0.5', continued ? '' : 'pt-2')}
       data-row={entry.key}
       {...(row.seq === undefined ? {} : { 'data-seq': row.seq.toString() })}
     >
@@ -71,7 +73,6 @@ export const MessageRow = memo(function MessageRow({
         aria-describedby={bodyId}
         className={cx(
           'group relative flex gap-3 rounded-md px-2 py-0.5 outline-none focus-inset focus-visible:outline-solid hover:bg-hover',
-          continued ? '' : 'mt-2',
           highlighted ? 'bg-selected' : '',
         )}
       >

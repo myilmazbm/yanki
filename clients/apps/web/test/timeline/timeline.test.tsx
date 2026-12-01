@@ -43,6 +43,9 @@ test('opens at the newest message, reports it seen; a new message renders only i
     { wrapper: providers(chat) },
   );
   await screen.findByText('message 30');
+  // One tab stop: the feed (the kit's list movement), not also the scroller around it.
+  expect(document.querySelector('[data-virtuoso-scroller]')?.getAttribute('tabindex')).toBe('-1');
+  expect(screen.getByRole('feed', { hidden: true }).getAttribute('tabindex')).toBe('0');
   await waitFor(() => {
     expect(chat.reads.at(-1)).toBe(30n);
   });
