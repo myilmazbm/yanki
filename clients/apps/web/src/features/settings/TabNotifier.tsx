@@ -83,6 +83,15 @@ export function describe(
 ): { title: string; body: string } {
   if (content === 'hidden') return { title: brand.name, body: t('notifyHiddenBody') };
   const sender = nameOf(lookup(message.senderId), t);
+  // The kind is not known yet (no `/sync` row came in the notifier's wait): no conversation name
+  // is guessed; the product and the sender's name are right for a direct one and a group alike.
+  const known = view.type !== undefined;
+  if (!known && content === 'sender') {
+    return {
+      title: brand.name,
+      body: t('notifySender', { name: sender, text: t('notifyNewMessage') }),
+    };
+  }
   const conversation =
     view.type === 'dm'
       ? sender
@@ -97,7 +106,7 @@ export function describe(
     MAX_BODY,
   );
   return {
-    title: conversation,
+    title: known ? conversation : brand.name,
     body: view.type === 'dm' ? text : t('notifySender', { name: sender, text }),
   };
 }
@@ -154,6 +163,7 @@ function useMessageNotifications(): void {
       },
     });
     return () => {
+      notifier.current?.dispose();
       notifier.current = null;
     };
   }, [client, directory, router]);

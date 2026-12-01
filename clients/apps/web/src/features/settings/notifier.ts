@@ -9,7 +9,19 @@ export interface NotifierDeps {
   /** The user is reading this conversation now (open, and the page visible and focused). */
   readonly viewing: (conversationId: string) => boolean;
   readonly show: (view: ConversationView, message: StoredMessage) => void;
+  /** Runs `run` after `ms`; returns the cancel. Default `setTimeout`. */
+  readonly setTimer?: (run: () => void, ms: number) => () => void;
+  /** How long a conversation no `/sync` has listed yet is waited for. Default 5 s. */
+  readonly unknownWaitMs?: number;
 }
+
+/**
+ * A conversation the device learnt of from a live message before its `/sync` row (the first
+ * message of a new conversation, or a race) is a stub: its kind, title, mute and notify level are
+ * not known. The engine asks for its row at once (within the hint's jitter, up to 2 s, P5), so the
+ * notification waits for the row this long at most and is then made without it.
+ */
+const UNKNOWN_WAIT_MS = 5_000;
 
 /** How far back a burst of new messages is read to find the one to show. */
 const READ_BACK = 20;
@@ -24,14 +36,21 @@ const READ_BACK = 20;
  * - passes the conversation's settings: never when muted, never at level `none`, at level
  *   `mentions` only when it mentions the user or everyone (T6; the counters do not change),
  * and only while the user is not reading that conversation. The first state it sees is the
- * starting point: what the device catches up on at sign-in is not announced.
+ * starting point: what the device catches up on at sign-in is not announced. A conversation the
+ * device knows only from a live message (no `/sync` row yet) is waited for, a few seconds at most,
+ * so the notification does not guess its kind or ignore its mute.
  */
 export class MessageNotifier {
   private seen: Map<string, bigint> | null = null;
+  /** The newest view of each conversation, for a wait that ends without its row. */
+  private latest = new Map<string, ConversationView>();
+  /** Conversations waited for until their `/sync` row arrives: what was seen before, the cancel. */
+  private readonly waiting = new Map<string, { before: bigint; cancel: () => void }>();
 
   constructor(private readonly deps: NotifierDeps) {}
 
   update(conversations: readonly ConversationView[]): void {
+    this.latest = new Map(conversations.map((view) => [view.id, view]));
     if (this.seen === null) {
       this.seen = new Map(conversations.map((view) => [view.id, view.lastSeq]));
       return;
@@ -39,13 +58,57 @@ export class MessageNotifier {
     const present = new Set<string>();
     for (const view of conversations) {
       present.add(view.id);
+      const wait = this.waiting.get(view.id);
+      if (wait !== undefined && view.synced) {
+        // The row arrived: its kind, names and settings decide now.
+        wait.cancel();
+        this.waiting.delete(view.id);
+        this.seen.set(view.id, view.lastSeq);
+        if (this.wanted(view)) void this.consider(view, wait.before);
+        continue;
+      }
       // A conversation that appears now (someone started one with the user) starts from zero.
       const before = this.seen.get(view.id) ?? 0n;
       if (view.lastSeq <= before) continue;
       this.seen.set(view.id, view.lastSeq);
+      if (wait !== undefined) continue;
+      if (!view.synced) {
+        this.wait(view.id, before);
+        continue;
+      }
       if (this.wanted(view)) void this.consider(view, before);
     }
     for (const id of [...this.seen.keys()]) if (!present.has(id)) this.seen.delete(id);
+    for (const [id, wait] of [...this.waiting]) {
+      if (present.has(id)) continue;
+      wait.cancel();
+      this.waiting.delete(id);
+    }
+  }
+
+  /** Stops every wait (the client this notifier watched is gone). */
+  dispose(): void {
+    for (const wait of this.waiting.values()) wait.cancel();
+    this.waiting.clear();
+  }
+
+  private wait(id: string, before: bigint): void {
+    const setTimer =
+      this.deps.setTimer ??
+      ((run: () => void, ms: number) => {
+        const handle = setTimeout(run, ms);
+        return () => {
+          clearTimeout(handle);
+        };
+      });
+    const cancel = setTimer(() => {
+      if (this.waiting.get(id)?.cancel !== cancel) return;
+      this.waiting.delete(id);
+      // No row in time: made without it; `describe` words it so it is right for either kind.
+      const view = this.latest.get(id);
+      if (view !== undefined && this.wanted(view)) void this.consider(view, before);
+    }, this.deps.unknownWaitMs ?? UNKNOWN_WAIT_MS);
+    this.waiting.set(id, { before, cancel });
   }
 
   private wanted(view: ConversationView): boolean {
