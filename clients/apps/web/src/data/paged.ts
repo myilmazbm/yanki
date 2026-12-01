@@ -72,6 +72,11 @@ export function usePaged<T>(
     fetchPage(key, undefined, false);
   }, [key, fetchPage]);
 
+  // Stable while the key is: a timer that refreshes is not restarted by every render.
+  const refresh = useCallback(() => {
+    fetchPage(key, undefined, false);
+  }, [fetchPage, key]);
+
   const current = state.key === key ? state : undefined;
   return {
     items: current?.items ?? [],
@@ -83,9 +88,7 @@ export function usePaged<T>(
       setState((previous) => ({ ...previous, status: 'more' }));
       fetchPage(key, current.cursor, true);
     },
-    refresh: () => {
-      fetchPage(key, undefined, false);
-    },
+    refresh,
     replace: (match, next) => {
       setState((previous) => ({
         ...previous,
