@@ -150,6 +150,11 @@ export class ScriptedClient extends Person {
     this.#phase = 'stopped';
   }
 
+  /** Read through a method: set while an await is pending. */
+  #whySkipped(): string {
+    return this.#skipWhy ?? 'nothing to act on';
+  }
+
   /** Read through a method: the flag changes while an await is pending. */
   #halted(): boolean {
     return this.#stopping;
@@ -251,7 +256,7 @@ export class ScriptedClient extends Person {
         ok: true,
         outcome,
         ms: Date.now() - started,
-        ...(outcome === 'skipped' && this.#skipWhy !== null ? { why: this.#skipWhy } : {}),
+        ...(outcome === 'skipped' ? { why: this.#whySkipped() } : {}),
       });
     } catch (error) {
       this.#failures += 1;
