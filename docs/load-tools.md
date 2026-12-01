@@ -708,6 +708,45 @@ kayda geçer); koşudan sonra `-ReadsOnly` sayacı yeniden yazar: farkın geçmi
 uzak düğümde `--source-addresses` makinenin kendi adresleriyle verilir ya da `--users` düşürülür (HTTP isteği rastgele bir istemcinin
 belirteciyle gider; `/sync` dilimi üyelik dağılımından gelir).
 
+### M3 eklemeleri (`m3-measure`, 2026-12-01)
+
+**P14.** (b) Üretecin olay dosyası (`yanki-wsload-events/2`, alan eklendi) istemci başına aldığı her `ResyncRequired`'ı
+`r`: `[an, uç, kapsadığı konuşma sayısı]` olarak taşır (0 = tam). (c) Kaos kararı bunları aralıklara yerleştirir
+(`ResyncRule`): öldürme aralığı içindeki her istemcinin resync'i zamanla, yuvaya dönüş aralığındaki yalnız taşınan istemcininki
+aralık içi sayılır ve aralık başına raporlanır (`outsideIntervals.resyncRequiredInside`); aralık dışındaki her biri geçerli
+koşuyu **başarısız** yapar, raporun sayısının olay dosyasının yerleştirdiğinden fazla olması da (P14'ten önce yazılmış dosya)
+başarısızdır. (d) `up` kümenin kendi LocalDB veritabanını `AUTO_CLOSE OFF` ile bırakır (`YANKILOAD_CONNECTION`'ın adlandırdığı
+bir sunucuya dokunmaz); `load` raporu üretecin başında ve sonunda veritabanının önbellek durumunu yazar (`sqlCache`:
+`AUTO_CLOSE`, arabellekteki sayfası, plan önbelleğindeki planı). Kayıt önbellek koşulunu buradan okur.
+
+**`yanki-seed --m3-shape`** (dalga 1'in önce/sonra çiftinin uç verisi, P20 (ag)): her mesaj eksik bir tepki özeti taşır
+(`[["👍",2,"<ilk tepki verenin kimliği>"]]`: iki tepki veren, biri listede) ve `reactions`'ta iki satırı vardır, yani geçmiş
+sayfasının her satırı "benim tepkim" aramasını yapar ve `myReactions` zarfına girer; konuşma içinde `seq % 3 = 1` olan mesaj
+köktür, öteki ikisi o konuşmanın en son köküne yanıttır (mesajların üçte ikisi); yanıtı olan her kökün `thread_meta` satırı
+tohumlamanın sonunda tek bir küme ifadesiyle yazılır. Mesaj evresinin içinden sürdürülemez (yanıtın kökünün kimliği yalnız onu
+yazan süreçtedir).
+
+**`rev` trafiği** (`yanki-wsload`, §6 "Sıcak yol"; hepsi fan-out kanalında, `--fanout-channel` ister):
+`--reaction-rate n` saniyede n tepki (kanalın rastgele bir üyesi, en son onaylanmış 256 fan-out mesajından biri, sekiz emojiden
+biri; aynı üye–mesaj–emoji üçlüsünde ekleme ve kaldırma sırayla), `--edit-rate n` saniyede n düzenleme (aynı mesajlardan birini
+göndereni düzenler), `--react-burst-at t` kararlı durumun t'nci anında kanalın her üyesi en son mesaja (`--react-burst-window`,
+10 sn) içinde düzgün rastgele bir anda bir kez tepki verir (🔥, sürekli akışta yok: her biri eklemedir), `--reconnect-at`
+dalgası (madde 4'ünkü gibi) `rev` trafiği sürerken. Ölçülen: tepki ve düzenleme akışlarının ack süresi; bir değişikliğin
+amaçlanan anından her alıcıda `MessageChanged`'in çözümlenmesine (canlı yol; `(mesaj, rev)` ack'ten eşlenir, ack'ten önce
+gelen teslim bekletilir); istemci `rev` su işaretini canlı ve oynatılan `MessageChanged`'den tutar ve sonraki `Hello`'nun
+`sinceRev`'inde gönderir; yeniden bağlanma ya da `ResyncRequired` sonrası `/sync`'te `lastRev`'i ilerlemiş her konuşmayı
+`/changes` sayfalarıyla okur (istek sayısı, süre ve değişiklik sayısı: "`/changes` yükü"). Evreler amaçlanan ana göre ayrılır:
+patlama `[t, t + pencere + 20 sn)`, dalga `[t, t + 60 sn)`, kalanı sürekli evre; her evrenin fan-out ve sohbet ack p99'u
+(< 30 ms) ve fan-out canlı teslim p99'u (< 150 ms) ayrı denetimdir (`rev.<evre>.…`), biri kalırsa koşu kalır. Dalga evresinin
+içindeki tel çiftleri sayılır (`rev.wireDuplicatesInWave`), dışındakiler yine başarısızdır. Rapor: `generator.rev` (evre başına
+hızlar, ack ve teslim dağılımları, `ResyncRequired`), `streams.reaction` ve `streams.edit`.
+
+**Arama süreçleri** (`yanki-cluster search up [--count 2] [--search-cores a-b] [--ready-timeout 4h]`, `search down`,
+`search status`): kümenin klasöründe her biri kendi indeks dizini olan `search` rolünde süreçler (mesh kapalı; SQL'den beslenir,
+yükte sorgu almaz); ilk açılış indeksi SQL'den kurar, `up` hazır olana kadar bekler. `load --search` çalışmayanı başlatır,
+koşunun başında ve sonunda `search_nodes` satırlarını (hazır, belge, besleme gecikmesi, indeks boyutu) rapora yazar
+(`search`) ve koşu sonunda biri durmuşsa koşuyu geçersiz sayar.
+
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 
 - `yanki-seed run` 1M mesaj, 1.000 kullanıcı, varsayılan plan: 8.680 konuşma, 21.340 üyelik, toplu yükleme ~134.000 satır/sn,
