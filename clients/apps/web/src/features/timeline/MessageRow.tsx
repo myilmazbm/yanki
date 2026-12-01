@@ -7,7 +7,6 @@ import { Avatar, Button, cx, useFormatters, useT } from '../../ui/index.ts';
 import { NamePlaceholder, useChatClient, useDirectoryUser, useUserName } from '../../data/index.ts';
 import type { FailureNote as FailureNoteData, TimelineEntry } from '../../data/index.ts';
 import { Body } from './Body.tsx';
-import { FailureNote } from './FailureNote.tsx';
 import type { RowActionHandlers } from './MessageActions.tsx';
 import { timelineMessages } from './messages.ts';
 import { dayOf, isKnownKind, rowFacts } from './rows.ts';
@@ -22,6 +21,13 @@ const MessageActions = lazy(() =>
 );
 const DeleteDialog = lazy(() =>
   import('./DeleteDialog.tsx').then((module) => ({ default: module.DeleteDialog })),
+);
+/**
+ * A refused change's note loads, with the actions' texts, when a row first has one: it appears
+ * after the refusal arrives in any case, so loading it then adds no shift of its own.
+ */
+const FailureNote = lazy(() =>
+  import('./FailureNote.tsx').then((module) => ({ default: module.FailureNote })),
 );
 
 /**
@@ -311,7 +317,11 @@ function StoredContent({
           }}
         />
       ) : null}
-      {failure === undefined ? null : <FailureNote note={failure} tabIndex={tabIndex} />}
+      {failure === undefined ? null : (
+        <Suspense fallback={null}>
+          <FailureNote note={failure} tabIndex={tabIndex} />
+        </Suspense>
+      )}
     </>
   );
 }

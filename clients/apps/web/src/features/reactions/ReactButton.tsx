@@ -5,6 +5,7 @@ import { lazy, Suspense, useState } from 'react';
 import { useChatClient, useFailureLog, useOutdated } from '../../data/index.ts';
 import { announce, IconButton, Spinner, useT } from '../../ui/index.ts';
 import { reactionMessages } from './messages.ts';
+import { reactionPickerMessages } from './picker/messages.ts';
 import { toggleReaction } from './toggle.ts';
 
 /** The standard set's picker loads when first opened (out of the first load). */
@@ -25,7 +26,8 @@ export function ReactButton({
   readonly tabIndex: number;
   readonly onOpenChange: (open: boolean) => void;
 }) {
-  const t = useT(reactionMessages);
+  const t = useT(reactionPickerMessages);
+  const tRow = useT(reactionMessages);
   const client = useChatClient();
   const failures = useFailureLog();
   const outdated = useOutdated();
@@ -58,7 +60,7 @@ export function ReactButton({
               onPick={(emoji) => {
                 change(false);
                 toggleReaction(client, failures, view, emoji).catch(() => {
-                  announce(t(outdated ? 'notQueuedOutdated' : 'notQueued'), 'assertive');
+                  announce(tRow(outdated ? 'notQueuedOutdated' : 'notQueued'), 'assertive');
                 });
               }}
             />

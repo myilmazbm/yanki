@@ -1,11 +1,11 @@
 import type { Translate } from '@yanki/i18n';
 import { AlertCircle, X } from 'lucide-react';
-import { useCallback } from 'react';
-import { useFailureLog, useOperationFailureListener } from '../../data/index.ts';
+import { useEffect, useRef } from 'react';
+import { useFailureLog } from '../../data/index.ts';
 import type { FailureNote as Note } from '../../data/index.ts';
 import { announce, IconButton, useT } from '../../ui/index.ts';
-import type tr from './i18n.tr.ts';
-import { timelineMessages } from './messages.ts';
+import type tr from './actions/i18n.tr.ts';
+import { timelineActionMessages } from './actions/messages.ts';
 
 /** The sentence of a failed edit, delete or reaction (also what is announced). */
 export function failureText(t: Translate<typeof tr>, note: Note): string {
@@ -42,7 +42,8 @@ function reasonOf(note: Note): Reason {
 }
 
 /**
- * A refused edit, delete or reaction, told near its message (T14 rule 5): the operation has left
+ * (Loaded on first use, with its texts: a row at rest has no note.) A refused edit, delete or
+ * reaction, told near its message (T14 rule 5): the operation has left
  * the queue and the row is back at its server state; the note stays until dismissed or until a
  * new change of that message is queued. The list reads the conversation's notes once and hands
  * each row its own (`useOperationFailures`, `latestFailure`): no subscription per row.
@@ -54,7 +55,7 @@ export function FailureNote({
   readonly note: Note;
   readonly tabIndex: number;
 }) {
-  const t = useT(timelineMessages);
+  const t = useT(timelineActionMessages);
   const log = useFailureLog();
   return (
     <div className="mt-1 flex items-center gap-2 text-xs text-danger-fg">
@@ -74,17 +75,18 @@ export function FailureNote({
 }
 
 /**
- * Announces every refused edit, delete or reaction once, while a conversation is on screen (the
- * shell mounts one): screen reader users hear what the row shows.
+ * Announces the refused edits, deletes and reactions the first-load announcer collected
+ * (`FailureAnnouncer.tsx`), each once, in order: screen reader users hear what the row shows.
  */
-export function OperationFailureAnnouncer() {
-  const t = useT(timelineMessages);
-  const listener = useCallback(
-    (note: Note) => {
+export function FailureAnnouncements({ notes }: { readonly notes: readonly Note[] }) {
+  const t = useT(timelineActionMessages);
+  const announced = useRef(0);
+  useEffect(() => {
+    for (const note of notes) {
+      if (note.serial <= announced.current) continue;
+      announced.current = note.serial;
       announce(failureText(t, note), 'assertive');
-    },
-    [t],
-  );
-  useOperationFailureListener(listener);
+    }
+  }, [notes, t]);
   return null;
 }

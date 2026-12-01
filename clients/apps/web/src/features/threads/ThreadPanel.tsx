@@ -10,7 +10,7 @@ import {
 } from '../../data/index.ts';
 import type { TimelineEntry } from '../../data/index.ts';
 import { Banner, Button, IconButton, Spinner, useT } from '../../ui/index.ts';
-import { threadMessages } from './messages.ts';
+import { threadPanelMessages } from './panel/messages.ts';
 
 export interface ThreadPanelProps {
   readonly conversationId: string;
@@ -37,7 +37,7 @@ export default function ThreadPanel({
   renderList,
   composer,
 }: ThreadPanelProps) {
-  const t = useT(threadMessages);
+  const t = useT(threadPanelMessages);
   const self = useSelfId();
   const conversation = useConversation(conversationId);
   const name = useConversationName(conversation);

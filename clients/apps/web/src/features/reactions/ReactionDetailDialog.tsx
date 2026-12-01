@@ -13,6 +13,7 @@ import {
   useT,
 } from '../../ui/index.ts';
 import { reactionMessages } from './messages.ts';
+import { reactionPickerMessages } from './picker/messages.ts';
 
 /** Names per page of the detail read (the server takes 1–200). */
 const PAGE = 100;
@@ -44,7 +45,8 @@ export default function ReactionDetailDialog({
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
-  const t = useT(reactionMessages);
+  const t = useT(reactionPickerMessages);
+  const tChip = useT(reactionMessages);
   const format = useFormatters();
   const client = useChatClient();
   const groups = view.displayReactions;
@@ -128,7 +130,7 @@ export default function ReactionDetailDialog({
               key={group.emoji}
               type="button"
               aria-pressed={group.emoji === emoji}
-              aria-label={t('chipLabel', { emoji: group.emoji, count: group.count })}
+              aria-label={tChip('chipLabel', { emoji: group.emoji, count: group.count })}
               className={cx(
                 'inline-flex h-(--yk-size-control-sm) items-center gap-1 rounded-full border px-2 text-sm',
                 group.emoji === emoji
