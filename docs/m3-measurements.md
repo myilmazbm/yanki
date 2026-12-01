@@ -1625,12 +1625,15 @@ yazılır. Kullanıcılar: sorguların %10'u 20 ağır kullanıcıdan, kalanı o
   arama bütçesinde) `q=sözcük&in=konuşma`'yı 125 ms'de bir sorar; mesaj sonuçta görünene kadar (yeni), düzenlenip eski sözcük onu
   bulmayana kadar (düzenleme-eski) ve yeni sözcük bulana kadar (düzenleme-yeni), silinip yeni sözcük bulmayana kadar (silme).
   Süre Ack'in gelişinden (commit ondan öncedir) değişikliği gösteren yanıta; çözünürlük 125 ms. Sınır p99 ≤ 2 sn. Ürünün kendi
-  `search.feed_lag_ms`'i (dakikalık, `metrics_1m`) yanına yazılır. **Tür ve geç satır ayrımı (`yanki.search.feed_lag` `kind`,
-  `yanki.search.feed_late_rows`) dışarıdan okunamıyor:** koşu dökümü (`YankiInstrumentDump`) Search ölçerini dinlemez,
-  `metrics_1m`'de türsüz gecikme vardır, geç satır yoktur; lider karar verir.
+  `search.feed_lag_ms`'i (dakikalık, `metrics_1m`) yanına yazılır. Tür ve geç satır ayrımı (`yanki.search.feed_lag` `kind`, `yanki.search.feed_late_rows`) arama süreçlerinin koşu dökümünden okunur
+(lider, `main` `13688d0`: döküm artık Search ölçerini de dinler; arama adımının ve adım 2'nin yapısı bu commit'ten sonraki
+`main`'dir). Satırın ölçüsü istemci tarafındaki sondadır; döküm ve `metrics_1m` üçüncü ve ikinci görüştür; üçü ayrışırsa burada
+söylenir.
 - Yeniden kurma tatbikatı: saniyede 20 sorgu ve madde 3'ün yükü sürerken bir arama sürecinin dizininde `yanki search rebuild`
   (ürünün komut satırı). Sorgu hatası 0, yer değiştirme doğrulanır (`current` ve olay 3609), belge sayısı, süre, hız; 500M için süre
   hesaptır (aşağıda 500M'lik kurmanın ölçülen hızıyla birlikte).
-- Düğüm öldürme: saniyede 20 sorgu sürerken iki arama sürecinden biri `Stop-Process -Force`; öldürmeden 5 sn sonrası başarısız sorgu
-  0; o 5 sn'deki hata sayısı ve p99 ayrıca.
+- Düğüm öldürme: saniyede 20 sorgu sürerken iki arama sürecinden biri `Stop-Process -Force`; satır "öldürmeden 5 sn sonrasından
+  itibaren başarısız sorgu 0" ile yargılanır; ilk 5 sn'nin hata sayısı ve p99'u yanında. Ölü sürece yönelen isteklerin ~1 sn'lik
+  beklemeleri (küçük ölçekte öldürmede ve 7–8 sn'de, süreç ~15 sn'de canlılar listesinden çıkana kadar) ürünün davranışıdır (liderin
+  izleme listesinde), satırın başarısızlığı değildir: ilk 20 sn'nin bu yavaş isteklerinin sayısı ve süreleri kaydedilir.
 - P20 (bo): silinen metin temizliğinin maliyeti; P20 (bq): başlangıç maliyeti ısınma dahil (500M'de).
