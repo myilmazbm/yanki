@@ -329,7 +329,9 @@ export type StoredOperationKind = 'edit' | 'delete' | 'addReaction' | 'removeRea
 /**
  * `pending`: queued, not answered yet. `acked`: an edit or reaction answered with `Ack{rev}` whose
  * state has not arrived; it is the pending layer (rule 7) until the stored `rev` reaches `ackRev`.
- * `failed`: a permanent error; the layer is gone and the user is told (rule 5).
+ * `failed`: no longer written. A permanent error removes the operation in the write that records
+ * it (rule 5) and the app is told through `operationFailed`; a store written before that change
+ * may still hold one, and it is no pending layer.
  */
 export type StoredOperationState = 'pending' | 'acked' | 'failed';
 

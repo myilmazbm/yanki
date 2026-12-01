@@ -330,11 +330,15 @@ Tek yazma yolu ve `rev` kuralı biçim değiştirmedi; M3'ün her olayı ve ipuc
   ve sayfaların `myReactions` zarfı (tam küme: listelenenler "var", geri kalan her emoji için tek bir `*` bilgisi "yok") ve
   kendi tepki işleminin ack'i. Hiçbiri bir şey söylemediyse durum `unknown`'dur.
 - **Mention ve sayaçlar** (T4). Taban `(B, Bs)` `StoredConversation.mentionBase`'tedir: `/sync` satırı `(mentionCount,
-lastSeq)` (eşitlikte `/sync` kazanır), okuma imleci `max(Bs, W)`'ye ulaşınca (`MarkRead` ack'i, `ReadUpdated`) ve kendi kök
-  gönderimi (`Ack` ya da öteki cihazdan gelen kendi kökü) `(0, r)`. İlk kez `rev = 0` ile saklanan, kullanıcıyı anan ve
+lastSeq)`, okuma imleci `max(Bs, W)`'ye ulaşınca (`MarkRead` ack'i, `ReadUpdated`) ve kendi kök gönderimi (`Ack` ya da
+  öteki cihazdan gelen kendi kökü) `(0, r)`. İkinci bileşen eşitse sıfırlama noktası kazanır (P20 (bd)): sıfırlamadan önce
+  okunmuş bir `/sync` eski sayıyı geri getirmez ve son `/sync`'in `lastSeq`'ine kadar okuyan kullanıcının rozeti hemen söner.
+  Tutulan bir yanıt, M3 alanlarını okumayan bir düğümden `parentId`'siz gelse de yanıttır (`parentId` değişmez): kök sayılıp
+  imleci ilerletmez. İlk kez `rev = 0` ile saklanan, kullanıcıyı anan ve
   başkasının gönderdiği mesajın `seq`'i `mentionSeqs`'e girer; herkese seslenme `everyoneSeq`'i yükseltir. Okunmamış sayısı
   `L = max(W, Bs)` ile hesaplanır; tutulan yanıtların ve kendi mesajlarının kümesi motorun belleğindedir (açılışta okuma
-  imlecinin üstünden bir kez okunur).
+  imlecinin üstünden bir kez okunur) ve yalnız kesintisiz pencerede (`H < seq ≤ W`) olanlar sayılır (P20 (bf)): kopuk aralık
+  ve thread sayfası sayıyı değiştirmez, pencereye katılan aralık o andan sayılır.
 - **Ack durum kaynağı değildir** (T2): düzenleme ve tepki ack'i işlemi `acked` yapar ve ack `rev`'ini saklar; saklanan
   `rev` ona ulaşınca işlem aynı yazımda kuyruktan çıkar. Silmenin ack'i durum kaynağıdır, yalnız saklanan `rev` kesin
   küçükken; `deletedByModerator` ve `deletedAt` tahmindir. Konuşma silinince ya da sıfırlanınca onun `acked` işlemleri de
@@ -360,13 +364,17 @@ silme, tepki ekleme ve kaldırma. M3'te:
   M3 gönderimi konuşmanın sonraki gönderimlerini de bekletir. Silme M2 isteğidir.
 - Tanınmayan hata kodu o istek için kalıcıdır; telde ad olarak geldiği ve istemci onu çözemediği için `UNSPECIFIED` (0)
   olarak okunan kod da tanınmayandır. Kalıcı hatada gönderim kaydı `failed` kalır ve ona bağlı işlemler aynı yazımda düşer
-  (ayrıca bildirilmez); öteki işlemler `failed` olarak kalır, katmanları kalkar, `operationFailed` olayı bildirir. Aynı
-  mesajda aynı türden yeni bir işlem başarısız olanın yerini alır. **Açık (lider kararı):** protokolün T14 kural 5'i bu
-  işlemlerin kuyruktan çıkmasını söyler; `failed` olarak kalmaları `hasPendingOperations()`'ı ve denetimin
-  `failedOperations` sayısını kalıcı yapar.
-- `hasPendingOperations()` gönderimleri (bekleyen ya da `failed`) ve ack almamış işlemleri sayar; ack almış (`acked`,
-  yalnız katmanı bekleyen) işlem sayılmaz. Ack'i gelen işlemin mesajı yerelde tutulmuyorsa işlem hemen kuyruktan çıkar
-  (katmanın gösterileceği yer yoktur; sonra okunan durum ack'ten eski olamaz).
+  (ayrıca bildirilmez). Kalıcı hataya düşen düzenleme, silme ve tepki işlemi hatayı kaydeden yazımda kuyruktan çıkar (T14
+  kural 5, P20 (be)): katmanı kalkar, mesaj sunucudaki hâliyle görünür (`failed` değildir), `operationFailed` bir kez
+  bildirir; saklanan işlemin `failed` durumu artık yazılmaz. Kayıp denetiminin `failedOperations` sayısı başarısız
+  gönderimlerdir.
+- `hasPendingOperations()` gönderimleri (bekleyen ya da `failed`; başarısız gönderim kullanıcının yeniden denemesini ya da
+  atmasını bekler) ve bekleyen işlemleri sayar; ack almış (`acked`, yalnız katmanı bekleyen) işlem sayılmaz. Ack'i gelen
+  işlemin mesajı yerelde tutulmuyorsa işlem hemen kuyruktan çıkar (katmanın gösterileceği yer yoktur;
+  sonra okunan durum ack'ten eski olamaz).
+- Gönderimin mesajı ack'ten önce bir sayfa ya da doldurmayla saklandıysa, o `clientMsgId` ile anılan bekleyen ve sonradan
+  sıraya giren işlemler hemen mesaj kimliğiyle anılır (kural 3); böylece kimlikle sıraya giren sonraki bir işlemin önüne
+  geçilmez.
 - Ack almış bir gönderimin `clientMsgId`'si ile anılan ve son 500 mesajda bulunamayan mesaja işlem reddedilmez:
   `operationFailed` `ERROR_CODE_NOT_FOUND` ile bildirir.
 - Bekleyen katman `MessageView`'dadır: `displayBody`, `displayMentions`, `displayReactions`, `pending`, `failed`.
@@ -664,10 +672,17 @@ denetimi karmaşa altında ve sakinleşmeden sonra koşar; hiçbir `audit_mismat
 istemcinin uçuştaki yazımı kalmayınca çözülür. Durdurulmuş motor yeni yazım kabul etmez: geç gelen bir sayfa, `/sync` ya da ack
 silinmekte olan veritabanına yazılmaz (reddedilir, yeniden denenmez).
 
-**Açık noktalar (lider kararı, düzeltme turu).** (1) T4: `/sync` tabanı eşit `seq`'te kazandığı için, son `/sync`'ten beri
-yeni mesaj gelmemiş bir konuşmayı sonuna kadar okumak mention sayacını sıfırlamaz; sayı sonraki `/sync`'e kadar kalır.
-(2) Kopuk aralığın mesajları okunmamış sayısındaki dışlamalara girer (protokolün formülü); P19 (f) kopuk aralığın okunmamış
-sayısını etkilemediğini söyler. İkisi de karara bağlandı (`docs/m3-plan.md` P20: eşitlikte sıfırlama noktası kazanır; kopuk aralık okunmamış sayısına girmez) ve motorun ek işinde uygulanır.
+**`MarkRead`.** Konuşma başına saniyede en çok bir; bağlantı kopması, zaman aşımı ya da geçici hata (`RATE_LIMITED`,
+`UNAVAILABLE`, `INTERNAL`) sonrası aynı değer yeniden gönderilir (sunucu en büyüğü tutar). Süreç içinde istenmiş bir değer
+ikinci kez gönderilmez; yeni bir süreç ise yerel imleç zaten oradaysa da bir kez gönderir (çökme yerel imleci sunucununkinin
+önüne geçirmiş olabilir).
+
+**Kayıp denetimi ve görünürlük.** Denetim yetiştiğini sandığı bir aralıkta fark bulursa doldurmadan önce motorun olağan
+uzlaştırmasını (`reconcile()`, `/sync`) bekler: son `/sync`'ten beri geçmişsiz yeniden eklenmeyle yükselen görünürlük sınırını
+istemci yalnız `/sync` satırından öğrenir; sunucunun özeti sınırın altını dışarıda bırakır, satır ise konuşmayı sıfırlar.
+Denetimin sunucuyu okumak için motorun sahip olmadığı ikinci bir yolu yoktur. `reconcile()` çağrıdan sonra yola çıkan bir
+`/sync` bitince çözülür (uçuştaki bir istek yetmez); durdurulmuş motorda hemen çözülür. Protokolün "yalnız yetiştiğinde
+karşılaştır" kuralı görünürlük sınırından söz etmez (lider için açık nokta).
 
 | Yüzey | Yer | Dolduran |
 |---|---|---|

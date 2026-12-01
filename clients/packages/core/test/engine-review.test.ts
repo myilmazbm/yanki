@@ -377,3 +377,69 @@ describe('sync engine (review fixes)', () => {
     t.engine.dispose();
   });
 });
+
+describe('mention base: on an equal seq the reset point wins (P20 bd)', () => {
+  const base = (t: ReturnType<typeof setup>): unknown => t.engine.conversation(CONV)?.mentionBase;
+  const synced = (lastSeq: bigint, mentionCount?: number, lastReadSeq = 0n): SyncResult => ({
+    conversations: [
+      { ...row(lastSeq), lastReadSeq, ...(mentionCount === undefined ? {} : { mentionCount }) },
+    ],
+    serverTime: 0,
+  });
+
+  it('in every order of a /sync row and a read to the end', async () => {
+    const t = setup(5n);
+    await t.engine.open(USER);
+    await t.engine.applySync(synced(5n, 2));
+    expect(base(t)).toEqual({ count: 2, seq: 5n });
+    // Read to the end with nothing newer held: a reset point at the row's own seq, at once.
+    await t.engine.markReadAcked(CONV, 5n);
+    expect(base(t)).toEqual({ count: 0, seq: 5n });
+    // A /sync read before the reset arrives late: the old count does not come back.
+    await t.engine.applySync(synced(5n, 2, 2n));
+    expect(base(t)).toEqual({ count: 0, seq: 5n });
+    // One read after it carries 0 anyway.
+    await t.engine.applySync(synced(5n, 0, 5n));
+    expect(base(t)).toEqual({ count: 0, seq: 5n });
+    t.engine.dispose();
+  });
+
+  it('for a read on another device and an own root, before or after the row', async () => {
+    const t = setup(6n);
+    await t.engine.open(USER);
+    await t.engine.applySync(synced(5n, 1));
+    await t.connect();
+    // Another device read to the end (ReadUpdated), then a /sync from before it.
+    t.engine.handleFrame(
+      create(ServerFrameSchema, {
+        body: { case: 'readUpdated', value: { conversationId: CONV, lastReadSeq: 5n } },
+      }),
+    );
+    await t.settle();
+    await t.engine.applySync(synced(5n, 1));
+    expect(base(t)).toEqual({ count: 0, seq: 5n });
+    // An own root from another device at 6 is a reset point; a row at 6 cannot undo it.
+    const own = appended(6n);
+    if (own.body.case === 'messageAppended' && own.body.value.message !== undefined)
+      own.body.value.message.senderId = USER;
+    t.engine.handleFrame(own);
+    await t.settle();
+    expect(base(t)).toEqual({ count: 0, seq: 6n });
+    await t.engine.applySync(synced(6n, 3, 2n));
+    expect([base(t), t.engine.conversation(CONV)?.lastReadSeq]).toEqual([
+      { count: 0, seq: 6n },
+      6n,
+    ]);
+    t.engine.dispose();
+  });
+
+  it('but a row of a node below level 3 (no mentionCount) is no reset point', async () => {
+    const t = setup(5n);
+    await t.engine.open(USER);
+    await t.engine.applySync(synced(5n));
+    expect(base(t)).toEqual({ count: 0, seq: 5n });
+    await t.engine.applySync(synced(5n, 2));
+    expect(base(t)).toEqual({ count: 2, seq: 5n });
+    t.engine.dispose();
+  });
+});

@@ -58,8 +58,11 @@ interface Setup {
  * A server that commits each clientMsgId once (a repeat gets the original Ack) and answers
  * through `decide`: `ack`, an error code to reject, or `hold` to never answer.
  */
-async function setup(decide: (body: string, attempt: number) => string): Promise<Setup> {
-  const server = startMemoryServer({ welcome: { userId: USER } });
+async function setup(
+  decide: (body: string, attempt: number) => string,
+  featureLevel = 0,
+): Promise<Setup> {
+  const server = startMemoryServer({ welcome: { userId: USER, featureLevel } });
   const clock = createFakeClock();
   const storage = new MemoryStorage();
   const received: { clientMsgId: string; body: string }[] = [];
@@ -209,6 +212,40 @@ describe('outbox', () => {
     expect(s.received.map((r) => r.body)).toEqual(['x', 'y']);
     const [failed] = await s.storage.listOutbox();
     expect(failed).toMatchObject({ body: 'x', state: 'failed' });
+    client.stop();
+  });
+
+  it('drops a refused edit from the queue and keeps a refused send (T14 rule 5, P20 be)', async () => {
+    const s = await setup((body) => (body === 'x' ? 'ERROR_CODE_NOT_FOUND' : 'ack'), 3);
+    s.server.onRequest('editMessage', () => ({ error: { code: 'ERROR_CODE_FORBIDDEN' } }));
+    const client = s.client();
+    const failures: unknown[] = [];
+    client.on('operationFailed', (failure) => failures.push(failure));
+    await client.send(C1, 'a');
+    const refused = await client.send(C1, 'x');
+    await s.settle();
+    const [stored] = await client.listMessages(C1, { limit: 10 });
+    const id = stored?.id ?? '';
+    await client.editMessage(C1, { messageId: id }, 'a edited');
+    await s.settle();
+    // The edit is gone from the store and the views; the message shows its server state.
+    expect(await s.storage.listOperations()).toEqual([]);
+    expect(await client.messageView(C1, { messageId: id })).toMatchObject({
+      displayBody: 'a',
+      pending: [],
+      failed: false,
+    });
+    // The send stays as failed, for the user to retry or discard; signing out would lose it.
+    expect(await client.messageView(C1, { clientMsgId: refused })).toMatchObject({
+      failed: true,
+    });
+    expect(failures).toEqual([
+      { kind: 'send', conversationId: C1, clientMsgId: refused, code: 'ERROR_CODE_NOT_FOUND' },
+      { kind: 'edit', conversationId: C1, messageId: id, code: 'ERROR_CODE_FORBIDDEN' },
+    ]);
+    expect(client.hasPendingOperations()).toBe(true);
+    await client.discardSend(refused);
+    expect(client.hasPendingOperations()).toBe(false);
     client.stop();
   });
 

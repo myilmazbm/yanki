@@ -281,15 +281,31 @@ function baseSeq(c: StoredConversation): bigint {
   return c.mentionBase?.seq ?? 0n;
 }
 
-/** Move the mention base to `(count, seq)` when `seq` is beyond it (`/sync`: also when equal). */
+/**
+ * Move the mention base to `(count, seq)` when `seq` is beyond it. On an equal `seq` the reset
+ * point wins (T4; docs/m3-plan.md P20 bd): a `/sync` row read before the reset brings the old
+ * count back no more, one read after it carries 0 anyway. A reset point is `(0, r)` with the read
+ * cursor at `r` or beyond (both of its sources move the cursor there), so a base of that shape is
+ * kept against a `/sync` row of the same `seq`; any other base gives way to the newer row (a row
+ * of a node below level 3 lacks `mentionCount` and reads as 0 without being a reset).
+ */
 function setMentionBase(
   c: StoredConversation,
   count: number,
   seq: bigint,
-  fromSync: boolean,
+  source: 'sync' | 'reset',
 ): void {
-  const current = baseSeq(c);
-  if (c.mentionBase !== undefined && (fromSync ? seq < current : seq <= current)) return;
+  const current = c.mentionBase;
+  if (current !== undefined) {
+    if (seq < current.seq) return;
+    if (seq === current.seq) {
+      const resetHeld = current.count === 0 && c.lastReadSeq >= seq;
+      if (current.count !== count && (source === 'reset' || !resetHeld)) {
+        c.mentionBase = { count, seq };
+      }
+      return;
+    }
+  }
   c.mentionBase = { count, seq };
   const marks = c.mentionSeqs?.filter((s) => s > seq);
   if (marks === undefined || marks.length === 0) delete c.mentionSeqs;
@@ -348,8 +364,8 @@ function copyServerFields(c: StoredConversation, row: SyncConversation): void {
     if (value === undefined) Reflect.deleteProperty(target, key);
     else target[key] = value;
   }
-  // The row is a mention base at its lastSeq (equal: the row wins, T4).
-  setMentionBase(c, row.mentionCount ?? 0, row.lastSeq, true);
+  // The row is a mention base at its lastSeq (equal: a reset point there wins, T4).
+  setMentionBase(c, row.mentionCount ?? 0, row.lastSeq, 'sync');
 }
 
 /** Insert a range into a sorted list, merging the ones it touches (`a.to + 1 ≥ b.from`). */
@@ -403,6 +419,13 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private readonly mirror = new Map<string, StoredConversation>();
   /** `clientMsgId → conversationId` of the committed outbox. */
   private readonly outboxIndex = new Map<string, string>();
+  /**
+   * `clientMsgId → message id` of own messages stored while their send's outbox entry remains (a
+   * page or a fill brought the message before its Ack): an operation queued on that
+   * `clientMsgId` afterwards is named at once (rule 3), so it cannot fall behind a later one
+   * queued on the id.
+   */
+  private readonly storedSends = new Map<string, string>();
   /** Committed operations by `opId`. */
   private readonly operationMirror = new Map<string, StoredOperation>();
   private readonly unreadIndex = new Map<string, UnreadIndex>();
@@ -516,6 +539,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     for (const conversation of conversations) this.mirror.set(conversation.id, conversation);
     this.outboxIndex.clear();
     for (const entry of outbox) this.outboxIndex.set(entry.clientMsgId, entry.conversationId);
+    this.storedSends.clear();
     this.operationMirror.clear();
     for (const operation of operations) this.operationMirror.set(operation.opId, operation);
     this.activityOrder = (newest[0]?.order ?? 0) + 1;
@@ -605,19 +629,25 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   /**
    * The held messages of `(after, to]` that the client's unread count leaves out: thread replies
-   * and the user's own messages ("Okunmamış sayısı (istemci)"). `own` tells whether the message
-   * at a `seq` is held and the user's (the everyone indicator's exception, T4).
+   * and the user's own messages ("Okunmamış sayısı (istemci)"). Only messages held in the
+   * contiguous window (`H < seq ≤ W`) count (P19 f, P20 bf): one held only in a detached range, or
+   * only through a thread page outside the window, changes nothing a user sees, and neither does
+   * its eviction. `own` tells whether the message at a `seq` is held and the user's (the
+   * everyone indicator's exception, T4).
    */
   unreadExclusions(conversationId: string, after: bigint, to: bigint): number {
     const index = this.unreadIndex.get(conversationId);
     if (index === undefined) return 0;
+    const c = this.mirror.get(conversationId);
+    const low = c === undefined ? after : maxBig(after, c.historyFrontier);
+    const high = c === undefined ? to : minBig(to, c.seqWatermark);
     let count = 0;
     const seen = new Set<bigint>();
     for (const set of [index.replies, index.own]) {
       for (const seq of set) {
         // Below the read cursor nothing is counted any more.
         if (seq <= after) set.delete(seq);
-        else if (seq <= to && !seen.has(seq)) {
+        else if (seq > low && seq <= high && !seen.has(seq)) {
           seen.add(seq);
           count += 1;
         }
@@ -693,6 +723,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       if (await this.claimStore(userId)) {
         this.mirror.clear();
         this.outboxIndex.clear();
+        this.storedSends.clear();
         this.operationMirror.clear();
         this.unreadIndex.clear();
         this.myThreads.clear();
@@ -871,7 +902,17 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       for (const id of changes.deleteOutbox ?? []) tx.deleteOutbox(id);
       for (const entry of changes.putOutbox ?? []) tx.putOutbox(entry);
       for (const op of changes.deleteOperations ?? []) tx.deleteOperation(op);
-      for (const op of changes.putOperations ?? []) tx.putOperation(op);
+      for (const op of changes.putOperations ?? []) {
+        // Rule 3: the message of this send is already stored, so its id is known.
+        const id = op.clientMsgId === undefined ? undefined : this.storedSends.get(op.clientMsgId);
+        if (id === undefined) {
+          tx.putOperation(op);
+        } else {
+          const named: StoredOperation = { ...op, messageId: id };
+          delete named.clientMsgId;
+          tx.putOperation(named);
+        }
+      }
     });
   }
 
@@ -980,11 +1021,14 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     });
   }
 
-  /** An operation failed permanently (rule 5): it stays as `failed`, its layer is gone. */
-  failOperation(operation: StoredOperation, code: string): Promise<void> {
-    return this.writeQueue({
-      putOperations: [{ ...operation, state: 'failed', error: code }],
-    });
+  /**
+   * An edit, delete or reaction failed permanently (rule 5; docs/m3-plan.md P20 be): it leaves the
+   * queue in this write, so its layer is gone and the message shows its stored state again. The
+   * outbox tells the app through `operationFailed` once this write is committed; the code goes
+   * there, not into the store (the stored `failed` state is no longer written).
+   */
+  failOperation(operation: StoredOperation, _code: string): Promise<void> {
+    return this.writeQueue({ deleteOperations: [operation] });
   }
 
   /**
@@ -1036,9 +1080,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   /**
    * Reconcile now: `/sync`, then fill every hole. Resolves after the next `/sync` completed
-   * (successfully or not); the fills it triggers may still be running.
+   * (successfully or not), one whose request left after this call; the fills it triggers may
+   * still be running. A disposed engine resolves at once.
    */
   reconcile(): Promise<void> {
+    if (this.isDisposed()) return Promise.resolve();
     return new Promise<void>((resolve) => {
       this.syncWaiters.push(resolve);
       this.requestSync(0, 'full');
@@ -1412,17 +1458,22 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         for (const seq of [...set]) if (seq >= span.from && seq <= span.to) set.delete(seq);
       }
     }
+    // Only entries this write removed: the own event and the Ack of one send both delete it,
+    // and the second must not report it resolved again.
+    const resolved = [...tx.outboxDelete].filter((id) => this.outboxIndex.has(id));
+    for (const id of tx.outboxDelete) {
+      this.outboxIndex.delete(id);
+      this.storedSends.delete(id);
+    }
+    for (const [id, entry] of tx.outboxPut) this.outboxIndex.set(id, entry.conversationId);
     for (const message of tx.dirtyMessages.values()) {
       this.indexUnread(message);
       if (message.senderId === this.userId) {
         this.noteMyThread(message.conversationId, message.parentId ?? message.id, true);
+        if (this.outboxIndex.get(message.clientMsgId) === message.conversationId)
+          this.storedSends.set(message.clientMsgId, message.id);
       }
     }
-    // Only entries this write removed: the own event and the Ack of one send both delete it,
-    // and the second must not report it resolved again.
-    const resolved = [...tx.outboxDelete].filter((id) => this.outboxIndex.has(id));
-    for (const id of tx.outboxDelete) this.outboxIndex.delete(id);
-    for (const [id, entry] of tx.outboxPut) this.outboxIndex.set(id, entry.conversationId);
     const operationsChanged = tx.operationPut.size > 0 || tx.operationDelete.size > 0;
     for (const id of tx.operationDelete) this.operationMirror.delete(id);
     for (const [id, op] of tx.operationPut) this.operationMirror.set(id, op);
@@ -1575,15 +1626,16 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private readCursorReached(tx: Transaction, conversationId: string, seq: bigint): void {
     const current = tx.peek(conversationId);
     if (current === undefined) return;
-    // OPEN (lead decision, fix round F2): on an equal seq the /sync base wins (T4), so reading to
-    // the base's own lastSeq with nothing newer keeps the base's count until the next /sync.
+    // Reading to the base's own lastSeq with nothing newer held is a reset point too: on an equal
+    // seq the reset point wins (P20 bd), so the badge goes out at once, not at the next /sync.
     const end = maxBig(baseSeq(current), current.seqWatermark);
-    const reset = seq >= end && end > baseSeq(current);
+    const base = current.mentionBase;
+    const reset = seq >= end && (base === undefined ? end > 0n : base.seq < end || base.count > 0);
     if (seq <= current.lastReadSeq && !reset) return;
     const c = tx.edit(conversationId);
     if (c === undefined) return;
     if (seq > c.lastReadSeq) c.lastReadSeq = seq;
-    if (reset) setMentionBase(c, 0, end, false);
+    if (reset) setMentionBase(c, 0, end, 'reset');
   }
 
   /**
@@ -1601,7 +1653,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     // Below the visibility frontier (K7): a late frame from before a removal and re-add. The
     // member may not hold it; its seq and rev are history, never a hole.
     if (current?.synced === true && message.seq < current.visibleFromSeq) return;
-    const known = tx.message(message.id) !== undefined;
+    const held = tx.message(message.id);
+    const known = held !== undefined;
     // A late MessageAppended for a history message (seq ≤ H) that is not held may carry a state
     // older than a change the rev watermark already covers (Wr starts at /sync's lastRev, rule
     // 2): it is not stored; the history page brings the current state. An Ack is exact.
@@ -1636,20 +1689,14 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       if (this.userId !== null && message.senderId === this.userId) {
         // docs/protocol.md "Gönderim", "Thread (T1)": the sender's other devices advance the
         // read cursor on an own root (not on an own reply), and the root is a reset point of
-        // the mention counter at its seq (T4 base source 2 b).
-        if (message.parentId === undefined) {
+        // the mention counter at its seq (T4 base source 2 b). `parentId` never changes, so a
+        // message held as a reply stays one when a node below level 3 sends it without the field.
+        if (message.parentId === undefined && held?.parentId === undefined) {
           if (message.seq > c.lastReadSeq) c.lastReadSeq = message.seq;
-          setMentionBase(c, 0, message.seq, false);
+          setMentionBase(c, 0, message.seq, 'reset');
         }
         if (this.outboxIndex.get(message.clientMsgId) === message.conversationId) {
           tx.deleteOutbox(message.clientMsgId);
-        }
-        // Operations that waited for this send's id now name the message (rule 3).
-        for (const op of this.operationsOf(tx, message.conversationId)) {
-          if (op.clientMsgId !== message.clientMsgId) continue;
-          const named: StoredOperation = { ...op, messageId: message.id };
-          delete named.clientMsgId;
-          tx.putOperation(named);
         }
       }
     } else {
@@ -1702,6 +1749,16 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       current = state;
       this.clearLayers(tx, state);
       if (existing === undefined) this.firstApplied(tx, c, state);
+    }
+    // Rule 3: operations that waited for this send's id name the message now, whatever brought
+    // it (the Ack, the own event, or a page or fill when those were lost).
+    if (this.userId !== null && message.senderId === this.userId) {
+      for (const op of this.operationsOf(tx, message.conversationId)) {
+        if (op.clientMsgId === undefined || op.clientMsgId !== message.clientMsgId) continue;
+        const named: StoredOperation = { ...op, messageId: message.id };
+        delete named.clientMsgId;
+        tx.putOperation(named);
+      }
     }
     let local = tx.local(message.id);
     if (message.thread !== undefined) {
@@ -1844,9 +1901,9 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   }
 
   /**
-   * Keep the unread index in step with a stored message. OPEN (lead decision, fix round F8): a
-   * message of a detached range counts here too, as the protocol's formula says, while P19 (f)
-   * says a detached range does not affect the unread count.
+   * Keep the unread index in step with a stored message. Every held message above the read cursor
+   * is indexed, wherever it is held; {@link unreadExclusions} counts only the contiguous window's,
+   * so a detached range the window later absorbs counts from then on.
    */
   private indexUnread(message: StoredMessage): void {
     const own = message.senderId === this.userId;
@@ -2024,6 +2081,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private async runSync(): Promise<void> {
     if (this.isDisposed()) return;
     this.syncInFlight = true;
+    // Only the waiters of this request: one that came while it was in flight waits for the next.
+    const waiters = this.syncWaiters.splice(0);
     const scope = this.syncScope;
     this.syncScope = new Set();
     const snapshot = this.snapshot();
@@ -2043,11 +2102,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       this.mergeScope(scope === 'full' ? scope : [...scope]);
     } finally {
       this.syncInFlight = false;
+      for (const waiter of waiters) waiter();
     }
     if (this.isDisposed()) return;
     // Every `/sync` reads the teams too, with the same delay and coalescing ("İpuçları (M3)").
     if (ok) this.requestTeams(0);
-    for (const waiter of this.syncWaiters.splice(0)) waiter();
     if (!ok) {
       this.requestSync(this.retryDelay(this.syncFailures));
     } else if (this.syncPendingDeadline !== null) {

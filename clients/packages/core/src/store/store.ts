@@ -37,17 +37,18 @@ export interface ConversationView {
   lastReadSeq: bigint;
   /**
    * The client's unread count (docs/protocol.md "Okunmamış sayısı (istemci)"):
-   * `max(0, (L − lastReadSeq) − |X|)` with `L = max(lastSeq, W)` and `X` the held messages above
-   * the cursor that are replies or the user's own. `L` is `max(W, Bs)` with `Bs` the mention
-   * base's `seq`: the last `/sync` row's `lastSeq`, or a reset point at or below the cursor, which
-   * gives the same count.
+   * `max(0, (L − lastReadSeq) − |X|)` with `L = max(lastSeq, W)` and `X` the messages above the
+   * cursor held in the contiguous window (`H < seq ≤ W`) that are replies or the user's own; a
+   * detached range or a thread page changes nothing here (P19 f). `L` is `max(W, Bs)` with `Bs`
+   * the mention base's `seq`: the last `/sync` row's `lastSeq`, or a reset point at or below the
+   * cursor, which gives the same count.
    */
   unread: bigint;
   lastMessageAt?: number;
   membersStale: boolean;
   /**
    * Grows whenever any view of this conversation's messages may have changed: the stored
-   * messages, the pending layer (an operation queued, acknowledged or failed), "my reaction"
+   * messages, the pending layer (an operation queued, acknowledged or gone), "my reaction"
    * facts, thread bases and other local facts (`StoredMessageLocal`). `messageViews`,
    * `messageView` and `threadViews` are pull-only: re-read them when it grows, and only then.
    */
@@ -121,7 +122,11 @@ export interface MessageView {
   threadStale?: boolean;
   /** Kinds of the operations on this message in the queue or awaiting their state, in order. */
   pending: readonly OperationKind[];
-  /** The send or an operation on this message failed permanently. */
+  /**
+   * The send of this message failed permanently (the entry waits for retry or discard). A failed
+   * edit, delete or reaction leaves the queue and is reported once through `operationFailed`;
+   * the message then shows its stored state again, not as failed.
+   */
   failed: boolean;
 }
 

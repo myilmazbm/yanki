@@ -27,6 +27,7 @@ import type {
   SyncConversation,
   ThreadQuery,
 } from '../api/types.js';
+import { isYankiWsError } from '../errors.js';
 import { createEmitter } from '../events.js';
 import type { EventSubscriber } from '../events.js';
 import type { Logger } from '../logger.js';
@@ -178,8 +179,10 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
    */
   shutdown(): Promise<void>;
   /**
-   * The operation queue holds something not answered by the server (a send, edit, delete or
-   * reaction, pending or failed): signing out now would lose it (T13 warns).
+   * The operation queue holds something signing out now would lose (T13 warns): a send, pending
+   * or failed (a failed send waits for the user's retry or discard), or an edit, delete or
+   * reaction not answered yet. A failed edit, delete or reaction has left the queue (reported
+   * through `operationFailed`); an acknowledged one waiting only for its state does not count.
    */
   hasPendingOperations(): boolean;
 
@@ -223,7 +226,11 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
   addReaction(conversationId: string, message: MessageRef, emoji: string): Promise<void>;
   /** M3: queue the removal of an own reaction. Resolves once durable. */
   removeReaction(conversationId: string, message: MessageRef, emoji: string): Promise<void>;
-  /** Move the read cursor; sent at most once a second per conversation. */
+  /**
+   * Move the read cursor; sent at most once a second per conversation, and again after a lost
+   * connection or a timeout. A value this process already asked for is not sent twice; a new
+   * process sends it once even when the local cursor is already there (a crash may have lost it).
+   */
   markRead(conversationId: string, seq: bigint): void;
   /** Replace the connection's focus set (re-sent after every reconnect). */
   focus(conversationIds: readonly string[]): Promise<void>;
@@ -345,6 +352,17 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
 }
 
 const MARK_READ_INTERVAL_MS = 1_000;
+
+/** A `MarkRead` failure worth sending again: no answer, a lost connection, a busy server. */
+function transientReadFailure(error: unknown): boolean {
+  if (!isYankiWsError(error)) return false;
+  if (error.reason !== 'protocol') return error.reason !== 'evicted';
+  return (
+    error.code === ErrorCode.RATE_LIMITED ||
+    error.code === ErrorCode.UNAVAILABLE ||
+    error.code === ErrorCode.INTERNAL
+  );
+}
 const TYPING_INTERVAL_MS = 3_000;
 /** The WebSocket close code of a refused or ended session (docs/protocol.md "Oturumun sona ermesi"). */
 const AUTH_CLOSE_CODE = 1008;
@@ -441,7 +459,14 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   const focusAcked = new Set<string>();
   let presenceSet: string[] | null = null;
   const lastTyping = new Map<string, number>();
-  const reads = new Map<string, { sentAt: number; pending: bigint | null; timer: OneShotTimer }>();
+  /**
+   * `MarkRead` per conversation in this process: the last send, the value waiting for the
+   * interval or a connection, and the highest value asked for.
+   */
+  const reads = new Map<
+    string,
+    { sentAt: number; pending: bigint | null; asked: bigint; timer: OneShotTimer }
+  >();
   let stopped = false;
   let authRefused = false;
 
@@ -485,6 +510,14 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
       .then(() => engine.markReadAcked(conversationId, seq))
       .catch((error: unknown) => {
         logger.debug('markRead failed', { error });
+        // The local cursor already moved: a request lost with its connection, unanswered or
+        // refused for a moment goes again (idempotent, the server keeps the maximum), after the
+        // next Welcome or the interval; a permanent refusal (no longer a member) does not.
+        if (!transientReadFailure(error) || stopped) return;
+        const current = reads.get(conversationId);
+        if (current === undefined) return;
+        if (current.pending === null || current.pending < seq) current.pending = seq;
+        flushRead(conversationId);
       });
   }
 
@@ -647,18 +680,25 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
 
     markRead(conversationId, seq) {
       const cid = lower(conversationId);
-      const known = engine.conversation(cid);
-      if (known !== undefined && seq <= known.lastReadSeq) return;
-      void engine.markReadLocal(cid, seq).catch(() => undefined);
       let state = reads.get(cid);
+      // Asked once per process, not deduplicated against the local cursor: that cursor moves
+      // before the server answers, so after a crash it may be ahead of the server's, and the next
+      // read of the same end must still reach the server (it keeps the maximum; no event then).
+      if (state !== undefined && seq <= state.asked) return;
+      const known = engine.conversation(cid);
+      if (known === undefined || seq > known.lastReadSeq) {
+        void engine.markReadLocal(cid, seq).catch(() => undefined);
+      }
       if (state === undefined) {
         state = {
           sentAt: Number.NEGATIVE_INFINITY,
           pending: null,
+          asked: seq,
           timer: new OneShotTimer(timers),
         };
         reads.set(cid, state);
       }
+      state.asked = seq;
       state.pending = state.pending === null || seq > state.pending ? seq : state.pending;
       flushRead(cid);
     },
@@ -800,9 +840,8 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
           kv: options.storage.kv,
           timers,
           logger,
-          failedOperations: () =>
-            outbox.list().filter((e) => e.state === 'failed').length +
-            outbox.operations().filter((op) => op.state === 'failed').length,
+          // Failed sends: a failed edit, delete or reaction leaves the queue (T14 rule 5).
+          failedOperations: () => outbox.list().filter((e) => e.state === 'failed').length,
         },
         auditOptions,
       ),

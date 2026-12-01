@@ -121,8 +121,10 @@ function isM3Operation(kind: StoredOperationKind): boolean {
  * - M3 requests wait while the effective level is below 3 (rule 6); a held reply or mention send
  *   holds the later sends of its conversation (rule 1).
  * - Transient failures retry with the same id (a rate limit waits `retryAfterMs` at least); a
- *   permanent one (or an unknown code) marks the send or the operation failed and is reported
- *   through `failed`; operations on a failed send fall with it, unreported (rule 4).
+ *   permanent one (or an unknown code) is reported through `failed`: a send stays as `failed`
+ *   (retried or discarded by the user, M2) and the operations on it fall with it, unreported
+ *   (rule 4); an edit, delete or reaction leaves the queue in the write that records the failure
+ *   (rule 5), so its layer goes and the message shows its stored state again.
  */
 export class Outbox implements EventSubscriber<OutboxEvents> {
   private readonly emitter = createEmitter<OutboxEvents>();
@@ -172,19 +174,19 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     return [...this.entries.values()].sort((a, b) => a.order - b.order).map((e) => ({ ...e }));
   }
 
-  /** Every operation of the queue (pending, acknowledged awaiting its state, or failed). */
+  /** Every operation of the queue (pending, or acknowledged awaiting its state). */
   operations(): StoredOperation[] {
     return this.options.engine.operations();
   }
 
   /**
-   * The queue holds something the server has not answered: a send (pending or failed) or an
-   * operation not acknowledged. An acknowledged one (`acked`, only its layer waits) does not
-   * count. OPEN (lead decision, fix round F3): a `failed` operation counts and stays.
+   * The queue holds something signing out would lose: a send (pending, or failed and waiting for
+   * the user's retry or discard) or a pending operation. An acknowledged one (`acked`, only its
+   * layer waits) does not count, and a failed operation has left the queue (rule 5).
    */
   hasPending(): boolean {
     return (
-      this.entries.size > 0 || this.options.engine.operations().some((op) => op.state !== 'acked')
+      this.entries.size > 0 || this.options.engine.operations().some((op) => op.state === 'pending')
     );
   }
 
@@ -423,18 +425,7 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
   }
 
   private async queue(op: StoredOperation): Promise<void> {
-    // A failed operation of the same kind on the same message is replaced by the new one.
-    const replaced = this.options.engine
-      .operations()
-      .filter(
-        (o) =>
-          o.state === 'failed' &&
-          o.kind === op.kind &&
-          o.conversationId === op.conversationId &&
-          ((op.messageId !== undefined && o.messageId === op.messageId) ||
-            (op.clientMsgId !== undefined && o.clientMsgId === op.clientMsgId)),
-      );
-    await this.options.engine.writeQueue({ putOperations: [op], deleteOperations: replaced });
+    await this.options.engine.writeQueue({ putOperations: [op] });
     this.emitChanged();
     this.pump();
   }
@@ -630,6 +621,7 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     if (code === null) return;
     this.options.logger.info('an operation failed permanently', { kind: op.kind, code });
     try {
+      // Removes the operation (rule 5); reported only once the removal is committed.
       await this.options.engine.failOperation(op, code);
     } catch {
       this.delay(op.opId, this.backoff(op.opId));

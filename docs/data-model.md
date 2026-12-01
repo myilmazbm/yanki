@@ -350,7 +350,8 @@ uyuşmazlığın kendisi istemci hata raporu olarak `client_errors`'a gelir. İs
 satırı yoktur).
 - PK `(day date, session_id)` kümelenmiş: günlük sonuç ve saklama silmesi kümelenmiş aralıktır. `user_id`, `platform`
   (`DevicePlatform`), `app_version`, `first_seen_at`, `requests` (o gün verilen özet istekleri), `audits_completed`,
-  `last_completed_at`, `conversations_checked`, `mismatches`, `failed_operations` (istemcinin kalıcı hatada tuttuğu işlemler).
+  `last_completed_at`, `conversations_checked`, `mismatches`, `failed_operations` (istemcinin kalıcı hatada tuttuğu gönderimler: başarısız
+  düzenleme, silme ve tepki kuyruktan çıkar).
 - `IX (user_id, day) INCLUDE (requests)`: raporun kullanıcı başına günlük okuması. `requests` rapor içindir; özet isteklerinin
   sınırını o uygulamaz (`docs/m3-plan.md` P19 (d)). Bütçe düğüm başına bellekte tutulan, kullanıcı başına günlük bir kovadır
   (`Yanki:Chat:LossAuditRequestsPerDay`); yaklaşıktır: birden çok `api` düğümünde etkin sınır düğüm sayısıyla çarpılır,
