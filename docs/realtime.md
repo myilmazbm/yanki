@@ -280,15 +280,19 @@ mesajlarını, tepkilerini, düzenlemelerini, silmelerini ve okuma imleçlerini 
 sayaçlar, tepki özeti ve değişiklik satırları gönderim yolunun yazdığıdır); öteki konuşmalar M2'nin satırlarını alır. Önceki
 akışların kullanıcıları devre dışı bırakılır: kullanıcı dizini kurum başına tektir. Fixture düğmeleri seçeneklere olduğu gibi,
 hızlar gerçek sayı olarak uygulanır; seçeneğin doğruladığı alt sınırın altındaki bir hız o sınıra çekilir ("tazelenmesi önemsiz"
-anlamında yazılmıştır: `rate_limited`'ın 0,01/sn'si, `management_bucket`'ın dakikada 0,1'i). Host `TeamUpdatedWindowMs`'i 0 yapar.
+anlamında yazılmıştır: `rate_limited`'ın 0,01/sn'si, `management_bucket`'ın dakikada 0,1'i). Bu çekme fixture değeri ile
+seçeneğin aralığı arasındaki açık bir dikişi örter (ürün `management_bucket`'ın 0,001'iyle yapılandırılamaz; hangi tarafın
+değişeceğine lider karar verir). Host `TeamUpdatedWindowMs`'i 0 yapar.
 `index-sync` adımı olan akışın host'u (`search_wire`) arama rolünü de alır, indeksini geçici klasörde kendi dizininde kurar
 (`FeedMarginMs` 100) ve `index-sync`, düğümün dizinin yanına yazdığı güvenli noktanın (`SafeAt`) eylemden önce okunan SQL
 saatine ulaşmasını bekler. Bir çerçeve 15 sn içinde gelmezse akış adımın adıyla düşer.
 
 **v1 dondurması (T15).** `api/fixtures/v1.lock.json` dondurulmuş akışları ve dosyaları (istemci telinin proto'su, OpenAPI belgesi,
 emoji kümesi, kayıp denetimi vektörleri) içerik özetleriyle (SHA-256, LF satır sonları), dondurulmayan fixture'ları da nedeniyle
-listeler. `ContractLockTests` değişen ya da eksilen dondurulmuş dosyayı, iki listede de olmayan fixture'ı ve dondurulmuş olup hiçbir
-koşucunun koşmadığı akışı reddeder. Dondurulmuş bir dosyayı değiştirmek ayrı bir commit'tir ve özetleri
+listeler. `ContractLockTests` değişen ya da eksilen dondurulmuş dosyayı, iki listede de olmayan fixture'ı ve dondurulmuş olup
+sunucunun oynatabildiği halde koşulmayan akışı reddeder. Yalnız istemcide koşan (`serverReplay: false`) dondurulmuş akışları
+sunucu tarafı yalnız var ve özeti tutuyor diye denetler; çekirdeğin Vitest koşucusunun onları gerçekten koştuğunu denetleyen
+TS yarısı henüz yoktur (açık, lider atar). Dondurulmuş bir dosyayı değiştirmek ayrı bir commit'tir ve özetleri
 `YANKI_UPDATE_CONTRACT_LOCK=1` ile yeniden yazar (listeleri değil).
 
 ## Yük aracı: `yanki-wsload`
