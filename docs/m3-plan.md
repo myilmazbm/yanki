@@ -950,6 +950,17 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   `<` ya da `*` gösterilmez (kabul: tel biçimine "sonu kesildi" işareti eklenmez). (eo) Gönderimi başarısız olan metin yeni
   yazılanın üstüne konur, kullanıcı alandan ayrılmışsa taslağa geri yazılır; kullanıcı yerel yazma hata vermeden aynı
   konuşmaya dönmüşse yeni alan o taslağın üstüne yazabilir (kabul).
+  *`m3-search-stem`* (birleşti): (ep) Kök bulucu ürüne gömülü bir korunan kök listesinde durur (yaklaşık 3.000 Türkçe yalın
+  biçim, depoda yazıldı; dışarıdan dosya ya da paket yok); fiil ekleri yalnız listedeki bir fiil köküne kadar atılır; listenin
+  tanımadığı sözcükte eski ad eki kırpıcısı çalışır. Kural adım saymaz, sözcük ve ekli biçimleri yine buluşur. Örnek listede
+  (386 sözcük, 2.366 biçim): çakışan sözcük 53'ten 0'a, köküne ulaşan biçim 1.917'den 2.365'e. Çözümleme zinciri yavaşlamadı.
+  K9 kutusunun "Çözümleme" cümlesi buna göre yazıldı. (eq) *Kabul edilen sınır:* listenin tanımadığı sözcüklerde geri çağırma
+  eskisinden düşüktür (ayrı tutulan 116 sözcükte, kendi kökleri listeden çıkarılınca 446/595; eski kırpıcı 512/595): tanınmayan
+  türemiş fiiller ("deployladım") öteki biçimleriyle buluşmaz. Kesinlik önce gelir (sonuçlar güne göre sıralı, yanlış kök
+  eşleşmesi her günün içine girer); liste büyüdükçe kapanır. (er) *Açık kalan, küçük:* listede olmayan ve b/d/g ile biten
+  yabancı sözcükler sertleşir ("id" → "it", "cloud" → "clout"): sık geçen teknik sözcükler listeye eklenir. Kök kuralındaki ya
+  da listedeki her değişiklik indekslenen terimleri değiştirir: indeks biçimi artmadan kök çıktısının değişmesini bir test
+  yakalar. İkisi `m3-search-followups` birleşince tek küçük pakette yapılır, 500M'lik indeks kurulmadan önce.
   Paketler: `m3-search-followups` (iki mühendis sırayla: indeks ve düğüm, sonra sorgu), `m3-search-stem`, `m3-web-fixes5`.
   `m3-measure`'ın arama adımı ilk ikisinin birleşmesini bekler.
 

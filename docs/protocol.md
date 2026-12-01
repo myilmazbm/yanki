@@ -1517,7 +1517,9 @@ Yanıt:
 > - **Çözümleme.** Gövde de sorgu terimi de aynı zincirden geçer: Unicode sözcük sınırlarından bölme, Türkçe küçük harf (`I` → `ı`,
 >   `İ` → `i`), sonra ASCII katlama (`ı` → `i`, `ş` → `s`, `ğ` → `g`, `ö` → `o`, `ü` → `u`, `ç` → `c`, …). Bunun sonucu bir
 >   sözcüğün **tam biçimi**dir: "Görüşme", "görüşme", "gorusme" ve "GÖRÜŞME" aynı tam biçimdir. Tam biçimden ekler atılınca **kök**
->   kalır ("toplantıda", "toplantılar" → "toplanti").
+>   kalır ("toplantıda", "toplantılar" → "toplanti"). Ek atma, ürüne gömülü korunan kök listesindeki bir sözcükte durur ve onun
+>   altına inmez; fiil ekleri yalnız listedeki bir fiil köküne kadar atılır ("vardiya" "var"a, "kredi" "kre"ye inmez). Listenin
+>   tanımadığı sözcükte yalnız ad ekleri atılır. Kök kuralı ya da liste değişirse indeks yeniden kurulur (indeks biçimi değişir).
 > - **Eşleşme.** Her terim eşleşmelidir (VE). Tek sözcüklük terim bir mesajla tam biçimiyle ya da köküyle eşleşir. Çözümleyicinin
 >   böldüğü bir terim (ör. `ön-ek`) ve tırnaklı öbek, sözcükleri yan yana ve sırayla geçen mesajla eşleşir (her sözcük tam
 >   biçimiyle ya da köküyle). **Tırnaklı tek sözcük** yalnız tam biçimiyle eşleşir: kökle ve yazım toleransıyla eşleşmez. Hiç
