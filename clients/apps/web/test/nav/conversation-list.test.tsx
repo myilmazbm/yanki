@@ -1,0 +1,131 @@
+// The conversation list under a stream of messages: the order is the store's, a message re-draws
+// its own row only (also when it moves the row up), the unread count is the view's.
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { ChatClientProvider, DirectoryProvider } from '@yanki/hooks';
+import { createTranslator } from '@yanki/i18n';
+import { VirtuosoMockContext } from 'react-virtuoso';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type * as DataIndex from '../../src/data/index.ts';
+import { ConversationList } from '../../src/features/sidebar/ConversationList.tsx';
+import { sidebarMessages } from '../../src/features/sidebar/messages.ts';
+import { UiProvider } from '../../src/ui/index.ts';
+import { FakeChat, view } from './fake-chat.ts';
+
+type DataModule = typeof DataIndex;
+
+const renders = new Map<string, number>();
+
+vi.mock('../../src/data/index.ts', async (importOriginal) => {
+  const actual = await importOriginal<DataModule>();
+  return {
+    ...actual,
+    useConversation: (id: string | undefined) => {
+      if (id !== undefined) renders.set(id, (renders.get(id) ?? 0) + 1);
+      return actual.useConversation(id);
+    },
+  };
+});
+
+const t = createTranslator(sidebarMessages, 'tr');
+
+beforeEach(() => {
+  renders.clear();
+  window.scrollTo = () => undefined;
+});
+afterEach(cleanup);
+
+function renderList(chat: FakeChat, path: string) {
+  const root = createRootRoute();
+  const conversation = createRoute({
+    getParentRoute: () => root,
+    path: 'chat/$conversationId',
+    component: () => (
+      <VirtuosoMockContext.Provider value={{ viewportHeight: 600, itemHeight: 60 }}>
+        <ConversationList label={t('listLabel')} />
+      </VirtuosoMockContext.Provider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([conversation]),
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+  render(
+    <UiProvider>
+      <ChatClientProvider client={chat.client}>
+        <DirectoryProvider cache={chat.directory}>
+          <RouterProvider router={router} />
+        </DirectoryProvider>
+      </ChatClientProvider>
+    </UiProvider>,
+  );
+}
+
+/** The conversation ids in the order the rows are drawn (`Group <id>` is each row's name). */
+function rowNames(): string[] {
+  return screen
+    .getAllByRole('listitem')
+    .map(
+      (item) =>
+        /Group (\w)/.exec(within(item).getAllByRole('link').at(0)?.textContent ?? '')?.[1] ?? '',
+    );
+}
+
+test('a message re-draws its own row only and moves it to the top', async () => {
+  const chat = new FakeChat();
+  chat.put(view('a', { lastMessageAt: 30 }));
+  chat.put(view('b', { lastMessageAt: 20 }));
+  chat.put(view('c', { lastMessageAt: 10 }));
+  renderList(chat, '/chat/a');
+  await screen.findByRole('list', { name: t('listLabel') });
+  expect(rowNames()).toEqual(['a', 'b', 'c']);
+  const before = new Map(renders);
+
+  // `c` gets a message: it moves to the top; `a` and `b` are not drawn again.
+  act(() => {
+    chat.patch('c', { lastMessageAt: 40, lastSeq: 1n, unread: 1n, messagesVersion: 1 });
+  });
+  expect(rowNames()).toEqual(['c', 'a', 'b']);
+  expect(renders.get('a')).toBe(before.get('a'));
+  expect(renders.get('b')).toBe(before.get('b'));
+  expect(renders.get('c')).toBeGreaterThan(before.get('c') ?? 0);
+  const [first] = screen.getAllByRole('listitem');
+  expect(first?.textContent).toContain(t('unread', { count: 1 }));
+
+  // Presence and another message in `c` (already first): still only `c`.
+  const afterMove = new Map(renders);
+  act(() => {
+    chat.publish({ presence: new Map([['someone', true]]) });
+    chat.patch('c', { lastMessageAt: 41, lastSeq: 2n, unread: 2n, messagesVersion: 2 });
+  });
+  expect(renders.get('a')).toBe(afterMove.get('a'));
+  expect(renders.get('b')).toBe(afterMove.get('b'));
+  expect(screen.getAllByRole('listitem').at(0)?.textContent).toContain(t('unread', { count: 2 }));
+});
+
+test('the list is one tab stop and the arrow keys move between conversations', async () => {
+  const chat = new FakeChat();
+  chat.put(view('a', { lastMessageAt: 30 }));
+  chat.put(view('b', { lastMessageAt: 20, muted: true, unread: 3n }));
+  renderList(chat, '/chat/a');
+  await screen.findByRole('list', { name: t('listLabel') });
+  const links = screen.getAllByRole('link');
+  const [a, b] = links;
+  expect(a?.tabIndex).toBe(0);
+  expect(b?.tabIndex).toBe(-1);
+  act(() => {
+    a?.focus();
+  });
+  const { default: userEvent } = await import('@testing-library/user-event');
+  await userEvent.keyboard('{ArrowDown}');
+  expect(document.activeElement).toBe(b);
+  // Muted and unread are said in text, not by colour alone.
+  expect(b?.textContent).toContain(t('muted'));
+  expect(b?.textContent).toContain(t('unread', { count: 3 }));
+});

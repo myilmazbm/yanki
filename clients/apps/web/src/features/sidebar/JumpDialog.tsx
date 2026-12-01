@@ -1,0 +1,163 @@
+import { useNavigate } from '@tanstack/react-router';
+import type { ChatState, ConversationView } from '@yanki/core';
+import { useChatSelector } from '@yanki/hooks';
+import { foldForMatch } from '@yanki/i18n';
+import { useEffect, useId, useState } from 'react';
+import { useDirectoryCache } from '../../data/index.ts';
+import { cx, Dialog, TextField, useListNavigation, useLocale, useT } from '../../ui/index.ts';
+import { conversationName } from './conversation.ts';
+import { sidebarMessages } from './messages.ts';
+
+/** At most this many matches are drawn; typing more narrows them. */
+const MAX_RESULTS = 50;
+
+const allConversations = (state: ChatState): readonly ConversationView[] => state.conversations;
+
+/**
+ * "Go to a chat" (Ctrl+K): a name field over the conversations this device knows, matched by the
+ * folded name (`isik` finds `Işık`). Matches keep the list's order (newest activity first), those
+ * where a word starts with the text first. Arrow keys move, Enter opens, Escape closes. Names of
+ * direct conversations come from the directory cache; the ones it does not hold are asked for
+ * once when the dialog opens.
+ */
+export function JumpDialog({
+  open,
+  onOpenChange,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+}) {
+  const t = useT(sidebarMessages);
+  const locale = useLocale();
+  const navigate = useNavigate();
+  const directory = useDirectoryCache();
+  const conversations = useChatSelector(allConversations);
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [, setDirectoryVersion] = useState(0);
+  const listId = useId();
+
+  useEffect(() => {
+    if (!open) return undefined;
+    directory.request(
+      conversations.flatMap((view) =>
+        view.type === 'dm' && view.dmPeerId !== undefined ? [view.dmPeerId] : [],
+      ),
+    );
+    return directory.onChange(() => {
+      setDirectoryVersion((version) => version + 1);
+    });
+  }, [open, directory, conversations]);
+
+  const needle = foldForMatch(query.trim(), locale);
+  const starts: { id: string; name: string }[] = [];
+  const contains: { id: string; name: string }[] = [];
+  for (const view of conversations) {
+    if (starts.length >= MAX_RESULTS) break;
+    const peer =
+      view.type === 'dm' && view.dmPeerId !== undefined ? directory.get(view.dmPeerId) : undefined;
+    const name = conversationName(view, peer?.displayName ?? t('mentionUnknown'), t);
+    if (needle === '') {
+      starts.push({ id: view.id, name });
+      continue;
+    }
+    const folded = foldForMatch(name, locale);
+    if (folded.startsWith(needle) || folded.includes(` ${needle}`))
+      starts.push({ id: view.id, name });
+    else if (folded.includes(needle)) contains.push({ id: view.id, name });
+  }
+  const matches = [...starts, ...contains].slice(0, MAX_RESULTS);
+  const active = Math.min(activeIndex, Math.max(0, matches.length - 1));
+
+  function go(id: string) {
+    onOpenChange(false);
+    void navigate({ to: '/chat/$conversationId', params: { conversationId: id } });
+  }
+
+  const navigation = useListNavigation({
+    count: matches.length,
+    activeIndex: active,
+    onActiveIndexChange: setActiveIndex,
+    focus: 'none',
+  });
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) {
+          setQuery('');
+          setActiveIndex(0);
+        }
+        onOpenChange(next);
+      }}
+      title={t('jumpTitle')}
+      description={t('jumpDescription')}
+    >
+      <div className="flex flex-col gap-2">
+        <TextField
+          label={t('jumpField')}
+          hideLabel
+          value={query}
+          role="combobox"
+          aria-expanded
+          aria-controls={listId}
+          aria-autocomplete="list"
+          {...(matches.length === 0 ? {} : { 'aria-activedescendant': navigation.itemId(active) })}
+          autoComplete="off"
+          onChange={(event) => {
+            setQuery(event.currentTarget.value);
+            setActiveIndex(0);
+          }}
+          onKeyDown={(event) => {
+            navigation.onKeyDown(event);
+            if (event.key === 'Enter' && !event.defaultPrevented) {
+              const match = matches.at(active);
+              if (match !== undefined) {
+                event.preventDefault();
+                go(match.id);
+              }
+            }
+          }}
+        />
+        {matches.length === 0 ? (
+          <p className="text-sm text-fg-muted" role="status">
+            {t('jumpNoMatch')}
+          </p>
+        ) : null}
+        <ul
+          id={listId}
+          role="listbox"
+          aria-label={t('jumpResults')}
+          className="flex max-h-80 flex-col overflow-y-auto"
+        >
+          {matches.map((match, index) => (
+            // Keys belong to the combobox's field (aria-activedescendant); the pointer toggles here.
+            // eslint-disable-next-line jsx-a11y/click-events-have-key-events
+            <li
+              key={match.id}
+              id={navigation.itemId(index)}
+              role="option"
+              aria-selected={index === active}
+              className={cx(
+                'cursor-pointer truncate rounded-sm border px-2 py-1.5 text-md',
+                index === active
+                  ? 'border-line-strong bg-hover'
+                  : 'border-transparent hover:bg-hover',
+              )}
+              onPointerDown={(event) => {
+                // Keep the focus in the field.
+                event.preventDefault();
+              }}
+              onClick={() => {
+                go(match.id);
+              }}
+            >
+              {match.name}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Dialog>
+  );
+}
