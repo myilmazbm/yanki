@@ -770,6 +770,22 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   eklenir. (cg) Hız seçeneklerinin alt sınırları 0,001'e iner (yönetim yazmaları ve konuşma oluşturma; akış koşucusundaki
   yükseltme kalkar): sözleşmenin akışı sunucuda kendi değeriyle koşar. (ch) Grubun devralanına giden ipucu, sahibi çıkaran
   `MembershipChanged`'dan önce de gelebilir (ipuçları sırasızdır); akış adımı sırasız yazıldı.
+  (cf) ve (cg) küçük bir işte yapıldı (`m3-small`, birleşti): dondurulmuş, yalnız istemcide koşan on akışın o koşuda sonuna
+  kadar koştuğunu istemci çekirdeğinin testi denetler; `serve` kapanırken gürültü üretmez (çıkış kodu host durmadan önce
+  alınan izleyiciden okunur); M2'nin gerçek zamanlı seçenekleri yapılandırma belgesindedir. (ci) Gönderim hızının alt sınırı
+  0,01'de kalır: akışın değeri sınırın kendisidir, daha küçüğünü isteyen bir akış açılışta açıkça durur.
+  *`m3-web-stitch`* (birleşti): liste ve konuşma tek ekranda ve tek rotadadır (`/chat/$conversationId?seq=`; sağ bölme K3'ün
+  thread'i için boştur); ileti biçiminin tek çözümleyicisi ve tek çizicisi vardır; zaman çizelgesi penceresi yalnız kökleri
+  tutar, yaklaşık 200 satırla sınırlıdır ve hedefinin çevresi okunarak yerleştirilir (ilk okunmamış, `seq`'e atlama, kökü
+  cihazda olmayan yanıt); taslaklar kullanıcının yerel deposundadır. İlk yük 220 kB'tır (kapı 250): dalga 2'nin her yeni
+  ekranı ilk kullanımda yüklenir. Kararlar: (cj) 4× işlemci kısıtındaki gerilemeler kayda geçer, kapı doğal hızdadır (yukarı
+  kaydırmada zıplama 396 px, belge → ilk satır 1552 ms; doğal hızda 0 px ve 364 ms); satırlar tepki ve thread özetiyle
+  ağırlaşınca `m3-web-features` yeniden ölçer, kapanış kaydı `m3-measure`'ındır. (ck) "Liste eşitlendi" işareti başarısız bir
+  `/sync`'i de sayıyordu (bilinmeyen konuşmaya giden bağlantı "bulunamadı" diyebiliyordu): çekirdek, bu istemcinin ömründe bir
+  `/sync`'in uygulandığını söyler (tek eklemeli alan); çözümlenmemiş ad bir ad gibi okunan sözcükle beklemez; liste dün için
+  "Dün" der. Üçü küçük bir iştedir (`m3-first-screens`). (cl) Ekranda olmayan bir tarayıcı bölmesinde süre ölçülmez (saniyede
+  yaklaşık bir kare çizer, sanal liste kare bekler; lider bir konuşmanın açılışını böyle 3–4 sn sandı, istek 8–20 ms'de gidip
+  geliyordu): hız yalnız `clients/tools/web-perf` ile, gerçek tarayıcıda yargılanır.
 
 ## 4. İş paketleri
 
