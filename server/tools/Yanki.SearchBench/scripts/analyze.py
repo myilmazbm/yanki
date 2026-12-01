@@ -184,6 +184,60 @@ def rule(rs, directory, index, constants, term_form="dv", kinds=None, verbose=Tr
             print("   ", *w)
 
 
+PROFILES = ["member-100", "member-1000", "heavy-1000", "quiet-1000", "member-20000", "member-100000", "quiet-20000", "quiet-100000", "thin-20000", "thin-100000"]
+SHORT = {"dv": "d", "dvn": "n", "bitset": "b", "conv": "c"}
+
+
+def matrix(rs, index, queries=None):
+    """Queries x profiles: the fastest form (by p50, worse pass) and its p50 / p99 in ms."""
+    cells = worst(rs)
+    g = collections.defaultdict(dict)
+    order = []
+    for c in cells.values():
+        if c["index"] == index and c["form"] in FORMS:
+            g[(c["query"], c["profile"])][c["form"]] = c
+            if c["query"] not in order:
+                order.append(c["query"])
+    print("| Sorgu | " + " | ".join(f"`{p}`" for p in PROFILES) + " |")
+    print("|---|" + "---|" * len(PROFILES))
+    for q in queries or order:
+        row = []
+        for p in PROFILES:
+            f = g[(q, p)]
+            b = min(f, key=lambda x: f[x]["p50_us"])
+            mark = "**" if f[b]["p99_us"] > 60000 else ""
+            row.append(f"{mark}{SHORT[b]} {ms(f[b]['p50_us'])} / {ms(f[b]['p99_us'])}{mark}")
+        print(f"| `{q}` | " + " | ".join(row) + " |")
+
+
+def growth(rs, queries, form="dv"):
+    """Per profile and query: p50 / p99 at 500M and postings 100M -> 500M of one form."""
+    cells = worst(rs)
+    print("| Profil | " + " | ".join(f"`{q}`" for q in queries) + " |")
+    print("|---|" + "---|" * len(queries))
+    for p in PROFILES:
+        row = []
+        for q in queries:
+            a = cells[("f100m", p, q, form)]
+            b = cells[("f500m", p, q, form)]
+            row.append(f"{ms(b['p50_us'])} / {ms(b['p99_us'])} ({num(a['postings'])} → {num(b['postings'])})")
+        print(f"| `{p}` | " + " | ".join(row) + " |")
+
+
+def forms(rs, index, profiles, queries):
+    """Per profile and query: p50 / p99 of every form."""
+    cells = worst(rs)
+    print("| Profil | Sorgu | " + " | ".join(f"`{f}`" for f in FORMS) + " |")
+    print("|---|---|" + "---|" * len(FORMS))
+    for p in profiles:
+        for q in queries:
+            row = []
+            for f in FORMS:
+                c = cells[(index, p, q, f)]
+                row.append(f"{ms(c['p50_us'])} / {ms(c['p99_us'])} ({num(c['postings'])}; {num(c['seeks'])})")
+            print(f"| `{p}` | `{q}` | " + " | ".join(row) + " |")
+
+
 def best(rs, index, budget=60000):
     cells = worst(rs)
     g = collections.defaultdict(dict)
@@ -255,6 +309,35 @@ def load_summary(load_csv, logs_dir, out_path):
     print("\n".join(lines))
 
 
+def live(path):
+    """Latency per phase (all queries; and split by whether a merge of 50 MB or more ran when the query started)."""
+    recs = []
+    with open(path, encoding="utf-8") as f:
+        header = None
+        for line in f:
+            if line.startswith("#"):
+                continue
+            parts = line.rstrip("\n").split("\t")
+            if header is None:
+                header = parts
+                continue
+            recs.append(dict(zip(header, parts)))
+
+    def pct(v, q):
+        v = sorted(v)
+        return v[min(len(v) - 1, max(0, math.ceil(q * len(v)) - 1))]
+
+    print("| Faz | Sorgu | p50 | p99 | en kötü | > 60 ms |")
+    print("|---|---|---|---|---|---|")
+    for phase in ["quiet", "feed", "burst", "feed2"]:
+        for label, sel in [("hepsi", lambda r: True), ("50 MB+ birleştirme sürerken", lambda r: float(r["merging_mb"]) >= 50)]:
+            v = [float(r["latency_us"]) for r in recs if r["phase"] == phase and sel(r)]
+            if not v:
+                continue
+            over = sum(1 for x in v if x > 60000)
+            print(f"| {phase} | {label}: {len(v)} | {ms(pct(v, 0.5))} | {ms(pct(v, 0.99))} | {ms(max(v))} | {over} |")
+
+
 if __name__ == "__main__":
     d, cmd = sys.argv[1], sys.argv[2]
     data = rows(d)
@@ -265,10 +348,21 @@ if __name__ == "__main__":
     elif cmd == "rule":
         form = sys.argv[5] if len(sys.argv) > 5 else "dv"
         constants = fit(data, d, sys.argv[3], form)
+        if len(sys.argv) > 9:
+            constants = {form: (float(sys.argv[6]), float(sys.argv[7])), "conv": (float(sys.argv[8]), float(sys.argv[9]))}
+            print("using the given constants", constants)
         rule(data, d, sys.argv[4], constants, form, None)
         rule(data, d, sys.argv[4], constants, form, ("term", "stem"), False)
     elif cmd == "load":
         load_summary(sys.argv[3], sys.argv[4], sys.argv[5])
+    elif cmd == "matrix":
+        matrix(data, sys.argv[3])
+    elif cmd == "growth":
+        growth(data, sys.argv[3].split(","), sys.argv[4] if len(sys.argv) > 4 else "dv")
+    elif cmd == "forms":
+        forms(data, sys.argv[3], sys.argv[4].split(","), sys.argv[5].split(","))
+    elif cmd == "live":
+        live(sys.argv[3])
     elif cmd == "best":
         best(data, sys.argv[3])
     elif cmd == "table":

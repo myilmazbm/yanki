@@ -98,7 +98,11 @@ internal static class LiveBench
         long fed = 0;
         long edits = 0;
         long deletes = 0;
-        Task feed = Task.Run(() => Feed(writer, corpus, options, clock, Phase, stop.Token, ref fed, ref edits, ref deletes), CancellationToken.None);
+
+        // Each request carries the scopes' last seq as of the moment it is made (P18 (f)), so what the feed adds
+        // is visible to the queries that follow; the feed publishes each conversation's last seq after adding.
+        int[] lastSeq = (int[])corpus.MessageCount.Clone();
+        Task feed = Task.Run(() => Feed(writer, corpus, options, clock, Phase, lastSeq, stop.Token, ref fed, ref edits, ref deletes), CancellationToken.None);
 
         var records = new ConcurrentQueue<string>();
         var running = new List<Task>();
@@ -126,8 +130,9 @@ internal static class LiveBench
 
                 try
                 {
-                    string form = Selection.Choose(df, profile, s.Reader.MaxDoc, s.Reader.Leaves.Count, options.K);
-                    QueryResult result = QueryBench.Execute(s.Engine, form, query, profile, options.K, query.Page > 1 ? null : null);
+                    AccessProfile now = Current(profile, lastSeq);
+                    string form = Selection.Choose(df, now, s.Reader.MaxDoc, s.Reader.Leaves.Count, options.K);
+                    QueryResult result = QueryBench.Execute(s.Engine, form, query, now, options.K, null);
                     double latency = (clock.Elapsed.TotalSeconds - due) * 1e6;
                     records.Enqueue(string.Create(CultureInfo.InvariantCulture,
                         $"{due:F3}\t{phase}\t{profile.Name}\t{query.Name}\t{form}\t{latency:F0}\t{mergesAtStart}\t{merges.RunningMb:F0}\t{result.Counters.Postings}\t{result.Keys.Length}"));
@@ -181,7 +186,21 @@ internal static class LiveBench
         return 0;
     }
 
-    private static void Feed(IndexWriter writer, Corpus corpus, LiveOptions options, Stopwatch clock, Func<double, string> phase, CancellationToken stop, ref long fed, ref long edits, ref long deletes)
+    /// <summary>The profile as a request made now would carry it: every scope's last seq read at this moment.</summary>
+    private static AccessProfile Current(AccessProfile profile, int[] lastSeq)
+    {
+        long[] last = new long[profile.Numbers.Length];
+        long visible = 0;
+        for (int i = 0; i < last.Length; i++)
+        {
+            last[i] = Volatile.Read(ref lastSeq[profile.Numbers[i]]);
+            visible += Math.Max(0, last[i] - profile.FromSeq[i] + 1);
+        }
+
+        return profile with { LastSeq = last, VisibleDocuments = visible };
+    }
+
+    private static void Feed(IndexWriter writer, Corpus corpus, LiveOptions options, Stopwatch clock, Func<double, string> phase, int[] lastSeq, CancellationToken stop, ref long fed, ref long edits, ref long deletes)
     {
         using var analysis = new DocumentAnalysis(FieldOptions.Default);
         using var document = new IndexDocument(corpus, FieldOptions.Default, 1_000);
@@ -211,6 +230,7 @@ internal static class LiveBench
             for (int i = 0; i < batch; i++)
             {
                 writer.AddDocument(document.Set(position, bodies[i]));
+                Volatile.Write(ref lastSeq[corpus.ConversationOf(position)], corpus.SeqOf(position));
                 double roll = rng.NextDouble();
                 if (roll < options.EditShare + options.DeleteShare)
                 {
