@@ -773,6 +773,35 @@ Sonda (`--probe-users a,b,… --probe-conversation <id> [--probe-poll-ms 125] [-
 mesajın aramada görünme gecikmesi (Ack'ten). Rapor: bütün, sorgu başına, üyelik onda birlikleri, ağır kullanıcılar, sonda;
 `--raw` istek başına satır. `yanki-searchbench product-mix --index <kuşak dizini>` ürünün indeksinden karışım dosyasını yazar.
 
+**Dalganın gönderene göre ayrımı** (`yanki-wsload`, `b5debf8`): `--reconnect-at` verilen her koşuda rapor `generator.waveSplit`'i
+taşır: amaçlanan anı dalganın dakikasında (`[dalga, dalga + 60 sn)`) olan fan-out ve sohbet gönderimlerinin send→ack dağılımı,
+gönderen dalgada koptuysa `abortedAckMs`'te, kopmadıysa `othersAckMs`'te. Tanıdır, denetim değildir.
+
+**Dalga tanısı** (`m3-measurements.md` 5.6–5.7; yeniden koşmak için). Küme bölüm 3'ün verisidir; düzen üreteç 0-7, SQL 8-15,
+düğüm 16-31 (mantıksal):
+
+```powershell
+$env:YANKILOAD_RUN_SECRET = '<koşunun sırrı>'
+$c = 'server\tools\Yanki.Cluster\bin\Release\net10.0\yanki-cluster.exe'
+& $c up --name m3pair --root <küme klasörü> --nodes 1 --users 15050 --gen-cores 0-3 --sql-cores 4-7 --node-cores 8-15 `
+  --seed:seed 1 --seed:dm-min 100 --seed:dm-max 2000 --seed:dm-alpha 1.1 --seed:groups 15000 --seed:channels 200 `
+  --seed:channel-max 2000 --seed:channels-1k 2 --seed:channels-5k 1 --seed:messages 50000000
+# main, arama rolü çalışırken (5.6'daki gibi): önce search up, sonra -Search
+& $c search up --name m3pair --root <küme klasörü> --count 2 --search-cores 8-15
+pwsh -File server\tools\Yanki.Cluster\scripts\wave-diagnostic.ps1 -ClusterExe $c -Root <küme klasörü> -Out <yeni klasör> -Search
+# başka bir yapı (ör. M2'nin kapanışı): o yapının çalışma ağacına b5debf8 alınır, araçlar Release derlenir, aynı küme klasörü
+pwsh -File server\tools\Yanki.Cluster\scripts\wave-diagnostic.ps1 -ClusterExe <o ağacın yanki-cluster.exe'si> -Root <küme klasörü> -Out <yeni klasör>
+```
+
+Betik SQL sürecini iş nesnesiyle `0xFF00`'a sınırlar ve geri okur, `load`'u dalgayla (`--wsload:reconnect-at 12m`) başlatır,
+üretecin `ramp:` satırından 833 sn sonra (dalgadan 8 sn önce) ve 150 sn daha sonra `sys.dm_exec_query_stats` (sorgu karmasına
+göre: girdi sayısı, yürütme, süre, işlemci, mantıksal okuma, `creation_time`, `plan_generation_num`) ve `sys.dm_os_wait_stats`
+görüntülerini alır, farkını `delta.txt`'ye yazar. `InBefore = False` ya da sonraki görüntüde yeni bir `creation_time` girdinin
+iki görüntü arasında önbellekten düştüğünü ya da yeniden derlendiğini gösterir: o satırın yürütme sayısı bir sayım değildir
+(5.7'deki M2'nin 62'si). Eski bir yapının aracı küme tanımındaki sonraki alanları (`role`, `searchNodes`, …) düşürerek yazar;
+`cluster.json` koşudan önce kopyalanır ve sonra geri konur. SQL'in doluluğu saniyelik işlemci örneklerinden (8-15) okunur; betik
+onu almaz.
+
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 
 - `yanki-seed run` 1M mesaj, 1.000 kullanıcı, varsayılan plan: 8.680 konuşma, 21.340 üyelik, toplu yükleme ~134.000 satır/sn,

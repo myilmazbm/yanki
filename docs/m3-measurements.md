@@ -1788,6 +1788,25 @@ yazım hataları `htps`, `daa`; `https` + `in`; `daha` + `from`; `https` + son 3
 5. Sabitleri ürüne yazmak liderin işidir (`QueryPolicy.cs`, `FormSelection`); kayıtlı koşular yazılmış sabitlerle mi eskilerle mi
    koştu, burada söylenir.
 
+**Sonuç (2026-12-01, 22:13–22:35 UTC, 500M indeks, tek arama süreci, yük yok).** İki geçiş: 1.338 ve 1.498 yürüyüş (olay 3503).
+Geçiş başına 1.326 istek; terim biçimine zorlanınca 154'ü, konuşma biçimine zorlanınca 19'u api düğümünün 2 sn'lik sorgu süresinde
+503 aldı. Yürüyüş yine de günlüğe yazılır, süresi 2 sn'de kesilir.
+
+- **Planlanan uydurma kullanılamaz.** İstekleri zamanla eşlemek, üst üste binen isteklerde (yavaş terim yürüyüşleri 2 sn'ye kadar
+  sürer) yürüyüşü tek isteğe bağlayamaz. Terim geçişinde tek yürüyüşle eşlenen 200'lü istek 422'dir; dışarıda kalanlar tam da yavaş
+  durumlardır. Bu örnekle uydurma: terim a = 0,852, b = 0,277 (göreli artık 0,39); konuşma c = 0,130, d = 0,839 (0,55). Denetimde
+  yeni sabitler 393 çiftin %95,4'ünde doğru biçimi seçer (kayıp p99 20,5 ms), eskiler %99,2'sinde (p99 0, en çok 38 ms).
+- **Zamandan bağımsız eşleme.** Her yürüyüş iki tahmini de (eski sabitlerle) yazar. İndeks değişmediğinde aynı (kullanıcı, sorgu,
+  sayfa) iki geçişte aynı iki sayıyı verir, yani yürüyüşler geçişler arasında bu çiftle eşlenir: 1.322 çift, yavaşlar dahil.
+  Eski kural 1.322 çiftin %97,1'inde hızlı biçimi seçer; yanlış seçimlerin kaybı p99 11,5 ms, en çok 48 ms, toplam 0,38 sn.
+  Gerçek / tahmin oranının ortancası terim biçiminde 1,6, konuşma biçiminde 14,5'tir: konuşma tahmini mutlak olarak çok düşüktür
+  ama seçimi karşılaştırma verdiği için kural çoğunlukla doğru seçer.
+- **Konuşma tahminini f katıyla ölçekleyince** (terim aynı) doğru pay ve kayıp p99: f = 0,5 → %93,8 / 19,7 ms; 1 → %97,1 /
+  11,5 ms; 2 → %97,9 / 4,6 ms; 4 → %97,0 / 9,1 ms; 9 → %97,0 / 9,9 ms. En büyük kayıp 1 ve 2'de 48 ms, 4 ve 9'da 19 ms.
+- **Öneri:** eski sabitler 500M'de yeterlidir. Konuşma sabitlerini (`SeekMicros`, `VisibleMicros`) iki katına çıkarmak kayıp
+  p99'unu 11,5 ms'den 4,6 ms'ye indirir; bu küçük bir kazançtır, karar liderindir. Kayıtlı koşular (7.6) ürünün eski sabitleriyle
+  koştu.
+
 ### 7.5 Gecikme, düzenleme ve silme, yeniden kurma, düğüm öldürme (SQL'in tuttuğu boyutta: bölüm 3'ün 50M'lik veritabanı)
 
 - Düzen 5.1'deki gibi; iki arama süreci mesh açık (sorgu alır). Madde 3'ün yükü sürerken `yanki-wsload search` sondası: bir
