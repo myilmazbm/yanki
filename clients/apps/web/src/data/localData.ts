@@ -108,11 +108,6 @@ export class LocalData {
     return readList(this.store, OWED_KEY);
   }
 
-  /** Whether any local chat database may exist (known, owed, or listed by the browser). */
-  async any(): Promise<boolean> {
-    return (await this.candidates()).length > 0;
-  }
-
   /**
    * Deletes every local chat database except `keep`'s, unless a deletion of `keep` is owed (a
    * revoked session whose data could not be deleted then). Throws {@link DeletionFailedError}

@@ -1,6 +1,6 @@
 // Fakes for the data layer's seams: the browser's lock manager and tab channel, IndexedDB's
 // databases, the chat client. Each tab of a test is one DataLayer over the shared fakes.
-import { systemTimerHost, YankiNotImplementedError } from '@yanki/core';
+import { systemTimerHost } from '@yanki/core';
 import type {
   ChatClient,
   CurrentSessionResponse,
@@ -15,6 +15,7 @@ import { DataLayer } from '../../src/data/controller.ts';
 import { LocalData } from '../../src/data/localData.ts';
 import type { SmallStore } from '../../src/data/localData.ts';
 import { ErrorReporter } from '../../src/data/reporter.ts';
+import type { EndSessionOptions } from '../../src/platform/lifecycle.ts';
 import type { AppServices } from '../../src/platform/services.tsx';
 
 export function session(userId: string): CurrentSessionResponse {
@@ -199,6 +200,7 @@ type Listener = (...args: never[]) => void;
 export interface FakeClient {
   readonly client: ChatClient;
   pending: boolean;
+  /** Stopped through `shutdown` (the only way the data layer stops a client). */
   stopped: boolean;
   emit(event: string, ...args: unknown[]): void;
   setWsState(state: string): void;
@@ -248,12 +250,14 @@ export function fakeClient(storage: Storage, startFails = false): FakeClient {
         await storage.open();
         fake.setWsState('open');
       },
-      // The M2 surface: shutdown is m3-client-engine's.
-      shutdown: () =>
-        Promise.reject(new YankiNotImplementedError('ChatClient.shutdown', 'm3-client-engine')),
-      stop: () => {
+      shutdown: () => {
         fake.stopped = true;
         ws.state = 'closed';
+        return Promise.resolve();
+      },
+      // The data layer stops a client through `shutdown` only (it waits for the writes in flight).
+      stop: () => {
+        throw new Error('ChatClient.stop called instead of shutdown');
       },
       hasPendingOperations: () => fake.pending,
     } as unknown as ChatClient,
@@ -267,6 +271,12 @@ export interface Tab {
   freeze(): void;
   readonly clients: FakeClient[];
   readonly ended: SessionEndReason[];
+  /** The options of each `endSession`, in the order of {@link Tab.ended}. */
+  readonly endOptions: EndSessionOptions[];
+  /** How often the layer said, while signed out, that a deletion is owed. */
+  marked: number;
+  /** Requests to the session endpoint (`checkSession`) made by the layer. */
+  checks: number;
   readonly sent: unknown[];
   confirm: boolean;
   check: SessionCheck;
@@ -300,6 +310,7 @@ export function world(): World {
 export function tab(w: World, name: string, options: { startFails?: boolean } = {}): Tab {
   const clients: FakeClient[] = [];
   const ended: SessionEndReason[] = [];
+  const endOptions: EndSessionOptions[] = [];
   const sent: unknown[] = [];
   const channel = w.bus.channel();
   const result: Tab = {
@@ -308,6 +319,9 @@ export function tab(w: World, name: string, options: { startFails?: boolean } = 
     },
     clients,
     ended,
+    endOptions,
+    marked: 0,
+    checks: 0,
     sent,
     confirm: true,
     check: { status: 'active', session: session(ALICE) },
@@ -336,16 +350,13 @@ export function tab(w: World, name: string, options: { startFails?: boolean } = 
           appVersion: 'test',
           origin: 'http://localhost',
         }),
-      // A network round trip: a sign-in can begin while it is under way.
-      checkSessionAtLoad: () =>
-        new Promise((resolve) => {
-          setTimeout(() => {
-            resolve(result.check);
-          }, 0);
-        }),
       confirmFallback: () => result.confirm,
-      endSession: (reason) => {
+      endSession: (reason, options = {}) => {
         ended.push(reason);
+        endOptions.push(options);
+      },
+      markCleanupIncomplete: () => {
+        result.marked += 1;
       },
       registerConnectionSource: () => () => undefined,
       network: { online: true, subscribe: () => () => undefined },
@@ -367,7 +378,10 @@ export function tab(w: World, name: string, options: { startFails?: boolean } = 
 export function signIn(t: Tab, userId: string): Promise<void> {
   return t.layer.signInStep({
     session: session(userId),
-    services: services(() => t.check),
+    services: services(() => {
+      t.checks += 1;
+      return t.check;
+    }),
     signal: new AbortController().signal,
   });
 }
