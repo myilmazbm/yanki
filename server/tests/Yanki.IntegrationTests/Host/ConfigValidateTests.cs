@@ -92,4 +92,40 @@ public sealed class ConfigValidateTests : IDisposable
         Assert.Equal($"{key}: the value is not valid; expected {expected}.", line);
         Assert.DoesNotContain(value, line, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Unconvertible_values_and_validation_failures_are_all_reported_in_one_run()
+    {
+        var builder = YankiHostFactory.CreateBuilder(new HostStartupArguments(
+            ConfigFile: null,
+            Roles: "all",
+            Urls: ["http://127.0.0.1:0"],
+            Settings:
+            [
+                "Yanki:Database:ConnectionString=Server=tcp:127.0.0.1,1;Database=yanki_unused;Integrated Security=true",
+                "Yanki:Server:AllowInsecureHttp=true",
+                "Yanki:Logging:Console=false",
+                "Yanki:Logging:EventLog=false",
+                $"Yanki:Logging:Directory={Path.Combine(_dataDirectory, "logs")}",
+                $"Yanki:Search:IndexDirectory={Path.Combine(_dataDirectory, "search")}",
+                "Yanki:Operations:LossAuditEnabled=yes",
+                "Yanki:Identity:Ldap:FailureWindow=5m",
+                "Yanki:Identity:Sessions:SlidingLifetimeDays=-5",
+            ],
+            HostSettings: ["--environment", "Production"])
+        {
+            DataDirectory = _dataDirectory,
+        });
+        Modules.AddModules(builder);
+        await using var app = builder.Build();
+
+        var failures = ConfigurationReport.Failures(ConfigurationReport.BoundOptionTypes(builder.Services), app.Services);
+        var lines = YankiCommandLine.InvalidConfigurationFailures(new AggregateException(failures));
+
+        Assert.NotNull(lines);
+        Assert.Contains("Yanki:Operations:LossAuditEnabled: the value is not valid; expected true or false.", lines);
+        Assert.Contains(lines, line => line.StartsWith("Yanki:Identity:Ldap:FailureWindow: ", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.Contains("SlidingLifetimeDays", StringComparison.Ordinal));
+        Assert.Equal(3, lines.Count);
+    }
 }

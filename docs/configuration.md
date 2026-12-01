@@ -15,7 +15,10 @@ yapılandırma dosyası da dosya adını ve ayrıştırıcı mesajını veren te
 Türüne çevrilemeyen bir değer (`true`/`false` olmayan bir bool, sayı olmayan bir sayı, `00:05:00` biçiminde olmayan bir
 süre, listede olmayan bir enum adı) her komutta ve serviste aynı biçimde tek satırdır: anahtarı ve beklenen biçimi
 söyler, değeri yazmaz (ör. `Yanki:Operations:LossAuditEnabled: the value is not valid; expected true or false.`),
-çıkış kodu 3.
+çıkış kodu 3; düğüm logu da değeri taşıyan host hatasını yazmaz. `yanki config validate` her bölümün hatasını tek
+koşuda listeler (çevrilemeyen değerler ve doğrulama hataları birlikte); bir bölümde çevrilemeyen değer düzelene kadar o
+bölümün kendi doğrulama hataları görünmez. `serve` ve servis çevrilemeyen ilk değeri bildirip durur; tam liste için
+`yanki config validate` çalıştırılır.
 
 ---
 

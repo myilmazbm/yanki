@@ -97,6 +97,40 @@ internal static class ConfigurationReport
         return rows;
     }
 
+    /// <summary>
+    /// Reads every bound options type once and collects what makes the configuration invalid: a type's validation
+    /// failures and a value the binder cannot convert. The startup validator stops at the first unconvertible value
+    /// (only validation failures are gathered), so without this pass an administrator would learn of one failure per
+    /// run. Any other exception is not a configuration failure and propagates.
+    /// </summary>
+    /// <param name="bound">From <see cref="BoundOptionTypes"/>.</param>
+    /// <param name="provider">The built container.</param>
+    /// <returns>An <see cref="OptionsValidationException"/> or a binder conversion failure per failing type; empty when all are valid.</returns>
+    public static IReadOnlyList<Exception> Failures(IReadOnlyList<Type> bound, IServiceProvider provider)
+    {
+        ArgumentNullException.ThrowIfNull(bound);
+        ArgumentNullException.ThrowIfNull(provider);
+
+        var failures = new List<Exception>();
+        foreach (Type type in bound)
+        {
+            try
+            {
+                _ = Resolve(provider, type);
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is OptionsValidationException validation)
+            {
+                failures.Add(validation);
+            }
+            catch (TargetInvocationException ex) when (Hosting.ConfigurationValueError.TryDescribe(ex.InnerException, out _))
+            {
+                failures.Add(ex.InnerException!);
+            }
+        }
+
+        return failures;
+    }
+
     /// <summary>Renders rows as aligned lines.</summary>
     public static IEnumerable<string> Render(IReadOnlyList<(string Key, string Value)> rows)
     {

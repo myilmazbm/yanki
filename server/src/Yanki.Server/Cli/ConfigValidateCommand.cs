@@ -26,6 +26,14 @@ internal static class ConfigValidateCommand
 
         await using var app = builder.Build();
 
+        // Every bound section is read first, so that all its failures (validation and unconvertible values alike) are
+        // reported in one run; the startup validator alone stops at the first unconvertible value.
+        var bound = ConfigurationReport.BoundOptionTypes(builder.Services);
+        if (ConfigurationReport.Failures(bound, app.Services) is { Count: > 0 } failures)
+        {
+            throw new AggregateException(failures);
+        }
+
         // Runs every options validation registered with ValidateOnStart (host and modules), exactly
         // as serve does before it starts listening. Failures are reported by YankiCommandLine.
         app.Services.GetRequiredService<IStartupValidator>().Validate();
@@ -55,7 +63,7 @@ internal static class ConfigValidateCommand
         [
             ("environment", app.Environment.EnvironmentName),
             ("content root", app.Environment.ContentRootPath),
-            .. ConfigurationReport.Rows(ConfigurationReport.BoundOptionTypes(builder.Services), app.Services),
+            .. ConfigurationReport.Rows(bound, app.Services),
             ("Yanki:Web:RootPath", app.Configuration[WebAppHosting.RootPathKey] ?? $"(not set; {WebAppHosting.DefaultRootPath} next to yanki.exe)"),
             ("roles (effective)", NodeRoles.Format(roles)),
             ("log directory (expanded)", YankiLogging.ExpandDirectory(logging.Directory)),
