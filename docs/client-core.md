@@ -662,7 +662,8 @@ Web paketleri yalnız `@yanki/core`'un `index.ts`'inden içe aktarır (bilinmeye
 konuşmalar için tutulan en yeni aralık (`max(H + 1, visibleFromSeq, W − 999)`…`W`) istenir; karşılaştırma yalnız yetişilmişse
 yapılır (`W ≥ B'`, `Wr ≥ R`, aralık `H`'nin üstünde). Yetişilmemişse ya da fark varsa olağan doldurma yapılır ve aynı aralık
 bir kez daha istenir; ancak ikinci denetimde de süren fark `audit_mismatch` olarak bildirilir (konuşma kimliği taşımadan:
-aralık ve sayılar). Bitiş `audit_completed` ile, kalıcı hataya düşmüş gönderim ve işlem sayısıyla bildirilir. Günlük istek
+aralık ve sayılar). Bitiş `audit_completed` ile, kalıcı hataya düşmüş gönderim sayısıyla bildirilir (`failedOperations`;
+kalıcı hataya düşen düzenleme, silme ve tepki kuyruktan çıktığından yalnız gönderimler kalır, P20 (be)). Günlük istek
 bütçesi (`LossAuditBudget`, varsayılan 1.000) ve son denetimin izi `kv`'dedir (`yanki.audit.v1`). Sunucu bir özet isteğine
 `429` dönerse (ya da etkin düzey 3'ün altına inmişse) koşu orada durur ve o ana kadar denetleneni bildirir. Yakınsama özelliği
 denetimi karmaşa altında ve sakinleşmeden sonra koşar; hiçbir `audit_mismatch` beklenmez.
@@ -674,24 +675,27 @@ silinmekte olan veritabanına yazılmaz (reddedilir, yeniden denenmez).
 
 **`MarkRead`.** Konuşma başına saniyede en çok bir; bağlantı kopması, zaman aşımı ya da geçici hata (`RATE_LIMITED`,
 `UNAVAILABLE`, `INTERNAL`) sonrası aynı değer yeniden gönderilir (sunucu en büyüğü tutar); `RATE_LIMITED` sonrası en erken
-`retryAfterMs` geçince. Süreç içinde istenmiş bir değer ikinci kez gönderilmez; yeni bir süreç ise yerel imleç zaten
-oradaysa da bir kez gönderir (çökme yerel imleci sunucununkinin önüne geçirmiş olabilir). **Açık (lider kararı):** yerel
-yazım ile `Ack` arasındaki bir çökmenin kaybettiği `MarkRead`'i motor kendiliğinden onarmaz (`/sync` büyük olan yerel imleci
-tutar, kimse yeniden göndermez); sunucunun imleci, öteki cihazların okunmamış ve mention sayıları ve bildirimler, uygulama o
-konuşmanın sonunu yeniden gösterip `markRead` çağırana kadar geride kalır. Yakınsama özelliği sonda bu çağrıyı uygulama
-yerine yapar. Seçenekler: motor `/sync` satırının `lastReadSeq`'i yereldekinden küçükse `MarkRead{yerel}`'i bir kez gönderir
-(ya da depoda "ack almamış okuma" işareti tutup `Welcome`'dan sonra gönderir) ve özellikteki döngü kalkar; ya da bu
-uygulamanın işi olarak burada ve protokolde (T4) yazılır.
+`retryAfterMs` geçince. Süreç içinde istenmiş bir değer ya da yerel imlecin zaten ulaştığı bir değer gönderilmez.
+**Onarım (karar, 2026-12-01):** yerel imleç `Ack`'ten önce ilerlediğinden, arada bir çökme ya da kopma sunucuya hiç
+ulaşmamış bir okuma bırakabilir; bunu uygulama değil motor onarır. Bir `/sync` satırının `lastReadSeq`'i, istek yola
+çıktığında yerel imlecin zaten ulaştığı değerden küçükse (konuşma o satırla sıfırlanmadıysa) motor bunu yazma commit
+edildikten sonra `readBehind` olayıyla bildirir; istemci yerel imleci aynı yoldan ve aynı sınırlarla (saniyede bir, geçici
+hatada yeniden) bir kez gönderir; aynı ya da büyük bir değer bekliyorsa ya da yanıtı gelmemişse yeniden göndermez. İstek
+yoldayken ilerleyen imlecin kendi `MarkRead`'i zaten yoldadır, bu yüzden karşılaştırma isteğin çıktığı andaki değerledir.
+Olağan bir `/sync`'te maliyeti satır başına bir karşılaştırmadır; istek ancak sunucu gerçekten gerideyse gider. Eski
+"yeni süreç, yerel imleç oradaysa da bir kez gönderir" kuralı kalktı: kapsadığı durum (çökmeden sonra aynı sonu yeniden
+okuma) yeni sürecin ilk `/sync`'inde onarılır; uygulamanın konuşmayı yeniden göstermesi gerekmez. Öteki cihazların sayıları
+ve sunucunun mention sıfırlaması buna dayanır. Yakınsama özelliği sonda kendisi okumaz; onarımı o yargılar.
 
 **Kayıp denetimi ve görünürlük.** Denetim yetiştiğini sandığı bir aralıkta fark bulursa doldurmadan önce motorun olağan
 uzlaştırmasını (`reconcile()`, `/sync`) bekler, bir koşuda en çok bir kez: o `/sync` her konuşmayı kapsar, aynı koşuda
 sonra fark çıkan konuşma doğrudan doldurmaya gider. Son `/sync`'ten beri geçmişsiz yeniden eklenmeyle yükselen görünürlük
 sınırını istemci yalnız `/sync` satırından öğrenir; sunucunun özeti sınırın altını dışarıda bırakır, satır ise konuşmayı
 sıfırlar. Denetimin sunucuyu okumak için motorun sahip olmadığı ikinci bir yolu yoktur. `reconcile()` çağrıdan sonra yola
-çıkan bir `/sync` bitince çözülür (uçuştaki bir istek yetmez); durdurulmuş motorda hemen çözülür. **Açık (lider kararı):**
-protokolün "yalnız yetiştiğinde karşılaştır" kuralı (T12) görünürlük sınırından ve bu `/sync`'ten söz etmez; önerilen
-cümle: "yetişmişken çıkan fark, ilk yanıttan sonra yola çıkan bir `/sync`'ten sonra yeniden karşılaştırılır". Bu `/sync`
-denetimin günlük özet bütçesine (P19 (d)) girmez.
+çıkan bir `/sync` bitince çözülür (uçuştaki bir istek yetmez); durdurulmuş motorda hemen çözülür. **Karar (2026-12-01):**
+protokolün "Kayıp denetimi özeti (T12)" bölümü bunu yazar: yetişmişken çıkan fark, ilk yanıttan sonra yola çıkan bir
+`/sync`'ten sonra yeniden karşılaştırılır. Bu `/sync` olağan bir uzlaştırmadır, denetimin günlük özet bütçesine (P19 (d))
+girmez.
 
 | Yüzey | Yer | Dolduran |
 |---|---|---|

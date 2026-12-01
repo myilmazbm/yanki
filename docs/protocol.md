@@ -407,7 +407,9 @@ mention'ı asla silmez, "Mention ve sayaçlar (T4)"). Yanıt `Ack{rid}`. Arşivl
 konuşmada da kabul edilir. Değer gerçekten arttıysa kullanıcının **her** bağlantısına (isteği gönderen dahil)
 `ReadUpdated{conversationId, lastReadSeq}` gider; artmadıysa olay yoktur. İsteği gönderen bağlantıda `Ack` ile
 `ReadUpdated` arasında sıra garantisi yoktur. Okunmamış sayısı `lastSeq − lastReadSeq`'tir.
-İstemci aynı konuşma için en çok saniyede bir `MarkRead` gönderir. Başka üyelere okundu bilgisi (görüldü) M2'de yoktur.
+İstemci aynı konuşma için en çok saniyede bir `MarkRead` gönderir. `/sync` isteği yola çıktığında yerel okuma
+imleci satırın `lastReadSeq`'inin önündeyse istemci okumasını (yerel imleci) `MarkRead` ile yeniden gönderir.
+Başka üyelere okundu bilgisi (görüldü) M2'de yoktur.
 
 ## Üyelik ipuçları (`MembershipChanged`)
 
@@ -1543,7 +1545,9 @@ doldurur. `loss_audits`'teki istek sayısı rapor içindir, sınırı o uygulama
 İstemci (kayıp kararı yalnız yetiştiğinde verilir): aynı özeti yerel deposunun `(H, W]` içindeki `[A, B']` aralığı için
 hesaplar ve yalnız şu üçü birlikte doğruyken karşılaştırır: `W ≥ B'`, `[A, B']` içinde açık `seq` deliği yok ve `Wr ≥ R`. Değilse
 önce olağan doldurmayı yapar (`afterSeq` ve `sinceRev` sayfaları, "İstemcinin imleçleri" kural 4) ve aynı aralığı **bir kez**
-yeniden ister; yalnız bu ikinci denetimde de süren farkı bildirir. Fark ve sonuç istemci hata raporuyla bildirilir
+yeniden ister; yalnız bu ikinci denetimde de süren farkı bildirir. Yetişmişken çıkan fark, ilk yanıttan sonra yola çıkan
+bir `/sync`'ten sonra yeniden karşılaştırılır (görünürlük sınırını istemci yalnız `/sync`'ten öğrenir; bu `/sync` özet
+bütçesine girmez). Fark ve sonuç istemci hata raporuyla bildirilir
 (`docs/m3-plan.md` T12; raporun biçimi işletim sözleşmesindedir). Akışlar özetin değerini `{{audit:…}}` yer tutucusuyla
 denetler ("M3 ekleri"); istemcinin "yalnız yetiştiğinde karşılaştır" kuralını yakınsama özellik testi kanıtlar.
 
