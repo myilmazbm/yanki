@@ -134,8 +134,9 @@ public interface ITeamStore
 /// <summary>
 /// M3 (K10, K11 a): the org admin's moderation of teams and channels (admin panel). Implemented by m3-teams in
 /// <c>Yanki.Core/Teams</c>; called by the admin endpoints (m3-admin-api). Every write runs in the lock order of
-/// <see cref="ITeamStore"/>, writes its <c>audit_logs</c> row in the same transaction (docs/data-model.md, the action
-/// names) and publishes the same hints as the member-facing writes. The admin never gains read access to content.
+/// <see cref="ITeamStore"/>, writes its <c>audit_logs</c> row in the same transaction with the actor's id and client
+/// address (P20 d, as M1's admin audit) and publishes the same hints as the member-facing writes. The admin never gains
+/// read access to content.
 /// </summary>
 public interface ITeamModeration
 {
@@ -147,21 +148,83 @@ public interface ITeamModeration
     Task<ChannelPage?> ListChannelsAsync(Guid teamId, ChannelListCursor? after, int limit, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Team moderation is not implemented yet (m3-teams).");
 
-    /// <summary>Archives or unarchives a channel (<c>conversation.archive</c>); General cannot be archived.</summary>
-    Task<ModerationResult> SetChannelArchivedAsync(Guid actorId, Guid channelId, bool archived, CancellationToken cancellationToken) =>
+    /// <summary>
+    /// P20 (b): one page of a team's members (<paramref name="channelId"/> null, with their team roles), or of one public
+    /// channel of the team (with their stored channel roles), ordered by the canonical user id string. A private channel's
+    /// member list stays closed to the administrator (K11 a): <see cref="AdminMemberListStatus.Private"/>, nothing read.
+    /// </summary>
+    Task<AdminMemberPage> ListMembersAsync(Guid teamId, Guid? channelId, Guid? afterUserId, int limit, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The admin member list is not implemented yet (m3-admin-followups).");
+
+    /// <summary>Archives or unarchives a channel (<c>conversation.archive</c>, <c>conversation.unarchive</c>); General cannot be archived.</summary>
+    Task<ModerationResult> SetChannelArchivedAsync(ModerationActor actor, Guid channelId, bool archived, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Team moderation is not implemented yet (m3-teams).");
 
-    /// <summary>Removes a member from a channel (<c>conversation.member_remove</c>); ownership passes if needed.</summary>
-    Task<ModerationResult> RemoveChannelMemberAsync(Guid actorId, Guid channelId, Guid userId, CancellationToken cancellationToken) =>
+    /// <summary>
+    /// Removes a member from a channel other than General (<c>conversation.member_remove</c>); the stored owner too
+    /// (P20 av), after which ownership passes to the oldest member, who is told.
+    /// </summary>
+    Task<ModerationResult> RemoveChannelMemberAsync(ModerationActor actor, Guid channelId, Guid userId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Team moderation is not implemented yet (m3-teams).");
 
     /// <summary>Removes a member from a team and every channel of it (<c>team.member_remove</c>).</summary>
-    Task<ModerationResult> RemoveTeamMemberAsync(Guid actorId, Guid teamId, Guid userId, CancellationToken cancellationToken) =>
+    Task<ModerationResult> RemoveTeamMemberAsync(ModerationActor actor, Guid teamId, Guid userId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Team moderation is not implemented yet (m3-teams).");
 
-    /// <summary>Makes a user (made a team member when not one) the owner of a team (<c>team.owner_assign</c>).</summary>
-    Task<ModerationResult> AssignTeamOwnerAsync(Guid actorId, Guid teamId, Guid userId, CancellationToken cancellationToken) =>
+    /// <summary>
+    /// Makes a user (made a team member when not one) the owner of a team that has no owner (<c>team.owner_assign</c>,
+    /// K10, P20 c); a team that has one is <see cref="TeamOutcomeStatus.Forbidden"/>.
+    /// </summary>
+    Task<ModerationResult> AssignTeamOwnerAsync(ModerationActor actor, Guid teamId, Guid userId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Team moderation is not implemented yet (m3-teams).");
+}
+
+/// <summary>
+/// M3 (P20 d): who performs a moderation write, as M1's admin audit records it: the acting user and the client address
+/// of the request. The address goes to <c>audit_logs.ip_address</c> only (at most 45 characters; a longer or empty one
+/// is stored as NULL) and is never logged.
+/// </summary>
+/// <param name="UserId">The acting user (the session's).</param>
+/// <param name="IpAddress">The request's client address after the forwarded headers; null when unknown.</param>
+public sealed record ModerationActor(Guid UserId, string? IpAddress)
+{
+    /// <summary>The longest address <c>audit_logs.ip_address</c> holds.</summary>
+    public const int MaxIpAddressLength = 45;
+
+    /// <summary>The address as stored: null when absent, empty or longer than the column.</summary>
+    public string? StoredIpAddress => IpAddress is { Length: > 0 and <= MaxIpAddressLength } ip ? ip : null;
+
+    /// <summary>Never the address.</summary>
+    public override string ToString() => $"ModerationActor {{ UserId = {UserId} }}";
+}
+
+/// <summary>How <see cref="ITeamModeration.ListMembersAsync"/> ended.</summary>
+public enum AdminMemberListStatus
+{
+    /// <summary>The page was read.</summary>
+    Ok = 0,
+
+    /// <summary>No such team, or the channel is not a channel of it (<c>404</c>).</summary>
+    NotFound = 1,
+
+    /// <summary>The channel is private: its member list is closed to the administrator (K11 a; <c>403</c>).</summary>
+    Private = 2,
+}
+
+/// <summary>One member in the administrator's member list: exactly one of the two roles is set.</summary>
+/// <param name="UserId">The member.</param>
+/// <param name="TeamRole">The team role, in a team's list.</param>
+/// <param name="ChannelRole">The stored channel role, in a channel's list.</param>
+public sealed record AdminMemberRecord(Guid UserId, TeamMemberRole? TeamRole, ConversationRole? ChannelRole);
+
+/// <summary>A page of <see cref="ITeamModeration.ListMembersAsync"/>.</summary>
+/// <param name="Status">Ok, NotFound or Private (the page is empty unless Ok).</param>
+/// <param name="Members">The members, by the canonical user id string.</param>
+/// <param name="NextAfterUserId">Where the next page starts; null on the last page.</param>
+public sealed record AdminMemberPage(AdminMemberListStatus Status, IReadOnlyList<AdminMemberRecord> Members, Guid? NextAfterUserId)
+{
+    /// <summary>A refusal with no members.</summary>
+    public static AdminMemberPage Of(AdminMemberListStatus status) => new(status, [], null);
 }
 
 /// <summary>M3: outcome of a team or channel operation; the caller maps it onto the protocol's order.</summary>

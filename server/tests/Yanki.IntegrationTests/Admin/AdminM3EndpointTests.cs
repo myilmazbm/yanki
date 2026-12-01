@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Builder;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -25,7 +26,7 @@ public sealed class AdminM3EndpointTests(AdminM3Host host) : IClassFixture<Admin
 {
     private const string Id = "0190f0a1-0000-7000-8000-000000000001";
 
-    /// <summary>All fifteen M3 admin routes, with a body a real admin would send.</summary>
+    /// <summary>All sixteen M3 admin routes, with a body a real admin would send.</summary>
     public static TheoryData<string, string, string?> Routes => new()
     {
         { "GET", "/api/v1/admin/nodes", null },
@@ -38,6 +39,7 @@ public sealed class AdminM3EndpointTests(AdminM3Host host) : IClassFixture<Admin
         { "GET", "/api/v1/admin/jobs", null },
         { "GET", "/api/v1/admin/teams", null },
         { "GET", $"/api/v1/admin/teams/{Id}/channels", null },
+        { "GET", $"/api/v1/admin/teams/{Id}/members", null },
         { "PUT", $"/api/v1/admin/channels/{Id}/archived", """{"archived":true}""" },
         { "DELETE", $"/api/v1/admin/channels/{Id}/members/{Id}", null },
         { "DELETE", $"/api/v1/admin/teams/{Id}/members/{Id}", null },
@@ -118,6 +120,53 @@ public sealed class AdminM3EndpointTests(AdminM3Host host) : IClassFixture<Admin
         Assert.Equal(400, (await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/client-errors?cursor={new string('A', 1025)}")).Status);
     }
 
+    [Fact]
+    public async Task The_member_list_pages_a_team_or_a_public_channel_and_stays_closed_for_a_private_one()
+    {
+        using HttpClient admin = host.Admin();
+
+        // The team's list: team roles as owner or member; the cursor comes back as it left, bound to its list.
+        ChatHttpAnswer team = await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/teams/{Id}/members?limit=1");
+        Assert.Equal(200, team.Status);
+        Assert.Equal(["owner"], team.Json.GetProperty("members").EnumerateArray().Select(static m => m.GetProperty("role").GetString()));
+        string next = team.Json.GetProperty("nextCursor").GetString()!;
+        Assert.Equal(200, (await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/teams/{Id}/members?cursor={next}")).Status);
+        Assert.Equal((Guid.Parse(Id), (Guid?)null, (Guid?)AdminM3Host.MemberNext), host.Moderation.LastMembers);
+        Assert.Equal(400, (await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/teams/{Id}/members?channelId={Id}&cursor={next}")).Status);
+        Assert.Equal(400, (await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/teams/{AdminM3Host.PrivateChannel}/members?cursor={next}")).Status);
+
+        // A public channel's list: stored channel roles.
+        ChatHttpAnswer channel = await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/teams/{Id}/members?channelId={Id}");
+        Assert.Equal(["owner"], channel.Json.GetProperty("members").EnumerateArray().Select(static m => m.GetProperty("role").GetString()));
+
+        // K11 (a): a private channel's list is refused with the moderation refusal's one fixed body, nothing of it read.
+        ChatHttpAnswer secret = await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/teams/{Id}/members?channelId={AdminM3Host.PrivateChannel}");
+        Assert.Equal(403, secret.Status);
+        Assert.DoesNotContain("members", secret.Body, StringComparison.Ordinal);
+        host.Moderation.Next = TeamOutcomeStatus.Forbidden;
+        ChatHttpAnswer refusedWrite = await ChatHttpAnswer.SendAsync(admin, "PUT", $"/api/v1/admin/channels/{Id}/archived", """{"archived":true}""");
+        host.Moderation.Next = TeamOutcomeStatus.Changed;
+        Assert.Equal(Shape(refusedWrite), Shape(secret));
+
+        Assert.Equal(404, (await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/teams/{AdminM3Host.MissingTeam}/members")).Status);
+        Assert.Equal(404, (await ChatHttpAnswer.SendAsync(admin, "GET", "/api/v1/admin/teams/not-an-id/members")).Status);
+    }
+
+    [Fact]
+    public async Task The_loss_audit_report_is_paged_by_a_cursor_bound_to_its_day()
+    {
+        using HttpClient admin = host.Admin();
+
+        ChatHttpAnswer first = await ChatHttpAnswer.SendAsync(admin, "GET", "/api/v1/admin/loss-audit?day=2026-11-30&limit=1");
+        string next = first.Json.GetProperty("nextCursor").GetString()!;
+        ChatHttpAnswer second = await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/loss-audit?day=2026-11-30&cursor={next}");
+
+        Assert.Equal(200, second.Status);
+        Assert.Equal((new DateOnly(2026, 11, 30), (LossAuditPosition?)AdminM3Host.LossAuditNext, 100), host.Operations.LastLossAudit);
+        Assert.Equal(400, (await ChatHttpAnswer.SendAsync(admin, "GET", $"/api/v1/admin/loss-audit?day=2026-12-01&cursor={next}")).Status);
+        Assert.Equal(400, (await ChatHttpAnswer.SendAsync(admin, "GET", "/api/v1/admin/loss-audit?limit=501")).Status);
+    }
+
     [Theory]
     [InlineData("/api/v1/admin/client-errors?limit=0")]
     [InlineData("/api/v1/admin/client-errors?limit=501")]
@@ -130,6 +179,8 @@ public sealed class AdminM3EndpointTests(AdminM3Host host) : IClassFixture<Admin
     [InlineData("/api/v1/admin/loss-audit?day=30.11.2026")]
     [InlineData("/api/v1/admin/audit-log?targetId=x")]
     [InlineData("/api/v1/admin/jobs?state=Pending")]
+    [InlineData("/api/v1/admin/teams/0190f0a1-0000-7000-8000-000000000001/members?channelId=x")]
+    [InlineData("/api/v1/admin/teams/0190f0a1-0000-7000-8000-000000000001/members?limit=1001")]
     public async Task Malformed_queries_and_limits_out_of_range_are_400_before_any_read(string path)
     {
         using HttpClient admin = host.Admin();
@@ -152,6 +203,7 @@ public sealed class AdminM3EndpointTests(AdminM3Host host) : IClassFixture<Admin
         Assert.Equal(200, removed.Status);
         Assert.Equal("{}", removed.Body);
         Assert.Contains(("team.member_remove", adminId, Guid.Parse(Id), target), host.Moderation.Writes);
+        Assert.Equal(AdminM3Host.ClientAddress, host.Moderation.LastActor?.IpAddress); // P20 (d): the client address reaches the store
 
         host.Moderation.Next = TeamOutcomeStatus.NotFound;
         ChatHttpAnswer missing = await ChatHttpAnswer.SendAsync(admin, "DELETE", $"/api/v1/admin/channels/{Id}/members/{target}");
@@ -182,6 +234,7 @@ public sealed class AdminM3EndpointTests(AdminM3Host host) : IClassFixture<Admin
         Assert.Equal(200, answer.Status);
         Assert.Equal("""{"rev":"7"}""", answer.Body);
         Assert.Contains((adminId, Guid.Parse(Id), message), host.Chat.Removals);
+        Assert.Equal(AdminM3Host.ClientAddress, host.Chat.LastAddress);
     }
 
     /// <summary>
@@ -220,6 +273,17 @@ public sealed class AdminM3Host : IDisposable
 
     public static readonly ChannelListCursor ChannelNext = new(false, "secret | channel", Guid.CreateVersion7());
 
+    public static readonly Guid MemberNext = Guid.CreateVersion7();
+
+    /// <summary>The client address every request of this host comes from (TestServer leaves it unset).</summary>
+    public const string ClientAddress = "192.0.2.10";
+
+    public static readonly Guid PrivateChannel = Guid.CreateVersion7();
+
+    public static readonly Guid MissingTeam = Guid.CreateVersion7();
+
+    public static readonly LossAuditPosition LossAuditNext = new(Guid.CreateVersion7());
+
     private readonly YankiApplicationFactory _factory = new();
     private readonly WebApplicationFactory<Yanki.Server.Program> _host;
     private readonly AdminLookup _admins = new();
@@ -230,11 +294,12 @@ public sealed class AdminM3Host : IDisposable
         _admins.Add(AnyAdmin);
         Moderation = new FakeModeration(this);
         Chat = new FakeChatCommands(this);
+        Operations = new FakeOperations(this);
         _host = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             Common(services);
             Replace<IClusterNodeRegistry>(services, new FakeNodes(this));
-            Replace<IOperationsReader>(services, new FakeOperations(this));
+            Replace<IOperationsReader>(services, Operations);
             Replace<ISearchNodeStatusStore>(services, new FakeSearchStatus(this));
             Replace<ITeamModeration>(services, Moderation);
             Replace<IChatCommands>(services, Chat);
@@ -247,6 +312,8 @@ public sealed class AdminM3Host : IDisposable
     internal FakeModeration Moderation { get; }
 
     internal FakeChatCommands Chat { get; }
+
+    internal FakeOperations Operations { get; }
 
     public HttpClient Anonymous() => _host.CreateClient();
 
@@ -284,6 +351,7 @@ public sealed class AdminM3Host : IDisposable
 
     private void Common(IServiceCollection services)
     {
+        services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(new ClientAddressFilter());
         ChatHostFixture.UseStore(services, new InMemoryChatStore());
         ChatHostFixture.UseHeaderSessions(services);
         services.RemoveAll<IOrgAdminLookup>();
@@ -295,6 +363,19 @@ public sealed class AdminM3Host : IDisposable
     {
         services.RemoveAll<T>();
         services.AddSingleton(instance);
+    }
+
+    private sealed class ClientAddressFilter : Microsoft.AspNetCore.Hosting.IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(static (Microsoft.AspNetCore.Http.HttpContext context, Func<Task> inner) =>
+            {
+                context.Connection.RemoteIpAddress = System.Net.IPAddress.Parse(ClientAddress);
+                return inner();
+            });
+            next(app);
+        };
     }
 
     private sealed class AdminLookup : IOrgAdminLookup
@@ -353,10 +434,13 @@ internal sealed class FakeOperations(AdminM3Host host) : IOperationsReader
         return Task.FromResult(new ClientErrorPage([], null));
     }
 
-    public Task<IReadOnlyList<LossAuditDayRow>> ReadLossAuditDayAsync(DateOnly day, CancellationToken cancellationToken)
+    public (DateOnly Day, LossAuditPosition? After, int Limit) LastLossAudit { get; private set; }
+
+    public Task<LossAuditPage> ReadLossAuditAsync(DateOnly day, LossAuditPosition? after, int limit, CancellationToken cancellationToken)
     {
         host.Called();
-        return Task.FromResult<IReadOnlyList<LossAuditDayRow>>([]);
+        LastLossAudit = (day, after, limit);
+        return Task.FromResult(new LossAuditPage([], AdminM3Host.LossAuditNext));
     }
 
     public Task<AuditLogPage> ReadAuditLogAsync(AuditLogFilter filter, int limit, CancellationToken cancellationToken)
@@ -382,6 +466,10 @@ internal sealed class FakeModeration(AdminM3Host host) : ITeamModeration
 
     public ChannelListCursor? LastChannelCursor { get; private set; }
 
+    public (Guid Team, Guid? Channel, Guid? After) LastMembers { get; private set; }
+
+    public ModerationActor? LastActor { get; private set; }
+
     public IReadOnlyCollection<(string Action, Guid Actor, Guid Target, Guid User)> Writes => _writes;
 
     public Task<AdminTeamPage> ListTeamsAsync(AdminTeamCursor? after, int limit, CancellationToken cancellationToken)
@@ -404,22 +492,43 @@ internal sealed class FakeModeration(AdminM3Host host) : ITeamModeration
             AdminM3Host.ChannelNext));
     }
 
-    public Task<ModerationResult> SetChannelArchivedAsync(Guid actorId, Guid channelId, bool archived, CancellationToken cancellationToken) =>
-        Write("conversation.archive", actorId, channelId, Guid.Empty);
-
-    public Task<ModerationResult> RemoveChannelMemberAsync(Guid actorId, Guid channelId, Guid userId, CancellationToken cancellationToken) =>
-        Write("conversation.member_remove", actorId, channelId, userId);
-
-    public Task<ModerationResult> RemoveTeamMemberAsync(Guid actorId, Guid teamId, Guid userId, CancellationToken cancellationToken) =>
-        Write("team.member_remove", actorId, teamId, userId);
-
-    public Task<ModerationResult> AssignTeamOwnerAsync(Guid actorId, Guid teamId, Guid userId, CancellationToken cancellationToken) =>
-        Write("team.owner_assign", actorId, teamId, userId);
-
-    private Task<ModerationResult> Write(string action, Guid actor, Guid target, Guid user)
+    public Task<AdminMemberPage> ListMembersAsync(Guid teamId, Guid? channelId, Guid? afterUserId, int limit, CancellationToken cancellationToken)
     {
         host.Called();
-        _writes.Enqueue((action, actor, target, user));
+        LastMembers = (teamId, channelId, afterUserId);
+        if (teamId == AdminM3Host.MissingTeam)
+        {
+            return Task.FromResult(AdminMemberPage.Of(AdminMemberListStatus.NotFound));
+        }
+
+        if (channelId == AdminM3Host.PrivateChannel)
+        {
+            return Task.FromResult(AdminMemberPage.Of(AdminMemberListStatus.Private));
+        }
+
+        AdminMemberRecord member = channelId is null
+            ? new AdminMemberRecord(Guid.CreateVersion7(), TeamMemberRole.Owner, null)
+            : new AdminMemberRecord(Guid.CreateVersion7(), null, ConversationRole.Owner);
+        return Task.FromResult(new AdminMemberPage(AdminMemberListStatus.Ok, [member], AdminM3Host.MemberNext));
+    }
+
+    public Task<ModerationResult> SetChannelArchivedAsync(ModerationActor actor, Guid channelId, bool archived, CancellationToken cancellationToken) =>
+        Write("conversation.archive", actor, channelId, Guid.Empty);
+
+    public Task<ModerationResult> RemoveChannelMemberAsync(ModerationActor actor, Guid channelId, Guid userId, CancellationToken cancellationToken) =>
+        Write("conversation.member_remove", actor, channelId, userId);
+
+    public Task<ModerationResult> RemoveTeamMemberAsync(ModerationActor actor, Guid teamId, Guid userId, CancellationToken cancellationToken) =>
+        Write("team.member_remove", actor, teamId, userId);
+
+    public Task<ModerationResult> AssignTeamOwnerAsync(ModerationActor actor, Guid teamId, Guid userId, CancellationToken cancellationToken) =>
+        Write("team.owner_assign", actor, teamId, userId);
+
+    private Task<ModerationResult> Write(string action, ModerationActor actor, Guid target, Guid user)
+    {
+        host.Called();
+        LastActor = actor;
+        _writes.Enqueue((action, actor.UserId, target, user));
         return Task.FromResult(new ModerationResult(Next));
     }
 }
@@ -436,10 +545,13 @@ internal sealed class FakeChatCommands(AdminM3Host host) : IChatCommands
 
     public ValueTask<MarkReadOutcome> MarkReadAsync(MarkReadCommand command, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-    public ValueTask<DeleteOutcome> RemoveAsOrgAdminAsync(Guid adminId, Guid conversationId, Guid messageId, CancellationToken cancellationToken)
+    public string? LastAddress { get; private set; }
+
+    public ValueTask<DeleteOutcome> RemoveAsOrgAdminAsync(ModerationActor admin, Guid conversationId, Guid messageId, CancellationToken cancellationToken)
     {
         host.Called();
-        _removals.Enqueue((adminId, conversationId, messageId));
+        LastAddress = admin.IpAddress;
+        _removals.Enqueue((admin.UserId, conversationId, messageId));
         return ValueTask.FromResult(new DeleteOutcome(ChatCommandStatus.Ok, messageId, Rev: 7, DeletedByModerator: true));
     }
 }

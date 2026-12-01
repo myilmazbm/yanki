@@ -56,6 +56,7 @@ public sealed class M3EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "GET", "/api/v1/admin/jobs" },
         { "GET", "/api/v1/admin/teams" },
         { "GET", $"/api/v1/admin/teams/{Id}/channels" },
+        { "GET", $"/api/v1/admin/teams/{Id}/members" },
         { "PUT", $"/api/v1/admin/channels/{Id}/archived" },
         { "DELETE", $"/api/v1/admin/channels/{Id}/members/{Id}" },
         { "DELETE", $"/api/v1/admin/teams/{Id}/members/{Id}" },

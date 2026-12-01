@@ -101,8 +101,11 @@ public sealed class SqlConversationWriter(SqlConnectionSource connections, TimeP
         SELECT @cid = id FROM dbo.conversations WHERE created_by = @user_id AND create_request_id = @request_id;
         """;
 
+    // The key space (created_by, create_request_id) is shared with channels and teams' General channels (P20 au): a key
+    // the creator used for anything but a group is answered as "not yours here" (404), never as that conversation.
     private const string GroupResultSql = $"""
-        IF NOT EXISTS (SELECT 1 FROM dbo.conversation_members WHERE conversation_id = @cid AND user_id = @user_id)
+        IF NOT EXISTS (SELECT 1 FROM dbo.conversations WHERE id = @cid AND type = 1)
+           OR NOT EXISTS (SELECT 1 FROM dbo.conversation_members WHERE conversation_id = @cid AND user_id = @user_id)
         BEGIN
             SELECT CONVERT(tinyint, 3);
             RETURN;

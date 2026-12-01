@@ -71,17 +71,20 @@ public interface ITeamModerationStore
     /// <summary>Every channel of a team (private ones too, without their topic: P20 e); null when no such team.</summary>
     Task<ChannelPage?> ListChannelsAsync(Guid teamId, ChannelListCursor? after, int limit, CancellationToken cancellationToken);
 
+    /// <summary>A page of a team's members or of one public channel's (P20 b; a private channel: nothing read).</summary>
+    Task<AdminMemberPage> ListMembersAsync(Guid teamId, Guid? channelId, Guid? afterUserId, int limit, CancellationToken cancellationToken);
+
     /// <summary>Archives or unarchives a team channel (not General).</summary>
-    Task<ModerationChange> SetChannelArchivedAsync(Guid actorId, Guid channelId, bool archived, CancellationToken cancellationToken);
+    Task<ModerationChange> SetChannelArchivedAsync(ModerationActor actor, Guid channelId, bool archived, CancellationToken cancellationToken);
 
     /// <summary>Removes a member from a team channel (not General); ownership passes when the stored owner goes.</summary>
-    Task<ModerationChange> RemoveChannelMemberAsync(Guid actorId, Guid channelId, Guid userId, CancellationToken cancellationToken);
+    Task<ModerationChange> RemoveChannelMemberAsync(ModerationActor actor, Guid channelId, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>Removes a member from a team and every channel of it; ownerships pass as on leaving.</summary>
-    Task<ModerationChange> RemoveTeamMemberAsync(Guid actorId, Guid teamId, Guid userId, CancellationToken cancellationToken);
+    Task<ModerationChange> RemoveTeamMemberAsync(ModerationActor actor, Guid teamId, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>Makes an active user the owner of a team that has none (P20 c), a member of it and of General first when not one.</summary>
-    Task<ModerationChange> AssignTeamOwnerAsync(Guid actorId, Guid teamId, Guid userId, CancellationToken cancellationToken);
+    Task<ModerationChange> AssignTeamOwnerAsync(ModerationActor actor, Guid teamId, Guid userId, CancellationToken cancellationToken);
 }
 
 /// <summary>What a moderation write did, for the hints.</summary>

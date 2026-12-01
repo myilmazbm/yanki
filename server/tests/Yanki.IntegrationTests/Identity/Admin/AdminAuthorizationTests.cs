@@ -47,6 +47,7 @@ public sealed class AdminAuthorizationTests(AdminHostFixture host) : IClassFixtu
         { "GET", "/api/v1/admin/jobs", null },
         { "GET", "/api/v1/admin/teams", null },
         { "GET", $"/api/v1/admin/teams/{AnyId}/channels", null },
+        { "GET", $"/api/v1/admin/teams/{AnyId}/members", null },
         { "PUT", $"/api/v1/admin/channels/{AnyId}/archived", """{"archived":true}""" },
         { "DELETE", $"/api/v1/admin/channels/{AnyId}/members/{AnyId}", null },
         { "DELETE", $"/api/v1/admin/teams/{AnyId}/members/{AnyId}", null },

@@ -106,10 +106,10 @@ public static class TeamSql
     /// <summary>Declarations <see cref="RemoveMember"/> needs.</summary>
     public const string RemoveMemberDeclarations = "DECLARE @x_rev bigint, @x_heir uniqueidentifier, @x_role tinyint;";
 
-    /// <summary>One audit row (T5, K10): the actor, the action and its target, <c>@audit_data</c> (ids only); the client address is NULL until the addressed actor record arrives (P20 d).</summary>
+    /// <summary>One audit row (T5, K10, P20 d): the actor and its client address (<c>@audit_ip</c>), the action and its target, <c>@audit_data</c> (ids only).</summary>
     public const string Audit = """
         INSERT INTO dbo.audit_logs (id, at, actor_id, actor_name, action, target_type, target_id, ip_address, data)
-        VALUES (@audit_id, @now, @actor_id, NULL, @audit_action, @audit_target_type, @audit_target_id, NULL, @audit_data);
+        VALUES (@audit_id, @now, @actor_id, NULL, @audit_action, @audit_target_type, @audit_target_id, @audit_ip, @audit_data);
         """;
 
     /// <summary>

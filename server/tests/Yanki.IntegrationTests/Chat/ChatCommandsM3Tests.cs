@@ -197,11 +197,11 @@ public sealed class ChatCommandsM3Tests
         // K5: the option no longer refuses up front (a moderator is not bound by it); the batch gets it with the moderator
         // entry. The admin removal skips membership and every budget.
         await commands.DeleteAsync(new DeleteCommand(user, group, message), CancellationToken.None);
-        await commands.RemoveAsOrgAdminAsync(peer, group, message, CancellationToken.None);
+        await commands.RemoveAsOrgAdminAsync(new ModerationActor(peer, "192.0.2.7"), group, message, CancellationToken.None);
         Assert.Collection(
             _writer.Deletes,
-            d => Assert.Equal((user, false, moderator, false), (d.ActorId, d.AllowOwn, d.Moderator, d.ByOrgAdmin)),
-            d => Assert.Equal((peer, false, moderator, true), (d.ActorId, d.AllowOwn, d.Moderator, d.ByOrgAdmin)));
+            d => Assert.Equal((user, false, moderator, false, (string?)null), (d.ActorId, d.AllowOwn, d.Moderator, d.ByOrgAdmin, d.ActorAddress)),
+            d => Assert.Equal((peer, false, moderator, true, "192.0.2.7"), (d.ActorId, d.AllowOwn, d.Moderator, d.ByOrgAdmin, d.ActorAddress)));
     }
 
     [Fact]
@@ -226,7 +226,7 @@ public sealed class ChatCommandsM3Tests
 
         // The admin removal is not a member request: no budget.
         _writer.Delete = _ => new DeleteResult(DeleteStatus.MessageNotFound, null, 0);
-        Assert.Equal(ChatCommandStatus.NotFound, (await commands.RemoveAsOrgAdminAsync(outsider, channel, message, CancellationToken.None)).Status);
+        Assert.Equal(ChatCommandStatus.NotFound, (await commands.RemoveAsOrgAdminAsync(new ModerationActor(outsider, null), channel, message, CancellationToken.None)).Status);
         Assert.Single(_writer.Deletes);
     }
 

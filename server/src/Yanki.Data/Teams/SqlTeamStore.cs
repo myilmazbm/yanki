@@ -19,11 +19,11 @@ namespace Yanki.Data.Teams;
 /// <see cref="DataUnavailableException"/>.
 /// </summary>
 /// <remarks>
-/// <para><b>Idempotency keys</b> (M2's group rule): a channel keeps its key in <c>conversations (created_by,
-/// create_request_id)</c> like a group; a team keeps it in its <c>slug</c> (the creator's and the request's ids, 64 hex
-/// characters, unique per home domain), since <c>teams</c> has no key column (open for the lead: a key column, or the key on
-/// General's row, would free the slug for its documented use). A key that already names something else
-/// of the same creator (a group, a channel of another team) is answered as "not yours here" (404).</para>
+/// <para><b>Idempotency keys</b> (M2's group rule; P20 au): every key lives in <c>conversations (created_by,
+/// create_request_id)</c>, one unique key space per creator: a group's and a channel's on their own row, a team's on its
+/// General channel's row. <c>teams.slug</c> carries nothing of the creator: it holds the team's id (canonical string)
+/// until federation gives it a meaning. A key that already names something else of the same creator (a group, a channel,
+/// another team's General, a channel of another team) is answered as "not yours here" (404).</para>
 /// <para><b>Channel lists</b> (P5) are ordered by the folded title (<see cref="NameFolding"/>, one home with the
 /// directory), which SQL cannot compute: the list reads every visible channel's id, title and General flag of the team
 /// (a seek on <c>IX_conversations_team_id</c> and one key lookup per channel, at most the cap of 1,000 rows), sorts and
@@ -35,6 +35,12 @@ namespace Yanki.Data.Teams;
 /// </remarks>
 public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider timeProvider) : ITeamStore, ITeamAccessReader, ITeamModerationStore
 {
+    /// <summary>
+    /// <c>teams.description</c> and <c>conversations.topic</c> are <c>nvarchar(2000)</c> (P20 at): the protocol's 1,000 code
+    /// points are at most 2,000 UTF-16 units.
+    /// </summary>
+    private const int TextUnits = 2_000;
+
     private const string ListTeamsSql = """
         SET NOCOUNT ON;
         SELECT t.id, t.name, t.description, m.role, t.general_conversation_id
@@ -48,18 +54,27 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
         {TeamSql.TeamRow}
         """;
 
+    // The key on General's row (P20 au): @cid is whatever the creator made with the key, @tid the team when it is a General.
     private const string TeamKeyLookupSql = """
-        SELECT @tid = t.id, @cid = t.general_conversation_id
-        FROM dbo.teams AS t
-        JOIN dbo.users AS u ON u.id = @user_id AND t.home_domain = u.home_domain
-        WHERE t.slug = @slug;
+        SELECT @cid = id FROM dbo.conversations WHERE created_by = @user_id AND create_request_id = @request_id;
+        IF @cid IS NOT NULL
+        BEGIN
+            SELECT @tid = id FROM dbo.teams WHERE general_conversation_id = @cid;
+        END;
         """;
 
-    // Status, then the team object, then General's sync row; "creator not member" when the creator left the team.
+    // Status, then the team object, then General's sync row; "absent" when the key names nothing, "creator not member"
+    // when it names something else than a team's General or the creator left the team.
     private const string TeamCreationResultSql = $"""
-        IF @tid IS NULL
+        IF @cid IS NULL
         BEGIN
             SELECT CONVERT(tinyint, 9);
+            RETURN;
+        END;
+
+        IF @tid IS NULL
+        BEGIN
+            SELECT CONVERT(tinyint, 8);
             RETURN;
         END;
 
@@ -88,21 +103,24 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
         DECLARE @tid uniqueidentifier, @cid uniqueidentifier, @team_id uniqueidentifier, @status tinyint = 3;
         {TeamKeyLookupSql}
 
-        IF @tid IS NULL
+        IF @cid IS NULL
         BEGIN
             BEGIN TRY
                 BEGIN TRANSACTION;
 
+                -- The slug is a placeholder until federation gives it a meaning: the team's own id (P20 au).
                 INSERT INTO dbo.teams
                     (id, home_domain, slug, name, description, is_private, archived, general_conversation_id, created_by, created_at, updated_at)
-                SELECT @new_team_id, u.home_domain, @slug, @name, @description, 0, 0, NULL, @user_id, @now, @now
+                SELECT @new_team_id, u.home_domain, LOWER(CONVERT(nvarchar(36), @new_team_id)), @name, @description, 0, 0, NULL,
+                       @user_id, @now, @now
                 FROM dbo.users AS u
                 WHERE u.id = @user_id;
 
+                -- The creation key lives on General's row, in the key space of groups and channels.
                 INSERT INTO dbo.conversations
                     (id, type, home_domain, team_id, last_seq, last_rev, members_rev, archived, visibility, member_count,
-                     created_by, created_at, updated_at)
-                SELECT @new_general_id, 2, u.home_domain, @new_team_id, 0, 0, 1, 0, 0, 1, @user_id, @now, @now
+                     created_by, create_request_id, created_at, updated_at)
+                SELECT @new_general_id, 2, u.home_domain, @new_team_id, 0, 0, 1, 0, 0, 1, @user_id, @request_id, @now, @now
                 FROM dbo.users AS u
                 WHERE u.id = @user_id;
 
@@ -129,9 +147,9 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
                     THROW;
                 END;
 
-                -- A concurrent request with the same key created it first.
+                -- A concurrent request with the same key created it first (or made something else with it).
                 {TeamKeyLookupSql}
-                IF @tid IS NULL
+                IF @cid IS NULL
                 BEGIN
                     THROW;
                 END;
@@ -145,7 +163,7 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
         SET XACT_ABORT ON;
         SET NOCOUNT ON;
         DECLARE @found bit, @gid uniqueidentifier, @role tinyint, @status tinyint, @grev bigint = 0,
-                @name0 nvarchar(256), @desc0 nvarchar(1024), @name1 nvarchar(256), @desc1 nvarchar(1024);
+                @name0 nvarchar(256), @desc0 nvarchar(2000), @name1 nvarchar(256), @desc1 nvarchar(2000);
 
         BEGIN TRANSACTION;
 
@@ -452,7 +470,9 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
             RETURN;
         END;
 
+        -- A team's General carries its team's key (P20 au): never answered as a channel the key created.
         IF NOT EXISTS (SELECT 1 FROM dbo.conversations WHERE id = @cid AND team_id = @team_id AND type = 2)
+           OR EXISTS (SELECT 1 FROM dbo.teams WHERE general_conversation_id = @cid)
            OR NOT EXISTS (SELECT 1 FROM dbo.conversation_members WHERE conversation_id = @cid AND user_id = @user_id)
         BEGIN
             SELECT CONVERT(tinyint, 8);
@@ -681,8 +701,8 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
         """;
 
     // The member-facing removal of another member (@admin = 0) and the administrator's (@admin = 1: no role, the stored
-    // owner too, an audit row). The caller itself as the target is a leave. Open for the lead: the administrator's removal
-    // of the stored owner follows ITeamModeration ("ownership passes if needed"); P20 (c) can be read as refusing it.
+    // owner too, P20 av, an audit row). The caller itself as the target is a leave. A removed stored owner's ownership
+    // passes to the oldest member (@x_heir), who is told (P20 as).
     private static readonly string RemoveChannelMemberSql = $"""
         SET XACT_ABORT ON;
         SET NOCOUNT ON;
@@ -780,7 +800,7 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
     private const string UpdateChannelSql = $"""
         SET XACT_ABORT ON;
         SET NOCOUNT ON;
-        DECLARE @status tinyint, @title0 nvarchar(2000), @topic0 nvarchar(1024), @title1 nvarchar(2000), @topic1 nvarchar(1024), @archived1 bit;
+        DECLARE @status tinyint, @title0 nvarchar(2000), @topic0 nvarchar(2000), @title1 nvarchar(2000), @topic1 nvarchar(2000), @archived1 bit;
         DECLARE @cid uniqueidentifier = @channel_id, @user_id uniqueidentifier = @actor_id;
 
         BEGIN TRANSACTION;
@@ -899,6 +919,53 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
                (SELECT COUNT(*) FROM dbo.team_members AS m WHERE m.team_id = j.id AND m.role = 1),
                (SELECT COUNT(*) FROM dbo.team_members AS m WHERE m.team_id = j.id)
         FROM OPENJSON(@ids) WITH (id uniqueidentifier '$') AS j;
+        """;
+
+    // P20 (b): the administrator's member list of a team (team roles) or of one public channel of it (stored channel
+    // roles), by the canonical id string as the member-facing team list (P20 aw). Status 0 ok, 1 not found, 2 private:
+    // a private channel's member rows are never read. A channel's visibility never changes, so no lock is needed.
+    private static readonly string AdminMembersSql = $"""
+        SET NOCOUNT ON;
+        DECLARE @found bit, @in_team bit, @visibility tinyint;
+        SELECT @found = 1 FROM dbo.teams WHERE id = @team_id;
+        IF @found IS NULL
+        BEGIN
+            SELECT CONVERT(tinyint, 1);
+            RETURN;
+        END;
+
+        IF @channel_id IS NULL
+        BEGIN
+            SELECT CONVERT(tinyint, 0);
+            SELECT TOP (@take) user_id, role
+            FROM dbo.team_members
+            WHERE team_id = @team_id
+              AND (@after IS NULL OR {TeamSql.CanonicalOrder("user_id")} > @after)
+            ORDER BY {TeamSql.CanonicalOrder("user_id")};
+            RETURN;
+        END;
+
+        SELECT @in_team = 1, @visibility = ISNULL(visibility, 0)
+        FROM dbo.conversations
+        WHERE id = @channel_id AND type = 2 AND team_id = @team_id;
+        IF @in_team IS NULL
+        BEGIN
+            SELECT CONVERT(tinyint, 1);
+            RETURN;
+        END;
+
+        IF @visibility = 1
+        BEGIN
+            SELECT CONVERT(tinyint, 2);
+            RETURN;
+        END;
+
+        SELECT CONVERT(tinyint, 0);
+        SELECT TOP (@take) user_id, role
+        FROM dbo.conversation_members
+        WHERE conversation_id = @channel_id
+          AND (@after IS NULL OR {TeamSql.CanonicalOrder("user_id")} > @after)
+        ORDER BY {TeamSql.CanonicalOrder("user_id")};
         """;
 
     private const string AssignTeamOwnerSql = $"""
@@ -1023,7 +1090,7 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
                 ChatSql.AddGuid(command, "@new_team_id", SequentialGuid.Next());
                 ChatSql.AddGuid(command, "@new_general_id", SequentialGuid.Next());
                 AddText(command, "@name", request.Name, 256);
-                AddText(command, "@description", request.Description, 1024);
+                AddText(command, "@description", request.Description, TextUnits);
                 SqlTime.AddTimestamp(command, "@now", now);
             },
             (command, ct) => ReadTeamCreationAsync(command, request.CreatorId, ct),
@@ -1044,7 +1111,7 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
                 ChatSql.AddGuid(command, "@team_id", request.TeamId);
                 ChatSql.AddGuid(command, "@user_id", request.ActorId);
                 AddText(command, "@name", request.Name, 256);
-                AddText(command, "@description", request.Description, 1024);
+                AddText(command, "@description", request.Description, TextUnits);
                 AddRole(command, "@required", (byte)request.RequiredRole);
                 SqlTime.AddTimestamp(command, "@now", now);
             },
@@ -1208,7 +1275,7 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
                 ChatSql.AddGuid(command, "@request_id", request.RequestId);
                 ChatSql.AddGuid(command, "@new_id", SequentialGuid.Next());
                 AddText(command, "@title", request.Title, 2000);
-                AddText(command, "@topic", request.Topic, 1024);
+                AddText(command, "@topic", request.Topic, TextUnits);
                 AddRole(command, "@visibility", (byte)request.Visibility);
                 ChatSql.AddInt32(command, "@max_channels", request.MaxChannelsPerTeam);
                 SqlTime.AddTimestamp(command, "@now", now);
@@ -1522,47 +1589,97 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
         ListChannelPageAsync(teamId, Guid.Empty, all: true, after, limit, cancellationToken);
 
     /// <inheritdoc />
-    async Task<ModerationChange> ITeamModerationStore.SetChannelArchivedAsync(Guid actorId, Guid channelId, bool archived, CancellationToken cancellationToken)
+    Task<AdminMemberPage> ITeamModerationStore.ListMembersAsync(Guid teamId, Guid? channelId, Guid? afterUserId, int limit, CancellationToken cancellationToken)
     {
-        var audit = new AuditEntry(archived ? "conversation.archive" : "conversation.unarchive", "conversation", channelId, null);
-        ChannelUpdate update = await RunChannelUpdateAsync(channelId, actorId, null, null, archived, ConversationRoleRequirement.Nobody, audit, cancellationToken);
+        int take = Math.Clamp(limit, 1, Core.Configuration.TeamsOptions.MemberPageMaxLimit);
+        bool channel = channelId.HasValue;
+        return ChatSql.RunAsync(
+            connections,
+            AdminMembersSql,
+            command =>
+            {
+                ChatSql.AddGuid(command, "@team_id", teamId);
+                command.Parameters.Add("@channel_id", SqlDbType.UniqueIdentifier).Value = channelId.HasValue ? channelId.Value : DBNull.Value;
+                ChatSql.AddInt32(command, "@take", take + 1);
+                command.Parameters.Add("@after", SqlDbType.NVarChar, 36).Value = afterUserId is { } after ? after.ToString("D") : DBNull.Value;
+            },
+            async (command, ct) =>
+            {
+                await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
+                await reader.ReadAsync(ct);
+                var status = (AdminMemberListStatus)reader.GetByte(0);
+                if (status != AdminMemberListStatus.Ok || !await reader.NextResultAsync(ct))
+                {
+                    return AdminMemberPage.Of(status == AdminMemberListStatus.Ok ? AdminMemberListStatus.NotFound : status);
+                }
+
+                var members = new List<AdminMemberRecord>();
+                while (await reader.ReadAsync(ct))
+                {
+                    byte role = reader.GetByte(1);
+                    members.Add(channel
+                        ? new AdminMemberRecord(reader.GetGuid(0), null, (ConversationRole)role)
+                        : new AdminMemberRecord(reader.GetGuid(0), (TeamMemberRole)role, null));
+                }
+
+                Guid? next = null;
+                if (members.Count > take)
+                {
+                    members.RemoveAt(members.Count - 1);
+                    next = members[^1].UserId;
+                }
+
+                return new AdminMemberPage(AdminMemberListStatus.Ok, members, next);
+            },
+            cancellationToken);
+    }
+
+    /// <inheritdoc />
+    async Task<ModerationChange> ITeamModerationStore.SetChannelArchivedAsync(ModerationActor actor, Guid channelId, bool archived, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        var audit = new AuditEntry(archived ? "conversation.archive" : "conversation.unarchive", "conversation", channelId, null, actor.StoredIpAddress);
+        ChannelUpdate update = await RunChannelUpdateAsync(channelId, actor.UserId, null, null, archived, ConversationRoleRequirement.Nobody, audit, cancellationToken);
         return update.Status == TeamOutcomeStatus.Changed
             ? new ModerationChange(update.Status, update.TeamId, update.GeneralId, update.MembersRev, [], [])
             : ModerationChange.Of(update.Status);
     }
 
     /// <inheritdoc />
-    async Task<ModerationChange> ITeamModerationStore.RemoveChannelMemberAsync(Guid actorId, Guid channelId, Guid userId, CancellationToken cancellationToken)
+    async Task<ModerationChange> ITeamModerationStore.RemoveChannelMemberAsync(ModerationActor actor, Guid channelId, Guid userId, CancellationToken cancellationToken)
     {
-        var audit = new AuditEntry("conversation.member_remove", "conversation", channelId, userId);
-        ChannelRemoval removal = await RunChannelRemovalAsync(channelId, actorId, userId, ConversationRoleRequirement.Nobody, audit, cancellationToken);
+        ArgumentNullException.ThrowIfNull(actor);
+        var audit = new AuditEntry("conversation.member_remove", "conversation", channelId, userId, actor.StoredIpAddress);
+        ChannelRemoval removal = await RunChannelRemovalAsync(channelId, actor.UserId, userId, ConversationRoleRequirement.Nobody, audit, cancellationToken);
         return removal.Status == TeamOutcomeStatus.Changed
             ? new ModerationChange(removal.Status, removal.TeamId, removal.GeneralId, 0, [new ChannelMembershipChange(channelId, removal.MembersRev, [], [userId], removal.Heir)], [])
             : ModerationChange.Of(removal.Status);
     }
 
     /// <inheritdoc />
-    async Task<ModerationChange> ITeamModerationStore.RemoveTeamMemberAsync(Guid actorId, Guid teamId, Guid userId, CancellationToken cancellationToken)
+    async Task<ModerationChange> ITeamModerationStore.RemoveTeamMemberAsync(ModerationActor actor, Guid teamId, Guid userId, CancellationToken cancellationToken)
     {
-        var audit = new AuditEntry("team.member_remove", "team", teamId, userId);
-        TeamRemoval removal = await RunTeamRemovalAsync(teamId, actorId, userId, TeamCommands.NobodyRole, audit, cancellationToken);
+        ArgumentNullException.ThrowIfNull(actor);
+        var audit = new AuditEntry("team.member_remove", "team", teamId, userId, actor.StoredIpAddress);
+        TeamRemoval removal = await RunTeamRemovalAsync(teamId, actor.UserId, userId, TeamCommands.NobodyRole, audit, cancellationToken);
         return removal.Status == TeamOutcomeStatus.Changed
             ? new ModerationChange(removal.Status, teamId, removal.GeneralId, 0, removal.Changes, removal.Heir is { } heir ? [userId, heir] : [userId])
             : ModerationChange.Of(removal.Status);
     }
 
     /// <inheritdoc />
-    Task<ModerationChange> ITeamModerationStore.AssignTeamOwnerAsync(Guid actorId, Guid teamId, Guid userId, CancellationToken cancellationToken)
+    Task<ModerationChange> ITeamModerationStore.AssignTeamOwnerAsync(ModerationActor actor, Guid teamId, Guid userId, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(actor);
         DateTime now = SqlTime.UtcNow(timeProvider);
-        var audit = new AuditEntry("team.owner_assign", "team", teamId, userId);
+        var audit = new AuditEntry("team.owner_assign", "team", teamId, userId, actor.StoredIpAddress);
         return ChatSql.RunAsync(
             connections,
             AssignTeamOwnerSql,
             command =>
             {
                 ChatSql.AddGuid(command, "@team_id", teamId);
-                ChatSql.AddGuid(command, "@actor_id", actorId);
+                ChatSql.AddGuid(command, "@actor_id", actor.UserId);
                 ChatSql.AddGuid(command, "@target_id", userId);
                 AddAudit(command, audit);
                 SqlTime.AddTimestamp(command, "@now", now);
@@ -1674,7 +1791,7 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
                 AddChannelActor(command, channelId, actorId);
                 AddRequirement(command, required);
                 AddText(command, "@title", title, 2000);
-                AddText(command, "@topic", topic, 1024);
+                AddText(command, "@topic", topic, TextUnits);
                 command.Parameters.Add("@archived_new", SqlDbType.Bit).Value = archived.HasValue ? archived.Value : DBNull.Value;
                 command.Parameters.Add("@hide_private_topic", SqlDbType.Bit).Value = false;
                 AddAudit(command, audit);
@@ -1881,7 +1998,7 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
     private static void AddTeamKey(SqlCommand command, Guid creatorId, Guid requestId)
     {
         ChatSql.AddGuid(command, "@user_id", creatorId);
-        command.Parameters.Add("@slug", SqlDbType.NVarChar, 64).Value = creatorId.ToString("N") + requestId.ToString("N");
+        ChatSql.AddGuid(command, "@request_id", requestId);
     }
 
     private static void AddChannelActor(SqlCommand command, Guid channelId, Guid actorId)
@@ -1914,6 +2031,7 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
         command.Parameters.Add("@audit_data", SqlDbType.NVarChar, -1).Value = audit?.UserId is { } user
             ? JsonSerializer.Serialize(new AuditData(user), JsonSerializerOptions.Web)
             : DBNull.Value;
+        command.Parameters.Add("@audit_ip", SqlDbType.NVarChar, ModerationActor.MaxIpAddressLength).Value = (object?)audit?.IpAddress ?? DBNull.Value;
     }
 
     private sealed record ChannelKey(Guid Id, bool General, string Folded);
@@ -1924,8 +2042,11 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
 
     private sealed record ChannelUpdate(TeamOutcomeStatus Status, long MembersRev, Guid TeamId, Guid GeneralId, ChannelRecord? Channel);
 
-    /// <summary>An audit row's action and target (docs/data-model.md "audit_logs"); <see cref="UserId"/> goes to <c>data</c>.</summary>
-    private sealed record AuditEntry(string Action, string TargetType, Guid TargetId, Guid? UserId);
+    /// <summary>
+    /// An audit row's action and target (docs/data-model.md "audit_logs"); <see cref="UserId"/> goes to <c>data</c>,
+    /// <see cref="IpAddress"/> (already within the column) to <c>ip_address</c> (P20 d).
+    /// </summary>
+    private sealed record AuditEntry(string Action, string TargetType, Guid TargetId, Guid? UserId, string? IpAddress);
 
     /// <summary>The <c>data</c> of a moderation audit row: ids only.</summary>
     private sealed record AuditData(Guid UserId);

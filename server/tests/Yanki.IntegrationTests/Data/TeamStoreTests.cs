@@ -153,7 +153,10 @@ public sealed class TeamStoreTests(YankiDatabaseFixture fixture) : IClassFixture
         Assert.Equal([bob], Assert.Single(left.OfType<TeamUpdatedEvent>()).UserIds);
         Assert.Equal(ConversationOutcomeStatus.NotFound, (await commands.GetTeamAsync(team.Id, bob, Ct)).Status);
 
-        // Duyurular's stored owner left: the oldest remaining member (alice) inherits; the member count followed.
+        // Duyurular's stored owner left: the oldest remaining member (alice) inherits and alone is told (P20 as); the
+        // member count followed.
+        ConversationUpdatedEvent heirHint = Assert.Single(left.OfType<ConversationUpdatedEvent>());
+        Assert.Equal((duyurular.Id, ConversationUpdateScope.OneMember, (Guid?)alice), (heirHint.ConversationId, heirHint.Scope, heirHint.UserId));
         ChannelRecord inherited = (await commands.ListChannelsAsync(team.Id, alice, true, 100, null, Ct)).Value!.Channels.Single(c => c.Id == duyurular.Id);
         Assert.Equal((alice, 1), (inherited.OwnerId, inherited.MemberCount));
     }
@@ -321,6 +324,7 @@ public sealed class TeamStoreTests(YankiDatabaseFixture fixture) : IClassFixture
     {
         Guid[] users = await fixture.CreateUsersAsync(4, "mod-", Ct);
         (Guid alice, Guid bob, Guid carol, Guid admin) = (users[0], users[1], users[2], users[3]);
+        var actor = new ModerationActor(admin, "192.0.2.10");
         TeamCommands commands = Commands();
         ITeamModeration moderation = new TeamModeration(fixture.Resolve<ITeamModerationStore>(), new NoMembershipCache(), _events);
         TeamRecord team = (await commands.CreateTeamAsync(Principal(alice), new CreateTeamInput(Guid.NewGuid(), "Moderasyon", null), false, Ct)).Value!.Team!;
@@ -334,25 +338,25 @@ public sealed class TeamStoreTests(YankiDatabaseFixture fixture) : IClassFixture
         Assert.Contains((await moderation.ListTeamsAsync(null, 100, Ct)).Teams, t => t.Id == team.Id && t.OwnerCount == 1 && t.MemberCount == 2);
 
         // Archive and unarchive (General is refused), each with its own action; a repeat writes nothing.
-        Assert.Equal(TeamOutcomeStatus.Forbidden, (await moderation.SetChannelArchivedAsync(admin, team.GeneralChannelId, true, Ct)).Status);
-        Assert.Equal(TeamOutcomeStatus.Changed, (await moderation.SetChannelArchivedAsync(admin, pc, true, Ct)).Status);
-        Assert.Equal(TeamOutcomeStatus.NoChange, (await moderation.SetChannelArchivedAsync(admin, pc, true, Ct)).Status);
-        Assert.Equal(TeamOutcomeStatus.Changed, (await moderation.SetChannelArchivedAsync(admin, pc, false, Ct)).Status);
+        Assert.Equal(TeamOutcomeStatus.Forbidden, (await moderation.SetChannelArchivedAsync(actor, team.GeneralChannelId, true, Ct)).Status);
+        Assert.Equal(TeamOutcomeStatus.Changed, (await moderation.SetChannelArchivedAsync(actor, pc, true, Ct)).Status);
+        Assert.Equal(TeamOutcomeStatus.NoChange, (await moderation.SetChannelArchivedAsync(actor, pc, true, Ct)).Status);
+        Assert.Equal(TeamOutcomeStatus.Changed, (await moderation.SetChannelArchivedAsync(actor, pc, false, Ct)).Status);
         Assert.Equal(2, _events.Take().OfType<ConversationUpdatedEvent>().Count());
 
         // P20 (c): an owner exists → 403; the team loses its owner (the only other member left first), then the admin assigns one.
-        Assert.Equal(TeamOutcomeStatus.Forbidden, (await moderation.AssignTeamOwnerAsync(admin, team.Id, carol, Ct)).Status);
+        Assert.Equal(TeamOutcomeStatus.Forbidden, (await moderation.AssignTeamOwnerAsync(actor, team.Id, carol, Ct)).Status);
         await commands.RemoveTeamMemberAsync(team.Id, bob, bob, Ct);
-        Assert.Equal(TeamOutcomeStatus.Changed, (await moderation.RemoveTeamMemberAsync(admin, team.Id, alice, Ct)).Status);
+        Assert.Equal(TeamOutcomeStatus.Changed, (await moderation.RemoveTeamMemberAsync(actor, team.Id, alice, Ct)).Status);
         _events.Take();
-        Assert.Equal(TeamOutcomeStatus.Changed, (await moderation.AssignTeamOwnerAsync(admin, team.Id, carol, Ct)).Status);
+        Assert.Equal(TeamOutcomeStatus.Changed, (await moderation.AssignTeamOwnerAsync(actor, team.Id, carol, Ct)).Status);
         IReadOnlyList<ChatEvent> assigned = _events.Take();
         Assert.Equal((team.GeneralChannelId, carol), (assigned.OfType<MembershipChangedEvent>().Single().ConversationId, assigned.OfType<MembershipChangedEvent>().Single().AddedUserIds.Single()));
         Assert.Equal([carol], assigned.OfType<TeamUpdatedEvent>().Single().UserIds);
         Assert.Equal(TeamMemberRole.Owner, (await commands.GetTeamAsync(team.Id, carol, Ct)).Value!.Role);
 
         // The private channel lost its members with bob; removing a non-member changes nothing and audits nothing.
-        Assert.Equal(TeamOutcomeStatus.NoChange, (await moderation.RemoveChannelMemberAsync(admin, pc, carol, Ct)).Status);
+        Assert.Equal(TeamOutcomeStatus.NoChange, (await moderation.RemoveChannelMemberAsync(actor, pc, carol, Ct)).Status);
 
         Assert.Equal(
             ["conversation.archive", "conversation.unarchive", "team.member_remove", "team.owner_assign"],
@@ -361,6 +365,10 @@ public sealed class TeamStoreTests(YankiDatabaseFixture fixture) : IClassFixture
             $$"""{"userId":"{{carol:D}}"}""",
             await fixture.ScalarAsync<string>(
                 "SELECT data FROM audit_logs WHERE actor_id = @a AND action = 'team.owner_assign';", Ct, new SqlParameter("@a", admin)));
+
+        // P20 (d): every row carries the client address, as M1's admin rows do.
+        Assert.Equal(0, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM audit_logs WHERE actor_id = @a AND (ip_address IS NULL OR ip_address <> N'192.0.2.10');", Ct, new SqlParameter("@a", admin)));
     }
 
     /// <summary>T6: settings change the member's own row only and hint only that member; a repeat says nothing.</summary>
@@ -387,6 +395,163 @@ public sealed class TeamStoreTests(YankiDatabaseFixture fixture) : IClassFixture
         await fixture.Resolve<IConversationWriter>().AddMembersAsync(group, users[0], [users[2]], false, 100, Ct);
         await fixture.Resolve<IConversationWriter>().RemoveMemberAsync(group, users[0], users[1], Ct);
         Assert.Equal(2, await fixture.ScalarAsync<int>("SELECT member_count FROM conversations WHERE id = @c;", Ct, new SqlParameter("@c", group)));
+    }
+
+    /// <summary>
+    /// P20 (as, av, b, l): the administrator removes a channel's stored owner (the heir alone is told), lists the members of
+    /// a team and of a public channel but not of a private one, and removes a message in an archived channel, which a
+    /// member's delete may not; the audit rows carry the address.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task The_administrator_lists_public_members_removes_an_owner_and_a_message_in_an_archived_channel()
+    {
+        Guid[] users = await fixture.CreateUsersAsync(4, "adm2-", Ct);
+        (Guid alice, Guid bob, Guid carol, Guid admin) = (users[0], users[1], users[2], users[3]);
+        var actor = new ModerationActor(admin, "2001:db8::7");
+        TeamCommands commands = Commands();
+        ITeamModeration moderation = new TeamModeration(fixture.Resolve<ITeamModerationStore>(), new NoMembershipCache(), _events);
+        TeamRecord team = (await commands.CreateTeamAsync(Principal(alice), new CreateTeamInput(Guid.NewGuid(), "Uyeler", null), false, Ct)).Value!.Team!;
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        await commands.AddTeamMembersAsync(team.Id, alice, [bob, carol], false, Ct);
+        Guid open = (await commands.CreateChannelAsync(team.Id, bob, new CreateChannelInput(Guid.NewGuid(), "Acik", ChannelVisibility.Public, null), false, Ct)).Value!.Id;
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        await commands.JoinChannelAsync(open, carol, Ct);
+        Guid secret = (await commands.CreateChannelAsync(team.Id, bob, new CreateChannelInput(Guid.NewGuid(), "Gizli", ChannelVisibility.Private, null), false, Ct)).Value!.Id;
+
+        // The team's list with team roles, paged by the canonical id string; a public channel's with stored roles.
+        AdminMemberPage first = await moderation.ListMembersAsync(team.Id, null, null, 2, Ct);
+        AdminMemberPage rest = await moderation.ListMembersAsync(team.Id, null, first.NextAfterUserId, 2, Ct);
+        Assert.Null(rest.NextAfterUserId);
+        Assert.Equal(
+            new[] { alice, bob, carol }.Select(static u => u.ToString("D")).Order(StringComparer.Ordinal),
+            first.Members.Concat(rest.Members).Select(static m => m.UserId.ToString("D")));
+        Assert.Equal(TeamMemberRole.Owner, first.Members.Concat(rest.Members).Single(m => m.UserId == alice).TeamRole);
+        AdminMemberPage channel = await moderation.ListMembersAsync(team.Id, open, null, 100, Ct);
+        Assert.Equal([(bob, ConversationRole.Owner), (carol, ConversationRole.Member)], channel.Members.Select(static m => (m.UserId, m.ChannelRole!.Value)).OrderBy(static m => m.Item2 == ConversationRole.Owner ? 0 : 1));
+
+        // K11 (a): a private channel's list stays closed; a channel of another team, or none, is not found.
+        Assert.Equal((AdminMemberListStatus.Private, 0), Shape(await moderation.ListMembersAsync(team.Id, secret, null, 100, Ct)));
+        Assert.Equal((AdminMemberListStatus.NotFound, 0), Shape(await moderation.ListMembersAsync(Guid.NewGuid(), null, null, 100, Ct)));
+        Assert.Equal((AdminMemberListStatus.NotFound, 0), Shape(await moderation.ListMembersAsync(team.Id, Guid.NewGuid(), null, 100, Ct)));
+
+        // P20 (av, as): the stored owner goes; carol, the oldest remaining member, inherits and alone gets the hint.
+        _events.Take();
+        Assert.Equal(TeamOutcomeStatus.Changed, (await moderation.RemoveChannelMemberAsync(actor, open, bob, Ct)).Status);
+        IReadOnlyList<ChatEvent> removed = _events.Take();
+        Assert.Equal((open, bob), (Assert.Single(removed.OfType<MembershipChangedEvent>()).ConversationId, removed.OfType<MembershipChangedEvent>().Single().RemovedUserIds.Single()));
+        ConversationUpdatedEvent heir = Assert.Single(removed.OfType<ConversationUpdatedEvent>());
+        Assert.Equal((open, ConversationUpdateScope.OneMember, (Guid?)carol), (heir.ConversationId, heir.Scope, heir.UserId));
+        Assert.Equal(carol, (await commands.ListChannelsAsync(team.Id, alice, true, 100, null, Ct)).Value!.Channels.Single(c => c.Id == open).OwnerId);
+
+        // P20 (l): in an archived channel a member's delete is refused, the administrator's removal is not.
+        IChatMessageWriter writer = fixture.Resolve<IChatMessageWriter>();
+        ChatMessageRecord sent = (await writer.AppendAsync(new ChatAppendRequest(open, carol, Guid.NewGuid(), "kaldirilacak", null), Ct)).Message!;
+        Assert.Equal(TeamOutcomeStatus.Changed, (await moderation.SetChannelArchivedAsync(actor, open, true, Ct)).Status);
+        var memberDelete = new MessageDeleteRequest(open, sent.Id, carol, AllowOwn: true, ConversationRoleRequirement.Nobody);
+        Assert.Equal(DeleteStatus.Archived, (await writer.DeleteAsync(memberDelete, Ct)).Status);
+        DeleteResult removal = await writer.DeleteAsync(
+            new MessageDeleteRequest(open, sent.Id, admin, AllowOwn: true, ConversationRoleRequirement.Nobody, ByOrgAdmin: true, ActorAddress: actor.IpAddress), Ct);
+        Assert.Equal(DeleteStatus.Deleted, removal.Status);
+        Assert.Equal(admin, await fixture.ScalarAsync<Guid>(
+            "SELECT deleted_by FROM messages WHERE conversation_id = @c AND seq = @s;", Ct, new SqlParameter("@c", open), new SqlParameter("@s", sent.Seq)));
+
+        // Every row of this administrator carries the address; the message row carries no text of the message.
+        Assert.Equal(
+            ["conversation.member_remove", "conversation.archive", "message.moderator_delete"],
+            await AuditActionsAsync(admin));
+        Assert.Equal(0, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM audit_logs WHERE actor_id = @a AND (ip_address IS NULL OR ip_address <> N'2001:db8::7' OR data LIKE N'%kaldirilacak%');", Ct, new SqlParameter("@a", admin)));
+    }
+
+    /// <summary>
+    /// P20 (au): the team's creation key lives on General's row, in the key space of groups and channels; a key the creator
+    /// used for something else answers 404 for a team, a channel and a group alike; the slug carries the team's id only.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task A_creation_key_names_one_thing_and_the_slug_carries_nothing_of_the_creator()
+    {
+        Guid[] users = await fixture.CreateUsersAsync(2, "key-", Ct);
+        (Guid alice, Guid bob) = (users[0], users[1]);
+        TeamCommands commands = Commands();
+        IConversationWriter conversations = fixture.Resolve<IConversationWriter>();
+        Guid teamKey = Guid.NewGuid();
+
+        TeamRecord team = (await commands.CreateTeamAsync(Principal(alice), new CreateTeamInput(teamKey, "Anahtar", null), false, Ct)).Value!.Team!;
+        Assert.Equal(team.Id.ToString("D"), await fixture.ScalarAsync<string>("SELECT slug FROM teams WHERE id = @t;", Ct, new SqlParameter("@t", team.Id)));
+        Assert.Equal(teamKey, await fixture.ScalarAsync<Guid>("SELECT create_request_id FROM conversations WHERE id = @g;", Ct, new SqlParameter("@g", team.GeneralChannelId)));
+        Assert.Equal((ConversationOutcomeStatus.Existing, team.Id), Created(await commands.CreateTeamAsync(Principal(alice), new CreateTeamInput(teamKey, "Baska", null), false, Ct)));
+
+        // The team's key is not a channel's nor a group's; another creator's same key is its own.
+        Assert.Equal(ConversationOutcomeStatus.NotFound, (await commands.CreateChannelAsync(team.Id, alice, new CreateChannelInput(teamKey, "Kanal", ChannelVisibility.Public, null), false, Ct)).Status);
+        Assert.Equal(CreateStatus.CreatorNotMember, (await conversations.CreateGroupAsync(new GroupCreateRequest(alice, teamKey, [bob], "g"), Ct)).Status);
+        Assert.Equal(ConversationOutcomeStatus.Created, (await commands.CreateTeamAsync(Principal(bob), new CreateTeamInput(teamKey, "Bobun", null), false, Ct)).Status);
+
+        // A channel's key and a group's key are not a team's.
+        Guid channelKey = Guid.NewGuid();
+        Assert.Equal(ConversationOutcomeStatus.Created, (await commands.CreateChannelAsync(team.Id, alice, new CreateChannelInput(channelKey, "Kanal", ChannelVisibility.Public, null), false, Ct)).Status);
+        Assert.Equal(ConversationOutcomeStatus.NotFound, (await commands.CreateTeamAsync(Principal(alice), new CreateTeamInput(channelKey, "x", null), false, Ct)).Status);
+        Guid groupKey = Guid.NewGuid();
+        Assert.Equal(CreateStatus.Created, (await conversations.CreateGroupAsync(new GroupCreateRequest(alice, groupKey, [bob], "g"), Ct)).Status);
+        Assert.Equal(ConversationOutcomeStatus.NotFound, (await commands.CreateTeamAsync(Principal(alice), new CreateTeamInput(groupKey, "x", null), false, Ct)).Status);
+        Assert.Equal(ConversationOutcomeStatus.NotFound, (await commands.CreateChannelAsync(team.Id, alice, new CreateChannelInput(groupKey, "x", ChannelVisibility.Public, null), false, Ct)).Status);
+    }
+
+    /// <summary>P20 (at): a description and a topic of 1,000 code points outside the BMP (2,000 UTF-16 units) are stored whole.</summary>
+    [RequiresSqlServerFact]
+    public async Task A_description_and_a_topic_hold_the_protocols_thousand_code_points()
+    {
+        Guid alice = (await fixture.CreateUsersAsync(1, "text-", Ct))[0];
+        TeamCommands commands = Commands();
+        string astral = string.Concat(Enumerable.Repeat("\U0001F600", 1_000));
+
+        TeamOutcome<TeamCreateResult> created = await commands.CreateTeamAsync(Principal(alice), new CreateTeamInput(Guid.NewGuid(), "Uzun", astral), false, Ct);
+        Assert.Equal((ConversationOutcomeStatus.Created, astral), (created.Status, created.Value!.Team!.Description));
+        Guid channel = (await commands.CreateChannelAsync(created.Value.Team.Id, alice, new CreateChannelInput(Guid.NewGuid(), "Uzun", ChannelVisibility.Public, astral), false, Ct)).Value!.Id;
+        Assert.Equal(astral, await fixture.ScalarAsync<string>("SELECT topic FROM conversations WHERE id = @c;", Ct, new SqlParameter("@c", channel)));
+        Assert.Equal(ConversationOutcomeStatus.LimitExceeded, (await commands.UpdateChannelAsync(channel, alice, new ChannelPatch(null, astral + "x", null), false, Ct)).Status);
+    }
+
+    /// <summary>
+    /// P20 (ak), K6: the member count kept by the team and group writes is the one the send's mention of everyone is judged
+    /// by: members added and removed through both paths move a plain member across the threshold and back.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task A_mention_of_everyone_is_judged_by_the_member_count_the_membership_writes_keep()
+    {
+        Guid[] users = await fixture.CreateUsersAsync(4, "every-", Ct);
+        (Guid alice, Guid bob, Guid carol, Guid dave) = (users[0], users[1], users[2], users[3]);
+        TeamCommands commands = Commands();
+        IConversationWriter conversations = fixture.Resolve<IConversationWriter>();
+        IChatMessageWriter writer = fixture.Resolve<IChatMessageWriter>();
+        var rule = new EveryoneMentionRule(2, Rules().RequiredRoles(ConversationAction.MentionEveryone));
+        Task<AppendStatus> Everyone(Guid conversation, Guid sender) => writer
+            .AppendAsync(new ChatAppendRequest(conversation, sender, Guid.NewGuid(), "<@everyone>", null, Mentions: new MessageMentions([], Everyone: true), Everyone: rule), Ct)
+            .ContinueWith(static t => t.Result.Status, Ct, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+        // The team path: General follows the team (K4 b).
+        TeamRecord team = (await commands.CreateTeamAsync(Principal(alice), new CreateTeamInput(Guid.NewGuid(), "Herkes", null), false, Ct)).Value!.Team!;
+        (Guid teamId, Guid general) = (team.Id, team.GeneralChannelId);
+        await commands.AddTeamMembersAsync(teamId, alice, [bob, carol], false, Ct);
+        Assert.Equal(AppendStatus.EveryoneNotAllowed, await Everyone(general, bob));
+        await commands.RemoveTeamMemberAsync(teamId, alice, carol, Ct);
+        Assert.Equal(AppendStatus.Appended, await Everyone(general, bob));
+        await commands.AddTeamMembersAsync(teamId, alice, [dave], false, Ct);
+        Assert.Equal(AppendStatus.EveryoneNotAllowed, await Everyone(general, bob));
+
+        // The group path (M2's writes keep the same column).
+        Guid group = (await conversations.CreateGroupAsync(new GroupCreateRequest(alice, Guid.NewGuid(), [bob], "g"), Ct)).Conversation!.Id;
+        Assert.Equal(AppendStatus.Appended, await Everyone(group, bob));
+        await conversations.AddMembersAsync(group, alice, [carol], false, 100, Ct);
+        Assert.Equal(AppendStatus.EveryoneNotAllowed, await Everyone(group, bob));
+        await conversations.RemoveMemberAsync(group, carol, carol, Ct);
+        Assert.Equal(AppendStatus.Appended, await Everyone(group, bob));
+
+        foreach (Guid conversation in new[] { general, group })
+        {
+            Assert.Equal(
+                await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM conversation_members WHERE conversation_id = @c;", Ct, new SqlParameter("@c", conversation)),
+                await fixture.ScalarAsync<int>("SELECT member_count FROM conversations WHERE id = @c;", Ct, new SqlParameter("@c", conversation)));
+        }
     }
 
     private TeamCommands Commands()
@@ -435,6 +600,10 @@ public sealed class TeamStoreTests(YankiDatabaseFixture fixture) : IClassFixture
 
         return actions;
     }
+
+    private static (AdminMemberListStatus, int) Shape(AdminMemberPage page) => (page.Status, page.Members.Count);
+
+    private static (ConversationOutcomeStatus, Guid) Created(TeamOutcome<TeamCreateResult> outcome) => (outcome.Status, outcome.Value!.Team!.Id);
 
     private static (Guid, long) Membership(ChatEvent e) =>
         e is MembershipChangedEvent m ? (m.ConversationId, m.MembersRev) : throw new InvalidOperationException($"Not a membership hint: {e}");

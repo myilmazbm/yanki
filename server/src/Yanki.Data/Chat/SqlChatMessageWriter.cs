@@ -386,7 +386,8 @@ public sealed class SqlChatMessageWriter(
         """;
 
     // Delete (K5; M3 "Silme (M3)"), in the protocol's order after the per-conversation budget. Statuses are DeleteStatus
-    // values. The org admin's removal (@by_org_admin) skips membership, visibility and role: it is a moderator delete.
+    // values. The org admin's removal (@by_org_admin) skips membership, visibility, role and the archive (P20 l): it is a
+    // moderator delete. The audit row carries the client address when the request has one (P20 d).
     private const string DeleteSql = $"""
         SET XACT_ABORT ON;
         SET NOCOUNT ON;
@@ -446,7 +447,8 @@ public sealed class SqlChatMessageWriter(
                 WHEN @sender <> @actor_id AND @moderator = 0 THEN 3
                 WHEN @sender = @actor_id AND @allow_own = 0 AND @moderator = 0 THEN 6
                 WHEN @deleted_at IS NOT NULL THEN 4
-                WHEN @archived = 1 THEN 5
+                -- P20 (l): the archive refuses every delete but the org admin's removal (compliance).
+                WHEN @archived = 1 AND @by_org_admin = 0 THEN 5
                 END;
         END;
 
@@ -471,7 +473,7 @@ public sealed class SqlChatMessageWriter(
             IF @sender <> @actor_id OR @by_org_admin = 1
             BEGIN
                 INSERT INTO dbo.audit_logs (id, at, actor_id, actor_name, action, target_type, target_id, ip_address, data)
-                SELECT @audit_id, @now, @actor_id, u.display_name, @audit_action, N'message', @message_text, NULL, @audit_data
+                SELECT @audit_id, @now, @actor_id, u.display_name, @audit_action, N'message', @message_text, @audit_ip, @audit_data
                 FROM (SELECT 1 AS one) AS x
                 LEFT JOIN dbo.users AS u ON u.id = @actor_id;
             END;
@@ -592,6 +594,8 @@ public sealed class SqlChatMessageWriter(
                 command.Parameters.Add("@message_text", SqlDbType.NVarChar, 128).Value = request.MessageId.ToString("D");
                 command.Parameters.Add("@audit_data", SqlDbType.NVarChar, -1).Value =
                     $"{{\"conversationId\":\"{request.ConversationId:D}\"}}";
+                command.Parameters.Add("@audit_ip", SqlDbType.NVarChar, ModerationActor.MaxIpAddressLength).Value =
+                    request.ActorAddress is { Length: > 0 and <= ModerationActor.MaxIpAddressLength } address ? address : DBNull.Value;
             },
             static async (command, ct) =>
             {
