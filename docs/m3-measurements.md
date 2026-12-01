@@ -1535,33 +1535,36 @@ ilk açılan konuşmadan sonra koşu başına beş farklı konuşmaya geçer (be
 aynı sonucu verir. İkinci kümede sahibin sanal makineleri 13:07:19–13:07:45'te iki sanal makine aynı anda 1,0–1,26 mantıksal işlemci
 kullandı (ilk doğal koşular); ortanca kuralı bu koşuları atmaz, burada yazılır.
 
-### 6.3 Sonuçlar (kayıtlı küme, beş koşunun ortancası, parantezde en az–en çok)
+### 6.3 Kayıtlı küme: yeniden alım (17:35–17:38 UTC, düzeltilmiş ölçü)
 
-| Bütçe (§1.3 madde 7, §6) | Sınır | Doğal hız | Sonuç | 4× (kayıt) |
+Liderin sözüyle: `main` `cd89230`'ün betiği (geçiş ve yeniden ziyaret yalnız gezinmeden önce DOM'da olmayan bir listenin satırını
+sayar; ilk okunmamışta açılış da; 100k açılışı, atlama, soğuk açılış, gönderim ve kaydırma değişmedi), aynı derleme (`deaddec`'in
+web uygulaması; `cd89230`'dan sonra web'de değişiklik yok), tarayıcı ve alt süreçleri **sınırsız**, makinede bizim başka hiçbir
+şeyimiz yoktu (500M kurulumu bitmişti, arama süreçleri ve SQL örnekleri durdurulmuştu), başka paket yoktu, bayrak açıktı. Yabancı
+yük: sahibin `logioptionsplus_agent` süreci koşu boyunca sürekli ~1,0 mantıksal işlemci (sahibin masaüstü yazılımı); `vmmem` tek
+örnekte 1,16. **Bu küme kayıttır; 6.2'nin iki kümesinin bütün sayıları onun yerine geçmiştir.** Ham çıktı
+`docs/m3-runs/web/web-perf-2026-12-01-c.txt`.
+
+| Bütçe (§1.3 madde 7, §6) | Sınır | Doğal hız (beş koşunun ortancası, en az–en çok) | Sonuç | 4× (kayıt) |
 |---|---|---|---|---|
 | İlk yükleme paketi, gzip (`apps/web` `size`) | ≤ 250 KB | 235,12 KB | **tutuyor** | – |
-| HTML gelişi → konuşma listesinin yerel depodan ilk satırı | ≤ 500 ms | 428 (406–455) | **tutuyor** | 1.527 (1.437–1.615) |
-| Soğuk açılış → yazmaya hazır | ≤ 1,5 sn | gezinmenin başından 1.447 (1.421–1.485); HTML gelişinden zaman çizelgesinin ilk satırı 501 | **tutuyor** | 2.024 gezinmeden |
-| Kanal geçişi diskten: mesajları bellekte olmayan konuşmanın ilk açılışı → en yeni satır | ≤ 120 ms | 8,8 (geçersiz, aşağıda) | **yeniden alınacak** (ölçü düzeltildi, 2026-12-01) | 57,8 (geçersiz) |
-| Kanal geçişi bellekten: aynı konuşmaya ikinci geçiş → en yeni satır | ≤ 50 ms | 63,6 (geçersiz, aşağıda) | **yeniden alınacak** (ölçü düzeltildi, 2026-12-01) | 220 (geçersiz) |
-| 100k konuşmada 60 fps (yukarı kaydırma 6 sn, 5.000 px/sn) | 60 fps | teslim edilen 60 Hz kare %99,72 (99,44–99,72); 20 ms'yi aşan kare %1,11; p99 kare 20,1 ms; en uzun 27,5; zıplama 0 px | **tutuyor** (kare kaybı %0,3) | %52,4; zıplama 594 px |
+| HTML gelişi → konuşma listesinin yerel depodan ilk satırı | ≤ 500 ms | 352 (313–361) | **tutuyor** | 1.029 (1.012–1.060) |
+| Soğuk açılış → yazmaya hazır | ≤ 1,5 sn | gezinmenin başından 1.383 (409–1.390); HTML gelişinden zaman çizelgesinin ilk satırı 404 | **tutuyor** | 1.364 gezinmeden |
+| Kanal geçişi diskten: mesajları bellekte olmayan konuşmanın ilk açılışı → en yeni satır | ≤ 120 ms | 60,8 (koşu ortancaları 66,9 / 61,2 / 58,4 / 60,8 / 59,2) | **tutuyor** | 158 (155–165) |
+| Kanal geçişi bellekten: aynı konuşmaya yeniden geçiş → en yeni satır | ≤ 50 ms | **56,9** (62,0 / 56,5 / 56,9 / 56,8 / 57,6) | **tutmuyor** | 152 (150–155) |
+| 100k konuşmada 60 fps (yukarı kaydırma 6 sn, 5.000 px/sn) | 60 fps | teslim edilen 60 Hz kare %100 (100–100); p99 kare 17,9 ms; en uzun 19,6; zıplama 0 px | **tutuyor** | %96,4; zıplama 414 px |
 
-**Geçiş ölçüleri geçersiz (yeniden alınacak, ölçü 2026-12-01'de düzeltildi).** `probe.js` gezinmeden sonra `[data-seq="200"]`'ü
-bekler; tohumda her konuşmanın en yeni satırı 200'dür, önceki konuşmanın satırı ekrandayken denetim hemen tutar ve geçiş yeni
-konuşma boyanmadan 5–8 ms'de "biter" (geçişler sahte–gerçek sırayla gelir; iki modlu dağılımın nedeni budur). Aynı nedenle 100k
-konuşmanın ilk açılışı (146 ms, ilk kümede 141; 4×'te 371) da yeniden alınacaktır. Ayrıca ikinci küme (13:06–13:09) temiz değildi:
-bu kümeden hemen önce başlattığım iki arama süreci (adım 2'nin hazırlığı, 50M'lik indeksi SQL'den kuruyordu) 16-23'te çalışıyordu
-ve tarayıcıya 0-23 açıktı; kümenin SQL'i o sırada sınırsızdı. Öteki ölçüler (doğal / 4×): gönderim → bekleyen satır 50 satırlık pencerede 14,8 / 92,8 ms, büyümüş pencerede 49,8 / 269 ms;
-`seq`'e atlama 70,8 / 204 ms; 4.000 geride ilk okunmamışta açılış 305 / 838 ms (beş koşunun beşinde ulaşıldı); basılabilir tepki
-çipleri her koşuda 6 (düzey 3 etkin).
+Ek sayı (satırın ölçüsü değil): 100k mesajlık konuşmanın ilk açılışı → en yeni satır 116 ms (112–122); 4×'te 261. Öteki ölçüler
+(doğal / 4×): gönderim → bekleyen satır 50 satırlık pencerede 10,1 / 53,5 ms, büyümüş pencerede 36,8 / 145 ms; `seq`'e atlama
+62,1 / 124 ms; 4.000 geride ilk okunmamışta açılış 244 / 535 ms; basılabilir tepki çipleri her koşuda 6.
 
 ### 6.4 Karar
 
-- Doğal hızda paket, liste (≤ 500 ms), yazmaya hazır (≤ 1,5 sn) ve 100k'da kare bütçesi tutuyor; düzeltilmiş ölçüyle yeniden
-  alınacak kümede yeniden yazılır.
-- İki geçiş satırı ve 100k ilk açılışı: ölçü hatalıydı, sonuç yazılmaz; düzeltilmiş `probe.js` ile sessiz makinede yeniden alınır.
-- 4× kısıtlamada liste, yazmaya hazır, bellekten geçiş, kaydırmadaki zıplama ve kare teslimi sınırların dışındadır (kayıttır, kapı
-  değildir; Spike C'nin "zayıf makine" açık noktası sürer).
+- Doğal hızda paket, liste (352 ms), yazmaya hazır (1,38 sn), diskten geçiş (60,8 ms) ve 100k'da kare bütçesi **tutuyor**.
+- **Bellekten geçiş (≤ 50 ms) tutmuyor: 56,9 ms** (beş koşunun beşi 56,5–62,0). Üründe yeniden ziyaret ilk açılışla aynı yolu
+  izler (yeni zaman çizelgesi penceresi, yerel depodan okuma; lider); iki ölçü burada 4 ms içindedir. Liderin tanı koşuları (0-15'e
+  sınırlı, başka işle) 26–30 ms verdi; bu sessiz makinede iki katıdır, fark ayrıştırılmadı. Sonrası liderin kararıdır.
+- 4× kısıtlamada liste, geçişler ve yukarı kaydırmadaki zıplama sınırların dışındadır (kayıttır, kapı değildir).
 
 ## 7. §1.3 madde 4: arama (`m3-measure`)
 
