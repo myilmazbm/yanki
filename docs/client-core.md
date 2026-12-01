@@ -679,11 +679,14 @@ ikinci kez gönderilmez; yeni bir süreç ise yerel imleç zaten oradaysa da bir
 önüne geçirmiş olabilir).
 
 **Kayıp denetimi ve görünürlük.** Denetim yetiştiğini sandığı bir aralıkta fark bulursa doldurmadan önce motorun olağan
-uzlaştırmasını (`reconcile()`, `/sync`) bekler: son `/sync`'ten beri geçmişsiz yeniden eklenmeyle yükselen görünürlük sınırını
-istemci yalnız `/sync` satırından öğrenir; sunucunun özeti sınırın altını dışarıda bırakır, satır ise konuşmayı sıfırlar.
-Denetimin sunucuyu okumak için motorun sahip olmadığı ikinci bir yolu yoktur. `reconcile()` çağrıdan sonra yola çıkan bir
-`/sync` bitince çözülür (uçuştaki bir istek yetmez); durdurulmuş motorda hemen çözülür. Protokolün "yalnız yetiştiğinde
-karşılaştır" kuralı görünürlük sınırından söz etmez (lider için açık nokta).
+uzlaştırmasını (`reconcile()`, `/sync`) bekler, bir koşuda en çok bir kez: o `/sync` her konuşmayı kapsar, aynı koşuda
+sonra fark çıkan konuşma doğrudan doldurmaya gider. Son `/sync`'ten beri geçmişsiz yeniden eklenmeyle yükselen görünürlük
+sınırını istemci yalnız `/sync` satırından öğrenir; sunucunun özeti sınırın altını dışarıda bırakır, satır ise konuşmayı
+sıfırlar. Denetimin sunucuyu okumak için motorun sahip olmadığı ikinci bir yolu yoktur. `reconcile()` çağrıdan sonra yola
+çıkan bir `/sync` bitince çözülür (uçuştaki bir istek yetmez); durdurulmuş motorda hemen çözülür. **Açık (lider kararı):**
+protokolün "yalnız yetiştiğinde karşılaştır" kuralı (T12) görünürlük sınırından ve bu `/sync`'ten söz etmez; önerilen
+cümle: "yetişmişken çıkan fark, ilk yanıttan sonra yola çıkan bir `/sync`'ten sonra yeniden karşılaştırılır". Bu `/sync`
+denetimin günlük özet bütçesine (P19 (d)) girmez.
 
 | Yüzey | Yer | Dolduran |
 |---|---|---|

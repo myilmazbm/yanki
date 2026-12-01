@@ -17,8 +17,9 @@ import { auditDigest, DEFAULT_LOSS_AUDIT_BUDGET } from './lossAudit.js';
  * (`W ≥ B'`, no open hole in `[A, B']`, `Wr ≥ R`). Otherwise, and on a difference, the client
  * runs the usual fill and asks for the same range once more; only a difference that lasts through
  * that second check is reported (`audit_mismatch`). A difference while caught up first goes
- * through the engine's own reconciliation (`/sync`): the visibility frontier the local digest
- * leaves out is known only from it. Completion is reported with the counts
+ * through the engine's own reconciliation (`/sync`, at most once per run): the visibility
+ * frontier the local digest leaves out is known only from it. That step is not in the protocol's
+ * audit rule yet (open for the lead, docs/client-core.md). Completion is reported with the counts
  * (`audit_completed`). The day's request budget is kept in the key/value area.
  */
 
@@ -77,6 +78,8 @@ export async function runLossAudit(
   let checked = 0;
   let mismatches = 0;
   let budgetExhausted = false;
+  /** A `/sync` for a difference while caught up was awaited in this run (at most one). */
+  let reconciled = false;
 
   const ask = async (id: string, from: bigint, to: bigint): Promise<AuditDigest | null> => {
     if (state.requests >= budget) return null;
@@ -119,12 +122,14 @@ export async function runLossAudit(
     if (first === null) return 'budget';
     const mineFirst = await local(c.id, first);
     if (mineFirst === first.digest) return 'match';
-    if (mineFirst !== null) {
+    if (mineFirst !== null && !reconciled) {
       // A difference where the client thought it had caught up. One cause is not a loss: a
       // visibility frontier the client has not read yet (removed and re-added without history
       // since its last /sync): the server leaves out what the client still holds, and only the
       // /sync row tells the client (applying it resets the conversation, "İstemcinin imleçleri"
-      // rule 3). So the engine reconciles as it always does, then the usual fill follows.
+      // rule 3). So the engine reconciles as it always does, then the usual fill follows. Once
+      // per run: that /sync covers every conversation, so a later difference goes to the fill.
+      reconciled = true;
       await engine.reconcile();
     }
     // Not caught up, or a difference: the usual fill, then the same range once more.
