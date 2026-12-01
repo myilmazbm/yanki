@@ -282,4 +282,26 @@ describe('outbox', () => {
     expect(await s.storage.listOutbox()).toEqual([]);
     s.client().stop();
   });
+
+  it('sends a rate-limited MarkRead again only after retryAfterMs', async () => {
+    const s = await setup(() => 'ack');
+    const reads: string[] = [];
+    s.server.onRequest('markRead', (frame: ClientFrameJson) => {
+      reads.push(frame.markRead?.seq ?? '');
+      return reads.length === 1
+        ? { error: { code: 'ERROR_CODE_RATE_LIMITED', retryAfterMs: 5_000 } }
+        : { ack: {} };
+    });
+    s.client().markRead(C1, 3n);
+    await s.settle();
+    expect(reads).toEqual(['3']);
+    // The usual interval (1 s) is not enough: the server asked for 5 s.
+    await s.clock.advanceAsync(4_999);
+    await s.settle();
+    expect(reads).toEqual(['3']);
+    await s.clock.advanceAsync(1);
+    await s.settle();
+    expect(reads).toEqual(['3', '3']);
+    s.client().stop();
+  });
 });

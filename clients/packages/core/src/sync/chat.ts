@@ -517,6 +517,16 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
         const current = reads.get(conversationId);
         if (current === undefined) return;
         if (current.pending === null || current.pending < seq) current.pending = seq;
+        // A rate limit names its wait: the next send is due no earlier than `retryAfterMs` from
+        // now (T14 rule 5; the error table's RATE_LIMITED), not after the usual interval.
+        if (
+          isYankiWsError(error) &&
+          error.code === ErrorCode.RATE_LIMITED &&
+          error.retryAfterMs !== undefined
+        ) {
+          const notBefore = timers.now() + error.retryAfterMs - MARK_READ_INTERVAL_MS;
+          if (notBefore > current.sentAt) current.sentAt = notBefore;
+        }
         flushRead(conversationId);
       });
   }

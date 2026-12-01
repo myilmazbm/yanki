@@ -673,7 +673,8 @@ istemcinin uçuştaki yazımı kalmayınca çözülür. Durdurulmuş motor yeni 
 silinmekte olan veritabanına yazılmaz (reddedilir, yeniden denenmez).
 
 **`MarkRead`.** Konuşma başına saniyede en çok bir; bağlantı kopması, zaman aşımı ya da geçici hata (`RATE_LIMITED`,
-`UNAVAILABLE`, `INTERNAL`) sonrası aynı değer yeniden gönderilir (sunucu en büyüğü tutar). Süreç içinde istenmiş bir değer
+`UNAVAILABLE`, `INTERNAL`) sonrası aynı değer yeniden gönderilir (sunucu en büyüğü tutar); `RATE_LIMITED` ise en erken
+`retryAfterMs` sonra. Süreç içinde istenmiş bir değer
 ikinci kez gönderilmez; yeni bir süreç ise yerel imleç zaten oradaysa da bir kez gönderir (çökme yerel imleci sunucununkinin
 önüne geçirmiş olabilir).
 
