@@ -1,0 +1,413 @@
+# Yankı pilot kılavuzu (M3)
+
+Durum: adım A (2026-12-01). Pilotun yeri, katılımcıları ve tarayıcıları henüz sahibin kararıdır (`docs/m3-plan.md` K2); bu
+belge o kararlara bağlı olmayan her şeyi yazar. Kurulumun kendisi, haftanın akışı ve kaydı adım B'dir.
+
+Pilot, M3'ün çıkış kriterinin 8. satırıdır (`docs/m3-plan.md` §1.3): **20 kişi, bir hafta, tek düğüm, kayıp 0**. Kanıtı
+kayıp denetimidir (T12): o gün oturum açmış her istemci o gün en az bir denetim tamamlar, uyuşmazlık 0'dır, kullanıcının
+çözmediği kalıcı işlem hatası 0'dır.
+
+Bu belgeyi Yankı'yı hiç görmemiş bir Windows yöneticisi okur: cuma kurar, pazartesi "bir mesaj neden yok?" sorusuna yanıt
+arar. Ayrıntısı başka belgede olan her adım oraya işaret eder; tekrar edilmez. Komutlardaki adlar örnektir
+(`corp.example`, `yanki.corp.example`, `CORP\yanki$`, `D:\YankiData`): kendi ortamınızın adlarıyla değiştirin.
+
+## 0. Önce okuyun: bugünkü sürümde pilotu durduran ve zorlaştıran açıklar
+
+Kılavuz ürünü bugünkü hâliyle anlatır. Aşağıdakiler ürünün eksikleridir; her birinin düzeltmesi lidere bildirildi.
+
+| # | Açık | Sonucu | Ne zamana kadar |
+|---|---|---|---|
+| A1 | **Web istemcisi kayıp denetimini hiç başlatmıyor.** İstemci çekirdeğinde denetim vardır (`ChatClient.runLossAudit`), ama web uygulaması onu çağırmaz. | Kayıp denetimi raporundaki her satır **"Tamamlanmadı"** görünür; çıkış kriterinin kanıtı üretilemez. | Düzeltilmeden pilot başlatılmaz (kurulum ve deneme yapılabilir). |
+| A2 | Çalışan bir düğümü bilerek düşürmenin yolu yok. | Hata bayrağı kuruludur ve denetlenir, ama "4 koduyla biten düğüm yeniden başlatılır" bir servis kurulumunda henüz görülmedi (§3.6). | Pilotu durdurmaz; ilk gerçek arızada §6.4'teki kayıtlardan görülür. |
+| A3 | Üç bağımlılığın lisansı karar bekliyor (`THIRD-PARTY-NOTICES.md`, "Not plainly permissive"). | Bir sürüm etiketi ve dışarıya MSI dağıtımı yapılmaz. | Pilot kurumun içinde, depodan derlenen yayınla kurulabilir; dağıtım kararı sahibindir. |
+| A4 | `yanki config validate` M3 seçeneklerini (kayıp denetimi dahil) yazdırmaz; geçersiz bir `true`/`false` değerinde yığın izi basar. | Kayıp denetiminin açık olduğu düğüm logundan ve admin panelinden görülür (§3.4). | Pilotu durdurmaz. |
+
+## 1. Sahibin kararları ve tedarik edilecekler (yöneticinin karşılaştığı sırayla)
+
+1. **Pilotun yeri**: hangi sunucu (laboratuvar mı, ayrı bir sunucu mu), hangi etki alanı, hangi SQL Server.
+2. **Katılımcılar**: 20 kişinin listesi (etki alanı hesapları) ve bir haftalık takvim.
+3. **Tarayıcılar**: sahibin kararıdır; **Edge ve Chrome önerilir** (ikisi de Kerberos ile sessiz girişi grup ilkesiyle
+   destekler; uçtan uca testler bu iki motorla yazıldı).
+4. **Giriş yolu**: Windows tümleşik girişi (Kerberos), LDAP formu, ADFS (OIDC) ya da birkaçı. Kerberos için tarayıcı grup
+   ilkesi gerekir (§2).
+5. **Adlar ve sertifika**: kullanıcıların açacağı ad (`yanki.corp.example`), DNS kaydı, o adı taşıyan sertifika.
+6. **Hesaplar**: gMSA (`CORP\yanki$`), SQL Server'da girişi, yönetici grubu (`adminGroupDn`).
+7. **Pilotun sorumlusu**: her sabah raporu okuyacak ve sorun olduğunda kayıtları toplayacak kişi (§6).
+
+## 2. Ön koşullar
+
+Ayrıntılar `docs/operations.md`'dedir; tek düğümlü pilotun seçimleri aşağıdadır.
+
+| Ne | Nerede | Pilotun seçimi |
+|---|---|---|
+| Windows Server 2022/2025, etki alanı üyesi, x64 | `docs/operations.md` §1 | Tek sunucu, bütün roller (`all`): `api`, `worker`, `search`, `push-relay`. LiveKit kurulmaz (aramalar M5'tedir); dosya payı gerekmez (ekler M4'tedir); yük dengeleyici gerekmez. |
+| SQL Server (2025 önerilir) ve veritabanı izinleri | §1, §4.1 "SQL izinleri" | Veritabanını `yanki migrate` kurar (kurulumu yapan hesap `dbcreator` ya da veritabanında `db_owner`); gMSA'ya `db_datareader` + `db_datawriter`. |
+| gMSA ve "Log on as a service" | §2 | `CORP\yanki$`. LocalSystem yalnız laboratuvar içindir. |
+| SPN | §2, §11.1 | `HTTP/yanki.corp.example` yalnız gMSA'da. Port SPN'e girmez. |
+| Sertifika | §3 | Konu ya da SAN `yanki.corp.example`; `LocalMachine\My`'de, özel anahtarını gMSA okuyabilir. |
+| Kimlik kaynağı (AD) ve yönetici grubu | §11.3, §11.4 | Bir AD kaynağı; yönetici grubunun üyeleri kurum yöneticisi (`org_admin`) olur. ADFS kullanılacaksa ayrıca OIDC kaynağı: `docs/identity-oidc.md` "Yapılandırma" (OIDC de AD kaynağını ister). |
+| Anahtar halkası | §11.5 | Tek düğüm: `LOCAL=machine` yeterlidir. Bedeli: veritabanı başka bir makineye taşınırsa korunan sırlar (ör. OIDC istemci sırrı) yeniden girilir. Pilot başka bir sunucuya taşınabilecekse `SID=<gMSA'nın ya da düğüm grubunun SID'i>`. |
+| Tarayıcıda Kerberos | `clients/apps/web/e2e/lab-signin.md` | Edge ve Chrome bileti yalnız Yerel İntranet bölgesindeki ya da izin listesindeki bir ada gönderir: grup ilkesiyle `AuthServerAllowlist` (iki tarayıcıda da aynı adlı ilke) içine ya da İntranet bölgesine `yanki.corp.example`. Yoksa sessiz giriş başarısız olur ve giriş sayfası öteki yolları (form, varsa ADFS düğmesi) gösterir. |
+| Şifreli disk | §3.3 | `D:\YankiData` BitLocker'lı bir birimde (nedeni §3.3). |
+
+Kurulumdan önce, düğümde yükseltilmiş PowerShell'de:
+
+```powershell
+.\deploy\windows\Test-YankiPrerequisites.ps1 -ServiceAccount 'CORP\yanki$' `
+    -SqlConnectionString 'Server=sql01.corp.example;Database=Yanki;Integrated Security=true;Encrypt=true' `
+    -CertificateThumbprint <parmak-izi> -DataDir D:\YankiData
+```
+
+`Fail` satırı varsa durun ve onu giderin.
+
+## 3. Kurulum (tek düğüm, bütün roller)
+
+### 3.1 Yayın
+
+Kurulum, `yanki.exe`'nin yayın klasörünü (web uygulaması `web` klasöründe, yanında) ve deponun `deploy\windows`
+betiklerini ister. Depodan:
+
+```powershell
+pnpm -C clients install --frozen-lockfile
+pnpm -C clients --filter @yanki/web build
+dotnet publish server/src/Yanki.Server -c Release -r win-x64 --self-contained -p:PublishSingleFile=true `
+    -p:YankiWeb=require -o artifacts/publish
+Copy-Item LICENSE artifacts\publish\LICENSE.txt
+Copy-Item THIRD-PARTY-NOTICES.md artifacts\publish\
+```
+
+Son iki satır projenin lisansını ve üçüncü taraf bildirimlerini yayın klasörüne koyar: sunucuya yalnız yayın klasörü ve
+`deploy\windows` taşınırsa betik onları oradan alır (lisanslar dağıtılan programın yanında olmalarını ister). İkisi ne yayın
+klasöründe ne de deponun kökünde varsa `Install-Yanki.ps1` hiçbir şeyi değiştirmeden durur.
+
+Ya da MSI (`deploy\windows\msi\Build-Msi.ps1`; sıra `docs/operations.md` §4.1 "MSI yolu"). Pilot için betik yolu önerilir:
+tek komut her şeyi yapar ve sonunda `yanki doctor`'ı çalıştırır.
+
+### 3.2 Kurulum komutu
+
+Önce kuru çalıştırma (`-WhatIf` hiçbir şeyi değiştirmez):
+
+```powershell
+.\deploy\windows\Install-Yanki.ps1 `
+    -SourceDir .\artifacts\publish `
+    -DataDir D:\YankiData `
+    -ServiceAccount 'CORP\yanki$' `
+    -Roles all `
+    -Urls https://+:8443 `
+    -PublicUrl https://yanki.corp.example:8443 `
+    -CertificateThumbprint <parmak-izi> `
+    -SqlConnectionString 'Server=sql01.corp.example;Database=Yanki;Integrated Security=true;Encrypt=true' `
+    -WhatIf
+```
+
+Çıktı beklediğiniz gibiyse aynı komutu `-WhatIf` olmadan çalıştırın. Betiğin yaptıkları `docs/operations.md` §4.1
+"Betik yolu"ndadır. Pilot için önemli olanlar:
+
+- `-PublicUrl` kullanıcıların tarayıcıda açacağı adrestir, **portuyla birlikte** (yük dengeleyici yoksa 8443). Oturum çerezi
+  yalnız bu kökenden kabul edilir; yanlışsa sayfa açılır ama kimse giriş yapamaz (§4.4).
+- Güvenlik duvarı adımı 8443'ü Domain profilinde açar. 443 kullanmak isterseniz `-Urls https://+:443 -SkipFirewall` verip
+  `.\deploy\windows\Set-YankiFirewall.ps1 -HttpsPort 443` çalıştırın; `-PublicUrl` portsuz olur.
+- Servis **Automatic (Delayed Start)** başlar; kurtarma eylemleri 5 sn / 10 sn / 30 sn'dir ve **hata bayrağı** açıktır
+  (§3.6).
+- `-DataDir D:\YankiData` yapılandırmayı `D:\YankiData\appsettings.json`'a, logları `D:\YankiData\logs`'a, arama indeksini
+  `D:\YankiData\index`'e koyar.
+
+### 3.3 Arama rolü ve indeks diski
+
+Arama rolü düğümün içinde çalışır; indeksini SQL'den kendisi kurar (ilk açılışta, mesaj azken saniyeler). Yer:
+`Yanki:Search:IndexDirectory`, kurulumun ürettiği yapılandırmada `D:\YankiData\index`. Klasör korumalı bir ACL alır
+(yalnız gMSA, SYSTEM ve Administrators). Ayrıntı: `docs/operations.md` §4.5.
+
+**İndeksin bulunduğu birimi şifreleyin (BitLocker).** Nedeni: indeks dosyaları mesaj metnini düz olarak taşır. Silinen ya da
+düzenlenen bir mesajın eski metni aramadan hemen düşer ama dosyalardan ancak indeksin o kesimi yeniden yazılınca çıkar; bu
+en çok `Yanki:Search:DeletedTextMaxAgeHours` sürer (varsayılan 168 saat, §4.5 "Silinen metin"). Şifreleme diskin ya da
+yedeğinin makineden ayrı okunmasına karşı korur; makinede yönetici olan birine karşı korumaz (ona ACL ve denetim kaydı
+yanıt verir). SQL Server'ın veri dosyaları da aynı metni taşır: onları DBA kendi politikasıyla (TDE ya da BitLocker)
+korur.
+
+Durum: `& 'C:\Program Files\Yanki\yanki.exe' search status --data-dir D:\YankiData` ya da admin paneli → "Arama dizini".
+
+### 3.4 Pilotta açılan seçenekler
+
+Pilotun ayarlarını `D:\YankiData\appsettings.Local.json`'a yazın. Bu dosya `appsettings.json`'ın üstüne okunur ve kurulum
+betiği ona hiç dokunmaz (`appsettings.json` `-Force` ile yeniden üretilebilir; `docs/configuration.md` §1):
+
+```json
+{
+  "Yanki": {
+    "Operations": { "LossAuditEnabled": true },
+    "Identity": { "KeyRing": { "ProtectionDescriptor": "LOCAL=machine" } }
+  }
+}
+```
+
+| Anahtar | Varsayılan | Pilotta | Neden |
+|---|---|---|---|
+| `Yanki:Operations:LossAuditEnabled` | `false` | `true` | Kayıp denetimi; kapalıyken hiçbir yola iş eklemez (`docs/operations.md` §12.3). Açılışta bir kez okunur. |
+| `Yanki:Identity:KeyRing:ProtectionDescriptor` | yok | `LOCAL=machine` | Kimlik sırlarının korunması; yoksa `doctor` `keyring` Error verir, OIDC kapalı kalır (§2). |
+
+Değiştirmeyin, varsayılanı pilota uygundur: `Yanki:Chat:LossAuditRequestsPerDay` (`2000`, 1–1.000.000; kullanıcı başına
+günlük özet isteği; web istemcisi kendine günde 1.000 ayırır), `Yanki:Operations:LossAuditRetentionDays` (`30`, 1–3.650;
+pilot bir haftadır), `Yanki:Operations:ClientErrorRetentionDays` ve `MetricsRetentionDays` (`30`). İsteğe bağlı:
+`Yanki:Teams:CreateRestrictedToAdmins` (`false`; `true` ise takımı yalnız kurum yöneticisi kurar). Bütün anahtarlar ve
+aralıkları: `docs/configuration.md` "M3 seçenekleri".
+
+Dosyayı yazdıktan sonra:
+
+```powershell
+& 'C:\Program Files\Yanki\yanki.exe' config validate --data-dir D:\YankiData   # aralık dışı değer: çıkış kodu 3
+Restart-Service Yanki
+Select-String -Path D:\YankiData\logs\yanki*.log -Pattern '"Id":3805' | Select-Object -Last 1   # "The loss audit is on"
+```
+
+3805 satırı yoksa kayıp denetimi kapalıdır. Admin panelinin "Kayıp denetimi" ekranı da yanıtlayan düğüm için "kayıp
+denetimi yanıtlayan düğümde açık" ya da "kapalı" der.
+
+### 3.5 Kimlik kaynağı, ilk yönetici, doğrulama
+
+1. AD kaynağını ekleyin (yükseltilmiş yerel yönetici olarak): `docs/operations.md` §11.3, "İlk kaynak". Servisi yeniden
+   başlatmak gerekmez; ilk eşitleme bir dakika içinde koşar.
+2. Yönetici grubunun bir üyesi giriş yapınca kurum yöneticisidir (§11.4). Acil durumda: `yanki admin grant <upn> --data-dir
+   D:\YankiData`.
+3. Denetim:
+
+```powershell
+& 'C:\Program Files\Yanki\yanki.exe' doctor --data-dir D:\YankiData   # Error satırı olmamalı
+Invoke-WebRequest https://yanki.corp.example:8443/readyz -UseBasicParsing   # 200
+sc.exe qfailureflag Yanki   # FAILURE_ACTIONS_ON_NONCRASH_FAILURES: TRUE
+```
+
+`doctor`'ın satırları `docs/operations.md` §9 ve §11.6'dadır.
+
+### 3.6 Servis arızadan sonra geri gelir mi
+
+Düğüm, bir arka plan hizmeti ya da mesh döngüsü çöktüğünde kendini durdurur ve **4** koduyla biter (`docs/operations.md`
+§12.5). Windows kurtarma eylemlerini varsayılan olarak yalnız süreç çöktüğünde çalıştırır; bu bir çökme değildir. Bu
+yüzden kurulum (betik de MSI de) servisin hata bayrağını açar: 4 ile biten servis 5 sn sonra yeniden başlar (sonra 10 sn,
+30 sn; sayaç günde bir sıfırlanır). `Stop-Service` ile istenen durdurma 0 ile biter ve yeniden başlatılmaz.
+
+Neyin kanıtlandığı:
+
+| İddia | Nasıl kanıtlandı |
+|---|---|
+| Betik bayrağı ayarlar | Okuyarak ve `Install-Yanki.ps1 -WhatIf` çıktısında "Set the failure flag" adımı. |
+| MSI bayrağı ayarlar | `Test-Msi.ps1`'in tablo denetimleri: `ConfigureServiceFailureFlag` eylemi, türü, komutu, sırası ve koşulu (bu geliştirme makinesinde derlenen MSI'de geçti; MSI kurulmadı). |
+| Kurulu serviste bayrak açık, temiz durdurma yeniden başlatılmaz | Henüz görülmedi. `Test-Msi.ps1 -RehearseService -AcknowledgeServiceInstall` (CI koşucusu ya da atılabilir VM) ve `Test-YankiInstall.ps1` denetler. |
+| 4 ile biten düğüm yeniden başlatılır | Henüz kanıtlanamaz (açık A2): `Test-Msi.ps1 -RehearseService` bu adımda "NOT PROVEN" der ve başarısız olur; ürüne bir arıza tatbikatı ayarı gelince `-FaultDrill` ile kanıtlar. |
+
+Bir yeniden başlatma olduğunda iz şuradadır: düğüm logunda olay **3851** (Critical; hangi hizmetin düştüğünü adlandırır),
+Uygulama günlüğünde (kaynak `Yanki`) aynı satır, Sistem günlüğünde Service Control Manager'ın servis olayları. Windows
+4 kodunu kendi hata metniyle ("The system cannot open the file") yazabilir: bu Yankı'nın "bir arka plan hizmeti düştü"
+kodudur, dosya hatası değildir (gerçek bir kurulumda henüz görülmedi).
+
+## 4. İlk oturum açma
+
+1. Bir katılımcı bilgisayarından `https://yanki.corp.example:8443/` açılır. Etki alanı üyesi bilgisayarda ve §2'deki ilke
+   varsa giriş sessizdir; değilse giriş sayfası Windows girişi düğmesini, formu ve (varsa) ADFS düğmesini gösterir.
+2. Gerçek tarayıcıda giriş denemesinin kontrol listesi: `clients/apps/web/e2e/lab-signin.md`. Pilot gününden önce en az
+   bir kez, katılımcıların bilgisayar tipinde ve seçilen tarayıcılarda baştan sona yürütün.
+
+Başarısız olursa:
+
+| Belirti | Bakılacak yer |
+|---|---|
+| Sayfa açılmıyor | DNS, güvenlik duvarı (8443), `readyz`; `D:\YankiData\logs\yanki-startup.log` ve Uygulama günlüğü (kaynak `Yanki`) |
+| Sayfa açılıyor, giriş sonrası yine giriş sayfası | `Yanki:Server:PublicUrl` tarayıcının adres çubuğundakiyle (şema, ad, port) birebir aynı mı (`docs/operations.md` §4.4) |
+| Kimlik istemi çıkıyor ya da sessiz giriş olmuyor | Tarayıcı ilkesi (§2), SPN (`setspn -Q HTTP/yanki.corp.example`), adla bağlanıldı mı (IP ile giriş NTLM'e düşer ve reddedilir: §11.1) |
+| Form "kullanıcı adı ya da parola" diyor | Kullanıcı eşitlendi mi (admin paneli → "Kimlik kaynakları"), hesap AD'de etkin mi; `docs/identity-signin.md` "LDAP formu" |
+| ADFS'ten `/signin?error=<kod>` ile dönüyor | Kodun anlamı: `docs/identity-oidc.md` "Tarayıcıda hata kodları"; nedeni düğüm logunda |
+| Giriş oluyor, admin paneli "yetki" diyor | Kullanıcı yönetici grubunda mı; grup değişikliği bir sonraki eşitlemede yansır (§11.4) |
+
+## 5. Katılımcılara söylenecekler
+
+Aşağıdaki metin pilot başlamadan katılımcılara gönderilebilir (yeri ve tarayıcıları doldurun):
+
+> **Yankı pilotu.** Bir hafta boyunca ekip içi yazışmayı Yankı'da yapacağız: `https://yanki.corp.example:8443/`.
+> Tarayıcı: <Edge ya da Chrome>. Şirket bilgisayarınızda giriş kendiliğinden olur; olmazsa şirket hesabınızla girin.
+>
+> - **Yöneticiler ne görür, ne görmez.** Yönetim paneli mesaj içeriğini, yanıtları, tepkileri, kimin neyi okuduğunu ve
+>   özel kanalların üye listesini **göstermez**. Kurum yöneticisi özel kanalların adını, sahibini ve üye sayısını görür;
+>   kanalı arşivleyebilir, birini kanaldan çıkarabilir ve kendisine bağlantısı verilen bir mesajı kaldırabilir. Her
+>   yönetim işlemi silinmeyen bir denetim kaydına yazılır. Mesajlar sunucuda ve veritabanında saklanır; sunucuya ve
+>   veritabanına erişimi olan sistem yöneticileri ürünün dışından onlara teknik olarak erişebilir.
+> - **Pilot ölçümü.** Uygulama günde birkaç kez, kendi elindeki mesajların sunucudakilerle aynı olduğunu bir özetle
+>   denetler. Sunucuya giden yalnız özettir ve sayılardır (kaç konuşma denetlendi, kaç uyuşmazlık); mesaj metni gitmez.
+>   Hata olduğunda uygulama ayıklanmış bir hata raporu gönderir (mesaj metni, parola, belirteç içermez).
+> - **Bir seferde bir sekme.** Yankı bir tarayıcıda aynı anda yalnız bir sekmede çalışır. İkinci sekme "Yankı başka bir
+>   sekmede açık" der; "Burada kullan" derseniz öteki sekme beklemeye geçer.
+> - **Bilgisayarınızdaki veriler.** Tarayıcı mesajları hızlı açılış için bilgisayarınızda saklar. "Oturumu kapat"
+>   dediğinizde ya da oturumunuz yönetici tarafından kapatıldığında silinir. Oturum süresi dolarsa veriler siz yeniden
+>   girene kadar durur: ortak bir bilgisayar kullanıyorsanız işiniz bitince oturumu kapatın.
+> - **Yeni sürüm.** Pilot sırasında sunucu güncellenebilir. Bağlantı birkaç saniye kopar; yazdıklarınız bekler ve bağlantı
+>   dönünce gider. Uygulama "sayfayı yeniden yükle" derse yükleyin.
+> - **Sorun olursa.** Saati, ne yaptığınızı ve ekranda yazanı <sorumlu kişi>'ye yazın. Mesaj içeriğini paylaşmanız
+>   gerekmez.
+
+## 6. Haftanın günlük işi
+
+### 6.1 Rapor ne zaman ve nerede okunur
+
+Kayıp denetiminin günleri **UTC günüdür**: Türkiye saatiyle 03:00'ten ertesi gün 03:00'e. Bir günün raporu 03:00'ten sonra,
+o gün açık kalan sekmelerin son denetimlerine zaman tanımak için sabah iş başında okunur.
+
+Admin paneli: sol şeritte **Yönetim** → **Kayıp denetimi**. "Gün (UTC)" alanında dünü seçin. Ekran şunları gösterir:
+
+- "<gün>: kayıp denetimi yanıtlayan düğümde açık." **"kapalı" yazıyorsa o günün kanıtı yoktur** (§3.4).
+- "Yüklenen N satırın M tanesi tamamlanmamış." Bu sayı **yalnız yüklenmiş satırları** sayar: "Listenin sonu" yazana kadar
+  "Sonraki sayfa"ya basın (20 kişide genellikle tek sayfadır; sayfa 200 satırdır).
+- Satır başına (oturum başına bir satır; aynı kişinin iki tarayıcısı ya da iki girişi iki satırdır): **Sonuç** ("Tamam" ya da
+  "Tamamlanmadı"), kullanıcı, oturum, platform, sürüm, ilk görülme, son görülme (en az), son denetim, denetimler / özet
+  istekleri, denetlenen konuşma, **uyuşmazlık**, **kalıcı hatalı işlem**.
+
+Satırı o oturumun o günkü ilk başarılı eşitlemesi (ya da ilk denetimi) doğurur. O gün hiç bağlanmayan kişinin satırı yoktur;
+bu bir eksik değildir.
+
+### 6.2 Başarısız gün (§1.3 madde 8)
+
+Bir gün şu durumların **herhangi birinde** başarısızdır:
+
+1. Ekran o gün için "kapalı" diyor.
+2. Bir satırın Sonucu **"Tamamlanmadı"**: o oturum o gün hiç denetim bitirmedi ya da bitirdiğini bildiremedi. Birkaç saniye
+   yaşamış bir oturum da sayılır: çıkış kriteri ancak eksiksiz kapsamayla kapanır. Açık A1 düzeltilene kadar her satır
+   böyledir. **Böyle bir satırda ilk görülme ile son görülme her zaman aynıdır** (son görülme, ilk görülmeyle son
+   tamamlanma bildiriminin geç olanıdır ve tamamlanma yoktur): bu iki zaman oturumun ne kadar yaşadığını söylemez. Bütün gün
+   açık kalmış bir sekme de, birkaç saniyelik bir sekme de böyle görünür; satırı "kısa ömürlü" diye geçmeyin, araştırın.
+   Ürün bir oturumun o günkü etkinliğini başka bir yerde göstermez (düğüm logu oturum başına satır yazmaz). Bakılacaklar:
+   **Yönetim → Oturumlar**'da kullanıcıyı arayın (oturum hâlâ etkinse "Açılış" zamanı ve tarayıcısı görünür), aynı oturumun
+   İstemci hataları ekranındaki raporları ve kullanıcının kendisi (o gün sekme açık mıydı, ne kadar).
+3. Bir satırda **Uyuşmazlık > 0**: istemcinin elindeki mesajlar sunucudakilerle tutmadı. Bu, kayıp şüphesidir; o gün
+   §6.4'teki her şeyi toplayın.
+4. Bir satırda **Kalıcı hatalı işlem > 0**: istemcinin son denetiminde, gönderilemeyip kalıcı hataya düşmüş ve kullanıcının
+   henüz çözmediği (yeniden denemediği ya da silmediği) gönderimler vardı. **"Sonuç" sütunu bunu hesaba katmaz**
+   ("Tamam" yazsa bile bu sütuna bakın).
+
+Ayrıca kaydedin (günü kendiliğinden başarısız yapmaz, sahibe sorulur): İstemci hataları ekranında `operation_failed`
+türündeki raporlar. Kalıcı hataya düşen bir düzenleme, silme ya da tepki kuyruktan çıkar ve mesaj sunucudaki hâline döner;
+4. maddedeki sayaç onları saymaz.
+
+### 6.3 Her sabahın öteki bakışları (beş dakika)
+
+| Ekran (Yönetim → …) | Neye bakılır |
+|---|---|
+| İstemci hataları | Son 24 saat; özellikle `audit_mismatch`, `operation_failed`, `unhandled`, `chunk_load`, `csp_violation`. Raporlar ayıklanmıştır. |
+| Düğümler | Düğüm görünüyor mu, sürüm beklenen mi, "Başlama" zamanı bir yeniden başlatmayı gösteriyor mu. |
+| Metrikler | `ws.request_ms{type=sendMessage}` p99 (bütçe 30 ms), `delivery.resyncs` ve `delivery.queue_overflows` (0 olmalı), `http.5xx`, `ws.connections`. Serilerin anlamı: `docs/operations.md` §12.1. |
+| Arama dizini | Hazır mı, besleme gecikmesi. |
+
+Sunucuda: `Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Yanki'; StartTime = (Get-Date).AddDays(-1) }`
+(Yankı'nın Warning ve üzeri satırları) ve Sistem günlüğünde Service Control Manager'ın `Yanki` servisiyle ilgili olayları
+(beklenmeyen yeniden başlatmalar).
+
+### 6.4 Bir sorun olduğunda toplanacaklar
+
+Gönderilecekler (mesaj içeriği hiçbirinde yoktur; kullanıcı kimlikleri GUID'dir):
+
+| Ne | Nerede | Nasıl |
+|---|---|---|
+| Düğüm logları | `D:\YankiData\logs\yanki<yyyyMMdd>.log` (JSON, gün başına bir dosya), `D:\YankiData\logs\yanki-startup.log` | Olayın günü ve bir önceki günün dosyaları |
+| Windows günlükleri | Uygulama (kaynak `Yanki`), Sistem (Service Control Manager) | `wevtutil epl Application yanki-app.evtx /q:"*[System[Provider[@Name='Yanki']]]"` ve `wevtutil epl System yanki-sys.evtx /q:"*[System[Provider[@Name='Service Control Manager']]]"` |
+| Kayıp denetimi satırları | Admin paneli, ya da veritabanından (salt okunur) | Aşağıdaki sorgu |
+| İstemci hata raporları | Admin paneli → İstemci hataları, ya da veritabanından | Aşağıdaki sorgu |
+| Düğümün metrikleri | Admin paneli → Metrikler; ya da `metrics_1m` | Olayın ±1 saati |
+| Kurulum ve yapılandırma | `D:\YankiData\appsettings.json`, `appsettings.Local.json` | Bağlantı dizesinde parola varsa silin |
+| `doctor` çıktısı | `& 'C:\Program Files\Yanki\yanki.exe' doctor --data-dir D:\YankiData` | Olaydan sonra bir kez |
+| Katılımcının anlattığı | Saat, ne yaptığı, ekranda yazan | Mesaj metni istenmez |
+
+Veritabanı sorguları (`Yanki` veritabanında, okuma izniyle; `@day` UTC günüdür):
+
+```sql
+DECLARE @day date = '2026-12-07';
+SELECT day, session_id, user_id, platform, app_version, first_seen_at, requests, audits_completed,
+       last_completed_at, conversations_checked, mismatches, failed_operations
+FROM dbo.loss_audits WHERE day = @day ORDER BY session_id;
+
+SELECT received_at, occurred_at, user_id, platform, app_version, kind, message, stack, context
+FROM dbo.client_errors
+WHERE received_at >= CAST(@day AS datetime2) AND received_at < DATEADD(day, 1, CAST(@day AS datetime2))
+ORDER BY received_at;
+```
+
+`platform` sayıdır: 1 web (`docs/data-model.md`, `DevicePlatform`).
+
+## 7. Pilot sırasında yükseltme
+
+v1'den önce sürümler arası karışık küme desteklenmez (`docs/m3-plan.md` P1); tek düğümde bu "bir bakım penceresinde
+durdur, yükselt, başlat" demektir. Pencereyi mesai dışına koyun ve katılımcılara haber verin.
+
+```powershell
+Stop-Service Yanki   # düğüm boşaltır (30 sn): istemcilere yeniden bağlanmalarını söyler
+.\deploy\windows\Install-Yanki.ps1 -SourceDir <yeni-yayın> -DataDir D:\YankiData
+#   dosyaları değiştirir, yanki migrate çalıştırır, servisi başlatır, doctor çalıştırır;
+#   appsettings.json, appsettings.Local.json ve servis hesabı korunur
+```
+
+Düğüm 443'le, `-SkipFirewall` verilerek kurulduysa (§3.2) yükseltme komutuna da **`-SkipFirewall` ekleyin**: betiğin
+güvenlik duvarı adımı her çalıştırmada `Set-YankiFirewall.ps1`'i varsayılan 8443 portuyla çağırır; bayrak yoksa Domain
+profilinde fazladan bir 8443 giriş kuralı açılır. Yeni yayın klasörüne `LICENSE.txt` ve `THIRD-PARTY-NOTICES.md`'yi §3.1'deki
+gibi koyun.
+
+MSI ile kurulmuş düğümde: `docs/operations.md` §6, "MSI ile kurulmuş düğümde aynı adım". Geri alma aynı yerdedir.
+
+Açık sekmeler ne yapar:
+
+- Bağlantı pencere boyunca kopar ve kendiliğinden döner. Bu sırada yazılanlar tarayıcıda kuyrukta bekler ve bağlantı
+  dönünce gider; kaybolmaz.
+- Yeni sürüm, henüz yüklenmemiş bir ekran parçası istendiğinde fark edilir: uygulama "Uygulamanın bir parçası yüklenemedi;
+  yeni bir sürüm yayımlanmış olabilir" der ve "Sayfayı yeniden yükle" önerir.
+- Yeni sürüm yerel depolamanın biçimini değiştirdiyse, yeni sürümle açılan ilk sekme eski sekmeyi kapatır; eski sekme
+  bunu söyler, mesaj göndermez ve yeniden yüklemeyi önerir.
+- Kayıp denetimi etkilenmez: satırlar aynı gün sürer. Yeniden başlatma düğümün bellekteki günlük özet bütçesini doldurur.
+
+Yükseltmeden sonra: `readyz` 200, `doctor`'da Error yok, admin panelinde düğümün sürümü yeni sürüm.
+
+## 8. Yedek ve geri yükleme
+
+| Ne | Yedeklenir mi | Not |
+|---|---|---|
+| SQL Server `Yanki` veritabanı | **Evet** | Mesajlar, kullanıcılar, oturumlar, anahtar halkası, kayıp denetimi. Sıklık ve komutlar: `docs/operations.md` §7. |
+| `D:\YankiData\appsettings.json`, `appsettings.Local.json` | **Evet** (değiştikçe) | Sırrı yoktur (Windows kimlik doğrulaması); kurulum yeniden üretebilir ama pilotun ayarları buradadır. |
+| Sertifika, gMSA, SPN, DNS | Kurumun kendi süreciyle | Yankı'nın dışında durur. |
+| Arama indeksi (`D:\YankiData\index`) | **Hayır** | SQL'den yeniden kurulur (§3.3). |
+| Loglar | Hayır | Bir olayın kayıtları gerekiyorsa §6.4'teki gibi toplanır. |
+| `C:\Program Files\Yanki` | Hayır | Yayından ya da MSI'den yeniden kurulur. |
+
+Geri yükleme: `docs/operations.md` §7, "Geri yükleme sırası" (servisi durdurun, veritabanını geri yükleyin, **indeks
+klasörünün içini silin**, servisi başlatın: indeks geri yüklenen veritabanından yeniden kurulur, `doctor`). Anahtar halkası
+`LOCAL=machine` ile korunuyorsa veritabanı yalnız aynı makinede açılır; başka bir makinede OIDC istemci sırrı gibi korunan
+değerler yeniden girilir (§2).
+
+Geri yüklemeden sonra tarayıcılar sunucuda olmayan mesajları tutuyor olabilir: o günün kayıp denetimi uyuşmazlık gösterir.
+Bu beklenen bir sonuçtur; geri yükleme günü raporda not edilir.
+
+## 9. Pilotun sonunda kaldırma
+
+1. Kanıtı saklayın: haftanın `loss_audits` ve `client_errors` satırları (§6.4'teki sorgular, her gün için), metrikler
+   gerekiyorsa `metrics_1m`. Saklama süresi 30 gündür; sonra kendiliğinden silinirler.
+2. Katılımcılardan **oturumu kapatmalarını** isteyin: tarayıcıdaki yerel veriler ancak böyle silinir (kapatmayan
+   kullanıcının bilgisayarında veriler kalır; tarayıcının site verilerini silmek de yeter).
+3. Düğümü kaldırın:
+
+```powershell
+.\deploy\windows\Uninstall-Yanki.ps1 -DataDir D:\YankiData -WhatIf
+.\deploy\windows\Uninstall-Yanki.ps1 -DataDir D:\YankiData -RemoveData   # servis, güvenlik duvarı, olay kaynağı,
+                                                                         # program, yapılandırma, log ve indeks
+```
+
+   MSI ile kurulmuşsa: `docs/operations.md` §10, "Kaldırma" (`Stop-Service`, `msiexec /x`, sonra veri klasörü,
+   `HKLM\SOFTWARE\Yanki` ve güvenlik duvarı kuralları elle).
+4. Veritabanını DBA kaldırır (betikler veritabanına hiç dokunmaz). İndeks klasörü silinmiş olsa da birimde şifresiz bir kopya
+   kalmamalıdır: §3.3'teki şifreleme bunun içindir.
+5. Kurumun tarafında: SPN, DNS kaydı, sertifika, gMSA, tarayıcı ilkesi, yönetici grubu.
+
+## 10. Marka dosyaları (P16 (a))
+
+Marka renkleri, uygulama içindeki logo ve uygulamanın gösterdiği ürün adı tek dosyadadır:
+`clients/packages/tokens/src/brand.ts` (değiştirdikten sonra `YANKI_UPDATE_TOKENS=1 pnpm --filter @yanki/tokens test`;
+renk karşıtlığı testi okunamayan bir rengi reddeder). Ondan türetilmeyen, ayrı değiştirilen dosyalar:
+
+| Ne | Dosya | Not |
+|---|---|---|
+| Sekme simgesi | `clients/apps/web/src/shell/favicon.svg` | `brand.ts`'nin logosunun açık temadaki rengiyle çizilmiş ayrı bir kopya; derleme `assets/` altına özetli adla koyar. |
+| Sayfa başlığı | `clients/apps/web/index.html` (`<title>`) | Açılıştaki başlık. Uygulama açıldıktan sonra başlığı `brand.ts`'deki adla kendisi yazar (okunmamış sayacıyla: "(3) Yankı"). |
+| Kurulum simgesi | yok | MSI'nin Programlar listesindeki simgesi (`ARPPRODUCTICON`) ve `yanki.exe`'nin simgesi (`ApplicationIcon`) bugün tanımlı değildir; eklenirse `deploy/windows/msi/Yanki.Server.wxs` ve `server/src/Yanki.Server/Yanki.Server.csproj`'a girer. MSI'nin üretici adı ve Programlar listesindeki bağlantıları da (`Manufacturer`, `ARPHELPLINK`, `ARPURLINFOABOUT`, `ARPCONTACT`) aynı `.wxs` dosyasındadır. |
+| Masaüstü simgeleri | yok | Masaüstü istemcisi M4'tedir. |

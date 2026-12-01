@@ -12,16 +12,26 @@
     What it does, in order:
 
       1. verifies elevation, the role list and the payload;
-      2. creates InstallDir, DataDir, DataDir\logs and DataDir\index;
+      2. creates InstallDir, DataDir and DataDir\logs, and DataDir\index (the search index
+         of the rendered configuration) with a protected ACL: the service account, SYSTEM
+         and Administrators only, no inheritance, because the index holds message text
+         (the same ACL the node gives a directory it creates itself; `yanki doctor`
+         reports wider read access as an error);
       3. grants the service account Read & Execute on InstallDir and Modify on DataDir
          (skipped for LocalSystem, which already has both) and creates the Windows
          Event Log source "Yanki" in the Application log;
-      4. copies the publish output into InstallDir (service stopped first);
+      4. copies the publish output into InstallDir (service stopped first), without
+         msalruntime.dll (no redistribution grant, as in the MSI), and the project's
+         licence (LICENSE.txt) and THIRD-PARTY-NOTICES.md next to it, taken from
+         SourceDir or else from the repository root; stops before changing anything
+         when neither has them;
       5. renders deploy\windows\appsettings.template.json into DataDir\appsettings.json
          when the file does not exist yet (or with -Force), keeping a timestamped backup;
       6. applies the database schema with `yanki migrate` (skip with -SkipMigrate);
       7. registers or updates the "Yanki" service: DisplayName "Yanki",
-         Automatic (Delayed Start), recovery restart after 5 s / 10 s / 30 s;
+         Automatic (Delayed Start), recovery restart after 5 s / 10 s / 30 s, and the
+         failure flag, so that the restart also follows a stop with a non-zero exit code
+         (the node ends with 4 when a background service fails), not only a crash;
       8. adds the firewall rules through Set-YankiFirewall.ps1;
       9. starts the service and runs `yanki doctor`.
 
@@ -75,6 +85,9 @@
     Publish output to install from. Default <repo>\artifacts\publish, i.e. the result of
     dotnet publish server/src/Yanki.Server -c Release -r win-x64 --self-contained
     -p:PublishSingleFile=true -o artifacts/publish.
+    LICENSE.txt and THIRD-PARTY-NOTICES.md are taken from here when present (a server
+    that received only this folder and the deploy scripts: copy the repository's LICENSE
+    as LICENSE.txt and THIRD-PARTY-NOTICES.md into it), otherwise from the repository root.
 
 .PARAMETER NodeId
     Node identity used in logs and by the cluster mesh. Default: the machine name, lowercased.
@@ -125,8 +138,8 @@
     Register the service but leave it stopped.
 
 .PARAMETER AclOnly
-    Only (re-)apply the folder ACLs and create the event log source. Used after an MSI
-    install.
+    Only (re-)apply the folder ACLs (the index directory's protected ACL included) and
+    create the event log source. Used after an MSI install.
 
 .PARAMETER ConfigOnly
     Only (re-)render DataDir\appsettings.json, keeping a timestamped backup of an
@@ -354,6 +367,57 @@ function Grant-YankiAccess {
     Write-Host "acl      $Identity : $Rights on $Path"
 }
 
+# The search index holds message text. Like the node does for an index directory it creates
+# itself, the directory gets a protected ACL: full control for the service account, SYSTEM and
+# Administrators, nothing inherited (under %ProgramData% the inherited ACL lets BUILTIN\Users
+# read, which `yanki doctor` reports as an error). Applied on every run, so a directory an
+# earlier version of this script created with the inherited ACL is corrected too.
+function Protect-YankiIndexDirectory {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory)][string] $Path,
+        [Parameter(Mandatory)][string] $Account
+    )
+
+    if (-not $PSCmdlet.ShouldProcess($Path, 'Create if missing; protected ACL for the service account, SYSTEM and Administrators')) { return }
+    if (-not (Test-Path -LiteralPath $Path)) {
+        New-Item -ItemType Directory -Path $Path -Force | Out-Null
+        Write-Host "created  $Path"
+    }
+
+    $principals = @(
+        (New-Object Security.Principal.SecurityIdentifier([Security.Principal.WellKnownSidType]::LocalSystemSid, $null)),
+        (New-Object Security.Principal.SecurityIdentifier([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid, $null)))
+    if ($Account -ne 'LocalSystem') {
+        $principals += New-Object Security.Principal.NTAccount($Account)
+    }
+
+    # A new descriptor that holds only the DACL: protected, nothing inherited, exactly the three
+    # entries below. Only the DACL is written. Get-Acl/Set-Acl would write the owner back as well,
+    # which fails ("not allowed to be the owner") when the node created the directory and the
+    # service account owns it.
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($principal in $principals) {
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+                    $principal,
+                    [Security.AccessControl.FileSystemRights]::FullControl,
+                    ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
+                     [Security.AccessControl.InheritanceFlags]::ObjectInherit),
+                    [Security.AccessControl.PropagationFlags]::None,
+                    [Security.AccessControl.AccessControlType]::Allow)))
+    }
+    $dir = New-Object IO.DirectoryInfo($Path)
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        # On .NET (PowerShell 7) SetAccessControl is an extension method, not an instance method.
+        [IO.FileSystemAclExtensions]::SetAccessControl($dir, $acl)
+    }
+    else {
+        $dir.SetAccessControl($acl)
+    }
+    Write-Host "acl      $Path : protected (service account, SYSTEM, Administrators)"
+}
+
 function ConvertTo-JsonScalar {
     <# Escapes a value for embedding in a JSON string literal. #>
     param([AllowEmptyString()][string] $Value)
@@ -570,7 +634,7 @@ if ($ConfigOnly) {
     New-YankiDirectory -Path $DataDir
 }
 else {
-    foreach ($dir in @($InstallDir, $DataDir, $LogsDir, $IndexDir)) {
+    foreach ($dir in @($InstallDir, $DataDir, $LogsDir)) {
         New-YankiDirectory -Path $dir
     }
 }
@@ -581,14 +645,22 @@ if (-not $ConfigOnly) {
     if ($isGmsa) {
         Grant-YankiAccess -Path $InstallDir -Identity $ServiceAccount -Rights ReadAndExecute
         Grant-YankiAccess -Path $DataDir -Identity $ServiceAccount -Rights Modify
-        # logs and index inherit from DataDir, but they are granted explicitly so the node
-        # keeps working if an operator later breaks inheritance on one of them.
+        # logs inherits from DataDir, but it is granted explicitly so the node keeps
+        # working if an operator later breaks inheritance on it.
         Grant-YankiAccess -Path $LogsDir -Identity $ServiceAccount -Rights Modify
-        Grant-YankiAccess -Path $IndexDir -Identity $ServiceAccount -Rights Modify
     }
     else {
         Write-Host 'acl      skipped: LocalSystem already has full access.'
     }
+
+    # An existing service keeps its account unless -ServiceAccount is passed: the index belongs
+    # to the account the service really runs as.
+    $indexAccount = $ServiceAccount
+    if ($installedService -and -not $PSBoundParameters.ContainsKey('ServiceAccount')) {
+        $indexAccount = $installedService.StartName
+        if ($indexAccount -eq 'NT AUTHORITY\SYSTEM' -or $indexAccount -eq '.\LocalSystem') { $indexAccount = 'LocalSystem' }
+    }
+    Protect-YankiIndexDirectory -Path $IndexDir -Account $indexAccount
 
     # The host does not create its event log source (a gMSA cannot), so the installer does.
     if ($PSCmdlet.ShouldProcess("Application log", "Create event log source $ServiceName if missing")) {
@@ -621,6 +693,23 @@ if (-not $ConfigOnly) {
         throw "No $ExeName in $SourceDir. Publish first, or pass -SourceDir."
     }
 
+    # The project's licence and the third-party notices travel with the program, as in the MSI;
+    # the licences of the distributed packages require it. They are looked up in -SourceDir first
+    # (a server that received only the publish folder and the deploy scripts), then at the
+    # repository root. Resolved before anything is stopped or copied, so a missing file changes
+    # nothing.
+    $repoRoot = Join-Path $PSScriptRoot '..\..'
+    $noticeFiles = @()
+    foreach ($notice in @(
+            @{ Target = 'LICENSE.txt'; Candidates = @((Join-Path $SourceDir 'LICENSE.txt'), (Join-Path $repoRoot 'LICENSE')) },
+            @{ Target = 'THIRD-PARTY-NOTICES.md'; Candidates = @((Join-Path $SourceDir 'THIRD-PARTY-NOTICES.md'), (Join-Path $repoRoot 'THIRD-PARTY-NOTICES.md')) })) {
+        $from = $notice.Candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+        if (-not $from) {
+            throw "$($notice.Target) not found (looked in: $($notice.Candidates -join ', ')). Copy the repository's LICENSE (as LICENSE.txt) and THIRD-PARTY-NOTICES.md into $SourceDir."
+        }
+        $noticeFiles += @{ From = $from; Target = $notice.Target }
+    }
+
     if ($service -and $service.Status -ne 'Stopped') {
         if ($PSCmdlet.ShouldProcess($ServiceName, 'Stop service before replacing binaries')) {
             Stop-Service -Name $ServiceName -Force
@@ -639,6 +728,21 @@ if (-not $ConfigOnly) {
     if ($PSCmdlet.ShouldProcess($InstallDir, "Copy payload from $SourceDir")) {
         Copy-Item -Path (Join-Path $SourceDir '*') -Destination $InstallDir -Recurse -Force
         Write-Host "copied   $SourceDir -> $InstallDir"
+    }
+
+    # msalruntime.dll (the Entra ID broker runtime Microsoft.Data.SqlClient pulls in) is left out as
+    # in the MSI: its licence terms carry no redistribution grant, and a node that signs in to SQL
+    # Server with integrated security never loads it.
+    $msalRuntime = Join-Path $InstallDir 'msalruntime.dll'
+    if ((Test-Path -LiteralPath $msalRuntime) -and $PSCmdlet.ShouldProcess($msalRuntime, 'Remove (not redistributed)')) {
+        Remove-Item -LiteralPath $msalRuntime -Force
+    }
+
+    foreach ($notice in $noticeFiles) {
+        $to = Join-Path $InstallDir $notice.Target
+        if ($PSCmdlet.ShouldProcess($to, "Copy $($notice.From)")) {
+            Copy-Item -LiteralPath $notice.From -Destination $to -Force
+        }
     }
 }
 
@@ -715,6 +819,13 @@ else {
 # Recovery: restart after 5 s, then 10 s, then 30 s; the failure count resets daily.
 Invoke-Sc -Target $ServiceName -Action 'Configure recovery actions (restart 5 s / 10 s / 30 s)' `
     -Arguments @('failure', $ServiceName, 'reset=', '86400', 'actions=', 'restart/5000/restart/10000/restart/30000')
+
+# Without the failure flag the service manager runs the recovery actions only when the process
+# crashes. The node stops itself when a background service or the mesh fails and reports exit
+# code 4 in its final SERVICE_STOPPED status; the flag makes that stop count as a failure too. A
+# stop that an operator or the service manager asked for still ends with 0 and is not restarted.
+Invoke-Sc -Target $ServiceName -Action 'Set the failure flag (recovery also after a non-zero exit code)' `
+    -Arguments @('failureflag', $ServiceName, '1')
 
 # --- 7. firewall ----------------------------------------------------------------------
 

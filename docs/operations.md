@@ -135,12 +135,15 @@ sonlandırıyorsa `external_tls: true` kullanın ve dosyaları hiç oluşturmay�
 `-WhatIf` çıktısı beklediğinizle örtüşüyorsa aynı komutu `-WhatIf` olmadan çalıştırın.
 
 **Betik yolu** — `Install-Yanki.ps1` sırayla: klasörleri açar, ACL'leri uygular
-(`InstallDir` üzerinde okuma+çalıştırma, `DataDir`/`logs`/`index` üzerinde değiştirme),
-Windows Olay Günlüğü kaynağı `Yanki`'yi (Application) oluşturur, yayın çıktısını kopyalar,
-`appsettings.json`'ı şablondan üretir, `yanki migrate` ile şemayı uygular, servisi
+(`InstallDir` üzerinde okuma+çalıştırma, `DataDir`/`logs` üzerinde değiştirme; arama indeksinin `DataDir\index`
+klasörü korumalı bir ACL alır: yalnız servis hesabı, SYSTEM ve Administrators, kalıtım yok, §4.5),
+Windows Olay Günlüğü kaynağı `Yanki`'yi (Application) oluşturur, yayın çıktısını kopyalar (`msalruntime.dll` hariç,
+aşağıda "MSI yükü"; projenin lisansı `LICENSE.txt` olarak ve `THIRD-PARTY-NOTICES.md` da yanki.exe'nin yanına gider:
+önce `-SourceDir`'de aranır, yoksa deponun kökünde (`LICENSE`); ikisinde de yoksa betik hiçbir şeyi değiştirmeden
+durur), `appsettings.json`'ı şablondan üretir, `yanki migrate` ile şemayı uygular, servisi
 **Automatic (Delayed Start)** olarak `"<InstallDir>\yanki.exe" --data-dir "<DataDir>"`
-komut satırıyla kaydeder, kurtarma eylemlerini 5 sn / 10 sn / 30 sn olarak ayarlar, güvenlik
-duvarı kurallarını ekler (`Set-YankiFirewall.ps1`), servisi başlatır ve `yanki doctor`
+komut satırıyla kaydeder, kurtarma eylemlerini 5 sn / 10 sn / 30 sn olarak ve hata bayrağını ayarlar (aşağıda
+"Kurtarma ayarları"), güvenlik duvarı kurallarını ekler (`Set-YankiFirewall.ps1`), servisi başlatır ve `yanki doctor`
 çalıştırır. Servis başlamazsa (ya da Running bildirip 5 sn içinde düşerse) `doctor` yine
 çalışır, betik hata verir ve `<DataDir>\logs`'u gösterir.
 
@@ -219,19 +222,30 @@ reset= 86400 actions= restart/5000/restart/10000/restart/30000` çalıştırır 
 ayarın aynısı); komut başarısız olursa kurulum geri alınır. Windows Installer'ın kendi
 `MsiServiceConfigFailureActions` tablosu Windows Server 2025'te yeniden başlatma eylemlerini
 ayarlayamıyor (hata 1939, erişim reddedildi) ve kurulumu geri alıyordu; bu yüzden
-kullanılmıyor. Kurulumdan sonra doğrulayın:
+kullanılmıyor.
+
+**Hata bayrağı.** Kurtarma eylemleri Windows'ta varsayılan olarak yalnız süreç çöktüğünde çalışır. Host, arızalanan bir arka
+plan servisi ya da mesh döngüsü yüzünden kendini durdurduğunda süreç M3'ten itibaren 4 koduyla çıkar ve aynı kod SCM'ye
+`SERVICE_STOPPED` durumunda bildirilir (bölüm 12.5); bu bir çökme değildir. SCM'nin onu da kurtarma eylemleriyle karşılaması
+için servisin "hata dışı durmalarda da kurtarma" bayrağı açık olmalıdır: `Install-Yanki.ps1` `sc.exe failureflag Yanki 1`
+çalıştırır, MSI aynı komutu `ConfigureServiceRecovery`'den hemen sonra, aynı türde bir özel eylemle
+(`ConfigureServiceFailureFlag`) çalıştırır. Operatörün ya da SCM'nin istediği durdurma 0 ile biter ve yeniden
+başlatılmaz. Kurulumdan sonra doğrulayın:
 
 ```powershell
 sc.exe qfailure Yanki      # RESET_PERIOD 86400, RESTART 5000/10000/30000 görmelisiniz
+sc.exe qfailureflag Yanki  # FAILURE_ACTIONS_ON_NONCRASH_FAILURES: TRUE
 sc.exe qc Yanki            # START_TYPE AUTO_START (DELAYED)
 ```
 
 Bilinen açıklar:
 
-- Host, arızalanan bir arka plan servisi yüzünden kendini durdurduğunda süreç M3'ten itibaren 4
-  koduyla çıkar ve aynı kod SCM'ye `SERVICE_STOPPED` durumunda bildirilir (bölüm 12.5). SCM'nin
-  bunu kurtarma eylemleriyle karşılaması için `sc.exe failureflag Yanki 1` gerekir; ayar ve gerçek
-  bir servis kurulumunda doğrulanması `m3-pilot`'tadır.
+- Hata bayrağı iki kurulum yolunda da okunarak ve betiklerin kuru çalıştırmalarıyla doğrulandı (`Install-Yanki.ps1
+  -WhatIf`, `Test-Msi.ps1`'in tablo denetimleri); gerçek bir servis kurulumunda henüz görülmedi. `Test-Msi.ps1
+  -RehearseService` (CI koşucusu ya da atılabilir VM) MSI'yi gerçekten kurar, bayrağı, temiz durdurmanın yeniden
+  başlatılmadığını ve 4 koduyla biten düğümün yeniden başlatıldığını denetler. Sonuncusu için çalışan bir düğümü bilerek
+  düşürecek bir yol gerekir; `yanki.exe`'de bugün yoktur (`docs/pilot.md`, "Açıklar"), o adım bu yüzden başarısız olur ve
+  "kanıtlanmadı" der.
 - MSI'nin kendi servis durdurması boşaltmayı (`DrainSeconds`, varsayılan 30 sn) beklemek
   için tasarlanmamıştır. **Bir kez ölçüldü** (2026-11-25, laboratuvar VM'i, Windows Server
   2025): çalışan bir düğümde `msiexec /x … /qn /norestart` 31,3 sn sonra 0 koduyla çıktı;
@@ -246,20 +260,26 @@ bilinçli istisna `msalruntime.dll`'dir (Microsoft.Data.SqlClient'ın Entra ID a
 Lisans metni yeniden dağıtım izni vermez ve dosya yalnızca etkileşimli Entra ID aracılı oturum
 açmada yüklenir; SQL Server'a Integrated Security ile bağlanan bir düğüm onu hiç kullanmaz.
 `Test-Msi.ps1` dosyanın pakette olmadığını denetler; `Test-YankiInstall.ps1` dosya olmadan
-`yanki migrate` ve `/api/v1/ping`'in çalıştığını laboratuvar VM'inde doğruladı. İki yayın ön
-koşulu **henüz karşılanmadı**:
+`yanki migrate` ve `/api/v1/ping`'in çalıştığını laboratuvar VM'inde doğruladı. `Install-Yanki.ps1` de dosyayı
+kopyalamaz (yayın klasöründe olsa bile kurulum klasöründen siler); iki yol aynı dosyaları taşır.
 
-- MSI'nin taşıdığı açık kaynak bileşenlerin ve Microsoft.Data.SqlClient SNI kütüphanesinin lisans ve bildirimlerini
-  eksiksiz taşıyan bir `THIRD-PARTY-NOTICES` dosyası yok: depodaki `THIRD-PARTY-NOTICES.md` M3'te başladı (ilk girdi emoji
-  verisi, `docs/m3-plan.md` P15 (f)) ve `m3-pilot`'ta tamamlanır.
-- Bu dosya var olana kadar **hiçbir `v*` etiketi push edilmez**: bir `v*` etiketi CI'da MSI'yi
-  derler ve iş akışı yapıtı olarak yayımlar. El ile tetiklenen çalıştırma (`workflow_dispatch`,
-  MSI provası için) da MSI'yi yapıt olarak yükler; bu dosya gelmeden prova yapılırsa yapıt
-  çalıştırmadan sonra silinir.
+**Üçüncü taraf bildirimleri.** `THIRD-PARTY-NOTICES.md` yanki.exe'nin içindeki ve yanındaki her NuGet paketini, yayımlanan
+web uygulamasının her npm paketini sürümü, lisansı ve lisansın çoğaltılmasını istediği metinlerle listeler; bağımlılık
+kısmı `node scripts/gen-third-party-notices.mjs` ile kilit dosyalarından üretilir (`--check` dosya kilit dosyalarının
+gerisindeyse başarısız olur). MSI ve `Install-Yanki.ps1` dosyayı projenin lisansıyla (`LICENSE.txt`) birlikte
+yanki.exe'nin yanına koyar; `Test-Msi.ps1` ikisini de arar. Yayın ön koşulu **henüz karşılanmadı**:
+
+- Dosyada "Not plainly permissive" başlığı altında karar bekleyen paketler var (Microsoft.Data.SqlClient SNI kütüphanesi
+  ve Microsoft.Identity.Client.NativeInterop'un yönetilen kısmı yanki.exe'de; web uygulamasında `isbot`). Karar
+  verilene kadar **hiçbir `v*` etiketi push edilmez**: bir `v*` etiketi CI'da MSI'yi derler ve iş akışı yapıtı olarak
+  yayımlar. El ile tetiklenen çalıştırma (`workflow_dispatch`, MSI provası için) da MSI'yi yapıt olarak yükler; karar
+  gelmeden prova yapılırsa yapıt çalıştırmadan sonra silinir.
 
 **Kabul testi.** `deploy\windows\Test-YankiInstall.ps1` her iki yolu gerçekten kurar ve
-`/api/v1/ping`'in düğüm kimliğini döndüğünü denetler (M0 çıkış kriteri); MSI yolunda ayrıca
-gecikmeli otomatik başlatmayı ve 5/10/30 sn kurtarma ayarını denetler. `-UpgradeMsiPath` ile
+`/api/v1/ping`'in düğüm kimliğini döndüğünü denetler (M0 çıkış kriteri); iki yolda da gecikmeli otomatik başlatmayı,
+5/10/30 sn kurtarma ayarını, hata bayrağını ve `Stop-Service`'in 0 ile bitip yeniden başlatılmadığını, betik yolunda
+ayrıca indeks klasörünün korumalı ACL'ini, `msalruntime.dll`'in kurulmadığını ve `LICENSE.txt` ile
+`THIRD-PARTY-NOTICES.md`'nin kurulduğunu denetler (M3'te eklenen bu denetimler henüz bir VM'de koşmadı). `-UpgradeMsiPath` ile
 verilen daha yüksek sürümlü ikinci bir MSI (`Build-Msi.ps1 -Version 0.1.1 -SkipPublish`),
 özel `SERVICE_ACCOUNT` ve `DATADIR` ile kurulmuş bir düğümün bu iki değeri vermeden
 yükseltildiğinde hesabını, `--data-dir`'ini ve kurtarma ayarını koruduğunu denetler. Servis
@@ -606,8 +626,9 @@ Uygulama sunulmuyorsa ya da `PublicUrl` yoksa geri çağrı eskisi gibi hata yan
 `search` rolündeki düğüm kendi Lucene.NET indeksini tutar ve onu yalnız SQL'den kurar (plan T9); mesh yayınına ve iş
 kuyruğuna dayanmaz. İndeks bir önbellektir: silinebilir, yedeklenmez, `yanki search rebuild` ile yeniden kurulur.
 
-**İndeks dizini.** `Yanki:Search:IndexDirectory` (varsayılan `%ProgramData%\Yanki\search`; veri klasörünün altında
-değildir, hızlı diske koymak için açıkça yazın, ör. `D:\YankiData\search`). İçinde:
+**İndeks dizini.** `Yanki:Search:IndexDirectory` (kodun varsayılanı `%ProgramData%\Yanki\search`; `Install-Yanki.ps1`'in
+şablondan ürettiği yapılandırma onu `<DataDir>\index` yapar, ör. `D:\YankiData\index`; başka bir hızlı diske koymak için
+açıkça yazın). İçinde:
 
 | Ne | Anlamı |
 |---|---|
@@ -619,7 +640,10 @@ değildir, hızlı diske koymak için açıkça yazın, ör. `D:\YankiData\searc
 
 Dizin yoksa düğüm onu korumalı bir ACL ile kurar (servis hesabı, SYSTEM ve Administrators; kalıtım yok): dosyalar mesaj
 metni taşır. Önceden var olan dizine dokunmaz; `doctor` (`search-index`) geniş grupların okuma iznini hata sayar.
-İndeks diskinin şifrelenmesi pilot kılavuzunda önerilir.
+`Install-Yanki.ps1` (tam kurulum ve `-AclOnly`) `<DataDir>\index`'i aynı korumalı ACL ile kendisi kurar ve her
+çalıştırmada bu ACL'i yeniden uygular (önceki sürümleri klasörü `%ProgramData%`'nın kalıtımla gelen, `BUILTIN\Users`'a
+okuma veren ACL'iyle açıyordu; `doctor` bunu hata sayardı). Yapılandırmada başka bir `IndexDirectory` yazılıysa betik o
+klasöre dokunmaz. İndeks diskinin şifrelenmesi pilot kılavuzunda önerilir (`docs/pilot.md`).
 
 **Besleme.** Yeni mesajlar `messages`'ın zaman sıralı kimlik indeksinden okunur; gönderim yoluna iş eklenmez. İki imleç
 vardır: *hızlı okuma* commit edilmiş mesajları hemen indeksler (commit'ten aranabilir olmaya hedef ≤ 2 sn), *kesinleşen
@@ -1285,7 +1309,7 @@ için Information düzeyinde bir log satırı yazılır.
 anda görevi başarısız biten bir hizmet varsa (hata ya da durma istenmeden gelen iptal) süreç **4** (`ServiceFailed`) koduyla çıkar; servis olarak çalışırken aynı kod Hizmet Denetim
 Yöneticisi'ne son `SERVICE_STOPPED` durumunda bildirilir (SCM sürecin dönüş değerini değil bu durumu okur). Operatörün ya da
 SCM'nin istediği durdurma 0 ile biter. Kurtarma eylemlerinin bu durumda da çalışması için servisin "hata dışı durmalarda da
-kurtarma" bayrağı açık olmalıdır (`sc.exe failureflag Yanki 1`; kurulum betiği ve MSI ayarı `m3-pilot`'tadır). Mesh döngüsünün
+kurtarma" bayrağı açık olmalıdır (`sc.exe failureflag Yanki 1`; kurulum betiği ve MSI ayarlar, bölüm 4.1 "Hata bayrağı"). Mesh döngüsünün
 kendi korumasındaki bir çöküş (Critical log, host durur) bir arka plan hizmetinin görevi değildir; koruma durdurmadan önce
 süreç içi bir arıza işaretini (`HostFault`) kaldırır ve çıkış kodunu belirleyen gözlemci onu da okur: süreç yine **4** ile biter
 (T11). Diğer kodlar: 1 genel hata (başlatma dahil), 3 geçersiz yapılandırma.

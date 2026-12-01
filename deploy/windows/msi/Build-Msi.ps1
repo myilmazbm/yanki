@@ -14,6 +14,9 @@
     leaves them out, and this script refuses a publish folder that has one). -SkipWeb builds an API-only
     package.
 
+    The repository's LICENSE (installed as LICENSE.txt) and THIRD-PARTY-NOTICES.md are packaged next to the host;
+    the script stops when either is missing.
+
     Everything is written under <repo>/artifacts, which is git-ignored.
 
 .PARAMETER Version
@@ -171,6 +174,13 @@ if (-not (Test-Path -LiteralPath $OutputDir)) {
 }
 $msiPath = Join-Path $OutputDir "Yanki.Server-$Version.msi"
 
+# The project's licence and the third-party notices ship next to the host.
+$licenseFile = Join-Path $RepoRoot 'LICENSE'
+$noticesFile = Join-Path $RepoRoot 'THIRD-PARTY-NOTICES.md'
+foreach ($required in @($licenseFile, $noticesFile)) {
+    if (-not (Test-Path -LiteralPath $required)) { throw "$required not found; the MSI ships it." }
+}
+
 if ($PSCmdlet.ShouldProcess('wix', 'dotnet tool restore')) {
     Invoke-Native dotnet @('tool', 'restore')
 }
@@ -192,6 +202,8 @@ $wixArgs = @(
     '-d', "PublishDir=$PublishDir",
     '-d', "ExeName=$ExeName",
     '-d', "ProductVersion=$Version",
+    '-d', "LicenseFile=$licenseFile",
+    '-d', "NoticesFile=$noticesFile",
     '-out', $msiPath, $WxsPath
 )
 

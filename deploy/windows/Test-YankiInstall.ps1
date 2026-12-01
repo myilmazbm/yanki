@@ -7,20 +7,30 @@
     STATUS: executed on 2026-11-25 on a lab VM (Windows Server 2025 Datacenter,
     domain member, service as LocalSystem, SQL Server 2022 on another VM), driven over
     PowerShell Direct, with the upgrade sub-leg; all checks passed (docs/plan-v1.md,
-    "M0 durumu"). It installs and removes a Windows service, firewall rules and an event
+    "M0 durumu"). The checks added in M3 (failure flag, clean stop without restart, index
+    directory ACL, msalruntime.dll, licence and notices) have not run on a VM yet. It
+    installs and removes a Windows service, firewall rules and an event
     log source, so run it only on a throw-away VM, elevated, with -AcknowledgeServiceInstall.
     The machine must not already have a "Yanki" service or an HKLM\SOFTWARE\Yanki key.
 
     Script leg: Install-Yanki.ps1 (publish output, http-only lab URL on -Port, NodeId
-    smoke-script) -> sc.exe qc / qfailure show delayed auto start and three restarts ->
-    GET /api/v1/ping returns the node id -> a second install run leaves appsettings.json
-    byte-identical and the service running -> Uninstall-Yanki.ps1 -RemoveData.
+    smoke-script) -> sc.exe qc / qfailure / qfailureflag show delayed auto start, three
+    restarts and the failure flag -> GET /api/v1/ping returns the node id -> the index
+    directory has a protected ACL without BUILTIN\Users, msalruntime.dll is not installed,
+    LICENSE.txt and THIRD-PARTY-NOTICES.md are -> a second install run leaves
+    appsettings.json byte-identical and the service running -> Stop-Service ends with exit
+    code 0 and the service is still stopped 15 s later -> Uninstall-Yanki.ps1 -RemoveData.
 
-    MSI leg: msiexec /i /qn exits 0 with the service stopped -> sc.exe qc / qfailure show
-    delayed auto start and restart after 5 s / 10 s / 30 s; LocalSystem and the default
-    --data-dir are registered and remembered under HKLM\SOFTWARE\Yanki -> Install-Yanki.ps1
-    -AclOnly and -ConfigOnly (NodeId smoke-msi) -> yanki migrate -> Start-Service -> ping ->
-    Stop-Service -> msiexec /x (the remembered values stay).
+    MSI leg: msiexec /i /qn exits 0 with the service stopped -> sc.exe qc / qfailure /
+    qfailureflag show delayed auto start, restart after 5 s / 10 s / 30 s and the failure
+    flag; LocalSystem and the default --data-dir are registered and remembered under
+    HKLM\SOFTWARE\Yanki -> Install-Yanki.ps1 -AclOnly and -ConfigOnly (NodeId smoke-msi) ->
+    yanki migrate -> Start-Service -> ping -> Stop-Service (exit code 0, no restart) ->
+    msiexec /x (the remembered values stay).
+
+    Not covered here: that a node ending with exit code 4 is restarted. That needs a way to
+    make a running node fail on purpose, which yanki.exe does not have yet; the MSI
+    rehearsal (msi\Test-Msi.ps1 -RehearseService) carries the check.
 
     MSI upgrade sub-leg (only with -UpgradeMsiPath): msiexec /i of -MsiPath with
     SERVICE_ACCOUNT=NT AUTHORITY\NetworkService and DATADIR=C:\YankiSmokeData -> msiexec /i
@@ -39,6 +49,8 @@
 
 .PARAMETER PublishDir
     Publish output for the script leg. Default <repo>\artifacts\publish.
+    Install-Yanki.ps1 takes LICENSE.txt and THIRD-PARTY-NOTICES.md from it, or from the
+    repository root when the whole repository is on the VM; with neither the install stops.
 
 .PARAMETER MsiPath
     MSI for the MSI leg. Default the newest <repo>\artifacts\Yanki.Server-*.msi.
@@ -119,7 +131,14 @@ function Invoke-Msiexec {
     return (Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $Arguments -Wait -PassThru).ExitCode
 }
 
-# Delayed auto start and the 5 s / 10 s / 30 s restart policy, as sc.exe reports them.
+# The failure flag: recovery actions also after a stop with a non-zero exit code (the node's 4).
+function Test-FailureFlag {
+    param([Parameter(Mandatory)][string] $When)
+    $flag = & "$env:SystemRoot\System32\sc.exe" qfailureflag Yanki | Out-String
+    Write-Check ($flag -match 'FAILURE_ACTIONS_ON_NONCRASH_FAILURES\s*:\s*TRUE') "sc.exe qfailureflag: TRUE $When"
+}
+
+# Delayed auto start, the 5 s / 10 s / 30 s restart policy and the failure flag, as sc.exe reports them.
 function Test-ServiceStartAndRecovery {
     param([Parameter(Mandatory)][string] $When)
     $qc = & "$env:SystemRoot\System32\sc.exe" qc Yanki | Out-String
@@ -128,6 +147,20 @@ function Test-ServiceStartAndRecovery {
     $delays = @([regex]::Matches($qf, 'RESTART -- Delay = (\d+)') | ForEach-Object { $_.Groups[1].Value })
     Write-Check (($delays -join '/') -eq '5000/10000/30000' -and $qf -match 'RESET_PERIOD[^:]*:\s*86400') `
         "sc.exe qfailure: restart after 5 s / 10 s / 30 s, reset 86400 s $When (got '$($delays -join '/')')"
+    Test-FailureFlag -When $When
+}
+
+# A stop the operator asks for ends with 0 and must not be restarted: the first recovery action
+# would run after 5 s, so the service is watched three times as long.
+function Test-CleanStopNotRestarted {
+    param([Parameter(Mandatory)][string] $When)
+    Stop-Service -Name Yanki
+    (Get-Service -Name Yanki).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(90))
+    Start-Sleep -Seconds 15
+    $svc = Get-Service -Name Yanki
+    $exit = (Get-CimInstance -ClassName Win32_Service -Filter "Name='Yanki'").ExitCode
+    Write-Check ($svc.Status -eq 'Stopped' -and $exit -eq 0) `
+        "Stop-Service: exit code 0 and still stopped 15 s later, no recovery restart $When (status $($svc.Status), exit code $exit)"
 }
 
 # Logon account and the --data-dir argument of the registered service.
@@ -213,7 +246,16 @@ try {
     $qf = & "$env:SystemRoot\System32\sc.exe" qfailure Yanki | Out-String
     Write-Check (([regex]::Matches($qf, 'RESTART')).Count -eq 3 -and $qf -match '5000' -and $qf -match '10000' -and $qf -match '30000') `
         'sc.exe qfailure: restart after 5 s / 10 s / 30 s'
+    Test-FailureFlag -When 'after the first install'
     Test-Ping -NodeId 'smoke-script'
+    $indexAcl = Get-Acl -LiteralPath (Join-Path $ScriptDataDir 'index')
+    $usersSid = New-Object Security.Principal.SecurityIdentifier([Security.Principal.WellKnownSidType]::BuiltinUsersSid, $null)
+    $usersRead = @($indexAcl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) |
+            Where-Object { $_.IdentityReference -eq $usersSid -and $_.AccessControlType -eq 'Allow' })
+    Write-Check ($indexAcl.AreAccessRulesProtected -and $usersRead.Count -eq 0) 'index directory: protected ACL, no BUILTIN\Users access'
+    Write-Check (-not (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'Yanki\msalruntime.dll'))) 'msalruntime.dll not installed'
+    Write-Check ((Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'Yanki\THIRD-PARTY-NOTICES.md')) -and
+        (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'Yanki\LICENSE.txt'))) 'LICENSE.txt and THIRD-PARTY-NOTICES.md installed'
     Assert-Step 'script'
 
     $configPath = Join-Path $ScriptDataDir 'appsettings.json'
@@ -222,6 +264,7 @@ try {
     Write-Check ((Get-FileHash -LiteralPath $configPath).Hash -eq $hashBefore) 'second install run leaves appsettings.json byte-identical'
     Test-Running 'after the second install'
     Test-Ping -NodeId 'smoke-script'
+    Test-CleanStopNotRestarted -When '(script install)'
     Assert-Step 'script'
 
     & $Uninstall -DataDir $ScriptDataDir -RemoveData -Confirm:$false
@@ -261,7 +304,8 @@ try {
 
     # The MSI's own service stop waits at most 30 s, less than the node's drain
     # (DrainSeconds, 30 by default, plus shutdown); Stop-Service waits it out.
-    Stop-Service -Name Yanki
+    Test-CleanStopNotRestarted -When '(MSI install)'
+    Assert-Step 'MSI'
     $code = Invoke-Msiexec @('/x', "`"$MsiPath`"", '/qn', '/norestart')
     Write-Check ($code -eq 0) "msiexec /x /qn exits 0 (got $code)"
     Write-Check ($null -eq (Get-Service -Name Yanki -ErrorAction SilentlyContinue)) 'msiexec /x removed the service'
