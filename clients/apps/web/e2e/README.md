@@ -44,9 +44,10 @@ görüntüleri çalışma kökünün `results/flows` klasöründedir (checkout'�
 
 ## Süre
 
-Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): hazırlık yaklaşık 15 sn (web derlemesi 6 sn, artımlı
-sunucu derlemesi 2 sn, LocalDB 2 sn, tohum 2 sn, düğüm 1 sn); akışların her biri 1–4 sn, bilinen kusuru `test.fail` ile sabitleyen iki akış
-beklenen öğe gelmediği için zaman aşımına kadar ~16 sn. `YANKIE2E_SKIP_BUILD=1` son derlemeleri yeniden kullanır.
+Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu yaklaşık 2,7 dk. Hazırlık yaklaşık
+20 sn (web derlemesi 9 sn, artımlı sunucu derlemesi 2 sn, LocalDB 2 sn, tohum 2 sn, düğüm 1 sn); akışların her biri 1–7 sn;
+bilinen kusuru `test.fail` ile sabitleyen akışlar beklenen öğe gelmediği için zaman aşımına kadar ~16 sn sürer.
+`YANKIE2E_SKIP_BUILD=1` son derlemeleri yeniden kullanır.
 
 ## Akış yazarken
 

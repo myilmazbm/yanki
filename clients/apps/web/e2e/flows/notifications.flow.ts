@@ -77,12 +77,10 @@ test('the first message of a new conversation is notified with its names', async
   pair,
   rig,
 }) => {
-  // Known defect (reported by m3-quality, step A): a notification made before the device knows
-  // the conversation's kind (a live message ahead of its /sync row) says "Grup" and
-  // "<name>: <text>" for a direct conversation: always for the first message of a new
-  // conversation here, now and then for a later one. Racy, so not run until the fix; turn it on
-  // with the fix (and the content check of the flow above may then go back in).
-  test.fixme(true, 'a direct conversation is notified as "Grup" while its kind is not yet known');
+  // Known defect (m3-quality; m3-web-fixes1 fixed the kind, the name remains): the first message
+  // of a new direct conversation is notified with the title "Kullanıcı" (the sender's name is not
+  // in the directory cache yet); the body is right. Remove with the fix.
+  test.fail(true, 'first message of a new conversation: title "Kullanıcı" instead of the name');
   const [ada, can] = await pair(PEOPLE.firstNotification);
   const t = textsOf(ada);
   const shown = await notificationsOn(ada, rig.baseUrl);

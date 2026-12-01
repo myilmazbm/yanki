@@ -1,0 +1,74 @@
+// Flow B6 (flows.md): a person mentioned in a channel through the @ picker sees the mark in the
+// list and an item in Activity; opening it from there goes to the message and clears the mark,
+// on the server too. "Everyone" is offered in a channel, never in a direct conversation.
+import { expect, test } from './fixtures.ts';
+import {
+  chatList,
+  composer,
+  messageRows,
+  openConversation,
+  send,
+  serverHistory,
+  startDirectChat,
+  textsOf,
+} from './chat.ts';
+import { PEOPLE_M } from './people.ts';
+import { channelByApi } from './teams.ts';
+
+test('mention: the @ picker, the mark, Activity, cleared on reading', async ({ pair }) => {
+  const [ada, can] = await pair(PEOPLE_M.mention);
+  const t = textsOf(ada);
+  const channelId = await channelByApi(ada, [can], 'Merkez Ekibi', 'bilgi');
+  await openConversation(ada.page, t, channelId);
+  await send(ada.page, t, 'Günaydın');
+  await expect(messageRows(ada.page, t, 'Günaydın')).toContainText(t.timeline('sent'));
+
+  // Ada mentions Can through the picker; "everyone" is offered here too (she owns the channel).
+  const field = composer(ada.page, t);
+  await field.fill('');
+  await field.pressSequentially('@');
+  const picker = ada.page.getByRole('listbox', { name: t.composer('mentionListLabel') });
+  await expect(picker.getByRole('option', { name: t.composer('everyoneDetail') })).toBeVisible();
+  await field.pressSequentially(can.displayName);
+  await picker.getByRole('option', { name: can.displayName }).click();
+  await field.pressSequentially('notlara bakar mısın?');
+  await field.press('Enter');
+  await expect(messageRows(ada.page, t, 'notlara bakar mısın?')).toContainText(
+    `@${can.displayName}`,
+  );
+
+  // Can, elsewhere: the list marks the channel, Activity has the item.
+  const row = chatList(can.page, t).getByRole('link', { name: 'bilgi' });
+  await expect(row).toContainText(t.sidebar('mentioned'));
+  await can.page.getByRole('link', { name: t.shell('navActivity'), exact: true }).click();
+  const item = can.page
+    .getByRole('list', { name: t.activity('listLabel') })
+    .getByRole('link')
+    .filter({ hasText: ada.displayName });
+  await expect(item).toHaveCount(1);
+  await item.click();
+  await expect(can.page).toHaveURL(new RegExp(`/chat/${channelId}`));
+  await expect(messageRows(can.page, t, 'notlara bakar mısın?')).toBeVisible();
+
+  // Read: the mark goes, and the server's count is 0.
+  await expect(chatList(can.page, t).getByRole('link', { name: 'bilgi' })).not.toContainText(
+    t.sidebar('mentioned'),
+  );
+  await expect
+    .poll(async () => {
+      const sync = await can.api.get<{ conversations: { id: string; mentionCount?: number }[] }>(
+        '/api/v1/sync',
+      );
+      return sync.conversations.find((entry) => entry.id === channelId)?.mentionCount ?? 0;
+    })
+    .toBe(0);
+  const stored = (await serverHistory(can.api, channelId)).at(-1) as
+    { mentions?: { userIds?: string[] } } | undefined;
+  expect(stored?.mentions?.userIds).toEqual([can.userId]);
+
+  // In a direct conversation the picker never offers "everyone".
+  await startDirectChat(ada.page, t, can.displayName);
+  await composer(ada.page, t).pressSequentially('@');
+  await expect(picker.getByRole('option').first()).toBeVisible();
+  await expect(picker.getByRole('option', { name: t.composer('everyoneDetail') })).toHaveCount(0);
+});

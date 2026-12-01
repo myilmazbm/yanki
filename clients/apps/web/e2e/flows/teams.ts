@@ -1,6 +1,8 @@
 // What a person does in the Teams section, by role and accessible name.
+import { randomUUID } from 'node:crypto';
 import type { Locator, Page } from '@playwright/test';
 import { expect } from './fixtures.ts';
+import type { Person } from './fixtures.ts';
 import { composer } from './chat.ts';
 import type { Texts } from './text.ts';
 
@@ -97,4 +99,29 @@ export async function openTeam(page: Page, t: Texts, team: string): Promise<void
     .getByRole('link', { name: team, exact: true })
     .click();
   await expect(page.getByRole('heading', { name: team, level: 1 })).toBeVisible();
+}
+
+/**
+ * A team of `owner` with `members` and a channel all of them are in, made through the API (the
+ * screens that make them are B1's and B2's); returns the channel's id.
+ */
+export async function channelByApi(
+  owner: Person,
+  members: readonly Person[],
+  team: string,
+  channel: string,
+): Promise<string> {
+  const created = await owner.api.post<{ team: { id: string } }>('/api/v1/teams', {
+    requestId: randomUUID(),
+    name: team,
+  });
+  const teamId = created.team.id;
+  const userIds = members.map((member) => member.userId);
+  await owner.api.post(`/api/v1/teams/${teamId}/members`, { userIds });
+  const made = await owner.api.post<{ conversation: { id: string } }>(
+    `/api/v1/teams/${teamId}/channels`,
+    { requestId: randomUUID(), title: channel, visibility: 'private' },
+  );
+  await owner.api.post(`/api/v1/channels/${made.conversation.id}/members`, { userIds });
+  return made.conversation.id;
 }

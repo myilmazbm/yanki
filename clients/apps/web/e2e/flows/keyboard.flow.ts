@@ -53,10 +53,6 @@ test('keyboard only: the skip link, the list, writing and sending', async ({ pai
 });
 
 test('keyboard only: "go to a chat" (Ctrl+K), type, Enter', async ({ pair }) => {
-  // Known defect (reported by m3-quality, step A): the dialog puts the focus on its close button,
-  // not on the name field, so what the person types goes nowhere and Enter closes the dialog.
-  // Remove this line with the fix; the flow then must pass.
-  test.fail(true, 'Ctrl+K focuses the dialog close button, not the name field');
   const [ada, can] = await pair(PEOPLE.jump);
   const t = textsOf(ada);
   await startDirectChat(can.page, t, ada.displayName);

@@ -86,6 +86,8 @@ export interface StoredMessage {
   readonly body?: string;
   readonly deletedAt?: string;
   readonly parentId?: string;
+  readonly deletedByModerator?: boolean;
+  readonly editedAt?: string;
 }
 
 /** Every message the server holds in the conversation, oldest first (pages of 100). */
@@ -139,4 +141,29 @@ export function turkishOnScreen(page: Page, phrases: readonly string[]): Promise
     const shown = `${document.body.innerText}\n${labels.join('\n')}`;
     return list.filter((phrase) => shown.includes(phrase));
   }, phrases);
+}
+
+/**
+ * The action group of the row whose body contains `body`, shown the way a mouse user shows it: the
+ * pointer over the row.
+ */
+export async function rowActions(page: Page, t: Texts, body: string): Promise<Locator> {
+  const row = messageRows(page, t, body);
+  await row.hover();
+  const actions = row.getByRole('group', { name: t.timeline('actionsLabel') });
+  await expect(actions).toBeVisible();
+  return actions;
+}
+
+/** Opens a row's "more actions" menu with the mouse and picks `item`. */
+export async function rowMenu(page: Page, t: Texts, body: string, item: string): Promise<void> {
+  const actions = await rowActions(page, t, body);
+  await actions.getByRole('button', { name: t.timeline('moreActions') }).click();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
+/** Opens a conversation by its address (a channel made through the API). */
+export async function openConversation(page: Page, t: Texts, conversationId: string) {
+  await page.goto(`/chat/${conversationId}`);
+  await expect(composer(page, t)).toBeEnabled();
 }

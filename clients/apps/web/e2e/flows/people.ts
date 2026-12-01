@@ -28,3 +28,12 @@ export const PEOPLE_B = {
   search: [32, 33, 34],
   admin: [35, 36],
 } as const;
+
+/** Step B, message screens. */
+export const PEOPLE_M = {
+  thread: [37, 38],
+  reaction: [39, 40],
+  edit: [41, 42],
+  mention: [43, 44],
+  firstMessages: [45, 46],
+} as const;

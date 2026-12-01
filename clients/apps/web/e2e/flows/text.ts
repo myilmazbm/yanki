@@ -5,6 +5,9 @@ import type { Locale } from '@yanki/i18n';
 import { brand } from '@yanki/tokens';
 import { dataMessages } from '../../src/data/messages.ts';
 import { adminMessages } from '../../src/admin/messages.ts';
+import { activityMessages } from '../../src/features/activity/messages.ts';
+import { reactionMessages } from '../../src/features/reactions/messages.ts';
+import { threadMessages } from '../../src/features/threads/messages.ts';
 import { authMessages } from '../../src/features/auth/messages.ts';
 import { composerMessages } from '../../src/features/composer/messages.ts';
 import { peopleMessages } from '../../src/features/people/messages.ts';
@@ -19,16 +22,19 @@ export const product = { product: brand.name };
 
 export function texts(locale: Locale) {
   return {
+    activity: createTranslator(activityMessages, locale),
     admin: createTranslator(adminMessages, locale),
     auth: createTranslator(authMessages, locale),
     composer: createTranslator(composerMessages, locale),
     data: createTranslator(dataMessages, locale),
     people: createTranslator(peopleMessages, locale),
+    reactions: createTranslator(reactionMessages, locale),
     search: createTranslator(searchMessages, locale),
     settings: createTranslator(settingsMessages, locale),
     shell: createTranslator(shellMessages, locale),
     sidebar: createTranslator(sidebarMessages, locale),
     teams: createTranslator(teamsMessages, locale),
+    threads: createTranslator(threadMessages, locale),
     timeline: createTranslator(timelineMessages, locale),
   };
 }
@@ -41,16 +47,19 @@ export type Texts = ReturnType<typeof texts>;
  */
 export function turkishOnlyPhrases(): string[] {
   const bundles = [
+    activityMessages,
     adminMessages,
     authMessages,
     composerMessages,
     dataMessages,
     peopleMessages,
+    reactionMessages,
     searchMessages,
     settingsMessages,
     shellMessages,
     sidebarMessages,
     teamsMessages,
+    threadMessages,
     timelineMessages,
   ];
   const phrases = new Set<string>();
