@@ -112,7 +112,11 @@ function parseMark(
 ): { sessionId: string; day: string; failed?: number } | undefined {
   if (text === undefined) return undefined;
   try {
-    const parsed = JSON.parse(text) as { sessionId?: unknown; day?: unknown; failed?: unknown } | null;
+    const parsed = JSON.parse(text) as {
+      sessionId?: unknown;
+      day?: unknown;
+      failed?: unknown;
+    } | null;
     if (typeof parsed?.sessionId !== 'string' || typeof parsed.day !== 'string') return undefined;
     const mark: { sessionId: string; day: string; failed?: number } = {
       sessionId: parsed.sessionId,
