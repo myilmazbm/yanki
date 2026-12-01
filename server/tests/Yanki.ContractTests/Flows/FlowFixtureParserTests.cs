@@ -175,16 +175,24 @@ public sealed class FlowFixtureParserTests
     }
 
     [Fact]
-    public void RateKnobsAreRealAndTheManagementBucketWaitsForM3Integration()
+    public void RateKnobsAreRealAndMapOntoTheOptionsAsWritten()
     {
-        using JsonDocument document = JsonDocument.Parse(Compose("""{"limits":{"userManageBurst":3,"userManagePerMinute":0.5},"steps":[{"actor":"alice","dir":"barrier"}]}"""));
+        using JsonDocument document = JsonDocument.Parse(Compose("""{"limits":{"userManageBurst":3,"userManagePerMinute":0.5,"userCreatePerMinute":1.5,"userReactionPerSecond":0.25},"steps":[{"actor":"alice","dir":"barrier"}]}"""));
 
         FlowFixture flow = FlowFixtureParser.ParseV2("manage.json", document.RootElement);
+        var teams = new Yanki.Core.Configuration.TeamsOptions();
+        var chat = new Yanki.Core.Configuration.ChatOptions();
+        var realtime = new Yanki.Realtime.Configuration.RealtimeOptions();
+        Runner.FlowLimits.Apply(flow.Limits, teams);
+        Runner.FlowLimits.Apply(flow.Limits, chat);
+        Runner.FlowLimits.Apply(flow.Limits, realtime);
 
-        Assert.Equal(0.5, flow.Limits["userManagePerMinute"]);
-        Assert.Equal(3, flow.Limits["userManageBurst"]);
-        Assert.Contains("userManage", Runner.FlowLimits.Unsupported(flow.Limits), StringComparison.Ordinal);
-        Assert.Null(Runner.FlowLimits.Unsupported(new Dictionary<string, double>(StringComparer.Ordinal) { ["userSendPerSecond"] = 0.5 }));
+        // P15 (c), P19 (i): a rate is a real number on the options too, never rounded to a whole one.
+        Assert.Equal(0.5, teams.ManagementWritesPerMinute);
+        Assert.Equal(3, teams.ManagementBurst);
+        Assert.Equal(1.5, chat.ConversationCreatesPerMinute);
+        Assert.Null(chat.ConversationCreateBurst);
+        Assert.Equal(0.25, realtime.UserReactionPerSecond);
     }
 
     [Theory]

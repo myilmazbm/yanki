@@ -54,45 +54,25 @@ internal interface IFlowHost : IAsyncDisposable
 
     /// <summary>The <c>revoke-session</c> server action for the connection that received <c>Welcome.sessionId = connectionId</c>.</summary>
     Task RevokeSessionAsync(Guid connectionId, CancellationToken cancellationToken);
+
+    /// <summary>The <c>index-sync</c> server action: returns once every search index of the host has applied every change committed before the call.</summary>
+    Task IndexSyncAsync(CancellationToken cancellationToken);
 }
 
-/// <summary>Maps the fixture knobs (<see cref="FlowFixture.LimitKeys"/>) onto the options.</summary>
+/// <summary>
+/// Maps the fixture knobs (<see cref="FlowFixture.LimitKeys"/>) onto the options. Rates are real numbers and map as
+/// written (P15 c); bursts are whole numbers. A rate below the lower bound its option validates is raised to that bound:
+/// the fixtures write such a rate only to say "a refill too slow to matter here", which the bound still is.
+/// </summary>
 internal static class FlowLimits
 {
-    /// <summary>The knobs of "M3 ekleri" whose options the product gets with m3-integration.</summary>
-    private static readonly HashSet<string> M3Keys = new(StringComparer.Ordinal)
-    {
-        "maxMentionsPerMessage", "maxReactionsPerMessage", "editWindowSeconds", "everyoneMaxMembers", "userReactionBurst", "userReactionPerSecond",
-        "userManageBurst", "userManagePerMinute",
-    };
+    /// <summary>Lower bound of <see cref="TeamsOptions.ManagementWritesPerMinute"/> (its <c>Range</c>).</summary>
+    private const double MinManagementWritesPerMinute = 0.1;
 
-    /// <summary>
-    /// Why the M2 host cannot apply <paramref name="limits"/>, or null. The creation bucket has one option
-    /// (<see cref="ChatOptions.ConversationCreatesPerMinute"/>, burst equal to the per-minute rate), so
-    /// <c>userCreateBurst</c> and <c>userCreatePerMinute</c> map only when they agree and are whole.
-    /// </summary>
-    public static string? Unsupported(IReadOnlyDictionary<string, double> limits)
-    {
-        ArgumentNullException.ThrowIfNull(limits);
-        if (limits.Keys.FirstOrDefault(M3Keys.Contains) is { } m3)
-        {
-            return $"limit '{m3}' has no option before m3-integration";
-        }
+    /// <summary>Lower bound of <see cref="ChatOptions.ConversationCreatesPerMinute"/> (its <c>Range</c>).</summary>
+    private const double MinConversationCreatesPerMinute = 0.01;
 
-        if (CreatesPerMinute(limits) is { } rate && (rate != Math.Floor(rate) || (limits.TryGetValue("userCreateBurst", out double burst) && burst != rate)))
-        {
-            return "userCreateBurst must equal a whole userCreatePerMinute: ChatOptions has one creation knob (burst = rate) before m3-integration";
-        }
-
-        return null;
-    }
-
-    private static double? CreatesPerMinute(IReadOnlyDictionary<string, double> limits) =>
-        limits.TryGetValue("userCreatePerMinute", out double rate) ? rate
-        : limits.TryGetValue("userCreateBurst", out double burst) ? burst
-        : null;
-
-    /// <summary>The realtime knobs, applied as the fixture gives them.</summary>
+    /// <summary>The realtime knobs.</summary>
     public static void Apply(IReadOnlyDictionary<string, double> limits, RealtimeOptions options)
     {
         ArgumentNullException.ThrowIfNull(limits);
@@ -102,19 +82,25 @@ internal static class FlowLimits
             switch (key)
             {
                 case "userSendBurst":
-                    options.UserSendBurst = (int)value;
+                    options.UserSendBurst = Whole(key, value);
                     break;
                 case "userSendPerSecond":
                     options.UserSendPerSecond = value;
                     break;
+                case "userReactionBurst":
+                    options.UserReactionBurst = Whole(key, value);
+                    break;
+                case "userReactionPerSecond":
+                    options.UserReactionPerSecond = value;
+                    break;
                 case "replayLiveBufferCapacity":
-                    options.ReplayLiveBufferCapacity = (int)value;
+                    options.ReplayLiveBufferCapacity = Whole(key, value);
                     break;
                 case "maxFocus":
-                    options.MaxFocus = (int)value;
+                    options.MaxFocus = Whole(key, value);
                     break;
                 case "maxPresenceSubscriptions":
-                    options.MaxPresenceSubscriptions = (int)value;
+                    options.MaxPresenceSubscriptions = Whole(key, value);
                     break;
             }
         }
@@ -130,19 +116,57 @@ internal static class FlowLimits
             switch (key)
             {
                 case "maxBodyLength":
-                    options.MaxBodyLength = (int)value;
+                    options.MaxBodyLength = Whole(key, value);
                     break;
                 case "maxGroupMembers":
-                    options.MaxGroupMembers = (int)value;
+                    options.MaxGroupMembers = Whole(key, value);
+                    break;
+                case "maxMentionsPerMessage":
+                    options.MaxMentionsPerMessage = Whole(key, value);
+                    break;
+                case "maxReactionsPerMessage":
+                    options.MaxReactionsPerMessage = Whole(key, value);
+                    break;
+                case "editWindowSeconds":
+                    options.EditWindowSeconds = Whole(key, value);
+                    break;
+                case "everyoneMaxMembers":
+                    options.EveryoneMaxMembers = Whole(key, value);
+                    break;
+                case "userCreatePerMinute":
+                    options.ConversationCreatesPerMinute = Math.Max(value, MinConversationCreatesPerMinute);
+                    break;
+                case "userCreateBurst":
+                    options.ConversationCreateBurst = Whole(key, value);
                     break;
             }
         }
+    }
 
-        if (CreatesPerMinute(limits) is { } rate)
+    /// <summary>The management bucket's knobs (P6).</summary>
+    public static void Apply(IReadOnlyDictionary<string, double> limits, TeamsOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(limits);
+        ArgumentNullException.ThrowIfNull(options);
+        foreach ((string key, double value) in limits)
         {
-            options.ConversationCreatesPerMinute = (int)rate;
+            switch (key)
+            {
+                case "userManagePerMinute":
+                    options.ManagementWritesPerMinute = Math.Max(value, MinManagementWritesPerMinute);
+                    break;
+                case "userManageBurst":
+                    options.ManagementBurst = Whole(key, value);
+                    break;
+            }
         }
     }
+
+    /// <summary>A count knob: the parser already refused a burst that is not whole; a count is never fractional either.</summary>
+    private static int Whole(string key, double value) =>
+        value == Math.Floor(value) && value <= int.MaxValue
+            ? (int)value
+            : throw new NotSupportedException($"limit '{key}' must be a whole number, not {value}");
 }
 
 /// <summary>

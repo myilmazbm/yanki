@@ -73,6 +73,9 @@ internal sealed class RealtimeFlowHost : IFlowHost
     public Task RevokeSessionAsync(Guid connectionId, CancellationToken cancellationToken) =>
         FlowHostActions.RevokeAsync(_host.Services, connectionId);
 
+    public Task IndexSyncAsync(CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The realtime-only host has no search index; index-sync runs on the SQL-backed host.");
+
     public ValueTask DisposeAsync() => _host.DisposeAsync();
 }
 

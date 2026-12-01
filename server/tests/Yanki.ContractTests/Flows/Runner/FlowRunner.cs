@@ -123,10 +123,10 @@ internal sealed class FlowRunner
         JsonElement raw = step.Raw;
         if (raw.TryGetProperty("close", out JsonElement close))
         {
-            ServerMessage message = await actor.Client!.ReceiveAsync(cancellationToken);
+            ServerMessage message = await ReceiveAsync(actor, cancellationToken);
             Assert.True(message.IsClose, $"expected a close but received {(message.Frame is null ? "nothing" : FrameCodec.ToJson(message.Frame))}");
             Assert.Equal(close.GetProperty("code").GetInt32(), (int)message.CloseStatus!.Value);
-            await actor.Client.DisposeAsync();
+            await actor.Client!.DisposeAsync();
             actor.Client = null;
             return;
         }
@@ -260,7 +260,8 @@ internal sealed class FlowRunner
                 _host.Faults.ArmLoseNextLive();
                 break;
             case "index-sync":
-                throw new NotSupportedException("index-sync needs the search index on the host (m3-integration).");
+                await _host.IndexSyncAsync(cancellationToken);
+                break;
             default:
                 throw new InvalidOperationException($"Unknown server action '{step.Action}'.");
         }
@@ -286,7 +287,7 @@ internal sealed class FlowRunner
 
     private static async Task<ServerFrame> NextFrameAsync(Actor actor, CancellationToken cancellationToken)
     {
-        ServerMessage message = await actor.Client!.ReceiveAsync(cancellationToken);
+        ServerMessage message = await ReceiveAsync(actor, cancellationToken);
         ServerFrame frame = message.Frame ?? throw new InvalidOperationException(
             $"expected a frame but the server closed with {(int?)message.CloseStatus} ({message.CloseDescription})");
         if (frame.BodyCase == ServerFrame.BodyOneofCase.Welcome && Guid.TryParse(frame.Welcome.SessionId, out Guid connectionId))
@@ -296,6 +297,24 @@ internal sealed class FlowRunner
 
         return frame;
     }
+
+    /// <summary>
+    /// The actor's next message, or a failure naming the wait: the test server's WebSocket does not end a receive when its
+    /// token is cancelled, so a frame that never comes would hold the run instead of failing the flow.
+    /// </summary>
+    private static async Task<ServerMessage> ReceiveAsync(Actor actor, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await actor.Client!.ReceiveAsync(cancellationToken).WaitAsync(FrameWait, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            throw new TimeoutException($"no frame within {FrameWait.TotalSeconds} s");
+        }
+    }
+
+    private static readonly TimeSpan FrameWait = TimeSpan.FromSeconds(15);
 
     private static JsonElement ToJson(ServerFrame frame)
     {
@@ -340,19 +359,19 @@ internal sealed class FlowRunner
 /// </summary>
 internal static class FlowServerSupport
 {
-    /// <summary>The highest <c>featureLevel</c> the server under test supports today.</summary>
-    public const int SupportedFeatureLevel = FlowFixture.M2FeatureLevel;
+    /// <summary>The highest <c>featureLevel</c> the server under test supports: the node announces M3 (P19 b).</summary>
+    public const int SupportedFeatureLevel = FlowFixture.M3FeatureLevel;
 
     public const string ClientOnlyReason = "client-only flow (serverReplay: false): no server runner runs it";
 
-    public const string WaitsForM3IntegrationReason = "featureLevel 3: waits for m3-integration, the package that turns on the product's M3 behaviour";
+    public const string AboveSupportedLevelReason = "featureLevel above 3: the server under test announces 3";
 
     /// <summary>Why a server runner does not run <paramref name="fixture"/>, or null when it runs it.</summary>
     public static string? WhyNotRun(FlowFixture fixture)
     {
         ArgumentNullException.ThrowIfNull(fixture);
         return !fixture.ServerReplay ? ClientOnlyReason
-            : fixture.FeatureLevel > SupportedFeatureLevel ? WaitsForM3IntegrationReason
+            : fixture.FeatureLevel > SupportedFeatureLevel ? AboveSupportedLevelReason
             : null;
     }
 }
