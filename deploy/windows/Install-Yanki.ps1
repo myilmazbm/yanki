@@ -387,10 +387,12 @@ function Protect-YankiIndexDirectory {
         $principals += New-Object Security.Principal.NTAccount($Account)
     }
 
-    $acl = Get-Acl -LiteralPath $Path
-    # Protected, inherited entries dropped; the explicit ones are replaced by the three below.
+    # A new descriptor that holds only the DACL: protected, nothing inherited, exactly the three
+    # entries below. Only the DACL is written. Get-Acl/Set-Acl would write the owner back as well,
+    # which fails ("not allowed to be the owner") when the node created the directory and the
+    # service account owns it.
+    $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true, $false)
-    foreach ($ace in @($acl.Access | Where-Object { -not $_.IsInherited })) { $null = $acl.RemoveAccessRule($ace) }
     foreach ($principal in $principals) {
         $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
                     $principal,
@@ -400,7 +402,14 @@ function Protect-YankiIndexDirectory {
                     [Security.AccessControl.PropagationFlags]::None,
                     [Security.AccessControl.AccessControlType]::Allow)))
     }
-    Set-Acl -LiteralPath $Path -AclObject $acl
+    $dir = New-Object IO.DirectoryInfo($Path)
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        # On .NET (PowerShell 7) SetAccessControl is an extension method, not an instance method.
+        [IO.FileSystemAclExtensions]::SetAccessControl($dir, $acl)
+    }
+    else {
+        $dir.SetAccessControl($acl)
+    }
     Write-Host "acl      $Path : protected (service account, SYSTEM, Administrators)"
 }
 
