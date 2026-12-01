@@ -275,6 +275,82 @@ describe('sync engine (review fixes)', () => {
     t.engine.dispose();
   });
 
+  it('names an operation queued on a clientMsgId whose message a page already stored (rule 3)', async () => {
+    const t = setup(10n);
+    await t.engine.open(USER);
+    await t.engine.applySync({ conversations: [row(10n)], serverTime: 0 }, new Map());
+    const clientMsgId = messageId(9_997n);
+    await t.engine.writeOutbox({
+      put: [
+        {
+          clientMsgId,
+          conversationId: CONV,
+          body: 'mine',
+          metadata: '',
+          order: 1,
+          createdAt: 0,
+          state: 'pending',
+          transmitted: true,
+        },
+      ],
+    });
+    // The send's Ack was lost; a history page brings the own message first.
+    const own: StoredMessage = { ...message(10n), senderId: USER, clientMsgId, body: 'mine' };
+    await t.engine.applyHistoryPage(
+      CONV,
+      { beforeSeq: 11n, limit: 10 },
+      { messages: [own], rangeFrom: 10n, rangeTo: 10n, hasMore: true },
+    );
+    const edit = {
+      kind: 'edit' as const,
+      conversationId: CONV,
+      createdAt: 0,
+      state: 'pending' as const,
+    };
+    await t.engine.writeQueue({
+      putOperations: [{ ...edit, opId: 'op-1', clientMsgId, body: 'first', order: 2 }],
+    });
+    await t.engine.writeQueue({
+      putOperations: [{ ...edit, opId: 'op-2', messageId: own.id, body: 'second', order: 3 }],
+    });
+    // Both name the message, in queue order: the first cannot wait for an Ack and fall behind.
+    expect(
+      t.engine.operations().map((op) => [op.opId, op.messageId, op.clientMsgId, op.body]),
+    ).toEqual([
+      ['op-1', own.id, undefined, 'first'],
+      ['op-2', own.id, undefined, 'second'],
+    ]);
+    expect((await t.storage.listOperations()).find((op) => op.opId === 'op-1')).not.toHaveProperty(
+      'clientMsgId',
+    );
+    t.engine.dispose();
+  });
+
+  it('removes operations a store from before P20 (be) still holds as failed', async () => {
+    const storage = new FlakyStorage();
+    await storage.open();
+    await storage.write({
+      putOperations: [
+        {
+          opId: 'op-old',
+          kind: 'edit',
+          conversationId: CONV,
+          messageId: messageId(1n),
+          body: 'x',
+          createdAt: 0,
+          order: 1,
+          state: 'failed',
+          error: 'ERROR_CODE_FORBIDDEN',
+        },
+      ],
+    });
+    const t = setup(0n, storage);
+    await t.engine.open(USER);
+    expect(t.engine.operations()).toEqual([]);
+    expect(await storage.listOperations()).toEqual([]);
+    t.engine.dispose();
+  });
+
   it('writes nothing after dispose: a late page is refused and flush waits only for the queue', async () => {
     const storage = new FlakyStorage();
     const t = setup(0n, storage);

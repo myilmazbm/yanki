@@ -540,8 +540,14 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     this.outboxIndex.clear();
     for (const entry of outbox) this.outboxIndex.set(entry.clientMsgId, entry.conversationId);
     this.storedSends.clear();
+    // A store written before P20 (be) may hold operations in the `failed` state, which is no
+    // longer written: they are no pending layer and nothing would ever remove them.
+    const stale = operations.filter((op) => op.state === 'failed').map((op) => op.opId);
+    if (stale.length > 0) await this.storage.write({ deleteOperations: stale });
     this.operationMirror.clear();
-    for (const operation of operations) this.operationMirror.set(operation.opId, operation);
+    for (const operation of operations) {
+      if (operation.state !== 'failed') this.operationMirror.set(operation.opId, operation);
+    }
     this.activityOrder = (newest[0]?.order ?? 0) + 1;
     this.unreadIndex.clear();
     this.myThreads.clear();
