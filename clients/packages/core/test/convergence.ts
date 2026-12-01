@@ -434,8 +434,10 @@ export async function runConvergence(
     };
     /**
      * A loss audit; timers due now run meanwhile (a difference goes through the engine's
-     * reconciliation, which is timer-driven). The clock moves only when a reconciliation waits
-     * for a retry of a failed `/sync`.
+     * reconciliation, which is timer-driven). After 20 steps at the same instant the clock moves
+     * 1 s per step while the audit has not finished, whatever it waits on (a `/sync` retry, a
+     * request timeout, a fill or operation retry), for at most 180 s: those timers can fire
+     * during an audit command.
      */
     const runAudit = async (): Promise<Awaited<ReturnType<typeof h.client.runLossAudit>>> => {
       const state = { done: false };
@@ -681,7 +683,11 @@ export async function runConvergence(
     h.server.chaos = {};
     h.server.releaseHeld();
     // The app sends MarkRead whenever a conversation's end is in view and focused: it shows each
-    // one it read once more, so a read a crash lost reaches the server.
+    // one it read once more, so a read a crash lost reaches the server. OPEN (lead decision, fix
+    // round F1): this loop plays the app's part. The engine does not heal a MarkRead lost between
+    // the local write and the Ack (`/sync` keeps the higher local cursor and nothing resends it);
+    // without the loop the property fails (a lastReadSeq difference after client-read, then crash).
+    // If the engine is made to heal it, the loop goes so that the property judges it again.
     for (const [c, seq] of readTo) if (!removed.has(c)) h.client.markRead(c, seq);
     await h.advance(30_000);
     for (const view of (await clientView(h.storage)).conversations.values()) {

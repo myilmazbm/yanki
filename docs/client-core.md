@@ -673,10 +673,15 @@ istemcinin uçuştaki yazımı kalmayınca çözülür. Durdurulmuş motor yeni 
 silinmekte olan veritabanına yazılmaz (reddedilir, yeniden denenmez).
 
 **`MarkRead`.** Konuşma başına saniyede en çok bir; bağlantı kopması, zaman aşımı ya da geçici hata (`RATE_LIMITED`,
-`UNAVAILABLE`, `INTERNAL`) sonrası aynı değer yeniden gönderilir (sunucu en büyüğü tutar); `RATE_LIMITED` ise en erken
-`retryAfterMs` sonra. Süreç içinde istenmiş bir değer
-ikinci kez gönderilmez; yeni bir süreç ise yerel imleç zaten oradaysa da bir kez gönderir (çökme yerel imleci sunucununkinin
-önüne geçirmiş olabilir).
+`UNAVAILABLE`, `INTERNAL`) sonrası aynı değer yeniden gönderilir (sunucu en büyüğü tutar); `RATE_LIMITED` sonrası en erken
+`retryAfterMs` geçince. Süreç içinde istenmiş bir değer ikinci kez gönderilmez; yeni bir süreç ise yerel imleç zaten
+oradaysa da bir kez gönderir (çökme yerel imleci sunucununkinin önüne geçirmiş olabilir). **Açık (lider kararı):** yerel
+yazım ile `Ack` arasındaki bir çökmenin kaybettiği `MarkRead`'i motor kendiliğinden onarmaz (`/sync` büyük olan yerel imleci
+tutar, kimse yeniden göndermez); sunucunun imleci, öteki cihazların okunmamış ve mention sayıları ve bildirimler, uygulama o
+konuşmanın sonunu yeniden gösterip `markRead` çağırana kadar geride kalır. Yakınsama özelliği sonda bu çağrıyı uygulama
+yerine yapar. Seçenekler: motor `/sync` satırının `lastReadSeq`'i yereldekinden küçükse `MarkRead{yerel}`'i bir kez gönderir
+(ya da depoda "ack almamış okuma" işareti tutup `Welcome`'dan sonra gönderir) ve özellikteki döngü kalkar; ya da bu
+uygulamanın işi olarak burada ve protokolde (T4) yazılır.
 
 **Kayıp denetimi ve görünürlük.** Denetim yetiştiğini sandığı bir aralıkta fark bulursa doldurmadan önce motorun olağan
 uzlaştırmasını (`reconcile()`, `/sync`) bekler, bir koşuda en çok bir kez: o `/sync` her konuşmayı kapsar, aynı koşuda
