@@ -1,4 +1,4 @@
-# Yanki.Realtime — WebSocket çekirdeği (M0)
+# Yanki.Realtime — WebSocket çekirdeği
 
 `Yanki.Realtime`, `yanki.exe`'nin gerçek zamanlı ön kapısıdır: bir düğümde 10–15 bin WebSocket
 bağlantısını taşır, `docs/protocol.md`'deki v1 el sıkışmasını uygular, geri basınç uygular ve
@@ -273,9 +273,23 @@ eşleyiciler, `unordered` ve `messages` adımları, `barrier`, `drop`, `http` ve
 sunucu eylemleri. `RealtimeFlowHost` yalnız gerçek zamanlı modülle v1 akışlarını koşar.
 `ServerFlowHostBuilder` `yanki.exe`'nin gerçek kompozisyon kökünü, açılışta göç edilen bir veritabanı,
 akışın sınırları ve duraklatma noktalarıyla kurar; tohumu bir `IFlowSeeder` yazar, her aktöre gerçek bir
-oturum açılır. M2 akışlarının hepsi dosyalar değişmeden bu host'ta, LocalDB'ye karşı koşar
-(`M2FlowTests`; tohumu M2 şemasına `SqlFlowSeeder` yazar, her akış taze kullanıcılarla). Fixture düğmeleri seçeneklere
-olduğu gibi uygulanır (`rate_limited` akışının `userSendPerSecond` değeri seçeneğin alt sınırı 0,01/sn'dir).
+oturum açılır. Sunucunun oynatabildiği bütün akışlar, M2 ve M3 (`featureLevel: 3`), dosyalar değişmeden bu host'ta LocalDB'ye
+karşı koşar (`ContractFlowTests`; her akış taze kullanıcılarla). `SqlFlowSeeder` kullanıcıları, takımları ve konuşma satırlarını
+doğrudan yazar; mesaj alanlarında "M3 ekleri" kullanan (yanıt, mention, herkese seslenme, yaş, tepki, düzenleme) bir konuşmanın
+mesajlarını, tepkilerini, düzenlemelerini, silmelerini ve okuma imleçlerini ürünün kendi partilerinden geçirir (thread özeti,
+sayaçlar, tepki özeti ve değişiklik satırları gönderim yolunun yazdığıdır); öteki konuşmalar M2'nin satırlarını alır. Önceki
+akışların kullanıcıları devre dışı bırakılır: kullanıcı dizini kurum başına tektir. Fixture düğmeleri seçeneklere olduğu gibi,
+hızlar gerçek sayı olarak uygulanır; seçeneğin doğruladığı alt sınırın altındaki bir hız o sınıra çekilir ("tazelenmesi önemsiz"
+anlamında yazılmıştır: `rate_limited`'ın 0,01/sn'si, `management_bucket`'ın dakikada 0,1'i). Host `TeamUpdatedWindowMs`'i 0 yapar.
+`index-sync` adımı olan akışın host'u (`search_wire`) arama rolünü de alır, indeksini geçici klasörde kendi dizininde kurar
+(`FeedMarginMs` 100) ve `index-sync`, düğümün dizinin yanına yazdığı güvenli noktanın (`SafeAt`) eylemden önce okunan SQL
+saatine ulaşmasını bekler. Bir çerçeve 15 sn içinde gelmezse akış adımın adıyla düşer.
+
+**v1 dondurması (T15).** `api/fixtures/v1.lock.json` dondurulmuş akışları ve dosyaları (istemci telinin proto'su, OpenAPI belgesi,
+emoji kümesi, kayıp denetimi vektörleri) içerik özetleriyle (SHA-256, LF satır sonları), dondurulmayan fixture'ları da nedeniyle
+listeler. `ContractLockTests` değişen ya da eksilen dondurulmuş dosyayı, iki listede de olmayan fixture'ı ve dondurulmuş olup hiçbir
+koşucunun koşmadığı akışı reddeder. Dondurulmuş bir dosyayı değiştirmek ayrı bir commit'tir ve özetleri
+`YANKI_UPDATE_CONTRACT_LOCK=1` ile yeniden yazar (listeleri değil).
 
 ## Yük aracı: `yanki-wsload`
 
@@ -441,26 +455,12 @@ başına değil; `reason` etiketi kapalı bir kümedir (`YankiInstruments.Resync
 | `gap_too_large` | Sıralayıcı doldurma sınırının (1.000 `seq`) üstünde bir boşluk gördü (olay 3400, yukarıda). |
 | `member_load_failed` | Bir olayın istediği üye listesi bütün denemelerde okunamadı; son önbellekteki listenin üyeleri konuşmayı yeniden eşler. Mesajlar, üyelik değişiklikleri ve kalıcı ipuçları için; efemer ipucu (`TeamUpdated`) resync üretmez, yalnız düşer. |
 
-## M2'de ne değişecek
+## Kablo biçiminin büyümesi
 
-M0 yalnızca oturum katmanıdır; taşınan tek uygulama trafiği `Ping`/`Pong`'dur. M2'de eklenecekler:
-
-- **Fan-out.** Konuşma üyelerine olay dağıtımı. `IConnectionRegistry.GetByUser` ve
-  `BroadcastAsync` bunun için hazır; sıcak yol `Snapshot()` yerine kullanıcıya göre indeks
-  kullanacak; çerçeve **bir kez kodlanacak ve kodlanmış baytlar** tüm alıcılarda paylaşılacak
-  (bugün her yazıcı döngüsü çerçeveyi kendisi kodlar).
-- **`seq` ve resume.** Yapıldı: yukarıdaki "M2: gelen çerçeve hattı ve resume".
-- **Geçici çerçeveler.** `Enqueue(..., ephemeral: true)` yazıyor/çevrimiçi göstergeleri için
-  kullanılacak; politika (%75 eşiği) bugünden yerinde.
-- **Küme.** Başka bir düğümdeki alıcılar `yanki.cluster.v1` mesh'i üzerinden bulunacak; doğruluk
-  yine bus'a değil SQL'deki `seq`'e ve istemci resync'ine dayanacak.
-- **Hız sınırlama.** Yapıldı: istek kuyruğu ve kullanıcı başına kovalar (yukarıda).
-
-Kablo biçiminde kırıcı değişiklik beklenmiyor: `ClientFrame`/`ServerFrame` `oneof` gövdeleri yalnız
-eklemeli büyür ve bilinmeyen alanlar bugün de yok sayılır. Daha yeni bir istemcinin eski bir düğüme
-gönderdiği bilinmeyen gövde, `Welcome`'dan sonra yalnızca o isteği `Error{INVALID_FRAME, rid}` ile
-düşürür; bağlantı açık kalır. `Welcome`'dan önce ise her Hello-dışı çerçeve gibi
-`Error{HELLO_REQUIRED}` + 1008 alır.
+`ClientFrame`/`ServerFrame` `oneof` gövdeleri yalnız eklemeli büyür; düğüm desteklediği özellik düzeyini `Welcome.featureLevel`'de
+duyurur (M3 = 3, `docs/protocol.md` "Duyuru ve sürüm uyumu (T8)"). Daha yeni bir istemcinin bir düğüme gönderdiği bilinmeyen
+gövde, `Welcome`'dan sonra yalnızca o isteği `Error{INVALID_FRAME, rid}` ile düşürür; bağlantı açık kalır. `Welcome`'dan önce ise
+her Hello-dışı çerçeve gibi `Error{HELLO_REQUIRED}` + 1008 alır.
 
 ## Testler
 

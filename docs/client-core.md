@@ -115,8 +115,8 @@ import { PingSchema } from '@yanki/protocol/v1';
 client.send({ case: 'ping', value: create(PingSchema, { ts: 1n }) });
 ```
 
-> M0'da protokolde yanıt bekleyen bir gövde henüz yoktur (`SendMessage` M2'de gelir);
-> `request()` bugün sahte sunucudaki senaryolarla doğrulanır, mekanizma hazırdır.
+> Yanıt bekleyen gövdeler (`SendMessage`, `DeleteMessage`, `MarkRead`, M3'te `EditMessage`, `AddReaction`, `RemoveReaction`)
+> `request()` ile gider; sync motoru onları işlem kuyruğundan çağırır.
 
 ### Olaylar
 
