@@ -20,6 +20,8 @@ export interface PersonEnvironment {
 }
 
 const HEARTBEAT_MS = 10 * 60_000;
+/** Shorter than the seeded sessions' lifetime (cli.ts, 60 days). */
+const COOKIE_DAYS = 30;
 
 export class Person {
   readonly ordinal: number;
@@ -117,13 +119,17 @@ export class Person {
         });
       },
     );
-    // A session cookie (no expiry): set at every launch, like the rig sets it for every flow.
+    // The session cookie as the product's sign-in sets it: persistent (it carries the session's
+    // absolute expiry), so closing the last tab does not end it. A cookie without an expiry is
+    // dropped when the browser ends its session: the pilot's first run saw a reopened tab land on
+    // the sign-in page. Set at every launch; the server's own expiry still decides.
     await context.addCookies([
       {
         name: SESSION_COOKIE,
         value: sessionToken(this.ordinal, this.env.secret),
         domain: new URL(this.env.baseUrl).hostname,
         path: '/',
+        expires: Math.floor(Date.now() / 1000) + COOKIE_DAYS * 24 * 3600,
         httpOnly: true,
         secure: true,
         sameSite: 'Lax',

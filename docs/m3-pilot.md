@@ -74,7 +74,14 @@ ve `upgrade` iki seçenek daha alır, ikisi de varsayılanda kapalıdır:
 
 **Süreçler Claude uygulamasına ve kabuğa bağlı değildir.** `resume` gözetmeni WMI ile (`Win32_Process.Create`, gizli
 pencere) başlatır: gözetmenin üst süreci WMI sağlayıcısıdır, çağıranın iş nesnesinde (job) değildir, onu başlatan kabuk ya
-da uygulama kapanınca yaşamaya devam eder. Düğüm ve tarayıcılar gözetmenin alt süreçleridir. Makine yeniden başlarsa pilot
+da uygulama kapanınca yaşamaya devam eder. Düğüm ve tarayıcılar gözetmenin alt süreçleridir ve yalnız gözetmenin tuttuğu bir
+iş nesnesindedir: gözetmen biterse onlar da biter, `resume` hepsini yeniden açar. WMI'nin başlattığı süreç çağıranın işlemci
+bağını devralmaz; düzenek çağıranınkini ona hemen verir (paylaşılan makinede kısıtlanmış bir kabuktan başlatılan pilot aynı
+işlemcilerde kalır). LocalDB örneğini kuran, durduran ya da silen komutlar (`init`, `stop`, `switch`, `remove`) da WMI ile
+koşar ve çıktılarını çağırana aktarır: paketlenmiş bir uygulamanın (Claude uygulaması) kabuğu kullanıcının kayıt defterinin
+özel bir kopyasını görür ve `sqllocaldb` örneklerini orada tutar; orada kurulan örnek gözetmen için yoktur (2026-12-01'de
+görüldü). Böylece her komut, kim çalıştırırsa çalıştırsın, aynı örnekleri görür. Makine yeniden başlarsa ya da kullanıcı
+oturumu kapatırsa pilot
 durur; `resume` kaldığı yerden sürer (aynı veritabanı, aynı kullanıcılar, aynı tarayıcı profilleri) ve kesinti kayda
 "önceki koşu durdurulmadan bitti" olarak geçer. Hiçbir şey kurulmaz ve yükseltme gerekmez (yönetici yetkisi gerektiren bir
 adım yoktur).
