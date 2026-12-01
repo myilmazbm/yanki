@@ -206,6 +206,12 @@ export class TimelineWindow {
   private readonly knownSends = new Set<string>();
   private version = -1;
   private hasOlder = true;
+  /**
+   * The first row was the lowest row of its held range on the device when last read. A message
+   * stored below it afterwards (a hole filled, or an Ack or event that arrived after a higher
+   * `seq`) belongs to the window then, and the next re-read takes it in.
+   */
+  private atBottom = false;
   private loadingOlder = false;
   private olderFailed = false;
   private loadingNewer = false;
@@ -222,6 +228,8 @@ export class TimelineWindow {
   /** Grows with every stop and every placement: work of an older one is dropped. */
   private generation = 0;
   private refreshQueued = false;
+  /** The store changed before the first placement finished: re-read once it has. */
+  private changedWhilePlacing = false;
   private running = false;
   private unsubscribe: (() => void) | null = null;
   private readable = true;
@@ -411,7 +419,13 @@ export class TimelineWindow {
   }
 
   private queueRefresh(): void {
-    if (this.refreshQueued || !this.loaded) return;
+    if (!this.loaded) {
+      // The placement's read may have run before this change (an Ack or an event that arrived
+      // while the conversation opened): it is read again once the window stands.
+      this.changedWhilePlacing = true;
+      return;
+    }
+    if (this.refreshQueued) return;
     this.refreshQueued = true;
     this.enqueue(async (generation) => {
       this.refreshQueued = false;
@@ -518,7 +532,11 @@ export class TimelineWindow {
     const read = await this.views({ limit: this.pageSize }, generation);
     const rows = read.filter((view) => inRange(view, live));
     const edge = rows.length < read.length || read.length < this.pageSize;
-    this.commitPlacement(rows, { tail: true, hasOlder: !edge || this.canFetchBelow(live) }, jump);
+    this.commitPlacement(
+      rows,
+      { tail: true, bottom: edge, hasOlder: !edge || this.canFetchBelow(live) },
+      jump,
+    );
     // Less than a page on the device: the server may hold more (a conversation opened for the
     // first time on this device holds nothing yet).
     if (rows.length < this.pageSize && this.hasOlder) {
@@ -556,6 +574,7 @@ export class TimelineWindow {
       [...below.rows, ...above.rows],
       {
         tail,
+        bottom: below.edge,
         hasOlder: !below.edge || this.canFetchBelow(range),
         key: this.keyOf(first),
         align: 'start',
@@ -594,6 +613,7 @@ export class TimelineWindow {
       rows,
       {
         tail: range.to === null && above.edge,
+        bottom: below.edge,
         hasOlder: !below.edge || this.canFetchBelow(range),
         key,
         align: 'center',
@@ -652,6 +672,7 @@ export class TimelineWindow {
     rows: readonly MessageView[],
     place: {
       tail: boolean;
+      bottom: boolean;
       hasOlder: boolean;
       key?: string;
       align?: 'start' | 'center';
@@ -662,6 +683,7 @@ export class TimelineWindow {
     this.replace(rows);
     this.firstIndex = TIMELINE_BASE_INDEX;
     this.tail = place.tail;
+    this.atBottom = place.bottom;
     this.hasOlder = place.hasOlder;
     this.olderFailed = false;
     this.newerFailed = false;
@@ -677,6 +699,10 @@ export class TimelineWindow {
     this.loaded = true;
     this.trim(place.key === undefined ? 'top' : 'both');
     this.rebuild();
+    if (this.changedWhilePlacing) {
+      this.changedWhilePlacing = false;
+      this.queueRefresh();
+    }
   }
 
   // ---- Growing and re-reading -----------------------------------------------------------------
@@ -709,9 +735,11 @@ export class TimelineWindow {
           : await this.readBelow(low, range, this.pageSize, generation);
       if (local.rows.length > 0) {
         this.prepend(local.rows);
+        this.atBottom = local.edge;
         this.hasOlder = !local.edge || this.canFetchBelow(range);
         return;
       }
+      this.atBottom = true;
       if (!this.canFetchBelow(range) || fetches >= MAX_EMPTY_FETCHES) {
         this.hasOlder = this.canFetchBelow(range) && fetches >= MAX_EMPTY_FETCHES;
         return;
@@ -746,6 +774,7 @@ export class TimelineWindow {
             ? await this.readNewest(range, generation)
             : await this.readBelow(low, this.heldAt(low) ?? range, this.pageSize, generation);
         if (rest.rows.length > 0) this.prepend(rest.rows);
+        this.atBottom = rest.edge;
         this.hasOlder = false;
         return;
       }
@@ -822,13 +851,27 @@ export class TimelineWindow {
 
   private async refresh(generation: number): Promise<void> {
     try {
-      const low = this.rows[0]?.seq;
+      let low = this.rows[0]?.seq;
       if (low === undefined) {
         if (!this.tail) return;
         const range: Held = { from: this.ranges().frontier + 1n, to: null };
         const read = await this.readNewest(range, generation);
         this.replace(read.rows);
+        this.atBottom = read.edge;
       } else {
+        // Stored below the first row since the last read while that row was the lowest held one
+        // (the other writer's first message filled in after the own send's Ack, say): it belongs
+        // to the window and is prepended like an older page (the rows shown keep their indices).
+        const bottom = this.atBottom ? this.heldAt(low) : undefined;
+        if (bottom !== undefined) {
+          const below = await this.readBelow(low, bottom, this.pageSize, generation);
+          if (below.rows.length > 0) this.prepend(below.rows);
+          if (!below.edge) {
+            this.atBottom = false;
+            this.hasOlder = true;
+          }
+          low = this.rows[0]?.seq ?? low;
+        }
         // The whole window again: an edit, a reaction or a delete anywhere in it changes a view.
         const range = this.heldAt(low) ?? { from: low, to: this.rows.at(-1)?.seq ?? low };
         const high = this.rows.at(-1)?.seq ?? low;
@@ -897,6 +940,7 @@ export class TimelineWindow {
         this.rows = this.rows.slice(drop);
         this.firstIndex += drop;
         this.hasOlder = true;
+        this.atBottom = false;
         if (this.visible !== null) {
           this.visible = { start: this.visible.start - drop, end: this.visible.end - drop };
         }

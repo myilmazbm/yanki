@@ -6,12 +6,6 @@ import { PEOPLE_M } from './people.ts';
 import { channelByApi } from './teams.ts';
 
 test('first messages of a new channel written at once reach both screens', async ({ pair }) => {
-  // Known defect (reported by m3-quality, step B), racy: when one writer's message takes seq 1
-  // while the other's own send is in flight, the other screen shows only its own message (seq 2)
-  // and does not fill seq 1 (10 s and more; a reload shows it). Seen on the added member's screen
-  // in 2 of 2 runs of four rounds, and on the owner's in 1 of 4 single tries. Not run until the
-  // fix, because it does not fail every time; with the fix it must pass every time.
-  test.fixme(true, "a message below one's own first acknowledged send is not filled in");
   const [ada, can] = await pair(PEOPLE_M.firstMessages);
   const t = textsOf(ada);
   for (const round of [1, 2, 3, 4]) {

@@ -13,6 +13,13 @@ export interface NotifierDeps {
   readonly setTimer?: (run: () => void, ms: number) => () => void;
   /** How long a conversation no `/sync` has listed yet is waited for. Default 5 s. */
   readonly unknownWaitMs?: number;
+  /**
+   * Resolves once the sender's name is known (the directory answered), or after `timeoutMs`: the
+   * notification is then made without it. Default: made at once.
+   */
+  readonly nameReady?: (userId: string, timeoutMs: number) => Promise<void>;
+  /** The clock of the waits' bound. Default `Date.now`. */
+  readonly now?: () => number;
 }
 
 /**
@@ -44,8 +51,14 @@ export class MessageNotifier {
   private seen: Map<string, bigint> | null = null;
   /** The newest view of each conversation, for a wait that ends without its row. */
   private latest = new Map<string, ConversationView>();
-  /** Conversations waited for until their `/sync` row arrives: what was seen before, the cancel. */
-  private readonly waiting = new Map<string, { before: bigint; cancel: () => void }>();
+  /**
+   * Conversations waited for until their `/sync` row arrives: what was seen before, the cancel,
+   * and when the wait ends (the sender's name is waited for within the same bound).
+   */
+  private readonly waiting = new Map<
+    string,
+    { before: bigint; cancel: () => void; deadline: number }
+  >();
 
   constructor(private readonly deps: NotifierDeps) {}
 
@@ -64,7 +77,7 @@ export class MessageNotifier {
         wait.cancel();
         this.waiting.delete(view.id);
         this.seen.set(view.id, view.lastSeq);
-        if (this.wanted(view)) void this.consider(view, wait.before);
+        if (this.wanted(view)) void this.consider(view, wait.before, wait.deadline);
         continue;
       }
       // A conversation that appears now (someone started one with the user) starts from zero.
@@ -76,7 +89,7 @@ export class MessageNotifier {
         this.wait(view.id, before);
         continue;
       }
-      if (this.wanted(view)) void this.consider(view, before);
+      if (this.wanted(view)) void this.consider(view, before, this.now() + this.waitMs());
     }
     for (const id of [...this.seen.keys()]) if (!present.has(id)) this.seen.delete(id);
     for (const [id, wait] of [...this.waiting]) {
@@ -106,9 +119,17 @@ export class MessageNotifier {
       this.waiting.delete(id);
       // No row in time: made without it; `describe` words it so it is right for either kind.
       const view = this.latest.get(id);
-      if (view !== undefined && this.wanted(view)) void this.consider(view, before);
-    }, this.deps.unknownWaitMs ?? UNKNOWN_WAIT_MS);
-    this.waiting.set(id, { before, cancel });
+      if (view !== undefined && this.wanted(view)) void this.consider(view, before, this.now());
+    }, this.waitMs());
+    this.waiting.set(id, { before, cancel, deadline: this.now() + this.waitMs() });
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  private waitMs(): number {
+    return this.deps.unknownWaitMs ?? UNKNOWN_WAIT_MS;
   }
 
   private wanted(view: ConversationView): boolean {
@@ -117,7 +138,8 @@ export class MessageNotifier {
     return !this.deps.viewing(view.id);
   }
 
-  private async consider(view: ConversationView, before: bigint): Promise<void> {
+  /** `deadline`: the sender's name is waited for until then (the bound of {@link wait}). */
+  private async consider(view: ConversationView, before: bigint, deadline: number): Promise<void> {
     const from = view.lastReadSeq > before ? view.lastReadSeq : before;
     let messages: StoredMessage[];
     try {
@@ -139,7 +161,14 @@ export class MessageNotifier {
         (message.mentions?.userIds.includes(self) === true || message.mentions?.everyone === true);
       if (message.parentId !== undefined && !mentionsMe) continue;
       if (onlyMentions && !mentionsMe) continue;
-      // The user may have opened it or turned notifications off while the read ran.
+      // The title names the sender: a first message often comes from someone not looked up yet.
+      const { nameReady } = this.deps;
+      if (nameReady !== undefined) {
+        await nameReady(message.senderId, Math.max(0, deadline - this.now())).catch(
+          () => undefined,
+        );
+      }
+      // The user may have opened it or turned notifications off while the reads ran.
       if (this.wanted(view)) this.deps.show(view, message);
       return;
     }

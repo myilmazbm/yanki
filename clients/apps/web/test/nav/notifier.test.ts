@@ -140,6 +140,52 @@ test('a conversation known only from a live message waits for its row; without i
   expect(said).toEqual({ title: brand.name, body: 'Can: hello' });
 });
 
+test("the sender's name is waited for within the row's bound; without it the title is the product's", async () => {
+  const stored = new Map([['dm', [message('dm', 1, { senderId: OTHER, body: 'hello' })]]]);
+  const shown: string[] = [];
+  const waits: [string, number][] = [];
+  let release = (): void => undefined;
+  let clock = 1_000;
+  const notifier = new MessageNotifier({
+    listMessages: (id) => Promise.resolve(stored.get(id) ?? []),
+    selfId: () => SELF,
+    allowed: () => true,
+    viewing: () => false,
+    show: (shownView) => {
+      shown.push(shownView.id);
+    },
+    setTimer: () => () => undefined,
+    now: () => clock,
+    nameReady: (userId, timeoutMs) => {
+      waits.push([userId, timeoutMs]);
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    },
+  });
+  notifier.update([]);
+  const stub = view('dm', { synced: false, lastSeq: 1n });
+  delete stub.type;
+  notifier.update([stub]);
+  // The row comes 2 s into the 5 s wait: the name gets what is left of it.
+  clock += 2_000;
+  notifier.update([{ ...stub, synced: true, type: 'dm', dmPeerId: OTHER }]);
+  await flush();
+  expect(waits).toEqual([[OTHER, 3_000]]);
+  expect(shown).toEqual([]);
+  release();
+  await flush();
+  expect(shown).toEqual(['dm']);
+
+  const t = createTranslator(settingsMessages, 'tr');
+  const dm = view('dm', { type: 'dm', dmPeerId: OTHER });
+  const first = message('dm', 1, { senderId: OTHER, body: 'hello' });
+  expect(describe(dm, first, () => undefined, t, 'full').title).toBe(brand.name);
+  expect(
+    describe(dm, first, () => ({ displayName: 'Can' }) as DirectoryLookup, t, 'full').title,
+  ).toBe('Can');
+});
+
 test("the notification choice is each user's, off until that user turns it on", () => {
   setNotifyPrefs(SELF, { enabled: true, content: 'sender' });
   expect(getNotifyPrefs(SELF)).toEqual({ enabled: true, content: 'sender' });

@@ -198,6 +198,57 @@ describe('timeline window', () => {
     for (let i = 0; i < 3; i++) expect(result.current.entries[i]).toBe(before[i]);
   });
 
+  test('a message stored below the lowest row after it was read joins the window (flow B9)', async () => {
+    // A new conversation: the own send's Ack (seq 2) is stored before the other writer's seq 1.
+    const chat = setUp(0, 0);
+    const { result } = renderHook(() => useTimeline(C), { wrapper: wrapper(chat) });
+    await waitFor(() => {
+      expect(result.current.loaded).toBe(true);
+    });
+    act(() => {
+      chat.patch(C, { outbox: [outboxEntry(C, 'mine', 1)] });
+    });
+    chat.stored.set(C, [{ ...message(C, 2, SELF), clientMsgId: 'mine' }]);
+    act(() => {
+      chat.patch(C, { outbox: [], messagesVersion: 1, lastSeq: 2n });
+    });
+    await waitFor(() => {
+      expect(result.current.entries.map((e) => e.key)).toEqual(['c:mine']);
+    });
+    expect(result.current.entries[0]?.kind).toBe('message');
+    const firstIndex = result.current.firstItemIndex;
+
+    chat.stored.get(C)?.unshift(message(C, 1));
+    act(() => {
+      chat.patch(C, { messagesVersion: 2 });
+    });
+    await waitFor(() => {
+      expect(result.current.entries.map((e) => e.key)).toEqual(['m:m-1', 'c:mine']);
+    });
+    // Prepended: the row shown before keeps its absolute index.
+    expect(result.current.firstItemIndex).toBe(firstIndex - 1);
+  });
+
+  test('a message stored while the window is first placed is shown (flow B9)', async () => {
+    const chat = setUp(0, 0);
+    // The Ack or event lands after the placement read the device and before it stood.
+    const read = chat.client.messageViews.bind(chat.client);
+    let first = true;
+    chat.client.messageViews = async (id, query) => {
+      const views = await read(id, query);
+      if (first) {
+        first = false;
+        chat.stored.set(C, [message(C, 1)]);
+        chat.patch(C, { messagesVersion: 1, lastSeq: 1n });
+      }
+      return views;
+    };
+    const { result } = renderHook(() => useTimeline(C), { wrapper: wrapper(chat) });
+    await waitFor(() => {
+      expect(result.current.entries.map((e) => e.key)).toEqual(['m:m-1']);
+    });
+  });
+
   test('what was seen moves the read cursor only while the timeline is readable', async () => {
     const chat = setUp(5, 0);
     const { result, rerender } = renderHook(

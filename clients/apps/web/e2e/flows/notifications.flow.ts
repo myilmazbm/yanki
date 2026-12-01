@@ -77,10 +77,6 @@ test('the first message of a new conversation is notified with its names', async
   pair,
   rig,
 }) => {
-  // Known defect (m3-quality; m3-web-fixes1 fixed the kind, the name remains): the first message
-  // of a new direct conversation is notified with the title "Kullanıcı" (the sender's name is not
-  // in the directory cache yet); the body is right. Remove with the fix.
-  test.fail(true, 'first message of a new conversation: title "Kullanıcı" instead of the name');
   const [ada, can] = await pair(PEOPLE.firstNotification);
   const t = textsOf(ada);
   const shown = await notificationsOn(ada, rig.baseUrl);
