@@ -790,6 +790,9 @@ iki geçiş arasında iş sayacı farklı hücre 0 (`scripts/analyze.py check`).
 | `f500m` | `build --layout feed-log --docs 500000000 --jitter 1000 --ram-mb 512` | 12.192 sn (3 sa 23 dk): derlem 13 sn, gövde 11.927 sn, kuyruk 251 sn | gövde 41.500 belge/sn (ilk 100M'de 46.000, sonda 41.600: birleştirmeler büyüdükçe); kuyruk (NRT, her 2.000 belgede) 19.900 belge/sn | 100,70 GB (201,4 B/belge) | 26: 16 × ~30,5M (her biri ~45 gün, hepsi zaman sırasında, ±126 sn kayıkla), 2 × 3,05M, 681k, 2 × 2M, 5 × 200k | `build-500m`: kümenin ortanca CPU'su %39 (yazar iş parçacığı ve birleştirmeler), dışındakilerin ortancası %10 (en çok %100), boş bellek en az 15 GB |
 | `f100m` | aynı, `--docs 100000000` | 2.532 sn: gövde 2.482 sn, kuyruk 45 sn | gövde 39.900 belge/sn | 20,18 GB (201,8 B/belge) | 11 | `build-100m`: kümenin ortancası %44, dışındakilerin %11 |
 
+Kurmalar birer kez yapıldı (500M'yi ikinci kez kurmak 3,4 saat daha ister): hızları tanıdır; üç boyun gövde hızı (500M 41.500,
+100M 39.900, 10M 38.800 belge/sn) birbirini tutuyor. Boyutlar belirlenimcidir (aynı tohum, aynı sıra).
+
 Okunuşu: (a) **yazar tek iş parçacığıdır ve darboğaz odur**: kurma boyunca küme ortalama %39 doluydu (12 işlemciden ~5'i); metin
 üretimi ve iki çözümleyici zinciri işçi iş parçacıklarında yazarın gerisinde kalmadı. Kök bulucu yazarın yükü değildir (§2.3).
 (b) `LogByteSizeMergePolicy`'nin varsayılan 2 GB sınırı birleştirmeye **girecek** segmentin boyudur: on ~600 MB'lık segment ~6 GB'lık
