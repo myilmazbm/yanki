@@ -50,6 +50,11 @@ jobs:
       - name: Restore
         run: dotnet restore server/Yanki.slnx
 
+      # THIRD-PARTY-NOTICES.md is generated from the lock files and the restored packages
+      # (scripts/gen-third-party-notices.mjs); a dependency change without regenerating it fails here.
+      - name: Check the third-party notices
+        run: node scripts/gen-third-party-notices.mjs --check
+
       # -m:1 keeps MSBuild single-node: the runners are 2-core and node reuse has caused
       # flaky file locks on Windows.
       - name: Build
