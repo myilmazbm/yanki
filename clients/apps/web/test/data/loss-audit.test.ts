@@ -279,9 +279,11 @@ test('silent on a node without the audit; starts when a later Welcome of the pag
 });
 
 test('once the schedule stops with its client, a report of a run still in flight never goes out', async () => {
-  // The data layer stops the schedule before `shutdown` (sign-out, hand-over, out of date): a run
-  // aborted mid-way still ends with its completion report (the core reports what it checked),
-  // and that report must not reach the server under the next session's cookie.
+  // The data layer stops the schedule before `shutdown` (sign-out, hand-over, out of date). An
+  // aborted run sends no completion report (the core), but a request of it may still be under way
+  // or follow (a digest request in flight, an `audit_mismatch` after its fill): the schedule's stop
+  // closes the client's HTTP, so nothing of a stopped run reaches the server under the next
+  // session's cookie. Any report stands in for those requests here.
   const requests: string[] = [];
   const services = {
     origin: 'http://localhost',
