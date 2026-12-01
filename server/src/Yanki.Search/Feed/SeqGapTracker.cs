@@ -20,12 +20,20 @@ namespace Yanki.Search.Feed;
 /// conversation's published value is that highest seq with its open gaps (<see cref="TakeSearchable"/>): every seq up to
 /// it outside the gaps is in the index. A gap hides only its own seqs, never the newer ones, and only until a read applies
 /// them or the repair takes the gap (<see cref="TakeDue"/>; a seq the repair finds no row for gets a seq placeholder).</para>
+/// <para><b>After a restart</b> (<see cref="Restore"/>). A persisted gap does not say how high its conversation's seqs went:
+/// the restored highest seq is the gap's top, below the real one, so the first seq a read applies above it would open a
+/// gap over seqs the index already holds, and the persisted list can also hold gaps whose repair the index already has.
+/// A restored conversation therefore publishes nothing (a request bounds it by its own last seq and assumes no gap; a
+/// gap seq is absent from the reader, so it stays invisible either way, only the count is slower) until
+/// <see cref="ReleaseRestored"/>: the feed calls it once its settle read has caught up, past the committed cursor, by
+/// which time the start replay has taught the tracker those conversations' real highest seqs and filled what it holds.</para>
 /// </remarks>
 public sealed class SeqGapTracker
 {
     private readonly Dictionary<Guid, State> _states = [];
     private readonly Dictionary<Guid, long> _dropped = [];
     private readonly HashSet<Guid> _changed = [];
+    private readonly HashSet<Guid> _held = [];
     private readonly int _capacity;
     private int _openGaps;
 
@@ -45,10 +53,13 @@ public sealed class SeqGapTracker
     /// <summary>A conversation's published value changed since the last <see cref="TakeSearchable"/>.</summary>
     public bool HasChanged => _changed.Count > 0;
 
+    /// <summary>Restored conversations still wait for <see cref="ReleaseRestored"/> before they publish.</summary>
+    public bool HoldsRestored => _held.Count > 0;
+
     /// <summary>
     /// The value of every conversation whose value may have changed since the last call: its highest seq and its open
     /// gaps. A conversation dropped meanwhile gives its kept highest seq (it had no gap), or null (withdrawn) when even that
-    /// was dropped.
+    /// was dropped. A restored conversation not yet released gives nothing (it was never published).
     /// </summary>
     internal IReadOnlyList<SearchableUpdate> TakeSearchable()
     {
@@ -60,6 +71,11 @@ public sealed class SeqGapTracker
         var values = new List<SearchableUpdate>(_changed.Count);
         foreach (Guid conversationId in _changed)
         {
+            if (_held.Contains(conversationId))
+            {
+                continue; // published at ReleaseRestored
+            }
+
             SearchableSeqs? value = _states.TryGetValue(conversationId, out State? state) ? Value(state)
                 : _dropped.TryGetValue(conversationId, out long high) ? new SearchableSeqs(high)
                 : null;
@@ -199,7 +215,10 @@ public sealed class SeqGapTracker
         [.. _states.Where(pair => pair.Value.Gaps is { Count: > 0 })
             .SelectMany(pair => pair.Value.Gaps!.Select(gap => new PersistedGap(pair.Key, gap.From, gap.Through, gap.FoundAt)))];
 
-    /// <summary>Restores gaps persisted by <see cref="Snapshot"/> (after a restart).</summary>
+    /// <summary>
+    /// Restores gaps persisted by <see cref="Snapshot"/> (after a restart). Their conversations publish nothing until
+    /// <see cref="ReleaseRestored"/> (see the remarks).
+    /// </summary>
     public void Restore(IEnumerable<PersistedGap> gaps)
     {
         ArgumentNullException.ThrowIfNull(gaps);
@@ -218,8 +237,18 @@ public sealed class SeqGapTracker
 
             state.High = Math.Max(state.High, gap.Through);
             AddGap(state, gap.From, gap.Through, gap.FoundAt);
-            _changed.Add(gap.ConversationId);
+            _held.Add(gap.ConversationId);
         }
+    }
+
+    /// <summary>
+    /// The start replay has passed the committed cursor: the restored conversations publish from the next
+    /// <see cref="TakeSearchable"/> on, with the highest seqs the replay taught the tracker.
+    /// </summary>
+    public void ReleaseRestored()
+    {
+        _changed.UnionWith(_held);
+        _held.Clear();
     }
 
     private static SearchableSeqs Value(State state)

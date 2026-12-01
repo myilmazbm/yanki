@@ -62,6 +62,7 @@ public sealed class SearchFeed
     private Guid? _settled;
     private Guid? _eager;
     private Guid? _recheck;
+    private readonly Guid? _replayThrough;
     private long _changeCursor;
     private long _lastAudit;
     private long _lastRefresh;
@@ -110,6 +111,7 @@ public sealed class SearchFeed
         _settled = start.MessageId is { } committed && settings.StartReplay > TimeSpan.Zero
             ? SearchRebuilder.LargestIdAt(UuidV7.TimeOf(committed).UtcDateTime - settings.StartReplay)
             : start.MessageId;
+        _replayThrough = _settled != start.MessageId ? start.MessageId : null;
         _eager = start.MessageId;
         _recheck = start.MessageId;
         _changeCursor = start.ChangeId;
@@ -135,18 +137,19 @@ public sealed class SearchFeed
     public long Repaired { get; private set; }
 
     /// <summary>
-    /// Rows the settle read found that no earlier read had applied, since this feed was created (outside the start replay:
-    /// rows that committed after a later id was read eagerly; P20 (et)).
+    /// Rows the settle read found that no earlier read had applied, since this feed was created, outside the start replay
+    /// (rows that committed after a later id was read eagerly and after the recheck read passed them; P20 (et)). Exported
+    /// as <c>yanki.search.feed_late_rows{kind=settle}</c>.
     /// </summary>
     public long SettleFound { get; private set; }
 
     /// <summary>
     /// Rows the recheck read found that the eager read had passed, since this feed was created (P20 (et); see
-    /// <see cref="SearchFeedSettings.RecheckMargin"/>).
+    /// <see cref="SearchFeedSettings.RecheckMargin"/>). Exported as <c>yanki.search.feed_late_rows{kind=recheck}</c>.
     /// </summary>
     public long RecheckFound { get; private set; }
 
-    /// <summary>Seq placeholders the repair wrote, since this feed was created.</summary>
+    /// <summary>Seq placeholders the repair wrote, since this feed was created (<c>yanki.search.feed_seq_placeholders</c>, event 3623).</summary>
     public long SeqPlaceholders { get; private set; }
 
     /// <summary>
@@ -251,7 +254,20 @@ public sealed class SearchFeed
         if (missed is not null)
         {
             applied += await ApplyRowsAsync(ToRanges(missed), SearchNodeMetrics.Kinds.New, cancellationToken);
-            SettleFound += missed.Count;
+
+            // The start replay's rows (at or below the committed cursor) are not late: the previous process applied them.
+            int late = 0;
+            foreach (MessageKey key in missed)
+            {
+                if (_replayThrough is not { } replayed || MessageIdOrder.Compare(key.MessageId, replayed) > 0)
+                {
+                    late++;
+                    LateLag(key.MessageId, SearchNodeMetrics.Kinds.Settle);
+                }
+            }
+
+            SettleFound += late;
+            _metrics?.LateRows(SearchNodeMetrics.Kinds.Settle, late);
         }
 
         if (keys.Keys.Count > 0)
@@ -272,6 +288,13 @@ public sealed class SearchFeed
         }
         else
         {
+            // The settle read has caught up, so it has passed the committed cursor: the start replay is done and the
+            // conversations restored from the persisted gaps know their highest seqs again (SeqGapTracker, after a restart).
+            if (_gaps.HoldsRestored)
+            {
+                _gaps.ReleaseRestored();
+            }
+
             // 3. Repairs: a gap found a margin before the start of this window (plus a margin for the id clock's skew)
             // would have been filled by now if its rows had ids above the settled cursor.
             IReadOnlyList<PersistedGap> due = _gaps.TakeDue(keys.BoundNow - (2 * _settings.Margin));
@@ -284,6 +307,7 @@ public sealed class SearchFeed
                 Repaired += found;
                 SeqPlaceholders += placeholders;
                 _metrics?.Repaired(found);
+                _metrics?.SeqPlaceholders(placeholders);
                 if (found > 0)
                 {
                     SearchNodeLog.Repaired(_logger, found, due.Count);
@@ -339,7 +363,7 @@ public sealed class SearchFeed
                     {
                         double lag = (_time.GetUtcNow() - UuidV7.TimeOf(page.Documents[^1].MessageId)).TotalMilliseconds;
                         LastLagMs = (int)Math.Clamp(lag, 0, int.MaxValue);
-                        _metrics?.Lag(lag);
+                        _metrics?.Lag(lag, SearchNodeMetrics.Kinds.New);
                     }
 
                     // 5. The recheck read, once the eager read is caught up.
@@ -563,9 +587,11 @@ public sealed class SearchFeed
             {
                 _ahead.Add(key.MessageId);
                 _gaps.Observe(key.ConversationId, key.Seq, recent.ReadAt);
+                LateLag(key.MessageId, SearchNodeMetrics.Kinds.Recheck);
             }
 
             RecheckFound += late.Count;
+            _metrics?.LateRows(SearchNodeMetrics.Kinds.Recheck, late.Count);
         }
 
         if (last is not null)
@@ -663,6 +689,18 @@ public sealed class SearchFeed
         }
 
         return _handle.ApplyAsync(new SearchIndexBatch(upserts, deletions), cancellationToken);
+    }
+
+    /// <summary>
+    /// One lag sample per late row (few; the eager read samples once per caught-up page): from its id time to applied, the
+    /// same measure as the eager sample, tagged with the read that applied it.
+    /// </summary>
+    private void LateLag(Guid messageId, string kind)
+    {
+        if (_metrics is not null)
+        {
+            _metrics.Lag((_time.GetUtcNow() - UuidV7.TimeOf(messageId)).TotalMilliseconds, kind);
+        }
     }
 
     /// <summary>One refresh: the values first (they count only what was applied before it), then the reopen and their publication.</summary>

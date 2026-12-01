@@ -658,8 +658,11 @@ arasında, en uzun süredir denetlenmeyenden başlayarak döner, turda en çok 5
 indekslenir (onarım yolu; logda olay 3607, ölçü aleti `yanki.search.feed_repairs`). Açık onarım boşlukları her commit'ten önce
 ve sonra `<kuşak>.feed.json`'a yazılır. Her açılışta (ve yeni kuşağa geçişte) besleme, kesinleşen imlecin 15 dakika gerisinden
 başlar ve o penceredeki mesajları yeniden uygular: kapanıştan hemen önce ya da kapalıyken geç commit olan mesaj da böylece
-bulunur. Okumaların hepsi RCSI altında tek ifadedir, paylaşılan kilit almaz, ifadeden sonra hiçbir şey tutmaz; parti
-`FeedBatchSize` satırdır.
+bulunur. `feed.json`'dan geri yüklenen boşlukların konuşmaları bu yeniden uygulama bitip kesinleşen okuma yetişene kadar
+yayımlanmaz (aşağıda "Aranabilir olma"; istek onları kendi son `seq`'iyle sınırlar ve boşluk varsaymaz): geri yüklenen boşluk
+konuşmanın en büyük `seq`'ini bilmez, yeniden uygulama onu yeniden öğretir. Boşluk `seq`'inin belgesi indekste olmadığından
+görünmez; bu sürede yalnız sayarak durma gecikir. Okumaların hepsi RCSI altında tek ifadedir, paylaşılan kilit almaz,
+ifadeden sonra hiçbir şey tutmaz; parti `FeedBatchSize` satırdır.
 
 Okunan her satır indekse yazılır: türü ne olursa olsun, metinsiz satır da (sözcüğü olmayan bir belge olarak) ve silinmiş
 satır da. Silinmiş mesaj bir *yer tutucu* belgedir (kimlik, konuşma, `seq`, zaman; metin, gövde, gönderen yok; hiçbir
@@ -681,7 +684,10 @@ atladığı satırın kendisi yeniden bakma okumasıyla, kimliği `FeedRecheckMa
 pay + yoklama aralığı + yenileme aralığı); daha da geç commit olan satır kesinleşen okumaya, yaklaşık `FeedMarginMs`'e
 (varsayılan 10 sn) kalır, gerçekten kaçırılmış satır onarım okumasına (en az 2 × `FeedMarginMs`). Onarım bir `seq` için satır
 bulamazsa o konuşma ve `seq` için türetilmiş anahtarlı bir yer tutucu yazar (olay 3623): her `seq`'in belgesi olur, boşluk
-kapanır.
+kapanır. Ölçü aletleri: `yanki.search.feed_lag` gecikmeyi satırı uygulayan okumaya göre etiketler (`kind`: `new` hızlı okuma,
+yetişmiş sayfa başına bir örnek; `recheck` ve `settle` her geç satır için bir örnek); `yanki.search.feed_late_rows`
+(`kind`: `recheck`, `settle`) geç commit olan satırları, `yanki.search.feed_seq_placeholders` yer tutucuları sayar. Açılıştaki
+yeniden uygulamanın satırları geç sayılmaz.
 
 **Hazır olma.** Düğüm sorgu alır (`search_nodes.ready`, `/readyz`'deki `search` denetimi) ancak indeks açık ve ısıtılmışsa,
 saklama süresinin içindeyse ve besleme son 30 sn içinde yetişmişse. *Isıtma* (P20 (ee); durum `warming_up`): açılan

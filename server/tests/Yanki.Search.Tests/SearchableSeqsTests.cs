@@ -57,6 +57,29 @@ public sealed class SearchableSeqsTests
     }
 
     [Fact]
+    public void After_a_restart_a_restored_gap_hides_nothing_above_it()
+    {
+        // Before the restart c had 1..9 applied with 3 missing: the persisted gap is 3, and 4..9 are in the index.
+        var tracker = new SeqGapTracker(16);
+        Guid c = Guid.NewGuid();
+        tracker.Restore([new PersistedGap(c, 3, 3, At)]);
+
+        // The eager read applies 10 before the start replay has relearned c (the restored state knows nothing above 3): c
+        // publishes nothing yet, so a request bounds it by its own last seq and assumes no gap.
+        tracker.Observe(c, 10, At.AddMinutes(1));
+        Assert.Empty(tracker.TakeSearchable());
+
+        // The replay applies 1..9 again (3 still has no row), the settle read catches up: only 3 is held back.
+        foreach (long seq in new long[] { 1, 2, 4, 5, 6, 7, 8, 9 })
+        {
+            tracker.Observe(c, seq, At.AddMinutes(1));
+        }
+
+        tracker.ReleaseRestored();
+        Assert.Equal("10 without 3", Single(tracker.TakeSearchable(), c));
+    }
+
+    [Fact]
     public void A_conversation_the_tracker_forgets_leaves_the_published_values()
     {
         // A long-running node: many quiet conversations, each fed once. The published map stays as bounded as the tracker.
