@@ -34,6 +34,11 @@
  *   intake's bucket, a 503) is tried again after 1, 2, 4 … up to 30 min (±25 %), and before the
  *   UTC day ends while that day has no completed run. Never two runs at once.
  *
+ * Open (lead): the schedule cannot tell a node with the loss audit off (the default): such a node
+ * still answers the digests (200) and the completion (204) and records nothing, so every session
+ * runs its daily audit there too. Nothing on the wire that a user's client reads carries the
+ * option today; a flag in `Welcome`/`ServerLimits` would let this skip the run (zero requests).
+ *
  * Stopping aborts a run between its requests; the engine chunk's wrapper also closes the client's
  * HTTP then (`engine.ts`), so nothing of a stopped run reaches the server under a later session.
  */
