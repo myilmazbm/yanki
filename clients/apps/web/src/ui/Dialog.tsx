@@ -8,6 +8,16 @@ import { returnTargetFor } from './focus-return.ts';
 import { uiMessages } from './messages.ts';
 import { useT } from './preferences.ts';
 
+/** A field that takes typed text, enabled and editable (not a checkbox, radio, button...). */
+const TEXT_ENTRY = [
+  'input:not([type]):not([disabled]):not([readonly])',
+  ...['text', 'search', 'email', 'url', 'tel', 'number', 'password'].map(
+    (type) => `input[type="${type}"]:not([disabled]):not([readonly])`,
+  ),
+  'textarea:not([disabled]):not([readonly])',
+  '[contenteditable="true"]',
+].join(', ');
+
 export interface DialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -24,7 +34,8 @@ export interface DialogProps {
 }
 
 /**
- * Modal dialog (Radix): focus moves in and is trapped, Escape and the close button close it,
+ * Modal dialog (Radix): focus moves in (to the first text field when the dialog has one, else to
+ * the first tabbable element) and is trapped, Escape and the close button close it,
  * focus returns to what had it before opening (the trigger, the control that set `open`, or the
  * button of the menu whose item opened it), the page behind is hidden from screen readers.
  */
@@ -42,15 +53,23 @@ export function Dialog({
   // Radix returns focus to its own Trigger only; a dialog opened from elsewhere returns it here.
   // Opened from a menu item, which is gone when the dialog closes: back to the menu's button.
   const returnFocus = useRef<ReturnType<typeof returnTargetFor> | null>(null);
+  const content = useRef<HTMLDivElement>(null);
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       {trigger === undefined ? null : <RadixDialog.Trigger asChild>{trigger}</RadixDialog.Trigger>}
       <RadixDialog.Portal>
         <RadixDialog.Overlay className="fixed inset-0 z-(--yk-z-dialog) bg-overlay data-[state=open]:animate-fade-in" />
         <RadixDialog.Content
+          ref={content}
           {...(description === undefined ? { 'aria-describedby': undefined } : {})}
-          onOpenAutoFocus={() => {
+          onOpenAutoFocus={(event) => {
             returnFocus.current = returnTargetFor(document.activeElement);
+            // Radix focuses the first tabbable element, which is the close button in the header.
+            // A dialog with a text field is opened to type into it: the first one takes the focus.
+            const field = content.current?.querySelector<HTMLElement>(TEXT_ENTRY);
+            if (field === null || field === undefined) return;
+            event.preventDefault();
+            field.focus();
           }}
           onCloseAutoFocus={(event) => {
             const recorded = returnFocus.current;
