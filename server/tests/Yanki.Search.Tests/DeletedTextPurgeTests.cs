@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using Lucene.Net.Index;
 using Lucene.Net.Store;
@@ -96,7 +97,7 @@ public sealed class DeletedTextPurgeTests
     }
 
     [Fact]
-    public async Task The_purge_clock_is_stored_with_the_commit_and_drives_the_schedule()
+    public async Task The_purge_clock_is_stored_with_the_commit_and_drives_the_schedule_with_a_wait_after_a_missed_pass()
     {
         await using TestIndex index = await TestIndex.OpenAsync();
         Guid conversation = Guid.NewGuid();
@@ -116,6 +117,66 @@ public sealed class DeletedTextPurgeTests
         Assert.True(DeletedTextRule.Due(since, null, bound, since.AddHours(167))); // lead: at least an hour
         Assert.True(DeletedTextRule.Due(since, TimeSpan.FromHours(10), bound, since.AddHours(148))); // twice the last pass
         Assert.True(DeletedTextRule.Due(since, TimeSpan.FromHours(100), bound, since.AddHours(84))); // at most half the bound
+
+        // A pass that failed or left a segment unrewritten keeps the clock, so the rule stays due; the node waits one lead
+        // (here the hour's minimum) before it tries that index again, instead of starting a full pass at its next check.
+        var schedule = new DeletedTextSchedule();
+        var purge = (IDeletedTextPurge)index.Handle;
+        DateTime due = since.AddHours(170);
+        Assert.True(schedule.Due("gen-a", purge, bound, due));
+        Assert.Equal(TimeSpan.FromHours(1), schedule.Missed("gen-a", purge.LastPurgeDuration, bound, due));
+        Assert.False(schedule.Due("gen-a", purge, bound, due.AddMinutes(1)));
+        Assert.False(schedule.Due("gen-a", purge, bound, due.AddMinutes(59)));
+        Assert.True(schedule.Due("gen-a", purge, bound, due.AddHours(1)));
+        Assert.True(schedule.Due("gen-b", purge, bound, due.AddMinutes(1))); // another index (after a switch) is not held back
+    }
+
+    [Fact]
+    public async Task The_feed_keeps_applying_while_the_purge_rewrites_more_segments_than_the_merge_scheduler_queues()
+    {
+        // The writer's merge scheduler stalls every thread that calls into it (the feed's refresh does) while more merges
+        // are pending than it queues; a pass that handed it every segment at once held the feed for most of the pass.
+        await using TestIndex index = await TestIndex.OpenAsync();
+        Guid conversation = Guid.NewGuid();
+        const int Segments = 8;
+        const int PerSegment = 15_000;
+        var deletions = new List<Guid>();
+        for (int segment = 0; segment < Segments; segment++)
+        {
+            var upserts = new SearchDocument[PerSegment];
+            for (int i = 0; i < PerSegment; i++)
+            {
+                int n = (segment * PerSegment) + i;
+                upserts[i] = TestIndex.Doc(conversation, n + 1, "ortak mesaj govdesi " + n, At.AddSeconds(n));
+                if (i % 100 == 0)
+                {
+                    deletions.Add(upserts[i].MessageId);
+                }
+            }
+
+            await index.ApplyAsync(upserts);
+        }
+
+        await index.ApplyAsync([], [.. deletions]);
+        await index.Handle.CommitAsync(new SearchFeedPosition(null, 1), CancellationToken.None);
+
+        var purge = (IDeletedTextPurge)index.Handle;
+        var pass = Stopwatch.StartNew();
+        Task<bool> running = Task.Run(() => purge.PurgeDeletedTextAsync(CancellationToken.None));
+        double slowest = 0;
+        int applied = 0;
+        while (!running.IsCompleted)
+        {
+            var apply = Stopwatch.StartNew();
+            await index.ApplyAsync([TestIndex.Doc(conversation, (Segments * PerSegment) + applied + 1, "yeni mesaj", At.AddDays(1).AddSeconds(applied))]);
+            slowest = Math.Max(slowest, apply.Elapsed.TotalMilliseconds);
+            applied++;
+        }
+
+        Assert.True(await running);
+        double total = pass.Elapsed.TotalMilliseconds;
+        Assert.True(applied > 1, $"no batch applied during a {total:F0} ms pass");
+        Assert.True(slowest < total / 3, $"a batch waited {slowest:F0} ms of a {total:F0} ms pass ({applied} applied)");
     }
 
     private static SearchIndexQuery Query(SearchScope[] scopes) => new("ortak", scopes, [], null, null, 7, default);

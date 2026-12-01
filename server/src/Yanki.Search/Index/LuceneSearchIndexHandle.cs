@@ -38,6 +38,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
 
     private readonly LuceneDirectory _directory;
     private readonly IndexWriter _writer;
+    private readonly TimeOrderMergePolicy _mergePolicy;
     private readonly ReaderManager _readers;
     private readonly QueryPolicy _policy;
     private readonly SearchIndexMetrics _metrics;
@@ -54,11 +55,12 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     private int _active = 1;
     private int _disposed;
 
-    private LuceneSearchIndexHandle(string path, LuceneDirectory directory, IndexWriter writer, SearchFeedPosition? committed, IDictionary<string, string>? commitData, QueryPolicy policy, SearchIndexMetrics metrics, TimeProvider time, ILogger logger, Action closed)
+    private LuceneSearchIndexHandle(string path, LuceneDirectory directory, IndexWriter writer, TimeOrderMergePolicy mergePolicy, SearchFeedPosition? committed, IDictionary<string, string>? commitData, QueryPolicy policy, SearchIndexMetrics metrics, TimeProvider time, ILogger logger, Action closed)
     {
         Directory = path;
         _directory = directory;
         _writer = writer;
+        _mergePolicy = mergePolicy;
         _committed = committed;
         _readers = new ReaderManager(writer, true);
         _policy = policy;
@@ -116,10 +118,17 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         try
         {
             bool exists = DirectoryReader.IndexExists(directory);
+            var mergePolicy = new TimeOrderMergePolicy();
+
+            // One queue slot more than the default: the purge's merge (at most one at a time) takes one, so the feed's
+            // refresh stalls no sooner than without a purge (the scheduler stalls callers once its queue is full).
+            var scheduler = new ConcurrentMergeScheduler();
+            scheduler.SetMaxMergesAndThreads(ConcurrentMergeScheduler.DEFAULT_MAX_MERGE_COUNT + 1, ConcurrentMergeScheduler.DEFAULT_MAX_THREAD_COUNT);
             var config = new IndexWriterConfig(TextAnalysis.Version, TextAnalysis.Indexing)
             {
                 OpenMode = OpenMode.CREATE_OR_APPEND,
-                MergePolicy = new TimeOrderMergePolicy(),
+                MergePolicy = mergePolicy,
+                MergeScheduler = scheduler,
             };
             writer = new IndexWriter(directory, config);
             SearchFeedPosition? position = null;
@@ -133,7 +142,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
                 writer.Commit();
             }
 
-            var handle = new LuceneSearchIndexHandle(path, directory, writer, position, exists ? writer.CommitData : null, policy, metrics, time, logger, closed);
+            var handle = new LuceneSearchIndexHandle(path, directory, writer, mergePolicy, position, exists ? writer.CommitData : null, policy, metrics, time, logger, closed);
             SearchIndexLog.Opened(logger, writer.NumDocs, position is not null, !exists);
             return handle;
         }
@@ -208,8 +217,6 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     }
 
     /// <inheritdoc />
-    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "A purge cut short by the handle's disposal is retried on the next open; anything else is the caller's to log.")]
     public async Task<bool> PurgeDeletedTextAsync(CancellationToken cancellationToken)
     {
         if (Interlocked.Exchange(ref _purging, 1) == 1)
@@ -237,48 +244,61 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
                 Exit();
             }
 
-            // A segment that a natural merge holds when the pass selects is skipped by the writer; its deletions would
-            // then wait a whole period more. So each round first lets running merges end, and a segment that held
-            // deletions at the start and still exists unrewritten afterwards sends the pass round again.
+            // A segment that a natural merge holds when the pass reaches it is skipped; its deletions would then wait a
+            // whole period more. So each round first lets running merges end, and a segment that held deletions at the
+            // start and still exists unrewritten afterwards sends the pass round again.
             HashSet<string> left = before;
             for (int round = 0; round < PurgeRounds && left.Count > 0; round++)
             {
-                if (!TryEnter())
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!await MergeAsync(_writer.WaitForMerges))
                 {
                     return false;
                 }
 
-                Task merge;
-                try
+                foreach (string segment in left)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    // TimeOrderMergePolicy rewrites each segment that holds deletions on its own: doc id order inside it
-                    // is the old order, so the time order the early stop reads (LeafTimeInfo) is kept, and no segment
-                    // grows. New segments and the feed's writes go on meanwhile; deletions that reach a segment under
-                    // rewrite are carried into the new one and wait for the next pass.
-                    merge = Task.Run(
-                        () =>
+                    // One segment per call (TimeOrderMergePolicy.PurgeSegment): at most one purge merge waits in the
+                    // writer's merge scheduler, so the feed's refresh never stalls behind the pass. The segment is
+                    // rewritten on its own: doc id order inside it is the old order, so the time order the early stop
+                    // reads (LeafTimeInfo) is kept, and no segment grows. Deletions that reach it while it is rewritten
+                    // are carried into the new one and wait for the next pass.
+                    bool merged = await MergeAsync(() =>
+                    {
+                        _mergePolicy.PurgeSegment = segment;
+                        try
                         {
-                            _writer.WaitForMerges();
                             _writer.ForceMergeDeletes(doWait: true);
-                        },
-                        CancellationToken.None);
-                    Volatile.Write(ref _merge, merge);
-                }
-                finally
-                {
-                    // Not held while the merge runs: disposal aborts the merge instead of waiting hours for it.
-                    Exit();
-                }
+                        }
+                        finally
+                        {
+                            _mergePolicy.PurgeSegment = null;
+                        }
+                    });
+                    if (!merged || !TryEnter())
+                    {
+                        return false;
+                    }
 
-                try
-                {
-                    await merge.ConfigureAwait(false);
-                }
-                catch (Exception) when (Volatile.Read(ref _disposed) != 0)
-                {
-                    return false;
+                    try
+                    {
+                        // Queries move to the rewritten segment, and a commit releases the old one's files: they go once
+                        // no reader holds them (a query still running on them keeps them until it ends). So the pass
+                        // needs about one segment of extra disk, not a copy of every segment it rewrites.
+                        _readers.MaybeRefreshBlocking();
+                        lock (_commitGate)
+                        {
+                            CommitLocked(_committed);
+                        }
+
+                        _writer.DeleteUnusedFiles();
+                    }
+                    finally
+                    {
+                        Exit();
+                    }
                 }
 
                 if (!TryEnter())
@@ -288,9 +308,6 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
 
                 try
                 {
-                    // Queries move to the rewritten segments; the old files go once no reader holds them (a query still
-                    // running on them keeps them until it ends, the next commit deletes them).
-                    _readers.MaybeRefreshBlocking();
                     left = SegmentsWithDeletions();
                     left.IntersectWith(before);
                 }
@@ -312,7 +329,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
                     Interlocked.Exchange(ref _lastPurgeMs, (long)_time.GetElapsedTime(started).TotalMilliseconds);
 
                     // Every deletion still in the files reached the index after the pass began, unless a segment was
-                    // never rewritten: then the old clock stays and the node tries again at its next check.
+                    // never rewritten: then the old clock stays and the node tries again after DeletedTextSchedule's wait.
                     Interlocked.Exchange(ref _deletedSince, left.Count > 0 && since > 0 ? since : HasDeletions() ? startedAt : 0);
                     CommitLocked(_committed);
                 }
@@ -403,6 +420,43 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         {
             _closed();
         }
+    }
+
+    /// <summary>
+    /// Runs a writer call that can last long (a merge) outside <see cref="Enter"/>, so that disposal aborts it (Rollback)
+    /// instead of waiting for it. False when the handle was disposed before or meanwhile.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Only once disposed: the Rollback that aborts the merge makes it throw whatever it was doing.")]
+    private async Task<bool> MergeAsync(Action merge)
+    {
+        if (!TryEnter())
+        {
+            return false;
+        }
+
+        Task task;
+        try
+        {
+            // Started while entered, so a disposal that waits for the drain sees it and waits for its end.
+            task = Task.Run(merge, CancellationToken.None);
+            Volatile.Write(ref _merge, task);
+        }
+        finally
+        {
+            Exit();
+        }
+
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (Exception) when (Volatile.Read(ref _disposed) != 0)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private SearchIndexPage Search(DirectoryReader reader, SearchIndexQuery query, CompiledQuery compiled, CancellationToken cancellationToken)

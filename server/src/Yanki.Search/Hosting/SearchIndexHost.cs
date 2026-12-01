@@ -50,6 +50,7 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
     private readonly TimeProvider _time;
     private readonly SearchNodeMetrics _metrics;
     private readonly ILogger<SearchIndexHost> _logger;
+    private readonly DeletedTextSchedule _purgeSchedule = new();
     private Serving? _serving;
     private volatile string _state = SearchNodeStates.Starting;
     private long _lastCaughtUp; // 0: never
@@ -275,8 +276,10 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
 
     private TimeSpan Retention => TimeSpan.FromHours(_options.ChangeRetentionHours);
 
+    private TimeSpan DeletedTextBound => TimeSpan.FromHours(_options.DeletedTextMaxAgeHours);
+
     /// <summary>
-    /// P20 (w): starts the deleted-text purge of the serving index when <see cref="DeletedTextRule"/> says it is due. It
+    /// P20 (w): starts the deleted-text purge of the serving index when <see cref="DeletedTextSchedule"/> says it is due. It
     /// runs beside the feed and the queries; a switch or close disposes the handle, which aborts it, and the next index
     /// carries its own schedule.
     /// </summary>
@@ -288,14 +291,14 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         }
 
         DateTime now = _time.GetUtcNow().UtcDateTime;
-        if (DeletedTextRule.Due(purge.DeletedTextSince, purge.LastPurgeDuration, TimeSpan.FromHours(_options.DeletedTextMaxAgeHours), now))
+        if (_purgeSchedule.Due(serving.Generation, purge, DeletedTextBound, now))
         {
             _purge = PurgeAsync(serving.Generation, purge, now - purge.DeletedTextSince!.Value, cancellationToken);
         }
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "A failed purge is logged and retried at the next check; it must not stop the feed.")]
+        Justification = "A failed purge is logged and retried later; it must not stop the feed.")]
     private async Task PurgeAsync(string generation, IDeletedTextPurge purge, TimeSpan age, CancellationToken cancellationToken)
     {
         await Task.Yield();
@@ -308,6 +311,12 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
                 double seconds = _time.GetElapsedTime(started).TotalSeconds;
                 SearchNodeLog.PurgeCompleted(_logger, generation, seconds);
             }
+            else if (!cancellationToken.IsCancellationRequested && ReferenceEquals(Volatile.Read(ref _serving)?.Handle, purge))
+            {
+                // Still serving, so not cut short by a close or a switch: a segment stayed unrewritten.
+                TimeSpan wait = _purgeSchedule.Missed(generation, purge.LastPurgeDuration, DeletedTextBound, _time.GetUtcNow().UtcDateTime);
+                SearchNodeLog.PurgeIncomplete(_logger, generation, wait.TotalHours);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -315,7 +324,8 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         }
         catch (Exception ex)
         {
-            SearchNodeLog.PurgeFailed(_logger, generation, ex);
+            TimeSpan wait = _purgeSchedule.Missed(generation, purge.LastPurgeDuration, DeletedTextBound, _time.GetUtcNow().UtcDateTime);
+            SearchNodeLog.PurgeFailed(_logger, generation, wait.TotalHours, ex);
         }
     }
 

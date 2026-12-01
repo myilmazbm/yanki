@@ -675,17 +675,26 @@ gövde ve terimler) indeks dosyalarında, o belgeyi taşıyan kesim (segment) ye
 `DeletedTextMaxAgeHours` (varsayılan 168 sa) ile sınırlar: indekse ulaşan ilk silmenin anı indeksin her commit'inde
 saklanır (yeniden başlatmada ve kapalı kalınca sürer); bu silme, sınırdan "son geçişin iki katı (en az 1 sa, en çok sınırın
 yarısı)" kadar az eskiyince düğüm silme içeren her kesimi ayrı ayrı yeniden yazar (olay 3617, bitince 3618, hata 3619).
-Kesimin içindeki sıra korunur, kesimler büyümez; besleme ve sorgular geçiş boyunca sürer, geçiş sırasında gelen silmeler bir
-sonraki geçişi bekler. Eski kesimin dosyaları, onu okuyan son sorgu bitince silinir. Yeniden kurma da metni temizler: eski
-kuşak yer değiştirmeden sonra silinir. Kapalı kalan düğümde süre işler, açılışta geçiş hemen başlar.
+Kesimler birer birer yeniden yazılır ve her kesimden sonra commit edilir: kesimin içindeki sıra korunur, kesimler büyümez,
+eski kesimin dosyaları onu okuyan son sorgu bitince silinir. Besleme ve sorgular geçiş boyunca sürer (birleştirme
+sırasında bekleyen tek iş geçişin o anki kesimidir, beslemeyi durdurmaz); geçiş sırasında gelen silmeler bir sonraki geçişi
+bekler. Başarısız olan (3619) ya da doğal birleştirmelerin tuttuğu bir kesimi üç turda yeniden yazamayan (olay 3620) geçişten
+sonra saat eski değerinde kalır; düğüm aynı indeksi yeniden denemeden önce bir öncelik süresi (son geçişin iki katı, en az
+1 sa) bekler. Bu bekleme bellekte tutulur, yeniden başlatma onu sıfırlar. Yeniden kurma da metni temizler: eski kuşak yer
+değiştirmeden sonra silinir. Kapalı kalan düğümde süre işler, açılışta geçiş hemen başlar.
 
 Maliyet (tanı amaçlı, paylaşılan geliştirme makinesi, yerel disk, Türkçe kök ve eklerden üretilmiş metin; belgelerin %1'i
 silinmiş): geçiş yalnız silme taşıyan kesimleri okuyup yazar, süre onların boyutuyla doğrusal büyür. Silmeler bütün geçmişe
 dağılmışken (her kesimde silme var) 1M belgede (197 MB) 5,5 sn, 3M belgede (560 MB) 19,8 sn, yani yaklaşık 28–35 MB/sn;
 silmeler yalnız en yeni %5'teyken 3M belgede 2,0 sn (34 MB yeniden yazıldı). Geçiş sırasında bir sorgunun p50'si değişmedi
-(1,5 ms; boşta 2,1 ms), en kötüsü 91 ms'ye çıktı. 500M belgede (yaklaşık 90 GB) silmeler bütün geçmişe yayılmışsa bir geçiş
-hesapla 45–60 dakikadır ve haftada bir kez indeksin tamamı kadar okuma ve yazma demektir; diskin boş alanı en büyük kesim
-kadar fazladan yer ister.
+(1,5 ms; boşta 2,1 ms), en kötüsü 91 ms'ye çıktı. Bu sayılar kesimleri tek seferde birleştiriciye veren ilk sürümle
+ölçüldü; kesimleri birer birer veren ve her kesimden sonra commit eden sürüm 1M belgede (151 MB, 17 kesimin hepsinde silme,
+geçiş sırasında 20 ms arayla tek mesajlık partiler) 5,3 sn yerine 6,0 sn sürdü. Aynı ölçümde geçiş sırasındaki en uzun
+besleme partisi ilk sürümde 3.630 ms idi (besleme geçişin büyük kısmında durdu), şimdi 110 ms'dir (p50 22 ms); dizinin
+geçiş sırasındaki en büyük fazlası ilk sürümde +137 MB idi (silme taşıyan kesimlerin hepsi geçiş bitene kadar iki kopya),
+şimdi +47 MB'dir. 500M belgede (yaklaşık 90 GB) silmeler bütün geçmişe yayılmışsa bir geçiş hesapla 45–60 dakikadır
+(kesim başına commit bunu birkaç yüzde uzatır) ve haftada bir kez indeksin tamamı kadar okuma ve yazma demektir; diskin
+boş alanı en büyük kesim kadar ve o sırada uzun süren sorguların tuttuğu eski kesimler kadar fazladan yer ister.
 
 **Açılışın maliyeti.** Her açılışta besleme kesinleşen imlecin 15 dakika gerisinden başlar (yukarıda) ve o penceredeki her
 mesajı yeniden okuyup uygular; düğüm bu sürede hazır değildir (öteki arama düğümü sorguları alır). Ölçülen (tanı amaçlı,

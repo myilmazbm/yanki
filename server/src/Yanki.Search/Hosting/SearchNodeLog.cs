@@ -65,6 +65,9 @@ internal static partial class SearchNodeLog
     [LoggerMessage(EventId = 3618, Level = LogLevel.Information, Message = "Deleted-text purge of {Generation} completed in {Seconds:F0} s.")]
     public static partial void PurgeCompleted(ILogger logger, string generation, double seconds);
 
-    [LoggerMessage(EventId = 3619, Level = LogLevel.Error, Message = "Deleted-text purge of {Generation} failed; it is retried at the next check.")]
-    public static partial void PurgeFailed(ILogger logger, string generation, Exception exception);
+    [LoggerMessage(EventId = 3619, Level = LogLevel.Error, Message = "Deleted-text purge of {Generation} failed; it is retried in {RetryHours:F1} h.")]
+    public static partial void PurgeFailed(ILogger logger, string generation, double retryHours, Exception exception);
+
+    [LoggerMessage(EventId = 3620, Level = LogLevel.Warning, Message = "Deleted-text purge of {Generation} left a segment with deletions unrewritten (merges kept holding it); it is retried in {RetryHours:F1} h.")]
+    public static partial void PurgeIncomplete(ILogger logger, string generation, double retryHours);
 }
