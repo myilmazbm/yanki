@@ -16,10 +16,16 @@
  * - {@link registerConnectionSource}: takes the connection indicator over from the browser's
  *   network signal;
  * - {@link endSession}: the server ended the session (revoked, expired); the app leaves the shell;
+ *   with `cleanupIncomplete` when the data that had to go could not be deleted;
+ * - {@link markCleanupIncomplete}: while signed out, local data of an earlier session could not be
+ *   deleted (the sign-in page says so until the next sign-in);
+ * - {@link registerRenderErrorReporter}: receives every render error a route's error component
+ *   caught;
  * - {@link SignInStepError}: what a sign-in step throws when the user can be told why it failed;
  * - {@link subscribeSession} with {@link getSessionState}: every change of the session state, also
- *   the one no step sees: the page loaded and the server knows no session (`signed-out` without
- *   `ended`).
+ *   the one no step sees: the page loaded and the server knows no session (`signed-out` with the
+ *   session check's answer in `check`, whose `reason` says `revoked` when the session was ended on
+ *   purpose; no second request is needed).
  *
  * Every registration returns a function that removes it.
  */
@@ -28,15 +34,19 @@ import { useSyncExternalStore } from 'react';
 
 export { registerConnectionSource } from './connection.ts';
 export type { ConnectionSource, ConnectionState } from './connection.ts';
+export { registerRenderErrorReporter } from './errors.ts';
 export {
   endSession,
   getSessionState,
+  markCleanupIncomplete,
   registerSignInStep,
   registerSignOutStep,
   SignInStepError,
   subscribeSession,
 } from './session.ts';
 export type {
+  EndSessionOptions,
+  NoSessionCheck,
   SessionEndReason,
   SessionState,
   SignInContext,

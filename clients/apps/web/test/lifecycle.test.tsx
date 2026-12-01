@@ -8,15 +8,21 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { authMessages } from '../src/features/auth/messages.ts';
+import type { ClientErrorReport } from '@yanki/core';
+import { ErrorReporter } from '../src/data/reporter.ts';
 import {
   endSession,
+  getSessionState,
+  markCleanupIncomplete,
   registerConnectionSource,
+  registerRenderErrorReporter,
   registerShellGate,
   registerSignInStep,
   registerSignOutStep,
   SignInStepError,
+  subscribeSession,
 } from '../src/platform/lifecycle.ts';
-import type { ConnectionState, SignInContext } from '../src/platform/lifecycle.ts';
+import type { ConnectionState, SessionState, SignInContext } from '../src/platform/lifecycle.ts';
 import { resetSession } from '../src/platform/session.ts';
 import { shellMessages } from '../src/shell/messages.ts';
 import { OtherTabScreen } from '../src/shell/OtherTabScreen.tsx';
@@ -187,4 +193,95 @@ test('a failed sign-out step does not skip the later ones, and the sign-in page 
   expect(await screen.findByText(auth('signOutIncomplete'))).toBeTruthy();
   expect(ran).toEqual(['stop', 'delete']);
   expect(document.activeElement).toBe(screen.getByRole('heading', { name: auth('title') }));
+});
+
+test("a page load without a session: subscribers read the check's reason from one request; an owed deletion is said", async () => {
+  const seen: SessionState[] = [];
+  cleanups.push(
+    subscribeSession(() => {
+      seen.push(getSessionState());
+    }),
+  );
+  const node = fakeNode({
+    'GET /api/v1/auth/session': [() => respond(401, { reason: 'revoked' })],
+    'POST /api/v1/auth/negotiate': [() => respond(401)],
+    'GET /api/v1/auth/oidc/sources': [() => respond(200, [])],
+  });
+  renderApp(node.fetch, '/');
+
+  expect(await screen.findByRole('heading', { name: auth('title') })).toBeTruthy();
+  expect(seen[0]).toEqual({ status: 'signed-out', check: { status: 'none', reason: 'revoked' } });
+  expect(node.calls.filter((call) => call === 'GET /api/v1/auth/session')).toHaveLength(1);
+  expect(screen.queryByText(auth('previousDataLeft', { product: 'Yankı' }))).toBeNull();
+
+  // The data layer could not delete what the reason said to delete.
+  act(() => {
+    markCleanupIncomplete();
+  });
+  expect(await screen.findByText(auth('previousDataLeft', { product: 'Yankı' }))).toBeTruthy();
+});
+
+test('a session ended with its clean-up incomplete: the sign-in page says why and that data is left', async () => {
+  const node = fakeNode({
+    'GET /api/v1/auth/session': [() => respond(200, SESSION)],
+    'GET /api/v1/auth/oidc/sources': [() => respond(200, [])],
+  });
+  renderApp(node.fetch, '/');
+  expect(await screen.findByRole('navigation', { name: shell('navLabel') })).toBeTruthy();
+
+  act(() => {
+    endSession('revoked', { cleanupIncomplete: true });
+  });
+  expect(await screen.findByText(auth('sessionRevoked'))).toBeTruthy();
+  expect(screen.getByText(auth('previousDataLeft', { product: 'Yankı' }))).toBeTruthy();
+});
+
+test('a render error caught by a route error component reaches the reporter once, scrubbed; a failed load does not', async () => {
+  const sent: ClientErrorReport[] = [];
+  const reporter = new ErrorReporter({
+    send: (report) => {
+      sent.push(report);
+      return Promise.resolve();
+    },
+    appVersion: 'test',
+    origin: 'http://localhost',
+  });
+  const caught: unknown[] = [];
+  let fail = true;
+  function Broken(): ReactNode {
+    // A screen that echoes what the user typed into its error.
+    if (fail) throw new Error('cannot render "draft: meet at noon" for ada@corp.example');
+    return null;
+  }
+  cleanups.push(
+    registerRenderErrorReporter((error) => {
+      caught.push(error);
+      reporter.report(error, 'render');
+    }),
+    registerShellGate(Broken),
+  );
+  const node = fakeNode({
+    'GET /api/v1/auth/session': [() => respond(200, SESSION)],
+    'GET /api/v1/auth/oidc/sources': [() => respond(200, [])],
+  });
+  renderApp(node.fetch, '/');
+
+  expect((await screen.findByRole('alert')).textContent).toContain(shell('routeError'));
+  expect(caught).toHaveLength(1);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]?.context).toEqual({ source: 'render' });
+  const text = JSON.stringify(sent[0]);
+  expect(text).not.toContain('noon');
+  expect(text).not.toContain('ada@');
+
+  // A sign-in step that fails is the route's load error: shown, not reported.
+  cleanup();
+  fail = false;
+  resetSession();
+  cleanups.push(
+    registerSignInStep(() => Promise.reject(new SignInStepError('blocked', () => 'Engellendi.'))),
+  );
+  renderApp(node.fetch, '/');
+  expect((await screen.findByRole('alert')).textContent).toContain('Engellendi.');
+  expect(caught).toHaveLength(1);
 });

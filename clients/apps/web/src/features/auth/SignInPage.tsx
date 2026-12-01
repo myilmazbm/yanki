@@ -66,6 +66,10 @@ export function SignInPage({
   const session = useSession();
   const returnPath = safeReturnPath(redirect);
   const ended = session.status === 'signed-out' ? session.ended : undefined;
+  // Data of the previous session is still on this device (a deletion is owed); not after a
+  // sign-out, whose own notice says it.
+  const dataLeft =
+    session.status === 'signed-out' && session.cleanupIncomplete === true && !cleanupIncomplete;
 
   // Kept from the first render: the URL loses `error` below, the message stays until the next try.
   const [oidcFailure] = useState(() =>
@@ -272,6 +276,10 @@ export function SignInPage({
         ) : null}
 
         {cleanupIncomplete ? <Banner tone="warning">{t('signOutIncomplete')}</Banner> : null}
+
+        {dataLeft ? (
+          <Banner tone="warning">{t('previousDataLeft', { product: brand.name })}</Banner>
+        ) : null}
 
         {error === null ? null : (
           <Banner key={error.attempt} tone="danger">
