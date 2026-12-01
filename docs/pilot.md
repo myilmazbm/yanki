@@ -268,8 +268,13 @@ Bir gün şu durumların **herhangi birinde** başarısızdır:
 
 1. Ekran o gün için "kapalı" diyor.
 2. Bir satırın Sonucu **"Tamamlanmadı"**: o oturum o gün hiç denetim bitirmedi ya da bitirdiğini bildiremedi. Birkaç saniye
-   yaşamış bir oturum da sayılır (ilk görülme ile son görülme aynıysa öyle okunur): çıkış kriteri ancak eksiksiz kapsamayla
-   kapanır. Açık A1 düzeltilene kadar her satır böyledir.
+   yaşamış bir oturum da sayılır: çıkış kriteri ancak eksiksiz kapsamayla kapanır. Açık A1 düzeltilene kadar her satır
+   böyledir. **Böyle bir satırda ilk görülme ile son görülme her zaman aynıdır** (son görülme, ilk görülmeyle son
+   tamamlanma bildiriminin geç olanıdır ve tamamlanma yoktur): bu iki zaman oturumun ne kadar yaşadığını söylemez. Bütün gün
+   açık kalmış bir sekme de, birkaç saniyelik bir sekme de böyle görünür; satırı "kısa ömürlü" diye geçmeyin, araştırın.
+   Ürün bir oturumun o günkü etkinliğini başka bir yerde göstermez (düğüm logu oturum başına satır yazmaz). Bakılacaklar:
+   **Yönetim → Oturumlar**'da kullanıcıyı arayın (oturum hâlâ etkinse "Açılış" zamanı ve tarayıcısı görünür), aynı oturumun
+   İstemci hataları ekranındaki raporları ve kullanıcının kendisi (o gün sekme açık mıydı, ne kadar).
 3. Bir satırda **Uyuşmazlık > 0**: istemcinin elindeki mesajlar sunucudakilerle tutmadı. Bu, kayıp şüphesidir; o gün
    §6.4'teki her şeyi toplayın.
 4. Bir satırda **Kalıcı hatalı işlem > 0**: istemcinin son denetiminde, gönderilemeyip kalıcı hataya düşmüş ve kullanıcının
@@ -335,6 +340,11 @@ Stop-Service Yanki   # düğüm boşaltır (30 sn): istemcilere yeniden bağlanm
 #   dosyaları değiştirir, yanki migrate çalıştırır, servisi başlatır, doctor çalıştırır;
 #   appsettings.json, appsettings.Local.json ve servis hesabı korunur
 ```
+
+Düğüm 443'le, `-SkipFirewall` verilerek kurulduysa (§3.2) yükseltme komutuna da **`-SkipFirewall` ekleyin**: betiğin
+güvenlik duvarı adımı her çalıştırmada `Set-YankiFirewall.ps1`'i varsayılan 8443 portuyla çağırır; bayrak yoksa Domain
+profilinde fazladan bir 8443 giriş kuralı açılır. Yeni yayın klasörüne `LICENSE.txt` ve `THIRD-PARTY-NOTICES.md`'yi §3.1'deki
+gibi koyun.
 
 MSI ile kurulmuş düğümde: `docs/operations.md` §6, "MSI ile kurulmuş düğümde aynı adım". Geri alma aynı yerdedir.
 
