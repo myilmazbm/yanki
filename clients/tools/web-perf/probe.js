@@ -1,0 +1,243 @@
+// In-page half of the web measurement (docs/m3-plan.md section 6, "Web"). Injected into every page
+// of the measured app before its own scripts run (`addInitScript`); it never ships with the app.
+//
+// Times come from the page's own clock (`performance.now()`, zero at the start of navigation) and
+// frames from the browser's frame clock (requestAnimationFrame), never from React. The frame
+// recorder is Spike C's (apps/spike-message-list/src/frames.ts): a virtual 60 Hz vsync over an
+// unthrottled browser, the frame-to-frame position of a followed row against the applied scroll
+// step to see a jump.
+(() => {
+  const FRAME_MS = 1000 / 60;
+  const SLACK_MS = 2;
+
+  /** Resolves after the frame that contains the current DOM has been painted. */
+  function afterPaint() {
+    return new Promise((resolve) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => resolve(performance.now()));
+      });
+    });
+  }
+
+  /** Resolves with the paint time of the first moment `test()` holds (checked on DOM changes). */
+  function when(test, timeoutMs = 60_000) {
+    return new Promise((resolve, reject) => {
+      const done = () => {
+        observer.disconnect();
+        clearTimeout(timer);
+        afterPaint().then(resolve, reject);
+      };
+      const observer = new MutationObserver(() => {
+        if (test()) done();
+      });
+      const timer = setTimeout(() => {
+        observer.disconnect();
+        reject(new Error('timed out'));
+      }, timeoutMs);
+      if (test()) done();
+      else observer.observe(document, { childList: true, subtree: true, attributes: true });
+    });
+  }
+
+  // ---- Cold start: recorded from the first script of the page on.
+  const cold = { firstRow: null, ready: null };
+  const coldStart = (async () => {
+    await new Promise((resolve) => {
+      if (document.body !== null) resolve();
+      else document.addEventListener('DOMContentLoaded', () => resolve(), { once: true });
+    });
+    cold.firstRow = await when(() => document.querySelector('[data-row]') !== null);
+    cold.ready = await when(() => {
+      const field = document.querySelector('textarea');
+      return field !== null && !field.disabled && document.querySelector('[data-row]') !== null;
+    });
+    return cold;
+  })();
+
+  // ---- Virtual 60 Hz vsync and the frame recorder (Spike C).
+  class VirtualVsync {
+    listeners = new Set();
+    running = false;
+    origin = 0;
+    next = 0;
+    parity = false;
+    marker = null;
+    subscribe(listener) {
+      this.listeners.add(listener);
+      if (!this.running) this.begin();
+      return () => this.listeners.delete(listener);
+    }
+    begin() {
+      if (this.marker === null) {
+        this.marker = document.createElement('div');
+        this.marker.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;';
+        document.body.append(this.marker);
+      }
+      this.running = true;
+      this.origin = performance.now();
+      this.next = this.origin + FRAME_MS;
+      requestAnimationFrame(this.tick);
+    }
+    tick = (stamp) => {
+      if (this.listeners.size === 0) {
+        this.running = false;
+        return;
+      }
+      this.parity = !this.parity;
+      this.marker.style.transform = this.parity ? 'translateX(1px)' : '';
+      if (stamp >= this.next - SLACK_MS) {
+        const from = Math.max(stamp, this.next);
+        this.next =
+          this.origin + (Math.floor((from - this.origin) / FRAME_MS + 1e-6) + 1) * FRAME_MS;
+        for (const listener of [...this.listeners]) listener(stamp);
+      }
+      requestAnimationFrame(this.tick);
+    };
+  }
+  const vsync = new VirtualVsync();
+
+  const longFrames = [];
+  let recordingLong = false;
+  if (PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')) {
+    new PerformanceObserver((list) => {
+      if (!recordingLong) return;
+      for (const entry of list.getEntries())
+        longFrames.push({ start: entry.startTime, duration: entry.duration });
+    }).observe({ type: 'long-animation-frame', buffered: false });
+  }
+
+  function scroller() {
+    return document.querySelector('[data-virtuoso-scroller]');
+  }
+
+  function pickRow(element, viewTop) {
+    const middle = element.clientHeight / 3;
+    for (const row of element.querySelectorAll('[data-item-index]'))
+      if (row.getBoundingClientRect().top - viewTop >= middle) return row;
+    return null;
+  }
+
+  /** The lowest `data-item-index` rendered: falls by the number of rows each prepend added. */
+  function firstIndex(element) {
+    let lowest = Infinity;
+    for (const row of element.querySelectorAll('[data-item-index]'))
+      lowest = Math.min(lowest, Number(row.getAttribute('data-item-index')));
+    return lowest;
+  }
+
+  /**
+   * Records virtual frames for `ms`; with `pxPerSecond` it scrolls the timeline one time-based
+   * step per frame (negative: up) and follows a row to see jumps.
+   */
+  function record(ms, pxPerSecond) {
+    const element = scroller();
+    const stamps = [];
+    let maxRows = 0;
+    let maxDomNodes = 0;
+    let maxJumpPx = 0;
+    let jumpFrames = 0;
+    const jumps = [];
+    let tracked = null;
+    let trackedTop = 0;
+    let applied = 0;
+    let last = -1;
+    let remainder = 0;
+    let scrolled = 0;
+    const lowestBefore = element === null ? 0 : firstIndex(element);
+    longFrames.length = 0;
+    recordingLong = true;
+    return new Promise((resolve) => {
+      const started = performance.now();
+      const off = vsync.subscribe((stamp) => {
+        if (element !== null && pxPerSecond !== undefined) {
+          const viewTop = element.getBoundingClientRect().top;
+          if (tracked !== null && tracked.isConnected) {
+            const top = tracked.getBoundingClientRect().top - viewTop;
+            const jump = Math.abs(top - (trackedTop - applied));
+            if (jump > maxJumpPx) maxJumpPx = jump;
+            if (jump > 1) {
+              jumpFrames += 1;
+              if (jumps.length < 50)
+                jumps.push({
+                  t: Math.round(stamp - started),
+                  px: Math.round(top - (trackedTop - applied)),
+                });
+            }
+            trackedTop = top;
+            if (top < 0 || top > element.clientHeight * 0.75) tracked = null;
+          } else {
+            tracked = null;
+          }
+          if (tracked === null) {
+            tracked = pickRow(element, viewTop);
+            if (tracked !== null) trackedTop = tracked.getBoundingClientRect().top - viewTop;
+          }
+          applied = 0;
+          if (last >= 0) {
+            const delta = (pxPerSecond * (stamp - last)) / 1000 + remainder;
+            const whole = Math.trunc(delta);
+            remainder = delta - whole;
+            const before = element.scrollTop;
+            if (whole !== 0) element.scrollBy(0, whole);
+            applied = element.scrollTop - before;
+            scrolled += Math.abs(whole);
+          }
+        }
+        last = stamp;
+        if (stamps.push(stamp) % 10 === 1) {
+          maxDomNodes = Math.max(maxDomNodes, document.getElementsByTagName('*').length);
+          if (element !== null)
+            maxRows = Math.max(maxRows, element.querySelectorAll('[data-item-index]').length);
+        }
+        if (stamp - started >= ms) {
+          off();
+          recordingLong = false;
+          resolve({
+            stamps,
+            maxRows,
+            maxDomNodes,
+            maxJumpPx,
+            jumpFrames,
+            jumps,
+            scrolledPx: scrolled,
+            rowsPrepended: element === null ? 0 : lowestBefore - firstIndex(element),
+            longFrames: [...longFrames],
+          });
+        }
+      });
+    });
+  }
+
+  /** Client-side navigation to `path` (the router follows `popstate`); returns its start time. */
+  function navigate(path) {
+    const started = performance.now();
+    history.pushState(history.state, '', path);
+    dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+    return started;
+  }
+
+  /** Navigates and resolves when the row with `seq` is painted; the time since the navigation. */
+  async function open(path, seq) {
+    const started = navigate(path);
+    const painted = await when(() => document.querySelector(`[data-seq="${seq}"]`) !== null);
+    return painted - started;
+  }
+
+  /** Writes `text` into the field and presses Enter; time until the pending row is painted. */
+  async function send(text) {
+    const field = document.querySelector('textarea');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(field, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await afterPaint();
+    const before = document.querySelectorAll('[data-row^="c:"]').length;
+    const started = performance.now();
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const painted = await when(() =>
+      [...document.querySelectorAll('[data-row]')].some((row) => row.textContent.includes(text)),
+    );
+    return { ms: painted - started, before };
+  }
+
+  window.__perf = { coldStart, record, navigate, open, send, afterPaint, when, scroller };
+})();

@@ -1,0 +1,72 @@
+# web-perf — web uygulamasının ölçüm betiği
+
+`docs/m3-plan.md` §6'nın "Web" maddesini ölçer: soğuk açılışta zaman çizelgesinin yerel depodan ilk boyanması ve yazmaya
+hazır olma, konuşma geçişi ve Spike C'nin kare ölçümü (100.000 mesajlık konuşmada yukarı kaydırma), doğal hızda ve 4× işlemci
+kısıtlamasında, en az beş koşunun ortancasıyla. CI'da koşmaz (K1 (b)): barındırılan koşucuda GPU yoktur ve zamanlama
+güvenilmez. Sayıları kayda geçiren `m3-measure`'dır; bu betik nerede durulduğunu gösterir.
+
+```bash
+node clients/tools/web-perf/measure.mjs                       # 5 koşu × (doğal, 4×) × (fix, spike-c)
+node clients/tools/web-perf/measure.mjs --runs 1 --modes native --variants fix
+node clients/tools/web-perf/measure.mjs --skip-build --profile  # kaydırırken ana iş parçacığının profili
+```
+
+## Ne yapar
+
+1. Web uygulamasını iki kez derler (`vite build`, çıktı geçici klasöre): ürün derlemesi (`fix`) ve zaman çizelgesi listesinin
+   yalnız Spike C ayarlarıyla derlemesi (`spike-c`, `VITE_YANKI_TIMELINE_VARIANT`; yukarı kaydırmadaki zıplamanın "önce"si).
+2. Derlemeyi `localhost`'ta sunar. Oturum sorusuna (`GET /api/v1/auth/session`) sabit bir oturumla yanıt verir; öteki `/api`
+   çağrıları 503, WebSocket reddedilir. **Gerçek düğüm yoktur**: uygulama yerel deposundan, bağlantısı kurulamamış hâlde açılır
+   (soğuk açılışın ilk boyadığı da budur).
+3. Bir tarayıcı profilinde uygulamanın IndexedDB deposunu bir kez tohumlar (`seed.ts`, `@yanki/storage-idb` ile, motorun
+   yazdığı biçimde): 500 konuşma × 200 mesaj ve 100.000 mesajlık bir konuşma; mesajların üçte biri thread yanıtı; gövde
+   karışımı Spike C'ninki (kısa, orta, uzun, biçimli). Belirlenimcidir.
+4. Kurulu Microsoft Edge'i `playwright-core` ile sürer (`msedge` kanalı; hiçbir şey indirilmez), Spike C'nin koşullarıyla:
+   yeni headless, GPU bileşimi, `--disable-gpu-vsync --disable-frame-rate-limit`, sanal 60 Hz saat, 1920×1080, ölçek 1.
+   Her koşu yeni bir tarayıcı sürecidir (aynı profil): `probe.js` sayfaya uygulamadan önce enjekte edilir.
+
+## Ölçülenler (koşu başına)
+
+| Ölçü                         | Tanım                                                                                                                                                                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Soğuk açılış → ilk satır     | Gezinmenin başından (`performance.now()` = 0) bir konuşmanın ilk zaman çizelgesi satırının boyanmasına                                                                                                                               |
+| Soğuk açılış → yazmaya hazır | Yazma alanı etkin ve satırlar boyanmış                                                                                                                                                                                               |
+| Konuşma geçişi               | Yol değişiminden yeni konuşmanın en yeni satırının boyanmasına (koşu başına 5 geçişin ortancası)                                                                                                                                     |
+| 100k açılış                  | Aynı şekilde, 100.000 mesajlık konuşmaya geçiş                                                                                                                                                                                       |
+| Yukarı kaydırma (S4b)        | En alttan 6 sn, 5.000 px/sn; geçmiş cihazdan sayfa sayfa üste eklenir. Teslim edilen 60 Hz kare, 20 ms'yi aşan kare, p99 ve en uzun kare, izlenen satırın kaydırma adımından sapması (zıplama), eklenen satır, DOM'daki en çok satır |
+| Gönderim                     | 50 satırlık pencerede ve kaydırmadan sonra büyümüş pencerede: Enter'dan bekleyen satırın boyanmasına ve o sırada en uzun kare (pencerenin tümden yeniden okunmasının bedeli)                                                         |
+| Atlama                       | `/c/<id>?seq=` ile hedef satırın boyanmasına                                                                                                                                                                                         |
+
+Gönderilen mesajlar koşu sonunda kuyruktan silinir (`seed.ts`, `__yankiClearOutbox`), sonraki koşu aynı yerden başlar.
+
+## Bu betik neyi ölçmez
+
+- Konuşma listesinin ilk boyanmasını (§6'nın 500 ms satırı): liste `m3-web-nav`'ındır; birleşince betiğe seçicisi eklenir.
+  Bugünkü "ilk satır" zaman çizelgesinin ilk satırıdır.
+- Canlı mesajları (Spike C'nin S5a/S5b'si): düğüm yoktur. Altta dururken ve yukarıdayken yeni mesaj davranışı bileşen
+  testlerindedir (`apps/web/test/timeline`); kare ölçümü `m3-measure`'ın gerçek düğümlü koşusunda yapılır.
+- Gerçek bir ekranı, başka tarayıcıları ve zayıf bir GPU'yu (Spike C §7 aynen geçerlidir).
+
+## Bağımlılıklar
+
+Betik çalışma alanı paketi değildir (dalga 1'de kilit dosyası donuktur): web uygulamasının (`vite`, `@yanki/storage-idb`),
+Spike C düzeneğinin (`playwright-core`) ve kökün (`esbuild`) kurulu paketlerini ödünç alır. Paket hâline gelmesi (kendi
+`package.json`'ı, tip denetimi ve lint) liderin kilit dosyası penceresindedir.
+
+## İlk sonuçlar (2026-12-01, `m3-web-chat`)
+
+Koşullar: geliştirme makinesi (16 çekirdek, ayrık GPU), Edge 158, yeni headless, 1920×1080; makine başka ajanların derleme ve
+testleriyle paylaşılıyordu (tanıdır, kayıt değildir). Beşer koşunun ortancası (en az–en çok).
+
+|                                                           | fix, doğal      | spike-c, doğal | fix, 4×          | spike-c, 4×      |
+| --------------------------------------------------------- | --------------- | -------------- | ---------------- | ---------------- |
+| yukarı kaydırma: izlenen satırın en büyük zıplaması, px   | 0 (0–0)         | 218 (212–238)  | 352 (240–460)    | 296 (270–370)    |
+| zıplamalı kare (> 1 px)                                   | 0               | 6 (1–35)       | 78 (32–178)      | 130 (103–160)    |
+| teslim edilen 60 Hz kare, %                               | 100             | 100            | 92,5 (74,7–96,9) | 71,4 (64,2–78,1) |
+| en uzun kare, ms                                          | 20,3            | 21,0           | 48,3             | 60,9             |
+| soğuk açılış → ilk satır, ms                              | 1238 (269–1258) | 1204           | 1948             | 1888             |
+| soğuk açılış → yazmaya hazır, ms                          | 1252 (282–1272) | 1215           | 2004             | 1980             |
+| konuşma geçişi, ms                                        | 20,6            | 7,5            | 39,2             | 50,2             |
+| 100k konuşmaya geçiş, ms                                  | 22,0            | 14,3           | 123,8            | 78,2             |
+| gönderim → bekleyen satır, 50 / ~600 satırlık pencere, ms | 9,1 / 11,8      | 8,1 / 14,2     | 42,0 / 64,3      | 54,8 / 72,7      |
+| `seq`'e atlama, ms                                        | 9,0             | 9,4            | 43,3             | 45,0             |
