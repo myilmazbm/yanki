@@ -58,7 +58,11 @@ internal static class LiveBench
         {
             foreach (QuerySpec q in mix.Where(q => Queries.Contains(q.Name)))
             {
-                cells.Add((p, q, q.Clauses.Min(c => (long)first.DocFreq(new Term(c.Field, c.Terms[0])))));
+                // The rule sees the typo-tolerant second query's expansions (the first query finds little).
+                long df = q.Typo
+                    ? state.Engine.Expand(q.Clauses[0].Terms[0], q.Clauses[0].Terms[0].Length >= 6 ? 2 : 1, 1, 50).Sum(t => (long)first.DocFreq(new Term(Fields.Body, t)))
+                    : q.Clauses.Min(c => (long)first.DocFreq(new Term(c.Field, c.Terms[0])));
+                cells.Add((p, q, df));
             }
         }
 

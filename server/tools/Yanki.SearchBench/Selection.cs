@@ -12,14 +12,14 @@ namespace Yanki.SearchBench;
 internal static class Selection
 {
     /// <summary>Term form: µs per scope (the access map) and per posting read.</summary>
-    public static double ScopeMicros { get; set; } = 0.023;
+    public static double ScopeMicros { get; set; } = 0.025;
 
-    public static double PostingMicros { get; set; } = 0.31;
+    public static double PostingMicros { get; set; } = 0.254;
 
     /// <summary>Conversation form: µs per conversation term lookup and per visible document read.</summary>
-    public static double SeekMicros { get; set; } = 0.35;
+    public static double SeekMicros { get; set; } = 0.425;
 
-    public static double VisibleMicros { get; set; } = 0.23;
+    public static double VisibleMicros { get; set; } = 0.206;
 
     /// <summary>
     /// The conversation lookups the conversation form will make: a scope is looked up in each segment it is
