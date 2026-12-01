@@ -68,12 +68,15 @@ function Field({ conversationId, self }: { conversationId: string; self: string 
   }, [text]);
 
   const archived = view?.archived === true;
+  // Not in the store (still on its way, unknown, or the user was removed): nothing can be sent
+  // there; the timeline says why. What is written stays as the draft.
+  const closed = archived || view === undefined;
   const body = normalize(text);
   const over = body.length > maxBodyLength;
   const showCounter = body.length >= maxBodyLength * COUNTER_FROM;
 
   const send = (): void => {
-    if (body === '' || over || archived) return;
+    if (body === '' || over || closed) return;
     setText('');
     setError(undefined);
     drafts.write(self, conversationId, '', Date.now());
@@ -113,7 +116,7 @@ function Field({ conversationId, self }: { conversationId: string; self: string 
           ref={field}
           rows={1}
           value={text}
-          disabled={archived}
+          disabled={closed}
           onChange={onChange}
           onKeyDown={onKeyDown}
           aria-label={t('fieldLabel')}
@@ -127,7 +130,7 @@ function Field({ conversationId, self }: { conversationId: string; self: string 
           icon={<SendHorizontal aria-hidden />}
           variant="primary"
           size="sm"
-          disabled={body === '' || over || archived}
+          disabled={body === '' || over || closed}
           onClick={send}
         />
       </div>

@@ -5,8 +5,22 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { parseBody } from '../../src/features/timeline/format/parse.ts';
 import type * as ParseModule from '../../src/features/timeline/format/parse.ts';
-import { ConversationTimeline, TypingIndicator } from '../../src/features/timeline/index.ts';
-import { CONVERSATION, FakeChat, message, OTHER, pendingSend, providers, SELF } from './chat.tsx';
+import { Composer } from '../../src/features/composer/index.ts';
+import {
+  ConversationHeader,
+  ConversationTimeline,
+  TypingIndicator,
+} from '../../src/features/timeline/index.ts';
+import {
+  CONVERSATION,
+  FakeChat,
+  message,
+  OTHER,
+  OTHER_CONVERSATION,
+  pendingSend,
+  providers,
+  SELF,
+} from './chat.tsx';
 
 vi.mock('../../src/features/timeline/format/parse.ts', async (original) => {
   const actual = await original<typeof ParseModule>();
@@ -116,6 +130,61 @@ test('a conversation with unread messages opens at the first one, under the divi
   expect(divider.closest('[data-seq]')?.getAttribute('data-seq')).toBe('26');
 });
 
+test('switching keeps nothing of the previous conversation: its own first unread message', async () => {
+  const chat = new FakeChat();
+  chat.add(...messages(1, 40));
+  chat.patch({ lastReadSeq: 25n, unread: 15n });
+  chat.add(
+    ...Array.from({ length: 60 }, (_, index) =>
+      message(index + 1, {
+        conversationId: OTHER_CONVERSATION,
+        id: `0193a2b4-0000-7000-9000-1${String(index + 1).padStart(11, '0')}`,
+      }),
+    ),
+  );
+  chat.patch({ lastReadSeq: 50n, unread: 10n }, OTHER_CONVERSATION);
+  const { rerender } = render(<ConversationTimeline conversationId={CONVERSATION} />, {
+    wrapper: providers(chat),
+  });
+  const divider = () =>
+    screen
+      .findByRole('separator', { name: /new messages|yeni mesajlar/i, hidden: true })
+      .then((element) => element.closest('[data-seq]')?.getAttribute('data-seq'));
+  expect(await divider()).toBe('26');
+  // The route reuses the component when only its parameter changes.
+  rerender(<ConversationTimeline conversationId={OTHER_CONVERSATION} />);
+  await screen.findByText('message 60');
+  expect(await divider()).toBe('51');
+});
+
+test('a conversation the user does not belong to (any more) says so and takes no message', async () => {
+  const chat = new FakeChat();
+  chat.add(...messages(1, 5));
+  const screenOf = (id: string) => (
+    <>
+      <ConversationHeader conversationId={id} />
+      <ConversationTimeline conversationId={id} />
+      <Composer conversationId={id} />
+    </>
+  );
+  const { rerender } = render(screenOf(CONVERSATION), { wrapper: providers(chat) });
+  await screen.findByText('message 5');
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(false);
+  // Removed while it is open: the store drops it.
+  act(() => {
+    chat.drop(CONVERSATION);
+  });
+  await screen.findByText(/no longer a member|artık üyesi değilsiniz/);
+  expect(screen.getByRole('heading', { name: /not found|bulunamadı/i })).toBeDefined();
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(true);
+  // A link to one it never knew, once the list is there (another conversation in it).
+  act(() => {
+    chat.patch({}, '0193a2b4-0000-7000-8000-0000000000c3');
+  });
+  rerender(screenOf(OTHER_CONVERSATION));
+  await screen.findByText(/no longer a member|artık üyesi değilsiniz/);
+});
+
 test('a jump shows the target in its surroundings and returns to the newest', async () => {
   const chat = new FakeChat();
   chat.add(...messages(1, 60));
@@ -137,4 +206,27 @@ test('a jump shows the target in its surroundings and returns to the newest', as
     wrapper: providers(later),
   });
   await screen.findByText(/cannot be shown in this version|bu sürümde gösterilemiyor/i);
+
+  // The server holds it but cannot be reached: the connection is named, and a retry gets there.
+  cleanup();
+  const offline = new FakeChat();
+  offline.add(...messages(6, 60));
+  offline.serverOnly = messages(1, 5);
+  offline.loadOlderFails = true;
+  render(<ConversationTimeline conversationId={CONVERSATION} targetSeq={2n} />, {
+    wrapper: providers(offline),
+  });
+  await screen.findByText(/no connection|bağlantı yok/i);
+  offline.loadOlderFails = false;
+  // The banner's retry (the history header above the rows offers one too).
+  const [retry] = screen.getAllByRole('button', {
+    name: /^(Try again|Yeniden dene)$/,
+    hidden: true,
+  });
+  if (retry === undefined) throw new Error('no retry');
+  await userEvent.click(retry);
+  const reached = await screen.findByText('message 2');
+  await waitFor(() => {
+    expect(reached.closest('article')?.className).toContain('bg-selected');
+  });
 });

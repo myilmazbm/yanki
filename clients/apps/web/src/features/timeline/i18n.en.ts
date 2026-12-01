@@ -7,6 +7,7 @@ export default {
   conversationUntitled: 'Untitled conversation',
   conversationLoading: 'Loading the conversation',
   conversationUnknown: 'This conversation was not found, or you are no longer a member.',
+  conversationUnknownTitle: 'Conversation not found',
   emptyConversation: 'No messages yet. Write the first one.',
   historyStart: 'Start of the conversation',
   historyLoading: 'Loading older messages',
@@ -24,6 +25,8 @@ export default {
   jumpUnavailable:
     'This message cannot be shown in this version: it is older than the part of the conversation that can be loaded.',
   jumpNotFound: 'This message was not found or was deleted.',
+  jumpOffline:
+    'This message cannot be loaded now: there is no connection or the server did not answer.',
   everyone: '@channel',
   someone: 'Someone',
   jumpShown: 'Showing the message you looked for.',

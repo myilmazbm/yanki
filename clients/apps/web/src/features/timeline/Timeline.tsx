@@ -1,11 +1,10 @@
 import { ArrowDown } from 'lucide-react';
-import { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, Ref } from 'react';
 import { Virtuoso } from 'react-virtuoso';
 import type { ListProps as VirtuosoListProps, VirtuosoHandle } from 'react-virtuoso';
 import {
   useConnectionState,
-  useConversation,
   useConversationFocus,
   useDirectoryCache,
   usePageReadable,
@@ -17,6 +16,7 @@ import type { ListProps } from '../../ui/index.ts';
 import { announce, Banner, Button, Spinner, useListNavigation, useT } from '../../ui/index.ts';
 import { MessageRow, RowNavigation } from './MessageRow.tsx';
 import { timelineMessages } from './messages.ts';
+import { useConversationStatus } from './status.ts';
 
 /**
  * The virtual list's settings. Spike C's (docs/spike-c-message-list.md §6): measured rows, a
@@ -42,7 +42,10 @@ const LIST_SETTINGS =
 /**
  * How far a jump or the first unread message may reach into history by loading pages (the plan
  * keeps a timeline window to about 2k messages, §6). A target further back waits for the
- * engine's detached ranges (`loadAround`, P19 f).
+ * engine's detached ranges (`loadAround`, P19 f). Open point for the lead: reaching a first unread
+ * message far back loads up to 40 pages one after another behind a spinner, and the window then
+ * keeps every row it loaded (each store change re-reads it); capping the unread reach is a
+ * decision about where a busy conversation opens.
  */
 const REACH_LIMIT = 2_000;
 
@@ -56,7 +59,8 @@ export interface ConversationTimelineProps {
   readonly conversationId: string;
   /**
    * Show the message with this `seq` in its surroundings (P19 (f): a search result, an Activity
-   * item). The route `/c/$conversationId?seq=…` passes it; a new value jumps again.
+   * item). The conversation route's `seq` search parameter passes it (see `index.ts`); a new value
+   * jumps again.
    */
   readonly targetSeq?: bigint | undefined;
   /** The user went back to the newest messages: the caller drops the target (the URL's `seq`). */
@@ -66,7 +70,8 @@ export interface ConversationTimelineProps {
 /**
  * The timeline of one conversation: opens at the newest message, at the first unread one or at a
  * target `seq`; loads history on the way up without moving what is on screen; follows new
- * messages only while the reader is at the bottom; reports what was seen.
+ * messages only while the reader is at the bottom; reports what was seen. A conversation the user
+ * does not know or no longer belongs to says so instead.
  */
 export function ConversationTimeline({
   conversationId,
@@ -75,14 +80,62 @@ export function ConversationTimeline({
 }: ConversationTimelineProps) {
   // Typing indicators and the server's focus rules need the open conversation in the focus set.
   useConversationFocus(conversationId);
+  const t = useT(timelineMessages);
+  const status = useConversationStatus(conversationId);
+  // The read cursor when the conversation opened, taken from its first known view: the unread
+  // divider stays where it was while the reader moves the cursor.
+  const [opened, setOpened] = useState<{ readonly id: string; readonly unreadAfter?: bigint }>();
+  if (status.kind === 'known' && opened?.id !== conversationId) {
+    const { view } = status;
+    setOpened(
+      view.unread > 0n
+        ? { id: conversationId, unreadAfter: view.lastReadSeq }
+        : { id: conversationId },
+    );
+  }
+  if (status.kind === 'unknown')
+    return (
+      <div className="flex h-full items-center justify-center p-6 text-fg-muted">
+        <p>{t('conversationUnknown')}</p>
+      </div>
+    );
+  if (opened?.id !== conversationId)
+    return (
+      <div className="flex h-full items-center justify-center" aria-busy>
+        <Spinner label={t('conversationLoading')} />
+      </div>
+    );
+  // Keyed: everything held for one conversation (the window, the placement, what was announced)
+  // starts again for another; the route reuses this component when only its parameter changes.
+  return (
+    <OpenTimeline
+      key={conversationId}
+      conversationId={conversationId}
+      unreadAfter={opened.unreadAfter}
+      targetSeq={targetSeq}
+      onLeaveTarget={onLeaveTarget}
+    />
+  );
+}
+
+/**
+ * The timeline once the conversation is known. Its props are plain values, so a change of the
+ * conversation's view (its read cursor after a seen report, its unread count) does not render it.
+ */
+const OpenTimeline = memo(function OpenTimeline({
+  conversationId,
+  unreadAfter,
+  targetSeq,
+  onLeaveTarget,
+}: {
+  conversationId: string;
+  unreadAfter: bigint | undefined;
+  targetSeq: bigint | undefined;
+  onLeaveTarget: (() => void) | undefined;
+}) {
   const readable = usePageReadable();
   const timeline = useTimeline(conversationId, { readable });
-  const view = useConversation(conversationId);
   const t = useT(timelineMessages);
-  // The read cursor when the conversation opened: the unread divider stays where it was.
-  const [unreadAfter] = useState(() =>
-    view !== undefined && view.unread > 0n ? view.lastReadSeq : undefined,
-  );
   useAnnouncements(timeline.entries, timeline.loaded, readable);
   if (!timeline.loaded)
     return (
@@ -92,17 +145,19 @@ export function ConversationTimeline({
     );
   return (
     <TimelineList
-      key={conversationId}
       timeline={timeline}
       unreadAfter={unreadAfter}
       targetSeq={targetSeq}
       onLeaveTarget={onLeaveTarget}
     />
   );
-}
+});
 
 type Placement =
-  | { readonly kind: 'latest'; readonly notice?: 'jumpUnavailable' | 'jumpNotFound' }
+  | {
+      readonly kind: 'latest';
+      readonly notice?: 'jumpUnavailable' | 'jumpNotFound' | 'jumpOffline';
+    }
   | {
       readonly kind: 'index';
       readonly index: number;
@@ -203,6 +258,11 @@ function TimelineList({
     virtuoso.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' });
     onLeaveTarget?.();
   };
+  // The target's page could not be fetched: ask again, and move to the target once it is there.
+  const retryTarget = (): void => {
+    setRequest({ seq: request.seq, id: request.id + 1 });
+    timeline.loadOlder();
+  };
 
   // ---- What was seen: the lowest fully visible row's `seq`, while the page is readable.
   // Read once the list is still: reading row boxes while it scrolls would force a layout in every
@@ -294,9 +354,16 @@ function TimelineList({
           <Banner
             tone={notice === undefined ? 'info' : 'warning'}
             action={
-              <Button size="sm" variant="secondary" onClick={goToLatest}>
-                {t('jumpToLatest')}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {notice === 'jumpOffline' ? (
+                  <Button size="sm" variant="secondary" onClick={retryTarget}>
+                    {t('historyRetry')}
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="secondary" onClick={goToLatest}>
+                  {t('jumpToLatest')}
+                </Button>
+              </div>
             }
           >
             {notice === undefined ? t('jumpShown') : t(notice)}
@@ -397,6 +464,9 @@ function locate(
       return { kind: 'index', index, key: entry.key, jump: true };
     if (lowest === undefined || targetSeq < lowest) {
       if (canLoad || timeline.loadingOlder) return 'load';
+      // The server could not be reached for the page that holds it (offline, or it refused).
+      if (timeline.olderFailed && entries.length < REACH_LIMIT)
+        return { kind: 'latest', notice: 'jumpOffline' };
       return { kind: 'latest', notice: 'jumpUnavailable' };
     }
     return { kind: 'latest', notice: 'jumpNotFound' };

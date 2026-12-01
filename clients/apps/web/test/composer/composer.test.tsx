@@ -8,9 +8,7 @@ import { Composer } from '../../src/features/composer/index.ts';
 import { DraftStore, watchSession } from '../../src/features/composer/drafts.ts';
 import type * as Lifecycle from '../../src/platform/lifecycle.ts';
 import type { SessionState } from '../../src/platform/lifecycle.ts';
-import { CONVERSATION, FakeChat, providers, SELF } from '../timeline/chat.tsx';
-
-const OTHER_CONVERSATION = '0193a2b4-0000-7000-8000-0000000000c2';
+import { CONVERSATION, FakeChat, OTHER_CONVERSATION, providers, SELF } from '../timeline/chat.tsx';
 
 const SIGNED_IN: SessionState = {
   status: 'signed-in',

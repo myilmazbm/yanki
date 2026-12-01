@@ -6,6 +6,7 @@ export default defineCatalog({
   conversationUntitled: 'Adsız konuşma',
   conversationLoading: 'Konuşma yükleniyor',
   conversationUnknown: 'Bu konuşma bulunamadı ya da artık üyesi değilsiniz.',
+  conversationUnknownTitle: 'Konuşma bulunamadı',
   emptyConversation: 'Henüz mesaj yok. İlk mesajı siz yazın.',
   historyStart: 'Konuşmanın başı',
   historyLoading: 'Eski mesajlar yükleniyor',
@@ -19,6 +20,7 @@ export default defineCatalog({
   jumpUnavailable:
     'Bu mesaj bu sürümde gösterilemiyor: konuşmanın yüklenebilen kısmından daha eski.',
   jumpNotFound: 'Bu mesaj bulunamadı ya da silindi.',
+  jumpOffline: 'Bu mesaj şu an yüklenemiyor: bağlantı yok ya da sunucu yanıt vermedi.',
   everyone: '@kanal',
   someone: 'Biri',
   jumpShown: 'Aranan mesaj gösteriliyor.',

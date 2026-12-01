@@ -18,6 +18,7 @@ import { UiProvider } from '../../src/ui/index.ts';
 export const SELF = '0193a2b4-0000-7000-8000-00000000000a';
 export const OTHER = '0193a2b4-0000-7000-8000-00000000000b';
 export const CONVERSATION = '0193a2b4-0000-7000-8000-0000000000c1';
+export const OTHER_CONVERSATION = '0193a2b4-0000-7000-8000-0000000000c2';
 /** 2026-11-30 10:00 local time: the messages' clock. */
 export const T0 = new Date(2026, 10, 30, 10, 0).getTime();
 
@@ -81,7 +82,8 @@ export class FakeChat {
     teams: [],
     activityVersion: 0,
   };
-  private view = conversationView();
+  /** The conversations the store knows; `CONVERSATION` unless a test adds or drops one. */
+  private readonly views = new Map([[CONVERSATION, conversationView()]]);
   private readonly listeners = new Set<() => void>();
   stored: StoredMessage[] = [];
   readonly reads: bigint[] = [];
@@ -89,6 +91,10 @@ export class FakeChat {
   readonly typings: string[] = [];
   /** While set, `send` rejects as the core does when the store cannot be written. */
   sendFails = false;
+  /** While set, `loadOlder` rejects as the core does when the server cannot be reached. */
+  loadOlderFails = false;
+  /** Messages only the server holds: `loadOlder` stores them. */
+  serverOnly: StoredMessage[] = [];
   readonly client: ChatClient;
   readonly directory = new DirectoryCache({
     resolve: (ids) =>
@@ -104,13 +110,19 @@ export class FakeChat {
           this.listeners.delete(listener);
         };
       },
-      conversation: (id: string) => (id === CONVERSATION ? this.view : undefined),
+      conversation: (id: string) => this.views.get(id),
       dispose: () => undefined,
     };
     const client: Partial<ChatClient> = {
       store,
-      listMessages: (_id: string, query: MessageQuery) => Promise.resolve(this.window(query)),
-      loadOlder: () => Promise.resolve(false),
+      listMessages: (id: string, query: MessageQuery) => Promise.resolve(this.window(id, query)),
+      loadOlder: () => {
+        if (this.loadOlderFails) return Promise.reject(new Error('offline'));
+        const fetched = this.serverOnly;
+        this.serverOnly = [];
+        if (fetched.length > 0) this.add(...fetched);
+        return Promise.resolve(false);
+      },
       markRead: (_id: string, seq: bigint) => {
         this.reads.push(seq);
       },
@@ -131,19 +143,30 @@ export class FakeChat {
     this.directory.setEnabled(true);
   }
 
-  /** Stores messages (a new version of the conversation's messages). */
+  /** Stores messages of one conversation (a new version of its messages). */
   add(...messages: StoredMessage[]): void {
+    const id = messages.at(0)?.conversationId ?? CONVERSATION;
     this.stored = [...this.stored, ...messages].sort((a, b) => Number(a.seq - b.seq));
-    const last = this.stored.at(-1);
-    this.patch({
-      lastSeq: last?.seq ?? 0n,
-      messagesVersion: this.view.messagesVersion + 1,
-    });
+    const last = this.stored.filter((m) => m.conversationId === id).at(-1);
+    this.patch(
+      {
+        lastSeq: last?.seq ?? 0n,
+        messagesVersion: (this.views.get(id)?.messagesVersion ?? 0) + 1,
+      },
+      id,
+    );
   }
 
-  patch(patch: Partial<ConversationView>): void {
-    this.view = { ...this.view, ...patch };
-    this.publish({ conversations: [this.view] });
+  /** Changes a conversation's view; one the store did not know is added. */
+  patch(patch: Partial<ConversationView>, id: string = CONVERSATION): void {
+    this.views.set(id, { ...(this.views.get(id) ?? conversationView({ id })), ...patch });
+    this.publish({ conversations: [...this.views.values()] });
+  }
+
+  /** The store drops a conversation (the user was removed from it). */
+  drop(id: string): void {
+    this.views.delete(id);
+    this.publish({ conversations: [...this.views.values()] });
   }
 
   publish(partial: Partial<ChatState>): void {
@@ -151,8 +174,8 @@ export class FakeChat {
     for (const listener of [...this.listeners]) listener();
   }
 
-  private window(query: MessageQuery): StoredMessage[] {
-    const all = this.stored;
+  private window(id: string, query: MessageQuery): StoredMessage[] {
+    const all = this.stored.filter((m) => m.conversationId === id);
     if (query.afterSeq !== undefined) {
       const after = query.afterSeq;
       return all.filter((m) => m.seq > after).slice(0, query.limit);
