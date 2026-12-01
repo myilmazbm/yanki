@@ -153,7 +153,8 @@ emekli bir anahtar, bir zamanlar koruduğunu çözmek için hâlâ gerekir. Yaln
   (M2, T10; M3 P20 (au)): oluşturmanın idempotentlik anahtarı; konuşma var oldukça saklanır. Oluşturan başına tek anahtar
   uzayıdır: grubun ve kanalın anahtarı kendi satırında, takımınki takımın Genel kanalının satırındadır. Oluşturanın başka bir şey
   için kullandığı anahtarla gelen istek (grup, kanal, takım; başka takımın kanalı) "senin değil" diye `404` alır, o şeyi asla
-  döndürmez.
+  döndürmez. P20 (au) bunu takım ve kanal için söyler; grup tarafı (M2'de anahtar başka türü adlandırınca o konuşma dönüyordu) ve
+  üç oluşturma ucunun protokol cümlesi lider onayı bekler.
 - `topic nvarchar(2000)` (M3TextLengths'ten önce 1.024): kanal konusu, protokolün 1.000 kod noktası (P20 (at)).
 - `UQ (team_id, slug) WHERE team_id IS NOT NULL AND slug IS NOT NULL`: kanal kısa adı takım içinde benzersiz.
 - `visibility tinyint NULL` (M3, T6, `ChannelVisibility`): kanalın görünürlüğü, 0 açık, 1 özel. DM ve grupta NULL; kanal
@@ -416,7 +417,8 @@ kayıt anlamlı kalsın. Sıralı GUID PK sayesinde ekleme kümelenmiş indeksin
   | `team.owner_assign` | `team` / takım kimliği | Kurum yöneticisi sahipsiz takıma sahip atar; `data` atananı taşır |
 
   `data` kimlik taşır, mesaj gövdesi ya da başka kişisel veri taşımaz. Kurum yöneticisinin satırları M1'in admin satırları gibi
-  isteğin istemci adresini `ip_address`'te taşır (P20 (d)); WebSocket'ten gelen moderatör silmesinin satırında adres yoktur.
+  isteğin istemci adresini `ip_address`'te taşır (P20 (d)). Açık nokta (P20 (d), lider kararı bekler): WebSocket'ten gelen
+  moderatör silmesinin satırı bu derlemede adres taşımıyor (`docs/admin-api.md` "Moderasyonun denetim kaydı"); bu bir kural değildir.
 
 **`federation_peers`** — v1.1 için şema yer tutucusu. v1'de hiçbir kod okumaz; federasyonu açan
 göçün tamamen ekleme (additive) olması için şimdiden vardır. `UQ (domain)`.

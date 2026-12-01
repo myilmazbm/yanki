@@ -174,7 +174,7 @@ sohbet API'sindeki gibi dizgedir.
 | `GET /metrics?name=…&from=&to=&limit=` | `MetricsRead` | Adı verilen serilerin dakikalık satırları (`metrics_1m`), kova sonra düğüm sırasıyla | — |
 | `GET /metrics/names?from=&to=` | `MetricsRead` | Pencerede satırı olan seri adları (panelin seçicisi) | — |
 | `GET /client-errors?kind=&from=&to=&limit=&cursor=` | `ClientErrorsRead` | İstemci hata raporları, alınma zamanına göre yeniden eskiye; `kind` alımın kapalı kümesinden (`ClientErrorKinds`), `from`/`to` alınma zamanı | Rapor alımda ayıklanmıştır (belirteç, gövde, kişisel veri saklanmaz, T11); uç ayrıca bir şey eklemez |
-| `GET /loss-audit?day=YYYY-MM-DD&limit=&cursor=` | `LossAuditRead` | Bir UTC gününün kayıp denetimi satırları (oturum başına bir satır, P17 (c), P18 (a)), oturum kimliği sırasıyla sayfa sayfa (P20 (a)); `day` yoksa sunucu saatine göre bugün; imleç gününe bağlıdır (başka günün imleci `400`); `enabled` yanıtlayan düğümde özelliğin açık olup olmadığıdır | konuşma kimlikleri, özetler |
+| `GET /loss-audit?day=YYYY-MM-DD&limit=&cursor=` | `LossAuditRead` | Bir UTC gününün kayıp denetimi satırları (oturum başına bir satır, P17 (c), P18 (a)), oturum kimliği sırasıyla sayfa sayfa (P20 (a)); `day` yoksa imlecin günü, imleç de yoksa sunucu saatine göre bugün (UTC gece yarısından önce okunan bir sayfanın `nextCursor`'ı `day` gönderilmeden de aynı günü okur); imleç gününe bağlıdır (`day` ile başka günün imleci `400`); `enabled` yanıtlayan düğümde özelliğin açık olup olmadığıdır | konuşma kimlikleri, özetler |
 | `GET /audit-log?action=&targetType=&targetId=&limit=&cursor=` | `AuditLogRead` | Denetim kaydı, yeniden eskiye; `action` önektir (`team.`, `message.`), `targetId` yalnız `targetType` ile | `ip_address` |
 | `GET /jobs?state=&limit=&cursor=` | `JobsRead` | İşler, yeniden eskiye; `state`: `pending`, `running`, `succeeded`, `dead`, `cancelled` | işin yükü (`payload`) |
 | `GET /teams?limit=&cursor=` | `TeamsModerate` | Bütün takımlar ada göre: ad, sahip sayısı (0 = sahipsiz, sahip atanabilir), üye sayısı, Genel kanal | takımın üye listesi |
@@ -222,8 +222,10 @@ uygulaması yazar (`ITeamModeration`: `m3-teams`; `RemoveAsOrgAdminAsync`: `m3-c
 `docs/data-model.md` "`audit_logs`" tablosundadır: `conversation.archive`, `conversation.unarchive`, `conversation.member_remove`,
 `team.member_remove`, `team.owner_assign`, `message.moderator_delete`. `data` yalnız kimlik taşır (çıkarılan, atanan; mesaj
 kaldırmada konuşma); gövde taşımaz. Hiçbir şeyi değiştirmeyen çağrı satır yazmaz; reddedilen (`401`/`403`) istek hiçbir arayüze
-ulaşmaz. Admin panelinin dışında, kanal sahibinin ya da yöneticisinin WebSocket'ten yaptığı moderatör silmesinin satırı adres
-taşımaz (WebSocket bağlantısının sohbet use case'ine verdiği istek adres içermez).
+ulaşmaz. **Açık nokta (P20 (d), lider kararı bekler):** admin panelinin dışında, kanal sahibinin ya da yöneticisinin
+WebSocket'ten yaptığı moderatör silmesinin satırı bu derlemede adres taşımıyor, çünkü WebSocket bağlantısının sohbet use case'ine
+verdiği istek (dondurulmuş `IRealtimeConnection` üzerinden) adres içermiyor. Bu bir kural değil, kapatılması beklenen bir eksiktir;
+P20 (d) bu satırların da adres taşımasını ister.
 
 ### Metriklerde sayfa yok
 
