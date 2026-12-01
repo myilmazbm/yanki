@@ -1,3 +1,5 @@
+using Yanki.Search.Index;
+
 namespace Yanki.Search.Feed;
 
 /// <summary>
@@ -7,15 +9,23 @@ namespace Yanki.Search.Feed;
 /// seq below one the read saw was committed before that read ended. Once the settle window has passed that moment by a
 /// margin, a seq still unseen has an id the cursor already passed: it was missed, and its range is read again.
 /// </summary>
-/// <remarks>Not thread-safe: one feed owns it. Bounded: at capacity, conversations without an open gap are dropped
+/// <remarks>
+/// <para>Not thread-safe: one feed owns it. Bounded: at capacity, conversations without an open gap are dropped
 /// (least recently seen first), but their highest seq is kept in a compact map (as many entries as the capacity), so a
 /// conversation seen again resumes from it and a seq it missed meanwhile is still found. A new feed starts with an empty
 /// tracker: it replays a window behind its committed cursor (<see cref="SearchFeedSettings.StartReplay"/>), which applies
-/// the window's rows again and teaches the tracker their conversations' highest seqs.</remarks>
+/// the window's rows again and teaches the tracker their conversations' highest seqs.</para>
+/// <para><b>Searchable-through</b> (P20 (ea)). The feed also observes the rows its eager read applied, so the highest seq
+/// is the highest seq applied (by any read) and a gap holds only seqs no read has applied yet. A conversation's value is
+/// then the highest seq below its lowest open gap (<see cref="TakeSearchable"/>): every seq the feed applied up to it is
+/// in the index, nothing known to be missing is under it. A gap never holds a value down for good: a repair removes it
+/// (<see cref="TakeDue"/>) whether or not the read found the row.</para>
+/// </remarks>
 public sealed class SeqGapTracker
 {
     private readonly Dictionary<Guid, State> _states = [];
     private readonly Dictionary<Guid, long> _dropped = [];
+    private readonly HashSet<Guid> _changed = [];
     private readonly int _capacity;
     private int _openGaps;
 
@@ -32,12 +42,44 @@ public sealed class SeqGapTracker
     /// <summary>Open gaps (ranges of unseen seqs).</summary>
     public int OpenGaps => _openGaps;
 
+    /// <summary>A conversation's searchable-through value changed since the last <see cref="TakeSearchable"/>.</summary>
+    public bool HasChanged => _changed.Count > 0;
+
+    /// <summary>
+    /// The searchable-through value of every conversation whose value may have changed since the last call: its highest
+    /// seq below its lowest open gap, or its highest seq without one. A conversation dropped meanwhile gives its kept
+    /// highest seq (it had no gap), or <see cref="SearchableThroughMap.Unknown"/> when even that was dropped.
+    /// </summary>
+    internal IReadOnlyList<SearchableThrough> TakeSearchable()
+    {
+        if (_changed.Count == 0)
+        {
+            return [];
+        }
+
+        var values = new List<SearchableThrough>(_changed.Count);
+        foreach (Guid conversationId in _changed)
+        {
+            long value = _states.TryGetValue(conversationId, out State? state) ? Through(state)
+                : _dropped.TryGetValue(conversationId, out long high) ? high
+                : SearchableThroughMap.Unknown;
+            values.Add(new SearchableThrough(conversationId, value));
+        }
+
+        _changed.Clear();
+        return values;
+    }
+
+    /// <summary>Forgets which values changed (a feed whose index publishes none).</summary>
+    public void ClearChanged() => _changed.Clear();
+
     /// <summary>
     /// The settle read saw <paramref name="seq"/> of <paramref name="conversationId"/>; <paramref name="readAt"/> is SQL
     /// Server's clock after that read.
     /// </summary>
     public void Observe(Guid conversationId, long seq, DateTime readAt)
     {
+        _changed.Add(conversationId);
         if (!_states.TryGetValue(conversationId, out State? state))
         {
             MakeRoom();
@@ -82,6 +124,7 @@ public sealed class SeqGapTracker
         {
             AddGap(state, state.High + 1, lastSeq, readAt);
             state.High = lastSeq;
+            _changed.Add(conversationId);
         }
     }
 
@@ -111,6 +154,7 @@ public sealed class SeqGapTracker
                     due.Add(new PersistedGap(conversationId, gaps[i].From, gaps[i].Through, gaps[i].FoundAt));
                     gaps.RemoveAt(i);
                     _openGaps--;
+                    _changed.Add(conversationId);
                 }
             }
         }
@@ -161,7 +205,22 @@ public sealed class SeqGapTracker
 
             state.High = Math.Max(state.High, gap.Through);
             AddGap(state, gap.From, gap.Through, gap.FoundAt);
+            _changed.Add(gap.ConversationId);
         }
+    }
+
+    private static long Through(State state)
+    {
+        long through = state.High;
+        if (state.Gaps is { Count: > 0 } gaps)
+        {
+            foreach (Gap gap in gaps)
+            {
+                through = Math.Min(through, gap.From - 1);
+            }
+        }
+
+        return through;
     }
 
     private void AddGap(State state, long from, long through, DateTime foundAt)
@@ -219,6 +278,14 @@ public sealed class SeqGapTracker
             .Take(Math.Max(_states.Count - target, 1))];
         if (_dropped.Count + drop.Count > _capacity)
         {
+            // Forgotten: their published values are withdrawn at the next TakeSearchable (Unknown), so the handle's map
+            // stays as bounded as this tracker. A forgotten conversation had no open gap, so the index holds every seq
+            // the feed was given for it and the request's last seq is a correct bound for it.
+            foreach (Guid id in _dropped.Keys)
+            {
+                _changed.Add(id);
+            }
+
             _dropped.Clear();
         }
 

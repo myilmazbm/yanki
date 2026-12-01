@@ -4,6 +4,7 @@ using Yanki.Core.Ids;
 using Yanki.Core.Search;
 using Yanki.Data.Search;
 using Yanki.Search.Hosting;
+using Yanki.Search.Index;
 using Yanki.Search.Rebuild;
 
 namespace Yanki.Search.Feed;
@@ -28,10 +29,22 @@ namespace Yanki.Search.Feed;
 /// before it is visible. <see cref="SeqGapTracker"/> finds it from the gapless seq, and the conversation's range is read
 /// again; a periodic tail audit compares <c>conversations.last_seq</c> for recently active conversations, which finds a
 /// missed last message.</para>
+/// <para><b>Placeholders.</b> Every row a read returns is applied, a deleted one as a deletion (its placeholder, P20
+/// (dz)): the index keeps one document per seq on every path (eager, settle, repair, changes).</para>
+/// <para><b>Searchable.</b> Applying does not make a row searchable (P20 (ef)). <see cref="RefreshIfDue"/> refreshes the
+/// index when something was applied (or a searchable-through value changed) and <see cref="SearchFeedSettings.RefreshInterval"/>
+/// has passed since the last refresh, and <see cref="CommitAsync"/> refreshes before it returns, so a committed position
+/// (and the safe point the node publishes with it) is searchable. Each refresh publishes the tracker's searchable-through
+/// values, computed before it (<see cref="SeqGapTracker.TakeSearchable"/>). Commit to searchable is thus at most the
+/// poll interval, a read, the refresh interval and one reopen, except behind a gap: a row the eager read skipped (a
+/// later id committed first and an eager read ran in between) holds its conversation's searchable-through value, and so
+/// every newer message of that conversation, until the settle read reaches it (about the margin, 10 s by default), and a
+/// row really missed holds it until its repair (at least twice the margin). Not settled against the 2 s lag line.</para>
 /// </remarks>
 public sealed class SearchFeed
 {
     private readonly ISearchIndexHandle _handle;
+    private readonly IServingIndex? _serving;
     private readonly ISearchFeedReader _reader;
     private readonly ISearchNodeSql _sql;
     private readonly SearchFeedSettings _settings;
@@ -46,6 +59,7 @@ public sealed class SearchFeed
     private Guid? _eager;
     private long _changeCursor;
     private long _lastAudit;
+    private long _lastRefresh;
     private DateTime _caughtUpAt;
     private SearchFeedPosition? _caughtUpPosition;
     private bool _dirty;
@@ -70,6 +84,7 @@ public sealed class SearchFeed
         ArgumentNullException.ThrowIfNull(start);
         ArgumentNullException.ThrowIfNull(time);
         _handle = handle;
+        _serving = handle as IServingIndex;
         _reader = reader;
         _sql = sql;
         _settings = settings;
@@ -95,6 +110,7 @@ public sealed class SearchFeed
         Committed = start;
         SafeAt = safeAt;
         _lastAudit = time.GetTimestamp();
+        _lastRefresh = time.GetTimestamp();
     }
 
     /// <summary>The position the next commit stores: the settled message cursor and the change cursor.</summary>
@@ -128,6 +144,48 @@ public sealed class SearchFeed
 
     /// <summary>Number of open gaps.</summary>
     public int OpenGapCount => _gaps.OpenGaps;
+
+    /// <summary>
+    /// How long until <see cref="RefreshIfDue"/> refreshes the index (zero: now); null when nothing waits for a refresh.
+    /// The owner's loop waits no longer than this between rounds.
+    /// </summary>
+    public TimeSpan? RefreshDueIn
+    {
+        get
+        {
+            if (!NeedsRefresh)
+            {
+                return null;
+            }
+
+            TimeSpan left = _settings.RefreshInterval - _time.GetElapsedTime(_lastRefresh);
+            return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+        }
+    }
+
+    private bool NeedsRefresh => _serving is not null && (_serving.HasUnrefreshed || _gaps.HasChanged);
+
+    /// <summary>
+    /// Refreshes the index if something waits for it and <see cref="SearchFeedSettings.RefreshInterval"/> has passed since
+    /// the last refresh (P20 (ef)). Blocks for the reopen. Call it from the loop that polls.
+    /// </summary>
+    /// <returns>Whether it refreshed.</returns>
+    public bool RefreshIfDue()
+    {
+        if (_serving is null)
+        {
+            _gaps.ClearChanged();
+            return false;
+        }
+
+        if (!NeedsRefresh || _time.GetElapsedTime(_lastRefresh) < _settings.RefreshInterval)
+        {
+            return false;
+        }
+
+        Refresh();
+        return true;
+    }
 
     /// <summary>
     /// One round: changes, the settle read (and what it finds missed), due repairs, the eager read, and now and then the
@@ -219,14 +277,20 @@ public sealed class SearchFeed
                     _metrics?.Applied(SearchNodeMetrics.Kinds.New, page.Documents.Count);
                     _metrics?.Applied(SearchNodeMetrics.Kinds.Delete, page.Deletions.Count);
                     applied += page.Documents.Count + page.Deletions.Count;
+
+                    // The tracker learns the applied seqs at once (searchable-through, SeqGapTracker); a seq below one of
+                    // them that no read applied yet becomes a gap, found no earlier than this round's settle read, so its
+                    // repair waits for the settle window like any other.
                     foreach (SearchDocument document in page.Documents)
                     {
                         _ahead.Add(document.MessageId);
+                        _gaps.Observe(document.ConversationId, document.Seq, keys.ReadAt);
                     }
 
-                    foreach (Guid id in page.Deletions)
+                    foreach (SearchDeletion deletion in page.Deletions)
                     {
-                        _ahead.Add(id);
+                        _ahead.Add(deletion.MessageId);
+                        _gaps.Observe(deletion.ConversationId, deletion.Seq, keys.ReadAt);
                     }
 
                     _dirty = true;
@@ -275,11 +339,18 @@ public sealed class SearchFeed
         return new FeedPollResult(!more, applied);
     }
 
-    /// <summary>Commits the index with <see cref="Position"/>.</summary>
+    /// <summary>Commits the index with <see cref="Position"/>, then makes what it holds searchable (a refresh if one waits).</summary>
     public async Task CommitAsync(CancellationToken cancellationToken)
     {
         SearchFeedPosition position = Position;
         await _handle.CommitAsync(position, cancellationToken);
+
+        // The commit flushed every segment, so this reopen adds none; it makes the safe point below mean "searchable".
+        if (NeedsRefresh)
+        {
+            Refresh();
+        }
+
         Committed = position;
         _dirty = false;
         _repairedSinceCommit.Clear();
@@ -317,12 +388,12 @@ public sealed class SearchFeed
             }
         }
 
-        var deletions = new List<Guid>(changes.Deletions.Count);
-        foreach (Guid id in changes.Deletions)
+        var deletions = new List<SearchDeletion>(changes.Deletions.Count);
+        foreach (SearchDeletion deletion in changes.Deletions)
         {
-            if (!_changesApplied.TryGetValue(id, out SearchDocument? before) || before is not null)
+            if (!_changesApplied.TryGetValue(deletion.MessageId, out SearchDocument? before) || before is not null)
             {
-                deletions.Add(id);
+                deletions.Add(deletion);
             }
         }
 
@@ -338,9 +409,9 @@ public sealed class SearchFeed
             _changesApplied[document.MessageId] = document;
         }
 
-        foreach (Guid id in deletions)
+        foreach (SearchDeletion deletion in deletions)
         {
-            _changesApplied[id] = null;
+            _changesApplied[deletion.MessageId] = null;
         }
 
         _metrics?.Applied(SearchNodeMetrics.Kinds.Edit, upserts.Count);
@@ -376,7 +447,7 @@ public sealed class SearchFeed
             }
 
             var documents = new List<SearchDocument>(rows.Count);
-            var deletions = new List<Guid>();
+            var deletions = new List<SearchDeletion>();
             foreach (SearchRow row in rows)
             {
                 if (row.Document is { } document)
@@ -385,7 +456,7 @@ public sealed class SearchFeed
                 }
                 else
                 {
-                    deletions.Add(row.MessageId);
+                    deletions.Add(row.AsDeletion());
                 }
             }
 
@@ -402,7 +473,7 @@ public sealed class SearchFeed
     }
 
     /// <summary>Applies what the message reads (eager, settle, repair) found; the change path's memory of those ids is dropped.</summary>
-    private ValueTask ApplyAsync(IReadOnlyList<SearchDocument> upserts, IReadOnlyList<Guid> deletions, CancellationToken cancellationToken)
+    private ValueTask ApplyAsync(IReadOnlyList<SearchDocument> upserts, IReadOnlyList<SearchDeletion> deletions, CancellationToken cancellationToken)
     {
         _dirty = true;
         if (_changesApplied.Count > 0)
@@ -412,13 +483,21 @@ public sealed class SearchFeed
                 _changesApplied.Remove(document.MessageId);
             }
 
-            foreach (Guid id in deletions)
+            foreach (SearchDeletion deletion in deletions)
             {
-                _changesApplied.Remove(id);
+                _changesApplied.Remove(deletion.MessageId);
             }
         }
 
         return _handle.ApplyAsync(new SearchIndexBatch(upserts, deletions), cancellationToken);
+    }
+
+    /// <summary>One refresh: the values first (they count only what was applied before it), then the reopen and their publication.</summary>
+    private void Refresh()
+    {
+        IReadOnlyList<SearchableThrough> values = _gaps.TakeSearchable();
+        _serving!.Refresh(values);
+        _lastRefresh = _time.GetTimestamp();
     }
 
     private static List<SeqRange> ToRanges(List<MessageKey> keys)
@@ -481,6 +560,9 @@ public sealed record SearchFeedSettings(TimeSpan Margin, int BatchSize)
 
     /// <summary>Most seq ranges one repair or settle read carries.</summary>
     public int RangesPerRead { get; init; } = 1_000;
+
+    /// <summary>Least time between two refreshes of the index by <see cref="SearchFeed.RefreshIfDue"/> (<c>RefreshIntervalMs</c>, P20 (ef)).</summary>
+    public TimeSpan RefreshInterval { get; init; } = TimeSpan.FromMilliseconds(500);
 }
 
 /// <summary>The stored-id order of message ids (RFC byte order: time order), which <see cref="Guid.CompareTo(Guid)"/> is not.</summary>

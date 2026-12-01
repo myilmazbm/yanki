@@ -1,9 +1,11 @@
+using System.Buffers;
 using System.Globalization;
 using Lucene.Net.Documents;
 using Lucene.Net.Index;
 using Lucene.Net.Store;
 using Lucene.Net.Util;
 using Microsoft.Extensions.Logging;
+using Yanki.Core.Configuration;
 using Yanki.Core.Search;
 using Yanki.Search.Analysis;
 using Yanki.Search.Query;
@@ -14,18 +16,26 @@ namespace Yanki.Search.Index;
 /// <summary>
 /// One open index directory (<see cref="ISearchIndexHandle"/>). Writes go through one <see cref="IndexWriter"/>
 /// (<see cref="TimeOrderMergePolicy"/>: only adjacent segments merge, so doc id order stays close to the order of
-/// addition, P18 (e)); queries read a near-real-time reader that is refreshed after every applied batch, so a batch is
-/// searchable when <see cref="ApplyAsync"/> returns and durable once <see cref="CommitAsync"/> returns. Readers are
-/// reference counted: a query holds its reader until its page is built, a refresh never closes a reader in use.
+/// addition, P18 (e)); queries read a near-real-time reader. Applying a batch does not reopen it (P20 (ef)): a batch is
+/// searchable after the next <see cref="Refresh"/>, which the feed calls on its own cadence together with the
+/// searchable-through values (<see cref="SearchableThroughMap"/>), and durable once <see cref="CommitAsync"/> returns.
+/// Every refreshed reader's segments have their time summaries before a query can acquire it
+/// (<see cref="WarmingReaderManager"/>; merged segments get theirs from the writer's merged-segment warmer, off the
+/// refresh). Readers are reference counted: a query holds its reader until its page is built, a refresh never closes a
+/// reader in use.
 /// A deleted or updated message's text (stored body and terms) stays in its segment's files until that segment is
 /// rewritten; <see cref="PurgeDeletedTextAsync"/> rewrites every segment holding deleted documents (P20 (w)), and the
 /// time the first not yet purged deletion became visible is stored with every commit (<see cref="DeletedTextSince"/>),
 /// so the node's schedule survives a restart.
 /// </summary>
-internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedTextPurge
+internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedTextPurge, IServingIndex
 {
-    /// <summary>The index format this code writes and reads (fields and analyzer chain); stored with every commit.</summary>
-    internal const string Format = "1";
+    /// <summary>
+    /// The index format this code writes and reads (fields and analyzer chain); stored with every commit. 2 (P20 (eg)):
+    /// placeholders for deleted messages, text fields without norms, and the stem rule of m3-search-stem. An index of
+    /// another format is refused (<see cref="InvalidDataException"/>) and the node rebuilds it.
+    /// </summary>
+    internal const string Format = "2";
 
     private const string FormatKey = "yanki.index.format";
     private const string MessageKey = "yanki.feed.message";
@@ -39,7 +49,8 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     private readonly LuceneDirectory _directory;
     private readonly IndexWriter _writer;
     private readonly TimeOrderMergePolicy _mergePolicy;
-    private readonly ReaderManager _readers;
+    private readonly WarmingReaderManager _readers;
+    private readonly SearchableThroughMap _searchable = new();
     private readonly QueryPolicy _policy;
     private readonly SearchIndexMetrics _metrics;
     private readonly TimeProvider _time;
@@ -51,6 +62,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     private long _deletedSince; // UTC ticks; 0: no deletion waits for a purge
     private long _lastPurgeMs = -1; // -1: never purged
     private int _purging;
+    private int _unrefreshed;
     private Task? _merge;
     private int _active = 1;
     private int _disposed;
@@ -62,7 +74,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         _writer = writer;
         _mergePolicy = mergePolicy;
         _committed = committed;
-        _readers = new ReaderManager(writer, true);
+        _readers = new WarmingReaderManager(writer);
         _policy = policy;
         _metrics = metrics;
         _time = time;
@@ -129,6 +141,10 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
                 OpenMode = OpenMode.CREATE_OR_APPEND,
                 MergePolicy = mergePolicy,
                 MergeScheduler = scheduler,
+
+                // A merged segment's time summary is computed on the merge's thread before the merge is visible, so neither
+                // the next refresh nor a query pays for it (P20 (ee)).
+                MergedSegmentWarmer = new TimeSummaryWarmer(),
             };
             writer = new IndexWriter(directory, config);
             SearchFeedPosition? position = null;
@@ -161,6 +177,34 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     }
 
     /// <inheritdoc />
+    public bool HasUnrefreshed => Volatile.Read(ref _unrefreshed) != 0;
+
+    /// <summary>The searchable-through values published with the refreshes (read before a query acquires its reader).</summary>
+    internal SearchableThroughMap Searchable => _searchable;
+
+    /// <summary>Whether every segment of the current reader has its time summary (a query would otherwise compute one; tests).</summary>
+    internal bool EverySegmentSummarized()
+    {
+        Enter();
+        try
+        {
+            DirectoryReader reader = _readers.Acquire();
+            try
+            {
+                return reader.Leaves.All(leaf => LeafTimeInfo.IsComputed(leaf.AtomicReader));
+            }
+            finally
+            {
+                _readers.Release(reader);
+            }
+        }
+        finally
+        {
+            Exit();
+        }
+    }
+
+    /// <inheritdoc />
     public ValueTask ApplyAsync(SearchIndexBatch batch, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(batch);
@@ -173,19 +217,21 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         Enter();
         try
         {
+            // Every write replaces the document with the same key (Lucene applies the delete and the add together for
+            // any reader), so a message has one live document whatever came before: an edit replaces its text, a
+            // deletion replaces it with its placeholder (P20 (dz)), a deletion of a message never indexed adds one.
             // Upserts first, deletions last: a message deleted in the same batch stays deleted (a deletion is final).
             foreach (SearchDocument document in batch.Upserts)
             {
                 _writer.UpdateDocument(IndexFields.IdTerm(document.MessageId), IndexFields.Create(document));
             }
 
-            foreach (Guid deleted in batch.Deletions)
+            foreach (SearchDeletion deleted in batch.Deletions)
             {
-                _writer.DeleteDocuments(IndexFields.IdTerm(deleted));
+                _writer.UpdateDocument(IndexFields.IdTerm(deleted.MessageId), IndexFields.CreatePlaceholder(deleted));
             }
 
-            _readers.MaybeRefreshBlocking();
-            NoteDeletions();
+            Volatile.Write(ref _unrefreshed, 1);
         }
         finally
         {
@@ -193,6 +239,53 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         }
 
         return ValueTask.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public void Refresh(IReadOnlyList<SearchableThrough> searchable)
+    {
+        ArgumentNullException.ThrowIfNull(searchable);
+        Enter();
+        try
+        {
+            // Cleared first: a batch applied while the reader reopens (a purge's apply cannot; the feed serializes its
+            // own) is marked again and waits for the next refresh.
+            Volatile.Write(ref _unrefreshed, 0);
+            _readers.MaybeRefreshBlocking();
+
+            // Only now: every row a value counts was applied before this refresh began, so the reader a query acquires
+            // after reading the value holds it (SearchableThroughMap).
+            _searchable.Publish(searchable);
+
+            // The purge clock starts when a deletion (or an edit's old document) becomes visible.
+            NoteDeletions();
+        }
+        finally
+        {
+            Exit();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<IndexWarmUpResult> WarmUpAsync(TimeSpan readLimit, CancellationToken cancellationToken)
+    {
+        Enter();
+        try
+        {
+            DirectoryReader reader = _readers.Acquire();
+            try
+            {
+                return await IndexWarmUp.RunAsync(reader, readLimit, _time, cancellationToken);
+            }
+            finally
+            {
+                _readers.Release(reader);
+            }
+        }
+        finally
+        {
+            Exit();
+        }
     }
 
     /// <inheritdoc />
@@ -354,9 +447,20 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         cancellationToken.ThrowIfCancellationRequested();
         Enter();
         long started = _time.GetTimestamp();
+
+        // Searchable-through for the scopes, read before the reader is acquired: never newer than that reader
+        // (SearchableThroughMap). Up to 20,000 scopes: pooled, not an allocation per query. A request outside the bounds
+        // reads none; the compile refuses it.
+        int scopeCount = query?.Scopes is { Count: > 0 and <= SearchOptions.MaxScopes } scopes ? scopes.Count : 0;
+        long[] through = ArrayPool<long>.Shared.Rent(Math.Max(1, scopeCount));
         try
         {
-            SearchIndexStatus status = CompiledQuery.TryCompile(query, out CompiledQuery? compiled);
+            if (scopeCount > 0)
+            {
+                _searchable.Read(query!.Scopes, through);
+            }
+
+            SearchIndexStatus status = CompiledQuery.TryCompile(query!, through.AsSpan(0, scopeCount), out CompiledQuery? compiled);
             if (status != SearchIndexStatus.Ok || compiled is null)
             {
                 string refused = status == SearchIndexStatus.InvalidCursor ? SearchIndexMetrics.InvalidCursor : SearchIndexMetrics.InvalidQuery;
@@ -368,7 +472,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
             DirectoryReader reader = _readers.Acquire();
             try
             {
-                SearchIndexPage page = Search(reader, query, compiled, cancellationToken);
+                SearchIndexPage page = Search(reader, query!, compiled, cancellationToken);
                 _metrics.Query(_time.GetElapsedTime(started).TotalMilliseconds, SearchIndexMetrics.Ok);
                 return ValueTask.FromResult(page);
             }
@@ -388,6 +492,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         }
         finally
         {
+            ArrayPool<long>.Shared.Return(through);
             Exit();
         }
     }
@@ -463,7 +568,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     {
         if (compiled.Cursor?.Typo == true)
         {
-            compiled = compiled.WithTypo(TypoExpansion.Expand(reader, compiled, _policy));
+            compiled = compiled.WithTypo(TypoExpansion.Expand(reader, compiled, _policy, new QueryWork(cancellationToken, _policy.CancellationProbe)));
         }
 
         IReadOnlyList<Collected> hits = Walk(reader, compiled, cancellationToken);
@@ -471,7 +576,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         {
             // K9: typo tolerance only when results are few. The typo-tolerant list holds every strict result too
             // (each clause keeps its exact and stem forms), so the first page is simply replaced.
-            IReadOnlyList<string>[] typo = TypoExpansion.Expand(reader, compiled, _policy);
+            IReadOnlyList<string>[] typo = TypoExpansion.Expand(reader, compiled, _policy, new QueryWork(cancellationToken, _policy.CancellationProbe));
             if (typo.Any(t => t.Count > 0))
             {
                 compiled = compiled.WithTypo(typo);
@@ -492,8 +597,13 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         return new SearchIndexPage(SearchIndexStatus.Ok, results, next);
     }
 
+    /// <summary>
+    /// One walk: the form (P20 (eb): the rule, or the forced form), the walk, and its log line (the form, both
+    /// estimates and the work; no text, no id).
+    /// </summary>
     private IReadOnlyList<Collected> Walk(DirectoryReader reader, CompiledQuery compiled, CancellationToken cancellationToken)
     {
+        long started = _time.GetTimestamp();
         long driving = reader.NumDocs;
         if (compiled.Text.Clauses.Count > 0)
         {
@@ -502,10 +612,24 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
                 .Min();
         }
 
-        var shape = new QueryShape(reader.NumDocs, driving, compiled.Scopes.VisibleDocuments, compiled.Scopes.Count, reader.Leaves.Count, compiled.Limit + 1);
-        FilterForm form = _policy.Selector.Select(shape);
-        IReadOnlyList<Collected> hits = QueryWalk.Run(reader, compiled, form, _policy, cancellationToken, out long candidates);
-        SearchIndexLog.Walked(_logger, form, candidates, hits.Count);
+        int segments = reader.Leaves.Count;
+        var shape = new QueryShape(reader.NumDocs, driving, compiled.Scopes.VisibleDocuments, compiled.Scopes.Spread(segments), compiled.Scopes.Count, segments, compiled.Limit + 1);
+        FormChoice choice = FormSelection.Choose(shape, _policy.ForcedForm);
+        var work = new QueryWork(cancellationToken, _policy.CancellationProbe);
+        IReadOnlyList<Collected> hits = QueryWalk.Run(reader, compiled, choice.Form, _policy, work);
+        double elapsedMs = _time.GetElapsedTime(started).TotalMilliseconds;
+        SearchIndexLog.Walked(
+            _logger,
+            choice.Form,
+            choice.Forced,
+            choice.TermCost,
+            choice.ConversationCost,
+            work.Segments,
+            work.Seeks,
+            work.Postings,
+            work.Candidates,
+            hits.Count,
+            elapsedMs);
         return hits;
     }
 
@@ -529,6 +653,12 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     }
 
     private static long Get(AtomicReader leaf, string field, int doc) => leaf.GetNumericDocValues(field)!.Get(doc);
+
+    /// <summary>Computes a merged segment's time summary before the merge is visible (<see cref="LeafTimeInfo"/>).</summary>
+    private sealed class TimeSummaryWarmer : IndexWriter.IndexReaderWarmer
+    {
+        public override void Warm(AtomicReader reader) => LeafTimeInfo.Compute(reader);
+    }
 
     /// <summary>Commits with <paramref name="position"/> and the purge schedule. Hold <see cref="_commitGate"/>.</summary>
     private void CommitLocked(SearchFeedPosition? position)

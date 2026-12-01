@@ -53,7 +53,7 @@ public sealed class DeletedTextPurgeTests
         var purge = (IDeletedTextPurge)index.Handle;
         Assert.Null(purge.DeletedTextSince);
         SearchDocument edited = documents[57] with { Body = "ortak duzeltilmis" };
-        await index.ApplyAsync([edited], documents[13].MessageId);
+        await index.ApplyAsync([edited], documents[13]);
         await index.Handle.CommitAsync(new SearchFeedPosition(documents[^1].MessageId, 3), CancellationToken.None);
         Assert.NotNull(purge.DeletedTextSince);
         Assert.True(ContainsInAnyFile(index.Path, deletedText) && ContainsInAnyFile(index.Path, editedText), "a deletion alone leaves the text in the files");
@@ -84,7 +84,8 @@ public sealed class DeletedTextPurgeTests
                 for (int doc = 0; doc < leaf.AtomicReader.MaxDoc; doc++)
                 {
                     long t = ticks.Get(doc);
-                    if (documents[57].CreatedAt.Ticks != t)
+                    // The edited message and the deleted one's placeholder were re-added at the end with their old time.
+                    if (documents[57].CreatedAt.Ticks != t && documents[13].CreatedAt.Ticks != t)
                     {
                         Assert.True(t >= previous, "doc id order left time order");
                         previous = t;
@@ -103,7 +104,7 @@ public sealed class DeletedTextPurgeTests
         Guid conversation = Guid.NewGuid();
         SearchDocument[] documents = [.. Enumerable.Range(1, 4).Select(i => TestIndex.Doc(conversation, i, "mesaj " + i, At.AddSeconds(i)))];
         await index.ApplyAsync(documents);
-        await index.ApplyAsync([], documents[1].MessageId);
+        await index.ApplyAsync([], documents[1]);
         DateTime since = ((IDeletedTextPurge)index.Handle).DeletedTextSince!.Value;
         await index.Handle.CommitAsync(new SearchFeedPosition(documents[^1].MessageId, 1), CancellationToken.None);
 
@@ -140,7 +141,7 @@ public sealed class DeletedTextPurgeTests
         Guid conversation = Guid.NewGuid();
         const int Segments = 8;
         const int PerSegment = 15_000;
-        var deletions = new List<Guid>();
+        var deletions = new List<SearchDocument>();
         for (int segment = 0; segment < Segments; segment++)
         {
             var upserts = new SearchDocument[PerSegment];
@@ -150,7 +151,7 @@ public sealed class DeletedTextPurgeTests
                 upserts[i] = TestIndex.Doc(conversation, n + 1, "ortak mesaj govdesi " + n, At.AddSeconds(n));
                 if (i % 100 == 0)
                 {
-                    deletions.Add(upserts[i].MessageId);
+                    deletions.Add(upserts[i]);
                 }
             }
 

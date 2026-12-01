@@ -29,8 +29,9 @@ public interface ISearchFeedReader
         throw new NotSupportedException("The search feed is not implemented yet (m3-search-node).");
 
     /// <summary>
-    /// The rebuild scan: every live (not deleted) message after <paramref name="afterMessageId"/> in time order, at most
-    /// <paramref name="limit"/> (P18 e: a rebuild adds in time order too).
+    /// The rebuild scan: every message after <paramref name="afterMessageId"/> in time order, at most
+    /// <paramref name="limit"/> (P18 e: a rebuild adds in time order too); a deleted one comes as a deletion (P20 (dz):
+    /// the rebuild writes its placeholder).
     /// </summary>
     Task<SearchFeedPage> ReadForRebuildAsync(Guid? afterMessageId, int limit, CancellationToken cancellationToken) =>
         throw new NotSupportedException("The search rebuild is not implemented yet (m3-search-node).");
@@ -38,15 +39,15 @@ public interface ISearchFeedReader
 
 /// <summary>A page of the new-message feed or the rebuild scan.</summary>
 /// <param name="Documents">Live messages to add, in time order.</param>
-/// <param name="Deletions">Ids of messages read in the window that are already deleted.</param>
+/// <param name="Deletions">Messages read in the window that are already deleted.</param>
 /// <param name="LastMessageId">The id the next page starts after; null when the page is empty.</param>
-public sealed record SearchFeedPage(IReadOnlyList<SearchDocument> Documents, IReadOnlyList<Guid> Deletions, Guid? LastMessageId);
+public sealed record SearchFeedPage(IReadOnlyList<SearchDocument> Documents, IReadOnlyList<SearchDeletion> Deletions, Guid? LastMessageId);
 
 /// <summary>A page of the change feed.</summary>
 /// <param name="Upserts">Current state of edited messages that are not deleted.</param>
-/// <param name="Deletions">Ids of deleted messages.</param>
+/// <param name="Deletions">Deleted messages (and messages whose row is gone: their time is their id's time).</param>
 /// <param name="LastChangeId">The change id the next page starts after (the input when nothing could be read).</param>
-public sealed record SearchChangePage(IReadOnlyList<SearchDocument> Upserts, IReadOnlyList<Guid> Deletions, long LastChangeId);
+public sealed record SearchChangePage(IReadOnlyList<SearchDocument> Upserts, IReadOnlyList<SearchDeletion> Deletions, long LastChangeId);
 
 /// <summary>
 /// M3 (T9): the <c>search_nodes</c> rows. Each search node writes its own row (m3-search-node); <c>api</c> nodes read the

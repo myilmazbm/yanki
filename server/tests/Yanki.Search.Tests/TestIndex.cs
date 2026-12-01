@@ -38,8 +38,17 @@ internal sealed class TestIndex : IAsyncDisposable
         Handle = await Engine.OpenAsync(Path, CancellationToken.None);
     }
 
-    public ValueTask ApplyAsync(IReadOnlyList<SearchDocument> upserts, params Guid[] deletions) =>
-        Handle.ApplyAsync(new SearchIndexBatch(upserts, deletions), CancellationToken.None);
+    /// <summary>Applies a batch (each deleted message becomes its placeholder) and refreshes: the batch is searchable on return.</summary>
+    public async ValueTask ApplyAsync(IReadOnlyList<SearchDocument> upserts, params SearchDocument[] deleted)
+    {
+        await Handle.ApplyAsync(new SearchIndexBatch(upserts, [.. deleted.Select(Deletion)]), CancellationToken.None);
+        Refresh();
+    }
+
+    /// <summary>Makes what was applied searchable, publishing <paramref name="searchable"/> with it.</summary>
+    public void Refresh(params SearchableThrough[] searchable) => ((IServingIndex)Handle).Refresh(searchable);
+
+    public static SearchDeletion Deletion(SearchDocument message) => new(message.MessageId, message.ConversationId, message.Seq, message.CreatedAt);
 
     public async Task<SearchIndexPage> SearchAsync(string text, IReadOnlyList<SearchScope> scopes, int limit = 50, ReadOnlyMemory<byte> cursor = default, IReadOnlyList<Guid>? senders = null, DateTime? after = null, DateTime? before = null) =>
         await Handle.SearchAsync(new SearchIndexQuery(text, scopes, senders ?? [], after, before, limit, cursor), CancellationToken.None);

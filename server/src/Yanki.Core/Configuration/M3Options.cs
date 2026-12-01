@@ -141,8 +141,45 @@ public sealed class SearchOptions
     [Range(1, 87_600)]
     public int DeletedTextMaxAgeHours { get; set; } = 168;
 
-    /// <summary>Most conversation scopes one request to a search node carries (P10); a user above it without <c>in</c> gets 422.</summary>
-    public const int MaxScopes = 100_000;
+    /// <summary>
+    /// P20 (ef): how often a search node makes what its feed applied searchable (milliseconds). Applying a batch does not
+    /// reopen the index reader; a refresh happens when something was applied since the last one and this long has
+    /// passed, and at every commit of the feed (at most once a second), so values above 1,000 change little under a
+    /// steady feed. Part of the commit-to-searchable delay (target 2 s, docs/m3-plan.md §1.3 item 4).
+    /// </summary>
+    [Range(10, 60_000)]
+    public int RefreshIntervalMs { get; set; } = 500;
+
+    /// <summary>
+    /// P20 (eh): most message rows a rebuild's scan reads per second, 0 for no limit. Paced on the process clock between
+    /// pages of <see cref="FeedBatchSize"/> rows; a limit lengthens the rebuild, which <see cref="ChangeRetentionHours"/>
+    /// must still cover.
+    /// </summary>
+    [Range(0, 10_000_000)]
+    public int RebuildRowsPerSecond { get; set; }
+
+    /// <summary>
+    /// P20 (ee): how long a search node may spend reading its index's doc values and term dictionaries into memory before
+    /// it reports ready, at start and before it switches to a rebuilt generation (seconds; 0 skips the reading). The
+    /// per-segment time summaries are computed before ready whatever this says. When the limit runs out the node becomes
+    /// ready anyway and logs how far it got.
+    /// </summary>
+    [Range(0, 3_600)]
+    public int WarmUpLimitSeconds { get; set; } = 120;
+
+    /// <summary>
+    /// P20 (eb), a diagnostic: the filter form every query of a search node runs in, whatever the selection rule says.
+    /// Empty (the default): the rule chooses; <c>term</c> or <c>conversation</c>: that form. For refitting the rule's
+    /// constants on a real index (<c>m3-measure</c>), never for normal operation; read once at start.
+    /// </summary>
+    [RegularExpression("^(term|conversation)$")]
+    public string? ForceFilterForm { get; set; }
+
+    /// <summary>
+    /// Most conversation scopes one request to a search node carries (P10, lowered by P20 (ec)); a user above it without
+    /// <c>in</c> gets 422. The mesh's search messages are sized for it (mesh.proto, <c>SearchWire.MaxMessageBytes</c>).
+    /// </summary>
+    public const int MaxScopes = 20_000;
 
     /// <summary>Most terms in <c>q</c> (P10).</summary>
     public const int MaxTerms = 16;

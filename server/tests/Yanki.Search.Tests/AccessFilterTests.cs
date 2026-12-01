@@ -5,19 +5,19 @@ namespace Yanki.Search.Tests;
 
 /// <summary>
 /// The authorization filter and the cursor as untrusted input (T10, P10): no form, no query form and no cursor returns
-/// a document outside the scopes or below a scope's frontier.
+/// a document outside the scopes, below a scope's frontier or above its last seq (P20 (ea)).
 /// </summary>
 public sealed class AccessFilterTests
 {
     private static readonly DateTime At = new(2026, 11, 20, 10, 0, 0, DateTimeKind.Utc);
 
-    public static TheoryData<int> Forms => [(int)FilterForm.TermDriven, (int)FilterForm.FilterDriven, (int)FilterForm.ConversationDriven];
+    public static TheoryData<int> Forms => [(int)FilterForm.TermDriven, (int)FilterForm.ConversationDriven];
 
     [Theory]
     [MemberData(nameof(Forms))]
-    public async Task Nothing_outside_the_scopes_or_below_a_frontier_whatever_the_scope_numbers_claim(int form)
+    public async Task Nothing_outside_the_scopes_or_its_seq_range_whatever_the_scope_numbers_claim(int form)
     {
-        await using TestIndex index = await TestIndex.OpenAsync(QueryPolicy.Default with { Selector = new FixedFilterFormSelector((FilterForm)form), TypoEnabled = false });
+        await using TestIndex index = await TestIndex.OpenAsync(QueryPolicy.Default with { ForcedForm = (FilterForm)form, TypoEnabled = false });
         Guid mine = Guid.NewGuid();
         Guid other = Guid.NewGuid();
         var documents = new List<SearchDocument>();
@@ -29,17 +29,17 @@ public sealed class AccessFilterTests
 
         await index.ApplyAsync(documents);
 
-        // The frontier is 15; LastSeq lies (too small, too large, unknown) and the conversation is named twice with
-        // a wider frontier: the filter keeps the narrower one and never reads LastSeq for access.
-        foreach (long lastSeq in new long[] { 0, 1, 15, long.MaxValue })
+        // The frontier is 15; LastSeq is too small, inside, unknown or too large, and the conversation is named twice
+        // with a wider frontier: the filter keeps the narrower bounds, and LastSeq only ever narrows.
+        foreach ((long lastSeq, int expected) in new (long, int)[] { (1, 0), (15, 1), (17, 3), (0, 6), (long.MaxValue, 6) })
         {
-            SearchScope[] scopes = [new(mine, 15, lastSeq), new(mine, 1, lastSeq)];
+            SearchScope[] scopes = [new(mine, 15, lastSeq), new(mine, 1, 0)];
             foreach (string text in new[] { "gizli", "\"gizli plan\"", "gizli plan", string.Empty })
             {
                 var query = new SearchIndexQuery(text, scopes, [], null, null, 3, default);
                 List<SearchHitRecord> hits = await index.SearchAllAsync(query);
-                Assert.Equal(6, hits.Count);
-                Assert.All(hits, h => Assert.True(h.ConversationId == mine && h.Seq >= 15));
+                Assert.Equal(expected, hits.Count);
+                Assert.All(hits, h => Assert.True(h.ConversationId == mine && h.Seq >= 15 && (lastSeq == 0 || h.Seq <= lastSeq)));
             }
         }
     }

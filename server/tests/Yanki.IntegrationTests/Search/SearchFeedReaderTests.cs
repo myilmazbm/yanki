@@ -92,7 +92,8 @@ public sealed class SearchFeedReaderTests(YankiDatabaseFixture fixture) : IClass
 
         SearchFeedPage eager = await reader.ReadNewMessagesAsync(after, TimeSpan.Zero, 1_000, CancellationToken.None);
         Assert.Equal([old, fresh], eager.Documents.Where(document => document.ConversationId == conversation).Select(document => document.MessageId));
-        Assert.Contains(deleted, eager.Deletions);
+        SearchDeletion deletion = Assert.Single(eager.Deletions, d => d.MessageId == deleted);
+        Assert.Equal((conversation, 2L), (deletion.ConversationId, deletion.Seq));
 
         IReadOnlyList<SearchRow> rows = await sql.ReadMessagesAsync([new SeqRange(conversation, 1, 5)], CancellationToken.None);
         Assert.Equal([false, true, false], rows.Select(row => row.Deleted));

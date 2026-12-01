@@ -8,10 +8,13 @@ using Yanki.Search.Query;
 namespace Yanki.Search.Tests;
 
 /// <summary>
-/// The three filter forms and the default selection give, page by page through their cursors, exactly the list a
-/// plain reference computes without any walk, stop or index (P18 (f)) — on generated data whose doc id order is only
-/// close to time order (jitter), with edits that re-add old messages at the end, deletions, equal times, and segments
-/// small enough that the backward windows and the early stop run.
+/// The two filter forms and the default selection give, page by page through their cursors, exactly the list a
+/// plain reference computes without any walk, stop or index (P20 (dz)–(eb)) — on generated data whose doc id order is
+/// only close to time order (jitter) and whose batches are applied shuffled (a conversation's rows out of seq order),
+/// with edits that re-add old messages at the end, deletions (placeholders), equal times, rows never indexed (the
+/// one-document-per-seq invariant broken on purpose), searchable-through values below some conversations' last seq,
+/// scopes with an unknown, a current and a stale last seq, and segments small enough that the backward windows, the
+/// early stop and the counting stop run.
 /// </summary>
 public sealed class FilterFormEquivalenceTests
 {
@@ -21,20 +24,19 @@ public sealed class FilterFormEquivalenceTests
         "meeting", "meetings", "kitap", "kitabı", "proje", "yarın", "release", "plan", "bütçe",
     ];
 
-    public static TheoryData<string> Selectors => ["term", "filter", "conversation", "default"];
+    public static TheoryData<string> Selectors => ["term", "conversation", "default"];
 
     [Theory]
     [MemberData(nameof(Selectors))]
     public async Task Every_form_matches_the_reference(string selector)
     {
-        IFilterFormSelector chosen = selector switch
+        FilterForm? forced = selector switch
         {
-            "term" => new FixedFilterFormSelector(FilterForm.TermDriven),
-            "filter" => new FixedFilterFormSelector(FilterForm.FilterDriven),
-            "conversation" => new FixedFilterFormSelector(FilterForm.ConversationDriven),
-            _ => new CostFilterFormSelector(),
+            "term" => FilterForm.TermDriven,
+            "conversation" => FilterForm.ConversationDriven,
+            _ => null,
         };
-        QueryPolicy policy = QueryPolicy.Default with { Selector = chosen, TypoEnabled = false, MinWindow = LeafTimeInfo.Block, SinglePass = 16 };
+        QueryPolicy policy = QueryPolicy.Default with { ForcedForm = forced, TypoEnabled = false, MinWindow = LeafTimeInfo.Block, SinglePass = 16 };
         await using TestIndex index = await TestIndex.OpenAsync(policy);
         Corpus corpus = await Corpus.BuildAsync(index, seed: 20261201);
         await index.Handle.CommitAsync(new SearchFeedPosition(null, 1), CancellationToken.None);
@@ -52,6 +54,7 @@ public sealed class FilterFormEquivalenceTests
             List<SearchDocument> expected = corpus.Reference(query);
             Assert.Equal(expected.Select(d => d.MessageId), actual.Select(h => h.MessageId));
             Assert.Equal(expected.Select(d => (d.ConversationId, d.Seq, d.SenderId)), actual.Select(h => (h.ConversationId, h.Seq, h.SenderId)));
+            Assert.DoesNotContain(actual, h => corpus.Deleted.Contains(h.MessageId));
         }
     }
 
@@ -62,6 +65,7 @@ public sealed class FilterFormEquivalenceTests
         private readonly Guid[] _conversations;
         private readonly Guid[] _senders;
         private readonly Dictionary<Guid, long> _lastSeq = [];
+        private readonly Dictionary<Guid, long> _through = [];
 
         private Corpus(int seed)
         {
@@ -72,13 +76,16 @@ public sealed class FilterFormEquivalenceTests
 
         public DateTime Start { get; } = new(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc);
 
+        /// <summary>Messages deleted (each has a placeholder in the index).</summary>
+        public HashSet<Guid> Deleted { get; } = [];
+
         public static async Task<Corpus> BuildAsync(TestIndex index, int seed)
         {
             var corpus = new Corpus(seed);
             const int Messages = 12_000;
             long previousTicks = 0;
             var batch = new List<SearchDocument>();
-            var deletions = new List<Guid>();
+            var deletions = new List<SearchDocument>();
             for (int i = 0; i < Messages; i++)
             {
                 Guid conversation = corpus._conversations[corpus._random.Next(corpus._conversations.Length)];
@@ -97,8 +104,15 @@ public sealed class FilterFormEquivalenceTests
                     new DateTime(Math.Max(ticks, corpus.Start.Ticks), DateTimeKind.Utc),
                     null,
                     corpus.Body());
-                batch.Add(document);
-                corpus._live[document.MessageId] = document;
+
+                // A row the index never gets (its seq has no document: the invariant broken on purpose, in a few
+                // conversations only, so the other scopes still complete their counts).
+                bool lost = (conversation == corpus._conversations[3] || conversation == corpus._conversations[11]) && seq % 97 == 50;
+                if (!lost)
+                {
+                    batch.Add(document);
+                    corpus._live[document.MessageId] = document;
+                }
 
                 // Edits re-add an older message (original time and seq) at the end of the doc id order; deletions remove one.
                 if (corpus._live.Count > 10 && corpus._random.NextDouble() < 0.03)
@@ -112,19 +126,35 @@ public sealed class FilterFormEquivalenceTests
                 if (corpus._live.Count > 10 && corpus._random.NextDouble() < 0.02)
                 {
                     SearchDocument gone = corpus.Any();
-                    deletions.Add(gone.MessageId);
+                    deletions.Add(gone);
+                    corpus.Deleted.Add(gone.MessageId);
                     corpus._live.Remove(gone.MessageId);
                     batch.RemoveAll(d => d.MessageId == gone.MessageId);
                 }
 
                 if (batch.Count >= 300 || i == Messages - 1)
                 {
-                    await index.ApplyAsync([.. batch], [.. deletions]);
+                    // Shuffled: a conversation's rows reach the index out of seq order (and out of time order). A message
+                    // edited within the batch is applied once, in its latest state.
+                    List<SearchDocument> latest = [.. batch.GroupBy(d => d.MessageId).Select(g => g.Last())];
+                    corpus._random.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(latest));
+                    await index.ApplyAsync(latest, [.. deletions]);
                     batch.Clear();
                     deletions.Clear();
                 }
             }
 
+            // Searchable-through below the last seq in some conversations (rows above it are not visible yet), one at 0.
+            var through = new List<SearchableThrough>();
+            for (int c = 0; c < corpus._conversations.Length; c += 4)
+            {
+                Guid conversation = corpus._conversations[c];
+                long value = c == 8 ? 0 : Math.Max(0, corpus._lastSeq.GetValueOrDefault(conversation) - corpus._random.Next(0, 6));
+                corpus._through[conversation] = value;
+                through.Add(new SearchableThrough(conversation, value));
+            }
+
+            index.Refresh([.. through]);
             return corpus;
         }
 
@@ -134,9 +164,15 @@ public sealed class FilterFormEquivalenceTests
             SearchScope[] few = [.. _conversations.Take(3).Select(c => new SearchScope(c, (_lastSeq.GetValueOrDefault(c) / 2) + 1, _lastSeq.GetValueOrDefault(c)))];
             SearchScope[] unknown = [.. _conversations.Skip(5).Take(12).Select(c => new SearchScope(c, _random.Next(1, 60), 0))];
             SearchScope[] one = [new SearchScope(_conversations[7], 10, 10)];
+
+            // The thin profile (P20 (dz)): every conversation, its last one to three messages visible; and the same with a
+            // stale last seq (messages sent after the read), some scopes named twice. One thin scope spans its whole history,
+            // which lacks seqs (lost rows): its count never completes.
+            SearchScope[] thin = [.. _conversations.Select(c => new SearchScope(c, c == _conversations[3] ? 1 : Math.Max(1, _lastSeq.GetValueOrDefault(c) - _random.Next(0, 3)), _lastSeq.GetValueOrDefault(c)))];
+            SearchScope[] stale = [.. _conversations.Select(c => new SearchScope(c, Math.Max(1, _lastSeq.GetValueOrDefault(c) - 9), _lastSeq.GetValueOrDefault(c) - 4)), .. thin.Take(4)];
             DateTime middle = Start.AddDays(10);
             string[] texts = ["toplantı", "rapor yarın", "\"proje toplantı\"", "gorusme", "istanbul meetings", "bütçe", string.Empty];
-            foreach (SearchScope[] scopes in new[] { all, few, unknown, one })
+            foreach (SearchScope[] scopes in new[] { all, few, unknown, one, thin, stale })
             {
                 foreach (string text in texts)
                 {
@@ -159,11 +195,28 @@ public sealed class FilterFormEquivalenceTests
         public List<SearchDocument> Reference(SearchIndexQuery query)
         {
             QueryText text = QueryText.Parse(query.Text)!;
-            var frontiers = query.Scopes.ToDictionary(s => s.ConversationId, s => s.VisibleFromSeq);
+
+            // The visibility rule (P20 (ea)): frontier <= seq <= effective last, the smaller of the request's last seq (0:
+            // none) and the searchable-through value (when the node has one); a conversation named twice keeps the
+            // narrower bounds.
+            var ranges = new Dictionary<Guid, (long From, long Last)>();
+            foreach (SearchScope scope in query.Scopes)
+            {
+                long last = scope.LastSeq > 0 ? scope.LastSeq : long.MaxValue;
+                if (_through.TryGetValue(scope.ConversationId, out long through))
+                {
+                    last = Math.Min(last, through);
+                }
+
+                ranges[scope.ConversationId] = ranges.TryGetValue(scope.ConversationId, out (long From, long Last) r)
+                    ? (Math.Max(r.From, scope.VisibleFromSeq), Math.Min(r.Last, last))
+                    : (scope.VisibleFromSeq, last);
+            }
+
             var matches = new List<(SearchDocument Document, int Class)>();
             foreach (SearchDocument document in _live.Values)
             {
-                if (!frontiers.TryGetValue(document.ConversationId, out long frontier) || document.Seq < frontier
+                if (!ranges.TryGetValue(document.ConversationId, out (long From, long Last) range) || document.Seq < range.From || document.Seq > range.Last
                     || (query.SenderIds.Count > 0 && !query.SenderIds.Contains(document.SenderId))
                     || (query.After is DateTime after && document.CreatedAt < after)
                     || (query.Before is DateTime before && document.CreatedAt >= before))

@@ -34,10 +34,11 @@ public sealed class EarlyStopTests
         var query = new SearchIndexQuery("ortak", [TestIndex.Scope(conversation)], [], null, null, 10, default);
         Assert.Equal(SearchIndexStatus.Ok, CompiledQuery.TryCompile(query, out CompiledQuery? compiled));
         using DirectoryReader reader = DirectoryReader.Open(FSDirectory.Open(index.Path));
-        IReadOnlyList<Collected> hits = QueryWalk.Run(reader, compiled!, FilterForm.TermDriven, QueryPolicy.Default, CancellationToken.None, out long candidates);
+        var work = new QueryWork(CancellationToken.None);
+        IReadOnlyList<Collected> hits = QueryWalk.Run(reader, compiled!, FilterForm.TermDriven, QueryPolicy.Default, work);
 
         Assert.Equal(11, hits.Count);
         Assert.Equal(all[^1].CreatedAt.Ticks, hits[0].Key.Ticks);
-        Assert.InRange(candidates, 11, 3 * QueryPolicy.Default.MinWindow);
+        Assert.InRange(work.Candidates, 11, 3 * QueryPolicy.Default.MinWindow);
     }
 }

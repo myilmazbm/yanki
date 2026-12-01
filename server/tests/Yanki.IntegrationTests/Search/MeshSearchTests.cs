@@ -216,6 +216,32 @@ public sealed class MeshSearchTests(ITestOutputHelper output) : IAsyncLifetime
     }
 
     /// <summary>
+    /// The largest request the contract allows (P20 (ec): 20,000 scopes with the largest seqs, 20 senders, the longest
+    /// text in three-byte characters, the longest cursor) fits the search service's explicit message size with room: a
+    /// higher scope limit without a larger size would fail only at the limit, in production.
+    /// </summary>
+    [Fact]
+    public void The_largest_request_fits_the_message_size_three_times()
+    {
+        var scopes = new CoreSearchScope[SearchOptions.MaxScopes];
+        for (int i = 0; i < scopes.Length; i++)
+        {
+            scopes[i] = new CoreSearchScope(Guid.CreateVersion7(), long.MaxValue, long.MaxValue);
+        }
+
+        var query = new SearchIndexQuery(
+            new string('ş', SearchOptions.MaxQueryLength),
+            scopes,
+            [.. Enumerable.Range(0, SearchOptions.MaxSenders).Select(_ => Guid.CreateVersion7())],
+            new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+            SearchOptions.MaxLimit,
+            new byte[SearchWire.MaxCursorBytes]);
+        int size = SearchWire.ToRequest(query, Guid.CreateVersion7()).CalculateSize();
+        Assert.True(3 * size < SearchWire.MaxMessageBytes, string.Create(CultureInfo.InvariantCulture, $"{size:N0} bytes at {SearchOptions.MaxScopes:N0} scopes, limit {SearchWire.MaxMessageBytes:N0}"));
+    }
+
+    /// <summary>
     /// The scope-limit request (P10) end to end between two nodes over loopback mutual TLS: build, encode, transfer, the
     /// search node's parse and check, an empty answer. A measurement, not a check (<c>YANKI_SEARCH_MEASURE=1</c>); the
     /// allocation figure counts both sides (one process).

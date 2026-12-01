@@ -18,16 +18,16 @@ public sealed class IndexLifecycleTests
         await index.ApplyAsync([kept, deleted]);
 
         await index.ApplyAsync([kept with { Body = "kaplan ikinci hali" }]);
-        await index.ApplyAsync([], deleted.MessageId);
+        await index.ApplyAsync([], deleted);
 
         Assert.Empty((await index.SearchAsync("zurafa", scopes)).Hits);
         SearchHitRecord edited = Assert.Single((await index.SearchAsync("kaplan", scopes)).Hits);
         Assert.Equal(kept.MessageId, edited.MessageId);
         Assert.Equal(kept.CreatedAt, edited.CreatedAt);
-        Assert.Equal(1, index.Handle.DocumentCount);
+        Assert.Equal(2, index.Handle.DocumentCount); // the edited message and the deleted one's placeholder (P20 (dz))
 
         // A stale upsert and the deletion of the same message in one batch: the message stays deleted.
-        await index.ApplyAsync([deleted with { Body = "zurafa geri geldi" }], deleted.MessageId);
+        await index.ApplyAsync([deleted with { Body = "zurafa geri geldi" }], deleted);
         Assert.Empty((await index.SearchAsync("zurafa", scopes)).Hits);
     }
 

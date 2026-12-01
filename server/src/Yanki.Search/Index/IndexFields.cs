@@ -12,6 +12,12 @@ namespace Yanki.Search.Index;
 /// the order of addition, which the feed and the rebuild keep close to time order (P18 (e)); nothing relies on it
 /// being exact (<see cref="LeafTimeInfo"/>).
 /// </summary>
+/// <remarks>
+/// Index format 2 (P20 (dz), (eg)): every seq of a conversation the index was fed has exactly one live document. A deleted
+/// message is a <see cref="CreatePlaceholder">placeholder</see>: the key, the conversation (term and halves), the seq,
+/// the time, the id halves and <see cref="Placeholder"/> = 1; no text field, no stored body, no parent, no sender. It
+/// matches no text and is never a result; it is there to be counted. Text fields carry no norms (nothing scores).
+/// </remarks>
 internal static class IndexFields
 {
     /// <summary>The message id, 32 lower-case hex digits: the update and delete key. Indexed, not stored.</summary>
@@ -56,8 +62,24 @@ internal static class IndexFields
     /// <inheritdoc cref="IdHigh"/>
     public const string IdLow = "i_lo";
 
+    /// <summary>
+    /// Doc values: 1 on a deleted message's placeholder; absent (read as 0) on a message. A segment with no placeholder has
+    /// no such field: read it with <see cref="PlaceholderMarks"/>.
+    /// </summary>
+    public const string Placeholder = "ph";
+
     /// <summary>The stored fields a hit reads.</summary>
     public static readonly ISet<string> HitStoredFields = new HashSet<string>(StringComparer.Ordinal) { Body, Parent };
+
+    /// <summary>The text fields' type: tokenized with positions (phrases, K9), not stored, no norms (P20 (eg)).</summary>
+    private static readonly FieldType TextType = CreateTextType();
+
+    /// <summary>A segment's <see cref="Placeholder"/> values: 1 marks a placeholder, 0 a message (also when the segment has none).</summary>
+    public static NumericDocValues PlaceholderMarks(AtomicReader leaf)
+    {
+        ArgumentNullException.ThrowIfNull(leaf);
+        return leaf.GetNumericDocValues(Placeholder) ?? DocValues.EMPTY_NUMERIC;
+    }
 
     /// <summary>The index term of an id (<see cref="Id"/>, <see cref="Conversation"/>).</summary>
     public static string Hex(Guid id) => id.ToString("N", CultureInfo.InvariantCulture);
@@ -100,8 +122,8 @@ internal static class IndexFields
         {
             new StringField(Id, Hex(message.MessageId), Field.Store.NO),
             new StringField(Conversation, Hex(message.ConversationId), Field.Store.NO),
-            new TextField(Exact, body, Field.Store.NO),
-            new TextField(Stem, body, Field.Store.NO),
+            new Field(Exact, body, TextType),
+            new Field(Stem, body, TextType),
             new StoredField(Body, body),
             new NumericDocValuesField(ConversationHigh, convHigh),
             new NumericDocValuesField(ConversationLow, convLow),
@@ -118,5 +140,34 @@ internal static class IndexFields
         }
 
         return document;
+    }
+
+    /// <summary>
+    /// The placeholder of a deleted message (P20 (dz)): it replaces the message's document by its key, so the old text
+    /// leaves the live index at once (and the files by the deleted-text purge), while the seq keeps one document.
+    /// </summary>
+    public static Document CreatePlaceholder(SearchDeletion deletion)
+    {
+        (long convHigh, long convLow) = Split(deletion.ConversationId);
+        (long idHigh, long idLow) = Split(deletion.MessageId);
+        return new Document
+        {
+            new StringField(Id, Hex(deletion.MessageId), Field.Store.NO),
+            new StringField(Conversation, Hex(deletion.ConversationId), Field.Store.NO),
+            new NumericDocValuesField(ConversationHigh, convHigh),
+            new NumericDocValuesField(ConversationLow, convLow),
+            new NumericDocValuesField(Seq, deletion.Seq),
+            new NumericDocValuesField(Ticks, UtcTicks(deletion.CreatedAt)),
+            new NumericDocValuesField(IdHigh, idHigh),
+            new NumericDocValuesField(IdLow, idLow),
+            new NumericDocValuesField(Placeholder, 1),
+        };
+    }
+
+    private static FieldType CreateTextType()
+    {
+        var type = new FieldType(TextField.TYPE_NOT_STORED) { OmitNorms = true };
+        type.Freeze();
+        return type;
     }
 }
