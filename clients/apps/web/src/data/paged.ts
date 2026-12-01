@@ -11,71 +11,93 @@ export interface Paged<T> {
   /** The failure of the last read, for the screen's words. */
   readonly error: unknown;
   readonly loadMore: () => void;
-  /** Reads the first page again (after a change, on a timer). */
+  /** Reads the shown pages again (after a change, on a timer). */
   readonly refresh: () => void;
   /** Replaces one item in place (a write's answer). */
   readonly replace: (match: (item: T) => boolean, next: T) => void;
 }
 
+interface PagedState<T> {
+  readonly key: string;
+  readonly items: readonly T[];
+  readonly cursor: string | undefined;
+  /** How many pages `items` holds: what a refresh reads again. */
+  readonly pages: number;
+  readonly status: PagedStatus;
+  readonly error: unknown;
+}
+
 /**
  * A list endpoint (the M3 lists, the admin API's) read page by page by its opaque cursor (docs/protocol.md "Sayfalama"): the first
  * page when `key` changes, the next on `loadMore`. An answer to an older key or an older refresh is
- * dropped. A refresh keeps the shown items until its first page arrives, then starts over.
+ * dropped. A refresh reads again as many pages as are shown and keeps the shown items until all of
+ * them have arrived, so a list paged forward does not fall back to its first page on a timer.
  */
 export function usePaged<T>(
   key: string,
   read: (page: PageQuery) => Promise<Page<T>>,
   limit: number,
 ): Paged<T> {
-  const [state, setState] = useState<{
-    key: string;
-    items: readonly T[];
-    cursor: string | undefined;
-    status: PagedStatus;
-    error: unknown;
-  }>({ key, items: [], cursor: undefined, status: 'loading', error: undefined });
+  const [state, setState] = useState<PagedState<T>>({
+    key,
+    items: [],
+    cursor: undefined,
+    pages: 0,
+    status: 'loading',
+    error: undefined,
+  });
   const generation = useRef(0);
   const readRef = useRef(read);
+  const stateRef = useRef(state);
   useLayoutEffect(() => {
     readRef.current = read;
+    stateRef.current = state;
   });
 
-  const fetchPage = useCallback(
-    (forKey: string, cursor: string | undefined, append: boolean) => {
+  const fail = useCallback((forKey: string, error: unknown) => {
+    setState((previous) =>
+      previous.key === forKey
+        ? { ...previous, status: 'failed', error }
+        : { key: forKey, items: [], cursor: undefined, pages: 0, status: 'failed', error },
+    );
+  }, []);
+
+  /** Reads pages 1..`pages` (fewer when the list ended) and replaces the items with them. */
+  const readFromStart = useCallback(
+    (forKey: string, pages: number) => {
       const mine = ++generation.current;
-      readRef.current(cursor === undefined ? { limit } : { limit, cursor }).then(
-        (page) => {
-          if (mine !== generation.current) return;
-          setState((previous) => ({
-            key: forKey,
-            items:
-              append && previous.key === forKey ? [...previous.items, ...page.items] : page.items,
-            cursor: page.nextCursor,
-            status: 'ready',
-            error: undefined,
-          }));
-        },
-        (error: unknown) => {
-          if (mine !== generation.current) return;
-          setState((previous) =>
-            previous.key === forKey
-              ? { ...previous, status: 'failed', error }
-              : { key: forKey, items: [], cursor: undefined, status: 'failed', error },
+      const run = async () => {
+        const items: T[] = [];
+        let cursor: string | undefined;
+        let read = 0;
+        do {
+          const page = await readRef.current(
+            cursor === undefined ? { limit } : { limit, cursor },
           );
-        },
-      );
+          if (mine !== generation.current) return;
+          items.push(...page.items);
+          cursor = page.nextCursor;
+          read += 1;
+        } while (cursor !== undefined && read < pages);
+        setState({ key: forKey, items, cursor, pages: read, status: 'ready', error: undefined });
+      };
+      run().catch((error: unknown) => {
+        if (mine !== generation.current) return;
+        fail(forKey, error);
+      });
     },
-    [limit],
+    [limit, fail],
   );
 
   useEffect(() => {
-    fetchPage(key, undefined, false);
-  }, [key, fetchPage]);
+    readFromStart(key, 1);
+  }, [key, readFromStart]);
 
   // Stable while the key is: a timer that refreshes is not restarted by every render.
   const refresh = useCallback(() => {
-    fetchPage(key, undefined, false);
-  }, [fetchPage, key]);
+    const shown = stateRef.current;
+    readFromStart(key, shown.key === key ? Math.max(1, shown.pages) : 1);
+  }, [readFromStart, key]);
 
   const current = state.key === key ? state : undefined;
   return {
@@ -85,8 +107,30 @@ export function usePaged<T>(
     error: current?.error,
     loadMore: () => {
       if (current?.cursor === undefined || current.status === 'more') return;
+      const cursor = current.cursor;
       setState((previous) => ({ ...previous, status: 'more' }));
-      fetchPage(key, current.cursor, true);
+      const mine = ++generation.current;
+      readRef.current({ limit, cursor }).then(
+        (page) => {
+          if (mine !== generation.current) return;
+          setState((previous) =>
+            previous.key === key
+              ? {
+                  key,
+                  items: [...previous.items, ...page.items],
+                  cursor: page.nextCursor,
+                  pages: previous.pages + 1,
+                  status: 'ready',
+                  error: undefined,
+                }
+              : previous,
+          );
+        },
+        (error: unknown) => {
+          if (mine !== generation.current) return;
+          fail(key, error);
+        },
+      );
     },
     refresh,
     replace: (match, next) => {
