@@ -1634,8 +1634,18 @@ yok.
 | Sunucuda yeniden oynatma süresi p99 / en çok | 16.384 / 17.652 ms | 108 / 189 ms |
 | Koşunun bütünü: fan-out / sohbet ack p99 | 100,9 / 22,1 ms (kaldı) | 7,36 / 10,09 ms (geçti) |
 
+M2'nin 62'si sayım değildir: iki yapının yeniden oynatma yolu aynıdır (boş olmayan her `Hello` önce bir sınır okuması yapar) ve M2'nin
+düğümü 5.000 yeniden oynatmada 5.632 SQL gidiş-dönüşü sayar (main 4.992'de 6.555). Görüntülerde her yapıda `@reads`'li tek bir önbellek
+girdisi var (tek imza, `nvarchar(max)`; ayrı uzunluk imzası yok); M2'ninki dalgadan önceki görüntüde hiç yok ve dalganın sonunda
+62 yürütmeyle duruyor, yani girdi dalga sırasında önbellekten düşüp yeniden derlenmiş, önceki yürütmelerinin sayaçları onunla
+gitmiş (girdinin `creation_time`'ı alınmadı). M2'nin sürdürme okuması için toplam işlemci yakalanmadı; 0,89 ms / 389 okuma son 62
+yürütmenin ortalamasıdır, iki görüntü arası toplam işlemci (29 sn) düşen yürütmeleri içermez. Düğümün kendi sayaçları farkı yine
+gösterir: yeniden oynatma süresi p50 main'de 4.871 ms, M2'de 11 ms; okuma eşzamanlılık sınırında bekleme p99 main'de 11.585 ms,
+M2'de 49 ms. `/sync` okuması iki yapıda da çağrı başına tek ifade ve tek girdidir (main 5.479, M2 5.000 yürütme pencere içinde;
+main'deki 479'luk fazla, 479 `ResyncRequired`'la aynı sayıdadır; sonrasındaki `/sync` olması olası, ayrı sayılmadı).
+
 M2'de dalga SQL'i doyurmaz ve koşu geçer. Fark sürdürme okumasındadır: main'de yeniden bağlanan her istemci için yaklaşık bir kez
-(6.304 yürütme, 5.000 yeniden bağlanma) ve yürütme başına 13 ms işlemciyle koşar, M2'de 62 kez ve 0,9 ms'yle. `/sync` okuması main'de
+(6.304 yürütme, 5.000 yeniden bağlanma) ve yürütme başına 13 ms işlemciyle koşar; M2'de aynı sayıda koşar ama SQL'i doyurmaz. `/sync` okuması main'de
 yürütme başına iki kat işlemci harcar (4.2'deki `/sync` farkıyla aynı yönde). Gönderim ifadeleri iki yapıda aynıdır; main'deki
 gönderim gecikmesi onların kendi maliyetinden değil, doymuş SQL'de beklemekten gelir.
 
