@@ -185,3 +185,31 @@ export function sameMentions(a: MessageMentions | undefined, b: MessageMentions)
   const ids = new Set(left.userIds);
   return b.userIds.every((id) => ids.has(id));
 }
+
+/** The field's text with its picked people. */
+export interface FieldText {
+  readonly text: string;
+  readonly picked: readonly PickedMention[];
+}
+
+/**
+ * The field after a send that could not be queued: the failed text comes back. When the user has
+ * typed again since (the field is no longer blank), nothing of the new typing is overwritten: the
+ * failed text goes above it, on its own line, and `offset` says how far the new text moved (to
+ * keep the caret where the user was). The picked people of both are kept; a failed one whose
+ * label the field now gives to someone else stays text (it cannot name two people).
+ */
+export function putBack(
+  failed: FieldText,
+  current: FieldText,
+): FieldText & { readonly offset: number } {
+  if (current.text.trim() === '') return { ...failed, offset: 0 };
+  const ids = new Set(current.picked.map((mention) => mention.id));
+  const labels = new Set(current.picked.map((mention) => mention.label));
+  const picked = [
+    ...current.picked,
+    ...failed.picked.filter((mention) => !ids.has(mention.id) && !labels.has(mention.label)),
+  ];
+  const prefix = `${failed.text}\n`;
+  return { text: prefix + current.text, picked, offset: prefix.length };
+}

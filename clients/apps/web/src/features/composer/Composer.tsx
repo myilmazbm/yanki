@@ -112,6 +112,7 @@ function Field({
     }
     const mentions = wire.mentions;
     const listed = mentions.everyone || mentions.userIds.length > 0;
+    const sent = { text, picked: mention.picked };
     mention.setText('');
     setError(undefined);
     const extras = {
@@ -119,8 +120,9 @@ function Field({
       ...(listed ? { mentions } : {}),
     };
     client.send(conversationId, body, undefined, extras).catch((failure: unknown) => {
-      // Not queued: the text comes back so nothing the user wrote is lost.
-      mention.setText(text);
+      // Not queued: the text comes back so nothing the user wrote is lost, above what was typed
+      // since (the local write may fail after the user started the next message).
+      mention.putBack(sent);
       setError(sendErrorReason(failure) === 'body-too-long' ? t('tooLong') : t('notQueued'));
     });
   };
