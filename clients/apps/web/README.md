@@ -55,13 +55,24 @@ da köken istisnası eklenmez.
   koşar, sunucu oturumu yine kapanır ve giriş sayfası işin bu tarayıcıda tamamlanmadığını söyler.
 - `registerShellGate(Gate)`: kabuğu saran bileşen; yerine kendi ekranını (`OtherTabScreen`) gösterebilir, bağlam verebilir.
 - `registerConnectionSource({ getState, subscribe })`: bağlantı göstergesini tarayıcının ağ işaretinden devralır.
-- `endSession('revoked' | 'expired')`: sunucu oturumu bitirdi; uygulama oturum açma sayfasına geçer, nedenini söyler ve
-  yeniden girişten sonra aynı sayfaya döner.
+- `endSession('revoked' | 'expired', { cleanupIncomplete })`: sunucu oturumu bitirdi; uygulama oturum açma sayfasına
+  geçer, nedenini söyler ve yeniden girişten sonra aynı sayfaya döner. `cleanupIncomplete: true`, silinmesi gereken yerel
+  verinin silinemediğini söyler; sayfa önceki oturumun verisinin hâlâ bu cihazda olduğunu ve ne yapılacağını (öteki
+  sekmeleri kapatıp yeniden giriş yapmak) bir cümleyle bildirir.
+- `markCleanupIncomplete()`: oturum yokken (sayfa açılışında ya da kabuktan çıkıldıktan sonra) bir silme borçlu kaldı;
+  oturum açma sayfası aynı cümleyi bir sonraki girişe kadar gösterir (giriş borcu öder ya da adım görünür biçimde
+  başarısız olur).
+- `registerRenderErrorReporter(report)`: bir rotanın hata bileşeninin yakaladığı her çizim hatası buraya bir kez gelir
+  (yönlendiricinin `defaultOnCatch`'i, `platform/errors.ts`); yüklemesi başarısız olan rotanın hatası (oturum sorusu, bir
+  oturum açma adımı) çizim hatası sayılmaz, gelmez. Kendi `onCatch`'ini veren bir rota bu yolu kapatır; vermeyin.
 - `subscribeSession(listener)` ve `getSessionState()`: oturum durumunun her değişimi; hiçbir adımın görmediği durum da
-  dahil: sayfa açıldı ve sunucu oturum tanımıyor (`signed-out`, `ended` yok). Böyle bir açılışta bulunan yerel depo
-  için kural `docs/m3-plan.md` P18 (b)'dir: oturum sorusunun 401 yanıtı `reason: "revoked"` taşıyorsa (oturum bilerek
-  sonlandırıldı) yerel veri hemen silinir; neden yoksa (süre dolmuş, çerez yok) veri bir sonraki oturum açmaya kadar durur:
-  aynı kullanıcı sürdürür, başka kullanıcı girerse motor başlamadan silinir. Uygulaması `src/data/controller.ts`'tedir:
-  oturumsuz açılışta veri katmanının elinde uygulamanın hizmetleri olmadığından (`lastSessionCheck()`'e ulaşamaz), yalnız
-  bu tarayıcıda yerel sohbet verisi varsa oturumu bir kez daha sorar; yarım kalan silme borç olarak kaydedilir ve sonraki
-  oturum açma motoru başlatmadan önce öder.
+  dahil: sayfa açıldı ve sunucu oturum tanımıyor (`signed-out`, `ended` yok, `check` uygulamanın oturum sorusunun
+  yanıtı). Böyle bir açılışta bulunan yerel depo için kural `docs/m3-plan.md` P18 (b)'dir: `check.reason` `revoked` ise
+  (oturum bilerek sonlandırıldı) yerel veri hemen silinir; neden yoksa (süre dolmuş, çerez yok) veri bir sonraki oturum
+  açmaya kadar durur: aynı kullanıcı sürdürür, başka kullanıcı girerse motor başlamadan silinir. Uygulaması
+  `src/data/controller.ts`'tedir ve sunucuya ikinci kez sormaz; yarım kalan silme borç olarak kaydedilir, oturum açma
+  sayfasında söylenir ve sonraki oturum açma motoru başlatmadan önce öder.
+
+Veri katmanı motoru her yolda (oturum kapatma, oturumun bitmesi, başka sekmeye devir, başarısız başlatma)
+`ChatClient.shutdown` ile durdurur ve biten oturumu motorun `sessionEnded` olayından öğrenir; oturumu yoklayan bir şey
+yoktur.
