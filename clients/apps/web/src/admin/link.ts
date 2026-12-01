@@ -7,6 +7,10 @@ const UUID = /[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}/gi;
  * the message menu; it carries the conversation id, then the message id). Read loosely, whatever
  * the link's exact shape: the first two distinct ids in it, in that order. A text with fewer or
  * more ids is not a link (`undefined`): the panel never guesses which message to remove.
+ *
+ * Temporary: m3-web-features defines the link's format and its strict parser
+ * (`data/messageLink.ts`, `parseMessageLink`). When both packages are merged the panel imports
+ * that module directly (not through `data/index.ts`) and this file and its test go.
  */
 export function parseMessageLink(
   text: string,
