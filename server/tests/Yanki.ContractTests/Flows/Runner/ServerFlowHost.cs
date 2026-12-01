@@ -182,7 +182,12 @@ internal sealed class ServerFlowHostBuilder
                 }
 
                 services.AddSingleton<IReplayPausePoints>(pauses);
-                faults.Install(services);
+
+                // The fault decorators only for a flow that arms one: every other flow runs on the product's services alone.
+                if (fixture.Steps.Any(s => s is { Dir: "server-action", Action: "unavailable-next" or "lose-next-live" }))
+                {
+                    faults.Install(services);
+                }
                 owner.ConfigureServices?.Invoke(services);
             });
         }
