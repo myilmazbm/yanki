@@ -1,12 +1,11 @@
 import { lazy, Suspense, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { Composer, MessageEditor } from '../features/composer/index.ts';
-import { ReactButton, ReactionBar, ReactionDetail } from '../features/reactions/index.ts';
+import { Composer } from '../features/composer/index.ts';
+import { ReactionBar, ReactionDetail } from '../features/reactions/index.ts';
 import { ThreadSummary } from '../features/threads/index.ts';
 import {
   ConversationHeader,
   ConversationTimeline,
-  MessageList,
   MessageSlotsContext,
   OperationFailureAnnouncer,
   TypingIndicator,
@@ -18,6 +17,23 @@ import { shellMessages } from './messages.ts';
 
 /** The thread panel loads when a thread is first opened (out of the first load). */
 const ThreadPanel = lazy(() => import('../features/threads/ThreadPanel.tsx'));
+/** A row's "add a reaction" and its editor load with its actions, when first used. */
+const ReactButton = lazy(() =>
+  import('../features/reactions/ReactButton.tsx').then((module) => ({
+    default: module.ReactButton,
+  })),
+);
+/** The thread panel's message list loads with it. */
+const MessageList = lazy(() =>
+  import('../features/timeline/MessageList.tsx').then((module) => ({
+    default: module.MessageList,
+  })),
+);
+const MessageEditor = lazy(() =>
+  import('../features/composer/MessageEditor.tsx').then((module) => ({
+    default: module.MessageEditor,
+  })),
+);
 
 /** The parts of a row inside the thread panel: no thread summary and no "reply in thread". */
 const THREAD_SLOTS: MessageSlots = {

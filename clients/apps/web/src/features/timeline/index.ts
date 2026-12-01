@@ -10,9 +10,9 @@ export { ConversationTimeline } from './Timeline.tsx';
 export type { ConversationTimelineProps } from './Timeline.tsx';
 export { TypingIndicator } from './TypingIndicator.tsx';
 export { parseSeq } from './target.ts';
-// M3 (m3-web-features): the parts other features draw in a row (the shell fills them), the list
-// the thread panel draws its messages with, and the announcement of refused changes.
-export { MessageList } from './MessageList.tsx';
+// M3 (m3-web-features): the parts other features draw in a row (the shell fills them) and the
+// announcement of refused changes. The list the thread panel draws its messages with
+// (`MessageList.tsx`) loads with the panel: not exported here, so it stays out of the first load.
 export { OperationFailureAnnouncer } from './FailureNote.tsx';
 export { MessageSlotsContext } from './slots.ts';
 export type {

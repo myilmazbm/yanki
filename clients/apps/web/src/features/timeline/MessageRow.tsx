@@ -1,20 +1,29 @@
 import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { MessageView, StoredMessage } from '@yanki/core';
 import { AlertCircle, Check, Clock } from 'lucide-react';
-import { createContext, memo, use, useId, useState } from 'react';
+import { createContext, lazy, memo, Suspense, use, useId, useState } from 'react';
 import type { FocusEvent } from 'react';
 import type { ListItemProps } from '../../ui/index.ts';
 import { Avatar, Button, cx, useFormatters, useT } from '../../ui/index.ts';
 import { useChatClient, useFeatureLevel, useUserName } from '../../data/index.ts';
 import type { TimelineEntry } from '../../data/index.ts';
 import { Body } from './Body.tsx';
-import { DeleteDialog } from './DeleteDialog.tsx';
 import { FailureNote } from './FailureNote.tsx';
-import { MessageActions } from './MessageActions.tsx';
 import type { RowActionHandlers } from './MessageActions.tsx';
 import { timelineMessages } from './messages.ts';
 import { dayOf, isKnownKind, rowFacts } from './rows.ts';
 import { MessageSlotsContext } from './slots.ts';
+
+/**
+ * A message's actions and its delete dialog load when a row is first hovered or focused (out of
+ * the first load; a row at rest carries neither).
+ */
+const MessageActions = lazy(() =>
+  import('./MessageActions.tsx').then((module) => ({ default: module.MessageActions })),
+);
+const DeleteDialog = lazy(() =>
+  import('./DeleteDialog.tsx').then((module) => ({ default: module.DeleteDialog })),
+);
 
 /**
  * The keyboard movement of the timeline (the kit's `useListNavigation`), handed to the rows. Its
@@ -186,14 +195,16 @@ export const MessageRow = memo(function MessageRow({
         {/* The row's action area: shown while the row is hovered or focused. */}
         <div data-row-actions className="absolute end-2 top-0.5">
           {hot && stored !== undefined && !editing ? (
-            <MessageActions
-              conversationId={stored.message.conversationId}
-              view={stored.view}
-              message={stored.message}
-              own={stored.own}
-              tabIndex={tabIndex}
-              handlers={handlers}
-            />
+            <Suspense fallback={null}>
+              <MessageActions
+                conversationId={stored.message.conversationId}
+                view={stored.view}
+                message={stored.message}
+                own={stored.own}
+                tabIndex={tabIndex}
+                handlers={handlers}
+              />
+            </Suspense>
           ) : null}
         </div>
       </article>
@@ -255,7 +266,9 @@ function StoredContent({
         ) : !known ? (
           <p className="text-sm text-fg-muted italic">{t('unsupportedKind')}</p>
         ) : editing && Editor !== undefined ? (
-          <Editor conversationId={conversationId} view={view} onDone={onEditDone} />
+          <Suspense fallback={<Body body={view.displayBody} mentions={view.displayMentions} />}>
+            <Editor conversationId={conversationId} view={view} onDone={onEditDone} />
+          </Suspense>
         ) : (
           <>
             <Body body={view.displayBody} mentions={view.displayMentions} />
@@ -332,27 +345,34 @@ function RowDialogs({
   onClose: () => void;
 }) {
   const { ReactionDetail } = use(MessageSlotsContext);
+  // A dialog stays mounted once opened, so closing it returns the focus where it came from.
+  const [used, setUsed] = useState<{ readonly delete: boolean; readonly reactions: boolean }>({
+    delete: false,
+    reactions: false,
+  });
+  if (dialog !== null && !used[dialog.kind]) setUsed({ ...used, [dialog.kind]: true });
+  const onOpenChange = (open: boolean): void => {
+    if (!open) onClose();
+  };
   return (
-    <>
-      <DeleteDialog
-        open={dialog?.kind === 'delete'}
-        moderator={dialog?.kind === 'delete' && dialog.moderator}
-        message={message}
-        onOpenChange={(open) => {
-          if (!open) onClose();
-        }}
-      />
-      {ReactionDetail === undefined || dialog?.kind !== 'reactions' ? null : (
+    <Suspense fallback={null}>
+      {used.delete ? (
+        <DeleteDialog
+          open={dialog?.kind === 'delete'}
+          moderator={dialog?.kind === 'delete' && dialog.moderator}
+          message={message}
+          onOpenChange={onOpenChange}
+        />
+      ) : null}
+      {ReactionDetail === undefined || !used.reactions ? null : (
         <ReactionDetail
           conversationId={message.conversationId}
           view={view}
-          open
-          onOpenChange={(open) => {
-            if (!open) onClose();
-          }}
+          open={dialog?.kind === 'reactions'}
+          onOpenChange={onOpenChange}
         />
       )}
-    </>
+    </Suspense>
   );
 }
 
