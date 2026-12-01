@@ -1,11 +1,16 @@
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import type { ChatState, TeamView } from '@yanki/core';
-import { useChatSelector, useOptionalChatClient } from '@yanki/hooks';
+import { useChatClient, useChatSelector, useOptionalChatClient } from '@yanki/hooks';
 import { Archive, ChevronDown, ChevronRight, Lock, Plus, Settings2, Users } from 'lucide-react';
-import { useState } from 'react';
-import { useConversation, useConversationName, useM3Gate } from '../../data/index.ts';
+import { useEffect, useState } from 'react';
+import {
+  useConnectionState,
+  useConversation,
+  useConversationName,
+  useM3Gate,
+} from '../../data/index.ts';
 import { SectionLayout } from '../../shell/SectionLayout.tsx';
-import { Badge, Banner, cx, IconButton, Spinner, useT } from '../../ui/index.ts';
+import { Badge, Banner, Button, cx, IconButton, Spinner, useT } from '../../ui/index.ts';
 import { CreateTeamDialog } from './dialogs.tsx';
 import { teamsMessages } from './messages.ts';
 
@@ -76,7 +81,7 @@ function TeamTree() {
         />
       </div>
       {teams.length === 0 ? (
-        <p className="p-4 text-sm text-fg-muted">{t('noTeams')}</p>
+        <NoTeamsYet />
       ) : (
         <ul aria-label={t('teamsList')} className="flex flex-col gap-1 px-1.5 pb-3">
           {teams.map((team) => (
@@ -97,6 +102,57 @@ function TeamTree() {
         </ul>
       )}
       <CreateTeamDialog open={creating} onOpenChange={setCreating} />
+    </div>
+  );
+}
+
+/**
+ * The tree is empty: the teams are not held on the device, so an empty list says nothing until
+ * they were read in this session (a reload at a remembered level opens the section before the
+ * first `/sync`, offline too). "Not in a team" is shown only after a read answered empty; offline
+ * the section says the teams come with the connection; a failed read offers another.
+ */
+function NoTeamsYet() {
+  const t = useT(teamsMessages);
+  const client = useChatClient();
+  const connection = useConnectionState();
+  const online = connection === 'online';
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ readonly attempt: number; readonly ok: boolean } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!online) return undefined;
+    let live = true;
+    client.refreshTeams().then(
+      () => {
+        if (live) setResult({ attempt, ok: true });
+      },
+      () => {
+        if (live) setResult({ attempt, ok: false });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, online, attempt]);
+  if (connection === 'offline')
+    return <p className="p-4 text-sm text-fg-muted">{t('teamsOffline')}</p>;
+  if (!online || result?.attempt !== attempt) {
+    return <Spinner size="sm" label={t('loading')} className="m-4" />;
+  }
+  if (result.ok) return <p className="p-4 text-sm text-fg-muted">{t('noTeams')}</p>;
+  return (
+    <div className="flex flex-col items-start gap-2 p-4">
+      <p className="text-sm text-fg-muted">{t('teamsFailed')}</p>
+      <Button
+        size="sm"
+        onClick={() => {
+          setAttempt((n) => n + 1);
+        }}
+      >
+        {t('retry')}
+      </Button>
     </div>
   );
 }

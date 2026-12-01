@@ -9,6 +9,8 @@ export default {
   unavailable: 'Teams and channels become available once the server is updated.',
   createTeam: 'Create a team',
   noTeams: 'You are not in a team yet. Create one, or ask a team owner to add you.',
+  teamsOffline: 'No connection. Your teams appear here once the connection is back.',
+  teamsFailed: 'Your teams could not be read.',
   teamsList: 'Your teams',
   expandTeam: 'Show the channels of {name}',
   collapseTeam: 'Hide the channels of {name}',
