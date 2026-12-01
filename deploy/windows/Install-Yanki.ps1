@@ -22,7 +22,9 @@
          Event Log source "Yanki" in the Application log;
       4. copies the publish output into InstallDir (service stopped first), without
          msalruntime.dll (no redistribution grant, as in the MSI), and the project's
-         LICENSE and THIRD-PARTY-NOTICES.md from the repository root next to it;
+         licence (LICENSE.txt) and THIRD-PARTY-NOTICES.md next to it, taken from
+         SourceDir or else from the repository root; stops before changing anything
+         when neither has them;
       5. renders deploy\windows\appsettings.template.json into DataDir\appsettings.json
          when the file does not exist yet (or with -Force), keeping a timestamped backup;
       6. applies the database schema with `yanki migrate` (skip with -SkipMigrate);
@@ -83,6 +85,9 @@
     Publish output to install from. Default <repo>\artifacts\publish, i.e. the result of
     dotnet publish server/src/Yanki.Server -c Release -r win-x64 --self-contained
     -p:PublishSingleFile=true -o artifacts/publish.
+    LICENSE.txt and THIRD-PARTY-NOTICES.md are taken from here when present (a server
+    that received only this folder and the deploy scripts: copy the repository's LICENSE
+    as LICENSE.txt and THIRD-PARTY-NOTICES.md into it), otherwise from the repository root.
 
 .PARAMETER NodeId
     Node identity used in logs and by the cluster mesh. Default: the machine name, lowercased.
@@ -688,6 +693,23 @@ if (-not $ConfigOnly) {
         throw "No $ExeName in $SourceDir. Publish first, or pass -SourceDir."
     }
 
+    # The project's licence and the third-party notices travel with the program, as in the MSI;
+    # the licences of the distributed packages require it. They are looked up in -SourceDir first
+    # (a server that received only the publish folder and the deploy scripts), then at the
+    # repository root. Resolved before anything is stopped or copied, so a missing file changes
+    # nothing.
+    $repoRoot = Join-Path $PSScriptRoot '..\..'
+    $noticeFiles = @()
+    foreach ($notice in @(
+            @{ Target = 'LICENSE.txt'; Candidates = @((Join-Path $SourceDir 'LICENSE.txt'), (Join-Path $repoRoot 'LICENSE')) },
+            @{ Target = 'THIRD-PARTY-NOTICES.md'; Candidates = @((Join-Path $SourceDir 'THIRD-PARTY-NOTICES.md'), (Join-Path $repoRoot 'THIRD-PARTY-NOTICES.md')) })) {
+        $from = $notice.Candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+        if (-not $from) {
+            throw "$($notice.Target) not found (looked in: $($notice.Candidates -join ', ')). Copy the repository's LICENSE (as LICENSE.txt) and THIRD-PARTY-NOTICES.md into $SourceDir."
+        }
+        $noticeFiles += @{ From = $from; Target = $notice.Target }
+    }
+
     if ($service -and $service.Status -ne 'Stopped') {
         if ($PSCmdlet.ShouldProcess($ServiceName, 'Stop service before replacing binaries')) {
             Stop-Service -Name $ServiceName -Force
@@ -716,15 +738,10 @@ if (-not $ConfigOnly) {
         Remove-Item -LiteralPath $msalRuntime -Force
     }
 
-    # The project's licence and the third-party notices travel with the program, as in the MSI.
-    $repoRoot = Join-Path $PSScriptRoot '..\..'
-    foreach ($notice in @(@('LICENSE', 'LICENSE.txt'), @('THIRD-PARTY-NOTICES.md', 'THIRD-PARTY-NOTICES.md'))) {
-        $from = Join-Path $repoRoot $notice[0]
-        if (-not (Test-Path -LiteralPath $from)) {
-            Write-Warning "$($notice[0]) not found next to the repository root ($from); it is not copied to $InstallDir."
-        }
-        elseif ($PSCmdlet.ShouldProcess((Join-Path $InstallDir $notice[1]), "Copy $($notice[0])")) {
-            Copy-Item -LiteralPath $from -Destination (Join-Path $InstallDir $notice[1]) -Force
+    foreach ($notice in $noticeFiles) {
+        $to = Join-Path $InstallDir $notice.Target
+        if ($PSCmdlet.ShouldProcess($to, "Copy $($notice.From)")) {
+            Copy-Item -LiteralPath $notice.From -Destination $to -Force
         }
     }
 }

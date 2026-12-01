@@ -72,7 +72,13 @@ pnpm -C clients install --frozen-lockfile
 pnpm -C clients --filter @yanki/web build
 dotnet publish server/src/Yanki.Server -c Release -r win-x64 --self-contained -p:PublishSingleFile=true `
     -p:YankiWeb=require -o artifacts/publish
+Copy-Item LICENSE artifacts\publish\LICENSE.txt
+Copy-Item THIRD-PARTY-NOTICES.md artifacts\publish\
 ```
+
+Son iki satır projenin lisansını ve üçüncü taraf bildirimlerini yayın klasörüne koyar: sunucuya yalnız yayın klasörü ve
+`deploy\windows` taşınırsa betik onları oradan alır (lisanslar dağıtılan programın yanında olmalarını ister). İkisi ne yayın
+klasöründe ne de deponun kökünde varsa `Install-Yanki.ps1` hiçbir şeyi değiştirmeden durur.
 
 Ya da MSI (`deploy\windows\msi\Build-Msi.ps1`; sıra `docs/operations.md` §4.1 "MSI yolu"). Pilot için betik yolu önerilir:
 tek komut her şeyi yapar ve sonunda `yanki doctor`'ı çalıştırır.

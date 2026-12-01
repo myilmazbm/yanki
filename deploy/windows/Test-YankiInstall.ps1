@@ -49,6 +49,8 @@
 
 .PARAMETER PublishDir
     Publish output for the script leg. Default <repo>\artifacts\publish.
+    Install-Yanki.ps1 takes LICENSE.txt and THIRD-PARTY-NOTICES.md from it, or from the
+    repository root when the whole repository is on the VM; with neither the install stops.
 
 .PARAMETER MsiPath
     MSI for the MSI leg. Default the newest <repo>\artifacts\Yanki.Server-*.msi.

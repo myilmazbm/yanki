@@ -138,8 +138,9 @@ sonlandırıyorsa `external_tls: true` kullanın ve dosyaları hiç oluşturmay�
 (`InstallDir` üzerinde okuma+çalıştırma, `DataDir`/`logs` üzerinde değiştirme; arama indeksinin `DataDir\index`
 klasörü korumalı bir ACL alır: yalnız servis hesabı, SYSTEM ve Administrators, kalıtım yok, §4.5),
 Windows Olay Günlüğü kaynağı `Yanki`'yi (Application) oluşturur, yayın çıktısını kopyalar (`msalruntime.dll` hariç,
-aşağıda "MSI yükü"; deponun kökündeki `LICENSE` `LICENSE.txt` olarak ve `THIRD-PARTY-NOTICES.md` da yanki.exe'nin
-yanına gider), `appsettings.json`'ı şablondan üretir, `yanki migrate` ile şemayı uygular, servisi
+aşağıda "MSI yükü"; projenin lisansı `LICENSE.txt` olarak ve `THIRD-PARTY-NOTICES.md` da yanki.exe'nin yanına gider:
+önce `-SourceDir`'de aranır, yoksa deponun kökünde (`LICENSE`); ikisinde de yoksa betik hiçbir şeyi değiştirmeden
+durur), `appsettings.json`'ı şablondan üretir, `yanki migrate` ile şemayı uygular, servisi
 **Automatic (Delayed Start)** olarak `"<InstallDir>\yanki.exe" --data-dir "<DataDir>"`
 komut satırıyla kaydeder, kurtarma eylemlerini 5 sn / 10 sn / 30 sn olarak ve hata bayrağını ayarlar (aşağıda
 "Kurtarma ayarları"), güvenlik duvarı kurallarını ekler (`Set-YankiFirewall.ps1`), servisi başlatır ve `yanki doctor`
