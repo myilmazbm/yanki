@@ -142,7 +142,7 @@ internal static class NodeHost
             "serve",
             "--environment", "Production",
             "--data-dir", node.DataDirectory,
-            "--role", "api",
+            "--role", node.Role,
             "--urls", $"http://127.0.0.1:{port}",
             "--set", "Yanki:Database:MigrateOnStartup=false",
             "--set", "Yanki:Server:AllowInsecureHttp=true",
@@ -164,6 +164,12 @@ internal static class NodeHost
         foreach (string argument in arguments)
         {
             start.ArgumentList.Add(argument);
+        }
+
+        if (node.IndexDirectory is { } index)
+        {
+            start.ArgumentList.Add("--set");
+            start.ArgumentList.Add($"Yanki:Search:IndexDirectory={index}");
         }
 
         for (int i = 0; i < cluster.Nodes.Count; i++)

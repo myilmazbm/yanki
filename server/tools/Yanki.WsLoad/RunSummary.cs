@@ -107,6 +107,17 @@ internal sealed record RunSummary
 
     public StreamSummary? Chat { get; init; }
 
+    /// <summary>The rev scenario's reaction stream (sustained toggles and the burst's adds).</summary>
+    public StreamSummary? Reaction { get; init; }
+
+    public StreamSummary? Edit { get; init; }
+
+    /// <summary>The rev scenario's phases, changes and <c>/changes</c> reads; null without rev traffic.</summary>
+    public RevMetrics? Rev { get; init; }
+
+    /// <summary>The fan-out and chat streams' targets (the per-phase checks need them).</summary>
+    public bool HasRev => Rev is not null;
+
     public long[] FirstArrivals { get; init; } = new long[DeliveryPaths.Count];
 
     /// <summary>First arrivals by path of the messages intended in the steady window (summed over recipients).</summary>
@@ -224,6 +235,9 @@ internal sealed record RunSummary
             HighResolutionTimer = highResolution,
             Fanout = options.HasFanout ? Stream(metrics, StreamKind.Fanout, "fanout", options.FanoutRate, steady, metrics.Registry.Where(p => p.Key.Conversation == fanoutConversation).Select(p => p.Value), isFanout: true) : null,
             Chat = options.HasChat ? Stream(metrics, StreamKind.Chat, "chat", options.ChatRate, steady, [], isFanout: false) : null,
+            Reaction = options.HasRev ? Stream(metrics, StreamKind.Reaction, "reaction", options.ReactionRate, steady, [], isFanout: false) : null,
+            Edit = options.HasRev ? Stream(metrics, StreamKind.Edit, "edit", options.EditRate, steady, [], isFanout: false) : null,
+            Rev = options.HasRev ? metrics.Rev : null,
             FirstArrivals = [.. metrics.FirstArrivals],
             SteadyFirstArrivals = SteadyPaths(metrics),
             Duplicates = [.. metrics.Duplicates],

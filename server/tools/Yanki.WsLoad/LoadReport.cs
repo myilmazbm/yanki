@@ -105,6 +105,40 @@ internal static class LoadReport
 
         checks.Add(new Check("recovery.syncFailures", s.RecoverySyncFailures, 0, s.RecoverySyncFailures == 0));
 
+        // Rev scenario (docs/m3-plan.md §6): every phase on its own holds the send and fan-out limits; the changes'
+        // own streams count their errors (their latencies are reported, not judged).
+        if (s.Rev is { } rev)
+        {
+            for (int phase = 0; phase < RevPhase.Count; phase++)
+            {
+                string name = "rev." + RevPhase.Names[phase];
+                Histogram fanoutAck = rev.Ack[phase][(int)StreamKind.Fanout];
+                Histogram chatAck = rev.Ack[phase][(int)StreamKind.Chat];
+                Histogram live = rev.FanoutLive[phase];
+                if (fanoutAck.Count > 0)
+                {
+                    checks.Add(new Check(name + ".fanout.ack.p99Ms", fanoutAck.PercentileMs(99), t.AckP99Ms, fanoutAck.PercentileMs(99) < t.AckP99Ms));
+                }
+
+                if (chatAck.Count > 0)
+                {
+                    checks.Add(new Check(name + ".chat.ack.p99Ms", chatAck.PercentileMs(99), t.AckP99Ms, chatAck.PercentileMs(99) < t.AckP99Ms));
+                }
+
+                if (live.Count > 0)
+                {
+                    checks.Add(new Check(name + ".fanout.liveDelivery.p99Ms", live.PercentileMs(99), t.FanoutP99Ms, live.PercentileMs(99) < t.FanoutP99Ms));
+                }
+            }
+
+            foreach (StreamSummary change in new[] { s.Reaction, s.Edit }.OfType<StreamSummary>())
+            {
+                AddStreamZeros(checks, change, s.HasWave);
+            }
+
+            checks.Add(new Check("rev.changes.errors", rev.ChangesErrors, 0, rev.ChangesErrors == 0));
+        }
+
         // Loss criterion: duplicates count apart from missing deliveries and must be 0 (WebSocket copies the server sent twice).
         for (int p = 0; p < DeliveryPaths.Count; p++)
         {
@@ -239,7 +273,7 @@ internal static class LoadReport
         s.Ports?.Write(json);
 
         json.WriteStartObject("streams");
-        foreach (StreamSummary stream in new[] { s.Fanout, s.Chat }.OfType<StreamSummary>())
+        foreach (StreamSummary stream in new[] { s.Fanout, s.Chat, s.Reaction, s.Edit }.OfType<StreamSummary>())
         {
             json.WriteStartObject(stream.Name);
             json.WriteNumber("targetRate", stream.TargetRate);
@@ -300,6 +334,11 @@ internal static class LoadReport
         json.WriteNumber("httpFillTruncated", s.HttpFillTruncated);
         json.WriteNumber("recoverySyncFailures", s.RecoverySyncFailures);
         json.WriteEndObject();
+
+        if (s.Rev is { } rev)
+        {
+            WriteRev(json, s, options, rev);
+        }
 
         json.WriteStartObject("resyncRequired");
         json.WriteNumber("full", s.ResyncFull);
@@ -413,6 +452,61 @@ internal static class LoadReport
             json.WriteNumber(DeliveryPaths.Names[p], values[p]);
         }
 
+        json.WriteEndObject();
+    }
+
+    /// <summary>The rev scenario: its configuration, per phase the judged and reported numbers, the changes and /changes.</summary>
+    private static void WriteRev(Utf8JsonWriter json, RunSummary s, LoadOptions options, RevMetrics rev)
+    {
+        json.WriteStartObject("rev");
+        json.WriteNumber("reactionRate", options.ReactionRate);
+        json.WriteNumber("editRate", options.EditRate);
+        if (options.ReactBurstAt is { } at)
+        {
+            json.WriteNumber("burstAtSeconds", at.TotalSeconds);
+            json.WriteNumber("burstWindowSeconds", options.ReactBurstWindow.TotalSeconds);
+            json.WriteNumber("burstScheduled", Interlocked.Read(ref rev.BurstScheduled));
+        }
+
+        json.WriteStartObject("phases");
+        double steady = Math.Max(1, s.SteadySeconds);
+        double burstSeconds = rev.BurstToTicks == long.MaxValue ? 0 : (rev.BurstToTicks - rev.BurstFromTicks) / (double)System.Diagnostics.Stopwatch.Frequency;
+        double waveSeconds = rev.WaveToTicks == long.MaxValue ? 0 : (rev.WaveToTicks - rev.WaveFromTicks) / (double)System.Diagnostics.Stopwatch.Frequency;
+        double[] seconds = [steady - burstSeconds - waveSeconds, burstSeconds, waveSeconds];
+        for (int phase = 0; phase < RevPhase.Count; phase++)
+        {
+            if (seconds[phase] <= 0)
+            {
+                continue;
+            }
+
+            json.WriteStartObject(RevPhase.Names[phase]);
+            json.WriteNumber("seconds", Math.Round(seconds[phase], 1));
+            json.WriteNumber("sendsAckedPerSecond", Math.Round(Interlocked.Read(ref rev.SendsAcked[phase]) / seconds[phase], 2));
+            json.WriteNumber("changesAckedPerSecond", Math.Round(Interlocked.Read(ref rev.ChangesAcked[phase]) / seconds[phase], 2));
+            WriteDist(json, "fanoutAckMs", Dist.Of(rev.Ack[phase][(int)StreamKind.Fanout]));
+            WriteDist(json, "chatAckMs", Dist.Of(rev.Ack[phase][(int)StreamKind.Chat]));
+            WriteDist(json, "fanoutLiveDeliveryMs", Dist.Of(rev.FanoutLive[phase]));
+            WriteDist(json, "chatLiveDeliveryMs", Dist.Of(rev.ChatLive[phase]));
+            WriteDist(json, "reactionAckMs", Dist.Of(rev.Ack[phase][(int)StreamKind.Reaction]));
+            WriteDist(json, "editAckMs", Dist.Of(rev.Ack[phase][(int)StreamKind.Edit]));
+            WriteDist(json, "changeLiveDeliveryMs", Dist.Of(rev.ChangeDelivery[phase]));
+            json.WriteNumber("resyncRequired", Interlocked.Read(ref rev.Resyncs[phase]));
+            json.WriteEndObject();
+        }
+
+        json.WriteEndObject();
+        long withArrivals = rev.Changes.Values.Count(static c => Interlocked.Read(ref c.Arrivals) > 0);
+        json.WriteNumber("changes", rev.Changes.Count);
+        json.WriteNumber("changesWithLiveArrivals", withArrivals);
+        json.WriteNumber("repeatAcks", Interlocked.Read(ref rev.RepeatAcks));
+        json.WriteNumber("changeFrames", Interlocked.Read(ref rev.ChangeFrames));
+        json.WriteStartObject("changesReads");
+        json.WriteNumber("requests", Interlocked.Read(ref rev.ChangesRequests));
+        json.WriteNumber("errors", Interlocked.Read(ref rev.ChangesErrors));
+        json.WriteNumber("messages", Interlocked.Read(ref rev.ChangesMessages));
+        WriteDist(json, "latencyMs", Dist.Of(rev.ChangesHttp));
+        json.WriteEndObject();
         json.WriteEndObject();
     }
 

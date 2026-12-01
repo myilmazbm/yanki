@@ -8,6 +8,12 @@ internal enum StreamKind
 {
     Fanout = 0,
     Chat = 1,
+
+    /// <summary>M3 reactions on the fan-out channel (rev scenario; add and remove toggle).</summary>
+    Reaction = 2,
+
+    /// <summary>M3 edits of the fan-out channel's messages by their senders (rev scenario).</summary>
+    Edit = 3,
 }
 
 /// <summary>Counters and histograms of one send stream (only sends intended inside the steady window count).</summary>
@@ -123,7 +129,10 @@ internal sealed class RunMetrics
 
     public long TrafficStartTicks { get; set; }
 
-    public StreamMetrics[] Streams { get; } = [new(), new()];
+    public StreamMetrics[] Streams { get; } = [new(), new(), new(), new()];
+
+    /// <summary>The rev scenario's phases, changes and <c>/changes</c> reads (docs/m3-plan.md §6).</summary>
+    public RevMetrics Rev { get; } = new();
 
     /// <summary>Scheduler lag of every WebSocket send and HTTP request intended in the steady window.</summary>
     public Histogram SchedulerLag { get; } = new();

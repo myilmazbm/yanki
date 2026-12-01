@@ -197,6 +197,44 @@ internal static class SqlSide
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// Keeps the database open between runs (P14 (d)): Express creates databases with <c>AUTO_CLOSE ON</c>, which closed
+    /// M2's cluster database between runs, so every run started with empty plan and buffer caches.
+    /// </summary>
+    public static async Task SetAutoCloseOffAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        string name = CheckedName(DatabaseName(connectionString));
+        await using var master = new SqlConnection(Master(connectionString));
+        await master.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand($"ALTER DATABASE [{name}] SET AUTO_CLOSE OFF;", master) { CommandTimeout = 120 };
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>The database's cache state at a moment (P14 (d)): auto close, its pages in the buffer pool, its cached plans.</summary>
+    public sealed record CacheState(bool AutoClose, long BufferPages, long CachedPlans, DateTime ReadUtc);
+
+    public static async Task<CacheState> ReadCacheStateAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        await using var master = new SqlConnection(Master(connectionString));
+        await master.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            DECLARE @db int = DB_ID(@name);
+            SELECT CAST(d.is_auto_close_on AS int),
+                   (SELECT COUNT_BIG(*) FROM sys.dm_os_buffer_descriptors WHERE database_id = @db),
+                   (SELECT COUNT_BIG(*) FROM sys.dm_exec_cached_plans AS p
+                    CROSS APPLY sys.dm_exec_plan_attributes(p.plan_handle) AS a
+                    WHERE a.attribute = N'dbid' AND CAST(a.value AS int) = @db)
+            FROM sys.databases AS d WHERE d.database_id = @db;
+            """,
+            master)
+        { CommandTimeout = 120 };
+        command.Parameters.Add("@name", SqlDbType.NVarChar, 128).Value = DatabaseName(connectionString);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        return new CacheState(reader.GetInt32(0) == 1, reader.GetInt64(1), reader.GetInt64(2), DateTime.UtcNow);
+    }
+
     public static async Task DropDatabaseAsync(string connectionString, CancellationToken cancellationToken)
     {
         string name = CheckedName(DatabaseName(connectionString));

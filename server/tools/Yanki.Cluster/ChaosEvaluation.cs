@@ -219,8 +219,15 @@ internal readonly record struct SendFailure(long Intended, long Resolved, int En
 /// <summary>A recovery <c>/sync</c> that did not return 200: tick, status, kind (0 after a reconnect, 1 after ResyncRequired).</summary>
 internal readonly record struct SyncFailure(long At, int Status, int Kind);
 
+/// <summary>A <c>ResyncRequired</c> a client received (P14 (b)): tick, endpoint of its connection, conversations named (0: full).</summary>
+internal readonly record struct ResyncEvent(long At, int Endpoint, int Conversations);
+
 /// <summary>A client of a client process's events file.</summary>
-internal sealed record EventsClient(long Ordinal, List<Connection> Connections, List<SendFailure> SendFailures, List<SyncFailure> SyncFailures);
+internal sealed record EventsClient(long Ordinal, List<Connection> Connections, List<SendFailure> SendFailures, List<SyncFailure> SyncFailures)
+{
+    /// <summary>Its <c>ResyncRequired</c>s (empty in a file written before P14 (b); the report's count then shows them unplaced).</summary>
+    public List<ResyncEvent> Resyncs { get; init; } = [];
+}
 
 /// <summary>A client process's events file (the generator's or the canaries').</summary>
 internal sealed class EventsFile
@@ -302,7 +309,13 @@ internal sealed class EventsFile
                 syncs.AddRange(f.EnumerateArray().Select(static x => new SyncFailure(x[0].GetInt64(), x[1].GetInt32(), x[2].GetInt32())));
             }
 
-            clients.Add(new EventsClient(client.GetProperty("o").GetInt64(), connections, sends, syncs));
+            var resyncs = new List<ResyncEvent>();
+            if (client.TryGetProperty("r", out JsonElement r))
+            {
+                resyncs.AddRange(r.EnumerateArray().Select(static x => new ResyncEvent(x[0].GetInt64(), x[1].GetInt32(), x[2].GetInt32())));
+            }
+
+            clients.Add(new EventsClient(client.GetProperty("o").GetInt64(), connections, sends, syncs) { Resyncs = resyncs });
         }
 
         JsonElement timeline = root.GetProperty("timeline");
@@ -590,6 +603,22 @@ internal sealed class IntervalChecks
 
     public long WireDuplicatesOutside { get; private set; }
 
+    /// <summary>
+    /// <c>ResyncRequired</c>s outside every interval (P14 (c), decision 3 of the fifth block of 2026-11-30): they fail the
+    /// run. Scope like a recovery <c>/sync</c>: a kill interval excuses every client by time, a rehome interval only the
+    /// clients it moved.
+    /// </summary>
+    public long ResyncOutside { get; private set; }
+
+    /// <summary>The ones outside, as (role, ordinal, tick, conversations) for the report; at most 200 kept.</summary>
+    public List<(string Role, long Ordinal, long At, int Conversations)> ResyncOutsideList { get; } = [];
+
+    /// <summary><c>ResyncRequired</c>s inside each interval (counted, not judged).</summary>
+    public Dictionary<string, long> ResyncInside { get; } = new(StringComparer.Ordinal);
+
+    /// <summary><c>ResyncRequired</c>s the events files hold, per client process role.</summary>
+    public Dictionary<string, long> ResyncPlaced { get; } = new(StringComparer.Ordinal);
+
     public long SyncFailuresOutside { get; private set; }
 
     /// <summary>Recovery <c>/sync</c> failures of rehomed clients inside their rehome interval: nothing was killed (lead decision R6).</summary>
@@ -620,6 +649,7 @@ internal sealed class IntervalChecks
             result.Inside[interval.Name] = (e + errors, t + timeouts, d + duplicates, s + syncs, r + rateLimited);
         }
 
+        List<ResyncWindow> windows = [.. intervals.Select(static i => new ResyncWindow(i.Name, i.Kind == "kill", i.From, i.To, i.Affected))];
         foreach (EventsFile file in files)
         {
             foreach (EventsClient client in file.Clients)
@@ -657,6 +687,23 @@ internal sealed class IntervalChecks
                     else
                     {
                         result.TimeoutsOutside++;
+                    }
+                }
+
+                foreach (ResyncEvent resync in client.Resyncs)
+                {
+                    result.ResyncPlaced[file.Role] = result.ResyncPlaced.GetValueOrDefault(file.Role) + 1;
+                    if (ResyncRule.Of(windows, file.Role, client.Ordinal, resync.At) is { } window)
+                    {
+                        result.ResyncInside[window.Name] = result.ResyncInside.GetValueOrDefault(window.Name) + 1;
+                    }
+                    else
+                    {
+                        result.ResyncOutside++;
+                        if (result.ResyncOutsideList.Count < 200)
+                        {
+                            result.ResyncOutsideList.Add((file.Role, client.Ordinal, resync.At, resync.Conversations));
+                        }
                     }
                 }
 

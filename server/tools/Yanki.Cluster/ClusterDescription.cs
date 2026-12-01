@@ -34,6 +34,12 @@ internal sealed record ClusterDescription
 
     public required List<NodeInfo> Nodes { get; init; }
 
+    /// <summary>
+    /// Search-role processes (M3, <c>search up</c>): each its own index directory in the cluster folder, mesh off; the
+    /// load run's "search role and its indexer running" (docs/m3-plan.md §1.3 item 3). Not in <see cref="Nodes"/>.
+    /// </summary>
+    public List<NodeInfo> SearchNodes { get; init; } = [];
+
     /// <summary>Extra <c>--set key=value</c> settings every node starts with (after the driver's own).</summary>
     public List<string> NodeSettings { get; init; } = [];
 
@@ -175,6 +181,12 @@ internal sealed record NodeInfo
 
     /// <summary>The mesh is on for this start (off for the one-node load run).</summary>
     public bool Mesh { get; set; } = true;
+
+    /// <summary>The node's role (<c>api</c>; <c>search</c> for <see cref="ClusterDescription.SearchNodes"/>).</summary>
+    public string Role { get; init; } = "api";
+
+    /// <summary>A search node's index directory (<c>Yanki:Search:IndexDirectory</c>).</summary>
+    public string? IndexDirectory { get; init; }
 }
 
 [JsonSerializable(typeof(ClusterDescription))]

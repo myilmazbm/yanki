@@ -69,6 +69,10 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     // timeout, and every recovery /sync that did not return 200. Guarded by _gate.
     private readonly List<(long Intended, long Resolved, int Endpoint, int Kind)> _sendFailures = [];
     private readonly List<(long At, int Status, int Kind)> _syncFailures = [];
+    private readonly List<(long At, int Endpoint, int Conversations)> _resyncs = [];
+
+    // Rev scenario: revs received above the contiguous rev watermark (the watermark is _sync's Rev).
+    private readonly Dictionary<Guid, SortedSet<long>> _revAbove = [];
 
     // Scope of the 10 s rule (docs/load-tools.md, §1.3 item 4): after an uncontrolled close, the conversations
     // outside the reconnecting Hello's resume set are bound by the /sync reconciliation, not by 10 s, until the
@@ -147,6 +151,21 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             lock (_gate)
             {
                 return [.. _sendFailures];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Every <c>ResyncRequired</c> this client received (P14 (b)): tick of arrival, endpoint of the connection, and the
+    /// number of conversations it named (0: full).
+    /// </summary>
+    public List<(long At, int Endpoint, int Conversations)> Resyncs
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _resyncs];
             }
         }
     }
@@ -376,6 +395,30 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         lock (_gate)
         {
             _pending[rid] = new PendingSend(intended, stream, conversation, Endpoint, Volatile.Read(ref _generation));
+        }
+
+        return channel.Writer.TryWrite(new Outgoing(payload, intended, stream));
+    }
+
+    /// <summary>
+    /// Queues one open-loop change of the rev scenario (an edit of this client's own message, or a reaction toggled on
+    /// or off); false when the client is not connected at its intended time.
+    /// </summary>
+    public bool TryChange(StreamKind stream, Guid conversation, Guid message, long intended, string? emoji, bool add)
+    {
+        Channel<Outgoing>? channel = _out;
+        if (!_welcomed || _rehomeClosing || channel is null)
+        {
+            return false;
+        }
+
+        Guid rid = Yanki.Core.Ids.UuidV7.Shared.Next();
+        byte[] payload = stream == StreamKind.Edit
+            ? FrameCodec.EditMessage(rid, conversation, message, BodyText.Next())
+            : FrameCodec.Reaction(rid, conversation, message, emoji!, add);
+        lock (_gate)
+        {
+            _pending[rid] = new PendingSend(intended, stream, conversation, Endpoint, Volatile.Read(ref _generation), message);
         }
 
         return channel.Writer.TryWrite(new Outgoing(payload, intended, stream));
@@ -869,6 +912,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             }
         }
 
+        if (context.Options.HasRev)
+        {
+            await FillChangesAsync(result.Body!.Where(r => only is null || only.Contains(r.Id)), cancellationToken);
+        }
+
         record?.Recovered(Stopwatch.GetTimestamp());
     }
 
@@ -1082,6 +1130,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
             case FrameKind.MessageChanged:
                 Interlocked.Increment(ref metrics.ChangeEvents);
+                OnChanged(frame, now);
                 break;
 
             case FrameKind.ResyncRequired:
@@ -1191,6 +1240,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                     StreamKind stream = conversation == context.FanoutConversation ? StreamKind.Fanout : StreamKind.Chat;
                     metrics.Streams[(int)stream].LiveDelivery.RecordTicks(latency);
                     record.LiveLatency(latency);
+                    if (context.Options.HasRev)
+                    {
+                        int phase = metrics.Rev.PhaseOf(intended);
+                        (stream == StreamKind.Fanout ? metrics.Rev.FanoutLive : metrics.Rev.ChatLive)[phase].RecordTicks(latency);
+                    }
                 }
             }
         }
@@ -1213,6 +1267,24 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         }
 
         RunMetrics metrics = context.Metrics;
+        if (pending.Stream is StreamKind.Reaction or StreamKind.Edit)
+        {
+            OnChangeAck(pending, frame, now);
+            return;
+        }
+
+        if (pending.Stream == StreamKind.Fanout && context.Options.HasRev)
+        {
+            context.Hot.Add(frame.AckId, this);
+        }
+
+        if (context.Options.HasRev && metrics.InSteady(pending.Intended))
+        {
+            int phase = metrics.Rev.PhaseOf(pending.Intended);
+            metrics.Rev.Ack[phase][(int)pending.Stream].RecordTicks(now - pending.Intended);
+            Interlocked.Increment(ref metrics.Rev.SendsAcked[phase]);
+        }
+
         MessageRecord record = metrics.Registry.GetOrAdd((pending.Conversation, frame.AckSeq), static (_, messageId) => new MessageRecord(messageId), frame.AckId);
         if (record.Id != frame.AckId)
         {
@@ -1234,6 +1306,153 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
         // Warm-up and steady state alike: a slow acknowledgement is placed in time (finding 3).
         stream.SlowAcks.Add(pending.Intended, now - pending.Intended);
+    }
+
+    /// <summary>The ack of an edit or reaction: its latency, and the (message, rev) its deliveries are matched by.</summary>
+    private void OnChangeAck(PendingSend pending, ServerFrameView frame, long now)
+    {
+        RunMetrics metrics = context.Metrics;
+        StreamMetrics stream = metrics.Streams[(int)pending.Stream];
+        if (metrics.InSteady(pending.Intended))
+        {
+            stream.AckLatency.RecordTicks(now - pending.Intended);
+            Interlocked.Increment(ref stream.Acked);
+            int phase = metrics.Rev.PhaseOf(pending.Intended);
+            metrics.Rev.Ack[phase][(int)pending.Stream].RecordTicks(now - pending.Intended);
+            Interlocked.Increment(ref metrics.Rev.ChangesAcked[phase]);
+        }
+
+        stream.SlowAcks.Add(pending.Intended, now - pending.Intended);
+        if (frame.AckRev > 0)
+        {
+            ChangeRecord change = metrics.Rev.Changes.GetOrAdd((pending.Message, frame.AckRev), static _ => new ChangeRecord());
+            if (!change.SetIntended(pending.Intended, metrics.Rev, metrics))
+            {
+                Interlocked.Increment(ref metrics.Rev.RepeatAcks);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A MessageChanged frame: advances the conversation's contiguous rev watermark (what the next Hello's
+    /// <c>sinceRev</c> carries) and, on the live path, times this run's change at this recipient.
+    /// </summary>
+    private void OnChanged(ServerFrameView frame, long now)
+    {
+        if (!context.Options.HasRev || frame.Rev <= 0)
+        {
+            return;
+        }
+
+        RunMetrics metrics = context.Metrics;
+        Interlocked.Increment(ref metrics.Rev.ChangeFrames);
+        AdvanceRev(frame.ConversationId, frame.Rev, frame.Rev);
+        if (frame.Path is null)
+        {
+            metrics.Rev.Changes.GetOrAdd((frame.MessageId, frame.Rev), static _ => new ChangeRecord()).Arrive(now, metrics.Rev, metrics);
+        }
+    }
+
+    /// <summary>
+    /// Records revs [<paramref name="from"/>, <paramref name="to"/>] of a conversation as applied (a frame: one rev;
+    /// a /changes page: its authoritative range) and moves the contiguous watermark over them.
+    /// </summary>
+    private void AdvanceRev(Guid conversation, long from, long to)
+    {
+        lock (_gate)
+        {
+            if (!_sync.TryGetValue(conversation, out (long Seq, long Rev) known))
+            {
+                return;
+            }
+
+            long rev = known.Rev;
+            if (from <= rev + 1)
+            {
+                rev = Math.Max(rev, to);
+            }
+            else
+            {
+                if (!_revAbove.TryGetValue(conversation, out SortedSet<long>? above))
+                {
+                    above = [];
+                    _revAbove[conversation] = above;
+                }
+
+                for (long r = from; r <= to && above.Count < 100_000; r++)
+                {
+                    above.Add(r);
+                }
+            }
+
+            if (_revAbove.TryGetValue(conversation, out SortedSet<long>? pending))
+            {
+                while (pending.Count > 0 && pending.Min <= rev + 1)
+                {
+                    rev = Math.Max(rev, pending.Min);
+                    pending.Remove(pending.Min);
+                }
+
+                if (pending.Count == 0)
+                {
+                    _revAbove.Remove(conversation);
+                }
+            }
+
+            _sync[conversation] = (known.Seq, rev);
+        }
+    }
+
+    /// <summary>
+    /// After a reconnect or a <c>ResyncRequired</c> (rev scenario): every conversation whose <c>/sync</c> row has a
+    /// newer <c>lastRev</c> than the watermark is read with <c>/changes</c> pages from the watermark (docs/protocol.md),
+    /// as a client keeps its message states current; each page is counted and timed (the "/changes load" of §6).
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "An HTTP failure during recovery is counted, never fatal.")]
+    private async Task FillChangesAsync(IEnumerable<SyncRow> rows, CancellationToken cancellationToken)
+    {
+        RunMetrics metrics = context.Metrics;
+        foreach (SyncRow row in rows)
+        {
+            for (int page = 0; page < 50; page++)
+            {
+                long since;
+                lock (_gate)
+                {
+                    if (!_sync.TryGetValue(row.Id, out (long Seq, long Rev) known) || known.Rev >= row.LastRev)
+                    {
+                        break;
+                    }
+
+                    since = known.Rev;
+                }
+
+                Interlocked.Increment(ref metrics.Rev.ChangesRequests);
+                try
+                {
+                    HttpOutcome<ChangesPage> result = await context.HttpFor(Endpoint).ChangesAsync(token, row.Id, since, 100, Stopwatch.GetTimestamp(), cancellationToken);
+                    if (!result.Ok)
+                    {
+                        Interlocked.Increment(ref result.Status == HttpStatusCode.TooManyRequests ? ref metrics.HttpRateLimited : ref metrics.Rev.ChangesErrors);
+                        break;
+                    }
+
+                    metrics.Rev.ChangesHttp.RecordTicks(result.ElapsedTicks);
+                    Interlocked.Add(ref metrics.Rev.ChangesMessages, result.Body!.Count);
+                    AdvanceRev(row.Id, result.Body.RangeFromRev, result.Body.RangeToRev);
+                    if (!result.Body.HasMore)
+                    {
+                        break;
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    Interlocked.Increment(ref metrics.Rev.ChangesErrors);
+                    break;
+                }
+            }
+        }
     }
 
     private void OnError(ServerFrameView frame, TaskCompletionSource<bool> welcome)
@@ -1290,6 +1509,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     private void OnResync(ServerFrameView frame)
     {
         RunMetrics metrics = context.Metrics;
+        long arrived = Stopwatch.GetTimestamp();
         HashSet<Guid>? only = null;
         if (frame.ResyncFull || frame.ConversationIds.Count == 0)
         {
@@ -1304,6 +1524,12 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
         lock (_gate)
         {
+            _resyncs.Add((arrived, Volatile.Read(ref _endpoint), only?.Count ?? 0));
+            if (context.Options.HasRev)
+            {
+                Interlocked.Increment(ref metrics.Rev.Resyncs[metrics.Rev.PhaseOf(arrived)]);
+            }
+
             if (only is null)
             {
                 _replaying.Clear();
@@ -1419,7 +1645,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         public void Recovered(long at) => Interlocked.CompareExchange(ref _recovered, at, 0);
     }
 
-    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation);
+    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation, Guid Message = default);
 
     private readonly record struct Outgoing(byte[] Payload, long Intended, StreamKind? Stream);
 

@@ -77,6 +77,18 @@ internal sealed record LoadOptions
 
     public double ReconnectFraction { get; init; } = 1.0 / 3;
 
+    /// <summary>M3 rev scenario: reactions per second on the fan-out channel (toggling add and remove).</summary>
+    public double ReactionRate { get; init; }
+
+    /// <summary>M3 rev scenario: edits per second of the fan-out channel's newest messages, by their senders.</summary>
+    public double EditRate { get; init; }
+
+    /// <summary>M3 rev scenario: at steady + this, every connected member of the fan-out channel reacts to one message.</summary>
+    public TimeSpan? ReactBurstAt { get; init; }
+
+    /// <summary>The window the burst's reactions are spread over (§6: ten seconds).</summary>
+    public TimeSpan ReactBurstWindow { get; init; } = TimeSpan.FromSeconds(10);
+
     public double HttpRate { get; init; }
 
     /// <summary>Share of history requests in the HTTP stream; the rest are <c>/sync</c>.</summary>
@@ -129,6 +141,8 @@ internal sealed record LoadOptions
 
     public bool HasWave => ReconnectAt is not null;
 
+    public bool HasRev => ReactionRate > 0 || EditRate > 0 || ReactBurstAt is not null;
+
     public const string Usage = """
         yanki-wsload - Yanki realtime load generator v1 (docs/load-tools.md)
 
@@ -156,6 +170,8 @@ internal sealed record LoadOptions
           --chat-rate <msg/s> [--chat-targets <n> (10)]       DMs and groups of the clients
           --http-rate <req/s> [--http-history-share <x> (0.5)] [--http-before-share <x> (0.5)] [--http-distinct]
           --reconnect-at <t> [--reconnect-fraction <x> (0.333)]  abort that share of connections at steady + t
+          --reaction-rate <n/s> --edit-rate <n/s>   M3 rev traffic on the fan-out channel (needs --fanout-channel)
+          --react-burst-at <t> [--react-burst-window <t> (10s)]  every member reacts to one message at steady + t
 
         Judgement (defaults: plan §1.3)
           --fanout-p99-ms 150  --ack-p99-ms 30  --history-p99-ms 50  --sync-p99-ms 100
@@ -296,6 +312,10 @@ internal sealed record LoadOptions
             ChatTargets = Math.Max(1, (int)Number("--chat-targets", 10)),
             ReconnectAt = Get("--reconnect-at") is null ? null : Duration("--reconnect-at", TimeSpan.Zero),
             ReconnectFraction = Math.Clamp(Number("--reconnect-fraction", 1.0 / 3), 0, 1),
+            ReactionRate = Number("--reaction-rate", 0),
+            EditRate = Number("--edit-rate", 0),
+            ReactBurstAt = Get("--react-burst-at") is null ? null : Duration("--react-burst-at", TimeSpan.Zero),
+            ReactBurstWindow = Duration("--react-burst-window", TimeSpan.FromSeconds(10)),
             HttpRate = Number("--http-rate", 0),
             HttpHistoryShare = Math.Clamp(Number("--http-history-share", 0.5), 0, 1),
             HttpBeforeShare = Math.Clamp(Number("--http-before-share", 0.5), 0, 1),
@@ -339,6 +359,12 @@ internal sealed record LoadOptions
         if (options.FanoutRate > 0 && options.FanoutChannel is null)
         {
             error.WriteLine("--fanout-rate needs --fanout-channel <title>.");
+            return null;
+        }
+
+        if (options.HasRev && !options.HasFanout)
+        {
+            error.WriteLine("--reaction-rate, --edit-rate and --react-burst-at act on the fan-out channel: they need --fanout-channel and --fanout-rate.");
             return null;
         }
 

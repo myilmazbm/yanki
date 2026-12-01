@@ -130,6 +130,26 @@ internal static class RunSupport
         }
     }
 
+    /// <summary>
+    /// The database's cache state when the generator starts and when it ends (P14 (d)): the record writes the run's
+    /// cache condition from here, not from memory.
+    /// </summary>
+    public static void WriteCacheState(Utf8JsonWriter json, SqlSide.CacheState before, SqlSide.CacheState after)
+    {
+        json.WriteStartObject("sqlCache");
+        foreach ((string name, SqlSide.CacheState state) in new[] { ("beforeGenerator", before), ("afterGenerator", after) })
+        {
+            json.WriteStartObject(name);
+            json.WriteString("readUtc", state.ReadUtc);
+            json.WriteBoolean("autoClose", state.AutoClose);
+            json.WriteNumber("bufferPages", state.BufferPages);
+            json.WriteNumber("cachedPlans", state.CachedPlans);
+            json.WriteEndObject();
+        }
+
+        json.WriteEndObject();
+    }
+
     public static string Num(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
 
     /// <summary>The number of source addresses of a <c>--source-addresses</c> value (the report names no address).</summary>

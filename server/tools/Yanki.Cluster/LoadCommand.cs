@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Text.Json;
@@ -20,6 +21,7 @@ internal static class LoadCommand
         string runId = RunSupport.NewRunId("load");
         string? reportPath = arguments.String("--report");
         List<string> extra = arguments.PassThrough("--wsload:");
+        bool search = arguments.Has("--search");
         ClusterCommands.Unused(arguments);
         if (users > cluster.Users.Count)
         {
@@ -36,7 +38,20 @@ internal static class LoadCommand
         NodeInfo node = cluster.Nodes[0];
         string? nodeMask = CoreLayout.Union(cluster.Nodes);
         await ClusterCommands.StartNodesAsync(cluster, [node], secret, mesh: false, runId, nodeMask, cancellationToken);
+        List<SearchNodes.SearchNodeState> searchBefore = [];
+        if (search)
+        {
+            if (cluster.SearchNodes.Count == 0)
+            {
+                throw new UsageException("--search needs search processes: run 'search up' first.");
+            }
+
+            await SearchNodes.StartAsync(cluster, secret, TimeSpan.FromMinutes(30), cancellationToken);
+            searchBefore = await SearchNodes.ReadStateAsync(cluster, cancellationToken);
+        }
+
         string sqlMask = await RunSupport.ApplySqlAffinityAsync(cluster, cancellationToken);
+        SqlSide.CacheState cacheBefore = await SqlSide.ReadCacheStateAsync(SqlSide.ConnectionString(cluster.Database), cancellationToken);
 
         string wsReport = Path.Combine(folder, "wsload-report.json");
         List<string> wsArguments = traffic.Arguments([node], 0, withFanout: true);
@@ -44,6 +59,9 @@ internal static class LoadCommand
         ulong? generatorMask = cluster.Affinity.Generator is { } g ? Native.ParseHex(g) : null;
         int wsExit = await ToolProcess.RunAsync("yanki-wsload", wsArguments, Path.Combine(folder, "wsload.log"), generatorMask, null, cancellationToken);
 
+        SqlSide.CacheState cacheAfter = await SqlSide.ReadCacheStateAsync(SqlSide.ConnectionString(cluster.Database), cancellationToken);
+        List<SearchNodes.SearchNodeState> searchAfter = search ? await SearchNodes.ReadStateAsync(cluster, cancellationToken) : [];
+        bool searchRunning = search && cluster.SearchNodes.All(n => { using Process? p = NodeHost.Find(n); return p is not null; });
         await ClusterCommands.StopAllAsync(cluster, cancellationToken);
         RunSupport.DumpTotals dump = RunSupport.ReadDump(node.DumpPath);
 
@@ -62,6 +80,11 @@ internal static class LoadCommand
             default:
                 invalid.Add(string.Create(CultureInfo.InvariantCulture, $"yanki-wsload exited with {wsExit}"));
                 break;
+        }
+
+        if (search && !searchRunning)
+        {
+            invalid.Add("a search process was not running at the end of the run (the condition 'search role running' did not hold)");
         }
 
         if (!dump.Present)
@@ -89,6 +112,18 @@ internal static class LoadCommand
             RunSupport.WriteStrings(json, "failures", failures);
             RunSupport.WriteConditions(json, cluster, nodeMask, sqlMask, nodes: 1, mesh: false);
             traffic.Write(json);
+            RunSupport.WriteCacheState(json, cacheBefore, cacheAfter);
+            if (search)
+            {
+                json.WriteStartObject("search");
+                json.WriteNumber("processes", cluster.SearchNodes.Count);
+                json.WriteString("mask", cluster.SearchNodes[0].Affinity ?? "none");
+                json.WriteBoolean("runningAtEnd", searchRunning);
+                SearchNodes.Write(json, "before", searchBefore);
+                SearchNodes.Write(json, "after", searchAfter);
+                json.WriteEndObject();
+            }
+
             RunSupport.WriteDump(json, "server", dump);
             RunSupport.CopyFrom(json, wsReport, "generator");
             json.WriteEndObject();
