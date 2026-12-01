@@ -76,6 +76,7 @@ export class FakeChat {
     limits: DEFAULT_MESSAGE_LIMITS,
     teams: [],
     activityVersion: 0,
+    listSynced: true,
   };
   private readonly views = new Map<string, ConversationView>();
   private readonly listeners = new Set<() => void>();

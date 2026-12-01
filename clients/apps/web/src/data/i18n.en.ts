@@ -18,7 +18,7 @@ export default {
     'Some of your messages or changes have not reached the server yet. If you sign out now, they are deleted from this browser and never sent.',
   pendingSignOut: 'Sign out anyway',
   pendingStay: 'Cancel',
-  userPending: 'User',
+  userPending: 'Loading name',
   untitledGroup: 'Untitled group',
   generalChannel: 'General',
   userUnknown: 'Unknown user',

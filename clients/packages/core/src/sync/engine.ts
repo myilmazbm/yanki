@@ -143,6 +143,8 @@ export interface SyncEngineEvents extends Record<string, unknown[]> {
   teams: [teams: readonly Team[]];
   /** The store was cleared because another user signed in on this device. */
   reset: [];
+  /** A `/sync` answered and its response is committed: the conversation list is the server's. */
+  synced: [];
   typing: [conversationId: string, userId: string];
   presence: [entries: readonly PresenceChange[]];
   /** A storage write or an HTTP call failed; the engine recovers by itself. */
@@ -2116,6 +2118,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       await this.applySync(result, snapshot);
       ok = true;
       this.syncFailures = 0;
+      this.emitSafe('synced');
       const targets = scope === 'full' ? [...this.mirror.keys()] : [...scope];
       for (const id of targets) this.checkHoles(id, true);
     } catch (error) {

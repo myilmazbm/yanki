@@ -18,7 +18,7 @@
  *   arrive only for focused conversations), `useTyping(id)`, `usePresenceInterest(ids)` with
  *   `usePresence(userId)`;
  * - names: `useUserName(userId)` (a sober placeholder until known), `useDirectoryUser(userId)`
- *   for the whole entry;
+ *   for the whole entry; where a name is drawn, `<NamePlaceholder />` while that is `undefined`;
  * - connection: `useConnectionState()` (the shell's indicator), `useRealtimeState()`;
  * - the session: `useSession()`; the feature level: `useFeatureLevel()`;
  * - actions: `useChatClient()` (send, retry, discard, delete, create a DM or a group, …).
@@ -64,3 +64,4 @@ export {
   usePageReadable,
   useUserName,
 } from './hooks.ts';
+export { NamePlaceholder } from './NamePlaceholder.tsx';
