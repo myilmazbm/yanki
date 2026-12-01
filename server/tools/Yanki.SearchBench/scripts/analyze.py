@@ -220,6 +220,41 @@ def table(rs, index, queries, forms, profiles=None):
         print(f"| `{profile}` | `{query}` | " + " | ".join(out) + " |")
 
 
+def load_summary(load_csv, logs_dir, out_path):
+    """Per run (a pinned log: first line start, last line exit): load of the machine while it ran."""
+    import datetime as dt
+    samples = []
+    with open(load_csv, encoding="ascii") as f:
+        for r in csv.DictReader(f):
+            samples.append((dt.datetime.strptime(r["utc"], "%Y-%m-%dT%H:%M:%SZ"), r))
+    lines = ["run\tstart_utc\tend_utc\tsamples\tset_cpu_median\tothers_cpu_median\tothers_cpu_max\tbuild_test_median\tbuild_test_max\trest_median\tfree_gb_min"]
+    for path in sorted(glob.glob(os.path.join(logs_dir, "*.log"))):
+        with open(path, encoding="utf-8-sig") as f:
+            text = f.read().splitlines()
+        if not text or "affinity" not in text[0] or not text[-1].startswith("# exit"):
+            continue
+        start = dt.datetime.fromisoformat(text[0].split()[1][:19])
+        end = dt.datetime.fromisoformat(text[-1].split(" at ")[1][:19])
+        inside = [r for t, r in samples if start <= t <= end]
+        if not inside:
+            continue
+
+        def col(name):
+            return sorted(min(100.0, float(r[name])) for r in inside)  # single samples of the process counter can exceed the machine
+
+        def med(v):
+            return v[len(v) // 2]
+
+        lines.append("\t".join([os.path.basename(path)[:-4], start.isoformat(), end.isoformat(), str(len(inside)),
+                                f"{med(col('set')):.0f}", f"{med(col('others_set')):.0f}", f"{max(col('others_set')):.0f}",
+                                f"{med(col('build_test')):.1f}", f"{max(col('build_test')):.1f}", f"{med(col('rest')):.1f}", f"{min(col('free_gb')):.1f}"]))
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write("# machine load per run (scripts/sample-load.ps1, every 15 s): CPU % of the measurement's set (20-31), of the other\n")
+        f.write("# processors, and the machine share of other work's build/test processes and of everything else; minimum free memory\n")
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+
+
 if __name__ == "__main__":
     d, cmd = sys.argv[1], sys.argv[2]
     data = rows(d)
@@ -232,6 +267,8 @@ if __name__ == "__main__":
         constants = fit(data, d, sys.argv[3], form)
         rule(data, d, sys.argv[4], constants, form, None)
         rule(data, d, sys.argv[4], constants, form, ("term", "stem"), False)
+    elif cmd == "load":
+        load_summary(sys.argv[3], sys.argv[4], sys.argv[5])
     elif cmd == "best":
         best(data, sys.argv[3])
     elif cmd == "table":

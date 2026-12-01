@@ -28,7 +28,7 @@ internal static class Program
                   stream positions either way; --edits re-adds that share of earlier messages with their time.
           query   --index <dir> [--docs n] [--seed n] [--conversations n] [--users n] [--profiles a,b] [--queries a,b]
                   [--forms a,b] [--k n] [--warmup n] [--min n] [--max n] [--budget-ms n] [--pass x] [--no-ref true]
-                  [--out <file>]
+                  [--mix-index <dir>] [--out <file>]
                   Forms: dv, dvn, bitset, conv (the reference form ref always runs first). Queries: the mix of
                   QueryMix (names t10 ... gx2).
           live    --index <dir> [--docs n] [--quiet-min x] [--feed-min x] [--burst-min x] [--feed-rate n] [--burst-rate n]
@@ -112,6 +112,7 @@ internal static class Program
                         TimeSpan.FromMilliseconds(Int("--budget-ms", 1_500)),
                         Get("--pass", "a"),
                         Get("--no-ref", "false") == "true",
+                        named.TryGetValue("--mix-index", out string? mixIndex) ? mixIndex : null,
                         named.TryGetValue("--out", out string? output) ? output : null),
                     Console.Out,
                     cancel.Token).ConfigureAwait(false);

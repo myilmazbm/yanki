@@ -33,12 +33,19 @@ internal static class QueryBench
         }
 
         using LuceneDirectory directory = new MMapDirectory(new DirectoryInfo(options.IndexPath));
+        long opening = Stopwatch.GetTimestamp();
         using DirectoryReader reader = DirectoryReader.Open(directory);
+        double openSeconds = Stopwatch.GetElapsedTime(opening).TotalSeconds;
+
+        // A cold pass takes the segment descriptions and the query mix from an identical copy (--mix-index), so
+        // nothing of the measured index is read before the first query.
+        using LuceneDirectory? mixDirectory = options.MixIndexPath is { } mixPath ? new MMapDirectory(new DirectoryInfo(mixPath)) : null;
+        using DirectoryReader? mixReader = mixDirectory is null ? null : DirectoryReader.Open(mixDirectory);
         var open = Stopwatch.StartNew();
-        IReadOnlyList<LeafInfo> leaves = LeafInfo.Describe(reader);
+        IReadOnlyList<LeafInfo> leaves = LeafInfo.Describe(mixReader ?? reader);
         double describeSeconds = open.Elapsed.TotalSeconds;
         var engine = new QueryEngine(reader, leaves, numbers);
-        IReadOnlyList<QuerySpec> mix = QueryMix.Create(reader, corpus);
+        IReadOnlyList<QuerySpec> mix = QueryMix.Create(mixReader ?? reader, corpus);
         if (options.Queries.Count > 0)
         {
             mix = [.. mix.Where(q => options.Queries.Contains(q.Name))];
@@ -46,7 +53,7 @@ internal static class QueryBench
 
         string index = Path.GetFileName(options.IndexPath.TrimEnd('\\', '/'));
         var head = new StringBuilder();
-        head.AppendLine(CultureInfo.InvariantCulture, $"# {started:O} index {index}: {reader.MaxDoc:N0} docs ({reader.NumDocs:N0} live), {leaves.Count} segments; segment scan {describeSeconds:F1} s; {Environment.ProcessorCount} processors, affinity 0x{Affinity():X}; pass {options.Pass}");
+        head.AppendLine(CultureInfo.InvariantCulture, $"# {started:O} index {index}: {reader.MaxDoc:N0} docs ({reader.NumDocs:N0} live), {leaves.Count} segments; reader open {openSeconds:F1} s, segment scan {describeSeconds:F1} s; {Environment.ProcessorCount} processors, affinity 0x{Affinity():X}; pass {options.Pass}");
         foreach (AccessProfile p in profiles)
         {
             head.AppendLine(CultureInfo.InvariantCulture, $"# profile {p.Name}: {p.Conversations.Length} scopes ({p.Pruned} left out: nothing visible), visible {p.VisibleDocuments:N0} ({p.Share(reader.MaxDoc):P4}); spread {Selection.Spread(p, leaves.Count):N0}; prep {Prep(p, numbers)}");
@@ -55,7 +62,7 @@ internal static class QueryBench
         foreach (QuerySpec q in mix)
         {
             head.AppendLine(CultureInfo.InvariantCulture, $"# query {q}; df {string.Join(" / ", q.Clauses.Select(c => DocFreq(reader, c).ToString(CultureInfo.InvariantCulture)))}");
-            if (q.Typo)
+            if (q.Typo && mixReader is null)
             {
                 string typo = q.Clauses[0].Terms[0];
                 string[] expansions = engine.Expand(typo, typo.Length >= 6 ? 2 : 1, 1, 50);
@@ -302,4 +309,5 @@ internal sealed record QueryOptions(
     TimeSpan CellBudget,
     string Pass,
     bool NoReference,
+    string? MixIndexPath,
     string? OutputPath);
