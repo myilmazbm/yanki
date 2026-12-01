@@ -10,11 +10,12 @@ import {
   fromWire,
   insertMention,
   mentionQuery,
+  putBack,
   toDraft,
   toWire,
   uniqueLabel,
 } from './mentionText.ts';
-import type { MentionQuery, PickedMention } from './mentionText.ts';
+import type { FieldText, MentionQuery, PickedMention } from './mentionText.ts';
 
 /** What the (lazy) mention picker gives the field to drive it from the keyboard. */
 export interface PickerHandle {
@@ -47,6 +48,11 @@ export interface MentionField {
   readonly text: string;
   readonly picked: readonly PickedMention[];
   readonly setText: (text: string) => void;
+  /**
+   * A send that could not be queued gives its text (and picked people) back without overwriting
+   * what was typed since ({@link putBack}); the caret stays where the user is typing.
+   */
+  readonly putBack: (failed: FieldText) => void;
   /** The textarea's handlers and the combobox attributes while the picker is open. */
   readonly fieldProps: {
     readonly value: string;
@@ -124,6 +130,19 @@ export function useMentionField(
     setState((previous) => ({ ...previous, text, caret: text.length }));
   };
 
+  const giveBack = (failed: FieldText): void => {
+    setState((previous) => {
+      const next = putBack(failed, previous);
+      if (next.offset === 0)
+        return { text: next.text, picked: next.picked, caret: next.text.length };
+      const caret = previous.caret + next.offset;
+      // The field keeps the focus and the caret it had; nothing takes the focus from elsewhere.
+      if (field.current !== null && field.current === document.activeElement)
+        pendingCaret.current = caret;
+      return { text: next.text, picked: next.picked, caret };
+    });
+  };
+
   const onChange = (event: ChangeEvent<HTMLTextAreaElement>): void => {
     const { value, selectionStart } = event.target;
     setState((previous) => ({ ...previous, text: value, caret: selectionStart }));
@@ -190,6 +209,7 @@ export function useMentionField(
     text: state.text,
     picked: state.picked,
     setText,
+    putBack: giveBack,
     fieldProps: {
       value: state.text,
       onChange,

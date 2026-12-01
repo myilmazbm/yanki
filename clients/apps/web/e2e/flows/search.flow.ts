@@ -1,5 +1,6 @@
 // Flow B7 (flows.md): a word written with Turkish letters is found typed without them; the result
 // opens the conversation at the message (`?seq=`); someone outside the conversation finds nothing.
+// The snippet shows the message without its format marks, the highlight on the word.
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { messageRows, send, serverHistory, startDirectChat, textsOf, timeline } from './chat.ts';
@@ -26,11 +27,11 @@ test('search: found without Turkish letters, opens at the message, closed to out
 
   const conversationId = await startDirectChat(ada.page, t, can.displayName);
   await send(ada.page, t, 'Merhaba');
-  await send(ada.page, t, 'Yarınki görüşme notları hazır.');
+  await send(ada.page, t, 'Yarınki **görüşme** notları hazır.');
   await send(ada.page, t, 'Sonra konuşuruz.');
   await expect.poll(async () => (await serverHistory(ada.api, conversationId)).length).toBe(3);
   const target = (await serverHistory(ada.api, conversationId)).find(
-    (message) => message.body === 'Yarınki görüşme notları hazır.',
+    (message) => message.body === 'Yarınki **görüşme** notları hazır.',
   );
   if (target === undefined) throw new Error('message not stored');
 
@@ -41,7 +42,8 @@ test('search: found without Turkish letters, opens at the message, closed to out
     await search(ada.page, t, 'gorusme');
     await expect(hit).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
-  await expect(hit.locator('mark')).toContainText('görüşme');
+  await expect(hit.locator('mark')).toHaveText('görüşme');
+  await expect(hit).toContainText('Yarınki görüşme notları hazır.');
   await expect(results.getByRole('link')).toHaveCount(1);
 
   await hit.click();

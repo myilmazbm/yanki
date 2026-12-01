@@ -94,11 +94,12 @@ test('private channel: invitation, name and topic, archive, notify level', async
   });
   await send(ada.page, t, 'Bütçe taslağı burada.');
 
-  // Ada invites Can from the channel's details.
+  // Ada invites Can from the channel's details: the team page's button (the tree on the left
+  // offers the same details once it lists the channel).
   await openTeam(ada.page, t, team);
   await ada.page
+    .getByRole('main')
     .getByRole('button', { name: t.teams('channelSettings', { name: 'bütçe' }) })
-    .first()
     .click();
   const details = ada.page.getByRole('dialog', {
     name: t.teams('channelDetailsTitle', { name: 'bütçe' }),

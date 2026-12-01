@@ -12,6 +12,7 @@ import {
   useSelfId,
 } from '../../data/index.ts';
 import { cx, IconButton, useFormatters, useT } from '../../ui/index.ts';
+import { fromDraft, putBack, toDraft } from './mentionText.ts';
 import { composerMessages } from './messages.ts';
 import { useMentionField } from './useMentionField.ts';
 
@@ -83,6 +84,15 @@ function Field({
     drafts?.set(draftKey, draft);
   }, [drafts, draftKey, draft]);
 
+  // Whether this field is still on the page (a send's failure may come after the user left).
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   // The field grows with its text up to its maximum height (then it scrolls).
   useLayoutEffect(() => {
     const element = field.current;
@@ -112,6 +122,7 @@ function Field({
     }
     const mentions = wire.mentions;
     const listed = mentions.everyone || mentions.userIds.length > 0;
+    const sent = { text, picked: mention.picked };
     mention.setText('');
     setError(undefined);
     const extras = {
@@ -119,8 +130,16 @@ function Field({
       ...(listed ? { mentions } : {}),
     };
     client.send(conversationId, body, undefined, extras).catch((failure: unknown) => {
-      // Not queued: the text comes back so nothing the user wrote is lost.
-      mention.setText(text);
+      // Not queued: the text comes back so nothing the user wrote is lost, above what was typed
+      // since (the local write may fail after the user started the next message).
+      if (!mounted.current) {
+        // The user left the conversation or the thread: the text goes back into its draft, where
+        // the field finds it on return (the reason cannot be shown any more).
+        const back = putBack(sent, fromDraft(drafts?.get(draftKey) ?? ''));
+        drafts?.set(draftKey, toDraft(back.text, back.picked));
+        return;
+      }
+      mention.putBack(sent);
       setError(sendErrorReason(failure) === 'body-too-long' ? t('tooLong') : t('notQueued'));
     });
   };

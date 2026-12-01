@@ -4,7 +4,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DEFAULT_MESSAGE_LIMITS } from '@yanki/core';
 import { DRAFTS_KEY, DraftStore } from '@yanki/hooks';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { OutdatedContext } from '../../src/data/index.ts';
 import { Composer } from '../../src/features/composer/index.ts';
 import { CONVERSATION, FakeChat, OTHER_CONVERSATION, providers } from '../timeline/chat.tsx';
@@ -46,6 +46,49 @@ test('a message that could not be queued comes back into the field', async () =>
   const user = userEvent.setup();
   await user.type(field(), 'keep me{Enter}');
   expect(field().value).toBe('keep me');
+});
+
+test('a send that fails after the user typed again puts its text above the new typing', async () => {
+  const chat = new FakeChat();
+  let fail: (reason: Error) => void = () => undefined;
+  vi.spyOn(chat.client, 'send').mockReturnValue(
+    new Promise<string>((_, reject) => {
+      fail = reject;
+    }),
+  );
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const user = userEvent.setup();
+  await user.type(field(), 'first{Enter}');
+  await user.type(field(), 'second');
+  await act(async () => {
+    fail(new Error('storage failed'));
+    await Promise.resolve();
+  });
+  expect(field().value).toBe('first\nsecond');
+  // The caret stays after the new typing.
+  await user.type(field(), '!');
+  expect(field().value).toBe('first\nsecond!');
+});
+
+test('a send that fails after the user left the conversation comes back as its draft', async () => {
+  const chat = new FakeChat();
+  let fail: (reason: Error) => void = () => undefined;
+  vi.spyOn(chat.client, 'send').mockReturnValue(
+    new Promise<string>((_, reject) => {
+      fail = reject;
+    }),
+  );
+  const { rerender } = render(<Composer conversationId={CONVERSATION} />, {
+    wrapper: providers(chat),
+  });
+  await userEvent.setup().type(field(), 'lost?{Enter}');
+  rerender(<Composer conversationId={OTHER_CONVERSATION} />);
+  await act(async () => {
+    fail(new Error('storage failed'));
+    await Promise.resolve();
+  });
+  rerender(<Composer conversationId={CONVERSATION} />);
+  expect(field().value).toBe('lost?');
 });
 
 test('an out-of-date tab keeps the text readable and never says to try again', async () => {
