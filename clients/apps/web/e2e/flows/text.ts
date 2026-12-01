@@ -1,0 +1,64 @@
+// The app's own texts, in the person's language: flows find elements by role and the accessible
+// name the app gives them, so a reworded label changes the catalog and the flow follows.
+import { createTranslator } from '@yanki/i18n';
+import type { Locale } from '@yanki/i18n';
+import { brand } from '@yanki/tokens';
+import { dataMessages } from '../../src/data/messages.ts';
+import { authMessages } from '../../src/features/auth/messages.ts';
+import { composerMessages } from '../../src/features/composer/messages.ts';
+import { peopleMessages } from '../../src/features/people/messages.ts';
+import { settingsMessages } from '../../src/features/settings/messages.ts';
+import { sidebarMessages } from '../../src/features/sidebar/messages.ts';
+import { timelineMessages } from '../../src/features/timeline/messages.ts';
+import { shellMessages } from '../../src/shell/messages.ts';
+
+export const product = { product: brand.name };
+
+export function texts(locale: Locale) {
+  return {
+    auth: createTranslator(authMessages, locale),
+    composer: createTranslator(composerMessages, locale),
+    data: createTranslator(dataMessages, locale),
+    people: createTranslator(peopleMessages, locale),
+    settings: createTranslator(settingsMessages, locale),
+    shell: createTranslator(shellMessages, locale),
+    sidebar: createTranslator(sidebarMessages, locale),
+    timeline: createTranslator(timelineMessages, locale),
+  };
+}
+
+export type Texts = ReturnType<typeof texts>;
+
+/**
+ * Turkish texts of the app that differ from their English translation, cut at placeholders and
+ * kept when a piece is long enough to be a phrase: none of them may show on an English screen.
+ */
+export function turkishOnlyPhrases(): string[] {
+  const bundles = [
+    authMessages,
+    composerMessages,
+    dataMessages,
+    peopleMessages,
+    settingsMessages,
+    shellMessages,
+    sidebarMessages,
+    timelineMessages,
+  ];
+  const phrases = new Set<string>();
+  const add = (tr: unknown, en: unknown) => {
+    if (typeof tr === 'string') {
+      if (tr === en) return;
+      for (const piece of tr.split(/\{\w+\}/)) {
+        const phrase = piece.trim();
+        if (phrase.length >= 8) phrases.add(phrase);
+      }
+    } else if (typeof tr === 'object' && tr !== null) {
+      for (const [key, value] of Object.entries(tr))
+        add(value, (en as Record<string, unknown>)[key]);
+    }
+  };
+  for (const bundle of bundles)
+    for (const [key, value] of Object.entries(bundle.tr))
+      add(value, (bundle.en as Record<string, unknown>)[key]);
+  return [...phrases];
+}
