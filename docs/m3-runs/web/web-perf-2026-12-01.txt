@@ -1,0 +1,74 @@
+seeding the local store (once per profile) …
+  205000 messages in 40.6 s
+fix native run 1/5 … list 1328 ms, first row 1405 ms (app 459), jump 0 px, pressable chips 6
+fix native run 2/5 … list 1363 ms, first row 1427 ms (app 465), jump 0 px, pressable chips 6
+fix native run 3/5 … list 426 ms, first row 480 ms (app 475), jump 0 px, pressable chips 6
+fix native run 4/5 … list 1362 ms, first row 1425 ms (app 466), jump 0 px, pressable chips 6
+fix native run 5/5 … list 1354 ms, first row 1426 ms (app 482), jump 0 px, pressable chips 6
+
+### fix, native speed (5 runs, Edg/158.0.4370.45)
+
+first unread row reached in 5 of 5 runs
+| measure | median | min–max |
+|---|---|---|
+| cold start → first conversation list row painted, ms | 1354.2 | 425.6–1363.2 |
+| cold start: HTML arrived → first list row painted, ms (the app) | 402.2 | 382.4–420.2 |
+| cold start → first timeline row painted, ms | 1425.2 | 480.3–1426.9 |
+| cold start → ready to write, ms | 1427.5 | 481.8–1428.9 |
+| cold start: the page HTML arrived, ms (a browser-side wait in some runs) | 945.6 | 5.4–961.8 |
+| cold start: HTML arrived → first timeline row painted, ms (the app) | 465.9 | 459.2–482.2 |
+| conversation switch → newest row painted, ms (median of 5 per run) | 8.8 | 8.0–67.7 |
+| 100k conversation open → newest row painted, ms | 141.2 | 134.4–147.9 |
+| scroll up 6 s at 5000 px/s: 60 Hz frames delivered, % | 99.44 | 99.44–99.72 |
+| scroll up: frames over 20 ms, % | 1.11 | 0.56–1.39 |
+| scroll up: p99 frame, ms | 20.6 | 18.4–23.5 |
+| scroll up: longest frame, ms | 26.2 | 25.7–26.9 |
+| scroll up: largest jump of a followed row, px | 0.0 | 0.0–0.0 |
+| scroll up: frames with a jump > 1 px | 0 | 0–0 |
+| scroll up: rows prepended | 385 | 385–385 |
+| scroll up: most rows in the DOM | 16 | 16–16 |
+| send at a 50-row window → pending row painted, ms | 12.8 | 12.4–13.1 |
+| send at a 50-row window: longest frame, ms | 17.0 | 16.9–17.0 |
+| send at the grown window → pending row painted, ms | 47.5 | 44.4–51.2 |
+| send at the grown window: longest frame, ms | 19.6 | 17.3–30.8 |
+| jump to a seq → target row painted, ms | 68.5 | 65.6–71.2 |
+| open at a first unread 4,000 back → its row painted, ms | 283.8 | 283.1–310.0 |
+| open at a first unread 4,000 back → rows shown, no spinner, ms | 283.1 | 282.6–309.0 |
+| open at a first unread 4,000 back: timeline rows in the DOM | 14 | 14–14 |
+
+fix 4x run 1/5 … list 2208 ms, first row 2533 ms (app 1582), jump 486 px, pressable chips 6
+fix 4x run 2/5 … list 1271 ms, first row 1609 ms (app 1604), jump 554 px, pressable chips 6
+fix 4x run 3/5 … list 1275 ms, first row 1579 ms (app 1574), jump 606 px, pressable chips 6
+fix 4x run 4/5 … list 1314 ms, first row 1646 ms (app 1641), jump 582 px, pressable chips 6
+fix 4x run 5/5 … list 1304 ms, first row 1623 ms (app 1605), jump 530 px, pressable chips 6
+
+### fix, 4x CPU throttling (5 runs, Edg/158.0.4370.45)
+
+first unread row reached in 5 of 5 runs
+| measure | median | min–max |
+|---|---|---|
+| cold start → first conversation list row painted, ms | 1303.9 | 1271.3–2208.0 |
+| cold start: HTML arrived → first list row painted, ms (the app) | 1269.7 | 1256.6–1308.6 |
+| cold start → first timeline row painted, ms | 1623.1 | 1578.8–2533.3 |
+| cold start → ready to write, ms | 1685.0 | 1647.1–2572.6 |
+| cold start: the page HTML arrived, ms (a browser-side wait in some runs) | 5.4 | 5.2–951.4 |
+| cold start: HTML arrived → first timeline row painted, ms (the app) | 1603.5 | 1573.6–1640.7 |
+| conversation switch → newest row painted, ms (median of 5 per run) | 51.6 | 44.5–57.4 |
+| 100k conversation open → newest row painted, ms | 315.3 | 262.4–398.4 |
+| scroll up 6 s at 5000 px/s: 60 Hz frames delivered, % | 69.73 | 67.75–72.01 |
+| scroll up: frames over 20 ms, % | 65.73 | 63.81–66.80 |
+| scroll up: p99 frame, ms | 54.1 | 50.4–66.6 |
+| scroll up: longest frame, ms | 60.6 | 59.2–79.5 |
+| scroll up: largest jump of a followed row, px | 554.0 | 486.0–606.0 |
+| scroll up: frames with a jump > 1 px | 146 | 142–163 |
+| scroll up: rows prepended | 386 | 384–388 |
+| scroll up: most rows in the DOM | 17 | 16–20 |
+| send at a 50-row window → pending row painted, ms | 81.0 | 78.3–86.2 |
+| send at a 50-row window: longest frame, ms | 40.6 | 40.3–48.4 |
+| send at the grown window → pending row painted, ms | 219.2 | 205.0–228.5 |
+| send at the grown window: longest frame, ms | 92.4 | 74.7–96.4 |
+| jump to a seq → target row painted, ms | 181.1 | 176.9–194.5 |
+| open at a first unread 4,000 back → its row painted, ms | 701.0 | 689.6–715.9 |
+| open at a first unread 4,000 back → rows shown, no spinner, ms | 692.1 | 682.8–703.9 |
+| open at a first unread 4,000 back: timeline rows in the DOM | 14 | 14–14 |
+

@@ -1503,3 +1503,46 @@ Koşulardan önce yazıldı (2026-12-01). Sonuçlar ve geçerlilik aynı bölüm
 | Yeniden kurma sırasında | Temel kümenin koşullarında bir koşu; kararlı durumun başında arama süreçlerinden birinin dizininde `yanki search rebuild` başlar (tarama hızı sınırsız, ürünün varsayılanı). Send→ack p99 kaydedilir; sınırı aşarsa `Yanki:Search:RebuildRowsPerSecond` gerekir (P20 (ac)) |
 | Her koşuda sayılan | Rampada `/sync`'i 503 alan istemci (SQL hatası 233) ve canlı tel çifti: ayrı satırda, ölçüm satırının dışında (lider karar verir) |
 | Geçerlilik | Üretecin kendi kapısı (hız ±%1, zamanlayıcı gecikmesi p99 ≤ 5 ms, işlemci ≤ %80, port tükenmesi 0, kararlı ≥ 20 dk) ve 4.2'nin yabancı süreç kuralı. Üreteç kapısı 8 mantıksal işlemcide tutmazsa kayıttan önce lidere söylenir |
+
+## 6. §1.3 madde 7: web bütçeleri (2026-12-01, `m3-measure`)
+
+`clients/tools/web-perf` olduğu gibi (lider kararı; betikte değişiklik yok), `--feature-level 3 --variants fix`: betiğin kendi statik
+sunucusu ve WebSocket yerine geçen sayfa içi taklit (Hello'ya düzey 3'lük Welcome, ardından ReplayComplete, sonra sessiz), yerel
+depoda 500 konuşma × 200 mesaj, 100.000 mesajlık bir konuşma ve 4.000 mesaj geride ilk okunmamışı olan 5.000 mesajlık bir konuşma;
+mesajların üçte biri thread yanıtı. **Okuma kuralları:** bu sınırlar istemci tarafı satırlarıdır; soğuk açılış sayfanın HTML'inin
+gelişinden sayılır (yeni tarayıcı sürecinin bazı koşularda istekten önce ~950 ms beklemesi tarayıcınındır, betiğin README'si);
+gerçek düğümlü yol akış takımında sınanır. Kapı doğal hızdadır, beş koşunun ortancası; 4× işlemci kısıtlaması ayrıca kaydedilir.
+Ham çıktı `docs/m3-runs/web/`.
+
+### 6.1 Koşullar
+
+| Kalem | Değer |
+|---|---|
+| Yapı | `main` `a5bc29d`'nin web uygulaması, betiğin yaptığı üretim derlemesi (Vite, `apps/web/e2e/rig/web-build.ts`) |
+| Tarayıcı | Kurulu Microsoft Edge 158.0.4370.45, `playwright-core` ile yeni headless, GPU bileşimi, `--disable-gpu-vsync --disable-frame-rate-limit`, 1920×1080, ölçek 1; Node 24.16.0 |
+| Makine | 16 çekirdek / 32 mantıksal işlemci, ayrık GPU; ölçüm (Node, Edge ve alt süreçleri) 0-23'e sınırlı; 500M indeks kurulumu 24-31'de sürüyordu; başka paket durdurulmuştu (bayrak); sahibin sanal makineleri açıktı (4.2'nin kuralına göre tek örnekler: `vmmem` 1,04 ve 1,09) |
+| Zaman | 12:59–13:02 UTC, 5 koşu doğal + 5 koşu 4× |
+
+### 6.2 Sonuçlar (beş koşunun ortancası, parantezde en az–en çok)
+
+| Bütçe (§1.3 madde 7, §6) | Sınır | Doğal hız | Sonuç | 4× (kayıt) |
+|---|---|---|---|---|
+| İlk yükleme paketi, gzip (`apps/web` `size`) | ≤ 250 KB | 235,12 KB | **tutuyor** | – |
+| HTML gelişi → konuşma listesinin yerel depodan ilk satırı | ≤ 500 ms | 402 (382–420) | **tutuyor** | 1.270 (1.257–1.309) |
+| Soğuk açılış → yazmaya hazır (HTML gelişinden; zaman çizelgesinin ilk satırı 466 ms) | ≤ 1,5 sn | ~468 (gezinmenin başından ortanca 1.428, 482–1.429) | **tutuyor** (gezinmenin başından da) | 1.685 gezinmeden; zaman çizelgesi HTML'den 1.604 |
+| Konuşma geçişi, bellekten → en yeni satır | ≤ 50 ms | 8,8 (8,0–67,7; koşu başına beş geçişin ortancası) | **tutuyor** | 51,6 |
+| 100k konuşmaya geçiş (ilk açılış, depodan) | ≤ 120 ms "diskten" okunursa | 141 (134–148) | **aşıyor**, bu satır "diskten geçiş" sayılırsa (aşağıda) | 315 |
+| 100k konuşmada 60 fps (yukarı kaydırma 6 sn, 5.000 px/sn) | 60 fps | teslim edilen 60 Hz kare %99,44 (99,44–99,72); 20 ms'yi aşan kare %1,11; p99 kare 20,6 ms; en uzun 26,2; zıplama 0 px | **tutuyor** (kare kaybı %0,6) | %69,7; zıplama 554 px; 146 zıplamalı kare |
+
+Öteki ölçüler (doğal / 4×): gönderim → bekleyen satır 50 satırlık pencerede 12,8 / 81,0 ms, büyümüş pencerede 47,5 / 219 ms; `seq`'e
+atlama 68,5 / 181 ms; 4.000 geride ilk okunmamışta açılış 284 / 701 ms (beş koşunun beşinde ulaşıldı); basılabilir tepki çipleri
+her koşuda 6 (düzey 3 etkin).
+
+### 6.3 Karar
+
+- Doğal hızda paket, liste (≤ 500 ms), yazmaya hazır (≤ 1,5 sn), bellekten geçiş (≤ 50 ms) ve 100k'da kare bütçesi **tutuyor**.
+- **"Diskten ≤ 120 ms" satırı açık:** betiğin hiçbir ölçüsü bu satırla birebir adlandırılmamış. En yakın ölçü 100k konuşmaya ilk geçiştir
+  (depodan) ve 141 ms ile aşar; sıradan bir konuşmanın ilk açılışı ayrı ölçülmüyor. §1.3'ün "sınırı aşan ölçüm satırı sağlanmamış
+  sayılır" kuralıyla bu satırı **sağlanmamış** yazıyorum, hangi ölçünün satırı temsil ettiği kararı liderindir.
+- 4× kısıtlamada liste (1,27 sn), yukarı kaydırmada zıplama (554 px) ve kare teslimi (%70) zayıf makinede sınırların dışındadır
+  (kayıttır, kapı değildir; Spike C'nin "zayıf makine" açık noktası sürer).
