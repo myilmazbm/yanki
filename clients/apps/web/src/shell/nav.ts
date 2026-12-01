@@ -13,16 +13,16 @@ export interface NavEntry {
   /** Key of the shell's catalog. */
   readonly label: NavLabel;
   readonly icon: LucideIcon;
-  readonly to?: '/' | '/admin';
+  readonly to?: '/chat' | '/settings' | '/admin';
   /** Shown only to organisation administrators. */
   readonly adminOnly?: boolean;
 }
 
 export const navEntries: readonly NavEntry[] = [
-  { id: 'chat', label: 'navChat', icon: MessageSquare, to: '/' },
+  { id: 'chat', label: 'navChat', icon: MessageSquare, to: '/chat' },
   { id: 'teams', label: 'navTeams', icon: Users },
   { id: 'activity', label: 'navActivity', icon: Bell },
   { id: 'search', label: 'navSearch', icon: Search },
-  { id: 'settings', label: 'navSettings', icon: Settings },
+  { id: 'settings', label: 'navSettings', icon: Settings, to: '/settings' },
   { id: 'admin', label: 'navAdmin', icon: ShieldCheck, to: '/admin', adminOnly: true },
 ];
