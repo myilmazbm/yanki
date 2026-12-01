@@ -46,3 +46,8 @@ export const PEOPLE_R = {
   /** The team's first owner, then three members in the order they join. */
   membership: [48, 49, 50, 51],
 } as const;
+
+/** The loss audit's flow (B12): the first writes before the second opens the app. */
+export const PEOPLE_L = {
+  lossAudit: [53, 54],
+} as const;

@@ -31,9 +31,11 @@ yoktur, tarayıcı `msedge` kanalıyla sürülür.
    düğümün ortamına girmez. Kullanıcı 0 kurum yöneticisidir.
 6. Düğümü başlatır: `--environment Production`, roller `api,worker,search`, yalnız `127.0.0.1` üzerinde boş bir port,
    `PublicUrl` o adres, web klasörü koşunun kopyası, indeks, veri ve log klasörleri koşu klasöründe (ProgramData'ya bir şey
-   yazılmaz). Üretimin içerik güvenliği politikası ve öteki başlıklar olduğu gibi uygulanır. Tek ayar farkı: kapanan
+   yazılmaz). Üretimin içerik güvenliği politikası ve öteki başlıklar olduğu gibi uygulanır. İki ayar farkı: kapanan
    dakikanın metrikleri 60 sn yerine 10 sn içinde yazılır (`Yanki:Operations:MetricsFlushIntervalSeconds`, seçeneğin en
-   küçüğü; satır yine dakikalıktır), B10 düğümün ilk dakikasını en çok ~70 sn bekler.
+   küçüğü; satır yine dakikalıktır), B10 düğümün ilk dakikasını en çok ~70 sn bekler; kayıp denetimi pilottaki gibi açıktır
+   (`Yanki:Operations:LossAuditEnabled`, varsayılanı kapalı), B12 bir kişinin denetimini panele kadar izler. Uygulama ilk
+   denetimini oturum listesi geldikten 5–15 sn sonra koşar; akış bunu kısaltan bir kapı kullanmaz, tamamlanmayı bekler.
 
 Akış bir kişiyi tarayıcı bağlamı olarak açar ve tohumlanmış oturumu çerez olarak koyar (giriş formları geçilmez; dizin
 yok). Sunucunun tuttuğunu aynı kişinin belirteciyle HTTP API'den okur.

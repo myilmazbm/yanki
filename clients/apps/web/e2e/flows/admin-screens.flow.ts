@@ -2,7 +2,8 @@
 // client error reports, the loss audit, identity sources and their sync, background jobs and
 // sessions. Each opens without a problem banner and shows the node's real rows where the rig has
 // them (a minute of metrics, a client error this flow causes, the seeded session it then ends
-// from the panel) and its plain words where there is nothing (loss audit off, no job).
+// from the panel) and its plain words where there is nothing (no job). The loss audit is on in the
+// rig (its rows: B12).
 import { randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
@@ -101,12 +102,11 @@ test('admin screens: metrics, client errors, loss audit, identity sources, jobs,
   await expect(report).toContainText('<email>');
   await expect(page.getByText('eda@corp.example')).toHaveCount(0);
 
-  // Loss audit: off on this node, said for today's UTC day; no row.
+  // Loss audit: on on this node, said for today's UTC day (the rows: B12).
   await screen(page, t, 'screen_lossAudit', 'lossTitle');
   await expect(
-    page.getByText(t.admin('lossDisabled', { day: new Date().toISOString().slice(0, 10) })),
+    page.getByText(t.admin('lossEnabled', { day: new Date().toISOString().slice(0, 10) })),
   ).toBeVisible();
-  await expect(page.getByText(t.admin('emptyList'))).toBeVisible();
 
   // Jobs: a node without a directory source has none (a directory sync is the only kind).
   expect((await server.get<{ jobs: unknown[] }>('/api/v1/admin/jobs')).jobs).toEqual([]);
