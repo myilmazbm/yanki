@@ -8,8 +8,14 @@ komut satırını ve yapılandırma kaynaklarının önceliğini tanımlar. Mod�
 Bozuk yapılandırma **başlangıçta** hata verir: seçenekler `DataAnnotations` + `IValidateOptions`
 ile doğrulanır ve `ValidateOnStart()` ile bağlanır. `yanki config validate`, `ValidateOnStart()` ile
 kayıtlı tüm seçenekleri (host ve modüller) ve başlangıç korumalarını (`DevCert`, `AllowDevTokens`)
-sunucu başlatmadan çalıştırır. Geçerli JSON olmayan bir yapılandırma dosyası da dosya adını ve
-ayrıştırıcı mesajını veren tek satırlık bir yapılandırma hatasıdır (çıkış kodu 3).
+sunucu başlatmadan çalıştırır ve düğümün bağladığı **her** seçenek bölümünün (host ve modüller) geçerli
+değerlerini `anahtar  değer` satırları olarak yazdırır (varsayılanlar ve `--urls` gibi sonradan uygulananlar dahil;
+bağlantı dizesinin parolası ve adı `…Password`/`…Secret` ile biten ayarlar yazdırılmaz). Geçerli JSON olmayan bir
+yapılandırma dosyası da dosya adını ve ayrıştırıcı mesajını veren tek satırlık bir yapılandırma hatasıdır (çıkış kodu 3).
+Türüne çevrilemeyen bir değer (`true`/`false` olmayan bir bool, sayı olmayan bir sayı, `00:05:00` biçiminde olmayan bir
+süre, listede olmayan bir enum adı) her komutta ve serviste aynı biçimde tek satırdır: anahtarı ve beklenen biçimi
+söyler, değeri yazmaz (ör. `Yanki:Operations:LossAuditEnabled: the value is not valid; expected true or false.`),
+çıkış kodu 3.
 
 ---
 
@@ -86,7 +92,8 @@ doğrudan host builder'a geçer; dağıtım betikleri ve ASP.NET Core test host'
 | 0 | Başarılı. |
 | 1 | Komut çalıştı ama başarısız bildirdi (`doctor` bir Error buldu, `migrate` başarısız oldu, bilinmeyen komut veya seçenek, beklenmeyen bir hata). |
 | 2 | **Ayrılmış** (eskiden "gerekli servis kayıtlı değil"; artık üretilmez, başka anlamda kullanılmaz). |
-| 3 | Yapılandırma geçersiz; host başlamayı reddetti (doğrulama hatası, geçersiz JSON, eksik `--config` dosyası, sertifika veya özel anahtar sorunu, başlangıç koruması). |
+| 3 | Yapılandırma geçersiz; host başlamayı reddetti (doğrulama hatası, türüne çevrilemeyen değer, geçersiz JSON, eksik `--config` dosyası, sertifika veya özel anahtar sorunu, başlangıç koruması). |
+| 4 | Yalnız `serve` (ve servis): bir arka plan hizmeti ya da mesh döngüsü çöktü ve düğüm kendini durdurdu; servis yöneticisi onu yeniden başlatır (`docs/operations.md` §12.5). |
 
 Süreci bitiren her hata stderr'e yazılır. Süreç Windows servisi olarak çalışıyorsa (stderr görünmez)
 aynı metin ayrıca en iyi çabayla Windows olay günlüğüne (kaynak `Yanki`, Error) ve
@@ -344,6 +351,7 @@ Bütün kovalar düğüm başınadır. Aralık dışı değer açılışı durdu
 | `Yanki:Operations:MetricsFlushIntervalSeconds` | int | `60` | 10–600 | m3-ops | Dakikalık metriklerin yazılma aralığı (satırlar yine dakikalıktır) |
 | `Yanki:Operations:ClientErrorsPerMinute`, `ClientErrorBurst` | double, int | `10`, `20` | 0,1–100.000; 1–100.000 | m3-ops | İstemci hata raporu kovası |
 | `Yanki:Operations:MaxClientErrorBytes` | int | `16384` | 1.024–1.048.576 | m3-ops | Bir raporun en büyük gövdesi (aşarsa 413) |
+| `Yanki:Operations:FaultDrillAfterSeconds` | int | `0` | 0–3.600 | m3-fault-drill | **Yalnız yeniden başlatma provası içindir; normal işletimde asla ayarlanmaz.** 0'dan büyükse düğüm açıldıktan bu kadar saniye sonra bilerek düşer: bir arka plan hizmeti hata verir, host kendini durdurur ve süreç gerçek bir arızadaki gibi **4** koduyla biter (`docs/operations.md` §12.5). 0 (varsayılan) hiçbir şey kaydetmez. Ayarlıysa düğüm açılışta olay 3852'yi (Warning, Olay Günlüğüne de gider) yazar, `yanki doctor`'ın `config` satırı Error olur ve `yanki config validate` sonuna bir `WARNING` satırı ekler. Prova betikleri onu yalnız servisin ortamına (`YANKI_Operations__FaultDrillAfterSeconds`) ve yalnız o adım için koyar |
 
 **Özellik düzeyi bir seçenek değildir** (P1). Düğümün duyurduğu düzey koddaki tek bir sabittir
 (`Yanki.Core.Hosting.NodeFeatureLevel.Current`); dalga 1 birleşince lider onu tek bir commit'te 3 yapar. Testler test

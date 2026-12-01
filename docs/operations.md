@@ -915,7 +915,7 @@ Bugün var olan denetimler (tam liste):
 
 | Denetim | Ne bakar |
 |---|---|
-| `config` | Bütün `Yanki` seçenek bölümleri bağlanıp doğrulanabiliyor mu |
+| `config` | Bütün `Yanki` seçenek bölümleri bağlanıp doğrulanabiliyor mu; arıza tatbikatı (`Yanki:Operations:FaultDrillAfterSeconds`) ayarlıysa Error (§12.5) |
 | `certificate` | Yapılandırılan TLS sertifikası bulunuyor mu, süresi geçmemiş mi, gerçek düğümde geliştirme sertifikası mı |
 | `identity` | `doctor`'ın hangi hesapla çalıştırıldığını bildirir (bilgi amaçlı); servis hesabının kendisini sınamaz |
 | `log-directory` | Log klasörü var mı / oluşturulabiliyor mu, bu hesap yazabiliyor mu |
@@ -938,6 +938,8 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | Belirti | Muhtemel sebep | Bakılacak yer |
 |---|---|---|
 | Servis başlıyor, hemen duruyor | `appsettings.json` bozuk ya da zorunlu bir alan (ör. bağlantı dizesi) eksik/geçersiz | `<DataDir>\logs\yanki-startup.log`, Olay Günlüğü (kaynak `Yanki`), `yanki config validate --data-dir <DataDir>` (bozuk JSON'da dosya adı ve hata ile çıkış kodu 3), ardından `yanki doctor` |
+| (M3) Sistem günlüğünde "The Yanki service terminated with the following error: The system cannot open the file" (7023), servis birkaç saniye sonra yeniden çalışıyor | Dosya hatası değildir: düğüm bir arka plan hizmeti ya da mesh döngüsü çöktüğü için kendini durdurdu ve **4** koduyla bitti; Windows 4'ü kendi hata metniyle yazar (§12.5) | Düğüm logunda olay 3851 (Critical; düşen hizmetin adı) ve hemen önceki Error satırı; Uygulama günlüğü (kaynak `Yanki`). Ad `FaultDrillService` ise arıza tatbikatı ayarlı kalmıştır: `Yanki:Operations:FaultDrillAfterSeconds`'ı kaldırın (`yanki doctor` `config` satırı da söyler) |
+| `yanki config validate` ya da servis açılışı "…: the value is not valid; expected …" (çıkış kodu 3) | Bir değer ayarının türüne çevrilemiyor (bool, sayı, süre, enum) | Satırdaki anahtar ve beklenen biçim; değerin kendisi güvenlik için yazılmaz |
 | Servis başlamıyor, Olay Günlüğü "logon failure" | gMSA host'a kurulmamış ya da "Log on as a service" yok; parolalı hesapta MSI yükseltmesi `SERVICE_PASSWORD=` verilmeden yapılmış | `Test-ADServiceAccount -Identity yanki`, GPO kullanıcı hakları; bölüm 4.1 "MSI … hatırlar" |
 | MSI yükseltmesi 1603 ile duruyor, logda `Error 1327. Invalid Drive` | Hatırlanan veri klasörünün sürücüsü artık yok | Komuta `DATADIR=<klasör>` ekleyin (bölüm 4.1) |
 | TLS el sıkışması başarısız, servis ayakta | gMSA sertifikanın özel anahtarını okuyamıyor | Bölüm 3, anahtar dosyası ACL'i |
@@ -1313,3 +1315,23 @@ kurtarma" bayrağı açık olmalıdır (`sc.exe failureflag Yanki 1`; kurulum be
 kendi korumasındaki bir çöküş (Critical log, host durur) bir arka plan hizmetinin görevi değildir; koruma durdurmadan önce
 süreç içi bir arıza işaretini (`HostFault`) kaldırır ve çıkış kodunu belirleyen gözlemci onu da okur: süreç yine **4** ile biter
 (T11). Diğer kodlar: 1 genel hata (başlatma dahil), 3 geçersiz yapılandırma.
+
+**Sistem günlüğünde ne görünür.** .NET'in Windows servis yaşam döngüsü (`ServiceBase`) son `SERVICE_STOPPED` durumunda
+kodu `dwWin32ExitCode` alanında bildirir; servise özgü kod alanını (`dwServiceSpecificExitCode`) ayarlamanın açık bir yolu
+yoktur (yalnız `ExitCode` özelliği var; .NET 10.0.15'te bakıldı), o alana yazmak sınıfın özel alanına yansıma ile dokunmak
+olurdu. Bu yüzden Service Control Manager 4'ü bir Win32 hatası sayar ve Sistem günlüğüne şuna benzer bir satır yazar
+(olay 7023): *"The Yanki service terminated with the following error: The system cannot open the file."* Bu metin
+yanlış yöne götürür: **dosya hatası değildir**, Yankı'nın "bir arka plan hizmeti düştü" kodudur (4). Asıl sebep düğüm
+logunda olay **3851**'dedir (Critical; düşen hizmetin ya da mesh döngüsünün adı) ve aynı satır Uygulama günlüğünde
+(kaynak `Yanki`) yer alır. Kurtarma eylemleri bu durumda çalışır (hata bayrağı açıkken sıfır olmayan her kod yeter).
+Yeniden başlatma provası bu satırların gerçek metnini çıktısına yazar.
+
+**Arıza tatbikatı.** Çalışan sağlıklı bir düğümü bilerek düşürmenin tek yolu `Yanki:Operations:FaultDrillAfterSeconds`'tır
+(`docs/configuration.md`, M3 seçenekleri): düğüm açıldıktan o kadar saniye sonra bir arka plan hizmeti bilerek hata verir
+ve süreç gerçek arızadaki yoldan (aynı gözlemci, olay 3851, kod 4) biter; düğüm logunda önce 3852 (açılışta, Warning)
+ve 3853 (tatbikat şimdi düşürüyor) görünür. **Normal işletimde asla ayarlanmaz**: ayarlı bir düğüm her açılışından sonra
+yeniden düşer (kurtarma eylemleri 5, 10, 30 sn sonra yeniden başlatır, sonra servis durur). `doctor`'ın `config` satırı
+ayarlıyken Error verir. Prova `deploy\windows\Invoke-YankiFaultDrill.ps1` ile yapılır (yalnız atılabilir makinede):
+değişkeni yalnız durmuş servisin ortamına koyar, servisin 4 ile bitip yeni bir süreçte yeniden başladığını görür,
+değişkeni kaldırır ve istenen durdurmanın 0 ile bittiğini ve yeniden başlatılmadığını denetler. `msi\Test-Msi.ps1
+-RehearseService` ve `Test-YankiInstall.ps1` onu çağırır.
