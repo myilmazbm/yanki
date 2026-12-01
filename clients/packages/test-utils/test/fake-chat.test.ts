@@ -6,6 +6,7 @@ import type { FakeChatChaos, FakeChatServer } from '../src/index.js';
  * The fake chat server's M3 additions that a client test relies on without seeing them: a seed
  * reproduces a chaotic run exactly, hints follow their class when the outbound queue overflows,
  * a reply can come after its own live frames, a replay that overflows shows its resync before
+ * `ReplayComplete`, a whole-queue overflow drops queued replies and may end a replay without
  * `ReplayComplete`, a node below feature level 3 behaves as an M2 node, an unknown error code
  * reaches the client, a write whose event would not fit one frame is refused without spending a
  * rev, and "my reaction" is judged by the rule, not by equality.
@@ -155,7 +156,8 @@ describe('fake chat server (M3)', () => {
   });
 
   it('overflows a replay into ResyncRequired{C} ahead of ReplayComplete and drops the rest of C', async () => {
-    const server = startFakeChatServer({ chaos: { overflow: 1 } });
+    // Every frame overflows; 0.5 is above the one-in-five share of a whole-queue overflow.
+    const server = startFakeChatServer({ chaos: { overflow: 1 }, random: () => 0.5 });
     const alice = server.addUser('alice');
     const bob = server.addUser('bob');
     const group = server.createGroup(bob, [alice]);
@@ -171,6 +173,65 @@ describe('fake chat server (M3)', () => {
       replayComplete: { cursors: [{ conversationId: group, throughSeq: '3' }] },
     });
   });
+
+  it('drops queued replies when the whole queue overflows, never sending them again', async () => {
+    // 0.1: every reply is held, every live frame overflows, and the overflow empties the queue.
+    const server = startFakeChatServer({ chaos: { ackLate: 1, overflow: 1 }, random: () => 0.1 });
+    const alice = server.addUser('alice');
+    const bob = server.addUser('bob');
+    const group = server.createGroup(bob, [alice]);
+    const { id } = server.actor(bob).send(group, 'bir');
+    const client = await connect(server, alice);
+    client.send({ rid: 'r1', addReaction: { conversationId: group, messageId: id, emoji: '👍' } });
+    await flush();
+    server.releaseHeld();
+    await flush();
+    expect(client.inbox.some((frame) => frame.ack !== undefined)).toBe(false);
+    expect(client.inbox.map((frame) => frame.resyncRequired)).toContainEqual({ full: true });
+    // The reaction itself was applied: a retry finds it (rev unchanged).
+    expect(server.truth(alice).messages.get(group)?.[0]?.reactions).toEqual([
+      { emoji: '👍', count: 1, userIds: [alice] },
+    ]);
+  });
+
+  it.each([
+    ['with the cursors finished before it', 0.9, true],
+    ['not at all', 0.1, false],
+  ])(
+    'after a whole-queue overflow during a replay, sends ReplayComplete %s',
+    async (_outcome, completeDraw, completes) => {
+      // Draws: the first replay frame overflows (0) and empties the queue (0.1); then whether
+      // ReplayComplete was queued before the overflow (dropped) or after it.
+      const draws = [0, 0.1, completeDraw];
+      const server = startFakeChatServer({
+        chaos: { overflow: 1 },
+        random: () => draws.shift() ?? 0.99,
+      });
+      const alice = server.addUser('alice');
+      const bob = server.addUser('bob');
+      const upToDate = server.createGroup(bob, [alice]);
+      const behind = server.createGroup(bob, [alice]);
+      const actor = server.actor(bob);
+      actor.send(upToDate, 'bir');
+      for (const body of ['bir', 'iki', 'uc']) actor.send(behind, body);
+      const client = await connect(server, alice, { since: { [upToDate]: '1', [behind]: '0' } });
+      const order = bodies(client.inbox);
+      expect(order).not.toContain('messageAppended');
+      expect(client.inbox.map((frame) => frame.resyncRequired)).toContainEqual({ full: true });
+      const complete = client.inbox.filter((frame) => frame.replayComplete !== undefined);
+      if (completes) {
+        expect(complete).toEqual([
+          {
+            id: expect.any(String),
+            replayComplete: { cursors: [{ conversationId: upToDate, throughSeq: '1' }] },
+          },
+        ]);
+        expect(order.indexOf('resyncRequired')).toBeLessThan(order.indexOf('replayComplete'));
+      } else {
+        expect(complete).toEqual([]);
+      }
+    },
+  );
 
   it('behaves as an M2 node below feature level 3 and as M3 again after the upgrade', async () => {
     const server = startFakeChatServer();

@@ -16,17 +16,20 @@ import type { CloseEventLike, MessageEventLike, WebSocketFactory, WebSocketLike 
  *
  * The fault model follows the real system. Within one WebSocket connection nothing is lost (it is
  * TCP): replies, the replay and `ReplayComplete` arrive, and in the order they were sent among
- * themselves. The live path crosses the node mesh and is best effort (T3): a live event or hint
- * may be lost, duplicated (sometimes under a fresh event id, as SQL-sourced copies are) or delayed
- * past later frames. Because the request's own events reach the connection through the mesh, there
+ * themselves, unless the node's outbound queue overflows (below). The live path crosses the node
+ * mesh and is best effort (T3): a live event or hint may be lost, duplicated (sometimes under a
+ * fresh event id, as SQL-sourced copies are) or delayed past later frames. Because the request's own events reach the connection through the mesh, there
  * is no order between a reply and live frames ("Gönderim", "Tepki": "sıra garantisi yoktur"): the
  * `ackLate` knob holds a reply back until after the next live frames, never dropping it. A frame
  * may also overflow the connection's outbound queue ("Sınırlar ve hız", P5): a durable live frame
  * (message events, `ReadUpdated`, `MembershipChanged`, `OwnReactionsUpdated`,
  * `ConversationUpdated`) is replaced by `ResyncRequired{conversationIds:[C]}`, or now and then the
- * queue is emptied and `ResyncRequired{full: true}` sent; an ephemeral one (`TeamUpdated`, typing)
- * just disappears; a replay frame of C is replaced by `ResyncRequired{[C]}` and C's further replay
- * frames are dropped, so the client sees the resync before `ReplayComplete` and its cursor for C.
+ * queue is emptied and `ResyncRequired{full: true}` sent, which drops the replies still queued
+ * (held by `ackLate`) too; an ephemeral one (`TeamUpdated`, typing) just disappears; a replay frame
+ * of C is replaced by `ResyncRequired{[C]}` and C's further replay frames are dropped, so the
+ * client sees the resync before `ReplayComplete` and its cursor for C. A whole-queue overflow
+ * during a replay ends the replay: `ReplayComplete` then carries only the cursors of the
+ * conversations finished before it, or does not come at all ("Çıkış kuyruğu taşması").
  * A node may send frames the client does not know (P1). Connections can be dropped abruptly at any
  * time, which loses whatever was in flight, replies included. HTTP calls can fail with 503. The
  * node's choice the text leaves open, whether a live root event carries its thread summary, is
@@ -53,11 +56,14 @@ export interface FakeChatChaos {
   httpFailure?: number;
   /**
    * Probability that a frame overflows the outbound queue. A durable live frame is replaced by
-   * `ResyncRequired{conversationIds:[C]}`, or (one overflow in five, outside a replay) the queue
-   * is emptied: the frames the reorder fault holds are dropped and `ResyncRequired{full: true}`
-   * is sent. An ephemeral live frame is dropped without a trace. A replay frame of C is replaced
-   * by `ResyncRequired{[C]}` and the rest of C's replay is dropped; `ReplayComplete` still comes,
-   * after the resync. Replies are never dropped.
+   * `ResyncRequired{conversationIds:[C]}`, or (one overflow in five) the queue is emptied: the
+   * frames the reorder fault holds and the replies `ackLate` holds (queued replies, never sent
+   * again) are dropped and `ResyncRequired{full: true}` is sent. An ephemeral live frame is
+   * dropped without a trace. A replay frame of C is replaced by `ResyncRequired{[C]}` and the rest
+   * of C's replay is dropped, `ReplayComplete` still coming after the resync; or (one in five)
+   * it empties the queue as above. A whole-queue overflow during a replay drops every further
+   * replay frame; then (one draw, even odds) `ReplayComplete` comes with only the cursors of the
+   * conversations finished before the overflow, or never comes (it was in the emptied queue).
    */
   overflow?: number;
   /**
@@ -284,6 +290,19 @@ function classify(frame: ServerFrameJson): FrameClass {
   return { live: false, durable: false, subject };
 }
 
+/** Whether a client frame is a Hello with a non-empty `since` or `sinceRev` (a replay follows). */
+function asksForReplay(data: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(data);
+  } catch {
+    return false;
+  }
+  const hello = (parsed as { hello?: { since?: object; sinceRev?: object } } | null)?.hello;
+  if (hello === undefined) return false;
+  return Object.keys(hello.since ?? {}).length + Object.keys(hello.sinceRev ?? {}).length > 0;
+}
+
 class FakeChatSocket implements WebSocketLike {
   readyState = CONNECTING;
   onopen: ((event: unknown) => void) | null = null;
@@ -296,10 +315,19 @@ class FakeChatSocket implements WebSocketLike {
   readonly late: string[] = [];
   /** Live frames still to be delivered before {@link late} is released. */
   lateCountdown = 0;
-  /** Between the first replay frame and `ReplayComplete` (no full-queue overflow then). */
+  /** The Hello carried `since` or `sinceRev`: a replay follows its Welcome. */
+  replayExpected = false;
+  /** From the Welcome of a Hello that asked for a replay (or the first replay frame) to `ReplayComplete`. */
   replaying = false;
   /** Conversations whose replay overflowed: their further replay frames are dropped. */
   readonly replayDropped = new Set<string>();
+  /** The conversation of the last replay frame seen (its replay may not have finished). */
+  replayCurrent: string | undefined;
+  /**
+   * Set by a whole-queue overflow during a replay: every further replay frame is dropped, and
+   * `ReplayComplete` keeps only the cursors before this conversation's (or does not come).
+   */
+  replayEmptied: { cutoff: string | undefined } | undefined;
   readonly refId: number;
 
   constructor(
@@ -317,6 +345,7 @@ class FakeChatSocket implements WebSocketLike {
 
   send(data: string): void {
     if (this.readyState !== OPEN) throw new Error('FakeChatSocket.send: the socket is not open');
+    if (!this.replayExpected) this.replayExpected = asksForReplay(data);
     queueMicrotask(() => {
       if (this.readyState !== OPEN) return;
       this.server.reference.receive(this.refId, data);
@@ -357,8 +386,11 @@ class FakeChatSocket implements WebSocketLike {
     this.held.length = 0;
     this.late.length = 0;
     this.lateCountdown = 0;
+    this.replayExpected = false;
     this.replaying = false;
     this.replayDropped.clear();
+    this.replayCurrent = undefined;
+    this.replayEmptied = undefined;
   }
 
   private finish(code: number, reason: string): void {
@@ -814,14 +846,10 @@ export class FakeChatServer {
       this.stats.overflowed += 1;
       if (kind.durable && kind.conversationId !== undefined) {
         // "atılacak C çerçevesi yoksa": the queue is emptied and the resync is full. The fake
-        // keeps no queue, so this case is a seeded share; not during a replay (left open).
-        if (!socket.replaying && this.random() < 0.2) {
+        // keeps no queue, so this case is a seeded share.
+        if (this.random() < 0.2) {
           this.record('overflowed-full', kind.subject);
-          socket.held.length = 0;
-          this.sendLive(
-            socket,
-            JSON.stringify({ id: this.reference.newId(), resyncRequired: { full: true } }),
-          );
+          this.emptyQueue(socket);
         } else {
           this.record('overflowed', kind.subject);
           this.sendLive(
@@ -910,13 +938,23 @@ export class FakeChatServer {
     kind: FrameClass,
     text: string,
   ): void {
+    let out = text;
     if (socket.readyState === OPEN) {
+      if (frame.welcome !== undefined && socket.replayExpected) socket.replaying = true;
       if (kind.replay === true && kind.conversationId !== undefined) {
         socket.replaying = true;
+        // The queue was emptied during the replay: the replay is over on this connection.
+        if (socket.replayEmptied !== undefined) return;
         // C's replay overflowed: the rest of it was in the emptied queue.
         if (socket.replayDropped.has(kind.conversationId)) return;
+        socket.replayCurrent = kind.conversationId;
         if (this.chance(this.chaos.overflow)) {
           this.stats.overflowed += 1;
+          if (this.random() < 0.2) {
+            this.record('overflowed-full', kind.subject);
+            this.emptyQueue(socket);
+            return;
+          }
           this.record('overflowed', kind.subject);
           socket.replayDropped.add(kind.conversationId);
           this.releaseLate(socket);
@@ -931,25 +969,55 @@ export class FakeChatServer {
         }
       }
       if (frame.replayComplete !== undefined) {
+        const emptied = socket.replayEmptied;
+        socket.replayExpected = false;
         socket.replaying = false;
         socket.replayDropped.clear();
+        socket.replayCurrent = undefined;
+        socket.replayEmptied = undefined;
+        if (emptied !== undefined) {
+          // Queued before the overflow and dropped with it, or queued after it with the
+          // cursors of the conversations finished before it (void by rule 2 either way).
+          if (this.random() < 0.5) return;
+          const cursors = frame.replayComplete.cursors ?? [];
+          const cut = cursors.findIndex((c) => c.conversationId === emptied.cutoff);
+          const kept = cut < 0 ? [] : cursors.slice(0, cut);
+          out = JSON.stringify({ ...frame, replayComplete: { cursors: kept } });
+        }
       }
       if (kind.reply === true) {
         if (socket.late.length > 0) {
-          socket.late.push(text);
+          socket.late.push(out);
           return;
         }
         if (this.chance(this.chaos.ackLate)) {
           this.stats.lateReplies += 1;
           this.record('late-reply', kind.subject);
-          socket.late.push(text);
+          socket.late.push(out);
           socket.lateCountdown = this.random() < 0.5 ? 1 : 2;
           return;
         }
       }
     }
     this.releaseLate(socket);
-    this.send(socket, text);
+    this.send(socket, out);
+  }
+
+  /**
+   * A whole-queue overflow ("Çıkış kuyruğu taşması"): what the queue held is dropped, the frames
+   * the reorder fault holds and the replies `ackLate` holds included (a dropped reply is never
+   * sent again; the client's reply timeout ends that request), and `ResyncRequired{full: true}`
+   * takes its place. During a replay the replay is over on this connection.
+   */
+  private emptyQueue(socket: FakeChatSocket): void {
+    socket.held.length = 0;
+    socket.late.length = 0;
+    socket.lateCountdown = 0;
+    if (socket.replaying) socket.replayEmptied = { cutoff: socket.replayCurrent };
+    this.send(
+      socket,
+      JSON.stringify({ id: this.reference.newId(), resyncRequired: { full: true } }),
+    );
   }
 
   /** A frame on the live path's slot: counts toward releasing held replies. */
