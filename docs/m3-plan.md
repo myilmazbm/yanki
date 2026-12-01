@@ -749,6 +749,16 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   kaybı yok: kopya durduruldu, klasör bir mühendise devredildi (devralma, inceleme, düzeltme). Kural: akış içindeki ajana
   mesaj gönderilmez. Aynı sırada `main`'de yakınsama testinin iki tohumu kırıldı (okuma imleci; dolgu sonrası kayıp denetimi
   uyuşmazlığı); ikisi de o paketin işidir ve sabit sınama olarak kalır.
+  *`m3-engine-followups`* (birleşti): (bd)–(bf), (bh) ve (ao)'nun motorla sınanması yapıldı; iki tohum düzeltildi ve sabit
+  sınama oldu (özellik düzeyi 2'ye dönmüş düğümün `parentId`'siz yeniden gönderdiği kendi yanıtı kök sayılıp okuma imlecini
+  oynatıyordu; geçmişsiz çıkarılıp eklenen üyede kayıp denetimi yanlış uyuşmazlık bildiriyordu). İncelemeden çıkan kararlar:
+  (cb) Sunucuya ulaşmamış okumayı **motor** onarır (uygulama değil): `/sync` satırındaki okuma imleci yerel imlecin
+  altındaysa motor okumayı yeniden gönderir; yakınsama testindeki "uygulama yeniden okur" döngüsü kalkar ve test onarımı
+  yargılar. (cc) Kayıp denetimi, yetişmişken fark bulursa bildirmeden önce koşu başına en çok bir kez motor üzerinden `/sync`
+  bekler (görünürlük sınırını istemci yalnız `/sync`'ten öğrenir); bu olağan bir `/sync`'tir, özet bütçesinin dışındadır;
+  protokolün T12 bölümüne cümlesi yazılır. (cd) `failedOperations` başarısız gönderimleri sayar; sunucunun sözleşme
+  açıklamaları ve OpenAPI buna göre düzeltilir. Eski motorun `failed` durumunda sakladığı işlemler açılışta silinir.
+  (cb)–(cd) küçük bir işte (`m3-engine-heal`).
 
 ## 4. İş paketleri
 
