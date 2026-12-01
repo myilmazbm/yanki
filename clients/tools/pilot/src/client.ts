@@ -518,6 +518,11 @@ export class ScriptedClient extends Person {
   /** A row of the open conversation a person could act on: sent, not deleted, actions show. */
   async #someRow(): Promise<Locator | null> {
     const rows = timeline(this.page, this.t).getByRole('article');
+    // A conversation just opened shows its composer before its rows: a person waits a moment.
+    await rows
+      .first()
+      .waitFor({ state: 'visible', timeout: 5_000 })
+      .catch(() => undefined);
     const total = await rows.count();
     if (total === 0) {
       this.#skipWhy = 'no message rows';
