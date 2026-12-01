@@ -300,8 +300,10 @@ saatine ulaşmasını bekler. Bir çerçeve 15 sn içinde gelmezse akış adım�
 emoji kümesi, kayıp denetimi vektörleri) içerik özetleriyle (SHA-256, LF satır sonları), dondurulmayan fixture'ları da nedeniyle
 listeler. `ContractLockTests` değişen ya da eksilen dondurulmuş dosyayı, iki listede de olmayan fixture'ı ve dondurulmuş olup
 sunucunun oynatabildiği halde koşulmayan akışı reddeder. Yalnız istemcide koşan (`serverReplay: false`) dondurulmuş akışları
-sunucu tarafı yalnız var ve özeti tutuyor diye denetler; çekirdeğin Vitest koşucusunun onları gerçekten koştuğunu denetleyen
-TS yarısı henüz yoktur (açık, lider atar). Dondurulmuş bir dosyayı değiştirmek ayrı bir commit'tir ve özetleri
+sunucu tarafı yalnız var ve özeti tutuyor diye denetler; onları gerçekten koştuğunu istemci çekirdeğinin Vitest koşucusu
+denetler (TS yarısı, P20 (cf)): `clients/packages/core/test/chat-flows.test.ts`'in son testi kilidi okur ve böyle bir akış
+koşucuda kayıtlı değilse, atlanmış (`it.skip`, kapı) kaydedildiyse ya da o koşuda sonuna kadar koşmadıysa düşer
+(`-t` ile süzülmüş bir koşuda da düşer: akışlar o koşuda koşmamıştır). Dondurulmuş bir dosyayı değiştirmek ayrı bir commit'tir ve özetleri
 `YANKI_UPDATE_CONTRACT_LOCK=1` ile yeniden yazar (listeleri değil).
 
 ## Yük aracı: `yanki-wsload`

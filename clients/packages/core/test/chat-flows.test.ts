@@ -1,4 +1,10 @@
-import { clientFlowGate, findFixturesRoot, loadFlowFixtures } from '@yanki/test-utils';
+import {
+  clientFlowGate,
+  findFixturesRoot,
+  frozenClientOnlyFlows,
+  loadContractLock,
+  loadFlowFixtures,
+} from '@yanki/test-utils';
 import { describe, expect, it } from 'vitest';
 import { CLIENT_FEATURE_LEVEL } from '../src/index.js';
 import type { StoredConversation } from '../src/index.js';
@@ -10,8 +16,19 @@ import type { FlowRun } from './flow-client-runner.js';
  * each flow's `clientActor` (docs/protocol.md "Koşucular", "M3 ekleri"). Flows without one are
  * server-side only and listed as skipped. After a flow, a few of them also pin the state the
  * client must have reached.
+ *
+ * The last test is the client half of the v1 freeze (`api/fixtures/v1.lock.json`, T15): every
+ * frozen flow that no server runner replays (`serverReplay: false`) must be registered here as a
+ * test that runs, not a skipped one, and must have run to its end in this file's run.
  */
-const flows = loadFlowFixtures(findFixturesRoot()).filter((flow) => flow.format === 2);
+const fixturesRoot = findFixturesRoot();
+const allFlows = loadFlowFixtures(fixturesRoot);
+const flows = allFlows.filter((flow) => flow.format === 2);
+
+/** Flow name → how this file registered it: `run`, or why it is skipped. */
+const registered = new Map<string, string>();
+/** Flows whose test ran to its end (the inspection included). */
+const completed = new Set<string>();
 
 async function conversation(run: FlowRun, name: string): Promise<StoredConversation> {
   const id = run.conversations.get(name) ?? '';
@@ -78,12 +95,15 @@ describe('contract flows, client side', () => {
   for (const flow of flows) {
     const gate = clientFlowGate(flow, CLIENT_FEATURE_LEVEL);
     if (!gate.run) {
+      registered.set(flow.name, `skipped (${gate.reason})`);
       it.skip(`${flow.name} (${gate.reason})`, () => undefined);
       continue;
     }
+    registered.set(flow.name, 'run');
     it(flow.name, async () => {
       const run = await runClientFlow(flow, inspections[flow.name]);
       expect(run.executed).toBeGreaterThan(0);
+      completed.add(flow.name);
     });
   }
 
@@ -93,5 +113,20 @@ describe('contract flows, client side', () => {
         (flow) => flow.clientActor !== undefined && flow.featureLevel <= CLIENT_FEATURE_LEVEL,
       ).length,
     ).toBeGreaterThanOrEqual(40);
+  });
+
+  // Declared last: the tests of a file run in order, so every flow above has run when this does.
+  it('runs every frozen client-only flow of the v1 lock', () => {
+    if (fixturesRoot === null) throw new Error('api/fixtures was not found');
+    const frozen = frozenClientOnlyFlows(loadContractLock(fixturesRoot), fixturesRoot, allFlows);
+    expect(frozen.length).toBeGreaterThan(0);
+    const problems = frozen.flatMap((flow) => {
+      const state = registered.get(flow.name);
+      if (state === undefined) return [`${flow.name}: not registered by this harness`];
+      if (state !== 'run') return [`${flow.name}: ${state}`];
+      if (!completed.has(flow.name)) return [`${flow.name}: registered but did not run to its end`];
+      return [];
+    });
+    expect(problems).toEqual([]);
   });
 });

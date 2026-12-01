@@ -13,6 +13,8 @@
  *   reference server (feature level 3) every server-replayable flow is executed against once.
  * - {@link seedClientFlow} / {@link ClientFlowValues} / {@link clientFlowSteps} /
  *   {@link clientFlowGate} — the harness side of the client flow runner.
+ * - {@link loadContractLock} / {@link frozenClientOnlyFlows} — the v1 freeze
+ *   (`api/fixtures/v1.lock.json`) as the client core's harness checks it.
  *
  * This package deliberately does not depend on `@yanki/core`; see `src/types.ts`.
  */
@@ -115,6 +117,9 @@ export type {
   FlowServerAction,
   FlowStep,
 } from './flow.js';
+
+export { frozenClientOnlyFlows, loadContractLock, lockPath } from './contract-lock.js';
+export type { ContractLock } from './contract-lock.js';
 
 export {
   auditDigest,
