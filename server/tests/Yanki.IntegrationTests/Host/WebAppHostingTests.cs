@@ -117,7 +117,7 @@ public sealed class WebAppHostingTests : IDisposable
         using (var response = await client.GetAsync(new Uri("/api/v1/ping", UriKind.Relative)))
         {
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.Equal(SecurityHeaders.NonDocumentPolicy, Single(response, "Content-Security-Policy"));
+            Assert.Equal("default-src 'none'; frame-ancestors 'none'", Single(response, "Content-Security-Policy"));
             Assert.Equal("nosniff", Single(response, "X-Content-Type-Options"));
         }
     }
@@ -214,7 +214,27 @@ public sealed class WebAppHostingTests : IDisposable
     private static void AssertApplicationHeaders(HttpResponseMessage response)
     {
         var policy = Single(response, "Content-Security-Policy");
-        Assert.Equal(SecurityHeaders.ApplicationPolicy(publicOrigin: null), policy);
+
+        // Directive by directive, written out here rather than read from the code that builds the header: widening any
+        // of them (a source added, a directive dropped) has to change this list too.
+        string[] expected =
+        [
+            "default-src 'self'",
+            "script-src 'self'",
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' blob:",
+            "font-src 'self'",
+            "connect-src 'self'",
+            "media-src 'self' blob:",
+            "worker-src 'self'",
+            "manifest-src 'self'",
+            "object-src 'none'",
+            "base-uri 'none'",
+            "form-action 'self'",
+            "frame-ancestors 'none'",
+        ];
+        var directives = policy.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Assert.Equal(expected, directives);
         var script = policy.Split(';').Select(part => part.Trim()).Single(part => part.StartsWith("script-src ", StringComparison.Ordinal));
         Assert.DoesNotContain("unsafe", script, StringComparison.Ordinal);
         Assert.DoesNotContain("data:", policy, StringComparison.Ordinal);
