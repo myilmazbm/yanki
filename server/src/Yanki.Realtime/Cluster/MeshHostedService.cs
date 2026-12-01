@@ -113,7 +113,8 @@ internal sealed class MeshHostedService(
 
     /// <summary>
     /// A loop that ends with a fault takes heartbeats, link timeouts or periodic catch-up with it: it is logged at
-    /// Critical and stops the host, as a faulted background service does (S5).
+    /// Critical, marked as the host's fault (<see cref="HostFault"/>, so the process ends with the failure exit code,
+    /// T11) and stops the host, as a faulted background service does (S5).
     /// </summary>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "Every fault of a mesh loop is reported and stops the host.")]
@@ -126,6 +127,7 @@ internal sealed class MeshHostedService(
         catch (Exception ex) when (!_stop.IsCancellationRequested)
         {
             MeshLog.LoopFaulted(logger, loop, ex);
+            services.GetService<HostFault>()?.Raise("mesh." + loop);
             services.GetService<IHostApplicationLifetime>()?.StopApplication();
         }
     }

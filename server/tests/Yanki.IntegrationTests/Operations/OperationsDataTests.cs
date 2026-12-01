@@ -64,7 +64,20 @@ public sealed class OperationsDataTests(YankiDatabaseFixture fixture) : IClassFi
         otherNode.DigestRequested(new LossAuditSighting(session, user, first.AddMinutes(11)));
         Assert.Equal(1, await Writer(otherNode).FlushOnceAsync(CancellationToken.None));
 
-        IReadOnlyList<LossAuditDayRow> rows = await fixture.Resolve<IOperationsReader>().ReadLossAuditDayAsync(day, CancellationToken.None);
+        // Paged by session id (P20 a): one row per page, the cursor carries on; the day is read whole by following it.
+        IOperationsReader reader = fixture.Resolve<IOperationsReader>();
+        var rows = new List<LossAuditDayRow>();
+        LossAuditPosition? after = null;
+        do
+        {
+            LossAuditPage page = await reader.ReadLossAuditAsync(day, after, 1, CancellationToken.None);
+            Assert.True(page.Rows.Count <= 1);
+            rows.AddRange(page.Rows);
+            after = page.Next;
+        }
+        while (after is not null);
+
+        Assert.Equal(rows.Count, rows.Select(r => r.SessionId).Distinct().Count());
         LossAuditDayRow row = Assert.Single(rows, r => r.SessionId == session);
         Assert.Equal((user, DevicePlatform.Web, "1.0.0"), (row.UserId, row.Platform, row.AppVersion));
         Assert.Equal(Millis(first), row.FirstSeenAt);
@@ -93,7 +106,8 @@ public sealed class OperationsDataTests(YankiDatabaseFixture fixture) : IClassFi
             db.Set<ClientError>().AddRange(Error(old, "old"), Error(now, "new"));
             db.Set<LossAudit>().AddRange(Audit(DateOnly.FromDateTime(old), oldSession, old), Audit(DateOnly.FromDateTime(now), Guid.CreateVersion7(), now));
             db.Set<Job>().AddRange(
-                Job(old, JobState.Succeeded), Job(old, JobState.Pending), Job(old, JobState.Dead), Job(now, JobState.Succeeded));
+                Job(old, JobState.Succeeded), Job(old, JobState.Pending), Job(old, JobState.Dead), Job(now.AddDays(-20), JobState.Cancelled),
+                Job(now, JobState.Succeeded));
             var audit = new AuditLog { At = old, Action = "message.moderator_delete", TargetType = "message", TargetId = "x" };
             db.Set<AuditLog>().Add(audit);
             await db.SaveChangesAsync(CancellationToken.None);
@@ -110,7 +124,9 @@ public sealed class OperationsDataTests(YankiDatabaseFixture fixture) : IClassFi
         Assert.Equal(1, await Count("SELECT COUNT(*) FROM client_errors WHERE kind = 'unhandled' AND message = 'new'"));
         Assert.Equal(0, await Count("SELECT COUNT(*) FROM loss_audits WHERE session_id = @p", oldSession));
         Assert.Equal(0, await Count("SELECT COUNT(*) FROM jobs WHERE type = 'sweep-test' AND state = 2 AND completed_at < DATEADD(day, -30, SYSUTCDATETIME())"));
-        Assert.Equal(3, await Count("SELECT COUNT(*) FROM jobs WHERE type = 'sweep-test'")); // the dead-lettered job stays
+        // Dead and cancelled jobs stay 30 days (P20): the 40-day-old dead job goes, the 20-day-old cancelled one stays.
+        Assert.Equal(0, await Count("SELECT COUNT(*) FROM jobs WHERE type = 'sweep-test' AND state = 3"));
+        Assert.Equal(3, await Count("SELECT COUNT(*) FROM jobs WHERE type = 'sweep-test'"));
         Assert.Equal(1, await Count("SELECT COUNT(*) FROM audit_logs WHERE id = @p", auditRow));
     }
 

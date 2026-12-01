@@ -14,13 +14,14 @@ namespace Yanki.Server.Diagnostics.Metrics;
 /// <remarks>
 /// The decision is taken once, at the moment the stop begins (<see cref="IHostApplicationLifetime.ApplicationStopping"/>):
 /// a service that fails afterwards, while the host is already stopping, does not turn a requested stop into a failure.
-/// Faults that are not a background service's execute task (a mesh loop's guard, which logs at Critical and stops the
-/// host itself) are not seen here; see docs/operations.md.
+/// A fault that is not a background service's execute task (a mesh loop's guard, which logs at Critical and stops the
+/// host itself) marks <see cref="HostFault"/> before it stops the host; the monitor reads that flag the same way.
 /// </remarks>
 public sealed partial class HostExitMonitor(
     IServiceProvider services,
     IHostApplicationLifetime lifetime,
-    ILogger<HostExitMonitor> logger) : IHostedService
+    ILogger<HostExitMonitor> logger,
+    HostFault? fault = null) : IHostedService
 {
     private int _exitCode = Cli.ExitCode.Success;
 
@@ -37,10 +38,10 @@ public sealed partial class HostExitMonitor(
     /// <inheritdoc />
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    /// <summary>Looks for a failed background service and records the exit code (also on the Windows service status).</summary>
+    /// <summary>Looks for a host fault or a failed background service and records the exit code (also on the Windows service status).</summary>
     internal void Decide()
     {
-        if (FindFailedService() is not { } failed)
+        if ((fault?.Source ?? FindFailedService()) is not { } failed)
         {
             return;
         }
@@ -86,6 +87,6 @@ public sealed partial class HostExitMonitor(
     }
 
     [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.OperationsFirst + 51, Level = LogLevel.Critical,
-        Message = "The host stops because the background service {Service} failed; the process ends with exit code {ExitCode} so that the service manager restarts it.")]
+        Message = "The host stops because {Service} failed; the process ends with exit code {ExitCode} so that the service manager restarts it.")]
     private static partial void LogServiceFailed(ILogger logger, string service, int exitCode);
 }

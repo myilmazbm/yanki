@@ -224,8 +224,9 @@ public sealed class SqlOperationsStore(SqlConnectionSource connections)
 
             // Along IX (received_at) and the filtered IX (completed_at).
             RetentionTable.ClientErrors => "DELETE TOP (@batch) FROM client_errors WHERE received_at < @cutoff;",
-            // Succeeded only (state 2): dead-lettered and cancelled jobs also carry completed_at but stay for an operator.
+            // Succeeded (state 2) and, on their own longer time, dead (3) and cancelled (4): both carry completed_at.
             RetentionTable.Jobs => "DELETE TOP (@batch) FROM jobs WHERE completed_at IS NOT NULL AND completed_at < @cutoff AND state = 2;",
+            RetentionTable.FailedJobs => "DELETE TOP (@batch) FROM jobs WHERE completed_at IS NOT NULL AND completed_at < @cutoff AND state IN (3, 4);",
             _ => throw new ArgumentOutOfRangeException(nameof(table), table, null),
         };
 
@@ -254,8 +255,11 @@ public enum RetentionTable
     /// <summary><c>loss_audits</c>, by <c>day</c>.</summary>
     LossAudits,
 
-    /// <summary><c>jobs</c> that succeeded, by <c>completed_at</c> (dead and cancelled jobs are kept).</summary>
+    /// <summary><c>jobs</c> that succeeded, by <c>completed_at</c>.</summary>
     Jobs,
+
+    /// <summary><c>jobs</c> that ended dead or cancelled, by <c>completed_at</c> (kept longer, for the operator).</summary>
+    FailedJobs,
 }
 
 /// <summary>
