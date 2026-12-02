@@ -98,11 +98,14 @@ test('a revisit mounts from the kept sizes and draws the newest rows in the step
   // Mounted from the kept sizes: rows stand as boxes of their kept size until the list is placed.
   expect(keptBoxes()).toBeGreaterThan(0);
   expect(newestRow()).toBeNull();
-  // The first observation places the list and draws the rows, before it returns (no frame between).
+  // The first observation places the list and draws the rows before it returns (no frame
+  // between): read inside `act`, before it flushes the work queued in the callback.
+  let drawn: { boxes: number; newest: boolean } | undefined;
   act(() => {
     HandDrivenResizeObserver.reportScroller();
+    drawn = { boxes: keptBoxes(), newest: newestRow() !== null };
   });
-  expect(keptBoxes()).toBe(0);
+  expect(drawn).toEqual({ boxes: 0, newest: true });
   expect(newestRow()).not.toBeNull();
 });
 
