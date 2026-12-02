@@ -217,6 +217,56 @@ public sealed class ResumeReplayTests
     }
 
     [Fact]
+    public async Task ThePlanReadQueuesWithTheFirstReadsAndThePageReadGoesFirst()
+    {
+        using var harness = new InboundHarness(o => o.CatchUpMaxConcurrentReads = 1);
+        Guid c = harness.Reader.AddConversation([Bob], messages: 3);
+        var hello = new Hello { ProtoVersion = 1 };
+        hello.Since.Add(c.ToString(), 1);
+        CatchUpAdmission admission = harness.Handler.CatchUpAdmission;
+        Guid carol = Guid.CreateVersion7();
+
+        // The plan read is a first read: it waits behind an HTTP read that queued before it.
+        IDisposable held = (await admission.EnterHttpAsync(CatchUpKind.Sync, carol, CancellationToken.None))!;
+        Task<IDisposable?> earlier = admission.EnterHttpAsync(CatchUpKind.Changes, carol, CancellationToken.None).AsTask();
+        var queuedHttp = new TaskCompletionSource<Task<IDisposable?>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pageRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Reader.BeforeRead = _ =>
+        {
+            if (harness.Reader.Calls == 2)
+            {
+                pageRead.TrySetResult();
+            }
+
+            return Task.CompletedTask;
+        };
+
+        // Between the plan read and the page read: an HTTP read takes the free slot and another one queues.
+        IDisposable? between = null;
+        harness.BeforeFirstReplayRead = _ => async () =>
+        {
+            between = await admission.EnterHttpAsync(CatchUpKind.Sync, carol, CancellationToken.None);
+            queuedHttp.SetResult(admission.EnterHttpAsync(CatchUpKind.Changes, carol, CancellationToken.None).AsTask());
+        };
+
+        FakeConnection connection = await harness.ConnectAsync(Bob, hello);
+        await WaitUntilAsync(() => admission.Queued == 2);
+        held.Dispose();
+        IDisposable first = (await earlier)!;
+        Assert.Equal(0, harness.Reader.Calls);
+        first.Dispose();
+        Task<IDisposable?> later = await queuedHttp.Task;
+
+        // The page read is a started replay's: it is admitted before the HTTP read that queued before it.
+        await WaitUntilAsync(() => admission.Queued == 2);
+        between!.Dispose();
+        Assert.Same(pageRead.Task, await Task.WhenAny(pageRead.Task, later));
+        await connection.UntilAsync(f => f.BodyCase == ServerFrame.BodyOneofCase.ReplayComplete);
+        (await later)!.Dispose();
+        Assert.Equal((0, 0), (admission.InFlight, admission.Queued));
+    }
+
+    [Fact]
     public async Task TheSwitchFromReplayToLiveHasNoGapAndNoDuplicate()
     {
         for (int round = 0; round < 40; round++)
