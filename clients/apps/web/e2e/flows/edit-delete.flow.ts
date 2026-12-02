@@ -37,6 +37,13 @@ test('edit, delete, moderator removal, administrator removal by link', async ({
   await editor.fill('Toplantı saat 10');
   await editor.press('Enter');
   await expect(messageRows(can.page, t, 'Toplantı saat 10')).toContainText(t.timeline('edited'));
+  // Ada's own row: one phrase for assistive technology (P20 (hc) 3).
+  await expect(
+    messageRows(ada.page, t, 'Toplantı saat 10').getByText(
+      `${t.timeline('edited')}, ${t.timeline('sent')}`,
+      { exact: true },
+    ),
+  ).toBeAttached();
   await expect(messageRows(can.page, t, 'Toplantı saat 9')).toHaveCount(0);
 
   // Ada deletes her other message after the confirmation.
