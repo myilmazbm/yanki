@@ -3,9 +3,10 @@
 // two spaces). It is split into the screen's parts, each landmark a person looks at for itself: a
 // dialog, the main pane, the section's list pane beside it (the activity list, the team tree, the
 // settings list), the side panel (the thread), then the banner, the navigation rail and the chat
-// list, which go first. The kept parts share the limit; a part too long for its share is cut at
-// its end, never dropped, and the answer says which parts were cut and by how much. Nothing here
-// touches a page.
+// list, which go first. A short banner or top-level line (the app's connection state, its prompt
+// to reload) is kept whole before that. The kept parts share the limit; a part too long for its
+// share is cut at its end, never dropped, and the answer says which parts were cut and by how
+// much. Nothing here touches a page.
 
 /** What a part of the screen is, in the order in which it is kept. */
 export type PartKind = 'dialog' | 'main' | 'pane' | 'aside' | 'banner' | 'other' | 'rail' | 'chats';
@@ -14,6 +15,8 @@ export type PartKind = 'dialog' | 'main' | 'pane' | 'aside' | 'banner' | 'other'
 const KEPT: readonly PartKind[] = ['dialog', 'main', 'pane', 'aside'];
 /** The rest, given what the kept parts leave, in this order. */
 const SPARE: readonly PartKind[] = ['banner', 'other', 'rail', 'chats'];
+/** A banner or other top-level part this short is kept whole before the kept parts share. */
+const SMALL_PART = 300;
 
 interface Part {
   readonly kind: PartKind;
@@ -146,10 +149,11 @@ export function screenParts(tree: string, chatListNames: readonly string[]): Par
 }
 
 /**
- * How many characters each part gets. The kept parts first share the budget evenly (a part
- * shorter than its share keeps all of it and leaves the rest), then what is left goes to them in
- * their order (dialog, main, list pane, panel); the banner, the rail and the chat list get only
- * what the kept parts leave, in that order.
+ * How many characters each part gets. A banner or other top-level part of at most 300
+ * characters is kept whole first (all of them together within a tenth of the budget). The kept
+ * parts then share the budget evenly (a part shorter than its share keeps all of it and leaves
+ * the rest), then what is left goes to them in their order (dialog, main, list pane, panel); a
+ * longer banner, the rail and the chat list get only what the kept parts leave, in that order.
  */
 export function shares(parts: readonly Pick<Part, 'kind' | 'size'>[], budget: number): number[] {
   const given = parts.map(() => 0);
@@ -159,6 +163,16 @@ export function shares(parts: readonly Pick<Part, 'kind' | 'size'>[], budget: nu
       .filter(({ part }) => kinds.includes(part.kind))
       .sort((a, b) => kinds.indexOf(a.part.kind) - kinds.indexOf(b.part.kind) || a.index - b.index);
   let left = budget;
+  // A short banner or top-level line (the app's connection state, the prompt to reload after an
+  // upgrade) is kept whole before anything else: it costs little and only the app can say it.
+  let small = Math.floor(budget / 10);
+  for (const { part, index } of rank(SPARE))
+    if ((part.kind === 'banner' || part.kind === 'other') && part.size <= SMALL_PART) {
+      if (part.size > small) continue;
+      given[index] = part.size;
+      small -= part.size;
+      left -= part.size;
+    }
   const kept = rank(KEPT);
   // Even shares, again and again: what a short part does not need goes to the longer ones.
   let open = kept.filter(({ part }) => part.size > 0);

@@ -43,8 +43,8 @@ Ekranın bölümleri ağaçta sırayla durur: `banner` (üst çubuk), `navigatio
 sonuçlar da buradadır), açıksa `complementary "Yanıt dizisi"` (thread paneli) ve açıksa `dialog`. **Ekran uzunsa** (16.000
 karakterden uzun) düzenek onu keser ve ilk satırda söyler: `(the screen is longer than 16,000 characters, so it is cut;
 whole: …; cut at its end: …; left out: …)`. Kesilen ekran önce senin baktığını tutar: pencere, ana bölme, bölümün listesi
-ve thread paneli; önce sol şeridi ve sohbet listesini atar. Çok uzun bir bölüm atılmaz, **sonundan** kesilir; kesildiği
-yerde `(... region "Etkinlik" cut here: 12,345 more characters not shown)`, hiç sığmayan bölümün yerinde `(… left out: …)`
+ve thread paneli; kısa üst çubuğu (bağlantı durumu, yeniden yükleme çağrısı) da bütün tutar; önce sol şeridi ve sohbet
+listesini atar. Çok uzun bir bölüm atılmaz, **sonundan** kesilir; kesildiği yerde `(... region "Etkinlik" cut here: 12,345 more characters not shown)`, hiç sığmayan bölümün yerinde `(… left out: …)`
 satırı vardır. Yani bir liste kesik görünüyorsa liste vardır ve devamı vardır: boş sanma. Devamını görmek için o listeyi
 kısalt (ör. sohbeti ya da etkinlik öğesini aç, pencereyi kapat) ya da `click` ve `open` ile adıyla hedefle; ikisi de
 ekranın tamamına bakar, kesilen kısma da.

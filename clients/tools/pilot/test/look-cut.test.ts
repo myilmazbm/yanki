@@ -17,7 +17,8 @@ function items(label: string, count: number): string {
   return lines.join('\n');
 }
 
-const banner = '- link "İçeriğe atla":\n  - /url: "#main"\n- banner:\n  - button "Hesap: Cem"';
+const banner =
+  '- link "İçeriğe atla":\n  - /url: "#main"\n- banner:\n  - status: Bağlantı yok\n  - button "Hesap: Cem"';
 const rail = [
   '- navigation "Ana gezinme":',
   ...['Sohbet', 'Takımlar', 'Etkinlik', 'Arama', 'Ayarlar'].map((name) => `  - link "${name}"`),
@@ -41,6 +42,8 @@ describe('a cut screen', () => {
     expect(text).not.toContain('item 400 ');
     expect(text).toMatch(/region "Etkinlik" cut here: [\d,]+ more characters not shown/);
     expect(text.split('\n')[0]).toMatch(/cut at its end: region "Etkinlik" \([\d,]+ of [\d,]+/);
+    // The app's own connection state in the banner is short and kept whole.
+    expect(text).toContain('- status: Bağlantı yok');
     // The rail goes before the list pane is cut, and the answer says so.
     expect(text).toMatch(/left out: .*navigation "Ana gezinme"/);
   });
@@ -119,5 +122,25 @@ describe('the shares', () => {
     // The list pane and the panel share what main leaves, evenly.
     expect(given[2]).toBe(4_850);
     expect(given[4]).toBe(4_850);
+  });
+
+  it('keep a short banner whole first, and a long one only with what is left', () => {
+    const given = shares(
+      [
+        { kind: 'banner', size: 120 },
+        { kind: 'pane', size: 40_000 },
+        { kind: 'main', size: 40_000 },
+      ],
+      10_000,
+    );
+    expect(given).toEqual([120, 4_940, 4_940]);
+    const long = shares(
+      [
+        { kind: 'banner', size: 2_000 },
+        { kind: 'main', size: 40_000 },
+      ],
+      10_000,
+    );
+    expect(long).toEqual([0, 10_000]);
   });
 });
