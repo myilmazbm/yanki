@@ -1,8 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Yanki.Core.Hosting;
 using Yanki.Realtime.Configuration;
 using Yanki.Realtime.Contracts;
 
@@ -16,7 +16,7 @@ namespace Yanki.Realtime.Hub.Inbound;
 /// <remarks>
 /// Register every frozen contract with <c>TryAdd*</c>: a test or another module that registered it
 /// earlier (the realtime test host's <c>configureServices</c> runs first) must win. The pipeline's only
-/// hosted service is the start-up warning about a removed setting (<see cref="RemovedSettingWarning"/>). It
+/// hosted service is the start-up warning about a removed setting on api nodes (<see cref="RemovedSettingWarning"/>). It
 /// resolves the contracts of other packages (<c>IHubDelivery</c>, <c>IChatCommands</c>, <c>IAuthz</c>,
 /// <c>IPresenceDirectory</c>, <c>IDeliveryReader</c>) on first use, see
 /// <see cref="InboundServices"/>. <see cref="IReplayPausePoints"/> is a test hook and is never registered here.
@@ -36,7 +36,7 @@ internal static class InboundRegistration
         services.TryAddSingleton(static sp => new CatchUpAdmission(
             sp.GetRequiredService<IOptions<RealtimeOptions>>().Value,
             sp.GetRequiredService<InboundMetrics>()));
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, RemovedSettingWarning>());
+        services.AddHostedServiceForRole<RemovedSettingWarning>(NodeRole.Api);
         services.TryAddSingleton<IInboundFrameHandler, InboundFrameHandler>();
         return services;
     }
