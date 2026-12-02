@@ -10,6 +10,7 @@ import {
   useConversation,
   useConversationName,
   useConversationNamer,
+  useConversationTitler,
   useDirectoryCache,
   useM3Gate,
   useUserName,
@@ -64,7 +65,7 @@ function ReadySearch() {
   const directory = useDirectoryCache();
   const gate = useM3Gate();
   const available = gate === 'open';
-  const namer = useConversationNamer();
+  const titler = useConversationTitler();
   const unknownPeer = useUserName(undefined);
   const [text, setText] = useState(params.q ?? '');
   const [conversation, setConversation] = useState(params.in);
@@ -82,7 +83,7 @@ function ReadySearch() {
   const search = useMessageSearch(text, controls, available, {
     client,
     directory,
-    name: namer,
+    name: titler,
     unknownPeer,
   });
 
@@ -506,7 +507,12 @@ function ResultRow({ result }: { readonly result: SearchResult }) {
       <Link
         to="/chat/$conversationId"
         params={{ conversationId: result.conversationId }}
-        search={{ seq: result.seq.toString() }}
+        // A reply opens its thread beside the conversation, the reply marked there (P20 (gb)),
+        // as an Activity item does.
+        search={{
+          seq: result.seq.toString(),
+          ...(result.parentId === undefined ? {} : { thread: result.parentId }),
+        }}
         className="flex flex-col gap-1 rounded-md border border-line bg-surface px-3 py-2 hover:bg-hover"
       >
         <span className="flex flex-wrap items-baseline gap-x-2 text-sm text-fg-muted">

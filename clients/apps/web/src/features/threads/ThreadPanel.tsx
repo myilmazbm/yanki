@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
   useConversation,
@@ -20,9 +20,22 @@ export interface ThreadPanelProps {
    * takes the focus to the panel's heading (P20 (gk)).
    */
   readonly focusRequest?: number;
+  /**
+   * The `seq` of a reply a jump asked for (a search hit or an Activity item in a reply, P20 (gb)):
+   * older pages are read until it is held, then it is marked and takes the focus. Kept while the
+   * panel is open: the conversation's own jump drops the address's `seq` when it ends.
+   */
+  readonly targetSeq?: bigint | undefined;
   readonly onClose: () => void;
-  /** Draws the root and the replies (the shell gives the timeline's message list). */
-  readonly renderList: (entries: readonly TimelineEntry[], label: string) => ReactNode;
+  /**
+   * Draws the root and the replies (the shell gives the timeline's message list); `target` is the
+   * row a jump asked for.
+   */
+  readonly renderList: (
+    entries: readonly TimelineEntry[],
+    label: string,
+    target: { readonly key: string; readonly focus: boolean } | undefined,
+  ) => ReactNode;
   /** The thread's writing field (the shell gives the composer with `parentId`). */
   readonly composer: ReactNode;
 }
@@ -39,6 +52,7 @@ export default function ThreadPanel({
   conversationId,
   rootId,
   focusRequest = 0,
+  targetSeq,
   onClose,
   renderList,
   composer,
@@ -77,6 +91,27 @@ export default function ThreadPanel({
     [rootEntry, thread.entries],
   );
 
+  // The reply a jump asked for: kept once given (the address's `seq` goes when the conversation's
+  // jump ends); older replies are read until it is held or there is nothing older.
+  const [target, setTarget] = useState(targetSeq);
+  if (targetSeq !== undefined && targetSeq !== target) setTarget(targetSeq);
+  const targetKey =
+    target === undefined
+      ? undefined
+      : entries.find((entry) => entry.kind === 'message' && entry.message.seq === target)?.key;
+  const { loaded, hasOlder, loading, failed, loadOlder } = thread;
+  const lowest = thread.entries.find((entry) => entry.kind === 'message');
+  const rootSeq = root?.stored?.seq;
+  // Only a reply's `seq` is looked for: it is above the root's.
+  const below =
+    lowest?.kind === 'message' &&
+    target !== undefined &&
+    lowest.message.seq > target &&
+    (rootSeq === undefined || target > rootSeq);
+  useEffect(() => {
+    if (targetKey === undefined && below && loaded && hasOlder && !loading && !failed) loadOlder();
+  }, [targetKey, below, loaded, hasOlder, loading, failed, loadOlder]);
+
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     const target = event.target;
@@ -111,7 +146,11 @@ export default function ThreadPanel({
             )}
           </div>
         ) : null}
-        {renderList(entries, t('repliesLabel'))}
+        {renderList(
+          entries,
+          t('repliesLabel'),
+          targetKey === undefined ? undefined : { key: targetKey, focus: true },
+        )}
         {thread.entries.length === 0 && thread.rootState === 'shown' ? (
           <p className="px-4 py-2 text-sm text-fg-muted">{t('noReplies')}</p>
         ) : null}

@@ -50,5 +50,8 @@ export default defineCatalog({
   savingOffline: 'Bağlantı gelince kaydedilecek',
   deleting: 'Siliniyor',
   deletingOffline: 'Bağlantı gelince silinecek',
-  mentionsYou: 'sizi anıyor',
+  mentionsYou: 'sizden bahsediyor',
+  jumpTarget: 'aranan mesaj',
+  mentionLabel: 'bahsetme:',
+  groupDetails: 'Grup ayrıntıları',
 });

@@ -89,3 +89,15 @@ test('a query the server would refuse is told without a request; a node without 
     expect(queries).toEqual([{ q: 'toplantı', limit: 20 }]);
   });
 });
+
+test('a hit in a thread reply opens its thread beside the conversation (P20 (gb))', async () => {
+  const user = userEvent.setup();
+  const root = '0193a2b4-0000-7000-8000-0000000000aa';
+  const { router } = searchClient([
+    () => Promise.resolve({ results: [{ ...result(3), parentId: root }] }),
+  ]);
+  await user.type(await screen.findByRole('searchbox', { name: t('fieldLabel') }), 'proje');
+  await user.click(await screen.findByRole('link', { name: /proje planı 3/ }));
+  await screen.findByText('conversation opened');
+  expect(router.state.location.search).toEqual({ seq: '3', thread: root });
+});

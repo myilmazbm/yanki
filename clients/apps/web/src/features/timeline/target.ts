@@ -7,3 +7,52 @@ export function parseSeq(value: unknown): bigint | undefined {
   if (typeof text !== 'string' || !/^(?!0)\d{1,19}$/.test(text)) return undefined;
   return BigInt(text);
 }
+
+/**
+ * A jump the user asked for (a search result, an Activity item, a message link: every `seq` in the
+ * address is one) may take the focus to its target, but never from someone who is typing or
+ * working in a dialog, a menu or a picker: then the target is only the list's tab stop.
+ */
+export function mayTakeFocus(): boolean {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || active === document.body) return true;
+  if (
+    active.isContentEditable ||
+    active instanceof HTMLInputElement ||
+    active instanceof HTMLTextAreaElement ||
+    active instanceof HTMLSelectElement
+  )
+    return false;
+  return (
+    active.closest('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') === null
+  );
+}
+
+/** Frames a target row is waited for (the list draws it after measuring). */
+const FOCUS_FRAMES = 10;
+
+/**
+ * Moves the focus to the row `key` inside `container` once it is drawn (a few frames at most),
+ * when `focus` is asked and {@link mayTakeFocus} allows it at that moment; with `scroll` the row is
+ * first brought to the middle of its scrolling box (a list that is not virtual).
+ */
+export function focusRowWhenDrawn(
+  container: () => HTMLElement | null,
+  key: string,
+  { focus = true, scroll = false }: { readonly focus?: boolean; readonly scroll?: boolean } = {},
+): void {
+  let left = FOCUS_FRAMES;
+  const attempt = (): void => {
+    const row = container()?.querySelector<HTMLElement>(
+      `[data-row="${CSS.escape(key)}"] > article`,
+    );
+    if (row !== null && row !== undefined) {
+      if (scroll) row.scrollIntoView({ block: 'center' });
+      if (focus && mayTakeFocus()) row.focus({ preventScroll: true });
+      return;
+    }
+    left -= 1;
+    if (left > 0) requestAnimationFrame(attempt);
+  };
+  requestAnimationFrame(attempt);
+}

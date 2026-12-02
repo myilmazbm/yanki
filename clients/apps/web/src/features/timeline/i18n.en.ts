@@ -57,4 +57,7 @@ export default {
   deleting: 'Deleting',
   deletingOffline: 'Will be deleted when the connection is back',
   mentionsYou: 'mentions you',
+  jumpTarget: 'the message you opened',
+  mentionLabel: 'mention:',
+  groupDetails: 'Group details',
 } satisfies TranslationOf<typeof tr>;

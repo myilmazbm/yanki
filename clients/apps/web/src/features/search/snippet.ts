@@ -84,7 +84,7 @@ export function snippetPieces(
   if (cut) source = trimCutEdges(source, cutStart);
   const userIds = [...new Set(Array.from(source.matchAll(MENTION), ([, userId]) => userId ?? ''))];
   const units = flatten(parseBody(source, { userIds }));
-  return pieces(cut ? dropCutDelimiters(units, cutStart) : units);
+  return pieces(cut ? dropCutDelimiters(units, cutStart) : units, cut, cutStart);
 }
 
 // ---- Before parsing ----------------------------------------------------------------------------
@@ -314,7 +314,7 @@ function hasText(shown: readonly Unit[], index: number, direction: -1 | 1): bool
 
 // ---- Pieces --------------------------------------------------------------------------------------
 
-function pieces(units: readonly Unit[]): readonly SnippetPiece[] {
+function pieces(units: readonly Unit[], cut: boolean, cutStart: boolean): readonly SnippetPiece[] {
   const out: { text: string; highlight: boolean; mention?: string }[] = [];
   let highlight = false;
   for (const unit of units) {
@@ -340,7 +340,48 @@ function pieces(units: readonly Unit[]): readonly SnippetPiece[] {
   for (const piece of out) piece.text = piece.text.replace(/\n\s*\n/g, '\n');
   trimEdge(out, 0, 1);
   trimEdge(out, out.length - 1, -1);
-  return out.filter((piece) => piece.mention !== undefined || piece.text !== '');
+  const kept = out.filter((piece) => piece.mention !== undefined || piece.text !== '');
+  // A cut window starts and ends at a word, with "…" at the cut end (P20 (gb); client side only).
+  if (cutStart) wordStart(kept);
+  if (cut) wordEnd(kept);
+  return kept;
+}
+
+const ELLIPSIS = '…';
+
+/**
+ * A window cut before its start: the word it cut in half goes (the characters before the first
+ * white space, when they are plain text: never a highlight or a mention, and never the whole
+ * first piece when a highlight follows it), and "…" stands in front.
+ */
+function wordStart(out: { text: string; highlight: boolean; mention?: string }[]): void {
+  const first = out.at(0);
+  if (first === undefined) return;
+  if (first.mention === undefined && !first.highlight) {
+    // The edges are trimmed already: white space is never at 0.
+    const space = first.text.search(/\s/u);
+    if (space > 0 || out.length === 1)
+      first.text = space < 0 ? '' : first.text.slice(space).trimStart();
+  }
+  if (first.mention === undefined && !first.highlight && first.text !== '')
+    first.text = ELLIPSIS + first.text;
+  else out.unshift({ text: ELLIPSIS, highlight: false });
+  if (first.text === '') out.splice(out.indexOf(first), 1);
+}
+
+/** A window cut before its end: likewise its last word goes, and "…" follows. */
+function wordEnd(out: { text: string; highlight: boolean; mention?: string }[]): void {
+  const last = out.at(-1);
+  if (last === undefined) return;
+  if (last.mention === undefined && !last.highlight) {
+    // A piece after a highlight may start with the white space that ends the highlighted word.
+    const match = /\s\S*$/u.exec(last.text);
+    if (match !== null || out.length === 1)
+      last.text = match === null ? '' : last.text.slice(0, match.index).trimEnd();
+  }
+  if (last.mention === undefined && !last.highlight && last.text !== '') last.text += ELLIPSIS;
+  else out.push({ text: ELLIPSIS, highlight: false });
+  if (last.text === '') out.splice(out.indexOf(last), 1);
 }
 
 function trimEdge(out: { text: string; mention?: string }[], from: number, step: 1 | -1): void {

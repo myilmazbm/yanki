@@ -189,3 +189,39 @@ test('a root below the user visibility: a placeholder above the replies it can s
   expect(chat.threadReads).toEqual([[ROOT.id, undefined]]);
   expect(chat.reads).toEqual([]);
 });
+
+test('a reply a jump asked for is read from an older page, marked and given the focus (P20 (gb))', async () => {
+  // jsdom draws nothing to scroll.
+  Element.prototype.scrollIntoView = () => undefined;
+  const chat = new FakeChat();
+  const replies = Array.from({ length: 60 }, (_, index) =>
+    message(6 + index, { parentId: ROOT.id }),
+  );
+  chat.add(ROOT, ...replies);
+  chat.viewPatches.set(ROOT.id, { thread: { replyCount: 60, lastReplySeq: 65n } });
+  render(
+    <ThreadPanel
+      conversationId={CONVERSATION}
+      rootId={ROOT.id}
+      targetSeq={7n}
+      onClose={() => undefined}
+      renderList={(entries, label, target) => (
+        <MessageList entries={entries} label={label} target={target} />
+      )}
+      composer={<Composer conversationId={CONVERSATION} parentId={ROOT.id} />}
+    />,
+    { wrapper: providers(chat) },
+  );
+  // Not on the newest page of 50: the panel widens its window until the reply is held.
+  const hit = await screen.findByRole('article', { name: /aranan mesaj/ });
+  expect(hit.getAttribute('aria-current')).toBe('true');
+  expect(hit.getAttribute('aria-describedby')).toBeTruthy();
+  expect(
+    document.getElementById(hit.getAttribute('aria-describedby') ?? '')?.textContent,
+  ).toContain('message 7');
+  expect(screen.getAllByRole('article', { current: true })).toHaveLength(1);
+  await waitFor(() => {
+    expect(document.activeElement).toBe(hit);
+  });
+  expect(hit.tabIndex).toBe(0);
+});

@@ -71,6 +71,14 @@ export function ConversationScreen({
   // Every action that opens a thread, also the one already open, takes the focus to the panel's
   // heading (P20 (gk)): a count the panel follows.
   const [threadFocus, setThreadFocus] = useState(0);
+  // A thread opened from this screen (a root's summary) is not a jump's: a `seq` still in the
+  // address belongs to the main timeline then. A new `seq` (a link) is a jump's again.
+  const [openedHere, setOpenedHere] = useState<string>();
+  const [seenTarget, setSeenTarget] = useState(targetSeq);
+  if (targetSeq !== seenTarget) {
+    setSeenTarget(targetSeq);
+    if (targetSeq !== undefined) setOpenedHere(undefined);
+  }
   // The rows read the slots: one value per screen, the route's latest callback behind it.
   const open = useRef(onOpenThread);
   useEffect(() => {
@@ -82,6 +90,7 @@ export function ConversationScreen({
       ThreadSummary,
       openThread: (rootId: string) => {
         setThreadFocus((count) => count + 1);
+        setOpenedHere(rootId);
         open.current(rootId);
       },
     }),
@@ -103,6 +112,8 @@ export function ConversationScreen({
               conversationId={conversationId}
               targetSeq={targetSeq}
               onLeaveTarget={onLeaveTarget}
+              // A target in an open thread is a reply: the panel's row takes the focus (P20 (gb)).
+              focusTarget={threadId === undefined}
             />
           </div>
           <TypingIndicator conversationId={conversationId} />
@@ -121,6 +132,7 @@ export function ConversationScreen({
                     conversationId={conversationId}
                     rootId={threadId}
                     focusRequest={threadFocus}
+                    targetSeq={openedHere === threadId ? undefined : targetSeq}
                     onClose={onCloseThread}
                     renderList={renderList}
                     composer={<Composer conversationId={conversationId} parentId={threadId} />}
@@ -147,11 +159,15 @@ function ThreadLoading({ label }: { readonly label: string }) {
  * The panel's list is a lazy part of its own: while it loads (or after it failed) the panel stays
  * with its heading, which holds the focus (P20 (gk)); it does not hide the panel.
  */
-function renderList(entries: readonly TimelineEntry[], label: string): ReactNode {
+function renderList(
+  entries: readonly TimelineEntry[],
+  label: string,
+  target: { readonly key: string; readonly focus: boolean } | undefined,
+): ReactNode {
   return (
     <PartBoundary className="px-4 py-2">
       <Suspense fallback={<ThreadListLoading />}>
-        <MessageList entries={entries} label={label} />
+        <MessageList entries={entries} label={label} target={target} />
       </Suspense>
     </PartBoundary>
   );

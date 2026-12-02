@@ -8,8 +8,9 @@ import {
 } from '../../data/index.ts';
 import type { TimelineEntry } from '../../data/index.ts';
 import { useListNavigation } from '../../ui/index.ts';
-import { MessageRow, RowNavigation } from './MessageRow.tsx';
+import { atIndex, MessageRow, RowNavigation } from './MessageRow.tsx';
 import { failureOf, groupingOf, queued } from './rows.ts';
+import { focusRowWhenDrawn } from './target.ts';
 
 /**
  * A short list of messages drawn with the timeline's rows, without a virtual list: the thread
@@ -20,9 +21,16 @@ import { failureOf, groupingOf, queued } from './rows.ts';
 export function MessageList({
   entries,
   label,
+  target,
 }: {
   readonly entries: readonly TimelineEntry[];
   readonly label: string;
+  /**
+   * The row a jump asked for (a search hit or an Activity item in a reply, P20 (gb)): marked as the
+   * timeline marks its target, the list's tab stop, brought on screen, and given the focus when
+   * `focus` (never from a field or a dialog).
+   */
+  readonly target?: { readonly key: string; readonly focus: boolean } | undefined;
 }) {
   const self = useSelfId();
   const offline = useConnectionState() !== 'online';
@@ -37,13 +45,34 @@ export function MessageList({
         : first.entry.conversationId,
   );
   const [activeKey, setActiveKey] = useState<string>();
+  const targetKey =
+    target !== undefined && entries.some((entry) => entry.key === target.key)
+      ? target.key
+      : undefined;
+  const [tabStopFor, setTabStopFor] = useState<string>();
+  if (targetKey !== undefined && targetKey !== tabStopFor) {
+    setTabStopFor(targetKey);
+    setActiveKey(targetKey);
+  }
+  const feed = useRef<HTMLDivElement | null>(null);
+  const focusTarget = target?.focus === true;
+  useEffect(() => {
+    if (targetKey === undefined) return;
+    focusRowWhenDrawn(() => feed.current, targetKey, { focus: focusTarget, scroll: true });
+  }, [targetKey, focusTarget]);
   const activeIndex =
     activeKey === undefined ? -1 : entries.findIndex((entry) => entry.key === activeKey);
+  const currentEntries = useRef(entries);
+  useEffect(() => {
+    currentEntries.current = entries;
+  });
   const navigation = useListNavigation({
     count: entries.length,
     activeIndex,
+    // The entries as they are when the row is focused: a row's handler may come from a render
+    // before older rows were prepended (its index then means another row in that render's list).
     onActiveIndexChange: (index) => {
-      setActiveKey(entries.at(index)?.key);
+      setActiveKey(currentEntries.current.at(index)?.key);
     },
   });
   const latest = useRef(navigation);
@@ -52,7 +81,8 @@ export function MessageList({
   });
   const rowNavigation = useMemo(
     () => ({
-      getItemProps: (index: number) => latest.current.getItemProps(index),
+      getItemProps: (index: number) =>
+        atIndex(latest.current.getItemProps(index), index, activeIndex),
       activeIndex,
     }),
     [activeIndex],
@@ -65,7 +95,10 @@ export function MessageList({
       <div
         role="feed"
         aria-label={label}
-        ref={(element) => listProps.ref(element)}
+        ref={(element) => {
+          feed.current = element;
+          listProps.ref(element);
+        }}
         onFocus={(event) => {
           if (activeIndex < 0 && event.target === event.currentTarget) {
             const newest = entries.at(-1)?.key;
@@ -87,7 +120,7 @@ export function MessageList({
               index={index}
               self={self}
               firstUnread={false}
-              highlighted={false}
+              highlighted={entry.key === targetKey}
               offline={offline && queued(entry)}
               m3={m3}
               failure={failureOf(failures, entry)}

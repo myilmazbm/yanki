@@ -36,6 +36,17 @@ export const RowNavigation = createContext<{
   readonly activeIndex: number;
 } | null>(null);
 
+/**
+ * A row's list props with the tab stop of the active row as this render knows it: the latest
+ * navigation is read through a ref that is set after the rows render, so a row made active in the
+ * same render (a jump's target, P20 (gb)) would otherwise keep the old tab stop.
+ */
+export function atIndex(props: ListItemProps, index: number, activeIndex: number): ListItemProps {
+  if (index === activeIndex) return { ...props, tabIndex: 0, 'data-active': '' };
+  const { 'data-active': _active, ...rest } = props;
+  return { ...rest, tabIndex: -1 };
+}
+
 export interface MessageRowProps {
   readonly entry: TimelineEntry;
   /** It continues the group of the row above (no avatar, name or header line). */
@@ -150,15 +161,19 @@ export const MessageRow = memo(function MessageRow({
         }}
         aria-labelledby={labelId}
         aria-describedby={bodyId}
+        // The jump's target is marked for everyone (P20 (gb)): `aria-current`, a word in the label,
+        // and a frame around the row besides the tint (not by colour alone).
+        {...(highlighted ? { 'aria-current': 'true' as const } : {})}
         className={cx(
           'group relative flex gap-3 rounded-md border-s-2 px-2 py-0.5 outline-none focus-inset focus-visible:outline-solid hover:bg-hover',
           mentionsMe ? 'border-accent' : 'border-transparent',
-          highlighted ? 'bg-selected' : '',
+          highlighted ? 'bg-selected ring-2 ring-accent ring-inset' : '',
         )}
       >
         <span id={labelId} className="sr-only">
           {t('messageFrom', { name, time })}
           {mentionsMe ? `, ${t('mentionsYou')}` : ''}
+          {highlighted ? `, ${t('jumpTarget')}` : ''}
         </span>
         <div className="flex w-(--yk-size-avatar-md) shrink-0 justify-center">
           {continued ? (
