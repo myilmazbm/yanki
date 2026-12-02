@@ -82,6 +82,23 @@ internal sealed class Requirements
         return _counts.Length == 0 ? reader.NumDocs : _counts[0];
     }
 
+    /// <summary>
+    /// The share of the index expected to satisfy every requirement, as if they were independent: the product of their
+    /// shares (1 without any). After <see cref="LeadCount"/>.
+    /// </summary>
+    public double Joint(IndexReader reader)
+    {
+        _ = LeadCount(reader);
+        double n = Math.Max(1, reader.NumDocs);
+        double joint = 1;
+        foreach (long count in _counts!)
+        {
+            joint *= Math.Min(1, count / n);
+        }
+
+        return joint;
+    }
+
     private static Requirements Of(CompiledQuery query, int onlyAlternatives)
     {
         var items = new List<Requirement>();
