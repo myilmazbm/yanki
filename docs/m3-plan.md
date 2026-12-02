@@ -1585,6 +1585,20 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   başlığı bir saniye değişmeden kalınca, en çok dört saniyede okur; hâlâ değişiyorsa bunu söyler; takımsız oturmuş bir
   başlıkta "kanalsa takım adı az sonra eklenir" notu düşer. Canlı kanıt paketin kendi küçük pilotunda alındı (26 sohbetlik
   listede her okuma 26'ya toplanıyor) ve pilot kaldırıldı.
+  `m3-web-fixes11` aynı akşam birleşti ((3)). Kanal ayrıntıları başlıktan açılınca takım sayfasına gidilir
+  (`?channel=…&back=…`), kapatınca tarayıcı geçmişinde bir adım geri dönülür ve odak başlıktaki düğmeye gelir (inceleme
+  turunun bulduğu eksikti); kullanıcı kanaldan ayrıldıysa ya da kanal bulunamadıysa takım sayfasında kalınır. İlk yük
+  247,68 kB (bu paket +0,59; kapı 250). *Kararlar:* (a) Ayrılma ve "kanalı aç" bağlantısından sonra geçmişte eski bir
+  giriş kalabiliyor (Geri, artık üyesi olunmayan sohbete ya da ayrıntı → sohbet sırasına düşer): sonraki web paketine
+  yazılır. (b) Düğme, grubun simgesini kullanır ve adında kanal adı yoktur ("Kanal ayrıntıları").
+  **Sahibin ekranında görülen kimlik penceresi (2026-12-02 akşamı).** Akış testlerinin başsız Edge'i, giriş sayfasının
+  sessiz Windows denemesine düğümün verdiği `401 WWW-Authenticate: Negotiate` yanıtında işletim sisteminin kimlik
+  penceresini açtı (makine etki alanında değil, adres IP). *Test tarafı:* akışların tarayıcıları bu ucun reddini meydan
+  okuma başlığı olmadan alır (akışlar Negotiate ile giriş yapmaz), pencere açılamaz. *Ürün tarafı:* M1'in niyeti
+  "tarayıcı parola sormasın"dı ve laboratuvar listesi bunu IP ile açılışta bekliyordu; ön gözlem tersini gösteriyor.
+  Etki alanı dışındaki ya da adresi intranet bölgesinde saymayan istemcide gerçek kullanıcı da bu pencereyi görebilir.
+  `lab-signin.md` §1'e madde eklendi; sessiz denemenin ne zaman yapılacağı (her açılışta, yönetici ayarıyla, yalnız
+  düğmeyle) pilotun yeri konuşulurken sahibin önüne gelir. M3'ün kapsamı değişmez.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
