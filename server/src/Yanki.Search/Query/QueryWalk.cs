@@ -26,6 +26,10 @@ namespace Yanki.Search.Query;
 /// segment first, so a page that fills in the newest window of a segment stops there however many visible documents the
 /// segment holds. Counting reads only what it has read: a scope's count completes only once every seq of its range was
 /// seen, wherever the walk stopped before.</para>
+/// <para><b>Side by side.</b> A term-form walk that has done <see cref="QueryPolicy.ParallelAfter"/> units of work without
+/// stopping is reading most of the index (rare matches, or a conjunction that matches nothing, which only reading every
+/// lead posting can prove); it reads its next segments in batches of <see cref="QueryPolicy.Parallelism"/> on several
+/// threads (<see cref="WalkSideBySide"/>). The conversation form stays on one thread (its count is shared).</para>
 /// </remarks>
 internal sealed class QueryWalk
 {

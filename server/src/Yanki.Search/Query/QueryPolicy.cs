@@ -45,25 +45,27 @@ internal readonly record struct FormChoice(FilterForm Form, double TermCost, dou
 /// share ℓ of the index) until k results, min(L, k ℓ / (P v)) of them, of which a share P / ℓ get past the other
 /// requirements to the scan's checks; the conversation form reads the scopes' visible documents until k pass the
 /// requirements, min(V, k / P), and looks each scope up per segment it reaches. For one term (P = ℓ) this is the rule
-/// before it. The constants are fitted on the 500M index by forcing each form over the measurement's query mix (the
-/// search speed package's paired walks); their evidence is in its report.
+/// before it. The constants come from 3,274 paired walks on the 500M index (the measurement's query mix, 100 ordinary
+/// and 20 heavy users, each query walked in both forms back to back; m3-search-speed): a least-squares fit of each form's
+/// time on its work, then the lead posting tripled and the conversation form halved, which made the rule pick the faster
+/// form in 96.8 % of the pairs (fitted alone 91.8 %, the constants before 91.1 %).
 /// </summary>
 internal static class FormSelection
 {
     /// <summary>Term form: µs per scope (the access map).</summary>
-    public const double ScopeMicros = 0.025;
+    public const double ScopeMicros = 0.0935;
 
     /// <summary>Term form: µs per lead posting (with the followers' advances it causes).</summary>
-    public const double PostingMicros = 0.03;
+    public const double PostingMicros = 0.036;
 
     /// <summary>Term form: µs per candidate past the requirements (the scan's checks).</summary>
-    public const double CandidateMicros = 0.25;
+    public const double CandidateMicros = 0.0644;
 
     /// <summary>Conversation form: µs per conversation term lookup.</summary>
-    public const double SeekMicros = 5.0;
+    public const double SeekMicros = 0.27;
 
     /// <summary>Conversation form: µs per visible document read (its seq, the count, the requirements' check).</summary>
-    public const double VisibleMicros = 0.5;
+    public const double VisibleMicros = 0.117;
 
     /// <summary>
     /// Estimates both forms and picks the cheaper one, or <paramref name="forced"/> when given (the estimates are still
