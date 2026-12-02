@@ -411,8 +411,10 @@ mesajlar `ChatMessage` şemasıyla ayrıştırılır, hata gövdeleri `YankiApiE
 
 `createChatClient` bunları bağlar ve bağlantıya bağlı durumu her yeniden bağlanmada kurar: odak
 kümesi (`focus`), presence aboneliği, `MarkRead` (konuşma başına saniyede en çok bir), `Typing`
-(3 sn'de bir, yalnız odak `Ack`'inden sonra). `RATE_LIMITED` ile reddedilen bir `Focus` ya da `PresenceSubscribe`, arada daha
-yeni bir istek yapılmadıysa `retryAfterMs` sonra o anki kümeyle bir kez daha gönderilir.
+(3 sn'de bir, yalnız odak `Ack`'inden sonra). Geçici olarak başarısız olan (`RATE_LIMITED`, `UNAVAILABLE`, `INTERNAL`
+ya da yanıt zaman aşımı) bir `Focus` ya da `PresenceSubscribe`, arada daha yeni bir istek yapılmadıysa o anki kümeyle bir kez
+daha gönderilir: ret `retryAfterMs` taşıyorsa o kadar sonra, taşımıyorsa 1 sn'den başlayıp art arda her hatada ikiye katlanan
+(en çok 30 sn) bir beklemeden sonra.
 
 ## Platform bağlama
 

@@ -27,6 +27,7 @@ import type {
   SyncConversation,
   ThreadQuery,
 } from '../api/types.js';
+import type { YankiWsError } from '../errors.js';
 import { isYankiWsError } from '../errors.js';
 import { createEmitter } from '../events.js';
 import type { EventSubscriber } from '../events.js';
@@ -367,8 +368,29 @@ function transientReadFailure(error: unknown): boolean {
   );
 }
 const TYPING_INTERVAL_MS = 3_000;
-/** The wait before a refused `Focus` or `PresenceSubscribe` goes again when the refusal names none. */
+/**
+ * The wait before a failed `Focus` or `PresenceSubscribe` goes again when the refusal names none:
+ * doubled after each failure in a row, up to {@link SET_RETRY_MAX_MS} (the error table's back-off).
+ */
 const SET_RETRY_FALLBACK_MS = 1_000;
+const SET_RETRY_MAX_MS = 30_000;
+
+/**
+ * A `Focus` or `PresenceSubscribe` failure after which the server's set is unknown and nothing
+ * else would correct it on this connection: no answer (a flushed full queue drops the `Ack`;
+ * docs/protocol.md "Çıkış kuyruğu taşması"), `RATE_LIMITED`, `UNAVAILABLE`, `INTERNAL`. A lost
+ * connection is not one: the next `Welcome` sends the set again.
+ */
+function transientSetFailure(error: unknown): error is YankiWsError {
+  if (!isYankiWsError(error)) return false;
+  if (error.reason === 'timeout') return true;
+  return (
+    error.reason === 'protocol' &&
+    (error.code === ErrorCode.RATE_LIMITED ||
+      error.code === ErrorCode.UNAVAILABLE ||
+      error.code === ErrorCode.INTERNAL)
+  );
+}
 /** The WebSocket close code of a refused or ended session (docs/protocol.md "Oturumun sona ermesi"). */
 const AUTH_CLOSE_CODE = 1008;
 /** Recent messages searched for a send's `clientMsgId` once it is acknowledged. */
@@ -511,12 +533,14 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   let authRefused = false;
 
   /**
-   * A request that replaces a connection-scoped set (`Focus`, `PresenceSubscribe`). When one is
-   * refused with `RATE_LIMITED` and no newer one was made since, the then-current set is sent once
-   * more after `retryAfterMs` (the error table's RATE_LIMITED; P20 fj): the server kept its old
-   * set, and nothing else would correct it. A newer request (the app's, the re-send after
-   * `Welcome`) replaces a pending retry; a retry that falls while no connection is open waits for
-   * the `Welcome` re-send. The caller's promise still rejects.
+   * A request that replaces a connection-scoped set (`Focus`, `PresenceSubscribe`). When one fails
+   * transiently ({@link transientSetFailure}: `RATE_LIMITED`, `UNAVAILABLE`, `INTERNAL`, no answer)
+   * and no newer one was made since, the then-current set is sent once more (P20 fj, like the read
+   * cursor; the error table): after `retryAfterMs` when the refusal names it, otherwise after a
+   * back-off from 1 s that doubles with each failure in a row up to 30 s. The server kept its old
+   * set (or its answer was lost), and nothing else would correct it. A newer request (the app's,
+   * the re-send after `Welcome`) replaces a pending retry; a retry that falls while no connection
+   * is open waits for the `Welcome` re-send. The caller's promise still rejects.
    */
   function replacingRequest(
     current: () => readonly string[] | null,
@@ -524,31 +548,35 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   ): { request: (ids: readonly string[]) => Promise<void>; cancel: () => void } {
     const retry = new OneShotTimer(timers);
     let generation = 0;
+    /** Transient failures in a row (the back-off's exponent); an answer resets it. */
+    let failures = 0;
     const request = (ids: readonly string[]): Promise<void> => {
       retry.clear();
       generation += 1;
       const mine = generation;
-      return send(ids).catch((error: unknown) => {
-        if (
-          !stopped &&
-          mine === generation &&
-          isYankiWsError(error) &&
-          error.reason === 'protocol' &&
-          error.code === ErrorCode.RATE_LIMITED
-        ) {
-          retry.arm(error.retryAfterMs ?? SET_RETRY_FALLBACK_MS, () => {
-            const ids = current();
-            if (stopped || ws.state !== 'open' || ids === null) return;
-            request(ids).catch(() => undefined);
-          });
-        }
-        throw error;
-      });
+      return send(ids).then(
+        () => {
+          failures = 0;
+        },
+        (error: unknown) => {
+          if (!stopped && mine === generation && transientSetFailure(error)) {
+            failures += 1;
+            const backOff = Math.min(SET_RETRY_FALLBACK_MS * 2 ** (failures - 1), SET_RETRY_MAX_MS);
+            retry.arm(error.retryAfterMs ?? backOff, () => {
+              const ids = current();
+              if (stopped || ws.state !== 'open' || ids === null) return;
+              request(ids).catch(() => undefined);
+            });
+          }
+          throw error;
+        },
+      );
     };
     return {
       request,
       cancel: () => {
         retry.clear();
+        failures = 0;
       },
     };
   }

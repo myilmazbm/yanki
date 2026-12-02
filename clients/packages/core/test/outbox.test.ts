@@ -360,6 +360,39 @@ describe('outbox', () => {
     s.client().stop();
   });
 
+  it('sends the presence set again after UNAVAILABLE and after a lost answer, backing off', async () => {
+    const s = await setup(() => 'ack');
+    const replies = ['unavailable', 'silent', 'ack'];
+    const sets: string[][] = [];
+    s.server.onRequest('presenceSubscribe', (frame: ClientFrameJson) => {
+      sets.push(frame.presenceSubscribe?.userIds ?? []);
+      const reply = replies.shift() ?? 'ack';
+      if (reply === 'silent') return undefined;
+      if (reply === 'unavailable') return { error: { code: 'ERROR_CODE_UNAVAILABLE' } };
+      return { ack: {} };
+    });
+    await expect(s.client().subscribePresence([PEER])).rejects.toMatchObject({
+      code: ErrorCode.UNAVAILABLE,
+    });
+    // No wait named: 1 s, then the request goes unanswered until the client's reply timeout.
+    await s.clock.advanceAsync(1_000);
+    await s.settle();
+    expect(sets).toHaveLength(2);
+    await s.clock.advanceAsync(15_000);
+    await s.settle();
+    // The second failure in a row doubles the wait.
+    await s.clock.advanceAsync(1_999);
+    await s.settle();
+    expect(sets).toHaveLength(2);
+    await s.clock.advanceAsync(1);
+    await s.settle();
+    expect(sets).toEqual([[PEER], [PEER], [PEER]]);
+    await s.clock.advanceAsync(60_000);
+    await s.settle();
+    expect(sets).toHaveLength(3);
+    s.client().stop();
+  });
+
   it('forgets presence while the connection is not open and fills it from the next snapshot', async () => {
     const s = await setup(() => 'ack');
     let refuse = false;
