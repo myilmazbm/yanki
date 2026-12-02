@@ -6,6 +6,11 @@
     <RootNamespace>Yanki.Server</RootNamespace>
     <!-- CA1515: the entry point type and the test-visible composition root must stay public. -->
     <NoWarn>$(NoWarn);CA1515</NoWarn>
+    <!-- Server GC (the Web SDK's default) without DATAS (m3-gc, docs/operations.md "Çöp toplayıcı"): with DATAS the
+         node kept one heap under load and stopped for 55-90 ms every few seconds; a heap per processor collects about
+         twenty times less often. Every role and every start carries it through yanki.runtimeconfig.json (also inside
+         the single-file publish and the MSI); RuntimeConfigurationTests guards it. -->
+    <GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode>
   </PropertyGroup>
 
   <ItemGroup>
