@@ -1456,6 +1456,34 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   (`m3-web-open`): hedef, görünür ilk açılışın 120 ms'nin, soğuk açılışın 1,5 sn'nin altında olması; dürüst bir denemeden
   sonra kalırsa satır adlandırılmış istisna olarak sahibin önüne gelir. Aynı paket, yanıt isabetinde yalnız yanıtı işaretler
   ((gy) (5)). (3) Web satırlarının sessiz yeniden alımı düzey 3'te, düzeltilmiş araçla ve bu paketten sonradır.
+  (ha) **Pilotun dördüncü ajan oturumu (2026-12-02, 14:42–14:57 UTC; `m3-web-fixes9` ve `m3-pilot-rig5` içeren yapıyla).** Bu
+  kez bir koltuk ortak yapıyı önceden kurdu ((gy) (8)): 28 bulgu (üçüncüde 57), "Gönderilemedi" 0, senaryo sırasından doğan
+  "yapamadım" satırı 10'dan 5'e indi. Ayıklama: **kayıp ya da yanlış yerde gösterilen mesaj yok.** Günün düzeltmelerinden
+  koltukların bilerek denedikleri çalıştı: sıradaki gönderimden vazgeçme (ağ dönünce gitmedi), mesajsız yeni kanalın ve grubun
+  listedeki yeri, kendi adresine giden bağlantının aynı sekmede açılıp mesajına gitmesi, aynı adlı kanalın oluşturmada ve
+  yeniden adlandırmada reddi, listeden sonraki satırın ayrı paragraf olması, her bölümde Control+K, kesilen ekranda okunabilen
+  etkinlik listesi, bahsetme listesinin yeni metni, birebir sohbetteki arama sonucu. Denenmeyenler: bağlantısız tepkinin metni,
+  yanıt isabetindeki işaret, grup ayrıntılarının kendiliğinden yüklenmesi. Sekme yeniden açılınca "eksik" görünen satırlar
+  düzeneğin listeyi kaydırılmış bırakmasıydı; yeni sıralamada kaybolan ya da yanlış yere düşen konuşma bulunmadı.
+  **Okundu durumunda iki ürün kusuru bulundu:** (1) *İlk okunmamışı geride kalan konuşma en yeni mesajlarda açılıp her şeyi
+  okundu sayabiliyor.* (bw) ilk okunmamışta açmayı söyler; okunmamışın çevresinde okunan aralıkta başkasından bir kök mesaj
+  yoksa (yalnız yanıtlar, kendi mesajları, silinenler) yerleştirme sessizce en yeniye düşer ve görülmemiş bahsetmeler dahil
+  hepsi okundu olur. Canlıda görüldü (133 okunmamış, sekiz bahsetme). (2) *Sona kadar okumak, en yeni sıra numarası bir yanıtsa
+  okunduyu sona taşımıyor:* protokol ana görünüm sondayken `MarkRead{seq: W}` der, web görülen kökün numarasını gönderiyor;
+  etkinlik öğesi "okunmadı" kalır, satırın bahsetme sayısı hiç sıfırlanmaz (sunucudaki sayı da). İkisi de yanlış
+  bilgilendirmedir, mesaj kaybı değildir; `m3-web-read` düzeltir. Çekirdeğin bütçesi bu düzeltme için gerekiyorsa 34,5 kB'ye
+  çıkar ((gy) (d)'nin "önüme gelir" şartı burada karşılanmıştır: protokole uyum). *Kararlar:* (3) **Sohbete git kısayolu mesaj
+  alanında da çalışmalı;** Control+K alanlarda bırakılır (ileride bağlantı ekleme tuşu olabilir), ikinci tuş Control+G eklenir
+  ve her yerde, mesaj alanı dahil, çalışır (Teams'in "git" tuşu); ikisi de duyurulur. (4) Arama parçacığındaki `<@everyone>`
+  düz "@kanal" sözcüğüyle çizilir (kişi belirteci zaten adla çiziliyor; protokole yarım cümle); etkinlikteki "@@kanal"
+  düzeltilir ve herkese seslenme sözcüğü tek bir yerde tutulur. (5) Takımın üyeler sekmesi ve kanalın üye listesi de bağlantı
+  dönünce kendiliğinden yeniden okur (grup iletişim kutusuyla aynı kural, aynı metin). (6) "düzenlendi" ile "Gönderildi" ekran
+  okuyucuda ayrı okunur. (3)–(6) `m3-web-fixes10`. (7) Düzenek (`m3-pilot-rig6`): zaman aşımı yanıtı neyin beklendiğini ve ne
+  yapılacağını söyler (üstünü bir düğme örtüyorsa, satır kayıyorsa), `thread` iki adımını ayrı adlandırır, çizilmeyen yanıt
+  için konuya yönlendirir, gönderim hangi sohbete gittiğini yazar. (8) *Değişmeyenler:* okunmamış sayısı üst sınırdır ve
+  elde olmayan yanıtları sayabilir ((bw), protokol); konu panelinde okumak imleci ilerletmez; birebirde silme gönderenindir.
+  *Sonraki oturum:* kurulum notu yalnız başarısız adımlardan; koltuklara "bugün dört oturum çalıştınız" ve bir kesme saati;
+  günün olguları (saatler, tutarlar) kurulumda bir kez yazılır; koltuklar arası her denetim iki koltuğun da işidir.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
