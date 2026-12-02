@@ -1496,6 +1496,10 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   düğme eklenir. (b) Kullanıcının kendi kök gönderimi tutma sırasında da imleci sunucuda ilerletir: protokolün kuralıdır,
   değişmez. (c) Uzak geride kalan okunmamış için arayışın bedeli yaklaşık (uzaklık / 100 + 2) istektir, toplam sınırı yoktur:
   kabul edilir, her adım yukarı ilerler ve döngüye giremez.
+  `m3-pilot-rig6` aynı gün birleşti ((7)). Zaman aşımı yanıtı kütüphanenin kendi kaydını yalnız sınıflar (üstü örtülü,
+  kayıyor, ekran dışında, bekledi), ondan metin kopyalamaz. *Kararlar:* örtülü tıklamanın canlı kanıtı alınamadı (25 denemenin
+  hepsi tuttu); yanıtlar testlerle sabittir, beşinci oturumda izlenir. Düzeneğin Control+G cümlesi web paketiyle birlikte
+  yayına girer: pilot, `m3-web-fixes10` birleşmeden bu düzeneğe yükseltilmez.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
