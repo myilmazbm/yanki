@@ -41,6 +41,11 @@ export class Transaction {
    * the engine decides their Activity items before the write (docs/m3-plan.md P19 h).
    */
   readonly firstStored: { message: StoredMessage; lastReadSeq: bigint }[] = [];
+  /**
+   * Read cursor moves made by this device's own send (an own root it sent): `(from, to]` was
+   * passed, as by a read report; the engine marks the undrawn replies there (P20 (hd) (a)).
+   */
+  readonly passed: { conversationId: string; from: bigint; to: bigint }[] = [];
   private readonly cache = new Map<string, StoredMessage | undefined>();
   private readonly localCache = new Map<string, StoredMessageLocal | undefined>();
 

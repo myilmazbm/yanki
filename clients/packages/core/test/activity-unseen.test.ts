@@ -1,11 +1,11 @@
 import { create } from '@bufbuild/protobuf';
 import { timestampFromMs } from '@bufbuild/protobuf/wkt';
-import { ServerFrameSchema, WelcomeSchema } from '@yanki/protocol/v1';
+import { AckSchema, ServerFrameSchema, WelcomeSchema } from '@yanki/protocol/v1';
 import { createFakeClock, flush } from '@yanki/test-utils';
 import { describe, expect, it } from 'vitest';
 import type { ChatApi } from '../src/api/client.js';
 import { MemoryStorage, SyncEngine } from '../src/index.js';
-import type { StoredActivity, StoredMessage } from '../src/storage/Storage.js';
+import type { OutboxEntry, StoredActivity, StoredMessage } from '../src/storage/Storage.js';
 
 // docs/m3-plan.md P20 (hc): an Activity item of a reply that this device's own read report passed
 // before the thread panel drew it is marked "passed unseen"; a cursor learned elsewhere marks
@@ -181,6 +181,77 @@ describe('Activity "passed unseen" (P20 (hc))', () => {
     await t.settle();
     expect(t.engine.conversation(CONV)?.lastReadSeq).toBe(3n);
     expect(await t.marked()).toBe(false);
+    t.engine.dispose();
+  });
+
+  // P20 (hd) (a): this device's own root moves the cursor too and passes the replies the same way.
+  const OWN_ROOT = id(4n);
+  const entry: OutboxEntry = {
+    clientMsgId: id(4_000n),
+    conversationId: CONV,
+    body: 'own root',
+    metadata: '',
+    createdAt: 1,
+    order: 1,
+    state: 'pending',
+    transmitted: true,
+  };
+  const ownRootFrame = (clientMsgId: string) =>
+    create(ServerFrameSchema, {
+      body: {
+        case: 'messageAppended',
+        value: {
+          message: {
+            id: OWN_ROOT,
+            conversationId: CONV,
+            seq: 4n,
+            senderId: USER,
+            clientMsgId,
+            body: 'own root',
+            metadata: '',
+            createdAt: timestampFromMs(1_725_540_000_004),
+          },
+        },
+      },
+    });
+
+  it("marks the replies this device's own send passes undrawn, not a drawn one", async () => {
+    const t = await opened(await seeded());
+    await t.engine.applySendAck(entry, create(AckSchema, { id: OWN_ROOT, seq: 4n }));
+    expect(t.engine.conversation(CONV)?.lastReadSeq).toBe(4n);
+    expect(await t.marked()).toBe(true);
+    expect(t.engine.unseenThreads()).toEqual(new Map([[ROOT, 'mention']]));
+    t.engine.dispose();
+
+    const drawn = await opened(await seeded());
+    drawn.engine.noteRepliesSeen([REPLY]);
+    await drawn.engine.applySendAck(entry, create(AckSchema, { id: OWN_ROOT, seq: 4n }));
+    expect(drawn.engine.conversation(CONV)?.lastReadSeq).toBe(4n);
+    expect(await drawn.marked()).toBe(false);
+    drawn.engine.dispose();
+  });
+
+  it("marks on this device's own event before its Ack, never on another device's send", async () => {
+    // Another device's root: the cursor moves, the mark is not set.
+    const other = await opened(await seeded());
+    other.engine.resume();
+    await other.engine.handleOpen(create(WelcomeSchema, { userId: USER }));
+    other.engine.handleFrame(ownRootFrame(id(5_000n)));
+    await other.settle();
+    expect(other.engine.conversation(CONV)?.lastReadSeq).toBe(4n);
+    expect(await other.marked()).toBe(false);
+    other.engine.dispose();
+
+    // This device's own event comes before its Ack (no order between them): the entry is in the
+    // outbox, so the send is this device's.
+    const t = await opened(await seeded());
+    await t.engine.writeOutbox({ put: [entry] });
+    t.engine.resume();
+    await t.engine.handleOpen(create(WelcomeSchema, { userId: USER }));
+    t.engine.handleFrame(ownRootFrame(entry.clientMsgId));
+    await t.settle();
+    expect(t.engine.conversation(CONV)?.lastReadSeq).toBe(4n);
+    expect(await t.marked()).toBe(true);
     t.engine.dispose();
   });
 
