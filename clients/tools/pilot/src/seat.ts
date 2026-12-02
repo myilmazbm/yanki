@@ -299,11 +299,13 @@ export class Seat extends Person {
       const said = await this.#withTimeout(this.#command(command, args));
       outcome = said === '' ? 'ok' : `ok: ${said}`;
       await new Promise((resolve) => setTimeout(resolve, 1_000));
+      // A command may have switched the language: the retry button is looked for by its new name.
+      await this.followLanguage().catch(() => this.language);
       await this.noteFailedSends().catch(() => undefined);
     } catch (error) {
       outcome = `ERROR: ${reason(error)}`;
+      await this.followLanguage().catch(() => this.language);
     }
-    await this.followLanguage().catch(() => this.language);
     if (this.language !== this.#told) {
       this.#told = this.language;
       notes.push(
