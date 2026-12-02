@@ -19,37 +19,57 @@ internal enum FilterForm
 
 /// <summary>What is known about a query before its walk: the numbers the form selection reads.</summary>
 /// <param name="LiveDocuments">Live documents in the index (placeholders included).</param>
-/// <param name="DrivingDocFreq">Documents holding the rarest clause's stem (and its typo alternatives); <paramref name="LiveDocuments"/> without text.</param>
+/// <param name="DrivingDocFreq">Documents of the rarest requirement, the term form's lead (<see cref="Requirements"/>); <paramref name="LiveDocuments"/> without any.</param>
+/// <param name="Joint">
+/// The share of the index expected to satisfy every requirement, the product of their shares as if independent (1 without
+/// any): the share of the conversation form's visible documents that pass the requirements, and, divided by the lead's
+/// share, of the term form's lead postings.
+/// </param>
 /// <param name="VisibleDocuments">Σ (effective last − frontier + 1) over the scopes; −1 when a scope's last seq is unknown.</param>
 /// <param name="Spread">Σ max(1, min(segments, the scope's visible documents)): the conversation lookups if nothing stops early.</param>
 /// <param name="Scopes">Conversations in the filter.</param>
 /// <param name="Segments">Segments of the reader.</param>
 /// <param name="Wanted">Results the walk collects (page size + 1).</param>
-internal readonly record struct QueryShape(long LiveDocuments, long DrivingDocFreq, long VisibleDocuments, long Spread, int Scopes, int Segments, int Wanted);
+/// <param name="Parallelism">Segments a long term-form walk reads side by side (<see cref="QueryPolicy.Parallelism"/>).</param>
+/// <param name="ParallelAfter">Work after which it does (<see cref="QueryPolicy.ParallelAfter"/>).</param>
+internal readonly record struct QueryShape(long LiveDocuments, long DrivingDocFreq, double Joint, long VisibleDocuments, long Spread, int Scopes, int Segments, int Wanted, int Parallelism = 1, long ParallelAfter = long.MaxValue);
 
 /// <summary>The form a query runs in and the two estimates it was chosen by (µs; the walk's log line carries them).</summary>
 internal readonly record struct FormChoice(FilterForm Form, double TermCost, double ConversationCost, bool Forced);
 
 /// <summary>
-/// The selection rule of the search measurement's second step (docs/m3-measurements.md §2.6 "Seçim kuralı", §2.9 item 3;
-/// <c>server/tools/Yanki.SearchBench/Selection.cs</c>): each form's time is estimated as unit costs times the work it will
-/// do, and the smaller wins. The four constants are the record's starting values (that tool on that machine);
-/// <c>m3-measure</c> refits them once on the product's own 500M index by forcing each form
-/// (<c>Yanki:Search:ForceFilterForm</c>) and reading the walk's log line, then they are changed here.
+/// The selection rule (docs/m3-measurements.md §2.6 "Seçim kuralı", §2.9 item 3, §7.4; rewritten by m3-search-speed for
+/// the walk that reads requirements as a conjunction): each form's time is estimated as unit costs times the work it will
+/// do, and the smaller wins. Under independence a document satisfies every requirement with probability
+/// <see cref="QueryShape.Joint"/> (P) and is visible with probability V / N; the term form reads the lead's postings (a
+/// share ℓ of the index) until k results, min(L, k ℓ / (P v)) of them, of which a share P / ℓ get past the other
+/// requirements to the scan's checks; the conversation form reads the scopes' visible documents until k pass the
+/// requirements, min(V, k / P), and looks each scope up per segment it reaches. For one term (P = ℓ) this is the rule
+/// before it. The constants come from 3,274 paired walks on the 500M index (the measurement's query mix, 100 ordinary
+/// and 20 heavy users, each query walked in both forms back to back; m3-search-speed): a least-squares fit of each form's
+/// time on its work, then the lead posting tripled and the conversation form halved, which made the rule pick the faster
+/// form in 96.8 % of the pairs (fitted alone 91.8 %, the constants before 91.1 %). Checked out of sample: fitted on half
+/// the users and scored on the other half, the hand factors gave 97.1 % and 96.5 % (the plain fit 92.0 % and 91.6 %);
+/// on a second paired run with 100 other ordinary users and 4 segments side by side (the default on 8 processors), these
+/// constants picked the faster form in 97.4 % of 3,277 pairs, the loss over all pairs p99 5.8 ms (the plain fit 93.3 %,
+/// 28.6 ms).
 /// </summary>
 internal static class FormSelection
 {
     /// <summary>Term form: µs per scope (the access map).</summary>
-    public const double ScopeMicros = 0.025;
+    public const double ScopeMicros = 0.0935;
 
-    /// <summary>Term form: µs per driving posting read.</summary>
-    public const double PostingMicros = 0.254;
+    /// <summary>Term form: µs per lead posting (with the followers' advances it causes).</summary>
+    public const double PostingMicros = 0.036;
+
+    /// <summary>Term form: µs per candidate past the requirements (the scan's checks).</summary>
+    public const double CandidateMicros = 0.0644;
 
     /// <summary>Conversation form: µs per conversation term lookup.</summary>
-    public const double SeekMicros = 0.425;
+    public const double SeekMicros = 0.27;
 
-    /// <summary>Conversation form: µs per visible document read.</summary>
-    public const double VisibleMicros = 0.206;
+    /// <summary>Conversation form: µs per visible document read (its seq, the count, the requirements' check).</summary>
+    public const double VisibleMicros = 0.117;
 
     /// <summary>
     /// Estimates both forms and picks the cheaper one, or <paramref name="forced"/> when given (the estimates are still
@@ -59,31 +79,44 @@ internal static class FormSelection
     public static FormChoice Choose(in QueryShape shape, FilterForm? forced)
     {
         double n = Math.Max(1, shape.LiveDocuments);
-        double df = Math.Clamp(shape.DrivingDocFreq, 0, n);
+        double lead = Math.Clamp(shape.DrivingDocFreq, 0, n);
+        double joint = Math.Clamp(shape.Joint, 0, 1);
         double k = Math.Max(1, shape.Wanted);
         double term;
         double conversation;
         if (shape.VisibleDocuments < 0 || shape.LiveDocuments <= 0)
         {
-            // The term form reads at most df postings; the conversation form has nothing to bound it by.
-            term = (ScopeMicros * shape.Scopes) + (PostingMicros * df);
+            // The term form reads at most the lead's postings; the conversation form has nothing to bound it by.
+            term = (ScopeMicros * shape.Scopes) + (PostingMicros * Wall(lead, shape)) + (CandidateMicros * Wall(lead, shape) * Pass(joint, lead / n));
             conversation = double.PositiveInfinity;
         }
         else
         {
-            // The term form reads about min(df, k · N / V) postings: the k results come from the caller's share of the
-            // index. The conversation form reads the newest visible documents until k of them match (a share df / N
-            // does), all of them when fewer match, and its lookups shrink with the share of them it reads.
-            double v = Math.Max(1, shape.VisibleDocuments);
-            term = (ScopeMicros * shape.Scopes) + (PostingMicros * Math.Min(df, k * n / v));
-            double reads = Math.Min(shape.VisibleDocuments, k * n / Math.Max(1, df));
-            double seeks = Math.Max(shape.Scopes, shape.Spread * reads / v);
+            double v = Math.Max(1, shape.VisibleDocuments) / n;
+            double pass = Pass(joint, lead / n);
+            double leadReads = Wall(Math.Min(lead, k / Math.Max(pass * v, 1e-18)), shape);
+            term = (ScopeMicros * shape.Scopes) + (PostingMicros * leadReads) + (CandidateMicros * leadReads * pass);
+            double reads = Math.Min(shape.VisibleDocuments, k / Math.Max(joint, 1e-18));
+            double seeks = Math.Max(shape.Scopes, shape.Spread * reads / Math.Max(1, shape.VisibleDocuments));
             conversation = (SeekMicros * seeks) + (VisibleMicros * reads);
         }
 
         FilterForm form = forced ?? (conversation < term ? FilterForm.ConversationDriven : FilterForm.TermDriven);
         return new FormChoice(form, term, conversation, forced is not null);
     }
+
+    /// <summary>
+    /// Lead postings as wall-clock work: past the side-by-side threshold (counted in lead postings and advances, about two
+    /// units a posting) the rest is shared by the threads.
+    /// </summary>
+    private static double Wall(double leadReads, in QueryShape shape)
+    {
+        double serial = Math.Min(leadReads, shape.ParallelAfter / 2.0);
+        return serial + ((leadReads - serial) / Math.Max(1, shape.Parallelism));
+    }
+
+    /// <summary>The share of the lead's postings that satisfy every requirement: P / ℓ (1 when the lead is the only one).</summary>
+    private static double Pass(double joint, double leadShare) => leadShare <= 0 ? 0 : Math.Min(1, joint / leadShare);
 }
 
 /// <summary>
@@ -103,6 +136,12 @@ internal static class FormSelection
 /// <param name="TypoMaxExpansions">Most index terms one query term expands to (the most frequent ones).</param>
 /// <param name="TypoMaxCandidates">Most candidate terms examined per query term.</param>
 /// <param name="SnippetLength">Longest snippet, UTF-16 units (K9 box: 200).</param>
+/// <param name="Parallelism">
+/// Segments a term-form walk reads side by side once it has done <paramref name="ParallelAfter"/> units of work (lead
+/// postings and advances) without filling its page; 1 reads them one after the other. The default is half the processors
+/// the process may use, at least 1 and at most 8.
+/// </param>
+/// <param name="ParallelAfter">Work units after which a term-form walk reads its next segments side by side.</param>
 internal sealed record QueryPolicy(
     FilterForm? ForcedForm = null,
     int MinWindow = 4_096,
@@ -112,10 +151,15 @@ internal sealed record QueryPolicy(
     int TypoTwoEditsLength = 8,
     int TypoMaxExpansions = 8,
     int TypoMaxCandidates = 256,
-    int SnippetLength = 200)
+    int SnippetLength = 200,
+    int Parallelism = -1,
+    long ParallelAfter = 500_000)
 {
     /// <summary>The product's policy.</summary>
     public static QueryPolicy Default { get; } = new();
+
+    /// <summary>The side-by-side degree: <see cref="Parallelism"/>, or its default when not set (−1).</summary>
+    public int Parallelism { get; init; } = Parallelism > 0 ? Parallelism : Math.Clamp(Environment.ProcessorCount / 2, 1, 8);
 
     /// <summary>
     /// Called at every periodic cancellation check of a query's loops, just before the token is read (tests: it lets one

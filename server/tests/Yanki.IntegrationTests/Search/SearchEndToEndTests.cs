@@ -68,6 +68,10 @@ public sealed class SearchEndToEndTests(YankiDatabaseFixture fixture, ITestOutpu
         Assert.Equal(sharedIds.Concat(visibleLate).Order(), all.Hits.Select(h => h.MessageId).Order());
         Assert.DoesNotContain(all.Hits, h => h.ConversationId == secret);
 
+        // `from` reads the sender's postings (index format 4): the rebuilt index has them.
+        Assert.Equal(all.Hits.Select(h => h.MessageId).Order(), (await SearchAnswer.GetAsync(asAlice, $"q=zurafa&from={bob:D}")).Hits.Select(h => h.MessageId).Order());
+        Assert.Empty((await SearchAnswer.GetAsync(asAlice, $"q=zurafa&from={carol:D}")).Hits);
+
         // A typo page: the alternative comes from the whole index ("istanbul" exists only in `secret`), the hits do not.
         Assert.Equal(secret, Assert.Single((await SearchAnswer.GetAsync(asBob, "q=istnbul")).Hits).ConversationId);
         Assert.Empty((await SearchAnswer.GetAsync(asAlice, "q=istnbul")).Hits);
@@ -134,6 +138,11 @@ public sealed class SearchEndToEndTests(YankiDatabaseFixture fixture, ITestOutpu
         await Task.Delay(500);
         await stop.CancelAsync();
         await Task.WhenAll(load);
+
+        // A message the feed brings after the swap is found by its sender too.
+        Guid fed = (await SearchSeed.SendAsync(fixture, late, bob, "zurafa beslemeden")).Id;
+        (SearchAnswer byBob, _) = await SearchAnswer.WaitAsync(asAlice, $"q=beslemeden&from={bob:D}", static a => a.Hits.Count > 0, Wait);
+        Assert.Equal(fed, Assert.Single(byBob.Hits).MessageId);
         output.WriteLine($"{answered} queries during the rebuild, {atSwitch} before the old generation was deleted, failures: {string.Join(",", failures)}");
         Assert.Empty(failures);
         Assert.True(atSwitch > 0);

@@ -17,8 +17,12 @@ namespace Yanki.Search.Query;
 /// </summary>
 internal static class TypoExpansion
 {
-    /// <summary>The alternatives per clause; all empty when nothing expands. Checks <paramref name="work"/>'s cancellation per clause and per candidate term (at most 256 a clause).</summary>
-    public static IReadOnlyList<string>[] Expand(IndexReader reader, CompiledQuery query, QueryPolicy policy, QueryWork work)
+    /// <summary>
+    /// The alternatives per clause; all empty when nothing expands. Checks <paramref name="work"/>'s cancellation per clause
+    /// and per candidate term (at most 256 a clause). <paramref name="frequencies"/>, when given, receives each chosen
+    /// alternative's index-wide document count.
+    /// </summary>
+    public static IReadOnlyList<string>[] Expand(IndexReader reader, CompiledQuery query, QueryPolicy policy, QueryWork work, IDictionary<string, long>? frequencies = null)
     {
         var result = new IReadOnlyList<string>[query.Text.Clauses.Count];
         Terms? terms = MultiFields.GetTerms(reader, IndexFields.Stem);
@@ -29,13 +33,13 @@ internal static class TypoExpansion
             string stem = clause.Tokens[0].Stem;
             result[i] = terms is null || clause.IsPhrase || clause.Quoted || stem.Length < policy.TypoMinLength
                 ? []
-                : Candidates(terms, stem, policy, work);
+                : Candidates(terms, stem, policy, work, frequencies);
         }
 
         return result;
     }
 
-    private static string[] Candidates(Terms terms, string stem, QueryPolicy policy, QueryWork work)
+    private static string[] Candidates(Terms terms, string stem, QueryPolicy policy, QueryWork work, IDictionary<string, long>? frequencies)
     {
         int edits = stem.Length >= policy.TypoTwoEditsLength ? 2 : 1;
         var fuzzy = new FuzzyTermsEnum(terms, new AttributeSource(), new Term(IndexFields.Stem, stem), edits, 1, true);
@@ -53,10 +57,18 @@ internal static class TypoExpansion
             }
         }
 
-        return [.. found
+        (string Text, int DocFreq)[] chosen = [.. found
             .OrderByDescending(f => f.DocFreq)
             .ThenBy(f => f.Text, StringComparer.Ordinal)
-            .Take(policy.TypoMaxExpansions)
-            .Select(f => f.Text)];
+            .Take(policy.TypoMaxExpansions)];
+        if (frequencies is not null)
+        {
+            foreach ((string text, int docFreq) in chosen)
+            {
+                frequencies[text] = docFreq;
+            }
+        }
+
+        return [.. chosen.Select(f => f.Text)];
     }
 }

@@ -34,10 +34,11 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     /// The index format this code writes and reads (fields and analyzer chain); stored with every commit. 2 (P20 (eg)):
     /// placeholders for deleted messages, text fields without norms, and the stem rule of m3-search-stem. 3 (P20 (er)):
     /// technical loan words among the protected roots, and a seq placeholder where a repair found no row (P20 (es)).
+    /// 4 (m3-search-speed): the sender as a term (<see cref="IndexFields.Sender"/>), so <c>from</c> can lead a walk.
     /// Every change of the stem rule or its lists changes indexed terms and raises it (a test holds the stemmer's output
     /// to the format). An index of another format is refused (<see cref="InvalidDataException"/>) and the node rebuilds it.
     /// </summary>
-    internal const string Format = "3";
+    internal const string Format = "4";
 
     private const string FormatKey = "yanki.index.format";
     private const string MessageKey = "yanki.feed.message";
@@ -570,19 +571,23 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     {
         if (compiled.Cursor?.Typo == true)
         {
-            compiled = compiled.WithTypo(TypoExpansion.Expand(reader, compiled, _policy, new QueryWork(cancellationToken, _policy.CancellationProbe)));
+            var frequencies = new Dictionary<string, long>(StringComparer.Ordinal);
+            compiled = compiled.WithTypo(TypoExpansion.Expand(reader, compiled, _policy, new QueryWork(cancellationToken, _policy.CancellationProbe), frequencies), frequencies);
         }
 
         IReadOnlyList<Collected> hits = Walk(reader, compiled, cancellationToken);
         if (_policy.TypoEnabled && !compiled.Typo && compiled.Cursor is null && compiled.Text.Clauses.Count > 0 && hits.Count < compiled.Limit)
         {
             // K9: typo tolerance only when results are few. The typo-tolerant list holds every strict result too
-            // (each clause keeps its exact and stem forms), so the first page is simply replaced.
-            IReadOnlyList<string>[] typo = TypoExpansion.Expand(reader, compiled, _policy, new QueryWork(cancellationToken, _policy.CancellationProbe));
+            // (each clause keeps its exact and stem forms), so the first page is simply replaced. The strict walk
+            // collected fewer than a page, so it ran to the end and its results are all the strict ones: the typo walk
+            // starts from them and looks only for documents that need an alternative (m3-search-speed).
+            var frequencies = new Dictionary<string, long>(StringComparer.Ordinal);
+            IReadOnlyList<string>[] typo = TypoExpansion.Expand(reader, compiled, _policy, new QueryWork(cancellationToken, _policy.CancellationProbe), frequencies);
             if (typo.Any(t => t.Count > 0))
             {
-                compiled = compiled.WithTypo(typo);
-                hits = Walk(reader, compiled, cancellationToken);
+                compiled = compiled.WithTypo(typo, frequencies);
+                hits = Walk(reader, compiled, cancellationToken, strict: hits);
             }
         }
 
@@ -603,22 +608,19 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     /// One walk: the form (P20 (eb): the rule, or the forced form), the walk, and its log line (the form, both
     /// estimates and the work; no text, no id).
     /// </summary>
-    private IReadOnlyList<Collected> Walk(DirectoryReader reader, CompiledQuery compiled, CancellationToken cancellationToken)
+    private IReadOnlyList<Collected> Walk(DirectoryReader reader, CompiledQuery compiled, CancellationToken cancellationToken, IReadOnlyList<Collected>? strict = null)
     {
         long started = _time.GetTimestamp();
-        long driving = reader.NumDocs;
-        if (compiled.Text.Clauses.Count > 0)
-        {
-            driving = TermCandidates.DrivingChoices(compiled)
-                .Select(stems => stems.Sum(s => (long)reader.DocFreq(new Term(IndexFields.Stem, s))))
-                .Min();
-        }
+        Requirements requirements = Requirements.Of(compiled);
+        Requirements[] alternatives = strict is null ? [] : Requirements.AlternativesOnly(compiled);
+        long driving = strict is null ? requirements.LeadCount(reader) : alternatives.Sum(r => r.LeadCount(reader));
+        double joint = strict is null ? requirements.Joint(reader) : Math.Min(1, alternatives.Sum(r => r.Joint(reader)));
 
         int segments = reader.Leaves.Count;
-        var shape = new QueryShape(reader.NumDocs, driving, compiled.Scopes.VisibleDocuments, compiled.Scopes.Spread(segments), compiled.Scopes.Count, segments, compiled.Limit + 1);
+        var shape = new QueryShape(reader.NumDocs, driving, joint, compiled.Scopes.VisibleDocuments, compiled.Scopes.Spread(segments), compiled.Scopes.Count, segments, compiled.Limit + 1, _policy.Parallelism, _policy.ParallelAfter);
         FormChoice choice = FormSelection.Choose(shape, _policy.ForcedForm);
         var work = new QueryWork(cancellationToken, _policy.CancellationProbe);
-        IReadOnlyList<Collected> hits = QueryWalk.Run(reader, compiled, choice.Form, _policy, work);
+        IReadOnlyList<Collected> hits = QueryWalk.Run(reader, compiled, choice.Form, _policy, work, strict, requirements);
         double elapsedMs = _time.GetElapsedTime(started).TotalMilliseconds;
         SearchIndexLog.Walked(
             _logger,
@@ -629,6 +631,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
             work.Segments,
             work.Seeks,
             work.Postings,
+            work.Advances,
             work.Candidates,
             hits.Count,
             elapsedMs);
