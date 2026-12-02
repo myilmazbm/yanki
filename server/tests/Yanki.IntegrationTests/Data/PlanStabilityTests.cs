@@ -34,7 +34,7 @@ public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClass
     public async Task Sync_read_follows_the_callers_memberships_whoever_compiled_it()
     {
         IConversationReader reader = population.Fixture.Resolve<IConversationReader>();
-        const string Statement = "%cm.notify_level%WHERE cm.user_id = @user_id;%";
+        const string Statement = "%cm.notify_level%WHERE cm.user_id = @user_id%";
 
         await population.AssertBothOrdersAsync(
             Statement,
@@ -48,7 +48,7 @@ public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClass
     public async Task Team_list_follows_the_callers_teams_whoever_compiled_it()
     {
         ITeamStore store = population.Fixture.Resolve<ITeamStore>();
-        const string Statement = "%FROM dbo.team_members AS m%WHERE m.user_id = @user_id;%";
+        const string Statement = "%FROM dbo.team_members AS m%WHERE m.user_id = @user_id%";
 
         await population.AssertBothOrdersAsync(
             Statement,
@@ -99,5 +99,43 @@ public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClass
         ChangesPage? big = await reader.ReadChangesAsync(population.Big, population.Ordinary, 1, 50, Ct);
         Assert.NotNull(big);
         Assert.Equal(SkewedPlanPopulation.BigMessages, Assert.Single(big.Changes).Seq);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Reaction_users_find_the_message_by_its_id_whoever_compiled_it()
+    {
+        IConversationReader reader = population.Fixture.Resolve<IConversationReader>();
+        const string Statement = "%FROM dbo.reactions AS r%";
+
+        // Compiled for the small conversation, an unpinned plan finds the message by walking the large one's messages.
+        await population.AssertBothOrdersAsync(
+            Statement,
+            () => reader.ReadReactionUsersAsync(population.Big, population.Ordinary, population.BigTopMessage, "x", null, 10, Ct),
+            () => reader.ReadReactionUsersAsync(population.Small, population.Ordinary, population.SmallTopMessage, "x", null, 10, Ct),
+            heavyRows: 11,
+            ordinaryRows: 1);
+
+        ReactionUsersPage? big = await reader.ReadReactionUsersAsync(population.Big, population.Ordinary, population.BigTopMessage, "x", null, 10, Ct);
+        Assert.NotNull(big);
+        Assert.Equal(10, big.UserIds.Count);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Channel_list_seeks_the_team_index_whoever_compiled_it()
+    {
+        ITeamStore store = population.Fixture.Resolve<ITeamStore>();
+        const string Statement = "%SELECT c.id, c.title, CONVERT(bit%";
+
+        // Compiled for a team with many channels, an unpinned plan scans conversations for every team.
+        await population.AssertBothOrdersAsync(
+            Statement,
+            () => store.ListChannelsAsync(population.BigTeam, population.Heavy, null, 50, Ct),
+            () => store.ListChannelsAsync(population.SmallTeam, population.Heavy, null, 50, Ct),
+            SkewedPlanPopulation.BigTeamChannels,
+            1);
+
+        ChannelPage? small = await store.ListChannelsAsync(population.SmallTeam, population.Heavy, null, 50, Ct);
+        Assert.NotNull(small);
+        Assert.Single(small.Channels);
     }
 }

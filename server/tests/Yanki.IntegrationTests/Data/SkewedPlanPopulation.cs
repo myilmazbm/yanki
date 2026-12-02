@@ -9,8 +9,9 @@ namespace Yanki.IntegrationTests.Data;
 /// One user in thousands of groups, DMs, teams and team channels, many users in a few: the distribution that makes the
 /// optimizer pick a scan when it compiles for the heavy one. The DMs and channels give every join of the /sync read
 /// (<c>dm_pairs</c>, <c>teams</c>) rows to find, and <c>dm_pairs</c> enough rows that scanning it shows. Plus a channel
-/// of <see cref="BigMessages"/> messages and a small group, each with two changed messages at the top (revs 1 and 2).
-/// The fixture of <see cref="PlanStabilityTests"/>.
+/// of <see cref="BigMessages"/> messages and a small group, each with two changed messages at the top (revs 1 and 2) and
+/// reactions on the top message (<see cref="BigReactions"/> and one); a team with <see cref="BigTeamChannels"/> channels
+/// and one with a single channel. The fixture of <see cref="PlanStabilityTests"/>.
 /// </summary>
 public sealed class SkewedPlanPopulation : IAsyncLifetime
 {
@@ -27,6 +28,8 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
     public const int OrdinaryChannels = 2;
     public const int BigMessages = 30_000;
     public const int SmallMessages = 3;
+    public const int BigReactions = 3_000;
+    public const int BigTeamChannels = 1_000;
 
     /// <summary>The heavy user's conversation memberships: groups, DMs, channels and the two changed conversations.</summary>
     public const int HeavyMemberships = HeavyGroups + HeavyDms + HeavyChannels + 2;
@@ -50,6 +53,18 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
     public Guid Big { get; } = Guid.CreateVersion7();
 
     public Guid Small { get; } = Guid.CreateVersion7();
+
+    /// <summary>The top message of <see cref="Big"/>: <see cref="BigReactions"/> reactions "x".</summary>
+    public Guid BigTopMessage { get; private set; }
+
+    /// <summary>The top message of <see cref="Small"/>: one reaction "x".</summary>
+    public Guid SmallTopMessage { get; private set; }
+
+    /// <summary>A team of the heavy user with <see cref="BigTeamChannels"/> channels.</summary>
+    public Guid BigTeam { get; private set; }
+
+    /// <summary>A team of the heavy user with one channel.</summary>
+    public Guid SmallTeam { get; private set; }
 
     public async Task InitializeAsync()
     {
@@ -101,7 +116,8 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
     }
 
     // The statement's most recent execution on this database (with parameter-sensitive plans a statement can have
-    // several cache entries; the last one to run is the call just made).
+    // several cache entries; the last one to run is the call just made). The pattern is matched against the statement's
+    // own text, not its batch's: the statements of one batch share the batch text and can share a last_execution_time.
     private async Task<long> LastReadsAsync(string statement)
     {
         await using var connection = new SqlConnection(Fixture.ConnectionString);
@@ -113,7 +129,10 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
             CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st
             CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) AS pa
             WHERE pa.attribute = N'dbid' AND CONVERT(int, pa.value) = DB_ID()
-              AND st.text LIKE @statement AND st.text NOT LIKE N'%dm_exec_query_stats%'
+              AND SUBSTRING(st.text, (qs.statement_start_offset / 2) + 1,
+                            ((CASE qs.statement_end_offset WHEN -1 THEN DATALENGTH(st.text) ELSE qs.statement_end_offset END
+                              - qs.statement_start_offset) / 2) + 1) LIKE @statement
+              AND st.text NOT LIKE N'%dm_exec_query_stats%'
             ORDER BY qs.last_execution_time DESC;
             """;
         command.Parameters.Add("@statement", SqlDbType.NVarChar, 400).Value = statement;
@@ -194,7 +213,20 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
             for (long seq = 1; seq <= count; seq++)
             {
                 object rev = seq > count - 2 ? seq - (count - 2) : DBNull.Value;
-                messageTable.Rows.Add(id, seq, Guid.CreateVersion7().ToByteArray(bigEndian: true), Ordinary, (byte)0, $"Merhaba, bu {seq}. mesaj; çalışma günü özeti.", Guid.CreateVersion7(), now, rev);
+                Guid messageId = Guid.CreateVersion7();
+                if (seq == count)
+                {
+                    if (id == Big)
+                    {
+                        BigTopMessage = messageId;
+                    }
+                    else
+                    {
+                        SmallTopMessage = messageId;
+                    }
+                }
+
+                messageTable.Rows.Add(id, seq, messageId.ToByteArray(bigEndian: true), Ordinary, (byte)0, $"Merhaba, bu {seq}. mesaj; çalışma günü özeti.", Guid.CreateVersion7(), now, rev);
             }
         }
 
@@ -251,12 +283,17 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
             }
         }
 
-        // Team channels: channel i in team i % Teams; the heavy user in every other one, ordinary user k in OrdinaryChannels.
+        // Team channels: the first BigTeamChannels in teams[0], channel i in team i % Teams after them (so the team of
+        // channel BigTeamChannels + 1 has that one channel); the heavy user (a member of both teams) in every other
+        // channel, ordinary user k in OrdinaryChannels.
+        BigTeam = teams[0];
+        SmallTeam = teams[BigTeamChannels + 1];
         var channels = new Guid[Channels];
         for (int i = 0; i < Channels; i++)
         {
             channels[i] = Guid.CreateVersion7();
-            conversationTable.Rows.Add(channels[i], (byte)2, "corp.example", $"channel {i}", 1L, now, false, now, now, 0L, 1L, teams[i % Teams]);
+            Guid team = i < BigTeamChannels ? BigTeam : teams[i % Teams];
+            conversationTable.Rows.Add(channels[i], (byte)2, "corp.example", $"channel {i}", 1L, now, false, now, now, 0L, 1L, team);
             if (i % 2 == 0)
             {
                 memberTable.Rows.Add(channels[i], Heavy, (byte)0, 0L, 0, false, (byte)0, now, 1L);
@@ -271,13 +308,23 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
             }
         }
 
+        // Reactions "x" on the two top messages: BigReactions users on the large conversation's, the ordinary user on the
+        // small one's.
+        using DataTable reactionTable = Table(("message_id", typeof(byte[])), ("user_id", typeof(Guid)), ("emoji", typeof(string)), ("created_at", typeof(DateTime)));
+        for (int i = 0; i < BigReactions; i++)
+        {
+            reactionTable.Rows.Add(BigTopMessage.ToByteArray(bigEndian: true), partners[i], "x", now.AddMilliseconds(i));
+        }
+
+        reactionTable.Rows.Add(SmallTopMessage.ToByteArray(bigEndian: true), Ordinary, "x", now);
+
         await using var connection = new SqlConnection(Fixture.ConnectionString);
         await connection.OpenAsync(Ct);
         foreach ((string table, DataTable rows) in new[]
         {
             ("dbo.users", userTable), ("dbo.teams", teamTable), ("dbo.conversations", conversationTable),
             ("dbo.conversation_members", memberTable), ("dbo.dm_pairs", dmTable), ("dbo.messages", messageTable),
-            ("dbo.team_members", teamMemberTable),
+            ("dbo.team_members", teamMemberTable), ("dbo.reactions", reactionTable),
         })
         {
             using var copy = new SqlBulkCopy(connection) { DestinationTableName = table, BulkCopyTimeout = 600, BatchSize = 50_000 };

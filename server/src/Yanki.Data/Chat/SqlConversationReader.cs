@@ -167,14 +167,17 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
         """;
 
     // The reaction detail (T3): membership, visibility and the page in one statement, in reaction order
-    // (created_at, then user id) after the cursor; a deleted message has an empty page.
+    // (created_at, then user id) after the cursor; a deleted message has an empty page. The message is found by its id
+    // on the unique IX_messages_id (P20 (fu), docs/data-model.md "Erişim yolları"): a plan compiled for a small
+    // conversation otherwise seeks the conversation's prefix of the clustered key and filters on the id, and a large
+    // conversation then pays a walk of its every message.
     private const string ReactionUsersSql = """
         SET NOCOUNT ON;
         SELECT x.deleted, r.user_id, r.created_at
         FROM (SELECT CONVERT(bit, CASE WHEN m.deleted_at IS NULL THEN 0 ELSE 1 END) AS deleted
               FROM dbo.conversations AS c
               JOIN dbo.conversation_members AS cm ON cm.conversation_id = c.id AND cm.user_id = @user_id
-              JOIN dbo.messages AS m ON m.conversation_id = c.id AND m.id = @message_id AND m.seq >= cm.visible_from_seq
+              JOIN dbo.messages AS m WITH (FORCESEEK (IX_messages_id (id))) ON m.conversation_id = c.id AND m.id = @message_id AND m.seq >= cm.visible_from_seq
               WHERE c.id = @conversation_id) AS x
         OUTER APPLY (SELECT TOP (@take) r.user_id, r.created_at
                      FROM dbo.reactions AS r
