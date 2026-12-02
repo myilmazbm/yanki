@@ -414,8 +414,8 @@ async function runOnce(profile, seed, variant, throttle, run) {
       coldFirstRowMs: cold.firstRow,
       coldReadyMs: cold.ready,
       coldAppFirstRowMs: cold.firstRow === null ? null : cold.firstRow - cold.documentAt,
-      switchMs: median(switches.map((open) => open.ms)),
-      switchBackMs: median(switchesBack.map((open) => open.ms)),
+      switchMs: runMedian(switches.map((open) => open.ms)),
+      switchBackMs: runMedian(switchesBack.map((open) => open.ms)),
       bigOpenMs: bigOpen.ms,
       sendSmallMs: sendSmall.sent.ms,
       sendSmallLongest: frameStats(sendSmall.frames).longest,
@@ -430,8 +430,8 @@ async function runOnce(profile, seed, variant, throttle, run) {
         coldFirstRowMs: cold.firstRowDom,
         coldReadyMs: cold.readyDom,
         coldAppFirstRowMs: cold.firstRowDom === null ? null : cold.firstRowDom - cold.documentAt,
-        switchMs: median(switches.map((open) => open.domMs)),
-        switchBackMs: median(switchesBack.map((open) => open.domMs)),
+        switchMs: runMedian(switches.map((open) => open.domMs)),
+        switchBackMs: runMedian(switchesBack.map((open) => open.domMs)),
         bigOpenMs: bigOpen.domMs,
         sendSmallMs: sendSmall.sent.domMs,
         sendLargeMs: sendLarge.sent.domMs,
@@ -675,6 +675,14 @@ async function seedBundleCached() {
   return cachedBundle;
 }
 
+/**
+ * The median of one run's opens, or `null` when one of them never showed its row: a run with an
+ * open that failed is not read from the opens that did not.
+ */
+function runMedian(values) {
+  return values.some((value) => typeof value !== 'number') ? null : median(values);
+}
+
 function median(values) {
   const sorted = values.filter((value) => typeof value === 'number').sort((a, b) => a - b);
   if (sorted.length === 0) return NaN;
@@ -682,22 +690,35 @@ function median(values) {
   return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+/** A time of the progress line: whole ms, or that the row was never shown. */
+function roundMs(value) {
+  return typeof value === 'number' ? `${String(Math.round(value))} ms` : 'never shown';
+}
+
 function summary(results) {
   const rows = [];
+  // A row waited for and never shown is `null` (probe.js): such runs are counted beside the
+  // line, never left out silently; a line none of whose runs showed its row still appears.
   const metric = (name, pick, digits = 1) => {
-    const values = results
-      .map((result) => {
-        try {
-          return pick(result);
-        } catch {
-          return undefined;
-        }
-      })
-      .filter((value) => typeof value === 'number' && !Number.isNaN(value));
-    if (values.length === 0) return;
+    const picked = results.map((result) => {
+      try {
+        return pick(result);
+      } catch {
+        return undefined;
+      }
+    });
+    const values = picked.filter((value) => typeof value === 'number' && !Number.isNaN(value));
+    const never = picked.filter((value) => value === null).length;
+    const runs = values.length + never;
+    if (runs === 0) return;
+    const note = `never shown in ${String(never)} of ${String(runs)} runs`;
+    if (values.length === 0) {
+      rows.push(`| ${name} | ${note} | – |`);
+      return;
+    }
     const sorted = [...values].sort((a, b) => a - b);
     rows.push(
-      `| ${name} | ${median(values).toFixed(digits)} | ${sorted[0].toFixed(digits)}–${sorted.at(-1).toFixed(digits)} |`,
+      `| ${name} | ${median(values).toFixed(digits)}${never === 0 ? '' : ` (${note})`} | ${sorted[0].toFixed(digits)}–${sorted.at(-1).toFixed(digits)} |`,
     );
   };
   metric('cold start → first conversation list row painted, ms', (r) => r.coldListMs);
@@ -795,8 +816,8 @@ try {
                 .map((open) => open.totalMs.toFixed(1))
                 .join(', ')} ms`
             : result.coldFirstRowMs === undefined
-              ? `list ${String(Math.round(result.coldListMs))} ms (no timeline on the route)`
-              : `list ${String(Math.round(result.coldListMs))} ms, first row ${String(Math.round(result.coldFirstRowMs))} ms (app ${String(Math.round(result.coldAppFirstRowMs))}), scroll jump ${result.scroll.maxJumpPx.toFixed(0)} px, pressable chips ${String(result.pressableChips)}`,
+              ? `list ${roundMs(result.coldListMs)} (no timeline on the route)`
+              : `list ${roundMs(result.coldListMs)}, first row ${roundMs(result.coldFirstRowMs)} (app ${roundMs(result.coldAppFirstRowMs)}), scroll jump ${result.scroll.maxJumpPx.toFixed(0)} px, pressable chips ${String(result.pressableChips)}`,
         );
         results.push(result);
       }

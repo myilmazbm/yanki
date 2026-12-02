@@ -71,8 +71,10 @@ yakalanmaz.
 
 Her bekleyiş aynı anın eski okumasını da kaydeder: satırın görünür olup olmadığına bakmadan DOM'a girdiği an (`m3-web-open`
 öncesinin kuralı). Özette bu satırlar "(old rule: in the DOM)" diye ayrıca yazılır; düzeltmenin büyüklüğü aynı koşuda görünür.
-15 sn içinde hiç görünmeyen satırın süresi boştur ve özet kaç koşuda görünmediğini söyler (örneğin `main`'de atlama hedefi
-gizli çizilip yeniden atılıyor ve hiç görünmüyordu).
+15 sn içinde hiç görünmeyen satırın süresi boştur ve özet satır bekleyen her ölçünün yanında kaç koşuda görünmediğini söyler
+("never shown in k of n runs"; hiçbir koşuda görünmeyen ölçü de satırını alır, örneğin `main`'de atlama hedefi gizli çizilip
+yeniden atılıyor ve hiç görünmüyordu). Koşu başına beş açılışın ortancası olan ölçülerde (geçiş, geri geçiş) açılışlardan biri
+görünmediyse koşunun değeri de boştur: kalan açılışların ortancası yazılmaz.
 
 Gönderilen mesajlar koşu sonunda kuyruktan silinir (`seed.ts`, `__yankiClearOutbox`), sonraki koşu aynı yerden başlar.
 
@@ -218,6 +220,10 @@ tek gözlemci çağrısında gelir), bir yükleme göstergesinin görünüşü, 
 IndexedDB okumasının başlangıcı ve yanıtı; aynı anda alınan tarayıcı izinden ana iş parçacığının betik, stil, yerleşim,
 boyama, çöp toplama ve boş süresi. Sonda 20 konuşma daha açılır ve çöp toplamadan sonra her birinin bıraktığı JS yığını
 yazılır (bellekte tutulan pencerenin ağırlığı). Ek gözlemci biraz maliyet katar: dökümün toplamı kayıt satırı değildir.
+`m3-web-open`'dan beri satırın görünür olup olmadığına bakan denetim (`shown.ts`: atalarının hesaplanmış stili ve
+`elementFromPoint`) aralığın içindeki her DOM değişikliğinde koşar ve uygulamanın işinin ortasında stil ve yerleşim hesabını
+zorlar; izdeki betik, stil ve yerleşim süreleri ile yerleşim geçişi sayısı bu zorlanmış hesapları da içerir. Önce/sonra
+karşılaştırması iki yanda aynı denetimle alındığından adildir; mutlak döküm ise uygulamanın payından biraz büyüktür.
 
 İlk ölçüm (2026-12-02, paylaşılan makine, yük dosyası yokken; doğal hız, Edge 158, 1920×1080; üç koşu × beş açılış,
 ortanca; tanıdır). "Önce" `e54c662`, "sonra" son açılan pencerelerin bellekte tutulması:
@@ -267,4 +273,5 @@ hazır" satırı koşuların çoğunda tarayıcının ~970 ms'lik başlangıç b
 Bir ilk açılışın dökümü (`--split`, üç koşu × beş açılış, ortanca; yol değişiminden): önce yeni liste 11 ms'de DOM'da,
 en yeni satır 58 ms'de DOM'da ama gizli, 206 ms'de görünür; arada ana iş parçacığı 162 ms boştur (kütüphanenin dört karesi,
 kaydırması ve 150 ms'lik yerleşme süresi). Sonra liste 21 ms'de, en yeni satır 27 ms'de görünür olarak gelir, boyama 34
-ms'dir; ana iş parçacığı betik 27,3 → 16,4 ms, yerleşim 6,3 → 4,2 ms, yerleşim geçişi 10 → 6.
+ms'dir; ana iş parçacığı betik 27,3 → 16,4 ms, yerleşim 6,3 → 4,2 ms, yerleşim geçişi 10 → 6 (iki yanda da aracın görünürlük
+denetiminin zorladığı hesaplar dahil; yukarıdaki "Geçişin dökümü"ne bakın).
