@@ -239,3 +239,32 @@ satırlar ilk işlemededir; yeni listeyle ilk satır arasındaki ~12 ms sanal li
 işlemede çizmesidir. Geri dönüşteki 51 okuma pencerenin değil, listenin önceden istediği eski sayfanındır (ekranın
 gösterdiği satırlar pencerenin üst 25 satırına değer; ilk açılışta da olur, satırlar çizildikten sonra başlar). Tutulan
 pencere başına yaklaşık 52 kB (50 satır): 50 pencere ~2,6 MB; en çok 200 satırlık bir pencereyle üst sınır ~10 MB.
+
+## `m3-web-open`: görünür satır ve gizli evresiz ilk açılış (2026-12-02)
+
+Koşullar: geliştirme makinesi (16 çekirdek, ayrık GPU), Edge 158, yeni headless, 1920×1080, özellik düzeyi 3, doğal hız;
+pilot aynı makinede koşuyordu, kümeler yük dosyası yokken alındı ve sonda yeniden bakıldı (tanıdır, kayıt değildir). Sırayla
+önce, sonra, önce, sonra; her küme beş koşu, ortanca. "Önce" `main` (`154ec4d`) uygulamasıdır, düzeltilmiş araçla ölçülür;
+parantez içi aynı koşuların eski kuralla (satır DOM'da, görünür olsun olmasın) okumasıdır.
+
+|                                                  | önce 1        | sonra 1     | önce 2        | sonra 2     |
+| ------------------------------------------------ | ------------- | ----------- | ------------- | ----------- |
+| konuşma geçişi (diskten ilk açılış), ms          | 216,1 (66,9)  | 31,8        | 218,3 (69,5)  | 34,5        |
+| geri dönüş (bellekten), ms                       | 25,1 (25,1)   | 24,9        | 25,1 (25,1)   | 24,7        |
+| soğuk açılış → yazmaya hazır, ms                 | 1587 (1587)   | 1410        | 1585 (1585)   | 1401        |
+| soğuk açılış: belge → ilk zaman çizelgesi satırı | 579 (456)     | 432         | 587 (456)     | 431         |
+| 100k konuşmaya geçiş, ms                         | 220,3 (69,3)  | 38,0        | 221,6 (68,8)  | 37,8        |
+| `seq`'e atlama → hedef satır, ms                 | hiç (65,0)    | 39,8        | hiç (65,6)    | 36,2        |
+| ilk okunmamışta açılış (4.000 geride), ms        | 431,8 (202,1) | 192,8       | 433,0 (200,3) | 180,9       |
+| gönderim, büyümüş pencere, ms                    | 178,0 (39,3)  | 34,0        | 178,3 (38,4)  | 40,6        |
+| yukarı kaydırma: p99 / en uzun kare, ms          | 20,3 / 23,7   | 22,0 / 24,9 | 21,2 / 23,8   | 20,4 / 23,4 |
+| yukarı kaydırma: en büyük zıplama, px            | 0             | 0           | 0             | 0           |
+
+"Hiç": `main`'de atlama hedefi (100k konuşmada `seq` 99.850) beş koşunun beşinde gizli çizilip yeniden atılıyor, liste
+hedefin birkaç satır üstünde duruyordu; eski kural onu gizliyken DOM'da gördüğü için 65 ms okuyordu. "Soğuk açılış → yazmaya
+hazır" satırı koşuların çoğunda tarayıcının ~970 ms'lik başlangıç bekleyişini içerir (yukarıdaki açık noktalar).
+
+Bir ilk açılışın dökümü (`--split`, üç koşu × beş açılış, ortanca; yol değişiminden): önce yeni liste 11 ms'de DOM'da,
+en yeni satır 58 ms'de DOM'da ama gizli, 206 ms'de görünür; arada ana iş parçacığı 162 ms boştur (kütüphanenin dört karesi,
+kaydırması ve 150 ms'lik yerleşme süresi). Sonra liste 21 ms'de, en yeni satır 27 ms'de görünür olarak gelir, boyama 34
+ms'dir; ana iş parçacığı betik 27,3 → 16,4 ms, yerleşim 6,3 → 4,2 ms, yerleşim geçişi 10 → 6.
