@@ -1423,6 +1423,18 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   geldi). *Karar:* sığmayan bölme sonundan kesilir; bir konuşmanın ana bölmesinde bu, en yeni mesajların ve yazma alanının
   kesilmesi demektir. Sanal liste ana bölmeyi kısa tuttuğu için hiçbir oturumda görülmedi, talimat ne kaybolduğunu söyler;
   bir oturumda görülürse ana bölmenin ve konu panelinin başı ve sonu tutulur. Kısa üst şerit (bağlantı durumu) her zaman kalır.
+  `m3-web-fixes9` aynı gün birleşti ((1)–(5)). Oluşturma ve yeniden adlandırma, takımın kanal listesini gönderirken yeniden
+  okur (okunamazsa hiçbir şey oluşturulmaz); oluşturmadan sonra okunan listede aynı adlı başka bir kanal varsa her oluşturana
+  yerinde söylenir ("Kanala git" ya da "Katıl", "Yeni kanalı aç"). Sıradaki gönderimin "Vazgeç"i bağlantı yokken ya da
+  kurulurken görünür; çerçeve çıkmadıysa satır gider, çıkmış olabilirse bir silme sıraya girer ve satır bunu söyler. Mesajsız
+  konuşmanın yerel "öğrenilme zamanı" yerel depoda tutulur (`ConversationView.learnedAt`, çekirdeğin genel yüzeyine eklenen tek
+  isteğe bağlı alan). *Kararlar:* (a) Kanal kimlikleri zaman sıralı değildir (inceleme buldu): "hangisi eski" sorusu
+  istemcide yanıtlanamaz, bildirim iki oluşturana da gider ve taraf tutmaz. (b) Öğrenilme zamanı yerel saattir, son mesaj
+  zamanı sunucununkidir; karışım kabul edilir (yalnız mesajsız konuşmanın yeri). (c) Başka bir sekmede vazgeçilen gönderimi bu
+  sekme satır yeniden çizilince öğrenir: kabul edilir, zaman çizelgesinin sıcak yoluna abonelik eklenmez. (d) **Çekirdeğin boyut
+  bütçesi doldu:** `createChatClient` 33,96 kB (sınır 34,00). Bütçe M3'te yükseltilmez; çekirdeğe sonraki ekleme önce yer açar
+  ya da bütçeyi gerekçesiyle önüme getirir. *Kalan:* tek gidiş-dönüş içindeki yarış ve çağıranın göremediği özel kanalın adı
+  yalnız sunucu kuralıyla kapanır (M4 listesi).
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
