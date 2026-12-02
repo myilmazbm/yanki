@@ -107,12 +107,15 @@ export function snippetPieces(
 
 // ---- Before parsing ----------------------------------------------------------------------------
 
-/** The ranges, each widened to the whole of a mention token it starts or ends inside. */
+/**
+ * The ranges, each widened to the whole of a mention token it starts or ends inside. An escaped
+ * token (an odd run of backslashes before its `<`) is text: widening to its `<` would put a
+ * boundary between the backslash and the `<`, which switches the escape off.
+ */
 function wholeTokens(text: string, highlights: readonly SnippetRange[]): readonly SnippetRange[] {
-  const tokens = Array.from(text.matchAll(TOKEN), ({ index, 0: token }) => ({
-    start: index,
-    end: index + token.length,
-  }));
+  const tokens = Array.from(text.matchAll(TOKEN))
+    .filter(({ index }) => !isEscaped(text, index))
+    .map(({ index, 0: token }) => ({ start: index, end: index + token.length }));
   if (tokens.length === 0) return highlights;
   return highlights.map((range) => {
     let { start, end } = range;
@@ -122,6 +125,13 @@ function wholeTokens(text: string, highlights: readonly SnippetRange[]): readonl
     }
     return { start, end };
   });
+}
+
+/** Whether the character at `index` follows an odd run of backslashes (the parser's escape). */
+function isEscaped(text: string, index: number): boolean {
+  let backslashes = 0;
+  while (text.charAt(index - backslashes - 1) === '\\') backslashes += 1;
+  return backslashes % 2 === 1;
 }
 
 /** The text with the highlights' boundaries in it, escaped delimiters replaced. */

@@ -72,6 +72,10 @@ test('<@everyone> is the word for everyone (P20 (ha) 4); escaped or in code it i
   expect(shown('`<@everyone>` ve \\<@everyone>')).toBe('<@everyone> ve <@everyone>');
   // A search for `everyone` highlights inside the token: the highlight takes the whole token.
   expect(shown('<@everyone> herkes', ['everyone'])).toBe('[@{all}] herkes');
+  // An escaped token keeps its escape under a highlight: source text, never the word.
+  expect(shown('a \\<@everyone> b', ['everyone'])).toBe('a <@[everyone]> b');
+  // An escaped backslash before it leaves the token a real one.
+  expect(shown('a \\\\<@everyone> b', ['everyone'])).toBe('a \\[@{all}] b');
   // Half a token at a cut edge goes, as a person's does.
   expect(shown(window('everyone> merhaba dostum', ' selam <@every'), ['selam'])).toBe(
     `…dostum${'x'.repeat(SNIPPET_LENGTH - 38)} [selam]`,
