@@ -63,8 +63,15 @@ internal sealed class CompiledQuery
     /// <summary>The typo-tolerant stems of clause <paramref name="clause"/> (empty unless the list is typo-tolerant).</summary>
     public IReadOnlyList<string> TypoAlternatives(int clause) => _typo[clause];
 
-    /// <summary>The same query as a typo-tolerant list, with the alternatives of each clause.</summary>
-    public CompiledQuery WithTypo(IReadOnlyList<string>[] typo) => new(Text, Scopes, Senders, SenderTerms, AfterTicks, BeforeTicks, Limit, Cursor, typo, typoMode: true);
+    /// <summary>
+    /// Index-wide document counts of stem terms the caller already knows (the typo expansion's alternatives), so the
+    /// walk need not look them up in every segment; null when none.
+    /// </summary>
+    public IReadOnlyDictionary<string, long>? TermFrequencies { get; private init; }
+
+    /// <summary>The same query as a typo-tolerant list, with the alternatives of each clause (and their counts when known).</summary>
+    public CompiledQuery WithTypo(IReadOnlyList<string>[] typo, IReadOnlyDictionary<string, long>? frequencies = null) =>
+        new(Text, Scopes, Senders, SenderTerms, AfterTicks, BeforeTicks, Limit, Cursor, typo, typoMode: true) { TermFrequencies = frequencies };
 
     /// <summary>A request without published values of the node (see the other overload).</summary>
     public static SearchIndexStatus TryCompile(SearchIndexQuery query, out CompiledQuery? compiled) => TryCompile(query, [], out compiled);

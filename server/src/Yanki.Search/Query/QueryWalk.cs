@@ -40,7 +40,7 @@ internal sealed class QueryWalk
     private readonly Requirements _requirements;
     private readonly Requirements[]? _alternatives;
 
-    private QueryWalk(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work, IReadOnlyList<Collected>? strict)
+    private QueryWalk(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work, IReadOnlyList<Collected>? strict, Requirements? requirements)
     {
         _reader = reader;
         _query = query;
@@ -50,7 +50,8 @@ internal sealed class QueryWalk
         _top = new TopResults(query.Limit + 1);
         _cursor = query.Cursor?.After;
         _upper = query.UpperTicks;
-        _requirements = Requirements.Of(query);
+        _requirements = requirements ?? Requirements.Of(query);
+        _ = _requirements.LeadCount(reader); // orders them rarest first
         if (strict is not null)
         {
             if (!query.Typo || query.Cursor is not null || strict.Count > query.Limit)
@@ -59,6 +60,11 @@ internal sealed class QueryWalk
             }
 
             _alternatives = Requirements.AlternativesOnly(query);
+            foreach (Requirements alternative in _alternatives)
+            {
+                _ = alternative.LeadCount(reader);
+            }
+
             foreach (Collected known in strict)
             {
                 _top.Offer(known);
@@ -83,9 +89,10 @@ internal sealed class QueryWalk
     /// others, the documents matching some clause only by a typo alternative: in the term form it reads, per clause with
     /// alternatives, the conjunction led by those alternatives instead of the clause's stem.
     /// </param>
-    public static IReadOnlyList<Collected> Run(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work, IReadOnlyList<Collected>? strict = null)
+    /// <param name="requirements">The query's requirements when the caller has made and ordered them already (the form selection reads their counts).</param>
+    public static IReadOnlyList<Collected> Run(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work, IReadOnlyList<Collected>? strict = null, Requirements? requirements = null)
     {
-        var walk = new QueryWalk(reader, query, form, policy, work, strict);
+        var walk = new QueryWalk(reader, query, form, policy, work, strict, requirements);
         walk.Execute();
         return walk._top.Items;
     }

@@ -52,7 +52,8 @@ public sealed class EvaluationEquivalenceTests(ITestOutputHelper output)
             var searchable = new SearchableSeqs?[query.Scopes.Count];
             ((LuceneSearchIndexHandle)index.Handle).Searchable.Read(query.Scopes, searchable);
             Assert.Equal(SearchIndexStatus.Ok, CompiledQuery.TryCompile(query, searchable, out CompiledQuery? strict));
-            IReadOnlyList<string>[] alternatives = TypoExpansion.Expand(reader, strict!, policy, new QueryWork(CancellationToken.None));
+            var frequencies = new Dictionary<string, long>(StringComparer.Ordinal);
+            IReadOnlyList<string>[] alternatives = TypoExpansion.Expand(reader, strict!, policy, new QueryWork(CancellationToken.None), frequencies);
             bool hasTypo = alternatives.Any(a => a.Count > 0);
             typoLists += hasTypo ? 1 : 0;
             foreach (bool typo in hasTypo ? new[] { false, true } : [false])
@@ -65,7 +66,7 @@ public sealed class EvaluationEquivalenceTests(ITestOutputHelper output)
                         Assert.Equal(SearchIndexStatus.Ok, CompiledQuery.TryCompile(page, searchable, out CompiledQuery? compiled));
                         if (typo)
                         {
-                            compiled = compiled!.WithTypo(alternatives);
+                            compiled = compiled!.WithTypo(alternatives, frequencies);
                         }
 
                         IReadOnlyList<Collected> expected = LegacyQueryWalk.Run(reader, compiled!, form, policy, new QueryWork(CancellationToken.None));
