@@ -1,5 +1,5 @@
 import { useRouter } from '@tanstack/react-router';
-import type { RegisteredRouter } from '@tanstack/react-router';
+import type { HistoryState } from '@tanstack/react-router';
 
 /**
  * Which of the conversation's two routes a channel's details were opened from (the team page's
@@ -8,14 +8,13 @@ import type { RegisteredRouter } from '@tanstack/react-router';
 export type ChannelDetailsReturn = 'chat' | 'teams';
 
 /**
- * The history entry the open conversation's header pushed for the details, this page's life only:
- * closing on that entry steps back, so the browser's Back and the dialog's close end on the same
- * entry. Gone after a reload: closing then replaces the entry with the conversation.
+ * The history state of the entry the open conversation's header pushed for a channel's details:
+ * the entry before it is that channel's conversation. Kept by the browser with the entry, so it
+ * holds after a reload; an entry opened directly on the details address has none. The team page
+ * reads it (`features/teams/detailsHistory.ts`).
  */
-let pushed: { readonly index: number; readonly channelId: string } | null = null;
-
-function historyIndex(router: RegisteredRouter): number {
-  return router.history.location.state.__TSR_index;
+export interface DetailsState {
+  readonly yankiChannelDetails: string;
 }
 
 /**
@@ -29,26 +28,13 @@ export function useOpenChannelDetails(): (teamId: string, channelId: string) => 
     const back: ChannelDetailsReturn = router.state.location.pathname.startsWith('/teams/')
       ? 'teams'
       : 'chat';
-    pushed = { index: historyIndex(router) + 1, channelId };
+    // The router's state type knows its own keys only.
+    const state = { yankiChannelDetails: channelId } satisfies DetailsState as HistoryState;
     void router.navigate({
       to: '/teams/$teamId',
       params: { teamId },
       search: { channel: channelId, back },
+      state,
     });
   };
-}
-
-/**
- * The entry the header pushed for `channelId`'s details, if the history is on it now; forgotten
- * once asked for (the team page's close reads it, in the Teams part).
- */
-export function takeChannelDetailsEntry(router: RegisteredRouter, channelId: string): boolean {
-  const entry = pushed;
-  pushed = null;
-  return (
-    entry !== null &&
-    entry.channelId === channelId &&
-    entry.index === historyIndex(router) &&
-    router.history.canGoBack()
-  );
 }
