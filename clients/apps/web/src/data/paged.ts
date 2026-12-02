@@ -1,5 +1,6 @@
 import type { Page, PageQuery } from '@yanki/core';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { isHttpAnswer, useRetryOnReconnect } from './reconnect.ts';
 
 export type PagedStatus = 'loading' | 'ready' | 'more' | 'failed';
 
@@ -25,6 +26,8 @@ interface PagedState<T> {
   readonly pages: number;
   readonly status: PagedStatus;
   readonly error: unknown;
+  /** What failed: the read from the first page (a refresh too), or the next page. */
+  readonly failedOn?: 'start' | 'more';
 }
 
 /**
@@ -32,6 +35,10 @@ interface PagedState<T> {
  * page when `key` changes, the next on `loadMore`. An answer to an older key or an older refresh is
  * dropped. A refresh reads again as many pages as are shown and keeps the shown items until all of
  * them have arrived, so a list paged forward does not fall back to its first page on a timer.
+ * A read that failed without an answer of the server (no connection) is repeated by itself when
+ * the connection returns, once per return (P20 (ha) 5): the next page alone when that is what
+ * failed (the pages shown are not read again), else the read from the start. A read the server
+ * answered with an error, and a list that never failed, are left alone: "Try again" is the screen's.
  */
 export function usePaged<T>(
   key: string,
@@ -54,11 +61,19 @@ export function usePaged<T>(
     stateRef.current = state;
   });
 
-  const fail = useCallback((forKey: string, error: unknown) => {
+  const fail = useCallback((forKey: string, error: unknown, failedOn: 'start' | 'more') => {
     setState((previous) =>
       previous.key === forKey
-        ? { ...previous, status: 'failed', error }
-        : { key: forKey, items: [], cursor: undefined, pages: 0, status: 'failed', error },
+        ? { ...previous, status: 'failed', error, failedOn }
+        : {
+            key: forKey,
+            items: [],
+            cursor: undefined,
+            pages: 0,
+            status: 'failed',
+            error,
+            failedOn: 'start',
+          },
     );
   }, []);
 
@@ -81,7 +96,7 @@ export function usePaged<T>(
       };
       run().catch((error: unknown) => {
         if (mine !== generation.current) return;
-        fail(forKey, error);
+        fail(forKey, error, 'start');
       });
     },
     [limit, fail],
@@ -97,39 +112,51 @@ export function usePaged<T>(
     readFromStart(key, shown.key === key ? Math.max(1, shown.pages) : 1);
   }, [readFromStart, key]);
 
+  const loadMore = useCallback(() => {
+    const shown = stateRef.current;
+    if (shown.key !== key || shown.cursor === undefined || shown.status === 'more') return;
+    const cursor = shown.cursor;
+    const more = { ...shown, status: 'more' as const };
+    stateRef.current = more;
+    setState((previous) => (previous.key === key ? { ...previous, status: 'more' } : previous));
+    const mine = ++generation.current;
+    readRef.current({ limit, cursor }).then(
+      (page) => {
+        if (mine !== generation.current) return;
+        setState((previous) =>
+          previous.key === key
+            ? {
+                key,
+                items: [...previous.items, ...page.items],
+                cursor: page.nextCursor,
+                pages: previous.pages + 1,
+                status: 'ready',
+                error: undefined,
+              }
+            : previous,
+        );
+      },
+      (error: unknown) => {
+        if (mine !== generation.current) return;
+        fail(key, error, 'more');
+      },
+    );
+  }, [key, limit, fail]);
+
+  useRetryOnReconnect(() => {
+    const shown = stateRef.current;
+    if (shown.key !== key || shown.status !== 'failed' || isHttpAnswer(shown.error)) return;
+    if (shown.failedOn === 'more' && shown.cursor !== undefined) loadMore();
+    else refresh();
+  });
+
   const current = state.key === key ? state : undefined;
   return {
     items: current?.items ?? [],
     status: current?.status ?? 'loading',
     hasMore: current?.cursor !== undefined,
     error: current?.error,
-    loadMore: () => {
-      if (current?.cursor === undefined || current.status === 'more') return;
-      const cursor = current.cursor;
-      setState((previous) => ({ ...previous, status: 'more' }));
-      const mine = ++generation.current;
-      readRef.current({ limit, cursor }).then(
-        (page) => {
-          if (mine !== generation.current) return;
-          setState((previous) =>
-            previous.key === key
-              ? {
-                  key,
-                  items: [...previous.items, ...page.items],
-                  cursor: page.nextCursor,
-                  pages: previous.pages + 1,
-                  status: 'ready',
-                  error: undefined,
-                }
-              : previous,
-          );
-        },
-        (error: unknown) => {
-          if (mine !== generation.current) return;
-          fail(key, error);
-        },
-      );
-    },
+    loadMore,
     refresh,
     replace: (match, next) => {
       setState((previous) => ({

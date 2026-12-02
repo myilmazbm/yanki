@@ -1,7 +1,8 @@
 import { useRouter } from '@tanstack/react-router';
 import type { ErrorComponentProps } from '@tanstack/react-router';
-import { Component, useEffect, useRef, useState } from 'react';
+import { Component, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useRetryOnReconnect } from '../data/reconnect.ts';
 import { useConnectionState } from '../platform/connection.ts';
 import { Button, cx, useT } from '../ui/index.ts';
 import { isChunkLoadError, isVersionChanged, judgeChunkFailure } from './chunks.ts';
@@ -159,23 +160,9 @@ export function useChunkVerdict(error: unknown): ChunkVerdict | 'pending' | unde
   return verdict !== undefined && verdict.error === error ? verdict.verdict : 'pending';
 }
 
-/**
- * Runs `retry` when the connection state returns to open (not on the first render): a failed load
- * is tried again by itself.
- */
-export function useRetryOnReconnect(retry: () => void): void {
-  const online = useConnectionState() === 'online';
-  const was = useRef(online);
-  const latest = useRef(retry);
-  useEffect(() => {
-    latest.current = retry;
-  });
-  useEffect(() => {
-    const returned = online && !was.current;
-    was.current = online;
-    if (returned) latest.current();
-  }, [online]);
-}
+// The hook moved to the data layer (its lists use it); the shell's parts and the group dialog
+// still import it from here.
+export { useRetryOnReconnect };
 
 /**
  * The error component of a section's route (search, teams, activity, settings, new chat, admin):

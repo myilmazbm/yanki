@@ -1,4 +1,5 @@
 import { isYankiApiError, isYankiFeatureLevelError } from '@yanki/core';
+import { isHttpAnswer } from '../../data/reconnect.ts';
 import type { TeamsTranslate } from './messages.ts';
 import type tr from './i18n.tr.ts';
 
@@ -46,6 +47,21 @@ export function problemText(t: TeamsTranslate, action: TeamAction, error: unknow
   if (status === 404) return adding ? t('notFoundPeople') : t('notFound');
   if (status === 400) return t('badRequest');
   return t('failed');
+}
+
+/**
+ * A list that could not be read (the team's members or channels, a channel's members). While the
+ * connection is gone and the server gave no answer, the list waits and says so: it is read again
+ * by itself when the connection returns (P20 (ha) 5, the group dialog's rule and text). Otherwise
+ * the failure in the screen's words, with "Try again".
+ */
+export function loadProblemText(
+  t: TeamsTranslate,
+  error: unknown,
+  online: boolean,
+  offline: 'membersLoadOffline' | 'channelsLoadOffline',
+): string {
+  return !online && !isHttpAnswer(error) ? t(offline) : problemText(t, 'load', error);
 }
 
 /** The 403 of an action whose refusal has its own reason. */

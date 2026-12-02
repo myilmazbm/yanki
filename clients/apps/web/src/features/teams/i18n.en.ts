@@ -29,6 +29,10 @@ export default {
 
   failedNetwork: 'The server could not be reached. Try again once the connection is back.',
   failed: 'That did not work. Try again.',
+  membersLoadOffline:
+    'The members could not be read: there is no connection. They will be read again when it is back.',
+  channelsLoadOffline:
+    'The channels could not be read: there is no connection. They will be read again when it is back.',
   rateLimited: 'Too many changes in a short time. Try again in {seconds} seconds.',
   limitText: 'The name, description or topic is longer than allowed.',
   limitChannel:

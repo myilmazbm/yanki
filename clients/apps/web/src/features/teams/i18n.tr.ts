@@ -30,6 +30,8 @@ export default defineCatalog({
   // Problems: the server's refusals in the screen's words.
   failedNetwork: 'Sunucuya ulaşılamadı. Bağlantı geri gelince yeniden deneyin.',
   failed: 'İşlem yapılamadı. Yeniden deneyin.',
+  membersLoadOffline: 'Üyeler okunamadı: bağlantı yok. Bağlantı gelince yeniden okunacak.',
+  channelsLoadOffline: 'Kanallar okunamadı: bağlantı yok. Bağlantı gelince yeniden okunacak.',
   rateLimited: 'Kısa sürede çok değişiklik yapıldı. {seconds} saniye sonra yeniden deneyin.',
   limitText: 'Ad, açıklama ya da konu izin verilenden uzun.',
   limitChannel:

@@ -3,14 +3,20 @@ import type { Channel, ChatState, Team, TeamView } from '@yanki/core';
 import { normalizeId, useChatSelector } from '@yanki/hooks';
 import { Archive, Lock, LogOut, Pencil, Plus, Settings2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useChatClient, useConversation, useSelfId, useUserName } from '../../data/index.ts';
+import {
+  useChatClient,
+  useConnectionState,
+  useConversation,
+  useSelfId,
+  useUserName,
+} from '../../data/index.ts';
 import { usePaged } from '../../data/paged.ts';
 import { announce, Banner, Button, cx, Spinner, useT } from '../../ui/index.ts';
 import { ChannelDialog } from './ChannelDialog.tsx';
 import { ConfirmDialog, CreateChannelDialog, EditTeamDialog } from './dialogs.tsx';
 import { TeamMembers } from './MembersPanel.tsx';
 import { teamsMessages } from './messages.ts';
-import { problemText } from './problems.ts';
+import { loadProblemText, problemText } from './problems.ts';
 import { canJoinChannel, canManageTeam } from './rules.ts';
 import type { TeamTab } from './routes.ts';
 
@@ -207,6 +213,7 @@ function ChannelBrowser({
 }) {
   const t = useT(teamsMessages);
   const client = useChatClient();
+  const online = useConnectionState() === 'online';
   const [creating, setCreating] = useState(false);
   const channels = usePaged<Channel>(
     `channels:${team.id}`,
@@ -259,7 +266,7 @@ function ChannelBrowser({
             </Button>
           }
         >
-          {problemText(t, 'load', channels.error)}
+          {loadProblemText(t, channels.error, online, 'channelsLoadOffline')}
         </Banner>
       ) : null}
       <ul aria-label={t('channelsOf', { name: team.name })} className="flex flex-col gap-1">

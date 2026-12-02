@@ -4,9 +4,12 @@ import { MoreHorizontal, UserPlus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
+  isHttpAnswer,
   nameWithTeam,
   useChatClient,
+  useConnectionState,
   useConversation,
+  useRetryOnReconnect,
   useSelfId,
   useUserName,
 } from '../../data/index.ts';
@@ -26,7 +29,7 @@ import {
 import { AddPeopleDialog, ConfirmDialog, MAX_DESCRIPTION, TextArea } from './dialogs.tsx';
 import { teamsMessages } from './messages.ts';
 import type { TeamsTranslate } from './messages.ts';
-import { problemText } from './problems.ts';
+import { loadProblemText, problemText } from './problems.ts';
 import type { TeamAction } from './problems.ts';
 import {
   NameCheckFailed,
@@ -105,6 +108,7 @@ export function ChannelDialog({
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [adding, setAdding] = useState(false);
   const members = useChannelMembers(channel.id, canReadChannel(access) && open);
+  const online = useConnectionState() === 'online';
   const shownName = useChannelName();
   /** The team's list as the last save read it (newer than the page's). */
   const [fresh, setFresh] = useState<readonly Channel[]>([]);
@@ -333,7 +337,7 @@ export function ChannelDialog({
               ) : null}
             </div>
             {members.list === undefined ? (
-              members.failed ? (
+              members.error !== undefined ? (
                 <Banner
                   tone="danger"
                   action={
@@ -342,7 +346,7 @@ export function ChannelDialog({
                     </Button>
                   }
                 >
-                  {t('failed')}
+                  {loadProblemText(t, members.error, online, 'membersLoadOffline')}
                 </Banner>
               ) : (
                 <Spinner size="sm" label={t('loading')} />
@@ -576,11 +580,15 @@ function ChannelMemberRow({
   );
 }
 
-/** The channel's member list (the M2 route; members only), read when the dialog opens. */
+/**
+ * The channel's member list (the M2 route; members only), read when the dialog opens, after a
+ * change, and again when the connection returns after a read that failed without an answer of the
+ * server (the dialog may have opened offline; P20 (ha) 5, the group dialog's rule).
+ */
 function useChannelMembers(channelId: string, enabled: boolean) {
   const client = useChatClient();
   const [list, setList] = useState<readonly ConversationMember[] | undefined>();
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<unknown>();
   const [round, setRound] = useState(0);
   useEffect(() => {
     if (!enabled) return undefined;
@@ -589,10 +597,10 @@ function useChannelMembers(channelId: string, enabled: boolean) {
       (result) => {
         if (!live) return;
         setList(result.members);
-        setFailed(false);
+        setError(undefined);
       },
-      () => {
-        if (live) setFailed(true);
+      (failure: unknown) => {
+        if (live) setError(failure ?? new Error('members'));
       },
     );
     return () => {
@@ -600,8 +608,11 @@ function useChannelMembers(channelId: string, enabled: boolean) {
     };
   }, [client, channelId, enabled, round]);
   const reload = useCallback(() => {
-    setFailed(false);
+    setError(undefined);
     setRound((value) => value + 1);
   }, []);
-  return { list, failed, reload };
+  useRetryOnReconnect(() => {
+    if (enabled && error !== undefined && !isHttpAnswer(error)) reload();
+  });
+  return { list, error, reload };
 }
