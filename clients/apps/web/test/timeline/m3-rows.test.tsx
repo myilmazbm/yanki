@@ -178,6 +178,12 @@ test('edit in place and delete through the actions; pending shown until the stat
     expect(within(rowOf('yeni metin')).queryByText(/^Saving$|^Kaydediliyor$/)).toBeNull();
   });
   expect(within(rowOf('yeni metin')).getByText(/^edited$|^düzenlendi$/)).toBeDefined();
+  // Two phrases to a screen reader, apart (P20 (ha) 6): the status line's text, the sr-only "sent"
+  // included, has a separator between them; the eye sees "edited" and a check mark.
+  const status = within(rowOf('yeni metin'))
+    .getByText(/^edited$|^düzenlendi$/)
+    .closest('p');
+  expect(status?.textContent).toMatch(/^(düzenlendi, Gönderildi|edited, Sent)$/);
 
   // Delete asks first.
   await openMenu(user, rowOf('yeni metin'));

@@ -380,6 +380,7 @@ function Status({
   const t = useT(timelineMessages);
   const saving = view.pending.includes('edit');
   if (!saving && message.editedAt === undefined && !own) return null;
+  const first = saving || message.editedAt !== undefined;
   return (
     <p className="flex items-center gap-1 text-xs text-fg-muted">
       {saving ? (
@@ -393,7 +394,8 @@ function Status({
       {own ? (
         <span className="inline-flex items-center gap-1">
           <Check aria-hidden className="size-(--yk-size-icon-sm)" />
-          <span className="sr-only">{t('sent')}</span>
+          {/* Two phrases to a screen reader ("edited, Sent"), one mark to the eye (P20 (ha) 6). */}
+          <span className="sr-only">{first ? `, ${t('sent')}` : t('sent')}</span>
         </span>
       ) : null}
     </p>
