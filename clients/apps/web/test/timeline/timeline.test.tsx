@@ -1,9 +1,10 @@
 // The timeline against a hand-driven client: where it opens, what it reports as seen, what a new
 // message re-renders, the row states and the jump to a `seq`.
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { VirtuosoMockContext } from 'react-virtuoso';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { registerConnectionSource } from '../../src/platform/connection.ts';
 import { parseBody } from '../../src/text/format.ts';
 import type * as ParseModule from '../../src/text/format.ts';
 import { Composer } from '../../src/features/composer/index.ts';
@@ -120,6 +121,96 @@ test('row states: own pending and failed sends, deleted messages, an unknown kin
   expect(screen.getByText(/removed by a moderator|yönetici tarafından/i)).toBeDefined();
   expect(screen.getByText(/kind of message cannot|mesaj türü/i)).toBeDefined();
   expect(screen.queryByText('from the future')).toBeNull();
+});
+
+test('a send waiting for the connection can be given up: the client deletes it by its clientMsgId', async () => {
+  const user = userEvent.setup();
+  const undo = registerConnectionSource({
+    getState: () => 'offline',
+    subscribe: () => () => undefined,
+  });
+  try {
+    const chat = new FakeChat();
+    chat.add(message(1));
+    chat.patch({ outbox: [pendingSend('a', { body: 'yanlış kişiye', transmitted: false })] });
+    render(<ConversationTimeline conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+    await screen.findByText('yanlış kişiye');
+    expect(
+      screen.getByText(
+        /^(Will be sent when the connection is back|Bağlantı gelince gönderilecek)$/,
+      ),
+    ).toBeDefined();
+    // By its text: the virtual list draws rows hidden from the tree until they are measured.
+    await user.click(screen.getByText(/^(Cancel|Vazgeç)$/));
+    expect(chat.changes).toEqual([['delete', 'a', '']]);
+    // The engine removes the entry that never left (rule 3): the row goes with it.
+    chat.patch({ outbox: [] });
+    await waitFor(() => {
+      expect(screen.queryByText('yanlış kişiye')).toBeNull();
+    });
+  } finally {
+    undo();
+  }
+});
+
+test('a give-up whose frame had already left says the delete waits, also when the row is drawn again', async () => {
+  const user = userEvent.setup();
+  const undo = registerConnectionSource({
+    getState: () => 'connecting',
+    subscribe: () => () => undefined,
+  });
+  try {
+    const chat = new FakeChat();
+    chat.add(message(1));
+    // The row was drawn before the reconnect marked the send transmitted.
+    const entry = pendingSend('a', { body: 'yanlış kişiye', transmitted: false });
+    chat.patch({ outbox: [entry] });
+    // What the client holds after the delete: the send, with a delete queued behind it.
+    let deleteQueued = false;
+    chat.client.messageView = () =>
+      Promise.resolve(
+        deleteQueued
+          ? {
+              conversationId: CONVERSATION,
+              clientMsgId: 'a',
+              displayBody: entry.body,
+              displayReactions: [],
+              myReactions: new Map(),
+              pending: ['send', 'delete'],
+              failed: false,
+            }
+          : undefined,
+      );
+    const deleteMessage = chat.client.deleteMessage.bind(chat.client);
+    chat.client.deleteMessage = (id, ref) => {
+      deleteQueued = true;
+      return deleteMessage(id, ref);
+    };
+    const first = render(<ConversationTimeline conversationId={CONVERSATION} />, {
+      wrapper: providers(chat),
+    });
+    await screen.findByText('yanlış kişiye');
+    await user.click(screen.getByText(/^(Cancel|Vazgeç)$/));
+    const waits = /^(Will be deleted when the connection is back|Bağlantı gelince silinecek)$/;
+    await waitFor(() => {
+      expect(document.querySelector('[data-announcer="polite"]')?.textContent).toMatch(waits);
+    });
+    const row = (): HTMLElement => {
+      const article = screen.getByText('yanlış kişiye').closest('article');
+      if (article === null) throw new Error('the queued row has no article');
+      return article;
+    };
+    expect(within(row()).getByText(waits)).toBeDefined();
+
+    // Drawn again (a switch, a scroll, a reload): the queued delete is read, not forgotten.
+    first.unmount();
+    render(<ConversationTimeline conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+    await screen.findByText('yanlış kişiye');
+    await within(row()).findByText(waits);
+    expect(within(row()).queryByText(/^(Cancel|Vazgeç)$/)).toBeNull();
+  } finally {
+    undo();
+  }
 });
 
 test('a conversation with unread messages opens at the first one, under the divider', async () => {

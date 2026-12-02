@@ -7,6 +7,7 @@ export default {
   chipLabel: { one: '{emoji} {count} reaction', other: '{emoji} {count} reactions' },
   chipMine: 'including yours',
   chipPending: 'saving',
+  chipPendingOffline: 'will be saved when the connection is back',
   notQueued: 'The reaction could not be queued. Try again.',
   notQueuedOutdated: 'The reaction was not saved: this tab is out of date. Reload the page.',
 } satisfies TranslationOf<typeof tr>;

@@ -1,9 +1,9 @@
-import type { MessageView, StoredMessage } from '@yanki/core';
+import type { ChatClient, MessageView, StoredMessage } from '@yanki/core';
 import { AlertCircle, Check, Clock } from 'lucide-react';
-import { createContext, memo, Suspense, use, useId, useState } from 'react';
+import { createContext, memo, Suspense, use, useEffect, useId, useState } from 'react';
 import type { FocusEvent } from 'react';
 import type { ListItemProps } from '../../ui/index.ts';
-import { Avatar, Button, cx, useFormatters, useT } from '../../ui/index.ts';
+import { announce, Avatar, Button, cx, useFormatters, useT } from '../../ui/index.ts';
 import { NamePlaceholder, useChatClient, useDirectoryUser, useUserName } from '../../data/index.ts';
 import type { FailureNote as FailureNoteData, TimelineEntry } from '../../data/index.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
@@ -332,7 +332,13 @@ function StoredContent({
         )}
       </div>
       {!deleted && Reactions !== undefined && view.displayReactions.length > 0 ? (
-        <Reactions conversationId={conversationId} view={view} tabIndex={tabIndex} enabled={m3} />
+        <Reactions
+          conversationId={conversationId}
+          view={view}
+          tabIndex={tabIndex}
+          enabled={m3}
+          offline={offline}
+        />
       ) : null}
       {message.parentId === undefined &&
       thread !== undefined &&
@@ -444,7 +450,6 @@ function RowDialogs({
 }
 
 function PendingContent({ entry, offline }: { entry: TimelineEntry; offline: boolean }) {
-  const t = useT(timelineMessages);
   if (entry.kind !== 'pending') return null;
   const { entry: send } = entry;
   return (
@@ -455,13 +460,106 @@ function PendingContent({ entry, offline }: { entry: TimelineEntry; offline: boo
       {send.state === 'failed' ? (
         <FailedSend clientMsgId={send.clientMsgId} error={send.error} />
       ) : (
-        <p className="flex items-center gap-1 text-xs text-fg-muted">
-          <Clock aria-hidden className="size-(--yk-size-icon-sm)" />
-          {t(offline ? 'pendingOffline' : 'pending')}
-        </p>
+        <QueuedSend
+          conversationId={send.conversationId}
+          clientMsgId={send.clientMsgId}
+          offline={offline}
+        />
       )}
     </>
   );
+}
+
+/**
+ * A send on its way. While the connection is down it waits, and the user may give it up (P20 (gy)
+ * 3): the client's ordinary delete by its `clientMsgId` ("İşlem kuyruğu (T14)" rule 3). A send
+ * whose frame never left is removed and never sent (the row goes); one whose frame may have left
+ * gets a delete queued behind it, and the row says so until the message arrives deleted. A queued
+ * send is not edited.
+ *
+ * Which of the two happened is read from the client after the delete, not from the row's props:
+ * the frame may leave between the draw and the click (a reconnect's `Welcome`). The given-up state
+ * is read from the operation queue too (a queued delete on this send), so a row drawn again (the
+ * list scrolled, the conversation switched, a reload) still says it.
+ */
+function QueuedSend({
+  conversationId,
+  clientMsgId,
+  offline,
+}: {
+  conversationId: string;
+  clientMsgId: string;
+  offline: boolean;
+}) {
+  const t = useT(timelineMessages);
+  const client = useChatClient();
+  const [givenUp, setGivenUp] = useState(false);
+  useEffect(() => {
+    let live = true;
+    deleteQueued(client, conversationId, clientMsgId).then(
+      (queued) => {
+        if (live && queued) setGivenUp(true);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, conversationId, clientMsgId]);
+  if (givenUp)
+    return (
+      <p className="flex items-center gap-1 text-xs text-fg-muted">
+        <Clock aria-hidden className="size-(--yk-size-icon-sm)" />
+        {t(offline ? 'deletingOffline' : 'deleting')}
+      </p>
+    );
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+      <span className="inline-flex items-center gap-1">
+        <Clock aria-hidden className="size-(--yk-size-icon-sm)" />
+        {t(offline ? 'pendingOffline' : 'pending')}
+      </span>
+      {offline ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setGivenUp(true);
+            client.deleteMessage(conversationId, { clientMsgId }).then(
+              () => {
+                // Gone: removed before it left, nothing will be sent. Still there (or unknown):
+                // the frame had left and a delete waits behind it.
+                client.messageView(conversationId, { clientMsgId }).then(
+                  (view) => {
+                    announce(t(view === undefined ? 'giveUpDone' : 'deletingOffline'));
+                  },
+                  () => {
+                    announce(t('deletingOffline'));
+                  },
+                );
+              },
+              () => {
+                setGivenUp(false);
+                announce(t('giveUpFailed'), 'assertive');
+              },
+            );
+          }}
+        >
+          {t('giveUp')}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** A delete of the send `clientMsgId` waits in the operation queue (the user gave it up). */
+async function deleteQueued(
+  client: ChatClient,
+  conversationId: string,
+  clientMsgId: string,
+): Promise<boolean> {
+  const view = await client.messageView(conversationId, { clientMsgId });
+  return view?.pending.includes('delete') === true;
 }
 
 function FailedSend({ clientMsgId, error }: { clientMsgId: string; error: string | undefined }) {

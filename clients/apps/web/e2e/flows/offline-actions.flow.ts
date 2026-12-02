@@ -1,7 +1,8 @@
 // Flow B14 (flows.md, P20 (fy), (gk)): what a person can do while the network is cut. The parts
 // behind an open conversation's actions are fetched on idle, so after that moment a reaction, an
 // edit and a delete made offline queue (with the texts the product has for that) instead of
-// replacing the app with an error, and they arrive when the network is back. A thread opened in
+// replacing the app with an error, and they arrive when the network is back; a message written
+// offline and given up never leaves (P20 (gy) 3). A thread opened in
 // a fresh page keeps its focus while its list loads, so Escape closes it. A fresh page cut off
 // before its idle moment shows a note where the part would have appeared, keeps the rest, and
 // loads the part when the connection is back, without a reload.
@@ -28,6 +29,7 @@ const ROOT = 'Sevkiyat listesi hazır';
 const EDIT_ME = 'Saat 14 gibi çıkarız';
 const EDITED = 'Saat 15 gibi çıkarız';
 const DELETE_ME = 'Bunu yanlış yere yazdım';
+const GIVE_UP = 'Bunu göndermekten vazgeçtim';
 const EMOJI = '👍';
 
 /** The chunks of the parts an open conversation's actions need (the build's file names). */
@@ -129,6 +131,12 @@ test('offline after the idle preload: a reaction, an edit and a delete queue and
       name: t.reactions('chipLabel', { emoji: EMOJI, count: 1 }),
     }),
   ).toHaveAttribute('aria-pressed', 'true');
+  // It says that it waits for the connection, as the other queued writes do (P20 (gy) 5).
+  await expect(
+    messageRows(ada.page, t, ROOT).getByRole('button', {
+      name: t.reactions('chipPendingOffline'),
+    }),
+  ).toHaveCount(1);
 
   // An edit: the new text with "will be saved when the connection is back".
   await rowMenu(ada.page, t, EDIT_ME, t.actions('edit'));
@@ -144,6 +152,13 @@ test('offline after the idle preload: a reaction, an edit and a delete queue and
     .getByRole('button', { name: t.actions('confirmDelete') })
     .click();
   await expect(messageRows(ada.page, t, t.timeline('deletingOffline'))).toHaveCount(1);
+
+  // A message written offline, then given up before it left: the row goes (P20 (gy) 3).
+  await send(ada.page, t, GIVE_UP);
+  const queued = messageRows(ada.page, t, GIVE_UP);
+  await expect(queued).toContainText(t.timeline('pendingOffline'));
+  await queued.getByRole('button', { name: t.timeline('giveUp'), exact: true }).click();
+  await expect(messageRows(ada.page, t, GIVE_UP)).toHaveCount(0);
   await noLoadFailure(ada.page, t);
 
   // The network is back: all three arrive (Can's screen and the server).
@@ -159,6 +174,10 @@ test('offline after the idle preload: a reaction, an edit and a delete queue and
   const history = await serverHistory(can.api, conversationId);
   expect(history.find((message) => message.body === EDITED)?.editedAt).toBeDefined();
   expect(history.filter((message) => message.deletedAt !== undefined)).toHaveLength(1);
+  // The given-up message was never sent: not on Can's screen, not on the server.
+  expect(history.some((message) => message.body === GIVE_UP)).toBe(false);
+  await expect(messageRows(can.page, t, GIVE_UP)).toHaveCount(0);
+  await expect(messageRows(ada.page, t, GIVE_UP)).toHaveCount(0);
   await noLoadFailure(ada.page, t);
 });
 

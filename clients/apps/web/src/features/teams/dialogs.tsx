@@ -4,13 +4,11 @@ import type {
   Channel,
   ChannelVisibility,
   ChatState,
-  ConversationView,
   DirectoryUser,
   Team,
   TeamView,
 } from '@yanki/core';
-import { sameItems } from '@yanki/hooks';
-import { useCallback, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useChatClient, useChatSelector } from '../../data/index.ts';
 import { UserPicker } from '../../data/people/UserPicker.tsx';
@@ -28,7 +26,15 @@ import {
 import { teamsMessages } from './messages.ts';
 import { problemText } from './problems.ts';
 import type { TeamAction } from './problems.ts';
-import { canJoinChannel, sameNamedChannel, sameNamedTeams } from './rules.ts';
+import { sameNamedChannel, sameNamedTeams } from './rules.ts';
+import {
+  NameCheckFailed,
+  otherNamesake,
+  readTeamChannels,
+  SameNamedChannelBanner,
+  useChannelName,
+  useKnownChannels,
+} from './sameName.tsx';
 
 const teamsOf = (state: ChatState): readonly TeamView[] => state.teams;
 
@@ -56,7 +62,8 @@ function useSubmit(action: TeamAction) {
       await work();
       return true;
     } catch (failure) {
-      const text = problemText(t, action, failure);
+      const text =
+        failure instanceof NameCheckFailed ? t('nameCheckFailed') : problemText(t, action, failure);
       setError(text);
       announce(text, 'assertive');
       return false;
@@ -315,16 +322,21 @@ export function EditTeamDialog({
   );
 }
 
-/** The channels of a team in the caller's tree, as the duplicate rule reads them. */
-function treeChannels(teamId: string) {
-  return (state: ChatState): readonly ConversationView[] =>
-    state.conversations.filter((view) => view.type === 'channel' && view.teamId === teamId);
+/** A channel created while another of the same name came to be: told to its creator in place. */
+interface CreatedNamesake {
+  readonly id: string;
+  readonly name: string;
+  readonly other: Channel;
 }
 
 /**
  * A new channel of a team (any team member): public or private; the creator owns it. A channel the
  * team already shows under the same name (folded) is offered instead and no second one is made
- * (P20 (fz)): `known` is the team page's channel list, joined with the channels of the tree.
+ * (P20 (fz), (gy) 1): while typing against what the client knows (`known` is the team page's
+ * list, joined with the channels of the tree), and on submit against the team's list read again
+ * then; a failed read creates nothing. When the list read after the create shows another channel
+ * of the same name (made by someone else meanwhile), the dialog stays and says so, with the way to
+ * that one; both creators of such a pair are told (which came first is not known).
  */
 export function CreateChannelDialog({
   team,
@@ -340,51 +352,74 @@ export function CreateChannelDialog({
   const t = useT(teamsMessages);
   const client = useChatClient();
   const navigate = useNavigate();
+  const shownName = useChannelName();
   const teamId = team.id;
   const [title, setTitle] = useState('');
   const [topic, setTopic] = useState('');
   const [visibility, setVisibility] = useState<ChannelVisibility>('public');
+  /** The team's list as the last submit read it (newer than the page's). */
+  const [fresh, setFresh] = useState<readonly Channel[]>([]);
+  const [namesake, setNamesake] = useState<CreatedNamesake | null>(null);
   const submit = useSubmit('createChannel');
-  const joining = useSubmit('joinChannel');
   const key = useRef<{ signature: string; requestId: string } | null>(null);
   const trimmed = title.trim();
   const topicTooLong = codePoints(topic.trim()) > MAX_DESCRIPTION;
-  const tree = useChatSelector(
-    useCallback((state: ChatState) => treeChannels(teamId)(state), [teamId]),
-    sameItems,
-  );
-  const existing = sameNamedChannel(
-    trimmed,
-    [
-      ...known,
-      ...tree
-        .filter((view) => !known.some((channel) => channel.id === view.id))
-        .map((view) => fromTree(view, teamId)),
-    ],
-    t('general'),
-  );
-  const valid = trimmed !== '' && !topicTooLong && existing === undefined;
-  const shownName = (channel: Channel): string =>
-    channel.general ? t('general') : (channel.title ?? '');
-
-  async function goTo(channel: Channel): Promise<void> {
-    close(false);
-    await navigate({
-      to: '/teams/channel/$conversationId',
-      params: { conversationId: channel.id },
-    });
-  }
+  const channels = useKnownChannels(teamId, [fresh, known]);
+  const existing = sameNamedChannel(trimmed, channels, t('general'));
+  const valid = trimmed !== '' && !topicTooLong && existing === undefined && namesake === null;
 
   function close(next: boolean) {
     if (!next) {
       setTitle('');
       setTopic('');
       setVisibility('public');
+      setFresh([]);
+      setNamesake(null);
       submit.reset();
-      joining.reset();
       key.current = null;
     }
     onOpenChange(next);
+  }
+
+  async function openChannel(id: string): Promise<void> {
+    close(false);
+    await navigate({ to: '/teams/channel/$conversationId', params: { conversationId: id } });
+  }
+
+  async function create(): Promise<void> {
+    const signature = `${trimmed}\n${topic.trim()}\n${visibility}`;
+    if (key.current?.signature !== signature) key.current = { signature, requestId: uuidv7() };
+    const requestId = key.current.requestId;
+    // The page's list may be a minute old: the team's list is read again before anything is made.
+    const before = await readTeamChannels(client, teamId);
+    const found = sameNamedChannel(trimmed, before, t('general'));
+    if (found !== undefined) {
+      setFresh(before);
+      announce(t('channelExists', { name: shownName(found) }), 'assertive');
+      return;
+    }
+    const created = await client.createChannel(
+      teamId,
+      {
+        title: trimmed,
+        visibility,
+        ...(topic.trim() === '' ? {} : { topic: topic.trim() }),
+      },
+      requestId,
+    );
+    const id = created.conversation.id;
+    // Someone else may have made the same name between the read and the create: read once more.
+    // A failure here only skips the notice (the channel is made).
+    const after = await readTeamChannels(client, teamId).catch(() => []);
+    const other = otherNamesake(id, trimmed, after, t('general'));
+    if (other !== undefined) {
+      setFresh(after);
+      setNamesake({ id, name: trimmed, other });
+      announce(t('channelCreatedNamesake', { name: trimmed }), 'assertive');
+      return;
+    }
+    announce(t('channelCreated', { name: trimmed }));
+    await openChannel(id);
   }
 
   return (
@@ -394,127 +429,91 @@ export function CreateChannelDialog({
       title={t('createChannelTitle')}
       size="md"
       footer={
-        <Footer
-          busy={submit.busy}
-          busyLabel={t('saving')}
-          submit={
-            <Button
-              type="submit"
-              form="create-channel"
-              variant="primary"
-              disabled={!valid || submit.busy}
-            >
-              {t('create')}
+        namesake === null ? (
+          <Footer
+            busy={submit.busy}
+            busyLabel={t('saving')}
+            submit={
+              <Button
+                type="submit"
+                form="create-channel"
+                variant="primary"
+                disabled={!valid || submit.busy}
+              >
+                {t('create')}
+              </Button>
+            }
+          />
+        ) : (
+          <>
+            <DialogClose>
+              <Button>{t('close')}</Button>
+            </DialogClose>
+            <Button variant="primary" onClick={() => void openChannel(namesake.id)}>
+              {t('openNewChannel')}
             </Button>
-          }
-        />
+          </>
+        )
       }
     >
-      <form
-        id="create-channel"
-        className="flex flex-col gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          // A same-named channel is offered instead; nothing is created (Enter included).
-          if (!valid) return;
-          const signature = `${trimmed}\n${topic.trim()}\n${visibility}`;
-          if (key.current?.signature !== signature)
-            key.current = { signature, requestId: uuidv7() };
-          const requestId = key.current.requestId;
-          void submit.run(async () => {
-            const created = await client.createChannel(
-              teamId,
-              {
-                title: trimmed,
-                visibility,
-                ...(topic.trim() === '' ? {} : { topic: topic.trim() }),
-              },
-              requestId,
-            );
-            announce(t('channelCreated', { name: trimmed }));
+      {namesake === null ? (
+        <form
+          id="create-channel"
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            // A same-named channel is offered instead; nothing is created (Enter included).
+            if (!valid || submit.busy) return;
+            void submit.run(create);
+          }}
+        >
+          <TextField
+            label={t('channelName')}
+            value={title}
+            required
+            onChange={(event) => {
+              setTitle(event.currentTarget.value);
+            }}
+          />
+          {existing === undefined ? null : (
+            <SameNamedChannelBanner
+              team={team}
+              channel={existing}
+              text={t('channelExists', { name: shownName(existing) })}
+              onLeave={() => {
+                close(false);
+              }}
+            />
+          )}
+          <TextArea
+            label={t('channelTopic')}
+            value={topic}
+            max={MAX_DESCRIPTION}
+            onChange={setTopic}
+          />
+          <RadioGroup
+            legend={t('visibility')}
+            value={visibility}
+            onValueChange={setVisibility}
+            options={[
+              { value: 'public', label: t('public'), description: t('publicHint') },
+              { value: 'private', label: t('private'), description: t('privateHint') },
+            ]}
+          />
+          {submit.error === null ? null : <Banner tone="danger">{submit.error}</Banner>}
+        </form>
+      ) : (
+        <SameNamedChannelBanner
+          team={team}
+          channel={namesake.other}
+          text={t('channelCreatedNamesake', { name: namesake.name })}
+          onLeave={() => {
             close(false);
-            await navigate({
-              to: '/teams/channel/$conversationId',
-              params: { conversationId: created.conversation.id },
-            });
-          });
-        }}
-      >
-        <TextField
-          label={t('channelName')}
-          value={title}
-          required
-          onChange={(event) => {
-            setTitle(event.currentTarget.value);
           }}
         />
-        {existing === undefined ? null : (
-          <Banner
-            tone="warning"
-            action={
-              existing.isMember ? (
-                <Button size="sm" onClick={() => void goTo(existing)}>
-                  {t('goToChannel')}
-                </Button>
-              ) : canJoinChannel({
-                  teamRole: team.role,
-                  isMember: false,
-                  general: existing.general,
-                  visibility: existing.visibility,
-                }) ? (
-                <Button
-                  size="sm"
-                  disabled={joining.busy}
-                  onClick={() => {
-                    void joining.run(async () => {
-                      await client.joinChannel(existing.id);
-                      announce(t('joined', { name: shownName(existing) }));
-                      await goTo(existing);
-                    });
-                  }}
-                >
-                  {t('join')}
-                </Button>
-              ) : undefined
-            }
-          >
-            {t('channelExists', { name: shownName(existing) })}
-          </Banner>
-        )}
-        {joining.error === null ? null : <Banner tone="danger">{joining.error}</Banner>}
-        <TextArea
-          label={t('channelTopic')}
-          value={topic}
-          max={MAX_DESCRIPTION}
-          onChange={setTopic}
-        />
-        <RadioGroup
-          legend={t('visibility')}
-          value={visibility}
-          onValueChange={setVisibility}
-          options={[
-            { value: 'public', label: t('public'), description: t('publicHint') },
-            { value: 'private', label: t('private'), description: t('privateHint') },
-          ]}
-        />
-        {submit.error === null ? null : <Banner tone="danger">{submit.error}</Banner>}
-      </form>
+      )}
     </Dialog>
   );
-}
-
-/** A tree channel as the team page's list would show it (enough for the duplicate rule). */
-function fromTree(view: ConversationView, teamId: string): Channel {
-  return {
-    id: view.id,
-    teamId,
-    ...(view.title === undefined ? {} : { title: view.title }),
-    visibility: view.visibility ?? 'public',
-    general: view.general === true,
-    archived: view.archived === true,
-    memberCount: 0,
-    isMember: true,
-  };
 }
 
 /**

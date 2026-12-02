@@ -482,13 +482,17 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     level: () => connectionLevel(),
   });
   const supportedLevel = options.supportedFeatureLevel ?? CLIENT_FEATURE_LEVEL;
-  const store = createChatStoreInternal({
-    engine,
-    outbox,
-    ws,
-    timers,
-    supportedFeatureLevel: supportedLevel,
-  });
+  const store = createChatStoreInternal(
+    {
+      engine,
+      outbox,
+      ws,
+      timers,
+      supportedFeatureLevel: supportedLevel,
+    },
+    // Where the list keeps the time it learned of a new conversation (P20 (gy) 4).
+    { kv: options.storage.kv },
+  );
   // The one gate (docs/m3-plan.md P19 g): the modules of the M3 HTTP routes refuse locally while
   // the effective level is below 3. The M2 members of `api` are passed through unchanged.
   const effectiveLevel = (): number => store.getState().featureLevel;

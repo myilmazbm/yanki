@@ -38,6 +38,7 @@ export default defineCatalog({
   groupMemberCount: { other: '{count} üye' },
   groupMembersOf: '{name} grubunun üyeleri',
   groupLoading: 'Üyeler yükleniyor',
+  groupLoadOffline: 'Üyeler okunamadı: bağlantı yok. Bağlantı gelince yeniden okunacak.',
   groupRetry: 'Yeniden dene',
   groupYou: 'siz',
   groupOwner: 'Sahip',

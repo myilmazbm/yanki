@@ -75,6 +75,14 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   mention belirteci her yerde tek kuralla okunur. Blok kuralı (tembel devam yoktur, P20 (gl)) yalnız burada vardır: yazma
   alanının önizlemesi yoktur, mention taraması (`features/composer/mentionText.ts`, çekirdeğin gönderim denetimi)
   belirteç düzeyindedir ve blok kuralı taşımaz.
+- **Sırada bekleyen gönderim** ("Bağlantı gelince gönderilecek") satırında "Vazgeç" taşır: çekirdeğin sıradan silmesi
+  `clientMsgId` ile çağrılır; çerçevesi hiç çıkmamışsa kayıt kalkar ve mesaj gönderilmez, çıkmış olabilirse ardına bir
+  silme sıraya girer (P20 (gy) 3). Sıradaki gönderim düzenlenmez.
+- **Aynı adlı kanal** (P20 (fz), (gy) 1; sunucu kuralı M4'tedir): kanal oluşturma ve yeniden adlandırma, yazarken
+  bilinen listeye, gönderirken takımın o an yeniden okunan listesine bakar (okuma başarısızsa hiçbir şey yapılmaz);
+  oluşturmadan sonra okunan listede aynı adlı başka bir kanal varsa oluşturan bunu iletişim kutusunda "Kanala git" ya
+  da "Katıl" ile görür; hangisinin önce açıldığı bilinmediğinden (kanal kimlikleri zaman sıralı değildir) çiftin iki
+  oluşturanına da söylenir (`features/teams/sameName.tsx`).
 - **Taslaklar** kullanıcının yerel deposundadır (`useDrafts()`, `Storage.kv`): yerel veriyi silen her yol (oturumu
   kapatma, iptal, sayfa açılışında bulunan iptal, başka kullanıcının girişi) onları da siler.
 - **Bildirim tercihi** tarayıcıda kullanıcı başına tutulur ve o kullanıcı açana kadar kapalıdır; gösterilmiş bildirimler

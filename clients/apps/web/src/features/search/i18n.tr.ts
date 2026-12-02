@@ -31,6 +31,8 @@ export default defineCatalog({
   loadMore: 'Daha fazla sonuç',
   endOfResults: 'Başka sonuç yok.',
   inConversation: '{name} içinde',
+  inDirect: 'birebir sohbette',
+  inDirectWith: '{name} ile birebir sohbette',
   reply: 'yanıt',
   noResultsTitle: 'Eşleşen mesaj bulunamadı',
   noResultsBody:

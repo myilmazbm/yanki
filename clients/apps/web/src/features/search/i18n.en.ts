@@ -36,6 +36,8 @@ export default {
   loadMore: 'More results',
   endOfResults: 'No more results.',
   inConversation: 'in {name}',
+  inDirect: 'in a direct chat',
+  inDirectWith: 'in a direct chat with {name}',
   reply: 'reply',
   noResultsTitle: 'No matching message',
   noResultsBody:

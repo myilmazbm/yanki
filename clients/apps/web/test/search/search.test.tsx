@@ -4,13 +4,13 @@
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { YankiApiError } from '@yanki/core';
-import type { ChatClient, SearchPage, SearchQuery } from '@yanki/core';
+import type { ChatClient, ConversationView, SearchPage, SearchQuery } from '@yanki/core';
 import { createTranslator } from '@yanki/i18n';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { searchMessages } from '../../src/features/search/messages.ts';
 import { validateSearchParams } from '../../src/features/search/routes.ts';
 import { SearchPage as SearchScreen } from '../../src/features/search/SearchPage.tsx';
-import { FakeChat, OTHER, view } from '../nav/fake-chat.ts';
+import { FakeChat, OTHER, SELF, view } from '../nav/fake-chat.ts';
 import { renderAt } from '../teams/render.tsx';
 
 const t = createTranslator(searchMessages, 'tr');
@@ -33,9 +33,13 @@ function result(seq: number) {
   };
 }
 
-function searchClient(answers: ((query: SearchQuery) => Promise<SearchPage>)[]) {
+function searchClient(
+  answers: ((query: SearchQuery) => Promise<SearchPage>)[],
+  conversation: Partial<ConversationView> = { type: 'group', title: 'Satış' },
+) {
   const chat = new FakeChat();
-  chat.put(view(CONVERSATION, { type: 'group', title: 'Satış' }));
+  chat.put(view(CONVERSATION, conversation));
+  chat.directory.remember([{ id: OTHER, displayName: 'Kerem Yılmaz', active: true }]);
   const queries: SearchQuery[] = [];
   Object.assign(chat.client, {
     searchApi: {
@@ -100,4 +104,25 @@ test('a hit in a thread reply opens its thread beside the conversation (P20 (gb)
   await user.click(await screen.findByRole('link', { name: /proje planı 3/ }));
   await screen.findByText('conversation opened');
   expect(router.state.location.search).toEqual({ seq: '3', thread: root });
+});
+
+test("a direct chat's result does not name the person twice (P20 (gy) 5)", async () => {
+  const user = userEvent.setup();
+  searchClient(
+    [
+      () =>
+        Promise.resolve({
+          results: [result(4), { ...result(5), senderId: SELF, snippet: 'proje benden' }],
+        }),
+    ],
+    { type: 'dm', dmPeerId: OTHER },
+  );
+  await user.type(await screen.findByRole('searchbox', { name: t('fieldLabel') }), 'proje');
+  // Kerem's message: the sender is the chat's name.
+  const his = await screen.findByRole('link', { name: /proje planı 4/ });
+  expect(his.textContent).toContain(t('inDirect'));
+  expect(his.textContent.match(/Kerem Yılmaz/g)).toHaveLength(1);
+  // The user's own message: with whom.
+  const mine = screen.getByRole('link', { name: /proje benden/ });
+  expect(mine.textContent).toContain(t('inDirectWith', { name: 'Kerem Yılmaz' }));
 });

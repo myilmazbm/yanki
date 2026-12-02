@@ -298,6 +298,7 @@ function ChannelBrowser({
         <ChannelDialog
           team={team}
           channel={wanted}
+          known={items}
           open
           onOpenChange={(open) => {
             if (!open) onOpenSettings(undefined);
@@ -390,7 +391,14 @@ function ChannelEntry({
             {t('openChannel')}
           </Link>
         ) : canJoinChannel(access) ? (
-          <Button size="sm" variant="primary" disabled={joining} onClick={() => void join()}>
+          <Button
+            size="sm"
+            variant="primary"
+            // The row's name is in the button's (P20 (gy) 1): rows of one page read apart.
+            aria-label={t('joinChannelNamed', { name })}
+            disabled={joining}
+            onClick={() => void join()}
+          >
             {t('join')}
           </Button>
         ) : null}

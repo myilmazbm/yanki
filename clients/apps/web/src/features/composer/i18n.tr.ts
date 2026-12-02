@@ -24,7 +24,7 @@ export default defineCatalog({
   mentionListLabel: 'Bahsedilecek kişiler',
   mentionLoading: 'Kişiler yükleniyor',
   mentionFailed: 'Kişiler şu an yüklenemiyor.',
-  mentionNone: 'Eşleşen kişi yok.',
+  mentionNone: 'Bu sohbette eşleşen kişi yok.',
   mentionTypeName: 'Bir ad yazmaya başlayın.',
   mentionCount: { other: '{count} öneri' },
   editLabel: 'Mesajı düzenle',
