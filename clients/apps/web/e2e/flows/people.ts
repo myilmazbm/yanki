@@ -78,5 +78,10 @@ export const PEOPLE_K = {
   links: 65,
 } as const;
 
-// 65 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 66): a new flow raises
+/** A mention in a thread reply the reader never drew (B19, P20 (hc)): its writer and its reader. */
+export const PEOPLE_U = {
+  seen: [66, 67],
+} as const;
+
+// 67 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 68): a new flow raises
 // `RIG_USERS` for its people instead of reusing an ordinal of another flow.
