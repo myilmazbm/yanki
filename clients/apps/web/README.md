@@ -71,7 +71,10 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   düğmesiyle söylenir; motor açık konuşmada büyük bir boşluğu atlarsa pencere en yenilere yerleşir ya da okuyucu yukarıdaysa
   bu düğmeyi gösterir (P20 (gm), `docs/client-core.md`). "Konuşmanın başı" yalnız ilk satır çizilmişken okunur (P20 (gj)).
 - **Mesaj biçiminin tek ayrıştırıcısı** `src/text/format.ts`'tir: zaman çizelgesi düğümlerini çizer, liste satırı ve
-  bildirim metni (`src/text/plainText.ts`) aynı düğümlerden türetilir; mention belirteci her yerde tek kuralla okunur.
+  bildirim metni (`src/text/plainText.ts`) ile arama parçacığı (`features/search/snippet.ts`) aynı düğümlerden türetilir;
+  mention belirteci her yerde tek kuralla okunur. Blok kuralı (tembel devam yoktur, P20 (gl)) yalnız burada vardır: yazma
+  alanının önizlemesi yoktur, mention taraması (`features/composer/mentionText.ts`, çekirdeğin gönderim denetimi)
+  belirteç düzeyindedir ve blok kuralı taşımaz.
 - **Taslaklar** kullanıcının yerel deposundadır (`useDrafts()`, `Storage.kv`): yerel veriyi silen her yol (oturumu
   kapatma, iptal, sayfa açılışında bulunan iptal, başka kullanıcının girişi) onları da siler.
 - **Bildirim tercihi** tarayıcıda kullanıcı başına tutulur ve o kullanıcı açana kadar kapalıdır; gösterilmiş bildirimler
