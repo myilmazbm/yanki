@@ -31,6 +31,8 @@ internal static class SearchNodes
         switch (action)
         {
             case "up":
+                bool meshBefore = cluster.SearchMesh;
+                int searchNodesBefore = cluster.SearchNodes.Count;
                 if (meshSetting is not null)
                 {
                     cluster.SearchMesh = meshSetting switch
@@ -45,7 +47,8 @@ internal static class SearchNodes
                 await StartAsync(cluster, ClusterCommands.Secret(), timeout, cancellationToken);
                 if (cluster.SearchMesh)
                 {
-                    await StartApiNodesForMeshAsync(cluster, cancellationToken);
+                    bool changed = !meshBefore || cluster.SearchNodes.Count != searchNodesBefore;
+                    await StartApiNodesForMeshAsync(cluster, changed, cancellationToken);
                 }
 
                 return ClusterCommands.Ok;
@@ -141,9 +144,11 @@ internal static class SearchNodes
     /// <summary>
     /// With the mesh on, an api node reaches the search processes only when it started with the mesh on and with their
     /// certificates in its allow-list: the api nodes that are stopped start now (after the search processes are ready, as
-    /// <c>start</c> would); one that is running keeps its start's settings and is named, for a <c>stop</c> and <c>start</c>.
+    /// <c>start</c> would); one that is running keeps its start's settings and is named, for a <c>stop</c> and <c>start</c>,
+    /// when it started without the mesh or when this <c>search up</c> added search processes or turned the mesh on
+    /// (<paramref name="changed"/>: their certificates are not in the allow-list of a node that was already running).
     /// </summary>
-    private static async Task StartApiNodesForMeshAsync(ClusterDescription cluster, CancellationToken cancellationToken)
+    private static async Task StartApiNodesForMeshAsync(ClusterDescription cluster, bool changed, CancellationToken cancellationToken)
     {
         var stopped = new List<NodeInfo>();
         foreach (NodeInfo node in cluster.Nodes)
@@ -156,6 +161,10 @@ internal static class SearchNodes
             else if (!node.Mesh)
             {
                 await Console.Out.WriteLineAsync($"  {node.NodeId} is running without the mesh: no search query reaches the search processes until it is stopped and started.");
+            }
+            else if (changed)
+            {
+                await Console.Out.WriteLineAsync($"  {node.NodeId} was running before the search processes were added or the mesh was turned on: it reaches only the ones in its allow-list until it is stopped and started.");
             }
         }
 
