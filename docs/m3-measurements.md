@@ -1871,3 +1871,24 @@ fan-out canlı teslim 47,7 / 49,8 / 49,3 ms (sınır 150, tuttu). Aynı yük ara
 **Başlangıç maliyeti (P20 (bq), 500M, 55 kesim, NVMe):** ilk açılıştan hazıra 45 sn (ısınma 42 sn: belge değerleri ve terim
 sözlükleri 38,0 sn, zaman özetleri 4,1 sn); sonraki açılışlar 35–37 sn; üç yüklü koşudan sonraki açılış 77 sn (dosya önbelleği yerinden edilmişken). `WarmUpLimitSeconds`'a
 ulaşılmadı (olay 3622 yok). Arama sürecinin çalışma kümesi ısınmadan sonra ~17,5 GB; indeks 104,0 GB; makinenin belleği 127 GB.
+
+### 7.7 Tanılar: nedenlerin ayrılması (kayıt değil)
+
+**(a) Yük olmadan, saniyede 20 sorgu** (23:54–00:05 UTC; aynı karışım ve tohum, arama süreci Debug günlüğüyle). Uçtan uca p50
+58, p99 382 ms (rapor), 86 × 503. Yürüyüşün kendi süresi (olay 3503, 8.626 yürüyüş): p50 5,6, p99 216 ms.
+
+- **Her sorgunun önünde bir SQL okuması:** arama kapsamı okuması (`SqlSearchScopeReader`, `SELECT TOP (@take) cm.conversation_id,
+  cm.visible_from_seq, c.last_seq FROM dbo.conversation_members AS cm JOIN dbo.conversations AS c … WHERE cm.user_id = @user_id`)
+  pencerede 12.544 kez koştu, yürütme başına **45,5 ms SQL işlemcisi ve 10.668 mantıksal okuma**. Olağan kullanıcının ortanca
+  üyeliği 43'tür; okuma sayısı `user_id` üzerinde arama değil tarama gibi görünür. Pencerede SQL'in 600 sn'sinin 571 sn işlemcisi.
+- **Yürüyüş dışındaki süre** (uçtan uca eksi yürüyüş, tek yürüyüşle eşlenen 200'lü istekler): sınıf başına p50 ~50 ms; `in`
+  süzgeçli `t1in`'de 5,7 ms. En açık örnek `f1`: yürüyüş p50 0,5 ms, uçtan uca p50 50 ms. Ortancanın büyük kısmı bu okumadır.
+- **Kuyruk yürüyüşün kendisidir:** çok terimli `a2`/`a4` yürüyüş p99 101–114 ms (uçtan uca p99 337–574); `a16` ve `t10from` 2 sn
+  sınırına ulaşır (503'lerin hepsi). Üst üste binen isteklerde yürüyüş zamanla eşlenemez; bu sınıflarda eşleme kısmidir.
+- Ortanca sınırın altında olduğu için 2 q/s'lik (b) alınmadı (lider kuralı).
+- **Bellek (a sırasında):** kullanılabilir 16,5–17,9 GB, bunun 14,4–14,8 GB'ı bekleme listesi; arama sürecinin çalışma kümesi
+  20,0–21,3 GB; arama sürecinin sayfa hatası 961/sn (çoğu yumuşak), sistemin diskten sayfa okuması 45/sn; `System` 0,03 mantıksal
+  işlemci. Sahibin sanal makinelerinin belleği hiçbir sürecin çalışma kümesinde görünmez; kullanılan bellekten süreçlerin
+  çalışma kümelerinin toplamı çıkınca ~70 GB kalır (sanal makineler ve çekirdek). **104 GB'lık indeksin koşu sırasında en çok ~35 GB'ı
+  (çalışma kümesi ve bekleme listesi) bellekte durabilir.** s3-1…s3-3'ün örnekleyicileri yalnız işlemciyi yazdı: onların belleği
+  yakalanmadı.
