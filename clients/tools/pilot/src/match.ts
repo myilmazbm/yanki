@@ -111,6 +111,37 @@ export function findTitles<T extends Titled>(
   return { ...matchTitles(fragment, rows), fragment, pick: split.pick };
 }
 
+/**
+ * A pick as the answers print it: always in quotes ("#2"). A word that starts with # after a
+ * space is a comment to the shell (Git Bash and PowerShell alike) and never reaches the seat, so
+ * no answer shows the number without its quotes (P20 (gy) 6).
+ */
+export function pickWord(n: number | 'n'): string {
+  return `"#${String(n)}"`;
+}
+
+/** Why the number is quoted, said once in every refusal that asks for one. */
+export const QUOTE_THE_PICK =
+  'the number goes in quotes as shown: without them the shell takes it for a comment and drops it, and the seat gets the command without it';
+
+/** The refusal that lists several candidates and asks for a number. */
+export function pickAsk(command: string): string {
+  return `Pick one with ${command} ${pickWord('n')}, n from the list below (${QUOTE_THE_PICK})`;
+}
+
+/**
+ * The names that cannot be a person's full name: a single word. The shell splits unquoted
+ * names into words, and the people search then waits for a person called "Pilotoğlu".
+ */
+export function singleWordNames(names: readonly string[]): string[] {
+  return names.filter((name) => name.trim() !== '' && !/\S\s+\S/.test(name.trim()));
+}
+
+/** The refusal of `add-people` and `new-group` given single words where full names belong. */
+export function fullNamesAsk(example: string, words: readonly string[]): string {
+  return `${words.map((word) => `"${word}"`).join(', ')} ${words.length === 1 ? 'is a single word' : 'are single words'}, not a full name; nothing was done. Give each full name in its own quotes (${example}): without them the shell splits a name into words`;
+}
+
 /** A trailing `#n` that picks the n-th of several candidates (from 1). */
 export function splitPick(words: readonly string[]): { words: string[]; pick: number | null } {
   const list = [...words];

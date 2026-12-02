@@ -105,24 +105,77 @@ export async function openListEntry(page: Page, t: Texts, index: number): Promis
   await visible(composer(page, t));
 }
 
+/** A person the people search did not offer: what was typed and what the search said. */
+export class PersonNotOffered extends Error {
+  constructor(
+    readonly person: string,
+    readonly says: string,
+  ) {
+    super(`nobody named ${person} is offered`);
+  }
+}
+
+/**
+ * Types `name` into a people search and picks the person it offers. With `offerMs`, a person not
+ * offered within that time is a `PersonNotOffered` (with the search's own words, "Kimse
+ * bulunamadı."), not a wait for the step's whole time.
+ */
+async function pickPerson(
+  scope: Locator,
+  field: Locator,
+  results: Locator,
+  name: string,
+  offerMs: number | undefined,
+): Promise<void> {
+  await field.fill('');
+  await typeInto(field, name);
+  const option = results.getByRole('option', { name });
+  if (offerMs === undefined) {
+    await option.click();
+    return;
+  }
+  const offered = await option
+    .first()
+    .waitFor({ state: 'visible', timeout: offerMs })
+    .then(
+      () => true,
+      () => false,
+    );
+  if (!offered) {
+    const says = (
+      await scope
+        .getByRole('status')
+        .allInnerTexts()
+        .catch(() => [] as string[])
+    )
+      .map((text) => text.replace(/\s+/g, ' ').trim())
+      .filter((text) => text !== '')
+      .join(' ');
+    throw new PersonNotOffered(name, says);
+  }
+  await option.first().click();
+}
+
 /** "New chat": one person → a direct chat; more → a group named `groupName`. */
 export async function startChat(
   page: Page,
   t: Texts,
   people: readonly string[],
   groupName?: string,
+  offerMs?: number,
 ): Promise<void> {
   await rail(page, t, 'navChat');
   await page.getByRole('button', { name: t.sidebar('newChat') }).click();
   const search = page.getByRole('combobox', { name: t.people('searchLabel') });
-  for (const name of people) {
-    await search.fill('');
-    await typeInto(search, name);
-    await page
-      .getByRole('listbox', { name: t.people('results') })
-      .getByRole('option', { name })
-      .click();
-  }
+  const results = page.getByRole('listbox', { name: t.people('results') });
+  for (const name of people)
+    await pickPerson(
+      page.getByRole('region', { name: t.people('title') }),
+      search,
+      results,
+      name,
+      offerMs,
+    );
   if (people.length > 1 && groupName !== undefined) {
     const field = page.getByRole('textbox', { name: t.people('groupName') });
     await field.fill('');
@@ -175,25 +228,32 @@ export async function teamTab(page: Page, t: Texts, tab: 'tabChannels' | 'tabMem
 }
 
 /** Picks people by name in an "add people" dialog and adds them. */
-export async function addPeople(dialog: Locator, t: Texts, names: readonly string[]) {
+export async function addPeople(
+  dialog: Locator,
+  t: Texts,
+  names: readonly string[],
+  offerMs?: number,
+) {
   const field = dialog.getByRole('combobox', { name: t.teams('findPeople') });
-  for (const name of names) {
-    await field.fill('');
-    await typeInto(field, name);
-    await dialog.getByRole('option', { name }).click();
-  }
+  for (const name of names) await pickPerson(dialog, field, dialog, name, offerMs);
   await dialog.getByRole('button', { name: t.teams('add') }).click();
   await gone(dialog);
 }
 
-export async function addToTeam(page: Page, t: Texts, team: string, names: readonly string[]) {
+export function addTeamMembersDialog(page: Page, t: Texts, team: string): Locator {
+  return page.getByRole('dialog', { name: t.teams('addTeamMembersTitle', { name: team }) });
+}
+
+export async function addToTeam(
+  page: Page,
+  t: Texts,
+  team: string,
+  names: readonly string[],
+  offerMs?: number,
+) {
   await teamTab(page, t, 'tabMembers');
   await page.getByRole('button', { name: t.teams('addMembers') }).click();
-  await addPeople(
-    page.getByRole('dialog', { name: t.teams('addTeamMembersTitle', { name: team }) }),
-    t,
-    names,
-  );
+  await addPeople(addTeamMembersDialog(page, t, team), t, names, offerMs);
 }
 
 export async function createChannel(
