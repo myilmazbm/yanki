@@ -1516,7 +1516,9 @@ Süreler ms; "en kötü" iki geçerli evrenin en kötüsü, parantezde koşu ba�
 
 ## 5. §1.3 madde 3: sıcak yol, arama rolü çalışırken (`m3-measure`)
 
-Koşulardan önce yazıldı (2026-12-01). Sonuçlar ve geçerlilik aynı bölümün sonuna eklenir.
+Koşulardan önce yazıldı (2026-12-01). Sonuçlar ve geçerlilik aynı bölümün sonuna eklenir. Ham dosyalar `docs/m3-runs/item3/`
+(koşu başına üretecin `-load` raporu: `base-1..3`, `rebuild-1`, `rev-1..3`, `wavediag-1`, `wavediag-m2`; atılanlar dahil).
+İşlemci örnekleri ve SQL görüntüleri kayda alınmadı (süreç adları ve kimlikleri taşırlar).
 
 ### 5.1 Plan
 
@@ -1746,7 +1748,9 @@ ajanın yükü farkı açıklamaz.
 
 ## 7. §1.3 madde 4: arama (`m3-measure`)
 
-Koşulardan önce yazıldı (2026-12-01). Sonuçlar aynı bölümün sonuna eklenir.
+Koşulardan önce yazıldı (2026-12-01). Sonuçlar aynı bölümün sonuna eklenir. Ham dosyalar `docs/m3-runs/search/` (koşu
+başına `-search` ve yanındaki yükün `-load` raporu: `s3-1..3`, `d50-lag`, `d50-rebuild`; `d50-kill-search`). İstek başına
+satırlar kayda alınmadı.
 
 ### 7.1 Veri ve indeks
 

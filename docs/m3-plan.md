@@ -1248,8 +1248,8 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   önceden yazılmıştır, değişmez. Yeniden alımdan önce yeni indeksle bir tanı koşusu alınır; satır kalacak görünürse ilk aday
   çok terimli sorguda yazım yürüyüşünün bedeli, ikincisi yan yana okumaya süreç genelinde bir bütçedir (bugün sınırı iş
   parçacığı havuzudur; en kötü sorgulardan saniyede bir tane eklenince sıradan p99 70 → 81 ms). (3) Yeniden alım, arama
-  sürecinin işlemci maskesini ve koştuğu yan yana sayısını kayda yazar: düzenek maskeyi süreç başladıktan sonra koyduğu için
-  süreç 32 işlemci görür ve 8'le koşar; 8 işlemcili bir sunucuda varsayılan 4'tür. (4) 500M indeks biçim 4 ile yeni bir
+  sürecinin işlemci maskesini ve koştuğu yan yana sayısını kayda yazar: kaydın düzeninde (api düğümü ve arama süreci 16–31)
+  süreç 16 işlemci sayar ve 8'le koşar; 8 işlemcili bir sunucuda varsayılan 4'tür ((gs) madde 4). (4) 500M indeks biçim 4 ile yeni bir
   klasöre kurulur (8 işlemcide yaklaşık 6,5 saat); eski indeks yeniden alım bitene kadar durur. `m3-wave`'in yük koşuları
   bitince başlar. *İzleme:* yoğun 1.000 üyeli kanalın üyelerinde tek terimli sorgunun p99'u 50–100 ms'dir (konuşma biçimi
   kanalın yakın belgelerini okur). *Düzenek dersi:* paket bir kez öteki paketin "yük koşuyor" dosyasının üzerine yazdı (4,5 dk
@@ -1265,6 +1265,21 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   ana bakar. (2) Başı bilinen kısa konuşmaya geri dönüşte "Konuşmanın başı" hemen görünür (ilk açılışta önce yükleniyor
   başlığı, sonra aynı şey): kabul edilir, son durum aynıdır. Konu paneli penceresi saklanmaz. Satırın yargısı sessiz
   makinedeki yeniden alımdır ((fo): tutmazsa adlandırılmış istisna).
+  (gs) **`m3-tools` birleşti (2026-12-02): ölçüm araçları ve kaydı `main`'de.** `wp/m3-measure` bağımsız bir okuyucudan geçti:
+  ürün koduna dokunmaz; küme aracı yalnız kendi kurduğu LocalDB örneklerine dokunur; herkese açık depo taraması temizdir (tek
+  düzeltme: bir kanıt dosyasındaki yazılım adı); 3., 4. ve 6. bölümlerin sayıları kanıt dosyalarıyla uyuşur. Düzeltilenler:
+  dalga tanısı betiği (maske dönüşümü; SQL maskesi kümeninkinden alınır ve geri okunarak doğrulanır; bizim süreçlerimiz
+  kimlikle sayılır; Query Store okunur) ve `search up --mesh on` (duran api düğümünü başlatır). *Kararlar:* (1) 5. ve 7.
+  bölümlerin ham raporları depoya alındı (`docs/m3-runs/item3/` ve `search/`, 20 dosya, hiçbir alan değişmeden): M3'ün
+  çıkışını belirleyen yargılar kanıtsız kalmaz. (2) **Arama yüzdeliklerinin kuralı yeniden alımdan itibaren değişir.** Bugüne
+  kadar yüzdelikler yalnız 200 dönen isteklerdendi; 2 sn'de 503 alan istekler yanında sayılıyordu (çıkış koşusunda 13.335
+  istekte 95; bütün isteklerle p99 369 değil 541 ms olurdu, yargı aynı). Yeniden alımda her istek kendi süresiyle yüzdeliğe
+  girer, 200 olmayanlar ayrıca sayılır; eski kuralın sayısı karşılaştırma için yanında verilir. Araç değişikliği `m3-index4`
+  görevindedir. (3) 4.2'nin yabancı süreç kuralı araçla değil, kayda alınmamış bir betikle ve elle uygulanmıştı; kayıt artık
+  bunu söyler, yeniden alımda örnekleyici süreç kimlikleriyle çalışır. (4) *Düzeltme:* düzenek maskeyi süreç başlar başlamaz
+  koyar ve çalışma zamanı maskenin işlemcilerini sayar (39 raporun hepsi böyle); (gq)'daki "süreç 32 işlemci görür" varsayımı
+  yanlıştı ve düzeltildi. Geri dönüş satırının bir tanı satırında kullanılan geçici ölçüm kopyası depoya alınmadı (farkı
+  kayıtta yazılı).
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
