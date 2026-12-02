@@ -5,7 +5,7 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import type { MessageView } from '@yanki/core';
 import { useState } from 'react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { formatMessageLink, parseMessageLink } from '../../src/data/index.ts';
 import { MessageEditor } from '../../src/features/composer/MessageEditor.tsx';
 import { ReactionBar, ReactionDetail } from '../../src/features/reactions/index.ts';
@@ -17,7 +17,10 @@ import {
   OperationFailureAnnouncer,
 } from '../../src/features/timeline/index.ts';
 import type { MessageSlots, ReactionsPartProps } from '../../src/features/timeline/index.ts';
-import { CONVERSATION, FakeChat, message, OTHER, providers, SELF } from './chat.tsx';
+import { CONVERSATION, FakeChat, message, OTHER, providers, SELF, loadParts } from './chat.tsx';
+
+// The lazy parts are loaded before any test renders one.
+beforeAll(loadParts);
 
 beforeEach(() => {
   HTMLElement.prototype.scrollBy = () => undefined;

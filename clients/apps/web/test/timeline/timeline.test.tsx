@@ -3,7 +3,7 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { VirtuosoMockContext } from 'react-virtuoso';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { parseBody } from '../../src/text/format.ts';
 import type * as ParseModule from '../../src/text/format.ts';
 import { Composer } from '../../src/features/composer/index.ts';
@@ -21,7 +21,11 @@ import {
   pendingSend,
   providers,
   SELF,
+  loadParts,
 } from './chat.tsx';
+
+// The lazy parts are loaded before any test renders one.
+beforeAll(loadParts);
 
 vi.mock('../../src/text/format.ts', async (original) => {
   const actual = await original<typeof ParseModule>();

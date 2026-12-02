@@ -27,6 +27,16 @@ import {
 } from '@yanki/hooks';
 import type { ReactNode } from 'react';
 import { VirtuosoMockContext } from 'react-virtuoso';
+import { mentionPickerPart } from '../../src/features/composer/parts.ts';
+import { groupDetailsPart } from '../../src/features/people/parts.ts';
+import { preloadReactionParts } from '../../src/features/reactions/parts.ts';
+import { preloadTimelineParts } from '../../src/features/timeline/parts.ts';
+import {
+  messageEditorPart,
+  messageListPart,
+  reactButtonPart,
+  threadPanelPart,
+} from '../../src/shell/conversationParts.ts';
 import { UiProvider } from '../../src/ui/index.ts';
 
 export const SELF = '0193a2b4-0000-7000-8000-00000000000a';
@@ -384,4 +394,23 @@ export function providers(chat: FakeChat) {
       </UiProvider>
     );
   };
+}
+
+/**
+ * Loads the code of every lazy part a conversation's rows, fields and dialogs draw, so a test that
+ * renders one waits for its load itself, not for a query's time limit (a busy machine can take
+ * longer than a second to transform a chunk).
+ */
+export async function loadParts(): Promise<void> {
+  const loaded = await Promise.all([
+    preloadTimelineParts(),
+    preloadReactionParts(),
+    mentionPickerPart.preload(),
+    reactButtonPart.preload(),
+    messageEditorPart.preload(),
+    messageListPart.preload(),
+    threadPanelPart.preload(),
+    groupDetailsPart.preload(),
+  ]);
+  if (!loaded.every(Boolean)) throw new Error('a lazy part did not load');
 }

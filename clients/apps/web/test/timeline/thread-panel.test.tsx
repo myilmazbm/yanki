@@ -2,12 +2,15 @@
 // the device cannot show the thread as its summary says, once per state of the summary; it never
 // marks anything read; a root below the user's visibility is a placeholder.
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import type { TimelineEntry } from '../../src/data/index.ts';
 import { Composer } from '../../src/features/composer/index.ts';
 import ThreadPanel from '../../src/features/threads/ThreadPanel.tsx';
 import { MessageList } from '../../src/features/timeline/MessageList.tsx';
-import { CONVERSATION, FakeChat, message, pendingSend, providers } from './chat.tsx';
+import { CONVERSATION, FakeChat, message, pendingSend, providers, loadParts } from './chat.tsx';
+
+// The lazy parts are loaded before any test renders one.
+beforeAll(loadParts);
 
 beforeEach(() => {
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);

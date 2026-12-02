@@ -4,10 +4,19 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DEFAULT_MESSAGE_LIMITS } from '@yanki/core';
 import { DRAFTS_KEY, DraftStore } from '@yanki/hooks';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { OutdatedContext } from '../../src/data/index.ts';
 import { Composer } from '../../src/features/composer/index.ts';
-import { CONVERSATION, FakeChat, OTHER_CONVERSATION, providers } from '../timeline/chat.tsx';
+import {
+  CONVERSATION,
+  FakeChat,
+  OTHER_CONVERSATION,
+  providers,
+  loadParts,
+} from '../timeline/chat.tsx';
+
+// The lazy parts are loaded before any test renders one.
+beforeAll(loadParts);
 
 afterEach(cleanup);
 
