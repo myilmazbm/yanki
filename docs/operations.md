@@ -705,9 +705,9 @@ okuduğu için sayfası erken dolan sorgu kesimin geri kalanını okumaz. Biçim
 indeksteki payları birbirinden bağımsızmış gibi çarpılarak tahmin edilir (`FormSelection`; sabitleri 500M'lik indekste iki
 biçim zorlanarak uydurulmuştur). Yazım toleranslı ilk sayfa, katı yürüyüş sayfadan az sonuç bulduğunda istenir; o yürüyüş
 sonuna kadar gitmiştir, katı sonuçların hepsi bellidir: toleranslı yürüyüş onlardan başlar ve yalnız bir seçenekle eşleşen
-belgeleri arar; toleransa genişleyebilecek terimi sekizden çok olan sorguda bu yürüyüş hiç yapılmaz ve terim sözlüğü
-açılmaz (P20 (hd)). Sayfasını doldurmadan çok iş yapmış bir terim yürüyüşü (seyrek eşleşme ya da hiç eşleşmeyen yaygın sözcükler)
-sonraki kesimlerini birkaç iş parçacığında yan yana okur (sürecin kullanabildiği işlemcilerin yarısı, en çok 8). Her yürüyüş
+belgeleri arar; sekizden çok terimli sorguda (her terim sayılır, tırnaklı öbek tek terimdir) bu yürüyüş hiç yapılmaz
+ve terim sözlüğü açılmaz (P20 (he)). Sayfasını doldurmadan çok iş yapmış bir terim yürüyüşü (seyrek eşleşme ya da hiç
+eşleşmeyen yaygın sözcükler) sonraki kesimlerini birkaç iş parçacığında yan yana okur (sürecin kullanabildiği işlemcilerin yarısı, en çok 8). Her yürüyüş
 `Debug` düzeyinde biçimini, iki tahminini ve işini loglar (olay 3503: kesim, sözlük araması, posting, ilerletme, aday, sonuç,
 süre; sorgu metni ve kimlik yok).
 

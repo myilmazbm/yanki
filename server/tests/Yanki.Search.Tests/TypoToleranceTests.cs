@@ -82,27 +82,27 @@ public sealed class TypoToleranceTests
     }
 
     /// <summary>
-    /// P20 (hd) (1): with more terms that would expand than <see cref="QueryPolicy.TypoMaxTerms"/>, none does; quoted,
-    /// short, digit and phrase terms do not count. A typo cursor an older build gave such a query continues with the
-    /// strict results after it, none repeated. The cases sit at the limit and one over it, whatever its value.
+    /// P20 (he) (1): the limit of <see cref="QueryPolicy.TypoMaxTerms"/> (eight) counts every clause of the text query,
+    /// short, digit and quoted ones too, a word written twice twice, a quoted phrase once; over it no term expands. A
+    /// typo cursor an older build gave such a query continues with the strict results after it, none repeated. Each
+    /// query ends with the one typo, "istanbl".
     /// </summary>
     [Theory]
-    [InlineData(0, true)]
-    [InlineData(1, false)]
-    public async Task Expandable_terms_over_the_limit_get_no_tolerance(int overLimit, bool tolerant)
+    [InlineData("\"masa\" su 4712 ön-ek kalem defter kitap", 8, true)]
+    [InlineData("\"masa\" su 4712 ön-ek kalem defter kitap lamba", 9, false)]
+    [InlineData("su ön at el su ön at el", 9, false)] // mostly short, every word written twice
+    [InlineData("\"kırmızı kalem defter\" kitap lamba perde dolap sandalye bardak", 8, true)] // ten words, eight terms
+    public async Task A_query_of_more_than_eight_terms_gets_no_tolerance(string strict, int terms, bool tolerant)
     {
-        int expandable = QueryPolicy.Default.TypoMaxTerms + overLimit;
-        string[] words = ["kalem", "defter", "kitap", "lamba", "perde", "dolap", "sandalye", "bardak"];
-        Assert.True(expandable - 1 <= words.Length, "the test needs a word for every expandable term but the typo");
-        string others = "\"masa\" su 4712 ön-ek"; // four clauses that never expand
-        string query = $"{others} {string.Join(' ', words[..(expandable - 1)])} istanbl";
-        string body = $"{string.Join(' ', words)} su 4712 masa ön-ek";
+        Assert.Equal(8, QueryPolicy.Default.TypoMaxTerms);
+        string query = $"{strict} istanbl";
+        const string Body = "kırmızı kalem defter kitap lamba perde dolap sandalye bardak su ön at el 4712 masa ön-ek";
         await using TestIndex index = await TestIndex.OpenAsync();
         Guid conversation = Guid.NewGuid();
         var day = new DateTime(2026, 12, 2, 8, 0, 0, DateTimeKind.Utc);
-        SearchDocument newest = TestIndex.Doc(conversation, 1, $"{body} istanbl", day);
-        SearchDocument typo = TestIndex.Doc(conversation, 2, $"{body} istanbul", day.AddDays(-1));
-        SearchDocument oldest = TestIndex.Doc(conversation, 3, $"{body} istanbl", day.AddDays(-2));
+        SearchDocument newest = TestIndex.Doc(conversation, 1, $"{Body} istanbl", day);
+        SearchDocument typo = TestIndex.Doc(conversation, 2, $"{Body} istanbul", day.AddDays(-1));
+        SearchDocument oldest = TestIndex.Doc(conversation, 3, $"{Body} istanbl", day.AddDays(-2));
         await index.ApplyAsync([newest, typo, oldest]);
         SearchScope[] scopes = [TestIndex.Scope(conversation)];
 
@@ -123,7 +123,7 @@ public sealed class TypoToleranceTests
         await index.Handle.CommitAsync(new SearchFeedPosition(null, 1), CancellationToken.None);
         using DirectoryReader reader = DirectoryReader.Open(FSDirectory.Open(index.Path));
         Assert.Equal(SearchIndexStatus.Ok, CompiledQuery.TryCompile(request, out CompiledQuery? compiled));
-        Assert.Equal(expandable, TypoExpansion.Expanding(compiled!.Text.Clauses, QueryPolicy.Default));
+        Assert.Equal(terms, compiled!.Text.Clauses.Count);
         var work = new QueryWork(CancellationToken.None);
         IReadOnlyList<string>[] alternatives = TypoExpansion.Expand(reader, compiled, QueryPolicy.Default, work);
         Assert.Equal(tolerant, work.Seeks > 0);
