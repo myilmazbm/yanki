@@ -27,6 +27,12 @@ internal sealed class RunContext(LoadOptions options, RunMetrics metrics, IReadO
 
     public Guid FanoutConversation => _fanoutConversation;
 
+    /// <summary>The newest acked fan-out messages (rev scenario targets).</summary>
+    public HotMessages Hot { get; } = new();
+
+    /// <summary>Reactions this process's clients hold (rev scenario).</summary>
+    public ReactionState Reactions { get; } = new();
+
     /// <summary>The traffic has stopped; uncontrolled closes are no longer reconnected.</summary>
     public CancellationTokenSource Stopping { get; } = new();
 

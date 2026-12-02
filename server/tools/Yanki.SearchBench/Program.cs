@@ -35,6 +35,8 @@ internal static class Program
                   [--qps n] [--edit-share x] [--delete-share x] [--reopen-ms n] --out <file>
                   Queries (forms by the selection rule) while a writer feeds, edits and deletes; rolls back at the end.
           clauses                                              Shows the BooleanQuery clause limit.
+          product-mix --index <generation dir of the product's index> [--out mix.json] [--seed n] [--sample n]
+                  The product measurement's query mix (m3-measure): words by df tier from the index, texts as typed.
 
         Defaults: --docs 30000000 --seed 1 --tail (layout's) --tail-flush 2000 --ram-mb 256 --conversations 500000 --users 50000 --jitter 0 --edits 0 --k 50 --warmup 3 --min 10
                   --max 200 --budget-ms 1500 --pass a; all profiles, all queries, all forms.
@@ -140,6 +142,8 @@ internal static class Program
                     cancel.Token).ConfigureAwait(false);
             case "clauses":
                 return Clauses();
+            case "product-mix":
+                return ProductMix.Run(Get("--index", string.Empty), Get("--out", "mix.json"), seed, Int("--sample", 200_000));
             default:
                 Console.WriteLine(Usage);
                 return 2;

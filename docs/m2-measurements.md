@@ -340,6 +340,15 @@ aynıdır (`docs/load-tools.md` "§1.3 madde 3"; `yanki-cluster load`). Raporlar
 | Önbellek | Koşular arasında soğutma yapılmadı, ama veritabanı koşular arasında kapanıp yeniden açıldı: koşudan sonraki üç SQL okumasında ve load-2 ile load-3'ün önceki okumasında veritabanının dosya sayaçları açılıştan beri yalnız 103–366 okuma gösterir ve plan önbelleğinde koşunun hiçbir ifadesi yoktur, yalnız okumanın kendi ifadeleri (ham `sql-before.txt` / `sql-after.txt`, commit'lenmedi; load-1'in önceki okumasında `up`'ın ifadeleri vardı). Yani her koşu veritabanının planları boş başlar; arabellek sayfaları da kapanışla düşer (arabellek ayrıca okunmadı). Kapanışın nedeni olarak `AUTO_CLOSE` (Express'in varsayılanı) düşünülür, denetlenmedi. Sürücünün başındaki açılış madde 3'te kaydedilmedi (yük sürücüsü `sql-connectivity.txt` yazmaz); madde 4'te her koşuda hata günlüğünde görüldü. Fiziksel okuma: koşunun önceki ve sonraki okuması arasında `PAGEIOLATCH_SH` 621.563 / 632.192 / 650.268 bekleme (70,6 / 87,7 / 95,1 sn), `PAGEIOLATCH_EX` 857.148 / 894.409 / 1.114.861 (57,7 / 60,4 / 75,1 sn) (`set3-sql-snapshots.json`; `messages` ~13 GB, arabellek havuzu ~1,4 GB); koşu içindeki dağılımı ölçülmedi. Rampanın ve ısınmanın başının sayıları (ilk `/sync` en çok 574 / 453 / 439 ms, load-1'in ilk saniyesindeki 311 ms'lik parti) bu soğuk başlangıçta alınmıştır; ölçüt satırları ısınmadan sonraki kararlı pencereden gelir. load-1 tohumlamadan sonraki ilk koşudur (arada yalnız iki kısa `chaos-verdict`, load-1'in bir dakikalık yük ölçümünden önce bitti; aşağıda "Kurallar") |
 | Ek kayıt (ürün ayarı değil) | Her koşunun başında (bir dakikalık makine yükü ölçümünden önce) ve sürücü bittikten sonra SQL'in bekleme ve istatistik DMV'leri `sqlcmd` ile bir kez okundu (~0,1 sn; ikinci kümede düzensizdi, bu kümede her koşuda aynı); iz, örnekleyici ya da kışkırtma yok. Yük sürücüsü `sql-connectivity.txt` yazmaz (onu kaos sürücüsü yazar) |
 
+**Not (2026-12-01, `m3-measure`): SQL'in maskesi tutmadı.** Küme aracı SQL Server'ın işlemci maskesini süreç üzerinde dışarıdan
+koyuyordu (`ProcessorAffinity`); SQL Server bunu yaklaşık bir dakika içinde geri alır (M3'ün önce/sonra çiftinde işlemci
+örnekleyicisiyle görüldü: süreç ilk dakikadan sonra bütün mantıksal işlemcilerdeydi). Madde 3'ün ve madde 4'ün kayıtlı
+kümelerinde SQL de aynı araçla maskelendiği için kendi çekirdeklerine bağlı değildi; bu bölümlerde yazılan SQL maskesi
+(`0xF000` ve varsayılan düzenin SQL maskesi) koşunun durumunu anlatmaz. Sayılar ölçüldüğü gibi durur; yanlış olan yalnız düzenin
+tarifidir. Araç artık SQL sürecini yakınlık sınırı olan bir iş nesnesine koyar ve süreç maskesini ile SQL Server'ın kendi
+görüşünü koşunun başında ve sonunda geri okur (SQL Server'ın içinden bağlama LocalDB'de etkisiz kaldı: `m3-measurements.md` 4.1,
+`load-tools.md` "SQL'in işlemci sınırı").
+
 ### Sonuçlar
 
 Süreler ms; sütunlar ikinci kümeninki gibi (işlemci 5 sn'lik örneklerin ortalaması / p95'i, bir mantıksal işlemcinin yüzdesi).

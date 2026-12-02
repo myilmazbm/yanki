@@ -515,6 +515,14 @@ numaraları) ya da `--affinity none`. SQL maskesi yalnız kümenin kendi oluştu
 her koşunun başında uygulanır; paylaşılan bir örneğe dokunulmaz. Maskeler çekirdek ayırmaz: makinedeki başka iş yine orada koşar;
 rapor bunu yazar. Tek düğümlü `load` koşusu düğümlere ayrılan bütün çekirdekleri alır.
 
+**Maske süreç başladıktan sonra konur** (koşu kuranın bilmesi gereken). Araç düğümün, arama sürecinin ve üretecin maskesini
+`Process.Start`'tan hemen sonra `ProcessorAffinity` ile verir, süreç oluşturulurken değil. İçerideki .NET çalışma zamanı işlemci
+sayısını (`Environment.ProcessorCount`; iş parçacığı havuzu, sunucu çöp toplayıcısının yığın sayısı, arama yürüyüşünün yan yana
+sayısı ondan türer) açılışında bir kez okur; o okuma maskeden önce olursa makinenin bütün mantıksal işlemcilerini sayar ve koşu
+boyunca öyle kalır. Bu bir yarıştır, araç onu kapatmaz; M3'ün kayıtlı kümeleri bu düzenle alındı. Bir koşunun ne gördüğü raporda
+okunur: üreteç `generator.runtime.processorCount` ve `gc.configuration.HeapCount`, düğüm `server.runtime.gcHeaps`, her düğümün ve
+arama sürecinin dökümü `processorCount`; maskeninkinden büyükse o süreç bütün makineyi saymıştır.
+
 **Küme tanımı** (`<klasör>\cluster.json`, `yanki-cluster/1`; klasör `%LOCALAPPDATA%\yanki-e2e\<ad>`, `--name`, `--root`). Sır
 taşımaz; yerel yol taşıdığı için rapor değil çalışma dosyasıdır. İçinde: veritabanı adı, LocalDB örneği ve `up`'ın neyi oluşturduğu
 (yalnız onlar silinir), bağlantı dizesinin ortam değişkeni adı; `secrets` türetme kuralları: kullanıcı `k`'nın oturum belirteci
@@ -707,6 +715,130 @@ kayda geçer); koşudan sonra `-ReadsOnly` sayacı yeniden yazar: farkın geçmi
 `yanki-seed report` ile her koşuyla kaydedilir. 16 binden çok WS bağlantısı tek bir yerel adresten tek bir uzak uca açılamaz:
 uzak düğümde `--source-addresses` makinenin kendi adresleriyle verilir ya da `--users` düşürülür (HTTP isteği rastgele bir istemcinin
 belirteciyle gider; `/sync` dilimi üyelik dağılımından gelir).
+
+### M3 eklemeleri (`m3-measure`, 2026-12-01)
+
+**P14.** (b) Üretecin olay dosyası (`yanki-wsload-events/2`, alan eklendi) istemci başına aldığı her `ResyncRequired`'ı
+`r`: `[an, uç, kapsadığı konuşma sayısı]` olarak taşır (0 = tam). (c) Kaos kararı bunları aralıklara yerleştirir
+(`ResyncRule`): öldürme aralığı içindeki her istemcinin resync'i zamanla, yuvaya dönüş aralığındaki yalnız taşınan istemcininki
+aralık içi sayılır ve aralık başına raporlanır (`outsideIntervals.resyncRequiredInside`); aralık dışındaki her biri geçerli
+koşuyu **başarısız** yapar, raporun sayısının olay dosyasının yerleştirdiğinden fazla olması da (P14'ten önce yazılmış dosya)
+başarısızdır. (d) `up` kümenin kendi LocalDB veritabanını `AUTO_CLOSE OFF` ile bırakır (`YANKILOAD_CONNECTION`'ın adlandırdığı
+bir sunucuya dokunmaz); `load` raporu üretecin başında ve sonunda veritabanının önbellek durumunu yazar (`sqlCache`:
+`AUTO_CLOSE`, arabellekteki sayfası, plan önbelleğindeki planı). Kayıt önbellek koşulunu buradan okur.
+
+**`yanki-seed --m3-shape`** (dalga 1'in önce/sonra çiftinin uç verisi, P20 (ag)): her mesaj eksik bir tepki özeti taşır
+(`[["👍",2,"<ilk tepki verenin kimliği>"]]`: iki tepki veren, biri listede) ve `reactions`'ta iki satırı vardır, yani geçmiş
+sayfasının her satırı "benim tepkim" aramasını yapar ve `myReactions` zarfına girer; konuşma içinde `seq % 3 = 1` olan mesaj
+köktür, öteki ikisi o konuşmanın en son köküne yanıttır (mesajların üçte ikisi); yanıtı olan her kökün `thread_meta` satırı
+tohumlamanın sonunda tek bir küme ifadesiyle yazılır. Mesaj evresinin içinden sürdürülemez (yanıtın kökünün kimliği yalnız onu
+yazan süreçtedir).
+
+**`rev` trafiği** (`yanki-wsload`, §6 "Sıcak yol"; hepsi fan-out kanalında, `--fanout-channel` ister):
+`--reaction-rate n` saniyede n tepki (kanalın rastgele bir üyesi, en son onaylanmış 256 fan-out mesajından biri, sekiz emojiden
+biri; aynı üye–mesaj–emoji üçlüsünde ekleme ve kaldırma sırayla), `--edit-rate n` saniyede n düzenleme (aynı mesajlardan birini
+göndereni düzenler), `--react-burst-at t` kararlı durumun t'nci anında kanalın her üyesi en son mesaja (`--react-burst-window`,
+10 sn) içinde düzgün rastgele bir anda bir kez tepki verir (🔥, sürekli akışta yok: her biri eklemedir), `--reconnect-at`
+dalgası (madde 4'ünkü gibi) `rev` trafiği sürerken. Ölçülen: tepki ve düzenleme akışlarının ack süresi; bir değişikliğin
+amaçlanan anından her alıcıda `MessageChanged`'in çözümlenmesine (canlı yol; `(mesaj, rev)` ack'ten eşlenir, ack'ten önce
+gelen teslim bekletilir); istemci `rev` su işaretini canlı ve oynatılan `MessageChanged`'den tutar ve sonraki `Hello`'nun
+`sinceRev`'inde gönderir; yeniden bağlanma ya da `ResyncRequired` sonrası `/sync`'te `lastRev`'i ilerlemiş her konuşmayı
+`/changes` sayfalarıyla okur (istek sayısı, süre ve değişiklik sayısı: "`/changes` yükü"). Evreler amaçlanan ana göre ayrılır:
+patlama `[t, t + pencere + 20 sn)`, dalga `[t, t + 60 sn)`, kalanı sürekli evre; her evrenin fan-out ve sohbet ack p99'u
+(< 30 ms) ve fan-out canlı teslim p99'u (< 150 ms) ayrı denetimdir (`rev.<evre>.…`), biri kalırsa koşu kalır. Dalga evresinin
+içindeki tel çiftleri sayılır (`rev.wireDuplicatesInWave`), dışındakiler yine başarısızdır. Rapor: `generator.rev` (evre başına
+hızlar, ack ve teslim dağılımları, `ResyncRequired`), `streams.reaction` ve `streams.edit`.
+
+**Arama süreçleri** (`yanki-cluster search up [--count 2] [--search-cores a-b] [--ready-timeout 4h]`, `search down`,
+`search status`): kümenin klasöründe her biri kendi indeks dizini olan `search` rolünde süreçler (mesh kapalı; SQL'den beslenir,
+yükte sorgu almaz); ilk açılış indeksi SQL'den kurar, `up` hazır olana kadar bekler. `load --search` çalışmayanı başlatır,
+koşunun başında ve sonunda `search_nodes` satırlarını (hazır, belge, besleme gecikmesi, indeks boyutu) rapora yazar
+(`search`) ve koşu sonunda biri durmuşsa koşuyu geçersiz sayar.
+
+`search up --mesh on` arama süreçlerini sorgu alır yapar (arama adımı): api düğümü ve arama süreçleri mesh açık başlar ve
+birbirlerinin sertifikalarına izin verir (`SearchMesh`, küme tanımında kalır; `--mesh off` geri alır). Api düğümü arama
+süreçlerine yalnız mesh açık ve onların sertifikaları izin listesindeyken başlamışsa ulaşır: `search up --mesh on` arama süreçleri
+hazır olduktan sonra duran api düğümlerini başlatır; çalışan bir api düğümü başlangıcının ayarlarıyla kalır, araç onu adıyla yazar
+ve `stop` ile `start` gerekir. Araç çalışan bir api düğümünü mesh kapalı başlamışsa ya da bu `search up` arama süreci eklediyse veya
+`SearchMesh`'i değiştirdiyse adıyla yazar (eklenen sürecin sertifikası çalışan düğümün izin listesinde yoktur) (`m3-tools`'tan önce duran düğüm de başlatılmıyordu, arama adımında `search up --mesh on`'dan sonra
+`start 0` koşuldu).
+
+**SQL'in işlemci sınırı** (`--sql-cores`, `de2bb23`'ten beri): LocalDB `ALTER SERVER CONFIGURATION SET PROCESS AFFINITY`'yi hatasız
+kabul eder ama uygulamaz (`affinity_type` `AUTO` kalır) ve dışarıdan konan süreç maskesini bir dakika içinde geri alır. Araç SQL
+sürecini yakınlık sınırı olan kendi iş nesnesine (job object) koyar: sınırı çekirdek uygular, süreç yaşadıkça sürer. `load`
+koşunun sonunda süreç maskesini ve SQL Server'ın kendi görüşünü (`process_physical_affinity`) okur, tutmayan koşu geçersizdir
+(`sqlAffinityAtEnd`). İş nesnesi süreci ilk sınırlamadan sonra bırakmaz ve iç içe bir iş üstündekinden geniş olamaz: var olan bir
+kümenin SQL maskesi değişecekse (`cluster.json`'da `affinity.sql`) önce kümenin kendi örneği `sqllocaldb stop <örnek>` ve
+`sqllocaldb start <örnek>` ile yeniden başlatılır; yoksa yeni maske eskisiyle kesişen işlemcilerde kalır ya da hiç tutmaz.
+
+**Arama ölçümünün nüfusu ve indeksi** (`yanki-seed`): `--index-only` her şeyi yazar ama mesajları yazmaz (konuşmaların `last_seq`'i
+planlanan sayıdır); `--heavy-users n` son sıralara 10.000–20.000 (eşit aralıklı, ikisi dahil) üyelikli kullanıcılar, `--over-limit-users n`
+20.001 üyelikli kullanıcılar ekler (yalnız grup ve kanallarda; olağan çekilişe katılmazlar, sıfır verilince plan değişmez).
+`yanki-seed index --index-dir <dizin> [--rows-per-second n] [--feed-batch n] [--report f]` böyle bir tohumun indeksini ürünün
+`SearchRebuilder`'ıyla kurar: tarama `messages` yerine üretilen mesajları okur (zaman sırasında; konuşma, kalan mesaj sayısıyla
+orantılı bir Fenwick ağacından çekilir ve tam `last_seq`'inde biter; gövde arama ön çalışmasının `RealisticText`'i; kimlik
+milisaniye + konum, UUIDv7 düzeninde), yakalama ve sonraki besleme SQL'i okur. Hız ürünün uygulama yolunun hızıdır (tek iş
+parçacığı; geliştirme makinesinde boşta ~32.000, yükte ~21.000 belge/sn).
+
+**Arama trafiği** (`yanki-wsload search --url <api http> --ws <api ws> --users <tsv> --mix <json> --out <rapor>`): açık döngü
+`GET /api/v1/search` (`--rate 20`, `--warmup`, `--duration`, `--heavy-share 0.1`); gecikme planlanan andan son bayta. Raporun
+p50/p90/p99/en çok değerleri **yalnız 200 dönen isteklerin** dağılımıdır: api düğümünün 2 sn'lik 503'ü, başarısız ya da zaman
+aşımına uğrayan istek (durum 0) yüzdeliklere girmez, yanında `failed` ve `statuses` olarak sayılır; `--raw` satırları hepsini
+süresiyle taşır. Bir satırı bu yüzdelikle yargılayan, 200 olmayanların payını yanında okur. Kullanıcı
+dosyası SQL'den (sıra, kimlik, üyelik sayısı, kullanıcının bir konuşması, o konuşmanın başka bir üyesi); karışım dosyası ad, tür,
+`q`, süzgeç (`none`, `in`, `from`, `recent`), sayfa, ağırlık. 20.000'den çok üyelikli kullanıcı 30 sn'de bir sorar, 422 beklenir.
+Sonda (`--probe-users a,b,… --probe-conversation <id> [--probe-poll-ms 125] [--probe-timeout 30s]`): yeni, düzenlenmiş ve silinmiş
+mesajın aramada görünme gecikmesi (Ack'ten). Rapor: bütün, sorgu başına, üyelik onda birlikleri, ağır kullanıcılar, sonda;
+`--raw` istek başına satır. `yanki-searchbench product-mix --index <kuşak dizini>` ürünün indeksinden karışım dosyasını yazar.
+
+**Dalganın gönderene göre ayrımı** (`yanki-wsload`, `b5debf8`): `--reconnect-at` verilen her koşuda rapor `generator.waveSplit`'i
+taşır: amaçlanan anı dalganın dakikasında (`[dalga, dalga + 60 sn)`) olan fan-out ve sohbet gönderimlerinin send→ack dağılımı,
+gönderen dalgada koptuysa `abortedAckMs`'te, kopmadıysa `othersAckMs`'te. Tanıdır, denetim değildir.
+
+**Dalga tanısı** (`m3-measurements.md` 5.6–5.7; yeniden koşmak için). Küme bölüm 3'ün verisidir; düzen üreteç 0-7, SQL 8-15,
+düğüm 16-31 (mantıksal):
+
+```powershell
+$env:YANKILOAD_RUN_SECRET = '<koşunun sırrı>'
+$c = 'server\tools\Yanki.Cluster\bin\Release\net10.0\yanki-cluster.exe'
+& $c up --name m3pair --root <küme klasörü> --nodes 1 --users 15050 --gen-cores 0-3 --sql-cores 4-7 --node-cores 8-15 `
+  --seed:seed 1 --seed:dm-min 100 --seed:dm-max 2000 --seed:dm-alpha 1.1 --seed:groups 15000 --seed:channels 200 `
+  --seed:channel-max 2000 --seed:channels-1k 2 --seed:channels-5k 1 --seed:messages 50000000
+# main, arama rolü çalışırken (5.6'daki gibi): önce search up, sonra -Search
+& $c search up --name m3pair --root <küme klasörü> --count 2 --search-cores 8-15
+pwsh -File server\tools\Yanki.Cluster\scripts\wave-diagnostic.ps1 -ClusterExe $c -Root <küme klasörü> -Out <yeni klasör> -Search
+# başka bir yapı (ör. M2'nin kapanışı): o yapının çalışma ağacına b5debf8 alınır, araçlar Release derlenir, aynı küme klasörü
+pwsh -File server\tools\Yanki.Cluster\scripts\wave-diagnostic.ps1 -ClusterExe <o ağacın yanki-cluster.exe'si> -Root <küme klasörü> -Out <yeni klasör>
+```
+
+Betik SQL sürecini iş nesnesiyle kümenin kendi SQL maskesine (`affinity.sql`; `load` da ona sınırlar) sınırlar; farklı bir
+`-SqlMask` reddedilir. Maskeyi başta ve sonda geri okur (süreç maskesi ve SQL Server'ın görüşü): başta tutmazsa koşu başlamaz,
+sonda tutmazsa `driver.log`'a `INVALID` yazılır ve betik hatayla biter. Betik `load`'u dalgayla (`--wsload:reconnect-at 12m`) başlatır,
+üretecin `ramp:` satırından 833 sn sonra (dalgadan 8 sn önce) ve 150 sn daha sonra `sys.dm_exec_query_stats` (sorgu karmasına
+göre: girdi sayısı, yürütme, süre, işlemci, mantıksal okuma, `creation_time`, `plan_generation_num`) ve `sys.dm_os_wait_stats`
+görüntülerini alır, farkını `delta.txt`'ye yazar. `InBefore = False` ya da sonraki görüntüde yeni bir `creation_time` girdinin
+iki görüntü arasında önbellekten düştüğünü ya da yeniden derlendiğini gösterir: o satırın yürütme sayısı bir sayım değildir
+(5.7'deki M2'nin 62'si). Eski bir yapının aracı küme tanımındaki sonraki alanları (`role`, `searchNodes`, …) düşürerek yazar;
+`cluster.json` koşudan önce kopyalanır ve sonra geri konur.
+
+Betik ayrıca (`m3-sql-plans`'ın tanısından, `m3-tools`'ta izlenen betiğe alındı): koşu boyunca yanındaki `sample-cpu.ps1` ile
+saniyelik mantıksal işlemci doluluğunu ve beş saniyede bir koşunun süreçlerinin işlemcisini `cpu.jsonl`'e yazar (SQL'in doluluğu
+oradan, maskesinin işlemcilerinden okunur); ikinci görüntüden sonra plan önbelleğinin girdi başına (karma başına değil) bir
+yürütmenin maliyet yayılımını (`entries.txt`: ortalama, en az, en çok, son işlemci ve okuma) ve en çok işlemci kullanan sekiz
+girdinin önbellekteki planını (`plans\`) yazar; Query Store'un yükün başından ikinci görüntüye kadarki aralıklarla örtüşen
+çalışma istatistiklerini plan başına `query-store.txt`'ye yazar (önce Query Store'un durumu ve aralık uzunluğu; ayar okunur,
+değiştirilmez; satırlar bütün aralıkları kapsadığı için rampayı ve ısınmayı da içerir). **İki görüntünün farkı yeniden derlenen ya
+da önbellekten düşen bir girdinin yürütmelerini kaybeder; Query Store ikisinde de saymayı sürdürür, ikisi ayrıştığında okunacak
+olan Query Store'dur.** Örnekleyici "bizim" süreçleri varsayılan olarak adla sayar (`yanki`, `yanki-wsload`, `sqlservr`); başka
+bir paketin `yanki`'si ya da paylaşılan LocalDB örneğinin `sqlservr`'ı da böylece bizim sayılır. `-Pids` ve `-PidFile` (beş
+saniyede bir yeniden okunur) verilince yalnız o süreç kimlikleri bizimdir; dalga tanısı SQL'in, `load`'un ve altındaki süreçlerin,
+kümenin çalışan düğümlerinin kimliklerini `ours.pids`'e yazar ve örnekleyiciye verir (satırın `oursBy` alanı hangisinin
+kullanıldığını söyler). `m3-measurements.md` bölüm 3–5 ve 7'nin koşularını izlenmeyen eski bir kopya örnekledi; o kopya bizim süreçleri işlemci
+maskesiyle ayırıyordu. `sample-cpu.ps1 -NameForeign -Watch <maske>` ayrıca bizim olmayan, bir mantıksal işlemciyi aşan ve
+maskeye uzanan bir sürecin komut satırının ilk 200 karakterini ve üst sürecini yazar; komut satırı kullanıcı klasörü ya da
+paylaşılmaması gereken bir argüman taşıyabilir, çıktı koşu klasöründe kalır ve depoya girmez. Betiğin ilk sürümündeki maske
+karşılaştırması (`[uint64]` ile `ProcessorAffinity`, bir `IntPtr`) PowerShell'de hata veriyordu; `[uint64][int64]` ile
+düzeltildi.
 
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 

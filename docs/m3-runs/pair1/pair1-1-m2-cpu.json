@@ -1,0 +1,42 @@
+{
+ "label": "pair1-1-m2",
+ "source": "sampler (not committed): busy of each logical processor every second; CPU of yanki, yanki-wsload and sqlservr every 5 s; otherLp = busy of logical processors 0-23 minus our processes, in logical processors; the cluster SQL process ran on all processors after its first minute (process mask not held)",
+ "windows": {
+  "preMinute": {
+   "seconds": 61,
+   "busy0to23MeanPct": 8.3,
+   "busy0to23MaxPct": 14.2,
+   "busy24to31MeanPct": 15.9,
+   "oursLpMean": 0.0,
+   "otherLpMean": 1.96,
+   "otherLpMax": 2.47
+  },
+  "load": {
+   "seconds": 465,
+   "busy0to23MeanPct": 55.5,
+   "busy0to23MaxPct": 78.3,
+   "busy24to31MeanPct": 46.8,
+   "oursLpMean": 10.72,
+   "otherLpMean": 2.6,
+   "otherLpMax": 6.1
+  },
+  "history": {
+   "seconds": 403,
+   "busy0to23MeanPct": 18.8,
+   "busy0to23MaxPct": 68.3,
+   "busy24to31MeanPct": 40.7,
+   "oursLpMean": 0.7,
+   "otherLpMean": 3.82,
+   "otherLpMax": 13.33
+  },
+  "sync": {
+   "seconds": 402,
+   "busy0to23MeanPct": 18.9,
+   "busy0to23MaxPct": 56.2,
+   "busy24to31MeanPct": 22.8,
+   "oursLpMean": 1.27,
+   "otherLpMean": 3.26,
+   "otherLpMax": 8.0
+  }
+ }
+}

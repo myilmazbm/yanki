@@ -1,0 +1,91 @@
+{
+ "label": "pair2-3-main",
+ "source": "sampler (not committed): busy of each logical processor every second; CPU of yanki, yanki-wsload and sqlservr and of every process at >= 0.2 lp every 5 s; otherLp = busy of logical processors 0-23 minus our processes; SQL confined to 8-11 (0xF00) by a job object",
+ "sqlAffinity": {
+  "start": "mask 0xF00; sql view {{0,f00}}",
+  "end": "mask 0xF00; sql view {{0,f00}}"
+ },
+ "windows": {
+  "preMinute": {
+   "from": "2026-12-01T12:28:54.012041",
+   "to": "2026-12-01T12:29:56.018908",
+   "seconds": 61,
+   "busy0to23MeanPct": 7.4,
+   "busy0to23MaxPct": 14.5,
+   "busy24to31MeanPct": 37.2,
+   "oursLpMean": 0.0,
+   "otherLpMean": 1.79,
+   "otherLpMax": 2.4
+  },
+  "history": {
+   "from": "2026-12-01T12:29:57.550708",
+   "to": "2026-12-01T12:36:40.530105",
+   "seconds": 403,
+   "busy0to23MeanPct": 12.5,
+   "busy0to23MaxPct": 54.7,
+   "busy24to31MeanPct": 32.5,
+   "oursLpMean": 0.96,
+   "otherLpMean": 2.04,
+   "otherLpMax": 5.47
+  },
+  "sync": {
+   "from": "2026-12-01T12:36:40.531215",
+   "to": "2026-12-01T12:43:23.404392",
+   "seconds": 405,
+   "busy0to23MeanPct": 19.1,
+   "busy0to23MaxPct": 48.0,
+   "busy24to31MeanPct": 33.7,
+   "oursLpMean": 2.57,
+   "otherLpMean": 2.02,
+   "otherLpMax": 5.04
+  },
+  "history-warmSteady": {
+   "from": "2026-12-01T12:31:28.770661",
+   "to": "2026-12-01T12:36:28.770661",
+   "seconds": 300,
+   "busy0to23MeanPct": 11.2,
+   "busy0to23MaxPct": 23.8,
+   "busy24to31MeanPct": 30.9,
+   "oursLpMean": 0.78,
+   "otherLpMean": 1.9,
+   "otherLpMax": 2.49
+  },
+  "sync-waveSteady": {
+   "from": "2026-12-01T12:38:11.711988",
+   "to": "2026-12-01T12:43:11.711988",
+   "seconds": 301,
+   "busy0to23MeanPct": 19.0,
+   "busy0to23MaxPct": 33.3,
+   "busy24to31MeanPct": 34.0,
+   "oursLpMean": 2.59,
+   "otherLpMean": 1.97,
+   "otherLpMax": 2.98
+  }
+ },
+ "foreign": {
+  "preMinute": {
+   "verdict": "keep",
+   "strictBursts": {},
+   "ownerDrop": [],
+   "ownerListed": [
+    "vmmem 1.14 at 12:29:14.875121"
+   ]
+  },
+  "history-warmSteady": {
+   "verdict": "keep",
+   "strictBursts": {},
+   "ownerDrop": [],
+   "ownerListed": [
+    "vmmem 1.14 at 12:35:14.862528"
+   ]
+  },
+  "sync-waveSteady": {
+   "verdict": "keep",
+   "strictBursts": {},
+   "ownerDrop": [],
+   "ownerListed": [
+    "SearchIndexer 1.0 at 12:42:32.849338"
+   ]
+  }
+ }
+}

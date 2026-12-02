@@ -835,6 +835,22 @@ internal static class ChaosCommand
                 failures.Add(string.Create(CultureInfo.InvariantCulture, $"{checks.SyncFailuresOutside} recovery /sync failures of clients outside the affected sets"));
             }
 
+            // P14 (c): a ResyncRequired outside the kill and rehome intervals fails a valid run; one the events file does
+            // not place in time (a file written before P14 (b)) cannot be shown to be inside and fails it too.
+            if (checks.ResyncOutside > 0)
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill intervals and the moved clients of the rehome intervals: {checks.ResyncOutside} ResyncRequired (must be 0)"));
+            }
+
+            foreach ((string role, GeneratorReport r) in generatorChecks)
+            {
+                long unplaced = r.Resyncs - checks.ResyncPlaced.GetValueOrDefault(role == "canaries" ? "canary" : role);
+                if (unplaced > 0)
+                {
+                    failures.Add(string.Create(CultureInfo.InvariantCulture, $"{role}: {unplaced} ResyncRequired the events file does not place in time (not shown to be inside an interval)"));
+                }
+            }
+
             if (checks.WireDuplicatesOutside > 0)
             {
                 failures.Add(string.Create(CultureInfo.InvariantCulture, $"outside the kill and rehome intervals: {checks.WireDuplicatesOutside} wire duplicates (must be 0)"));
@@ -1100,6 +1116,26 @@ internal static class ChaosCommand
                 json.WriteNumber("recoverySyncFailures", checks.SyncFailuresOutside);
                 json.WriteNumber("recoverySyncFailuresOfRehomedClients", checks.SyncFailuresRehomed);
                 json.WriteNumber("wireDuplicates", checks.WireDuplicatesOutside);
+                json.WriteNumber("resyncRequired", checks.ResyncOutside);
+                json.WriteStartArray("resyncRequiredOutside");
+                foreach ((string role, long ordinal, long at, int conversations) in checks.ResyncOutsideList)
+                {
+                    json.WriteStartObject();
+                    json.WriteString("role", role);
+                    json.WriteNumber("ordinal", ordinal);
+                    json.WriteNumber("ticks", at);
+                    json.WriteNumber("conversations", conversations);
+                    json.WriteEndObject();
+                }
+
+                json.WriteEndArray();
+                json.WriteStartObject("resyncRequiredInside");
+                foreach ((string name, long count) in checks.ResyncInside)
+                {
+                    json.WriteNumber(name, count);
+                }
+
+                json.WriteEndObject();
                 json.WriteString("scope", "send errors, timeouts and RATE_LIMITED sends: outside kill intervals and, inside rehome intervals, of clients not moved; wire duplicates: outside every interval");
                 json.WriteEndObject();
 
@@ -1301,6 +1337,9 @@ internal static class ChaosCommand
     /// <summary>What the chaos verdict reads from a client process's wsload report (lead decision 2).</summary>
     private sealed record GeneratorReport(long WsRateLimited, long HttpRateLimited, long FillTruncated, long UnknownPath, List<(string Stream, double Target, double Reached)> Rates)
     {
+        /// <summary>The <c>ResyncRequired</c>s the process received (full and scoped), from its report.</summary>
+        public long Resyncs { get; init; }
+
         /// <summary>Steady-state scheduler lag: largest, p99 (ms) and the process CPU share of its cores (saturation, reported in chaos).</summary>
         public double LagMaxMs { get; init; }
 
@@ -1347,6 +1386,9 @@ internal static class ChaosCommand
             {
                 LagMaxMs = Number(lag, "max"),
                 LagP99Ms = Number(lag, "p99"),
+                Resyncs = root.TryGetProperty("resyncRequired", out JsonElement resync)
+                    ? (long)(Number(resync, "full") + Number(resync, "scoped"))
+                    : 0,
                 CpuPercent = Number(root.GetProperty("generator"), "cpuPercentOfAllotted"),
                 Start = new ClientStartCounts(
                     (long)Number(connections, "target"),

@@ -42,7 +42,8 @@ internal static class RunEvents
     /// <c>[endpoint, welcome, close, closeKind, resume, replayComplete, recoverySync, recoverySyncStatus, recovered]</c>,
     /// per client its failed sends (<c>s</c>: <c>[intended, resolved, endpoint, kind]</c>, kind 0 error, 1 timeout,
     /// 2 rate limited) and failed recovery <c>/sync</c>s (<c>f</c>: <c>[at, status, kind]</c>, kind 0 reconnect,
-    /// 1 ResyncRequired), the first-arrival timeline by path and the wire duplicates by path in the same buckets, and the
+    /// 1 ResyncRequired), every <c>ResyncRequired</c> received (<c>r</c>: <c>[at, endpoint, conversations]</c>, 0
+    /// conversations for a full one; P14 (b)), the first-arrival timeline by path and the wire duplicates by path in the same buckets, and the
     /// scheduler lag per bucket of intended time (samples, over the limit, largest in microseconds).
     /// </summary>
     public static void WriteEvents(LoadOptions options, RunMetrics metrics, RunContext context, IReadOnlyList<VirtualClient> clients, Stream destination)
@@ -122,6 +123,22 @@ internal static class RunEvents
                     json.WriteNumberValue(at);
                     json.WriteNumberValue(status);
                     json.WriteNumberValue(kind);
+                    json.WriteEndArray();
+                }
+
+                json.WriteEndArray();
+            }
+
+            List<(long At, int Endpoint, int Conversations)> resyncs = client.Resyncs;
+            if (resyncs.Count > 0)
+            {
+                json.WriteStartArray("r");
+                foreach ((long at, int endpoint, int conversations) in resyncs)
+                {
+                    json.WriteStartArray();
+                    json.WriteNumberValue(at);
+                    json.WriteNumberValue(endpoint);
+                    json.WriteNumberValue(conversations);
                     json.WriteEndArray();
                 }
 

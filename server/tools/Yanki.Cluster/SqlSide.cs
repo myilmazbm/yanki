@@ -197,6 +197,79 @@ internal static class SqlSide
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// Keeps the database open between runs (P14 (d)): Express creates databases with <c>AUTO_CLOSE ON</c>, which closed
+    /// M2's cluster database between runs, so every run started with empty plan and buffer caches.
+    /// </summary>
+    public static async Task SetAutoCloseOffAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        string name = CheckedName(DatabaseName(connectionString));
+        await using var master = new SqlConnection(Master(connectionString));
+        await master.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand($"ALTER DATABASE [{name}] SET AUTO_CLOSE OFF;", master) { CommandTimeout = 120 };
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>The database's cache state at a moment (P14 (d)): auto close, its pages in the buffer pool, its cached plans.</summary>
+    public sealed record CacheState(bool AutoClose, long BufferPages, long CachedPlans, DateTime ReadUtc);
+
+    public static async Task<CacheState> ReadCacheStateAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        await using var master = new SqlConnection(Master(connectionString));
+        await master.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            DECLARE @db int = DB_ID(@name);
+            SELECT CAST(d.is_auto_close_on AS int),
+                   (SELECT COUNT_BIG(*) FROM sys.dm_os_buffer_descriptors WHERE database_id = @db),
+                   (SELECT COUNT_BIG(*) FROM sys.dm_exec_cached_plans AS p
+                    CROSS APPLY sys.dm_exec_plan_attributes(p.plan_handle) AS a
+                    WHERE a.attribute = N'dbid' AND CAST(a.value AS int) = @db)
+            FROM sys.databases AS d WHERE d.database_id = @db;
+            """,
+            master)
+        { CommandTimeout = 120 };
+        command.Parameters.Add("@name", SqlDbType.NVarChar, 128).Value = DatabaseName(connectionString);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        return new CacheState(reader.GetInt32(0) == 1, reader.GetInt64(1), reader.GetInt64(2), DateTime.UtcNow);
+    }
+
+    /// <summary>
+    /// Confines the instance's process to <paramref name="mask"/> with a job object (<see cref="Native.ConfineToJob"/>)
+    /// unless its mask already is that; returns the mask as read back afterwards.
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static async Task<string> ConfineAsync(string connectionString, ulong mask, CancellationToken cancellationToken)
+    {
+        int pid = await ProcessIdAsync(connectionString, cancellationToken);
+        using var process = System.Diagnostics.Process.GetProcessById(pid);
+        if ((ulong)(long)process.ProcessorAffinity != mask)
+        {
+            Native.ConfineToJob(process, mask);
+        }
+
+        return await AffinityAsync(connectionString, cancellationToken);
+    }
+
+    /// <summary>
+    /// The instance process's affinity mask as Windows reports it, when SQL Server's own view
+    /// (<c>sys.dm_os_sys_info.process_physical_affinity</c>) agrees; otherwise both.
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static async Task<string> AffinityAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        int pid = await ProcessIdAsync(connectionString, cancellationToken);
+        using var process = System.Diagnostics.Process.GetProcessById(pid);
+        string mask = Native.Hex((ulong)(long)process.ProcessorAffinity);
+        await using var master = new SqlConnection(Master(connectionString));
+        await master.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("SELECT process_physical_affinity FROM sys.dm_os_sys_info;", master);
+        string view = (string?)await command.ExecuteScalarAsync(cancellationToken) ?? string.Empty;
+        string expected = "{{0," + mask[2..].ToLowerInvariant() + "}}";
+        return string.Equals(view, expected, StringComparison.Ordinal) ? mask : $"{mask} (SQL Server sees {view})";
+    }
+
     public static async Task DropDatabaseAsync(string connectionString, CancellationToken cancellationToken)
     {
         string name = CheckedName(DatabaseName(connectionString));

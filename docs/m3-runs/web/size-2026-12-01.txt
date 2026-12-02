@@ -1,0 +1,56 @@
+$ node scripts/measure-size.mjs
+
+@yanki/web bundle size (vite build, gzip level 9, brotli quality 11)
+
+file                                                    raw       gzip     brotli
+---------------------------------------------------------------------------------
+first load
+  assets/context-BW0QNASV.js                        0.46 kB    0.31 kB    0.26 kB
+  assets/data-DoGiSKZA.js                          10.96 kB    4.32 kB    3.87 kB
+  assets/errors-CjMDJOLm.js                         0.55 kB    0.31 kB    0.26 kB
+  assets/failures-DbhwY5sZ.js                       1.98 kB    0.91 kB    0.84 kB
+  assets/index-C1w3DNcF.js                        457.75 kB  149.91 kB  126.70 kB
+  assets/index-CmwismA-.css                        35.56 kB    7.24 kB    6.35 kB
+  assets/locale-B9Hn3R8S.js                         1.33 kB    0.70 kB    0.61 kB
+  assets/SectionLayout-DA2Qqoqz.js                 60.00 kB   21.50 kB   19.52 kB
+  assets/services-CXX4f3zm.js                       5.17 kB    2.13 kB    1.89 kB
+  assets/store-Cg2eVVKB.js                          1.70 kB    0.82 kB    0.73 kB
+  assets/ui-hia1tF-s.js                           141.30 kB   46.66 kB   40.77 kB
+  assets/uuid-Dvi1ZnV4.js                           0.53 kB    0.32 kB    0.30 kB
+  total                                           717.27 kB  235.12 kB  202.10 kB
+lazy
+  assets/activity.lazy-BtHSho_N.js                  9.72 kB    4.34 kB    3.86 kB
+  assets/admin.lazy-BeTc7d9i.js                    88.96 kB   29.68 kB   24.32 kB
+  assets/arrow-left-I-KTfttZ.js                     0.19 kB    0.17 kB    0.15 kB
+  assets/DeleteDialog-jncJvwDG.js                   1.71 kB    0.92 kB    0.78 kB
+  assets/emoji-D5SrohyA.js                         43.92 kB   10.72 kB    5.67 kB
+  assets/EmojiPicker-DnygfZPG.js                    1.76 kB    1.02 kB    0.88 kB
+  assets/engine-Cw8NYdWq.js                       214.80 kB   64.93 kB   56.90 kB
+  assets/FailureNote-BGw72aGU.js                    2.01 kB    1.09 kB    0.97 kB
+  assets/featureLevel-BSp4hdVK.js                   0.51 kB    0.34 kB    0.28 kB
+  assets/fileRoute-DmjkYxw7.js                      0.58 kB    0.29 kB    0.24 kB
+  assets/foldName-DYqe_wCO.js                       0.30 kB    0.26 kB    0.22 kB
+  assets/http-PZFBssv1.js                         104.94 kB   30.22 kB   26.24 kB
+  assets/MentionPicker-BBn8On8m.js                  4.50 kB    2.23 kB    2.02 kB
+  assets/message-square-reply-xQ2-dCAp.js           0.34 kB    0.25 kB    0.23 kB
+  assets/MessageActions-D8e2s2IZ.js                 4.77 kB    2.32 kB    2.00 kB
+  assets/MessageEditor-CnQnzkbH.js                  4.55 kB    2.28 kB    1.95 kB
+  assets/messageLink-CKvtVpgp.js                    0.61 kB    0.36 kB    0.30 kB
+  assets/MessageList-D1TKzZs4.js                    2.15 kB    1.23 kB    1.10 kB
+  assets/messages-D9aRYLih.js                       1.14 kB    0.55 kB    0.50 kB
+  assets/messages-N5xSS1r_.js                       2.90 kB    1.25 kB    1.11 kB
+  assets/new-chat.lazy-CpUIFFw0.js                 12.45 kB    5.47 kB    4.75 kB
+  assets/paged-BODKUmqQ.js                          2.37 kB    1.17 kB    1.06 kB
+  assets/pencil-B7PovwKQ.js                         0.29 kB    0.23 kB    0.21 kB
+  assets/ReactButton-CdqHdL0_.js                    7.30 kB    3.12 kB    2.81 kB
+  assets/ReactionDetailDialog-D3qaL5j3.js           3.92 kB    1.86 kB    1.64 kB
+  assets/search-DLCSi_yS.js                         2.40 kB    1.15 kB    1.05 kB
+  assets/search.lazy-CnMcVVSq.js                   33.09 kB   13.10 kB   11.35 kB
+  assets/settings.lazy-BJsbVDDg.js                  8.27 kB    3.63 kB    2.91 kB
+  assets/teams.lazy-BwhyQ9Ek.js                    63.93 kB   19.80 kB   16.78 kB
+  assets/ThreadPanel-D9slnJCB.js                   12.21 kB    4.82 kB    4.28 kB
+  assets/UserPicker-UPNTuezF.js                     6.87 kB    3.26 kB    2.87 kB
+  total                                           643.46 kB  212.05 kB  179.44 kB
+
+Budget 250.00 kB gzip for the first load: within (235.12 kB).
+

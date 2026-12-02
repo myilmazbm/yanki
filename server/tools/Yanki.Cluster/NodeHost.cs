@@ -121,6 +121,7 @@ internal static class NodeHost
         Directory.CreateDirectory(node.DataDirectory);
         Directory.CreateDirectory(node.LogDirectory);
         node.Starts++;
+        mesh |= cluster.SearchMesh;
         node.Mesh = mesh;
         node.DumpPath = Path.Combine(node.DataDirectory, string.Create(
             CultureInfo.InvariantCulture,
@@ -142,7 +143,7 @@ internal static class NodeHost
             "serve",
             "--environment", "Production",
             "--data-dir", node.DataDirectory,
-            "--role", "api",
+            "--role", node.Role,
             "--urls", $"http://127.0.0.1:{port}",
             "--set", "Yanki:Database:MigrateOnStartup=false",
             "--set", "Yanki:Server:AllowInsecureHttp=true",
@@ -166,10 +167,22 @@ internal static class NodeHost
             start.ArgumentList.Add(argument);
         }
 
+        if (node.IndexDirectory is { } index)
+        {
+            start.ArgumentList.Add("--set");
+            start.ArgumentList.Add($"Yanki:Search:IndexDirectory={index}");
+        }
+
         for (int i = 0; i < cluster.Nodes.Count; i++)
         {
             start.ArgumentList.Add("--set");
             start.ArgumentList.Add($"Yanki:Cluster:AllowedPeerThumbprints:{i.ToString(CultureInfo.InvariantCulture)}={cluster.Nodes[i].Thumbprint}");
+        }
+
+        for (int i = 0; i < cluster.SearchNodes.Count; i++)
+        {
+            start.ArgumentList.Add("--set");
+            start.ArgumentList.Add($"Yanki:Cluster:AllowedPeerThumbprints:{(cluster.Nodes.Count + i).ToString(CultureInfo.InvariantCulture)}={cluster.SearchNodes[i].Thumbprint}");
         }
 
         foreach (string setting in cluster.NodeSettings)
