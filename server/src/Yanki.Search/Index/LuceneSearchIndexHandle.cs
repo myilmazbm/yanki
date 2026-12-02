@@ -617,7 +617,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         double joint = strict is null ? requirements.Joint(reader) : Math.Min(1, alternatives.Sum(r => r.Joint(reader)));
 
         int segments = reader.Leaves.Count;
-        var shape = new QueryShape(reader.NumDocs, driving, joint, compiled.Scopes.VisibleDocuments, compiled.Scopes.Spread(segments), compiled.Scopes.Count, segments, compiled.Limit + 1);
+        var shape = new QueryShape(reader.NumDocs, driving, joint, compiled.Scopes.VisibleDocuments, compiled.Scopes.Spread(segments), compiled.Scopes.Count, segments, compiled.Limit + 1, _policy.Parallelism, _policy.ParallelAfter);
         FormChoice choice = FormSelection.Choose(shape, _policy.ForcedForm);
         var work = new QueryWork(cancellationToken, _policy.CancellationProbe);
         IReadOnlyList<Collected> hits = QueryWalk.Run(reader, compiled, choice.Form, _policy, work, strict, requirements);

@@ -30,7 +30,9 @@ internal enum FilterForm
 /// <param name="Scopes">Conversations in the filter.</param>
 /// <param name="Segments">Segments of the reader.</param>
 /// <param name="Wanted">Results the walk collects (page size + 1).</param>
-internal readonly record struct QueryShape(long LiveDocuments, long DrivingDocFreq, double Joint, long VisibleDocuments, long Spread, int Scopes, int Segments, int Wanted);
+/// <param name="Parallelism">Segments a long term-form walk reads side by side (<see cref="QueryPolicy.Parallelism"/>).</param>
+/// <param name="ParallelAfter">Work after which it does (<see cref="QueryPolicy.ParallelAfter"/>).</param>
+internal readonly record struct QueryShape(long LiveDocuments, long DrivingDocFreq, double Joint, long VisibleDocuments, long Spread, int Scopes, int Segments, int Wanted, int Parallelism = 1, long ParallelAfter = long.MaxValue);
 
 /// <summary>The form a query runs in and the two estimates it was chosen by (µs; the walk's log line carries them).</summary>
 internal readonly record struct FormChoice(FilterForm Form, double TermCost, double ConversationCost, bool Forced);
@@ -79,14 +81,14 @@ internal static class FormSelection
         if (shape.VisibleDocuments < 0 || shape.LiveDocuments <= 0)
         {
             // The term form reads at most the lead's postings; the conversation form has nothing to bound it by.
-            term = (ScopeMicros * shape.Scopes) + (PostingMicros * lead) + (CandidateMicros * lead * Pass(joint, lead / n));
+            term = (ScopeMicros * shape.Scopes) + (PostingMicros * Wall(lead, shape)) + (CandidateMicros * Wall(lead, shape) * Pass(joint, lead / n));
             conversation = double.PositiveInfinity;
         }
         else
         {
             double v = Math.Max(1, shape.VisibleDocuments) / n;
             double pass = Pass(joint, lead / n);
-            double leadReads = Math.Min(lead, k / Math.Max(pass * v, 1e-18));
+            double leadReads = Wall(Math.Min(lead, k / Math.Max(pass * v, 1e-18)), shape);
             term = (ScopeMicros * shape.Scopes) + (PostingMicros * leadReads) + (CandidateMicros * leadReads * pass);
             double reads = Math.Min(shape.VisibleDocuments, k / Math.Max(joint, 1e-18));
             double seeks = Math.Max(shape.Scopes, shape.Spread * reads / Math.Max(1, shape.VisibleDocuments));
@@ -95,6 +97,16 @@ internal static class FormSelection
 
         FilterForm form = forced ?? (conversation < term ? FilterForm.ConversationDriven : FilterForm.TermDriven);
         return new FormChoice(form, term, conversation, forced is not null);
+    }
+
+    /// <summary>
+    /// Lead postings as wall-clock work: past the side-by-side threshold (counted in lead postings and advances, about two
+    /// units a posting) the rest is shared by the threads.
+    /// </summary>
+    private static double Wall(double leadReads, in QueryShape shape)
+    {
+        double serial = Math.Min(leadReads, shape.ParallelAfter / 2.0);
+        return serial + ((leadReads - serial) / Math.Max(1, shape.Parallelism));
     }
 
     /// <summary>The share of the lead's postings that satisfy every requirement: P / ℓ (1 when the lead is the only one).</summary>
