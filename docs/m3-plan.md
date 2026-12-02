@@ -1254,6 +1254,17 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   bitince başlar. *İzleme:* yoğun 1.000 üyeli kanalın üyelerinde tek terimli sorgunun p99'u 50–100 ms'dir (konuşma biçimi
   kanalın yakın belgelerini okur). *Düzenek dersi:* paket bir kez öteki paketin "yük koşuyor" dosyasının üzerine yazdı (4,5 dk
   çakışma); dosya bundan sonra yalnız yokken yaratılır, var olanın üzerine yazılmaz.
+  (gr) **`m3-web-switch2` birleşti (2026-12-02): (fo)'daki paket.** Son açılan 50 konuşmanın zaman çizelgesi penceresi
+  istemci başına saklanır; yalnız depodakiyle aynıysa (o sürümde tam okunmuş, gönderim kuyruğu değişmemiş, en yeni mesaja
+  ulaşıyor) ve yalnız en yeni mesajdan açılışta kullanılır: satırlar ilk görüntüdedir, depo okunmaz. Saklanan pencere abone
+  değildir; değişen, silinen, kullanıcısı ya da istemcisi değişen pencere düşer. *Tanı* (paylaşılan makine, 5 dönüşümlü çift):
+  geri dönüş 26,9 → 21,2 ms, ilk açılış 32,0 → 30,0 ms, öteki satırlarda kötüleşme yok; geri dönüşte bekleme işareti artık
+  hiç görünmüyor, depo okuması 103 → 51. İlk yük 235,7 kB (sınır 250). Pencere başına yaklaşık 52 kB bellek (50 pencere 2,6
+  MB). *Kararlar:* (1) Pencere çizim sırasında alınır, aboneliği etkide kurulur; arada gelen bir değişiklik bir sonraki
+  görüntüde çizilir. Kabul edilir: açık her pencerenin yaşadığı gecikmedir, "eski durumu gösterme" kuralı pencerenin alındığı
+  ana bakar. (2) Başı bilinen kısa konuşmaya geri dönüşte "Konuşmanın başı" hemen görünür (ilk açılışta önce yükleniyor
+  başlığı, sonra aynı şey): kabul edilir, son durum aynıdır. Konu paneli penceresi saklanmaz. Satırın yargısı sessiz
+  makinedeki yeniden alımdır ((fo): tutmazsa adlandırılmış istisna).
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
