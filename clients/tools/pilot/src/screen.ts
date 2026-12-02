@@ -225,6 +225,119 @@ export function cutScreen(
   return { text: text.length <= limit ? text : `${text.slice(0, limit - 1)}…`, cut: true };
 }
 
+// ---- the chat list's undrawn rows ------------------------------------------------------------
+
+/**
+ * What the page gives about the chat list (a virtual list: only the rows in view are drawn). Read
+ * in the page, judged here.
+ */
+export interface ListFacts {
+  /** How many rows are drawn. */
+  readonly drawn: number;
+  /** `aria-posinset` and `aria-setsize` of the drawn rows that carry them (the app may not). */
+  readonly positions: readonly { readonly pos: number; readonly size: number }[];
+  /** Whether the list's scroll box scrolls at all (when not, every row is drawn). */
+  readonly scrolls: boolean;
+  /** Pixels of the scroll box's content above the first drawn row and below the last one. */
+  readonly abovePx: number;
+  readonly belowPx: number;
+  /** The distance from one drawn row to the next, in pixels. */
+  readonly pitch: number;
+}
+
+/**
+ * Rows the list holds and does not draw; `exact` false when guessed from the scroll box, and then
+ * `aboveUpTo` and `belowUpTo` are the larger end of the guess (equal to `above` and `below` when
+ * exact or when both ends agree).
+ */
+export interface Undrawn {
+  readonly above: number;
+  readonly below: number;
+  readonly exact: boolean;
+  readonly aboveUpTo?: number;
+  readonly belowUpTo?: number;
+}
+
+/**
+ * How much more than a drawn row's pitch the virtual list may set aside for a row it has not yet
+ * drawn (measured 2026-12-02: 56.3 px apart when drawn, up to 58 px for a row never drawn, 3 %).
+ * Exact once the app's rows carry `aria-posinset`.
+ */
+const UNDRAWN_SLACK = 1.03;
+
+/**
+ * The rows not drawn above and below the drawn ones. The rows' own position in the whole
+ * (`aria-posinset` of `aria-setsize`) counts them exactly when every drawn row carries it; else the
+ * scroll box's height not covered by drawn rows gives the count. A row drawn before takes the
+ * pitch there, one never drawn a little more, and the box does not say which: the count is the
+ * range between the two divisions (equal for a short list; the list's few pixels of padding round
+ * away). Null when nothing is drawn (nothing to say).
+ */
+export function undrawnRows(facts: ListFacts): Undrawn | null {
+  if (facts.drawn <= 0) return null;
+  const valid = facts.positions.filter(
+    ({ pos, size }) => Number.isInteger(pos) && Number.isInteger(size) && pos >= 1 && size >= pos,
+  );
+  const unique = new Set(valid.map(({ pos }) => pos));
+  if (valid.length > 0 && unique.size >= facts.drawn) {
+    const first = Math.min(...unique);
+    const last = Math.max(...unique);
+    const size = Math.max(...valid.map(({ size }) => size));
+    return { above: first - 1, below: Math.max(0, size - last), exact: true };
+  }
+  if (!facts.scrolls || !(facts.pitch > 0)) return { above: 0, below: 0, exact: true };
+  const rows = (px: number, per: number) => Math.max(0, Math.round(px / per));
+  const fewest = (px: number) => rows(px, facts.pitch * UNDRAWN_SLACK);
+  const most = (px: number) => Math.max(fewest(px), rows(px, facts.pitch));
+  return {
+    above: fewest(facts.abovePx),
+    below: fewest(facts.belowPx),
+    exact: false,
+    aboveUpTo: most(facts.abovePx),
+    belowUpTo: most(facts.belowPx),
+  };
+}
+
+/**
+ * The line `look` prints after the chat list when it holds rows it does not draw (P20 (hc) (4)):
+ * how many and how to reach them. Null when every row is drawn.
+ */
+export function chatListNote(undrawn: Undrawn | null): string | null {
+  if (undrawn === null) return null;
+  const aboveUpTo = Math.max(undrawn.above, undrawn.aboveUpTo ?? 0);
+  const belowUpTo = Math.max(undrawn.below, undrawn.belowUpTo ?? 0);
+  if (aboveUpTo === 0 && belowUpTo === 0) return null;
+  const about = undrawn.exact ? '' : 'about ';
+  const count = (low: number, high: number) =>
+    low === high ? String(low) : `${String(low)} to ${String(high)}`;
+  const parts: string[] = [];
+  if (belowUpTo > 0) parts.push(`${about}${count(undrawn.below, belowUpTo)} more below`);
+  if (aboveUpTo > 0) parts.push(`${about}${count(undrawn.above, aboveUpTo)} above`);
+  const one = parts.length === 1 && aboveUpTo + belowUpTo === 1;
+  const ways: string[] = [];
+  if (belowUpTo > 0) ways.push('scroll down chats shows the rows below');
+  if (aboveUpTo > 0) ways.push('scroll up chats the rows above');
+  return `chat list: only the rows that fit on the screen are drawn; ${parts.join(' and ')} ${one ? 'is' : 'are'} in the list and not drawn (not missing): ${ways.join(', ')}, and open <title> finds any chat of the list by its title`;
+}
+
+/**
+ * The tree with `note` as a line of its own right after the list named one of `names` (at the
+ * list's depth); at the end when the list is not in the tree (a cut screen left it out).
+ */
+export function afterList(tree: string, names: readonly string[], note: string): string {
+  const lines = tree.split('\n');
+  const wanted = new Set(names.map((name) => name.trim().toLocaleLowerCase('tr-TR')));
+  for (let index = 0; index < lines.length; index += 1) {
+    const head = node(lines[index] ?? '');
+    if (head?.role !== 'list') continue;
+    if (!wanted.has(unquote(head.name).trim().toLocaleLowerCase('tr-TR'))) continue;
+    const end = subtreeEnd(lines, index);
+    lines.splice(end, 0, `${' '.repeat(head.depth)}- (${note})`);
+    return lines.join('\n');
+  }
+  return `${tree}\n- (${note})`;
+}
+
 /** The cut screen for the given shares: the parts, their marks and the summary line. */
 function render(
   lines: readonly string[],

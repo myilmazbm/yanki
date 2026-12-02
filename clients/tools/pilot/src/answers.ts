@@ -74,6 +74,51 @@ export function timeoutAnswer(message: string, newest: string | null): string {
   }
 }
 
+/** A thing `click` found, as its answer names it. */
+export interface Candidate {
+  readonly role: string;
+  /** Its accessible name, already shortened. */
+  readonly name: string;
+  /** The nearest named box around it ("Lojistik O5 kanalları"), '' when none. */
+  readonly context: string;
+  /** The landmarks around it, outermost first (`main`, `region "Kanallar"`). */
+  readonly landmarks: readonly string[];
+  /** Its address without the leading slash, '' when it has none. */
+  readonly href: string;
+}
+
+/**
+ * A candidate in a sentence: role, name, the named box around it and, when `where` (the name
+ * matched several things), the landmarks it sits in, so that two equal controls in two places
+ * (the teams tree on the left, the team page in the main pane) read apart.
+ */
+export function sayCandidate(one: Candidate, where: boolean): string {
+  const inside = where && one.landmarks.length > 0 ? `, inside ${one.landmarks.join(' › ')}` : '';
+  return `${one.role} "${one.name}"${one.context === '' ? '' : ` in "${one.context}"`}${inside}${one.href === '' ? '' : ` (${one.href})`}`;
+}
+
+/**
+ * What a list of several matches adds when two of them read alike and differ only in where they
+ * sit: they are one thing offered in two places, not one row drawn twice. '' otherwise.
+ */
+export function twoPlacesNote(found: readonly Candidate[]): string {
+  for (let first = 0; first < found.length; first += 1)
+    for (let second = first + 1; second < found.length; second += 1) {
+      const a = found[first];
+      const b = found[second];
+      if (a === undefined || b === undefined) continue;
+      if (
+        a.role === b.role &&
+        a.name === b.name &&
+        a.context === b.context &&
+        a.href === b.href &&
+        a.landmarks.join(' › ') !== b.landmarks.join(' › ')
+      )
+        return " Entries that read alike and sit in different regions are the same control offered in two places (a team's channels, for example, are listed in the teams tree on the left and on the team page in the main pane while it is open), not one row drawn twice.";
+    }
+  return '';
+}
+
 /**
  * Why no drawn message matched a command's fragment. `away` is the newest-messages button's name
  * when it is shown (the conversation is scrolled away from its newest messages), else null.

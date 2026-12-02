@@ -63,6 +63,13 @@ düğmeleri), **"Kaydediliyor"** / **"Bağlantı gelince kaydedilecek"** (düzen
 listesinde sırada bekleyen gönderim **"Sırada: …"**, yoldaki **"Gönderiliyor: …"**, gönderilemeyen **"Gönderilemedi: …"**
 diye görünür. Bunlar uygulamanın o an gösterdiğidir; uydurma.
 
+Bir mesaj satır sonlarını ekranda korur; `look` (erişilebilirlik ağacı) ile sohbet listesinin ve etkinliğin önizlemeleri
+ise satırlarını boşlukla birleştirip gösterir: çok satırlı bir mesajın ağaçta tek paragraf okunması bulgu değildir.
+Sohbet listesi yalnız ekrana sığan satırları çizer: çizilen son satırın altındaki satır eksik değildir; liste daha
+uzunsa `look` listenin hemen ardından altta ve üstte kaç satırın çizilmediğini yazar
+(`(chat list: only the rows that fit on the screen are drawn; 9 more below …)`), `scroll down chats` ya da `open <ad>`
+onlara ulaşır.
+
 Sırada bekleyen bir gönderimden ("Bağlantı gelince gönderilecek") vazgeçebilirsin: yanındaki **"Vazgeç"** düğmesi onu
 kuyruktan çıkarır, mesaj hiç gönderilmez (`click Vazgeç`; sırada birkaç mesaj varsa ret listesinden tırnaklı numarayla,
 `click Vazgeç "#2"`). Sıradaki mesaj düzenlenemez. Hiçbir komut bir gönderimi başarısız kılmaz: "Gönderilemedi" ancak
@@ -125,7 +132,8 @@ eşleşirse (ör. birkaç takımın "Genel"i) **hiçbirini açmaz**: adayların�
 gibi **#** ile bitiyorsa önce o ad aranır) ya da adresini `open-link chat/<id>` ile aç. Yanıt açtığı sohbetin başlığını ve adresini yazar; kastettiğin değilse dur.
 Sohbet listesinde, başlıkta ve arama ekranında bir kanal takımıyla birlikte adlandırılır: **`Genel · Operasyon O1`**
 (yalnız takımlar bölümündeki ağaçta ve takım sayfasında çıplak adıyla durur; sayfa yeni açıldığında takım listesi gelene
-kadar bir an çıplak ad görünebilir). Kanalı açmak için:
+kadar bir an çıplak ad görünebilir; `reload`, `open-tab` ve `open-link` başlığı, değişmez olana kadar en çok birkaç
+saniye bekleyip yazar). Kanalı açmak için:
 
 - **Takımıyla birlikte ad her zaman çalışır:** `open "Genel · Operasyon O1"`; noktayı yazmak zorunda değilsin
   (`open "Genel Operasyon O1"` ya da `open "Genel / Operasyon O1"` aynıdır).
@@ -181,7 +189,10 @@ okunmamış mesaj" ise), sonra adında bu geçeni arar. Sayıyı yazmak zorunda 
 tırnaklı numarayla seçersin: `click "duyurular kanalının ayrıntıları" "#2"`. Numara **o reddin kendi listesindeki**
 numaradır ve ekranın tamamını sayar, soldaki takım ağacı ve sohbet listesi de dahil (ekranın sırasıyla: sol liste ana
 bölmeden önce gelir). Bu yüzden komutu önce numarasız çalıştır, listeden numarayı al, sonra numarayla çalıştır ve `ok:`
-satırının adını verdiği şeyin kastettiğin olduğuna bak. Numarayı tahmin etme. Bir mesajın kendi düğmeleri yalnız mesajın üstündeyken görünür: onlar için `react`, `thread`, `menu`, `edit`,
+satırının adını verdiği şeyin kastettiğin olduğuna bak. Numarayı tahmin etme. Ret listesi her adayın durduğu bölgeyi
+de yazar (`inside region "Takımlar ve kanallar"`, `inside main › region "Kanallar"`): bir takımın sayfası açıkken
+kanalları hem soldaki takım ağacında hem takım sayfasında listelenir ve iki "… kanalının ayrıntıları" düğmesi aynı
+pencereyi açar; bu bir satırın iki kez çizilmesi değildir. Bir mesajın kendi düğmeleri yalnız mesajın üstündeyken görünür: onlar için `react`, `thread`, `menu`, `edit`,
 `delete` var. Sohbetin en yeni mesajlarına götüren düğme, sohbet yukarı kaydırılmışken görünür ve adı değişir: "En yeni
 mesajlara git", yeni mesaj gelince "3 yeni mesaj" ya da (sayı bilinmiyorsa) "Yeni mesajlar var"; `click "En yeni
 mesajlara git"` hepsini bulur. Bir mesajdaki bağlantı uygulamanın kendi adresiyse aynı sekmede açılır. Bir şey bulunamazsa
