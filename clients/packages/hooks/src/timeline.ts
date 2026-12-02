@@ -693,17 +693,22 @@ export class TimelineWindow {
     const { visibleFrom } = this.ranges();
     let cursor = after + 1n < visibleFrom ? visibleFrom - 1n : after;
     let range = this.heldAt(cursor + 1n);
-    for (;;) {
+    for (let step = 0; ; step += 1) {
       if (range === undefined) {
         // Not on the device: its surroundings are read (a detached range, or the live window).
         const around = await this.searchPage(generation, cursor + 1n, 'around');
         range = around === undefined ? undefined : this.heldAt(cursor + 1n);
         if (range === undefined) return this.placeUnreadUnknown(generation);
       }
-      const above = await this.readAbove(cursor, range, this.pageSize, generation);
+      // The first read takes the rows below the cursor with it (one round trip in the usual case).
+      const [above, below] = await Promise.all([
+        this.readAbove(cursor, range, this.pageSize, generation),
+        step === 0 ? this.readBelow(cursor + 1n, range, UNREAD_CONTEXT, generation) : undefined,
+      ]);
       const first = above.rows.find((view) => this.unreadOfOther(view));
       if (first?.seq !== undefined) {
-        await this.placeAtFirstUnread(generation, first, first.seq, range);
+        if (below !== undefined) this.commitUnread(first, range, below, above);
+        else await this.placeAtFirstUnread(generation, first, first.seq, range);
         return;
       }
       const last = above.rows.at(-1)?.seq;
@@ -775,6 +780,11 @@ export class TimelineWindow {
       this.readBelow(seq, range, UNREAD_CONTEXT, generation),
       this.readAbove(seq - 1n, range, this.pageSize, generation),
     ]);
+    this.commitUnread(first, range, below, above);
+  }
+
+  /** Places the window at `first`: `below` (a few rows above it on screen), then `above`. */
+  private commitUnread(first: MessageView, range: Held, below: Read, above: Read): void {
     this.commitPlacement(
       [...below.rows, ...above.rows],
       {
