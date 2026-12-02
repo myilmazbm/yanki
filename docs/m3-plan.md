@@ -1280,6 +1280,35 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   koyar ve çalışma zamanı maskenin işlemcilerini sayar (39 raporun hepsi böyle); (gq)'daki "süreç 32 işlemci görür" varsayımı
   yanlıştı ve düzeltildi. Geri dönüş satırının bir tanı satırında kullanılan geçici ölçüm kopyası depoya alınmadı (farkı
   kayıtta yazılı).
+  (gt) **`m3-wave` birleşti (2026-12-02): yakalama kabulü.** Düğüm başına tek kabul: oynatmanın SQL okumaları, `/sync` ve
+  `/changes` aynı sınırdan geçer (`Yanki:Realtime:CatchUpMaxConcurrentReads`, varsayılan 16); fazlası bağlantı ve iş parçacığı
+  tutmadan sırasını bekler, bekleme `ResyncRequired`'a çevrilmez. `ReplayMaxConcurrentReads` kalktı (ayarlıysa açılışta bir
+  uyarı). Yazma yolu, geçmiş sayfaları, boşluk doldurma ve Hello kabulden geçmez. Bekleyen HTTP okuması 10.000'i aşarsa `429`
+  alır; düğüm dururken bekleyenler sessizce biter (`503`). Dört ölçü aleti (bekleme süresi, çalışan, bekleyen, reddedilen).
+  *Tanı sayıları* (paketin düzeni, düğüm 8 işlemcide; onay p99'u dalga dakikasında, dört grup). Ölçütteki dalga (5.000
+  yeniden bağlanma): önce 35–53 ms (iki koşu), sonra 24–35 ms; fark koşudan koşuya yayılımın içindedir, sınır bu dalgada
+  bağlamıyor (SQL'de aynı anda en çok 14 yakalama deyimi). İki katı dalga (10.000): 87–113 ms → 48–81 ms, SQL'de aynı anda 40
+  → 16 deyim, kilit beklemesi kalmadı; bedeli `ReplayComplete` p99'u 3,7 → 4,3 sn ve `ResyncRequired` 38 → 99. Sınır 8'de 3,8
+  sn ve 178, 4'te 5,5 sn ve 451: varsayılan 16'dır. *Kalan gecikme* dalganın ilk iki saniyesindedir ve herkese eşit vurur:
+  düğümün 8 işlemcisi %87–96 doludur (kabul, Hello, oturum araması, Welcome); bu düzenin payıdır, satırı kaydın düzenindeki
+  (düğüm 16 işlemcide) yeniden alım yargılar. *Kararlar.* (1) **`/sync` ve `/changes` `429` verebilir; sözleşmeye girer**
+  (protokolün "Akış denetimi" cümlesi, iki ucun metni, hata tablosu, OpenAPI; kilit ayrı commit). (2) **Başlamış oynatma öne
+  geçer:** bir oynatmanın ilk okumasından sonraki okumaları (sayfa, devam) ilk okumasını bekleyenlerin ve HTTP okumalarının
+  önüne alınır; her iki sırada geliş sırası korunur, yer yine yalnız okuma süresince tutulur. Gerekçe: o oynatmanın kapıları
+  kapalıdır, canlı olayları birikir, taşarsa `ResyncRequired` olur ve dalgaya iş ekler (yukarıdaki 38 → 99). (3)
+  **Boyutlandırma bir düğüm eksikken doğru olacak biçimde yapılır:** düğüm başına sınır ≈ 2 × SQL zamanlayıcısı / (api düğümü
+  sayısı − 1), tek düğümde 2 × zamanlayıcı. Bedeli: bütün düğümlere aynı anda vuran bir dalgada SQL'e sınırın N/(N−1) katı
+  gider (çiftte iki katı), dalganın saniyeleri boyunca. Sınırı canlı düğüm sayısına göre bölmek (mesh üyeliği bilir) M7'nin
+  izleme listesindedir. Varsayılan 16 kalır; kurulum belgesi değeri SQL sunucusunun zamanlayıcı sayısından hesaplatır. (4)
+  **Kullanıcı başına üst sınır:** bir kullanıcının düğümde aynı anda bekleyen ya da çalışan en çok 16 HTTP yakalama okuması
+  olur (üç cihaz × (dört doldurma + bir `/sync`)); fazlası aynı `429`'u alır. Sabittir, ayar değildir: bozuk bir istemci
+  herkesin resume'unu kendi kuyruğunun arkasına koyamaz. (5) Üreteç `429`'u `retryAfterMs` sonra yeniden dener ve ayrı sayar
+  (bugün hata sayıp bırakıyor; varsayılan boyutta `429` hiç oluşmadı). (6) İstemci çekirdeği `/sync` ve doldurmada `429`
+  aldığında `retryAfterMs`'ten önce yeniden denemez (bugün kendi geri çekilmesi 1 sn'den başlar, sunucunun değeri de 1 sn'dir:
+  görünür fark yok, kural protokolündür). (7) Sınırı aşan Hello'nun yetki denetiminde bayat işaretli önbellek girdisinin
+  yeniden yüklenmesi kabulden geçmeyebilir: kabul edilir (seyrek, tek okuma). (1)–(6) `m3-catchup` paketidir; yük koşusu
+  yoktur, davranışı testler sabitler. Dalga satırına, 500M indeks işi işlemcileri bırakınca kaydın düzeninde bir tanı çifti
+  alınır; sessiz yeniden alım ondan sonradır.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
