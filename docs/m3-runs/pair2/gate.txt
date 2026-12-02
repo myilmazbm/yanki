@@ -22,4 +22,4 @@ valid run; process mask and SQL Server's process_physical_affinity read back at 
 (sql-affinity-start/end.txt). The first attempt (pair2-1-m2 at 11:28 UTC) ran with SQL unbound (ALTER SERVER CONFIGURATION
 has no effect on LocalDB) and was stopped and dropped (runs\dropped\pair2-1-m2-sql-unbound). The 500M index build runs on
 24-31 during the pair (lead: fine). Foreign processes seen on 0-23 at >= 1 lp in steady windows: vmmem (the owner's lab VMs,
-up since 29.11), node.exe (firebase MCP server, started 14:05 local), SearchIndexer.exe; each such phase is dropped and re-run.
+up since 29.11), node.exe (the owner's background software, started 14:05 local), SearchIndexer.exe; each such phase is dropped and re-run.
