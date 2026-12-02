@@ -143,6 +143,13 @@ export interface Timeline extends TimelineSnapshot {
   readonly markSeen: (seq: bigint) => void;
   /** The absolute indices of the rows on screen (the list's rendered range). */
   readonly setVisibleRange: (start: number, end: number) => void;
+  /**
+   * A place for the screen's own state of this window, opaque to this package (the web app keeps
+   * its virtual list's measured sizes there when the conversation is left). It belongs to the
+   * window: a revisit that reopens a kept window finds it again, any other gets a new, empty one.
+   * The screen checks what it put there before using it: the rows may differ.
+   */
+  readonly listState?: { current: unknown };
 }
 
 export interface TimelineOptions {
@@ -201,6 +208,8 @@ let takeLatest: (
 ) => TimelineWindow | undefined;
 /** A window in use again is no longer kept (React runs an effect's cleanup and setup again). */
 let unkeep: (kept: KeptTimelines<TimelineWindow>, timeline: TimelineWindow) => void;
+/** The window's `Timeline.listState`. */
+let listStateOf: (timeline: TimelineWindow) => { current: unknown };
 
 function keptKey(conversationId: string, pageSize: number, maxEntries: number): string {
   return `${conversationId}/${String(pageSize)}/${String(maxEntries)}`;
@@ -264,6 +273,8 @@ export class TimelineWindow {
   /** The highest `seq` seen since the window was last placed (ends a jump at the newest row). */
   private seenHere = -1n;
   private initial: TimelineStart;
+  /** `Timeline.listState`: the screen's, kept and dropped with the window. */
+  private readonly listState: { current: unknown } = { current: undefined };
 
   constructor(
     private readonly client: ChatClient,
@@ -385,6 +396,7 @@ export class TimelineWindow {
     unkeep = (kept, timeline) => {
       kept.drop(keptKey(timeline.conversationId, timeline.pageSize, timeline.maxEntries), timeline);
     };
+    listStateOf = (timeline) => timeline.listState;
   }
 
   readonly loadOlder = (): void => {
@@ -1277,6 +1289,7 @@ export function useTimeline(conversationId: string, options: TimelineOptions = {
       showLatest: timeline.showLatest,
       markSeen: timeline.markSeen,
       setVisibleRange: timeline.setVisibleRange,
+      listState: listStateOf(timeline),
     }),
     [snapshot, timeline],
   );

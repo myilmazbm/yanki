@@ -1,7 +1,8 @@
 import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import { ArrowDown } from 'lucide-react';
-import { forwardRef, memo, useEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, Ref } from 'react';
+import { flushSync } from 'react-dom';
 import { Virtuoso } from 'react-virtuoso';
 import type { ListProps as VirtuosoListProps, VirtuosoHandle } from 'react-virtuoso';
 import {
@@ -21,8 +22,13 @@ import type { ListProps } from '../../ui/index.ts';
 import { announce, Banner, Button, Spinner, useListNavigation, useT } from '../../ui/index.ts';
 import { atIndex, MessageRow, RowNavigation } from './MessageRow.tsx';
 import { failureOf, groupingOf, queued } from './rows.ts';
+import { boxOf, KeptList, keptSize, pageLook, restoredState } from './keptList.ts';
+import type { RowInputs } from './keptList.ts';
 import { focusRowWhenDrawn, onJumpAgain } from './target.ts';
 import { timelineMessages } from './messages.ts';
+
+/** The size the list gives a row it has not measured (see {@link LIST_SETTINGS}). */
+const DEFAULT_ROW_HEIGHT = 28;
 
 /**
  * The virtual list's settings. Spike C's (docs/spike-c-message-list.md §6): measured rows, a
@@ -36,14 +42,17 @@ import { timelineMessages } from './messages.ts';
  * throttling it is not gone (the README's open points): fewer frames jump, the largest is larger.
  *
  * `VITE_YANKI_TIMELINE_VARIANT=spike-c` exists for that tool only, which builds the app once more
- * to measure the jump before the change; a product build never sets it.
+ * to measure the jump before the change; a product build never sets it. That build also leaves
+ * out the revisit from kept sizes (`keepSizes`, m3-web-switch3): it has no size for an unmeasured
+ * row.
  */
 const LIST_SETTINGS =
   (import.meta.env.VITE_YANKI_TIMELINE_VARIANT as string | undefined) === 'spike-c'
-    ? { list: { skipAnimationFrameInResizeObserver: true }, prefetchRows: 0 }
+    ? { list: { skipAnimationFrameInResizeObserver: true }, prefetchRows: 0, keepSizes: false }
     : {
-        list: { skipAnimationFrameInResizeObserver: true, defaultItemHeight: 28 },
+        list: { skipAnimationFrameInResizeObserver: true, defaultItemHeight: DEFAULT_ROW_HEIGHT },
         prefetchRows: 25,
+        keepSizes: true,
       };
 
 /** What is on screen is read this long after the list last moved. */
@@ -239,6 +248,8 @@ function TimelineList({
   const failures = useOperationFailures(timeline.conversationId);
   const virtuoso = useRef<VirtuosoHandle>(null);
   const scroller = useRef<HTMLElement | null>(null);
+  // The list's scroller before the list reports it (it does in a later effect).
+  const frame = useRef<HTMLDivElement>(null);
   const { entries, firstItemIndex, placement, jump, hasNewer } = timeline;
 
   // ---- Where the list opens: the placement's row (a jump's target, the first unread message)
@@ -260,6 +271,103 @@ function TimelineList({
       : jump === undefined && placement.align === 'center'
         ? placement.key
         : undefined;
+
+  // ---- A revisit (m3-web-switch3): the list mounts from the sizes it measured when the
+  // conversation was left (`keptList.ts`), so its first frame draws the newest rows at their place;
+  // without them it measures first, which costs about three frames. Taken once, for the first
+  // placement only; anything that makes the sizes doubtful takes the first open's path.
+  const inputs: RowInputs = { firstUnreadKey, highlight, m3, offline, failures };
+  const [restore, setRestore] = useState(() =>
+    LIST_SETTINGS.keepSizes && placement.key === undefined && jump === undefined
+      ? restoredState(timeline.listState?.current, entries, inputs, placement.epoch)
+      : undefined,
+  );
+  const restoring = restore?.epoch === placement.epoch ? restore : undefined;
+  // A list mounted from kept sizes is another list than one that measures (see below).
+  const listKey = restoring === undefined ? String(placement.epoch) : `${String(placement.epoch)}k`;
+  const shown = useRef<{ box: string; inputs: RowInputs; entries: readonly TimelineEntry[] }>({
+    box: '',
+    inputs,
+    entries,
+  });
+  useEffect(() => {
+    shown.current.inputs = inputs;
+    shown.current.entries = entries;
+  });
+  // The box the rows were last laid out in, kept by a resize observer of the list's box and of
+  // its header (whose height follows the text size), so it is read only when one of them changes
+  // size, never in the frames of a scroll.
+  //
+  // A list mounted from kept sizes draws each row first as a box of its kept size, and is placed
+  // at its end in the first callback after the list learned its own height (its observer is
+  // older and runs just before in the same step; the rows' box is observed too until then); only
+  // then are the rows drawn, where they will be shown. All before that frame is painted. Drawing
+  // the rows at the top first would cost as much again, and a row whose size was not kept would
+  // change the list's height under the placement.
+  const fromKept = restoring !== undefined;
+  const [placing, setPlacing] = useState(fromKept);
+  const placingNow = useRef(placing);
+  useLayoutEffect(() => {
+    // A list that measures (a new placement before the kept one was placed, or kept sizes found
+    // doubtful) has nothing to place: what it reports is the reader's from its first callback.
+    if (!fromKept) placingNow.current = false;
+    const element = scrollerIn(frame.current);
+    if (element === null || typeof ResizeObserver === 'undefined') return;
+    const feed = element.querySelector('[role="feed"]');
+    const observer = new ResizeObserver((observed) => {
+      const own = observed.find((entry) => entry.target === element)?.borderBoxSize.at(0);
+      shown.current.box = boxOf(element, own?.inlineSize);
+      if (!placingNow.current || element.querySelector('[data-kept-size]') === null) return;
+      placingNow.current = false;
+      if (feed !== null) observer.unobserve(feed);
+      element.scrollTop = element.scrollHeight - element.clientHeight;
+      // The list reads its position from the scroll event and draws for it at once (it renders
+      // synchronously there); the browser's own event would come only in the next frame.
+      element.dispatchEvent(new Event('scroll'));
+      flushSync(() => {
+        setPlacing(false);
+      });
+    });
+    observer.observe(element);
+    const header = element.querySelector('[data-history-header]');
+    if (header !== null) observer.observe(header);
+    if (feed !== null && placingNow.current) observer.observe(feed);
+    return () => {
+      observer.disconnect();
+    };
+    // `fromKept` changes only with `listKey`.
+  }, [listKey, fromKept]);
+  const listState = timeline.listState;
+  useLayoutEffect(() => {
+    // Taken: a later list of this window uses only what this one leaves.
+    clearKept(listState);
+    // Read when the list is left, not now: the latest handle and the latest rows.
+    const list = virtuoso;
+    const latest = shown;
+    return () => {
+      // Left: the sizes go with the window. The list's handle is still there (its own cleanup
+      // runs after this one) and answers at once.
+      const handle = list.current;
+      const { box, inputs: last, entries: rows } = latest.current;
+      if (handle === null || box === '' || listState === undefined) return;
+      handle.getState((state) => {
+        keepList(listState, new KeptList(rows, state.ranges, last, pageLook(), box));
+      });
+    };
+  }, [listState]);
+  useLayoutEffect(() => {
+    if (restoring === undefined) return;
+    const element = scrollerIn(frame.current);
+    if (element === null || boxOf(element) !== restoring.box) {
+      // Another width or text size: the list measures as a first open does (a new list, in this
+      // same commit, before any paint).
+      placingNow.current = false;
+      setPlacing(false);
+      setRestore(undefined);
+    }
+    // The restore is for the list's first mount only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ---- Following new messages, the "new messages" button.
   const [atBottom, setAtBottom] = useState(true);
@@ -426,7 +534,7 @@ function TimelineList({
             : 'jumpOffline';
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
+    <div ref={frame} className="relative flex h-full min-h-0 flex-col">
       {notice === undefined || jump === undefined ? null : (
         <div className="border-b border-line p-2">
           <Banner
@@ -456,7 +564,7 @@ function TimelineList({
       )}
       <RowNavigation value={rowNavigation}>
         <Virtuoso<TimelineEntry, ListContext>
-          key={placement.epoch}
+          key={listKey}
           ref={virtuoso}
           scrollerRef={(element) => {
             scroller.current = element instanceof HTMLElement ? element : null;
@@ -467,20 +575,27 @@ function TimelineList({
           data={entries}
           context={context}
           firstItemIndex={firstItemIndex}
-          initialTopMostItemIndex={
-            placedIndex >= 0
-              ? { index: placedIndex, align: placement.align }
-              : { index: 'LAST', align: 'end' }
-          }
+          {...(restoring === undefined
+            ? {
+                initialTopMostItemIndex:
+                  placedIndex >= 0
+                    ? { index: placedIndex, align: placement.align }
+                    : { index: 'LAST', align: 'end' },
+              }
+            : { restoreStateFrom: restoring.state })}
           computeItemKey={(_index, entry) => entry.key}
           followOutput={followOutput}
           atBottomStateChange={(bottom) => {
+            // Before a list mounted from kept sizes is placed, it stands at its top for a moment
+            // that is never painted: what it reports then is not the reader's.
+            if (placingNow.current) return;
             setAtBottom(bottom);
             if (!bottom) setBottomSeq(newestSeq(entries));
             reportSeen();
           }}
           atBottomThreshold={48}
           rangeChanged={(range) => {
+            if (placingNow.current) return;
             timeline.setVisibleRange(range.startIndex, range.endIndex);
             onDrawnStart(range.startIndex);
             reportSeen();
@@ -501,6 +616,7 @@ function TimelineList({
               timeline.loadNewer();
           }}
           startReached={() => {
+            if (placingNow.current) return;
             if (timeline.hasOlder && !timeline.olderFailed) timeline.loadOlder();
           }}
           endReached={() => {
@@ -509,6 +625,14 @@ function TimelineList({
           components={COMPONENTS}
           itemContent={(index, entry) => {
             const position = index - firstItemIndex;
+            if (placing && restoring !== undefined)
+              return (
+                <div
+                  data-kept-size=""
+                  aria-hidden
+                  style={{ height: keptSize(restoring.state, position, DEFAULT_ROW_HEIGHT) }}
+                />
+              );
             const grouping = groupingOf(
               entry,
               position > 0 ? entries.at(position - 1) : undefined,
@@ -605,6 +729,19 @@ function newestSeq(entries: readonly TimelineEntry[]): bigint {
     if (entry?.kind === 'message') return entry.message.seq;
   }
   return 0n;
+}
+
+function scrollerIn(frame: HTMLElement | null): HTMLElement | null {
+  return frame?.querySelector<HTMLElement>('[data-virtuoso-scroller]') ?? null;
+}
+
+/** The kept list is taken (module-level: a value the hooks hand out is written outside render). */
+function clearKept(listState: { current: unknown } | undefined): void {
+  if (listState !== undefined) listState.current = undefined;
+}
+
+function keepList(listState: { current: unknown }, list: KeptList): void {
+  listState.current = list;
 }
 
 /** The highest `seq` of a row that is wholly on screen (or fills the screen). */
@@ -710,7 +847,10 @@ function HistoryHeader({ context }: { context: ListContext }) {
   const { timeline, topDrawn } = context;
   // One height in every state: a header that grows or shrinks would move the rows below it.
   return (
-    <div className="flex h-(--yk-size-control-lg) items-center justify-center gap-2 px-4 text-xs text-fg-muted">
+    <div
+      data-history-header=""
+      className="flex h-(--yk-size-control-lg) items-center justify-center gap-2 px-4 text-xs text-fg-muted"
+    >
       {timeline.olderFailed ? (
         <>
           <span>{t('historyFailed')}</span>

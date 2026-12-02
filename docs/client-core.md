@@ -824,6 +824,20 @@ değişiklik gelirse ilk işleme alındığı andaki satırları gösterir ve pe
 sonra). Bugünkü yerleştirmenin okuması ile aboneliği arasındaki yarışla (`changedWhilePlacing`) aynı türdendir. Thread
 panelinin penceresi tutulmaz. Ölçüsü `clients/tools/web-perf` (`--split` geçişin dökümünü verir).
 
+**Ekranın pencereye bıraktığı durum** (`Timeline.listState`, `m3-web-switch3`). Pencere ekran için tek bir kutu taşır; içini
+kancalar okumaz, pencereyle birlikte tutulur ve atılır: tutulan pencereyi yeniden kullanan geri dönüş kutuyu bulur, öteki her
+açılış yeni ve boş bir kutu alır. Web uygulaması konuşmadan ayrılırken sanal listenin ölçtüğü satır boylarını oraya koyar
+(`apps/web/src/features/timeline/keptList.ts`): satırlar (aynı girdi nesneleri, ya da geri dönüşün yeni sayfası onların en
+yeni kısmıysa o kısım), satırın boyunu değiştiren öteki girdiler (okunmamış ayracı, atlama hedefinin işareti, M3 parçaları,
+kuyruktaki gönderimin çevrimdışı hâli, hata notu), sayfanın görünüşü (belge kökünün öznitelikleri: tema, dil; yakınlaştırma)
+ve listenin kutusu (genişliği, yazı boyu) o anki gibiyse liste bu boylarla kurulur, ilk gözleminde sonuna yerleştirilir ve
+satırları orada, o kare boyanmadan çizer. Biri farklıysa liste ilk açılıştaki gibi ölçer. Kutu bir kez okunur (geri dönüş onu
+boşaltır, ayrılış yeniden doldurur); satırları pencereninkilerdir, kendi payı ölçülen boylardır. Ölçülen ağırlık birkaç kB
+değildir: `web-perf --split`'in yığın satırı (açılan konuşma başına, GC sonrası) bununla 139–149 kB, öncesinde 109–134 kB
+okudu; tutulan pencere başına yaklaşık 10–35 kB fazla, elli pencerede en çok yaklaşık 1,8 MB. Farkın dökümü çıkarılmadı;
+bir payı sanal listenin boy aralıklarıdır (eşit boylu ardışık satırlar için bir aralık, çeşitli satırlı 200 satırlık
+pencerede yüzlerce).
+
 **Açık pencerenin altında kalan satırlar** (P20 (gm)). Konuşma açıkken motor büyük bir boşluğu atlarsa (uzun uyku ya da uzun
 çevrimdışılık; en yeni sayfa su işaretinin çok üstünden başlar, `H` onun altına çıkar) ya da görünürlük sınırı yükselirse
 pencerenin satırları hiçbir tutulan aralıkta kalmaz. Yeniden okuma bunu görür: hâlâ tutulan satırlar kalır, altındakiler
