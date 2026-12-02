@@ -540,9 +540,17 @@ internal sealed record SearchRunReport(
 {
     private static double Percentile(double[] sorted, double p) => sorted.Length == 0 ? double.NaN : sorted[Math.Min(sorted.Length - 1, (int)Math.Ceiling(sorted.Length * p) - 1 < 0 ? 0 : (int)Math.Ceiling(sorted.Length * p) - 1)];
 
+    /// <summary>
+    /// One row of the report. The percentiles count every request with its own elapsed time, whatever it answered: a
+    /// 503, another status or a request that never answered (status 0, its time is when it was given up) is as slow as
+    /// it was (P20 (gs), decision 2). The answers that were not 200 stay counted by status beside them, and the
+    /// percentiles over the 200 answers alone (the rule before m3-index4, which the earlier record used) stay under
+    /// <c>only200</c>.
+    /// </summary>
     private static void WriteStats(Utf8JsonWriter json, string name, IEnumerable<SearchSample> samples)
     {
         SearchSample[] all = [.. samples];
+        double[] every = [.. all.Select(s => s.Ms).OrderBy(v => v)];
         double[] ok = [.. all.Where(s => s.Status == 200).Select(s => s.Ms).OrderBy(v => v)];
         json.WriteStartObject(name);
         json.WriteNumber("requests", all.Length);
@@ -555,16 +563,28 @@ internal sealed record SearchRunReport(
         }
 
         json.WriteEndObject();
+        if (every.Length > 0)
+        {
+            WritePercentiles(json, every);
+        }
+
         if (ok.Length > 0)
         {
-            json.WriteNumber("p50Ms", Math.Round(Percentile(ok, 0.50), 2));
-            json.WriteNumber("p90Ms", Math.Round(Percentile(ok, 0.90), 2));
-            json.WriteNumber("p99Ms", Math.Round(Percentile(ok, 0.99), 2));
-            json.WriteNumber("maxMs", Math.Round(ok[^1], 2));
             json.WriteNumber("meanResults", Math.Round(all.Where(s => s.Status == 200).Average(s => s.Results), 2));
+            json.WriteStartObject("only200");
+            WritePercentiles(json, ok);
+            json.WriteEndObject();
         }
 
         json.WriteEndObject();
+    }
+
+    private static void WritePercentiles(Utf8JsonWriter json, double[] sorted)
+    {
+        json.WriteNumber("p50Ms", Math.Round(Percentile(sorted, 0.50), 2));
+        json.WriteNumber("p90Ms", Math.Round(Percentile(sorted, 0.90), 2));
+        json.WriteNumber("p99Ms", Math.Round(Percentile(sorted, 0.99), 2));
+        json.WriteNumber("maxMs", Math.Round(sorted[^1], 2));
     }
 
     public string ToJson()
@@ -637,9 +657,10 @@ internal sealed record SearchRunReport(
 
     public string Summary()
     {
+        double[] every = [.. Steady.Select(s => s.Ms).OrderBy(v => v)];
         double[] ok = [.. Steady.Where(s => s.Status == 200).Select(s => s.Ms).OrderBy(v => v)];
         return string.Create(CultureInfo.InvariantCulture,
-            $"search: {Steady.Length} steady requests, {Steady.Count(s => s.Status != 200)} not 200, p99 {Percentile(ok, 0.99):F1} ms, max {(ok.Length > 0 ? ok[^1] : 0):F1} ms; probes {Probes.Length}; sched lag p99 {SchedLagP99Ms:F2} ms; over-limit {OverLimitAsked} asked, {OverLimitWrong} not 422");
+            $"search: {Steady.Length} steady requests, {Steady.Count(s => s.Status != 200)} not 200, p99 {Percentile(every, 0.99):F1} ms, max {(every.Length > 0 ? every[^1] : 0):F1} ms (every request); 200 only p99 {Percentile(ok, 0.99):F1} ms; probes {Probes.Length}; sched lag p99 {SchedLagP99Ms:F2} ms; over-limit {OverLimitAsked} asked, {OverLimitWrong} not 422");
     }
 }
 
