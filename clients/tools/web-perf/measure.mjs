@@ -778,9 +778,11 @@ function summary(results) {
   old('jump to a seq → target row painted', 'jumpMs');
   old('open at a first unread 4,000 back → its row painted', 'unreadOpenMs');
   old('open at a first unread 4,000 back → rows shown, no spinner', 'unreadSettledMs');
-  const shownIn = (pick) => results.filter((r) => typeof pick(r) === 'number').length;
+  // Runs that drew a timeline (a build without one on the route has no jump).
+  const jumped = results.filter((r) => 'jumpMs' in r);
+  const shownIn = (pick) => jumped.filter((r) => typeof pick(r) === 'number').length;
   console.log(
-    `rows never shown within 15 s (no time above): jump target in ${String(results.length - shownIn((r) => r.jumpMs))} of ${String(results.length)} runs (in the DOM in ${String(shownIn((r) => r.dom?.jumpMs))})`,
+    `jump target never shown within 15 s in ${String(jumped.length - shownIn((r) => r.jumpMs))} of ${String(jumped.length)} runs (in the DOM in ${String(shownIn((r) => r.dom?.jumpMs))})`,
   );
   console.log(
     `first unread row reached in ${String(results.filter((r) => typeof r.unreadOpenMs === 'number').length)} of ${String(results.filter((r) => 'unreadOpenRows' in r).length)} runs`,
