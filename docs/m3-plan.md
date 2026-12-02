@@ -1578,6 +1578,13 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   İşaretleme sonuç düzeyindedir, terim düzeyinde değil (hoşgörü sınıfındaki sonuçta tam eşleşen terimin alternatifi de
   işaretlenebilir): pilotta görülürse ele alınır. (c) Eski yapının verdiği bir hoşgörü imleci, yalnız rakamlı sorguda,
   yükseltmenin üzerinden sonraki sayfada birkaç sonucu atlayabilir: kabul edilir.
+  `m3-pilot-rig7` aynı akşam birleşti ((4)). `look` sohbet listesinden sonra, çizilmeyen satır varsa, altta ve üstte kaç
+  satır kaldığını ve onlara nasıl gidileceğini yazar: satırlar yerini söylüyorsa (`m3-web-fixes11`) sayı kesindir, yoksa
+  kaydırma kutusundan "yaklaşık" bir aralıktır. Adı birkaç şeye uyan tıklamada her aday bulunduğu bölgeyle yazılır ve
+  yalnız yeri farklı olan iki aday için "aynı denetim iki yerde" denir. Yükleme komutları (reload, open-tab, open-link)
+  başlığı bir saniye değişmeden kalınca, en çok dört saniyede okur; hâlâ değişiyorsa bunu söyler; takımsız oturmuş bir
+  başlıkta "kanalsa takım adı az sonra eklenir" notu düşer. Canlı kanıt paketin kendi küçük pilotunda alındı (26 sohbetlik
+  listede her okuma 26'ya toplanıyor) ve pilot kaldırıldı.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
