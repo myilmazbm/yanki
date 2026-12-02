@@ -43,6 +43,11 @@ internal static class SearchNodes
 
                 Ensure(cluster, count, cores);
                 await StartAsync(cluster, ClusterCommands.Secret(), timeout, cancellationToken);
+                if (cluster.SearchMesh)
+                {
+                    await StartApiNodesForMeshAsync(cluster, cancellationToken);
+                }
+
                 return ClusterCommands.Ok;
             case "down":
                 await StopAsync(cluster, cancellationToken);
@@ -130,6 +135,33 @@ internal static class SearchNodes
         foreach ((NodeInfo node, _) in started)
         {
             await Console.Out.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"  {node.NodeId} ready (pid {node.Pid}); {clock.Elapsed.TotalSeconds:F0} s after the start."));
+        }
+    }
+
+    /// <summary>
+    /// With the mesh on, an api node reaches the search processes only when it started with the mesh on and with their
+    /// certificates in its allow-list: the api nodes that are stopped start now (after the search processes are ready, as
+    /// <c>start</c> would); one that is running keeps its start's settings and is named, for a <c>stop</c> and <c>start</c>.
+    /// </summary>
+    private static async Task StartApiNodesForMeshAsync(ClusterDescription cluster, CancellationToken cancellationToken)
+    {
+        var stopped = new List<NodeInfo>();
+        foreach (NodeInfo node in cluster.Nodes)
+        {
+            using Process? running = NodeHost.Find(node);
+            if (running is null)
+            {
+                stopped.Add(node);
+            }
+            else if (!node.Mesh)
+            {
+                await Console.Out.WriteLineAsync($"  {node.NodeId} is running without the mesh: no search query reaches the search processes until it is stopped and started.");
+            }
+        }
+
+        if (stopped.Count > 0)
+        {
+            await ClusterCommands.StartNodesAsync(cluster, stopped, ClusterCommands.Secret(), mesh: cluster.Nodes.Count > 1, label: null, affinity: null, cancellationToken);
         }
     }
 
