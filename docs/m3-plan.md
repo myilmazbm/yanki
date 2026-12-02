@@ -1362,6 +1362,29 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   sonra 0'dan başlar ve bir şey kanıtlamaz; bakılacak olan günün kayıp denetimi satırıdır. (5) `start --tour` yalnız
   kanıtlar içindir, hafta onsuz koşar. *İzleme:* `remove --yes` bir kez "masaüstü kabuğu süreci 30 sn'de başlatmadı" yazdı,
   yine de her şeyi kaldırdı.
+  (gx) **`m3-web-fixes8` birleşti (2026-12-02): pilotun ikinci ajan oturumunun web bulguları.** Uygulamanın kendi adresine
+  giden bağlantı aynı sekmede açılır (köken sayfanınkiyle aynı, kullanıcı bilgisi yok, yol tam olarak bir sohbet, kanal ya da
+  takım adresi; ötekiler eskisi gibi yeni sekmede). "Konuşmanın başı" yalnız ilk satır çizilmişken okunur. Pencere en yeni
+  mesaja ulaşmıyorken gelen mesajlar "Yeni mesajlar var" düğmesiyle ve bir duyuruyla bildirilir. **Donan pencere gerçekti**
+  ((gm)'deki "sınanacak"): motor açık konuşmada bir boşluğu atladığında pencere yeni mesajları göstermeyi bırakıyordu; şimdi
+  sonda duran okuyucu en yeni mesajlara taşınır, yukarıda okuyan yerinde kalır ve düğmeyi görür. Mesaj biçiminde tembel devam
+  yoktur (protokole tek cümle). Control+K her bölümde çalışır. Silinen mesajın etkinlik satırı listelenmez. Arama ipucu gerçek
+  sırayı söyler. Paketin bulduğu ek kusur: `m3-web-fixes7`'den beri atlama hedefi gerçek tarayıcıda odağı almıyordu (liste
+  satırları önce gizli çiziyor); düzeltildi. Yoğun makinede zaman aşımına uğrayan testler parçanın yüklenmesini bekler oldu.
+  *Sayılar (tanı):* ilk yük 243,3 kB (kapı 250); kaydırma, ilk açılış ve atlama satırlarında kötüleşme yok; akışlar 36/36.
+  *Kararlar:* (1) Dört küçük parçanın toplanması ilk yükü 238 kB'ye indiriyor ama soğuk satırları iyileştirmiyor (10 koşu,
+  380,5'e karşı 380,8 ms): (gv)'deki kurala göre alınmadı. (2) Boşluk atlandığında okuyucunun baktığı eski satırlar kalır,
+  sınırın üstündekiler atılır (eski ve yeni satırlar arada gizli bir boşlukla yan yana gösterilmez). (3) Açık konunun
+  bağlantısına ikinci kez tıklamak konu panelini yeniden odaklamaz: kabul edilir. (4) **Geri dönüş satırının iki okuması
+  çözüldü ((gv) (9)).** Saklanan pencere iki okumada da kullanılıyor; fark sayfada bir şeyin canlanıp canlanmamasıdır.
+  Aracın özellik düzeyi 0'ında istemci "bağlanıyor"dur, işareti döner ve kare sınırı kapalıyken tarayıcı kareleri art arda
+  üretir (21–27 ms); düzey 2 ve 3'te istemci çevrimiçidir, hiçbir şey canlanmaz ve her adım ekranın 16,7 ms'lik bir sonraki
+  vuruşunu bekler (58 ms). **Dürüst okuma düzey 3'tür** (gerçek ekran böyle çalışır): `main`'de 58,3 ms (57,0–60,5), sınır 50;
+  `m3-web-switch2`'nin 21 ms'si düzey 0'ın yan etkisiydi; kaydın 6.3a'sında ayrışmayan 26–30 ms'lik tanı okumaları da büyük
+  olasılıkla aynı etkidir (o koşuların düzeyi yeniden sınanmadı). Kalan süre sanal listenin satırları
+  iki üç ölçüm karesinden sonra çizmesidir. `m3-web-switch3` bunu dener: saklanan pencere listenin kendi durum görüntüsünü
+  taşır ve liste ondan kurulur; hedef iki kare (≤ 40 ms). Dürüst bir denemeden sonra satır 50 ms'nin üstünde kalırsa
+  adlandırılmış istisna olarak kayda geçer ((fo)). Web satırının sessiz yeniden alımı düzey 3'te ve bu paketten sonradır.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
