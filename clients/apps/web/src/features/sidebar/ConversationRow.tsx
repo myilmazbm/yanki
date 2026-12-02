@@ -25,6 +25,7 @@ import { listTime, useDayStart } from './day.ts';
 import { sidebarMessages } from './messages.ts';
 import { plainText } from '../../text/plainText.ts';
 import type { MentionNames } from '../../text/plainText.ts';
+import { textMessages } from '../../text/messages.ts';
 
 /** Code points of a body the row's last line carries at most (the row truncates visually too). */
 const PREVIEW_LENGTH = 140;
@@ -172,6 +173,7 @@ export const RowBody = memo(function RowBody({ id }: { readonly id: string }) {
  */
 function Preview({ view }: { readonly view: ConversationView }) {
   const t = useT(sidebarMessages);
+  const words = useT(textMessages);
   const directory = useDirectoryCache();
   const last = useLastMessage(view.id);
   const pending = view.outbox.filter((entry) => entry.parentId === undefined).at(-1);
@@ -182,7 +184,7 @@ function Preview({ view }: { readonly view: ConversationView }) {
       // An ellipsis while the name is on its way; a word only for a user the server does not know.
       return user === undefined ? t('mentionPending') : (user?.displayName ?? t('mentionUnknown'));
     },
-    everyone: t('mentionEveryone'),
+    everyone: words('everyone'),
   };
   if (pending !== undefined) {
     const text = plainText(pending.body, pending.mentions, names, PREVIEW_LENGTH);

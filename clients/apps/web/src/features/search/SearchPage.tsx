@@ -18,6 +18,7 @@ import {
 } from '../../data/index.ts';
 import { UserPicker } from '../../data/people/UserPicker.tsx';
 import { MAIN_ID } from '../../shell/SectionLayout.tsx';
+import { textMessages } from '../../text/messages.ts';
 import {
   Banner,
   Button,
@@ -546,7 +547,7 @@ function ResultRow({ result }: { readonly result: SearchResult }) {
 /**
  * The snippet as plain text (never HTML) without the marks of the message format, its highlights
  * marked (`mark`, in bold: not by colour alone); a complete `<@id>` token shows the person's name
- * ({@link snippetPieces}).
+ * and `<@everyone>` the shared word for everyone, both as plain text ({@link snippetPieces}).
  */
 function Snippet({
   text,
@@ -555,9 +556,16 @@ function Snippet({
   readonly text: string;
   readonly highlights: readonly { start: number; end: number }[];
 }) {
+  const words = useT(textMessages);
   const parts = snippetPieces(text, highlights).map((piece, index) => {
     const content =
-      piece.mention === undefined ? piece.text : <MentionName userId={piece.mention} />;
+      piece.mention !== undefined ? (
+        <MentionName userId={piece.mention} />
+      ) : piece.everyone === true ? (
+        words('everyone')
+      ) : (
+        piece.text
+      );
     return piece.highlight ? (
       <mark key={index} className="rounded-sm bg-selected font-semibold text-fg">
         {content}

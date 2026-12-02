@@ -6,7 +6,7 @@ import { SNIPPET_LENGTH, snippetPieces } from '../../src/features/search/snippet
 
 const ID = '01890a5d-ac96-774b-bcce-b302099a8057';
 
-/** The pieces as one string: a highlight in `[...]`, a mention as `@{id}`. */
+/** The pieces as one string: a highlight in `[...]`, a mention as `@{id}`, everyone as `@{all}`. */
 function shown(snippet: string, words: readonly string[] = []): string {
   const highlights = words.map((word) => {
     const start = snippet.indexOf(word);
@@ -15,7 +15,12 @@ function shown(snippet: string, words: readonly string[] = []): string {
   });
   return snippetPieces(snippet, highlights)
     .map((piece) => {
-      const text = piece.mention === undefined ? piece.text : `@{${piece.mention}}`;
+      const text =
+        piece.mention !== undefined
+          ? `@{${piece.mention}}`
+          : piece.everyone === true
+            ? '@{all}'
+            : piece.text;
       return piece.highlight ? `[${text}]` : text;
     })
     .join('');
@@ -58,8 +63,19 @@ test('a link shows its text, never its address; a highlight in the address goes 
 test('a complete mention token is a mention; a highlighted one too', () => {
   expect(shown(`selam <@${ID}> nasılsın`, ['nasılsın'])).toBe(`selam @{${ID}} [nasılsın]`);
   expect(shown(`<@${ID}>`, [`<@${ID}>`])).toBe(`[@{${ID}}]`);
-  // In code, escaped, or for everyone: the source text.
-  expect(shown(`\`<@${ID}>\` \\<@${ID}> <@everyone>`)).toBe(`<@${ID}> <@${ID}> <@everyone>`);
+  // In code or escaped: the source text.
+  expect(shown(`\`<@${ID}>\` \\<@${ID}>`)).toBe(`<@${ID}> <@${ID}>`);
+});
+
+test('<@everyone> is the word for everyone (P20 (ha) 4); escaped or in code it is its source text', () => {
+  expect(shown('<@everyone> lütfen yazın', ['yazın'])).toBe('@{all} lütfen [yazın]');
+  expect(shown('`<@everyone>` ve \\<@everyone>')).toBe('<@everyone> ve <@everyone>');
+  // A search for `everyone` highlights inside the token: the highlight takes the whole token.
+  expect(shown('<@everyone> herkes', ['everyone'])).toBe('[@{all}] herkes');
+  // Half a token at a cut edge goes, as a person's does.
+  expect(shown(window('everyone> merhaba dostum', ' selam <@every'), ['selam'])).toBe(
+    `…dostum${'x'.repeat(SNIPPET_LENGTH - 38)} [selam]`,
+  );
 });
 
 test('text that only looks like a mark stays', () => {

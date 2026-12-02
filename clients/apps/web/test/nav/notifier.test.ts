@@ -135,6 +135,7 @@ test('a conversation known only from a live message waits for its row; without i
     message('late', 1, { senderId: OTHER, body: 'hello' }),
     () => ({ displayName: 'Can' }) as DirectoryLookup,
     t,
+    '@channel',
     'full',
   );
   expect(said).toEqual({ title: brand.name, body: 'Can: hello' });
@@ -180,9 +181,10 @@ test("the sender's name is waited for within the row's bound; without it the tit
   const t = createTranslator(settingsMessages, 'tr');
   const dm = view('dm', { type: 'dm', dmPeerId: OTHER });
   const first = message('dm', 1, { senderId: OTHER, body: 'hello' });
-  expect(describe(dm, first, () => undefined, t, 'full').title).toBe(brand.name);
+  expect(describe(dm, first, () => undefined, t, '@kanal', 'full').title).toBe(brand.name);
   expect(
-    describe(dm, first, () => ({ displayName: 'Can' }) as DirectoryLookup, t, 'full').title,
+    describe(dm, first, () => ({ displayName: 'Can' }) as DirectoryLookup, t, '@kanal', 'full')
+      .title,
   ).toBe('Can');
 });
 

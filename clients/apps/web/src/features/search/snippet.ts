@@ -23,6 +23,14 @@ import type { Block, Inline } from '../../text/format.ts';
  * window was moved earlier to fill its 200 units, so it ends where the body ends. Otherwise the end
  * of a snippet of 198 to 200 units cannot be told from a whole body's end and is read as cut.
  *
+ * A complete `<@id>` token outside code and not escaped is a person's mention, and a complete
+ * `<@everyone>` the shared word for everyone (P20 (ha) 4; protocol.md lets the client draw them so):
+ * a search hit carries no typed list, and a snippet draws them as plain words, with no mention
+ * styling, no notification and no count. So a member who types the token's text unlisted reads as
+ * the word in others' snippets only, the decided cost. An escaped token or one in code stays its
+ * source text. A highlight that starts or ends inside a token takes the whole token (a search for
+ * `everyone` matches the token's text), so the token is never broken into its characters.
+ *
  * Pure: snippet and ranges in, pieces out. Nothing here is HTML: the page prints every piece as
  * text.
  */
@@ -33,6 +41,8 @@ export interface SnippetPiece {
   readonly highlight: boolean;
   /** A complete `<@id>` token: the page shows the person's name. */
   readonly mention?: string;
+  /** A complete `<@everyone>` token: the page shows the shared word for everyone. */
+  readonly everyone?: true;
 }
 
 export interface SnippetRange {
@@ -70,6 +80,8 @@ const UNESCAPED: Readonly<Record<string, string>> = Object.fromEntries(
 );
 
 const MENTION = /<@([\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})>/g;
+/** Any complete mention token, a person's or everyone's. */
+const TOKEN = /<@(?:everyone|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})>/g;
 const UUID_SHAPE = 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx';
 
 export function snippetPieces(
@@ -86,14 +98,31 @@ export function snippetPieces(
   // box), so it ends at the body's end. At exactly LEAD it may have been (a pair moved its start one
   // later), or the body may go on: read as cut.
   const cutEnd = cut && (highlights.length === 0 || firstHighlight <= LEAD);
-  let source = mark(text, highlights);
+  let source = mark(text, wholeTokens(text, highlights));
   if (cut) source = trimCutEdges(source, cutStart);
   const userIds = [...new Set(Array.from(source.matchAll(MENTION), ([, userId]) => userId ?? ''))];
-  const units = flatten(parseBody(source, { userIds }));
+  const units = flatten(parseBody(source, { userIds, everyone: true }));
   return pieces(cut ? dropCutDelimiters(units, cutStart) : units, cutStart, cutEnd);
 }
 
 // ---- Before parsing ----------------------------------------------------------------------------
+
+/** The ranges, each widened to the whole of a mention token it starts or ends inside. */
+function wholeTokens(text: string, highlights: readonly SnippetRange[]): readonly SnippetRange[] {
+  const tokens = Array.from(text.matchAll(TOKEN), (match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  if (tokens.length === 0) return highlights;
+  return highlights.map((range) => {
+    let { start, end } = range;
+    for (const token of tokens) {
+      if (start > token.start && start < token.end) start = token.start;
+      if (end > token.start && end < token.end) end = token.end;
+    }
+    return { start, end };
+  });
+}
 
 /** The text with the highlights' boundaries in it, escaped delimiters replaced. */
 function mark(text: string, highlights: readonly SnippetRange[]): string {
@@ -192,6 +221,7 @@ function isTokenTail(rest: string): boolean {
 type Unit =
   | { readonly k: 'text' | 'literal'; readonly v: string }
   | { readonly k: 'mention'; readonly userId: string }
+  | { readonly k: 'everyone' }
   | { readonly k: 'open' | 'close' };
 
 function flatten(parsed: readonly Block[]): Unit[] {
@@ -235,8 +265,7 @@ function flatten(parsed: readonly Block[]): Unit[] {
           units.push({ k: 'mention', userId: node.userId });
           break;
         case 'everyone':
-          // Not offered to the parser: a snippet has no typed list for everyone.
-          push('<@everyone>', 'literal');
+          units.push({ k: 'everyone' });
           break;
       }
     }
@@ -271,7 +300,7 @@ function flatten(parsed: readonly Block[]): Unit[] {
 
 function charOf(unit: Unit | undefined): string {
   if (unit === undefined) return '';
-  if (unit.k === 'mention') return 'a';
+  if (unit.k === 'mention' || unit.k === 'everyone') return 'a';
   return 'v' in unit ? unit.v : '';
 }
 
@@ -325,7 +354,7 @@ function pieces(
   cutStart: boolean,
   cutEnd: boolean,
 ): readonly SnippetPiece[] {
-  const out: { text: string; highlight: boolean; mention?: string }[] = [];
+  const out: Piece[] = [];
   let highlight = false;
   for (const unit of units) {
     switch (unit.k) {
@@ -336,10 +365,13 @@ function pieces(
       case 'mention':
         out.push({ text: '', highlight, mention: unit.userId });
         break;
+      case 'everyone':
+        out.push({ text: '', highlight, everyone: true });
+        break;
       case 'text':
       case 'literal': {
         const last = out.at(-1);
-        if (last !== undefined && last.mention === undefined && last.highlight === highlight)
+        if (last !== undefined && !isToken(last) && last.highlight === highlight)
           last.text += unit.v;
         else out.push({ text: unit.v, highlight });
         break;
@@ -350,7 +382,7 @@ function pieces(
   for (const piece of out) piece.text = piece.text.replace(/\n\s*\n/g, '\n');
   trimEdge(out, 0, 1);
   trimEdge(out, out.length - 1, -1);
-  const kept = out.filter((piece) => piece.mention !== undefined || piece.text !== '');
+  const kept = out.filter((piece) => isToken(piece) || piece.text !== '');
   // A cut window starts and ends at a word, with "…" at the cut end (P20 (gb); client side only).
   if (cutStart) wordStart(kept);
   if (cutEnd) wordEnd(kept);
@@ -359,45 +391,56 @@ function pieces(
 
 const ELLIPSIS = '…';
 
+interface Piece {
+  text: string;
+  highlight: boolean;
+  mention?: string;
+  everyone?: true;
+}
+
+/** A piece that stands for a mention token (a person's or everyone's), not for text. */
+function isToken(piece: { readonly mention?: string; readonly everyone?: true }): boolean {
+  return piece.mention !== undefined || piece.everyone === true;
+}
+
 /**
  * A window cut before its start: the word it cut in half goes (the characters before the first
  * white space, when they are plain text: never a highlight or a mention, and never the whole
  * first piece when a highlight follows it), and "…" stands in front.
  */
-function wordStart(out: { text: string; highlight: boolean; mention?: string }[]): void {
+function wordStart(out: Piece[]): void {
   const first = out.at(0);
   if (first === undefined) return;
-  if (first.mention === undefined && !first.highlight) {
+  if (!isToken(first) && !first.highlight) {
     // The edges are trimmed already: white space is never at 0.
     const space = first.text.search(/\s/u);
     if (space > 0 || out.length === 1)
       first.text = space < 0 ? '' : first.text.slice(space).trimStart();
   }
-  if (first.mention === undefined && !first.highlight && first.text !== '')
-    first.text = ELLIPSIS + first.text;
+  if (!isToken(first) && !first.highlight && first.text !== '') first.text = ELLIPSIS + first.text;
   else out.unshift({ text: ELLIPSIS, highlight: false });
   if (first.text === '') out.splice(out.indexOf(first), 1);
 }
 
 /** A window cut before its end: likewise its last word goes, and "…" follows. */
-function wordEnd(out: { text: string; highlight: boolean; mention?: string }[]): void {
+function wordEnd(out: Piece[]): void {
   const last = out.at(-1);
   if (last === undefined) return;
-  if (last.mention === undefined && !last.highlight) {
+  if (!isToken(last) && !last.highlight) {
     // A piece after a highlight may start with the white space that ends the highlighted word.
     const match = /\s\S*$/u.exec(last.text);
     if (match !== null || out.length === 1)
       last.text = match === null ? '' : last.text.slice(0, match.index).trimEnd();
   }
-  if (last.mention === undefined && !last.highlight && last.text !== '') last.text += ELLIPSIS;
+  if (!isToken(last) && !last.highlight && last.text !== '') last.text += ELLIPSIS;
   else out.push({ text: ELLIPSIS, highlight: false });
   if (last.text === '') out.splice(out.indexOf(last), 1);
 }
 
-function trimEdge(out: { text: string; mention?: string }[], from: number, step: 1 | -1): void {
+function trimEdge(out: Piece[], from: number, step: 1 | -1): void {
   for (let index = from; index >= 0 && index < out.length; index += step) {
     const piece = out[index];
-    if (piece === undefined || piece.mention !== undefined) return;
+    if (piece === undefined || isToken(piece)) return;
     piece.text = step === 1 ? piece.text.trimStart() : piece.text.trimEnd();
     if (piece.text !== '') return;
   }

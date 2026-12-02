@@ -77,7 +77,13 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   bildirim metni (`src/text/plainText.ts`) ile arama parçacığı (`features/search/snippet.ts`) aynı düğümlerden türetilir;
   mention belirteci her yerde tek kuralla okunur. Blok kuralı (tembel devam yoktur, P20 (gl)) yalnız burada vardır: yazma
   alanının önizlemesi yoktur, mention taraması (`features/composer/mentionText.ts`, çekirdeğin gönderim denetimi)
-  belirteç düzeyindedir ve blok kuralı taşımaz.
+  belirteç düzeyindedir ve blok kuralı taşımaz. Herkese seslenmenin sözcüğü ("@kanal" / "@channel") tek yerdedir
+  (`src/text/i18n.*.ts`, `textMessages`): zaman çizelgesi, liste satırı, bildirim, Etkinlik, bahsetme listesi ve arama
+  parçacığı onu okur (P20 (ha) 4).
+- **Kısayollar** kabuğun kapılarıdır, her bölümde çalışır: "Sohbete git" Ctrl+G ile her yerden (mesaj ve yanıt alanı
+  dahil; tarayıcının "sonrakini bul"u orada çalışmaz), Ctrl+K ile yazı alanı dışından açılır; açık bir iletişim
+  kutusunda, menüde ya da liste kutusunda ikisi de onu açmaz (P20 (gm), (ha) 3). Arama Ctrl+E ile yazı alanı dışından,
+  Ctrl+Shift+F ile her yerden açılır.
 - **Sırada bekleyen gönderim** ("Bağlantı gelince gönderilecek") satırında "Vazgeç" taşır: çekirdeğin sıradan silmesi
   `clientMsgId` ile çağrılır; çerçevesi hiç çıkmamışsa kayıt kalkar ve mesaj gönderilmez, çıkmış olabilirse ardına bir
   silme sıraya girer (P20 (gy) 3). Sıradaki gönderim düzenlenmez.

@@ -15,6 +15,5 @@ export default {
   replied: '{name} replied in a thread: {where}',
   notHeld: 'The message is no longer kept on this device.',
   someone: 'Someone',
-  everyoneWord: '@channel',
   unread: 'unread',
 } satisfies TranslationOf<typeof tr>;

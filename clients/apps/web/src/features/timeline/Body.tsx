@@ -6,6 +6,7 @@ import { cx, useT } from '../../ui/index.ts';
 import { appAddress } from '../../text/appLink.ts';
 import type { AppAddress } from '../../text/appLink.ts';
 import { parseBody } from '../../text/format.ts';
+import { textMessages } from '../../text/messages.ts';
 import type { Block, Inline, MentionList } from '../../text/format.ts';
 import { timelineMessages } from './messages.ts';
 import { parseSeq, requestJumpAgain } from './target.ts';
@@ -213,7 +214,7 @@ function Mention({ userId }: { userId: string }) {
 }
 
 function Everyone() {
-  const t = useT(timelineMessages);
+  const t = useT(textMessages);
   return (
     <span className={cx(mentionClass, 'bg-selected text-accent-fg')}>
       <MentionWord />

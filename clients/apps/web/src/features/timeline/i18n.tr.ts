@@ -22,7 +22,6 @@ export default defineCatalog({
   jumpToLatest: 'En yeni mesajlara dön',
   jumpNotFound: 'Bu mesaj bulunamadı ya da silindi.',
   jumpOffline: 'Bu mesaj şu an yüklenemiyor: bağlantı yok ya da sunucu yanıt vermedi.',
-  everyone: '@kanal',
   someone: 'Biri',
   jumpShown: 'Aranan mesaj gösteriliyor.',
   deleted: 'Bu mesaj silindi.',

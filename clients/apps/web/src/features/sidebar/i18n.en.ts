@@ -7,7 +7,8 @@ export default {
   listLabel: 'Chats',
   newChat: 'New chat',
   jumpTo: 'Go to a chat',
-  jumpShortcut: 'Ctrl+K',
+  jumpShortcut:
+    'Ctrl+G opens it from anywhere, the message field included (Ctrl+K when not typing).',
   jumpTitle: 'Go to a chat',
   jumpDescription: 'Type its name; Enter opens the selected chat.',
   jumpField: 'Chat name',
@@ -34,7 +35,6 @@ export default {
   previewSender: '{name}: {text}',
   previewDeleted: 'This message was deleted',
   previewUnknown: 'Message',
-  mentionEveryone: 'channel',
   mentionUnknown: 'User',
   mentionPending: '…',
   previewNone: 'No messages yet',
