@@ -125,6 +125,39 @@ describe('a conversation opens at its first unread message, however far back', (
     expect(r.chat.store.conversation(r.conversationId)?.lastReadSeq).toBe(BigInt(first.seq));
     // The search's cost: the page around the cursor, then one newer page of 100 seq.
     expect(r.pages.length).toBeLessThanOrEqual(3);
+    // Seen to the window's last row while it does not reach the newest message: not W.
+    const last = seqs(window).at(-1) ?? 0n;
+    window.markSeen(last);
+    await until(r.clock, () => r.chat.engine.idle, 'read sent');
+    expect(r.chat.store.conversation(r.conversationId)?.lastReadSeq).toBe(last);
+    expect(last).toBeLessThan(BigInt(first.seq) + 60n);
+  });
+
+  test('a member added without the history opens at the first visible unread', async () => {
+    const r = rig();
+    const them = r.server.actor(r.other);
+    const late = r.server.addUser('late');
+    for (let i = 0; i < 150; i++) them.send(r.conversationId, 'before');
+    r.server.addMembers(r.other, r.conversationId, [late], false);
+    const first = them.send(r.conversationId, 'first visible');
+    for (let i = 0; i < 60; i++) them.send(r.conversationId, 'later');
+    const chat = createChatClient({
+      endpoints: ['ws://n1.corp.example/ws'],
+      baseUrl: 'https://yanki.corp.example',
+      fetch: r.server.fetch,
+      getToken: () => Promise.resolve(r.server.token(late)),
+      deviceId: '0b6f2d4e-8a17-4c39-b5e2-3d9a7c1f6e48',
+      userId: late,
+      client: { platform: 'web', appVersion: '0.1.0', os: 'test', locale: 'tr-TR' },
+      storage: new MemoryStorage(),
+      webSocketFactory: r.server.webSocketFactory,
+      timers: r.clock,
+      supportedFeatureLevel: FEATURE_LEVEL_M3,
+    });
+    running = { chat };
+    const window = await open({ ...r, chat });
+    expect(window.getSnapshot().placement.key).toBe(`m:${first.id}`);
+    expect(chat.store.conversation(r.conversationId)?.lastReadSeq).toBe(BigInt(first.seq) - 1n);
   });
 
   test('the network gone mid-search: the newest messages held, and nothing seen moves the cursor', async () => {
@@ -133,7 +166,7 @@ describe('a conversation opens at its first unread message, however far back', (
     const root = them.send(r.conversationId, 'root');
     r.server.actor(r.self).markRead(r.conversationId, root.seq);
     for (let i = 0; i < 120; i++) them.send(r.conversationId, 'reply', { parentId: root.id });
-    them.send(r.conversationId, 'first unread');
+    const first = them.send(r.conversationId, 'first unread');
     for (let i = 0; i < 60; i++) them.send(r.conversationId, 'later');
     await r.chat.start();
     await until(r.clock, () => r.chat.store.getState().listSynced, 'the first /sync');
@@ -155,6 +188,50 @@ describe('a conversation opens at its first unread message, however far back', (
     await r.clock.advanceAsync(2_000);
     await flush();
     expect(r.chat.store.conversation(r.conversationId)?.lastReadSeq).toBe(BigInt(root.seq));
+
+    // The connection opens anew: the search is made again and the window placed at the first
+    // unread; the cursor moves only with what is seen there.
+    r.offline.after = Number.POSITIVE_INFINITY;
+    r.server.dropClients();
+    await until(
+      r.clock,
+      () => window.getSnapshot().placement.key === `m:${first.id}` && r.chat.engine.idle,
+      'placed at the first unread after the reconnect',
+    );
+    expect(r.chat.store.conversation(r.conversationId)?.lastReadSeq).toBe(BigInt(root.seq));
+    window.markSeen(BigInt(first.seq));
+    await until(
+      r.clock,
+      () => r.chat.store.conversation(r.conversationId)?.lastReadSeq === BigInt(first.seq),
+      'read to the first unread',
+    );
+  });
+
+  test('a hole of the live window above W is filled before a root above it is chosen', async () => {
+    const r = rig();
+    const them = r.server.actor(r.other);
+    const root = them.send(r.conversationId, 'root');
+    r.server.actor(r.self).markRead(r.conversationId, root.seq);
+    await r.chat.start();
+    await until(r.clock, () => r.chat.store.getState().listSynced, 'the first /sync');
+    // The first unread root's live frame is lost; the next one arrives: a hole below it.
+    r.server.chaos.loss = 1;
+    const first = them.send(r.conversationId, 'first unread');
+    r.server.chaos.loss = 0;
+    const later = them.send(r.conversationId, 'later');
+    for (let i = 0; i < 10; i++) await flush();
+    const view = r.chat.store.conversation(r.conversationId);
+    expect(view?.lastSeq).toBe(BigInt(later.seq));
+    expect(view?.seqWatermark).toBe(BigInt(root.seq));
+
+    const window = new TimelineWindow(r.chat, r.conversationId, 50, {
+      at: 'unread',
+      after: BigInt(root.seq),
+    });
+    running = { chat: r.chat, window };
+    window.start();
+    for (let i = 0; i < 40 && !window.getSnapshot().loaded; i++) await flush();
+    expect(window.getSnapshot().placement.key).toBe(`m:${first.id}`);
   });
 });
 
@@ -175,9 +252,35 @@ test('reading to the end moves the read cursor to W: the replies above the newes
   await until(r.clock, () => view()?.lastReadSeq === 1n, 'read to 1');
   await r.clock.advanceAsync(1_500);
 
-  // The newest root seen at the end of the window: W (3), the reply included.
+  // The newest root seen while the page is not readable: held.
+  window.setReadable(false);
   window.markSeen(2n);
+  await r.clock.advanceAsync(1_500);
+  await flush();
+  expect(view()?.lastReadSeq).toBe(1n);
+
+  // Readable again, the newest root seen at the end of the window: W (3), the reply included.
+  window.setReadable(true);
   await until(r.clock, () => view()?.lastReadSeq === 3n && r.chat.engine.idle, 'read to W');
   expect(view()?.unread).toBe(0n);
+  expect(view()?.mentionCount).toBe(0);
+});
+
+test('a reply arriving while the reader is at the end moves the cursor to the new W', async () => {
+  const r = rig();
+  const them = r.server.actor(r.other);
+  const roots = [];
+  for (let i = 0; i < 60; i++) roots.push(them.send(r.conversationId, 'root'));
+  r.server.actor(r.self).markRead(r.conversationId, 60);
+  const window = await open(r);
+  expect(seqs(window)).not.toContain(1n);
+  window.markSeen(60n);
+  await r.clock.advanceAsync(1_500);
+  const view = () => r.chat.store.conversation(r.conversationId);
+  // A reply to a root outside the window: the rows stay as they are, no new seen report comes.
+  const oldest = roots[0];
+  if (oldest === undefined) throw new Error('no root');
+  them.send(r.conversationId, 'answer', { parentId: oldest.id, mentions: [r.self] });
+  await until(r.clock, () => view()?.lastReadSeq === 61n && r.chat.engine.idle, 'read to W');
   expect(view()?.mentionCount).toBe(0);
 });

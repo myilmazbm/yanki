@@ -284,9 +284,12 @@ export class TimelineWindow {
   /**
    * Nothing seen moves the read cursor: the window opened at the newest messages because the
    * search for the first unread could not finish ({@link placeUnreadUnknown}). Lifted by the next
-   * placement the user asks for ({@link replan}).
+   * placement ({@link replan}): one the user asks for (a jump, or back to the newest messages from
+   * a window that does not reach them), or the search made again once the connection opens anew.
    */
   private holdRead = false;
+  /** Whether the connection was open when last looked at while {@link holdRead} is set. */
+  private holdOpen = false;
   private initial: TimelineStart;
   /** `Timeline.listState`: the screen's, kept and dropped with the window. */
   private readonly listState: { current: unknown } = { current: undefined };
@@ -500,6 +503,18 @@ export class TimelineWindow {
   private onStore(): void {
     const view = this.client.store.conversation(this.conversationId);
     if (view === undefined) return;
+    if (this.holdRead) {
+      // The search for the first unread failed: it is made again once the connection opens anew
+      // (the server is likely readable again), and the window is placed where it finds.
+      const open = this.client.store.getState().connection === 'open';
+      const reopened = open && !this.holdOpen;
+      this.holdOpen = open;
+      if (reopened) {
+        this.jump = undefined;
+        this.replan({ at: 'unread', after: view.lastReadSeq });
+        return;
+      }
+    }
     if (!sameItems(view.outbox, this.outbox)) {
       // Keep the sends that left the outbox until the re-read shows them stored.
       const next = new Set(view.outbox.map((entry) => entry.clientMsgId));
@@ -531,7 +546,11 @@ export class TimelineWindow {
 
   /** Places the window anew: everything queued or running for the previous placement is dropped. */
   private replan(start: TimelineStart): void {
-    this.holdRead = false;
+    if (this.holdRead) {
+      // What was seen while held lies above rows never shown: it moves no cursor later either.
+      this.holdRead = false;
+      this.seen = -1n;
+    }
     this.generation += 1;
     this.refreshQueued = false;
     this.loadingOlder = false;
@@ -691,7 +710,8 @@ export class TimelineWindow {
   private async placeAtUnread(generation: number, after: bigint): Promise<void> {
     // Nothing visible lies below the visibility floor (a member added without the history).
     const { visibleFrom } = this.ranges();
-    let cursor = after + 1n < visibleFrom ? visibleFrom - 1n : after;
+    const start = after + 1n < visibleFrom ? visibleFrom - 1n : after;
+    let cursor = start;
     let range = this.heldAt(cursor + 1n);
     for (let step = 0; ; step += 1) {
       if (range === undefined) {
@@ -706,6 +726,20 @@ export class TimelineWindow {
         step === 0 ? this.readBelow(cursor + 1n, range, UNREAD_CONTEXT, generation) : undefined,
       ]);
       const first = above.rows.find((view) => this.unreadOfOther(view));
+      // The live window may have holes above W (missed while away, filled later under rule 4):
+      // they are filled before a root above W is chosen or "none" is concluded. A fill that does
+      // not raise W ends the search as unknown, so the search cannot loop.
+      const hole = range.to === null ? this.liveHole() : undefined;
+      if (hole !== undefined && (first?.seq === undefined ? above.edge : first.seq > hole)) {
+        if ((await this.searchPage(generation, hole, 'newer')) === undefined)
+          return this.placeUnreadUnknown(generation);
+        const next = this.liveHole();
+        if (next !== undefined && next <= hole) return this.placeUnreadUnknown(generation);
+        // Read again from W, never from below the read cursor.
+        if (cursor > hole) cursor = hole > start ? hole : start;
+        range = this.heldAt(cursor + 1n);
+        continue;
+      }
       if (first?.seq !== undefined) {
         if (below !== undefined) this.commitUnread(first, range, below, above);
         else await this.placeAtFirstUnread(generation, first, first.seq, range);
@@ -736,6 +770,14 @@ export class TimelineWindow {
       range = newer.hasNewer ? undefined : this.heldAbove(range);
       if (range === undefined) return this.placeUnreadUnknown(generation);
     }
+  }
+
+  /** `W` while the live window has holes above it (`lastSeq > W`); `undefined` without any. */
+  private liveHole(): bigint | undefined {
+    const view = this.client.store.conversation(this.conversationId);
+    const watermark = view?.seqWatermark;
+    if (view === undefined || watermark === undefined) return undefined;
+    return view.lastSeq > watermark ? watermark : undefined;
   }
 
   /** One server page of the search for the first unread; `undefined` when it could not be read. */
@@ -801,11 +843,14 @@ export class TimelineWindow {
   /**
    * The search for the first unread could not finish (offline, or the server refused): the newest
    * messages the device holds are shown, and nothing seen there moves the read cursor, since what
-   * lies between it and them was not shown. The next placement the user asks for (back to the
-   * newest, a jump) or the next open lifts it.
+   * lies between it and them was not shown. The search is made again when the connection opens
+   * anew; a jump, `showLatest` (which the screen calls only from a window that does not reach the
+   * newest messages) or the next open lifts the hold too. The user's own root send still moves the
+   * cursor on the server (docs/protocol.md), as everywhere.
    */
   private async placeUnreadUnknown(generation: number): Promise<void> {
     this.holdRead = true;
+    this.holdOpen = this.client.store.getState().connection === 'open';
     await this.placeLatest(generation);
   }
 
@@ -1144,6 +1189,9 @@ export class TimelineWindow {
       this.keptPending = [];
       this.readVersion = at;
       this.rebuild();
+      // A seen report held back while this re-read was queued may now reach W: a reply that left
+      // the rows unchanged re-renders nothing, so no new report would come from the screen.
+      this.flushSeen();
     } catch (error) {
       if (!(error instanceof Superseded)) throw error;
     }
