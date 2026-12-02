@@ -1,5 +1,6 @@
 import type { StateSnapshot } from 'react-virtuoso';
 import type { TimelineEntry } from '../../data/index.ts';
+import type { Anchor } from './measuredOpen.ts';
 
 /**
  * What a row's height depends on besides its entry: the list draws the same entry taller or
@@ -55,11 +56,15 @@ export function boxOf(scroller: HTMLElement, width: number = scroller.offsetWidt
   return `${String(Math.round(width))}|${getComputedStyle(scroller).fontSize}`;
 }
 
-/** What a list mounts from on a revisit: for its placement `epoch`, if its box is `box`. */
+/**
+ * What a list mounts from: on a revisit the kept sizes, on a first open the sizes just measured off
+ * screen (m3-web-open); for its placement `epoch`, if its box is `box`, placed at `anchor`.
+ */
 export interface Restore {
   readonly epoch: number;
   readonly state: StateSnapshot;
   readonly box: string;
+  readonly anchor: Anchor;
 }
 
 function sameInputs(a: RowInputs, b: RowInputs): boolean {
@@ -103,7 +108,12 @@ export function restoredState(
     const endIndex = range.endIndex - shift;
     if (endIndex >= startIndex) ranges.push({ startIndex, endIndex, size: range.size });
   }
-  return { epoch, state: { ranges, scrollTop: 0 }, box: kept.box };
+  return {
+    epoch,
+    state: { ranges, scrollTop: 0 },
+    box: kept.box,
+    anchor: { index: entries.length - 1, align: 'end' },
+  };
 }
 
 /** The kept size of the row at `position` (an index into the list's data), else `fallback`. */

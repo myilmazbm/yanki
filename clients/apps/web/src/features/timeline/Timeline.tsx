@@ -23,7 +23,9 @@ import { announce, Banner, Button, Spinner, useListNavigation, useT } from '../.
 import { atIndex, MessageRow, RowNavigation } from './MessageRow.tsx';
 import { failureOf, groupingOf, queued } from './rows.ts';
 import { boxOf, KeptList, keptSize, pageLook, restoredState } from './keptList.ts';
-import type { RowInputs } from './keptList.ts';
+import type { Restore, RowInputs } from './keptList.ts';
+import { anchoredTop, firstStretch, rangesOf, stillToMeasure } from './measuredOpen.ts';
+import type { Anchor } from './measuredOpen.ts';
 import { focusRowWhenDrawn, onJumpAgain } from './target.ts';
 import { timelineMessages } from './messages.ts';
 
@@ -54,6 +56,21 @@ const LIST_SETTINGS =
         prefetchRows: 25,
         keepSizes: true,
       };
+
+/**
+ * The rows a placement first draws off screen to measure (m3-web-open): about a screen of short
+ * rows; more are drawn, in the same step, when they do not fill the screen.
+ */
+const MEASURE_ROWS = 24;
+
+/** The scroller's own style in react-virtuoso 4 (the box the rows are measured in copies it). */
+const MEASURE_STYLE = {
+  height: '100%',
+  outline: 'none',
+  overflowY: 'auto',
+  position: 'relative',
+  visibility: 'hidden',
+} as const;
 
 /** What is on screen is read this long after the list last moved. */
 const SEEN_DELAY_MS = 150;
@@ -263,14 +280,29 @@ function TimelineList({
   }, [entries, unreadAfter]);
   const placedIndex =
     placement.key === undefined ? -1 : entries.findIndex((entry) => entry.key === placement.key);
-  // The jump's target stays marked after the jump ended at the newest messages (a centred
+  // The jump's target is marked ("aranan mesaj") only when its row is the message asked for: a
+  // jump to a thread's reply shows the reply's root here, unmarked, and the thread panel marks the
+  // reply (P20 (gy) 5). The mark stays after the jump ended at the newest messages (a centred
   // placement is a jump's; `showLatest` and a new jump place the window anew).
-  const highlight =
+  const [asked, setAsked] = useState<{ readonly key: string; readonly seq: bigint }>();
+  if (
+    jump?.state === 'shown' &&
+    jump.key !== undefined &&
+    (asked?.key !== jump.key || asked.seq !== jump.seq)
+  )
+    setAsked({ key: jump.key, seq: jump.seq });
+  const target =
     jump?.state === 'shown'
-      ? jump.key
-      : jump === undefined && placement.align === 'center'
-        ? placement.key
+      ? jump
+      : jump === undefined && placement.align === 'center' && asked?.key === placement.key
+        ? asked
         : undefined;
+  const targetEntry =
+    target?.key === undefined ? undefined : entries.find((entry) => entry.key === target.key);
+  const highlight =
+    targetEntry?.kind === 'message' && targetEntry.message.seq === target?.seq
+      ? targetEntry.key
+      : undefined;
 
   // ---- A revisit (m3-web-switch3): the list mounts from the sizes it measured when the
   // conversation was left (`keptList.ts`), so its first frame draws the newest rows at their place;
@@ -285,6 +317,35 @@ function TimelineList({
   const restoring = restore?.epoch === placement.epoch ? restore : undefined;
   // A list mounted from kept sizes is another list than one that measures (see below).
   const listKey = restoring === undefined ? String(placement.epoch) : `${String(placement.epoch)}k`;
+
+  // ---- A placement without kept sizes (m3-web-open): a first open, a jump, back to the newest.
+  // The list would keep itself hidden until it stood at its start position (four frames, a scroll,
+  // then a settle timer of 150 ms). Instead the rows around where it opens are drawn once in a box
+  // like the list's, outside its paint (`MEASURE_STYLE`, replaced in the same step), measured,
+  // and the list mounts from those sizes as a revisit does: placed by us at `anchor` in its first
+  // resize observation, before the frame is painted. More rows are drawn when those do not cover
+  // the screen. Without a layout (no box height) the list measures itself as before.
+  const anchor: Anchor =
+    placedIndex >= 0
+      ? { index: placedIndex, align: placement.align }
+      : { index: entries.length - 1, align: 'end' };
+  const [measure, setMeasure] = useState<{
+    readonly epoch: number;
+    readonly from: number;
+    readonly to: number;
+    readonly done?: true;
+  }>();
+  const measures =
+    LIST_SETTINGS.keepSizes &&
+    restoring === undefined &&
+    entries.length > 0 &&
+    typeof ResizeObserver !== 'undefined';
+  if (measures && measure?.epoch !== placement.epoch)
+    setMeasure({ epoch: placement.epoch, ...firstStretch(entries.length, anchor, MEASURE_ROWS) });
+  const measuring =
+    measures && measure?.epoch === placement.epoch && measure.done !== true ? measure : undefined;
+  const measureBox = useRef<HTMLDivElement>(null);
+  const listMounted = measuring === undefined;
   const shown = useRef<{ box: string; inputs: RowInputs; entries: readonly TimelineEntry[] }>({
     box: '',
     inputs,
@@ -307,10 +368,55 @@ function TimelineList({
   const fromKept = restoring !== undefined;
   const [placing, setPlacing] = useState(fromKept);
   const placingNow = useRef(placing);
+  // Where the list mounted from sizes is placed: read by its first observation.
+  const placeAt = useRef<Restore>(undefined);
   useLayoutEffect(() => {
-    // A list that measures (a new placement before the kept one was placed, or kept sizes found
-    // doubtful) has nothing to place: what it reports is the reader's from its first callback.
-    if (!fromKept) placingNow.current = false;
+    placeAt.current = restoring;
+  });
+  useLayoutEffect(() => {
+    if (measuring === undefined) return;
+    const element = measureBox.current;
+    const finish = (sizes?: Restore): void => {
+      setMeasure({ ...measuring, done: true });
+      if (sizes === undefined) return;
+      setRestore(sizes);
+      setPlacing(true);
+    };
+    // No layout (a box without height): the list measures itself.
+    if (element === null || element.clientHeight === 0) {
+      finish();
+      return;
+    }
+    const sizes = [...element.querySelectorAll<HTMLElement>('[data-measure-row]')].map((row) =>
+      Math.round(row.getBoundingClientRect().height),
+    );
+    const edge = (selector: string): number =>
+      element.querySelector<HTMLElement>(selector)?.offsetHeight ?? 0;
+    const frame = {
+      header: edge('[data-measure-header]'),
+      footer: edge('[data-measure-footer]'),
+      height: element.clientHeight,
+    };
+    const measured = { from: measuring.from, to: measuring.to, sizes };
+    const wider = stillToMeasure(measured, entries.length, anchor, frame, DEFAULT_ROW_HEIGHT);
+    if (wider !== undefined) {
+      setMeasure({ epoch: measuring.epoch, ...wider });
+      return;
+    }
+    finish({
+      epoch: measuring.epoch,
+      state: { ranges: rangesOf(measured, entries.length, DEFAULT_ROW_HEIGHT), scrollTop: 0 },
+      box: boxOf(element),
+      anchor,
+    });
+    // Once per stretch drawn: the rows and the anchor are those of that render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [measuring?.epoch, measuring?.from, measuring?.to]);
+  useLayoutEffect(() => {
+    // A list mounted from sizes is placed by its first observation. A list that measures itself
+    // (no layout to measure in, or a new placement before this one was placed) has nothing to
+    // place: what it reports is the reader's from its first callback.
+    placingNow.current = fromKept;
     const element = scrollerIn(frame.current);
     if (element === null || typeof ResizeObserver === 'undefined') return;
     const feed = element.querySelector('[role="feed"]');
@@ -320,7 +426,7 @@ function TimelineList({
       if (!placingNow.current || element.querySelector('[data-kept-size]') === null) return;
       placingNow.current = false;
       if (feed !== null) observer.unobserve(feed);
-      element.scrollTop = element.scrollHeight - element.clientHeight;
+      element.scrollTop = placedTop(element, feed, placeAt.current);
       // The list reads its position from the scroll event and draws for it at once (it renders
       // synchronously there); the browser's own event would come only in the next frame.
       element.dispatchEvent(new Event('scroll'));
@@ -335,8 +441,8 @@ function TimelineList({
     return () => {
       observer.disconnect();
     };
-    // `fromKept` changes only with `listKey`.
-  }, [listKey, fromKept]);
+    // `fromKept` changes only with `listKey`; the list is mounted once nothing is measured.
+  }, [listKey, fromKept, listMounted]);
   const listState = timeline.listState;
   useLayoutEffect(() => {
     // Taken: a later list of this window uses only what this one leaves.
@@ -522,6 +628,25 @@ function TimelineList({
       </div>
     );
 
+  /** A row of the list (and of the stretch measured off screen) at `position` in `entries`. */
+  function drawRow(entry: TimelineEntry, position: number) {
+    const grouping = groupingOf(entry, position > 0 ? entries.at(position - 1) : undefined, self);
+    return (
+      <MessageRow
+        entry={entry}
+        continued={grouping.continued}
+        newDay={grouping.newDay}
+        index={position}
+        self={self}
+        firstUnread={entry.key === firstUnreadKey}
+        highlighted={entry.key === highlight}
+        offline={offline && queued(entry)}
+        m3={m3}
+        failure={failureOf(failures, entry)}
+      />
+    );
+  }
+
   const notice =
     jump === undefined
       ? undefined
@@ -563,98 +688,99 @@ function TimelineList({
         </div>
       )}
       <RowNavigation value={rowNavigation}>
-        <Virtuoso<TimelineEntry, ListContext>
-          key={listKey}
-          ref={virtuoso}
-          scrollerRef={(element) => {
-            scroller.current = element instanceof HTMLElement ? element : null;
-          }}
-          className="min-h-0 flex-1"
-          // One tab stop: the feed inside (its arrow, Page and Home/End keys move between messages).
-          tabIndex={-1}
-          data={entries}
-          context={context}
-          firstItemIndex={firstItemIndex}
-          {...(restoring === undefined
-            ? {
-                initialTopMostItemIndex:
-                  placedIndex >= 0
-                    ? { index: placedIndex, align: placement.align }
-                    : { index: 'LAST', align: 'end' },
-              }
-            : { restoreStateFrom: restoring.state })}
-          computeItemKey={(_index, entry) => entry.key}
-          followOutput={followOutput}
-          atBottomStateChange={(bottom) => {
-            // Before a list mounted from kept sizes is placed, it stands at its top for a moment
-            // that is never painted: what it reports then is not the reader's.
-            if (placingNow.current) return;
-            setAtBottom(bottom);
-            if (!bottom) setBottomSeq(newestSeq(entries));
-            reportSeen();
-          }}
-          atBottomThreshold={48}
-          rangeChanged={(range) => {
-            if (placingNow.current) return;
-            timeline.setVisibleRange(range.startIndex, range.endIndex);
-            onDrawnStart(range.startIndex);
-            reportSeen();
-            // Older pages come while the reader is still some rows below the window's top: the
-            // rows they add are above the rendered range, so the list keeps the reader's place
-            // without a correction on screen. Newer pages likewise while some rows above the end.
-            if (
-              range.startIndex - firstItemIndex < LIST_SETTINGS.prefetchRows &&
-              timeline.hasOlder &&
-              !timeline.olderFailed
-            )
-              timeline.loadOlder();
-            if (
-              hasNewer &&
-              !timeline.newerFailed &&
-              firstItemIndex + entries.length - 1 - range.endIndex < LIST_SETTINGS.prefetchRows
-            )
-              timeline.loadNewer();
-          }}
-          startReached={() => {
-            if (placingNow.current) return;
-            if (timeline.hasOlder && !timeline.olderFailed) timeline.loadOlder();
-          }}
-          endReached={() => {
-            if (hasNewer && !timeline.newerFailed) timeline.loadNewer();
-          }}
-          components={COMPONENTS}
-          itemContent={(index, entry) => {
-            const position = index - firstItemIndex;
-            if (placing && restoring !== undefined)
-              return (
-                <div
-                  data-kept-size=""
-                  aria-hidden
-                  style={{ height: keptSize(restoring.state, position, DEFAULT_ROW_HEIGHT) }}
-                />
-              );
-            const grouping = groupingOf(
-              entry,
-              position > 0 ? entries.at(position - 1) : undefined,
-              self,
-            );
-            return (
-              <MessageRow
-                entry={entry}
-                continued={grouping.continued}
-                newDay={grouping.newDay}
-                index={position}
-                self={self}
-                firstUnread={entry.key === firstUnreadKey}
-                highlighted={entry.key === highlight}
-                offline={offline && queued(entry)}
-                m3={m3}
-                failure={failureOf(failures, entry)}
-              />
-            );
-          }}
-          {...LIST_SETTINGS.list}
-        />
+        {measuring !== undefined ? (
+          <div
+            ref={measureBox}
+            aria-hidden
+            inert
+            className="min-h-0 flex-1"
+            style={MEASURE_STYLE}
+            data-measuring=""
+          >
+            <div data-measure-header="" className="h-(--yk-size-control-lg)" />
+            {entries.slice(measuring.from, measuring.to + 1).map((entry, offset) => (
+              <div key={entry.key} data-measure-row="" style={{ overflowAnchor: 'none' }}>
+                {drawRow(entry, measuring.from + offset)}
+              </div>
+            ))}
+            <div data-measure-footer="" className={hasNewer ? 'h-(--yk-size-control-lg)' : 'h-2'} />
+          </div>
+        ) : (
+          <Virtuoso<TimelineEntry, ListContext>
+            key={listKey}
+            ref={virtuoso}
+            scrollerRef={(element) => {
+              scroller.current = element instanceof HTMLElement ? element : null;
+            }}
+            className="min-h-0 flex-1"
+            // One tab stop: the feed inside (its arrow, Page and Home/End keys move between messages).
+            tabIndex={-1}
+            data={entries}
+            context={context}
+            firstItemIndex={firstItemIndex}
+            {...(restoring === undefined
+              ? {
+                  initialTopMostItemIndex:
+                    placedIndex >= 0
+                      ? { index: placedIndex, align: placement.align }
+                      : { index: 'LAST', align: 'end' },
+                }
+              : { restoreStateFrom: restoring.state })}
+            computeItemKey={(_index, entry) => entry.key}
+            followOutput={followOutput}
+            atBottomStateChange={(bottom) => {
+              // Before a list mounted from kept sizes is placed, it stands at its top for a moment
+              // that is never painted: what it reports then is not the reader's.
+              if (placingNow.current) return;
+              setAtBottom(bottom);
+              if (!bottom) setBottomSeq(newestSeq(entries));
+              reportSeen();
+            }}
+            atBottomThreshold={48}
+            rangeChanged={(range) => {
+              if (placingNow.current) return;
+              timeline.setVisibleRange(range.startIndex, range.endIndex);
+              onDrawnStart(range.startIndex);
+              reportSeen();
+              // Older pages come while the reader is still some rows below the window's top: the
+              // rows they add are above the rendered range, so the list keeps the reader's place
+              // without a correction on screen. Newer pages likewise while some rows above the end.
+              if (
+                range.startIndex - firstItemIndex < LIST_SETTINGS.prefetchRows &&
+                timeline.hasOlder &&
+                !timeline.olderFailed
+              )
+                timeline.loadOlder();
+              if (
+                hasNewer &&
+                !timeline.newerFailed &&
+                firstItemIndex + entries.length - 1 - range.endIndex < LIST_SETTINGS.prefetchRows
+              )
+                timeline.loadNewer();
+            }}
+            startReached={() => {
+              if (placingNow.current) return;
+              if (timeline.hasOlder && !timeline.olderFailed) timeline.loadOlder();
+            }}
+            endReached={() => {
+              if (hasNewer && !timeline.newerFailed) timeline.loadNewer();
+            }}
+            components={COMPONENTS}
+            itemContent={(index, entry) => {
+              const position = index - firstItemIndex;
+              if (placing && restoring !== undefined)
+                return (
+                  <div
+                    data-kept-size=""
+                    aria-hidden
+                    style={{ height: keptSize(restoring.state, position, DEFAULT_ROW_HEIGHT) }}
+                  />
+                );
+              return drawRow(entry, position);
+            }}
+            {...LIST_SETTINGS.list}
+          />
+        )}
       </RowNavigation>
       {/* Mounted also at the newest messages, where it draws nothing: it keeps the unread count
           the reader was last there with. */}
@@ -729,6 +855,25 @@ function newestSeq(entries: readonly TimelineEntry[]): bigint {
     if (entry?.kind === 'message') return entry.message.seq;
   }
   return 0n;
+}
+
+/**
+ * Where a list mounted from sizes is placed in its first observation: at its end on a revisit and
+ * at the newest message, else at the placement's row ({@link anchoredTop}) with the list's own
+ * header and footer.
+ */
+function placedTop(element: HTMLElement, feed: Element | null, at: Restore | undefined): number {
+  const end = element.scrollHeight - element.clientHeight;
+  if (at === undefined || at.anchor.align === 'end' || feed === null) return end;
+  const ranges = at.state.ranges;
+  const count = (ranges.at(-1)?.endIndex ?? -1) + 1;
+  const list = feed.getBoundingClientRect();
+  const header = list.top - element.getBoundingClientRect().top + element.scrollTop;
+  return anchoredTop((index) => keptSize(at.state, index, DEFAULT_ROW_HEIGHT), count, at.anchor, {
+    header,
+    footer: Math.max(0, element.scrollHeight - header - list.height),
+    height: element.clientHeight,
+  });
 }
 
 function scrollerIn(frame: HTMLElement | null): HTMLElement | null {

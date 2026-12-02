@@ -364,6 +364,34 @@ test('a jump outside the held window: its surroundings, the cursor untouched, th
   expect(screen.queryByText(/^(Back to the newest messages|En yeni mesajlara dön)$/)).toBeNull();
 });
 
+test('a jump to a thread reply shows its root unmarked; a jump to a message marks it (P20 (gy) 5)', async () => {
+  const chat = new FakeChat();
+  const root = message(5);
+  chat.add(
+    ...messages(1, 4),
+    root,
+    message(6, { parentId: root.id, body: 'the reply' }),
+    ...messages(7, 9),
+  );
+  const { rerender } = render(
+    <ConversationTimeline conversationId={CONVERSATION} targetSeq={6n} />,
+    {
+      wrapper: providers(chat),
+    },
+  );
+  await screen.findByText(/^(The message you opened is shown|Aranan mesaj gösteriliyor)/);
+  // The root stands for the reply in the main timeline: centred, not marked; the thread panel
+  // marks the reply.
+  expect(await screen.findByText('message 5')).toBeDefined();
+  expect(screen.queryByRole('article', { current: true })).toBeNull();
+  expect(screen.queryByRole('article', { name: /aranan mesaj|the message you opened/ })).toBeNull();
+
+  rerender(<ConversationTimeline conversationId={CONVERSATION} targetSeq={8n} />);
+  const hit = await screen.findByRole('article', { name: /aranan mesaj|the message you opened/ });
+  expect(hit.textContent).toContain('message 8');
+  expect(screen.getAllByRole('article', { current: true })).toHaveLength(1);
+});
+
 test('a jump that cannot be loaded names the connection; a retry gets there', async () => {
   const chat = new FakeChat();
   const all = messages(1, 60);
