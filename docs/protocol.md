@@ -384,10 +384,14 @@ oynatma çerçevesi ve imleç gelmez) ve C'nin kapısı açılır: sonraki canl�
 
 **Akış denetimi.** Oynatma sayfa sayfa okur ve çıkış kuyruğunun en çok yarısını doldurur, kuyruk boşaldıkça devam eder;
 kuyruğu kendi çerçeveleriyle "kuyruk dolunca hepsini at" yoluna (`ResyncRequired{full}`) sürüklemez (aynı anda canlı çerçeveler
-ya da yanıtlar doldurursa tüm kuyruk yine taşabilir, yukarıda). Düğüm başına eşzamanlı oynatma SQL okuması sınırlıdır
-(`Yanki:Realtime:ReplayMaxConcurrentReads`, varsayılan 32): bir yer yalnız bir sayfa okuması süresince tutulur ve oynatma çıkış
-kuyruğunun boşalmasını beklerken bırakılır, okumayan bir istemci başkalarının resume'unu bekletmez. Sınırda bekleyen bağlantı
-yalnız gecikir.
+ya da yanıtlar doldurursa tüm kuyruk yine taşabilir, yukarıda). Düğüm başına eşzamanlı yakalama okuması sınırlıdır
+(**yakalama kabulü**; `Yanki:Realtime:CatchUpMaxConcurrentReads`, varsayılan 16): oynatmanın SQL okumaları, `GET /api/v1/sync` ve
+`GET /api/v1/conversations/{id}/changes` aynı sınırdan geçer. Bir yer yalnız bir okuma süresince tutulur ve oynatma çıkış
+kuyruğunun boşalmasını beklerken bırakılır, okumayan bir istemci başkalarının resume'unu bekletmez. Bekleyenler geliş sırasıyla
+alınır; başlamış bir oynatmanın sonraki okumaları ilk okumasını bekleyenlerin ve HTTP okumalarının önüne geçer (kapıları
+kapalıdır, canlı olayları birikir). Sınırda bekleyen bağlantı yalnız gecikir; bekleme `ResyncRequired`'a çevrilmez. HTTP okuması,
+kabulün sırası doluysa ya da aynı kullanıcının düğümde 16 yakalama okuması zaten bekliyor ya da çalışıyorsa `429` +
+`Retry-After` alır.
 
 **Kullanıcı başına oynatma bütçesi.** Oynatma planı üreten Hello'lar kullanıcı başına bir jeton kovasından düşer (düğüm başına;
 `Yanki:Realtime:ReplayHellosPerMinute`, varsayılan dakikada 10; `Yanki:Realtime:ReplayHelloBurst`, varsayılan anlık 10). Kova boşsa hiçbir şey oynatılmaz: `Welcome`'dan sonra planın oynatacağı
@@ -569,6 +573,8 @@ Kullanıcının **şu anki** üyeliklerinin tam listesi; sayfalama yoktur. Liste
 `title` yalnız grup/kanalda (yoksa alan yok), `dmPeerId` yalnız DM'de (karşı taraf), `lastMessageAt` mesaj yoksa yok. Okunmamış
 = `lastSeq − lastReadSeq`. Sorgu `messages`'a dokunmaz. M3'ün eklediği alanlar (`teamId`, `visibility`, `general`, `topic`,
 `archived`, `mentionCount`, `lastEveryoneSeq`, `muted`, `notifyLevel`) ve istemcinin okunmamış sayısı: "HTTP API (M3)", "Thread (T1)".
+Yakalama kabulünden geçer ("Akış denetimi"): `429` + `Retry-After`, gövdede `retryAfterMs`; istemci en erken o süre sonra
+yeniden çağırır.
 
 ### `GET /api/v1/conversations/{id}/messages`
 
@@ -600,7 +606,8 @@ Sorgu: `sinceRev` (zorunlu, ≥ 0), `limit` (1–100, varsayılan 100). `rev > s
 
 `rangeFromRev = sinceRev + 1`; `rangeToRev` `hasMore` ise dönen son mesajın `rev`'i, değilse `lastRev` (anlık görüntüde). Aralık
 yetkilidir: aralıktaki dönmeyen `rev` değerleri üzerine yazılmış ya da görünürlük dışındadır. Bir mesaj iki kez değiştiyse
-yalnız son `rev`'iyle bir kez görünür.
+yalnız son `rev`'iyle bir kez görünür. Yakalama kabulünden geçer ("Akış denetimi"): `429` + `Retry-After`, gövdede
+`retryAfterMs`; istemci en erken o süre sonra yeniden çağırır.
 
 ### `GET /api/v1/conversations/{id}/members`
 
@@ -1403,7 +1410,7 @@ Yeni hata kodu yoktur. M2 tablosunun satırlarına eklenen durumlar:
 | `FORBIDDEN` / `403` | başkasının mesajını düzenleme; düzenleme süresi geçmiş; arşivlenmiş konuşmaya yazma; herkese seslenme yetkisi yok; moderatör olmayanın başkasının mesajını silmesi; takım ya da kanal rolü yetmiyor; kanalın üyesi olmayan takım sahibinin o kanalda üyelik yazması (ekleme, çıkarma, rol) ya da özel kanala katılması; kanal sahibinin rolünü ya da kendi rolünü değiştirme; Genel'den ayrılma, Genel'i arşivleme ya da yeniden adlandırma; yönetici kısıtlı takım oluşturma |
 | `NOT_FOUND` / `404` | kök yok, başka konuşmada, yanıt; görünürlük sınırının altındaki, görünür yanıtı olmayan kökün thread sayfası; silinmiş mesajı düzenleme ya da ona tepki; takım, özel kanal ya da kanal uçlarında kanal olmayan konuşma (varlık sızmaz) |
 | `LIMIT_EXCEEDED` / `422` | mention sayısı; mesaj başına ayrı emoji; düzenlenmiş ya da tepki almış hâlin olayı `MaxFrameBytes`'a sığmıyor; takım ve kanal metin uzunlukları; üye ekleme isteğinde 250'den çok kimlik; takımın kanal sayısı; arama sorgusunun uzunluğu ya da terim sayısı; `in`'siz aramada 20.000'den çok üyelik |
-| `RATE_LIMITED` / `429` | reaksiyon bütçesi; yönetim kovası; ayrıntı, dizin, arama ve kayıp denetimi bütçeleri |
+| `RATE_LIMITED` / `429` | reaksiyon bütçesi; yönetim kovası; ayrıntı, dizin, arama ve kayıp denetimi bütçeleri; yakalama kabulü (`/sync`, `/changes`) |
 | `UNAVAILABLE` / `503` | arama: hazır arama düğümü yok |
 
 ### İşlem kuyruğu (T14)

@@ -68,7 +68,7 @@
   },
   "files": {
     "api/proto/yanki/v1/frames.proto": "202115e80cf9bc834afc0e4f493b6de052b9d487770308d93e33aa26e57f6404",
-    "api/openapi/yanki.v1.json": "43680f10537bf9e9c7ed59cd3f4194890f687e9c161a7cc16cefca6b052cea6d",
+    "api/openapi/yanki.v1.json": "0862fbf2d7e637b3a9a49d5f8d53c81ec21e4216c1bee25dd8df553312f413bf",
     "api/emoji/emoji-15.1.txt": "7d02b0c0e712bc884b98cd9b84244695b9b003ca1002ff6ecc5ab3d7acb7d725",
     "api/fixtures/audit/digest_vectors.json": "9263e74b2ae1010b5e7196dd8c99c67c6fa6c8cc7df6f8ba79a00c192d14a2ee"
   },

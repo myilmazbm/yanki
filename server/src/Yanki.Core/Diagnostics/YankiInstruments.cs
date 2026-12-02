@@ -146,7 +146,10 @@ public static class YankiInstruments
         /// <summary>M3 (m3-wave), histogram, <c>{read}</c>: catch-up reads waiting when one starts to wait, itself included.</summary>
         public const string CatchUpQueued = "yanki.realtime.inbound.catch_up_queued";
 
-        /// <summary>M3 (m3-wave), counter, <c>{request}</c>: HTTP catch-up reads answered <c>429</c> because the queue was full. Tag <see cref="Tags.Kind"/>: <c>sync</c>, <c>changes</c>.</summary>
+        /// <summary>
+        /// M3 (m3-wave), counter, <c>{request}</c>: HTTP catch-up reads answered <c>429</c> because the queue was full or (m3-catchup)
+        /// the user already had 16 HTTP catch-up reads waiting or running on the node. Tag <see cref="Tags.Kind"/>: <c>sync</c>, <c>changes</c>.
+        /// </summary>
         public const string CatchUpRejected = "yanki.realtime.inbound.catch_up_rejected";
     }
 

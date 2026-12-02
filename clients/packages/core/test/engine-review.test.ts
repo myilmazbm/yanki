@@ -6,7 +6,7 @@ import { createFakeClock, flush } from '@yanki/test-utils';
 import { describe, expect, it } from 'vitest';
 import type { ChatApi } from '../src/api/client.js';
 import type { SyncConversation, SyncResult } from '../src/api/types.js';
-import { MemoryStorage, SyncEngine } from '../src/index.js';
+import { MemoryStorage, SyncEngine, YankiApiError } from '../src/index.js';
 import type { StoredMessage, WriteBatch } from '../src/storage/Storage.js';
 
 const USER = '0190f5b4-0000-7000-8000-000000000001';
@@ -517,5 +517,145 @@ describe('mention base: on an equal seq the reset point wins (P20 bd)', () => {
     await t.engine.applySync(synced(5n, 2));
     expect(base(t)).toEqual({ count: 2, seq: 5n });
     t.engine.dispose();
+  });
+});
+
+describe('a 429 of /sync or of a fill (docs/protocol.md "Akış denetimi")', () => {
+  const rateLimited = (): YankiApiError =>
+    new YankiApiError({
+      reason: 'http',
+      message: 'rate limited',
+      status: 429,
+      code: 'rate_limited',
+      retryAfterMs: 5_000,
+    });
+
+  /**
+   * One conversation 3 revs ahead; the first `/sync` or the first `/changes` is answered 429 with
+   * `retryAfterMs` 5 s. The engine's own first backoff is 800 ms (random 0), so a retry 5 s later
+   * comes from the answer.
+   */
+  function setup429(first: 'sync' | 'changes') {
+    const clock = createFakeClock();
+    const at = { sync: [] as number[], changes: [] as number[] };
+    const api = {
+      sync: (): Promise<SyncResult> => {
+        at.sync.push(clock.now());
+        if (first === 'sync' && at.sync.length === 1) return Promise.reject(rateLimited());
+        return Promise.resolve({ conversations: [{ ...row(0n), lastRev: 3n }], serverTime: 0 });
+      },
+      history: () => Promise.resolve({ messages: [], rangeFrom: 1n, rangeTo: 0n, hasMore: false }),
+      changes: (_id: string, sinceRev: bigint) => {
+        at.changes.push(clock.now());
+        if (first === 'changes' && at.changes.length === 1) return Promise.reject(rateLimited());
+        return Promise.resolve({
+          changes: [],
+          rangeFromRev: sinceRev + 1n,
+          rangeToRev: 3n,
+          hasMore: false,
+        });
+      },
+    } as unknown as ChatApi;
+    const engine = new SyncEngine({
+      storage: new MemoryStorage(),
+      api,
+      timers: clock,
+      random: () => 0,
+    });
+    const settle = async (ms: number): Promise<void> => {
+      for (let i = 0; i < 10; i += 1) await flush();
+      await clock.advanceAsync(ms);
+      for (let i = 0; i < 10; i += 1) await flush();
+    };
+    const connect = async (): Promise<void> => {
+      await engine.open(USER);
+      // Known at rev 0 before the reconnect: the /sync's lastRev 3 is a hole the fill reads.
+      await engine.applySync({ conversations: [row(0n)], serverTime: 0 }, new Map());
+      engine.resume();
+      await engine.handleOpen(create(WelcomeSchema, { userId: USER }));
+    };
+    return { engine, at, settle, connect };
+  }
+
+  it('retries /sync no earlier than retryAfterMs, although its own backoff is shorter', async () => {
+    const t = setup429('sync');
+    await t.connect();
+    await t.settle(1);
+    expect(t.at.sync).toHaveLength(1);
+    // A reconcile asks for a /sync at once: it still waits for the answer's 5 s.
+    void t.engine.reconcile();
+    for (let i = 0; i < 20; i += 1) await t.settle(500);
+    expect(t.at.sync.length).toBeGreaterThanOrEqual(2);
+    expect((t.at.sync[1] ?? 0) - (t.at.sync[0] ?? 0)).toBeGreaterThanOrEqual(5_000);
+    t.engine.dispose();
+  });
+
+  it('retries a fill no earlier than retryAfterMs', async () => {
+    const t = setup429('changes');
+    await t.connect();
+    // No ReplayComplete comes: the fill starts when the replay gate (30 s) gives up.
+    for (let i = 0; i < 90; i += 1) await t.settle(500);
+    expect(t.at.changes).toHaveLength(2);
+    expect((t.at.changes[1] ?? 0) - (t.at.changes[0] ?? 0)).toBeGreaterThanOrEqual(5_000);
+    expect(t.engine.conversation(CONV)?.revWatermark).toBe(3n);
+    t.engine.dispose();
+  });
+
+  it('a fill that waited for a fill slot does not start inside the floor another fill set', async () => {
+    const clock = createFakeClock();
+    const other = '0190f5b4-0000-7000-8000-0000000000c2';
+    const changesAt: number[] = [];
+    const api = {
+      sync: (): Promise<SyncResult> =>
+        Promise.resolve({
+          conversations: [
+            { ...row(0n), lastRev: 3n },
+            { ...row(0n), id: other, lastRev: 3n },
+          ],
+          serverTime: 0,
+        }),
+      history: () => Promise.resolve({ messages: [], rangeFrom: 1n, rangeTo: 0n, hasMore: false }),
+      changes: (_id: string, sinceRev: bigint) => {
+        changesAt.push(clock.now());
+        if (changesAt.length === 1) {
+          // The 429 comes 100 ms later, while the second fill waits for the slot.
+          return new Promise((_resolve, reject) => {
+            clock.setTimeout(() => {
+              reject(rateLimited());
+            }, 100);
+          });
+        }
+        return Promise.resolve({
+          changes: [],
+          rangeFromRev: sinceRev + 1n,
+          rangeToRev: 3n,
+          hasMore: false,
+        });
+      },
+    } as unknown as ChatApi;
+    // One fill slot: the second fill waits for it while the first gets the 429.
+    const engine = new SyncEngine({
+      storage: new MemoryStorage(),
+      api,
+      timers: clock,
+      random: () => 0,
+      tuning: { maxConcurrentFills: 1 },
+    });
+    await engine.open(USER);
+    await engine.applySync(
+      { conversations: [row(0n), { ...row(0n), id: other }], serverTime: 0 },
+      new Map(),
+    );
+    engine.resume();
+    await engine.handleOpen(create(WelcomeSchema, { userId: USER }));
+    for (let i = 0; i < 90; i += 1) {
+      for (let j = 0; j < 10; j += 1) await flush();
+      await clock.advanceAsync(500);
+    }
+    expect(changesAt.length).toBeGreaterThanOrEqual(3);
+    for (const at of changesAt.slice(1)) {
+      expect(at - (changesAt[0] ?? 0)).toBeGreaterThanOrEqual(100 + 5_000);
+    }
+    engine.dispose();
   });
 });

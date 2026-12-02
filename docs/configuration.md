@@ -322,27 +322,33 @@ yazar (`api` rolünde, olay 2111, yeni anahtarın adı ve değeriyle); ayarlanm�
 
 | Anahtar | Tür | Varsayılan | Aralık | Açıklama |
 |---|---|---|---|---|
-| `Yanki:Realtime:CatchUpMaxConcurrentReads` | int | `16` | 1–1.024 | Düğümde aynı anda çalışan yetişme okumaları; fazlası geliş sırasıyla bağlantı ve iş parçacığı tutmadan bekler |
-| `Yanki:Realtime:CatchUpMaxQueuedReads` | int | `10000` | 1–1.000.000 | Kabulü bekleyebilen HTTP yetişme okumaları (`/sync`, `/changes`); bir fazlası `429` + `Retry-After: 1` alır. Hız değil bellek korumasıdır; resume okumaları sayılmaz (bir bağlantı en çok bir okumayla bekler) |
+| `Yanki:Realtime:CatchUpMaxConcurrentReads` | int | `16` | 1–1.024 | Düğümde aynı anda çalışan yetişme okumaları; fazlası bağlantı ve iş parçacığı tutmadan bekler (başlamış oynatmaların sonraki okumaları önce, sonra geliş sırası) |
+| `Yanki:Realtime:CatchUpMaxQueuedReads` | int | `10000` | 1–1.000.000 | Kabulü bekleyebilen HTTP yetişme okumaları (`/sync`, `/changes`); bir fazlası `429` + `Retry-After: 1` alır. Hız değil bellek korumasıdır; resume okumaları sayılmaz (bir bağlantı en çok bir okumayla bekler). Ayrıca bir kullanıcının düğümde aynı anda bekleyen ya da çalışan en çok 16 HTTP yetişme okuması olur (sabit, ayar değildir); fazlası aynı `429`'u alır |
 
-**Boyutlandırma.** Her düğümün kendi sınırı vardır ve hepsi aynı SQL Server'ı paylaşır. Kural: düğüm başına
-`CatchUpMaxConcurrentReads ≈ 2 × SQL zamanlayıcıları / api düğümü sayısı` (en az 1), yani bütün `api` düğümlerinin
-sınırlarının toplamı SQL Server'ın mantıksal işlemcilerinin iki katını geçmez. İki kat, çünkü bir yetişme ifadesinin
-süresinin yaklaşık yarısı işlemci değil, düğümün satırları okumasını beklemedir (`ASYNC_NETWORK_IO`): resume okuması ~1 ms,
-`/sync` ~2 ms işlemcidir (`docs/data-model.md` "Erişim yolları"), gönderim partisi ~0,1 ms. Varsayılan 16, 8 zamanlayıcılı
-bir SQL Server'ı (4 çekirdek, Express LocalDB'nin üst sınırı) tek `api` düğümüyle paylaşmaktır; aynı SQL Server'la iki düğümde
-düğüm başına 8, 32 zamanlayıcılı bir sunucuda tek düğüm 64'e kadar yazılır. Sınırı bundan aşağı çekmenin bedeli yeniden bağlanan
+**Boyutlandırma.** Her düğümün kendi sınırı vardır ve hepsi aynı SQL Server'ı paylaşır. Değer kuruluma göre hesaplanır;
+varsayılan 16 yalnız bir başlangıçtır. Önce SQL Server'ın zamanlayıcı sayısı okunur
+(`SELECT COUNT(*) FROM sys.dm_os_schedulers WHERE status = 'VISIBLE ONLINE'`). Kural **bir `api` düğümü eksikken** doğru
+olacak biçimde kurulur: düğüm başına `CatchUpMaxConcurrentReads ≈ 2 × SQL zamanlayıcıları / (api düğümü sayısı − 1)`, tek
+`api` düğümünde `2 × SQL zamanlayıcıları` (en az 1). Böylece bir düğüm düştüğünde bütün istemcileri alan kalanların
+sınırlarının toplamı SQL Server'ın mantıksal işlemcilerinin iki katıdır; dalga en büyükken SQL'in kaldırabileceği kadar
+yetiştirilir. İki kat, çünkü bir yetişme ifadesinin süresinin yaklaşık yarısı işlemci değil, düğümün satırları okumasını
+beklemedir (`ASYNC_NETWORK_IO`): resume okuması ~1 ms, `/sync` ~2 ms işlemcidir (`docs/data-model.md` "Erişim yolları"),
+gönderim partisi ~0,1 ms. Örnekler: 8 zamanlayıcılı bir SQL Server (4 çekirdek, Express LocalDB'nin üst sınırı) tek `api`
+düğümüyle 16 (varsayılan), iki düğümle düğüm başına 16, üç düğümle 8; 32 zamanlayıcılı bir sunucu tek düğümle 64, iki düğümle
+düğüm başına 64, dört düğümle 21. Sınırı bundan aşağı çekmenin bedeli yeniden bağlanan
 istemcinin süresidir: resume okuması beklerken konuşmalarının canlı olayları kapıda birikir, tampon (`ReplayLiveBufferCapacity`)
 taşarsa o konuşma `ResyncRequired` alır ve HTTP'den yeniden okunur (ölçümde 8'de 178 konuşma, 4'te 451). Ölçüm ve gerekçe:
 `docs/operations.md` §10.
 
-**Bir düğüm düştüğünde (açık).** Kural bütün `api` düğümlerinin ayakta olduğu durumu boyutlandırır. Bir çiftin bir düğümü
-düşüp bütün istemcileri öbürüne geldiğinde kalan düğüm yalnız kendi payıyla (iki düğümde 8) ve başka iş taşımayan bir SQL
-Server'a karşı yetiştirir: dalga en büyükken en yavaş boşalır ve en çok `ResyncRequired` üretir (tek düğümde 8'le, 5.000
-istemcilik üçte birlik dalgada bile `ReplayComplete` p99 3,8 sn ve 178 `ResyncRequired` ölçüldü; düşen bir düğümün dalgası bundan
-büyüktür). Bu durum için kuralın ne olacağı (düşen düğümden sonra kalan düğüm
-sayısına göre boyutlandırmak ya da kalanın bilerek yavaş boşaltması) M3'te henüz kararlaştırılmadı; bu kurala göre yazılmış
-bir değer bu bedeli taşır.
+**Bir düğüm düştüğünde.** Kural bu durum için kurulmuştur (`docs/m3-plan.md` P20 (gt)): bir çiftin bir düğümü düşüp bütün
+istemcileri öbürüne geldiğinde kalan düğüm SQL Server'ın kaldırabileceği tam sınırla yetiştirir. Bölmeyi `api` düğümü
+sayısıyla yapmak bu anda kalanı yarı sınırla bırakırdı: dalga en büyükken en yavaş boşalır ve en çok `ResyncRequired` üretirdi
+(tek düğümde 8'le, 5.000 istemcilik üçte birlik dalgada bile `ReplayComplete` p99 3,8 sn ve 178 `ResyncRequired` ölçüldü).
+**Bedeli açıkça:** bütün düğümlere aynı anda vuran bir dalgada (ağ kesintisi, SQL'in yeniden başlaması) SQL'e giden yetişme
+okumaları sınırın N/(N−1) katıdır (N `api` düğümü; çiftte iki katı, üç düğümde 1,5 katı), dalganın saniyeleri boyunca. O
+saniyelerde SQL işlemcisi dolar ve gönderimler yavaşlar; yetişme okumalarının ifadeleri kısadır ve dalga bitince bedel biter.
+Sınırı canlı düğüm sayısına göre çalışırken bölmek (mesh üyeliği bunu bilir) M7'nin izleme listesindedir; bugün değer
+sabittir ve düğüm sayısı değişince elle yeniden hesaplanır.
 
 ### M3 seçenekleri (`m3-contracts-seams`)
 

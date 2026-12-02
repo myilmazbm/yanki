@@ -214,6 +214,12 @@ internal sealed class RunMetrics
     /// <summary>Recovery <c>/sync</c> calls (after a reconnect or <c>ResyncRequired</c>) that did not return 200.</summary>
     public long RecoverySyncFailures;
 
+    /// <summary>
+    /// HTTP 429s of a recovery <c>/sync</c> or <c>/changes</c> page (the node's catch-up admission) retried after their
+    /// <c>retryAfterMs</c> inside the reconcile window: neither failures nor <see cref="HttpRateLimited"/>.
+    /// </summary>
+    public long CatchUpRetried;
+
     public Histogram InitialSync { get; } = new();
 
     public Histogram HttpHistory { get; } = new();

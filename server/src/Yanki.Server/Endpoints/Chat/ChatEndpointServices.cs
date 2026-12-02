@@ -37,12 +37,14 @@ public sealed class ChatEndpointServices(
     public CatchUpAdmission? CatchUp { get; } = catchUp;
 
     /// <summary>
-    /// Waits for a catch-up slot for <c>/sync</c> or <c>/changes</c>. <c>Refused</c> set: answer it as is (<c>429</c> when
-    /// the admission's queue is full, <c>503</c> when the node stopped the admission while the request waited); otherwise
+    /// Waits for a catch-up slot for <c>/sync</c> or <c>/changes</c> of <paramref name="userId"/>. <c>Refused</c> set: answer
+    /// it as is (<c>429</c> when the admission's HTTP queue is full or the user already has
+    /// <see cref="CatchUpAdmission.MaxHttpReadsPerUser"/> catch-up reads waiting or running on this node, <c>503</c> when
+    /// the node stopped the admission while the request waited); otherwise
     /// dispose <c>Slot</c> (null without an admission) as soon as the SQL read ended, before the response is written.
     /// Waiting holds no connection and no thread; the request's token ends it.
     /// </summary>
-    internal async ValueTask<(ProblemHttpResult? Refused, IDisposable? Slot)> AdmitCatchUpAsync(HttpContext context, CatchUpKind kind, CancellationToken cancellationToken)
+    internal async ValueTask<(ProblemHttpResult? Refused, IDisposable? Slot)> AdmitCatchUpAsync(HttpContext context, CatchUpKind kind, Guid userId, CancellationToken cancellationToken)
     {
         if (CatchUp is null)
         {
@@ -52,7 +54,7 @@ public sealed class ChatEndpointServices(
         IDisposable? slot;
         try
         {
-            slot = await CatchUp.EnterAsync(kind, cancellationToken);
+            slot = await CatchUp.EnterHttpAsync(kind, userId, cancellationToken);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && CatchUp.IsStopping)
         {

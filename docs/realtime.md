@@ -167,7 +167,7 @@ bu yüzden tekrar tekrar çağrılması güvenlidir.
 | `UserFocusPerSecond`, `UserFocusBurst` | `2`, `10` | Kullanıcı başına `Focus` kovası; 0,01–10.000 / sn, 1–100.000. |
 | `UserPresenceSubscribePerSecond`, `UserPresenceSubscribeBurst` | `1`, `5` | Kullanıcı başına `PresenceSubscribe` kovası; 0,01–10.000 / sn, 1–100.000. |
 | `ReplayHellosPerMinute`, `ReplayHelloBurst` | `10`, `10` | Oynatma planı üreten Hello'ların kullanıcı başına kovası (dakikada); 1–10.000, 1–10.000. Boşsa konuşmalar oynatılmadan `ResyncRequired` alır. |
-| `CatchUpMaxConcurrentReads`, `CatchUpMaxQueuedReads` | `16`, `10000` | M3 (`m3-wave`): düğümün yakalama kabulü: aynı anda çalışan resume okuması, `/sync` ve `/changes`; kabulü bekleyebilen HTTP okumaları (fazlası `429`). 1–1.024; 1–1.000.000. Boyutlandırma `docs/configuration.md`'de. |
+| `CatchUpMaxConcurrentReads`, `CatchUpMaxQueuedReads` | `16`, `10000` | M3 (`m3-wave`): düğümün yakalama kabulü: aynı anda çalışan resume okuması, `/sync` ve `/changes`; kabulü bekleyebilen HTTP okumaları (fazlası `429`; kullanıcı başına ayrıca en çok 16, sabit). 1–1.024; 1–1.000.000. Boyutlandırma `docs/configuration.md`'de (bir düğüm eksikken doğru). |
 | `UserReactionPerSecond`, `UserReactionBurst` | `5`, `20` | M3: kullanıcı başına reaksiyon kovası (`AddReaction`, `RemoveReaction`; gönderim kovasından ayrı, "Kovalar" aşağıda). |
 | `TeamUpdatedWindowMs` | `2000` | M3: `TeamUpdated`'in takım başına birleştirme penceresi; 0 kapatır ("M3: ipuçları" aşağıda). |
 
@@ -391,11 +391,20 @@ Hello'ların eşzamanlılığı `HelloMaxConcurrent` ile sınırlıdır (fazlas�
 **Yakalama kabulü (M3, `m3-wave`; `CatchUpAdmission`).** Yeniden bağlanan istemcinin yetişme işi düğüm başına tek bir
 kabulden geçer: resume'un SQL okumaları (plan okuması, sayfa okumaları, bütçe dışı Hello'nun önbellekte olmayan üye listesi yüklemeleri),
 `GET /api/v1/sync` ve `GET /api/v1/conversations/{id}/changes`. Düğümde aynı anda en çok
-`Yanki:Realtime:CatchUpMaxConcurrentReads` tanesi çalışır; gerisi geliş sırasıyla bekler. Bekleyen okuma havuzdan bağlantı
-almaz (bağlantıyı kabul edildikten sonra açar) ve iş parçacığı tutmaz (bağlı listede bir `TaskCompletionSource`); biten
-okumanın yeri doğrudan en eski bekleyene geçer, sonra gelen öne geçemez. Bekleme bağlantısı ya da isteği bitince iptal olur
-ve hiçbir yer tutmaz; başarısız bir okuma da yerini geri verir; düğüm dururken bekleyenlerin hepsi iptal edilir. HTTP
-okumalarında yer yalnız SQL okuması boyunca tutulur, yanıtın JSON'u dışarıdadır.
+`Yanki:Realtime:CatchUpMaxConcurrentReads` tanesi çalışır; gerisi bekler. Bekleyen okuma havuzdan bağlantı almaz (bağlantıyı
+kabul edildikten sonra açar) ve iş parçacığı tutmaz (bağlı listede bir `TaskCompletionSource`); biten okumanın yeri doğrudan
+sıradaki bekleyene geçer, yer bekleyen varken hiç boş kalmaz. Bekleyenler iki gruptur (`m3-catchup`, `docs/m3-plan.md` P20
+(gt)): **başlamış bir oynatmanın sonraki okumaları** (sayfa okuması, devam okumaları, bütçe dışı Hello'nun ilkinden sonraki üye
+listesi yüklemeleri) ilk okumasını bekleyenlerin (başka oynatmaların plan okuması, `/sync`, `/changes`) önüne alınır; her
+grubun içinde geliş sırası korunur, sonra gelen öne geçemez. Gerekçe: o oynatmanın kapıları kapalıdır ve canlı olayları
+sınırlı bir tamponda birikir; dalganın arkasına yeniden geçmesi tamponu taşırıp `ResyncRequired` üretir, bu da dalgaya iş
+ekler (ölçümde 38 → 99). Sonraki okumalar ilk okumaları sonsuza dek bekletemez: bir oynatma ancak ilk okuması kabul edilince
+başlamış sayılır ve bu kabulün kendisi ilk okuma grubunun bir adım ilerlemesidir; her oynatmanın okumaları sonludur. Böylece
+ilk okuma grubunun iki adımı arasında ancak sonlu sayıda sonraki okuma kabul edilir ve ilk okumasını bekleyen her istek sınırlı
+sayıda sonraki okumadan sonra sırasını alır.
+Bekleme bağlantısı ya da isteği bitince iptal olur ve hiçbir yer tutmaz; başarısız bir okuma da yerini geri verir; düğüm
+dururken bekleyenlerin hepsi iptal edilir. HTTP okumalarında yer yalnız SQL okuması boyunca tutulur, yanıtın JSON'u
+dışarıdadır.
 
 **Hiç beklemeyenler:** yazma yolu (gönderim, düzenleme, tepki, silme, okundu imleci ve onların `Ack`'leri), canlı dağıtım,
 sıralayıcının boşluk doldurması, canlı dağıtımın üye önbelleği yüklemeleri, Hello'nun oturum araması (kendi sınırı `HelloMaxConcurrent` ve
@@ -405,19 +414,24 @@ yazma yolu onu hiç görmez, yalnız onun SQL'de ve düğümde bıraktığı yer
 
 **Kuyruk dolunca.** HTTP okumaları `Yanki:Realtime:CatchUpMaxQueuedReads` bekleyende kuyruğu dolu bulur ve
 `429 rate_limited` + `Retry-After: 1` (gövdede `retryAfterMs: 1000`) alır; bu bir hız değil, bellek korumasıdır: bir dalganın
-okumaları sınıra varmadan bekler. Resume okuması kuyruğa her zaman girer (bir bağlantı en çok bir okumayla bekler, bağlantı sayısı
-onları zaten sınırlar) ve bağlantısı yaşadıkça bekler; beklediği için `ResyncRequired`'a çevrilmez (bu, dalgaya iş eklerdi).
-Web veri katmanı (`@yanki/core` `SyncEngine`) `/sync`'in ve `/changes`'in 429'unu geçici hata sayar ve geri çekilerek yeniden
-dener (1 sn'den başlar); kullanıcıya hata göstermez. **Sözleşmede henüz yok:** `docs/protocol.md` bu iki rota için `429`
-saymaz (M3'ün `RATE_LIMITED` nedenleri tablosunda yakalama kuyruğu yoktur, "Akış denetimi" hâlâ kaldırılmış
-`ReplayMaxConcurrentReads`'i 32 varsayılanıyla anar) ve OpenAPI belgesi de bu iki rotada `429` listelemez; sözleşmeden yazılmış bir
-istemci bu yanıtı beklemeyebilir. Sözleşmenin güncellenmesi (metin, OpenAPI, üretilmiş tipler, kilit) liderin kararıdır.
-Yük üreteci (`yanki-wsload`) bugün `/sync`'in 429'unu yeniden denemeden hata sayar ve `/changes` doldurmasını onda bırakır.
+okumaları sınıra varmadan bekler. **Kullanıcı başına üst sınır:** bir kullanıcının düğümde aynı anda bekleyen ya da çalışan en
+çok 16 HTTP yetişme okuması olur (`CatchUpAdmission.MaxHttpReadsPerUser`; üç cihaz × (dört doldurma + bir `/sync`) = 15);
+fazlası aynı `429`'u alır. Sabittir, ayar değildir: döngüye girmiş bozuk bir istemci herkesin resume'unu kendi kuyruğunun
+arkasına koyamaz. Sayı düğüm başınadır, yalnız HTTP okumalarını sayar; reddedilen okuma sayıya hiç girmez, bekleyen okuma
+iptal edildiğinde ya da düğüm durduğunda, çalışan okuma yerini bıraktığında sayıdan düşer. Resume okuması kuyruğa her zaman
+girer (bir bağlantı en çok bir okumayla bekler, bağlantı sayısı onları zaten sınırlar, Hello'ları kullanıcı başına oynatma
+bütçesi sınırlar) ve bağlantısı yaşadıkça bekler; beklediği için `ResyncRequired`'a çevrilmez (bu, dalgaya iş eklerdi). Bu
+`429` sözleşmededir (`docs/protocol.md` "Akış denetimi", iki ucun metni, M3 hata tablosu; OpenAPI). Web veri katmanı
+(`@yanki/core` `SyncEngine`) `/sync`'in ve doldurmanın 429'unu geçici hata sayar, kullanıcıya hata göstermez ve yanıtın
+`retryAfterMs`'inden önce ne `/sync` ne doldurma başlatır (kendi geri çekilmesi 1 sn'den başlar; uzunsa o geçerlidir). Yük
+üreteci (`yanki-wsload`) kurtarma `/sync`'inin ve `/changes` sayfasının 429'unu `Retry-After` sonra yeniden dener ve ayrı sayar
+(`docs/load-tools.md`).
 
 **Ölçü aletleri** (`Yanki.Realtime` metresi, etiketler kapalı kümedir): `yanki.realtime.inbound.catch_up_wait` (ms, kabul
 edilen okumanın beklemesi; `kind` = `resume`, `sync`, `changes`), `yanki.realtime.inbound.catch_up_in_flight` (kabul anında
 çalışanlar, kendisi dahil), `yanki.realtime.inbound.catch_up_queued` (beklemeye girerken bekleyenler, kendisi dahil),
-`yanki.realtime.inbound.catch_up_rejected` (kuyruk dolu 429'ları; `kind`). Boyutlandırma: `docs/configuration.md`,
+`yanki.realtime.inbound.catch_up_rejected` (kuyruk dolu ya da kullanıcının 16 okuması dolu 429'ları; `kind`); dakikalık
+metriklerde `catch_up.wait_ms` ve `catch_up.queued` (`docs/operations.md`). Boyutlandırma: `docs/configuration.md`,
 `docs/operations.md` §10.
 
 **Yeniden bağlanma dalgası (ölçüm, 2026-11-29, `m2-e2e-wave`).** Tanı ölçümüdür, çıkış ölçütünün kaydı değildir.

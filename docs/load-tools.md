@@ -317,7 +317,11 @@ bağlanma için `t_kill` → `Welcome`, → `ReplayComplete` ve → ilk `/sync` 
 bağlantılarda `t_kill` kopmanın fark edildiği andır. Hello'su `since` taşıyan her yeniden bağlanma bir `ReplayComplete`, her
 yeniden bağlanma bir başarılı `/sync` borçludur; gelmeyenler `missing` olarak sayılır. 200 dönmeyen kurtarma `/sync`'i
 (yeniden bağlanma ya da `ResyncRequired` sonrası) `recoverySyncFailures`'a ve `reconnectSync:`/`resyncSync:<durum>` hata koduna
-yazılır.
+yazılır. Kurtarma `/sync`'i ya da bir `/changes` sayfası `429` alırsa (düğümün yakalama kabulü, `docs/protocol.md` "Akış
+denetimi") üreteç yanıtın `Retry-After`'ı kadar bekleyip aynı isteği yineler; yineleme `--reconnect-sync-max-ms` penceresinin
+(`t_kill`'den, `ResyncRequired`'da kurtarmanın başından) içinde başlıyorsa sayılır ve hata değildir (raporda
+`recoverySyncFailures`'ın yanında `catchUpRetried`); pencereyi aşacaksa eskisi gibi başarısızlıktır (`/sync` için
+`recoverySyncFailures`; ikisi için `httpRateLimited`). `/sync` süresi yine `t_kill`'den ölçülür, bekleme içindedir.
 
 **HTTP kipi.** `--http-rate` açık döngü, istek başına rastgele istemci; `--http-history-share` geçmiş, kalanı `/sync`. Geçmiş
 isteği imleçsiz son sayfa ya da (`--http-before-share`) rastgele `beforeSeq`'li sayfadır (limit 50). `--http-distinct` her
