@@ -9,20 +9,21 @@ import type { ListFacts } from '../src/screen.ts';
 import { settledText } from '../src/settle.ts';
 
 describe("the chat list's undrawn rows", () => {
-  // Rows 58 px apart (56 px and a 2 px gap), 8 px of padding at the list's end, 13 drawn.
+  // As measured on the live list (2026-12-02): drawn rows 56.3 px apart, 13 drawn; the virtual list
+  // pads 56 px for an undrawn row it has measured and up to 58 px for one it has not yet drawn.
   const box = (abovePx: number, belowPx: number): ListFacts => ({
     drawn: 13,
     positions: [],
     scrolls: true,
     abovePx,
     belowPx,
-    pitch: 58,
+    pitch: 56.3,
   });
 
   it('are counted from the scroll box at the top, in the middle and at the end', () => {
-    expect(undrawnRows(box(0, 9 * 58 + 8))).toEqual({ above: 0, below: 9, exact: false });
-    expect(undrawnRows(box(4 * 58, 5 * 58 + 8))).toEqual({ above: 4, below: 5, exact: false });
-    expect(undrawnRows(box(9 * 58, 8))).toEqual({ above: 9, below: 0, exact: false });
+    expect(undrawnRows(box(0, 13 * 58))).toEqual({ above: 0, below: 13, exact: false });
+    expect(undrawnRows(box(8 * 56, 4 * 58))).toEqual({ above: 8, below: 4, exact: false });
+    expect(undrawnRows(box(13 * 56, 0))).toEqual({ above: 13, below: 0, exact: false });
     // A list that does not scroll draws every row.
     expect(undrawnRows({ ...box(0, 0), scrolls: false })).toEqual({
       above: 0,
