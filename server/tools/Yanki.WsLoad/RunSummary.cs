@@ -192,6 +192,8 @@ internal sealed record RunSummary
 
     public long RecoverySyncFailures { get; init; }
 
+    public long CatchUpRetried { get; init; }
+
     public Dist ReconnectWelcome { get; init; } = Dist.Empty;
 
     public Dist ReconnectReplay { get; init; } = Dist.Empty;
@@ -281,6 +283,7 @@ internal sealed record RunSummary
             ReconnectPendingAtEnd = clients.Count(c => c.ReconnectPending),
             ReconnectsWithResume = Interlocked.Read(ref metrics.ReconnectsWithResume),
             RecoverySyncFailures = Interlocked.Read(ref metrics.RecoverySyncFailures),
+            CatchUpRetried = Interlocked.Read(ref metrics.CatchUpRetried),
             ReconnectWelcome = Dist.Of(metrics.ReconnectWelcome),
             ReconnectReplay = Dist.Of(metrics.ReconnectReplay),
             ReconnectSync = Dist.Of(metrics.ReconnectSync),

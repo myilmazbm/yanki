@@ -335,6 +335,7 @@ internal static class LoadReport
         json.WriteNumber("httpFillErrors", s.HttpFillErrors);
         json.WriteNumber("httpFillTruncated", s.HttpFillTruncated);
         json.WriteNumber("recoverySyncFailures", s.RecoverySyncFailures);
+        json.WriteNumber("catchUpRetried", s.CatchUpRetried);
         json.WriteEndObject();
 
         if (s.Rev is { } rev)

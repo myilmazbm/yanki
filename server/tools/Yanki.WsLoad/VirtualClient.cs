@@ -776,6 +776,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     {
         long start = Stopwatch.GetTimestamp();
         HttpOutcome<List<SyncRow>> result = await SafeSyncAsync(start, cancellationToken);
+        if (result.Status == HttpStatusCode.TooManyRequests)
+        {
+            Interlocked.Increment(ref context.Metrics.HttpRateLimited);
+        }
+
         if (!result.Ok)
         {
             // "timeout": no answer within the HTTP client's 30 s (the server's); "0": the transport failed (cannot be told).
@@ -838,10 +843,33 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         }
     }
 
-    /// <summary><c>/sync</c>, then HTTP fill of every listed (null: every) conversation that is behind.</summary>
+    /// <summary>
+    /// <c>/sync</c>, then HTTP fill of every listed (null: every) conversation that is behind. A <c>429</c> of the
+    /// <c>/sync</c> or of a <c>/changes</c> page (the node's catch-up admission, docs/protocol.md "Akış denetimi") is
+    /// retried after its <c>retryAfterMs</c> and counted in <see cref="RunMetrics.CatchUpRetried"/> while the retry still
+    /// starts inside the reconcile window (<see cref="Thresholds.ReconnectSyncMaxMs"/>, <c>--reconnect-sync-max-ms</c>, from
+    /// the kill, or from the start of a <c>ResyncRequired</c>'s reconcile); one that would start later is a failure as before
+    /// (and <see cref="RunMetrics.HttpRateLimited"/>). The reconnect's <c>/sync</c> time still runs from the kill.
+    /// </summary>
     private async Task ReconcileAsync(HashSet<Guid>? only, long kill, CancellationToken cancellationToken, ConnectionRecord? record = null)
     {
-        HttpOutcome<List<SyncRow>> result = await SafeSyncAsync(Stopwatch.GetTimestamp(), cancellationToken);
+        long deadline = (kill != 0 ? kill : Stopwatch.GetTimestamp()) + (long)(context.Options.Thresholds.ReconnectSyncMaxMs * Stopwatch.Frequency / 1_000);
+        HttpOutcome<List<SyncRow>> result;
+        while (true)
+        {
+            result = await SafeSyncAsync(Stopwatch.GetTimestamp(), cancellationToken);
+            if (result.Status != HttpStatusCode.TooManyRequests)
+            {
+                break;
+            }
+
+            if (!await RetryAfterAsync(result.RetryAfterMs, deadline, cancellationToken))
+            {
+                Interlocked.Increment(ref context.Metrics.HttpRateLimited);
+                break;
+            }
+        }
+
         long synced = Stopwatch.GetTimestamp();
         if (kill != 0 && result.Ok)
         {
@@ -918,7 +946,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
         if (context.Options.HasRev)
         {
-            await FillChangesAsync(result.Body!.Where(r => only is null || only.Contains(r.Id)), cancellationToken);
+            await FillChangesAsync(result.Body!.Where(r => only is null || only.Contains(r.Id)), deadline, cancellationToken);
         }
 
         record?.Recovered(Stopwatch.GetTimestamp());
@@ -930,13 +958,8 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     {
         try
         {
-            HttpOutcome<List<SyncRow>> result = await context.HttpFor(Endpoint).SyncAsync(token, start, cancellationToken);
-            if (result.Status == HttpStatusCode.TooManyRequests)
-            {
-                Interlocked.Increment(ref context.Metrics.HttpRateLimited);
-            }
-
-            return result;
+            // A 429 is counted by the caller: the initial sync as rate limited, a recovery sync as retried or given up.
+            return await context.HttpFor(Endpoint).SyncAsync(token, start, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -945,6 +968,31 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             // HttpClient.Timeout ends the request with a TaskCanceledException around a TimeoutException.
             return new HttpOutcome<List<SyncRow>>(0, 0, null, 0) { TimedOut = ex is TaskCanceledException { InnerException: TimeoutException } };
         }
+    }
+
+    /// <summary>
+    /// Waits for a recovery read's <c>429</c> to pass (<paramref name="retryAfterMs"/>, 1 s when the answer named none) and
+    /// counts the retry; false, without waiting, when the retry would start after <paramref name="deadline"/>. Every
+    /// wait is at least 1 ms and the deadline is fixed, so the retries of one reconcile end.
+    /// </summary>
+    private async Task<bool> RetryAfterAsync(int retryAfterMs, long deadline, CancellationToken cancellationToken)
+    {
+        int delayMs = CatchUpRetryDelayMs(retryAfterMs, Stopwatch.GetTimestamp(), deadline, Stopwatch.Frequency);
+        if (delayMs < 0)
+        {
+            return false;
+        }
+
+        Interlocked.Increment(ref context.Metrics.CatchUpRetried);
+        await Task.Delay(delayMs, cancellationToken);
+        return true;
+    }
+
+    /// <summary>The wait before retrying a recovery read's <c>429</c>, or -1 when it would end after <paramref name="deadline"/>.</summary>
+    internal static int CatchUpRetryDelayMs(int retryAfterMs, long now, long deadline, long frequency)
+    {
+        int delayMs = retryAfterMs > 0 ? retryAfterMs : 1_000;
+        return now + (delayMs * frequency / 1_000) > deadline ? -1 : delayMs;
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
@@ -1420,7 +1468,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     /// </summary>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "An HTTP failure during recovery is counted, never fatal.")]
-    private async Task FillChangesAsync(IEnumerable<SyncRow> rows, CancellationToken cancellationToken)
+    private async Task FillChangesAsync(IEnumerable<SyncRow> rows, long deadline, CancellationToken cancellationToken)
     {
         RunMetrics metrics = context.Metrics;
         foreach (SyncRow row in rows)
@@ -1442,6 +1490,13 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 try
                 {
                     HttpOutcome<ChangesPage> result = await context.HttpFor(Endpoint).ChangesAsync(token, row.Id, since, 100, Stopwatch.GetTimestamp(), cancellationToken);
+                    if (result.Status == HttpStatusCode.TooManyRequests && await RetryAfterAsync(result.RetryAfterMs, deadline, cancellationToken))
+                    {
+                        // The catch-up admission refused the page: the same page again (each attempt is a request).
+                        page--;
+                        continue;
+                    }
+
                     if (!result.Ok)
                     {
                         Interlocked.Increment(ref result.Status == HttpStatusCode.TooManyRequests ? ref metrics.HttpRateLimited : ref metrics.Rev.ChangesErrors);
