@@ -29,6 +29,13 @@ import type { TeamsTranslate } from './messages.ts';
 import { problemText } from './problems.ts';
 import type { TeamAction } from './problems.ts';
 import {
+  NameCheckFailed,
+  readTeamChannels,
+  SameNamedChannelBanner,
+  useChannelName,
+  useKnownChannels,
+} from './sameName.tsx';
+import {
   canArchiveChannel,
   canEditChannel,
   canJoinChannel,
@@ -39,6 +46,7 @@ import {
   canSetChannelAdmins,
   effectiveChannelRole,
   isManageableMember,
+  sameNamedChannel,
 } from './rules.ts';
 import type { ChannelAccess } from './rules.ts';
 
@@ -60,6 +68,7 @@ type Confirm =
 export function ChannelDialog({
   team,
   channel,
+  known,
   open,
   onOpenChange,
   onChanged,
@@ -67,6 +76,8 @@ export function ChannelDialog({
 }: {
   readonly team: Team;
   readonly channel: Channel;
+  /** The team page's channel list: what the duplicate rule knows of the team (P20 (gy) 1). */
+  readonly known: readonly Channel[];
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onChanged: (channel: Channel) => void;
@@ -94,6 +105,20 @@ export function ChannelDialog({
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [adding, setAdding] = useState(false);
   const members = useChannelMembers(channel.id, canReadChannel(access) && open);
+  const shownName = useChannelName();
+  /** The team's list as the last save read it (newer than the page's). */
+  const [fresh, setFresh] = useState<readonly Channel[]>([]);
+  const channels = useKnownChannels(team.id, [fresh, known]);
+  const renaming = canRenameChannel(access) && title.trim() !== (channel.title ?? '');
+  // A rename runs the create dialog's check (P20 (gy) 1): the channel's own name is never in the
+  // way, so a change of case or spacing alone is a rename like any other.
+  const namesake = renaming
+    ? sameNamedChannel(
+        title,
+        channels.filter((other) => other.id !== channel.id),
+        t('general'),
+      )
+    : undefined;
 
   const topicTooLong = Array.from(topic.trim()).length > MAX_DESCRIPTION;
   const changed =
@@ -114,8 +139,32 @@ export function ChannelDialog({
 
   async function save() {
     if (!changed || topicTooLong || (!channel.general && title.trim() === '')) return;
+    if (namesake !== undefined) return;
+    setError(null);
     setSaving(true);
     try {
+      if (renaming) {
+        // The page's list may be a minute old: the team's list is read again before renaming.
+        let now: readonly Channel[];
+        try {
+          now = await readTeamChannels(client, team.id);
+        } catch (failure) {
+          const text = failure instanceof NameCheckFailed ? t('nameCheckFailed') : t('failed');
+          setError(text);
+          announce(text, 'assertive');
+          return;
+        }
+        const found = sameNamedChannel(
+          title,
+          now.filter((other) => other.id !== channel.id),
+          t('general'),
+        );
+        setFresh(now);
+        if (found !== undefined) {
+          announce(t('channelExists', { name: shownName(found) }), 'assertive');
+          return;
+        }
+      }
       await act('editChannel', async () => {
         const next = await client.teamsApi.updateChannel(channel.id, {
           ...(channel.general || title.trim() === channel.title ? {} : { title: title.trim() }),
@@ -233,6 +282,15 @@ export function ChannelDialog({
                 }}
               />
             ) : null}
+            {namesake === undefined ? null : (
+              <SameNamedChannelBanner
+                team={team}
+                channel={namesake}
+                text={t('channelExists', { name: shownName(namesake) })}
+                // Leaving the team page closes the dialog with it.
+                onLeave={() => undefined}
+              />
+            )}
             <TextArea
               label={t('channelTopic')}
               value={topic}
@@ -240,7 +298,11 @@ export function ChannelDialog({
               onChange={setTopic}
             />
             <div className="flex items-center gap-2">
-              <Button type="submit" variant="primary" disabled={!changed || saving || topicTooLong}>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={!changed || saving || topicTooLong || namesake !== undefined}
+              >
                 {t('save')}
               </Button>
               {saving ? <Spinner size="sm" label={t('saving')} /> : null}

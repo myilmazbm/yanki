@@ -71,6 +71,12 @@ export default defineCatalog({
   channelExists:
     'Bu takımda "{name}" adlı bir kanal zaten var. İkincisi açılmaz; var olanı kullanın.',
   goToChannel: 'Kanala git',
+  nameCheckFailed:
+    'Takımın kanal listesi okunamadığı için ad denetlenemedi; hiçbir şey değişmedi. Yeniden deneyin.',
+  channelCreatedNamesake:
+    '"{name}" kanalı oluşturuldu, ama bu takımda aynı adlı daha eski bir kanal var: biri ondan az önce açmış. İki kanal karışmasın diye eskisini kullanın ya da yenisinin adını değiştirin.',
+  openNewChannel: 'Yeni kanalı aç',
+  close: 'Kapat',
   teamExists: {
     one: '"{name}" adlı bir takımınız zaten var:',
     other: '"{name}" adlı {count} takımınız zaten var:',
@@ -110,6 +116,7 @@ export default defineCatalog({
   joined: '{name} kanalına katıldınız.',
   openChannel: 'Kanalı aç',
   join: 'Katıl',
+  joinChannelNamed: '{name} kanalına katıl',
   memberCount: { one: '{count} üye', other: '{count} üye' },
   ownedBy: 'Sahibi: {name}',
   youAreMember: 'Üyesiniz',

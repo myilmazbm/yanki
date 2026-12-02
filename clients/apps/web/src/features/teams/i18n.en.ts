@@ -70,6 +70,12 @@ export default {
   channelExists:
     'This team already has a channel named "{name}". A second one is not created; use the one there is.',
   goToChannel: 'Go to the channel',
+  nameCheckFailed:
+    "The team's channel list could not be read, so the name was not checked; nothing changed. Try again.",
+  channelCreatedNamesake:
+    'The channel "{name}" was created, but this team has an older channel with the same name: someone opened it shortly before. Use the older one, or rename the new one, so the two are not mixed up.',
+  openNewChannel: 'Open the new channel',
+  close: 'Close',
   teamExists: {
     one: 'You already have a team named "{name}":',
     other: 'You already have {count} teams named "{name}":',
@@ -113,6 +119,7 @@ export default {
   joined: 'You joined {name}.',
   openChannel: 'Open the channel',
   join: 'Join',
+  joinChannelNamed: 'Join {name}',
   memberCount: { one: '{count} member', other: '{count} members' },
   ownedBy: 'Owner: {name}',
   youAreMember: 'You are a member',
