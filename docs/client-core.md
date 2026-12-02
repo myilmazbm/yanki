@@ -281,7 +281,10 @@ Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları 
   sayfa okunur ve tarihçe sınırı atlanır. Oynatması süren konuşma oynatma bitene kadar beklenir.
   `/sync`'in gösterdiği delik beklemeden doldurulur. Hata geri çekilmeyle yeniden denenir; hiçbir
   su işaretini ilerletmeyen bir geçiş zamanlayıcıyla tekrarlanmaz (yeni olay ya da `/sync` yeniden
-  dener).
+  dener). `/sync` ya da bir doldurma `429` alırsa (sunucunun yakalama kabulü, `docs/protocol.md`
+  "Akış denetimi") ne `/sync` ne doldurma yanıtın `retryAfterMs`'inden önce başlar; kendi geri
+  çekilmesi daha uzunsa o geçerlidir. Sınır motorun tamamı içindir, çünkü sunucu iki yolu kullanıcı
+  başına birlikte sayar.
 - **Resume.** `resume()` yerelde en son mesaj almış 50 konuşmanın `W` ve `Wr`'sini verir.
   `ReplayComplete` imleçleri, `Hello`'daki değer hâlâ su işaretinin altındaysa uygulanır. Bu
   bağlantıda çerçeve yazımı başarısız olan ya da sıfırlanan/silinen konuşmanın imleci su işaretini

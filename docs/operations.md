@@ -1034,23 +1034,25 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | Yük testinde her katılımcı `could not connect … not found` | Oda yok: `room.auto_create: false` | `Invoke-LiveKitLoadTest.ps1` odayı kendisi oluşturur; `lk load-test`'i elle çalıştırıyorsanız önce `lk room create <oda>` |
 | (M4) Dosya yüklenmiyor | Pay erişimi ya da AMSI karantinası | Pay denetimi (M4 ile `doctor`'a gelir); `jobs` tablosunda tarama işleri |
 | Yeniden başlatmadan sonra herkes aynı anda bağlanıyor | `Reconnect{delayMs}` gönderilmeden servis durdurulmuş | Boşaltmayı bölüm 6'daki sıraya göre yapın |
-| (M3) Bir yeniden bağlanma dalgasında (bir düğüm düştü, ağ kesildi) gönderimler yavaşlıyor ya da istemciler geç yetişiyor | Yetişme işi SQL'in ya da düğümün işlemcisini dolduruyor; ya da yakalama kabulünün sınırı bu SQL Server ve düğüm sayısı için yanlış | Ölçü aleti dökümünde `yanki.realtime.inbound.catch_up_wait` (`kind`: `resume`, `sync`, `changes`), `catch_up_in_flight`, `catch_up_queued`, `catch_up_rejected`; dakikalık metriklerde `ws.replay_ms`, `http.request_ms{route=/api/v1/sync}`, `delivery.resyncs`. Boyut ve yorum: aşağıda "Yakalama kabulü" |
+| (M3) Bir yeniden bağlanma dalgasında (bir düğüm düştü, ağ kesildi) gönderimler yavaşlıyor ya da istemciler geç yetişiyor | Yetişme işi SQL'in ya da düğümün işlemcisini dolduruyor; ya da yakalama kabulünün sınırı bu SQL Server ve düğüm sayısı için yanlış | Ölçü aleti dökümünde `yanki.realtime.inbound.catch_up_wait` (`kind`: `resume`, `sync`, `changes`), `catch_up_in_flight`, `catch_up_queued`, `catch_up_rejected`; dakikalık metriklerde `catch_up.wait_ms`, `catch_up.queued`, `ws.replay_ms`, `http.request_ms{route=/api/v1/sync}`, `delivery.resyncs`. Boyut ve yorum: aşağıda "Yakalama kabulü" |
 
 **Yakalama kabulü** (`Yanki:Realtime:CatchUpMaxConcurrentReads`, `CatchUpMaxQueuedReads`; `docs/realtime.md` "Yakalama
 kabulü", `docs/configuration.md`). Düğüm yeniden bağlanan istemcilerin resume okumalarını, `/sync`'ini ve `/changes`'ini
-aynı anda en çok sınır kadar çalıştırır; gerisi sırayla bekler, gönderimler hiç beklemez. Sınırı SQL Server'a ve düğüm
-sayısına göre verin: düğüm başına `2 × SQL zamanlayıcıları / api düğümü sayısı` (SQL'de
-`SELECT COUNT(*) FROM sys.dm_os_schedulers WHERE status = 'VISIBLE ONLINE'`). Varsayılan 16 = 8 zamanlayıcı, tek düğüm.
-Bu kural bir düğümün düştüğü durumu gözetmez: çiftin kalan düğümü dalgayı kendi payıyla en yavaş boşaltır; bu durumun kuralı
-henüz kararlaştırılmadı (`docs/configuration.md`, "Bir düğüm düştüğünde"). Ölçü aletleri nasıl okunur:
+aynı anda en çok sınır kadar çalıştırır; gerisi sırayla bekler (başlamış oynatmaların sonraki okumaları önce), gönderimler
+hiç beklemez. Sınırı SQL Server'a ve düğüm sayısına göre, bir düğüm eksikken doğru olacak biçimde verin: düğüm başına
+`2 × SQL zamanlayıcıları / (api düğümü sayısı − 1)`, tek düğümde `2 × SQL zamanlayıcıları` (SQL'de
+`SELECT COUNT(*) FROM sys.dm_os_schedulers WHERE status = 'VISIBLE ONLINE'`). Varsayılan 16 = 8 zamanlayıcı, tek düğüm ya da
+çift. Bedeli: bütün düğümlere aynı anda vuran bir dalgada SQL'e sınırın N/(N−1) katı gider (çiftte iki katı), dalganın
+saniyeleri boyunca (`docs/configuration.md`, "Bir düğüm düştüğünde"). Ölçü aletleri nasıl okunur:
 
 - `catch_up_wait` p99'u yüzlerce milisaniyede ve `catch_up_queued` binlerdeyse sınır dalgayı yayıyor: bu, korumanın işidir.
   İstemcilerin `ResyncRequired`'ı (`delivery.resyncs`, `replay_buffer` nedeni) artıyorsa sınır SQL'in kaldırabileceğinden
   küçüktür; SQL'in işlemcisi dalgada boştaysa yükseltin.
 - `catch_up_in_flight` sınıra dayanmadığı hâlde gönderimler dalgada yavaşsa darboğaz SQL değil düğümün kendisidir (bağlantı
   kabulü, `Hello`, çerçeveler): düğüm sayısı ya da işlemcisi artırılır, sınır değil.
-- `catch_up_rejected` sıfırdan büyükse HTTP bekleyenler `CatchUpMaxQueuedReads`'e vardı ve `429` aldı (istemciler geri çekilip
-  yeniden dener); bu ancak düğümün kaldırabileceğinden çok daha büyük bir dalgada olur.
+- `catch_up_rejected` sıfırdan büyükse HTTP bekleyenler `CatchUpMaxQueuedReads`'e vardı ya da bir kullanıcının düğümde 16 yetişme
+  okuması zaten bekliyor ya da çalışıyordu ve istek `429` aldı (istemciler `retryAfterMs` sonra yeniden dener). İlki ancak düğümün
+  kaldırabileceğinden çok daha büyük bir dalgada olur; dalga yokken artan bir sayı döngüye girmiş bir istemciye işarettir.
 
 Ölçüm (`m3-wave`, 2026-12-02; tanıdır, ölçüt kaydı değildir). Paylaşılan geliştirme makinesi (16 fiziksel çekirdek / 32
 mantıksal işlemci), yük aracının `m3pair` kümesi: 15.050 kullanıcı, 50M mesaj, SQL Server 2025 Express LocalDB (8 zamanlayıcı);
@@ -1292,7 +1294,7 @@ Satırın alanları serinin türüne göre okunur:
 Dağılım, toplam ve olay serileri o dakikada ölçüm yoksa satır yazmaz (satır yok = sıfır); düzey, anlık değer ve artış her dakika
 yazılır (artış süreç başladıktan sonraki ikinci dakikadan itibaren). Seri adı süzdüğü etiketi de taşır (`{tür=değer}`); adlar
 64 karakteri geçmez ve kapalı bir kümedir: kullanıcı, oturum, konuşma ya da başka bir kimlik hiçbir seride yoktur. Bir düğüm
-dakikada en çok 38 satır yazar; üç düğümde 30 günlük saklama yaklaşık 4,9M satırdır. Sıcak HTTP yollarının her biri kendi
+dakikada en çok 40 satır yazar; üç düğümde 30 günlük saklama yaklaşık 5,2M satırdır. Sıcak HTTP yollarının her biri kendi
 serisini taşır (`docs/m3-plan.md` P20, `m3-ops` girdisi): değer web host'unun her istek için zaten kaydettiği süredir
 (`http.server.request.duration`), seriyi yol şablonu ayırır (kapalı küme: eşlenen yollar); istek başına yeni bir ölçüm yapılmaz.
 Çekirdekte adı geçen `yanki.chat.command_duration` ve `yanki.data.call_duration` ölçü aletleri üretilmez: seriler sıcak yolların
@@ -1306,6 +1308,8 @@ zaten kaydettiği aletleri okur.
 | `ws.rate_limited` | toplam | `RATE_LIMITED` yanıtları: bütçesinden hızlı istemciler |
 | `ws.connections` | düzey | Düğümdeki açık WebSocket bağlantıları (yük dengesi, yeniden bağlanma dalgaları) |
 | `ws.replay_ms` | dağılım | `Welcome`'dan `ReplayComplete`'e: yeniden bağlanan istemcinin yetişme süresi |
+| `catch_up.wait_ms` | dağılım | Kabul edilen yetişme okumasının (resume okuması, `/sync`, `/changes`) yakalama kabulünde beklediği süre (yer boşsa 0) |
+| `catch_up.queued` | dağılım | Bir yetişme okuması beklemeye girerken bekleyenler, kendisi dahil: dalgada kabulün kuyruğu |
 | `delivery.fanout_ms{kind=message_appended}` | dağılım | Yeni mesajın yerel bağlantılara dağıtılması (uçtan uca fan-out p99 bütçesi 150 ms) |
 | `delivery.fanout_ms{kind=message_changed}` | dağılım | Düzenleme, tepki ya da silmenin dağıtılması |
 | `delivery.frames` | toplam | Bağlantılara kuyruklanan olay çerçeveleri: düğümün teslim hacmi |
