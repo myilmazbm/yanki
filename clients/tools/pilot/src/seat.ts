@@ -21,7 +21,9 @@ import {
   familyPattern,
   findTitles,
   fold,
+  foldTitle,
   holdsText,
+  labelWithout,
   looksLikeListTime,
   messagesContaining,
   namePatterns,
@@ -33,6 +35,7 @@ import {
   snapshotName,
   splitPick,
   waitSeconds,
+  withoutHidden,
 } from './match.ts';
 import type { Piece, ShownMessage } from './match.ts';
 import {
@@ -111,7 +114,15 @@ const BOTH = [CATALOGS.tr, CATALOGS.en] as const;
  * account menu, the app's error page) and in both languages: a seeded session that is signed out
  * is revoked, and the pilot has no sign-in page to come back through (P21 (b)).
  */
-const SIGN_OUT = BOTH.flatMap((t) => [t.settings('signOut'), t.shell('signOut')]);
+const SIGN_OUT = BOTH.flatMap((t) => [
+  t.settings('signOut'),
+  t.shell('signOut'),
+  // "Yine de oturumu kapat": signing out with sends still waiting, after the first ask.
+  t.data('pendingSignOut'),
+]);
+
+/** The word a jump's target carries in its label (", aranan mesaj"), in either language. */
+const JUMP_TARGET = BOTH.map((t) => t.timeline('jumpTarget'));
 
 /** The names of the timeline's own button for the newest messages (and the jump banner's). */
 const NEWEST = BOTH.flatMap((t) => [
@@ -628,7 +639,7 @@ export class Seat extends Person {
     const { fragment, pick, tier, matches } = findTitles(args, rows);
     if (matches.length === 0)
       throw new SeatError(
-        `no chat in the list is titled "${fragment}" or has it in its title (all ${plural(rows.length, 'chat', 'chats')} of the list were looked at; only titles count, never the last message; press Control+K searches people and chats)`,
+        `no chat in the list is titled "${fragment}" or has it in its title (all ${plural(rows.length, 'chat', 'chats')} of the list were looked at; only titles count, never the last message; a channel's title carries its team once the app has the team list, so a title with the team can miss for a moment after the page loads; press Control+K searches people and chats)`,
       );
     let chosen = matches[0];
     if (matches.length > 1) {
@@ -638,9 +649,16 @@ export class Seat extends Person {
             `  #${String(index + 1)} "${row.title}" · ${row.href.replace(/^\//, '')}${row.time === '' ? '' : ` · ${row.time}`}${row.preview === '' ? '' : ` · last: "${excerpt(row.preview, 50)}"`}`,
         )
         .join('\n');
+      // Channels of different teams that share a name ("Genel · Operasyon", "Genel · Satış"):
+      // the title with the team names one of them for good, a number only for now.
+      const titles = new Set(matches.map((row) => foldTitle(row.title)));
+      const byTitle =
+        titles.size === matches.length
+          ? ` or by its whole title as the list shows it (open "${matches[0]?.title ?? ''}")`
+          : '';
       if (pick === null || pick < 1 || pick > matches.length)
         throw new SeatError(
-          `${String(matches.length)} chats of the list ${tier === 'exact' ? 'are titled' : 'have in their title'} "${fragment}"; none was opened. Pick one with open "${fragment}" #n (the numbers follow the list's order now; it moves when messages arrive), or open-link its address:\n${listing}`,
+          `${String(matches.length)} chats of the list ${tier === 'exact' ? 'are titled' : 'have in their title'} "${fragment}"; none was opened. Pick one with open "${fragment}" #n (the numbers follow the list's order now; it moves when messages arrive)${byTitle}, or open-link its address:\n${listing}`,
         );
       chosen = matches[pick - 1];
     }
@@ -674,12 +692,29 @@ export class Seat extends Person {
         const description = describedBy === '' ? null : document.getElementById(describedBy);
         // The body as drawn (`Body`), without the state line under it.
         const body = description?.querySelector('.break-words') ?? description;
+        // The words only a screen reader hears inside it (a mention's "bahsetme: ").
+        const hidden =
+          body === null
+            ? []
+            : Array.from(body.querySelectorAll('.sr-only'), (node) => node.textContent);
         return {
           key: labelId,
           label: label.replace(/\s+/g, ' ').trim(),
-          body: body instanceof HTMLElement ? body.innerText : '',
+          spoken: body instanceof HTMLElement ? body.innerText : '',
+          hidden,
+          target: article.getAttribute('aria-current') === 'true',
         };
       });
+    const shape = ({ key, label, spoken, hidden, target }: ReturnType<typeof read>[number]) => {
+      const body = withoutHidden(spoken, hidden);
+      return {
+        key,
+        label: labelWithout(label, JUMP_TARGET),
+        body,
+        ...(body === spoken ? {} : { spoken }),
+        ...(target ? { jumpTarget: true } : {}),
+      };
+    };
     const main = await timeline(this.page, this.t)
       .getByRole('article')
       .evaluateAll(read)
@@ -689,9 +724,13 @@ export class Seat extends Person {
       .evaluateAll(read)
       .catch(() => []);
     return [
-      ...main.map((row) => ({ ...row, pane: 'timeline' as const })),
+      ...main.map((row) => ({ ...shape(row), pane: 'timeline' as const })),
       // The pane's first message is the thread's root.
-      ...pane.map((row, index) => ({ ...row, pane: 'thread' as const, root: index === 0 })),
+      ...pane.map((row, index) => ({
+        ...shape(row),
+        pane: 'thread' as const,
+        root: index === 0,
+      })),
     ].filter((row) => row.key !== '');
   }
 
@@ -1383,7 +1422,20 @@ export class Seat extends Person {
           await links.nth(index).click();
           await this.page.waitForURL(/\/(chat|teams)\//, { timeout: STEP_MS });
         });
-        return `opened result ${String(index + 1)}: ${await this.#where()}`;
+        // A hit in a reply opens its thread beside the conversation, the reply marked there.
+        const reply = new URL(this.page.url()).searchParams.has('thread');
+        const pane =
+          reply &&
+          (await visible(threadPane(this.page, t), 5_000).then(
+            () => true,
+            () => false,
+          ));
+        const thread = !reply
+          ? ''
+          : pane
+            ? '; the hit is a reply: its thread is open in the side pane, the reply marked there'
+            : '; the hit is a reply, but its thread pane did not open within 5 s';
+        return `opened result ${String(index + 1)}: ${await this.#where()}${thread}`;
       }
       case 'new-chat': {
         const name = rest(0);
@@ -1408,13 +1460,25 @@ export class Seat extends Person {
         if (first === undefined || second === undefined)
           throw new SeatError('new-channel <team name> <channel name> [public|private]');
         const team = await this.#team(first);
-        await this.#step(`create the channel "${second}"`, () =>
-          createChannel(this.page, t, {
-            name: second,
-            topic: '',
-            visibility: args[2] === 'private' ? 'private' : 'public',
-          }),
-        );
+        try {
+          await this.#step(`create the channel "${second}"`, () =>
+            createChannel(this.page, t, {
+              name: second,
+              topic: '',
+              visibility: args[2] === 'private' ? 'private' : 'public',
+            }),
+          );
+        } catch (error) {
+          // The app creates no second channel of the same name in a team: its dialog says so and
+          // offers the one there is. Said plainly, the dialog left open for the agent to choose.
+          const [lead = ''] = t.teams('channelExists', { name: '\u0000' }).split('\u0000');
+          const dialog = this.page.getByRole('dialog', { name: t.teams('createChannelTitle') });
+          if (lead.trim() !== '' && (await isShown(dialog.getByText(lead.trim()))))
+            throw new SeatError(
+              `"${team.name}" already has a channel named "${second}": the dialog says so and creates no second one; nothing was created. The dialog is still open: its button opens or joins the channel there is (click "${t.teams('goToChannel')}"), or press Escape`,
+            );
+          throw error;
+        }
         return `created the channel in "${team.name}" (${team.where}): ${await this.#where()}`;
       }
       case 'add-people': {

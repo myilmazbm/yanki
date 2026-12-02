@@ -123,7 +123,13 @@ async function ownerOnly(file: string): Promise<void> {
   if (result.code !== 0) throw new Error(`icacls failed: ${result.output.trim()}`);
 }
 
-async function init(p: Paths, build: string, clients: number, seats: number): Promise<void> {
+async function init(
+  p: Paths,
+  build: string,
+  clients: number,
+  seats: number,
+  tour: boolean,
+): Promise<void> {
   if (existsSync(p.pilotFile)) throw new Error(`${p.work} already holds a pilot: use resume.`);
   if (!existsSync(join(p.build(build), 'server', 'yanki.exe')))
     throw new Error(`build ${build} is not in ${p.builds}`);
@@ -177,6 +183,7 @@ async function init(p: Paths, build: string, clients: number, seats: number): Pr
     people,
     currentBuild: build,
     builds: [{ id: build, at: now }],
+    ...(tour ? { tour: true } : {}),
   };
   writeJson(p.pilotFile, state);
   writeFileSync(p.launcher, LAUNCHER);
@@ -329,6 +336,7 @@ async function status(p: Paths): Promise<void> {
           actions: number;
           failures: number;
           recoveries: number;
+          unsettled?: number;
         }[];
         seats: { ordinal: number; name: string; running: boolean }[];
       };
@@ -337,7 +345,7 @@ async function status(p: Paths): Promise<void> {
       );
       for (const client of answer.clients)
         say(
-          `  client ${String(client.ordinal).padStart(2)} ${client.name.padEnd(22)} ${client.browser.padEnd(6)} ${client.phase.padEnd(8)} ${String(client.actions).padStart(5)} actions ${String(client.failures).padStart(3)} failed ${String(client.recoveries).padStart(3)} recovered  ${client.action ?? ''}`,
+          `  client ${String(client.ordinal).padStart(2)} ${client.name.padEnd(22)} ${client.browser.padEnd(6)} ${client.phase.padEnd(8)} ${String(client.actions).padStart(5)} actions ${String(client.failures).padStart(3)} failed ${String(client.recoveries).padStart(3)} recovered ${String(client.unsettled ?? 0).padStart(2)} queued  ${client.action ?? ''}`,
         );
       for (const seat of answer.seats)
         say(
@@ -541,6 +549,7 @@ export async function main(argv: readonly string[]): Promise<void> {
       'outside-log': { type: 'string' },
       'allow-elevated': { type: 'boolean', default: false },
       'launch-id': { type: 'string' },
+      tour: { type: 'boolean', default: false },
     },
   });
   const p = paths(workFolder(values.work));
@@ -562,7 +571,7 @@ export async function main(argv: readonly string[]): Promise<void> {
   switch (command) {
     case 'init':
       if (values.build === undefined) throw new Error('init --build <id>');
-      await init(p, values.build, Number(values.clients), Number(values.seats));
+      await init(p, values.build, Number(values.clients), Number(values.seats), values.tour);
       return;
     case 'resume':
       await resume(p, confine, pauseFile);

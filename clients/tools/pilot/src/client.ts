@@ -6,6 +6,8 @@
 import type { Locator, Page } from 'playwright-core';
 import { product } from '../../../apps/web/e2e/flows/text.ts';
 import type { PilotPerson } from './layout.ts';
+import { writeState } from './match.ts';
+import type { StateWords, WriteState } from './match.ts';
 import { Person, failedKey } from './person.ts';
 import type { PersonEnvironment } from './person.ts';
 import {
@@ -28,6 +30,7 @@ import {
   search,
   send,
   startChat,
+  stateWords,
   threadPane,
   timeline,
   typeInto,
@@ -44,8 +47,53 @@ const WORDS = (
 
 const EMOJI_PICK = 6;
 const ACTION_TIMEOUT_MS = 150_000;
+/** How long a write may stay on its way, the connection open, before the person calls it stuck. */
+const SETTLE_MS = 45_000;
+/** A write the app holds for the connection is looked at again for this long, then given up. */
+const UNSETTLED_MS = 30 * 60_000;
 
-type Outcome = 'done' | 'skipped';
+/**
+ * How an action ended. A write (send, reply, mention, edit, delete) is `done` only when its row
+ * says nothing waits any more (sent, saved, deleted): a send that reads "Bağlantı gelince
+ * gönderilecek" (the list: "Sırada: …") or a delete that reads "Bağlantı gelince silinecek" is
+ * `queued`, neither done nor failed, and is looked at again later (`settled` in the journal). A
+ * send the server did not take ("Gönderilemedi") is `refused`: the person's step worked, the
+ * product said no; the person sends it again (`#tend`) and the day's row counts it.
+ */
+type Outcome = 'done' | 'skipped' | 'queued' | 'refused';
+
+/** The order of a tour (`--tour`): every action kind once, the ones that need others after them. */
+export const TOUR: readonly string[] = [
+  'newDirect',
+  'send',
+  'mention',
+  'edit',
+  'react',
+  'reply',
+  'delete',
+  'read',
+  'search',
+  'activity',
+  'newGroup',
+  'newTeam',
+  'newChannel',
+  'drop',
+  'retab',
+  'secondTab',
+  'reload',
+  'checkList',
+];
+
+/** A write the app still held for the connection when its action ended. */
+interface Unsettled {
+  readonly action: string;
+  readonly conversation: string;
+  /** The row: by its body (a send, an edit), or by its label id (a delete's stub). */
+  readonly body?: string;
+  readonly key?: string;
+  readonly thread: boolean;
+  readonly since: number;
+}
 
 interface Sent {
   readonly body: string;
@@ -62,6 +110,8 @@ export interface ClientStatus {
   readonly actions: number;
   readonly failures: number;
   readonly recoveries: number;
+  /** Writes the app still holds for the connection (`queued`), not judged yet. */
+  readonly unsettled: number;
 }
 
 function pick<T>(items: readonly T[]): T {
@@ -113,10 +163,14 @@ export class ScriptedClient extends Person {
   #skipWhy: string | null = null;
   /** Conversations in the list when it was last seen (-1: not seen yet). */
   #known = -1;
+  /** The tour's actions still to do (`--tour`), in order. */
+  readonly #tour: string[];
+  readonly #unsettled: Unsettled[] = [];
 
-  constructor(person: PilotPerson, env: PersonEnvironment, peers: readonly string[]) {
+  constructor(person: PilotPerson, env: PersonEnvironment, peers: readonly string[], tour = false) {
     super(person, env);
     this.#peers = peers;
+    this.#tour = tour ? [...TOUR] : [];
   }
 
   status(): ClientStatus {
@@ -130,6 +184,7 @@ export class ScriptedClient extends Person {
       actions: this.#actions,
       failures: this.#failures,
       recoveries: this.#recoveries,
+      unsettled: this.#unsettled.length,
     };
   }
 
@@ -207,6 +262,8 @@ export class ScriptedClient extends Person {
 
   async #choose(): Promise<string> {
     if (!this.hasPage) return 'reopen';
+    const toured = this.#tour.shift();
+    if (toured !== undefined) return toured;
     if (this.#known < 0) {
       await rail(this.page, this.t, 'navChat').catch(() => undefined);
       await this.#pause(2_000);
@@ -388,6 +445,119 @@ export class ScriptedClient extends Person {
       await dismiss.first().click();
       this.#recovered('failure note dismissed');
     }
+    await this.#followUnsettled();
+  }
+
+  // ---- what a write's row says -----------------------------------------------------------------
+
+  #words(): StateWords {
+    return stateWords(this.t);
+  }
+
+  /** The row's state, its body taken out of its text; null when the row is not on the screen. */
+  async #rowState(row: Locator, body?: string): Promise<WriteState | null> {
+    if ((await row.count().catch(() => 0)) === 0) return null;
+    const text = await row
+      .first()
+      .innerText({ timeout: 2_000 })
+      .catch(() => null);
+    if (text === null) return null;
+    return writeState(body === undefined ? text : text.replace(body, ' '), this.#words());
+  }
+
+  /** The stub of a delete, by the row's label id (the body is gone from it). */
+  #stub(key: string, thread: boolean): Locator {
+    const area = thread ? threadPane(this.page, this.t) : timeline(this.page, this.t);
+    return area.locator(`article[aria-labelledby="${key}"]`);
+  }
+
+  /** Any row of the open conversation that still shows a delete waiting. */
+  async #deleteWaiting(): Promise<WriteState | null> {
+    const t = this.t;
+    const rows = this.page.getByRole('article');
+    if ((await rows.filter({ hasText: t.timeline('deletingOffline') }).count()) > 0)
+      return 'queued';
+    if ((await rows.filter({ hasText: t.timeline('deleting') }).count()) > 0) return 'on-its-way';
+    return null;
+  }
+
+  /**
+   * Waits until the write's row says nothing waits any more, the way a person glances at the
+   * clock mark under a message. `done` when settled, `refused` when the server did not take a
+   * send, `queued` when the app holds it for the connection after {@link SETTLE_MS} (remembered and
+   * looked at again later); a row still on its way with the connection open after that time, or
+   * a send's row that left the screen, is a failure.
+   */
+  async #settle(
+    action: string,
+    find: { body: string; thread?: boolean } | { key: string; thread?: boolean },
+    within = SETTLE_MS,
+  ): Promise<Outcome> {
+    const thread = find.thread === true;
+    const row =
+      'body' in find
+        ? thread
+          ? threadPane(this.page, this.t).getByRole('article', { description: find.body })
+          : messageRows(this.page, this.t, find.body)
+        : this.#stub(find.key, thread);
+    const until = Date.now() + within;
+    let state: WriteState | null = null;
+    for (;;) {
+      state = await this.#rowState(row, 'body' in find ? find.body : undefined);
+      // A delete's stub that left the screen: judged by the delete marks still shown anywhere.
+      if (state === null && 'key' in find) state = (await this.#deleteWaiting()) ?? 'settled';
+      if (state === 'settled') return 'done';
+      if (state === 'failed') return 'refused';
+      if (Date.now() >= until || this.#halted()) break;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    if (state === 'queued') {
+      this.#unsettled.push({
+        action,
+        conversation: openConversationId(this.page) ?? this.page.url(),
+        ...('body' in find ? { body: find.body } : { key: find.key }),
+        thread,
+        since: Date.now(),
+      });
+      return 'queued';
+    }
+    if (state === null) throw new Error(`the ${action}'s row left the screen before it was sent`);
+    throw new Error(
+      `the ${action} was still on its way after ${String(within / 1000)} s with the connection open`,
+    );
+  }
+
+  /**
+   * The writes the app held for the connection, looked at again while their conversation is open:
+   * the journal says when one settled (or was refused), and gives up on one after
+   * {@link UNSETTLED_MS} without saying it was lost (the product's audit judges that).
+   */
+  async #followUnsettled(): Promise<void> {
+    if (this.#unsettled.length === 0 || !this.hasPage) return;
+    const here = openConversationId(this.page) ?? this.page.url();
+    for (const item of [...this.#unsettled]) {
+      const age = Date.now() - item.since;
+      let state: WriteState | null = null;
+      if (item.conversation === here) {
+        const row =
+          item.body !== undefined
+            ? item.thread
+              ? threadPane(this.page, this.t).getByRole('article', { description: item.body })
+              : messageRows(this.page, this.t, item.body)
+            : this.#stub(item.key ?? '', item.thread);
+        state = await this.#rowState(row, item.body);
+        if (state === null && item.key !== undefined)
+          state = (await this.#deleteWaiting()) ?? 'settled';
+      }
+      const ended = state === 'settled' || state === 'failed';
+      if (!ended && age < UNSETTLED_MS) continue;
+      this.#unsettled.splice(this.#unsettled.indexOf(item), 1);
+      this.note('settled', {
+        action: item.action,
+        outcome: state === 'settled' ? 'done' : state === 'failed' ? 'refused' : 'not seen settled',
+        afterS: Math.round(age / 1000),
+      });
+    }
   }
 
   // ---- the actions ---------------------------------------------------------------------------
@@ -490,15 +660,21 @@ export class ScriptedClient extends Person {
   async #send(): Promise<Outcome> {
     if (!(await this.#ensureConversation())) return 'skipped';
     const body = this.#body();
-    await send(this.page, this.t, body);
-    this.#remember(body);
-    // Now and then the writer notices a slip at once.
+    const sent = await this.#write(body);
+    // Now and then the writer notices a slip at once (once the message is there to edit).
     const roll = Math.random();
-    if (roll < 0.06) {
+    if (sent === 'done' && roll < 0.06) {
       await this.#pause(between(2, 10) * 1000);
       return this.#editBody(body);
     }
-    return 'done';
+    return sent;
+  }
+
+  /** Writes `body` in the open conversation, sends it, and judges it by its row. */
+  async #write(body: string): Promise<Outcome> {
+    await send(this.page, this.t, body);
+    this.#remember(body);
+    return this.#settle('send', { body });
   }
 
   async #read(): Promise<Outcome> {
@@ -536,10 +712,9 @@ export class ScriptedClient extends Person {
       if (
         text.includes(this.t.timeline('deleted')) ||
         text.includes(this.t.timeline('deletedByModerator')) ||
-        text.includes(this.t.timeline('pending')) ||
-        text.includes(this.t.timeline('failed'))
+        writeState(text, this.#words()) !== 'settled'
       ) {
-        this.#skipWhy = 'rows tried were deleted, pending or failed';
+        this.#skipWhy = 'rows tried were deleted, waiting (sending, saving, queued) or failed';
         continue;
       }
       try {
@@ -572,10 +747,11 @@ export class ScriptedClient extends Person {
       .getByRole('article', { description: body })
       .first()
       .waitFor({ state: 'attached', timeout: STEP_MS });
+    const outcome = await this.#settle('reply', { body, thread: true });
     await this.#pause(between(1, 6) * 1000);
     await pane.getByRole('button', { name: this.t.threadPanel('close') }).click();
     await gone(pane);
-    return 'done';
+    return outcome;
   }
 
   async #react(): Promise<Outcome> {
@@ -623,7 +799,7 @@ export class ScriptedClient extends Person {
       id,
       list.map((sent) => (sent.body === body ? { body: next, at: sent.at } : sent)),
     );
-    return 'done';
+    return this.#settle('edit', { body: next });
   }
 
   async #edit(): Promise<Outcome> {
@@ -637,13 +813,23 @@ export class ScriptedClient extends Person {
     if (!(await this.#inConversation())) return 'skipped';
     const body = await this.#ownRecent();
     if (body === null) return 'skipped';
+    return this.#deleteOwn(body);
+  }
+
+  /**
+   * Deletes an own message of the open conversation. The row turns into its stub at once ("Bu
+   * mesaj silindi.", with "Siliniyor" or "Bağlantı gelince silinecek" while the delete waits);
+   * the delete is judged by that stub, found again by the row's label id.
+   */
+  async #deleteOwn(body: string): Promise<Outcome> {
     const row = messageRows(this.page, this.t, body);
+    const key = (await row.first().getAttribute('aria-labelledby', { timeout: 5_000 })) ?? '';
     await rowMenu(this.page, row, this.t, this.t.actions('delete'));
     const dialog = this.page.getByRole('dialog', { name: this.t.actions('deleteTitle') });
     await dialog.getByRole('button', { name: this.t.actions('confirmDelete') }).click();
     await gone(dialog);
     await messageRows(this.page, this.t, body).waitFor({ state: 'detached', timeout: STEP_MS });
-    return 'done';
+    return key === '' ? 'done' : this.#settle('delete', { key });
   }
 
   async #mention(): Promise<Outcome> {
@@ -673,7 +859,7 @@ export class ScriptedClient extends Person {
       .first()
       .waitFor({ state: 'attached', timeout: STEP_MS });
     this.#remember(body);
-    return 'done';
+    return this.#settle('mention', { body });
   }
 
   async #search(): Promise<Outcome> {
@@ -722,19 +908,13 @@ export class ScriptedClient extends Person {
   async #newDirect(): Promise<Outcome> {
     await startChat(this.page, this.t, this.#somePeers(1));
     this.#known = -1;
-    const body = `Merhaba! ${this.#body()}`;
-    await send(this.page, this.t, body);
-    this.#remember(body);
-    return 'done';
+    return this.#write(`Merhaba! ${this.#body()}`);
   }
 
   async #newGroup(): Promise<Outcome> {
     const name = `${pick(WORDS)} grubu ${String(this.ordinal)}-${String((this.#counter += 1))}`;
     await startChat(this.page, this.t, this.#somePeers(Math.round(between(2, 4))), name);
-    const body = this.#body();
-    await send(this.page, this.t, body);
-    this.#remember(body);
-    return 'done';
+    return this.#write(this.#body());
   }
 
   async #newTeam(): Promise<Outcome> {
@@ -748,10 +928,7 @@ export class ScriptedClient extends Person {
       topic: 'Günlük konular',
       visibility: Math.random() < 0.7 ? 'public' : 'private',
     });
-    const body = this.#body();
-    await send(this.page, this.t, body);
-    this.#remember(body);
-    return 'done';
+    return this.#write(this.#body());
   }
 
   async #newChannel(): Promise<Outcome> {
@@ -762,21 +939,47 @@ export class ScriptedClient extends Person {
       topic: 'Yeni konu',
       visibility: Math.random() < 0.7 ? 'public' : 'private',
     });
-    const body = this.#body();
-    await send(this.page, this.t, body);
-    this.#remember(body);
-    return 'done';
+    return this.#write(this.#body());
   }
 
-  /** The network goes for a while (sometimes with a message written meanwhile) and comes back. */
+  /**
+   * The network goes for a while and comes back; meanwhile the person sometimes writes a message
+   * or deletes one of their own. What was done offline is queued by the app ("Bağlantı gelince
+   * gönderilecek", the list "Sırada: …"; "Bağlantı gelince silinecek"): it is judged once the
+   * connection is back, by its row, never while it waits.
+   */
   async #drop(): Promise<Outcome> {
+    let offline: { action: string; find: { body: string } | { key: string } } | null = null;
     await this.cut();
     try {
       await this.#pause(between(5, 20) * 1000);
-      if (Math.random() < 0.5 && (await this.#inConversation())) {
-        const body = this.#body();
-        await send(this.page, this.t, body);
-        this.#remember(body);
+      const roll = Math.random();
+      if (roll < 0.75 && (await this.#inConversation())) {
+        const own = roll >= 0.5 ? await this.#ownRecent() : null;
+        if (own !== null) {
+          const row = messageRows(this.page, this.t, own);
+          const key = (await row.first().getAttribute('aria-labelledby', { timeout: 5_000 })) ?? '';
+          const dialog = this.page.getByRole('dialog', { name: this.t.actions('deleteTitle') });
+          // The message's menu is a part loaded on first use: one never loaded in this tab cannot
+          // load offline (the app says so in its place). A person then leaves the delete for later.
+          const asked = await rowMenu(this.page, row, this.t, this.t.actions('delete')).then(
+            () => true,
+            () => false,
+          );
+          if (asked) {
+            await dialog.getByRole('button', { name: this.t.actions('confirmDelete') }).click();
+            await gone(dialog);
+            if (key !== '') offline = { action: 'delete', find: { key } };
+          } else {
+            await this.page.keyboard.press('Escape');
+            this.note('recovery', { how: 'the message menu did not open offline; delete left' });
+          }
+        } else {
+          const body = this.#body();
+          await send(this.page, this.t, body);
+          this.#remember(body);
+          offline = { action: 'send', find: { body } };
+        }
       }
       await this.#pause(between(10, 90) * 1000);
     } finally {
@@ -788,7 +991,10 @@ export class ScriptedClient extends Person {
       .filter({ hasText: this.t.shell('offline') })
       .or(statusLine.filter({ hasText: this.t.shell('connecting') }));
     await gone(notConnected.first(), 120_000);
-    return 'done';
+    if (offline === null) return 'done';
+    const outcome = await this.#settle(offline.action, offline.find, 60_000);
+    this.note('offline-write', { action: offline.action, outcome });
+    return outcome;
   }
 
   async #retab(): Promise<Outcome> {

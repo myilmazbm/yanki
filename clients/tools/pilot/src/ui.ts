@@ -4,6 +4,7 @@
 // runner's `expect`. Every step is an input a person makes: a click, a key, typed text.
 import type { Locator, Page } from 'playwright-core';
 import type { Texts } from '../../../apps/web/e2e/flows/text.ts';
+import type { StateWords } from './match.ts';
 
 export const STEP_MS = 20_000;
 
@@ -40,6 +41,19 @@ export function composer(page: Page, t: Texts): Locator {
 
 export function threadPane(page: Page, t: Texts): Locator {
   return page.getByRole('complementary', { name: t.shell('threadPane') });
+}
+
+/** The words a message row shows while an own send, edit or delete waits, or when a send failed. */
+export function stateWords(t: Texts): StateWords {
+  return {
+    onItsWay: [t.timeline('pending'), t.timeline('saving'), t.timeline('deleting')],
+    queued: [
+      t.timeline('pendingOffline'),
+      t.timeline('savingOffline'),
+      t.timeline('deletingOffline'),
+    ],
+    failed: t.timeline('failed'),
+  };
 }
 
 export function openConversationId(page: Page): string | null {
