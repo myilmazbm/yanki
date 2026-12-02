@@ -1435,6 +1435,27 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   bütçesi doldu:** `createChatClient` 33,96 kB (sınır 34,00). Bütçe M3'te yükseltilmez; çekirdeğe sonraki ekleme önce yer açar
   ya da bütçeyi gerekçesiyle önüme getirir. *Kalan:* tek gidiş-dönüş içindeki yarış ve çağıranın göremediği özel kanalın adı
   yalnız sunucu kuralıyla kapanır (M4 listesi).
+  (gz) **`m3-web-switch3` birleşti (2026-12-02): geri dönüş ilk boyanan karede.** Konuşmadan çıkılırken liste, ölçtüğü satır
+  boylarını saklanan pencereye bırakır (`Timeline.listState`, kancaların genel yüzeyine eklenen tek isteğe bağlı, içi kapalı
+  alan); geri dönüşte liste bu boylarla kurulur, ilk gözleminde sona yerleştirilir ve gerçek satırlar boyamadan önce çizilir.
+  Boylar yalnız satırlar, satır boyunu değiştiren girdiler, tema, dil, yakınlaştırma, genişlik ve yazı boyu aynıysa
+  kullanılır; değilse bugünkü yol. *Tanı (düzey 3, doğal hız, dönüşümlü iki çift, paylaşılan makine):* geri dönüş 57,3 → 22,4
+  ve 56,8 → 21,2 ms (sınır 50); ilk açılış, soğuk satırlar, 100k, atlama, ilk okunmamış, kaydırma ve gönderim eşit ya da
+  daha iyi. Kare kare hesap: kütüphane, başlangıç konumu sıfır olmayan listeyi kaydırmadan önce dört kare bekliyordu. Geri
+  dönüş akışı (B13) artık yerleşmiş listeyi okur; yük altında on koşunun onu geçti. Saklanan pencere başına yaklaşık 10–35 kB
+  fazla bellek (elli pencerede en çok 1,8 MB): kabul edilir, nedeni ayrıştırılmadı. **Paketin durduğu nokta, ölçümün
+  kendisi:** `main`'de zaman çizelgesi her ilk açılışta yaklaşık 210 ms boyunca gizli çiziliyor (kütüphane, başlangıç konumuna
+  yerleşene kadar listeyi `visibility: hidden` tutuyor ve 150 ms'lik bir yerleşme süresi bekliyor); ölçüm aracı satırı
+  görünür olup olmadığına bakmadan sayıyor. Kaydın 6.3'ündeki "diskten geçiş 60,8 ms", "yazmaya hazır 1.383 ms", atlama ve
+  ilk okunmamış satırları bu yüzden gizli satırın DOM'a geldiği andır; kullanıcı satırı yaklaşık 205–222 ms'de görür.
+  *Kararlar:* (1) **Ölçü, kullanıcının gördüğüdür.** §6'nın bitiş olayı "en yeni satırın boyanması"dır; gizli satır
+  boyanmış sayılmaz. Araç düzeltilir (satır ancak görünürse sayılır) ve zaman çizelgesiyle biten bütün satırlar yeniden
+  ölçülür. Kaydın 6.3'ündeki o satırlar eski araçla alınmıştır ve kullanıcının gördüğünden erken okur: "diskten geçiş ≤ 120
+  ms" ve "soğuk açılış ≤ 1,5 sn" satırlarının "tutuyor" yargısı yeniden alıma kadar askıdadır; bunu kayıt yeniden alımda
+  yazar. Geri dönüş satırı bu paketle gerçekten görünür süreyi okur. (2) **İlk açılış gizli evresiz çizilir**
+  (`m3-web-open`): hedef, görünür ilk açılışın 120 ms'nin, soğuk açılışın 1,5 sn'nin altında olması; dürüst bir denemeden
+  sonra kalırsa satır adlandırılmış istisna olarak sahibin önüne gelir. Aynı paket, yanıt isabetinde yalnız yanıtı işaretler
+  ((gy) (5)). (3) Web satırlarının sessiz yeniden alımı düzey 3'te, düzeltilmiş araçla ve bu paketten sonradır.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
