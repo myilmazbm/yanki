@@ -229,7 +229,16 @@ export function ChannelDialog({
               params={{ conversationId: channel.id }}
               className="rounded-md border border-line-strong px-3 py-1.5 text-md font-semibold hover:bg-hover"
               onClick={(event) => {
-                if (onOpenChannel === undefined) return;
+                // A click that opens another tab or window keeps the link's own behaviour.
+                if (
+                  onOpenChannel === undefined ||
+                  event.button !== 0 ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                )
+                  return;
                 event.preventDefault();
                 onOpenChannel();
               }}
