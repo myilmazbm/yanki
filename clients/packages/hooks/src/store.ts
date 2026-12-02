@@ -148,7 +148,8 @@ export function useTyping(conversationId: string): readonly string[] {
 
 /**
  * Whether a user is online: `undefined` while nobody subscribed to them (see
- * `usePresenceInterest`) or before the first answer.
+ * `usePresenceInterest`), before the first answer, and while this client's own connection is not
+ * open (the core forgets presence then; the next subscription's snapshot fills it again).
  */
 export function usePresence(userId: string): boolean | undefined {
   const id = normalizeId(userId);

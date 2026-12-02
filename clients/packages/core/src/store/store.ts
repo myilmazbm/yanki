@@ -177,7 +177,7 @@ export interface ChatState {
   conversations: readonly ConversationView[];
   /** `conversationId → users typing there`. */
   typing: ReadonlyMap<string, readonly string[]>;
-  /** `userId → online`, for the subscribed users. */
+  /** `userId → online`, for the subscribed users; empty while `connection` is not `open`. */
   presence: ReadonlyMap<string, boolean>;
   /**
    * The effective feature level (docs/m3-plan.md P19 g as amended by P20 ct): `min(latest
@@ -488,6 +488,14 @@ export function createChatStoreInternal(options: ChatStoreOptions): ChatStoreInt
     outbox.on('changed', onOutbox),
     ws.on('frame', onFrame),
     ws.on('stateChange', (connection) => {
+      // P20 (fk): while this client's own connection is not open, others' presence is unknown,
+      // not the last value heard; the snapshot of the subscription re-sent after the next
+      // `Welcome` fills it again.
+      if (connection !== 'open' && presence.size > 0) {
+        presence.clear();
+        publish({ connection, presence: new Map() });
+        return;
+      }
       publish({ connection });
     }),
     ws.on('welcome', (welcome) => {

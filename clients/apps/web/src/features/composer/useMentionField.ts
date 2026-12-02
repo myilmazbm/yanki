@@ -1,11 +1,18 @@
 import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { MessageMentions } from '@yanki/core';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import type { ChangeEvent, KeyboardEvent, RefObject, SyntheticEvent } from 'react';
+import type {
+  ChangeEvent,
+  CompositionEvent,
+  KeyboardEvent,
+  RefObject,
+  SyntheticEvent,
+} from 'react';
 import { useDirectoryCache, useFeatureLevel } from '../../data/index.ts';
 import { useT } from '../../ui/index.ts';
 import { composerMessages } from './messages.ts';
 import {
+  dropPickSpace,
   fromDraft,
   fromWire,
   insertMention,
@@ -58,6 +65,8 @@ export interface MentionField {
     readonly value: string;
     readonly onChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
     readonly onSelect: (event: SyntheticEvent<HTMLTextAreaElement>) => void;
+    readonly onCompositionStart: (event: CompositionEvent<HTMLTextAreaElement>) => void;
+    readonly onCompositionEnd: (event: CompositionEvent<HTMLTextAreaElement>) => void;
     readonly 'aria-autocomplete': 'list';
     readonly 'aria-expanded': boolean;
     readonly 'aria-controls'?: string;
@@ -93,7 +102,16 @@ export function useMentionField(
   const directory = useDirectoryCache();
   const enabled = useFeatureLevel() >= FEATURE_LEVEL_M3;
   const listId = useId();
-  const [state, setState] = useState(() => {
+  /**
+   * `space`: the index of the space the last pick added, while the field still holds what the pick
+   * left and the caret has not moved (P20 fl); any input or caret move forgets it.
+   */
+  const [state, setState] = useState<{
+    text: string;
+    picked: readonly PickedMention[];
+    caret: number;
+    space?: number;
+  }>(() => {
     const read =
       'draft' in initial
         ? fromDraft(initial.draft)
@@ -111,6 +129,10 @@ export function useMentionField(
   // pick's text, before the browser handles another key: a later step (a timer) would move the
   // caret back over what the user typed in between.
   const pendingCaret = useRef<number | undefined>(undefined);
+  // What a pick left (its text and the index of its space) when a composition began right after
+  // it: a dead-key apostrophe (US-International and similar layouts) arrives as a composition,
+  // and the committed composition is judged like a typed key when it ends (P20 fl).
+  const compositionBase = useRef<{ text: string; space: number } | undefined>(undefined);
 
   useLayoutEffect(() => {
     const caret = pendingCaret.current;
@@ -127,7 +149,7 @@ export function useMentionField(
   const open = query !== undefined && query.start !== dismissed;
 
   const setText = (text: string): void => {
-    setState((previous) => ({ ...previous, text, caret: text.length }));
+    setState((previous) => ({ text, picked: previous.picked, caret: text.length }));
   };
 
   const giveBack = (failed: FieldText): void => {
@@ -145,12 +167,48 @@ export function useMentionField(
 
   const onChange = (event: ChangeEvent<HTMLTextAreaElement>): void => {
     const { value, selectionStart } = event.target;
-    setState((previous) => ({ ...previous, text: value, caret: selectionStart }));
+    const native = event.nativeEvent as Partial<InputEvent>;
+    // Only a key typed (not a paste or a drop) takes the place of a pick's space; a composition
+    // is judged when it ends (onCompositionEnd).
+    const typed =
+      native.isComposing !== true &&
+      (native.inputType === undefined || native.inputType === 'insertText');
+    setState((previous) => {
+      const dropped =
+        typed && previous.space !== undefined
+          ? dropPickSpace(previous.text, previous.space, value, selectionStart)
+          : undefined;
+      if (dropped === undefined)
+        return { text: value, picked: previous.picked, caret: selectionStart };
+      // The value differs from what the browser shows: the caret goes after the character.
+      pendingCaret.current = dropped.caret;
+      return { text: dropped.text, picked: previous.picked, caret: dropped.caret };
+    });
+  };
+
+  const onCompositionStart = (): void => {
+    compositionBase.current =
+      state.space !== undefined && state.caret === state.space + 1
+        ? { text: state.text, space: state.space }
+        : undefined;
+  };
+
+  const onCompositionEnd = (event: CompositionEvent<HTMLTextAreaElement>): void => {
+    const base = compositionBase.current;
+    compositionBase.current = undefined;
+    if (base === undefined) return;
+    const { value, selectionStart } = event.currentTarget;
+    const dropped = dropPickSpace(base.text, base.space, value, selectionStart);
+    if (dropped === undefined) return;
+    pendingCaret.current = dropped.caret;
+    setState((previous) => ({ text: dropped.text, picked: previous.picked, caret: dropped.caret }));
   };
 
   const onSelect = (event: SyntheticEvent<HTMLTextAreaElement>): void => {
     const caret = event.currentTarget.selectionStart;
-    setState((previous) => (previous.caret === caret ? previous : { ...previous, caret }));
+    setState((previous) =>
+      previous.caret === caret ? previous : { text: previous.text, picked: previous.picked, caret },
+    );
   };
 
   const onPick = (choice: MentionChoice): void => {
@@ -163,6 +221,7 @@ export function useMentionField(
       text: next.text,
       caret: next.caret,
       picked: existing === undefined ? [...state.picked, { id: choice.id, label }] : state.picked,
+      space: next.caret - 1,
     });
     setActiveId(undefined);
     pendingCaret.current = next.caret;
@@ -214,6 +273,8 @@ export function useMentionField(
       value: state.text,
       onChange,
       onSelect,
+      onCompositionStart,
+      onCompositionEnd,
       'aria-autocomplete': 'list',
       'aria-expanded': open,
       ...(open ? { 'aria-controls': listId } : {}),

@@ -299,15 +299,15 @@ Bir gün şu durumların **herhangi birinde** başarısızdır:
    denetlediğinden (§6.1) bu, oturumun o günkü son durumudur; gün içinde düşüp aynı gün çözülen bir gönderim sayılmaz.
    (Sunucunun kendi "tamam" bayrağı bunu saymaz; ekranın Sonuç sütunu sayar.)
 
-Ayrıca kaydedin (günü kendiliğinden başarısız yapmaz, sahibe sorulur): İstemci hataları ekranında `operation_failed`
-türündeki raporlar. Kalıcı hataya düşen bir düzenleme, silme ya da tepki kuyruktan çıkar ve mesaj sunucudaki hâline döner;
-4. maddedeki sayaç onları saymaz.
+4. maddedeki sayaç yalnız gönderimleri sayar. Kalıcı hataya düşen bir düzenleme, silme ya da tepki kuyruktan çıkar, mesaj
+sunucudaki hâline döner ve hata yalnız kullanıcının ekranında görünür: ürünün kaydında (İstemci hataları ekranı dahil) izi
+yoktur. Böyle bir hatayı kullanıcı söylerse kaydedin (günü kendiliğinden başarısız yapmaz, sahibe sorulur).
 
 ### 6.3 Her sabahın öteki bakışları (beş dakika)
 
 | Ekran (Yönetim → …) | Neye bakılır |
 |---|---|
-| İstemci hataları | Son 24 saat; özellikle `audit_mismatch`, `operation_failed`, `unhandled`, `chunk_load`, `csp_violation`. Raporlar ayıklanmıştır. |
+| İstemci hataları | Son 24 saat; özellikle `audit_mismatch`, `unhandled`, `chunk_load`, `csp_violation` (web uygulamasının gönderdikleri, `docs/operations.md` §12.2). Raporlar ayıklanmıştır. |
 | Düğümler | Düğüm görünüyor mu, sürüm beklenen mi, "Başlama" zamanı bir yeniden başlatmayı gösteriyor mu. |
 | Metrikler | `ws.request_ms{type=sendMessage}` p99 (bütçe 30 ms), `delivery.resyncs` ve `delivery.queue_overflows` (0 olmalı), `http.5xx`, `ws.connections`. Serilerin anlamı: `docs/operations.md` §12.1. |
 | Arama dizini | Hazır mı, besleme gecikmesi. |

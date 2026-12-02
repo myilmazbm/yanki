@@ -1,4 +1,5 @@
 import type { ChatClient } from '@yanki/core';
+import { systemTimerHost } from '@yanki/core';
 import { useEffect } from 'react';
 import { useChatClient } from './context.js';
 import { normalizeId, sameItems } from './equality.js';
@@ -7,6 +8,14 @@ import { normalizeId, sameItems } from './equality.js';
 export const MAX_FOCUS = 5;
 /** `PresenceSubscribe` takes at most this many users (docs/protocol.md, `maxPresenceSubscriptions`). */
 export const MAX_PRESENCE = 200;
+
+/**
+ * Presence subscriptions go at most once per this window (P20 fj): the first change goes at once,
+ * later ones within the window are gathered and sent at its end. The server's `PresenceSubscribe`
+ * bucket refills one a second (burst five), so a list that reorders, remounts or learns its peers
+ * row by row stays inside it; a refusal is still sent again by the core after `retryAfterMs`.
+ */
+const PRESENCE_WINDOW_MS = 1_000;
 
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -21,6 +30,9 @@ const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0
  * reports a change: `Focus` is refused as a whole (`NOT_FOUND`) when one conversation does not
  * exist or the caller is not a member, so one stale id (a deleted conversation, a left group, a
  * bad route) must not stop typing for every focused conversation.
+ *
+ * With `windowMs`, a request goes at most once per window: a change inside the window waits for
+ * its end (at most `windowMs`) and goes together with every other change made meanwhile.
  */
 class InterestSet {
   private readonly holders = new Map<symbol, readonly string[]>();
@@ -30,12 +42,19 @@ class InterestSet {
   /** The last request made, answered or not (a store change does not repeat it). */
   private attempted: readonly string[] = [];
   private unwatch: (() => void) | null = null;
+  /** When the last request went (`windowMs` only). */
+  private lastSentAt = Number.NEGATIVE_INFINITY;
+  /** A change waits for the end of the current window (its timer is armed). */
+  private windowArmed = false;
 
   constructor(
     private readonly apply: (ids: readonly string[]) => Promise<void>,
     private readonly max: number,
-    private readonly known?: (id: string) => boolean,
-    private readonly watch?: (listener: () => void) => () => void,
+    private readonly options: {
+      known?: (id: string) => boolean;
+      watch?: (listener: () => void) => () => void;
+      windowMs?: number;
+    } = {},
   ) {}
 
   set(token: symbol, ids: readonly string[]): void {
@@ -43,7 +62,7 @@ class InterestSet {
     this.holders.delete(token);
     this.holders.set(token, ids);
     this.unwatch ??=
-      this.watch?.(() => {
+      this.options.watch?.(() => {
         this.flush(true);
       }) ?? null;
     this.schedule();
@@ -74,7 +93,7 @@ class InterestSet {
     for (const ids of [...this.holders.values()].reverse()) {
       for (const id of ids) {
         if (union.length >= this.max) break;
-        if (seen.has(id) || this.known?.(id) === false) continue;
+        if (seen.has(id) || this.options.known?.(id) === false) continue;
         seen.add(id);
         union.push(id);
       }
@@ -84,11 +103,32 @@ class InterestSet {
       ? sameItems(key, this.attempted)
       : this.sent !== null && sameItems(key, this.sent);
     if (unchanged) return;
+    const windowMs = this.options.windowMs ?? 0;
+    if (windowMs > 0) {
+      const timers = systemTimerHost;
+      // A wall clock that stepped back must not stretch the window past `windowMs`: the window
+      // then counts from now.
+      const now = timers.now();
+      if (now < this.lastSentAt) this.lastSentAt = now;
+      const wait = this.lastSentAt + windowMs - now;
+      if (wait > 0) {
+        // The window's end sends whatever the union is then (it may be back to what was sent).
+        if (!this.windowArmed) {
+          this.windowArmed = true;
+          timers.setTimeout(() => {
+            this.windowArmed = false;
+            this.flush(false);
+          }, wait);
+        }
+        return;
+      }
+      this.lastSentAt = now;
+    }
     this.attempted = key;
     this.sent = key;
-    // The core keeps the set and sends it again after a reconnect. A refusal or a failure now
-    // (not connected, a rate limit) leaves the server's set unknown: the next change of the
-    // holders sends again.
+    // The core keeps the set and sends it again after a reconnect, and after a transient failure
+    // (a rate limit, `UNAVAILABLE`, `INTERNAL`, no answer). A refusal or a failure now leaves the
+    // server's set unknown: the next change of the holders sends again too.
     this.apply(union).catch(() => {
       if (this.attempted === key) this.sent = null;
     });
@@ -106,13 +146,14 @@ function interestsOf(client: ChatClient): Interests {
   let interests = perClient.get(client);
   if (interests === undefined) {
     interests = {
-      focus: new InterestSet(
-        (ids) => client.focus(ids),
-        MAX_FOCUS,
-        (id) => client.store.conversation(id) !== undefined,
-        (listener) => client.store.subscribe(listener),
-      ),
-      presence: new InterestSet((ids) => client.subscribePresence(ids), MAX_PRESENCE),
+      // Focus is not gathered: typing waits for its Ack, and it changes only on navigation.
+      focus: new InterestSet((ids) => client.focus(ids), MAX_FOCUS, {
+        known: (id) => client.store.conversation(id) !== undefined,
+        watch: (listener) => client.store.subscribe(listener),
+      }),
+      presence: new InterestSet((ids) => client.subscribePresence(ids), MAX_PRESENCE, {
+        windowMs: PRESENCE_WINDOW_MS,
+      }),
     };
     perClient.set(client, interests);
   }
