@@ -1,0 +1,82 @@
+using Yanki.Core.Configuration;
+using Yanki.Core.Data;
+using Yanki.Core.Search;
+
+namespace Yanki.IntegrationTests.Data;
+
+/// <summary>
+/// The pinned access paths of docs/data-model.md "Erişim yolları" (P20 (fu)): on a skewed population, each pinned read
+/// runs first for the caller it is cheapest to compile for badly and then for the other one, with the database's plan
+/// cache emptied before each order, and the logical reads of the second call (the server's own counter for the
+/// statement, on this database) stay under a bound a scan cannot meet. A plan left to the optimizer fails here: a plan
+/// compiled for the heavy member scans <c>conversations</c> (or <c>teams</c>) for the ordinary one, and the replay's rev
+/// stream walks a large conversation along its clustered key.
+/// </summary>
+public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClassFixture<SkewedPlanPopulation>
+{
+    private static readonly CancellationToken Ct = CancellationToken.None;
+
+    [RequiresSqlServerFact]
+    public async Task Search_scope_read_follows_the_callers_memberships_whoever_compiled_it()
+    {
+        ISearchScopeReader reader = population.Fixture.Resolve<ISearchScopeReader>();
+        const string Statement = "%SELECT TOP (@take) cm.conversation_id, cm.visible_from_seq, c.last_seq%";
+
+        await population.AssertBothOrdersAsync(
+            Statement,
+            () => reader.ReadScopesAsync(population.Heavy, null, SearchOptions.MaxScopes, Ct),
+            () => reader.ReadScopesAsync(population.Ordinary, null, SearchOptions.MaxScopes, Ct),
+            SkewedPlanPopulation.HeavyGroups + 2,
+            SkewedPlanPopulation.OrdinaryGroups + 2);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Sync_read_follows_the_callers_memberships_whoever_compiled_it()
+    {
+        IConversationReader reader = population.Fixture.Resolve<IConversationReader>();
+        const string Statement = "%cm.notify_level%WHERE cm.user_id = @user_id;%";
+
+        await population.AssertBothOrdersAsync(
+            Statement,
+            () => reader.ReadSyncAsync(population.Heavy, Ct),
+            () => reader.ReadSyncAsync(population.Ordinary, Ct),
+            SkewedPlanPopulation.HeavyGroups + 2,
+            SkewedPlanPopulation.OrdinaryGroups + 2);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Team_list_follows_the_callers_teams_whoever_compiled_it()
+    {
+        ITeamStore store = population.Fixture.Resolve<ITeamStore>();
+        const string Statement = "%FROM dbo.team_members AS m%WHERE m.user_id = @user_id;%";
+
+        await population.AssertBothOrdersAsync(
+            Statement,
+            () => store.ListTeamsAsync(population.Heavy, Ct),
+            () => store.ListTeamsAsync(population.Ordinary, Ct),
+            SkewedPlanPopulation.HeavyTeams,
+            SkewedPlanPopulation.OrdinaryTeams);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Replay_rev_stream_seeks_the_rev_index_in_a_large_conversation()
+    {
+        IDeliveryReader reader = population.Fixture.Resolve<IDeliveryReader>();
+        const string Statement = "%FROM OPENJSON(@reads)%";
+
+        // One changed row above the client's rev in each conversation: the large one (BigMessages rows) and a small one.
+        Task Read(Guid conversation, long lastSeq) =>
+            reader.ReadReplayAsync(population.Ordinary, [new ReplayRead(conversation, lastSeq, null, 1, null, 500)], Ct);
+
+        await population.AssertBothOrdersAsync(
+            Statement,
+            () => Read(population.Big, SkewedPlanPopulation.BigMessages),
+            () => Read(population.Small, SkewedPlanPopulation.SmallMessages),
+            heavyRows: 1,
+            ordinaryRows: 1);
+
+        IReadOnlyList<ReplayReadResult> big = await reader.ReadReplayAsync(
+            population.Ordinary, [new ReplayRead(population.Big, SkewedPlanPopulation.BigMessages, null, 1, null, 500)], Ct);
+        Assert.Equal(SkewedPlanPopulation.BigMessages, Assert.Single(Assert.Single(big).Changed).Seq);
+    }
+}
