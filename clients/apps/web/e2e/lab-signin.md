@@ -27,6 +27,11 @@ yazılmaz, notlar laboratuvarda kalır.
 - [ ] Devre dışı hesapla: giriş sayfası "Windows hesabınızla giriş yapılamadı" der; parola penceresi yok.
 - [ ] Oturumu kapat: giriş sayfası "Oturum kapatıldı" der ve **kendiliğinden yeniden giriş yapmaz**; sayfa yenilenince
       sessiz giriş yeniden olur (beklenen; not edilir).
+- [ ] **Etki alanında olmayan (ya da adresi intranet bölgesinde saymayan) bir istemcide** giriş sayfası açılır. Beklenen:
+      sessiz deneme reddedilir, öteki yöntemler görünür, tarayıcı parola penceresi **açmaz**. Ön gözlem (2026-12-02,
+      geliştirme makinesi, akış testlerinin başsız Edge'i, adres IP): sessiz denemenin `401 WWW-Authenticate: Negotiate`
+      yanıtında Edge işletim sisteminin kimlik penceresini ("Bu siteye erişmek için oturum açın") açtı. Laboratuvarda
+      aynısı görülürse sessiz denemenin ne zaman yapılacağı (her açılışta, yönetici ayarıyla, yalnız düğmeyle) karara gider.
 - Not edilecekler: tarayıcı ve sürümü, intranet ayarının yolu, ilk girişin süresi (göz kararı), görülen her uyarı.
 
 ## 2. OIDC (kurumsal hesapla giriş; ADFS ya da başka sağlayıcı bulunduğunda)

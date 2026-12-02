@@ -118,6 +118,14 @@ async function guard(context: BrowserContext, state: Guard): Promise<void> {
     });
   };
   context.on('page', watch);
+  // The sign-in page tries Windows sign-in silently (POST /api/v1/auth/negotiate) and the node
+  // answers with a `WWW-Authenticate: Negotiate` challenge. A browser that cannot answer it by
+  // itself (a machine outside a domain, an address outside the intranet zone) asks the person at
+  // the screen, and Edge does so with the operating system's credential window even when it runs
+  // headless. No flow signs in through Negotiate (there is no directory here: lab-signin.md), so
+  // the flows' browsers get the refusal without the challenge and nothing can open on the desktop
+  // of whoever runs the suite.
+  await context.route('**/api/v1/auth/negotiate', (route) => route.fulfill({ status: 401 }));
 }
 
 interface Fixtures {
