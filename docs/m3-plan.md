@@ -1569,6 +1569,15 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   birebir sohbetteki arama satırının sözü. (6) *Sonraki oturum* denenmeden kalanlara harcanır, her işin ön koşulu işin içine
   yazılır; koltuklar arası denetim iki tarafta da "yaptım / gördüm" yazışmasıyla kapanır; haiku koltuklarına işleri bitince
   yapacakları ikinci bir liste verilir.
+  `m3-search-numbers` aynı akşam birleşti ((2)). Kökünde herhangi bir ondalık rakam bulunan terim genişlemez ("4712",
+  "f5101", "şube4712"; ekli "4712'yi" de); sorgunun hiçbir terimi genişleyemiyorsa terim sözlüğü hiç açılmaz. Parçacık,
+  sonucun sınıfı hoşgörü ise alternatifleri işaretler; bir terimi tam, öbürü alternatifle eşleşen sonuç hoşgörü
+  sınıfındadır ve işaretlerini korur. Kesin yürüyüşe iş eklenmedi; dizin biçimi, çözümleme ve sıralama aynıdır; kutu K9 iki
+  cümle aldı. Yedi yeni sınama eski kodda kalır. *Kararlar:* (a) Kural sorgunun terimine bakar: rakamsız bir sözcük,
+  hoşgörüyle rakam yapışık bir köke ("beta" → "beta2") genişleyebilir; kullanıcı numara yazmamıştır, bırakılır. (b)
+  İşaretleme sonuç düzeyindedir, terim düzeyinde değil (hoşgörü sınıfındaki sonuçta tam eşleşen terimin alternatifi de
+  işaretlenebilir): pilotta görülürse ele alınır. (c) Eski yapının verdiği bir hoşgörü imleci, yalnız rakamlı sorguda,
+  yükseltmenin üzerinden sonraki sayfada birkaç sonucu atlayabilir: kabul edilir.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
