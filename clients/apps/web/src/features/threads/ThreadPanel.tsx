@@ -13,9 +13,6 @@ import type { TimelineEntry } from '../../data/index.ts';
 import { Banner, Button, IconButton, Spinner, useT } from '../../ui/index.ts';
 import { threadPanelMessages } from './panel/messages.ts';
 
-/** Frames the panel looks for its drawn replies (about five seconds). */
-const DRAWN_TRIES = 300;
-
 export interface ThreadPanelProps {
   readonly conversationId: string;
   readonly rootId: string;
@@ -120,26 +117,36 @@ export default function ThreadPanel({
 
   // The replies drawn here count as seen on this device (P20 (hc)): their Activity items lose the
   // "passed unseen" mark, and a read report passing them later sets none. Only rows on the page
-  // count (the list is a lazy part): looked for once a frame until it has drawn, for a few seconds.
+  // count: looked for now and whenever rows are added to the scroller (the list is a lazy part that
+  // may draw late or after a retry, and scrolling draws other rows), each reply noted once.
   useEffect(() => {
+    const box = scroller.current;
     const replies = new Map<string, string>();
     for (const entry of thread.entries)
       if (entry.kind === 'message') replies.set(entry.message.seq.toString(), entry.message.id);
-    if (replies.size === 0) return;
-    let frame = 0;
-    let tries = DRAWN_TRIES;
+    if (box === null || replies.size === 0) return;
+    const noted = new Set<string>();
     const look = (): void => {
       const drawn: string[] = [];
-      for (const row of scroller.current?.querySelectorAll<HTMLElement>('[data-seq]') ?? []) {
+      for (const row of box.querySelectorAll<HTMLElement>('[data-seq]')) {
         const id = replies.get(row.dataset.seq ?? '');
-        if (id !== undefined) drawn.push(id);
+        if (id !== undefined && !noted.has(id)) {
+          noted.add(id);
+          drawn.push(id);
+        }
       }
       if (drawn.length > 0) client.noteRepliesSeen(drawn);
-      else if ((tries -= 1) > 0) frame = requestAnimationFrame(look);
     };
     look();
+    const observer = new MutationObserver(look);
+    observer.observe(box, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-seq'],
+    });
     return () => {
-      cancelAnimationFrame(frame);
+      observer.disconnect();
     };
   }, [thread.entries, client]);
 
