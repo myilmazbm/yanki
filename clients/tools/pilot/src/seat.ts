@@ -1320,7 +1320,9 @@ export class Seat extends Person {
         // Found only in the thread pane (its row in the main timeline is not drawn): that thread
         // is the one open, and the pane's copy has no button that opens it.
         if (message.pane === 'thread')
-          return `the thread of ${describeMessage(message)} is already open in the side pane; nothing was clicked${others}`;
+          return message.root === true
+            ? `the thread of ${describeMessage(message)} is already open in the side pane; nothing was clicked${others}`
+            : `${describeMessage(message)} is a reply in the open thread, not its first message (a reply has no thread of its own); nothing was clicked${others}`;
         // Two steps, each named in an answer: the click, then the pane it opens.
         const summary = row.getByRole('button', { name: /yanıt|reply/i });
         if ((await summary.count()) > 0)
