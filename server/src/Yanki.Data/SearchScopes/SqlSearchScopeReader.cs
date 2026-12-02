@@ -8,21 +8,25 @@ namespace Yanki.Data.SearchScopes;
 /// <summary>
 /// The search authorization read (T10, P10, P18 f; docs/protocol.md "Arama (M3)"), made for every query and every page:
 /// one statement over the member index on <c>user_id</c> (the index <c>/sync</c> reads; it includes
-/// <c>visible_from_seq</c>) and one clustered seek per conversation for <c>last_seq</c>, so membership, frontier and
+/// <c>visible_from_seq</c>) and one clustered seek per membership for <c>last_seq</c>, so membership, frontier and
 /// <c>last_seq</c> come from one RCSI snapshot. Nothing is cached and no <c>messages</c> row is read.
 /// </summary>
 /// <remarks>
-/// Without <c>in</c> the statement takes at most <c>maxScopes + 1</c> memberships: more than <c>maxScopes</c> of them
+/// <para>Without <c>in</c> the statement takes at most <c>maxScopes + 1</c> memberships: more than <c>maxScopes</c> of them
 /// is P10's 422 whatever their visibility (the limit counts memberships), and the read stops there. A scope with
-/// nothing visible (<c>last_seq &lt; visible_from_seq</c>: joined without history and nothing sent since) is left out.
+/// nothing visible (<c>last_seq &lt; visible_from_seq</c>: joined without history and nothing sent since) is left out.</para>
+/// <para>The access path is pinned (P20 (fu), docs/data-model.md "Erişim yolları"): a seek on the member index and a
+/// nested-loop clustered seek per membership, whoever compiles the plan. Left to the optimizer, a plan compiled for a
+/// caller with thousands of memberships merge-joined a scan of all of <c>conversations</c> and served it to everyone
+/// (45 ms and 10,668 reads per call at 511,835 conversations); pinned, the cost follows the caller's own memberships.</para>
 /// </remarks>
 public sealed class SqlSearchScopeReader(SqlConnectionSource connections) : ISearchScopeReader
 {
     private const string AllSql = """
         SET NOCOUNT ON;
         SELECT TOP (@take) cm.conversation_id, cm.visible_from_seq, c.last_seq
-        FROM dbo.conversation_members AS cm
-        JOIN dbo.conversations AS c ON c.id = cm.conversation_id
+        FROM dbo.conversation_members AS cm WITH (FORCESEEK)
+        INNER LOOP JOIN dbo.conversations AS c WITH (FORCESEEK) ON c.id = cm.conversation_id
         WHERE cm.user_id = @user_id;
         """;
 
