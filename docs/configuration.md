@@ -266,7 +266,7 @@ Bağlantı dizesinde yazılı olmayan dört anahtarı host doldurur; dizede yaz�
 
 | Anahtar | Host varsayılanı | Neden |
 |---|---|---|
-| `Max Pool Size` | `400` (SqlClient'ınki 100) | Yeniden bağlanma dalgasında düğümün eşzamanlı SQL kullanıcılarının üst sınırı: oynatma okuma sınırı (`ReplayMaxConcurrentReads`, 32) + gönderim, `/sync`, HTTP ve arka plan payı. Hello'nun oturum araması bu havuzdan bağlantı almaz (aşağıda, oturum denetimi havuzu). Ölçülen dalgada (`docs/m2-measurements.md` "Bulgu 2") dalgayı alan düğümün ana havuzu en çok 154 SQL oturumuna çıktı (düzeltmeden önce 386). Boşta bir bağlantı sunucuda bir oturum tutar, iş parçacığı tutmaz. |
+| `Max Pool Size` | `400` (SqlClient'ınki 100) | Yeniden bağlanma dalgasında düğümün eşzamanlı SQL kullanıcılarının üst sınırı: yakalama kabulü (`CatchUpMaxConcurrentReads`: resume okumaları, `/sync`, `/changes`; aşağıda) + gönderim, geçmiş ve öbür HTTP, arka plan payı. Hello'nun oturum araması bu havuzdan bağlantı almaz (aşağıda, oturum denetimi havuzu). Ölçülen dalgada (`docs/m2-measurements.md` "Bulgu 2") dalgayı alan düğümün ana havuzu en çok 154 SQL oturumuna çıktı (düzeltmeden önce 386). Boşta bir bağlantı sunucuda bir oturum tutar, iş parçacığı tutmaz. |
 | `Pool Blocking Period` | `NeverBlock` (SqlClient'ınki `Auto`: Azure SQL dışındaki her sunucuda engelleme açık) | Engelleme açıkken başarısız olan tek bir fiziksel bağlantı açılışı havuzun hatası olur: o an yeni bağlantı bekleyen her istek aynı hatayı birlikte alır ve sonraki 5 sn (art arda hatalarda 60 sn'ye kadar ikiye katlanır) yeni bağlantı gereken her istek SQL'e gitmeden aynı hatayla döner. Büyüyen bir havuzda (rampa, dalga) tek bir başarısız giriş böyle onlarca `/sync` 503'üne dönüşüyordu (`docs/m2-measurements.md` "Bulgu 4"). `NeverBlock`'ta başarısız açılış yalnız kendi isteğini düşürür. Bedeli (lider kararı, ölçülmedi): SQL gerçekten erişilemezken her istek kendi açılışını dener ve hatayı `Connect Timeout` içinde alır (engellemede hemen alırdı): mesh düğümünde 4 sn, tek düğümde SqlClient'ın 15 sn'si. SqlClient bir havuzun yeni bağlantılarını birer birer açar; yeni bağlantı gereken istekler bu açılışların arkasında sıraya girer ve her biri en çok `Connect Timeout` kadar bekleyip 503 alır, oturum denetimi havuzunun `Hello` aramaları da öyle. İstemciler zaten geri çekilerek yeniden dener. |
 | `Connect Timeout` | yalnız mesh düğümünde `4` sn (SqlClient'ınki 15) | SqlClient'ta havuzdan bağlantı bekleme süresini de sınırlar; yakalama payı buna dayanır (yukarıdaki kural). Tek düğüm yakalama yapmaz, 15 sn kalır. |
 | `Connect Retry Count` | yalnız mesh düğümünde `0` (SqlClient'ınki 1, `Connect Retry Interval` 10 sn ile) | Boşta kopmuş bir bağlantının yeniden kurulması bir yazmaya `Connect Retry Interval` + `Connect Timeout` ekler; mesh düğümünde varsayılan olarak kapalıdır. Dizede yazılıysa korunur ve açılış doğrulaması onu yakalama penceresine katar. Tek düğüm SqlClient'ınkini kullanır. |
@@ -311,6 +311,29 @@ Nasıl uygulandıkları `docs/realtime.md` "İstek kuyruğu" ve "Kovalar"dadır;
 | `Yanki:Realtime:UserFocusPerSecond`, `UserFocusBurst` | double, int | `2`, `10` | 0,01–10.000; 1–100.000 | `Focus` kovası |
 | `Yanki:Realtime:UserPresenceSubscribePerSecond`, `UserPresenceSubscribeBurst` | double, int | `1`, `5` | 0,01–10.000; 1–100.000 | `PresenceSubscribe` kovası |
 | `Yanki:Realtime:ReplayHellosPerMinute`, `ReplayHelloBurst` | int, int | `10`, `10` | 1–10.000; 1–10.000 | Oynatma planı üreten Hello'ların kovası (dakikada); boşsa Hello reddedilmez, konuşmalar oynatılmadan `ResyncRequired` alır (`docs/protocol.md` "Kullanıcı başına oynatma bütçesi") |
+
+### `Yanki:Realtime` yakalama kabulü (M3, `m3-wave`)
+
+Yeniden bağlanan istemcilerin yetişme okumaları (resume'un SQL okumaları, `GET /api/v1/sync`,
+`GET /api/v1/conversations/{id}/changes`) düğüm başına tek bir kabulden geçer; yazma yolu (gönderim, düzenleme, tepki, silme,
+okundu imleci) ve geçmiş sayfaları geçmez. Nasıl çalıştığı: `docs/realtime.md` "Yakalama kabulü". M2'nin
+`ReplayMaxConcurrentReads` anahtarı bu kabulün içine alındı ve kaldırıldı (yazılmışsa yok sayılır).
+
+| Anahtar | Tür | Varsayılan | Aralık | Açıklama |
+|---|---|---|---|---|
+| `Yanki:Realtime:CatchUpMaxConcurrentReads` | int | `16` | 1–1.024 | Düğümde aynı anda çalışan yetişme okumaları; fazlası geliş sırasıyla bağlantı ve iş parçacığı tutmadan bekler |
+| `Yanki:Realtime:CatchUpMaxQueuedReads` | int | `10000` | 1–1.000.000 | Kabulü bekleyebilen HTTP yetişme okumaları (`/sync`, `/changes`); bir fazlası `429` + `Retry-After: 1` alır. Hız değil bellek korumasıdır; resume okumaları sayılmaz (bir bağlantı en çok bir okumayla bekler) |
+
+**Boyutlandırma.** Her düğümün kendi sınırı vardır ve hepsi aynı SQL Server'ı paylaşır. Kural: düğüm başına
+`CatchUpMaxConcurrentReads ≈ 2 × SQL zamanlayıcıları / api düğümü sayısı` (en az 1), yani bütün `api` düğümlerinin
+sınırlarının toplamı SQL Server'ın mantıksal işlemcilerinin iki katını geçmez. İki kat, çünkü bir yetişme ifadesinin
+süresinin yaklaşık yarısı işlemci değil, düğümün satırları okumasını beklemedir (`ASYNC_NETWORK_IO`): resume okuması ~1 ms,
+`/sync` ~2 ms işlemcidir (`docs/data-model.md` "Erişim yolları"), gönderim partisi ~0,1 ms. Varsayılan 16, 8 zamanlayıcılı
+bir SQL Server'ı (4 çekirdek, Express LocalDB'nin üst sınırı) tek `api` düğümüyle paylaşmaktır; aynı SQL Server'la iki düğümde
+düğüm başına 8, 32 zamanlayıcılı bir sunucuda tek düğüm 64'e kadar yazılır. Sınırı bundan aşağı çekmenin bedeli yeniden bağlanan
+istemcinin süresidir: resume okuması beklerken konuşmalarının canlı olayları kapıda birikir, tampon (`ReplayLiveBufferCapacity`)
+taşarsa o konuşma `ResyncRequired` alır ve HTTP'den yeniden okunur (ölçümde 8'de 178 konuşma, 4'te 451). Ölçüm ve gerekçe:
+`docs/operations.md` §10.
 
 ### M3 seçenekleri (`m3-contracts-seams`)
 

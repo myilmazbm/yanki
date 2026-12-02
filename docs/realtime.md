@@ -167,6 +167,7 @@ bu yüzden tekrar tekrar çağrılması güvenlidir.
 | `UserFocusPerSecond`, `UserFocusBurst` | `2`, `10` | Kullanıcı başına `Focus` kovası; 0,01–10.000 / sn, 1–100.000. |
 | `UserPresenceSubscribePerSecond`, `UserPresenceSubscribeBurst` | `1`, `5` | Kullanıcı başına `PresenceSubscribe` kovası; 0,01–10.000 / sn, 1–100.000. |
 | `ReplayHellosPerMinute`, `ReplayHelloBurst` | `10`, `10` | Oynatma planı üreten Hello'ların kullanıcı başına kovası (dakikada); 1–10.000, 1–10.000. Boşsa konuşmalar oynatılmadan `ResyncRequired` alır. |
+| `CatchUpMaxConcurrentReads`, `CatchUpMaxQueuedReads` | `16`, `10000` | M3 (`m3-wave`): düğümün yakalama kabulü: aynı anda çalışan resume okuması, `/sync` ve `/changes`; kabulü bekleyebilen HTTP okumaları (fazlası `429`). 1–1.024; 1–1.000.000. Boyutlandırma `docs/configuration.md`'de. |
 | `UserReactionPerSecond`, `UserReactionBurst` | `5`, `20` | M3: kullanıcı başına reaksiyon kovası (`AddReaction`, `RemoveReaction`; gönderim kovasından ayrı, "Kovalar" aşağıda). |
 | `TeamUpdatedWindowMs` | `2000` | M3: `TeamUpdated`'in takım başına birleştirme penceresi; 0 kapatır ("M3: ipuçları" aşağıda). |
 
@@ -370,8 +371,8 @@ bir görevde koşar:
    yazılmış mesajlar yüzünden bir sınırı aşan konuşma, hiçbir çerçevesi gönderilmeden bırakılır
    (`Abandon`, `ResyncRequired{[C]}`).
 3. **Akış**: her çerçeve `IReplayGate.WaitForRoomAsync`'i bekler (çıkış kuyruğunun yarısı); oynatma
-   kuyruğu kendi çerçeveleriyle "dolunca hepsini at" yoluna sürüklemez. Düğümün okuma sınırından (`ReplayMaxConcurrentReads`) alınan yer
-   yalnız bir okuma süresince tutulur: okumayan bir istemci başkalarının resume'unu bekletmez.
+   kuyruğu kendi çerçeveleriyle "dolunca hepsini at" yoluna sürüklemez. Her SQL okuması düğümün yakalama kabulünden
+   (aşağıda) geçer; alınan yer yalnız bir okuma süresince tutulur: okumayan bir istemci başkalarının resume'unu bekletmez.
 
 Varsayılan seçeneklerle yeniden bağlanma başına oynatma **en çok iki** SQL gidiş-dönüşüdür (konuşma sayısından
 bağımsız); Hello kimlik doğrulamasıyla birlikte T8'in üç gidiş-dönüş bütçesi içinde kalır. Plan okumasında
@@ -383,9 +384,36 @@ başarısız olursa (üyelik bilinmediği için hiçbir konuşma adı verilmez) 
 `ReplayComplete` gider; sayfa okuması başarısız olursa kalan konuşmalar `ResyncRequired{[C]}` alır.
 Oynatma bütçesi boş olan Hello'da kapı kapanmaz; çağıranın konuşmalarını önbellekli yetkilendirme
 (`IAuthz`, `ConversationAction.Read`, T4) belirler ve `ResyncRequired`'da listeler: oynatma okuması yapılmaz,
-düğümün oynatma okuma yerlerinden hiçbiri tutulmaz (bütçesini bitirip yeniden bağlanmaya devam eden bir istemci
-başkalarının resume'unu bekletmez). Hello'ların eşzamanlılığı `HelloMaxConcurrent` ile sınırlıdır (fazlası yalnız
-bekler).
+yalnız önbellekte olmayan üye listeleri SQL'den yüklenir ve bu denetimler yakalama kabulünden tek okuma olarak geçer.
+Hello'ların eşzamanlılığı `HelloMaxConcurrent` ile sınırlıdır (fazlası yalnız bekler).
+
+**Yakalama kabulü (M3, `m3-wave`; `CatchUpAdmission`).** Yeniden bağlanan istemcinin yetişme işi düğüm başına tek bir
+kabulden geçer: resume'un SQL okumaları (plan okuması, sayfa okumaları, bütçe dışı Hello'nun yetki denetimleri),
+`GET /api/v1/sync` ve `GET /api/v1/conversations/{id}/changes`. Düğümde aynı anda en çok
+`Yanki:Realtime:CatchUpMaxConcurrentReads` tanesi çalışır; gerisi geliş sırasıyla bekler. Bekleyen okuma havuzdan bağlantı
+almaz (bağlantıyı kabul edildikten sonra açar) ve iş parçacığı tutmaz (bağlı listede bir `TaskCompletionSource`); biten
+okumanın yeri doğrudan en eski bekleyene geçer, sonra gelen öne geçemez. Bekleme bağlantısı ya da isteği bitince iptal olur
+ve hiçbir yer tutmaz; başarısız bir okuma da yerini geri verir; düğüm dururken bekleyenlerin hepsi iptal edilir. HTTP
+okumalarında yer yalnız SQL okuması boyunca tutulur, yanıtın JSON'u dışarıdadır.
+
+**Hiç beklemeyenler:** yazma yolu (gönderim, düzenleme, tepki, silme, okundu imleci ve onların `Ack`'leri), canlı dağıtım,
+sıralayıcının boşluk doldurması, canlı dağıtımın üye önbelleği yüklemeleri, Hello'nun oturum araması (kendi sınırı `HelloMaxConcurrent` ve
+kendi bağlantı havuzu) ve geçmiş sayfaları. Geçmiş sayfası kullanıcının kendi kaydırmasıdır ve sunucu bir boşluk doldurmayı
+ondan ayıramaz; dalgada az sayıdadır (5.000 yeniden bağlanmalık ölçümde 15–48 sayfa, `docs/operations.md` §10). Kabul yazma yolunu dışarıdan korur:
+yazma yolu onu hiç görmez, yalnız onun SQL'de ve düğümde bıraktığı yerden yararlanır.
+
+**Kuyruk dolunca.** HTTP okumaları `Yanki:Realtime:CatchUpMaxQueuedReads` bekleyende kuyruğu dolu bulur ve
+`429 rate_limited` + `Retry-After: 1` (gövdede `retryAfterMs: 1000`) alır; bu bir hız değil, bellek korumasıdır: bir dalganın
+okumaları sınıra varmadan bekler. Resume okuması kuyruğa her zaman girer (bir bağlantı en çok bir okumayla bekler, bağlantı sayısı
+onları zaten sınırlar) ve bağlantısı yaşadıkça bekler; beklediği için `ResyncRequired`'a çevrilmez (bu, dalgaya iş eklerdi).
+Web veri katmanı (`@yanki/core` `SyncEngine`) `/sync`'in ve `/changes`'in 429'unu geçici hata sayar ve geri çekilerek yeniden
+dener (1 sn'den başlar); kullanıcıya hata göstermez.
+
+**Ölçü aletleri** (`Yanki.Realtime` metresi, etiketler kapalı kümedir): `yanki.realtime.inbound.catch_up_wait` (ms, kabul
+edilen okumanın beklemesi; `kind` = `resume`, `sync`, `changes`), `yanki.realtime.inbound.catch_up_in_flight` (kabul anında
+çalışanlar, kendisi dahil), `yanki.realtime.inbound.catch_up_queued` (beklemeye girerken bekleyenler, kendisi dahil),
+`yanki.realtime.inbound.catch_up_rejected` (kuyruk dolu 429'ları; `kind`). Boyutlandırma: `docs/configuration.md`,
+`docs/operations.md` §10.
 
 **Yeniden bağlanma dalgası (ölçüm, 2026-11-29, `m2-e2e-wave`).** Tanı ölçümüdür, çıkış ölçütünün kaydı değildir.
 Geliştirme makinesi: 16 fiziksel çekirdek, 128 GB bellek, NVMe SSD; SQL Server 2025 Express LocalDB (4 çekirdek,

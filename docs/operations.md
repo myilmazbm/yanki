@@ -1014,6 +1014,45 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | Yük testinde her katılımcı `could not connect … not found` | Oda yok: `room.auto_create: false` | `Invoke-LiveKitLoadTest.ps1` odayı kendisi oluşturur; `lk load-test`'i elle çalıştırıyorsanız önce `lk room create <oda>` |
 | (M4) Dosya yüklenmiyor | Pay erişimi ya da AMSI karantinası | Pay denetimi (M4 ile `doctor`'a gelir); `jobs` tablosunda tarama işleri |
 | Yeniden başlatmadan sonra herkes aynı anda bağlanıyor | `Reconnect{delayMs}` gönderilmeden servis durdurulmuş | Boşaltmayı bölüm 6'daki sıraya göre yapın |
+| (M3) Bir yeniden bağlanma dalgasında (bir düğüm düştü, ağ kesildi) gönderimler yavaşlıyor ya da istemciler geç yetişiyor | Yetişme işi SQL'in ya da düğümün işlemcisini dolduruyor; ya da yakalama kabulünün sınırı bu SQL Server ve düğüm sayısı için yanlış | Ölçü aleti dökümünde `yanki.realtime.inbound.catch_up_wait` (`kind`: `resume`, `sync`, `changes`), `catch_up_in_flight`, `catch_up_queued`, `catch_up_rejected`; dakikalık metriklerde `ws.replay_ms`, `http.request_ms{route=/api/v1/sync}`, `delivery.resyncs`. Boyut ve yorum: aşağıda "Yakalama kabulü" |
+
+**Yakalama kabulü** (`Yanki:Realtime:CatchUpMaxConcurrentReads`, `CatchUpMaxQueuedReads`; `docs/realtime.md` "Yakalama
+kabulü", `docs/configuration.md`). Düğüm yeniden bağlanan istemcilerin resume okumalarını, `/sync`'ini ve `/changes`'ini
+aynı anda en çok sınır kadar çalıştırır; gerisi sırayla bekler, gönderimler hiç beklemez. Sınırı SQL Server'a ve düğüm
+sayısına göre verin: düğüm başına `2 × SQL zamanlayıcıları / api düğümü sayısı` (SQL'de
+`SELECT COUNT(*) FROM sys.dm_os_schedulers WHERE status = 'VISIBLE ONLINE'`). Varsayılan 16 = 8 zamanlayıcı, tek düğüm.
+Ölçü aletleri nasıl okunur:
+
+- `catch_up_wait` p99'u yüzlerce milisaniyede ve `catch_up_queued` binlerdeyse sınır dalgayı yayıyor: bu, korumanın işidir.
+  İstemcilerin `ResyncRequired`'ı (`delivery.resyncs`, `replay_buffer` nedeni) artıyorsa sınır SQL'in kaldırabileceğinden
+  küçüktür; SQL'in işlemcisi dalgada boştaysa yükseltin.
+- `catch_up_in_flight` sınıra dayanmadığı hâlde gönderimler dalgada yavaşsa darboğaz SQL değil düğümün kendisidir (bağlantı
+  kabulü, `Hello`, çerçeveler): düğüm sayısı ya da işlemcisi artırılır, sınır değil.
+- `catch_up_rejected` sıfırdan büyükse HTTP bekleyenler `CatchUpMaxQueuedReads`'e vardı ve `429` aldı (istemciler geri çekilip
+  yeniden dener); bu ancak düğümün kaldırabileceğinden çok daha büyük bir dalgada olur.
+
+Ölçüm (`m3-wave`, 2026-12-02; tanıdır, ölçüt kaydı değildir). Paylaşılan geliştirme makinesi (16 fiziksel çekirdek / 32
+mantıksal işlemci), yük aracının `m3pair` kümesi: 15.050 kullanıcı, 50M mesaj, SQL Server 2025 Express LocalDB (8 zamanlayıcı);
+üreteç işlemci 0-7, SQL 8-15 (iş nesnesiyle), tek `api` düğümü 16-23 (8 işlemci; madde 3'ün ölçümünde 16'ydı). Madde 3'ün yükü
+(15.000 bağlantı, 1k kanala 200 msg/s, 500 msg/s sohbet), kararlı durumun 12. dakikasında bağlantıların üçte biri (5.000)
+düşürülür; her biri `[0, 2 sn]` sonra resume kümesiyle döner ve `[0, 8 sn]` içinde `/sync` yapar. Sayılar dalga dakikasında
+gönderim→ack p99'udur (fan-out diğerleri / yeniden bağlananlar, sohbet diğerleri / yeniden bağlananlar), aynı makine durumunda
+art arda alınmış önce (sınırsız `/sync`, resume okumalarında 32) ve sonra (16) çiftidir:
+
+| Koşu | Fan-out p99 | Sohbet p99 | `ReplayComplete` p50 / p99 / en geç | Kabul beklemesi (resume) p50 / p99 | SQL'de aynı anda yetişme ifadesi (tepe) / çalıştırılmayı bekleyen görev (tepe) | `ResyncRequired` |
+|---|---|---|---|---|---|---|
+| önce, 20 dk | 49,0 / 49,7 ms | 53,2 / 38,1 ms | 1,11 / 2,16 / 2,41 sn | — | 21 / 12,5 | 0 |
+| sonra (16), 20 dk | 32,8 / 25,2 ms | 34,6 / 23,7 ms | 1,32 / 2,59 / 2,96 sn | 215 / 375 ms | 14 / 8,4 | 1 |
+| önce, 6 dk, düşen üçte iki (10.000) | 112,9 / 106,6 ms | 103,6 / 87,4 ms | 1,49 / 3,73 / 4,58 sn | — | 40 / 13,4 | 38 |
+| sonra (16), aynı | 80,9 / 48,1 ms | 75,1 / 47,5 ms | 1,74 / 4,27 / 5,26 sn | 279 / 673 ms | 16 / 4,2 | 99 |
+
+Kalan kuyruk dalganın ilk üç saniyesindedir ve iki grupta (yeniden bağlananlar ve öbürleri; bir konuşmayı düşen bir istemciyle
+paylaşan sohbet ve paylaşmayan) aynıdır: o saniyelerde düğümün 8 işlemcisi %87–96 doludur (bağlantı kabulü, `Hello`, oturum
+araması, `Welcome`), SQL ise sınırın altında kalır. Bu, düzenin payıdır; madde 3'ün düzeninde düğüm 16 işlemcidir. Sınır
+4 ve 8'e çekilince gönderimler belirgin iyileşmedi, istemcilerin bedeli büyüdü (8'de `ReplayComplete` p99 3,8 sn ve 178
+`ResyncRequired`, 4'te 5,5 sn ve 451): varsayılan 16 bu yüzdendir. Büyük dalgada sınırsız düğümde gönderimlerin SQL'deki
+örneklerinin %44'ü bir satır kilidinin arkasındaydı (`LCK_M_U`, işlemci baskısı altında yavaşlayan bir yazmanın arkasındaki
+sıra); sınırla bu görülmedi.
 
 Kaldırma:
 
