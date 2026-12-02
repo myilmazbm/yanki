@@ -399,7 +399,9 @@ listesi yüklemeleri) ilk okumasını bekleyenlerin (başka oynatmaların plan o
 grubun içinde geliş sırası korunur, sonra gelen öne geçemez. Gerekçe: o oynatmanın kapıları kapalıdır ve canlı olayları
 sınırlı bir tamponda birikir; dalganın arkasına yeniden geçmesi tamponu taşırıp `ResyncRequired` üretir, bu da dalgaya iş
 ekler (ölçümde 38 → 99). Sonraki okumalar ilk okumaları sonsuza dek bekletemez: bir oynatma ancak ilk okuması kabul edilince
-başlamış sayılır, yani ilk okumalar beklerken öne geçen gruba yeni oynatma katılmaz, ve her oynatmanın okumaları sonludur.
+başlamış sayılır ve bu kabulün kendisi ilk okuma grubunun bir adım ilerlemesidir; her oynatmanın okumaları sonludur. Böylece
+ilk okuma grubunun iki adımı arasında ancak sonlu sayıda sonraki okuma kabul edilir ve ilk okumasını bekleyen her istek sınırlı
+sayıda sonraki okumadan sonra sırasını alır.
 Bekleme bağlantısı ya da isteği bitince iptal olur ve hiçbir yer tutmaz; başarısız bir okuma da yerini geri verir; düğüm
 dururken bekleyenlerin hepsi iptal edilir. HTTP okumalarında yer yalnız SQL okuması boyunca tutulur, yanıtın JSON'u
 dışarıdadır.

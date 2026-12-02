@@ -34,10 +34,12 @@ public enum CatchUpKind
 /// waits for a first read (the first read of another replay, <c>/sync</c>, <c>/changes</c>). The replay's gates are
 /// closed and its live events pile up in a bounded buffer; making it wait behind the wave again turns that buffer's
 /// overflow into <c>ResyncRequired</c>, which is more catch-up work for the same wave. Within each group the order is
-/// arrival order. The later reads cannot hold the first reads back for ever: a replay becomes "started" only when its
-/// first read was admitted, so while first reads wait no new replay joins the later group, and every replay has finitely
-/// many reads (one page read, continuation reads bounded by <c>ReplayMaxFramesPerConversation</c> per conversation, one
-/// member-list load per requested conversation on the over-budget path); the later group therefore drains.</para>
+/// arrival order. The later reads cannot hold the first reads back for ever: a replay joins the later group only when its
+/// first read is admitted, and that admission is itself the first group moving forward (the head of the first list leaves
+/// it); every replay has finitely many reads (one page read, continuation reads bounded by
+/// <c>ReplayMaxFramesPerConversation</c> per conversation, one member-list load per requested conversation on the
+/// over-budget path). So between two steps of the first group only finitely many later reads can be admitted, and each
+/// waiter of a first read is reached after a bounded number of them.</para>
 /// <para>The HTTP reads are answered <c>429</c> (memory protection and fairness, not a rate) when
 /// <see cref="RealtimeOptions.CatchUpMaxQueuedReads"/> HTTP reads already wait, or when the same user already has
 /// <see cref="MaxHttpReadsPerUser"/> HTTP reads waiting or running on this node. A resume read always queues: one
