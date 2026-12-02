@@ -8,6 +8,7 @@ import type { AppAddress } from '../../text/appLink.ts';
 import { parseBody } from '../../text/format.ts';
 import type { Block, Inline, MentionList } from '../../text/format.ts';
 import { timelineMessages } from './messages.ts';
+import { parseSeq, requestJumpAgain } from './target.ts';
 
 /**
  * A message body drawn from the K12 format. The body is parsed into nodes and every node becomes
@@ -148,19 +149,40 @@ function AppLink({
     if (event.defaultPrevented || event.button !== 0) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    void (address.to === '/teams/$teamId'
-      ? router.navigate({ to: address.to, params: { teamId: address.teamId } })
-      : router.navigate({
-          to: address.to,
-          params: { conversationId: address.conversationId },
-          search: address.search,
-        }));
+    if (address.to === '/teams/$teamId') {
+      void router.navigate({ to: address.to, params: { teamId: address.teamId } });
+      return;
+    }
+    const target = {
+      to: address.to,
+      params: { conversationId: address.conversationId },
+      search: address.search,
+    };
+    // The address already shown (a second click while the jump it made lasts): the router would
+    // not move, so the timeline jumps again itself.
+    const seq = parseSeq(address.search.seq);
+    const current = router.latestLocation;
+    if (
+      seq !== undefined &&
+      router.buildLocation(target).pathname === current.pathname &&
+      parseSeq(searchField(current.search, 'seq')) === seq &&
+      searchField(current.search, 'thread') === address.search.thread
+    ) {
+      requestJumpAgain(address.conversationId, seq);
+      return;
+    }
+    void router.navigate(target);
   };
   return (
     <a href={href} rel="noopener noreferrer" className={linkClass} onClick={follow}>
       {children}
     </a>
   );
+}
+
+/** A search parameter of the address shown, as the router parsed it (a number for `seq=5`). */
+function searchField(search: object, name: 'seq' | 'thread'): unknown {
+  return (search as Partial<Record<'seq' | 'thread', unknown>>)[name];
 }
 
 const mentionClass = 'rounded-sm px-0.5 font-semibold';

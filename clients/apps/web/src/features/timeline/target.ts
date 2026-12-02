@@ -8,6 +8,25 @@ export function parseSeq(value: unknown): bigint | undefined {
   return BigInt(text);
 }
 
+type JumpAgain = (conversationId: string, seq: bigint) => void;
+const jumpAgainListeners = new Set<JumpAgain>();
+
+/**
+ * A message link followed to the address already shown (its `seq` is still there while the jump
+ * it made lasts): the address does not change, so the open timeline is asked to jump again.
+ */
+export function requestJumpAgain(conversationId: string, seq: bigint): void {
+  for (const listener of jumpAgainListeners) listener(conversationId, seq);
+}
+
+/** Hears {@link requestJumpAgain}; returns the unsubscribe. */
+export function onJumpAgain(listener: JumpAgain): () => void {
+  jumpAgainListeners.add(listener);
+  return () => {
+    jumpAgainListeners.delete(listener);
+  };
+}
+
 /**
  * A jump the user asked for (a search result, an Activity item, a message link: every `seq` in the
  * address is one) may take the focus to its target, but never from someone who is typing or

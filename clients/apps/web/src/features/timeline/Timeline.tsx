@@ -21,7 +21,7 @@ import type { ListProps } from '../../ui/index.ts';
 import { announce, Banner, Button, Spinner, useListNavigation, useT } from '../../ui/index.ts';
 import { atIndex, MessageRow, RowNavigation } from './MessageRow.tsx';
 import { failureOf, groupingOf, queued } from './rows.ts';
-import { focusRowWhenDrawn } from './target.ts';
+import { focusRowWhenDrawn, onJumpAgain } from './target.ts';
 import { timelineMessages } from './messages.ts';
 
 /**
@@ -170,6 +170,18 @@ const OpenTimeline = memo(function OpenTimeline({
     }
     left.current = undefined;
   }, [targetSeq, jumpTo, showLatest]);
+  // A message link to the address already shown jumps again (`requestJumpAgain`); the count
+  // lets the list take the same target as a new one (tab stop and focus).
+  const [jumpRequest, setJumpRequest] = useState(0);
+  useEffect(
+    () =>
+      onJumpAgain((id, seq) => {
+        if (id !== conversationId) return;
+        setJumpRequest((count) => count + 1);
+        jumpTo(seq);
+      }),
+    [conversationId, jumpTo],
+  );
   // The jump ended in the window (back to the newest, a new own message went there, or the reader
   // reached the newest message): the
   // address drops its `seq`, so a reload does not jump again.
@@ -189,7 +201,14 @@ const OpenTimeline = memo(function OpenTimeline({
         <Spinner label={t('conversationLoading')} />
       </div>
     );
-  return <TimelineList timeline={timeline} unreadAfter={unreadAfter} focusTarget={focusTarget} />;
+  return (
+    <TimelineList
+      timeline={timeline}
+      unreadAfter={unreadAfter}
+      focusTarget={focusTarget}
+      jumpRequest={jumpRequest}
+    />
+  );
 });
 
 interface ListContext {
@@ -205,10 +224,12 @@ function TimelineList({
   timeline,
   unreadAfter,
   focusTarget,
+  jumpRequest,
 }: {
   timeline: Timeline;
   unreadAfter: bigint | undefined;
   focusTarget: boolean;
+  jumpRequest: number;
 }) {
   const t = useT(timelineMessages);
   const self = useSelfId();
@@ -347,19 +368,22 @@ function TimelineList({
   // A shown jump's target becomes the list's tab stop, and takes the focus once (P20 (gb)): every
   // jump comes from the user's own navigation (a `seq` in the address), but the focus is never
   // taken from a field or a dialog (`mayTakeFocus`).
+  // A link followed again to the same target (`jumpRequest`) is another request: tab stop and
+  // focus again.
   const shownKey = jump?.state === 'shown' ? jump.key : undefined;
+  const shownFor = shownKey === undefined ? undefined : `${String(jumpRequest)}:${shownKey}`;
   const [tabStopFor, setTabStopFor] = useState<string>();
-  if (shownKey !== undefined && shownKey !== tabStopFor) {
-    setTabStopFor(shownKey);
+  if (shownKey !== undefined && shownFor !== tabStopFor) {
+    setTabStopFor(shownFor);
     setActiveKey(shownKey);
   }
   const focusedJump = useRef<string>(undefined);
   useEffect(() => {
-    if (shownKey === undefined || !focusTarget || focusedJump.current === shownKey) return;
-    focusedJump.current = shownKey;
+    if (shownKey === undefined || !focusTarget || focusedJump.current === shownFor) return;
+    focusedJump.current = shownFor;
     // Not cancelled when the jump ends: in a short conversation it ends within a few frames.
     focusRowWhenDrawn(() => scroller.current, shownKey);
-  }, [shownKey, focusTarget]);
+  }, [shownKey, shownFor, focusTarget]);
 
   const listProps = navigation.getListProps();
   const context: ListContext = {
