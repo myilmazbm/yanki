@@ -249,7 +249,12 @@ test("the root's reply button says a reply passed unseen mentions the user (P20 
   chat.add(ROOT);
   const view = { ...chat.viewOf(ROOT), thread: { replyCount: 1, lastReplySeq: 6n } };
   render(
-    <ThreadSummary conversationId={CONVERSATION} view={view} tabIndex={0} onOpen={() => {}} />,
+    <ThreadSummary
+      conversationId={CONVERSATION}
+      view={view}
+      tabIndex={0}
+      onOpen={() => undefined}
+    />,
     {
       wrapper: providers(chat),
     },

@@ -122,7 +122,8 @@ test('a reply passed unseen reads unread below the cursor until its item is open
   const [unseen, drawn] = await shownRows();
   expect(unseen?.textContent).toContain('okunmadı');
   expect(drawn?.textContent).not.toContain('okunmadı');
-  fireEvent.click(within(unseen as HTMLElement).getByRole('link'));
+  if (unseen === undefined) throw new Error('no item');
+  fireEvent.click(within(unseen).getByRole('link'));
   expect(chat.seenNotes).toEqual([message(3).id]);
 });
 
