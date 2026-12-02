@@ -52,8 +52,16 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   sonucu, Etkinlik öğesi ya da mesaj bağlantısı oraya gider (`search: { seq: String(seq) }` ile); cihazda olmayan
   mesajın çevresini zaman çizelgesi `ChatClient.loadAround` ile okur. Atlama okundu imlecini ve okunmamış sayısını
   değiştirmez; okuyucu oradan en yeni mesaja varıp onu görünce atlama biter ve görülen yine okundu sayılır. Thread
-  yanıtına atlama kökünü gösterir. "En yeni mesajlara dön" ve atlamanın bitişi adresten `seq`'i kaldırır (geçmiş
-  girdisinin yerine); Geri düğmesi `seq`'li bir adrese dönerse yeniden atlar.
+  yanıtına atlama ana akışta kökünü gösterir; arama sonucu ve Etkinlik öğesi bir yanıtta `thread=<kök>` da taşır, panel
+  yanıtı (gerekirse eski sayfalarını okuyarak) gösterir (P20 (gb)). Atlanan satır `aria-current`, etiketinde "aranan
+  mesaj" ve renk dışı bir çerçeve taşır, listenin sekme durağı olur ve odağı alır; odak bir alandan ya da pencereden
+  alınmaz. "En yeni mesajlara dön" ve atlamanın bitişi adresten `seq`'i kaldırır (geçmiş girdisinin yerine); Geri
+  düğmesi `seq`'li bir adrese dönerse yeniden atlar.
+- **Konuşmanın adı** tek kuraldır (`data/hooks.ts`, P20 (fz)): DM'de karşıdaki kişi, grup ve kanalda başlık, Genel kanalda
+  "Genel". Takım ağacının dışında (liste satırı ve menüsü, Ctrl+K, başlık, thread paneli, Etkinlik, arama, masaüstü
+  bildirimi, kanal ayrıntıları) kanalın adından sonra soluk ikinci metin olarak takımın adı gelir: "Genel · Operasyon";
+  erişilebilir ad da bu sıradadır. Takım listesi gelene kadar yalın ad görünür. Ağacın ve takım sayfasının içinde yalın ad
+  kalır. Arama süzgeci `in:` iki biçimi de tanır.
 - **Zaman çizelgesi penceresi** `@yanki/hooks`'un `useTimeline`'ıdır: yalnız ana akış (kök ve düz mesajlar; thread yanıtı
   satır değildir, T1), mesaj görünümleri (kuyruktaki kendi düzenleme ya da silme hemen görünür), sınırlı (yaklaşık 200
   satır; ekrandan uzak satırlar büyüdüğü yönün karşısından düşer). Okunmamışı çok geride olan konuşma ilk okunmamış
