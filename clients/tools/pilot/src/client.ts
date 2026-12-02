@@ -667,7 +667,7 @@ export class ScriptedClient extends Person {
       await options.nth(offset + Math.floor(Math.random() * people)).click();
     }
     const body = this.#body();
-    await typeInto(field, ` ${body}`);
+    await typeInto(field, body);
     await field.press('Enter');
     await messageRows(this.page, this.t, body)
       .first()
