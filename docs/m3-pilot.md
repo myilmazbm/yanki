@@ -134,9 +134,8 @@ hâlâ okunamıyorsa gün "rapor okunamadı" diye başarısız yazılır. Pilotu
 "Kapsadığı trafik" sütunu satırın yargıladığı günü yazar (bir önceki UTC günü; pilotun ilk gününde "taban"). "Karşılaşılan
 kalıcı hata (çözülenler dahil)" sütunu o gün kişilerin ekranında ilk kez "Gönderilemedi" olarak görünen gönderimleri sayar,
 sonradan yeniden gönderilip gidenler dahil (`failed-send-seen`; betikli istemciler her adımdan, koltuklar her komuttan sonra
-bakar). Ürünün kendi kaydı bunu tutmaz: kayıp denetiminin sayacı yalnız o günün son denetimindeki çözülmemişleri gösterir ve
-web uygulaması `operation_failed` türünde istemci hatası raporu göndermez (`docs/pilot.md` §6.2 onu okumayı söyler; rapor
-gelmez). Bu sütun günü başarısız yapmaz; görünsün diye oradadır.
+bakar). Ürünün kendi kaydı bunu tutmaz: kayıp denetiminin sayacı yalnız o günün son denetimindeki çözülmemişleri gösterir
+(ürünün neyi kaydettiği: `docs/operations.md` §12.2). Bu sütun günü başarısız yapmaz; görünsün diye oradadır.
 
 Gün şu durumların **her birinde** başarısızdır ve nedeni düz sözle yazılır (`docs/pilot.md` §6.2):
 

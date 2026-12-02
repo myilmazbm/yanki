@@ -1282,10 +1282,12 @@ başına döküm (`Yanki:Realtime:InstrumentDumpPath`) yük ve tanı koşuları 
 
 ### 12.2 İstemci hata raporları (`POST /api/v1/client-errors`)
 
-Web, masaüstü ve mobil istemci beklenmeyen hataları (`unhandled`), beklenmeyen WebSocket kapanışlarını (`ws_close`), kalıcı
-hataya düşen işlemleri (`operation_failed`), kayıp denetiminin uyuşmazlıklarını (`audit_mismatch`), CSP ihlallerini
-(`csp_violation`) ve yüklenemeyen parçaları (`chunk_load`) bu uca bildirir; biçimi OpenAPI belgesindedir
-(`api/openapi/yanki.v1.json`, `ClientErrorRequest`). Uç:
+İstemciler hata raporlarını bu uca gönderir; biçimi OpenAPI belgesindedir (`api/openapi/yanki.v1.json`, `ClientErrorRequest`).
+M3'te web uygulaması şu türleri gönderir: beklenmeyen hatalar (`unhandled`), yüklenemeyen parçalar (`chunk_load`), CSP ihlalleri
+(`csp_violation`), kayıp denetiminin uyuşmazlıkları (`audit_mismatch`) ve denetimin bitiş raporu (`audit_completed`). Ucun kapalı
+kümesinde `operation_failed` ve `ws_close` da vardır, ama M3'te hiçbir istemci bunları göndermez: kalıcı hataya düşen gönderimler
+denetimin bitiş raporundaki sayıdadır (Yönetim → Kayıp denetimi, "Kalıcı hatalı işlem"), kalıcı hataya düşen bir düzenleme,
+silme ya da tepki yalnız kullanıcının ekranında görünür ve beklenmeyen WebSocket kapanışları rapor edilmez. Uç:
 
 - **Oturum ister.** Oturum açmadan önceki hatalar v1'de toplanmaz.
 - **Sırayla denetler:** gövde boyutu (`MaxClientErrorBytes`, varsayılan 16 KB; aşarsa 413), biçim ve tür (kapalı küme; tür,
