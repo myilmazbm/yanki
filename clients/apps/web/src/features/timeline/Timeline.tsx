@@ -576,12 +576,16 @@ function TimelineList({
           computeItemKey={(_index, entry) => entry.key}
           followOutput={followOutput}
           atBottomStateChange={(bottom) => {
+            // Before a list mounted from kept sizes is placed, it stands at its top for a moment
+            // that is never painted: what it reports then is not the reader's.
+            if (placingNow.current) return;
             setAtBottom(bottom);
             if (!bottom) setBottomSeq(newestSeq(entries));
             reportSeen();
           }}
           atBottomThreshold={48}
           rangeChanged={(range) => {
+            if (placingNow.current) return;
             timeline.setVisibleRange(range.startIndex, range.endIndex);
             onDrawnStart(range.startIndex);
             reportSeen();
@@ -602,6 +606,7 @@ function TimelineList({
               timeline.loadNewer();
           }}
           startReached={() => {
+            if (placingNow.current) return;
             if (timeline.hasOlder && !timeline.olderFailed) timeline.loadOlder();
           }}
           endReached={() => {
