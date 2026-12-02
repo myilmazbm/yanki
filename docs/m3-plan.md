@@ -1230,6 +1230,30 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   geldiği ayrılır (düğümün işlemcisi, SQL, kilit), sınır ona göre konur. Geçmiş sayfaları girişten geçmez (kullanıcının
   kendi kaydırmasıdır; sunucu boşluk doldurmayı ondan ayıramaz). Bekleyen bir HTTP okuması sırasını bekler; sıra dolarsa
   yanıt protokolün var olan `429` + `Retry-After`'ıdır, tel değişmez.
+  (gq) **`m3-search-speed` birleşti (2026-12-02): yürüyüş yeniden yazıldı, sonuçlar aynı.** Her koşul (kök ve yazım seçenekleri,
+  tam biçim, öbek) ve `from` bir kayıt listesi gereğidir; terim biçimi en seyrek gereğin önderliğinde atlamalı kesişimdir,
+  konuşma biçimi görünür adayları geriye doğru pencerelerle toplar; yazım hoşgörülü ilk sayfa katı sonuçlardan başlar; uzun
+  terim yürüyüşleri parçaları yan yana okur (işlemcilerin yarısı, en çok 8). **İndeks biçimi 4:** gönderen bir terimdir
+  (50M'de boyut +%1,4, kurma %6 yavaş). Eski yürüyüş testlerde hakem olarak durur; eşitlik 500M'de 1.594 sayfada, 50M'de eski
+  biçim ve eski yürüyüşe karşı 2.760 sayfada sınandı, fark 0. *Tanı sayıları* (500M, süreç içi sonda: besleme, HTTP ve yetki
+  okuması yok; 8 işlemci). Tek tek yürüyüş p99'u: sıradan kullanıcı 269 → 46 ms; ağır kullanıcı 5.921 → 166 ms (4 iş
+  parçacığı; 8'de 100). `from` süzgeçli sık terim ağır kullanıcıda 50M'de 716 → 1,9 ms (500M'de 10 sn idi; beklenen 20 ms).
+  Saniyede 20 sorguda karışımın tamamı: sayfa p99'u 76 ms (8 iş parçacığı) ve 82 ms (4), zaman aşımı 0. Biçim seçiminin
+  sabitleri yeniden uyduruldu ve ayrı bir örnekle sınandı (%97,4 doğru seçim; kayıp p99 5,8 ms).
+  *Kararlar.* (1) On altı terimli sorgu ağır kullanıcıda 60 ms'lik indeks bütçesine inmez: boş kesişimi kanıtlamak 18M kaydı
+  okumaktır, sayfa katı ve yazım yürüyüşüyle 190–300 ms sürer. Kayıtlı maliyet olarak kabul edilir ((ed)'deki gibi); birlikte
+  geçme yapısı indeks tasarımıdır, kurulmaz. Satır karışımın tamamıyla yargılanır, ağır kullanıcılar ayrıca raporlanır (§1.3
+  madde 4). (2) Karışımın p99'unu bugün on altı terimli sorgu belirler (payı %1,5; sıradan kullanıcıda ortancası 67–77 ms,
+  çünkü iki yürüyüştür): 100 ms'lik sınıra pay incedir, uçtan uca yol ve canlı besleme henüz üstünde değildir. Karışım
+  önceden yazılmıştır, değişmez. Yeniden alımdan önce yeni indeksle bir tanı koşusu alınır; satır kalacak görünürse ilk aday
+  çok terimli sorguda yazım yürüyüşünün bedeli, ikincisi yan yana okumaya süreç genelinde bir bütçedir (bugün sınırı iş
+  parçacığı havuzudur; en kötü sorgulardan saniyede bir tane eklenince sıradan p99 70 → 81 ms). (3) Yeniden alım, arama
+  sürecinin işlemci maskesini ve koştuğu yan yana sayısını kayda yazar: düzenek maskeyi süreç başladıktan sonra koyduğu için
+  süreç 32 işlemci görür ve 8'le koşar; 8 işlemcili bir sunucuda varsayılan 4'tür. (4) 500M indeks biçim 4 ile yeni bir
+  klasöre kurulur (8 işlemcide yaklaşık 6,5 saat); eski indeks yeniden alım bitene kadar durur. `m3-wave`'in yük koşuları
+  bitince başlar. *İzleme:* yoğun 1.000 üyeli kanalın üyelerinde tek terimli sorgunun p99'u 50–100 ms'dir (konuşma biçimi
+  kanalın yakın belgelerini okur). *Düzenek dersi:* paket bir kez öteki paketin "yük koşuyor" dosyasının üzerine yazdı (4,5 dk
+  çakışma); dosya bundan sonra yalnız yokken yaratılır, var olanın üzerine yazılmaz.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
