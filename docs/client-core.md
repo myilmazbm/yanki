@@ -811,8 +811,9 @@ Etkinlik öğesi `seq > lastReadSeq` iken (eski kural) **ya da** işaretliyken "
 "yanıtlarda sizden bahsediliyor" / "yanıtlarda herkese seslenildi" / "görmediğiniz yanıt var" der. Zaman çizelgesinin
 satır kurma yolu ve `MessageView` değişmez. Motor yanıtların öğelerini açılıştan sonra arka planda bir kez okur (açılışın
 yolunda değil) ve yazma yolunda güncel tutar; okuma raporu yalnız bu bellek listesine bakar, işaretlenecek öğe varsa o
-yanıtları depodan tek okumayla alır. Bu okuma bitmeden gelen rapor onu beklemez: geçtiği aralık bir kenarda tutulur ve
-okuma bitince işaretlenir; başarısız okuma sonraki raporda ya da "görüldü"de yeniden başlar. Kendi gönderdiği kökün imleci
+yanıtları depodan tek okumayla alır. Rapor, açılışta başlayan bu okuma henüz bitmediyse onu bekler (uygulamada rapordan
+çok önce biter); başarısız okuma sonraki raporda yeniden yapılır, okumanın cevabı bu arada görülenlerin işaretini kaldırır.
+Başka kullanıcı için sıfırlanan deponun eski okuması bir şey bırakmaz. Kendi gönderdiği kökün imleci
 ilerletmesi (protokol, "Gönderim") bu cihazda da imleci taşır, ama okuma raporu olmadığı için bugün işaret koymaz (açık
 soru, liderde). **Bedeli:** işaret cihaza özeldir (öteki cihaz kendi durumunu gösterir), ve bu tek durumda satır
 ile Etkinlik bilerek ayrışır: satırın bahsetme sayısı sunucunun sayısıdır ve imleç sona varınca söner, Etkinlik öğesi ve

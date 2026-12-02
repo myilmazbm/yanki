@@ -129,10 +129,23 @@ describe('Activity "passed unseen" (P20 (hc))', () => {
   });
 
   it('sets no mark for a reply the panel drew while its mark was being made', async () => {
-    const t = await opened(await seeded());
+    const storage = await seeded();
+    const t = await opened(storage);
     // The pass has picked the reply and is reading its message when the panel draws it.
+    const getMessages = storage.getMessages.bind(storage);
+    let answer = (): void => undefined;
+    let asked = false;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    storage.getMessages = async (ids) => {
+      asked = true;
+      await held;
+      return getMessages(ids);
+    };
     const read = t.engine.markReadLocal(CONV, 3n);
+    await t.settle();
+    expect(asked).toBe(true);
     t.engine.noteRepliesSeen([REPLY]);
+    answer();
     await read;
     await t.settle();
     expect(await t.marked()).toBe(false);
@@ -140,31 +153,20 @@ describe('Activity "passed unseen" (P20 (hc))', () => {
     t.engine.dispose();
   });
 
-  it('marks a pass made before the log was read once the read answers', async () => {
+  it('reads the log again when its first read failed, so the report still marks', async () => {
     const storage = await seeded();
     const listActivity = storage.listActivity.bind(storage);
-    let answer = (): void => undefined;
-    const held = new Promise<void>((resolve) => (answer = resolve));
-    // The engine's read of the log's replies (not the open's one-item read) answers late.
-    storage.listActivity = async (query) => {
-      if (query.limit !== 1) await held;
-      return listActivity(query);
+    let fail = true;
+    // The engine's read of the log's replies (not the open's one-item read) fails once.
+    storage.listActivity = (query) => {
+      if (query.limit === 1 || !fail) return listActivity(query);
+      fail = false;
+      return Promise.reject(new Error('read failed'));
     };
-    const engine = new SyncEngine({
-      storage,
-      api: {} as ChatApi,
-      timers: createFakeClock(),
-      random: () => 0,
-    });
-    await engine.open(USER);
-    // The report does not wait for the log's read.
-    await engine.markReadLocal(CONV, 3n);
-    expect(engine.conversation(CONV)?.lastReadSeq).toBe(3n);
-    expect((await listActivity({ limit: 10 }))[0]?.unseen).toBeUndefined();
-    answer();
-    for (let i = 0; i < 20; i += 1) await flush();
-    expect((await listActivity({ limit: 10 }))[0]?.unseen).toBe(true);
-    engine.dispose();
+    const t = await opened(storage);
+    await t.engine.markReadLocal(CONV, 3n);
+    expect(await t.marked()).toBe(true);
+    t.engine.dispose();
   });
 
   it('sets no mark for a cursor learned from another device', async () => {

@@ -460,17 +460,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
    */
   private readonly replyItems = new Map<string, StoredActivity>();
   /**
-   * The state of {@link replyItems}' read: `ready` once it answered, `loading` while it runs,
-   * `idle` before it or after it failed (the next mark or "seen" starts it again). A reset of the
-   * store bumps {@link replyGen}, so a read of the store before it lands nowhere.
+   * {@link replyItems}' read: running or answered; `undefined` before it or after it failed (the
+   * next mark or "seen" starts it again). A read made for another user (the store was reset since)
+   * lands nowhere.
    */
-  private replyState: 'idle' | 'loading' | 'ready' = 'idle';
-  private replyGen = 0;
-  /**
-   * Cursor moves of this device's read report made before {@link replyItems} was read: the
-   * replies they passed are marked once the read answers, off the read report's path.
-   */
-  private readonly pendingPasses: { conversationId: string; from: bigint; to: bigint }[] = [];
+  private replyLoad: Promise<void> | undefined;
   /**
    * Replies the user saw on this device in this session (the thread panel drew them, or their
    * Activity item was opened): this device's read report passing one sets no "passed unseen"
@@ -598,47 +592,34 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     this.opened = true;
     this.emitSafe('changed', { conversations: [...this.mirror.keys()], messages: [], removed: [] });
     void this.buildUnreadIndex(conversations);
-    this.loadReplyItems();
+    void this.loadReplyItems();
     return outbox;
   }
 
   /**
    * Read the reply items of the Activity log in the background, not on the open's path (a failed
-   * read leaves them unknown: nothing is marked then).
+   * read is made again by the next mark or "seen"). Returns the read (never rejects).
    */
-  private loadReplyItems(): void {
-    const gen = (this.replyGen += 1);
-    this.replyState = 'loading';
-    this.storage
-      .listActivity({ limit: ACTIVITY_LOG_LIMIT })
-      .then((items) => {
-        // A reset of the store since the read started: these are another store's items.
-        if (gen !== this.replyGen) return;
+  private loadReplyItems(): Promise<void> {
+    const user = this.userId;
+    return (this.replyLoad = this.storage.listActivity({ limit: ACTIVITY_LOG_LIMIT }).then(
+      (items) => {
+        // The store was reset for another user since the read started: another store's items
+        // (the cleared store has none; its new items come through commit).
+        if (user !== this.userId) return;
         for (const item of items) {
           // A commit since the read holds the newer state.
           if (item.parentId !== undefined && !this.replyItems.has(item.messageId))
             this.replyItems.set(item.messageId, item);
         }
-        this.replyState = 'ready';
         this.emitSafe('activity');
-        // Passed by a read report while the read ran: marked now.
-        if (this.pendingPasses.length > 0) {
-          void this.enqueueOp(async (tx) => {
-            for (const pass of this.pendingPasses.splice(0))
-              await this.markPassed(tx, pass.conversationId, pass.from, pass.to);
-          }).catch(() => undefined);
-        }
         // Seen while the read ran: the marks found go now.
         this.noteRepliesSeen([...this.seenReplies]);
-      })
-      .catch(() => {
-        if (gen === this.replyGen) this.replyState = 'idle';
-      });
-  }
-
-  /** Start the read of {@link replyItems} again after it failed. */
-  private ensureReplyItems(): void {
-    if (this.opened && this.replyState === 'idle') this.loadReplyItems();
+      },
+      () => {
+        this.replyLoad = undefined;
+      },
+    ));
   }
 
   /**
@@ -648,11 +629,12 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   unseenThreads(): Map<string, ActivityKind> {
     const roots = new Map<string, ActivityKind>();
     for (const item of this.replyItems.values()) {
-      if (item.unseen !== true || item.parentId === undefined) continue;
-      const kind = roots.get(item.parentId);
+      const root = item.parentId;
+      if (item.unseen !== true || root === undefined) continue;
+      const kind = roots.get(root);
       // Strongest first: a mention, then everyone, then a reply.
       if (kind === undefined || kind === 'threadReply' || item.kind === 'mention')
-        roots.set(item.parentId, item.kind);
+        roots.set(root, item.kind);
     }
     return roots;
   }
@@ -664,12 +646,10 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
    */
   noteRepliesSeen(messageIds: readonly string[]): void {
     for (const id of messageIds) this.seenReplies.add(id);
-    // Stored marks are known only once the log is read (a failed read is retried; the read's
-    // answer clears what was seen meanwhile).
-    this.ensureReplyItems();
-    // A mark still being written is honoured by commit (it skips seen replies, and clears one
-    // seen during the write once it lands).
-    if (!messageIds.some((id) => this.replyItems.get(id)?.unseen === true)) return;
+    // Stored marks are known only once the log is read: the read's answer (also one made again
+    // by the next read report after a failure) clears what was seen meanwhile. The marks are
+    // looked at in an op of the queue: a mark in a write queued or running now is committed by
+    // then (an op without a mark writes nothing: its commit is empty).
     void this.enqueueOp((tx) => {
       for (const id of messageIds) {
         const item = this.replyItems.get(id);
@@ -855,9 +835,6 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         this.heldBefore.clear();
         this.replyItems.clear();
         this.seenReplies.clear();
-        this.pendingPasses.length = 0;
-        // A read of the old store still running lands nowhere; the cleared store is read anew.
-        this.loadReplyItems();
         this.emitSafe('reset');
       }
       this.userId = userId;
@@ -1186,43 +1163,26 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       if (c !== undefined) c.lastReadSeq = target;
       // P20 (hc): this device's report passes these replies; an Activity item of one the thread
       // panel never drew here is marked "passed unseen". A cursor learned from elsewhere is not
-      // moved here, so it marks nothing. Before the log's replies are read the pass waits aside:
-      // the report and the writes queued behind it do not wait for that read.
-      if (this.replyState === 'ready') await this.markPassed(tx, conversationId, from, target);
-      else {
-        this.pendingPasses.push({ conversationId, from, to: target });
-        this.ensureReplyItems();
+      // moved here, so it marks nothing. The log's replies are read at open, long before a report
+      // in practice; a failed read is made again here. The candidates' messages: one load.
+      await (this.replyLoad ?? this.loadReplyItems());
+      const candidates: StoredActivity[] = [];
+      for (const item of this.replyItems.values()) {
+        if (
+          item.conversationId === conversationId &&
+          item.seq > from &&
+          item.seq <= target &&
+          item.unseen !== true &&
+          !this.seenReplies.has(item.messageId)
+        )
+          candidates.push(item);
       }
+      // None: the load reads nothing (it only reads ids it does not hold).
+      await tx.load(candidates.map((item) => item.messageId));
+      for (const item of candidates)
+        if (this.stillShown(item, tx.message(item.messageId)))
+          tx.putActivity({ ...item, unseen: true });
     });
-  }
-
-  /**
-   * Mark the Activity items of the replies in `(from, to]` of a conversation that this device's
-   * read report passed and the thread panel never drew here (P20 (hc)). Their messages are read in
-   * one load, only when there is a candidate.
-   */
-  private async markPassed(
-    tx: Transaction,
-    conversationId: string,
-    from: bigint,
-    to: bigint,
-  ): Promise<void> {
-    const candidates: StoredActivity[] = [];
-    for (const item of this.replyItems.values()) {
-      if (
-        item.conversationId === conversationId &&
-        item.seq > from &&
-        item.seq <= to &&
-        item.unseen !== true &&
-        !this.seenReplies.has(item.messageId)
-      )
-        candidates.push(item);
-    }
-    if (candidates.length === 0) return;
-    await tx.load(candidates.map((item) => item.messageId));
-    for (const item of candidates)
-      if (this.stillShown(item, tx.message(item.messageId)))
-        tx.putActivity({ ...item, unseen: true });
   }
 
   /**
@@ -1230,13 +1190,13 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
    * deleted and, for a mention, still mentions the user or everyone. A message not held counts.
    */
   private stillShown(item: StoredActivity, message: StoredMessage | undefined): boolean {
-    if (message === undefined) return true;
-    if (message.deletedAt !== undefined) return false;
-    const mentions = message.mentions;
+    const mentions = message?.mentions;
     return (
-      item.kind === 'threadReply' ||
-      mentions?.everyone === true ||
-      mentions?.userIds.includes(this.userId ?? '') === true
+      message === undefined ||
+      (message.deletedAt === undefined &&
+        (item.kind === 'threadReply' ||
+          mentions?.everyone === true ||
+          mentions?.userIds.includes(this.userId ?? '') === true))
     );
   }
 
@@ -1618,11 +1578,6 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       if (item?.unseen === true && !this.stillShown(item, message))
         tx.putActivity({ ...item, unseen: false });
     }
-    // A reply the panel drew while its mark was being made is not marked (P20 (hc)).
-    tx.activityPut.forEach((item, index) => {
-      if (item.unseen === true && this.seenReplies.has(item.messageId))
-        tx.activityPut[index] = { ...item, unseen: false };
-    });
     // A conversation removed or reset drops the layers of its acknowledged operations: the server
     // holds their change, and the state that ends the layer may never be read again here.
     for (const id of tx.deleted) {
@@ -1656,11 +1611,6 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         if (item.order < floor || tx.deleted.has(item.conversationId)) this.replyItems.delete(id);
       for (const item of tx.activityPut)
         if (item.parentId !== undefined) this.replyItems.set(item.messageId, item);
-      // Drawn during the write: the mark that just landed goes in a write of its own.
-      const seenNow = tx.activityPut
-        .filter((item) => item.unseen === true && this.seenReplies.has(item.messageId))
-        .map((item) => item.messageId);
-      if (seenNow.length > 0) this.noteRepliesSeen(seenNow);
     }
     for (const span of tx.spanDelete) {
       // Evicted messages may include an own reply: what is "my thread" is scanned again.
