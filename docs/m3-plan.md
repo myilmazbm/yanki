@@ -1507,6 +1507,27 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   tutar. Grup iletişim kutusu her hatada yeniden deniyor; sonraki web paketinde aynı kurala çekilir. (b) Control+G, istemci
   hazır olmadan (açılış anında) etkin değildir: kabul edilir. (c) Control+G katmanların (iletişim kutusu, menü, liste)
   içinde bir şey açmaz ama tarayıcıya da bırakılmaz.
+  (hb) **`m3-web-open` birleşti (2026-12-02): ölçü görüneni sayar, ilk açılış gizli evresiz.** *Araç:* satır ancak kullanıcı
+  görebiliyorsa sayılır (kendi görünürlüğü, atalarının `display` ve saydamlığı, kutusunun görünüm alanında ve kaydırıcıda
+  olması, ortasına yapılan isabet sınaması); her bekleme aynı koşuda eski kuralın okumasını da yazar; hiç görünmeyen satır
+  "n koşunun k'sında hiç görünmedi" diye raporlanır, ortancaya sessizce girmez. *Ürün:* saklanan boyu olmayan her yerleştirme
+  (ilk açılış, atlama, ilk okunmamış, en yeniye dönüş) satırları bir kez ekran dışında ölçer, listeyi o boylarla kurar ve ilk
+  gözleminde, boyamadan önce yerine koyar; zamanlayıcı ve gizli evre yoktur. Kütüphane yamalanmadı. Yanıt isabetinde yalnız
+  yanıt işaretlenir ((gy) (5)). *Tanı (düzey 3, doğal hız, dönüşümlü iki çift, beşer koşu, paylaşılan makine; "önce" `main`in
+  düzeltilmiş araçla okuması, parantezde aynı koşuların eski kuralla okuması):* diskten geçiş 216–218 (67–70) → 32–35 ms
+  (sınır 120); soğuk açılış, yazmaya hazır 1.585–1.587 → 1.401–1.410 ms (sınır 1.500; yaklaşık 970 ms'si tarayıcının kendi
+  başlangıç bekleyişi, uygulamanın payı 579–587 → 431–432); geri dönüş 25 → 25 (sınır 50); 100k'lı konuşmaya geçiş 220–222
+  (69) → 38; ilk okunmamışta açılış 432–433 (200–202) → 181–193; büyümüş pencerede gönderim 178 (38–39) → 34–41; kaydırma
+  p99'u ve en uzun kare iki yanda aynı aralıkta, zıplama 0 px. Bir ilk açılışta ana iş parçacığı 162 ms boş bekliyordu
+  (kütüphanenin dört karesi ve 150 ms'lik yerleşme süresi); şimdi 3 ms. **Paketin bulduğu ek kusur:** `main`'de 100k'lı
+  konuşmada mesaja atlama hedefine varmıyordu (on koşunun onunda hedef gizli çizilip atılıyor, liste birkaç satır üstünde
+  duruyordu; eski araç gizli satırı saydığı için 65 ms okuyordu); şimdi hedef 36–40 ms'de ortada. *Kararlar:* (1) Kaydın
+  6.3'ündeki "diskten geçiş tutuyor" ve "soğuk açılış tutuyor" yargıları geçersizdir: o yapı gerçekte 216 ve 1.586 ms okurdu.
+  Kayıt bunu yeniden alımda, eski sayıları silmeden, yanlarına yazar. (2) Web satırlarının kayıtlı yeniden alımı bu gecenin
+  sessiz penceresine eklenir (düzeltilmiş araç, düzey 3, doğal hız). (3) Soğuk açılışın payı dardır (yaklaşık 90 ms):
+  yeniden alımda kalırsa satır, tarayıcının başlangıç bekleyişi ayrılmış hâliyle sahibin önüne gelir. (4) Araca test betiği
+  eklenmesi (bağımlılık yok) kabul edilir. İlk yük 247,1 kB (kapı 250): kalan pay 2,9 kB'dir, sonraki web paketi ilk yüke
+  ekleme yapacaksa önce yer açar.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
