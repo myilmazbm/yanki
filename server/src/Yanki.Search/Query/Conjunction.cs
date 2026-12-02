@@ -201,41 +201,39 @@ internal sealed class SegmentRequirements
 }
 
 /// <summary>
-/// The documents in every one of a few iterators, ascending (leapfrog): the first leads, each other one is advanced to
-/// the lead's document, and a follower that lands beyond it moves the lead there. A follower that rejected a document
-/// is tried first next time (the most selective one rarely is the most frequent one's neighbour in document count: two
-/// common words of different languages almost never meet). Counts the lead's documents as postings when it leads the
-/// walk (the term form) and every follower's move as an advance, and each step of the loop towards the cancellation
-/// check, so a conjunction that matches nothing still stops within bounded work.
+/// The documents in every one of a few iterators, read two ways. <see cref="Next"/> walks them ascending (leapfrog): the
+/// first iterator (the rarest) leads, each other one is advanced to the lead's document, and one that lands beyond it
+/// moves the lead there; it stops at the window's end instead of looking for the next match beyond it. <see cref="Check"/>
+/// tests one given document and, when it fails, says where the next match can start at the earliest, so a caller with its
+/// own ascending candidates skips to there. An iterator that rejected a document is tried first next time (the most
+/// selective one rarely is the most frequent one's neighbour in document count: two common words of different languages
+/// almost never meet). Counts the lead's documents as postings when it leads the walk (the term form) and every other
+/// move as an advance, and each step of a loop towards the cancellation check, so a conjunction that matches nothing
+/// still stops within bounded work.
 /// </summary>
-internal sealed class Conjunction : DocIdSetIterator
+internal sealed class Conjunction
 {
-    private readonly DocIdSetIterator _lead;
-    private readonly DocIdSetIterator[] _others;
+    private readonly DocIdSetIterator[] _iterators;
     private readonly QueryWork _work;
     private readonly bool _leads;
-    private int _doc = -1;
 
     public Conjunction(DocIdSetIterator[] iterators, QueryWork work, bool leads)
     {
-        _lead = iterators[0];
-        _others = iterators[1..];
+        _iterators = iterators;
         _work = work;
         _leads = leads;
     }
 
-    public override int DocID => _doc;
-
-    public override int NextDoc() => Align(_lead.NextDoc());
-
-    public override int Advance(int target) => Align(_lead.Advance(target));
-
-    public override long GetCost() => _lead.GetCost();
-
-    private int Align(int doc)
+    /// <summary>
+    /// The first document at or after <paramref name="target"/> in every iterator, or a document at or after
+    /// <paramref name="limit"/> (possibly <see cref="DocIdSetIterator.NO_MORE_DOCS"/>) when there is none before it.
+    /// <paramref name="target"/> is beyond the document returned last.
+    /// </summary>
+    public int Next(int target, int limit)
     {
-        DocIdSetIterator[] others = _others;
-        while (doc != NO_MORE_DOCS)
+        DocIdSetIterator lead = _iterators[0];
+        int doc = lead.DocID < target ? lead.Advance(target) : lead.DocID;
+        while (doc < limit)
         {
             if (_leads)
             {
@@ -247,35 +245,59 @@ internal sealed class Conjunction : DocIdSetIterator
             }
 
             _work.Step();
-            int i = 0;
-            for (; i < others.Length; i++)
+            int beyond = Align(doc, 1);
+            if (beyond == doc)
             {
-                DocIdSetIterator other = others[i];
-                int d = other.DocID;
-                if (d < doc)
-                {
-                    _work.Advances++;
-                    d = other.Advance(doc);
-                }
-
-                if (d != doc)
-                {
-                    if (i > 0)
-                    {
-                        (others[0], others[i]) = (others[i], others[0]);
-                    }
-
-                    doc = d == NO_MORE_DOCS ? NO_MORE_DOCS : _lead.Advance(d);
-                    break;
-                }
+                return doc;
             }
 
-            if (i == others.Length)
+            if (beyond >= limit)
             {
-                return _doc = doc;
+                return beyond;
+            }
+
+            _work.Advances++;
+            doc = lead.Advance(beyond);
+        }
+
+        return doc;
+    }
+
+    /// <summary>
+    /// <paramref name="doc"/> when every iterator holds it; else a document beyond it before which none can match.
+    /// Documents are checked in ascending order.
+    /// </summary>
+    public int Check(int doc)
+    {
+        _work.Step();
+        return Align(doc, 0);
+    }
+
+    /// <summary>Advances the iterators from <paramref name="first"/> on to <paramref name="doc"/>; the first landing beyond it, or <paramref name="doc"/>.</summary>
+    private int Align(int doc, int first)
+    {
+        DocIdSetIterator[] iterators = _iterators;
+        for (int i = first; i < iterators.Length; i++)
+        {
+            DocIdSetIterator iterator = iterators[i];
+            int d = iterator.DocID;
+            if (d < doc)
+            {
+                _work.Advances++;
+                d = iterator.Advance(doc);
+            }
+
+            if (d != doc)
+            {
+                if (i > first)
+                {
+                    (iterators[first], iterators[i]) = (iterators[i], iterators[first]);
+                }
+
+                return d;
             }
         }
 
-        return _doc = NO_MORE_DOCS;
+        return doc;
     }
 }

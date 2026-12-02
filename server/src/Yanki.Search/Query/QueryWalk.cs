@@ -241,7 +241,7 @@ internal sealed class QueryWalk
                 while (i < candidates.Count)
                 {
                     int doc = candidates[i];
-                    int at = required.DocID < doc ? required.Advance(doc) : required.DocID;
+                    int at = required.Check(doc);
                     if (at == doc)
                     {
                         Offer(doc);
@@ -273,7 +273,7 @@ internal sealed class QueryWalk
                 return;
             }
 
-            for (int doc = conjunction.Advance(from); doc < to; doc = conjunction.NextDoc())
+            for (int doc = conjunction.Next(from, to); doc < to; doc = conjunction.Next(doc + 1, to))
             {
                 Offer(doc);
             }
