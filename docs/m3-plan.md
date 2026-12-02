@@ -1350,6 +1350,18 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   makinede 57, tanıda 26–30) aynı şeydir. Farkı yaratan koşulu `m3-web-fixes8` bulur; web satırının sessiz yeniden alımı ondan
   sonradır ((fo): tutmazsa adlandırılmış istisna). (10) Pilot düzeneği değişen adları izlemelidir: `m3-pilot-rig4`; pilot
   ondan sonra yükseltilir.
+  (gw) **`m3-pilot-rig4` birleşti (2026-12-02): düzenek web'in yeni adlarını izler.** Düzenek hemen her şeyi katalog
+  anahtarıyla bulduğu için değişen metinlerin çoğu kendiliğinden geldi; bozulanlar onarıldı (mesajın gizli "bahsetme:" sözü,
+  atlama hedefinin etiketi, aynı adlı kanalın reddi, oturum kapatma korumasının ikinci düğmesi). *Kararlar:* (1) Betikli
+  istemcinin bir yazması (gönderim, yanıt, bahsetme, düzenleme, silme) ancak satırı beklemeyi bıraktığında "yapıldı" sayılır;
+  sırada bekleyen yazma ne yapılmış ne başarısızdır, sonra yeniden bakılır; bağlantı açıkken 45 sn yolda kalan başarısızdır.
+  (2) Duran istemci hiçbir şeyi yargılamaz: durdurma, yükseltme ya da makine ayırma sırasında yazılan satır `stopping` işareti
+  taşır ve başarısız sayılmaz; o an bekleyen yazma `unjudged` kalır ve ürünün kayıp denetimine bırakılır. Ekranda olmayan bir
+  silme `unseen`'dir, "yapıldı" olmaz. (3) `open` çıplak kanal adını yalnız tek bir sohbet taşıyorsa açar; iki kanal aynı adı
+  taşıyorsa hiçbirini açmaz, ikisini takımlarıyla listeler. (4) `status`'un "sırada" sütunu süreç belleğidir, yükseltmeden
+  sonra 0'dan başlar ve bir şey kanıtlamaz; bakılacak olan günün kayıp denetimi satırıdır. (5) `start --tour` yalnız
+  kanıtlar içindir, hafta onsuz koşar. *İzleme:* `remove --yes` bir kez "masaüstü kabuğu süreci 30 sn'de başlatmadı" yazdı,
+  yine de her şeyi kaldırdı.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
