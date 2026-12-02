@@ -20,7 +20,7 @@ const t = createTranslator(peopleMessages, 'tr');
 const GROUP = '0193a2b4-0000-7000-8000-0000000000e7';
 const NEW = '0193a2b4-0000-7000-8000-0000000000e8';
 
-function groupClient(selfRole: 'owner' | 'member', offlineReads = 0) {
+function groupClient(selfRole: 'owner' | 'member', offlineReads = 0, refusedReads = 0) {
   const chat = new FakeChat();
   chat.put(view(GROUP, { type: 'group', title: 'Proje' }));
   chat.directory.remember([
@@ -35,10 +35,15 @@ function groupClient(selfRole: 'owner' | 'member', offlineReads = 0) {
   const calls: string[] = [];
   let refuse = false;
   let unreachable = offlineReads;
+  let refused = refusedReads;
+  let reads = 0;
   Object.assign(chat.client, {
     members: () => {
+      reads++;
       if (unreachable-- > 0)
         return Promise.reject(new YankiApiError({ reason: 'transport', message: 'offline' }));
+      if (refused-- > 0)
+        return Promise.reject(new YankiApiError({ reason: 'http', status: 500, message: 'no' }));
       return Promise.resolve({ membersRev: 1n, members });
     },
     addMembers: (_id: string, userIds: readonly string[]) => {
@@ -65,6 +70,7 @@ function groupClient(selfRole: 'owner' | 'member', offlineReads = 0) {
   ));
   return {
     calls,
+    reads: () => reads,
     closed: () => closed,
     refuseNext: () => {
       refuse = true;
@@ -126,8 +132,9 @@ test('the owner removes a member; a refusal stays in the confirmation, in words'
   expect(group.closed()).toBe(false);
 });
 
-test('opened offline, the dialog says it waits and reads the members when the connection is back', async () => {
-  let state: ConnectionState = 'offline';
+/** A connection state the test moves; `undo` gives the app its own source back. */
+function connection(initial: ConnectionState) {
+  let state = initial;
   const listeners = new Set<() => void>();
   const undo = registerConnectionSource({
     getState: () => state,
@@ -136,21 +143,51 @@ test('opened offline, the dialog says it waits and reads the members when the co
       return () => listeners.delete(listener);
     },
   });
+  return {
+    undo,
+    set: (next: ConnectionState) => {
+      state = next;
+      act(() => {
+        for (const listener of listeners) listener();
+      });
+    },
+  };
+}
+
+test('opened offline, the dialog says it waits and reads the members when the connection is back', async () => {
+  const link = connection('offline');
   try {
     groupClient('member', 1);
     const dialog = await screen.findByRole('dialog', {
       name: t('groupTitle', { name: 'Proje' }),
     });
     expect(await within(dialog).findByText(t('groupLoadOffline'))).toBeTruthy();
-    state = 'online';
-    act(() => {
-      for (const listener of listeners) listener();
-    });
+    link.set('online');
     const list = await within(dialog).findByRole('list', {
       name: t('groupMembersOf', { name: 'Proje' }),
     });
     expect(within(list).getByText('Ayşe Yılmaz')).toBeTruthy();
   } finally {
-    undo();
+    link.undo();
+  }
+});
+
+test('a read the server refused is not tried again when the connection comes back; "Try again" stays', async () => {
+  const link = connection('online');
+  try {
+    const group = groupClient('member', 0, 1);
+    const dialog = await screen.findByRole('dialog', {
+      name: t('groupTitle', { name: 'Proje' }),
+    });
+    await within(dialog).findByRole('button', { name: t('groupRetry') });
+    link.set('offline');
+    link.set('online');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(group.reads()).toBe(1);
+    expect(within(dialog).getByRole('button', { name: t('groupRetry') })).toBeTruthy();
+  } finally {
+    link.undo();
   }
 });

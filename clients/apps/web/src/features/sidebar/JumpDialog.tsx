@@ -84,8 +84,18 @@ export function JumpDialog({
   const matches = [...starts, ...contains].slice(0, MAX_RESULTS);
   const active = Math.min(activeIndex, Math.max(0, matches.length - 1));
 
-  function go(id: string) {
+  /**
+   * Every way out empties the field, so the dialog always opens empty (the dialog stays mounted;
+   * Radix reports only its own closes, a jump closes it from here). Never while it is open.
+   */
+  function close() {
+    setQuery('');
+    setActiveIndex(0);
     onOpenChange(false);
+  }
+
+  function go(id: string) {
+    close();
     void navigate({ to: '/chat/$conversationId', params: { conversationId: id } });
   }
 
@@ -100,11 +110,8 @@ export function JumpDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) {
-          setQuery('');
-          setActiveIndex(0);
-        }
-        onOpenChange(next);
+        if (next) onOpenChange(true);
+        else close();
       }}
       title={t('jumpTitle')}
       description={t('jumpDescription')}
