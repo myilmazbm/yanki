@@ -671,6 +671,7 @@ function registerV2Tests(test: StorageTest): void {
       kind: 'threadReply',
       parentId: 'm1',
       seq: INT64_MAX,
+      unseen: true,
     });
     await storage.write({
       putConversations: [conversation],

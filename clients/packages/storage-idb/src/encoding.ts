@@ -185,6 +185,7 @@ export interface ActivityRow {
   senderId: string;
   createdAt: number;
   order: number;
+  unseen?: true;
 }
 
 export interface KvRow {
@@ -459,6 +460,7 @@ export function activityToRow(a: StoredActivity): ActivityRow {
     order: a.order,
   };
   if (a.parentId !== undefined) row.parentId = a.parentId;
+  if (a.unseen === true) row.unseen = true;
   return row;
 }
 
@@ -473,6 +475,7 @@ export function rowToActivity(row: ActivityRow): StoredActivity {
     order: row.order,
   };
   if (row.parentId !== undefined) a.parentId = row.parentId;
+  if (row.unseen === true) a.unseen = true;
   return a;
 }
 

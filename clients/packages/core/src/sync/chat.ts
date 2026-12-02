@@ -312,6 +312,13 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
    * screen: `m3-web-features`.
    */
   activityViews(query: ActivityQuery): Promise<ActivityView[]>;
+  /**
+   * M3 (docs/m3-plan.md P20 (hc)): the user saw these replies on this device (the thread panel
+   * drew them, or their Activity item was opened). An Activity item marked "passed unseen"
+   * (`StoredActivity.unseen`) loses the mark, and this device's read report passing one of them
+   * later in this session sets none. Memory and local store only: nothing is sent.
+   */
+  noteRepliesSeen(messageIds: readonly string[]): void;
 
   /** M3: read `GET /api/v1/teams` now (also done with every `/sync`, "İpuçları (M3)"). */
   refreshTeams(): Promise<void>;
@@ -971,6 +978,9 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
         views.push(view);
       }
       return views;
+    },
+    noteRepliesSeen: (messageIds) => {
+      engine.noteRepliesSeen(messageIds.map(lower));
     },
 
     refreshTeams: () => engine.refreshTeams(),
