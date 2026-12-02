@@ -58,6 +58,9 @@ public sealed class ReconnectWaveTests(ITestOutputHelper output)
         Guid[] users = [.. Enumerable.Range(0, connections + 1).Select(_ => Guid.CreateVersion7())];
         int conversationCount = Math.Max(perUser, users.Length * perUser / MembersPerConversation);
         Guid[] conversations = [.. Enumerable.Range(0, conversationCount).Select(_ => Guid.CreateVersion7())];
+
+        // The sends of the test go to a conversation that is in no resume set, so they change no replay.
+        Guid sendTarget = Guid.CreateVersion7();
         var memberships = new Dictionary<Guid, Guid[]>();
         var rows = new List<(Guid, Guid)>();
         for (int u = 0; u < users.Length; u++)
@@ -67,8 +70,9 @@ public sealed class ReconnectWaveTests(ITestOutputHelper output)
             rows.AddRange(mine.Select(c => (c, users[u])));
         }
 
+        rows.Add((sendTarget, users[0]));
         var seedClock = Stopwatch.StartNew();
-        await database.SeedAsync(users, conversations, rows, MessagesPerConversation, cts.Token);
+        await database.SeedAsync(users, [.. conversations, sendTarget], rows, MessagesPerConversation, cts.Token);
         output.WriteLine($"seeded {conversationCount} conversations, {rows.Count} memberships, {conversationCount * MessagesPerConversation} messages in {seedClock.Elapsed.TotalSeconds:F1} s");
 
         WaveReplayReader reader = database.Reader;
@@ -80,7 +84,7 @@ public sealed class ReconnectWaveTests(ITestOutputHelper output)
         WaveConnection warm = await ConnectAsync(handler, users[^1], memberships[users[^1]], behind, missed);
         await warm.Completed.WaitAsync(cts.Token);
         await HttpCatchUpAsync(admission, reader, users[^1], memberships[users[^1]][0], cts.Token);
-        await database.Writer.AppendAsync(new ChatAppendRequest(conversations[0], users[0], Guid.CreateVersion7(), "warm", null), cts.Token);
+        await database.Writer.AppendAsync(new ChatAppendRequest(sendTarget, users[0], Guid.CreateVersion7(), "warm", null), cts.Token);
         long warmTrips = reader.RoundTrips;
         int warmHttp = reader.SyncReads + reader.ChangesReads;
 
@@ -104,7 +108,7 @@ public sealed class ReconnectWaveTests(ITestOutputHelper output)
         var sends = Stopwatch.StartNew();
         for (int i = 0; i < 20; i++)
         {
-            AppendResult sent = await database.Writer.AppendAsync(new ChatAppendRequest(conversations[i % conversationCount], users[0], Guid.CreateVersion7(), "wave", null), cts.Token);
+            AppendResult sent = await database.Writer.AppendAsync(new ChatAppendRequest(sendTarget, users[0], Guid.CreateVersion7(), "wave", null), cts.Token);
             Assert.Equal(AppendStatus.Appended, sent.Status);
         }
 
