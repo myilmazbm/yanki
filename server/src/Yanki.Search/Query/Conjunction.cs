@@ -154,14 +154,7 @@ internal sealed class SegmentRequirements
             return null;
         }
 
-        IBits? live = _leaf.LiveDocs;
-        var iterators = new DocIdSetIterator[_parts.Length];
-        for (int i = 0; i < _parts.Length; i++)
-        {
-            iterators[i] = _parts[i].Open(_leaf, live);
-        }
-
-        return new Conjunction(iterators, work, leads);
+        return new Conjunction([.. _parts.Select(p => (Func<DocIdSetIterator>)(() => p.Open(_leaf, _leaf.LiveDocs)))], work, leads);
     }
 
     private static void Add(AtomicReader leaf, string field, IReadOnlyList<BytesRef[]> requirements, List<Part> parts, ref bool impossible, QueryWork work)
@@ -227,13 +220,20 @@ internal sealed class SegmentRequirements
 /// </summary>
 internal sealed class Conjunction
 {
-    private readonly DocIdSetIterator[] _iterators;
+    private readonly Func<DocIdSetIterator>?[] _open;
+    private readonly DocIdSetIterator?[] _iterators;
     private readonly QueryWork _work;
     private readonly bool _leads;
 
-    public Conjunction(DocIdSetIterator[] iterators, QueryWork work, bool leads)
+    /// <summary>
+    /// A conjunction of the iterators <paramref name="open"/> makes, rarest first. Each is made when first needed: a
+    /// window of the conversation form usually checks its candidates against one or two of them (the one that rejected
+    /// last), and making an iterator costs about as much as reading a few hundred postings.
+    /// </summary>
+    public Conjunction(Func<DocIdSetIterator>[] open, QueryWork work, bool leads)
     {
-        _iterators = iterators;
+        _open = open;
+        _iterators = new DocIdSetIterator?[open.Length];
         _work = work;
         _leads = leads;
     }
@@ -245,7 +245,7 @@ internal sealed class Conjunction
     /// </summary>
     public int Next(int target, int limit)
     {
-        DocIdSetIterator lead = _iterators[0];
+        DocIdSetIterator lead = Iterator(0);
         int doc = lead.DocID < target ? lead.Advance(target) : lead.DocID;
         while (doc < limit)
         {
@@ -290,10 +290,10 @@ internal sealed class Conjunction
     /// <summary>Advances the iterators from <paramref name="first"/> on to <paramref name="doc"/>; the first landing beyond it, or <paramref name="doc"/>.</summary>
     private int Align(int doc, int first)
     {
-        DocIdSetIterator[] iterators = _iterators;
+        DocIdSetIterator?[] iterators = _iterators;
         for (int i = first; i < iterators.Length; i++)
         {
-            DocIdSetIterator iterator = iterators[i];
+            DocIdSetIterator iterator = Iterator(i);
             int d = iterator.DocID;
             if (d < doc)
             {
@@ -306,6 +306,7 @@ internal sealed class Conjunction
                 if (i > first)
                 {
                     (iterators[first], iterators[i]) = (iterators[i], iterators[first]);
+                    (_open[first], _open[i]) = (_open[i], _open[first]);
                 }
 
                 return d;
@@ -313,5 +314,18 @@ internal sealed class Conjunction
         }
 
         return doc;
+    }
+
+    private DocIdSetIterator Iterator(int i)
+    {
+        if (_iterators[i] is { } made)
+        {
+            return made;
+        }
+
+        _work.Seeks++;
+        DocIdSetIterator iterator = _open[i]!();
+        _iterators[i] = iterator;
+        return iterator;
     }
 }
