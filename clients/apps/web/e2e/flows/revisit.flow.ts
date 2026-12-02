@@ -36,26 +36,52 @@ function distanceFromEnd(page: Page, t: Texts): Promise<number> {
 }
 
 /**
- * The bodies of the rows on screen (inside the scroller's box), top to bottom: what the reader
- * sees, without the rows the virtual list renders beyond the screen.
+ * The bodies of the rows the reader sees, top to bottom, once the list is at rest at the newest
+ * message: every drawn row whose middle lies inside the scroller's box (a row cut by the edge
+ * counts when most of it shows; a row whose edge only touches the box never counts, so a pixel
+ * of difference in the end position does not change the answer). Read from the rows the list
+ * drew (`data-row`), not from the accessibility tree, which leaves out a row for as long as it is
+ * hidden. `null` while the list is not at its end.
  */
-function visibleBodies(page: Page, t: Texts): Promise<string[]> {
-  return timeline(page, t)
-    .getByRole('article')
-    .evaluateAll((rows) => {
-      const scroller = rows[0]?.closest('[data-virtuoso-scroller]');
-      if (scroller === null || scroller === undefined) return [];
-      const view = scroller.getBoundingClientRect();
-      return rows
-        .filter((row) => {
-          const box = row.getBoundingClientRect();
-          return box.bottom > view.top + 1 && box.top < view.bottom - 1;
-        })
-        .map((row) => {
-          const description = document.getElementById(row.getAttribute('aria-describedby') ?? '');
-          return (description?.firstElementChild?.textContent ?? '').trim();
-        });
-    });
+function rowsSeen(page: Page, t: Texts): Promise<string[] | null> {
+  return timeline(page, t).evaluate((feed) => {
+    const scroller = feed.closest('[data-virtuoso-scroller]');
+    if (scroller === null) return null;
+    if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 1) return null;
+    const view = scroller.getBoundingClientRect();
+    return [...feed.querySelectorAll<HTMLElement>('[data-row]')]
+      .filter((row) => {
+        const box = row.getBoundingClientRect();
+        const middle = (box.top + box.bottom) / 2;
+        return middle > view.top && middle < view.bottom;
+      })
+      .map((row) => {
+        const article = row.matches('[aria-describedby]')
+          ? row
+          : row.querySelector('[aria-describedby]');
+        const description = document.getElementById(
+          article?.getAttribute('aria-describedby') ?? '',
+        );
+        return (description?.firstElementChild?.textContent ?? '').trim();
+      });
+  });
+}
+
+/**
+ * {@link rowsSeen} once the list has settled: the same answer in two readings in a row (the
+ * virtual list draws, measures and draws again in its first frames).
+ */
+async function settledRows(page: Page, t: Texts): Promise<string[]> {
+  const read: { last: string[] | null; settled: string[] | null } = { last: null, settled: null };
+  await expect
+    .poll(async () => {
+      const now = await rowsSeen(page, t);
+      if (now !== null && JSON.stringify(read.last) === JSON.stringify(now)) read.settled = now;
+      read.last = now;
+      return read.settled !== null;
+    })
+    .toBe(true);
+  return read.settled ?? [];
 }
 
 test('revisit: a conversation opened a moment ago shows the same rows at the newest message', async ({
@@ -74,8 +100,7 @@ test('revisit: a conversation opened a moment ago shows the same rows at the new
   await expect(messageRows(ada.page, t, 'Birinci 40')).toHaveCount(1);
   await openConversation(ada.page, t, first);
   await expect(messageRows(ada.page, t, 'Birinci 40')).toHaveCount(1);
-  await expect.poll(() => distanceFromEnd(ada.page, t)).toBeLessThanOrEqual(1);
-  const rows = await visibleBodies(ada.page, t);
+  const rows = await settledRows(ada.page, t);
   expect(rows.at(-1)).toBe('Birinci 40');
 
   // The reader scrolls up, goes to the other conversation, writes there, and comes back.
@@ -93,8 +118,7 @@ test('revisit: a conversation opened a moment ago shows the same rows at the new
 
   // As the first open: the newest message at the bottom, the same rows on screen.
   await expect(messageRows(ada.page, t, 'Birinci 40')).toHaveCount(1);
-  await expect.poll(() => distanceFromEnd(ada.page, t)).toBeLessThanOrEqual(1);
-  await expect.poll(() => visibleBodies(ada.page, t)).toEqual(rows);
+  expect(await settledRows(ada.page, t)).toEqual(rows);
 
   // The kept window follows the conversation again: a new message appears in place.
   await send(ada.page, t, 'Birinci 41');
