@@ -297,24 +297,38 @@
   // observer callback) and every IndexedDB read is stamped while a split is being taken; the
   // browser trace that `measure.mjs` takes at the same time adds the main thread's script, style,
   // layout and paint. The extra observer costs a little: a split's total is not the open's time.
-  const split = { on: false, before: new Set(), seq: '', marks: [], reads: [] };
-  for (const proto of [IDBObjectStore.prototype, IDBIndex.prototype]) {
-    for (const method of ['get', 'getAll', 'getAllKeys', 'openCursor', 'openKeyCursor', 'count']) {
-      const original = proto[method];
-      if (typeof original !== 'function') continue;
-      proto[method] = function stamped(...args) {
-        const request = original.apply(this, args);
-        if (split.on) {
-          const read = { method, start: performance.now(), end: null, last: null };
-          split.reads.push(read);
-          request.addEventListener('success', () => {
-            const now = performance.now();
-            read.end ??= now;
-            read.last = now;
-          });
-        }
-        return request;
-      };
+  // The IndexedDB reads are wrapped only once the first split starts (each read creates its request
+  // when it is made, so wrapping then is enough): a run without --split reads through the browser's
+  // own methods, as the recorded lines always did.
+  const split = { on: false, before: new Set(), seq: '', marks: [], reads: [], stamping: false };
+  function stampReads() {
+    if (split.stamping) return;
+    split.stamping = true;
+    for (const proto of [IDBObjectStore.prototype, IDBIndex.prototype]) {
+      for (const method of [
+        'get',
+        'getAll',
+        'getAllKeys',
+        'openCursor',
+        'openKeyCursor',
+        'count',
+      ]) {
+        const original = proto[method];
+        if (typeof original !== 'function') continue;
+        proto[method] = function stamped(...args) {
+          const request = original.apply(this, args);
+          if (split.on) {
+            const read = { method, start: performance.now(), end: null, last: null };
+            split.reads.push(read);
+            request.addEventListener('success', () => {
+              const now = performance.now();
+              read.end ??= now;
+              read.last = now;
+            });
+          }
+          return request;
+        };
+      }
     }
   }
   const splitObserver = new MutationObserver((records) => {
@@ -339,6 +353,7 @@
    * the trace is aligned on.
    */
   async function openSplit(path, seq, index) {
+    stampReads();
     split.before = feeds();
     split.seq = String(seq);
     split.marks = [];
