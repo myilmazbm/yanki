@@ -435,3 +435,30 @@ export function holdsText(value: string, expected: string): boolean {
   const squeeze = (text: string) => text.replace(/\s+/g, '');
   return squeeze(value) === squeeze(expected);
 }
+
+/**
+ * A failure as the journal keeps it: Playwright's first line, the step its call log says it waited
+ * for (the locator) and the log's last line (what stood in the way), at most 600 characters. No
+ * message body: the quoted text of a locator that matches by text or description (`getByText`,
+ * `hasText`, `description`, the `internal:` selector forms, an `aka` suggestion) and an element's
+ * own text are cut out.
+ */
+export function shortError(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const lines = text.split('\n').map((line) => line.trim());
+  const waited = lines.find((line) => line.startsWith('- waiting for'));
+  const last = lines.length > 2 ? lines.at(-1) : undefined;
+  const redact = (line: string) =>
+    line
+      .replace(
+        /(getByText\(|has(?:Not)?Text:\s*|description:\s*)(['"/])(?:\.|(?!\2).)*\2[a-z]*/g,
+        '$1…',
+      )
+      .replace(/(internal:(?:has-)?text=|description=)"(?:\.|[^"])*"[is]?/g, '$1…')
+      .replace(/>[^<]+</g, '>…<');
+  return [lines[0] ?? '', waited, last]
+    .filter((line): line is string => line !== undefined && line !== '')
+    .map(redact)
+    .join(' | ')
+    .slice(0, 600);
+}

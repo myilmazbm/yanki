@@ -10,6 +10,7 @@ import {
   labelWithout,
   messagesContaining,
   rowTitle,
+  shortError,
   withoutHidden,
   writeState,
 } from '../src/match.ts';
@@ -85,5 +86,23 @@ describe('open, with channels named with their team', () => {
     const single = [row(['Duyurular · Operasyon'], '/chat/d'), ...rows.slice(2)];
     const found = findTitles(['Duyurular'], single);
     expect([found.tier, found.matches.map((each) => each.href)]).toEqual(['exact', ['/chat/d']]);
+  });
+});
+
+describe("a failure's journal line", () => {
+  it('keeps no message body from a locator or a strict-mode suggestion', () => {
+    const body = 'Toplantı rapor taslak #3-14';
+    const error = new Error(
+      [
+        `locator.click: Error: strict mode violation: getByRole('article', { description: '${body}' }) resolved to 2 elements:`,
+        `    1) <article aria-labelledby="r1">${body}</article> aka getByText('${body}')`,
+        'Call log:',
+        `  - waiting for locator('article').filter({ hasText: '${body}' })`,
+        `  - waiting for locator('internal:has-text="${body}"i')`,
+      ].join('\n'),
+    );
+    const line = shortError(error);
+    expect(line).not.toContain('Toplantı');
+    expect(line).toContain('strict mode violation');
   });
 });

@@ -32,7 +32,8 @@ export type EventKind =
   | 'failed-send-seen'
   /**
    * A write done offline in a scripted network break (a send, a delete), judged by its row once
-   * the connection was back: `outcome` done, queued, or refused.
+   * the connection was back: `outcome` done, queued, refused, unseen (a delete's stub not on the
+   * screen) or unjudged (the client was told to stop before it could be judged).
    */
   | 'offline-write'
   /** A write the app still held for the connection when its action ended, judged later. */

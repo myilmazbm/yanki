@@ -6,7 +6,7 @@
 import type { Locator, Page } from 'playwright-core';
 import { product } from '../../../apps/web/e2e/flows/text.ts';
 import type { PilotPerson } from './layout.ts';
-import { writeState } from './match.ts';
+import { shortError as short, writeState } from './match.ts';
 import type { StateWords, WriteState } from './match.ts';
 import { Person, failedKey } from './person.ts';
 import type { PersonEnvironment } from './person.ts';
@@ -47,6 +47,13 @@ const WORDS = (
 
 const EMOJI_PICK = 6;
 const ACTION_TIMEOUT_MS = 150_000;
+/**
+ * A scripted network break: up to 20 s before the offline write, the write itself, up to 90 s
+ * after it, the wait for the connection (up to 120 s) and the settle that follows.
+ */
+const DROP_TIMEOUT_MS = 360_000;
+/** What is kept back from an action's budget for the steps after its settle. */
+const MARGIN_MS = 10_000;
 /** How long a write may stay on its way, the connection open, before the person calls it stuck. */
 const SETTLE_MS = 45_000;
 /** A write the app holds for the connection is looked at again for this long, then given up. */
@@ -58,9 +65,13 @@ const UNSETTLED_MS = 30 * 60_000;
  * gönderilecek" (the list: "Sırada: …") or a delete that reads "Bağlantı gelince silinecek" is
  * `queued`, neither done nor failed, and is looked at again later (`settled` in the journal). A
  * send the server did not take ("Gönderilemedi") is `refused`: the person's step worked, the
- * product said no; the person sends it again (`#tend`) and the day's row counts it.
+ * product said no; the person sends it again (`#tend`) and the day's row counts it. A delete whose
+ * stub is not on the screen to be read is `unseen`, never done: it is looked at again later like a
+ * queued one. A write still waiting when the client is told to stop (`stop`, `upgrade`, a pause
+ * for a reserved machine) is `unjudged`: the person went home before it could be judged; the
+ * product's audit judges it.
  */
-type Outcome = 'done' | 'skipped' | 'queued' | 'refused';
+type Outcome = 'done' | 'skipped' | 'queued' | 'refused' | 'unseen' | 'unjudged';
 
 /** The order of a tour (`--tour`): every action kind once, the ones that need others after them. */
 export const TOUR: readonly string[] = [
@@ -89,7 +100,7 @@ export const TOUR: readonly string[] = [
 interface Unsettled {
   readonly action: string;
   readonly conversation: string;
-  /** The row: by its body (a send, an edit), or by its label id (a delete's stub). */
+  /** The row: by its body (a send, an edit), or by its row key (a delete's stub, `data-row`). */
   readonly body?: string;
   readonly key?: string;
   readonly thread: boolean;
@@ -123,23 +134,6 @@ function pick<T>(items: readonly T[]): T {
 
 function between(low: number, high: number): number {
   return low + Math.random() * (high - low);
-}
-
-function short(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-  // Playwright's messages carry a call log after the first line: keep the first line, the step
-  // the log says it waited for (the locator) and its last line (what stood in the way).
-  const lines = text.split('\n').map((line) => line.trim());
-  const waited = lines.find((line) => line.startsWith('- waiting for'));
-  const last = lines.length > 2 ? lines.at(-1) : undefined;
-  // No message body in the journal: a locator's description and an element's text are cut out.
-  const redact = (line: string) =>
-    line.replace(/description: (['"/]).*?\1[a-z]*/g, 'description: …').replace(/>[^<]+</g, '>…<');
-  return [lines[0] ?? '', waited, last]
-    .filter((line): line is string => line !== undefined && line !== '')
-    .map(redact)
-    .join(' | ')
-    .slice(0, 600);
 }
 
 function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
@@ -178,6 +172,8 @@ export class ScriptedClient extends Person {
   /** The tour's actions still to do (`--tour`), in order. */
   readonly #tour: string[];
   readonly #unsettled: Unsettled[] = [];
+  /** When the current action's time is up (ms). */
+  #deadline = 0;
 
   constructor(person: PilotPerson, env: PersonEnvironment, peers: readonly string[], tour = false) {
     super(person, env);
@@ -315,8 +311,10 @@ export class ScriptedClient extends Person {
     this.#action = action;
     const started = Date.now();
     this.#skipWhy = null;
+    const budget = action === 'drop' ? DROP_TIMEOUT_MS : ACTION_TIMEOUT_MS;
+    this.#deadline = started + budget;
     try {
-      const outcome = await withTimeout(this.#do(action), ACTION_TIMEOUT_MS, action);
+      const outcome = await withTimeout(this.#do(action), budget, action);
       this.#actions += 1;
       this.#inARow = 0;
       this.note('action', {
@@ -325,8 +323,22 @@ export class ScriptedClient extends Person {
         outcome,
         ms: Date.now() - started,
         ...(outcome === 'skipped' ? { why: this.#whySkipped() } : {}),
+        ...(outcome === 'unjudged' ? { why: 'stopping' } : {}),
       });
     } catch (error) {
+      if (this.#halted()) {
+        // The client is being brought down (`stop`, `upgrade`, a pause for a reserved machine)
+        // and its browser closes under the action: the rig's own act, not a failure the person
+        // met. Journaled as such, not counted, and not done again.
+        this.note('action', {
+          action,
+          ok: false,
+          stopping: true,
+          ms: Date.now() - started,
+          error: short(error),
+        });
+        return;
+      }
       this.#failures += 1;
       this.#inARow += 1;
       this.note('action', {
@@ -341,6 +353,7 @@ export class ScriptedClient extends Person {
       this.#action = null;
       this.#lastActionAt = new Date().toISOString();
     }
+    if (this.#halted()) return;
     await this.#tend().catch((error: unknown) => {
       this.note('recovery', { how: 'tend', ok: false, error: short(error) });
     });
@@ -359,6 +372,7 @@ export class ScriptedClient extends Person {
 
   /** What a person does after something did not work. */
   async #recover(action: string): Promise<void> {
+    if (this.#halted()) return;
     try {
       if (this.isCut) {
         await this.restore();
@@ -392,8 +406,13 @@ export class ScriptedClient extends Person {
       }
       await this.page.keyboard.press('Escape');
       await this.page.keyboard.press('Escape');
-      // A write that did not go through is done again, once, the way it was done the first time.
-      if (['send', 'reply', 'react', 'edit', 'delete', 'mention'].includes(action)) {
+      // A write that did not go through is done again, once, the way it was done the first time;
+      // never while the client is being brought down.
+      if (
+        !this.#halted() &&
+        ['send', 'reply', 'react', 'edit', 'delete', 'mention'].includes(action)
+      ) {
+        this.#deadline = Date.now() + ACTION_TIMEOUT_MS;
         const outcome = await withTimeout(this.#do(action), ACTION_TIMEOUT_MS, action);
         this.#recovered('did it again', { action, outcome });
         this.#inARow = 0;
@@ -477,28 +496,35 @@ export class ScriptedClient extends Person {
     return writeState(body === undefined ? text : text.replace(body, ' '), this.#words());
   }
 
-  /** The stub of a delete, by the row's label id (the body is gone from it). */
+  /**
+   * The stub of a delete, by the row's key (`data-row`: an own message keeps the key of its send
+   * for the row's whole life, across remounts and reopening the conversation; the body is gone
+   * from the stub).
+   */
   #stub(key: string, thread: boolean): Locator {
     const area = thread ? threadPane(this.page, this.t) : timeline(this.page, this.t);
-    return area.locator(`article[aria-labelledby="${key}"]`);
+    return area.locator(`[data-row="${key.replace(/["\\]/g, '\\$&')}"] > article`);
   }
 
-  /** Any row of the open conversation that still shows a delete waiting. */
-  async #deleteWaiting(): Promise<WriteState | null> {
-    const t = this.t;
-    const rows = this.page.getByRole('article');
-    if ((await rows.filter({ hasText: t.timeline('deletingOffline') }).count()) > 0)
-      return 'queued';
-    if ((await rows.filter({ hasText: t.timeline('deleting') }).count()) > 0) return 'on-its-way';
-    return null;
+  /** The key of a message row (`data-row` on the article's wrapper), '' when it is not shown. */
+  async #rowKey(row: Locator): Promise<string> {
+    return (
+      (await row
+        .first()
+        .locator('xpath=..')
+        .getAttribute('data-row', { timeout: 5_000 })
+        .catch(() => null)) ?? ''
+    );
   }
 
   /**
    * Waits until the write's row says nothing waits any more, the way a person glances at the
    * clock mark under a message. `done` when settled, `refused` when the server did not take a
    * send, `queued` when the app holds it for the connection after {@link SETTLE_MS} (remembered and
-   * looked at again later); a row still on its way with the connection open after that time, or
-   * a send's row that left the screen, is a failure.
+   * looked at again later); a delete's stub that is not on the screen is `unseen` (remembered the
+   * same way, never done). A row still on its way with the connection open after that time, or a
+   * send's row that left the screen, is a failure. Once the client is told to stop, nothing is
+   * judged any more: a write still waiting then is `unjudged`.
    */
   async #settle(
     action: string,
@@ -512,18 +538,19 @@ export class ScriptedClient extends Person {
           ? threadPane(this.page, this.t).getByRole('article', { description: find.body })
           : messageRows(this.page, this.t, find.body)
         : this.#stub(find.key, thread);
-    const until = Date.now() + within;
+    // Never past the action's own time: what is left of it, less a margin for the steps after.
+    const began = Date.now();
+    const until = Math.min(began + within, this.#deadline - MARGIN_MS);
     let state: WriteState | null = null;
     for (;;) {
       state = await this.#rowState(row, 'body' in find ? find.body : undefined);
-      // A delete's stub that left the screen: judged by the delete marks still shown anywhere.
-      if (state === null && 'key' in find) state = (await this.#deleteWaiting()) ?? 'settled';
       if (state === 'settled') return 'done';
       if (state === 'failed') return 'refused';
       if (Date.now() >= until || this.#halted()) break;
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
-    if (state === 'queued') {
+    if (this.#halted()) return 'unjudged';
+    if (state === 'queued' || (state === null && 'key' in find)) {
       this.#unsettled.push({
         action,
         conversation: openConversationId(this.page) ?? this.page.url(),
@@ -531,11 +558,11 @@ export class ScriptedClient extends Person {
         thread,
         since: Date.now(),
       });
-      return 'queued';
+      return state === null ? 'unseen' : 'queued';
     }
     if (state === null) throw new Error(`the ${action}'s row left the screen before it was sent`);
     throw new Error(
-      `the ${action} was still on its way after ${String(within / 1000)} s with the connection open`,
+      `the ${action} was still on its way after ${String(Math.round((Date.now() - began) / 1000))} s with the connection open`,
     );
   }
 
@@ -557,9 +584,8 @@ export class ScriptedClient extends Person {
               ? threadPane(this.page, this.t).getByRole('article', { description: item.body })
               : messageRows(this.page, this.t, item.body)
             : this.#stub(item.key ?? '', item.thread);
+        // A delete's stub that is not on the screen is not seen: never taken as settled.
         state = await this.#rowState(row, item.body);
-        if (state === null && item.key !== undefined)
-          state = (await this.#deleteWaiting()) ?? 'settled';
       }
       const ended = state === 'settled' || state === 'failed';
       if (!ended && age < UNSETTLED_MS) continue;
@@ -832,17 +858,18 @@ export class ScriptedClient extends Person {
   /**
    * Deletes an own message of the open conversation. The row turns into its stub at once ("Bu
    * mesaj silindi.", with "Siliniyor" or "Bağlantı gelince silinecek" while the delete waits);
-   * the delete is judged by that stub, found again by the row's label id.
+   * the delete is judged by that stub, found again by the row's key.
    */
   async #deleteOwn(body: string): Promise<Outcome> {
     const row = messageRows(this.page, this.t, body);
-    const key = (await row.first().getAttribute('aria-labelledby', { timeout: 5_000 })) ?? '';
+    const key = await this.#rowKey(row);
     await rowMenu(this.page, row, this.t, this.t.actions('delete'));
     const dialog = this.page.getByRole('dialog', { name: this.t.actions('deleteTitle') });
     await dialog.getByRole('button', { name: this.t.actions('confirmDelete') }).click();
     await gone(dialog);
     await messageRows(this.page, this.t, body).waitFor({ state: 'detached', timeout: STEP_MS });
-    return key === '' ? 'done' : this.#settle('delete', { key });
+    // A row without its key (not seen in time) leaves nothing to judge the stub by: not seen.
+    return key === '' ? 'unseen' : this.#settle('delete', { key });
   }
 
   async #mention(): Promise<Outcome> {
@@ -971,21 +998,34 @@ export class ScriptedClient extends Person {
         const own = roll >= 0.5 ? await this.#ownRecent() : null;
         if (own !== null) {
           const row = messageRows(this.page, this.t, own);
-          const key = (await row.first().getAttribute('aria-labelledby', { timeout: 5_000 })) ?? '';
+          const key = await this.#rowKey(row);
           const dialog = this.page.getByRole('dialog', { name: this.t.actions('deleteTitle') });
-          // The message's menu is a part loaded on first use: one never loaded in this tab cannot
-          // load offline (the app says so in its place). A person then leaves the delete for later.
+          // The message's menu and the delete dialog are parts loaded on first use: one never
+          // loaded in this tab cannot load offline (the app says so in its place). A person then
+          // leaves the delete for later.
           const asked = await rowMenu(this.page, row, this.t, this.t.actions('delete')).then(
             () => true,
             () => false,
           );
-          if (asked) {
-            await dialog.getByRole('button', { name: this.t.actions('confirmDelete') }).click();
+          const confirmed =
+            asked &&
+            (await dialog
+              .getByRole('button', { name: this.t.actions('confirmDelete') })
+              .click({ timeout: STEP_MS })
+              .then(
+                () => true,
+                () => false,
+              ));
+          if (confirmed) {
             await gone(dialog);
             if (key !== '') offline = { action: 'delete', find: { key } };
           } else {
             await this.page.keyboard.press('Escape');
-            this.note('recovery', { how: 'the message menu did not open offline; delete left' });
+            this.note('recovery', {
+              how: asked
+                ? 'the delete dialog did not open offline; delete left'
+                : 'the message menu did not open offline; delete left',
+            });
           }
         } else {
           const body = this.#body();
@@ -1003,6 +1043,12 @@ export class ScriptedClient extends Person {
     const notConnected = statusLine
       .filter({ hasText: this.t.shell('offline') })
       .or(statusLine.filter({ hasText: this.t.shell('connecting') }));
+    if (this.#halted()) {
+      // Brought down meanwhile (the pause woke at once): the offline write is not judged now.
+      if (offline !== null)
+        this.note('offline-write', { action: offline.action, outcome: 'unjudged' });
+      return offline === null ? 'done' : 'unjudged';
+    }
     await gone(notConnected.first(), 120_000);
     if (offline === null) return 'done';
     const outcome = await this.#settle(offline.action, offline.find, 60_000);
