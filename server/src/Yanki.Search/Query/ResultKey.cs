@@ -78,6 +78,14 @@ internal sealed class TopResults(int capacity)
     /// <summary>The results in order.</summary>
     public IReadOnlyList<Collected> Items => _items;
 
+    /// <summary>A copy holding the same results (a walk of one segment on another thread starts from it).</summary>
+    public TopResults Copy()
+    {
+        var copy = new TopResults(capacity);
+        copy._items.AddRange(_items);
+        return copy;
+    }
+
     /// <summary>True when nothing that could still enter is as good as <paramref name="bound"/> or better.</summary>
     public bool Beats(in ResultKey bound) => Full && ResultKey.Compare(Worst, bound) < 0;
 

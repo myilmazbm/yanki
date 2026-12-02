@@ -111,8 +111,10 @@ internal sealed class QueryWalk
             .OrderByDescending(l => l.Info.MaxTicks)
             .ToList();
         using ScopeCounter? counter = _form == FilterForm.ConversationDriven ? new ScopeCounter(_query.Scopes) : null;
-        foreach ((AtomicReaderContext context, LeafTimeInfo info) in leaves)
+        var batch = new List<(AtomicReaderContext Context, LeafTimeInfo Info)>();
+        for (int i = 0; i < leaves.Count; i++)
         {
+            (AtomicReaderContext context, LeafTimeInfo info) = leaves[i];
             _work.Check();
             if (info.MaxTicks < _query.AfterTicks || _top.Beats(ResultKey.BestAt(Math.Min(info.MaxTicks, _upper))))
             {
@@ -142,15 +144,86 @@ internal sealed class QueryWalk
                 continue;
             }
 
-            WalkLeaf(context, info, counter);
+            // A term-form walk that has already done a lot of work without filling its page is reading most of the
+            // index (rare matches, or none: a conjunction of common words): its next segments are walked side by side.
+            if (counter is null && _policy.Parallelism > 1 && _work.Postings + _work.Advances >= _policy.ParallelAfter)
+            {
+                batch.Clear();
+                for (; i < leaves.Count && batch.Count < _policy.Parallelism; i++)
+                {
+                    if (leaves[i].Info.MaxTicks < _query.AfterTicks || _top.Beats(ResultKey.BestAt(Math.Min(leaves[i].Info.MaxTicks, _upper))))
+                    {
+                        break;
+                    }
+
+                    if (leaves[i].Info.MinTicks <= _upper)
+                    {
+                        batch.Add(leaves[i]);
+                    }
+                }
+
+                WalkSideBySide(batch);
+                i--;
+                continue;
+            }
+
+            WalkLeaf(context, info, counter, _top, _work);
         }
     }
 
-    private void WalkLeaf(AtomicReaderContext context, LeafTimeInfo info, ScopeCounter? counter)
+    /// <summary>
+    /// Walks <paramref name="batch"/>'s segments on several threads, each into its own copy of the collected results (so
+    /// each stops as early as the results so far allow) and with its own work counters, then merges what each found in
+    /// its segment. Every result of a segment is in its copy's top or beaten there by results that also reach the merged
+    /// top, so the merged top is the one a walk of the segments one after the other would collect.
+    /// </summary>
+    private void WalkSideBySide(List<(AtomicReaderContext Context, LeafTimeInfo Info)> batch)
+    {
+        var tops = new TopResults[batch.Count];
+        var works = new QueryWork[batch.Count];
+        for (int b = 0; b < batch.Count; b++)
+        {
+            tops[b] = _top.Copy();
+            works[b] = _work.Fork();
+        }
+
+        try
+        {
+            Parallel.For(0, batch.Count, new ParallelOptions { MaxDegreeOfParallelism = _policy.Parallelism }, b =>
+                WalkLeaf(batch[b].Context, batch[b].Info, null, tops[b], works[b]));
+        }
+        catch (AggregateException failed) when (failed.InnerExceptions.Count > 0)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed.InnerExceptions[0]).Throw();
+        }
+        finally
+        {
+            foreach (QueryWork work in works)
+            {
+                _work.Join(work);
+            }
+        }
+
+        for (int b = 0; b < batch.Count; b++)
+        {
+            // What the copy held already (results of earlier segments, and the known strict results of a typo list,
+            // which can lie in this segment) is in the merged top or was beaten there.
+            int ord = batch[b].Context.Ord;
+            foreach (Collected found in tops[b].Items)
+            {
+                if (found.Leaf == ord && !_top.Items.Any(held => held.Leaf == ord && held.Doc == found.Doc))
+                {
+                    _top.Offer(found);
+                }
+            }
+        }
+    }
+
+    private void WalkLeaf(AtomicReaderContext context, LeafTimeInfo info, ScopeCounter? counter, TopResults top, QueryWork work)
     {
         AtomicReader leaf = context.AtomicReader;
-        _work.Segments++;
-        var requirements = SegmentRequirements.Create(leaf, _requirements, _work);
+        work.Segments++;
+        var requirements = SegmentRequirements.Create(leaf, _requirements, work);
         ScopeCounter.SegmentScopes? scopes = null;
         SegmentRequirements[]? alternatives = null;
         long count;
@@ -164,7 +237,7 @@ internal sealed class QueryWalk
             count = requirements.LeadCount;
             if (_alternatives is not null)
             {
-                alternatives = [.. _alternatives.Select(a => SegmentRequirements.Create(leaf, a, _work)).Where(a => !a.Impossible)];
+                alternatives = [.. _alternatives.Select(a => SegmentRequirements.Create(leaf, a, work)).Where(a => !a.Impossible)];
                 if (alternatives.Length == 0)
                 {
                     return;
@@ -175,7 +248,7 @@ internal sealed class QueryWalk
         }
         else
         {
-            scopes = counter.Enter(leaf, _work);
+            scopes = counter.Enter(leaf, work);
             if (scopes is null)
             {
                 return;
@@ -184,7 +257,7 @@ internal sealed class QueryWalk
             count = scopes.Count;
         }
 
-        var scan = new LeafScan(this, leaf, context.Ord, requirements, scopes, alternatives);
+        var scan = new LeafScan(this, leaf, context.Ord, requirements, scopes, alternatives, top, work);
         int maxDoc = leaf.MaxDoc;
         if (count <= _policy.SinglePass)
         {
@@ -196,7 +269,7 @@ internal sealed class QueryWalk
         long window = Math.Max(_policy.MinWindow, maxDoc / 4_096);
         while (end > 0)
         {
-            _work.Check();
+            work.Check();
             int start = (int)(Math.Max(0, end - window) / LeafTimeInfo.Block * LeafTimeInfo.Block);
             scan.Window(start, end);
             if (start == 0 || counter is { Done: true })
@@ -205,7 +278,7 @@ internal sealed class QueryWalk
             }
 
             long before = info.MaxTicksBefore(start);
-            if (before < _query.AfterTicks || _top.Beats(ResultKey.BestAt(Math.Min(before, _upper))))
+            if (before < _query.AfterTicks || top.Beats(ResultKey.BestAt(Math.Min(before, _upper))))
             {
                 break;
             }
@@ -225,6 +298,8 @@ internal sealed class QueryWalk
         private readonly ScopeCounter.SegmentScopes? _scopes;
         private readonly SegmentRequirements[]? _alternatives;
         private readonly List<int> _union = [];
+        private readonly TopResults _top;
+        private readonly QueryWork _work;
         private readonly IBits? _live;
         private readonly NumericDocValues _ticks;
         private readonly NumericDocValues _convHigh;
@@ -237,8 +312,10 @@ internal sealed class QueryWalk
         private readonly NumericDocValues _placeholder;
         private ClauseMatcher? _matcher;
 
-        public LeafScan(QueryWalk walk, AtomicReader leaf, int ord, SegmentRequirements requirements, ScopeCounter.SegmentScopes? scopes, SegmentRequirements[]? alternatives)
+        public LeafScan(QueryWalk walk, AtomicReader leaf, int ord, SegmentRequirements requirements, ScopeCounter.SegmentScopes? scopes, SegmentRequirements[]? alternatives, TopResults top, QueryWork work)
         {
+            _top = top;
+            _work = work;
             _walk = walk;
             _leaf = leaf;
             _ord = ord;
@@ -262,7 +339,7 @@ internal sealed class QueryWalk
         /// <summary>Reads the window [<paramref name="from"/>, <paramref name="to"/>) and offers its candidates.</summary>
         public void Window(int from, int to)
         {
-            QueryWork work = _walk._work;
+            QueryWork work = _work;
             _matcher = null; // forward-only iterators: a window before the last one needs new ones
             if (_scopes is not null)
             {
@@ -365,8 +442,8 @@ internal sealed class QueryWalk
         private void Offer(int doc)
         {
             CompiledQuery query = _walk._query;
-            TopResults top = _walk._top;
-            QueryWork work = _walk._work;
+            TopResults top = _top;
+            QueryWork work = _work;
             work.Candidates++;
             work.Step();
             if (_live is not null && !_live.Get(doc))
@@ -452,6 +529,19 @@ internal sealed class QueryWork(CancellationToken cancellationToken, Action? pro
     /// the whole conjunction in the conversation form (m3-search-speed).
     /// </summary>
     public long Advances { get; set; }
+
+    /// <summary>Counters of their own for a part of the walk on another thread, with the same cancellation.</summary>
+    public QueryWork Fork() => new(cancellationToken, probe);
+
+    /// <summary>Adds a fork's counters.</summary>
+    public void Join(QueryWork fork)
+    {
+        Segments += fork.Segments;
+        Seeks += fork.Seeks;
+        Postings += fork.Postings;
+        Candidates += fork.Candidates;
+        Advances += fork.Advances;
+    }
 
     /// <summary>One unit of work; checks the token every <see cref="CheckEvery"/> units.</summary>
     public void Step()

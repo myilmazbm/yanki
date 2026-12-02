@@ -32,7 +32,8 @@ public sealed class EvaluationEquivalenceTests(ITestOutputHelper output)
     [Fact]
     public async Task The_new_walk_returns_what_the_old_one_did()
     {
-        var policy = QueryPolicy.Default with { MinWindow = LeafTimeInfo.Block, SinglePass = 16 };
+        // Small windows and an early start of the side-by-side segments, so both run on this corpus.
+        var policy = QueryPolicy.Default with { MinWindow = LeafTimeInfo.Block, SinglePass = 16, Parallelism = 3, ParallelAfter = 200 };
         await using TestIndex index = await TestIndex.OpenAsync(policy);
         Corpus corpus = await Corpus.BuildAsync(index, seed: 20261202);
         await index.Handle.CommitAsync(new SearchFeedPosition(null, 1), CancellationToken.None);

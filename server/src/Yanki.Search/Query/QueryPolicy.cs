@@ -118,6 +118,12 @@ internal static class FormSelection
 /// <param name="TypoMaxExpansions">Most index terms one query term expands to (the most frequent ones).</param>
 /// <param name="TypoMaxCandidates">Most candidate terms examined per query term.</param>
 /// <param name="SnippetLength">Longest snippet, UTF-16 units (K9 box: 200).</param>
+/// <param name="Parallelism">
+/// Segments a term-form walk reads side by side once it has done <paramref name="ParallelAfter"/> units of work (lead
+/// postings and advances) without filling its page; 1 reads them one after the other. The default is half the processors
+/// the process may use, at least 1 and at most 8.
+/// </param>
+/// <param name="ParallelAfter">Work units after which a term-form walk reads its next segments side by side.</param>
 internal sealed record QueryPolicy(
     FilterForm? ForcedForm = null,
     int MinWindow = 4_096,
@@ -127,10 +133,15 @@ internal sealed record QueryPolicy(
     int TypoTwoEditsLength = 8,
     int TypoMaxExpansions = 8,
     int TypoMaxCandidates = 256,
-    int SnippetLength = 200)
+    int SnippetLength = 200,
+    int Parallelism = -1,
+    long ParallelAfter = 500_000)
 {
     /// <summary>The product's policy.</summary>
     public static QueryPolicy Default { get; } = new();
+
+    /// <summary>The side-by-side degree: <see cref="Parallelism"/>, or its default when not set (−1).</summary>
+    public int Parallelism { get; init; } = Parallelism > 0 ? Parallelism : Math.Clamp(Environment.ProcessorCount / 2, 1, 8);
 
     /// <summary>
     /// Called at every periodic cancellation check of a query's loops, just before the token is read (tests: it lets one
