@@ -82,15 +82,18 @@ public sealed class TypoToleranceTests
     }
 
     /// <summary>
-    /// P20 (hd) (1): with more than eight terms that would expand, none does; quoted, short, digit and phrase terms do not
-    /// count. A typo cursor an older build gave such a query continues with the strict results after it, none repeated.
+    /// P20 (hd) (1): with more terms that would expand than <see cref="QueryPolicy.TypoMaxTerms"/>, none does; quoted,
+    /// short, digit and phrase terms do not count. A typo cursor an older build gave such a query continues with the
+    /// strict results after it, none repeated. The cases sit at the limit and one over it, whatever its value.
     /// </summary>
     [Theory]
-    [InlineData(8, true)]
-    [InlineData(9, false)]
-    public async Task More_than_eight_expandable_terms_get_no_tolerance(int expandable, bool tolerant)
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public async Task Expandable_terms_over_the_limit_get_no_tolerance(int overLimit, bool tolerant)
     {
+        int expandable = QueryPolicy.Default.TypoMaxTerms + overLimit;
         string[] words = ["kalem", "defter", "kitap", "lamba", "perde", "dolap", "sandalye", "bardak"];
+        Assert.True(expandable - 1 <= words.Length, "the test needs a word for every expandable term but the typo");
         string others = "\"masa\" su 4712 ön-ek"; // four clauses that never expand
         string query = $"{others} {string.Join(' ', words[..(expandable - 1)])} istanbl";
         string body = $"{string.Join(' ', words)} su 4712 masa ön-ek";

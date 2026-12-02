@@ -11,7 +11,7 @@ namespace Yanki.Search.Query;
 /// a term's expansion is bounded). Each single-token clause whose stem is long enough expands to the most frequent
 /// stems of the index within one edit (two for long stems), with the same first letter; phrases, quoted words and a stem
 /// that holds a digit do not expand (P20 (hc) (2): a number is an identifier, "4712" must not find "471"); a query with
-/// more than eight expandable terms does not expand at all (P20 (hd) (1)).
+/// more expandable terms than <see cref="QueryPolicy.TypoMaxTerms"/> does not expand at all (P20 (hd) (1)).
 /// The bounds are <see cref="QueryPolicy"/>'s and are the K9 box's of docs/protocol.md. Decided (P20 (y)): candidates
 /// and their frequency ranking come from the whole index, conversations the caller cannot read included, so that real
 /// words win over other people's typos; every result still passes the authorization filter, so the choice reveals at
