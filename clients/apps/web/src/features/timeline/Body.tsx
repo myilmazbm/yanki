@@ -1,7 +1,10 @@
+import { useRouter } from '@tanstack/react-router';
 import { memo } from 'react';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { useSelfId, useUserName } from '../../data/index.ts';
 import { cx, useT } from '../../ui/index.ts';
+import { appAddress } from '../../text/appLink.ts';
+import type { AppAddress } from '../../text/appLink.ts';
 import { parseBody } from '../../text/format.ts';
 import type { Block, Inline, MentionList } from '../../text/format.ts';
 import { timelineMessages } from './messages.ts';
@@ -10,7 +13,7 @@ import { timelineMessages } from './messages.ts';
  * A message body drawn from the K12 format. The body is parsed into nodes and every node becomes
  * a React element whose text is a child, so nothing of a body ever reaches the DOM as HTML (T13).
  * Links carry only the schemes the parser allowed and open in a new tab without an opener or a
- * referrer.
+ * referrer; a link to one of the app's own addresses is followed in this tab ({@link AppLink}).
  */
 export const Body = memo(function Body({
   body,
@@ -94,26 +97,70 @@ function renderInlines(nodes: readonly Inline[], prefix: string, inLink: boolean
         );
       case 'del':
         return <del key={key}>{renderInlines(node.c, key, inLink)}</del>;
-      case 'link':
+      case 'link': {
         // A bare address inside a link's text stays text: links do not nest.
         if (inLink) return <span key={key}>{renderInlines(node.c, key, true)}</span>;
+        const address = appAddress(node.href, window.location.origin);
+        if (address !== undefined)
+          return (
+            <AppLink key={key} href={node.href} address={address}>
+              {renderInlines(node.c, key, true)}
+            </AppLink>
+          );
         return (
           <a
             key={key}
             href={node.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-accent-fg underline underline-offset-2 hover:text-accent-hover"
+            className={linkClass}
           >
             {renderInlines(node.c, key, true)}
           </a>
         );
+      }
       case 'mention':
         return <Mention key={key} userId={node.userId} />;
       case 'everyone':
         return <Everyone key={key} />;
     }
   });
+}
+
+const linkClass = 'text-accent-fg underline underline-offset-2 hover:text-accent-hover';
+
+/**
+ * A link to the app's own address (P20 (gi)): drawn as any link, with its own address, and
+ * followed by the router in this tab, a message link jumping to its message. A modified click
+ * (a new tab or window asked for) is left to the browser.
+ */
+function AppLink({
+  href,
+  address,
+  children,
+}: {
+  readonly href: string;
+  readonly address: AppAddress;
+  readonly children: ReactNode;
+}) {
+  const router = useRouter();
+  const follow = (event: MouseEvent<HTMLAnchorElement>): void => {
+    if (event.defaultPrevented || event.button !== 0) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    void (address.to === '/teams/$teamId'
+      ? router.navigate({ to: address.to, params: { teamId: address.teamId } })
+      : router.navigate({
+          to: address.to,
+          params: { conversationId: address.conversationId },
+          search: address.search,
+        }));
+  };
+  return (
+    <a href={href} rel="noopener noreferrer" className={linkClass} onClick={follow}>
+      {children}
+    </a>
+  );
 }
 
 const mentionClass = 'rounded-sm px-0.5 font-semibold';
