@@ -13,6 +13,7 @@ import {
   useConversationTitler,
   useDirectoryCache,
   useM3Gate,
+  useSelfId,
   useUserName,
 } from '../../data/index.ts';
 import { UserPicker } from '../../data/people/UserPicker.tsx';
@@ -502,6 +503,14 @@ function ResultRow({ result }: { readonly result: SearchResult }) {
   const view = useConversation(result.conversationId);
   const conversation = useConversationName(view);
   const sender = useUserName(result.senderId);
+  const self = useSelfId();
+  // A direct chat is named by the other person: the row does not say that name twice (P20 (gy) 5).
+  const where =
+    view?.type !== 'dm'
+      ? t('inConversation', { name: conversation })
+      : result.senderId === self
+        ? t('inDirectWith', { name: conversation })
+        : t('inDirect');
   return (
     <li>
       <Link
@@ -517,7 +526,7 @@ function ResultRow({ result }: { readonly result: SearchResult }) {
       >
         <span className="flex flex-wrap items-baseline gap-x-2 text-sm text-fg-muted">
           <span className="font-semibold text-fg">{sender}</span>
-          <span>{t('inConversation', { name: conversation })}</span>
+          <span>{where}</span>
           {result.parentId === undefined ? null : (
             <span className="flex items-center gap-1 [&_svg]:size-(--yk-size-icon-sm)">
               <CornerDownRight aria-hidden />

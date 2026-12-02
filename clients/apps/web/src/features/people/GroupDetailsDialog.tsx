@@ -3,8 +3,10 @@ import { isYankiApiError } from '@yanki/core';
 import type { ConversationMember, DirectoryUser } from '@yanki/core';
 import { LogOut, MoreHorizontal, UserPlus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { useRetryOnReconnect } from '../../shell/PartBoundary.tsx';
 import {
   useChatClient,
+  useConnectionState,
   useConversation,
   useConversationName,
   usePresence,
@@ -84,6 +86,7 @@ export function GroupDetailsDialog({
   const view = useConversation(conversationId);
   const name = useConversationName(view);
   const members = useGroupMembers(conversationId);
+  const online = useConnectionState() === 'online';
   const [adding, setAdding] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const list = members.list ?? [];
@@ -138,7 +141,10 @@ export function GroupDetailsDialog({
                   </Button>
                 }
               >
-                {groupProblem(t, 'load', members.error)}
+                {/* Read again by itself when the connection is back (P20 (gy) 5). */}
+                {!online && !isHttpError(members.error)
+                  ? t('groupLoadOffline')
+                  : groupProblem(t, 'load', members.error)}
               </Banner>
             )
           ) : (
@@ -401,7 +407,15 @@ function ConfirmStep({
   );
 }
 
-/** The group's members (the M2 route), read when the dialog opens and after a change. */
+/** An answer of the server, as opposed to a request that did not reach it. */
+function isHttpError(error: unknown): boolean {
+  return isYankiApiError(error) && error.reason === 'http';
+}
+
+/**
+ * The group's members (the M2 route), read when the dialog opens, after a change, and again when
+ * the connection comes back after a read that failed (the dialog may have opened offline).
+ */
 function useGroupMembers(conversationId: string) {
   const client = useChatClient();
   const [list, setList] = useState<readonly ConversationMember[] | undefined>();
@@ -427,5 +441,8 @@ function useGroupMembers(conversationId: string) {
     setError(undefined);
     setRound((value) => value + 1);
   }, []);
+  useRetryOnReconnect(() => {
+    if (error !== undefined) reload();
+  });
   return { list, error, reload };
 }

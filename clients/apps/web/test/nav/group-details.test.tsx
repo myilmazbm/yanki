@@ -5,7 +5,10 @@ import userEvent from '@testing-library/user-event';
 import { YankiApiError } from '@yanki/core';
 import type { ChatClient, ConversationMember } from '@yanki/core';
 import { createTranslator } from '@yanki/i18n';
+import { act } from 'react';
 import { afterEach, expect, test } from 'vitest';
+import { registerConnectionSource } from '../../src/platform/connection.ts';
+import type { ConnectionState } from '../../src/platform/connection.ts';
 import { GroupDetailsDialog } from '../../src/features/people/GroupDetailsDialog.tsx';
 import { peopleMessages } from '../../src/features/people/messages.ts';
 import { renderAt } from '../teams/render.tsx';
@@ -17,7 +20,7 @@ const t = createTranslator(peopleMessages, 'tr');
 const GROUP = '0193a2b4-0000-7000-8000-0000000000e7';
 const NEW = '0193a2b4-0000-7000-8000-0000000000e8';
 
-function groupClient(selfRole: 'owner' | 'member') {
+function groupClient(selfRole: 'owner' | 'member', offlineReads = 0) {
   const chat = new FakeChat();
   chat.put(view(GROUP, { type: 'group', title: 'Proje' }));
   chat.directory.remember([
@@ -31,8 +34,13 @@ function groupClient(selfRole: 'owner' | 'member') {
   ];
   const calls: string[] = [];
   let refuse = false;
+  let unreachable = offlineReads;
   Object.assign(chat.client, {
-    members: () => Promise.resolve({ membersRev: 1n, members }),
+    members: () => {
+      if (unreachable-- > 0)
+        return Promise.reject(new YankiApiError({ reason: 'transport', message: 'offline' }));
+      return Promise.resolve({ membersRev: 1n, members });
+    },
     addMembers: (_id: string, userIds: readonly string[]) => {
       calls.push(`add ${userIds.join(',')}`);
       members = [...members, ...userIds.map((userId) => ({ userId, role: 'member' as const }))];
@@ -116,4 +124,33 @@ test('the owner removes a member; a refusal stays in the confirmation, in words'
   expect(await within(confirm).findByText(t('groupForbiddenRemove'))).toBeTruthy();
   expect(group.calls).toEqual([`remove ${OTHER}`]);
   expect(group.closed()).toBe(false);
+});
+
+test('opened offline, the dialog says it waits and reads the members when the connection is back', async () => {
+  let state: ConnectionState = 'offline';
+  const listeners = new Set<() => void>();
+  const undo = registerConnectionSource({
+    getState: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  });
+  try {
+    groupClient('member', 1);
+    const dialog = await screen.findByRole('dialog', {
+      name: t('groupTitle', { name: 'Proje' }),
+    });
+    expect(await within(dialog).findByText(t('groupLoadOffline'))).toBeTruthy();
+    state = 'online';
+    act(() => {
+      for (const listener of listeners) listener();
+    });
+    const list = await within(dialog).findByRole('list', {
+      name: t('groupMembersOf', { name: 'Proje' }),
+    });
+    expect(within(list).getByText('Ayşe Yılmaz')).toBeTruthy();
+  } finally {
+    undo();
+  }
 });

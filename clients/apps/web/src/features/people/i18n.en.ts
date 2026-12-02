@@ -42,6 +42,8 @@ export default {
   groupMemberCount: { one: '{count} member', other: '{count} members' },
   groupMembersOf: 'Members of {name}',
   groupLoading: 'Loading members',
+  groupLoadOffline:
+    'The members could not be read: there is no connection. They will be read again when it is back.',
   groupRetry: 'Try again',
   groupYou: 'you',
   groupOwner: 'Owner',

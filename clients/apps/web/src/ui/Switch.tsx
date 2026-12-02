@@ -27,14 +27,15 @@ export function Switch({
   const descriptionId = description === undefined ? undefined : `${id}-description`;
   return (
     <div className={cx('flex items-start justify-between gap-4', className)}>
-      <label htmlFor={id} className="flex flex-col text-md text-fg">
-        <span>{label}</span>
+      {/* The name is the label alone; the description is read once, as the description. */}
+      <div className="flex flex-col text-md text-fg">
+        <label htmlFor={id}>{label}</label>
         {description === undefined ? null : (
           <span id={descriptionId} className="text-sm text-fg-muted">
             {description}
           </span>
         )}
-      </label>
+      </div>
       <input
         id={id}
         type="checkbox"

@@ -25,7 +25,7 @@ export default {
   mentionListLabel: 'People to mention',
   mentionLoading: 'Loading people',
   mentionFailed: 'People cannot be loaded right now.',
-  mentionNone: 'No one matches.',
+  mentionNone: 'No one in this conversation matches.',
   mentionTypeName: 'Start typing a name.',
   mentionCount: { one: '{count} suggestion', other: '{count} suggestions' },
   editLabel: 'Edit message',
