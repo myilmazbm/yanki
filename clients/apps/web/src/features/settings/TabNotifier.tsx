@@ -6,6 +6,7 @@ import { brand } from '@yanki/tokens';
 import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import {
+  nameWithTeam,
   useChatClient,
   useDirectoryCache,
   usePageReadable,
@@ -80,6 +81,8 @@ export function describe(
   lookup: (userId: string) => DirectoryLookup,
   t: T,
   content: NotifyContent,
+  /** The name of a channel's team when the team list holds it: the title carries it (P20 (fz)). */
+  teamName?: string,
 ): { title: string; body: string } {
   if (content === 'hidden') return { title: brand.name, body: t('notifyHiddenBody') };
   const senderLookup = lookup(message.senderId);
@@ -98,9 +101,12 @@ export function describe(
   const conversation =
     view.type === 'dm'
       ? (senderLookup?.displayName ?? brand.name)
-      : view.title !== undefined && view.title !== ''
-        ? view.title
-        : t(view.general === true ? 'notifyGeneral' : 'notifyGroup');
+      : nameWithTeam(
+          view.title !== undefined && view.title !== ''
+            ? view.title
+            : t(view.general === true ? 'notifyGeneral' : 'notifyGroup'),
+          view.type === 'channel' ? teamName : undefined,
+        );
   if (content === 'sender') return { title: conversation, body: t('notifyNewMessage') };
   const text = plainText(
     message.body,
@@ -155,13 +161,19 @@ function useMessageNotifications(): void {
           directory.request([userId]);
         }),
       show: (view, message) => {
-        const { content } = getNotifyPrefs(client.store.getState().userId);
+        const state = client.store.getState();
+        const { content } = getNotifyPrefs(state.userId);
+        const team =
+          view.teamId === undefined
+            ? undefined
+            : state.teams.find((entry) => entry.team.id === view.teamId)?.team.name;
         const { title, body } = describe(
           view,
           message,
           (id) => directory.get(id),
           live.current.t,
           content,
+          team,
         );
         let shown: Notification;
         try {

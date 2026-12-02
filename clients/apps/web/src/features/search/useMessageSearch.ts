@@ -50,7 +50,11 @@ export interface MessageSearch {
 interface Resolvers {
   readonly client: ChatClient;
   readonly directory: DirectoryCache;
-  readonly name: (view: ConversationView, peerName: string) => string;
+  /** The conversation's shown name (`useConversationTitler`): its own and with its team's. */
+  readonly name: (
+    view: ConversationView,
+    peerName: string,
+  ) => { readonly name: string; readonly full: string };
   readonly unknownPeer: string;
 }
 
@@ -187,7 +191,7 @@ export function useMessageSearch(
  * Names to ids for the typed filters. `from:`: an id as is; otherwise the directory's people whose
  * name or user name equals the value (folded), or the only one it finds; an ambiguous name is left
  * unresolved (the person control picks exactly). `in:`: a conversation of the list by its shown
- * name (folded): an exact match, or the only one that starts with the value.
+ * name ({@link matchConversation}).
  */
 function makeResolvers({ client, directory, name, unknownPeer }: Resolvers) {
   return {
@@ -219,24 +223,51 @@ function makeResolvers({ client, directory, name, unknownPeer }: Resolvers) {
         const known = conversations.find((view) => view.id === normalizeId(value));
         return Promise.resolve(known?.id);
       }
-      const folded = foldName(value);
-      const named = conversations.map((view) => ({
-        id: view.id,
-        name: foldName(
-          name(
-            view,
-            view.dmPeerId === undefined
-              ? unknownPeer
-              : (directory.get(view.dmPeerId)?.displayName ?? unknownPeer),
-          ),
+      return Promise.resolve(
+        matchConversation(
+          value,
+          conversations.map((view) => ({
+            id: view.id,
+            ...name(
+              view,
+              view.dmPeerId === undefined
+                ? unknownPeer
+                : (directory.get(view.dmPeerId)?.displayName ?? unknownPeer),
+            ),
+          })),
         ),
-      }));
-      const exact = named.filter((entry) => entry.name === folded);
-      if (exact.length === 1) return Promise.resolve(exact.at(0)?.id);
-      const prefix = named.filter((entry) => entry.name.startsWith(folded));
-      return Promise.resolve(prefix.length === 1 ? prefix.at(0)?.id : undefined);
+      );
     },
   };
+}
+
+/** Folded for `in:`: the separator of a channel's team and every run of white space are one space. */
+function foldForIn(text: string): string {
+  return foldName(text)
+    .replace(/[\s·]+/gu, ' ')
+    .trim();
+}
+
+/**
+ * The conversation an `in:` value names (P20 (fz)): by its own name or by its name with its team's
+ * ("Genel" and "Genel · Operasyon", the separator typed or not), folded; an exact match of
+ * exactly one conversation, else the only one either form starts with. Two teams' "General" are
+ * told apart by the team only: the bare name alone names neither.
+ */
+export function matchConversation(
+  value: string,
+  conversations: readonly { readonly id: string; readonly name: string; readonly full: string }[],
+): string | undefined {
+  const folded = foldForIn(value);
+  if (folded === '') return undefined;
+  const named = conversations.map((entry) => ({
+    id: entry.id,
+    forms: [foldForIn(entry.name), foldForIn(entry.full)],
+  }));
+  const exact = named.filter((entry) => entry.forms.includes(folded));
+  if (exact.length > 0) return exact.length === 1 ? exact.at(0)?.id : undefined;
+  const prefix = named.filter((entry) => entry.forms.some((form) => form.startsWith(folded)));
+  return prefix.length === 1 ? prefix.at(0)?.id : undefined;
 }
 
 /** Whether an error is the server's answer with this status. */

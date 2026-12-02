@@ -1,9 +1,18 @@
 import { useNavigate } from '@tanstack/react-router';
 import { uuidv7 } from '@yanki/core';
-import type { ChannelVisibility, DirectoryUser, Team } from '@yanki/core';
-import { useId, useRef, useState } from 'react';
+import type {
+  Channel,
+  ChannelVisibility,
+  ChatState,
+  ConversationView,
+  DirectoryUser,
+  Team,
+  TeamView,
+} from '@yanki/core';
+import { sameItems } from '@yanki/hooks';
+import { useCallback, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useChatClient } from '../../data/index.ts';
+import { useChatClient, useChatSelector } from '../../data/index.ts';
 import { UserPicker } from '../../data/people/UserPicker.tsx';
 import {
   announce,
@@ -19,6 +28,9 @@ import {
 import { teamsMessages } from './messages.ts';
 import { problemText } from './problems.ts';
 import type { TeamAction } from './problems.ts';
+import { canJoinChannel, sameNamedChannel, sameNamedTeams } from './rules.ts';
+
+const teamsOf = (state: ChatState): readonly TeamView[] => state.teams;
 
 /** docs/protocol.md "Sınırlar ve hız (M3)": team name 100, description and topic 1,000 code points. */
 export const MAX_TEAM_NAME = 100;
@@ -103,6 +115,12 @@ export function CreateTeamDialog({
   const nameTooLong = codePoints(trimmed) > MAX_TEAM_NAME;
   const descriptionTooLong = codePoints(description.trim()) > MAX_DESCRIPTION;
   const valid = trimmed !== '' && !nameTooLong && !descriptionTooLong;
+  // A team of the caller with the same name: a note, not a block (P20 (au), (fz)).
+  const teams = useChatSelector(teamsOf);
+  const namesakes = sameNamedTeams(
+    trimmed,
+    teams.map((view) => view.team),
+  );
 
   function close(next: boolean) {
     if (!next) {
@@ -169,6 +187,7 @@ export function CreateTeamDialog({
             setName(event.currentTarget.value);
           }}
         />
+        {namesakes.length === 0 ? null : <SameNamedTeams teams={namesakes} />}
         <TextArea
           label={t('teamDescription')}
           value={description}
@@ -178,6 +197,31 @@ export function CreateTeamDialog({
         {submit.error === null ? null : <Banner tone="danger">{submit.error}</Banner>}
       </form>
     </Dialog>
+  );
+}
+
+/**
+ * The caller already has a team with the typed name: what the client holds to tell them apart (the
+ * caller's role and the description; the owner is not in the store and is not asked for).
+ */
+function SameNamedTeams({ teams }: { readonly teams: readonly Team[] }) {
+  const t = useT(teamsMessages);
+  const first = teams.at(0);
+  if (first === undefined) return null;
+  return (
+    <div role="status" className="flex flex-col gap-1 text-sm text-fg-muted">
+      <p>{t('teamExists', { name: first.name, count: teams.length })}</p>
+      <ul className="list-disc ps-5">
+        {teams.map((team) => (
+          <li key={team.id}>
+            {t(team.role === 'owner' ? 'roleOwner' : 'roleMember')}
+            {' · '}
+            {team.description ?? t('teamNoDescription')}
+          </li>
+        ))}
+      </ul>
+      <p>{t('teamExistsHint')}</p>
+    </div>
   );
 }
 
@@ -271,27 +315,65 @@ export function EditTeamDialog({
   );
 }
 
-/** A new channel of a team (any team member): public or private; the creator owns it. */
+/** The channels of a team in the caller's tree, as the duplicate rule reads them. */
+function treeChannels(teamId: string) {
+  return (state: ChatState): readonly ConversationView[] =>
+    state.conversations.filter((view) => view.type === 'channel' && view.teamId === teamId);
+}
+
+/**
+ * A new channel of a team (any team member): public or private; the creator owns it. A channel the
+ * team already shows under the same name (folded) is offered instead and no second one is made
+ * (P20 (fz)): `known` is the team page's channel list, joined with the channels of the tree.
+ */
 export function CreateChannelDialog({
-  teamId,
+  team,
+  known,
   open,
   onOpenChange,
 }: {
-  readonly teamId: string;
+  readonly team: Team;
+  readonly known: readonly Channel[];
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
   const t = useT(teamsMessages);
   const client = useChatClient();
   const navigate = useNavigate();
+  const teamId = team.id;
   const [title, setTitle] = useState('');
   const [topic, setTopic] = useState('');
   const [visibility, setVisibility] = useState<ChannelVisibility>('public');
   const submit = useSubmit('createChannel');
+  const joining = useSubmit('joinChannel');
   const key = useRef<{ signature: string; requestId: string } | null>(null);
   const trimmed = title.trim();
   const topicTooLong = codePoints(topic.trim()) > MAX_DESCRIPTION;
-  const valid = trimmed !== '' && !topicTooLong;
+  const tree = useChatSelector(
+    useCallback((state: ChatState) => treeChannels(teamId)(state), [teamId]),
+    sameItems,
+  );
+  const existing = sameNamedChannel(
+    trimmed,
+    [
+      ...known,
+      ...tree
+        .filter((view) => !known.some((channel) => channel.id === view.id))
+        .map((view) => fromTree(view, teamId)),
+    ],
+    t('general'),
+  );
+  const valid = trimmed !== '' && !topicTooLong && existing === undefined;
+  const shownName = (channel: Channel): string =>
+    channel.general ? t('general') : (channel.title ?? '');
+
+  async function goTo(channel: Channel): Promise<void> {
+    close(false);
+    await navigate({
+      to: '/teams/channel/$conversationId',
+      params: { conversationId: channel.id },
+    });
+  }
 
   function close(next: boolean) {
     if (!next) {
@@ -299,6 +381,7 @@ export function CreateChannelDialog({
       setTopic('');
       setVisibility('public');
       submit.reset();
+      joining.reset();
       key.current = null;
     }
     onOpenChange(next);
@@ -332,6 +415,7 @@ export function CreateChannelDialog({
         className="flex flex-col gap-3"
         onSubmit={(event) => {
           event.preventDefault();
+          // A same-named channel is offered instead; nothing is created (Enter included).
           if (!valid) return;
           const signature = `${trimmed}\n${topic.trim()}\n${visibility}`;
           if (key.current?.signature !== signature)
@@ -364,6 +448,40 @@ export function CreateChannelDialog({
             setTitle(event.currentTarget.value);
           }}
         />
+        {existing === undefined ? null : (
+          <Banner
+            tone="warning"
+            action={
+              existing.isMember ? (
+                <Button size="sm" onClick={() => void goTo(existing)}>
+                  {t('goToChannel')}
+                </Button>
+              ) : canJoinChannel({
+                  teamRole: team.role,
+                  isMember: false,
+                  general: existing.general,
+                  visibility: existing.visibility,
+                }) ? (
+                <Button
+                  size="sm"
+                  disabled={joining.busy}
+                  onClick={() => {
+                    void joining.run(async () => {
+                      await client.joinChannel(existing.id);
+                      announce(t('joined', { name: shownName(existing) }));
+                      await goTo(existing);
+                    });
+                  }}
+                >
+                  {t('join')}
+                </Button>
+              ) : undefined
+            }
+          >
+            {t('channelExists', { name: shownName(existing) })}
+          </Banner>
+        )}
+        {joining.error === null ? null : <Banner tone="danger">{joining.error}</Banner>}
         <TextArea
           label={t('channelTopic')}
           value={topic}
@@ -383,6 +501,20 @@ export function CreateChannelDialog({
       </form>
     </Dialog>
   );
+}
+
+/** A tree channel as the team page's list would show it (enough for the duplicate rule). */
+function fromTree(view: ConversationView, teamId: string): Channel {
+  return {
+    id: view.id,
+    teamId,
+    ...(view.title === undefined ? {} : { title: view.title }),
+    visibility: view.visibility ?? 'public',
+    general: view.general === true,
+    archived: view.archived === true,
+    memberCount: 0,
+    isMember: true,
+  };
 }
 
 /**

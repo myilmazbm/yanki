@@ -1,4 +1,5 @@
-import type { Channel, ConversationRole, TeamRole } from '@yanki/core';
+import { foldName } from '@yanki/core';
+import type { Channel, ConversationRole, Team, TeamRole } from '@yanki/core';
 
 /**
  * The rule table of docs/protocol.md "Takımlar ve kanallar" (T5, P4, P13 (a), P15 (a)) as the
@@ -88,4 +89,40 @@ export function canLeaveChannel(access: ChannelAccess): boolean {
 /** The team's name and description, adding and removing members, team roles: the team owner. */
 export function canManageTeam(teamRole: TeamRole): boolean {
   return teamRole === 'owner';
+}
+
+/**
+ * A name as the duplicate rules compare it: the product's folding (docs/protocol.md "Katlama":
+ * case and the Turkish letters, so "GENEL", "genel" and "Genel" are one name, as are "İşler",
+ * "isler" and "IŞLER"), white space at the ends dropped and every run inside it one space.
+ */
+export function foldTitle(text: string): string {
+  return foldName(text).replace(/\s+/gu, ' ').trim();
+}
+
+/**
+ * A channel of the team that already carries `title` (P20 (fz), client side only): the first
+ * channel of `known`, in its order, whose shown name folds as the title does. `known` is what this
+ * client knows of the team: the team page's channel list (the open channels the caller has not
+ * joined included, and for a team owner the private ones) and the channels of the caller's tree.
+ * A private channel the caller cannot see is in neither, so it never blocks and is never named.
+ * `generalName` is the General channel's shown name (it has no title on the wire).
+ */
+export function sameNamedChannel(
+  title: string,
+  known: readonly Channel[],
+  generalName: string,
+): Channel | undefined {
+  const wanted = foldTitle(title);
+  if (wanted === '') return undefined;
+  return known.find(
+    (channel) => foldTitle(channel.general ? generalName : (channel.title ?? '')) === wanted,
+  );
+}
+
+/** The caller's teams that already carry `name` (folded as {@link foldTitle}): a note, never a block (P20 (au)). */
+export function sameNamedTeams(name: string, teams: readonly Team[]): readonly Team[] {
+  const wanted = foldTitle(name);
+  if (wanted === '') return [];
+  return teams.filter((team) => foldTitle(team.name) === wanted);
 }

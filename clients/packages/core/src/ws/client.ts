@@ -42,6 +42,11 @@ const FATAL_CLOSE_GRACE_MS = 5_000;
 const CLOSE_WATCHDOG_MS = 3_000;
 /** How long to wait for `onclose` after the socket reported `onerror`. */
 const ERROR_CLOSE_WATCHDOG_MS = 3_000;
+/**
+ * How long the `Pong` of the probe sent when the network signal changes may take before the open
+ * connection counts as dropped (docs/protocol.md, the heartbeat table).
+ */
+const NETWORK_PROBE_TIMEOUT_MS = 3_000;
 /** Synthetic close code used when a watchdog has to fabricate a close event. */
 const CLOSE_ABNORMAL = 1006;
 /** The only close code this client ever *sends*; the reason string carries the detail. */
@@ -66,7 +71,8 @@ type TimerName =
   | 'handshake'
   | 'closeWatchdog'
   | 'errorWatchdog'
-  | 'fatalGrace';
+  | 'fatalGrace'
+  | 'networkProbe';
 
 interface PendingRequest {
   resolve: (ack: Ack) => void;
@@ -99,6 +105,7 @@ function resolveOptions(options: WsClientOptions): ResolvedWsClientOptions {
     backoff: { ...DEFAULT_BACKOFF, ...options.backoff },
     retryOnAuthFailure: options.retryOnAuthFailure ?? false,
     dedupeCapacity: options.dedupeCapacity ?? 2048,
+    network: options.network,
   };
 }
 
@@ -137,6 +144,14 @@ class YankiWsClient implements WsClient {
   private endpointIndex = -1;
   /** Whether the current connection completed its handshake (an uncontrolled drop needs one). */
   private reachedOpen = false;
+  /** The network signal's last word (`true` without a signal). */
+  private networkOnline = true;
+  /** Unsubscribes from the network signal; `null` while not watching it. */
+  private networkWatch: (() => void) | null = null;
+  /** When the armed reconnect attempt fires (the timer clock), `null` while none is armed. */
+  private reconnectDueAt: number | null = null;
+  /** The `Ping.ts` of the network probe awaiting its `Pong`, `null` while none is out. */
+  private probeTs: bigint | null = null;
 
   constructor(options: WsClientOptions) {
     this.options = resolveOptions(options);
@@ -176,6 +191,7 @@ class YankiWsClient implements WsClient {
 
   connect(): void {
     this.closedByUser = false;
+    this.watchNetwork();
     if (
       this.currentState === 'connecting' ||
       this.currentState === 'authenticating' ||
@@ -415,6 +431,10 @@ class YankiWsClient implements WsClient {
         return;
       case 'pong': {
         this.clearTimer('pong');
+        if (this.probeTs !== null && frame.body.value.ts >= this.probeTs) {
+          this.probeTs = null;
+          this.clearTimer('networkProbe');
+        }
         const rtt = this.options.timers.now() - Number(frame.body.value.ts);
         this.lastRttMs = rtt;
         this.emitSafe('rtt', rtt);
@@ -567,6 +587,8 @@ class YankiWsClient implements WsClient {
     this.clearTimer('pong');
     this.clearTimer('handshake');
     this.clearTimer('fatalGrace');
+    this.clearTimer('networkProbe');
+    this.probeTs = null;
     this.detachSocket();
     this.currentWelcome = null;
 
@@ -640,6 +662,11 @@ class YankiWsClient implements WsClient {
       // endpoint after a uniform delay in [0, 2 s], so the clients of a dead node spread out
       // over the survivors; later attempts follow the normal backoff.
       this.reachedOpen = false;
+      if (!this.networkOnline) {
+        // No network by the signal: the counter stays where it stood (it was reset by Welcome).
+        this.armReconnect(this.offlineDelayMs(), trigger, code);
+        return;
+      }
       this.attempt += 1;
       this.armReconnect(
         Math.floor(this.options.random() * UNCONTROLLED_DROP_WINDOW_MS),
@@ -652,9 +679,22 @@ class YankiWsClient implements WsClient {
   }
 
   private scheduleBackoffReconnect(reason: ReconnectReason, closeCode: number | undefined): void {
+    if (!this.networkOnline) {
+      // docs/protocol.md "Yeniden bağlanma ve resume": while the signal says there is no network,
+      // try only at the maximum interval (the signal can be wrong) and do not climb.
+      this.armReconnect(this.offlineDelayMs(), reason, closeCode);
+      return;
+    }
     const delay = backoffDelayMs(this.attempt, this.options.backoff, this.options.random);
     this.attempt += 1;
     this.armReconnect(delay, reason, closeCode);
+  }
+
+  /** The backoff's maximum interval with its jitter, whatever the attempt number. */
+  private offlineDelayMs(): number {
+    const { maxMs, jitter } = this.options.backoff;
+    const spread = maxMs * jitter;
+    return Math.max(0, Math.round(maxMs - spread + this.options.random() * spread * 2));
   }
 
   private armReconnect(
@@ -664,15 +704,102 @@ class YankiWsClient implements WsClient {
   ): void {
     // Arm the timer before telling anyone, so a listener that calls connect() synchronously
     // cancels it instead of racing it.
+    this.setReconnectTimer(delayMs);
+    this.setState('reconnecting');
+    this.emitSafe('reconnectScheduled', { attempt: this.attempt, delayMs, reason, closeCode });
+  }
+
+  private setReconnectTimer(delayMs: number): void {
+    this.reconnectDueAt = this.options.timers.now() + delayMs;
     this.setTimer(
       'reconnect',
       () => {
+        this.reconnectDueAt = null;
         void this.openConnection();
       },
       delayMs,
     );
-    this.setState('reconnecting');
-    this.emitSafe('reconnectScheduled', { attempt: this.attempt, delayMs, reason, closeCode });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Network signal
+  // ---------------------------------------------------------------------------
+
+  /** Follows the network signal from the first `connect()` until the client is closed. */
+  private watchNetwork(): void {
+    const network = this.options.network;
+    if (network === undefined || this.networkWatch !== null) return;
+    this.networkOnline = network.online;
+    this.networkWatch = network.subscribe((online) => {
+      this.onNetworkChange(online);
+    });
+  }
+
+  private unwatchNetwork(): void {
+    const unsubscribe = this.networkWatch;
+    if (unsubscribe === null) return;
+    this.networkWatch = null;
+    this.networkOnline = true;
+    unsubscribe();
+  }
+
+  private onNetworkChange(online: boolean): void {
+    if (online === this.networkOnline) return;
+    this.networkOnline = online;
+    if (this.currentState === 'open') {
+      // The link may have died with the change (or survived it): probe it at once instead of
+      // waiting for the heartbeat's own deadline.
+      this.probeLink();
+      return;
+    }
+    if (!online || this.currentState !== 'reconnecting' || this.reconnectDueAt === null) return;
+    // The network is back and an attempt is pending: move it to a uniform moment in [0, 2 s) (the
+    // window of an uncontrolled drop), unless it is due sooner. The counter does not move, so a
+    // failed attempt goes on backing off from where it stood.
+    const delay = Math.floor(this.options.random() * UNCONTROLLED_DROP_WINDOW_MS);
+    if (this.options.timers.now() + delay >= this.reconnectDueAt) return;
+    this.setReconnectTimer(delay);
+  }
+
+  /** One more `Ping`; without its `Pong` within 3 s the connection counts as dropped. */
+  private probeLink(): void {
+    if (this.timers.has('networkProbe')) return;
+    const ts = BigInt(Math.trunc(this.options.timers.now()));
+    try {
+      this.writeFrame(clientFrame({ case: 'ping', value: create(PingSchema, { ts }) }));
+    } catch (error) {
+      this.options.logger.debug('probe ping could not be sent', { error });
+    }
+    this.probeTs = ts;
+    const id = this.connectionId;
+    this.setTimer(
+      'networkProbe',
+      () => {
+        this.onProbeTimeout(id);
+      },
+      NETWORK_PROBE_TIMEOUT_MS,
+    );
+  }
+
+  private onProbeTimeout(id: number): void {
+    if (this.connectionId !== id || this.currentState !== 'open') return;
+    this.emitError(
+      new YankiWsError({
+        reason: 'heartbeat',
+        message: `no Pong within ${NETWORK_PROBE_TIMEOUT_MS.toString()} ms of a network change; treating the link as dead`,
+      }),
+    );
+    // The uncontrolled-drop path at once: a dead link would hold a close handshake until the
+    // close watchdog, and the connection is to leave the open state now.
+    const socket = this.socket;
+    try {
+      socket?.close(CLOSE_NORMAL, 'network-probe-timeout');
+    } catch (error) {
+      this.options.logger.debug('socket.close() threw', { error });
+    }
+    // A transport that reported the close synchronously has been handled already.
+    if (this.socket !== socket) return;
+    this.handleClose(id, CLOSE_ABNORMAL, 'network-probe-timeout');
   }
 
   /**
@@ -826,6 +953,8 @@ class YankiWsClient implements WsClient {
     if (this.currentState === next) return;
     const previous = this.currentState;
     this.currentState = next;
+    if (next !== 'reconnecting') this.reconnectDueAt = null;
+    if (next === 'closed') this.unwatchNetwork();
     this.emitSafe('stateChange', next, previous);
   }
 

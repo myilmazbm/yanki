@@ -84,7 +84,8 @@ test('a team owner sees a private channel he is not in, without its members or c
   renderAt(chat, 'teams/$teamId', `/teams/${TEAM}?channel=${SECRET}`, TeamPage, validateTeamSearch);
 
   const dialog = await screen.findByRole('dialog', {
-    name: t('channelDetailsTitle', { name: `Channel ${SECRET.slice(-2)}` }),
+    // The open dialog hides the team's page: its title names the team (P20 (fz)).
+    name: `${t('channelDetailsTitle', { name: `Channel ${SECRET.slice(-2)}` })} · Operasyon`,
   });
   // P4: name, topic and archive are his to change; the channel is shown, its inside is not.
   expect(within(dialog).getByRole('textbox', { name: t('channelName') })).toBeTruthy();
@@ -116,7 +117,7 @@ test('a channel admin removes members but never the owner, gives no roles, and h
   renderAt(chat, 'teams/$teamId', `/teams/${TEAM}?channel=${OPEN}`, TeamPage, validateTeamSearch);
 
   const dialog = await screen.findByRole('dialog', {
-    name: t('channelDetailsTitle', { name: 'Channel f4' }),
+    name: `${t('channelDetailsTitle', { name: 'Channel f4' })} · Operasyon`,
   });
   await within(dialog).findByRole('list', { name: t('membersOf', { name: 'Channel f4' }) });
   expect(within(dialog).getByRole('button', { name: t('addMembers') })).toBeTruthy();

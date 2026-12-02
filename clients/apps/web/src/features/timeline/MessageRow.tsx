@@ -1,34 +1,31 @@
 import type { MessageView, StoredMessage } from '@yanki/core';
 import { AlertCircle, Check, Clock } from 'lucide-react';
-import { createContext, lazy, memo, Suspense, use, useId, useState } from 'react';
+import { createContext, memo, Suspense, use, useId, useState } from 'react';
 import type { FocusEvent } from 'react';
 import type { ListItemProps } from '../../ui/index.ts';
 import { Avatar, Button, cx, useFormatters, useT } from '../../ui/index.ts';
 import { NamePlaceholder, useChatClient, useDirectoryUser, useUserName } from '../../data/index.ts';
 import type { FailureNote as FailureNoteData, TimelineEntry } from '../../data/index.ts';
+import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { Body } from './Body.tsx';
 import type { RowActionHandlers } from './MessageActions.tsx';
 import { timelineMessages } from './messages.ts';
 import { dayOf, isKnownKind, rowFacts } from './rows.ts';
+import { deleteDialogPart, failureNotePart, messageActionsPart } from './parts.ts';
 import { MessageSlotsContext } from './slots.ts';
 
 /**
- * A message's actions and its delete dialog load when a row is first hovered or focused (out of
- * the first load; a row at rest carries neither).
+ * A message's actions and its delete dialog load when a row is first hovered or focused, or on
+ * idle once the conversation is open (out of the first load; a row at rest carries neither); a
+ * refused change's note when a row first has one (`parts.ts`). Each sits in a boundary of its own:
+ * a part that cannot be loaded leaves a note in its place and the rest of the row as it is.
  */
-const MessageActions = lazy(() =>
-  import('./MessageActions.tsx').then((module) => ({ default: module.MessageActions })),
-);
-const DeleteDialog = lazy(() =>
-  import('./DeleteDialog.tsx').then((module) => ({ default: module.DeleteDialog })),
-);
-/**
- * A refused change's note loads, with the actions' texts, when a row first has one: it appears
- * after the refusal arrives in any case, so loading it then adds no shift of its own.
- */
-const FailureNote = lazy(() =>
-  import('./FailureNote.tsx').then((module) => ({ default: module.FailureNote })),
-);
+const MessageActions = messageActionsPart.Component;
+const DeleteDialog = deleteDialogPart.Component;
+const FailureNote = failureNotePart.Component;
+/** The place of the action area's note: the same box the actions draw. */
+const ACTION_NOTE =
+  'w-max max-w-80 rounded-md border border-line bg-raised px-2 py-1 shadow-popover';
 
 /**
  * The keyboard movement of the timeline (the kit's `useListNavigation`), handed to the rows. Its
@@ -38,6 +35,17 @@ export const RowNavigation = createContext<{
   readonly getItemProps: (index: number) => ListItemProps;
   readonly activeIndex: number;
 } | null>(null);
+
+/**
+ * A row's list props with the tab stop of the active row as this render knows it: the latest
+ * navigation is read through a ref that is set after the rows render, so a row made active in the
+ * same render (a jump's target, P20 (gb)) would otherwise keep the old tab stop.
+ */
+export function atIndex(props: ListItemProps, index: number, activeIndex: number): ListItemProps {
+  if (index === activeIndex) return { ...props, tabIndex: 0, 'data-active': '' };
+  const { 'data-active': _active, ...rest } = props;
+  return { ...rest, tabIndex: -1 };
+}
 
 export interface MessageRowProps {
   readonly entry: TimelineEntry;
@@ -153,15 +161,19 @@ export const MessageRow = memo(function MessageRow({
         }}
         aria-labelledby={labelId}
         aria-describedby={bodyId}
+        // The jump's target is marked for everyone (P20 (gb)): `aria-current`, a word in the label,
+        // and a frame around the row besides the tint (not by colour alone).
+        {...(highlighted ? { 'aria-current': 'true' as const } : {})}
         className={cx(
           'group relative flex gap-3 rounded-md border-s-2 px-2 py-0.5 outline-none focus-inset focus-visible:outline-solid hover:bg-hover',
           mentionsMe ? 'border-accent' : 'border-transparent',
-          highlighted ? 'bg-selected' : '',
+          highlighted ? 'bg-selected ring-2 ring-accent ring-inset' : '',
         )}
       >
         <span id={labelId} className="sr-only">
           {t('messageFrom', { name, time })}
           {mentionsMe ? `, ${t('mentionsYou')}` : ''}
+          {highlighted ? `, ${t('jumpTarget')}` : ''}
         </span>
         <div className="flex w-(--yk-size-avatar-md) shrink-0 justify-center">
           {continued ? (
@@ -216,16 +228,18 @@ export const MessageRow = memo(function MessageRow({
         {/* The row's action area: shown while the row is hovered or focused. */}
         <div data-row-actions className="absolute end-2 top-0.5">
           {hot && stored !== undefined && !editing ? (
-            <Suspense fallback={null}>
-              <MessageActions
-                conversationId={stored.message.conversationId}
-                view={stored.view}
-                message={stored.message}
-                own={stored.own}
-                tabIndex={tabIndex}
-                handlers={handlers}
-              />
-            </Suspense>
+            <PartBoundary className={ACTION_NOTE}>
+              <Suspense fallback={null}>
+                <MessageActions
+                  conversationId={stored.message.conversationId}
+                  view={stored.view}
+                  message={stored.message}
+                  own={stored.own}
+                  tabIndex={tabIndex}
+                  handlers={handlers}
+                />
+              </Suspense>
+            </PartBoundary>
           ) : null}
         </div>
       </article>
@@ -276,7 +290,8 @@ function StoredContent({
   const slots = use(MessageSlotsContext);
   const conversationId = message.conversationId;
   // The view: an own edit or delete still in the queue shows at once (the pending layer).
-  const deleted = message.deletedAt !== undefined || view.pending.includes('delete');
+  const deleting = view.pending.includes('delete');
+  const deleted = message.deletedAt !== undefined || deleting;
   const known = isKnownKind(message.kind);
   const { Editor, Reactions, ThreadSummary, openThread } = slots;
   const thread = view.thread;
@@ -284,15 +299,29 @@ function StoredContent({
     <>
       <div id={bodyId}>
         {deleted ? (
-          <p className="text-sm text-fg-muted italic">
-            {t(message.deletedByModerator === true ? 'deletedByModerator' : 'deleted')}
-          </p>
+          <>
+            <p className="text-sm text-fg-muted italic">
+              {t(message.deletedByModerator === true ? 'deletedByModerator' : 'deleted')}
+            </p>
+            {/* A delete still in the queue says that it waits, as an edit does (P20 (gm)). */}
+            {deleting && message.deletedAt === undefined ? (
+              <p className="flex items-center gap-1 text-xs text-fg-muted">
+                <Clock aria-hidden className="size-(--yk-size-icon-sm)" />
+                {t(offline ? 'deletingOffline' : 'deleting')}
+              </p>
+            ) : null}
+          </>
         ) : !known ? (
           <p className="text-sm text-fg-muted italic">{t('unsupportedKind')}</p>
         ) : editing && Editor !== undefined ? (
-          <Suspense fallback={<Body body={view.displayBody} mentions={view.displayMentions} />}>
-            <Editor conversationId={conversationId} view={view} onDone={onEditDone} />
-          </Suspense>
+          <PartBoundary
+            className="mt-1"
+            keep={<Body body={view.displayBody} mentions={view.displayMentions} />}
+          >
+            <Suspense fallback={<Body body={view.displayBody} mentions={view.displayMentions} />}>
+              <Editor conversationId={conversationId} view={view} onDone={onEditDone} />
+            </Suspense>
+          </PartBoundary>
         ) : (
           <>
             <Body body={view.displayBody} mentions={view.displayMentions} />
@@ -318,9 +347,11 @@ function StoredContent({
         />
       ) : null}
       {failure === undefined ? null : (
-        <Suspense fallback={null}>
-          <FailureNote note={failure} tabIndex={tabIndex} />
-        </Suspense>
+        <PartBoundary className="mt-1">
+          <Suspense fallback={null}>
+            <FailureNote note={failure} tabIndex={tabIndex} />
+          </Suspense>
+        </PartBoundary>
       )}
     </>
   );
@@ -382,25 +413,31 @@ function RowDialogs({
   const onOpenChange = (open: boolean): void => {
     if (!open) onClose();
   };
+  // A row whose dialogs were never opened carries no boundary (the timeline is a hot path).
+  if (!used.delete && !used.reactions) return null;
   return (
-    <Suspense fallback={null}>
-      {used.delete ? (
-        <DeleteDialog
-          open={dialog?.kind === 'delete'}
-          moderator={dialog?.kind === 'delete' && dialog.moderator}
-          message={message}
-          onOpenChange={onOpenChange}
-        />
-      ) : null}
-      {ReactionDetail === undefined || !used.reactions ? null : (
-        <ReactionDetail
-          conversationId={message.conversationId}
-          view={view}
-          open={dialog?.kind === 'reactions'}
-          onOpenChange={onOpenChange}
-        />
-      )}
-    </Suspense>
+    // A dialog whose code cannot be loaded closes (the note stands under the message): a retry
+    // then only loads the code, and the dialog opens at the next ask, never by itself.
+    <PartBoundary className="mt-1 px-2" onFailed={onClose}>
+      <Suspense fallback={null}>
+        {used.delete ? (
+          <DeleteDialog
+            open={dialog?.kind === 'delete'}
+            moderator={dialog?.kind === 'delete' && dialog.moderator}
+            message={message}
+            onOpenChange={onOpenChange}
+          />
+        ) : null}
+        {ReactionDetail === undefined || !used.reactions ? null : (
+          <ReactionDetail
+            conversationId={message.conversationId}
+            view={view}
+            open={dialog?.kind === 'reactions'}
+            onOpenChange={onOpenChange}
+          />
+        )}
+      </Suspense>
+    </PartBoundary>
   );
 }
 

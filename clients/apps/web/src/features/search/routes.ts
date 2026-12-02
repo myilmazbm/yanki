@@ -1,5 +1,6 @@
 import { createRoute } from '@tanstack/react-router';
 import { appRoute } from '../../router/roots.ts';
+import { SectionError } from '../../shell/PartBoundary.tsx';
 
 /** What the search screen keeps in its address: Back returns to the same results. */
 export interface SearchParams {
@@ -25,11 +26,14 @@ function text(value: unknown, test?: RegExp): string | undefined {
 /**
  * `/search`: message search (K9) in the rail's Search entry, opened from anywhere by its shortcut
  * (`attach.ts`). Its screen is a lazy chunk, out of the first load.
+ * A section whose code cannot be loaded shows a note in its area and loads when the connection is
+ * back (`SectionError`); the rail and the shell stay.
  */
 export const searchRoute = createRoute({
   getParentRoute: () => appRoute,
   path: 'search',
   validateSearch: validateSearchParams,
+  errorComponent: SectionError,
 }).lazy(() => import('./search.lazy.ts').then((module) => module.Route));
 
 /** The search parameters of `/search`; anything else in the address is dropped. */

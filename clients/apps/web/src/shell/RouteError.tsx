@@ -4,31 +4,39 @@ import type { ReactNode } from 'react';
 import { isYankiAuthError } from '@yanki/core';
 import { SignInStepError, useSession } from '../platform/session.ts';
 import { Banner, Button, useLocale, useT } from '../ui/index.ts';
-import { isChunkLoadError } from './chunks.ts';
 import { shellMessages } from './messages.ts';
+import { useChunkVerdict, useRetryOnReconnect } from './PartBoundary.tsx';
 import type { ShellTranslate } from './messages.ts';
 import { useSignOut } from './useSignOut.ts';
 
 /**
- * A route that failed to load: a lazy chunk that is gone (offer a reload), the server not
+ * A route that failed to load: a lazy chunk of a version that is gone (offer a reload), a chunk
+ * the network did not bring (retry, also by itself when the connection is back), the server not
  * answering the session check (offer a retry), anything else (retry).
  */
 export function RouteError({ error }: ErrorComponentProps) {
   const t = useT(shellMessages);
   const router = useRouter();
-  const chunk = isChunkLoadError(error);
+  const verdict = useChunkVerdict(error);
+  const reload = verdict === 'version';
+  const retry = (): void => {
+    void router.invalidate();
+  };
+  useRetryOnReconnect(() => {
+    if (verdict !== undefined && !reload) retry();
+  });
   return (
     <ErrorScreen
-      text={chunk ? t('chunkFailed') : generalText(error, t)}
+      text={chunkText(verdict, t) ?? generalText(error, t)}
       action={
         <Button
           size="sm"
           onClick={() => {
-            if (chunk) window.location.reload();
-            else void router.invalidate();
+            if (reload) window.location.reload();
+            else retry();
           }}
         >
-          {chunk ? t('reload') : t('retry')}
+          {reload ? t('reload') : t('retry')}
         </Button>
       }
     />
@@ -47,26 +55,32 @@ export function AppRouteError({ error }: ErrorComponentProps) {
   const router = useRouter();
   const session = useSession();
   const { busy, signOut } = useSignOut();
-  const chunk = isChunkLoadError(error);
+  const verdict = useChunkVerdict(error);
+  const reload = verdict === 'version';
+  const retry = (): void => {
+    void router.invalidate();
+  };
+  // A part the network did not bring (the engine's, a section's that reached this far) loads when
+  // the connection is back.
+  useRetryOnReconnect(() => {
+    if (verdict !== undefined && !reload) retry();
+  });
   return (
     <ErrorScreen
       text={
-        chunk
-          ? t('chunkFailed')
-          : error instanceof SignInStepError
-            ? error.text(locale)
-            : generalText(error, t)
+        chunkText(verdict, t) ??
+        (error instanceof SignInStepError ? error.text(locale) : generalText(error, t))
       }
       action={
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
             onClick={() => {
-              if (chunk) window.location.reload();
-              else void router.invalidate();
+              if (reload) window.location.reload();
+              else retry();
             }}
           >
-            {chunk ? t('reload') : t('retry')}
+            {reload ? t('reload') : t('retry')}
           </Button>
           {session.status === 'signed-in' ? (
             <Button
@@ -83,6 +97,15 @@ export function AppRouteError({ error }: ErrorComponentProps) {
       }
     />
   );
+}
+
+/**
+ * A lazy part that failed: "a new version may have been published" only when that was proven, a
+ * neutral connection text otherwise (also while the shell is still asking the server).
+ */
+function chunkText(verdict: ReturnType<typeof useChunkVerdict>, t: ShellTranslate) {
+  if (verdict === undefined) return undefined;
+  return verdict === 'version' ? t('chunkFailed') : t('appPartFailed');
 }
 
 function generalText(error: unknown, t: ShellTranslate): string {

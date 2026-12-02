@@ -118,6 +118,16 @@ function renderInlines(nodes: readonly Inline[], prefix: string, inLink: boolean
 
 const mentionClass = 'rounded-sm px-0.5 font-semibold';
 
+/**
+ * A mention reads as one to a screen reader too (P20 (gc)): a hidden word before the name, so it
+ * is told apart from the same characters typed by hand, which only colour tells a sighted reader.
+ */
+function MentionWord() {
+  const t = useT(timelineMessages);
+  // Out of a selection and its copy: the word is for screen readers, never on the clipboard.
+  return <span className="sr-only select-none">{`${t('mentionLabel')} `}</span>;
+}
+
 function Mention({ userId }: { userId: string }) {
   const name = useUserName(userId);
   const self = useSelfId();
@@ -128,12 +138,17 @@ function Mention({ userId }: { userId: string }) {
         userId === self ? 'bg-selected text-accent-fg' : 'text-accent-fg',
       )}
     >
-      @{name}
+      <MentionWord />@{name}
     </span>
   );
 }
 
 function Everyone() {
   const t = useT(timelineMessages);
-  return <span className={cx(mentionClass, 'bg-selected text-accent-fg')}>{t('everyone')}</span>;
+  return (
+    <span className={cx(mentionClass, 'bg-selected text-accent-fg')}>
+      <MentionWord />
+      {t('everyone')}
+    </span>
+  );
 }

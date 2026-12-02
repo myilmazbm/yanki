@@ -7,15 +7,18 @@ import { searchRoute } from '../features/search/routes.ts';
 import { chatIndexRoute, chatRoute, homeRoute } from '../features/sidebar/routes.ts';
 import { teamRoute, teamsIndexRoute, teamsRoute } from '../features/teams/routes.ts';
 import { conversationRoute, teamChannelRoute } from '../shell/conversationRoute.ts';
+import { SectionError } from '../shell/PartBoundary.tsx';
 import { appRoute, rootRoute } from './roots.ts';
 
 /**
  * `/admin`: organisation administrators only (others get "not found", the server enforces the
- * rest); its code is a lazy chunk, out of the first load.
+ * rest); its code is a lazy chunk, out of the first load. When it cannot be loaded the section's
+ * area says so and it loads when the connection is back (`SectionError`).
  */
 const adminRoute = createRoute({
   getParentRoute: () => appRoute,
   path: 'admin',
+  errorComponent: SectionError,
   beforeLoad: ({ context }) => {
     // eslint-disable-next-line @typescript-eslint/only-throw-error -- the router's not-found protocol
     if (!context.session.isOrgAdmin) throw notFound();

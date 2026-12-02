@@ -67,7 +67,6 @@ function TeamScreen({ team }: { readonly team: Team }) {
   const tab: TeamTab = search.tab ?? 'channels';
   const owner = canManageTeam(team.role);
   const [editing, setEditing] = useState(false);
-  const [creating, setCreating] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [leaveText, setLeaveText] = useState('');
 
@@ -158,9 +157,6 @@ function TeamScreen({ team }: { readonly team: Team }) {
           <ChannelBrowser
             team={team}
             openChannelId={search.channel}
-            onCreate={() => {
-              setCreating(true);
-            }}
             onOpenSettings={(channelId) => {
               void navigate({
                 to: '/teams/$teamId',
@@ -175,7 +171,6 @@ function TeamScreen({ team }: { readonly team: Team }) {
         )}
       </div>
       {owner ? <EditTeamDialog team={team} open={editing} onOpenChange={setEditing} /> : null}
-      <CreateChannelDialog teamId={team.id} open={creating} onOpenChange={setCreating} />
       <ConfirmDialog
         open={leaving}
         onOpenChange={setLeaving}
@@ -204,16 +199,15 @@ function TeamScreen({ team }: { readonly team: Team }) {
 function ChannelBrowser({
   team,
   openChannelId,
-  onCreate,
   onOpenSettings,
 }: {
   readonly team: Team;
   readonly openChannelId: string | undefined;
-  readonly onCreate: () => void;
   readonly onOpenSettings: (channelId: string | undefined) => void;
 }) {
   const t = useT(teamsMessages);
   const client = useChatClient();
+  const [creating, setCreating] = useState(false);
   const channels = usePaged<Channel>(
     `channels:${team.id}`,
     (page) => client.teamsApi.channels(team.id, page),
@@ -244,7 +238,13 @@ function ChannelBrowser({
         <h2 id="team-channels" className="min-w-0 flex-1 text-lg font-semibold">
           {t('tabChannels')}
         </h2>
-        <Button size="sm" variant="primary" onClick={onCreate}>
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={() => {
+            setCreating(true);
+          }}
+        >
           <Plus aria-hidden className="size-(--yk-size-icon-sm)" />
           {t('createChannel')}
         </Button>
@@ -292,6 +292,8 @@ function ChannelBrowser({
           {t('channelNotFound')}
         </Banner>
       ) : null}
+      {/* The list read so far is what the duplicate rule knows of the team (P20 (fz)). */}
+      <CreateChannelDialog team={team} known={items} open={creating} onOpenChange={setCreating} />
       {wanted === undefined ? null : (
         <ChannelDialog
           team={team}

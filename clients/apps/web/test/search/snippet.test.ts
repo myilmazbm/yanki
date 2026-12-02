@@ -65,12 +65,13 @@ test('a complete mention token is a mention; a highlighted one too', () => {
 test('text that only looks like a mark stays', () => {
   expect(shown('5 * 3 = 15 ve a_b_c', ['15'])).toBe('5 * 3 = [15] ve a_b_c');
   expect(shown('\\*yıldız\\* ve \\`tik', ['yıldız'])).toBe('*[yıldız]* ve `tik');
-  // The same in a window, where cut halves go.
-  expect(shown(window('5 * 3 ve \\*\\*değil ', ' a_b'), ['değil'])).toBe(
-    `5 * 3 ve **[değil] ${'x'.repeat(SNIPPET_LENGTH - 23)} a_b`,
+  // The same in a window, where cut halves go (and the cut end's last word goes to "…": each
+  // window ends with a spare word).
+  expect(shown(window('5 * 3 ve \\*\\*değil ', ' a_b son'), ['değil'])).toBe(
+    `5 * 3 ve **[değil] ${'x'.repeat(SNIPPET_LENGTH - 27)} a_b…`,
   );
-  expect(shown(window('evet:) tamam', ' <3'), ['tamam'])).toBe(
-    `evet:) [tamam]${'x'.repeat(SNIPPET_LENGTH - 15)} <3`,
+  expect(shown(window('evet:) tamam', ' <3 son'), ['tamam'])).toBe(
+    `evet:) [tamam]${'x'.repeat(SNIPPET_LENGTH - 19)} <3…`,
   );
   // A whole body (shorter than a window) keeps a mark it never closed: so does the timeline.
   expect(shown('**yarım', ['yarım'])).toBe('**[yarım]');
@@ -79,36 +80,66 @@ test('text that only looks like a mark stays', () => {
 test('a mark the window cut at its start or its end goes', () => {
   // A window starts 40 units before its first highlight (K9 box): none is nearer its start here.
   // Bold cut at the start (`*` of `**` left) and at the end (the opener without its closer).
+  // (The word a cut start leaves goes too, and "…" marks the cut start. A first highlight further
+  // in than 40 units means the window ends at the body's end: no word goes there, no "…".)
   expect(shown(window('*önemli** iş ', ' son **yarı'), ['yarı'])).toBe(
-    `önemli iş ${'x'.repeat(SNIPPET_LENGTH - 24)} son [yarı]`,
+    `…iş ${'x'.repeat(SNIPPET_LENGTH - 24)} son [yarı]`,
   );
-  expect(shown(window('** devam', 'bitti `kod'), ['bitti'])).toBe(
-    `devam${'x'.repeat(SNIPPET_LENGTH - 18)}[bitti] kod`,
+  expect(shown(window('** devam', 'bitti `kod son'), ['bitti'])).toBe(
+    `…devam${'x'.repeat(SNIPPET_LENGTH - 22)}[bitti] kod son`,
   );
   // A link's tail at the start, a link cut in its address at the end.
-  expect(shown(window('metin](https://corp.example/a) ve', ' [rapor](https://co'), ['rapor'])).toBe(
-    `metin ve${'x'.repeat(SNIPPET_LENGTH - 52)} [rapor]`,
-  );
-  expect(shown(window('ample/a/b) ve', ' <https://corp.ex'), ['corp'])).toBe(
-    `ve${'x'.repeat(SNIPPET_LENGTH - 30)} https://[corp].ex`,
-  );
+  expect(
+    shown(window('a metin](https://corp.example/a) ve', ' [rapor](https://co'), ['rapor']),
+  ).toBe(`…metin ve${'x'.repeat(SNIPPET_LENGTH - 54)} [rapor]`);
+  expect(shown(window('ample/a/b) ve', ' <https://corp.ex'), ['corp'])).toBe('…https://[corp].ex');
   // Half a mention token at either edge.
-  expect(shown(window('b302099a8057> merhaba', ' selam <@0189'), ['selam'])).toBe(
-    `merhaba${'x'.repeat(SNIPPET_LENGTH - 34)} [selam]`,
+  expect(shown(window('b302099a8057> merhaba dostum', ' selam <@0189'), ['selam'])).toBe(
+    `…dostum${'x'.repeat(SNIPPET_LENGTH - 41)} [selam]`,
   );
 });
 
 test('a window start that only looks like an address tail stays, and so does any start the body began at', () => {
   // A time or a section number before a `)`: no path in it, so not an address.
-  expect(shown(window('10:30) toplantı ', ' son'), ['son'])).toBe(
-    `10:30) toplantı ${'x'.repeat(SNIPPET_LENGTH - 20)} [son]`,
+  expect(shown(window('saat 10:30) toplantı ', ' son'), ['son'])).toBe(
+    `…10:30) toplantı ${'x'.repeat(SNIPPET_LENGTH - 25)} [son]`,
   );
-  expect(shown(window('3.2) madde ', ' son'), ['son'])).toBe(
-    `3.2) madde ${'x'.repeat(SNIPPET_LENGTH - 15)} [son]`,
+  expect(shown(window('bkz 3.2) madde ', ' son'), ['son'])).toBe(
+    `…3.2) madde ${'x'.repeat(SNIPPET_LENGTH - 19)} [son]`,
   );
   // A first highlight within 40 units: the window began where the body begins, nothing was cut.
   expect(shown(window('corp.example/a) gibi ', ' son'), ['gibi'])).toBe(
-    `corp.example/a) [gibi] ${'x'.repeat(SNIPPET_LENGTH - 25)} son`,
+    `corp.example/a) [gibi] ${'x'.repeat(SNIPPET_LENGTH - 25)}…`,
+  );
+});
+
+test('a cut window starts and ends at a word and says so with "…"; no mark is cut away', () => {
+  // The pilot's case (P20 (gb)): 40 units before the first highlight fell inside "kayıtlara".
+  const body = 'ıtlara bakalım. Elimizdeki bilgiye göre 4417 numaralı sevkiyat gecikti. ';
+  expect(body.indexOf('4417')).toBe(40);
+  const snippet = (body + 'Ayrıntılar yarın gelecek. '.repeat(10)).slice(0, SNIPPET_LENGTH);
+  const text = shown(snippet, ['4417']);
+  expect(text.startsWith('…bakalım. Elimizdeki bilgiye göre [4417] numaralı')).toBe(true);
+  expect(text.endsWith(' yarın…') || text.endsWith(' gelecek.…')).toBe(true);
+  // A highlight in the first word: the window began at the body's start; only the end is cut.
+  expect(shown(window('önemli iş ', ' son'), ['önemli'])).toBe(
+    `[önemli] iş ${'x'.repeat(SNIPPET_LENGTH - 14)}…`,
+  );
+  // A highlight in the last word, and text glued to a highlight, stay whole. A first highlight
+  // more than 40 units in: the window was moved earlier to fill 200 units and ends where the body
+  // ends, so its end is not cut and not marked.
+  expect(shown(window('baş ', ' sevkiyat4417'), ['4417'])).toBe(
+    `…${'x'.repeat(SNIPPET_LENGTH - 17)} sevkiyat[4417]`,
+  );
+  // A first highlight exactly 40 units in may stand before more of the body: its end reads as cut.
+  expect(shown(window(`${'y'.repeat(30)} ${'z'.repeat(8)} mesaj `, ' son'), ['mesaj'])).toBe(
+    `…${'z'.repeat(8)} [mesaj] ${'x'.repeat(SNIPPET_LENGTH - 50)}…`,
+  );
+  // A body shorter than a window is whole: nothing goes, no "…".
+  expect(shown('kısa bir not', ['not'])).toBe('kısa bir [not]');
+  // A surrogate pair at a cut edge goes with its word, whole.
+  expect(shown(window('🎉ab cd ', ' son 🎉🎉'), ['son'])).toBe(
+    `…cd ${'x'.repeat(SNIPPET_LENGTH - 17)} [son] 🎉🎉`,
   );
 });
 

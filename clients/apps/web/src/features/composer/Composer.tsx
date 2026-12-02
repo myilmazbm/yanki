@@ -1,5 +1,5 @@
 import { SendHorizontal } from 'lucide-react';
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent } from 'react';
 import {
   useChatClient,
@@ -11,13 +11,22 @@ import {
   useOutdated,
   useSelfId,
 } from '../../data/index.ts';
+import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { cx, IconButton, useFormatters, useT } from '../../ui/index.ts';
 import { fromDraft, putBack, toDraft } from './mentionText.ts';
 import { composerMessages } from './messages.ts';
+import { mentionPickerPart } from './parts.ts';
 import { useMentionField } from './useMentionField.ts';
 
-/** The mention picker loads when `@` is first typed (out of the first load). */
-export const MentionPicker = lazy(() => import('./MentionPicker.tsx'));
+/**
+ * The mention picker loads when `@` is first typed, or on idle (out of the first load). When it
+ * cannot be loaded the boundary's note takes the picker's place; the field and what is typed in
+ * it stay.
+ */
+export const MentionPicker = mentionPickerPart.Component;
+/** The place of the picker's note: where the picker opens, above the field. */
+export const MENTION_NOTE =
+  'absolute inset-x-0 bottom-full mb-1 rounded-md border border-line bg-raised p-2 shadow-popover';
 
 /** The counter appears when this share of the length limit is used. */
 const COUNTER_FROM = 0.9;
@@ -192,9 +201,11 @@ function Field({
         )}
       >
         {mention.picker === undefined ? null : (
-          <Suspense fallback={null}>
-            <MentionPicker {...mention.picker} />
-          </Suspense>
+          <PartBoundary className={MENTION_NOTE}>
+            <Suspense fallback={null}>
+              <MentionPicker {...mention.picker} />
+            </Suspense>
+          </PartBoundary>
         )}
         {/* Extension point: the formatting and attachment controls of later waves. */}
         <div data-composer-extensions className="contents" />

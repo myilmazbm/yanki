@@ -85,10 +85,10 @@ export interface ChatClientOptions {
   /** HTTP credentials mode; `include` for a cookie session. */
   credentials?: 'include' | 'omit';
   tuning?: Partial<SyncTuning>;
-  /** Further WebSocket client options (timeouts, backoff). */
+  /** Further WebSocket client options (timeouts, backoff, the platform's network signal). */
   ws?: Pick<
     WsClientOptions,
-    'requestTimeoutMs' | 'pongTimeoutMs' | 'backoff' | 'retryOnAuthFailure'
+    'requestTimeoutMs' | 'pongTimeoutMs' | 'backoff' | 'retryOnAuthFailure' | 'network'
   >;
   /**
    * M3: asks the server whether the session still exists (`AuthClient.checkSession`). When the

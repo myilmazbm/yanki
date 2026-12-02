@@ -9,7 +9,13 @@ import type { ChatClient, ClientErrorReport, CurrentSessionResponse, Storage } f
 import { getLocale } from '@yanki/i18n/web';
 import { IdbStorage } from '@yanki/storage-idb';
 import type { AppServices } from '../platform/services.tsx';
-import { clientDescriptor, consoleLogger, deviceId, realtimeUrl } from '../platform/webPlatform.ts';
+import {
+  browserNetwork,
+  clientDescriptor,
+  consoleLogger,
+  deviceId,
+  realtimeUrl,
+} from '../platform/webPlatform.ts';
 import { scheduleLossAudit } from './lossAudit.ts';
 import type { LossAuditScheduleOptions } from './lossAudit.ts';
 
@@ -48,6 +54,9 @@ export function createClient(context: {
     logger: consoleLogger,
     credentials: 'include',
     checkSession: () => services.auth.checkSession(),
+    // The browser's signal: no climbing backoff while it says offline, a prompt attempt when it
+    // says the network is back, a probe of the open link when it changes.
+    ws: { network: browserNetwork },
   });
   gates.set(client, gate);
   return client;

@@ -3,3 +3,5 @@
 // the shell when a row is first edited (`MessageSlots.Editor`): not exported here, so it stays
 // out of the first load.
 export { Composer } from './Composer.tsx';
+/** The idle preload of the mention picker (`shell/conversationParts.ts`). */
+export { mentionPickerPart } from './parts.ts';

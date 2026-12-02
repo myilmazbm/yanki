@@ -18,8 +18,9 @@ import {
 import type { Timeline, TimelineEntry, TimelineStart } from '../../data/index.ts';
 import type { ListProps } from '../../ui/index.ts';
 import { announce, Banner, Button, Spinner, useListNavigation, useT } from '../../ui/index.ts';
-import { MessageRow, RowNavigation } from './MessageRow.tsx';
+import { atIndex, MessageRow, RowNavigation } from './MessageRow.tsx';
 import { failureOf, groupingOf, queued } from './rows.ts';
+import { focusRowWhenDrawn } from './target.ts';
 import { timelineMessages } from './messages.ts';
 
 /**
@@ -60,6 +61,11 @@ export interface ConversationTimelineProps {
   readonly targetSeq?: bigint | undefined;
   /** The user went back to the newest messages: the caller drops the target (the URL's `seq`). */
   readonly onLeaveTarget?: (() => void) | undefined;
+  /**
+   * The target takes the focus when shown (P20 (gb); default): `false` while the thread panel
+   * shows the target instead (a reply: the panel's row takes it).
+   */
+  readonly focusTarget?: boolean | undefined;
 }
 
 /**
@@ -73,6 +79,7 @@ export function ConversationTimeline({
   conversationId,
   targetSeq,
   onLeaveTarget,
+  focusTarget = true,
 }: ConversationTimelineProps) {
   // Typing indicators and the server's focus rules need the open conversation in the focus set.
   useConversationFocus(conversationId);
@@ -110,6 +117,7 @@ export function ConversationTimeline({
       unreadAfter={opened.unreadAfter}
       targetSeq={targetSeq}
       onLeaveTarget={onLeaveTarget}
+      focusTarget={focusTarget}
     />
   );
 }
@@ -123,11 +131,13 @@ const OpenTimeline = memo(function OpenTimeline({
   unreadAfter,
   targetSeq,
   onLeaveTarget,
+  focusTarget,
 }: {
   conversationId: string;
   unreadAfter: bigint | undefined;
   targetSeq: bigint | undefined;
   onLeaveTarget: (() => void) | undefined;
+  focusTarget: boolean;
 }) {
   const readable = usePageReadable();
   // Where the window opens; later targets move it (below).
@@ -178,7 +188,7 @@ const OpenTimeline = memo(function OpenTimeline({
         <Spinner label={t('conversationLoading')} />
       </div>
     );
-  return <TimelineList timeline={timeline} unreadAfter={unreadAfter} />;
+  return <TimelineList timeline={timeline} unreadAfter={unreadAfter} focusTarget={focusTarget} />;
 });
 
 interface ListContext {
@@ -191,9 +201,11 @@ interface ListContext {
 function TimelineList({
   timeline,
   unreadAfter,
+  focusTarget,
 }: {
   timeline: Timeline;
   unreadAfter: bigint | undefined;
+  focusTarget: boolean;
 }) {
   const t = useT(timelineMessages);
   const self = useSelfId();
@@ -284,11 +296,17 @@ function TimelineList({
   const [activeKey, setActiveKey] = useState<string>();
   const activeIndex =
     activeKey === undefined ? -1 : entries.findIndex((entry) => entry.key === activeKey);
+  const currentEntries = useRef(entries);
+  useEffect(() => {
+    currentEntries.current = entries;
+  });
   const navigation = useListNavigation({
     count: entries.length,
     activeIndex,
+    // The entries as they are when the row is focused: a row's handler may come from a render
+    // before older rows were prepended (its index then means another row in that render's list).
     onActiveIndexChange: (index) => {
-      setActiveKey(entries.at(index)?.key);
+      setActiveKey(currentEntries.current.at(index)?.key);
     },
     ensureVisible: (index) => {
       if (index >= 0) virtuoso.current?.scrollIntoView({ index, behavior: 'auto' });
@@ -300,13 +318,31 @@ function TimelineList({
   });
   const rowNavigation = useMemo(
     () => ({
-      getItemProps: (index: number) => latestNavigation.current.getItemProps(index),
+      getItemProps: (index: number) =>
+        atIndex(latestNavigation.current.getItemProps(index), index, activeIndex),
       activeIndex,
     }),
     // Rows re-render when the active row moves or the window changes at the top (their index).
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the latest navigation is read through the ref
     [activeIndex, firstItemIndex],
   );
+
+  // A shown jump's target becomes the list's tab stop, and takes the focus once (P20 (gb)): every
+  // jump comes from the user's own navigation (a `seq` in the address), but the focus is never
+  // taken from a field or a dialog (`mayTakeFocus`).
+  const shownKey = jump?.state === 'shown' ? jump.key : undefined;
+  const [tabStopFor, setTabStopFor] = useState<string>();
+  if (shownKey !== undefined && shownKey !== tabStopFor) {
+    setTabStopFor(shownKey);
+    setActiveKey(shownKey);
+  }
+  const focusedJump = useRef<string>(undefined);
+  useEffect(() => {
+    if (shownKey === undefined || !focusTarget || focusedJump.current === shownKey) return;
+    focusedJump.current = shownKey;
+    // Not cancelled when the jump ends: in a short conversation it ends within a few frames.
+    focusRowWhenDrawn(() => scroller.current, shownKey);
+  }, [shownKey, focusTarget]);
 
   const listProps = navigation.getListProps();
   const context: ListContext = {

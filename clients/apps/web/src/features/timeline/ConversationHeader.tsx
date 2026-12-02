@@ -1,30 +1,35 @@
 import {
-  useConversationName,
+  ConversationTitleText,
   useConversationStatus,
+  useConversationTitle,
   usePresence,
   usePresenceInterest,
 } from '../../data/index.ts';
-import { Avatar, useT } from '../../ui/index.ts';
+import { Users } from 'lucide-react';
+import { useGroupDetails } from '../../shell/groupDetails.tsx';
+import { Avatar, IconButton, useT } from '../../ui/index.ts';
 import { timelineMessages } from './messages.ts';
 
 const NO_ONE: readonly string[] = [];
 
 /**
  * The open conversation's name above the timeline, by the list's rule (a direct conversation: the
- * other person; a team's General channel: "General").
+ * other person; a team's General channel: "General"; a channel with its team's name after its own,
+ * P20 (fz): on both of its routes, as this is the last place a wrong channel can be noticed).
  */
 export function ConversationHeader({ conversationId }: { conversationId: string }) {
   const t = useT(timelineMessages);
   const status = useConversationStatus(conversationId);
   const view = status.kind === 'known' ? status.view : undefined;
   const peer = view?.type === 'dm' ? view.dmPeerId : undefined;
-  const name = useConversationName(view);
+  const name = useConversationTitle(view);
+  const openDetails = useGroupDetails();
   usePresenceInterest(peer === undefined ? NO_ONE : [peer]);
   const online = usePresence(peer ?? '');
   const title =
     view === undefined
       ? t(status.kind === 'unknown' ? 'conversationUnknownTitle' : 'conversationLoading')
-      : name;
+      : name.name;
   return (
     <header className="flex h-(--yk-size-control-lg) shrink-0 items-center gap-3 border-b border-line bg-surface px-4">
       <Avatar
@@ -34,7 +39,20 @@ export function ConversationHeader({ conversationId }: { conversationId: string 
           ? {}
           : { presence: online ? 'online' : 'offline' })}
       />
-      <h2 className="truncate text-md font-semibold">{title}</h2>
+      <h2 className="min-w-0 flex-1 truncate text-md font-semibold">
+        {view === undefined ? title : <ConversationTitleText title={name} />}
+      </h2>
+      {view?.type === 'group' && openDetails !== null ? (
+        // A group's details (P20 (ge)): its members, adding people, leaving.
+        <IconButton
+          label={t('groupDetails')}
+          icon={<Users aria-hidden />}
+          size="sm"
+          onClick={() => {
+            openDetails(conversationId);
+          }}
+        />
+      ) : null}
     </header>
   );
 }

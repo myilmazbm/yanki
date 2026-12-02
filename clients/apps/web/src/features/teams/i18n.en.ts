@@ -67,6 +67,16 @@ export default {
   editTeamTitle: 'Edit the team',
   createChannel: 'Create a channel',
   createChannelTitle: 'New channel',
+  channelExists:
+    'This team already has a channel named "{name}". A second one is not created; use the one there is.',
+  goToChannel: 'Go to the channel',
+  teamExists: {
+    one: 'You already have a team named "{name}":',
+    other: 'You already have {count} teams named "{name}":',
+  },
+  teamExistsHint:
+    'You can still create it; give it a different name or description so the teams are not confused.',
+  teamNoDescription: 'no description',
   channelCreated: 'Channel {name} created.',
   channelName: 'Channel name',
   channelTopic: 'Topic',

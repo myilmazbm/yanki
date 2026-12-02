@@ -40,5 +40,7 @@ export default {
   previewNone: 'No messages yet',
   yesterday: 'Yesterday',
   previewPending: 'Sending: {text}',
+  previewQueued: 'Queued: {text}',
   previewFailed: 'Not sent: {text}',
+  groupDetails: 'Group details',
 } satisfies TranslationOf<typeof tr>;

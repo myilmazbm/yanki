@@ -54,5 +54,10 @@ export default {
   errorOther: 'the server did not accept the message',
   saving: 'Saving',
   savingOffline: 'Will be saved when the connection is back',
+  deleting: 'Deleting',
+  deletingOffline: 'Will be deleted when the connection is back',
   mentionsYou: 'mentions you',
+  jumpTarget: 'the message you opened',
+  mentionLabel: 'mention:',
+  groupDetails: 'Group details',
 } satisfies TranslationOf<typeof tr>;

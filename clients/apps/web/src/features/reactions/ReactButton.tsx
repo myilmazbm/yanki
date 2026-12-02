@@ -1,15 +1,20 @@
 import type { MessageView } from '@yanki/core';
 import { SmilePlus } from 'lucide-react';
 import { Popover } from 'radix-ui';
-import { lazy, Suspense, useState } from 'react';
+import { Suspense, useState } from 'react';
 import { useChatClient, useFailureLog, useOutdated } from '../../data/index.ts';
+import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { announce, IconButton, Spinner, useT } from '../../ui/index.ts';
 import { reactionMessages } from './messages.ts';
+import { emojiPickerPart } from './parts.ts';
 import { reactionPickerMessages } from './picker/messages.ts';
 import { toggleReaction } from './toggle.ts';
 
-/** The standard set's picker loads when first opened (out of the first load). */
-const EmojiPicker = lazy(() => import('./EmojiPicker.tsx'));
+/**
+ * The standard set's picker loads when first opened, or on idle (out of the first load); when it
+ * cannot be loaded the popover holds the boundary's note instead.
+ */
+const EmojiPicker = emojiPickerPart.Component;
 
 /**
  * "Add a reaction" among a message's actions: opens the picker of the standard set (K8: no custom
@@ -55,16 +60,18 @@ export function ReactButton({
           aria-label={t('pickerLabel')}
           className="z-(--yk-z-popover) rounded-md border border-line bg-raised p-2 text-fg shadow-popover data-[state=open]:animate-fade-in"
         >
-          <Suspense fallback={<Spinner size="sm" label={t('pickerLoading')} className="m-4" />}>
-            <EmojiPicker
-              onPick={(emoji) => {
-                change(false);
-                toggleReaction(client, failures, view, emoji).catch(() => {
-                  announce(tRow(outdated ? 'notQueuedOutdated' : 'notQueued'), 'assertive');
-                });
-              }}
-            />
-          </Suspense>
+          <PartBoundary className="max-w-64 p-2">
+            <Suspense fallback={<Spinner size="sm" label={t('pickerLoading')} className="m-4" />}>
+              <EmojiPicker
+                onPick={(emoji) => {
+                  change(false);
+                  toggleReaction(client, failures, view, emoji).catch(() => {
+                    announce(tRow(outdated ? 'notQueuedOutdated' : 'notQueued'), 'assertive');
+                  });
+                }}
+              />
+            </Suspense>
+          </PartBoundary>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

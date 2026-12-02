@@ -43,9 +43,20 @@ export function mountAnnouncer(): void {
   regions = { polite: createRegion('polite'), assertive: createRegion('assertive') };
 }
 
+/** A message is placed this long after the region was emptied. */
+const PLACE_DELAY_MS = 50;
+/**
+ * The polite region empties itself this long after a message was placed (P20 (gc)): a reader who
+ * browses to the end of the page later does not read an old event ("Message deleted.") as the
+ * current state. Long enough for the reader to have spoken it.
+ */
+export const CLEAR_DELAY_MS = 5_000;
+
 /**
  * Announces `message`. The region is emptied first and filled a moment later, so the same text
- * twice in a row is read twice; a newer message replaces one not yet placed.
+ * twice in a row is read twice; a newer message replaces one not yet placed. The polite region is
+ * emptied again {@link CLEAR_DELAY_MS} after its message was placed; a newer message cancels that
+ * (one timer per region), so an older timer never empties a newer message.
  */
 export function announce(message: string, politeness: Politeness = 'polite'): void {
   mountAnnouncer();
@@ -55,6 +66,12 @@ export function announce(message: string, politeness: Politeness = 'polite'): vo
   region.element.textContent = '';
   region.timer = setTimeout(() => {
     region.element.textContent = message;
-    region.timer = undefined;
-  }, 50);
+    region.timer =
+      politeness === 'polite'
+        ? setTimeout(() => {
+            region.element.textContent = '';
+            region.timer = undefined;
+          }, CLEAR_DELAY_MS)
+        : undefined;
+  }, PLACE_DELAY_MS);
 }

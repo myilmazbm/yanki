@@ -15,6 +15,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type * as DataIndex from '../../src/data/index.ts';
 import { ConversationList } from '../../src/features/sidebar/ConversationList.tsx';
 import { sidebarMessages } from '../../src/features/sidebar/messages.ts';
+import { registerConnectionSource } from '../../src/platform/connection.ts';
+import type { ConnectionState } from '../../src/platform/connection.ts';
 import { UiProvider } from '../../src/ui/index.ts';
 import { FakeChat, message, SELF, view } from './fake-chat.ts';
 
@@ -150,4 +152,48 @@ test("the last line is the message's view: an own edit or delete in the queue sh
   await screen.findByText(t('previewDeleted'));
   // The thread reply is not the conversation's last line.
   expect(screen.queryByText(/a reply/)).toBeNull();
+});
+
+test('an own send in the queue: "queued" while not connected, "sending" while connected', async () => {
+  let state: ConnectionState = 'offline';
+  const listeners = new Set<() => void>();
+  const unregister = registerConnectionSource({
+    getState: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  });
+  const set = (next: ConnectionState): void => {
+    state = next;
+    act(() => {
+      for (const listener of listeners) listener();
+    });
+  };
+  try {
+    const chat = new FakeChat();
+    const entry = {
+      clientMsgId: 'c-1',
+      conversationId: 'a',
+      body: 'written offline',
+      metadata: '',
+      createdAt: 10,
+      order: 1,
+      state: 'pending' as const,
+    };
+    chat.put(view('a', { lastMessageAt: 30, outbox: [entry] }));
+    renderList(chat, '/chat/a');
+    // The bubble says "will be sent when the connection is back"; the row says the same state.
+    await screen.findByText(t('previewQueued', { text: 'written offline' }));
+    set('connecting');
+    expect(screen.getByText(t('previewQueued', { text: 'written offline' }))).toBeDefined();
+    set('online');
+    await screen.findByText(t('previewPending', { text: 'written offline' }));
+    act(() => {
+      chat.patch('a', { outbox: [{ ...entry, state: 'failed' }] });
+    });
+    await screen.findByText(t('previewFailed', { text: 'written offline' }));
+  } finally {
+    unregister();
+  }
 });

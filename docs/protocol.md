@@ -64,6 +64,7 @@ tarafın testlerinde çalıştırılır. HTTP uçlarının gövde biçimleri de 
 
 `Pong.ts` istemcinin gönderdiği değeri aynen döndürür; RTT ölçümü buradan yapılır.
 İstemci `Ping`'i her `heartbeatIntervalMs`'de **her zaman** gönderir. Kurulu bir pong son tarihi sonraki Ping'lerle yeniden kurulmaz.
+Ağ işareti değiştiğinde istemci açık bağlantıyı beklemeden yoklar: bir `Ping` daha gönderir ve `Pong`'u 3 sn içinde gelmezse bağlantıyı ölü sayar.
 
 ## Kapatma kodları ve `Reconnect.reason`
 
@@ -125,6 +126,7 @@ sonra **1 sn** içinde o oturumun hiçbir düğümde açık bağlantısı kalmaz
 
 - Kopuş sonrası üstel geri çekilme: 0,5 s başlangıç, ×2, azami 30 s, ±%20 jitter. `Reconnect{delayMs}` `open` durumunda alındıysa ilk deneme `[0, delayMs]` aralığında rastgele gecikir.
   M2'nin uç listesi ve kontrolsüz kopmadan sonraki ilk deneme kuralı: "Uç listesi ve ilk deneme".
+- İstemci, platformun ağ işaretini biliyorsa: işaret ağ yok derken yalnız azami aralıkla dener ve geri çekilme sayacını ilerletmez; işaret ağın döndüğünü söylediğinde bekleyen denemeyi [0, 2 sn) içinde düzgün rastgele bir ana alır (denetimsiz kopuşun penceresi); bu deneme başarısız olursa geri çekilme kaldığı yerden sürer.
 - Yeniden `Hello` gönderilirken `since` ve `sinceRev` haritaları istemcinin **bitişik su işaretlerini** taşır (ikisinin
   anahtar birleşimi en çok 50 konuşma). 50'den fazla konuşması olan istemci iki haritaya da aynı 50 konuşmayı koyar: yerelde
   en son mesaj almış olanlar (son alınan mesajın yerel alınma anı azalan; hiç mesaj almamış konuşmalar en sonda; eşitlikte kanonik kimlik dizgesi küçük olan önce).

@@ -2,8 +2,9 @@ import type { MessageView } from '@yanki/core';
 import { Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { useChatClient, useFailureLog, useMessageLimits, useOutdated } from '../../data/index.ts';
+import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { announce, Button, cx, useT } from '../../ui/index.ts';
-import { MentionPicker, normalize, sendErrorReason } from './Composer.tsx';
+import { MENTION_NOTE, MentionPicker, normalize, sendErrorReason } from './Composer.tsx';
 import { composerMessages } from './messages.ts';
 import { sameMentions } from './mentionText.ts';
 import { useMentionField } from './useMentionField.ts';
@@ -106,9 +107,11 @@ export function MessageEditor({
         )}
       >
         {mention.picker === undefined ? null : (
-          <Suspense fallback={null}>
-            <MentionPicker {...mention.picker} />
-          </Suspense>
+          <PartBoundary className={MENTION_NOTE}>
+            <Suspense fallback={null}>
+              <MentionPicker {...mention.picker} />
+            </Suspense>
+          </PartBoundary>
         )}
         <textarea
           ref={field}
