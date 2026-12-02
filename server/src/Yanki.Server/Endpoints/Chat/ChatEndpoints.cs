@@ -7,6 +7,8 @@ using Yanki.Core.Conversations;
 using Yanki.Core.Data;
 using Yanki.Core.Operations;
 using Yanki.Identity;
+using Yanki.Realtime.Configuration;
+using Yanki.Realtime.Hub.Inbound;
 
 namespace Yanki.Server.Endpoints.Chat;
 
@@ -307,7 +309,19 @@ public static class ChatEndpoints
 
         try
         {
-            IReadOnlyList<SyncConversationRecord> rows = await services.Reader.ReadSyncAsync(principal.UserId, cancellationToken);
+            // M3 (m3-wave): the catch-up admission; its slot covers the SQL read only, not the JSON of the answer.
+            (bool admitted, IDisposable? slot) = await services.AdmitCatchUpAsync(CatchUpKind.Sync, cancellationToken);
+            if (!admitted)
+            {
+                return ChatProblems.RateLimited(context, RealtimeOptions.CatchUpQueueFullRetryAfter);
+            }
+
+            IReadOnlyList<SyncConversationRecord> rows;
+            using (slot)
+            {
+                rows = await services.Reader.ReadSyncAsync(principal.UserId, cancellationToken);
+            }
+
             var conversations = new List<SyncConversationDto>(rows.Count);
             foreach (SyncConversationRecord row in rows)
             {
@@ -403,7 +417,19 @@ public static class ChatEndpoints
 
         try
         {
-            ChangesPage? page = await services.Reader.ReadChangesAsync(conversationId, principal.UserId, since, pageSize, cancellationToken);
+            // M3 (m3-wave): after the answers that read nothing (400, a malformed id's 404), the catch-up admission.
+            (bool admitted, IDisposable? slot) = await services.AdmitCatchUpAsync(CatchUpKind.Changes, cancellationToken);
+            if (!admitted)
+            {
+                return ChatProblems.RateLimited(context, RealtimeOptions.CatchUpQueueFullRetryAfter);
+            }
+
+            ChangesPage? page;
+            using (slot)
+            {
+                page = await services.Reader.ReadChangesAsync(conversationId, principal.UserId, since, pageSize, cancellationToken);
+            }
+
             return page is null
                 ? ChatProblems.NotFound()
                 : TypedResults.Ok(new ChangesPageResponse(ChatHttp.ToDtos(page.Changes), page.RangeFromRev, page.RangeToRev, page.HasMore, page.MyReactions));

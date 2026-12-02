@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Xunit.Abstractions;
 using Yanki.Core.Configuration;
 using Yanki.Core.Data;
@@ -19,13 +20,16 @@ namespace Yanki.IntegrationTests.Realtime.Inbound;
 
 /// <summary>
 /// The reconnect wave of plan T8 in process: N connections resume against one SQL Server through the real
-/// inbound pipeline (Hello limit, plan read, page read, flow control, per-node read limit) and the product's
-/// replay reader on the product schema. Measures the SQL round trips per reconnect from Welcome to
-/// <c>ReplayComplete</c> (the T8 budget is three, Hello authentication included), the wave's duration and
-/// per-connection latency, and the most SQL connections the replay held at once (the input for the pool size).
+/// inbound pipeline (Hello limit, plan read, page read, flow control, the node's catch-up admission) and the
+/// product's replay reader on the product schema; each reconnect also makes the two HTTP catch-up reads (<c>/sync</c>
+/// and <c>/changes</c>) through the same admission, as the routes do. Measures the SQL round trips per reconnect
+/// from Welcome to <c>ReplayComplete</c> (the T8 budget is three, Hello authentication included), the wave's duration
+/// and per-connection latency, and the most catch-up reads (each one SQL connection) open at once, which never exceeds
+/// the admission's bound (m3-wave). While the admission is full and the whole wave waits, sends go through the
+/// product's writer at once: the write path is not behind the queue.
 /// </summary>
 /// <remarks>
-/// Knobs: <c>YANKI_WAVE_CONNECTIONS</c> (default 500), <c>YANKI_WAVE_READS</c> (replay read limit, default the
+/// Knobs: <c>YANKI_WAVE_CONNECTIONS</c> (default 500), <c>YANKI_WAVE_READS</c> (the catch-up admission's bound, default the
 /// option's), <c>YANKI_WAVE_POOL</c> (SQL pool size, default 100), <c>YANKI_WAVE_CONVERSATIONS</c> (resume set
 /// per reconnect, default 20), <c>YANKI_WAVE_BEHIND</c> (of those, how many are behind, default all),
 /// <c>YANKI_WAVE_MISSED</c> (messages behind, default 10), <c>YANKI_WAVE_JITTER_MS</c> (each reconnect starts
@@ -42,7 +46,7 @@ public sealed class ReconnectWaveTests(ITestOutputHelper output)
     public async Task AReconnectWaveReplaysEveryConnectionWithinTheRoundTripBudget()
     {
         int connections = Knob("YANKI_WAVE_CONNECTIONS", 500);
-        int maxReads = Knob("YANKI_WAVE_READS", new RealtimeOptions().ReplayMaxConcurrentReads);
+        int maxReads = Knob("YANKI_WAVE_READS", new RealtimeOptions().CatchUpMaxConcurrentReads);
         int pool = Knob("YANKI_WAVE_POOL", 100);
         int perUser = Math.Min(Knob("YANKI_WAVE_CONVERSATIONS", 20), new RealtimeOptions().MaxResumeConversations);
         int behind = Math.Min(Knob("YANKI_WAVE_BEHIND", perUser, allowZero: true), perUser);
@@ -70,22 +74,49 @@ public sealed class ReconnectWaveTests(ITestOutputHelper output)
         WaveReplayReader reader = database.Reader;
         await using ServiceProvider services = BuildServices(reader, maxReads);
         var handler = services.GetRequiredService<IInboundFrameHandler>();
+        var admission = services.GetRequiredService<CatchUpAdmission>();
 
         // Warm-up: plans, pool and JIT, outside the measurement.
         WaveConnection warm = await ConnectAsync(handler, users[^1], memberships[users[^1]], behind, missed);
         await warm.Completed.WaitAsync(cts.Token);
+        await HttpCatchUpAsync(admission, reader, users[^1], memberships[users[^1]][0], cts.Token);
+        await database.Writer.AppendAsync(new ChatAppendRequest(conversations[0], users[0], Guid.CreateVersion7(), "warm", null), cts.Token);
         long warmTrips = reader.RoundTrips;
+        int warmHttp = reader.SyncReads + reader.ChangesReads;
 
+        // The admission is full before the wave starts: every catch-up read of the wave queues behind it.
+        IDisposable?[] held = await Task.WhenAll(Enumerable.Range(0, maxReads).Select(_ => admission.EnterAsync(CatchUpKind.Resume, cts.Token).AsTask()));
         var wave = Stopwatch.StartNew();
-        WaveConnection[] clients = await Task.WhenAll(users.Take(connections).Select(u => Task.Run(async () =>
+        Task<WaveConnection>[] reconnecting = [.. users.Take(connections).Select(u => Task.Run(async () =>
         {
             if (jitterMs > 0)
             {
                 await Task.Delay(Random.Shared.Next(jitterMs + 1), cts.Token);
             }
 
-            return await ConnectAsync(handler, u, memberships[u], behind, missed);
-        })));
+            WaveConnection connection = await ConnectAsync(handler, u, memberships[u], behind, missed);
+            await HttpCatchUpAsync(admission, reader, u, memberships[u][0], cts.Token);
+            return connection;
+        }))];
+
+        // Sends while the whole wave waits: they never pass the admission, so they finish while it is still full.
+        await WaitUntilAsync(() => admission.Queued >= connections, cts.Token);
+        var sends = Stopwatch.StartNew();
+        for (int i = 0; i < 20; i++)
+        {
+            AppendResult sent = await database.Writer.AppendAsync(new ChatAppendRequest(conversations[i % conversationCount], users[0], Guid.CreateVersion7(), "wave", null), cts.Token);
+            Assert.Equal(AppendStatus.Appended, sent.Status);
+        }
+
+        sends.Stop();
+        Assert.True(admission.Queued >= connections, "the sends waited for the catch-up queue");
+        Assert.Equal((warmTrips, warmHttp), (reader.RoundTrips, reader.SyncReads + reader.ChangesReads));
+        foreach (IDisposable? slot in held)
+        {
+            slot!.Dispose();
+        }
+
+        WaveConnection[] clients = await Task.WhenAll(reconnecting).WaitAsync(cts.Token);
         await Task.WhenAll(clients.Select(c => c.Completed)).WaitAsync(cts.Token);
         wave.Stop();
 
@@ -95,15 +126,44 @@ public sealed class ReconnectWaveTests(ITestOutputHelper output)
             $"wave: {connections} reconnects ({perUser} conversations, {behind} of them {missed} behind, jitter {jitterMs} ms), read limit {maxReads}, pool {pool}: {wave.Elapsed.TotalMilliseconds:F0} ms total, " +
             $"Welcome→ReplayComplete p50 {Percentile(latencies, 0.50):F0} ms, p99 {Percentile(latencies, 0.99):F0} ms, max {latencies[^1]:F0} ms; " +
             $"{(double)trips / connections:F2} replay round trips per reconnect; peak {reader.PeakOpenConnections} SQL connections; " +
-            $"{clients.Sum(c => c.ReplayFrames)} replay frames; {reader.Failures} failed reads; {clients.Sum(c => c.Resyncs)} resyncs"));
+            $"{clients.Sum(c => c.ReplayFrames)} replay frames; {reader.Failures} failed reads; {clients.Sum(c => c.Resyncs)} resyncs; " +
+            $"20 sends during the full admission in {sends.Elapsed.TotalMilliseconds:F0} ms"));
 
         Assert.All(clients, c => Assert.Equal(behind * missed, c.ReplayFrames));
         Assert.Equal(0, clients.Sum(c => c.Resyncs));
         Assert.Equal(0, reader.Failures);
 
-        // The plan read, then a page read only when a conversation is behind.
+        // The plan read, then a page read only when a conversation is behind; every reconnect's /sync and /changes.
         Assert.Equal((behind > 0 ? 2L : 1L) * connections, trips);
-        Assert.True(reader.PeakOpenConnections <= maxReads);
+        Assert.Equal(2 * connections, reader.SyncReads + reader.ChangesReads - warmHttp);
+
+        // Never more catch-up reads at once than the bound, the three kinds together.
+        Assert.True(reader.PeakOpenConnections <= maxReads, $"peak {reader.PeakOpenConnections} > {maxReads}");
+        Assert.Equal((0, 0), (admission.InFlight, admission.Queued));
+    }
+
+    /// <summary>A reconnecting client's two HTTP catch-up reads, admitted as the routes admit them.</summary>
+    private static async Task HttpCatchUpAsync(CatchUpAdmission admission, WaveReplayReader reader, Guid user, Guid conversation, CancellationToken cancellationToken)
+    {
+        using (IDisposable? slot = await admission.EnterAsync(CatchUpKind.Sync, cancellationToken))
+        {
+            Assert.NotNull(slot);
+            Assert.NotEmpty(await reader.ReadSyncAsync(user, cancellationToken));
+        }
+
+        using (IDisposable? slot = await admission.EnterAsync(CatchUpKind.Changes, cancellationToken))
+        {
+            Assert.NotNull(slot);
+            Assert.NotNull(await reader.ReadChangesAsync(conversation, user, 0, cancellationToken));
+        }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken cancellationToken)
+    {
+        while (!condition())
+        {
+            await Task.Delay(10, cancellationToken);
+        }
     }
 
     private static Task<WaveConnection> ConnectAsync(IInboundFrameHandler handler, Guid user, Guid[] conversations, int behind, int missed)
@@ -136,10 +196,11 @@ public sealed class ReconnectWaveTests(ITestOutputHelper output)
         services.AddMetrics();
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<INodeInfo>(new TestNodeInfo());
-        services.AddOptions<RealtimeOptions>().Configure(o => o.ReplayMaxConcurrentReads = maxReads);
+        services.AddOptions<RealtimeOptions>().Configure(o => o.CatchUpMaxConcurrentReads = maxReads);
         services.AddOptions<ChatOptions>();
         services.AddSingleton<RealtimeMetrics>();
         services.AddSingleton<InboundMetrics>();
+        services.AddSingleton(sp => new CatchUpAdmission(sp.GetRequiredService<IOptions<RealtimeOptions>>().Value, sp.GetRequiredService<InboundMetrics>()));
         services.AddSingleton(reader);
         services.AddSingleton<IHubDelivery, PassThroughDelivery>();
         services.AddSingleton<IInboundFrameHandler, InboundFrameHandler>();

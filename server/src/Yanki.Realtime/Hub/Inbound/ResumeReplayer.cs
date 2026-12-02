@@ -20,9 +20,11 @@ namespace Yanki.Realtime.Hub.Inbound;
 /// </summary>
 /// <remarks>
 /// <para>Flow control: every replay frame waits for <see cref="IReplayGate.WaitForRoomAsync"/> (the outbound
-/// queue below half its capacity), so the replay never reaches the drop-everything overflow. A slot of the
-/// node's read limit (<see cref="RealtimeOptions.ReplayMaxConcurrentReads"/>) is held for one read only,
-/// never while waiting for the queue: a client that does not read cannot hold up anyone else's resume.</para>
+/// queue below half its capacity), so the replay never reaches the drop-everything overflow. Every SQL read of a
+/// replay passes the node's catch-up admission (<see cref="CatchUpAdmission"/>, shared with <c>/sync</c> and
+/// <c>/changes</c>); its slot is held for one read only, never while waiting for the queue: a client that does not
+/// read cannot hold up anyone else's resume. A read that waits for a slot is only delayed: it waits as long as its
+/// connection lives and is never turned into <c>ResyncRequired</c>.</para>
 /// <para>Caps: the plan applies <c>ReplayMaxFramesPerConversation</c> and <c>ReplayMaxFramesPerHello</c> to its
 /// estimate. The page read can return more rows than estimated (messages written between the two reads);
 /// a conversation whose rows would cross either cap is abandoned (<c>ResyncRequired{[C]}</c>) before any of
@@ -33,16 +35,13 @@ internal sealed class ResumeReplayer(
     Func<IDeliveryReader> reader,
     Func<IAuthz> authz,
     Func<DeliveryMetrics?> resyncMetrics,
+    Func<CatchUpAdmission> admission,
     InboundMetrics metrics,
     TimeProvider time,
-    ILogger logger) : IDisposable
+    ILogger logger)
 {
     // One line per second for the replays ended by a transient read failure (a wave can fail thousands at once).
     private readonly LogRateGate _unavailableLog = new(DataFailureLog.Interval, time);
-
-    private readonly SemaphoreSlim _reads = new(options.ReplayMaxConcurrentReads, options.ReplayMaxConcurrentReads);
-
-    public void Dispose() => _reads.Dispose();
 
     /// <summary>The replay of a Hello that passed the per-user replay budget; owns and disposes <paramref name="gate"/>.</summary>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
@@ -223,8 +222,9 @@ internal sealed class ResumeReplayer(
     /// The per-user replay budget was empty (docs/protocol.md "Kullanıcı başına oynatma bütçesi"): nothing is
     /// replayed and no gate was closed. The cached conversation authorization (<see cref="IAuthz"/>, plan T4)
     /// decides which conversations are the caller's, so a client that keeps reconnecting past its budget runs
-    /// no replay read and takes none of the node's replay read slots. They get one <c>ResyncRequired</c>
-    /// (keys are already in canonical string order), then the empty <c>ReplayComplete</c>.
+    /// no replay read. The checks pass the catch-up admission as one read (a cache miss loads a member list from
+    /// SQL). They get one <c>ResyncRequired</c> (keys are already in canonical string order), then the empty
+    /// <c>ReplayComplete</c>.
     /// </summary>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A replay runs detached from the read loop; a failure must end in a defined answer to the client, never in an unobserved task.")]
@@ -234,11 +234,14 @@ internal sealed class ResumeReplayer(
         {
             IAuthz decide = authz();
             var listed = new List<string>(request.Keys.Count);
-            foreach (Guid c in request.Keys)
+            using (await admission().EnterAsync(CatchUpKind.Resume, cancellationToken))
             {
-                if (await decide.IsAllowedAsync(principal, ConversationAction.Read, c, cancellationToken))
+                foreach (Guid c in request.Keys)
                 {
-                    listed.Add(c.ToString("D"));
+                    if (await decide.IsAllowedAsync(principal, ConversationAction.Read, c, cancellationToken))
+                    {
+                        listed.Add(c.ToString("D"));
+                    }
                 }
             }
 
@@ -385,16 +388,11 @@ internal sealed class ResumeReplayer(
 
     private async Task<IReadOnlyList<ReplayReadResult>> ReadAsync(Guid userId, IReadOnlyList<ReplayRead> reads, CancellationToken cancellationToken)
     {
-        long waitStarted = Stopwatch.GetTimestamp();
-        await _reads.WaitAsync(cancellationToken);
-        metrics.ConcurrencyWaited(Stopwatch.GetElapsedTime(waitStarted));
-        try
+        // A resume read always gets a slot (it is never refused, only delayed); the slot goes back when the read ends,
+        // also when it failed or was cancelled.
+        using (await admission().EnterAsync(CatchUpKind.Resume, cancellationToken))
         {
             return await reader().ReadReplayAsync(userId, reads, cancellationToken);
-        }
-        finally
-        {
-            _reads.Release();
         }
     }
 

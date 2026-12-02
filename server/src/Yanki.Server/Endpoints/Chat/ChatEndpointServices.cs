@@ -4,6 +4,7 @@ using Yanki.Core.Chat;
 using Yanki.Core.Configuration;
 using Yanki.Core.Data;
 using Yanki.Core.Operations;
+using Yanki.Realtime.Hub.Inbound;
 
 namespace Yanki.Server.Endpoints.Chat;
 
@@ -25,8 +26,31 @@ public sealed class ChatEndpointServices(
     TimeProvider time,
     ILogger<ChatEndpointServices> logger,
     ILossAuditRecorder lossAudit,
-    ChatBudgets budgets)
+    ChatBudgets budgets,
+    CatchUpAdmission? catchUp = null)
 {
+    /// <summary>
+    /// M3 (m3-wave): the node's catch-up admission, shared with the resume reads (docs/realtime.md "Yakalama kabulü");
+    /// null on a host without the realtime module, where <c>/sync</c> and <c>/changes</c> are not admitted.
+    /// </summary>
+    public CatchUpAdmission? CatchUp { get; } = catchUp;
+
+    /// <summary>
+    /// Waits for a catch-up slot for <c>/sync</c> or <c>/changes</c>. <c>Admitted</c> false: the admission's queue is full
+    /// (answer <c>429</c>); otherwise dispose <c>Slot</c> (null without an admission) as soon as the SQL read ended, before
+    /// the response is written. Waiting holds no connection and no thread; the request's token ends it.
+    /// </summary>
+    internal async ValueTask<(bool Admitted, IDisposable? Slot)> AdmitCatchUpAsync(CatchUpKind kind, CancellationToken cancellationToken)
+    {
+        if (CatchUp is null)
+        {
+            return (true, null);
+        }
+
+        IDisposable? slot = await CatchUp.EnterAsync(kind, cancellationToken);
+        return (slot is not null, slot);
+    }
+
     /// <summary>M3: the per-user HTTP buckets of the chat routes (reaction detail, loss audit).</summary>
     public ChatBudgets Budgets { get; } = budgets ?? throw new ArgumentNullException(nameof(budgets));
 

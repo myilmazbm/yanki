@@ -19,6 +19,10 @@ internal sealed class InboundMetrics : IDisposable
     private readonly Histogram<double> _replayDuration;
     private readonly Histogram<long> _replayRoundTrips;
     private readonly Histogram<double> _concurrencyWait;
+    private readonly Histogram<double> _catchUpWait;
+    private readonly Histogram<int> _catchUpInFlight;
+    private readonly Histogram<int> _catchUpQueued;
+    private readonly Counter<long> _catchUpRejected;
 
     public InboundMetrics(IMeterFactory meterFactory)
     {
@@ -30,8 +34,32 @@ internal sealed class InboundMetrics : IDisposable
         _replayFrames = _meter.CreateCounter<long>(YankiInstruments.Inbound.ReplayFrames, "{frame}", "Replay frames sent, by kind.");
         _replayDuration = _meter.CreateHistogram<double>(YankiInstruments.Inbound.ReplayDuration, "ms", "From Welcome to ReplayComplete.");
         _replayRoundTrips = _meter.CreateHistogram<long>(YankiInstruments.Inbound.ReplayRoundTrips, "{roundtrip}", "Replay SQL round trips from Welcome to ReplayComplete.");
-        _concurrencyWait = _meter.CreateHistogram<double>(YankiInstruments.Inbound.ConcurrencyWait, "ms", "Time a Hello or a replay read waited for the node's concurrency limit.");
+        _concurrencyWait = _meter.CreateHistogram<double>(YankiInstruments.Inbound.ConcurrencyWait, "ms", "Time a Hello waited for the node's concurrency limit.");
+        _catchUpWait = _meter.CreateHistogram<double>(YankiInstruments.Inbound.CatchUpWait, "ms", "Time an admitted catch-up read waited for the node's catch-up admission, by kind.");
+        _catchUpInFlight = _meter.CreateHistogram<int>(YankiInstruments.Inbound.CatchUpInFlight, "{read}", "Catch-up reads running when one is admitted, itself included.");
+        _catchUpQueued = _meter.CreateHistogram<int>(YankiInstruments.Inbound.CatchUpQueued, "{read}", "Catch-up reads waiting when one starts to wait, itself included.");
+        _catchUpRejected = _meter.CreateCounter<long>(YankiInstruments.Inbound.CatchUpRejected, "{request}", "HTTP catch-up reads answered 429 because the admission's queue was full, by kind.");
     }
+
+    /// <summary>The <c>kind</c> tag value of a catch-up read (a closed set).</summary>
+    internal static string KindTag(CatchUpKind kind) => kind switch
+    {
+        CatchUpKind.Resume => "resume",
+        CatchUpKind.Sync => "sync",
+        CatchUpKind.Changes => "changes",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+
+    public void CatchUpAdmitted(CatchUpKind kind, TimeSpan wait, int inFlight)
+    {
+        _catchUpWait.Record(wait.TotalMilliseconds, new KeyValuePair<string, object?>(YankiInstruments.Tags.Kind, KindTag(kind)));
+        _catchUpInFlight.Record(inFlight);
+    }
+
+    public void CatchUpQueued(int queued) => _catchUpQueued.Record(queued);
+
+    public void CatchUpRejected(CatchUpKind kind) =>
+        _catchUpRejected.Add(1, new KeyValuePair<string, object?>(YankiInstruments.Tags.Kind, KindTag(kind)));
 
     public void RequestAnswered(string type, ErrorCode? code, long receivedTimestamp)
     {

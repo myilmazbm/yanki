@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Yanki.Realtime.Configuration;
 using Yanki.Realtime.Contracts;
 
 namespace Yanki.Realtime.Hub.Inbound;
@@ -26,6 +28,12 @@ internal static class InboundRegistration
 
         services.AddMetrics();
         services.TryAddSingleton<InboundMetrics>();
+
+        // M3 (m3-wave): the node's one catch-up admission (resume reads, /sync, /changes); disposed with the host, which
+        // ends every waiter.
+        services.TryAddSingleton(static sp => new CatchUpAdmission(
+            sp.GetRequiredService<IOptions<RealtimeOptions>>().Value,
+            sp.GetRequiredService<InboundMetrics>()));
         services.TryAddSingleton<IInboundFrameHandler, InboundFrameHandler>();
         return services;
     }

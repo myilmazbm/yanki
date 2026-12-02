@@ -23,6 +23,7 @@ internal sealed class InboundServices(IServiceProvider services)
     private readonly Lazy<IPresenceDirectory> _presence = new(services.GetRequiredService<IPresenceDirectory>);
     private readonly Lazy<IDeliveryReader> _reader = new(services.GetRequiredService<IDeliveryReader>);
     private readonly Lazy<IReplayPausePoints?> _pause = new(services.GetService<IReplayPausePoints>);
+    private readonly Lazy<CatchUpAdmission?> _admission = new(services.GetService<CatchUpAdmission>);
     private readonly Lazy<NodeFeatureLevel> _featureLevel = new(() => services.GetService<NodeFeatureLevel>() ?? new NodeFeatureLevel(NodeFeatureLevel.Current));
     private readonly Lazy<DeliveryMetrics?> _deliveryMetrics = new(services.GetService<DeliveryMetrics>);
     private readonly Lazy<bool> _lossAudit = new(() => services.GetService<ILossAuditRecorder>()?.Enabled ?? false);
@@ -39,6 +40,9 @@ internal sealed class InboundServices(IServiceProvider services)
     public IDeliveryReader Reader => _reader.Value;
 
     public IReplayPausePoints? PausePoints => _pause.Value;
+
+    /// <summary>M3 (m3-wave): the node's catch-up admission, shared with the HTTP catch-up reads; null on a host that registered none.</summary>
+    public CatchUpAdmission? CatchUpAdmission => _admission.Value;
 
     /// <summary>
     /// M3 (P1, P19 b): the level this node announces in <c>Welcome</c>; <see cref="NodeFeatureLevel.Current"/> when the
