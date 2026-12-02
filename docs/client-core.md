@@ -825,7 +825,11 @@ yeni kısmıysa o kısım), satırın boyunu değiştiren öteki girdiler (okunm
 kuyruktaki gönderimin çevrimdışı hâli, hata notu), sayfanın görünüşü (belge kökünün öznitelikleri: tema, dil; yakınlaştırma)
 ve listenin kutusu (genişliği, yazı boyu) o anki gibiyse liste bu boylarla kurulur, ilk gözleminde sonuna yerleştirilir ve
 satırları orada, o kare boyanmadan çizer. Biri farklıysa liste ilk açılıştaki gibi ölçer. Kutu bir kez okunur (geri dönüş onu
-boşaltır, ayrılış yeniden doldurur); satırları pencereninkilerdir, kendi payı ölçülen boylardır (birkaç kB).
+boşaltır, ayrılış yeniden doldurur); satırları pencereninkilerdir, kendi payı ölçülen boylardır. Ölçülen ağırlık birkaç kB
+değildir: `web-perf --split`'in yığın satırı (açılan konuşma başına, GC sonrası) bununla 139–149 kB, öncesinde 109–134 kB
+okudu; tutulan pencere başına yaklaşık 10–35 kB fazla, elli pencerede en çok yaklaşık 1,8 MB. Farkın dökümü çıkarılmadı;
+bir payı sanal listenin boy aralıklarıdır (eşit boylu ardışık satırlar için bir aralık, çeşitli satırlı 200 satırlık
+pencerede yüzlerce).
 
 **Açık pencerenin altında kalan satırlar** (P20 (gm)). Konuşma açıkken motor büyük bir boşluğu atlarsa (uzun uyku ya da uzun
 çevrimdışılık; en yeni sayfa su işaretinin çok üstünden başlar, `H` onun altına çıkar) ya da görünürlük sınırı yükselirse
