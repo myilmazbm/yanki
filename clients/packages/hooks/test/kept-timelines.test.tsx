@@ -233,6 +233,21 @@ describe('kept timeline windows', () => {
     const afterReset = open(chat);
     expect(afterReset.renders[0]?.loaded).toBe(false);
   });
+
+  test('nothing is kept across a change of client: a new client with the same rows reads its own store', async () => {
+    const a = setUp(10);
+    const first = await opened(a.chat);
+    first.unmount();
+
+    const b = setUp(10);
+    const again = open(b.chat);
+    expect(again.renders[0]?.loaded).toBe(false);
+    await waitFor(() => {
+      expect(again.result.current.loaded).toBe(true);
+    });
+    expect(b.reads.count).toBeGreaterThan(0);
+    again.unmount();
+  });
 });
 
 describe('the kept windows cache', () => {
