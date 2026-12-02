@@ -66,11 +66,12 @@ type Outcome = 'done' | 'skipped' | 'queued' | 'refused';
 export const TOUR: readonly string[] = [
   'newDirect',
   'send',
-  'mention',
   'edit',
+  'send',
+  'delete',
+  'mention',
   'react',
   'reply',
-  'delete',
   'read',
   'search',
   'activity',
@@ -792,6 +793,7 @@ export class ScriptedClient extends Person {
     const recent = (this.#sent.get(id) ?? []).filter((sent) => Date.now() - sent.at < 600_000);
     for (const sent of recent.reverse())
       if ((await messageRows(this.page, this.t, sent.body).count()) === 1) return sent.body;
+    this.#skipWhy = 'no own message of the last ten minutes is shown in this conversation';
     return null;
   }
 
