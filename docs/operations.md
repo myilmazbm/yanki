@@ -1050,7 +1050,7 @@ saniyeleri boyunca (`docs/configuration.md`, "Bir düğüm düştüğünde"). Ö
   küçüktür; SQL'in işlemcisi dalgada boştaysa yükseltin.
 - `catch_up_in_flight` sınıra dayanmadığı hâlde gönderimler dalgada yavaşsa darboğaz SQL değil düğümün kendisidir (bağlantı
   kabulü, `Hello`, çerçeveler): düğüm sayısı ya da işlemcisi artırılır, sınır değil.
-- `catch_up_rejected` sıfırdan büyükse HTTP bekleyenler `CatchUpMaxQueuedReads`'e vardı ya da bir kullanıcının düğümde 16 yetişme
+- `catch_up_rejected` sıfırdan büyükse HTTP bekleyenler `CatchUpMaxQueuedReads`'e vardı ya da bir kullanıcının düğümde 16 HTTP yetişme
   okuması zaten bekliyor ya da çalışıyordu ve istek `429` aldı (istemciler `retryAfterMs` sonra yeniden dener). İlki ancak düğümün
   kaldırabileceğinden çok daha büyük bir dalgada olur; dalga yokken artan bir sayı döngüye girmiş bir istemciye işarettir.
 
