@@ -734,7 +734,7 @@ girmez.
 |---|---|---|
 | Depolama sözleşmesi v2: `STORAGE_SCHEMA_VERSION`, mesaj ve konuşmanın M3 alanları, `StoredMessageLocal` (thread tabanı, "benim tepkim", görülen `rev`), `StoredOperation`, `MessageQuery.roots`, `listThread`, `getMessageLocals`, `listOperations`, `destroy`; kopuk aralıklar (`StoredConversation.detachedRanges`, `DetachedRange`, `MAX_DETACHED_RANGES`, `WriteBatch.deleteMessageSpans`); Etkinlik günlüğü (`StoredActivity`, `ACTIVITY_LOG_LIMIT`, `WriteBatch.putActivity/deleteActivity`, `listActivity`) | `src/storage/Storage.ts` | `m3-client-model` (`MemoryStorage`, `IdbStorage`, uygunluk paketi) |
 | HTTP modülleri: `ChatApi.thread/reactionUsers/auditDigest`, `TeamsApi`, `DirectoryApi`, `SearchApi` + `parseSearchInput`, `OpsApi`, `AdminApi`; ayrıştırılmış tipler `src/api/types.ts`'te | `src/api/**` | `m3-client-model` |
-| `ChatClient`'ın M3 yöntemleri ve olayları (`sessionEnded`, `operationFailed`), `MessageView`, `TeamView`, işlem kuyruğu, kayıp denetimi koşusu, `CLIENT_FEATURE_LEVEL`; `loadAround`, `timelineViews` (`TimelineItem`), `ConversationView.detachedRanges`; `activityViews` (`ActivityView`), `ChatState.activityVersion` | `src/{sync,outbox,store}/**` | `m3-client-engine` (kullanan: `loadAround` ve zaman çizelgesi `m3-web-chat`, Etkinlik ekranı `m3-web-features`) |
+| `ChatClient`'ın M3 yöntemleri ve olayları (`sessionEnded`, `operationFailed`), `MessageView`, `TeamView`, işlem kuyruğu, kayıp denetimi koşusu, `CLIENT_FEATURE_LEVEL`; `loadAround`, `timelineViews` (`TimelineItem`), `ConversationView.detachedRanges`; `activityViews` (`ActivityView`), `ChatState.activityVersion`; görülmeden geçilen yanıt (`StoredActivity.unseen`, `noteRepliesSeen`, `ChatState.unseenThreads`; `m3-web-seen`) | `src/{sync,outbox,store}/**` | `m3-client-engine` (kullanan: `loadAround` ve zaman çizelgesi `m3-web-chat`, Etkinlik ekranı `m3-web-features`) |
 | Özellik düzeyi kapısı (uygulanmış, P19 (g), P20 (ct)): `ChatState.featureLevel` = `effectiveFeatureLevel(Welcome, desteklenen)` (son `Welcome`'ın düzeyi cihazda saklanır), `featureLevelKnown`, `gateFeatureLevel`, `YankiFeatureLevelError`, `ChatClientOptions.supportedFeatureLevel` | `src/sync/featureLevel.ts`, `src/store/store.ts`, `src/sync/chat.ts` | — |
 | Tek evli yardımcılar (uygulanmış): `auditDigest` (ortak vektörler), `foldName` (sunucunun `NameFolding`'i), `STANDARD_EMOJI` + `isStandardEmoji` (`api/emoji` ile aynı listeden üretilir, `@yanki/protocol` `pnpm gen`), `messageLimitsFrom` (`Welcome.limits` → `ChatState.limits`), `isM3Send`, `AuthClient.checkSession` (401'in nedeni, P18 b) | `src/sync/lossAudit.ts`, `src/text/{foldName,emoji}.ts`, `src/outbox/{validate,operations}.ts`, `src/auth/client.ts` | — |
 
@@ -793,6 +793,28 @@ tutulan bir thread'e yanıt, yalnız konuşma sessize alınmamış ve bildirim d
 `ChatState.activityVersion` büyüdükçe yeniden okunur. Öğe, yazma partisinde mesajla birlikte yazılır
 (`WriteBatch.putActivity`); sınır yazmanın sonunda uygulanır. Depolama `m3-client-model`, motor `m3-client-engine`, ekran
 `m3-web-features`.
+
+**Görülmeden geçilen yanıt** (P20 (hc) (1), `m3-web-seen`). Okuma imleci kuralı değişmez (tek imleç, sondaki okuyucu `W`'ye
+okur, yanıtlar da okunmuş sayılır); değişen Etkinlik görünümüdür. **Bu cihazın** okuma raporu (`ChatClient.markRead`,
+motorun `markReadLocal`'ı) imleci Etkinlik'te öğesi olan bir yanıtın (bahsetme, herkese seslenme, kullanıcının yanıt
+dizisine yanıt) üzerinden geçirirse ve o yanıt bu oturumda konu panelinde çizilmemişse, öğe `StoredActivity.unseen` ile
+"görülmeden geçildi" diye işaretlenir. Silinmiş ya da artık kullanıcıdan veya herkesten bahsetmeyen mesaj işaretlenmez;
+işaretliyken silinir ya da düzenlemeyle bahsetmesini kaybederse işaret kalkar. İşaret cihazdaki öğeyle birlikte saklanır
+(yeniden yüklemede kalır), tele hiç girmez. Başka cihazın okuması (`ReadUpdated`, `/sync` satırı) bu cihazda imleci
+yalnız öğretir: işaret koymaz. İşaret, panel yanıtı çizince ya da kullanıcı öğeyi Etkinlik'ten açınca kalkar
+(`ChatClient.noteRepliesSeen(messageIds)`); panelin çizdiği yanıtlar oturum boyunca bellekte "görüldü" diye tutulur ve
+imleç sonradan üstlerinden geçince işaret konmaz. Bu bellek yeniden yüklemede gider: yüklemeden önce panelde görülmüş bir
+yanıt, imleç ancak yüklemeden sonra geçerse işaretlenir (kabul edildi; öğeyi açmak ya da paneli açmak işareti kaldırır).
+Etkinlik öğesi `seq > lastReadSeq` iken (eski kural) **ya da** işaretliyken "okunmadı"dır (kalın satır ve gizli
+"okunmadı"); Etkinlik'in gezinme girişinde sayı ya da nokta yoktur. Motor işaretli yanıtların köklerini, en güçlü türle
+(bahsetme, sonra herkes, sonra yanıt), `ChatState.unseenThreads` olarak yayımlar; kökün yanıt düğmesi buradan okur ve
+"yanıtlarda sizden bahsediliyor" / "yanıtlarda herkese seslenildi" / "görmediğiniz yanıt var" der. Zaman çizelgesinin
+satır kurma yolu ve `MessageView` değişmez. Motor yanıtların öğelerini açılıştan sonra arka planda bir kez okur (açılışın
+yolunda değil) ve yazma yolunda güncel tutar; okuma raporu yalnız bu bellek listesine bakar, işaretlenecek öğe varsa o
+yanıtları depodan okur. **Bedeli:** işaret cihaza özeldir (öteki cihaz kendi durumunu gösterir), ve bu tek durumda satır
+ile Etkinlik bilerek ayrışır: satırın bahsetme sayısı sunucunun sayısıdır ve imleç sona varınca söner, Etkinlik öğesi ve
+kökün düğmesi yanıt görülene kadar kalır. Düzenlemeyle bahsetmesi kaldırılan mesajın `mention`/`everyone` öğesi
+listelenmez (P20 (hc) (3); silinen mesajdaki kuralın aynısı, günlük değişmez); `threadReply` öğesi bundan etkilenmez.
 
 ## `@yanki/hooks`: bellekte tutulan zaman çizelgesi pencereleri
 
