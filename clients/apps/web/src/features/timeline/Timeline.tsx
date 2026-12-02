@@ -304,9 +304,13 @@ function TimelineList({
   // then are the rows drawn, where they will be shown. All before that frame is painted. Drawing
   // the rows at the top first would cost as much again, and a row whose size was not kept would
   // change the list's height under the placement.
-  const [placing, setPlacing] = useState(restoring !== undefined);
+  const fromKept = restoring !== undefined;
+  const [placing, setPlacing] = useState(fromKept);
   const placingNow = useRef(placing);
   useLayoutEffect(() => {
+    // A list that measures (a new placement before the kept one was placed, or kept sizes found
+    // doubtful) has nothing to place: what it reports is the reader's from its first callback.
+    if (!fromKept) placingNow.current = false;
     const element = scrollerIn(frame.current);
     if (element === null || typeof ResizeObserver === 'undefined') return;
     const feed = element.querySelector('[role="feed"]');
@@ -331,7 +335,8 @@ function TimelineList({
     return () => {
       observer.disconnect();
     };
-  }, [listKey]);
+    // `fromKept` changes only with `listKey`.
+  }, [listKey, fromKept]);
   const listState = timeline.listState;
   useLayoutEffect(() => {
     // Taken: a later list of this window uses only what this one leaves.
