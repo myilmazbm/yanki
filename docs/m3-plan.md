@@ -1309,6 +1309,19 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   yeniden yüklenmesi kabulden geçmeyebilir: kabul edilir (seyrek, tek okuma). (1)–(6) `m3-catchup` paketidir; yük koşusu
   yoktur, davranışı testler sabitler. Dalga satırına, 500M indeks işi işlemcileri bırakınca kaydın düzeninde bir tanı çifti
   alınır; sessiz yeniden alım ondan sonradır.
+  (gu) **`m3-catchup` birleşti (2026-12-02): (gt)'nin (1)–(6) maddeleri kuruldu.** Kabulün iki bekleme sırası var (başlamış
+  oynatmaların sonraki okumaları önce; ilk okumalar, `/sync` ve `/changes` geliş sırasıyla), sınır tektir ve hiçbir yol yeri
+  SQL okumasından uzun tutmaz. Kullanıcı sayacı yalnız HTTP okumalarını sayar, reddedilen okuma sayılmaz, iptalde ve düğüm
+  durunca düşer. Sözleşme: protokolün cümleleri, iki uçta `429`, OpenAPI ve istemci tipleri; kilit ayrı commit'tedir. Üreteç
+  `429`'u uzlaşma penceresi içinde `Retry-After` sonra yeniden dener ve ayrı sayar (`catchUpRetried`). İstemci çekirdeği `429`
+  sonrası `retryAfterMs` dolmadan yeni `/sync` ya da yeni doldurma başlatmaz. İki dakika dizisi eklendi (`catch_up.wait_ms`,
+  `catch_up.queued`; düğüm ve dakika başına 38 → 40 satır). Akışlar ve başvuru sunucusu değişmedi. *Kararlar:* (1) Protokol
+  cümlesinde kullanıcı sınırı "16 HTTP yakalama okuması" olarak düzeltildi (benim cümlemde "HTTP" eksikti; kod ve (gt) (4)
+  böyleydi). (2) `catch_up_rejected` nedeni ayırmaz (sıra dolu ya da kullanıcı sınırı tek sayıdır): kabul edilir, ikisi de
+  aynı yanıttır; ayrım gerekirse kapalı kümeden bir etiket eklenir. (3) Çalışmakta olan bir doldurmanın sonraki sayfaları
+  istemcinin beklemesine uymaz (yalnız yeni başlayanlar bekler): kabul edilir, başlamış iş biter. (4) Üreteç gövdedeki
+  `retryAfterMs` yerine `Retry-After` başlığını okur (tam saniye, yukarı yuvarlı): kabul edilir. (5) Bütçeyi aşan Hello
+  yolunun iki çağrı yeri testle sabitlenmedi (seyrek yol): kabul edilir.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz

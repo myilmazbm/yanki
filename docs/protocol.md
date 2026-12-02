@@ -390,7 +390,7 @@ ya da yanıtlar doldurursa tüm kuyruk yine taşabilir, yukarıda). Düğüm ba�
 kuyruğunun boşalmasını beklerken bırakılır, okumayan bir istemci başkalarının resume'unu bekletmez. Bekleyenler geliş sırasıyla
 alınır; başlamış bir oynatmanın sonraki okumaları ilk okumasını bekleyenlerin ve HTTP okumalarının önüne geçer (kapıları
 kapalıdır, canlı olayları birikir). Sınırda bekleyen bağlantı yalnız gecikir; bekleme `ResyncRequired`'a çevrilmez. HTTP okuması,
-kabulün sırası doluysa ya da aynı kullanıcının düğümde 16 yakalama okuması zaten bekliyor ya da çalışıyorsa `429` +
+kabulün sırası doluysa ya da aynı kullanıcının düğümde 16 HTTP yakalama okuması zaten bekliyor ya da çalışıyorsa `429` +
 `Retry-After` alır.
 
 **Kullanıcı başına oynatma bütçesi.** Oynatma planı üreten Hello'lar kullanıcı başına bir jeton kovasından düşer (düğüm başına;
