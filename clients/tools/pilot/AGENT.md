@@ -26,6 +26,11 @@ Her komut önce ne yaptığını tek satırda söyler, sonra ekranın o anki hâ
 - `ok: <ne yapıldı>`: neyi açtığı (başlık ve adres), hangi mesaja dokunduğu (gönderen, saat, metnin başı), kaç başka
   mesajın da eşleştiği. Bunu oku: komutun senin kastettiğin şeye dokunup dokunmadığını buradan anlarsın.
 - `ERROR: <neden>`: komut **bitmedi** ya da hiçbir şey yapmadı; neden cümle olarak yazılıdır (ne arandı, ne bulunamadı).
+  Süresi dolan bir adım hangi adım olduğunu ve neyin engel olduğunu söyler: üstünü sohbetin altında yüzen "En yeni
+  mesajlara git" / "3 yeni mesaj" düğmesi örttüyse bir kez `scroll down` (mesaj düğmenin altından yukarı çıkar; ekranda
+  kaldığına bak) ya da mesaj en yenilerdense o düğmeye `click`; başka bir şey örttüyse (açık bir menü, pencere) `look` ve
+  `press Escape`; sonra komutu yeniden çalıştır. Mesajlar geldikçe hedef kaydıysa komutu yeniden çalıştır. Yanıtın
+  söylediğini yap: mesaj parçasını değiştirmek bu durumda işe yaramaz.
   Yazma komutları ya tam bir mesaj gönderir ya hiçbir şey göndermez; ERROR'dan sonra yazma alanı komuttan önceki gibi
   boştur. Bir ERROR uygulamanın değil çoğu zaman komutun sorunudur; ekrana bakmadan uygulamaya hata yazma.
 - Parantezli satırlar koltuğun kendiliğinden yaptığını söyler (ör. sekme kapalıydı, önce açıldı).
@@ -76,8 +81,8 @@ düğmesi (grup ayrıntılarında ve thread panelinde bir de **"Kapat"**) görü
 | `look`                                                 | Hiçbir şey yapmaz, ekranı gösterir.                                                                                                                               |
 | `section <sohbet\|takımlar\|etkinlik\|arama\|ayarlar>` | Sol şeritteki bölümü açar.                                                                                                                                        |
 | `open <sohbet adı> ["#n"]`                             | Sohbet listesinden adı bu olan sohbeti açar (aşağıda "Sohbet açmak").                                                                                             |
-| `write <metin>`                                        | Açık sohbete tek bir mesaj yazar ve Enter'la gönderir. `@[Ad Soyad]` bahsetmedir; `\n` yeni satırdır (aşağıda "Yazmak").                                          |
-| `thread <mesaj parçası>`                               | O mesajın thread'ini yan panelde açar.                                                                                                                            |
+| `write <metin>`                                        | Açık sohbete tek bir mesaj yazar ve Enter'la gönderir; yanıt sohbetin başlığını yazar. `@[Ad Soyad]` bahsetmedir; `\n` yeni satırdır (aşağıda "Yazmak").          |
+| `thread <mesaj parçası>`                               | O mesajın thread'ini yan panelde açar: mesajın altındaki yanıt sayısına tıklar, sonra panelin açılmasını bekler.                                                  |
 | `reply <mesaj parçası> <metin>`                        | O mesaja thread'de yanıt yazar (yazma kuralları `write` ile aynı).                                                                                                |
 | `react <mesaj parçası> <emoji>`                        | Tepki ekler; aynı tepki zaten varsa düğmesine basar (kendininkini geri alır).                                                                                     |
 | `edit <mesaj parçası> <yeni metin>`                    | Kendi mesajını düzenler.                                                                                                                                          |
@@ -94,7 +99,7 @@ düğmesi (grup ayrıntılarında ve thread panelinde bir de **"Kapat"**) görü
 | `scroll <up\|down> [chats]`                            | Açık sohbeti kaydırır (eski mesajlar yukarıda); `chats` ile sol taraftaki sohbet listesini kaydırır.                                                              |
 | `click <erişilebilir ad> [rol] ["#n"]`                 | Ekranda bu adı taşıyan düğmeye, bağlantıya, menü öğesine, sekmeye, seçeneğe tıklar (aşağıda "Tıklamak").                                                          |
 | `fill <alan etiketi> <metin>`                          | Bu etiketli alanın içeriğini bu metinle değiştirir (gönderMEZ; gerekirse `press Enter`). `fill "Mesaj yaz" ""` yazma alanını boşaltır.                            |
-| `press <tuş>`                                          | Enter, Shift+Enter, Escape, Tab, Shift+Tab, oklar, PageUp, PageDown, Home, End, Space, Backspace, Delete, Control+K, Control+E, Control+V.                        |
+| `press <tuş>`                                          | Enter, Shift+Enter, Escape, Tab, Shift+Tab, oklar, PageUp, PageDown, Home, End, Space, Backspace, Delete, Control+K, Control+G, Control+E, Control+V.             |
 | `offline` / `online`                                   | Ağı keser / geri verir (trende tünele girmek gibi). 15 dakikadan uzun kesik kalırsa düzenek geri verir.                                                           |
 | `reload`, `close-tab`, `open-tab`                      | Sayfayı yeniler; sekmeyi kapatır; yeni bir sekme açar.                                                                                                            |
 | `open-link <adres>`                                    | Uygulamanın kendi adreslerinden birini açar: `chat/<id>`, `teams/<id>` ya da `menu … "Mesaj bağlantısını kopyala"`'nın yazdığı tam adres.                         |
@@ -102,6 +107,13 @@ düğmesi (grup ayrıntılarında ve thread panelinde bir de **"Kapat"**) görü
 
 Hepsi bir insanın yapabildiğidir; ötesi yoktur. Bir şeyi yapacak komut yoksa `click`, `fill` ve `press` ile ekrandaki
 düğmeleri ve alanları kullan (ayarlar, sohbet seçenekleri, kanal ayrıntıları gibi).
+
+**"Sohbete git"** penceresini `press Control+G` her yerden açar, yazma alanının içinden de; `press Control+K` de açar, ama
+yalnız yazı alanlarının dışında.
+
+**Ağ kesikken** (`offline`) `open-link` sayfayı baştan yükler ve tarayıcının kendi hata sayfasında kalır: uygulamanın
+çevrimdışı açılan bir kabuğu yoktur (bu bir hata değil, böyle karar verildi). `reload` ve `open-tab` da aynı sayfaya düşer.
+Çevrimdışıyken ekrandaki bağlantıları ve düğmeleri (`click`), sohbet listesini (`open`) ve mesaj komutlarını kullan.
 
 ### Sohbet açmak
 
@@ -143,10 +155,17 @@ paneldekini (ekranda en alttaki). `thread` ve `reply` önce ana akıştaki en ye
 uzun bir parça ver. Bahsetmeli bir mesajı ekranda gördüğün gibi ("@Ad Soyad yarın") ya da ekran okuyucunun duyduğu gibi
 ("bahsetme: @Ad Soyad") verebilirsin; ikisi de bulur.
 
+**Bir thread yanıtı yalnız kendi thread'inde çizilir, ana akışta hiç görünmez.** Bir yanıta tepki vermek, onu düzenlemek ya
+da silmek için önce thread'i aç (`thread <kök mesajın bir parçası>`); komut yanıtı sonra thread panelinde bulur.
+
 ### Yazmak
 
 - `write` (ve `reply`) **tek bir mesaj** gönderir. Yeni satır için metne `\n` yaz (ya da gerçek bir satır sonu: Git
   Bash'te `$'Bakım duyurusu:\nBugün 15:00'`); düzenek onu Shift+Enter ile yazar.
+- Yazma alanı hangi sohbette olduğunu söylemez; ekrandaki başlık söyler. Yanıt mesajın gittiği sohbeti başlığı ve adresiyle
+  yazar (`sent one message in "Körfez Market" (chat/…)`): kastettiğin sohbet değilse mesajı düzenle ya da sil.
+- Kesme işaretli bir metni **çift tırnak** içinde ver: `write "Bursa'dan geldi"`. Tek tırnak içinde kabuk `''`'yu
+  birleştirir ve kesme işareti kaybolur.
 - `@[Ad Soyad]` bahsetmedir: düzenek `@Ad Soyad` yazar ve kişiyi listeden seçer. Liste **yalnız o sohbetin üyelerini**
   önerir. Kişi önerilmezse komut birkaç saniyede durur, "önerilmiyor" der ve hiçbir şey göndermez.
 - Uzun metin de olur. Düzenek metnin tamamının alana girdiğini görmeden Enter'a basmaz. Ürünün sınırını aşan bir metni
@@ -230,3 +249,7 @@ Oturumun sonunda kısa bir rapor yaz, her bulgu için:
 uzun süre kalanlar; anlamadığın uyarılar; Türkçesi bozuk ya da İngilizce kalan metinler; bir kullanıcının bulamayacağı
 düğmeler. Bir mesajın "kaybolduğunu" yazmadan önce doğru sohbette olduğundan emin ol (yanıttaki başlık ve adres; aynı
 adlı kanallar başka takımlarda olabilir). Bulgu yoksa "bulgu yok" yaz; uydurma.
+
+Her koltuk yalnız kendi ekranını görür. "Yapamadıklarım" listesine yalnız **sana verilen numaralı işlerden**
+bitiremediklerini ve nedenini yaz; hiçbir işin istemediği denetimleri (başkalarının ekranı, onlara giden bildirimler, bir
+hatayı kendin üretmek) yapılmamış diye yazma.

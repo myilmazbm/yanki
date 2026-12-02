@@ -46,6 +46,7 @@ import {
   withoutHidden,
 } from './match.ts';
 import type { Piece, ShownMessage } from './match.ts';
+import { THREAD_STEPS, notDrawnAnswer, timeoutAnswer, timeoutKind } from './answers.ts';
 import { cutScreen } from './screen.ts';
 import {
   PersonNotOffered,
@@ -99,6 +100,7 @@ const KEYS = new Set([
   'Backspace',
   'Delete',
   'Control+K',
+  'Control+G',
   'Control+E',
   'Control+Shift+F',
   'Control+V',
@@ -200,7 +202,7 @@ export const SEAT_COMMANDS = [
   'scroll <up|down> [chats]   (the open conversation; with chats, the chat list)',
   'click <accessible name> [button|link|menuitem|tab|option|checkbox|radio|switch|...] ["#n"]',
   'fill <field label> <text>',
-  'press <key>   (Enter, Escape, Tab, arrows, PageUp/PageDown, Control+K, Control+E, Control+V, ...)',
+  'press <key>   (Enter, Escape, Tab, arrows, PageUp/PageDown, Control+K, Control+G, Control+E, Control+V, ...)',
   'offline | online   (the network goes or comes back)',
   'reload | close-tab | open-tab',
   'open-link <address on this server, e.g. chat/<id>, or the whole address a copied link printed>',
@@ -236,12 +238,19 @@ function notOffered(error: PersonNotOffered): string {
   return `nobody named "${error.person}" is offered by the people search (${said}); it finds a person by the start of the full name`;
 }
 
-/** A Playwright failure said in a sentence (no library text reaches an answer). */
-function reason(error: unknown): string {
+function isTimeout(error: unknown): error is Error {
+  return error instanceof Error && error.name === 'TimeoutError';
+}
+
+/**
+ * A Playwright failure said in a sentence (no library text reaches an answer). A timeout says
+ * what stood in the way and what to do (answers.ts); `newest` is the newest-messages button's name
+ * when it is on the screen.
+ */
+function reason(error: unknown, newest: string | null = null): string {
   if (error instanceof SeatError) return error.message;
   const text = error instanceof Error ? error.message : String(error);
-  if (error instanceof Error && error.name === 'TimeoutError')
-    return 'what it waited for did not appear in time';
+  if (isTimeout(error)) return timeoutAnswer(text, newest);
   if (/strict mode violation/i.test(text)) return 'several things on the screen matched';
   if (/closed|Target page|has been closed|crashed/i.test(text))
     return 'the tab or the browser closed meanwhile';
@@ -341,7 +350,7 @@ export class Seat extends Person {
       await this.followLanguage().catch(() => this.language);
       await this.noteFailedSends().catch(() => undefined);
     } catch (error) {
-      outcome = `ERROR: ${reason(error)}`;
+      outcome = `ERROR: ${await this.#why(error)}`;
       await this.followLanguage().catch(() => this.language);
     }
     if (this.language !== this.#told) {
@@ -414,8 +423,32 @@ export class Seat extends Person {
     } catch (error) {
       // A person not offered is answered by the command, which leaves the dialog first.
       if (error instanceof SeatError || error instanceof PersonNotOffered) throw error;
-      throw new SeatError(`could not ${what}: ${reason(error)}`);
+      throw new SeatError(`could not ${what}: ${await this.#why(error)}`);
     }
+  }
+
+  /**
+   * `reason` with what the screen adds: a click that something lay over is most often under the
+   * timeline's floating button for the newest messages, so its name is read when it is shown.
+   */
+  async #why(error: unknown): Promise<string> {
+    const covered =
+      isTimeout(error) && timeoutKind(error.message) === 'covered' && this.hasPage
+        ? await this.#newestShown().catch(() => null)
+        : null;
+    return reason(error, covered);
+  }
+
+  /** The name of the timeline's button for the newest messages, when it is shown; else null. */
+  async #newestShown(): Promise<string | null> {
+    const newest = this.page.getByRole('main').getByRole('button', { name: familyPattern(NEWEST) });
+    if (!(await isShown(newest))) return null;
+    const text = await newest
+      .first()
+      .innerText({ timeout: 2_000 })
+      .then((shown) => shown.replace(/\s+/g, ' ').trim())
+      .catch(() => '');
+    return text === '' ? null : text;
   }
 
   /** What the screen shows, as the accessibility tree gives it. */
@@ -808,15 +841,7 @@ export class Seat extends Person {
   async #notDrawn(fragment: string, drawn: number): Promise<string> {
     if (drawn === 0 && !(await isShown(timeline(this.page, this.t))))
       throw new SeatError('no conversation is open here (use open first)');
-    const newest = this.page.getByRole('main').getByRole('button', { name: familyPattern(NEWEST) });
-    const away = (await isShown(newest))
-      ? await newest
-          .first()
-          .innerText({ timeout: 2_000 })
-          .then((text) => text.replace(/\s+/g, ' ').trim())
-          .catch(() => '')
-      : null;
-    return `no message drawn on the screen now has "${fragment}" in its text (the sender's name and the time are not part of the text). Only the messages drawn now count: the one you mean may be above (scroll up shows older ones) or below (scroll down shows newer ones)${away === null ? '' : `; this conversation is scrolled away from its newest messages ("${away}" is shown): scroll down or click "${away}" to reach them`}`;
+    return notDrawnAnswer(fragment, await this.#newestShown());
   }
 
   /** A message's "more actions" menu item; says so plainly when the menu does not offer it. */
@@ -998,6 +1023,8 @@ export class Seat extends Person {
       );
     const list = pieces(text);
     const expected = expectedText(list);
+    // The conversation as the screen names it, read before the send: the answer says where it went.
+    const where = await this.#where();
     try {
       await this.#compose(field, list);
       const value = await field.inputValue();
@@ -1012,7 +1039,7 @@ export class Seat extends Person {
       await field.press('Enter');
     } catch (error) {
       await this.#empty(field);
-      throw new SeatError(`${reason(error)}; nothing was sent and ${what} is empty again`);
+      throw new SeatError(`${await this.#why(error)}; nothing was sent and ${what} is empty again`);
     }
     const until = Date.now() + 5_000;
     while (Date.now() < until && (await field.inputValue().catch(() => '')) !== '')
@@ -1025,7 +1052,7 @@ export class Seat extends Person {
       );
     }
     const lines = list.filter((piece) => piece.kind === 'break').length + 1;
-    return `sent one message${lines > 1 ? ` of ${String(lines)} lines` : ''} (${plural(expected.length, 'character', 'characters')}): "${excerpt(expected)}"`;
+    return `sent one message${lines > 1 ? ` of ${String(lines)} lines` : ''} in ${where} (${plural(expected.length, 'character', 'characters')}): "${excerpt(expected)}"`;
   }
 
   // ---- teams ------------------------------------------------------------------------------
@@ -1290,17 +1317,23 @@ export class Seat extends Person {
       }
       case 'thread': {
         const { row, message, others } = await this.#target(first, true);
-        await this.#step('open the thread', async () => {
-          const summary = row.getByRole('button', { name: /yanıt|reply/i });
-          if ((await summary.count()) > 0) await summary.first().click();
-          else
-            await (
-              await rowActions(row, t)
-            )
+        // Found only in the thread pane (its row in the main timeline is not drawn): that thread
+        // is the one open, and the pane's copy has no button that opens it.
+        if (message.pane === 'thread')
+          return message.root === true
+            ? `the thread of ${describeMessage(message)} is already open in the side pane; nothing was clicked${others}`
+            : `${describeMessage(message)} is a reply in the open thread, not its first message (a reply has no thread of its own); nothing was clicked${others}`;
+        // Two steps, each named in an answer: the click, then the pane it opens.
+        const summary = row.getByRole('button', { name: /yanıt|reply/i });
+        if ((await summary.count()) > 0)
+          await this.#step(THREAD_STEPS.click, () => summary.first().click());
+        else
+          await this.#step(THREAD_STEPS.hover, async () =>
+            (await rowActions(row, t))
               .getByRole('button', { name: t.actions('replyInThread') })
-              .click();
-          await visible(threadPane(this.page, t));
-        });
+              .click(),
+          );
+        await this.#step(THREAD_STEPS.pane, () => visible(threadPane(this.page, t)));
         return `opened the thread of ${describeMessage(message)}${others}`;
       }
       case 'reply': {
@@ -1395,8 +1428,8 @@ export class Seat extends Person {
             await editor.press('Escape', { timeout: 2_000 }).catch(() => undefined);
           throw new SeatError(
             (await isShown(editor))
-              ? `${reason(error)}; the edit field is still open (press Escape leaves it)`
-              : `${reason(error)}; the edit was left and the message is unchanged`,
+              ? `${await this.#why(error)}; the edit field is still open (press Escape leaves it)`
+              : `${await this.#why(error)}; the edit was left and the message is unchanged`,
           );
         }
         return `edited ${describeMessage(message)}; new text: "${excerpt(expectedText(list))}"${others}`;
@@ -1612,7 +1645,7 @@ export class Seat extends Person {
         } catch (error) {
           await this.#empty(field);
           if (before !== '') await field.fill(before).catch(() => undefined);
-          throw new SeatError(`${reason(error)}; the field holds what it held before`);
+          throw new SeatError(`${await this.#why(error)}; the field holds what it held before`);
         }
         return list.length === 0
           ? `emptied the field "${label}"`
