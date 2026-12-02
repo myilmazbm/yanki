@@ -14,6 +14,8 @@ export interface RowPartProps {
 export interface ReactionsPartProps extends RowPartProps {
   /** Below feature level 3 the chips are shown, not pressable. */
   readonly enabled: boolean;
+  /** The connection is down and the row has something queued (a pending chip waits for it). */
+  readonly offline?: boolean;
 }
 
 /** The "add a reaction" control of a row's actions. */

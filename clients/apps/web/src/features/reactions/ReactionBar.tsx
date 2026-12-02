@@ -18,11 +18,13 @@ export const ReactionBar = memo(function ReactionBar({
   view,
   tabIndex,
   enabled,
+  offline = false,
 }: {
   readonly conversationId: string;
   readonly view: MessageView;
   readonly tabIndex: number;
   readonly enabled: boolean;
+  readonly offline?: boolean;
 }) {
   const t = useT(reactionMessages);
   const format = useFormatters();
@@ -38,7 +40,8 @@ export const ReactionBar = memo(function ReactionBar({
         const label = [
           t('chipLabel', { emoji: group.emoji, count: group.count }),
           mine ? t('chipMine') : '',
-          shown.pending ? t('chipPending') : '',
+          // A change made offline says that it waits, as the other queued writes do (P20 (gy) 5).
+          shown.pending ? t(offline ? 'chipPendingOffline' : 'chipPending') : '',
         ]
           .filter((part) => part !== '')
           .join(', ');

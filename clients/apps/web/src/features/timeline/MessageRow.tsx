@@ -3,7 +3,7 @@ import { AlertCircle, Check, Clock } from 'lucide-react';
 import { createContext, memo, Suspense, use, useId, useState } from 'react';
 import type { FocusEvent } from 'react';
 import type { ListItemProps } from '../../ui/index.ts';
-import { Avatar, Button, cx, useFormatters, useT } from '../../ui/index.ts';
+import { announce, Avatar, Button, cx, useFormatters, useT } from '../../ui/index.ts';
 import { NamePlaceholder, useChatClient, useDirectoryUser, useUserName } from '../../data/index.ts';
 import type { FailureNote as FailureNoteData, TimelineEntry } from '../../data/index.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
@@ -332,7 +332,13 @@ function StoredContent({
         )}
       </div>
       {!deleted && Reactions !== undefined && view.displayReactions.length > 0 ? (
-        <Reactions conversationId={conversationId} view={view} tabIndex={tabIndex} enabled={m3} />
+        <Reactions
+          conversationId={conversationId}
+          view={view}
+          tabIndex={tabIndex}
+          enabled={m3}
+          offline={offline}
+        />
       ) : null}
       {message.parentId === undefined &&
       thread !== undefined &&
@@ -444,7 +450,6 @@ function RowDialogs({
 }
 
 function PendingContent({ entry, offline }: { entry: TimelineEntry; offline: boolean }) {
-  const t = useT(timelineMessages);
   if (entry.kind !== 'pending') return null;
   const { entry: send } = entry;
   return (
@@ -455,12 +460,74 @@ function PendingContent({ entry, offline }: { entry: TimelineEntry; offline: boo
       {send.state === 'failed' ? (
         <FailedSend clientMsgId={send.clientMsgId} error={send.error} />
       ) : (
-        <p className="flex items-center gap-1 text-xs text-fg-muted">
-          <Clock aria-hidden className="size-(--yk-size-icon-sm)" />
-          {t(offline ? 'pendingOffline' : 'pending')}
-        </p>
+        <QueuedSend
+          conversationId={send.conversationId}
+          clientMsgId={send.clientMsgId}
+          // Absent counts as sent (the storage contract): a delete then waits behind it.
+          transmitted={send.transmitted !== false}
+          offline={offline}
+        />
       )}
     </>
+  );
+}
+
+/**
+ * A send on its way. While the connection is down it waits, and the user may give it up (P20 (gy)
+ * 3): the client's ordinary delete by its `clientMsgId` ("İşlem kuyruğu (T14)" rule 3). A send
+ * whose frame never left is removed and never sent (the row goes); one whose frame may have left
+ * gets a delete queued behind it, and the row says so until the message arrives deleted. A queued
+ * send is not edited.
+ */
+function QueuedSend({
+  conversationId,
+  clientMsgId,
+  transmitted,
+  offline,
+}: {
+  conversationId: string;
+  clientMsgId: string;
+  transmitted: boolean;
+  offline: boolean;
+}) {
+  const t = useT(timelineMessages);
+  const client = useChatClient();
+  const [givenUp, setGivenUp] = useState(false);
+  if (givenUp)
+    return (
+      <p className="flex items-center gap-1 text-xs text-fg-muted">
+        <Clock aria-hidden className="size-(--yk-size-icon-sm)" />
+        {t(offline ? 'deletingOffline' : 'deleting')}
+      </p>
+    );
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+      <span className="inline-flex items-center gap-1">
+        <Clock aria-hidden className="size-(--yk-size-icon-sm)" />
+        {t(offline ? 'pendingOffline' : 'pending')}
+      </span>
+      {offline ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setGivenUp(true);
+            client.deleteMessage(conversationId, { clientMsgId }).then(
+              () => {
+                // Removed before it left: nothing will be sent. Otherwise a delete waits.
+                announce(t(transmitted ? 'deletingOffline' : 'giveUpDone'));
+              },
+              () => {
+                setGivenUp(false);
+                announce(t('giveUpFailed'), 'assertive');
+              },
+            );
+          }}
+        >
+          {t('giveUp')}
+        </Button>
+      ) : null}
+    </div>
   );
 }
 
