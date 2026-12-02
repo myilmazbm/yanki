@@ -161,6 +161,8 @@ export class FakeChat {
   members: ConversationMember[] = [];
   /** The Activity log's views, newest first. */
   activity: ActivityView[] = [];
+  /** Every reply noted as seen (`client.noteRepliesSeen`), in order. */
+  readonly seenNotes: string[] = [];
   readonly client: ChatClient;
   readonly directory = new DirectoryCache({
     resolve: (ids) =>
@@ -225,6 +227,9 @@ export class FakeChat {
       },
       members: () => Promise.resolve({ membersRev: 1n, members: this.members }),
       activityViews: () => Promise.resolve(this.activity),
+      noteRepliesSeen: (ids: readonly string[]) => {
+        this.seenNotes.push(...ids);
+      },
       on: (event, listener) => this.events.on(event, listener),
       off: (event, listener) => {
         this.events.off(event, listener);

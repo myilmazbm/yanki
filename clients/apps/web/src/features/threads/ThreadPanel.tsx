@@ -2,6 +2,7 @@ import { X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
+  useChatClient,
   useConversation,
   useConversationName,
   useM3Gate,
@@ -64,6 +65,8 @@ export default function ThreadPanel({
   const closed = useM3Gate() === 'closed';
   const thread = useThread(conversationId, rootId);
   const heading = useRef<HTMLHeadingElement>(null);
+  const client = useChatClient();
+  const scroller = useRef<HTMLDivElement>(null);
 
   // Opening the panel (or another thread, or the same one again) takes the focus to its heading.
   // The list is a lazy part with a boundary of its own, so its loading does not hide the panel and
@@ -111,6 +114,41 @@ export default function ThreadPanel({
   useEffect(() => {
     if (targetKey === undefined && below && loaded && hasOlder && !loading && !failed) loadOlder();
   }, [targetKey, below, loaded, hasOlder, loading, failed, loadOlder]);
+
+  // The replies drawn here count as seen on this device (P20 (hc)): their Activity items lose the
+  // "passed unseen" mark, and a read report passing them later sets none. Only rows on the page
+  // count: looked for now and whenever rows are added to the scroller (the list is a lazy part that
+  // may draw late or after a retry, and scrolling draws other rows), each reply noted once.
+  useEffect(() => {
+    const box = scroller.current;
+    const replies = new Map<string, string>();
+    for (const entry of thread.entries)
+      if (entry.kind === 'message') replies.set(entry.message.seq.toString(), entry.message.id);
+    if (box === null || replies.size === 0) return;
+    const noted = new Set<string>();
+    const look = (): void => {
+      const drawn: string[] = [];
+      for (const row of box.querySelectorAll<HTMLElement>('[data-seq]')) {
+        const id = replies.get(row.dataset.seq ?? '');
+        if (id !== undefined && !noted.has(id)) {
+          noted.add(id);
+          drawn.push(id);
+        }
+      }
+      if (drawn.length > 0) client.noteRepliesSeen(drawn);
+    };
+    look();
+    const observer = new MutationObserver(look);
+    observer.observe(box, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-seq'],
+    });
+    return () => {
+      observer.disconnect();
+    };
+  }, [thread.entries, client]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -190,7 +228,9 @@ export default function ThreadPanel({
           </Banner>
         </div>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto py-2">{body}</div>
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto py-2">
+        {body}
+      </div>
       {composer}
     </div>
   );

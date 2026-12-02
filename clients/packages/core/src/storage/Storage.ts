@@ -406,6 +406,15 @@ export interface StoredActivity {
    * {@link OutboxEntry.order}). Newest first = highest `order` first.
    */
   order: number;
+  /**
+   * "Passed unseen" (docs/m3-plan.md P20 (hc)), a reply's item only: this device's own read report
+   * moved the cursor over the reply before the thread panel drew it here. The item reads unread
+   * until the panel draws the reply or the user opens the item (`ChatClient.noteRepliesSeen`), or
+   * the message is deleted or no longer mentions the user or everyone. Kept on this device only,
+   * never sent; a cursor learned from another device sets none. `false` or absent: no mark (an
+   * adapter may store either).
+   */
+  unseen?: boolean;
 }
 
 /** A page of the Activity log, newest first: the `limit` items with `order < beforeOrder`. */

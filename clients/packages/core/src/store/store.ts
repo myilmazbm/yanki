@@ -3,6 +3,7 @@ import type { Team } from '../api/types.js';
 import type { OperationKind } from '../outbox/operations.js';
 import type { Outbox } from '../outbox/outbox.js';
 import type {
+  ActivityKind,
   ChannelVisibility,
   ConversationRole,
   KvStore,
@@ -233,6 +234,13 @@ export interface ChatState {
    * re-read it when this grows. The engine's write path raises it.
    */
   activityVersion: number;
+  /**
+   * Thread roots (ids) with a reply whose Activity item is marked "passed unseen" on this device
+   * (`StoredActivity.unseen`, P20 (hc)), each with the strongest kind among those replies (a
+   * mention, then everyone, then a reply). Changes with `activityVersion`; absent (none) until
+   * the first change.
+   */
+  unseenThreads?: ReadonlyMap<string, ActivityKind>;
   /**
    * `true` once a `/sync` of this client's lifetime answered and was applied (not persisted): the
    * conversation list is the server's, so a conversation missing from it is unknown, not on its
@@ -522,7 +530,7 @@ export function createChatStoreInternal(
       views.clear();
       versions.clear();
       learned.reset();
-      publish({ listSynced: false });
+      publish({ listSynced: false, unseenThreads: new Map() });
     }),
     engine.on('synced', () => {
       learned.synced();
@@ -535,7 +543,10 @@ export function createChatStoreInternal(
       publish({});
     }),
     engine.on('activity', () => {
-      publish({ activityVersion: state.activityVersion + 1 });
+      publish({
+        activityVersion: state.activityVersion + 1,
+        unseenThreads: engine.unseenThreads(),
+      });
     }),
     outbox.on('changed', onOutbox),
     ws.on('frame', onFrame),

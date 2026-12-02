@@ -1,11 +1,13 @@
 // The thread panel against a hand-driven client ("Thread (T1)"): it reads the thread's page when
 // the device cannot show the thread as its summary says, once per state of the summary; it never
-// marks anything read; a root below the user's visibility is a placeholder.
+// marks anything read; a root below the user's visibility is a placeholder; the replies it drew
+// count as seen, and the root's button says when one passed unseen (P20 (hc)).
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import type { TimelineEntry } from '../../src/data/index.ts';
 import { Composer } from '../../src/features/composer/index.ts';
 import ThreadPanel from '../../src/features/threads/ThreadPanel.tsx';
+import { ThreadSummary } from '../../src/features/threads/ThreadSummary.tsx';
 import { MessageList } from '../../src/features/timeline/MessageList.tsx';
 import { CONVERSATION, FakeChat, message, pendingSend, providers, loadParts } from './chat.tsx';
 
@@ -227,4 +229,43 @@ test('a reply a jump asked for is read from an older page, marked and given the 
     expect(document.activeElement).toBe(hit);
   });
   expect(hit.tabIndex).toBe(0);
+});
+
+test('the replies the panel drew are noted as seen, the root is not (P20 (hc))', async () => {
+  const chat = new FakeChat();
+  const reply = message(6, { parentId: ROOT.id });
+  chat.add(ROOT, reply);
+  chat.viewPatches.set(ROOT.id, { thread: { replyCount: 1, lastReplySeq: 6n } });
+  panel(chat);
+  await screen.findByText('message 6');
+  await waitFor(() => {
+    expect(chat.seenNotes).toContain(reply.id);
+  });
+  expect(chat.seenNotes).not.toContain(ROOT.id);
+});
+
+test("the root's reply button says a reply passed unseen mentions the user (P20 (hc))", () => {
+  const chat = new FakeChat();
+  chat.add(ROOT);
+  const view = { ...chat.viewOf(ROOT), thread: { replyCount: 1, lastReplySeq: 6n } };
+  render(
+    <ThreadSummary
+      conversationId={CONVERSATION}
+      view={view}
+      tabIndex={0}
+      onOpen={() => undefined}
+    />,
+    {
+      wrapper: providers(chat),
+    },
+  );
+  expect(screen.getByRole('button').textContent).not.toContain('bahsediliyor');
+  act(() => {
+    chat.publish({ unseenThreads: new Map([[ROOT.id, 'mention']]) });
+  });
+  expect(screen.getByRole('button', { name: /yanıtlarda sizden bahsediliyor/ })).toBeDefined();
+  act(() => {
+    chat.publish({ unseenThreads: new Map() });
+  });
+  expect(screen.getByRole('button').textContent).not.toContain('bahsediliyor');
 });

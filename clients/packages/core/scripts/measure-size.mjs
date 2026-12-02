@@ -6,8 +6,9 @@
 // deps" is the whole subtree, for an app that has no other protobuf-es user.
 //
 // Budgets (gzip, core only):
-//   * the chat client entry (`createChatClient`): 34 kB (25 kB for the M2 engine; raised when the M3 engine
-//     merged at 31.6 kB, docs/m3-plan.md P20);
+//   * the chat client entry (`createChatClient`): 34.5 kB (25 kB for the M2 engine; raised to 34 kB when the
+//     M3 engine merged at 31.6 kB, docs/m3-plan.md P20; to 34.5 kB for the Activity view's "passed unseen"
+//     mark, P20 (hc));
 //   * the WebSocket-only entry (`createWsClient`): 15 kB, the M0 budget it was set for. It is
 //     measured in the same run at no extra cost and also checks tree-shaking: an app that only
 //     imports `createWsClient` must not drag in the sync engine or `MemoryStorage`.
@@ -68,7 +69,7 @@ try {
   const rows = [
     {
       label: 'createChatClient, core only',
-      budget: 34 * 1024,
+      budget: 34.5 * 1024,
       size: await measure({
         entry: entryFor('chat-client', 'createChatClient', 'src/sync/chat.ts'),
         external: EXTERNALS,

@@ -139,7 +139,12 @@ export class ActivityFeed {
 
 function sameItem(a: ActivityView, b: ActivityView): boolean {
   if (a === b) return true;
-  if (a.item.messageId !== b.item.messageId || a.item.order !== b.item.order) return false;
+  if (
+    a.item.messageId !== b.item.messageId ||
+    a.item.order !== b.item.order ||
+    (a.item.unseen === true) !== (b.item.unseen === true)
+  )
+    return false;
   if (a.message === undefined || b.message === undefined) return a.message === b.message;
   return sameView(a.message, b.message);
 }

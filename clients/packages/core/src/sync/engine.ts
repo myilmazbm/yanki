@@ -19,8 +19,9 @@ import { createEmitter } from '../events.js';
 import type { EventSubscriber } from '../events.js';
 import type { Logger } from '../logger.js';
 import { noopLogger } from '../logger.js';
-import { MAX_DETACHED_RANGES } from '../storage/Storage.js';
+import { ACTIVITY_LOG_LIMIT, MAX_DETACHED_RANGES } from '../storage/Storage.js';
 import type {
+  ActivityKind,
   DetachedRange,
   MessageQuery,
   OutboxEntry,
@@ -453,6 +454,24 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
    */
   private readonly heldBefore = new Map<string, bigint>();
   private activityOrder = 1;
+  /**
+   * The Activity items of replies (`parentId`) by message id, as committed (P20 (hc)): read once
+   * after open ({@link loadReplyItems}), then kept in step by {@link commit}.
+   */
+  private readonly replyItems = new Map<string, StoredActivity>();
+  /**
+   * {@link replyItems}' read: running or answered; `undefined` before it or after it failed (the
+   * next mark or "seen" starts it again). A read made for another user (the store was reset since)
+   * lands nowhere.
+   */
+  private replyLoad: Promise<void> | undefined;
+  /**
+   * Replies the user saw on this device in this session (the thread panel drew them, or their
+   * Activity item was opened): this device's read report passing one sets no "passed unseen"
+   * mark. Memory only (an id per reply drawn): after a reload a reply seen before may be marked
+   * (accepted).
+   */
+  private readonly seenReplies = new Set<string>();
   private userId: string | null = null;
   private opened = false;
   private disposed = false;
@@ -573,7 +592,70 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     this.opened = true;
     this.emitSafe('changed', { conversations: [...this.mirror.keys()], messages: [], removed: [] });
     void this.buildUnreadIndex(conversations);
+    void this.loadReplyItems();
     return outbox;
+  }
+
+  /**
+   * Read the reply items of the Activity log in the background, not on the open's path (a failed
+   * read is made again by the next mark or "seen"). Returns the read (never rejects).
+   */
+  private loadReplyItems(): Promise<void> {
+    const user = this.userId;
+    return (this.replyLoad = this.storage.listActivity({ limit: ACTIVITY_LOG_LIMIT }).then(
+      (items) => {
+        // The store was reset for another user since the read started: another store's items
+        // (the cleared store has none; its new items come through commit).
+        if (user !== this.userId) return;
+        for (const item of items) {
+          // A commit since the read holds the newer state.
+          if (item.parentId !== undefined && !this.replyItems.has(item.messageId))
+            this.replyItems.set(item.messageId, item);
+        }
+        this.emitSafe('activity');
+        // Seen while the read ran: the marks found go now.
+        this.noteRepliesSeen([...this.seenReplies]);
+      },
+      () => {
+        this.replyLoad = undefined;
+      },
+    ));
+  }
+
+  /**
+   * Thread roots with a reply whose Activity item is marked "passed unseen" (P20 (hc)), each with
+   * the strongest kind among those replies (a mention, then everyone, then a reply).
+   */
+  unseenThreads(): Map<string, ActivityKind> {
+    const roots = new Map<string, ActivityKind>();
+    for (const item of this.replyItems.values()) {
+      const root = item.parentId;
+      if (item.unseen !== true || root === undefined) continue;
+      const kind = roots.get(root);
+      // Strongest first: a mention, then everyone, then a reply.
+      if (kind === undefined || kind === 'threadReply' || item.kind === 'mention')
+        roots.set(root, item.kind);
+    }
+    return roots;
+  }
+
+  /**
+   * The user saw these replies on this device (P20 (hc)): the thread panel drew them, or their
+   * Activity item was opened. Their "passed unseen" marks go; a later read report passing them
+   * sets none in this session.
+   */
+  noteRepliesSeen(messageIds: readonly string[]): void {
+    for (const id of messageIds) this.seenReplies.add(id);
+    // Stored marks are known only once the log is read: the read's answer (also one made again
+    // by the next read report after a failure) clears what was seen meanwhile. The marks are
+    // looked at in an op of the queue: a mark in a write queued or running now is committed by
+    // then (an op without a mark writes nothing: its commit is empty).
+    void this.enqueueOp((tx) => {
+      for (const id of messageIds) {
+        const item = this.replyItems.get(id);
+        if (item?.unseen === true) tx.putActivity({ ...item, unseen: false });
+      }
+    }).catch(() => undefined);
   }
 
   /** Stop every timer. The store is left as committed. */
@@ -751,6 +833,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         this.unreadIndex.clear();
         this.myThreads.clear();
         this.heldBefore.clear();
+        this.replyItems.clear();
+        this.seenReplies.clear();
         this.emitSafe('reset');
       }
       this.userId = userId;
@@ -1069,14 +1153,51 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   /** Move the local read cursor forward (never back, never past `lastSeq`). */
   markReadLocal(conversationId: string, seq: bigint): Promise<void> {
-    return this.enqueueOp((tx) => {
+    return this.enqueueOp(async (tx) => {
       const current = tx.peek(conversationId);
       if (current === undefined) return;
       const target = seq < current.lastSeq ? seq : current.lastSeq;
-      if (target <= current.lastReadSeq) return;
+      const from = current.lastReadSeq;
+      if (target <= from) return;
       const c = tx.edit(conversationId);
       if (c !== undefined) c.lastReadSeq = target;
+      // P20 (hc): this device's report passes these replies; an Activity item of one the thread
+      // panel never drew here is marked "passed unseen". A cursor learned from elsewhere is not
+      // moved here, so it marks nothing. The log's replies are read at open, long before a report
+      // in practice; a failed read is made again here. The candidates' messages: one load.
+      await (this.replyLoad ?? this.loadReplyItems());
+      const candidates: StoredActivity[] = [];
+      for (const item of this.replyItems.values()) {
+        if (
+          item.conversationId === conversationId &&
+          item.seq > from &&
+          item.seq <= target &&
+          item.unseen !== true &&
+          !this.seenReplies.has(item.messageId)
+        )
+          candidates.push(item);
+      }
+      // None: the load reads nothing (it only reads ids it does not hold).
+      await tx.load(candidates.map((item) => item.messageId));
+      for (const item of candidates)
+        if (this.stillShown(item, tx.message(item.messageId)))
+          tx.putActivity({ ...item, unseen: true });
     });
+  }
+
+  /**
+   * Whether a reply's Activity item still says something true (P20 (gm), (hc)): its message is not
+   * deleted and, for a mention, still mentions the user or everyone. A message not held counts.
+   */
+  private stillShown(item: StoredActivity, message: StoredMessage | undefined): boolean {
+    const mentions = message?.mentions;
+    return (
+      message === undefined ||
+      (message.deletedAt === undefined &&
+        (item.kind === 'threadReply' ||
+          mentions?.everyone === true ||
+          mentions?.userIds.includes(this.userId ?? '') === true))
+    );
   }
 
   /**
@@ -1450,6 +1571,13 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   private async commit(tx: Transaction): Promise<void> {
     await this.decideActivity(tx);
+    // A reply marked "passed unseen" that is deleted or no longer mentions the user loses the mark
+    // (P20 (hc)): nothing is left to see.
+    for (const message of tx.dirtyMessages.values()) {
+      const item = this.replyItems.get(message.id);
+      if (item?.unseen === true && !this.stillShown(item, message))
+        tx.putActivity({ ...item, unseen: false });
+    }
     // A conversation removed or reset drops the layers of its acknowledged operations: the server
     // holds their change, and the state that ends the layer may never be read again here.
     for (const id of tx.deleted) {
@@ -1475,6 +1603,15 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       this.clearFill(id);
     }
     for (const [id, draft] of tx.drafts) this.mirror.set(id, draft);
+    if (tx.deleted.size > 0 || tx.activityPut.length > 0) {
+      // A removed conversation took its items along; the log keeps the newest items only (orders
+      // are dense), so the older ones are gone there.
+      const floor = this.activityOrder - ACTIVITY_LOG_LIMIT;
+      for (const [id, item] of this.replyItems)
+        if (item.order < floor || tx.deleted.has(item.conversationId)) this.replyItems.delete(id);
+      for (const item of tx.activityPut)
+        if (item.parentId !== undefined) this.replyItems.set(item.messageId, item);
+    }
     for (const span of tx.spanDelete) {
       // Evicted messages may include an own reply: what is "my thread" is scanned again.
       this.myThreads.delete(span.conversationId);
