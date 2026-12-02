@@ -56,7 +56,7 @@ export default {
   moreFailed: 'The next results could not be loaded.',
   cursorRefused: 'The next results can no longer be read; start the search again.',
   helpIntro:
-    'Messages containing every word, newest first. Typing without Turkish letters works too ("gorusme" finds "görüşme").',
+    'Messages containing every word. Results come day by day, newest first; within a day, messages with the exact word first, then its inflected forms. Typing without Turkish letters works too ("gorusme" finds "görüşme").',
   helpPhrase: '"project plan": the words next to each other, in this order.',
   helpFrom: 'from:ayse or from:"Ayşe Yılmaz": one person’s messages.',
   helpIn: 'in:"Sales team": in one conversation only.',
