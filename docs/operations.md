@@ -727,8 +727,8 @@ sonra sorgu almaz. Yalnız `search` rolündeki düğümde hazır olmamak `/ready
 bozuk dosyalar; olay 3616) düğüm açılışta yenisini kendisi kurar (bu sürede hazır değildir); okunamayan kuşak yer değiştirmeden
 sonra silinir. *Biçim değişikliği:* indeks biçimi 4'tür (yer tutucular, normsuz metin alanları, yeni kök kuralı ve korunan kök
 listesine eklenen teknik sözcükler, P20 (eg), (er); 4 ile gönderen de bir terimdir, `from` süzgeci kendi kayıt listesinden
-okunur: aşağıda "Sorgunun yürüyüşü"). Kök kuralındaki ya da listesindeki her değişiklik biçimi artırır (bir test bunu
-denetler). Daha eski biçimli indeks taşıyan bir düğüm bu sürüme yükseltildiğinde ilk açılışta indeksini okuyamaz ve baştan
+okunur: aşağıda "Sorgunun yürüyüşü"; 50M mesajlık indekste dizini %1,4 büyütür, kurmayı %6 yavaşlatır). Kök kuralındaki ya
+da listesindeki her değişiklik biçimi artırır (bir test bunu denetler). Daha eski biçimli indeks taşıyan bir düğüm bu sürüme yükseltildiğinde ilk açılışta indeksini okuyamaz ve baştan
 kurar; bu süre boyunca hazır değildir (yaklaşık saniyede 40 bin mesaj: 500M mesajda 3–4 saat). Birden çok arama düğümü varsa
 onları birer birer yükseltin ve sonrakine öncekinin hazır olmasını bekleyerek geçin; tek arama düğümünde arama yeniden kurma
 bitene kadar `503` döner. Yeniden kurmanın SQL'e yükü `RebuildRowsPerSecond` ile sınırlanabilir (varsayılan sınırsız; sınır süreyi
