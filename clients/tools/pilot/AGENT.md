@@ -98,6 +98,9 @@ kadar bir an çıplak ad görünebilir). Kanalı açmak için:
   (`open "Genel Operasyon O1"` ya da `open "Genel / Operasyon O1"` aynıdır).
 - **Çıplak ad yalnız tekse çalışır:** `open Duyurular` listede tek bir "Duyurular" varsa onu açar. İki takımın da
   "Genel"i varsa `open Genel` hiçbirini açmaz, ikisini takımlarıyla sıralar; takımıyla birlikte adı ver.
+- **Birebir aynı okunan satırlar numarayla seçilmez:** takım listesi gelmeden iki kanal da çıplak "Genel" görünürse
+  `open Genel #2` de reddedilir (hangisinin açılacağı ekranda belli olmaz); biraz sonra yeniden bak ya da sıralanan
+  adreslerden birini `open-link chat/<id>` ile aç.
 - Yanıt açılan sohbetin başlığını takımıyla yazar (`opened "Genel · Operasyon O1" (chat/…)`): kastettiğin takım değilse
   dur.
 

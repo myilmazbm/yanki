@@ -656,11 +656,29 @@ export class Seat extends Person {
         titles.size === matches.length
           ? ` or by its whole title as the list shows it (open "${matches[0]?.title ?? ''}")`
           : '';
+      // Rows that read exactly alike (two channels before the app has the team list, both shown
+      // by their bare name) cannot be told apart on the screen: a number would pick one blind.
+      const alike =
+        titles.size === matches.length
+          ? ''
+          : ` Some of them read exactly alike, so a number cannot say which one you get: a channel's title gains its team once the app has the team list (look again in a moment), otherwise open-link the address listed.`;
+      const byNumber =
+        alike === ''
+          ? `Pick one with open "${fragment}" #n (the numbers follow the list's order now; it moves when messages arrive)${byTitle}, or open-link its address:`
+          : alike.trim();
       if (pick === null || pick < 1 || pick > matches.length)
         throw new SeatError(
-          `${String(matches.length)} chats of the list ${tier === 'exact' ? 'are titled' : 'have in their title'} "${fragment}"; none was opened. Pick one with open "${fragment}" #n (the numbers follow the list's order now; it moves when messages arrive)${byTitle}, or open-link its address:\n${listing}`,
+          `${String(matches.length)} chats of the list ${tier === 'exact' ? 'are titled' : 'have in their title'} "${fragment}"; none was opened. ${byNumber}\n${listing}`,
         );
-      chosen = matches[pick - 1];
+      const picked = matches[pick - 1];
+      if (
+        picked !== undefined &&
+        matches.some((row) => row !== picked && foldTitle(row.title) === foldTitle(picked.title))
+      )
+        throw new SeatError(
+          `#${String(pick)} "${picked.title}" reads exactly like another chat of the list; none was opened.${alike}\n${listing}`,
+        );
+      chosen = picked;
     }
     if (chosen === undefined) throw new SeatError('no chat was picked');
     const target = chosen;
