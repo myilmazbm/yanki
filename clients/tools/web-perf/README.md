@@ -56,6 +56,24 @@ denetim, yol değiştiğinde ekranda duran önceki konuşmanın satırını bulu
 **2026-12-01:** bu değişiklikten önce alınan konuşma geçişi ve geri geçiş sayıları, önceki konuşmanın satırıyla eşleşmiş
 geçişlerle (yaklaşık 5–8 ms) gerçek geçişlerin karışımıdır ve geçerli değildir.
 
+### Satır ne zaman sayılır (`m3-web-open`, P20 (gz) 1)
+
+Bir ölçüyü bitiren satır kullanıcının görebildiği satırdır (`shown.ts`, `rowShown`; `measure.mjs` onu `probe.js`'in önüne
+koyar). Satır DOM'dadır ve: kendi hesaplanmış `visibility`'si `visible`'dır (görünürlük kalıtılır: gizli bir atanın altındaki
+satır, kendisi yeniden görünür yapılmadıkça gizlidir); ne kendisi ne bir atası `display: none` ya da tümüyle saydam
+(`opacity: 0`) değildir; kutusunun bir parçası görüntü alanının ve içeriğini kırpan her atanın (listenin kaydırıcısı dahil)
+kutusunun içindedir; ve üstünü bir şey örtmez: görünen parçasının ortasından geçen yatay çizgide üç noktadan en az birinde
+isabet denetimi (`elementFromPoint`) satırın kendisine ya da bir çocuğuna varır. Denetim DOM değişikliklerinde ve kaydırma
+olaylarında yapılır, karede bir değil (her karede bakmak sayfaya kendi çizmeyeceği kareleri çizdirirdi). Bu kural bir satırı
+bekleyen her yerde aynıdır: soğuk açılışta listenin ve zaman çizelgesinin ilk satırı, yazmaya hazır, geçiş, geri dönüş, 100k
+açılışı, atlama, ilk okunmamışta açılış, gönderim. `pointer-events: none` olan bir örtü isabet denetiminde görünmez ve
+yakalanmaz.
+
+Her bekleyiş aynı anın eski okumasını da kaydeder: satırın görünür olup olmadığına bakmadan DOM'a girdiği an (`m3-web-open`
+öncesinin kuralı). Özette bu satırlar "(old rule: in the DOM)" diye ayrıca yazılır; düzeltmenin büyüklüğü aynı koşuda görünür.
+15 sn içinde hiç görünmeyen satırın süresi boştur ve özet kaç koşuda görünmediğini söyler (örneğin `main`'de atlama hedefi
+gizli çizilip yeniden atılıyor ve hiç görünmüyordu).
+
 Gönderilen mesajlar koşu sonunda kuyruktan silinir (`seed.ts`, `__yankiClearOutbox`), sonraki koşu aynı yerden başlar.
 
 ## Bu betik neyi ölçmez
@@ -67,8 +85,9 @@ Gönderilen mesajlar koşu sonunda kuyruktan silinir (`seed.ts`, `__yankiClearOu
 ## Bağımlılıklar
 
 Betik `@yanki/web-perf` çalışma alanı paketidir (P20 (ca), `m3-quality`): `playwright-core`, `esbuild` ve
-`@yanki/storage-idb` kendi bağımlılıklarıdır; `seed.ts` tip denetiminden, üç dosya lint'ten geçer (`pnpm --filter
-@yanki/web-perf typecheck`, `lint`; `pnpm --filter @yanki/web-perf measure` betiği çalıştırır). Web uygulamasının üretim
+`@yanki/storage-idb` kendi bağımlılıklarıdır; `seed.ts` ve `shown.ts` tip denetiminden, dosyaların hepsi lint'ten geçer,
+`shown.test.ts` görünürlük kuralını tarayıcısız sınar (`pnpm --filter @yanki/web-perf typecheck`, `lint`, `test`;
+`pnpm --filter @yanki/web-perf measure` betiği çalıştırır). Web uygulamasının üretim
 derlemesini uçtan uca akışlarla aynı yardımcı yapar (`apps/web/e2e/rig/web-build.ts`): ölçülen ve sınanan derleme aynıdır.
 Gerçek düğümle bir ölçüm gerekirse (canlı mesajlar) aynı klasörün düzeneği düğümü kurar, tohumlar ve kaldırır
 (`apps/web/e2e/README.md`).

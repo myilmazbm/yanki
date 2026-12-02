@@ -565,6 +565,7 @@ function traceSplit(events, open) {
     .sort((a, b) => a.ts - b.ts || b.dur - a.dur);
   const clip = (start, end) => Math.max(0, Math.min(end, to) - Math.max(start, from));
   const groups = { script: 0, style: 0, layout: 0, paint: 0, gc: 0, task: 0 };
+  let layouts = 0;
   const stack = [];
   const nodes = main.map((event) => ({ event, end: event.ts + event.dur, children: 0 }));
   let busy = 0;
@@ -576,6 +577,7 @@ function traceSplit(events, open) {
     stack.push(node);
   }
   for (const node of nodes) {
+    if (node.event.name === 'Layout') layouts += 1;
     const self = clip(node.event.ts, node.end) - node.children;
     groups[traceGroup(node.event.name)] += Math.max(0, self);
   }
@@ -588,6 +590,7 @@ function traceSplit(events, open) {
     gcMs: ms(groups.gc),
     taskMs: ms(groups.task),
     idleMs: ms(to - from - busy),
+    layouts,
   };
 }
 
@@ -635,6 +638,7 @@ function splitSummary(results) {
     row('main thread: gc', (open) => open.trace?.gcMs);
     row('main thread: task overhead', (open) => open.trace?.taskMs);
     row('main thread: idle (no task ran)', (open) => open.trace?.idleMs);
+    row('layout passes', (open) => open.trace?.layouts);
   }
   const heap = results
     .map((result) => result.split?.heapPerOpenKb)
