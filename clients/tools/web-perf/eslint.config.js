@@ -14,6 +14,11 @@ const pageGlobals = Object.fromEntries(
     'HTMLTextAreaElement',
     'IDBObjectStore',
     'IDBIndex',
+    'getComputedStyle',
+    'addEventListener',
+    'removeEventListener',
+    // shown.ts's rule, put in front of probe.js by measure.mjs.
+    'rowShown',
   ].map((name) => [name, 'readonly']),
 );
 
