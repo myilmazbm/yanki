@@ -8,16 +8,17 @@
 // shows afterwards: the page's accessibility tree (the text a screen reader gets, message states
 // included: "Gönderiliyor", "Gönderildi", "Gönderilemedi", "düzenlendi"), never the app's
 // internal state.
-import type { Locator } from 'playwright-core';
+import type { ElementHandle, Locator } from 'playwright-core';
 import { Person } from './person.ts';
 import {
   describeMessage,
+  distinctMessages,
   excerpt,
   expectedText,
+  findTitles,
   fold,
   holdsText,
   looksLikeListTime,
-  matchTitles,
   messagesContaining,
   namePatterns,
   pieces,
@@ -50,7 +51,7 @@ const LOOK_LIMIT = 16_000;
 const COMMAND_MS = 90_000;
 /** How long a mention list may take to offer a person. */
 const MENTION_MS = 5_000;
-/** Texts longer than this go in as one paste, the way a person enters a long text. */
+/** A text whose pieces are longer than this together is pasted, the way a person enters one. */
 const PASTE_FROM = 400;
 /** How long a command that ran over its time may still take before the seat stops it. */
 const LINGER_MS = 30_000;
@@ -128,7 +129,7 @@ export const SEAT_COMMANDS = [
   'new-team <team name> [description]',
   'new-channel <team name [#n] | teams/<id>> <channel name> [public|private]',
   'add-people <team name [#n] | teams/<id>> <full name> ...',
-  'scroll <up|down>',
+  'scroll <up|down> [chats]   (the open conversation; with chats, the chat list)',
   'click <accessible name> [button|link|menuitem|tab|option|checkbox|radio|switch|...] [#n]',
   'fill <field label> <text>',
   'press <key>   (Enter, Escape, Tab, arrows, PageUp/PageDown, Control+K, Control+E, Control+V, ...)',
@@ -136,6 +137,23 @@ export const SEAT_COMMANDS = [
   'reload | close-tab | open-tab',
   'open-link <address on this server, e.g. chat/<id>>',
 ];
+
+/** What `click` tells an element by: its label or text, its address, the named box around it. */
+function elementFacts(element: Element): { name: string; href: string; context: string } {
+  const label = element.getAttribute('aria-label');
+  const text = element instanceof HTMLElement ? element.innerText : '';
+  let box = element.parentElement;
+  let context = '';
+  while (box !== null) {
+    const named = box.getAttribute('aria-label');
+    if (named !== null && named.trim() !== '') {
+      context = named;
+      break;
+    }
+    box = box.parentElement;
+  }
+  return { name: label ?? text, href: element.getAttribute('href') ?? '', context };
+}
 
 /** An answer meant for the agent: a sentence that says what was looked for and not found. */
 class SeatError extends Error {}
@@ -168,6 +186,15 @@ interface FoundRow {
   readonly preview: string;
 }
 
+/** The chat list's scrolling box: its position, its end, its height and its middle on screen. */
+interface ListBox {
+  readonly top: number;
+  readonly max: number;
+  readonly height: number;
+  readonly x: number;
+  readonly y: number;
+}
+
 interface FoundMessage extends ShownMessage {
   /** The row's label id: finds the same row again however the list moved. */
   readonly key: string;
@@ -185,6 +212,8 @@ export class Seat extends Person {
   /** A command that ran over its time and may still be acting. */
   #lingering: Promise<unknown> | null = null;
   #deadline = 0;
+  /** The tab's last load (reload, open-link, a new tab) failed. */
+  #loadFailed = false;
 
   /** The seat may read back what the page itself copied ("Mesaj bağlantısını kopyala"). */
   override async launch(): Promise<void> {
@@ -211,10 +240,10 @@ export class Seat extends Person {
       if (command !== 'open-tab' && command !== 'close-tab') {
         if (!this.browserRunning) {
           await this.close();
-          await this.launch();
+          await this.#load(() => this.launch());
           notes.push('the browser had ended: the seat opened it again, on the start page');
         } else if (!this.hasPage) {
-          const opened = await this.reopenTab().then(
+          const opened = await this.#load(() => this.reopenTab()).then(
             () => '',
             (error: unknown) => ` (the app did not load in it: ${reason(error)})`,
           );
@@ -304,7 +333,7 @@ export class Seat extends Person {
     const url = new URL(page.url());
     const head =
       `seat ${String(this.ordinal)} · ${this.name} · ${this.browser} · ` +
-      `${this.#foreign() ?? `${url.pathname}${url.search}`} · network ${this.isCut ? 'OFF' : 'on'}`;
+      `${(await this.#foreign()) ?? `${url.pathname}${url.search}`} · network ${this.isCut ? 'OFF' : 'on'}`;
     // The app's live regions are visually hidden and keep their last text until the next
     // announcement: printed apart, as what was announced last, never as part of the screen.
     const announcer = page.locator('[data-announcer]');
@@ -350,10 +379,37 @@ export class Seat extends Person {
     return this.hasPage;
   }
 
-  /** A tab that does not show the app: the browser's own error page, or an empty tab. */
-  #foreign(): string | null {
+  /**
+   * Runs a load of the tab (reload, open-link, a new tab) and remembers whether it failed: right
+   * after a failed load the tab's address can still be the app's while it shows an error page.
+   */
+  async #load<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      const done = await work();
+      this.#loadFailed = false;
+      return done;
+    } catch (error) {
+      this.#loadFailed = true;
+      throw error;
+    }
+  }
+
+  /** A tab that does not show the app: an error page, or an empty tab. */
+  async #foreign(): Promise<string | null> {
     const url = new URL(this.page.url());
-    if (url.origin === new URL(this.env.baseUrl).origin) return null;
+    if (url.origin === new URL(this.env.baseUrl).origin) {
+      if (!this.#loadFailed) return null;
+      // The last load failed: the app is there only if its navigation is.
+      const app = await this.page
+        .getByRole('navigation', { name: this.t.shell('navLabel') })
+        .count()
+        .catch(() => 0);
+      if (app > 0) {
+        this.#loadFailed = false;
+        return null;
+      }
+      return 'an error page (the last load failed and the app is not loaded in the tab)';
+    }
     return /error/i.test(url.protocol)
       ? "the browser's own error page (the app is not loaded in the tab)"
       : 'an empty tab (the app is not loaded in it)';
@@ -362,7 +418,7 @@ export class Seat extends Person {
   /** The open page as an answer names it: its heading and its address. */
   async #where(): Promise<string> {
     if (!this.hasPage) return 'no tab';
-    const foreign = this.#foreign();
+    const foreign = await this.#foreign();
     if (foreign !== null) return foreign;
     const url = new URL(this.page.url());
     const address = `${url.pathname.replace(/^\//, '')}${url.search}`;
@@ -424,21 +480,103 @@ export class Seat extends Person {
     });
   }
 
+  /**
+   * The chat list's scrolling box after the next frame (the list draws only the rows in view):
+   * where it is, how far it goes, its height and its middle on the screen; null when the whole
+   * list fits and nothing scrolls. A list that cannot be read is an error, never "it fits".
+   */
+  async #listBox(): Promise<ListBox | null> {
+    return chatList(this.page, this.t)
+      .first()
+      .evaluate(
+        async (list) => {
+          await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          );
+          for (let box: Element | null = list; box !== null; box = box.parentElement) {
+            const overflow = getComputedStyle(box).overflowY;
+            if (
+              (overflow === 'auto' || overflow === 'scroll') &&
+              box.scrollHeight > box.clientHeight
+            ) {
+              const rect = box.getBoundingClientRect();
+              return {
+                top: box.scrollTop,
+                max: box.scrollHeight - box.clientHeight,
+                height: box.clientHeight,
+                x: rect.left + rect.width / 2,
+                y: rect.top + rect.height / 2,
+              };
+            }
+          }
+          return null;
+        },
+        undefined,
+        { timeout: 5_000 },
+      );
+  }
+
+  /** Wheels over the chat list to its top, as a person does; the list's box after it. */
+  async #listToTop(): Promise<ListBox | null> {
+    let box = await this.#listBox();
+    if (box !== null) await this.page.mouse.move(box.x, box.y);
+    for (let tries = 0; tries < 100 && box !== null && box.top > 0; tries += 1) {
+      await this.page.mouse.wheel(0, -4 * box.height);
+      box = await this.#listBox();
+    }
+    return box;
+  }
+
+  /**
+   * Every row of the chat list, not only those drawn: the list is wheeled from its top to its end
+   * the way a person reads it, a little under a screen at a time, and the rows are gathered in
+   * the list's order.
+   */
+  async #allRows(): Promise<FoundRow[]> {
+    let box = await this.#listToTop();
+    const seen = new Map<string, FoundRow>();
+    for (let tries = 0; tries < 150; tries += 1) {
+      for (const row of await this.#listRows()) if (!seen.has(row.href)) seen.set(row.href, row);
+      if (box === null || box.top >= box.max - 1) break;
+      const from = box.top;
+      await this.page.mouse.move(box.x, box.y);
+      await this.page.mouse.wheel(0, Math.max(100, Math.floor(box.height * 0.7)));
+      box = await this.#listBox();
+      if (box !== null && box.top <= from) break;
+    }
+    return [...seen.values()];
+  }
+
+  /** Brings the row with `href` into the list's drawn part (it may be further down). */
+  async #reveal(href: string): Promise<void> {
+    const row = chatList(this.page, this.t).locator(`a[href="${href}"]`);
+    if ((await row.count()) > 0) return;
+    let box = await this.#listToTop();
+    for (let tries = 0; tries < 150 && (await row.count()) === 0; tries += 1) {
+      if (box === null || box.top >= box.max - 1) break;
+      const from = box.top;
+      await this.page.mouse.move(box.x, box.y);
+      await this.page.mouse.wheel(0, Math.max(100, Math.floor(box.height * 0.7)));
+      box = await this.#listBox();
+      if (box !== null && box.top <= from) break;
+    }
+  }
+
   async #open(args: readonly string[]): Promise<string> {
     const page = this.page;
     const t = this.t;
-    const { words, pick } = splitPick(args);
-    const fragment = words.join(' ').trim();
-    if (fragment === '') throw new SeatError('open what? give the chat title or a part of it');
+    if (args.join(' ').trim() === '')
+      throw new SeatError('open what? give the chat title or a part of it');
     if (!(await isShown(chatList(page, t)))) {
       await this.#step('open the Sohbet section', () => rail(page, t, 'navChat'));
       await visible(chatList(page, t), 5_000).catch(() => undefined);
     }
-    const rows = await this.#listRows();
-    const { tier, matches } = matchTitles(fragment, rows);
+    // The whole list, not only the rows drawn: the title named may be further down.
+    const rows = await this.#step('read the chat list', () => this.#allRows());
+    const { fragment, pick, tier, matches } = findTitles(args, rows);
     if (matches.length === 0)
       throw new SeatError(
-        `no chat in the list is titled "${fragment}" or has it in its title (${plural(rows.length, 'chat is', 'chats are')} on the screen; only titles count, never the last message; a chat further down shows when the list is scrolled, or use press Control+K)`,
+        `no chat in the list is titled "${fragment}" or has it in its title (all ${plural(rows.length, 'chat', 'chats')} of the list were looked at; only titles count, never the last message; press Control+K searches people and chats)`,
       );
     let chosen = matches[0];
     if (matches.length > 1) {
@@ -450,13 +588,14 @@ export class Seat extends Person {
         .join('\n');
       if (pick === null || pick < 1 || pick > matches.length)
         throw new SeatError(
-          `${String(matches.length)} chats ${tier === 'exact' ? 'are titled' : 'have in their title'} "${fragment}"; none was opened. Pick one with open "${fragment}" #n (the numbers follow the list's order now; it moves when messages arrive), or open-link its address:\n${listing}`,
+          `${String(matches.length)} chats of the list ${tier === 'exact' ? 'are titled' : 'have in their title'} "${fragment}"; none was opened. Pick one with open "${fragment}" #n (the numbers follow the list's order now; it moves when messages arrive), or open-link its address:\n${listing}`,
         );
       chosen = matches[pick - 1];
     }
     if (chosen === undefined) throw new SeatError('no chat was picked');
     const target = chosen;
     await this.#step(`open the chat "${target.title}"`, async () => {
+      await this.#reveal(target.href);
       await chatList(page, t).locator(`a[href="${target.href}"]`).first().click();
       await page.waitForURL((url) => url.pathname === target.href, { timeout: STEP_MS });
     });
@@ -467,7 +606,7 @@ export class Seat extends Person {
       matches.length > 1
         ? ` (#${String(pick)} of ${String(matches.length)} matching chats)`
         : tier === 'partial'
-          ? ` (the one chat whose title contains "${fragment}")`
+          ? ` (the one chat of ${String(rows.length)} in the list whose title contains "${fragment}")`
           : '';
     return `opened ${await this.#where()}${how}`;
   }
@@ -499,7 +638,8 @@ export class Seat extends Person {
       .catch(() => []);
     return [
       ...main.map((row) => ({ ...row, pane: 'timeline' as const })),
-      ...pane.map((row) => ({ ...row, pane: 'thread' as const })),
+      // The pane's first message is the thread's root.
+      ...pane.map((row, index) => ({ ...row, pane: 'thread' as const, root: index === 0 })),
     ].filter((row) => row.key !== '');
   }
 
@@ -522,8 +662,8 @@ export class Seat extends Person {
     const pool = roots && inTimeline.length > 0 ? inTimeline : matching;
     const message = pool.at(-1);
     if (message === undefined) throw new SeatError('no message was picked');
-    // A thread's first message shows twice while its pane is open: once in each place.
-    const others = new Set(matching.map((row) => `${row.label}\n${row.body}`)).size - 1;
+    // A thread's root shows twice while its pane is open (once in each place) and counts once.
+    const others = distinctMessages(matching, all) - 1;
     const rule = roots
       ? "the main timeline's newest"
       : "the newest (the thread pane's when it is open)";
@@ -568,27 +708,52 @@ export class Seat extends Person {
     return name;
   }
 
-  /** After "Mesaj bağlantısını kopyala": the address the page copied, read back as it is. */
-  async #copied(): Promise<string> {
-    const page = this.page;
-    await page
-      .locator('[data-announcer]')
-      .filter({ hasText: this.t.actions('linkCopied') })
-      .first()
-      .waitFor({ state: 'attached', timeout: 3_000 })
-      .catch(() => undefined);
-    const text = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
-    if (text === null) return 'the copied address could not be read back in this browser';
-    const origin = new URL(this.env.baseUrl).origin;
-    let url: URL | null = null;
+  /** What the page's clipboard holds (null when the browser does not let it be read). */
+  async #clipboard(): Promise<string | null> {
+    return this.page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
+  }
+
+  /** An address of the pilot's own server as an answer prints it; anything else stays unread. */
+  #address(text: string): string | null {
+    let url: URL;
     try {
       url = new URL(text.trim());
     } catch {
-      url = null;
+      return null;
     }
+    if (url.origin !== new URL(this.env.baseUrl).origin) return null;
+    return `${url.pathname.replace(/^\//, '')}${url.search}${url.hash}`;
+  }
+
+  /**
+   * After "Mesaj bağlantısını kopyala": the address the click put on the clipboard. `before` is
+   * what the clipboard held before the click: only a value that changed is printed as copied, since
+   * an announcement ("Bağlantı kopyalandı") stays from an earlier copy and proves nothing.
+   */
+  async #copied(before: string | null): Promise<string> {
+    const failed = this.page
+      .locator('[data-announcer]')
+      .filter({ hasText: this.t.actions('linkCopyFailed') });
+    let now: string | null = null;
+    const until = Date.now() + 3_000;
+    while (Date.now() < until) {
+      now = await this.#clipboard();
+      if (now !== null && now !== before) break;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    if (now === null) return 'the copied address could not be read back in this browser';
+    if (now === before) {
+      if ((await failed.count().catch(() => 0)) > 0)
+        return `the clipboard did not change and the last announcement is "${this.t.actions('linkCopyFailed')}": the link was not copied`;
+      const held = this.#address(now);
+      return held === null
+        ? 'the clipboard did not change: the link was not copied'
+        : `the clipboard still holds what it held before the click (${held}): either this is the same link copied again, or nothing was copied`;
+    }
+    const address = this.#address(now);
     // Only an address of the pilot's own server is printed; anything else stays unread.
-    if (url?.origin !== origin) return 'the clipboard holds no address of this server';
-    return `copied ${url.pathname.replace(/^\//, '')}${url.search}${url.hash} (open-link takes it as it is; Control+V pastes it into a field)`;
+    if (address === null) return 'the clipboard holds no address of this server';
+    return `copied ${address} (open-link takes it as it is; Control+V pastes it into a field)`;
   }
 
   // ---- writing ----------------------------------------------------------------------------
@@ -605,13 +770,17 @@ export class Seat extends Person {
   /** Types the pieces into `field`: text, Shift+Enter for a new line, a picked mention. */
   async #compose(field: Locator, list: readonly Piece[]): Promise<void> {
     await this.#step('reach the writing field', () => field.click());
+    // A long text goes in the way a person enters one: pasted, whatever its lines. Judged on the
+    // whole text, so that many short lines are not typed key by key past the command's time.
+    const paste =
+      list.reduce((sum, piece) => sum + (piece.kind === 'text' ? piece.text.length : 0), 0) >
+      PASTE_FROM;
     for (const piece of list) {
       if (piece.kind === 'break') {
         await this.#step('start a new line (Shift+Enter)', () => field.press('Shift+Enter'));
       } else if (piece.kind === 'mention') {
         await this.#mention(field, piece.name);
-      } else if (piece.text.length > PASTE_FROM) {
-        // A long text goes in the way a person enters one: pasted, as one input.
+      } else if (paste) {
         await this.#step('put the text in', () => this.page.keyboard.insertText(piece.text));
       } else {
         await this.#step('type the text', () => typeInto(field, piece.text));
@@ -746,9 +915,13 @@ export class Seat extends Person {
       if (chosen === undefined)
         throw new SeatError(`none of your teams has the address teams/${id}`);
     } else {
-      const { words, pick } = splitPick([given]);
-      const name = words.join(' ');
-      const named = teams.filter((team) => fold(team.name) === fold(name));
+      // A trailing "#n" may be part of a team's name ("Operasyon #2"): the whole name first.
+      const asName = teams.filter((team) => fold(team.name) === fold(given));
+      const split = splitPick([given]);
+      const whole = asName.length > 0;
+      const name = whole ? given : split.words.join(' ');
+      const pick = whole ? null : split.pick;
+      const named = whole ? asName : teams.filter((team) => fold(team.name) === fold(name));
       if (named.length === 0)
         throw new SeatError(
           `you are in no team named "${name}" (your teams: ${[...new Set(teams.map((team) => `"${team.name}"`))].join(', ') || 'none'})`,
@@ -788,53 +961,79 @@ export class Seat extends Person {
 
   async #click(args: readonly string[]): Promise<string> {
     const page = this.page;
-    const { words, pick } = splitPick(args);
-    const [name = '', given = ''] = words;
+    const split = splitPick(args);
+    const [given = ''] = split.words.slice(1);
     const role = given as Clickable | '';
-    if (name.trim() === '') throw new SeatError('click what? give its accessible name');
+    if ((split.words[0] ?? '').trim() === '')
+      throw new SeatError('click what? give its accessible name');
     if (role !== '' && !CLICKABLE.includes(role))
       throw new SeatError(`click works on ${CLICKABLE.join(', ')}`);
     const roles: readonly Clickable[] = role === '' ? CLICKABLE : [role];
-    const found: { locator: Locator; role: Clickable }[] = [];
-    for (const pattern of namePatterns(name)) {
-      for (const each of roles) {
-        const all = page.getByRole(each, { name: pattern });
-        const count = await all.count();
-        for (let index = 0; index < count; index += 1) {
-          const one = all.nth(index);
-          if (await one.isVisible().catch(() => false)) found.push({ locator: one, role: each });
+    // Each candidate is pinned to its element when found: the list may reorder (a message
+    // arrives) before the click, and the click must land on the element the answer names.
+    const found: { locator: Locator; handle: ElementHandle; role: Clickable }[] = [];
+    const collect = async (patterns: readonly RegExp[]): Promise<void> => {
+      for (const pattern of patterns) {
+        for (const each of roles) {
+          const all = page.getByRole(each, { name: pattern });
+          const count = await all.count();
+          for (let index = 0; index < count; index += 1) {
+            const one = all.nth(index);
+            if (!(await one.isVisible().catch(() => false))) continue;
+            const handle = await one.elementHandle({ timeout: 2_000 }).catch(() => null);
+            if (handle !== null) found.push({ locator: one, handle, role: each });
+          }
         }
+        if (found.length > 0) return;
       }
-      if (found.length > 0) break;
+    };
+    let name = split.words[0] ?? '';
+    let pick = split.pick;
+    // A trailing "#n" may be part of the name ("Sprint #2"): the whole name, exactly, first.
+    const whole = args.join(' ').trim();
+    if (pick !== null && split.words.length === 1) {
+      const [exact] = namePatterns(whole);
+      if (exact !== undefined) await collect([exact]);
+      if (found.length > 0) {
+        name = whole;
+        pick = null;
+      }
     }
+    if (found.length === 0) await collect(namePatterns(name));
+    try {
+      return await this.#clickFound(name, role, pick, found);
+    } finally {
+      await Promise.all(found.map(({ handle }) => handle.dispose().catch(() => undefined)));
+    }
+  }
+
+  async #clickFound(
+    name: string,
+    role: Clickable | '',
+    pick: number | null,
+    found: readonly { locator: Locator; handle: ElementHandle; role: Clickable }[],
+  ): Promise<string> {
+    const page = this.page;
     if (found.length === 0)
       throw new SeatError(
         `nothing clickable named "${name}" is on the screen (a message's own buttons show only with the message: use react, thread, menu, edit or delete)`,
       );
     const described = await Promise.all(
-      found.map(async ({ locator, role: kind }) => {
-        const facts = await locator
-          .evaluate((element) => {
-            const label = element.getAttribute('aria-label');
-            const text = element instanceof HTMLElement ? element.innerText : '';
-            let box = element.parentElement;
-            let context = '';
-            while (box !== null) {
-              const named = box.getAttribute('aria-label');
-              if (named !== null && named.trim() !== '') {
-                context = named;
-                break;
-              }
-              box = box.parentElement;
-            }
-            return { name: label ?? text, href: element.getAttribute('href') ?? '', context };
-          })
+      found.map(async ({ locator, handle, role: kind }) => {
+        const facts = await handle
+          .evaluate(elementFacts)
           .catch(() => ({ name: '', href: '', context: '' }));
-        // The accessible name, as a screen reader gets it (not the drawn badge's digits).
-        const spoken = snapshotName(await locator.ariaSnapshot({ timeout: 2_000 }).catch(() => ''));
+        // The accessible name, as a screen reader gets it (not the drawn badge's digits), when
+        // the locator still finds the pinned element; else the element's own label or text.
+        const snapshot = await locator.ariaSnapshot({ timeout: 2_000 }).catch(() => '');
+        const same = await locator
+          .evaluate((element, pinned) => element === pinned, handle)
+          .catch(() => false);
+        const spoken = same ? snapshotName(snapshot) : null;
         return {
           role: kind,
           name: excerpt(spoken ?? facts.name, 70),
+          raw: facts,
           href: facts.href.replace(/^\//, ''),
           context: facts.context,
         };
@@ -854,25 +1053,37 @@ export class Seat extends Person {
       index = pick - 1;
     }
     const target = found[index];
-    if (target === undefined) throw new SeatError('nothing was picked');
+    const shown = described[index];
+    if (target === undefined || shown === undefined) throw new SeatError('nothing was picked');
+    // The pinned element must still be what the answer names (a row reused for another item).
+    const now = await target.handle.evaluate(elementFacts).catch(() => null);
+    if (
+      now?.name !== shown.raw.name ||
+      now.href !== shown.raw.href ||
+      now.context !== shown.raw.context
+    )
+      throw new SeatError(
+        `${say(index)} changed or left the screen while the command looked; nothing was clicked (run it again)`,
+      );
     // The one user action the pilot cannot take back: a seeded session that is signed out is
     // revoked, and the pilot has no sign-in page to come back through (P21 (b)).
     const signOut = this.t.settings('signOut').toLocaleLowerCase('tr-TR');
     const label = [
-      (await target.locator.getAttribute('aria-label')) ?? '',
-      await target.locator.innerText().catch(() => ''),
+      (await target.handle.getAttribute('aria-label')) ?? '',
+      await target.handle.innerText().catch(() => ''),
     ].map((text) => text.trim().toLocaleLowerCase('tr-TR'));
     if (label.includes(signOut))
       throw new SeatError(
         'signing out is not possible in the pilot: the seat could not sign in again',
       );
+    const copying = fold(shown.name) === fold(this.t.actions('copyLink'));
+    const held = copying ? await this.#clipboard() : null;
     const before = page.url();
-    await this.#step(`click ${say(index)}`, () => target.locator.click({ timeout: STEP_MS }));
+    await this.#step(`click ${say(index)}`, () => target.handle.click({ timeout: STEP_MS }));
     await new Promise((resolve) => setTimeout(resolve, 500));
     const parts = [`clicked ${say(index)}`];
     if (found.length > 1) parts.push(`(#${String(index + 1)} of ${String(found.length)})`);
-    if (fold(described[index]?.name ?? '') === fold(this.t.actions('copyLink')))
-      parts.push(`; ${await this.#copied()}`);
+    if (copying) parts.push(`; ${await this.#copied(held)}`);
     if (page.url() !== before) parts.push(`; now on ${await this.#where()}`);
     return parts.join(' ').replace(' ;', ';');
   }
@@ -921,27 +1132,39 @@ export class Seat extends Person {
       case 'reply': {
         const { row, message, others } = await this.#target(first, true);
         const pane = threadPane(this.page, t);
+        let opened = false;
         if (message.pane === 'timeline') {
           const open =
             (await isShown(pane)) &&
             (await this.#shownMessages()).some(
               (shown) => shown.pane === 'thread' && fold(shown.body) === fold(message.body),
             );
-          if (!open)
+          if (!open) {
             await this.#step('open the thread', async () =>
               (await rowActions(row, t))
                 .getByRole('button', { name: t.actions('replyInThread') })
                 .click(),
             );
+            opened = true;
+          }
         }
         const field = pane.getByRole('textbox', { name: t.composer('replyLabel') });
-        await this.#step("reach the thread's reply field", () => visible(field));
-        const sent = await this.#send(
-          field,
-          rest(1),
-          "the thread's reply field",
-          t.composer('replyLabel'),
-        );
+        let sent: string;
+        try {
+          await this.#step("reach the thread's reply field", () => visible(field));
+          sent = await this.#send(
+            field,
+            rest(1),
+            "the thread's reply field",
+            t.composer('replyLabel'),
+          );
+        } catch (error) {
+          // The screen is not as it was: say so.
+          if (!opened) throw error;
+          throw new SeatError(
+            `${reason(error)} (before writing, this command opened the thread of ${describeMessage(message)} in the side pane, in place of whatever the pane showed; it stays open)`,
+          );
+        }
         return `in the thread of ${describeMessage(message)}: ${sent}${others}`;
       }
       case 'react': {
@@ -1029,9 +1252,10 @@ export class Seat extends Person {
         const { row, message, others } = await this.#target(first);
         const item = rest(1);
         if (item.trim() === '') throw new SeatError('which menu item? give its name');
+        const held = await this.#clipboard();
         const picked = await this.#menu(row, item);
         const copied =
-          fold(picked) === fold(t.actions('copyLink')) ? `; ${await this.#copied()}` : '';
+          fold(picked) === fold(t.actions('copyLink')) ? `; ${await this.#copied(held)}` : '';
         return `picked "${picked}" in the menu of ${describeMessage(message)}${copied}${others}`;
       }
       case 'search': {
@@ -1103,14 +1327,26 @@ export class Seat extends Person {
         );
         return `added ${args.slice(1).join(', ')} to "${team.name}" (${team.where})`;
       }
-      case 'scroll':
+      case 'scroll': {
+        const down = first === 'down';
+        if (second === 'chats') {
+          // The chat list, as a person wheels over it.
+          if (!(await isShown(chatList(this.page, t))))
+            throw new SeatError('the chat list is not on the screen (section sohbet shows it)');
+          const box = await this.#listBox();
+          if (box === null) return 'the whole chat list is on the screen; nothing to scroll';
+          await this.page.mouse.move(box.x, box.y);
+          await this.page.mouse.wheel(0, (down ? 0.7 : -0.7) * box.height);
+          return `scrolled the chat list ${down ? 'down' : 'up'}`;
+        }
         await timeline(this.page, t)
           .or(this.page.getByRole('main'))
           .first()
           .hover()
           .catch(() => undefined);
-        await this.page.mouse.wheel(0, first === 'down' ? 700 : -700);
-        return `scrolled ${first === 'down' ? 'down' : 'up'}`;
+        await this.page.mouse.wheel(0, down ? 700 : -700);
+        return `scrolled ${down ? 'down' : 'up'}`;
+      }
       case 'click':
         return this.#click(args);
       case 'fill': {
@@ -1168,7 +1404,9 @@ export class Seat extends Person {
         await this.restore();
         return 'the network is back';
       case 'reload':
-        await this.#step('reload the page', () => this.page.reload({ timeout: 60_000 }));
+        await this.#step('reload the page', () =>
+          this.#load(() => this.page.reload({ timeout: 60_000 })),
+        );
         // The app redirects its start address itself: the answer names where it landed.
         await this.page
           .getByRole('navigation', { name: t.shell('navLabel') })
@@ -1185,13 +1423,13 @@ export class Seat extends Person {
       case 'open-tab':
         if (!this.browserRunning) {
           await this.close();
-          await this.#step('start the browser', () => this.launch());
+          await this.#step('start the browser', () => this.#load(() => this.launch()));
           return `the browser had ended; started it with one tab: ${await this.#where()}`;
         }
         if (this.hasPage)
           return `a tab is already open: ${await this.#where()}; nothing was opened`;
         try {
-          await this.reopenTab();
+          await this.#load(() => this.reopenTab());
         } catch (error) {
           // The tab is there and the app did not load in it (the network is off, say).
           if (!this.#tabOpen()) throw new SeatError(`could not open a tab: ${reason(error)}`);
@@ -1207,7 +1445,7 @@ export class Seat extends Person {
         if (/^\/(api|ws|readyz|healthz|metrics)(\/|$)/i.test(target.pathname))
           throw new SeatError('only pages of the app open here, not its API');
         await this.#step(`open ${target.pathname}`, () =>
-          this.page.goto(target.href, { timeout: 60_000 }),
+          this.#load(() => this.page.goto(target.href, { timeout: 60_000 })),
         );
         return `opened ${await this.#where()}`;
       }

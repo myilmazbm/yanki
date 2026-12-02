@@ -87,6 +87,30 @@ export function matchTitles<T extends Titled>(fragment: string, rows: readonly T
   return { tier: partial.length > 0 ? 'partial' : null, matches: partial };
 }
 
+/** A title match with what it was made of: the fragment, and the pick (`#n`) when there is one. */
+export interface TitlePick<T> extends TitleMatch<T> {
+  readonly fragment: string;
+  readonly pick: number | null;
+}
+
+/**
+ * `open`'s words against the rows: a trailing `#n` is first read as part of the title (a group
+ * "Sprint #2"), and only when no title is exactly that is it taken as a pick among the rest.
+ */
+export function findTitles<T extends Titled>(
+  words: readonly string[],
+  rows: readonly T[],
+): TitlePick<T> {
+  const split = splitPick(words);
+  if (split.pick !== null) {
+    const whole = words.join(' ').trim();
+    const asTitle = matchTitles(whole, rows);
+    if (asTitle.tier === 'exact') return { ...asTitle, fragment: whole, pick: null };
+  }
+  const fragment = split.words.join(' ').trim();
+  return { ...matchTitles(fragment, rows), fragment, pick: split.pick };
+}
+
 /** A trailing `#n` that picks the n-th of several candidates (from 1). */
 export function splitPick(words: readonly string[]): { words: string[]; pick: number | null } {
   const list = [...words];
@@ -116,7 +140,8 @@ function escape(text: string): string {
 export function namePatterns(name: string): RegExp[] {
   const text = name.replace(/\s+/g, ' ').trim();
   const plain = escape(text).replace(/ /g, '\\s+');
-  const counted = plain.replace(/\d+/g, '\\d+');
+  // Only a number standing alone counts ("Genel 4 okunmamış"), never digits in a word ("O1").
+  const counted = plain.replace(/(?<![\p{L}\d])\d+(?![\p{L}\d])/gu, '\\d+');
   const patterns = [new RegExp(`^\\s*${plain}\\s*$`, 'i')];
   if (counted !== plain) patterns.push(new RegExp(`^\\s*${counted}\\s*$`, 'i'));
   patterns.push(new RegExp(plain, 'i'));
@@ -147,6 +172,8 @@ export interface ShownMessage {
   /** The message's text (its body, not the label, the state or the reactions). */
   readonly body: string;
   readonly pane: 'timeline' | 'thread';
+  /** The thread pane's first message: the thread's root, which the timeline shows too. */
+  readonly root?: boolean;
 }
 
 /** The messages whose text contains the fragment (case and white space do not count). */
@@ -157,6 +184,27 @@ export function messagesContaining<T extends ShownMessage>(
   const wanted = fold(fragment);
   if (wanted === '') return [];
   return rows.filter((row) => fold(row.body).includes(wanted));
+}
+
+/**
+ * How many different messages `matching` holds: the thread pane's copy of a root that the
+ * timeline also shows counts once; two messages that read alike (same sender, minute and text)
+ * still count twice.
+ */
+export function distinctMessages(
+  matching: readonly ShownMessage[],
+  all: readonly ShownMessage[],
+): number {
+  const copies = matching.filter(
+    (row) =>
+      row.pane === 'thread' &&
+      row.root === true &&
+      all.some(
+        (other) =>
+          other.pane === 'timeline' && other.label === row.label && other.body === row.body,
+      ),
+  );
+  return matching.length - copies.length;
 }
 
 /** The start of a text for an answer, on one line. */

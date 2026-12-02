@@ -2,7 +2,9 @@
 // the wrong message by matches over previews and silent first picks; these pin the rules.
 import { describe, expect, it } from 'vitest';
 import {
+  distinctMessages,
   expectedText,
+  findTitles,
   holdsText,
   matchTitles,
   messagesContaining,
@@ -66,6 +68,14 @@ describe('open matches titles only', () => {
     expect(splitPick(['Operasyon O1 #3'])).toEqual({ words: ['Operasyon O1'], pick: 3 });
     expect(splitPick(['Kanal#5'])).toEqual({ words: ['Kanal#5'], pick: null });
   });
+
+  it('reads a trailing #n as part of a title first, as a pick only when no title is that', () => {
+    const sprints = [row(['Sprint #1'], '/chat/s1'), row(['Sprint #2'], '/chat/s2')];
+    const named = findTitles(['Sprint #2'], sprints);
+    expect([named.pick, named.matches.map((each) => each.href)]).toEqual([null, ['/chat/s2']]);
+    const picked = findTitles(['Sprint', '#2'], [row(['Sprint A'], '/a'), row(['Sprint B'], '/b')]);
+    expect([picked.fragment, picked.pick, picked.matches.length]).toEqual(['Sprint', 2, 2]);
+  });
 });
 
 describe('click finds a name whose count moved', () => {
@@ -77,6 +87,8 @@ describe('click finds a name whose count moved', () => {
     expect(counted?.test('Genel kanalının ayrıntıları')).toBe(false);
     expect(part?.test('Ada Genel 4 okunmamış mesaj')).toBe(true);
     expect(namePatterns('Kaydet (taslak)')[0]?.test('kaydet (taslak)')).toBe(true);
+    // Digits inside a word are part of the name, not a count.
+    expect(namePatterns('Operasyon O1').some((each) => each.test('Operasyon O2'))).toBe(false);
   });
 });
 
@@ -91,6 +103,15 @@ describe('message commands', () => {
     expect(messagesContaining('Ozan', shown)).toEqual([]);
     expect(messagesContaining('05:36', shown)).toEqual([]);
     expect(messagesContaining('açık  FATURALARI', shown)).toHaveLength(2);
+  });
+
+  it('count a thread root shown in both panes once, and two alike messages twice', () => {
+    const alike: ShownMessage[] = [
+      { label: 'Siz, 05:40', body: 'tamam', pane: 'timeline' },
+      { label: 'Siz, 05:40', body: 'tamam', pane: 'timeline' },
+      { label: 'Siz, 05:40', body: 'tamam', pane: 'thread', root: true },
+    ];
+    expect(distinctMessages(messagesContaining('tamam', alike), alike)).toBe(2);
   });
 });
 
