@@ -645,7 +645,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         string body = stored.Get(IndexFields.Body, CultureInfo.InvariantCulture) ?? string.Empty;
         BytesRef? parentBytes = stored.GetBinaryValue(IndexFields.Parent);
         Guid? parent = parentBytes is { Length: 16 } p ? new Guid(p.Bytes.AsSpan(p.Offset, 16)) : null;
-        (string snippet, IReadOnlyList<SearchHighlight> highlights) = Snippets.Build(body, compiled, _policy.SnippetLength);
+        (string snippet, IReadOnlyList<SearchHighlight> highlights) = Snippets.Build(body, compiled, hit.Key.Class, _policy.SnippetLength);
         return new SearchHitRecord(
             IndexFields.Join(hit.Key.IdHigh, hit.Key.IdLow),
             IndexFields.Join(Get(leaf, IndexFields.ConversationHigh, hit.Doc), Get(leaf, IndexFields.ConversationLow, hit.Doc)),
