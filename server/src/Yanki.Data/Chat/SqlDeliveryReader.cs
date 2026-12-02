@@ -55,6 +55,12 @@ public sealed class SqlDeliveryReader(SqlConnectionSource connections) : IDelive
     // One statement for every conversation of a replay: the bounds row (stream 0) and up to limit + 1 rows of each
     // requested stream, ordered by request then stream then seq/rev. The member join applies membership; the seq
     // stream starts at max(after_seq, V - 1) and the rev stream keeps seq >= V (K7).
+    // Access paths are pinned (P20 (fu), docs/data-model.md "Erişim yolları"): the requests drive nested loops with one
+    // seek on the caller's member row (a request the caller is not a member of stops there) and one clustered seek on
+    // conversations each; the seq stream is a range seek on the clustered key; the rev stream is a range seek on the
+    // filtered (conversation_id, rev) index with one key lookup per returned row. Left to the optimizer the rev stream
+    // read the whole conversation along the clustered key and sorted it by rev (121,000 reads for one row of a
+    // 4.4M-message channel), on every compile.
     private static readonly string ReplaySql = $"""
         SET NOCOUNT ON;
         WITH r AS (
@@ -69,8 +75,8 @@ public sealed class SqlDeliveryReader(SqlConnectionSource connections) : IDelive
                    COALESCE(r.through_rev, c.last_rev) AS through_rev,
                    CASE WHEN r.after_seq > cm.visible_from_seq - 1 THEN r.after_seq ELSE cm.visible_from_seq - 1 END AS from_seq
             FROM r
-            JOIN dbo.conversations AS c ON c.id = r.cid
-            JOIN dbo.conversation_members AS cm ON cm.conversation_id = c.id AND cm.user_id = @user_id)
+            INNER LOOP JOIN dbo.conversation_members AS cm WITH (FORCESEEK) ON cm.conversation_id = r.cid AND cm.user_id = @user_id
+            INNER LOOP JOIN dbo.conversations AS c WITH (FORCESEEK) ON c.id = r.cid)
         SELECT s.i, s.cid, s.through_seq, s.through_rev, s.last_seq, s.last_rev, s.visible_from_seq, s.members_rev,
                m.stream, {ChatSql.MessageColumns}
         FROM s
@@ -94,7 +100,7 @@ public sealed class SqlDeliveryReader(SqlConnectionSource connections) : IDelive
             UNION ALL
             SELECT 2, b.rev, {StreamColumns("b")}
             FROM (SELECT TOP (s.lim + 1) m.*
-                  FROM dbo.messages AS m
+                  FROM dbo.messages AS m WITH (FORCESEEK ({ChatSql.RevIndex} (conversation_id, rev)))
                   WHERE s.after_rev IS NOT NULL AND s.lim > 0
                     AND m.conversation_id = s.cid AND m.rev IS NOT NULL
                     AND m.rev > s.after_rev AND m.rev <= s.through_rev

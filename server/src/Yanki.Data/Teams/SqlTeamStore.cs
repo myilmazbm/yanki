@@ -41,11 +41,14 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
     /// </summary>
     private const int TextUnits = 2_000;
 
+    // The caller's teams: the /sync shape (a user's member rows joined to their parent), pinned the same way (P20 (fu),
+    // docs/data-model.md "Erişim yolları"): a seek on the member index on user_id and one clustered seek per team, so a
+    // plan compiled for a member of many teams never scans teams for everyone.
     private const string ListTeamsSql = """
         SET NOCOUNT ON;
         SELECT t.id, t.name, t.description, m.role, t.general_conversation_id
-        FROM dbo.team_members AS m
-        JOIN dbo.teams AS t ON t.id = m.team_id
+        FROM dbo.team_members AS m WITH (FORCESEEK)
+        INNER LOOP JOIN dbo.teams AS t WITH (FORCESEEK) ON t.id = m.team_id
         WHERE m.user_id = @user_id;
         """;
 
@@ -428,6 +431,9 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
         """;
 
     // Phase one of a channel list: the visible channels' sort keys (@all = 1: every channel, for the administrator).
+    // FORCESEEK keeps the seek on the team_id index (the only index a seek on team_id can use) whoever compiled the
+    // plan (P20 (fu), docs/data-model.md "Erişim yolları"): compiled for a team with hundreds of channels the optimizer
+    // scans all of conversations instead, and every team then pays that scan.
     private const string ChannelKeysSql = """
         SET NOCOUNT ON;
         DECLARE @found bit, @gid uniqueidentifier, @trole tinyint;
@@ -440,7 +446,7 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
         END;
 
         SELECT c.id, c.title, CONVERT(bit, CASE WHEN c.id = @gid THEN 1 ELSE 0 END)
-        FROM dbo.conversations AS c
+        FROM dbo.conversations AS c WITH (FORCESEEK)
         WHERE c.team_id = @team_id
           AND c.type = 2
           AND (@all = 1

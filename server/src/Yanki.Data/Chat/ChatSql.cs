@@ -34,6 +34,14 @@ internal static class ChatSql
     public const string ThreadJoin =
         "LEFT JOIN dbo.thread_meta AS t ON m.parent_id IS NULL AND t.root_message_id = m.id";
 
+    /// <summary>
+    /// The filtered unique index on <c>messages (conversation_id, rev) WHERE rev IS NOT NULL</c> (migration M2Chat): the
+    /// access path of a rev-ordered read, named in the replay's FORCESEEK hint (docs/data-model.md "Erişim yolları").
+    /// Such a read must state <c>rev IS NOT NULL</c> for the filter to match (and the session needs
+    /// <c>QUOTED_IDENTIFIER ON</c>, SqlClient's default).
+    /// </summary>
+    public const string RevIndex = "IX_messages_conversation_id_rev";
+
     /// <summary>Number of columns in <see cref="MessageColumns"/>.</summary>
     public const int MessageColumnCount = 19;
 

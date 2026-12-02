@@ -547,6 +547,50 @@ Her okuma tek ifadedir; RCSI altında satırlar, sayaçlar, üyelik ve görünü
   aralık, 200 ısınma + 2.000 ölçülen istek, sıralı: p50 1,0 ms, p99 2,6 ms, en çok 16 ms (satırları okuyan ifade; özetin SHA-256'sı
   çağıranda). Başka hiçbir yol `messages` üzerinde sayım ya da toplama yapmaz.
 
+### Erişim yolları (M3, `docs/m3-plan.md` P20 (fu))
+
+Önbellekteki bir plan, onu ilk derleten çağıranın parametresine göre seçilir ve sonra herkese uygulanır. Satır sayısı çağırana
+göre binlerce kat değişen okumalarda bu, binlerce üyeliği olan bir kullanıcı için derlenmiş bir taramanın birkaç düzine üyeliği
+olan herkese ödetilmesi demektir (çıkış ölçümünde arama kapsamı okuması: çağrı başına 45 ms işlemci, 10.668 okuma). Aşağıdaki
+okumaların erişim yolu bu yüzden ifadenin metninde sabittir; ipucu her derlemede geçerlidir, veritabanı ya da örnek ayarı, plan
+kılavuzu ya da her çağrıda yeniden derleme gerekmez:
+
+| Okuma | Sabitlenen yol | Neden |
+|---|---|---|
+| Arama kapsamı (`SqlSearchScopeReader`, `in` olmadan) | `IX_conversation_members_user_id` araması, `conversations`'a iç içe döngüyle kümelenmiş arama (`INNER LOOP JOIN`, `FORCESEEK`) | Ağır kullanıcı için derlenen birleştirme (merge join) bütün `conversations`'ı tarıyordu |
+| `/sync` (`SqlConversationReader`) ve aynı birleştirmeleri kullanan tek satırlık `/sync` satırları | Aynı üye indeksi araması; `conversations`, `dm_pairs` (yalnız DM için) ve `teams` (yalnız takım kanalı için) kümelenmiş aramalarla iç içe döngü | Ağır kullanıcı için derlenen plan `conversations`'ı ve `dm_pairs`'i tarıyordu; `teams` küçükken derlenen plan `teams`'i hash join ya da satır başına taramayla okuyordu |
+| Kullanıcının takımları (`SqlTeamStore.ListTeamsAsync`) | `IX_team_members_user_id` araması, `teams`'e kümelenmiş arama | `/sync` ile aynı biçim (kullanıcının üye satırları ve üst tabloları) |
+| Oynatma (`SqlDeliveryReader.ReadReplayAsync`) | İstek listesi çağıranın üye satırına ve `conversations`'a iç içe döngüyle (üye olunmayan istek orada düşer); `seq` akışı kümelenmiş anahtarda aralık; `rev` akışı filtreli `IX_messages_conversation_id_rev` üzerinde aralık (`FORCESEEK`, döndürülen satır başına bir anahtar araması) | Optimize edici `rev` akışını her derlemede konuşmanın bütün mesajlarını kümelenmiş anahtar boyunca okuyup `rev`'e göre sıralayarak çalıştırıyordu (4,4M mesajlı bir kanalda tek satır için 121.000 okuma) |
+| `/changes` (`SqlConversationReader.ReadChangesAsync`) | Oynatmanın `rev` akışıyla aynı: filtreli `IX_messages_conversation_id_rev` üzerinde aralık (`FORCESEEK`) | Biçimi oynatmanın `rev` akışıyla aynıdır; ölçülen derlemelerde arama seçildi (20–50 okuma), ama kümelenmiş anahtar ve sıralama seçen bir derleme büyük bir konuşmada aynı yürüyüşü ödetirdi |
+| Tepki kullanıcıları (`SqlConversationReader.ReadReactionUsersAsync`) | Mesaj kimliğiyle `IX_messages_id` araması (`FORCESEEK (IX_messages_id (id))`) | Küçük bir konuşma için derlenen plan mesajı konuşmanın kümelenmiş anahtar önekinde kimliğe göre süzerek buluyordu; 30.000 mesajlı konuşmada 388 okuma (sabitlenmiş: 39) |
+| Kanal listesi (`SqlTeamStore`, üye ve yönetici yolu) | `IX_conversations_team_id` araması (`FORCESEEK`; `team_id` üzerinde aranabilen tek indeks) | 1.000 kanallı bir takım için derlenen plan bütün `conversations`'ı tarıyordu ve tek kanallı takım da onu ödüyordu (2.513 okuma; sabitlenmiş: 8) |
+
+Bu ipuçları yalnız göçlerin kurduğu indekslere dayanır: kümelenmiş anahtarlar, `IX_conversation_members_user_id`,
+`IX_team_members_user_id`, `IX_conversations_team_id`, `IX_messages_id` (`M2Chat`; `RecentSql` de adıyla kullanır) ve filtreli
+`IX_messages_conversation_id_rev` (`M2Chat`; adı ipucunda geçer, `ChatSql.RevIndex`).
+Filtreli indeksi kullanan her okuma `rev IS NOT NULL`'u açıkça yazar ve `QUOTED_IDENTIFIER ON` ile koşar (SqlClient'ın
+varsayılanı; `sqlcmd`'nin varsayılanı değildir: elle tanı yapan `-I` vermelidir, yoksa filtreli indeks kullanılamaz ve ipuçlu
+ifade 1934 hatası verir). Birleştirme ipucu metindeki birleştirme sırasını da sabitler; yazılan sıra istenen sıradır (çağıranın
+satırları ya da istek listesi sürer).
+
+Ağır bir çağıranın maliyeti artık kendi üyelik sayısıyla doğrusal büyür (yaklaşık üyelik başına üç-dört okuma), tablonun
+büyüklüğüyle değil. Bu, çok ağır uçta birleştirme planından pahalıdır: 20.001 üyelikte arama kapsamı okuması yaklaşık 64.000
+okuma (birleştirme planı yaklaşık 3.400), `/sync` de bugünkünden yavaştır; o uç için ne yapılacağı `docs/m3-plan.md`'de
+kararlaştırılır.
+
+Gözden geçirilip sabitlenmeyen okumalar, büyük ve küçük çağıran için ayrı ayrı derlenip ötekiyle koşturuldu (çarpık nüfus ya da
+50M mesajlı ölçüm veritabanı); hiçbirinde plan çağırana göre değişmedi ya da değişmesi maliyeti büyütmedi: geçmiş sayfaları ve
+teslim ileri okuması (kümelenmiş anahtar önekinde `TOP`), ileti dizisi sayfaları (kök `IX_messages_id` ile, yanıtlar
+`(parent_id, seq)` aralığı), kayıp denetimi aralığı (kümelenmiş anahtarda en çok 1.000 seq), konuşma üye listesi (kümelenmiş
+anahtar öneki; en kalabalık ve en küçük konuşma her iki sırada 24–70 okuma), takım üye listeleri (üye ve yönetici yolu; takımın
+birincil anahtar öneki, maliyet takımın büyüklüğüdür), yöneticinin takım listesi sayımları (`OPENJSON` kimlik listesi, sabit
+tahmin; takım başına birincil anahtar araması). Tek satırlık okumalar (üyelik denetimi, `in` ile arama kapsamı, takım ve kanal
+erişimi, takım satırı) birincil anahtar ya da benzersiz indeks aramasıdır. Okunmamış sayılar ve etkinlik ayrı bir okuma değildir:
+üye satırındadır ve `/sync` ile gelir. `OPTION (RECOMPILE)` yalnız işletim okumalarındadır (`SqlOperationsReader`: ölçümler,
+istemci hataları, denetim kaydı, işler; ölçüm adları ad başına bir arama, kayıp denetimi sayfası gün anahtarında aramadır); takım yönetimi okumaları
+yukarıdaki gibi sabitlenmiş ya da biçimce güvenlidir. Çarpık nüfuslu test: `PlanStabilityTests` (önce ağır, sonra sıradan
+çağıran ve tersi; ikinci çağrının mantıksal okuması bir taramanın tutturamayacağı sınırın altında kalır).
+
 ## Neden sıralı GUID (ve neden `Guid.NewGuid()` değil)
 
 SQL Server `uniqueidentifier` değerlerini **son bayt grubundan** başlayarak karşılaştırır. Buna göre:

@@ -25,20 +25,25 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
         "c.archived, cm.mention_count, c.last_everyone_mention_seq, cm.muted, cm.notify_level";
 
     /// <summary>
-    /// The joins behind <see cref="SyncColumns"/>, from <c>conversation_members AS cm</c>. The team seek runs only for
-    /// a channel of a team (it tells the General channel).
+    /// The joins behind <see cref="SyncColumns"/>, from <c>conversation_members AS cm</c>: one clustered seek per member
+    /// row on <c>conversations</c>, on <c>dm_pairs</c> only for a DM and on <c>teams</c> only for a channel of a team (it
+    /// tells the General channel). The joins are pinned to nested loops with seeks (P20 (fu)): left to the optimizer, a
+    /// plan compiled for a caller with thousands of memberships scans <c>conversations</c> and <c>dm_pairs</c> for
+    /// everyone, and one compiled while <c>teams</c> is small scans <c>teams</c> once per row. A join hint also fixes the
+    /// written join order, which is the one wanted: the member rows drive.
     /// </summary>
     internal const string SyncJoins =
-        "JOIN dbo.conversations AS c ON c.id = cm.conversation_id " +
-        "LEFT JOIN dbo.dm_pairs AS d ON d.conversation_id = cm.conversation_id AND c.type = 0 " +
-        "LEFT JOIN dbo.teams AS tm ON c.team_id IS NOT NULL AND tm.id = c.team_id";
+        "INNER LOOP JOIN dbo.conversations AS c WITH (FORCESEEK) ON c.id = cm.conversation_id " +
+        "LEFT LOOP JOIN dbo.dm_pairs AS d WITH (FORCESEEK) ON d.conversation_id = cm.conversation_id AND c.type = 0 " +
+        "LEFT LOOP JOIN dbo.teams AS tm WITH (FORCESEEK) ON c.team_id IS NOT NULL AND tm.id = c.team_id";
 
-    // Touches no messages row: the member index on user_id (it includes the member columns, M3's counters and settings
-    // too) and one seek per conversation on its clustered key.
+    // Touches no messages row: a seek on the member index on user_id (it includes the member columns, M3's counters and
+    // settings too) and the seeks of SyncJoins, so the cost follows the caller's own memberships whoever compiled the
+    // plan (docs/data-model.md "Erişim yolları").
     private const string SyncSql = $"""
         SET NOCOUNT ON;
         SELECT {SyncColumns}
-        FROM dbo.conversation_members AS cm
+        FROM dbo.conversation_members AS cm WITH (FORCESEEK)
         {SyncJoins}
         WHERE cm.user_id = @user_id;
         """;
@@ -81,7 +86,9 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
         ORDER BY m.seq;
         """;
 
-    // Changed messages along the filtered (conversation_id, rev) index; visibility by the message's seq.
+    // Changed messages along the filtered (conversation_id, rev) index; visibility by the message's seq. The index is
+    // pinned like the replay's rev stream (P20 (fu), docs/data-model.md "Erişim yolları"): a compile that picked the
+    // clustered key and a sort by rev would walk a large conversation's every message for each call.
     private const string ChangesSql = $"""
         SET NOCOUNT ON;
         SELECT s.last_rev, s.visible_from_seq, {ChatSql.MessageColumns}, mr.emojis
@@ -90,7 +97,7 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
               JOIN dbo.conversation_members AS cm ON cm.conversation_id = c.id AND cm.user_id = @user_id
               WHERE c.id = @conversation_id) AS s
         OUTER APPLY (SELECT TOP (@take) m.*
-                     FROM dbo.messages AS m
+                     FROM dbo.messages AS m WITH (FORCESEEK ({ChatSql.RevIndex} (conversation_id, rev)))
                      WHERE m.conversation_id = @conversation_id
                        AND m.rev IS NOT NULL
                        AND m.rev > @since_rev
@@ -160,14 +167,17 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
         """;
 
     // The reaction detail (T3): membership, visibility and the page in one statement, in reaction order
-    // (created_at, then user id) after the cursor; a deleted message has an empty page.
+    // (created_at, then user id) after the cursor; a deleted message has an empty page. The message is found by its id
+    // on the unique IX_messages_id (P20 (fu), docs/data-model.md "Erişim yolları"): a plan compiled for a small
+    // conversation otherwise seeks the conversation's prefix of the clustered key and filters on the id, and a large
+    // conversation then pays a walk of its every message.
     private const string ReactionUsersSql = """
         SET NOCOUNT ON;
         SELECT x.deleted, r.user_id, r.created_at
         FROM (SELECT CONVERT(bit, CASE WHEN m.deleted_at IS NULL THEN 0 ELSE 1 END) AS deleted
               FROM dbo.conversations AS c
               JOIN dbo.conversation_members AS cm ON cm.conversation_id = c.id AND cm.user_id = @user_id
-              JOIN dbo.messages AS m ON m.conversation_id = c.id AND m.id = @message_id AND m.seq >= cm.visible_from_seq
+              JOIN dbo.messages AS m WITH (FORCESEEK (IX_messages_id (id))) ON m.conversation_id = c.id AND m.id = @message_id AND m.seq >= cm.visible_from_seq
               WHERE c.id = @conversation_id) AS x
         OUTER APPLY (SELECT TOP (@take) r.user_id, r.created_at
                      FROM dbo.reactions AS r
