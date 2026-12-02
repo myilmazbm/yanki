@@ -1629,13 +1629,50 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   çok olan sorguda yazım toleransı hiç denenmez** (K9 kutusu bir cümle alır). Uzun sorgu bir cümledir, kullanıcı o
   sözcükleri arar; her terimi dokuz seçeneğe açan ikinci yürüyüşün bedeli büyük, faydası azdır. Sekiz ürüne göre seçildi,
   ölçümün karışımına göre değil (karışımda 4 ve 16 terimli sınıflar var; 5 ile 15 arasındaki her sınır aynı ölçümü
-  verir); dört terimli sorgu toleransını korur. Paket `m3-search-terms`; kayıtlı yeniden alım ondan sonra, tek yapıyla
+  verir: **yanlış çıktı, sayım (he) (1)'de düzeltildi**); dört terimli sorgu toleransını korur. Paket `m3-search-terms`; kayıtlı yeniden alım ondan sonra, tek yapıyla
   alınır (bir gecede bir kayıt; yazı tura bir kayıtlı küme harcanmaz). (2) GC duraklamaları bu gece ayrı paket olmaz:
   yeniden alım her koşuda api düğümünün en uzun duraklamalarını ve dalga dakikasına düşenleri yazar; bir satırı onlar
   belirlerse aday bir GC ayarıdır ve ölçümle seçilir. (3) Yeni indeks, SQL'de duran ve önceki yük koşularının yazdığı
   3,7M mesajı içermez (tohum aracı yalnız üretilmiş akışı tarar; ürünün yeniden kurması SQL'den okur, etkilenmez) ve
   tanının canlı beslemesiyle 501,8M belgeye çıktı: ikisi de ölçümün koşuludur, kayda yazılır. (4) Ağır kullanıcıda on
   altı terimli sorgu 330–430 ms'dir: (gq) (1)'deki kabul sürer.
+  (he) **`m3-search-terms` birleşti (2026-12-03); sekiz sınırı karışıma dokunmuyordu, GC duraklamaları iki satırı birden
+  belirliyor.** *Ne var:* `QueryPolicy.TypoMaxTerms` (8). Sınırı aşan sorguda hiçbir terim genişlemez, terim sözlüğü
+  açılmaz, ilk sayfa katı sayfadır; sınırın altında davranış bayt bayt aynıdır. Eski yapının verdiği toleranslı imleç hata
+  vermez ve sonuç yinelemez: liste imleçten sonraki katı sonuçlarla sürer. K9 bir cümle aldı; sözleşme dosyalarına
+  dokunulmadı; indeks biçimi, çözümleme ve biçim seçimi aynı. *(hd) (1)'in yanlışı:* karışımın on altı sözcüklü sorgusunda
+  toleransa genişleyen terim **tam sekizdir** (öteki sekiz sözcük üç harfli); "genişleyecek terimi sekizden çok" diye
+  yazdığım kural bu yüzden ölçümde tek yer boşaltmadı. *Sayılar* (tanı; hiçbir satırı kapatmaz). Süreç içi sonda (16–23,
+  dört yan yana, 20 sorgu/sn, 501,8M belge): bütün karışımda sayfa p99 72,0 ms (sekizde; dünkü 91,4'ten inişi koddan değil
+  indeksin durumundan), on altı sözcüklü sınıf tolerans almayınca 54,3 ms; 100 ms'yi aşan sayfa 27'den 8'e, sınıfın
+  sıradan kullanıcıdaki p99'u 252'den 95 ms'ye iner (ağır kullanıcıda 337'den 140'a). Uçtan uca, canlı yükle, sınıf
+  toleranssız (etiketli tanı yapısı): p50 9,95, p99 **105,34 ms**; 100 ms'yi aşan istek sınıf sınıf (ağır 16 sözcük /
+  sıradan 16 sözcük / 4 sözcük / ötekiler) 16 / 19 / 41 / 84 = 160, dünkü iki koşuda 16 / 62 / 17 / 43 = 138 ve
+  16 / 65 / 17 / 65 = 163 (geçmek için en çok 133). Yani kural sıradan kullanıcıda 43–46 yer boşaltıyor, ama boşalan yeri
+  öteki sınıflar dolduruyor. Toleranslı sayfanın bedeli genişleyen terim sayısına (4, 6, 8) bağlı değil: bedel ikinci
+  yürüyüşün kendisidir. *GC okuması (yük raporlarından, liderin).* Tanının düzeninde (api düğümü 8 işlemcide, arama süreci
+  yanında, `Debug` günlükle) 20 dakikada 341 toplama, toplam duraklama 21,2 sn (sürenin %1,8'i), 100 ms ve üstü 22
+  duraklama, biri 771 ms'lik engelleyici 2. kuşak. Kayıtlardaki düzende (16 işlemci; M2'nin üçüncü kümesi ve M3'ün madde 3
+  koşuları) 130–250 toplama, toplam 4–11,5 sn (%0,4–1,0), en uzunlar 70–115 ms. İki düzende de **her toplama düğümü
+  ortalama 35–60 ms durdurur.** Gönderim→onay p99'u (sınır 30 ms) ancak duraklamalar sürenin %1'inin altında kaldıkça
+  tutar; arama satırındaki "öteki sınıflar" da aynı duraklamalara denk gelen ucuz isteklerdir. İki satır aynı şeye
+  yaslanıyor; tanının düzeni (8 işlemci, `Debug` günlük) bunu kaydın düzeninden ağır gösteriyor, ne kadar ağır
+  gösterdiği bilinmiyor. *Kararlar:* (1) **Sayılan, sorgunun sözcükleridir** (metin sorgusunun her terimi; tırnaklı öbek
+  tek terim), genişleyebilenler değil; sayı sekiz kalır. "Uzun sorgu bir cümledir" gerekçesi sorgunun boyuyla ilgilidir,
+  kullanıcıya da böyle anlatılır ("sekizden çok sözcüklü sorguda yazım toleransı yok"; sahibe 2026-12-02'de böyle
+  söylendi). Karışımda 4 ve 16 sözcük var: 5 ile 15 arasındaki her sınır artık gerçekten aynı ölçümü verir; dört sözcüklü
+  sorgu toleransını korur. (2) **GC paketi yeniden alımdan önce gelir** (`m3-gc`, (hd) (2)'deki aday): her toplamanın
+  neye harcandığı ve engelleyici 2. kuşağın nedeni bulunur; belgeli çalışma zamanı ayarları ölçümle denenir (ilk aday
+  DATAS'ın kapatılması); koşular `Debug` günlüksüz alınır, taban ile seçilen ayar kaydın düzeninde de (düğüm ve arama
+  16–31'de, pilot yanında koşarken) koşulur; her koşuda iki satır birlikte okunur (aramada 100 ms'yi aşanlar sınıf sınıf,
+  gönderim→onay ve yayılım p99'u, duraklamaların listesi ve süredeki payı). Açıkça işe yarayan ayar ikili dosyaya girer;
+  yaramazsa yapısal neden kanıtıyla yazılır ve ayrı pakete kalır. (3) **Acele yok:** pilot haftası 2026-12-10'da biter,
+  M3 ondan önce kapanamaz; kayıtlı yeniden alım belli bir gecede değil, iki satır tanıda payla geçtiğinde alınır.
+  (4) `ResumeReplayTests`'in bir testi (başlamış bir yeniden oynatmanın sayfa okuması, sırada bekleyen HTTP okumasının
+  önüne geçer) bütün proje koşusunda iki kez düştü, tek başına geçiyor. Dalga dakikası bu sıraya yaslanır: `m3-admission-order`
+  paketi yarışın testte mi kabul sırasında mı olduğunu bulur ve düzeltir. (5) İndeks canlı beslemeyle 502.772.766 belgeye
+  çıktı; kayıt her koşunun başındaki sayıyı yazar. (6) Ağır kullanıcının on altı sözcüklü sorgusu tolerans almayınca da
+  100 ms'yi aşar (katı yürüyüş yaklaşık 140 ms): (gq) (1)'deki kabul sürer.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
