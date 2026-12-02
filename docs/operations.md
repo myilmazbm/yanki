@@ -691,6 +691,25 @@ yetişmiş sayfa başına bir örnek; `recheck` ve `settle` her geç satır içi
 (`kind`: `recheck`, `settle`) geç commit olan satırları, `yanki.search.feed_seq_placeholders` yer tutucuları sayar. Açılıştaki
 yeniden uygulamanın satırları geç sayılmaz.
 
+**Sorgunun yürüyüşü** (P18 (e), P20 (dz), (eb); `m3-search-speed`). Sorgu kesimleri en yeni zamanlısından başlayarak, her
+kesimi sonundan geriye büyüyen pencerelerle okur ve toplanan k'ıncı sonuç okunmamış her şeyden iyi olunca durur. Bir belgeye
+ancak sorgunun *gereklerini* taşıyorsa bakılır: her sözcüğün kökü (ya da yazım toleranslı listede seçeneklerinden biri; tırnaklı
+tek sözcükte tam biçimi; öbekte her sözcüğün kökü) ve `from` varsa göndericilerden biri. Gerekler kayıt listeleridir; sonuç
+olabilecek her belge hepsini taşır, bu yüzden bakılan belgeler sonuçları kapsar ve her biri önceki denetimlerin aynısından
+geçer (yetki ve görünürlük, yer tutucu, zaman ve gönderen süzgeci, sözcüklerin eşleşme sınıfı, imleç): sonuçlar, sıraları ve
+imleç gereklerden önceki yürüyüşünkilerle aynıdır. İki biçim (P20 (eb)) yalnız neyin önden okunduğunda ayrılır. *Terimden
+yürüyen* biçim gereklerin en seyreğinin kayıtlarını okur, ötekileri onun belgesine ilerletir (birbirine atlayarak; en çok
+reddeden gerek bir sonraki denemede öne alınır). *Konuşmalardan yürüyen* biçim kapsamların bir penceredeki görünür belgelerini
+sayarak okur (sayım tamamlanan kapsam daha eski kesimlerde okunmaz) ve gereklerin tuttuklarını denetler; pencere pencere
+okuduğu için sayfası erken dolan sorgu kesimin geri kalanını okumaz. Biçimi seçim kuralı belirler: iki biçimin işi, gereklerin
+indeksteki payları birbirinden bağımsızmış gibi çarpılarak tahmin edilir (`FormSelection`; sabitleri 500M'lik indekste iki
+biçim zorlanarak uydurulmuştur). Yazım toleranslı ilk sayfa, katı yürüyüş sayfadan az sonuç bulduğunda istenir; o yürüyüş
+sonuna kadar gitmiştir, katı sonuçların hepsi bellidir: toleranslı yürüyüş onlardan başlar ve yalnız bir seçenekle eşleşen
+belgeleri arar. Sayfasını doldurmadan çok iş yapmış bir terim yürüyüşü (seyrek eşleşme ya da hiç eşleşmeyen yaygın sözcükler)
+sonraki kesimlerini birkaç iş parçacığında yan yana okur (sürecin kullanabildiği işlemcilerin yarısı, en çok 8). Her yürüyüş
+`Debug` düzeyinde biçimini, iki tahminini ve işini loglar (olay 3503: kesim, sözlük araması, posting, ilerletme, aday, sonuç,
+süre; sorgu metni ve kimlik yok).
+
 **Hazır olma.** Düğüm sorgu alır (`search_nodes.ready`, `/readyz`'deki `search` denetimi) ancak indeks açık ve ısıtılmışsa,
 saklama süresinin içindeyse ve besleme son 30 sn içinde yetişmişse. *Isıtma* (P20 (ee); durum `warming_up`): açılan
 indeksin her kesiminin zaman özeti paralel hesaplanır (her zaman sonuna kadar), sonra kesimlerin doc values'ı baştan sona
@@ -706,9 +725,10 @@ sonra sorgu almaz. Yalnız `search` rolündeki düğümde hazır olmamak `/ready
 
 **İlk açılış ve yeniden kurma.** Hizmet veren kuşak yoksa ya da bu sürümün okuyamadığı bir kuşaksa (başka bir indeks biçimi,
 bozuk dosyalar; olay 3616) düğüm açılışta yenisini kendisi kurar (bu sürede hazır değildir); okunamayan kuşak yer değiştirmeden
-sonra silinir. *Biçim değişikliği:* indeks biçimi 3'tür (yer tutucular, normsuz metin alanları, yeni kök kuralı ve korunan kök
-listesine eklenen teknik sözcükler; P20 (eg), (er)). Kök kuralındaki ya da listesindeki her değişiklik biçimi artırır (bir test
-bunu denetler). Daha eski biçimli indeks taşıyan bir düğüm bu sürüme yükseltildiğinde ilk açılışta indeksini okuyamaz ve baştan
+sonra silinir. *Biçim değişikliği:* indeks biçimi 4'tür (yer tutucular, normsuz metin alanları, yeni kök kuralı ve korunan kök
+listesine eklenen teknik sözcükler, P20 (eg), (er); 4 ile gönderen de bir terimdir, `from` süzgeci kendi kayıt listesinden
+okunur: aşağıda "Sorgunun yürüyüşü"). Kök kuralındaki ya da listesindeki her değişiklik biçimi artırır (bir test bunu
+denetler). Daha eski biçimli indeks taşıyan bir düğüm bu sürüme yükseltildiğinde ilk açılışta indeksini okuyamaz ve baştan
 kurar; bu süre boyunca hazır değildir (yaklaşık saniyede 40 bin mesaj: 500M mesajda 3–4 saat). Birden çok arama düğümü varsa
 onları birer birer yükseltin ve sonrakine öncekinin hazır olmasını bekleyerek geçin; tek arama düğümünde arama yeniden kurma
 bitene kadar `503` döner. Yeniden kurmanın SQL'e yükü `RebuildRowsPerSecond` ile sınırlanabilir (varsayılan sınırsız; sınır süreyi
