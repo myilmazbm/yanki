@@ -1177,6 +1177,36 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   eşleşmeyen bahsetme, çok satırlı mesaj, kopyalanan bağlantı, uzun metin, sekme kapatıp açma ve aynı adlı takımlar düzeltilir;
   `look` gizli duyuru bölgesini ayrı gösterir. Paketler: `m3-web-fixes7` ((fy)–(ge); iki mühendis sırayla, `m3-web-fixes6` ve
   `m3-web-switch2` birleşince), `m3-pilot-rig2` ((gg), hemen).
+  *Ajan kullanıcıların ikinci oturumu (2026-12-02; düzeltilmiş düzenek ve `m3-web-fixes6` ile; 44 bulgu, başarısız gönderim
+  yok; dört okuyucu ve bir karşı okuyucu):*
+  (gh) *Doğrulananlar.* Kayıp yok. Üye olunmayan özel kanalın sözcüğü aramada çıkmaz, kanal görünmez; silinen mesaj aramadan
+  düşer; (fl) çalışır; etkinlik görünümü canlı dolar ((gf)'deki soru kapandı, kusur değil); 4.000 sınırı doğru davranır;
+  İngilizce arayüzde çevrilmemiş metin yok; parçaları yüklenmiş çevrimdışı düzenleme ve tepki sıraya girer ((fy)'nin yönü).
+  (gi) **Kusur: uygulamanın kendi mesaj bağlantısı yeni sekmede açılır** ve yeni sekme tek etkin sekme ekranına düşer:
+  kullanıcı mesaja ulaşamaz, "burada kullan" derse geldiği sekme durur. Karar: aynı kökenli uygulama adresleri (mesaj
+  bağlantısı, sohbet ve kanal adresi) aynı sekmede açılır ve mesaja atlar; düz adres olarak çizilir (önizleme kartı M3'te yok).
+  (gj) *Kusur (erişilebilirlik): "Konuşmanın başı" işareti, çizilen ilk satırın hemen önünde okunur* (liste sanaldır, işaret
+  hep kuruludur): ekran okuyucu sonraki bir mesajı konuşmanın ilk mesajı sanar; bir ajan bunu kayıp mesaj diye bildirdi.
+  Pencere satır düşürmüyor (kodla ve canlı ekranla doğrulandı). Karar: işaret yalnız konuşmanın ilk satırı çizilmişken
+  okunur; satırlar `aria-setsize="-1"` taşır.
+  (gk) *Kusur: Escape, sayfa yüklendikten sonra ilk açılan thread panelini kapatmaz* (panelin listesi ayrı parça olarak
+  yüklenirken odak kaybolur). Karar: panel odağını listesinin yüklenmesi boyunca korur; thread'i açan her işlem (zaten açık
+  olan için de) odağı panelin başlığına taşır. Yanıt alanındayken Escape'in paneli kapatmaması ((gf)) değişmez.
+  (gl) *Karar (protokol, K12): tembel devam yoktur.* Liste işareti taşımayan ve öğenin içerik girintisine ulaşmayan satır
+  listeyi bitirir; `>` taşımayan satır alıntıyı bitirir (sohbet alışkanlığı; katı satır sonuyla aynı gerekçe). Bugün
+  maddelerden hemen sonra yazılan satır son maddeye yapışıyor.
+  (gm) *Küçükler.* Sırada bekleyen silme bunu söyler ("Bağlantı gelince silinecek", "Siliniyor"). Hızlı geçiş (Control+K)
+  uygulamanın her bölümünde çalışır. Etkinlik görünümü mesajı silinmiş öğeyi göstermez. Arama sayfasının ipucu gerçek sırayı
+  söyler (gün gün yeniden eskiye; gün içinde önce sözcüğün aynısı, sonra ekli biçimleri; K9 değişmez). Pencere en yeni mesaja
+  ulaşmıyorken gelen mesajlar "Yeni mesajlar var" diye haber verilir. *Sınanacak (karşı okuyucunun okuması):* açık bir
+  sohbette motor 500'den büyük bir boşluğu atlayınca pencere donuyor ve yeni mesajlar sohbet yeniden açılana kadar
+  görünmüyor olabilir; bir testle doğrulanır, doğruysa düzeltilir.
+  (gn) *Değişmeyenler ve izleme listesi.* 4.000 karaktere kadar mesaj tam çizilir; daraltma kuralı M3'te konmaz, pilotun
+  gerçek mesaj boylarıyla M4'te bakılır. Yanıt sayısı silinen yanıtı saymayı sürdürür (protokol). Tepki verenlerin yalnız
+  "Diğer işlemler" menüsünden görülmesi izleme listesindedir. (go) *Düzenek:* koltuk sayfanın dilini izler (İngilizcede
+  oturumu kapatma koruması da çalışmıyordu); zaman çizelgesinin kendi düğmelerine tıklanır; kopyalanan bağlantı tam adresiyle
+  yazılır; bulunamayan mesajın yanıtı doğru yönü söyler; `wait` komutu eklenir. Paketler: (gk) ve (gm)'nin ilk cümlesi
+  `m3-web-fixes7`'nin ilk mühendisine eklendi; geri kalanı `m3-web-fixes8` (fixes7 birleşince); `m3-pilot-rig3` hemen.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
