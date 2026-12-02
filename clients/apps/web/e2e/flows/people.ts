@@ -51,3 +51,11 @@ export const PEOPLE_R = {
 export const PEOPLE_L = {
   lossAudit: [53, 54],
 } as const;
+
+/** The revisit of a conversation opened a moment ago (B13; one person, a team of their own). */
+export const PEOPLE_S = {
+  revisit: 55,
+} as const;
+
+// 55 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 56): a new flow raises
+// `RIG_USERS` for its people instead of reusing an ordinal of another flow.

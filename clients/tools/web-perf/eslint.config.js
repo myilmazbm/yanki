@@ -12,6 +12,8 @@ const pageGlobals = Object.fromEntries(
     'PopStateEvent',
     'KeyboardEvent',
     'HTMLTextAreaElement',
+    'IDBObjectStore',
+    'IDBIndex',
   ].map((name) => [name, 'readonly']),
 );
 

@@ -46,6 +46,10 @@ const { values: args } = parseArgs({
     // stand-in for the WebSocket answers Hello with a Welcome of that level, then ReplayComplete,
     // and stays silent (the M3 rows: pressable reactions, thread summaries, the M3 actions).
     'feature-level': { type: 'string', default: '0' },
+    // Diagnostic: after the cold start, the five first opens and the five revisits only, each with
+    // its split (probe.js `openSplit`: DOM commits, IndexedDB reads) and a browser trace of the
+    // main thread (script, style, layout, paint, idle). The recorded lines are not taken.
+    split: { type: 'boolean', default: false },
   },
 });
 const RUNS = Number(args.runs);
@@ -287,6 +291,7 @@ async function runOnce(profile, seed, variant, throttle, run) {
     };
     // A build without the timeline on the conversation's route (before m3-web-stitch): the list only.
     if (cold.firstRow === null) return listOnly;
+    if (args.split) return { ...listOnly, split: await splitRun(page, cdp, others, run) };
     // What the rows were drawn at: pressable reaction chips exist only at feature level 3.
     listOnly.pressableChips = await page.evaluate(
       () => document.querySelectorAll('[data-row] button[aria-pressed]').length,
@@ -412,6 +417,202 @@ async function runOnce(profile, seed, variant, throttle, run) {
   }
 }
 
+// ---- The split (--split, diagnostic) -----------------------------------------------------------
+
+const TRACE_CATEGORIES = [
+  'devtools.timeline',
+  'disabled-by-default-devtools.timeline',
+  'blink.user_timing',
+  'v8.execute',
+].join(',');
+
+/** Main-thread trace event names by what they are (self time is summed per group). */
+function traceGroup(name) {
+  if (/^(UpdateLayoutTree|RecalculateStyles|ParseAuthorStyleSheet)$/.test(name)) return 'style';
+  if (name === 'Layout') return 'layout';
+  if (/^(PrePaint|Paint|PaintImage|Layerize|Commit|UpdateLayer|UpdateLayerTree)$/.test(name))
+    return 'paint';
+  if (/GC/.test(name)) return 'gc';
+  if (name === 'RunTask' || name === 'ThreadControllerImpl::RunTask') return 'task';
+  return 'script';
+}
+
+/** The five first opens and the five revisits of one run, each with its split and the trace. */
+async function splitRun(page, cdp, others, run) {
+  const events = [];
+  const onData = ({ value }) => {
+    events.push(...value);
+  };
+  cdp.on('Tracing.dataCollected', onData);
+  await cdp.send('Tracing.start', { categories: TRACE_CATEGORIES, transferMode: 'ReportEvents' });
+  const opens = [];
+  try {
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let index = 0; index < 5; index += 1) {
+        const target = others[(run * 5 + index) % others.length];
+        const open = await page.evaluate(
+          ([id, seq, mark]) => window.__perf.openSplit(`/chat/${id}`, seq, mark),
+          [target, SEED.messagesEach, pass * 5 + index],
+        );
+        opens.push({ phase: pass === 0 ? 'first' : 'back', mark: pass * 5 + index, ...open });
+      }
+    }
+  } finally {
+    const complete = new Promise((done) => {
+      cdp.once('Tracing.tracingComplete', done);
+    });
+    await cdp.send('Tracing.end');
+    await complete;
+    cdp.off('Tracing.dataCollected', onData);
+  }
+  return {
+    opens: opens.map((open) => ({ ...splitOf(open), trace: traceSplit(events, open) })),
+    heapPerOpenKb: await heapPerOpen(page, cdp, others),
+  };
+}
+
+/**
+ * The JavaScript heap that each of 20 more conversations opened leaves behind (after a garbage
+ * collection), in kB: with kept timeline windows, about the weight of one kept window.
+ */
+async function heapPerOpen(page, cdp, others) {
+  const used = async () => {
+    await cdp.send('HeapProfiler.collectGarbage');
+    return (await cdp.send('Runtime.getHeapUsage')).usedSize;
+  };
+  const before = await used();
+  for (let index = 0; index < 20; index += 1) {
+    const target = others[(100 + index) % others.length];
+    await page.evaluate(
+      ([id, seq]) => window.__perf.open(`/chat/${id}`, seq),
+      [target, SEED.messagesEach],
+    );
+  }
+  return ((await used()) - before) / 20 / 1024;
+}
+
+/** The stamps of one open, in ms since the path changed. */
+function splitOf(open) {
+  const at = (value) => (value === null || value === undefined ? null : value - open.started);
+  const first = (test) => at(open.marks.find(test)?.t);
+  const reads = open.reads;
+  return {
+    phase: open.phase,
+    totalMs: open.painted - open.started,
+    firstCommitMs: first(() => true),
+    commits: open.marks.length,
+    spinnerMs: first((mark) => mark.spinner),
+    feedMs: first((mark) => mark.feed),
+    rowsMs: first((mark) => mark.rows > 0),
+    rowMs: first((mark) => mark.row),
+    reads: reads.length,
+    firstReadMs: reads.length === 0 ? null : at(Math.min(...reads.map((read) => read.start))),
+    lastReadMs:
+      reads.length === 0 ? null : at(Math.max(...reads.map((read) => read.last ?? read.start))),
+  };
+}
+
+/**
+ * The main thread between the path change and the paint of one open: self time per group
+ * (script, style, layout, paint, gc, task overhead) and the time no task ran (idle: waiting for
+ * IndexedDB, a timer or the next frame).
+ */
+function traceSplit(events, open) {
+  const nav = events.find((event) => event.name === `split-nav-${String(open.mark)}`);
+  if (nav === undefined) return null;
+  const offset = nav.ts - open.started * 1000;
+  const from = open.started * 1000 + offset;
+  const to = open.painted * 1000 + offset;
+  const main = events
+    .filter(
+      (event) =>
+        event.pid === nav.pid &&
+        event.tid === nav.tid &&
+        event.ph === 'X' &&
+        typeof event.dur === 'number' &&
+        event.ts < to &&
+        event.ts + event.dur > from,
+    )
+    .sort((a, b) => a.ts - b.ts || b.dur - a.dur);
+  const clip = (start, end) => Math.max(0, Math.min(end, to) - Math.max(start, from));
+  const groups = { script: 0, style: 0, layout: 0, paint: 0, gc: 0, task: 0 };
+  const stack = [];
+  const nodes = main.map((event) => ({ event, end: event.ts + event.dur, children: 0 }));
+  let busy = 0;
+  for (const node of nodes) {
+    while (stack.length > 0 && stack.at(-1).end <= node.event.ts) stack.pop();
+    const parent = stack.at(-1);
+    if (parent === undefined) busy += clip(node.event.ts, node.end);
+    else parent.children += clip(node.event.ts, Math.min(node.end, parent.end));
+    stack.push(node);
+  }
+  for (const node of nodes) {
+    const self = clip(node.event.ts, node.end) - node.children;
+    groups[traceGroup(node.event.name)] += Math.max(0, self);
+  }
+  const ms = (us) => us / 1000;
+  return {
+    scriptMs: ms(groups.script),
+    styleMs: ms(groups.style),
+    layoutMs: ms(groups.layout),
+    paintMs: ms(groups.paint),
+    gcMs: ms(groups.gc),
+    taskMs: ms(groups.task),
+    idleMs: ms(to - from - busy),
+  };
+}
+
+function splitSummary(results) {
+  const lines = [];
+  for (const phase of ['first', 'back']) {
+    const opens = results.flatMap((result) =>
+      (result.split?.opens ?? []).filter((open) => open.phase === phase),
+    );
+    if (opens.length === 0) continue;
+    lines.push(
+      `\n#### ${phase === 'first' ? 'first open' : 'revisit'} (${String(opens.length)} opens; ms since the path change, median and min–max)\n`,
+      '| step | median | min–max |',
+      '|---|---|---|',
+    );
+    const row = (name, pick) => {
+      const values = opens.map(pick).filter((value) => typeof value === 'number');
+      if (values.length === 0) {
+        lines.push(`| ${name} | – | – |`);
+        return;
+      }
+      const sorted = [...values].sort((a, b) => a - b);
+      lines.push(
+        `| ${name} | ${median(values).toFixed(1)} | ${sorted[0].toFixed(1)}–${sorted.at(-1).toFixed(1)} |`,
+      );
+    };
+    row('first DOM commit', (open) => open.firstCommitMs);
+    row('a spinner shown', (open) => open.spinnerMs);
+    row('first IndexedDB read starts', (open) => open.firstReadMs);
+    row('last IndexedDB read answered', (open) => open.lastReadMs);
+    row('IndexedDB reads', (open) => open.reads);
+    row('the new feed in the DOM', (open) => open.feedMs);
+    row('its first row in the DOM', (open) => open.rowsMs);
+    row('the newest row in the DOM', (open) => open.rowMs);
+    row('DOM commits until the paint', (open) => open.commits);
+    row('painted (the bracket, with the split observer)', (open) => open.totalMs);
+    row('main thread: script', (open) => open.trace?.scriptMs);
+    row('main thread: style', (open) => open.trace?.styleMs);
+    row('main thread: layout', (open) => open.trace?.layoutMs);
+    row('main thread: paint, layerize, commit', (open) => open.trace?.paintMs);
+    row('main thread: gc', (open) => open.trace?.gcMs);
+    row('main thread: task overhead', (open) => open.trace?.taskMs);
+    row('main thread: idle (no task ran)', (open) => open.trace?.idleMs);
+  }
+  const heap = results
+    .map((result) => result.split?.heapPerOpenKb)
+    .filter((value) => typeof value === 'number');
+  if (heap.length > 0)
+    lines.push(
+      `\nJS heap left per conversation opened (20 more, after GC), kB: ${heap.map((kb) => kb.toFixed(0)).join(', ')}`,
+    );
+  return lines.join('\n');
+}
+
 /** Top self-time entries of a V8 CPU profile (Spike C's helper). */
 function topSelfTime(profile, count) {
   const byNode = new Map(profile.nodes.map((node) => [node.id, node]));
@@ -531,9 +732,14 @@ try {
         );
         const result = await runOnce(profile, seed, variant, throttle, run);
         console.log(
-          result.coldFirstRowMs === undefined
-            ? `list ${String(Math.round(result.coldListMs))} ms (no timeline on the route)`
-            : `list ${String(Math.round(result.coldListMs))} ms, first row ${result.coldFirstRowMs.toFixed(0)} ms (app ${result.coldAppFirstRowMs.toFixed(0)}), jump ${result.scroll.maxJumpPx.toFixed(0)} px, pressable chips ${String(result.pressableChips)}`,
+          result.split !== undefined
+            ? `split: revisits ${result.split.opens
+                .filter((open) => open.phase === 'back')
+                .map((open) => open.totalMs.toFixed(1))
+                .join(', ')} ms`
+            : result.coldFirstRowMs === undefined
+              ? `list ${String(Math.round(result.coldListMs))} ms (no timeline on the route)`
+              : `list ${String(Math.round(result.coldListMs))} ms, first row ${result.coldFirstRowMs.toFixed(0)} ms (app ${result.coldAppFirstRowMs.toFixed(0)}), jump ${result.scroll.maxJumpPx.toFixed(0)} px, pressable chips ${String(result.pressableChips)}`,
         );
         results.push(result);
       }
@@ -541,7 +747,7 @@ try {
       console.log(
         `\n### ${variant}, ${throttle === 1 ? 'native speed' : `${String(throttle)}x CPU throttling`} (${String(RUNS)} runs, ${results[0].browser})\n`,
       );
-      console.log(summary(results));
+      console.log(args.split ? splitSummary(results) : summary(results));
       console.log('');
     }
   }
