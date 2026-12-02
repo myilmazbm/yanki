@@ -1021,7 +1021,8 @@ kabulü", `docs/configuration.md`). Düğüm yeniden bağlanan istemcilerin resu
 aynı anda en çok sınır kadar çalıştırır; gerisi sırayla bekler, gönderimler hiç beklemez. Sınırı SQL Server'a ve düğüm
 sayısına göre verin: düğüm başına `2 × SQL zamanlayıcıları / api düğümü sayısı` (SQL'de
 `SELECT COUNT(*) FROM sys.dm_os_schedulers WHERE status = 'VISIBLE ONLINE'`). Varsayılan 16 = 8 zamanlayıcı, tek düğüm.
-Ölçü aletleri nasıl okunur:
+Bu kural bir düğümün düştüğü durumu gözetmez: çiftin kalan düğümü dalgayı kendi payıyla en yavaş boşaltır; bu durumun kuralı
+henüz kararlaştırılmadı (`docs/configuration.md`, "Bir düğüm düştüğünde"). Ölçü aletleri nasıl okunur:
 
 - `catch_up_wait` p99'u yüzlerce milisaniyede ve `catch_up_queued` binlerdeyse sınır dalgayı yayıyor: bu, korumanın işidir.
   İstemcilerin `ResyncRequired`'ı (`delivery.resyncs`, `replay_buffer` nedeni) artıyorsa sınır SQL'in kaldırabileceğinden

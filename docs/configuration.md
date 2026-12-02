@@ -335,6 +335,14 @@ istemcinin süresidir: resume okuması beklerken konuşmalarının canlı olayla
 taşarsa o konuşma `ResyncRequired` alır ve HTTP'den yeniden okunur (ölçümde 8'de 178 konuşma, 4'te 451). Ölçüm ve gerekçe:
 `docs/operations.md` §10.
 
+**Bir düğüm düştüğünde (açık).** Kural bütün `api` düğümlerinin ayakta olduğu durumu boyutlandırır. Bir çiftin bir düğümü
+düşüp bütün istemcileri öbürüne geldiğinde kalan düğüm yalnız kendi payıyla (iki düğümde 8) ve başka iş taşımayan bir SQL
+Server'a karşı yetiştirir: dalga en büyükken en yavaş boşalır ve en çok `ResyncRequired` üretir (tek düğümde 8'le, 5.000
+istemcilik üçte birlik dalgada bile `ReplayComplete` p99 3,8 sn ve 178 `ResyncRequired` ölçüldü; düşen bir düğümün dalgası bundan
+büyüktür). Bu durum için kuralın ne olacağı (düşen düğümden sonra kalan düğüm
+sayısına göre boyutlandırmak ya da kalanın bilerek yavaş boşaltması) M3'te henüz kararlaştırılmadı; bu kurala göre yazılmış
+bir değer bu bedeli taşır.
+
 ### M3 seçenekleri (`m3-contracts-seams`)
 
 M3'ün dalga 1 paketlerinin okuduğu bütün anahtarlar burada bir kez yazılıdır (kod: `Yanki.Core/Configuration/M3Options.cs`,

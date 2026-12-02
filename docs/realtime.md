@@ -407,7 +407,11 @@ yazma yolu onu hiç görmez, yalnız onun SQL'de ve düğümde bıraktığı yer
 okumaları sınıra varmadan bekler. Resume okuması kuyruğa her zaman girer (bir bağlantı en çok bir okumayla bekler, bağlantı sayısı
 onları zaten sınırlar) ve bağlantısı yaşadıkça bekler; beklediği için `ResyncRequired`'a çevrilmez (bu, dalgaya iş eklerdi).
 Web veri katmanı (`@yanki/core` `SyncEngine`) `/sync`'in ve `/changes`'in 429'unu geçici hata sayar ve geri çekilerek yeniden
-dener (1 sn'den başlar); kullanıcıya hata göstermez.
+dener (1 sn'den başlar); kullanıcıya hata göstermez. **Sözleşmede henüz yok:** `docs/protocol.md` bu iki rota için `429`
+saymaz (M3'ün `RATE_LIMITED` nedenleri tablosunda yakalama kuyruğu yoktur, "Akış denetimi" hâlâ kaldırılmış
+`ReplayMaxConcurrentReads`'i 32 varsayılanıyla anar) ve OpenAPI belgesi de bu iki rotada `429` listelemez; sözleşmeden yazılmış bir
+istemci bu yanıtı beklemeyebilir. Sözleşmenin güncellenmesi (metin, OpenAPI, üretilmiş tipler, kilit) liderin kararıdır.
+Yük üreteci (`yanki-wsload`) bugün `/sync`'in 429'unu yeniden denemeden hata sayar ve `/changes` doldurmasını onda bırakır.
 
 **Ölçü aletleri** (`Yanki.Realtime` metresi, etiketler kapalı kümedir): `yanki.realtime.inbound.catch_up_wait` (ms, kabul
 edilen okumanın beklemesi; `kind` = `resume`, `sync`, `changes`), `yanki.realtime.inbound.catch_up_in_flight` (kabul anında
