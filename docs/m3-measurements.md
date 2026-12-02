@@ -1892,3 +1892,20 @@ ulaşılmadı (olay 3622 yok). Arama sürecinin çalışma kümesi ısınmadan s
   çalışma kümelerinin toplamı çıkınca ~70 GB kalır (sanal makineler ve çekirdek). **104 GB'lık indeksin koşu sırasında en çok ~35 GB'ı
   (çalışma kümesi ve bekleme listesi) bellekte durabilir.** s3-1…s3-3'ün örnekleyicileri yalnız işlemciyi yazdı: onların belleği
   yakalanmadı.
+
+**Önbellekteki planlar** (yüklü tanıdan sonra, kümenin kendi örneğinde; plan dosyaları kullanıcı kimliği taşır, depoya girmez):
+kapsam okumasının planı 22:13:29 UTC'de, ayarlama geçişinin ilk sorgusunda derlendi ve 71.549 yürütmeye hizmet etti
+(`plan_generation_num` 1). Derlendiği `@user_id` 20.001 üyelikli kapsam-sınırı kullanıcısıdır; biçim: `Top` ← `Merge Join`
+(`IX_conversation_members_user_id` araması, 20.001 satır tahmini) ⋈ `PK_conversations` kümelenmiş indeks taraması (511.835
+konuşmanın hepsi). Yani her sorgu birkaç düzine satırı birleştirmek için bütün konuşma tablosunu tarar: 45 ms ve 10.668 okuma
+buradan gelir. 14.210 üyelikli bir kullanıcı için derlenmiş ikinci bir girdi (1 yürütme) aynı biçimdedir. Aynı örnekte `/sync`
+okuması 37 üyelikli olağan bir kullanıcı için derlendi; iç içe döngüler ve aramalarla sağlıklıdır. Sürdürme okumasının ve dalga
+koşularındaki `/sync`'in planı önbellekte değildi (o örnek M2 koşusundan sonra durdurulmuştu).
+
+**Yüklü tanı** (00:06–00:29 UTC; madde 3'ün yükü ve saniyede 20 sorgu, aynı düzen, kayıt değil): arama p99 402 ms, 88 × 503;
+yanındaki yükün fan-out ack p99'u 32,8 ms, sohbetinki 27,3 ms (s3-1…s3-3'te 47–49 ve 40–42). Arama penceresinde SQL'in işlemci
+süresi 668 sn (8 işlemcinin ~%14'ü; ≥ %90 dolu saniye yok), 619 sn'si kapsam okuması (yürütme başına 49,3 ms). Gönderimin dört
+ifadesi 420.749'ar yürütme, ifade başına 0,02–0,13 ms. Yükün beklemeleri (iki görüntü arası): `WRITELOG` 79 sn / 421.848 (ortalama
+0,19 ms, işlem başına günlük yazımı), `LCK_M_U` 45,8 sn / 5.660 (ortalama 8 ms), `PAGELATCH_EX` 22,4 sn / 20.808, `SOS_SCHEDULER_YIELD`
+17,1 sn, `PAGEIOLATCH_EX` 1,5 sn. Yük olmadan (a) aynı beklemeler 1 sn'nin altındadır. Bellek: kullanılabilir 12,7–16,7 GB (bekleme
+listesi 12,6–14,6 GB), arama sürecinin çalışma kümesi 21,0–21,6 GB.
