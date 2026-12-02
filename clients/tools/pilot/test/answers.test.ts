@@ -61,13 +61,29 @@ describe('a step that ran out of time', () => {
   it('names the newest-messages button when it lay over the target, and says what to do', () => {
     const answer = timeoutAnswer(COVERED, '3 yeni mesaj');
     expect(answer).toContain('"3 yeni mesaj"');
-    expect(answer).toContain('scroll down');
+    expect(answer).toContain("the timeline's button for the newest messages");
+    expect(answer).toContain('scroll down once');
     expect(answer).toContain('click "3 yeni mesaj"');
     expect(answer).toContain('within 20 s');
     // Something else over it (the button is not shown): no button is named.
     const other = timeoutAnswer(COVERED, null);
     expect(other).toContain('press Escape');
     expect(other).not.toContain('newest');
+  });
+
+  it('does not blame the newest-messages button when something else took the click', () => {
+    // An open menu over the target while the conversation is scrolled away (the button is shown).
+    const menu = callLog(
+      `      - <div role="menuitem" tabindex="-1" class="flex rounded-sm">${BODY}</div> intercepts pointer events`,
+      '    - retrying click action',
+      '      - waiting 500ms',
+    );
+    expect(timeoutKind(menu)).toBe('covered');
+    const answer = timeoutAnswer(menu, '3 yeni mesaj');
+    expect(answer).toContain('press Escape');
+    expect(answer).not.toContain("the timeline's button for the newest messages");
+    expect(answer).not.toContain('scroll down');
+    expect(answer).not.toContain('4633');
   });
 
   it('says to run the command again when the target kept moving', () => {

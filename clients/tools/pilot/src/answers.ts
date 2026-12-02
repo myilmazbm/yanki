@@ -29,6 +29,24 @@ export function timeoutKind(message: string): TimeoutKind {
   return 'waited';
 }
 
+/**
+ * Whether the element that took the click on the last try was the timeline's floating button for
+ * the newest messages. The call log describes the hit target by its tag and attributes ("<svg …>
+ * from <button … class="… pointer-events-auto shadow-popover">…</button> subtree intercepts
+ * pointer events"); that pair of classes is the floating button's own placement in the web
+ * client's Timeline.tsx and no other button carries it. Only the classes are looked at, never the
+ * text.
+ */
+export function coveredByNewest(message: string): boolean {
+  const lines = message.split('\n');
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index] ?? '';
+    if (line.includes('intercepts pointer events'))
+      return /<button\b[^>]*\bpointer-events-auto shadow-popover\b/.test(line);
+  }
+  return false;
+}
+
 /** The time the step had, in whole seconds, when the library says it. */
 function seconds(message: string): string {
   const ms = /Timeout (\d+)ms exceeded/.exec(message)?.[1];
@@ -38,14 +56,15 @@ function seconds(message: string): string {
 /**
  * A step that ran out of time, said in a sentence with what to do. `newest` is the name of the
  * timeline's button for the newest messages when it is shown on the screen (it floats over the
- * timeline's bottom and takes the pointer), null when it is not.
+ * timeline's bottom and takes the pointer), null when it is not. The button is named as what lay
+ * over the target only when the call log's hit target is that button (coveredByNewest).
  */
 export function timeoutAnswer(message: string, newest: string | null): string {
   switch (timeoutKind(message)) {
     case 'covered':
-      return newest === null
-        ? `something else on the screen lay over it until the time ran out (${seconds(message)}), so the click never reached it (an open menu, a pop-up or a dialog can do that): press Escape or look, then run the command again`
-        : `the timeline's button for the newest messages ("${newest}") lay over it until the time ran out (${seconds(message)}), so the click never reached it; the button floats over the bottom of the timeline: scroll down a little so that the message moves up from under it (or click "${newest}" to go to the newest messages), then run the command again`;
+      if (newest !== null && coveredByNewest(message))
+        return `the timeline's button for the newest messages ("${newest}") lay over it until the time ran out (${seconds(message)}), so the click never reached it; the button floats over the bottom of the timeline: run scroll down once so that the message moves up from under it (look that it is still on the screen), or click "${newest}" when the message is among the newest, then run the command again`;
+      return `something else on the screen lay over it until the time ran out (${seconds(message)}), so the click never reached it (an open menu, a pop-up or a dialog can do that${newest === null ? '' : `, or the timeline's floating button "${newest}"`}): look, press Escape to close what is open, then run the command again`;
     case 'moving':
       return `it kept moving until the time ran out (${seconds(message)}), so the click never landed (arriving messages move the timeline): run the command again`;
     case 'unseen':

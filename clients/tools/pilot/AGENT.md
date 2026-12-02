@@ -26,10 +26,11 @@ Her komut önce ne yaptığını tek satırda söyler, sonra ekranın o anki hâ
 - `ok: <ne yapıldı>`: neyi açtığı (başlık ve adres), hangi mesaja dokunduğu (gönderen, saat, metnin başı), kaç başka
   mesajın da eşleştiği. Bunu oku: komutun senin kastettiğin şeye dokunup dokunmadığını buradan anlarsın.
 - `ERROR: <neden>`: komut **bitmedi** ya da hiçbir şey yapmadı; neden cümle olarak yazılıdır (ne arandı, ne bulunamadı).
-  Süresi dolan bir adım hangi adım olduğunu ve neyin engel olduğunu söyler: üstünü bir şey örttüyse (çoğu zaman sohbetin
-  altında yüzen "En yeni mesajlara git" / "3 yeni mesaj" düğmesi) biraz `scroll down` ya da o düğmeye `click`, sonra komutu
-  yeniden çalıştır; mesajlar geldikçe hedef kaydıysa komutu yeniden çalıştır. Yanıtın söylediğini yap: mesaj parçasını
-  değiştirmek bu durumda işe yaramaz.
+  Süresi dolan bir adım hangi adım olduğunu ve neyin engel olduğunu söyler: üstünü sohbetin altında yüzen "En yeni
+  mesajlara git" / "3 yeni mesaj" düğmesi örttüyse bir kez `scroll down` (mesaj düğmenin altından yukarı çıkar; ekranda
+  kaldığına bak) ya da mesaj en yenilerdense o düğmeye `click`; başka bir şey örttüyse (açık bir menü, pencere) `look` ve
+  `press Escape`; sonra komutu yeniden çalıştır. Mesajlar geldikçe hedef kaydıysa komutu yeniden çalıştır. Yanıtın
+  söylediğini yap: mesaj parçasını değiştirmek bu durumda işe yaramaz.
   Yazma komutları ya tam bir mesaj gönderir ya hiçbir şey göndermez; ERROR'dan sonra yazma alanı komuttan önceki gibi
   boştur. Bir ERROR uygulamanın değil çoğu zaman komutun sorunudur; ekrana bakmadan uygulamaya hata yazma.
 - Parantezli satırlar koltuğun kendiliğinden yaptığını söyler (ör. sekme kapalıydı, önce açıldı).
