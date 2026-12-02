@@ -23,6 +23,7 @@ export default {
     one: '{count} new message',
     other: '{count} new messages',
   },
+  newMessagesUnknown: 'New messages',
   jumpToLatest: 'Back to the newest messages',
   jumpNotFound: 'This message was not found or was deleted.',
   jumpOffline:

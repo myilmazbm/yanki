@@ -18,6 +18,7 @@ export default defineCatalog({
   yesterday: 'Dün',
   newMessagesDivider: 'Yeni mesajlar',
   newMessagesButton: { '=0': 'En yeni mesajlara git', other: '{count} yeni mesaj' },
+  newMessagesUnknown: 'Yeni mesajlar var',
   jumpToLatest: 'En yeni mesajlara dön',
   jumpNotFound: 'Bu mesaj bulunamadı ya da silindi.',
   jumpOffline: 'Bu mesaj şu an yüklenemiyor: bağlantı yok ya da sunucu yanıt vermedi.',

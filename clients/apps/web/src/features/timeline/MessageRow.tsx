@@ -161,6 +161,8 @@ export const MessageRow = memo(function MessageRow({
         }}
         aria-labelledby={labelId}
         aria-describedby={bodyId}
+        // A feed of unknown size (P20 (gj)): the list is virtual, the conversation's length unknown.
+        aria-setsize={-1}
         // The jump's target is marked for everyone (P20 (gb)): `aria-current`, a word in the label,
         // and a frame around the row besides the tint (not by colour alone).
         {...(highlighted ? { 'aria-current': 'true' as const } : {})}
