@@ -71,7 +71,7 @@ export interface SyncTuning {
   periodicSyncMaxMs: number;
   /** Conversations filled over HTTP at the same time. */
   maxConcurrentFills: number;
-  /** Retry of a failed `/sync` or fill: first delay, doubling up to the maximum, ±20 %. */
+  /** Retry of a failed `/sync` or fill: first delay, doubling up to the maximum, ±20 %; after a 429 never before its `retryAfterMs`. */
   retryInitialMs: number;
   retryMaxMs: number;
   /** A replay that never completes stops holding back the hole fills after this time. */
@@ -483,6 +483,12 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private syncPendingDeadline: number | null = null;
   private syncScope: Set<string> | 'full' = new Set();
   private syncFailures = 0;
+  /**
+   * After a `429` of `/sync` or of a fill, neither runs before this time (`timers.now()`): the
+   * answer's `retryAfterMs` is a floor under the engine's own backoff (docs/protocol.md
+   * "Akış denetimi"; the server's catch-up admission counts both routes of a user together).
+   */
+  private catchUpNotBefore = 0;
   private readonly periodicTimer: OneShotTimer;
   private readonly syncWaiters: (() => void)[] = [];
 
@@ -2080,7 +2086,10 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private requestSync(delayMs: number, scope?: readonly string[] | 'full'): void {
     if (this.isDisposed()) return;
     if (scope !== undefined) this.mergeScope(scope);
-    const deadline = this.timers.now() + Math.max(0, Math.floor(delayMs));
+    const deadline = Math.max(
+      this.timers.now() + Math.max(0, Math.floor(delayMs)),
+      this.catchUpNotBefore,
+    );
     if (this.syncInFlight) {
       this.syncPendingDeadline =
         this.syncPendingDeadline === null ? deadline : Math.min(this.syncPendingDeadline, deadline);
@@ -2106,6 +2115,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   private async runSync(): Promise<void> {
     if (this.isDisposed()) return;
+    if (this.timers.now() < this.catchUpNotBefore) {
+      // Armed before a fill's 429 set the floor: not before the server's retryAfterMs.
+      this.requestSync(0);
+      return;
+    }
     this.syncInFlight = true;
     // Only the waiters of this request: one that came while it was in flight waits for the next.
     const waiters = this.syncWaiters.splice(0);
@@ -2124,6 +2138,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     } catch (error) {
       if (this.isDisposed()) return;
       this.syncFailures += 1;
+      this.noteRetryAfter(error);
       this.logger.warn('reconciliation failed; retrying', { attempt: this.syncFailures });
       this.emitSafe('error', error);
       this.mergeScope(scope === 'full' ? scope : [...scope]);
@@ -2188,6 +2203,15 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     });
   }
 
+  /** A `429` of `/sync` or of a fill: no catch-up read before its `retryAfterMs`. */
+  private noteRetryAfter(error: unknown): void {
+    if (!isYankiApiError(error) || error.status !== 429 || error.retryAfterMs === undefined) return;
+    this.catchUpNotBefore = Math.max(
+      this.catchUpNotBefore,
+      this.timers.now() + Math.ceil(error.retryAfterMs),
+    );
+  }
+
   private retryDelay(attempt: number): number {
     const base = Math.min(
       this.tuning.retryMaxMs,
@@ -2204,10 +2228,18 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   async fillNow(id: string): Promise<void> {
     const c = this.mirror.get(id);
     if (c === undefined || !this.hasHole(c)) return;
+    const wait = this.catchUpNotBefore - this.timers.now();
+    if (wait > 0) {
+      await new Promise<void>((resolve) => this.timers.setTimeout(resolve, wait));
+      if (this.isDisposed()) return;
+    }
     await this.acquireFill();
     try {
       await this.fillSeq(id);
       await this.fillRev(id);
+    } catch (error) {
+      this.noteRetryAfter(error);
+      throw error;
     } finally {
       this.releaseFill();
     }
@@ -2239,7 +2271,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   }
 
   private armFill(id: string, state: FillState, delayMs: number): void {
-    state.timer.arm(delayMs, () => {
+    state.timer.arm(Math.max(delayMs, this.catchUpNotBefore - this.timers.now()), () => {
       void this.runFill(id, state);
     });
   }
@@ -2256,6 +2288,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     if (this.replaying.has(id)) {
       // The replay of this conversation is still coming; it closes the hole for free.
       this.armFill(id, state, this.tuning.holeGraceMs);
+      return;
+    }
+    if (this.timers.now() < this.catchUpNotBefore) {
+      // Armed before a 429 set the floor: not before the server's retryAfterMs.
+      this.armFill(id, state, 0);
       return;
     }
     state.running = true;
@@ -2276,6 +2313,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       } else {
         state.attempt += 1;
         retry = true;
+        this.noteRetryAfter(error);
         this.logger.warn('hole fill failed; retrying', { attempt: state.attempt });
         this.emitSafe('error', error);
       }
