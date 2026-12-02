@@ -1,8 +1,11 @@
 import { useParams } from '@tanstack/react-router';
 import { forwardRef, useRef, useState } from 'react';
-import type { ComponentPropsWithoutRef } from 'react';
 import { Virtuoso } from 'react-virtuoso';
-import type { ListProps as VirtuosoListProps, VirtuosoHandle } from 'react-virtuoso';
+import type {
+  ItemProps as VirtuosoItemProps,
+  ListProps as VirtuosoListProps,
+  VirtuosoHandle,
+} from 'react-virtuoso';
 import { useConversationIds } from '../../data/index.ts';
 import { useListNavigation } from '../../ui/index.ts';
 import type { ListNavigation, ListProps } from '../../ui/index.ts';
@@ -11,6 +14,8 @@ import { ConversationRow } from './ConversationRow.tsx';
 interface ListContext {
   readonly label: string;
   readonly listProps: ListProps;
+  /** The list's length: each row says its place in it (only the rows in view are drawn). */
+  readonly count: number;
 }
 
 // Virtuoso's list element with the kit's list props (one tab stop, focus handed to the active
@@ -45,19 +50,28 @@ const ListElement = forwardRef<
   );
 });
 
+// A row's place and the list's total ("3 of 40" to a screen reader, K05): the list draws only the
+// rows in view, so the tree alone would not show that more exist.
 function ItemElement({
-  context: _context,
+  context,
   item: _item,
   ...props
-}: ComponentPropsWithoutRef<'div'> & { readonly context?: unknown; readonly item?: unknown }) {
-  return <div {...props} role="listitem" />;
+}: VirtuosoItemProps<unknown> & { readonly context?: ListContext }) {
+  return (
+    <div
+      {...props}
+      role="listitem"
+      aria-posinset={props['data-index'] + 1}
+      {...(context === undefined ? {} : { 'aria-setsize': context.count })}
+    />
+  );
 }
 
 const components = { List: ListElement, Item: ItemElement };
 
 /**
  * The conversations, newest activity first, in the store's order (`useConversationIds`): nothing
- * is sorted or counted here. Virtualized, so five hundred conversations cost as much as the rows
+ * is sorted or filtered here; each row says its place in the whole. Virtualized, so five hundred conversations cost as much as the rows
  * on screen. The keyboard moves through it with the kit's list navigation (arrows, Home, End,
  * Page Up and Down); Enter opens the conversation.
  */
@@ -86,6 +100,7 @@ export function ConversationList({ label }: { readonly label: string }) {
   const context: ListContext = {
     label,
     listProps: navigation.getListProps(),
+    count: ids.length,
   };
 
   return (
