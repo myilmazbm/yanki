@@ -465,7 +465,30 @@ async function splitRun(page, cdp, others, run) {
     await complete;
     cdp.off('Tracing.dataCollected', onData);
   }
-  return opens.map((open) => ({ ...splitOf(open), trace: traceSplit(events, open) }));
+  return {
+    opens: opens.map((open) => ({ ...splitOf(open), trace: traceSplit(events, open) })),
+    heapPerOpenKb: await heapPerOpen(page, cdp, others),
+  };
+}
+
+/**
+ * The JavaScript heap that each of 20 more conversations opened leaves behind (after a garbage
+ * collection), in kB: with kept timeline windows, about the weight of one kept window.
+ */
+async function heapPerOpen(page, cdp, others) {
+  const used = async () => {
+    await cdp.send('HeapProfiler.collectGarbage');
+    return (await cdp.send('Runtime.getHeapUsage')).usedSize;
+  };
+  const before = await used();
+  for (let index = 0; index < 20; index += 1) {
+    const target = others[(100 + index) % others.length];
+    await page.evaluate(
+      ([id, seq]) => window.__perf.open(`/chat/${id}`, seq),
+      [target, SEED.messagesEach],
+    );
+  }
+  return ((await used()) - before) / 20 / 1024;
 }
 
 /** The stamps of one open, in ms since the path changed. */
@@ -543,7 +566,7 @@ function splitSummary(results) {
   const lines = [];
   for (const phase of ['first', 'back']) {
     const opens = results.flatMap((result) =>
-      (result.split ?? []).filter((open) => open.phase === phase),
+      (result.split?.opens ?? []).filter((open) => open.phase === phase),
     );
     if (opens.length === 0) continue;
     lines.push(
@@ -580,6 +603,13 @@ function splitSummary(results) {
     row('main thread: task overhead', (open) => open.trace?.taskMs);
     row('main thread: idle (no task ran)', (open) => open.trace?.idleMs);
   }
+  const heap = results
+    .map((result) => result.split?.heapPerOpenKb)
+    .filter((value) => typeof value === 'number');
+  if (heap.length > 0)
+    lines.push(
+      `\nJS heap left per conversation opened (20 more, after GC), kB: ${heap.map((kb) => kb.toFixed(0)).join(', ')}`,
+    );
   return lines.join('\n');
 }
 
@@ -703,7 +733,7 @@ try {
         const result = await runOnce(profile, seed, variant, throttle, run);
         console.log(
           result.split !== undefined
-            ? `split: revisits ${result.split
+            ? `split: revisits ${result.split.opens
                 .filter((open) => open.phase === 'back')
                 .map((open) => open.totalMs.toFixed(1))
                 .join(', ')} ms`
