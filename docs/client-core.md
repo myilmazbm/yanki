@@ -416,7 +416,12 @@ durumu, konuşma görünümleri (okunmamış sayısı, `mentionCount` ve `everyo
 `messagesVersion`, kanal alanları, takım sahibine göre `effectiveRole`, kopuk aralıklar), takım ağacı (`teams`: Genel önce,
 sonra katlanmış başlık), etkin özellik düzeyi ve sınırlar, `activityVersion`, typing (5 sn ömür, kullanıcının mesajı gelince
 kalkar) ve presence (istemcinin kendi bağlantısı açık değilken presence bilinmez sayılır ve boştur; yeniden bağlanınca
-gönderilen aboneliğin ilk `PresenceUpdate`'i onu yeniden doldurur). Mesajlar store'da tutulmaz; `messagesVersion` artınca (mesaj, yerel bilgi ya da kuyruk değişince)
+gönderilen aboneliğin ilk `PresenceUpdate`'i onu yeniden doldurur). Konuşma listesi en yeni mesaja göre sıralanır; mesajı
+olmayan bir konuşma, cihaz onu kendi ilk `/sync`'inden sonra öğrendiyse (burada ya da başka cihazda oluşturuldu, kullanıcı
+ona eklendi) öğrenildiği yerel zamanla (`ConversationView.learnedAt`, ilk mesajına kadar) sıralanır; ilk `/sync`'te zaten
+olan mesajsızlar eskisi gibi en sondadır (`docs/m3-plan.md` P20 (gy) 4). Bu zaman `Storage.kv`'de kullanıcı kimliğiyle
+tutulur (`yanki.store.learned`; konuşma gidince ya da ilk mesajı gelince kayıttan çıkar), tele gitmez; temizlenen depo ilk
+`/sync`'i yeniden yapar ve zamanlar sıfırlanır. Mesajlar store'da tutulmaz; `messagesVersion` artınca (mesaj, yerel bilgi ya da kuyruk değişince)
 `messageViews()`, `threadViews()`, `timelineViews()` ile okunur. Zustand bağlaması web uygulamasındadır.
 
 `createChatApi` sohbet HTTP uçlarını `HttpFetch` dikişi üzerinden çağırır (`sync`, `history`,

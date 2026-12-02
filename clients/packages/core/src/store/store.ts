@@ -5,6 +5,7 @@ import type { Outbox } from '../outbox/outbox.js';
 import type {
   ChannelVisibility,
   ConversationRole,
+  KvStore,
   ConversationType,
   MessageMentions,
   NotifyLevel,
@@ -45,6 +46,13 @@ export interface ConversationView {
    */
   unread: bigint;
   lastMessageAt?: number;
+  /**
+   * Local time this device learned of the conversation, while it has no message: present only for
+   * a conversation that arrived after the device's first `/sync` (created here or on another
+   * device, or the user was added to it). The list sorts it by this time until its first message
+   * (docs/m3-plan.md P20 (gy) 4). Kept on the device, never sent.
+   */
+  learnedAt?: number;
   membersStale: boolean;
   /**
    * Grows whenever any view of this conversation's messages may have changed: the stored
@@ -173,7 +181,10 @@ export interface TeamView {
 export interface ChatState {
   connection: WsClientState;
   userId: string | null;
-  /** Newest message first; conversations without messages last. */
+  /**
+   * Newest message first; a conversation without messages by {@link ConversationView.learnedAt}
+   * among them, the others without messages last.
+   */
   conversations: readonly ConversationView[];
   /** `conversationId → users typing there`. */
   typing: ReadonlyMap<string, readonly string[]>;
@@ -251,8 +262,8 @@ export interface ChatStoreOptions {
 const TYPING_TTL_MS = 5_000;
 
 function compareViews(a: ConversationView, b: ConversationView): number {
-  const ta = a.lastMessageAt ?? Number.NEGATIVE_INFINITY;
-  const tb = b.lastMessageAt ?? Number.NEGATIVE_INFINITY;
+  const ta = a.lastMessageAt ?? a.learnedAt ?? Number.NEGATIVE_INFINITY;
+  const tb = b.lastMessageAt ?? b.learnedAt ?? Number.NEGATIVE_INFINITY;
   if (ta !== tb) return tb - ta;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
@@ -272,8 +283,17 @@ export function createChatStore(options: ChatStoreOptions): ChatStore {
   return createChatStoreInternal(options);
 }
 
+/** What the chat client gives its store besides {@link ChatStoreOptions} (not public). */
+export interface ChatStoreSeams {
+  /** Where {@link ConversationView.learnedAt} is kept on the device; without it, in memory only. */
+  kv?: KvStore;
+}
+
 /** {@link createChatStore} with the chat client's control ({@link ChatStoreInternal}). */
-export function createChatStoreInternal(options: ChatStoreOptions): ChatStoreInternal {
+export function createChatStoreInternal(
+  options: ChatStoreOptions,
+  seams: ChatStoreSeams = {},
+): ChatStoreInternal {
   const { engine, outbox, ws, timers } = options;
   const typingTtlMs = options.typingTtlMs ?? TYPING_TTL_MS;
   const supportedFeatureLevel = options.supportedFeatureLevel ?? CLIENT_FEATURE_LEVEL;
@@ -288,6 +308,12 @@ export function createChatStoreInternal(options: ChatStoreOptions): ChatStoreInt
   const teamRoles = new Map<string, Team['role']>();
   /** A `Welcome` arrived in this store's lifetime: a remembered level no longer applies. */
   let welcomed = false;
+  const learned = createLearnedTimes(
+    seams.kv,
+    () => engine.currentUserId,
+    (id) => engine.conversation(id)?.lastMessageAt === undefined,
+    timers,
+  );
   let state: ChatState = {
     connection: ws.state,
     userId: engine.currentUserId,
@@ -329,6 +355,10 @@ export function createChatStoreInternal(options: ChatStoreOptions): ChatStoreInt
     if (c.title !== undefined) view.title = c.title;
     if (c.dmPeerId !== undefined) view.dmPeerId = c.dmPeerId;
     if (c.lastMessageAt !== undefined) view.lastMessageAt = c.lastMessageAt;
+    else {
+      const at = learned.at(c.id);
+      if (at !== undefined) view.learnedAt = at;
+    }
     if (c.teamId !== undefined) view.teamId = c.teamId;
     if (c.visibility !== undefined) view.visibility = c.visibility;
     if (c.general !== undefined) view.general = c.general;
@@ -437,6 +467,11 @@ export function createChatStoreInternal(options: ChatStoreOptions): ChatStoreInt
   }
 
   function onChanged(change: SyncChange): void {
+    // Conversations this store has no view of yet (the engine's load at open is not an arrival).
+    learned.arrived(
+      change.conversations.filter((id) => !views.has(id) && engine.conversation(id) !== undefined),
+    );
+    learned.removed(change.removed);
     for (const id of change.messages) versions.set(id, (versions.get(id) ?? 0) + 1);
     for (const id of change.removed) {
       versions.delete(id);
@@ -471,9 +506,11 @@ export function createChatStoreInternal(options: ChatStoreOptions): ChatStoreInt
     engine.on('reset', () => {
       views.clear();
       versions.clear();
+      learned.reset();
       publish({ listSynced: false });
     }),
     engine.on('synced', () => {
+      learned.synced();
       if (!state.listSynced) publish({ listSynced: true });
     }),
     engine.on('teams', (teams) => {
@@ -512,6 +549,10 @@ export function createChatStoreInternal(options: ChatStoreOptions): ChatStoreInt
   onOutbox();
   refresh(engine.conversations().map((c) => c.id));
   publish({});
+  learned.load((ids) => {
+    refresh(ids);
+    publish({});
+  });
 
   return {
     getState: () => state,
@@ -529,11 +570,179 @@ export function createChatStoreInternal(options: ChatStoreOptions): ChatStoreInt
         publish({ featureLevel, featureLevelKnown: true });
     },
     dispose() {
+      learned.dispose();
       for (const unsubscribe of unsubscribers) unsubscribe();
       for (const [conversationId, users] of typingTimers) {
         for (const userId of [...users.keys()]) stopTyping(conversationId, userId);
       }
       listeners.clear();
+    },
+  };
+}
+
+/** The device's record of {@link ConversationView.learnedAt} (one key of the key/value area). */
+const LEARNED_KEY = 'yanki.store.learned';
+
+interface LearnedRecord {
+  /** The user whose store this describes. */
+  user: string;
+  /** A `/sync` was applied on this device for this user: later arrivals are new to it. */
+  baseline: boolean;
+  /** `conversationId → local time learned`, for conversations still without a message. */
+  at: Record<string, number>;
+}
+
+function parseLearned(text: string | undefined): LearnedRecord | undefined {
+  if (text === undefined) return undefined;
+  try {
+    const value = JSON.parse(text) as {
+      user?: unknown;
+      baseline?: unknown;
+      at?: unknown;
+    } | null;
+    if (
+      value === null ||
+      typeof value.user !== 'string' ||
+      typeof value.baseline !== 'boolean' ||
+      typeof value.at !== 'object' ||
+      value.at === null
+    )
+      return undefined;
+    const at: Record<string, number> = {};
+    for (const [id, time] of Object.entries(value.at)) if (typeof time === 'number') at[id] = time;
+    return { user: value.user, baseline: value.baseline, at };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * When this device learned of each conversation that arrived after its first `/sync` (P20 (gy) 4).
+ * A conversation already there at that sync has no time and keeps its place below the ones with
+ * messages. "Arrived" is a conversation the store had no view of: the engine's load at open is not
+ * one (the engine sets its user before it announces that load, so the first change seen with a
+ * user is the load). The record is read once at start; arrivals and a sync before that are held
+ * and settled by it. It is written whole (a few entries: a conversation leaves it with its first
+ * message or when it is gone) when something changes; a failed write is not retried (the order is
+ * a convenience, nothing else depends on it).
+ */
+function createLearnedTimes(
+  kv: KvStore | undefined,
+  currentUser: () => string | null,
+  stillEmpty: (id: string) => boolean,
+  timers: TimerHost,
+) {
+  const times = new Map<string, number>();
+  let baseline = false;
+  /** The user the times and the baseline belong to; `null` while unknown. */
+  let owner: string | null = null;
+  let ready = kv === undefined;
+  let disposed = false;
+  /** The engine announced its load (or was open when the store was made). */
+  let loaded = currentUser() !== null;
+  /** Arrivals before the record was read, and whether a sync came before them. */
+  const held: { id: string; at: number; afterSync: boolean }[] = [];
+  let syncedEarly = false;
+  let writing: Promise<void> = Promise.resolve();
+
+  /** Makes the state the current user's; another user's record is dropped. True when dropped. */
+  function adopt(): boolean {
+    const user = currentUser();
+    if (user === null || owner === user) return false;
+    const other = owner !== null;
+    owner = user;
+    if (other) {
+      baseline = false;
+      times.clear();
+    }
+    return other;
+  }
+
+  function persist(): void {
+    if (kv === undefined || !ready || disposed) return;
+    const user = currentUser();
+    if (user === null) return;
+    owner = user;
+    for (const id of [...times.keys()]) if (!stillEmpty(id)) times.delete(id);
+    const record: LearnedRecord = { user, baseline, at: Object.fromEntries(times) };
+    const text = JSON.stringify(record);
+    writing = writing.then(() => kv.set(LEARNED_KEY, text).catch(() => undefined));
+  }
+
+  return {
+    at: (id: string): number | undefined => times.get(id),
+
+    /** Conversations the store had no view of until this change (called for every change). */
+    arrived(ids: readonly string[]): void {
+      if (!loaded) {
+        // The engine's load at open: what the device held already.
+        if (currentUser() === null) return;
+        loaded = true;
+        if (ready && adopt()) persist();
+        return;
+      }
+      if (ids.length === 0) return;
+      const now = timers.now();
+      if (!ready) {
+        for (const id of ids) held.push({ id, at: now, afterSync: syncedEarly });
+        return;
+      }
+      if (!baseline) return;
+      for (const id of ids) times.set(id, now);
+      persist();
+    },
+
+    removed(ids: readonly string[]): void {
+      let changed = false;
+      for (const id of ids) changed = times.delete(id) || changed;
+      if (changed) persist();
+    },
+
+    /** A `/sync` was applied: from now on an arrival is new to the device. */
+    synced(): void {
+      if (!ready) {
+        syncedEarly = true;
+        return;
+      }
+      if (baseline) return;
+      baseline = true;
+      persist();
+    },
+
+    /** The engine dropped every conversation (another user): the next sync is a first one. */
+    reset(): void {
+      times.clear();
+      baseline = false;
+      owner = null;
+      persist();
+    },
+
+    /** Reads the record; `settled` gets the conversations it gave a time. */
+    load(settled: (ids: readonly string[]) => void): void {
+      if (kv === undefined) return;
+      void kv
+        .get(LEARNED_KEY)
+        .catch(() => undefined)
+        .then((text) => {
+          if (disposed) return;
+          const record = parseLearned(text);
+          if (record !== undefined) {
+            owner = record.user;
+            baseline = record.baseline;
+            for (const [id, time] of Object.entries(record.at)) times.set(id, time);
+          }
+          ready = true;
+          if (loaded) adopt();
+          for (const item of held.splice(0))
+            if (baseline || item.afterSync) times.set(item.id, item.at);
+          if (syncedEarly) baseline = true;
+          if (times.size > 0) settled([...times.keys()]);
+          if (syncedEarly || times.size > 0) persist();
+        });
+    },
+
+    dispose(): void {
+      disposed = true;
     },
   };
 }
