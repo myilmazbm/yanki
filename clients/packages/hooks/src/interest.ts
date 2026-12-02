@@ -106,7 +106,11 @@ class InterestSet {
     const windowMs = this.options.windowMs ?? 0;
     if (windowMs > 0) {
       const timers = systemTimerHost;
-      const wait = this.lastSentAt + windowMs - timers.now();
+      // A wall clock that stepped back must not stretch the window past `windowMs`: the window
+      // then counts from now.
+      const now = timers.now();
+      if (now < this.lastSentAt) this.lastSentAt = now;
+      const wait = this.lastSentAt + windowMs - now;
       if (wait > 0) {
         // The window's end sends whatever the union is then (it may be back to what was sent).
         if (!this.windowArmed) {
@@ -118,13 +122,13 @@ class InterestSet {
         }
         return;
       }
-      this.lastSentAt = timers.now();
+      this.lastSentAt = now;
     }
     this.attempted = key;
     this.sent = key;
-    // The core keeps the set and sends it again after a reconnect, and after `retryAfterMs` when
-    // it was rate limited. A refusal or a failure now leaves the server's set unknown: the next
-    // change of the holders sends again too.
+    // The core keeps the set and sends it again after a reconnect, and after a transient failure
+    // (a rate limit, `UNAVAILABLE`, `INTERNAL`, no answer). A refusal or a failure now leaves the
+    // server's set unknown: the next change of the holders sends again too.
     this.apply(union).catch(() => {
       if (this.attempted === key) this.sent = null;
     });

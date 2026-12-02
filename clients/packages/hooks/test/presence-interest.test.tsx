@@ -53,5 +53,11 @@ describe('presence interest', () => {
     rerender({ ids: ['a', 'b', 'c'] });
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(sent).toHaveLength(2);
+
+    // The wall clock steps back a minute: a change still goes within the window.
+    vi.setSystemTime(Date.now() - 60_000);
+    rerender({ ids: ['a'] });
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(sent).toEqual([['a'], ['a', 'b', 'c'], ['a']]);
   });
 });
