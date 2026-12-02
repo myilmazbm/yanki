@@ -1,4 +1,4 @@
-import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import type { Channel, ChatState, Team, TeamView } from '@yanki/core';
 import { normalizeId, useChatSelector } from '@yanki/hooks';
 import { Archive, Lock, LogOut, Pencil, Plus, Settings2 } from 'lucide-react';
@@ -11,7 +11,7 @@ import {
   useUserName,
 } from '../../data/index.ts';
 import { usePaged } from '../../data/paged.ts';
-import { useCloseChannelDetails } from '../../shell/channelDetails.ts';
+import { takeChannelDetailsEntry } from '../../shell/channelDetails.ts';
 import { announce, Banner, Button, cx, Spinner, useT } from '../../ui/index.ts';
 import { ChannelDialog } from './ChannelDialog.tsx';
 import { ConfirmDialog, CreateChannelDialog, EditTeamDialog } from './dialogs.tsx';
@@ -76,7 +76,7 @@ function TeamScreen({ team }: { readonly team: Team }) {
   const [editing, setEditing] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [leaveText, setLeaveText] = useState('');
-  const closeDetails = useCloseChannelDetails();
+  const router = useRouter();
 
   async function prepareLeave() {
     setLeaveText(owner ? await lastOwnerText() : t('leaveTeamBody', { name: team.name }));
@@ -175,15 +175,24 @@ function TeamScreen({ team }: { readonly team: Team }) {
             onCloseSettings={(stay) => {
               const { channel, back } = search;
               // Opened from the channel's open conversation (its header): back there, unless the
-              // user is no longer in the channel.
-              if (channel !== undefined && back !== undefined) {
-                const channelId = normalizeId(channel);
-                closeDetails({
-                  teamId: team.id,
-                  channelId,
-                  back,
-                  member: !stay && client.store.conversation(channelId) !== undefined,
-                });
+              // user is no longer in the channel (left it here or elsewhere). A step back on the
+              // entry the header pushed, so the dialog's close and the browser's Back end on the
+              // same entry; after a reload, the conversation replaces this entry.
+              const channelId = channel === undefined ? '' : normalizeId(channel);
+              const pushed = takeChannelDetailsEntry(router, channelId);
+              if (
+                back !== undefined &&
+                !stay &&
+                client.store.conversation(channelId) !== undefined
+              ) {
+                if (pushed) router.history.back();
+                else
+                  void navigate({
+                    to:
+                      back === 'teams' ? '/teams/channel/$conversationId' : '/chat/$conversationId',
+                    params: { conversationId: channelId },
+                    replace: true,
+                  });
                 return;
               }
               void navigate({ to: '/teams/$teamId', params: { teamId: team.id }, replace: true });

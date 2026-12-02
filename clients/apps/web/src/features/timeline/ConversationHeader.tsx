@@ -6,7 +6,7 @@ import {
   usePresenceInterest,
   useTeamName,
 } from '../../data/index.ts';
-import { Settings2, Users } from 'lucide-react';
+import { Users } from 'lucide-react';
 import { useOpenChannelDetails } from '../../shell/channelDetails.ts';
 import { useGroupDetails } from '../../shell/groupDetails.tsx';
 import { Avatar, IconButton, useT } from '../../ui/index.ts';
@@ -63,7 +63,7 @@ export function ConversationHeader({ conversationId }: { conversationId: string 
         // A channel's details (P20 (hc) 3): the team page's dialog; closing it comes back here.
         <IconButton
           label={t('channelDetails')}
-          icon={<Settings2 aria-hidden />}
+          icon={<Users aria-hidden />}
           size="sm"
           onClick={() => {
             openChannelDetails(teamId, conversationId);

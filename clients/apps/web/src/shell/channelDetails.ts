@@ -38,40 +38,16 @@ export function useOpenChannelDetails(): (teamId: string, channelId: string) => 
 }
 
 /**
- * Closes the details opened from a conversation: back to that conversation, or, when the user is
- * no longer in the channel (left it here or elsewhere), onto the team page itself.
+ * The entry the header pushed for `channelId`'s details, if the history is on it now; forgotten
+ * once asked for (the team page's close reads it, in the Teams part).
  */
-export function useCloseChannelDetails(): (target: {
-  readonly teamId: string;
-  readonly channelId: string;
-  readonly back: ChannelDetailsReturn;
-  readonly member: boolean;
-}) => void {
-  const router = useRouter();
-  return (target) => {
-    const entry = pushed;
-    pushed = null;
-    if (!target.member) {
-      void router.navigate({
-        to: '/teams/$teamId',
-        params: { teamId: target.teamId },
-        replace: true,
-      });
-      return;
-    }
-    if (
-      entry !== null &&
-      entry.channelId === target.channelId &&
-      entry.index === historyIndex(router) &&
-      router.history.canGoBack()
-    ) {
-      router.history.back();
-      return;
-    }
-    void router.navigate({
-      to: target.back === 'teams' ? '/teams/channel/$conversationId' : '/chat/$conversationId',
-      params: { conversationId: target.channelId },
-      replace: true,
-    });
-  };
+export function takeChannelDetailsEntry(router: RegisteredRouter, channelId: string): boolean {
+  const entry = pushed;
+  pushed = null;
+  return (
+    entry !== null &&
+    entry.channelId === channelId &&
+    entry.index === historyIndex(router) &&
+    router.history.canGoBack()
+  );
 }
