@@ -109,9 +109,9 @@ export function snippetPieces(
 
 /** The ranges, each widened to the whole of a mention token it starts or ends inside. */
 function wholeTokens(text: string, highlights: readonly SnippetRange[]): readonly SnippetRange[] {
-  const tokens = Array.from(text.matchAll(TOKEN), (match) => ({
-    start: match.index,
-    end: match.index + match[0].length,
+  const tokens = Array.from(text.matchAll(TOKEN), ({ index, 0: token }) => ({
+    start: index,
+    end: index + token.length,
   }));
   if (tokens.length === 0) return highlights;
   return highlights.map((range) => {
