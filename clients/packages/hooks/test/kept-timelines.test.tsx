@@ -126,6 +126,29 @@ describe('kept timeline windows', () => {
     }
   });
 
+  test("the screen's own state goes with the window: found again on a revisit, gone with a changed window", async () => {
+    const { chat } = setUp(80);
+    const first = await opened(chat);
+    const state = first.result.current.listState;
+    if (state === undefined) throw new Error('no list state');
+    state.current = 'measured';
+    first.unmount();
+
+    const again = open(chat);
+    expect(again.renders[0]?.listState).toBe(state);
+    expect(again.renders[0]?.listState?.current).toBe('measured');
+    again.unmount();
+
+    // A message arrived while kept: a new window, whose state is its own and empty.
+    chat.stored.get(C)?.push(message(C, 81));
+    act(() => {
+      chat.patch(C, { messagesVersion: 1, lastSeq: 81n });
+    });
+    const changed = open(chat);
+    expect(changed.renders[0]?.listState).not.toBe(state);
+    expect(changed.renders[0]?.listState?.current).toBeUndefined();
+  });
+
   test('a pending send is shown across a revisit; one that was stored or failed meanwhile is read again', async () => {
     const { chat } = setUp(10);
     const pending = outboxEntry(C, 'mine', 1);
