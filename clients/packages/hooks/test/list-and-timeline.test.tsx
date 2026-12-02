@@ -388,6 +388,52 @@ describe('timeline window', () => {
     expect(result.current.hasNewer).toBe(false);
   });
 
+  test('a reader on old rows keeps the place when a live row lies above the skipped gap', async () => {
+    // The window holds 11..60 and a live message, 1100, stored before the engine skipped the
+    // gap (its latest page 1051..1100, the frontier 1050): only that row is still held.
+    const chat = setUp(60, 0);
+    const { result } = renderHook(() => useTimeline(C, { pageSize: 50 }), {
+      wrapper: wrapper(chat),
+    });
+    await waitFor(() => {
+      expect(result.current.loaded).toBe(true);
+    });
+    chat.stored.get(C)?.push(message(C, 1100));
+    act(() => {
+      chat.patch(C, { messagesVersion: 1, lastSeq: 1100n });
+    });
+    await waitFor(() => {
+      expect(result.current.entries.at(-1)?.key).toBe('m:m-1100');
+    });
+    const first = result.current.firstItemIndex;
+    const firstKey = result.current.entries.at(0)?.key;
+    act(() => {
+      result.current.setVisibleRange(first + 5, first + 10);
+    });
+    chat.stored.set(C, [
+      ...(chat.stored.get(C) ?? []).filter((m) => m.seq <= 60n),
+      ...Array.from({ length: 50 }, (_, i) => message(C, 1051 + i)),
+    ]);
+    chat.frontier.set(C, 1050n);
+    act(() => {
+      chat.patch(C, { messagesVersion: 2 });
+    });
+    await waitFor(() => {
+      expect(result.current.hasNewer).toBe(true);
+    });
+    // The rows the reader is on stay where they were; nothing above the gap is drawn below them.
+    expect(result.current.firstItemIndex).toBe(first);
+    expect(result.current.entries.at(0)?.key).toBe(firstKey);
+    expect(result.current.entries.at(-1)?.key).toBe('m:m-60');
+    act(() => {
+      result.current.loadNewer();
+    });
+    await waitFor(() => {
+      expect(result.current.entries.at(-1)?.key).toBe('m:m-1100');
+    });
+    expect(result.current.hasNewer).toBe(false);
+  });
+
   test('a jump near the newest messages ends once the reader sees the newest one', async () => {
     const chat = setUp(300, 0);
     const { result } = renderHook(() => useTimeline(C, { start: { at: 'seq', seq: 290n } }), {

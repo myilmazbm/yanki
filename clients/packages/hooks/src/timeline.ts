@@ -970,9 +970,15 @@ export class TimelineWindow {
           const kept = this.rows.findIndex(
             (view) => view.seq !== undefined && this.heldAt(view.seq) !== undefined,
           );
-          if (kept > 0) {
+          if (kept > 0 && (this.visible === null || this.visible.start >= kept)) {
             this.dropTop(kept);
             low = this.rows[0]?.seq ?? low;
+          } else if (kept > 0) {
+            // The reader is on the rows below the frontier: they keep the place, as in a window
+            // wholly below it. The rows above it go (between them lies what the gap skipped);
+            // `loadNewer` places the window at the newest messages.
+            this.rows = this.rows.slice(0, kept);
+            this.tail = false;
           } else if (kept < 0 && this.tail) {
             // A reader at the window's end (or one the list has not reported yet) is taken to the
             // newest messages, where they were; one scrolled up keeps the place and the list
