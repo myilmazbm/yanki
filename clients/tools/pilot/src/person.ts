@@ -11,6 +11,7 @@ import { SESSION_COOKIE, sessionToken } from '../../../apps/web/e2e/rig/rig-info
 import { texts } from '../../../apps/web/e2e/flows/text.ts';
 import type { Texts } from '../../../apps/web/e2e/flows/text.ts';
 import type { Journal } from './journal.ts';
+import { exactly, pageLocale } from './match.ts';
 import { readJson, writeJson } from './layout.ts';
 import type { BrowserName, PilotPerson } from './layout.ts';
 
@@ -44,12 +45,25 @@ export async function failedKey(row: Locator): Promise<string> {
 /** Shorter than the seeded sessions' lifetime (cli.ts, 60 days). */
 const COOKIE_DAYS = 30;
 
+export type Language = 'tr' | 'en';
+
+/** The app's texts in both its languages, built once. */
+export const CATALOGS: Readonly<Record<Language, Texts>> = { tr: texts('tr'), en: texts('en') };
+
+/** The app's navigation rail, named in either language: the app is up and signed in. */
+export function appNavigation(page: Page): Locator {
+  return page.getByRole('navigation', {
+    name: exactly([CATALOGS.tr.shell('navLabel'), CATALOGS.en.shell('navLabel')]),
+  });
+}
+
 export class Person {
   readonly ordinal: number;
   readonly name: string;
   readonly role: string;
   readonly browser: BrowserName;
-  readonly t: Texts = texts('tr');
+  /** The page's language as last read; the scripted clients never change theirs. */
+  #language: Language = 'tr';
   protected readonly env: PersonEnvironment;
   protected context: BrowserContext | null = null;
   #page: Page | null = null;
@@ -65,6 +79,32 @@ export class Person {
     this.role = person.role;
     this.browser = person.browser ?? 'msedge';
     this.env = env;
+  }
+
+  /** The app's texts in the language the page was last seen in (Turkish until one is read). */
+  get t(): Texts {
+    return CATALOGS[this.#language];
+  }
+
+  get language(): Language {
+    return this.#language;
+  }
+
+  /**
+   * Reads the language the page states (`<html lang>`, which the app sets on every change, as a
+   * screen reader is told) and follows it. A tab that is not on the app (an error page of the
+   * browser, an empty tab) or a page that states no known language leaves the last one.
+   */
+  protected async followLanguage(): Promise<Language> {
+    if (!this.hasPage) return this.#language;
+    const page = this.page;
+    if (new URL(page.url()).origin !== new URL(this.env.baseUrl).origin) return this.#language;
+    const lang = await page
+      .locator('html')
+      .getAttribute('lang', { timeout: 2_000 })
+      .catch(() => null);
+    this.#language = pageLocale(lang) ?? this.#language;
+    return this.#language;
   }
 
   get page(): Page {
@@ -205,9 +245,8 @@ export class Person {
   /** Loads the app in `page` and waits for its navigation rail (the app is up, signed in). */
   protected async openApp(page: Page, path = '/'): Promise<void> {
     await page.goto(path, { timeout: 60_000 });
-    await page
-      .getByRole('navigation', { name: this.t.shell('navLabel') })
-      .waitFor({ state: 'visible', timeout: 60_000 });
+    // In either language: a seat's profile keeps the language it was left in.
+    await appNavigation(page).waitFor({ state: 'visible', timeout: 60_000 });
     this.note('open', { browser: this.browser });
   }
 

@@ -9,22 +9,29 @@
 // included: "Gönderiliyor", "Gönderildi", "Gönderilemedi", "düzenlendi"), never the app's
 // internal state.
 import type { ElementHandle, Locator } from 'playwright-core';
-import { Person } from './person.ts';
+import { CATALOGS, Person, appNavigation } from './person.ts';
 import {
+  WAIT_MAX_S,
+  clickMiss,
   describeMessage,
   distinctMessages,
   excerpt,
   expectedText,
+  familyPattern,
   findTitles,
   fold,
   holdsText,
   looksLikeListTime,
   messagesContaining,
   namePatterns,
+  namedAs,
+  ownAddress,
   pieces,
   rowTitle,
+  sameControl,
   snapshotName,
   splitPick,
+  waitSeconds,
 } from './match.ts';
 import type { Piece, ShownMessage } from './match.ts';
 import {
@@ -96,6 +103,37 @@ const CLICKABLE = [
 
 type Clickable = (typeof CLICKABLE)[number];
 
+const BOTH = [CATALOGS.tr, CATALOGS.en] as const;
+
+/**
+ * The one user action the pilot cannot take back, in every place the app offers it (settings, the
+ * account menu, the app's error page) and in both languages: a seeded session that is signed out
+ * is revoked, and the pilot has no sign-in page to come back through (P21 (b)).
+ */
+const SIGN_OUT = BOTH.flatMap((t) => [t.settings('signOut'), t.shell('signOut')]);
+
+/** The names of the timeline's own button for the newest messages (and the jump banner's). */
+const NEWEST = BOTH.flatMap((t) => [
+  t.timeline('newMessagesButton', { count: 0 }),
+  t.timeline('newMessagesButton', { count: 1 }),
+  t.timeline('newMessagesButton', { count: 2 }),
+  t.timeline('jumpToLatest'),
+]);
+
+/** A message's own buttons, which show only with the message (hovered or focused). */
+const ROW_ACTIONS = BOTH.flatMap((t) => [
+  t.actions('moreActions'),
+  t.actions('replyInThread'),
+  t.reactionPicker('addReaction'),
+  t.actions('edit'),
+  t.actions('delete'),
+  t.actions('copyLink'),
+]);
+
+const COPY_LINK = BOTH.map((t) => t.actions('copyLink'));
+
+const LANGUAGE_NAMES = { tr: 'Turkish', en: 'English' } as const;
+
 const SECTIONS = {
   sohbet: 'navChat',
   chat: 'navChat',
@@ -112,7 +150,7 @@ const SECTIONS = {
 
 export const SEAT_COMMANDS = [
   'look',
-  'section <sohbet|takımlar|etkinlik|arama|ayarlar>',
+  'section <sohbet|takımlar|etkinlik|arama|ayarlar>   (or chat, teams, activity, search, settings)',
   'open <chat title or part of it> [#n]   (titles only; #n picks one of several)',
   'write <text>   (@[Full Name] is a mention picked from the list; \\n or a line break is a new line)',
   'thread <part of a message>',
@@ -123,7 +161,7 @@ export const SEAT_COMMANDS = [
   'retry <part of a message>   ("Yeniden gönder" on a send that failed)',
   'menu <part of a message> <menu item>   (the message\'s "Diğer işlemler" menu)',
   'search <words>',
-  'result <n>   (opens the n-th search result, from 1)',
+  'result <n>   (opens the n-th result of the last search, from 1)',
   'new-chat <full name>',
   'new-group <group name> <full name> <full name> ...',
   'new-team <team name> [description]',
@@ -135,7 +173,8 @@ export const SEAT_COMMANDS = [
   'press <key>   (Enter, Escape, Tab, arrows, PageUp/PageDown, Control+K, Control+E, Control+V, ...)',
   'offline | online   (the network goes or comes back)',
   'reload | close-tab | open-tab',
-  'open-link <address on this server, e.g. chat/<id>>',
+  'open-link <address on this server, e.g. chat/<id>, or the whole address a copied link printed>',
+  `wait <seconds>   (does nothing for 1 to ${String(WAIT_MAX_S)} s, then shows the screen)`,
 ];
 
 /** What `click` tells an element by: its label or text, its address, the named box around it. */
@@ -214,6 +253,8 @@ export class Seat extends Person {
   #deadline = 0;
   /** The tab's last load (reload, open-link, a new tab) failed. */
   #loadFailed = false;
+  /** The page's language the agent was last told of (the screen starts in Turkish). */
+  #told: 'tr' | 'en' = 'tr';
 
   /** The seat may read back what the page itself copied ("Mesaj bağlantısını kopyala"). */
   override async launch(): Promise<void> {
@@ -251,6 +292,8 @@ export class Seat extends Person {
         }
       }
       if (this.hasPage) this.page.setDefaultTimeout(STEP_MS);
+      // The commands look for the app's names in the language the page is in now.
+      await this.followLanguage();
       this.#deadline = Date.now() + COMMAND_MS;
       const said = await this.#withTimeout(this.#command(command, args));
       outcome = said === '' ? 'ok' : `ok: ${said}`;
@@ -258,6 +301,13 @@ export class Seat extends Person {
       await this.noteFailedSends().catch(() => undefined);
     } catch (error) {
       outcome = `ERROR: ${reason(error)}`;
+    }
+    await this.followLanguage().catch(() => this.language);
+    if (this.language !== this.#told) {
+      this.#told = this.language;
+      notes.push(
+        `the page is in ${LANGUAGE_NAMES[this.language]} now: the commands follow it; name things as the screen shows them`,
+      );
     }
     this.note('seat', { command, ok: outcome.startsWith('ok') });
     const lines = [outcome, ...notes.map((note) => `(${note})`)];
@@ -333,7 +383,7 @@ export class Seat extends Person {
     const url = new URL(page.url());
     const head =
       `seat ${String(this.ordinal)} · ${this.name} · ${this.browser} · ` +
-      `${(await this.#foreign()) ?? `${url.pathname}${url.search}`} · network ${this.isCut ? 'OFF' : 'on'}`;
+      `${(await this.#foreign()) ?? `${url.pathname}${url.search}`} · ${LANGUAGE_NAMES[this.language]} · network ${this.isCut ? 'OFF' : 'on'}`;
     // The app's live regions are visually hidden and keep their last text until the next
     // announcement: printed apart, as what was announced last, never as part of the screen.
     const announcer = page.locator('[data-announcer]');
@@ -400,8 +450,7 @@ export class Seat extends Person {
     if (url.origin === new URL(this.env.baseUrl).origin) {
       if (!this.#loadFailed) return null;
       // The last load failed: the app is there only if its navigation is.
-      const app = await this.page
-        .getByRole('navigation', { name: this.t.shell('navLabel') })
+      const app = await appNavigation(this.page)
         .count()
         .catch(() => 0);
       if (app > 0) {
@@ -568,7 +617,7 @@ export class Seat extends Person {
     if (args.join(' ').trim() === '')
       throw new SeatError('open what? give the chat title or a part of it');
     if (!(await isShown(chatList(page, t)))) {
-      await this.#step('open the Sohbet section', () => rail(page, t, 'navChat'));
+      await this.#step(`open the ${t.shell('navChat')} section`, () => rail(page, t, 'navChat'));
       await visible(chatList(page, t), 5_000).catch(() => undefined);
     }
     // The whole list, not only the rows drawn: the title named may be further down.
@@ -654,10 +703,7 @@ export class Seat extends Person {
       throw new SeatError('which message? give a part of its text');
     const all = await this.#shownMessages();
     const matching = messagesContaining(fragment, all);
-    if (matching.length === 0)
-      throw new SeatError(
-        `no message on the screen has "${fragment}" in its text (the sender's name and the time are not part of the text; older messages show after scroll up)`,
-      );
+    if (matching.length === 0) throw new SeatError(await this.#notDrawn(fragment, all.length));
     const inTimeline = matching.filter((row) => row.pane === 'timeline');
     const pool = roots && inTimeline.length > 0 ? inTimeline : matching;
     const message = pool.at(-1);
@@ -675,6 +721,25 @@ export class Seat extends Person {
           ? ''
           : `; ${plural(others, 'other message on the screen also contains', 'other messages on the screen also contain')} "${fragment}" and the rule takes ${rule}: give a longer part to pick another`,
     };
+  }
+
+  /**
+   * Why no message matched: the commands see only the rows the timeline draws now (it draws those
+   * near the view), so the message may be above or below; the timeline's button for the newest
+   * messages, when shown, says the conversation is scrolled away from them.
+   */
+  async #notDrawn(fragment: string, drawn: number): Promise<string> {
+    if (drawn === 0 && !(await isShown(timeline(this.page, this.t))))
+      throw new SeatError('no conversation is open here (use open first)');
+    const newest = this.page.getByRole('main').getByRole('button', { name: familyPattern(NEWEST) });
+    const away = (await isShown(newest))
+      ? await newest
+          .first()
+          .innerText({ timeout: 2_000 })
+          .then((text) => text.replace(/\s+/g, ' ').trim())
+          .catch(() => '')
+      : null;
+    return `no message drawn on the screen now has "${fragment}" in its text (the sender's name and the time are not part of the text). Only the messages drawn now count: the one you mean may be above (scroll up shows older ones) or below (scroll down shows newer ones)${away === null ? '' : `; this conversation is scrolled away from its newest messages ("${away}" is shown): scroll down or click "${away}" to reach them`}`;
   }
 
   /** A message's "more actions" menu item; says so plainly when the menu does not offer it. */
@@ -713,16 +778,12 @@ export class Seat extends Person {
     return this.page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
   }
 
-  /** An address of the pilot's own server as an answer prints it; anything else stays unread. */
+  /**
+   * An address of the pilot's own server as the product copied it, whole (a person pastes the
+   * whole address, and only that is drawn as a link); anything else stays unread.
+   */
   #address(text: string): string | null {
-    let url: URL;
-    try {
-      url = new URL(text.trim());
-    } catch {
-      return null;
-    }
-    if (url.origin !== new URL(this.env.baseUrl).origin) return null;
-    return `${url.pathname.replace(/^\//, '')}${url.search}${url.hash}`;
+    return ownAddress(text, new URL(this.env.baseUrl).origin);
   }
 
   /**
@@ -731,9 +792,10 @@ export class Seat extends Person {
    * an announcement ("Bağlantı kopyalandı") stays from an earlier copy and proves nothing.
    */
   async #copied(before: string | null): Promise<string> {
-    const failed = this.page
-      .locator('[data-announcer]')
-      .filter({ hasText: this.t.actions('linkCopyFailed') });
+    const announcer = this.page.locator('[data-announcer]');
+    const failed = announcer
+      .filter({ hasText: CATALOGS.tr.actions('linkCopyFailed') })
+      .or(announcer.filter({ hasText: CATALOGS.en.actions('linkCopyFailed') }));
     let now: string | null = null;
     const until = Date.now() + 3_000;
     while (Date.now() < until) {
@@ -753,7 +815,7 @@ export class Seat extends Person {
     const address = this.#address(now);
     // Only an address of the pilot's own server is printed; anything else stays unread.
     if (address === null) return 'the clipboard holds no address of this server';
-    return `copied ${address} (open-link takes it as it is; Control+V pastes it into a field)`;
+    return `copied ${address} (open-link takes it as it is; write it, or press Control+V in a field, to put it in a message)`;
   }
 
   // ---- writing ----------------------------------------------------------------------------
@@ -895,7 +957,7 @@ export class Seat extends Person {
   async #team(given: string): Promise<{ name: string; where: string }> {
     const page = this.page;
     const t = this.t;
-    await this.#step('open the Takımlar section', () => openTeamsSection(page, t));
+    await this.#step(`open the ${t.shell('navTeams')} section`, () => openTeamsSection(page, t));
     const list = page.getByRole('list', { name: t.teams('teamsList') });
     const teams = (
       await list.getByRole('link').evaluateAll((links) =>
@@ -972,7 +1034,7 @@ export class Seat extends Person {
     // Each candidate is pinned to its element when found: the list may reorder (a message
     // arrives) before the click, and the click must land on the element the answer names.
     const found: { locator: Locator; handle: ElementHandle; role: Clickable }[] = [];
-    const collect = async (patterns: readonly RegExp[]): Promise<void> => {
+    const collect = async (patterns: readonly RegExp[]): Promise<number> => {
       for (const pattern of patterns) {
         for (const each of roles) {
           const all = page.getByRole(each, { name: pattern });
@@ -984,8 +1046,9 @@ export class Seat extends Person {
             if (handle !== null) found.push({ locator: one, handle, role: each });
           }
         }
-        if (found.length > 0) return;
+        if (found.length > 0) return found.length;
       }
+      return found.length;
     };
     let name = split.words[0] ?? '';
     let pick = split.pick;
@@ -1000,8 +1063,45 @@ export class Seat extends Person {
       }
     }
     if (found.length === 0) await collect(namePatterns(name));
+    // The timeline's button for the newest messages changes its words, not only its count, when
+    // new messages arrive: any of its names finds it.
+    const newest = sameControl(name, NEWEST);
+    let alias = '';
+    if (found.length === 0 && newest && (await collect([familyPattern(NEWEST)])) > 0)
+      alias =
+        " (the timeline's button for the newest messages: its name changes when new messages arrive)";
+    if (found.length === 0) {
+      const t = this.t;
+      const folded = fold(name);
+      // Things with the name that are on the page but not shown or hidden from the screen
+      // reader (a closed panel, the page under a dialog): counted for the answer only.
+      const broad = namePatterns(name).at(-1) ?? new RegExp('(?!)');
+      const counts = await Promise.all(
+        roles.map((each) =>
+          page
+            .getByRole(each, { name: broad, includeHidden: true })
+            .count()
+            .catch(() => 0),
+        ),
+      );
+      const hidden = counts.reduce((sum, count) => sum + count, 0);
+      throw new SeatError(
+        clickMiss({
+          name,
+          hidden,
+          rowAction:
+            folded.length >= 3 && ROW_ACTIONS.some((action) => fold(action).includes(folded)),
+          newest: newest
+            ? [
+                t.timeline('newMessagesButton', { count: 0 }),
+                t.timeline('newMessagesButton', { count: 3 }),
+              ]
+            : null,
+        }),
+      );
+    }
     try {
-      return await this.#clickFound(name, role, pick, found);
+      return (await this.#clickFound(name, role, pick, found)) + alias;
     } finally {
       await Promise.all(found.map(({ handle }) => handle.dispose().catch(() => undefined)));
     }
@@ -1014,10 +1114,6 @@ export class Seat extends Person {
     found: readonly { locator: Locator; handle: ElementHandle; role: Clickable }[],
   ): Promise<string> {
     const page = this.page;
-    if (found.length === 0)
-      throw new SeatError(
-        `nothing clickable named "${name}" is on the screen (a message's own buttons show only with the message: use react, thread, menu, edit or delete)`,
-      );
     const described = await Promise.all(
       found.map(async ({ locator, handle, role: kind }) => {
         const facts = await handle
@@ -1065,18 +1161,17 @@ export class Seat extends Person {
       throw new SeatError(
         `${say(index)} changed or left the screen while the command looked; nothing was clicked (run it again)`,
       );
-    // The one user action the pilot cannot take back: a seeded session that is signed out is
-    // revoked, and the pilot has no sign-in page to come back through (P21 (b)).
-    const signOut = this.t.settings('signOut').toLocaleLowerCase('tr-TR');
+    // The one user action the pilot cannot take back (SIGN_OUT), in either language.
     const label = [
       (await target.handle.getAttribute('aria-label')) ?? '',
       await target.handle.innerText().catch(() => ''),
-    ].map((text) => text.trim().toLocaleLowerCase('tr-TR'));
-    if (label.includes(signOut))
+      shown.name,
+    ];
+    if (namedAs(label, SIGN_OUT))
       throw new SeatError(
         'signing out is not possible in the pilot: the seat could not sign in again',
       );
-    const copying = fold(shown.name) === fold(this.t.actions('copyLink'));
+    const copying = namedAs([shown.name], COPY_LINK);
     const held = copying ? await this.#clipboard() : null;
     const before = page.url();
     await this.#step(`click ${say(index)}`, () => target.handle.click({ timeout: STEP_MS }));
@@ -1102,7 +1197,9 @@ export class Seat extends Person {
         const key = (first ?? '').toLocaleLowerCase('tr-TR') as keyof typeof SECTIONS;
         const entry = SECTIONS[key] as (typeof SECTIONS)[keyof typeof SECTIONS] | undefined;
         if (entry === undefined)
-          throw new SeatError('section is one of sohbet, takımlar, etkinlik, arama, ayarlar');
+          throw new SeatError(
+            'section is one of sohbet, takımlar, etkinlik, arama, ayarlar (or chat, teams, activity, search, settings)',
+          );
         await this.#step(`open the section ${first ?? ''}`, () => rail(this.page, t, entry));
         return `opened the section ${t.shell(entry)}`;
       }
@@ -1254,8 +1351,7 @@ export class Seat extends Person {
         if (item.trim() === '') throw new SeatError('which menu item? give its name');
         const held = await this.#clipboard();
         const picked = await this.#menu(row, item);
-        const copied =
-          fold(picked) === fold(t.actions('copyLink')) ? `; ${await this.#copied(held)}` : '';
+        const copied = namedAs([picked], COPY_LINK) ? `; ${await this.#copied(held)}` : '';
         return `picked "${picked}" in the menu of ${describeMessage(message)}${copied}${others}`;
       }
       case 'search': {
@@ -1271,7 +1367,7 @@ export class Seat extends Person {
           .waitFor({ timeout: 10_000 })
           .catch(() => undefined);
         const count = await results.getByRole('link').count();
-        return `searched for "${words}": ${plural(count, 'result', 'results')} on the screen`;
+        return `searched for "${words}": ${plural(count, 'result', 'results')} on the screen${count > 0 ? '; result <n> opens one' : ''}`;
       }
       case 'result': {
         const index = Number(first ?? '1') - 1;
@@ -1388,8 +1484,8 @@ export class Seat extends Person {
                     .first()
                     .innerText()
                     .catch(() => ''),
-                ].map((text) => text.trim().toLocaleLowerCase('tr-TR'));
-          if (label.includes(t.settings('signOut').toLocaleLowerCase('tr-TR')))
+                ];
+          if (namedAs(label, SIGN_OUT))
             throw new SeatError(
               'signing out is not possible in the pilot: the seat could not sign in again',
             );
@@ -1408,8 +1504,7 @@ export class Seat extends Person {
           this.#load(() => this.page.reload({ timeout: 60_000 })),
         );
         // The app redirects its start address itself: the answer names where it landed.
-        await this.page
-          .getByRole('navigation', { name: t.shell('navLabel') })
+        await appNavigation(this.page)
           .waitFor({ timeout: 10_000 })
           .catch(() => undefined);
         await this.page
@@ -1439,7 +1534,11 @@ export class Seat extends Person {
         return `opened a tab on the start page: ${await this.#where()}`;
       case 'open-link': {
         const target = new URL(first ?? '', this.env.baseUrl);
-        if (target.origin !== new URL(this.env.baseUrl).origin)
+        if (
+          target.origin !== new URL(this.env.baseUrl).origin ||
+          target.username !== '' ||
+          target.password !== ''
+        )
           throw new SeatError('only addresses of this server open here');
         // The app's own pages only: the API answers a browser too, but that is not using the app.
         if (/^\/(api|ws|readyz|healthz|metrics)(\/|$)/i.test(target.pathname))
@@ -1448,6 +1547,22 @@ export class Seat extends Person {
           this.#load(() => this.page.goto(target.href, { timeout: 60_000 })),
         );
         return `opened ${await this.#where()}`;
+      }
+      case 'wait': {
+        const seconds = waitSeconds(first);
+        if (seconds === null || args.length > 1)
+          throw new SeatError(
+            `wait takes a whole number of seconds from 1 to ${String(WAIT_MAX_S)} (wait 30)`,
+          );
+        // Nothing reaches the page; a browser that ends (a stop, a pause) ends the wait.
+        const until = Date.now() + seconds * 1_000;
+        while (Date.now() < until && this.browserRunning)
+          await new Promise((resolve) => setTimeout(resolve, Math.min(500, until - Date.now())));
+        if (Date.now() < until)
+          throw new SeatError(
+            'the browser closed while the seat waited (the pilot stopped or paused)',
+          );
+        return `waited ${plural(seconds, 'second', 'seconds')}`;
       }
       default:
         throw new SeatError(
