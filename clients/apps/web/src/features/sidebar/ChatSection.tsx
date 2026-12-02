@@ -3,6 +3,7 @@ import { useOptionalChatClient } from '@yanki/hooks';
 import { MessagesSquare, Search, SquarePen } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useConversationIds } from '../../data/index.ts';
+import { GroupDetailsProvider } from '../../shell/groupDetails.tsx';
 import { SectionLayout } from '../../shell/SectionLayout.tsx';
 import { IconButton, Spinner, useT } from '../../ui/index.ts';
 import { ConversationList } from './ConversationList.tsx';
@@ -26,7 +27,12 @@ export function ChatSection() {
       />
     );
   }
-  return <SectionLayout listLabel={t('listLabel')} list={<ChatList />} main={<Outlet />} />;
+  // A group's details open from its row's menu and from its header (P20 (ge)).
+  return (
+    <GroupDetailsProvider>
+      <SectionLayout listLabel={t('listLabel')} list={<ChatList />} main={<Outlet />} />
+    </GroupDetailsProvider>
+  );
 }
 
 /**
