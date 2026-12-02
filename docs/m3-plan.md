@@ -1130,6 +1130,49 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   (ölü sürece yönelen isteğin 1 sn'lik geri çekilmesi, (fi); 7,7–8,2 sn'de de görülür, izleme listesinde). *Ölçülmedi:* silinen
   metin temizliğinin 500M'deki süresi ((bo)); yeniden alım gecesine eklenir, ölçülemezse M3'ün açık kaydı olarak yazılır.
   Ölçümün veritabanları ve 500M'lik indeks paketlerin düzeneği olarak durur; `m3-measure` birleşince kaldırılır.
+  *Ajan kullanıcıların ilk oturumu (2026-12-02; on koltuk, 63 bulgu, başarısız gönderim yok; sekiz okuyucu ve bir karşı
+  okuyucu koda karşı ayıkladı):*
+  (fx) *Kayıp mesaj yok.* "Kanala yazdım, görünmüyor" bildirimleri aynı adlı dört kanaldan çıktı: ajanlar aynı anda başladı,
+  dördü kendi takımını ya da kanalını aynı adla kurdu ve her biri tek üyeli kendi kanalına yazdı (koltukların ekranından
+  doğrulandı). Sonraki oturumlarda takımı tek kişi önceden kurar; ötekilere var olanı aramaları söylenir.
+  (fy) **Kusur (ciddi): ağ kesikken, parçası henüz yüklenmemiş bir işlem bütün uygulamayı hata sayfasına çevirir.** Açık
+  sohbetteki işlemler (tepki, düzenleme, silme, bahsetme listesi, thread paneli) ilk kullanımda yüklenen parçalardır; yükleme
+  başarısız olunca hata hiçbir özellik sınırında tutulmaz, "yeni bir sürüm yayımlanmış olabilir" metniyle kök sayfa gelir ve ağ
+  dönünce de kalkmaz. Karar: (1) açık sohbetin işlemlerinin parçaları sohbet çizildikten sonra boşta yüklenir (ilk yükleme
+  bütçesi değişmez), böylece çevrimdışı işlem planın dediği gibi sıraya girer; (2) bir parçanın yüklenememesi yalnız o özelliği
+  durdurur: yerinde tek satırlık not ve yeniden deneme, bağlantı dönünce kendiliğinden; uygulamanın geri kalanı durur;
+  (3) "yeni sürüm" metni yalnız sürümün değiştiği doğrulanınca gösterilir, kesik ağda bağlantıyı söyleyen yansız bir metin;
+  (4) bölüm düzeyindeki parça da ağ dönünce kendiliğinden yeniden denenir. Web'in çevrimdışı açılmaması (al)'deki karardır.
+  (fz) **Kusur: takım ağacının dışında kanal yalnız kendi adıyla görünür** (her takımın "Genel"i sohbet listesinde, hızlı
+  geçişte, başlıkta, thread panelinde, etkinlikte, arama sonucunda ve bildirimde "Genel"dir). Karar: ağacın dışındaki her yerde
+  tek kural, "kanal · takım" (kanal adı önde, takım soluk ikinci metin; erişilebilir ad aynı sırada); takım adı henüz
+  bilinmiyorsa yalın ad; `in:` süzgeci iki biçimi de tanır. Ek olarak, yalnız istemcide: bir takımda görülebilen bir kanalın
+  adıyla (harf katlamasıyla) ikinci kanal açılmaz, pencere var olanı gösterir; aynı adlı bir takımı zaten gören kullanıcıya
+  takım kurarken bunu söyleyen bir not çıkar (engel değil; aynı adlı takım (au)'da serbesttir). Sunucu kuralı (takım içinde
+  kanal adının tekliği) sözleşme değişikliğidir, M4 listesine yazılır.
+  (ga) **Kusur: ağ dönünce istemci süren geri çekilmenin bitmesini bekler** (30 sn'ye kadar; çekirdek ağ işaretini hiç
+  kullanmıyor). Karar, çekirdekte: ağ işareti `WsClient`'a verilir; ağ yokken deneme yapılmaz ve sayaç tırmanmaz; ağ dönünce
+  bekleyen deneme [0, 2 sn) içinde düzgün rastgele bir ana alınır (denetimsiz kopuşun penceresi), başarısız olursa geri çekilme
+  kaldığı yerden sürer. `docs/protocol.md` "Yeniden bağlanma ve resume" bölümüne bir cümle girer.
+  (gb) *Arama arayüzü.* Thread yanıtına düşen sonuç o thread'i açar ve yanıtı gösterir (etkinlik görünümü gibi). Atlanan
+  mesaj yalnız renkle işaretlenmez: `aria-current`, etikette kısa bir metin, renk dışı bir işaret; atlama kullanıcının kendi
+  gezinmesinden geliyorsa odak o satıra geçer. Kesilen parçacık sözcük sınırından başlar ve biter, "…" taşır (yalnız
+  istemcide; K9 değişmez). *İzleme listesine (arama kalitesi):* yazım yakınlığı gerçek bir kökü başka bir gerçek köke
+  genişletiyor ("gecikti" → "geçirelim") ve "gecikme" "gecikti"yle eşleşmiyor; seçilen yön, bilinen bir kökün başka bilinen
+  köke genişletilmemesidir ((y)'nin gerekçesi), `Yanki.Search` bir sonraki açılışında.
+  (gc) *Küçükler.* Sırada bekleyen mesajın liste önizlemesi balonla aynı durumu söyler ("Sırada: …"; bugün "Gönderiliyor").
+  Kibar duyuru bölgesi metnini birkaç saniye sonra boşaltır; yeni sohbet için kişi seçilince "eklendi" değil "seçildi" denir.
+  Mesajdaki bahsetme ekran okuyucuya bahsetme olarak okunur. (gd) *Türkçe metin:* kullanıcıya görünen her yerde "anmak" yerine
+  "bahsetmek" ("3 bahsetme", "Sizden bahsedildi", "… sizden bahsetti"; `@kanal` için "herkese seslenmek"); belgelerin kendi
+  dili değişmez. (ge) *Kapsam: grup sohbetinin ayrıntıları M3'e alınır* (üye listesi, kişi ekleme, gruptan ayrılma; sunucu ve
+  çekirdek M2'den beri taşıyor, yalnız ekranı yoktu). Grup adını değiştirme uç istediği için M4 listesindedir. (gf) *Değişmeyenler:*
+  Escape thread panelini yalnız odak paneldeyken kapatır (ikinci oturumda yeniden denenir); silinen mesajın yer tutucusu,
+  liste satırındaki noktasız kısa metin, gelen mesaj duyurusunun içerik ayarını izlememesi, takıma eklenince bildirim
+  olmaması kararlardır. Etkinlik görünümünün boş kalması okunarak çözülemedi, ikinci oturumda denenir. (gg) *Düzenek:* `open`
+  yalnız başlıkla eşleşir ve neyi açtığını söyler; mesaj komutları hangi mesaja dokunduğunu söyler; sayısı değişen adlar,
+  eşleşmeyen bahsetme, çok satırlı mesaj, kopyalanan bağlantı, uzun metin, sekme kapatıp açma ve aynı adlı takımlar düzeltilir;
+  `look` gizli duyuru bölgesini ayrı gösterir. Paketler: `m3-web-fixes7` ((fy)–(ge); iki mühendis sırayla, `m3-web-fixes6` ve
+  `m3-web-switch2` birleşince), `m3-pilot-rig2` ((gg), hemen).
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
