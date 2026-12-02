@@ -11,9 +11,9 @@ import {
   useUserName,
 } from '../../data/index.ts';
 import { usePaged } from '../../data/paged.ts';
-import { takeChannelDetailsEntry } from '../../shell/channelDetails.ts';
 import { announce, Banner, Button, cx, Spinner, useT } from '../../ui/index.ts';
 import { ChannelDialog } from './ChannelDialog.tsx';
+import { onChannelDetailsEntry, stepBackFromChannelDetails } from './detailsHistory.ts';
 import { ConfirmDialog, CreateChannelDialog, EditTeamDialog } from './dialogs.tsx';
 import { TeamMembers } from './MembersPanel.tsx';
 import { teamsMessages } from './messages.ts';
@@ -195,15 +195,18 @@ function TeamScreen({ team }: { readonly team: Team }) {
               // Opened from the channel's open conversation (its header): back there, unless the
               // user is no longer in the channel (left it here or elsewhere). A step back on the
               // entry the header pushed, so the dialog's close and the browser's Back end on the
-              // same entry; after a reload, the conversation replaces this entry.
+              // same entry; opened directly on this address, the conversation replaces it.
               const channelId = channel === undefined ? '' : normalizeId(channel);
-              const pushed = takeChannelDetailsEntry(router, channelId);
+              const pushed = onChannelDetailsEntry(router, channelId);
+              const toTeam = () => {
+                void navigate({ to: '/teams/$teamId', params: { teamId: team.id }, replace: true });
+              };
               if (
                 back !== undefined &&
                 !stay &&
                 client.store.conversation(channelId) !== undefined
               ) {
-                if (pushed) router.history.back();
+                if (pushed) stepBackFromChannelDetails(router);
                 else
                   void navigate({
                     to:
@@ -213,8 +216,29 @@ function TeamScreen({ team }: { readonly team: Team }) {
                   });
                 return;
               }
-              void navigate({ to: '/teams/$teamId', params: { teamId: team.id }, replace: true });
+              // The user is no longer in the channel: the team page takes the conversation's entry
+              // too (P20 (hd)), so Back goes where it went from the conversation.
+              if (pushed) stepBackFromChannelDetails(router, toTeam);
+              else toTeam();
             }}
+            onOpenChannel={
+              search.back === undefined
+                ? undefined
+                : () => {
+                    // "Open the channel" from details its conversation's header opened: that
+                    // conversation, once in the history (P20 (hd)), never a second entry after
+                    // the details.
+                    const channelId = normalizeId(search.channel ?? '');
+                    if (onChannelDetailsEntry(router, channelId))
+                      stepBackFromChannelDetails(router);
+                    else
+                      void navigate({
+                        to: '/teams/channel/$conversationId',
+                        params: { conversationId: channelId },
+                        replace: true,
+                      });
+                  }
+            }
           />
         ) : (
           <TeamMembers team={team} />
@@ -251,12 +275,15 @@ function ChannelBrowser({
   openChannelId,
   onOpenSettings,
   onCloseSettings,
+  onOpenChannel,
 }: {
   readonly team: Team;
   readonly openChannelId: string | undefined;
   readonly onOpenSettings: (channelId: string) => void;
   /** `stay`: onto the team page whatever opened the dialog (the user left, or no such channel). */
   readonly onCloseSettings: (stay: boolean) => void;
+  /** The dialog's "open the channel", when the details were opened for its conversation. */
+  readonly onOpenChannel: (() => void) | undefined;
 }) {
   const t = useT(teamsMessages);
   const client = useChatClient();
@@ -364,6 +391,7 @@ function ChannelBrowser({
             onCloseSettings(true);
             refresh();
           }}
+          onOpenChannel={onOpenChannel}
         />
       )}
     </section>

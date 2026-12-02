@@ -465,6 +465,13 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
    * lands nowhere.
    */
   private replyLoad: Promise<void> | undefined;
+  /** {@link replyLoad} has answered: a pass looks at {@link replyItems} without waiting. */
+  private replyItemsRead = false;
+  /**
+   * Ranges this device's own sends passed before {@link replyLoad} answered (P20 (hd) (a)): the
+   * log's items there are marked when it answers, in an op of their own, not in the send's write.
+   */
+  private passesBeforeRead: { conversationId: string; from: bigint; to: bigint }[] = [];
   /**
    * Replies the user saw on this device in this session (the thread panel drew them, or their
    * Activity item was opened): this device's read report passing one sets no "passed unseen"
@@ -604,6 +611,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     const user = this.userId;
     return (this.replyLoad = this.storage.listActivity({ limit: ACTIVITY_LOG_LIMIT }).then(
       (items) => {
+        this.replyItemsRead = true;
         // The store was reset for another user since the read started: another store's items
         // (the cleared store has none; its new items come through commit).
         if (user !== this.userId) return;
@@ -613,6 +621,15 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
             this.replyItems.set(item.messageId, item);
         }
         this.emitSafe('activity');
+        // Own sends that passed the log's items while it was read: their marks now.
+        const passes = this.passesBeforeRead;
+        this.passesBeforeRead = [];
+        if (passes.length > 0)
+          void this.enqueueOp(async (tx) => {
+            for (const { conversationId, from, to } of passes)
+              if (tx.peek(conversationId) !== undefined)
+                await this.markUnseen(tx, conversationId, from, to);
+          }).catch(() => undefined);
         // Seen while the read ran: the marks found go now.
         this.noteRepliesSeen([...this.seenReplies]);
       },
@@ -835,6 +852,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         this.heldBefore.clear();
         this.replyItems.clear();
         this.seenReplies.clear();
+        this.passesBeforeRead = [];
         this.emitSafe('reset');
       }
       this.userId = userId;
@@ -1161,27 +1179,91 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       if (target <= from) return;
       const c = tx.edit(conversationId);
       if (c !== undefined) c.lastReadSeq = target;
-      // P20 (hc): this device's report passes these replies; an Activity item of one the thread
-      // panel never drew here is marked "passed unseen". A cursor learned from elsewhere is not
-      // moved here, so it marks nothing. The log's replies are read at open, long before a report
-      // in practice; a failed read is made again here. The candidates' messages: one load.
-      await (this.replyLoad ?? this.loadReplyItems());
-      const candidates: StoredActivity[] = [];
-      for (const item of this.replyItems.values()) {
-        if (
-          item.conversationId === conversationId &&
-          item.seq > from &&
-          item.seq <= target &&
-          item.unseen !== true &&
-          !this.seenReplies.has(item.messageId)
-        )
-          candidates.push(item);
-      }
-      // None: the load reads nothing (it only reads ids it does not hold).
-      await tx.load(candidates.map((item) => item.messageId));
+      // P20 (hc): this device's report passes these replies. A cursor learned from elsewhere is
+      // not moved here, so it marks nothing.
+      await this.passUnseen(tx, conversationId, from, target);
+    });
+  }
+
+  /**
+   * This device's read report moved the read cursor of a conversation over `(from, to]`: the
+   * Activity item of a reply there that the thread panel never drew here is marked "passed
+   * unseen" (P20 (hc)). The log's replies are read at open, long before a report in practice; a
+   * failed read is made again here.
+   */
+  private passUnseen(
+    tx: Transaction,
+    conversationId: string,
+    from: bigint,
+    to: bigint,
+  ): Promise<void> | undefined {
+    if (!this.replyItemsRead)
+      return (this.replyLoad ?? this.loadReplyItems()).then(() =>
+        this.markUnseen(tx, conversationId, from, to),
+      );
+    return this.markUnseen(tx, conversationId, from, to);
+  }
+
+  /**
+   * The same pass for this device's own send (P20 (hd) (a)), in its write: the send waits for no
+   * storage read. Before the log is read, its items in the range are marked when the read answers
+   * ({@link passesBeforeRead}); the read is started again if it failed. Returns `undefined`
+   * when no item lies in the range.
+   */
+  private passOwnSend(
+    tx: Transaction,
+    conversationId: string,
+    from: bigint,
+    to: bigint,
+  ): Promise<void> | undefined {
+    if (!this.replyItemsRead) {
+      this.passesBeforeRead.push({ conversationId, from, to });
+      if (this.replyLoad === undefined) void this.loadReplyItems();
+    }
+    return this.markUnseen(tx, conversationId, from, to);
+  }
+
+  /**
+   * Marks the reply items in `(from, to]` of a conversation: the committed ones and those this
+   * write stores (a reply first stored in the same write as the own root that passes it).
+   */
+  private markUnseen(
+    tx: Transaction,
+    conversationId: string,
+    from: bigint,
+    to: bigint,
+  ): Promise<void> | undefined {
+    const passed = (item: StoredActivity): boolean =>
+      item.conversationId === conversationId &&
+      item.seq > from &&
+      item.seq <= to &&
+      item.parentId !== undefined &&
+      item.unseen !== true &&
+      !this.seenReplies.has(item.messageId);
+    // This write's items: marked in place (one record per item in the write).
+    const put = tx.activityPut;
+    const inWrite = new Set<string>();
+    const fresh: number[] = [];
+    for (let i = 0; i < put.length; i += 1) {
+      const item = put[i];
+      if (item === undefined) continue;
+      inWrite.add(item.messageId);
+      if (passed(item)) fresh.push(i);
+    }
+    const candidates: StoredActivity[] = [];
+    for (const item of this.replyItems.values())
+      if (passed(item) && !inWrite.has(item.messageId)) candidates.push(item);
+    if (candidates.length === 0 && fresh.length === 0) return undefined;
+    // The candidates' messages: one load (a message this write stores is held already).
+    return tx.load(candidates.map((item) => item.messageId)).then(() => {
       for (const item of candidates)
         if (this.stillShown(item, tx.message(item.messageId)))
           tx.putActivity({ ...item, unseen: true });
+      for (const i of fresh) {
+        const item = put[i];
+        if (item !== undefined && this.stillShown(item, tx.message(item.messageId)))
+          put[i] = { ...item, unseen: true };
+      }
     });
   }
 
@@ -1571,6 +1653,14 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   private async commit(tx: Transaction): Promise<void> {
     await this.decideActivity(tx);
+    // This device's own sends passed these ranges (P20 (hd) (a)), after the items this write
+    // stores are decided (a reply stored with the own root that passes it); a pass with nothing
+    // to mark waits for nothing.
+    for (const { conversationId, from, to } of tx.passed) {
+      if (tx.peek(conversationId) === undefined) continue;
+      const pending = this.passOwnSend(tx, conversationId, from, to);
+      if (pending !== undefined) await pending;
+    }
     // A reply marked "passed unseen" that is deleted or no longer mentions the user loses the mark
     // (P20 (hc)): nothing is left to see.
     for (const message of tx.dirtyMessages.values()) {
@@ -1856,7 +1946,21 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         // the mention counter at its seq (T4 base source 2 b). `parentId` never changes, so a
         // message held as a reply stays one when a node below level 3 sends it without the field.
         if (message.parentId === undefined && held?.parentId === undefined) {
-          if (message.seq > c.lastReadSeq) c.lastReadSeq = message.seq;
+          if (message.seq > c.lastReadSeq) {
+            // This device's own send (its Ack, or its own event while the entry is still in the
+            // outbox) passes the range as its read report would (P20 (hd) (a)); another
+            // device's send is a cursor learned from elsewhere.
+            if (
+              source === 'ack' ||
+              this.outboxIndex.get(message.clientMsgId) === message.conversationId
+            )
+              tx.passed.push({
+                conversationId: message.conversationId,
+                from: c.lastReadSeq,
+                to: message.seq,
+              });
+            c.lastReadSeq = message.seq;
+          }
           setMentionBase(c, 0, message.seq, 'reset');
         }
         if (this.outboxIndex.get(message.clientMsgId) === message.conversationId) {

@@ -20,6 +20,7 @@ import {
   openTeam,
   openTeams,
   teamChannels,
+  teamTab,
 } from './teams.ts';
 import { turkishOnlyPhrases } from './text.ts';
 
@@ -95,6 +96,40 @@ test('team and open channel: create, add, join, write both ways', async ({ perso
   ]);
   const teams = await can.api.get<{ teams: { id: string }[] }>('/api/v1/teams');
   expect(teams.teams.map((entry) => entry.id)).toContain(teamId);
+
+  // "Open the channel" and leaving the channel, in the details the header opened, leave no stale
+  // entry in the history (P20 (hd)): Back goes where it went from the conversation (the team's
+  // member list here), never to the details or to a conversation Can has left.
+  const conversation = new RegExp(`/teams/channel/${channelId}$`);
+  const before = new RegExp(`/teams/${teamId}\\?tab=members$`);
+  await teamTab(can.page, en, 'tabMembers');
+  await expect(can.page).toHaveURL(before);
+  await can.page
+    .getByRole('list', { name: en.teams('channelsOf', { name: team }) })
+    .getByRole('link', { name: /^duyurular/ })
+    .click();
+  await expect(can.page).toHaveURL(conversation);
+  await can.page.getByRole('button', { name: en.timeline('channelDetails') }).click();
+  await channelDetails.getByRole('link', { name: en.teams('openChannel') }).click();
+  await expect(channelDetails).toBeHidden();
+  await expect(can.page).toHaveURL(conversation);
+  await can.page.goBack();
+  await expect(can.page).toHaveURL(before);
+  await can.page.goForward();
+  await expect(can.page).toHaveURL(conversation);
+  await expect(channelDetails).toBeHidden();
+
+  await can.page.getByRole('button', { name: en.timeline('channelDetails') }).click();
+  await channelDetails.getByRole('button', { name: en.teams('leaveChannel') }).click();
+  await can.page
+    .getByRole('dialog', { name: en.teams('leaveChannelTitle', { name: 'duyurular' }) })
+    .getByRole('button', { name: en.teams('leaveChannel') })
+    .click();
+  await expect(channelDetails).toBeHidden();
+  await expect(can.page).toHaveURL(new RegExp(`/teams/${teamId}$`));
+  await can.page.goBack();
+  await expect(can.page).toHaveURL(before);
+  await expect(channelDetails).toBeHidden();
 });
 
 test('private channel: invitation, name and topic, archive, notify level', async ({ person }) => {

@@ -798,7 +798,9 @@ tutulan bir thread'e yanıt, yalnız konuşma sessize alınmamış ve bildirim d
 okur, yanıtlar da okunmuş sayılır); değişen Etkinlik görünümüdür. **Bu cihazın** okuma raporu (`ChatClient.markRead`,
 motorun `markReadLocal`'ı) imleci Etkinlik'te öğesi olan bir yanıtın (bahsetme, herkese seslenme, kullanıcının yanıt
 dizisine yanıt) üzerinden geçirirse ve o yanıt bu oturumda konu panelinde çizilmemişse, öğe `StoredActivity.unseen` ile
-"görülmeden geçildi" diye işaretlenir. Silinmiş ya da artık kullanıcıdan veya herkesten bahsetmeyen mesaj işaretlenmez;
+"görülmeden geçildi" diye işaretlenir. Bu cihazın kendi kök mesajı da (`Ack`'i ya da `Ack`'ten önce gelen, girdisi hâlâ
+giden kutusunda olan kendi `MessageAppended`'ı) imleci ilerletince geçtiği aralığa aynı yardımcıyla aynı işaret konur
+(P20 (hd) (a)); başka cihazdan gönderilen kendi kök imleci yalnız öğretir. Silinmiş ya da artık kullanıcıdan veya herkesten bahsetmeyen mesaj işaretlenmez;
 işaretliyken silinir ya da düzenlemeyle bahsetmesini kaybederse işaret kalkar. İşaret cihazdaki öğeyle birlikte saklanır
 (yeniden yüklemede kalır), tele hiç girmez. Başka cihazın okuması (`ReadUpdated`, `/sync` satırı) bu cihazda imleci
 yalnız öğretir: işaret koymaz. İşaret, panel yanıtı çizince ya da kullanıcı öğeyi Etkinlik'ten açınca kalkar

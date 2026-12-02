@@ -76,6 +76,7 @@ export function ChannelDialog({
   onOpenChange,
   onChanged,
   onLeft,
+  onOpenChannel,
 }: {
   readonly team: Team;
   readonly channel: Channel;
@@ -85,6 +86,8 @@ export function ChannelDialog({
   readonly onOpenChange: (open: boolean) => void;
   readonly onChanged: (channel: Channel) => void;
   readonly onLeft: () => void;
+  /** Replaces the "open the channel" link's own navigation (details opened for the conversation). */
+  readonly onOpenChannel?: (() => void) | undefined;
 }) {
   const t = useT(teamsMessages);
   const client = useChatClient();
@@ -225,6 +228,20 @@ export function ChannelDialog({
               to="/teams/channel/$conversationId"
               params={{ conversationId: channel.id }}
               className="rounded-md border border-line-strong px-3 py-1.5 text-md font-semibold hover:bg-hover"
+              onClick={(event) => {
+                // A click that opens another tab or window keeps the link's own behaviour.
+                if (
+                  onOpenChannel === undefined ||
+                  event.button !== 0 ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                )
+                  return;
+                event.preventDefault();
+                onOpenChannel();
+              }}
             >
               {t('openChannel')}
             </Link>
