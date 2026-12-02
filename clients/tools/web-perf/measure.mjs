@@ -29,6 +29,8 @@ import * as esbuild from 'esbuild';
 import { chromium } from 'playwright-core';
 // The one production build of the web app, shared with the end-to-end rig (apps/web/e2e/rig).
 import { buildWeb } from '../../apps/web/e2e/rig/web-build.ts';
+// The rule by which a row counts: the user could see it (shown.ts; README, "Satır ne zaman sayılır").
+import { rowShown } from './shown.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -159,7 +161,8 @@ function serve() {
 
 // ---- Browser ----------------------------------------------------------------------------------
 
-const probe = readFileSync(join(here, 'probe.js'), 'utf8');
+/** probe.js with the rule in front of it, in a scope of its own (nothing of it is a page global). */
+const probe = `(() => {\nconst rowShown = ${rowShown.toString()};\n${readFileSync(join(here, 'probe.js'), 'utf8')}\n})();`;
 const FEATURE_LEVEL = Number(args['feature-level']);
 
 /**
@@ -287,10 +290,11 @@ async function runOnce(profile, seed, variant, throttle, run) {
       run,
       coldListMs: cold.listRow,
       coldAppListMs: cold.listRow === null ? null : cold.listRow - cold.documentAt,
+      coldListDomMs: cold.listRowDom,
       coldDocumentMs: cold.documentAt,
     };
     // A build without the timeline on the conversation's route (before m3-web-stitch): the list only.
-    if (cold.firstRow === null) return listOnly;
+    if (cold.firstRow === null && cold.firstRowDom === null) return listOnly;
     if (args.split) return { ...listOnly, split: await splitRun(page, cdp, others, run) };
     // What the rows were drawn at: pressable reaction chips exist only at feature level 3.
     listOnly.pressableChips = await page.evaluate(
@@ -324,21 +328,30 @@ async function runOnce(profile, seed, variant, throttle, run) {
       async ([id, seq]) => {
         // A build that cannot open there (it pages back at most 2,000 rows) never paints the row:
         // its time is null, and the time until its timeline shows rows of this conversation is kept.
-        // Only rows of the list this navigation drew count (probe.js, `freshRow`): the previous
+        // Only rows of the list this navigation drew count (probe.js, `freshRows`): the previous
         // conversation's rows are still in the DOM when the path changes.
-        const before = window.__perf.feeds();
-        const started = window.__perf.navigate(`/chat/${id}`);
-        const shown = (test) => window.__perf.when(test, 15_000).catch(() => null);
-        const settled = await shown(
-          () =>
-            document.querySelector('[aria-busy="true"]') === null &&
-            window.__perf.freshRow('[data-row][data-seq]', before),
-        );
-        const painted = await shown(() => window.__perf.freshRow(`[data-seq="${seq}"]`, before));
+        const perf = window.__perf;
+        const before = perf.feeds();
+        const started = perf.navigate(`/chat/${id}`);
+        const at = (promise) => promise.catch(() => null);
+        const idle = () => document.querySelector('[aria-busy="true"]') === null;
+        const [settled, settledDom, painted] = await Promise.all([
+          at(perf.when(() => idle() && perf.freshRow('[data-row][data-seq]', before), 15_000)),
+          at(
+            perf.when(
+              () => idle() && perf.freshRows('[data-row][data-seq]', before).length > 0,
+              15_000,
+            ),
+          ),
+          perf.whenRow(() => perf.freshRows(`[data-seq="${seq}"]`, before), 15_000),
+        ]);
+        const since = (time) => (time === null || time === undefined ? null : time - started);
         return {
-          ms: painted === null ? null : painted - started,
-          settledMs: settled === null ? null : settled - started,
-          rows: window.__perf.timelineRows(),
+          ms: since(painted?.shown),
+          domMs: since(painted?.dom),
+          settledMs: since(settled),
+          settledDomMs: since(settledDom),
+          rows: perf.timelineRows(),
         };
       },
       [seed.unreadId, SEED.unreadFrom],
@@ -400,17 +413,32 @@ async function runOnce(profile, seed, variant, throttle, run) {
       unreadOpenRows: unreadOpen.rows,
       coldFirstRowMs: cold.firstRow,
       coldReadyMs: cold.ready,
-      coldAppFirstRowMs: cold.firstRow - cold.documentAt,
-      switchMs: median(switches),
-      switchBackMs: median(switchesBack),
-      bigOpenMs: bigOpen,
+      coldAppFirstRowMs: cold.firstRow === null ? null : cold.firstRow - cold.documentAt,
+      switchMs: runMedian(switches.map((open) => open.ms)),
+      switchBackMs: runMedian(switchesBack.map((open) => open.ms)),
+      bigOpenMs: bigOpen.ms,
       sendSmallMs: sendSmall.sent.ms,
       sendSmallLongest: frameStats(sendSmall.frames).longest,
       sendLargeMs: sendLarge.sent.ms,
       sendLargeLongest: frameStats(sendLarge.frames).longest,
       scroll: frameStats(scroll),
       jumps: scroll.jumps.slice(0, 10),
-      jumpMs: jump,
+      jumpMs: jump.ms,
+      // The same moments by the rule before m3-web-open (the row in the DOM, seen or not).
+      dom: {
+        coldListMs: cold.listRowDom,
+        coldFirstRowMs: cold.firstRowDom,
+        coldReadyMs: cold.readyDom,
+        coldAppFirstRowMs: cold.firstRowDom === null ? null : cold.firstRowDom - cold.documentAt,
+        switchMs: runMedian(switches.map((open) => open.domMs)),
+        switchBackMs: runMedian(switchesBack.map((open) => open.domMs)),
+        bigOpenMs: bigOpen.domMs,
+        sendSmallMs: sendSmall.sent.domMs,
+        sendLargeMs: sendLarge.sent.domMs,
+        jumpMs: jump.domMs,
+        unreadOpenMs: unreadOpen.domMs,
+        unreadSettledMs: unreadOpen.settledDomMs,
+      },
     };
   } finally {
     await context.close();
@@ -505,6 +533,7 @@ function splitOf(open) {
     feedMs: first((mark) => mark.feed),
     rowsMs: first((mark) => mark.rows > 0),
     rowMs: first((mark) => mark.row),
+    rowShownMs: first((mark) => mark.rowShown),
     reads: reads.length,
     firstReadMs: reads.length === 0 ? null : at(Math.min(...reads.map((read) => read.start))),
     lastReadMs:
@@ -536,6 +565,7 @@ function traceSplit(events, open) {
     .sort((a, b) => a.ts - b.ts || b.dur - a.dur);
   const clip = (start, end) => Math.max(0, Math.min(end, to) - Math.max(start, from));
   const groups = { script: 0, style: 0, layout: 0, paint: 0, gc: 0, task: 0 };
+  let layouts = 0;
   const stack = [];
   const nodes = main.map((event) => ({ event, end: event.ts + event.dur, children: 0 }));
   let busy = 0;
@@ -547,6 +577,7 @@ function traceSplit(events, open) {
     stack.push(node);
   }
   for (const node of nodes) {
+    if (node.event.name === 'Layout') layouts += 1;
     const self = clip(node.event.ts, node.end) - node.children;
     groups[traceGroup(node.event.name)] += Math.max(0, self);
   }
@@ -559,6 +590,7 @@ function traceSplit(events, open) {
     gcMs: ms(groups.gc),
     taskMs: ms(groups.task),
     idleMs: ms(to - from - busy),
+    layouts,
   };
 }
 
@@ -593,8 +625,12 @@ function splitSummary(results) {
     row('the new feed in the DOM', (open) => open.feedMs);
     row('its first row in the DOM', (open) => open.rowsMs);
     row('the newest row in the DOM', (open) => open.rowMs);
+    row('the newest row shown (by a DOM change)', (open) => open.rowShownMs);
     row('DOM commits until the paint', (open) => open.commits);
-    row('painted (the bracket, with the split observer)', (open) => open.totalMs);
+    row(
+      'painted, the newest row shown (the bracket, with the split observer)',
+      (open) => open.totalMs,
+    );
     row('main thread: script', (open) => open.trace?.scriptMs);
     row('main thread: style', (open) => open.trace?.styleMs);
     row('main thread: layout', (open) => open.trace?.layoutMs);
@@ -602,6 +638,7 @@ function splitSummary(results) {
     row('main thread: gc', (open) => open.trace?.gcMs);
     row('main thread: task overhead', (open) => open.trace?.taskMs);
     row('main thread: idle (no task ran)', (open) => open.trace?.idleMs);
+    row('layout passes', (open) => open.trace?.layouts);
   }
   const heap = results
     .map((result) => result.split?.heapPerOpenKb)
@@ -638,6 +675,14 @@ async function seedBundleCached() {
   return cachedBundle;
 }
 
+/**
+ * The median of one run's opens, or `null` when one of them never showed its row: a run with an
+ * open that failed is not read from the opens that did not.
+ */
+function runMedian(values) {
+  return values.some((value) => typeof value !== 'number') ? null : median(values);
+}
+
 function median(values) {
   const sorted = values.filter((value) => typeof value === 'number').sort((a, b) => a - b);
   if (sorted.length === 0) return NaN;
@@ -645,22 +690,35 @@ function median(values) {
   return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+/** A time of the progress line: whole ms, or that the row was never shown. */
+function roundMs(value) {
+  return typeof value === 'number' ? `${String(Math.round(value))} ms` : 'never shown';
+}
+
 function summary(results) {
   const rows = [];
+  // A row waited for and never shown is `null` (probe.js): such runs are counted beside the
+  // line, never left out silently; a line none of whose runs showed its row still appears.
   const metric = (name, pick, digits = 1) => {
-    const values = results
-      .map((result) => {
-        try {
-          return pick(result);
-        } catch {
-          return undefined;
-        }
-      })
-      .filter((value) => typeof value === 'number' && !Number.isNaN(value));
-    if (values.length === 0) return;
+    const picked = results.map((result) => {
+      try {
+        return pick(result);
+      } catch {
+        return undefined;
+      }
+    });
+    const values = picked.filter((value) => typeof value === 'number' && !Number.isNaN(value));
+    const never = picked.filter((value) => value === null).length;
+    const runs = values.length + never;
+    if (runs === 0) return;
+    const note = `never shown in ${String(never)} of ${String(runs)} runs`;
+    if (values.length === 0) {
+      rows.push(`| ${name} | ${note} | – |`);
+      return;
+    }
     const sorted = [...values].sort((a, b) => a - b);
     rows.push(
-      `| ${name} | ${median(values).toFixed(digits)} | ${sorted[0].toFixed(digits)}–${sorted.at(-1).toFixed(digits)} |`,
+      `| ${name} | ${median(values).toFixed(digits)}${never === 0 ? '' : ` (${note})`} | ${sorted[0].toFixed(digits)}–${sorted.at(-1).toFixed(digits)} |`,
     );
   };
   metric('cold start → first conversation list row painted, ms', (r) => r.coldListMs);
@@ -704,6 +762,28 @@ function summary(results) {
     (r) => r.unreadSettledMs,
   );
   metric('open at a first unread 4,000 back: timeline rows in the DOM', (r) => r.unreadOpenRows, 0);
+  // The rule before m3-web-open: the same moments when the row was in the DOM, shown or not.
+  const old = (name, key) => {
+    metric(`${name} (old rule: in the DOM), ms`, (r) => r.dom[key]);
+  };
+  old('cold start → first conversation list row painted', 'coldListMs');
+  old('cold start → first timeline row painted', 'coldFirstRowMs');
+  old('cold start → ready to write', 'coldReadyMs');
+  old('cold start: HTML arrived → first timeline row painted', 'coldAppFirstRowMs');
+  old('conversation switch → newest row painted', 'switchMs');
+  old('switch back → newest row painted', 'switchBackMs');
+  old('100k conversation open → newest row painted', 'bigOpenMs');
+  old('send at a 50-row window → pending row painted', 'sendSmallMs');
+  old('send at the grown window → pending row painted', 'sendLargeMs');
+  old('jump to a seq → target row painted', 'jumpMs');
+  old('open at a first unread 4,000 back → its row painted', 'unreadOpenMs');
+  old('open at a first unread 4,000 back → rows shown, no spinner', 'unreadSettledMs');
+  // Runs that drew a timeline (a build without one on the route has no jump).
+  const jumped = results.filter((r) => 'jumpMs' in r);
+  const shownIn = (pick) => jumped.filter((r) => typeof pick(r) === 'number').length;
+  console.log(
+    `jump target never shown within 15 s in ${String(jumped.length - shownIn((r) => r.jumpMs))} of ${String(jumped.length)} runs (in the DOM in ${String(shownIn((r) => r.dom?.jumpMs))})`,
+  );
   console.log(
     `first unread row reached in ${String(results.filter((r) => typeof r.unreadOpenMs === 'number').length)} of ${String(results.filter((r) => 'unreadOpenRows' in r).length)} runs`,
   );
@@ -738,8 +818,8 @@ try {
                 .map((open) => open.totalMs.toFixed(1))
                 .join(', ')} ms`
             : result.coldFirstRowMs === undefined
-              ? `list ${String(Math.round(result.coldListMs))} ms (no timeline on the route)`
-              : `list ${String(Math.round(result.coldListMs))} ms, first row ${result.coldFirstRowMs.toFixed(0)} ms (app ${result.coldAppFirstRowMs.toFixed(0)}), jump ${result.scroll.maxJumpPx.toFixed(0)} px, pressable chips ${String(result.pressableChips)}`,
+              ? `list ${roundMs(result.coldListMs)} (no timeline on the route)`
+              : `list ${roundMs(result.coldListMs)}, first row ${roundMs(result.coldFirstRowMs)} (app ${roundMs(result.coldAppFirstRowMs)}), scroll jump ${result.scroll.maxJumpPx.toFixed(0)} px, pressable chips ${String(result.pressableChips)}`,
         );
         results.push(result);
       }

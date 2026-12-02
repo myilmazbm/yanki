@@ -1,9 +1,10 @@
 // A revisit (m3-web-switch3): the list of a conversation opened a moment ago mounts from the sizes
 // it measured when the conversation was left, is placed at its end in its first resize
 // observation and draws the newest rows there at once; when those sizes may no longer be true it
-// measures as a first open does. jsdom has no layout: the resize observations are driven by hand,
-// the list's width is a stub.
-import { act, cleanup, render, screen } from '@testing-library/react';
+// measures as a first open does. A first open, an open at the first unread message and a jump
+// (m3-web-open) mount the same way from sizes measured off screen. jsdom has no layout: the resize observations are driven by hand, the
+// list's width and the measured sizes are stubs.
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { ConversationTimeline } from '../../src/features/timeline/index.ts';
 import {
@@ -130,4 +131,95 @@ test('rows that changed while away are not drawn from the kept sizes', async () 
   view.rerender(<ConversationTimeline conversationId={CONVERSATION} />);
   expect(keptBoxes()).toBe(0);
   expect(await screen.findByText('message 31')).not.toBeNull();
+});
+
+/**
+ * A layout for the first open (m3-web-open): the box the rows are measured in and the list's
+ * scroller are 400 px high, every row drawn there 50 px. jsdom has no layout of its own.
+ */
+function stubLayout(): void {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.matches('[data-measuring],[data-virtuoso-scroller]') ? 400 : 0;
+  });
+  // jsdom's own boxes are all empty: only the measured rows get one.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return DOMRect.fromRect({
+      x: 0,
+      y: 0,
+      width: 800,
+      height: this.matches('[data-measure-row]') ? 50 : 0,
+    });
+  });
+}
+
+test('a first open draws its rows once off screen, mounts from their sizes and is placed at the newest row in its first observation', async () => {
+  stubLayout();
+  const chat = new FakeChat();
+  chat.add(...Array.from({ length: 30 }, (_, index) => message(index + 1)));
+  render(<ConversationTimeline conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  // Mounted from the measured sizes (never hidden, never at its top): boxes until placed.
+  await waitFor(() => {
+    expect(keptBoxes()).toBeGreaterThan(0);
+  });
+  expect(document.querySelector('[data-measuring]')).toBeNull();
+  expect(newestRow()).toBeNull();
+  let drawn: { boxes: number; newest: boolean } | undefined;
+  act(() => {
+    HandDrivenResizeObserver.reportScroller();
+    drawn = { boxes: keptBoxes(), newest: newestRow() !== null };
+  });
+  expect(drawn).toEqual({ boxes: 0, newest: true });
+});
+
+test('a jump is placed with its target in the middle of the list, in the same step', async () => {
+  stubLayout();
+  const chat = new FakeChat();
+  chat.add(...Array.from({ length: 30 }, (_, index) => message(index + 1)));
+  render(<ConversationTimeline conversationId={CONVERSATION} targetSeq={15n} />, {
+    wrapper: providers(chat),
+  });
+  await waitFor(() => {
+    expect(keptBoxes()).toBeGreaterThan(0);
+  });
+  const scroller = document.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+  let drawn: { top: number | undefined; target: boolean } | undefined;
+  act(() => {
+    HandDrivenResizeObserver.reportScroller();
+    drawn = {
+      top: scroller?.scrollTop,
+      target: document.querySelector('[data-seq="15"]') !== null,
+    };
+  });
+  // jsdom has no header box. Above the target: the two first rows at the list's estimate (28 px,
+  // off screen, not measured) and twelve measured rows of 50 px; then half the target, less half
+  // the list.
+  expect(drawn).toEqual({ top: 2 * 28 + 12 * 50 + 25 - 200, target: true });
+});
+
+test('an open at the first unread message is placed with that row at the top of the list, in the same step', async () => {
+  stubLayout();
+  const chat = new FakeChat();
+  chat.add(...Array.from({ length: 30 }, (_, index) => message(index + 1)));
+  // Read up to seq 9: the conversation opens at seq 10.
+  chat.patch({ lastReadSeq: 9n, unread: 21n });
+  render(<ConversationTimeline conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  await waitFor(() => {
+    expect(keptBoxes()).toBeGreaterThan(0);
+  });
+  const scroller = document.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+  let drawn: { top: number | undefined; unread: boolean } | undefined;
+  act(() => {
+    HandDrivenResizeObserver.reportScroller();
+    drawn = {
+      top: scroller?.scrollTop,
+      unread: document.querySelector('[data-seq="10"]') !== null,
+    };
+  });
+  // jsdom has no header box. Above the first unread row (seq 10): nine rows at the list's estimate
+  // (28 px, not measured: the stretch measured starts at that row).
+  expect(drawn).toEqual({ top: 9 * 28, unread: true });
 });

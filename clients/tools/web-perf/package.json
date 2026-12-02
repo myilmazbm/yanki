@@ -8,7 +8,8 @@
   "scripts": {
     "measure": "node measure.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",

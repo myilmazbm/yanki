@@ -831,7 +831,12 @@ açılış yeni ve boş bir kutu alır. Web uygulaması konuşmadan ayrılırken
 yeni kısmıysa o kısım), satırın boyunu değiştiren öteki girdiler (okunmamış ayracı, atlama hedefinin işareti, M3 parçaları,
 kuyruktaki gönderimin çevrimdışı hâli, hata notu), sayfanın görünüşü (belge kökünün öznitelikleri: tema, dil; yakınlaştırma)
 ve listenin kutusu (genişliği, yazı boyu) o anki gibiyse liste bu boylarla kurulur, ilk gözleminde sonuna yerleştirilir ve
-satırları orada, o kare boyanmadan çizer. Biri farklıysa liste ilk açılıştaki gibi ölçer. Kutu bir kez okunur (geri dönüş onu
+satırları orada, o kare boyanmadan çizer. Biri farklıysa liste ilk açılıştaki gibi ölçer. **Saklanan boy olmayan her
+yerleştirme** (ilk açılış, atlama, en yenilere dönüş; `m3-web-open`, `measuredOpen.ts`) aynı yoldan kurulur: açıldığı yerin
+çevresindeki satırlar listenin kutusuyla aynı bir kutuda bir kez, boyanmadan çizilir ve ölçülür (ekranı kaplamıyorlarsa aynı
+adımda daha fazlası), liste bu boylarla kurulur ve ilk gözleminde yerleşir: en yeni mesaj altta, ilk okunmamış üstte,
+atlama hedefi ortada. Kütüphanenin kendi yerleşimi (liste başlangıç konumuna varana kadar `visibility: hidden`, dört kare ve
+150 ms'lik bir bekleme) kullanılmaz; yerleşim düzeni olmayan ortamda (kutunun yüksekliği 0) liste yine kendisi ölçer. Kutu bir kez okunur (geri dönüş onu
 boşaltır, ayrılış yeniden doldurur); satırları pencereninkilerdir, kendi payı ölçülen boylardır. Ölçülen ağırlık birkaç kB
 değildir: `web-perf --split`'in yığın satırı (açılan konuşma başına, GC sonrası) bununla 139–149 kB, öncesinde 109–134 kB
 okudu; tutulan pencere başına yaklaşık 10–35 kB fazla, elli pencerede en çok yaklaşık 1,8 MB. Farkın dökümü çıkarılmadı;

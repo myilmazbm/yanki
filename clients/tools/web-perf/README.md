@@ -56,6 +56,26 @@ denetim, yol değiştiğinde ekranda duran önceki konuşmanın satırını bulu
 **2026-12-01:** bu değişiklikten önce alınan konuşma geçişi ve geri geçiş sayıları, önceki konuşmanın satırıyla eşleşmiş
 geçişlerle (yaklaşık 5–8 ms) gerçek geçişlerin karışımıdır ve geçerli değildir.
 
+### Satır ne zaman sayılır (`m3-web-open`, P20 (gz) 1)
+
+Bir ölçüyü bitiren satır kullanıcının görebildiği satırdır (`shown.ts`, `rowShown`; `measure.mjs` onu `probe.js`'in önüne
+koyar). Satır DOM'dadır ve: kendi hesaplanmış `visibility`'si `visible`'dır (görünürlük kalıtılır: gizli bir atanın altındaki
+satır, kendisi yeniden görünür yapılmadıkça gizlidir); ne kendisi ne bir atası `display: none` ya da tümüyle saydam
+(`opacity: 0`) değildir; kutusunun bir parçası görüntü alanının ve içeriğini kırpan her atanın (listenin kaydırıcısı dahil)
+kutusunun içindedir; ve üstünü bir şey örtmez: görünen parçasının ortasından geçen yatay çizgide üç noktadan en az birinde
+isabet denetimi (`elementFromPoint`) satırın kendisine ya da bir çocuğuna varır. Denetim DOM değişikliklerinde ve kaydırma
+olaylarında yapılır, karede bir değil (her karede bakmak sayfaya kendi çizmeyeceği kareleri çizdirirdi). Bu kural bir satırı
+bekleyen her yerde aynıdır: soğuk açılışta listenin ve zaman çizelgesinin ilk satırı, yazmaya hazır, geçiş, geri dönüş, 100k
+açılışı, atlama, ilk okunmamışta açılış, gönderim. `pointer-events: none` olan bir örtü isabet denetiminde görünmez ve
+yakalanmaz.
+
+Her bekleyiş aynı anın eski okumasını da kaydeder: satırın görünür olup olmadığına bakmadan DOM'a girdiği an (`m3-web-open`
+öncesinin kuralı). Özette bu satırlar "(old rule: in the DOM)" diye ayrıca yazılır; düzeltmenin büyüklüğü aynı koşuda görünür.
+15 sn içinde hiç görünmeyen satırın süresi boştur ve özet satır bekleyen her ölçünün yanında kaç koşuda görünmediğini söyler
+("never shown in k of n runs"; hiçbir koşuda görünmeyen ölçü de satırını alır, örneğin `main`'de atlama hedefi gizli çizilip
+yeniden atılıyor ve hiç görünmüyordu). Koşu başına beş açılışın ortancası olan ölçülerde (geçiş, geri geçiş) açılışlardan biri
+görünmediyse koşunun değeri de boştur: kalan açılışların ortancası yazılmaz.
+
 Gönderilen mesajlar koşu sonunda kuyruktan silinir (`seed.ts`, `__yankiClearOutbox`), sonraki koşu aynı yerden başlar.
 
 ## Bu betik neyi ölçmez
@@ -67,8 +87,9 @@ Gönderilen mesajlar koşu sonunda kuyruktan silinir (`seed.ts`, `__yankiClearOu
 ## Bağımlılıklar
 
 Betik `@yanki/web-perf` çalışma alanı paketidir (P20 (ca), `m3-quality`): `playwright-core`, `esbuild` ve
-`@yanki/storage-idb` kendi bağımlılıklarıdır; `seed.ts` tip denetiminden, üç dosya lint'ten geçer (`pnpm --filter
-@yanki/web-perf typecheck`, `lint`; `pnpm --filter @yanki/web-perf measure` betiği çalıştırır). Web uygulamasının üretim
+`@yanki/storage-idb` kendi bağımlılıklarıdır; `seed.ts` ve `shown.ts` tip denetiminden, dosyaların hepsi lint'ten geçer,
+`shown.test.ts` görünürlük kuralını tarayıcısız sınar (`pnpm --filter @yanki/web-perf typecheck`, `lint`, `test`;
+`pnpm --filter @yanki/web-perf measure` betiği çalıştırır). Web uygulamasının üretim
 derlemesini uçtan uca akışlarla aynı yardımcı yapar (`apps/web/e2e/rig/web-build.ts`): ölçülen ve sınanan derleme aynıdır.
 Gerçek düğümle bir ölçüm gerekirse (canlı mesajlar) aynı klasörün düzeneği düğümü kurar, tohumlar ve kaldırır
 (`apps/web/e2e/README.md`).
@@ -199,6 +220,10 @@ tek gözlemci çağrısında gelir), bir yükleme göstergesinin görünüşü, 
 IndexedDB okumasının başlangıcı ve yanıtı; aynı anda alınan tarayıcı izinden ana iş parçacığının betik, stil, yerleşim,
 boyama, çöp toplama ve boş süresi. Sonda 20 konuşma daha açılır ve çöp toplamadan sonra her birinin bıraktığı JS yığını
 yazılır (bellekte tutulan pencerenin ağırlığı). Ek gözlemci biraz maliyet katar: dökümün toplamı kayıt satırı değildir.
+`m3-web-open`'dan beri satırın görünür olup olmadığına bakan denetim (`shown.ts`: atalarının hesaplanmış stili ve
+`elementFromPoint`) aralığın içindeki her DOM değişikliğinde koşar ve uygulamanın işinin ortasında stil ve yerleşim hesabını
+zorlar; izdeki betik, stil ve yerleşim süreleri ile yerleşim geçişi sayısı bu zorlanmış hesapları da içerir. Önce/sonra
+karşılaştırması iki yanda aynı denetimle alındığından adildir; mutlak döküm ise uygulamanın payından biraz büyüktür.
 
 İlk ölçüm (2026-12-02, paylaşılan makine, yük dosyası yokken; doğal hız, Edge 158, 1920×1080; üç koşu × beş açılış,
 ortanca; tanıdır). "Önce" `e54c662`, "sonra" son açılan pencerelerin bellekte tutulması:
@@ -220,3 +245,33 @@ satırlar ilk işlemededir; yeni listeyle ilk satır arasındaki ~12 ms sanal li
 işlemede çizmesidir. Geri dönüşteki 51 okuma pencerenin değil, listenin önceden istediği eski sayfanındır (ekranın
 gösterdiği satırlar pencerenin üst 25 satırına değer; ilk açılışta da olur, satırlar çizildikten sonra başlar). Tutulan
 pencere başına yaklaşık 52 kB (50 satır): 50 pencere ~2,6 MB; en çok 200 satırlık bir pencereyle üst sınır ~10 MB.
+
+## `m3-web-open`: görünür satır ve gizli evresiz ilk açılış (2026-12-02)
+
+Koşullar: geliştirme makinesi (16 çekirdek, ayrık GPU), Edge 158, yeni headless, 1920×1080, özellik düzeyi 3, doğal hız;
+pilot aynı makinede koşuyordu, kümeler yük dosyası yokken alındı ve sonda yeniden bakıldı (tanıdır, kayıt değildir). Sırayla
+önce, sonra, önce, sonra; her küme beş koşu, ortanca. "Önce" `main` (`154ec4d`) uygulamasıdır, düzeltilmiş araçla ölçülür;
+parantez içi aynı koşuların eski kuralla (satır DOM'da, görünür olsun olmasın) okumasıdır.
+
+|                                                  | önce 1        | sonra 1     | önce 2        | sonra 2     |
+| ------------------------------------------------ | ------------- | ----------- | ------------- | ----------- |
+| konuşma geçişi (diskten ilk açılış), ms          | 216,1 (66,9)  | 31,8        | 218,3 (69,5)  | 34,5        |
+| geri dönüş (bellekten), ms                       | 25,1 (25,1)   | 24,9        | 25,1 (25,1)   | 24,7        |
+| soğuk açılış → yazmaya hazır, ms                 | 1587 (1587)   | 1410        | 1585 (1585)   | 1401        |
+| soğuk açılış: belge → ilk zaman çizelgesi satırı | 579 (456)     | 432         | 587 (456)     | 431         |
+| 100k konuşmaya geçiş, ms                         | 220,3 (69,3)  | 38,0        | 221,6 (68,8)  | 37,8        |
+| `seq`'e atlama → hedef satır, ms                 | hiç (65,0)    | 39,8        | hiç (65,6)    | 36,2        |
+| ilk okunmamışta açılış (4.000 geride), ms        | 431,8 (202,1) | 192,8       | 433,0 (200,3) | 180,9       |
+| gönderim, büyümüş pencere, ms                    | 178,0 (39,3)  | 34,0        | 178,3 (38,4)  | 40,6        |
+| yukarı kaydırma: p99 / en uzun kare, ms          | 20,3 / 23,7   | 22,0 / 24,9 | 21,2 / 23,8   | 20,4 / 23,4 |
+| yukarı kaydırma: en büyük zıplama, px            | 0             | 0           | 0             | 0           |
+
+"Hiç": `main`'de atlama hedefi (100k konuşmada `seq` 99.850) beş koşunun beşinde gizli çizilip yeniden atılıyor, liste
+hedefin birkaç satır üstünde duruyordu; eski kural onu gizliyken DOM'da gördüğü için 65 ms okuyordu. "Soğuk açılış → yazmaya
+hazır" satırı koşuların çoğunda tarayıcının ~970 ms'lik başlangıç bekleyişini içerir (yukarıdaki açık noktalar).
+
+Bir ilk açılışın dökümü (`--split`, üç koşu × beş açılış, ortanca; yol değişiminden): önce yeni liste 11 ms'de DOM'da,
+en yeni satır 58 ms'de DOM'da ama gizli, 206 ms'de görünür; arada ana iş parçacığı 162 ms boştur (kütüphanenin dört karesi,
+kaydırması ve 150 ms'lik yerleşme süresi). Sonra liste 21 ms'de, en yeni satır 27 ms'de görünür olarak gelir, boyama 34
+ms'dir; ana iş parçacığı betik 27,3 → 16,4 ms, yerleşim 6,3 → 4,2 ms, yerleşim geçişi 10 → 6 (iki yanda da aracın görünürlük
+denetiminin zorladığı hesaplar dahil; yukarıdaki "Geçişin dökümü"ne bakın).
