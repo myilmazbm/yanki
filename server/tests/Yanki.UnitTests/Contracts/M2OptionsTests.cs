@@ -54,7 +54,7 @@ public sealed class M2OptionsTests
         Assert.Equal(500, options.ReplayMaxFramesPerConversation);
         Assert.Equal(2_000, options.ReplayMaxFramesPerHello);
         Assert.Equal(500, options.ReplayPageSize);
-        Assert.Equal(8, options.CatchUpMaxConcurrentReads);
+        Assert.Equal(16, options.CatchUpMaxConcurrentReads);
         Assert.Equal(10_000, options.CatchUpMaxQueuedReads);
         Assert.Equal(10, options.ReplayHellosPerMinute);
         Assert.Equal(50, options.SequencerGapFillDelayMs);

@@ -193,7 +193,7 @@ public sealed class RealtimeOptions
     /// of them share one SQL Server: size it against SQL's processors and the number of api nodes (docs/configuration.md).
     /// </summary>
     [Range(1, 1_024)]
-    public int CatchUpMaxConcurrentReads { get; set; } = 8;
+    public int CatchUpMaxConcurrentReads { get; set; } = 16;
 
     /// <summary>
     /// M3 (m3-wave): HTTP catch-up reads (<c>/sync</c>, <c>/changes</c>) that may wait for the admission at once on this
