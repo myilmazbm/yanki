@@ -1322,6 +1322,34 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   istemcinin beklemesine uymaz (yalnız yeni başlayanlar bekler): kabul edilir, başlamış iş biter. (4) Üreteç gövdedeki
   `retryAfterMs` yerine `Retry-After` başlığını okur (tam saniye, yukarı yuvarlı): kabul edilir. (5) Bütçeyi aşan Hello
   yolunun iki çağrı yeri testle sabitlenmedi (seyrek yol): kabul edilir.
+  (gv) **`m3-web-fixes7` birleşti (2026-12-02): pilotun ilk ajan oturumlarının web bulguları.** *Yükleme ve bağlantı:*
+  sonradan yüklenen bir parça yüklenemezse kalıcı bozulmaz; yerinde "Bu bölüm yüklenemedi…" notu ve "Yeniden dene" çıkar,
+  bağlantı dönünce kendiliğinden denenir; "yeni sürüm" metni yalnız kanıt varsa gösterilir (giriş betiği değişmiş ya da parça
+  404/410). Çekirdek platformun ağ sinyalini kullanır (`WsClientOptions.network`, çekirdeğin tek yeni genel yüzeyi): ağ yokken
+  geri çekilme tırmanmaz, ağ dönünce deneme 2 sn içine çekilir, açık bağlantıda sinyal değişince bir Ping daha gider. Sırada
+  bekleyen gönderim ve silme öyle adlandırılır ("Sırada: …", "Bağlantı gelince silinecek"). *Adlar:* kanal, takım ağacının
+  dışındaki her yerde "kanal · takım" diye adlandırılır (tek kural, veri katmanında); aynı adlı kanal oluşturulmaz (uyarı ve
+  "Kanala git" ya da "Katıl"), aynı adlı takımda not çıkar, engellenmez. *Arama ve atlama:* yanıt isabeti konusunu açar; atlama
+  hedefi işaretlenir, sekme durağı olur ve odağı alır (alan, iletişim kutusu ya da menüden almaz); parçacığın kesik ucunda
+  yarım sözcük atılır. *Yeni:* grup ayrıntıları iletişim kutusu (üyeler, kişi ekleme, sahibin çıkarması, ayrılma). Metinlerde
+  "anmak" yerine "bahsetmek" ve "herkese seslenmek". *Sayılar (paylaşılan makine, tanı):* ilk yük 236,3 → 241,8 kB (kapı 250);
+  HTML'den ilk liste ve zaman çizelgesi satırına +15–25 ms; geçiş, kaydırma, gönderim ve atlama satırlarında tutarlı bir
+  kötüleşme yok. *Kararlar:* (1) İlk yükün ve soğuk açılışın bedeli kabul edilir (bütçelerin içinde; karşılığı, bağlantısız
+  açılan parçanın uygulamayı bozmamasıdır). Dört küçük parçanın giriş parçasına toplanması `m3-web-fixes8`'de denenir, yalnız
+  soğuk satırlar iyileşirse kalır. (2) Web veri katmanının yeni dışa aktarımları ve `useConversationName` ile
+  `useConversationNamer`'ın yeni anlamı kabul edilir: bir konuşma yalnız veri katmanının adlandırıcısıyla adlandırılır, takım
+  ağacı `{inTeam:true}` verir. (3) " · " ayırıcısı sabittir, katalog metni değildir. (4) Grup iletişim kutusundan eklenen kişi
+  geçmişi görmez (`includeHistory` yanlış, M2 K7'nin temkinli yanı); seçeneğin kullanıcıya sunulması M3'te yoktur, pilotun
+  geri bildirimine bakılır. (5) Ağ sinyali gidip geliyorsa her dönüşte deneme öne çekilir (geri çekilme büyümez): kabul edilir,
+  cihaz başınadır. (6) 198–200 birimlik gövdenin ilk sözcüğü parçacıkta kesik baş sayılabilir: kabul edilir (istemci ayıramaz;
+  ayrım sözleşme değişikliği olurdu). (7) Sayfa boştayken ayarlar, etkinlik ve takımlar önceden yüklenir; arama, yeni sohbet ve
+  yönetim yüklenmez. (8) *İzleme:* yeniden bağlanma akışı (A3) iki paketin tam koşusunda birer kez kaldı, tek başına geçer; bir
+  birim testi (`mentions.test.tsx`, sonradan yüklenen parçanın listesi) yoğun makinede bir kez zaman aşımına uğradı.
+  İkisi de `m3-web-fixes8`'in görevine yazıldı. (9) **Geri dönüş satırının iki okuması:** `m3-web-switch2`'nin yazarı 26,9 →
+  21,2 ms ölçtü; bu paketin iki yazarı, `switch2`'yi içeren tabanda 54 → 55 ms. Kaydın 6.3a'sındaki ayrışmayan fark (sessiz
+  makinede 57, tanıda 26–30) aynı şeydir. Farkı yaratan koşulu `m3-web-fixes8` bulur; web satırının sessiz yeniden alımı ondan
+  sonradır ((fo): tutmazsa adlandırılmış istisna). (10) Pilot düzeneği değişen adları izlemelidir: `m3-pilot-rig4`; pilot
+  ondan sonra yükseltilir.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
