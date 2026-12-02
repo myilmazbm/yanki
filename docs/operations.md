@@ -1037,14 +1037,21 @@ mantıksal işlemci), yük aracının `m3pair` kümesi: 15.050 kullanıcı, 50M 
 (15.000 bağlantı, 1k kanala 200 msg/s, 500 msg/s sohbet), kararlı durumun 12. dakikasında bağlantıların üçte biri (5.000)
 düşürülür; her biri `[0, 2 sn]` sonra resume kümesiyle döner ve `[0, 8 sn]` içinde `/sync` yapar. Sayılar dalga dakikasında
 gönderim→ack p99'udur (fan-out diğerleri / yeniden bağlananlar, sohbet diğerleri / yeniden bağlananlar), aynı makine durumunda
-art arda alınmış önce (sınırsız `/sync`, resume okumalarında 32) ve sonra (16) çiftidir:
+aynı gün alınmış önce (sınırsız `/sync`, resume okumalarında 32) ve sonra (16) koşularıdır:
 
 | Koşu | Fan-out p99 | Sohbet p99 | `ReplayComplete` p50 / p99 / en geç | Kabul beklemesi (resume) p50 / p99 | SQL'de aynı anda yetişme ifadesi (tepe) / çalıştırılmayı bekleyen görev (tepe) | `ResyncRequired` |
 |---|---|---|---|---|---|---|
-| önce, 20 dk | 49,0 / 49,7 ms | 53,2 / 38,1 ms | 1,11 / 2,16 / 2,41 sn | — | 21 / 12,5 | 0 |
+| önce (1. koşu), 20 dk | 35,4 / 33,7 ms | 41,3 / 25,8 ms | 1,13 / 2,10 / 2,44 sn | — | 25 / 14,8 | 0 |
+| önce (2. koşu), 20 dk | 49,0 / 49,7 ms | 53,2 / 38,1 ms | 1,11 / 2,16 / 2,41 sn | — | 21 / 12,5 | 0 |
 | sonra (16), 20 dk | 32,8 / 25,2 ms | 34,6 / 23,7 ms | 1,32 / 2,59 / 2,96 sn | 215 / 375 ms | 14 / 8,4 | 1 |
 | önce, 6 dk, düşen üçte iki (10.000) | 112,9 / 106,6 ms | 103,6 / 87,4 ms | 1,49 / 3,73 / 4,58 sn | — | 40 / 13,4 | 38 |
 | sonra (16), aynı | 80,9 / 48,1 ms | 75,1 / 47,5 ms | 1,74 / 4,27 / 5,26 sn | 279 / 673 ms | 16 / 4,2 | 99 |
+
+Üçte birlik dalgada aynı yapının iki "önce" koşusu birbirinden, sonra koşusunun öncekinden ayrıldığı kadar ayrılır (fan-out
+diğerleri 35,4 ve 49,0 ms); "sonra" satırı da ilk sonra koşusu SQL'in günlük yazmasındaki bir duraklama (`WRITELOG`) yüzünden
+atıldıktan sonra alınmış ikincisidir. Bu dalgada sınırın etkisi koşudan koşuya oynamanın içindedir ve bu sayılarla
+gösterilmiş değildir; sınırın gerçekten bağladığını üçte ikilik dalga gösterir (SQL'de aynı anda yetişme ifadesi 40'tan 16'ya,
+gönderimlerin `LCK_M_U` payı %44'ten sıfıra). Madde 3'ün düzeninde (düğüm 16 işlemci) yeniden ölçümü lider yapar.
 
 Kalan kuyruk dalganın ilk üç saniyesindedir ve iki grupta (yeniden bağlananlar ve öbürleri; bir konuşmayı düşen bir istemciyle
 paylaşan sohbet ve paylaşmayan) aynıdır: o saniyelerde düğümün 8 işlemcisi %87–96 doludur (bağlantı kabulü, `Hello`, oturum
