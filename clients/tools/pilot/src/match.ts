@@ -21,7 +21,7 @@ export function foldTitle(text: string): string {
 }
 
 const TIME = [
-  /^\d{1,2}[:.]\d{2}$/, // 14:05
+  /^\d{1,2}[:.]\d{2}(\s?[ap]\.?m\.?)?$/, // 14:05, 7:25 AM (\s takes the narrow no-break space)
   /^\d{1,2}[./-]\d{1,2}([./-]\d{2,4})?$/, // 28.11.2026, 28.11
   /^\d{1,2} \p{L}+( \d{4})?$/u, // 28 Kas 2026
   /^(dün|yesterday)$/,
@@ -29,7 +29,7 @@ const TIME = [
   /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/,
 ];
 
-/** The list's time of a last message ("14:05", "Dün", a weekday, a date). */
+/** The list's time of a last message ("14:05", "7:25 AM", "Dün", a weekday, a date). */
 export function looksLikeListTime(text: string): boolean {
   const folded = text.trim().toLocaleLowerCase('tr-TR');
   return TIME.some((pattern) => pattern.test(folded));
