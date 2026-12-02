@@ -49,6 +49,9 @@ test('mention: the @ picker, the mark, Activity, cleared on reading', async ({ p
   await item.click();
   await expect(can.page).toHaveURL(new RegExp(`/chat/${channelId}`));
   await expect(messageRows(can.page, t, 'notlara bakar mısın?')).toBeVisible();
+  await expect(messageRows(can.page, t, 'notlara bakar mısın?')).toHaveAccessibleName(
+    new RegExp(`, ${t.timeline('mentionsYou')}(,|$)`),
+  );
 
   // Read: the mark goes, and the server's count is 0.
   await expect(chatList(can.page, t).getByRole('link', { name: 'bilgi' })).not.toContainText(

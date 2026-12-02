@@ -17,7 +17,7 @@ import {
   OperationFailureAnnouncer,
 } from '../../src/features/timeline/index.ts';
 import type { MessageSlots, ReactionsPartProps } from '../../src/features/timeline/index.ts';
-import { CONVERSATION, FakeChat, message, OTHER, providers, SELF, loadParts } from './chat.tsx';
+import { CONVERSATION, FakeChat, message, OTHER, providers, SELF, T0, loadParts } from './chat.tsx';
 
 // The lazy parts are loaded before any test renders one.
 beforeAll(loadParts);
@@ -185,9 +185,11 @@ test('edit in place and delete through the actions; pending shown until the stat
   patchView(chat, 1, { displayBody: 'yeni metin', pending: ['edit'] });
   await screen.findByText('yeni metin');
   expect(within(rowOf('yeni metin')).getByText(/^Saving$|^Kaydediliyor$/)).toBeDefined();
-  expect(spokenStatus('yeni metin', /^Saving$|^Kaydediliyor$/)).toMatch(
-    /^(Kaydediliyor, Gönderildi|Saving, Sent)$/,
-  );
+  // One phrase in one box for assistive technology (P20 (hc) 3): a screen reader or the tree
+  // never splits it into ", Sent" on a line of its own.
+  const savingPhrase = /^(Kaydediliyor, Gönderildi|Saving, Sent)$/;
+  expect(spokenStatus('yeni metin', /^Saving$|^Kaydediliyor$/)).toMatch(savingPhrase);
+  expect(within(rowOf('yeni metin')).getByText(savingPhrase)).toBeDefined();
   chat.viewPatches.delete(message(1).id);
   act(() => {
     chat.stored = chat.stored.map((m) =>
@@ -199,10 +201,11 @@ test('edit in place and delete through the actions; pending shown until the stat
     expect(within(rowOf('yeni metin')).queryByText(/^Saving$|^Kaydediliyor$/)).toBeNull();
   });
   expect(within(rowOf('yeni metin')).getByText(/^edited$|^düzenlendi$/)).toBeDefined();
-  // Two phrases to a screen reader, apart (P20 (ha) 6); the eye sees "edited" and a check mark.
-  expect(spokenStatus('yeni metin', /^edited$|^düzenlendi$/)).toMatch(
-    /^(düzenlendi, Gönderildi|edited, Sent)$/,
-  );
+  // Two words apart in one phrase to a screen reader (P20 (ha) 6, (hc) 3); the eye sees "edited"
+  // and a check mark.
+  const editedPhrase = /^(düzenlendi, Gönderildi|edited, Sent)$/;
+  expect(spokenStatus('yeni metin', /^edited$|^düzenlendi$/)).toMatch(editedPhrase);
+  expect(within(rowOf('yeni metin')).getByText(editedPhrase)).toBeDefined();
 
   // Delete asks first.
   await openMenu(user, rowOf('yeni metin'));
@@ -211,6 +214,34 @@ test('edit in place and delete through the actions; pending shown until the stat
   expect(chat.changes).toHaveLength(1);
   await user.click(within(dialog).getByRole('button', { name: /^Delete$|^Sil$/ }));
   expect(chat.changes.at(-1)).toEqual(['delete', message(1).id, '']);
+});
+
+test('a row says whom it mentions: the user before everyone, everyone alone in its own words; an edit of another is one word', async () => {
+  const chat = new FakeChat();
+  chat.add(
+    message(1, { body: 'herkese', mentions: { userIds: [], everyone: true } }),
+    message(2, { body: 'ikisi', mentions: { userIds: [SELF], everyone: true } }),
+    message(3, { body: 'yalnız ben', mentions: { userIds: [SELF], everyone: false } }),
+    message(4, { body: 'kimse', editedAt: T0 }),
+    message(5, { body: 'benimki', senderId: SELF, mentions: { userIds: [], everyone: true } }),
+  );
+  render(<Screen />, { wrapper: providers(chat) });
+  await screen.findByText('benimki');
+  const label = (text: string): string => {
+    const id = rowOf(text).getAttribute('aria-labelledby') ?? '';
+    return document.getElementById(id)?.textContent ?? '';
+  };
+  const you = /, (sizden bahsediyor|mentions you)$/;
+  const everyone = /, (herkese sesleniyor|mentions everyone)$/;
+  expect(label('herkese')).toMatch(everyone);
+  expect(label('ikisi')).toMatch(you);
+  expect(label('yalnız ben')).toMatch(you);
+  for (const text of ['kimse', 'benimki']) {
+    expect(label(text)).not.toMatch(you);
+    expect(label(text)).not.toMatch(everyone);
+  }
+  // Another person's edited message: the word once, nothing hidden beside it.
+  expect(spokenStatus('kimse', /^edited$|^düzenlendi$/)).toMatch(/^(düzenlendi|edited)$/);
 });
 
 test('a refused change is told once near its message and announced; the row is at its server state', async () => {

@@ -114,8 +114,8 @@ export const MessageRow = memo(function MessageRow({
   const [dialog, setDialog] = useState<RowDialog | null>(null);
   const tabIndex = navigation === null || navigation.activeIndex === index ? 0 : -1;
   const stored = entry.kind === 'message' ? entry : undefined;
-  const mentionsMe =
-    stored !== undefined && !stored.own && self !== null && mentions(stored.view, self);
+  const mention =
+    stored === undefined || stored.own || self === null ? null : mentions(stored.view, self);
   const hot = hover || focused || pinned || dialog !== null;
 
   const onFocus = (event: FocusEvent<HTMLElement>): void => {
@@ -168,13 +168,13 @@ export const MessageRow = memo(function MessageRow({
         {...(highlighted ? { 'aria-current': 'true' as const } : {})}
         className={cx(
           'group relative flex gap-3 rounded-md border-s-2 px-2 py-0.5 outline-none focus-inset focus-visible:outline-solid hover:bg-hover',
-          mentionsMe ? 'border-accent' : 'border-transparent',
+          mention === null ? 'border-transparent' : 'border-accent',
           highlighted ? 'bg-selected ring-2 ring-accent ring-inset' : '',
         )}
       >
         <span id={labelId} className="sr-only">
           {t('messageFrom', { name, time })}
-          {mentionsMe ? `, ${t('mentionsYou')}` : ''}
+          {mention === null ? '' : `, ${t(mention === 'you' ? 'mentionsYou' : 'mentionsEveryone')}`}
           {highlighted ? `, ${t('jumpTarget')}` : ''}
         </span>
         <div className="flex w-(--yk-size-avatar-md) shrink-0 justify-center">
@@ -259,10 +259,15 @@ export const MessageRow = memo(function MessageRow({
   );
 });
 
-/** The message names the user, or everyone (drawn from the list the body is shown with). */
-function mentions(view: MessageView, self: string): boolean {
+/**
+ * Whom the message mentions, read from the list the body is shown with: the user by name first
+ * (also when everyone is mentioned too, as the Activity kind is), else everyone, else nobody.
+ */
+function mentions(view: MessageView, self: string): 'you' | 'everyone' | null {
   const list = view.displayMentions;
-  return list !== undefined && (list.everyone || list.userIds.includes(self));
+  if (list === undefined) return null;
+  if (list.userIds.includes(self)) return 'you';
+  return list.everyone ? 'everyone' : null;
 }
 
 function StoredContent({
@@ -379,23 +384,27 @@ function Status({
 }) {
   const t = useT(timelineMessages);
   const saving = view.pending.includes('edit');
-  if (!saving && message.editedAt === undefined && !own) return null;
-  const first = saving || message.editedAt !== undefined;
+  const word = saving
+    ? t(offline ? 'savingOffline' : 'saving')
+    : message.editedAt === undefined
+      ? null
+      : t('edited');
+  if (word === null && !own) return null;
   return (
     <p className="flex items-center gap-1 text-xs text-fg-muted">
-      {saving ? (
-        <span className="inline-flex items-center gap-1">
-          <Clock aria-hidden className="size-(--yk-size-icon-sm)" />
-          {t(offline ? 'savingOffline' : 'saving')}
+      {word === null ? null : (
+        // An own message's word is read in the one phrase beside the mark, not here.
+        <span className="inline-flex items-center gap-1" {...(own ? { 'aria-hidden': true } : {})}>
+          {saving ? <Clock aria-hidden className="size-(--yk-size-icon-sm)" /> : null}
+          {word}
         </span>
-      ) : message.editedAt === undefined ? null : (
-        <span>{t('edited')}</span>
       )}
       {own ? (
         <span className="inline-flex items-center gap-1">
           <Check aria-hidden className="size-(--yk-size-icon-sm)" />
-          {/* Two phrases to a screen reader ("edited, Sent"), one mark to the eye (P20 (ha) 6). */}
-          <span className="sr-only">{first ? `, ${t('sent')}` : t('sent')}</span>
+          {/* One phrase to a screen reader ("edited, Sent": two words apart, P20 (ha) 6, (hc) 3),
+              one mark to the eye. */}
+          <span className="sr-only">{word === null ? t('sent') : `${word}, ${t('sent')}`}</span>
         </span>
       ) : null}
     </p>

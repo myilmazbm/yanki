@@ -4,8 +4,10 @@ import {
   useConversationTitle,
   usePresence,
   usePresenceInterest,
+  useTeamName,
 } from '../../data/index.ts';
 import { Users } from 'lucide-react';
+import { useOpenChannelDetails } from '../../shell/channelDetails.ts';
 import { useGroupDetails } from '../../shell/groupDetails.tsx';
 import { Avatar, IconButton, useT } from '../../ui/index.ts';
 import { timelineMessages } from './messages.ts';
@@ -24,6 +26,10 @@ export function ConversationHeader({ conversationId }: { conversationId: string 
   const peer = view?.type === 'dm' ? view.dmPeerId : undefined;
   const name = useConversationTitle(view);
   const openDetails = useGroupDetails();
+  const openChannelDetails = useOpenChannelDetails();
+  // A channel's details live on its team's page: offered once the team is known.
+  const teamId = view?.type === 'channel' ? view.teamId : undefined;
+  const teamKnown = useTeamName(teamId) !== undefined;
   usePresenceInterest(peer === undefined ? NO_ONE : [peer]);
   const online = usePresence(peer ?? '');
   const title =
@@ -50,6 +56,19 @@ export function ConversationHeader({ conversationId }: { conversationId: string 
           size="sm"
           onClick={() => {
             openDetails(conversationId);
+          }}
+        />
+      ) : null}
+      {teamId !== undefined && teamKnown ? (
+        // A channel's details (P20 (hc) 3): the team page's dialog; closing it comes back here.
+        <IconButton
+          label={t('channelDetails')}
+          icon={<Users aria-hidden />}
+          size="sm"
+          // The team page puts the focus back here when the details close onto this conversation.
+          data-channel-details={conversationId}
+          onClick={() => {
+            openChannelDetails(teamId, conversationId);
           }}
         />
       ) : null}

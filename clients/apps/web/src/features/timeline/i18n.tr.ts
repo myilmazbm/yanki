@@ -54,7 +54,9 @@ export default defineCatalog({
   deleting: 'Siliniyor',
   deletingOffline: 'Bağlantı gelince silinecek',
   mentionsYou: 'sizden bahsediyor',
+  mentionsEveryone: 'herkese sesleniyor',
   jumpTarget: 'aranan mesaj',
   mentionLabel: 'bahsetme:',
   groupDetails: 'Grup ayrıntıları',
+  channelDetails: 'Kanal ayrıntıları',
 });

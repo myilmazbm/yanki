@@ -414,7 +414,8 @@ function isHttpError(error: unknown): boolean {
 
 /**
  * The group's members (the M2 route), read when the dialog opens, after a change, and again when
- * the connection comes back after a read that failed (the dialog may have opened offline).
+ * the connection comes back after a read that got no answer (the dialog may have opened offline).
+ * A read the server refused keeps "Try again" (P20 (ha), as the member lists do).
  */
 function useGroupMembers(conversationId: string) {
   const client = useChatClient();
@@ -442,7 +443,7 @@ function useGroupMembers(conversationId: string) {
     setRound((value) => value + 1);
   }, []);
   useRetryOnReconnect(() => {
-    if (error !== undefined) reload();
+    if (error !== undefined && !isHttpError(error)) reload();
   });
   return { list, error, reload };
 }

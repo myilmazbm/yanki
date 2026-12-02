@@ -10,6 +10,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { createTranslator } from '@yanki/i18n';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { JumpShortcutGate } from '../../src/features/sidebar/JumpShortcut.tsx';
@@ -23,7 +24,7 @@ afterEach(cleanup);
 
 const t = createTranslator(sidebarMessages, 'tr');
 
-function renderGate() {
+function renderGate(chat = new FakeChat()) {
   const root = createRootRoute({
     component: () => (
       <JumpShortcutGate>
@@ -47,11 +48,16 @@ function renderGate() {
       </main>
     ),
   });
+  const chatRoute = createRoute({
+    getParentRoute: () => root,
+    path: 'chat/$conversationId',
+    component: () => <main aria-label="open chat" />,
+  });
   const router = createRouter({
-    routeTree: root.addChildren([activity]),
+    routeTree: root.addChildren([activity, chatRoute]),
     history: createMemoryHistory({ initialEntries: ['/activity'] }),
   });
-  const Providers = providers(new FakeChat());
+  const Providers = providers(chat);
   render(
     <Providers>
       <RouterProvider router={router} />
@@ -105,4 +111,29 @@ test('Control+G opens it from the message field and the thread field; a dialog k
 
   expect(press(screen.getByRole('textbox', { name: 'reply field' }), 'g')).toBe(false);
   expect(await screen.findByRole('combobox', { name: t('jumpField') })).toBeDefined();
+});
+
+test('the dialog opens empty after a jump, by Enter or by a click (K02)', async () => {
+  const chat = new FakeChat();
+  chat.patch({ type: 'group', title: 'Proje' });
+  renderGate(chat);
+  await screen.findByRole('textbox', { name: 'field' });
+  const user = userEvent.setup();
+
+  for (const choose of ['enter', 'click'] as const) {
+    expect(press(document.body, 'g')).toBe(false);
+    const field = await screen.findByRole('combobox', { name: t('jumpField') });
+    expect((field as HTMLInputElement).value).toBe('');
+    await user.type(field, 'pro');
+    const option = await screen.findByRole('option', { name: 'Proje' });
+    if (choose === 'enter') await user.keyboard('{Enter}');
+    else await user.click(option);
+    await screen.findByRole('main', { name: 'open chat' });
+    await waitFor(() => {
+      expect(jumpField()).toBeNull();
+    });
+  }
+  expect(press(document.body, 'g')).toBe(false);
+  const field = await screen.findByRole('combobox', { name: t('jumpField') });
+  expect((field as HTMLInputElement).value).toBe('');
 });

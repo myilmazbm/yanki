@@ -111,6 +111,37 @@ test('a message re-draws its own row only and moves it to the top', async () => 
   expect(screen.getAllByRole('listitem').at(0)?.textContent).toContain(t('unread', { count: 2 }));
 });
 
+/** Each drawn row's place as it tells it: `posinset/setsize`. */
+function places(): string[] {
+  return screen
+    .getAllByRole('listitem')
+    .map(
+      (item) =>
+        `${item.getAttribute('aria-posinset') ?? '?'}/${item.getAttribute('aria-setsize') ?? '?'}`,
+    );
+}
+
+test('each row says its place in the whole list, also when only some rows are drawn and after a reorder', async () => {
+  const chat = new FakeChat();
+  // Fifteen conversations; the viewport (600 px, 60 px rows) draws only the first of them.
+  'abcdefghijklmno'.split('').forEach((id, index) => {
+    chat.put(view(id, { lastMessageAt: 100 - index }));
+  });
+  renderList(chat, '/chat/a');
+  await screen.findByRole('list', { name: t('listLabel') });
+  const drawn = places();
+  expect(drawn.length).toBeLessThan(15);
+  expect(drawn).toEqual(drawn.map((_, index) => `${String(index + 1)}/15`));
+
+  // `c` moves to the top and a sixteenth conversation arrives at the end.
+  act(() => {
+    chat.patch('c', { lastMessageAt: 200 });
+    chat.put(view('p', { lastMessageAt: 1 }));
+  });
+  expect(rowNames().slice(0, 3)).toEqual(['c', 'a', 'b']);
+  expect(places().slice(0, 3)).toEqual(['1/16', '2/16', '3/16']);
+});
+
 test('the list is one tab stop and the arrow keys move between conversations', async () => {
   const chat = new FakeChat();
   chat.put(view('a', { lastMessageAt: 30 }));

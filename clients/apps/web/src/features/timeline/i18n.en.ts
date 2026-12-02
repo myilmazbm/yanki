@@ -60,7 +60,9 @@ export default {
   deleting: 'Deleting',
   deletingOffline: 'Will be deleted when the connection is back',
   mentionsYou: 'mentions you',
+  mentionsEveryone: 'mentions everyone',
   jumpTarget: 'the message you opened',
   mentionLabel: 'mention:',
   groupDetails: 'Group details',
+  channelDetails: 'Channel details',
 } satisfies TranslationOf<typeof tr>;

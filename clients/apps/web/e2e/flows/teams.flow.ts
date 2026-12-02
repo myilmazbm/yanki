@@ -52,6 +52,26 @@ test('team and open channel: create, add, join, write both ways', async ({ perso
   await row.getByRole('button', { name: en.teams('join') }).click();
   await expect(can.page).toHaveURL(new RegExp(`/teams/channel/${channelId}`));
   await expect(messageRows(can.page, en, 'Duyurular kanalı açıldı.')).toBeVisible();
+
+  // The channel's header opens its details on the team page; closing them, or Back, returns to
+  // the conversation and the focus to the header's button (P20 (hc) 3).
+  const channelDetails = can.page.getByRole('dialog', {
+    name: `${en.teams('channelDetailsTitle', { name: 'duyurular' })} · ${team}`,
+  });
+  for (const close of ['Escape', 'back'] as const) {
+    await can.page.getByRole('button', { name: en.timeline('channelDetails') }).click();
+    await expect(channelDetails).toBeVisible();
+    await expect(can.page).toHaveURL(new RegExp(`/teams/${teamId}\\?channel=${channelId}`));
+    if (close === 'Escape') await can.page.keyboard.press('Escape');
+    else await can.page.goBack();
+    await expect(channelDetails).toBeHidden();
+    await expect(can.page).toHaveURL(new RegExp(`/teams/channel/${channelId}$`));
+    await expect(messageRows(can.page, en, 'Duyurular kanalı açıldı.')).toBeVisible();
+    // The keyboard's place comes back with it: the header's button, not the page's body.
+    await expect(
+      can.page.getByRole('button', { name: en.timeline('channelDetails') }),
+    ).toBeFocused();
+  }
   await send(can.page, en, 'Joined, thanks.');
   await expect(messageRows(ada.page, t, 'Joined, thanks.')).toHaveCount(1);
 

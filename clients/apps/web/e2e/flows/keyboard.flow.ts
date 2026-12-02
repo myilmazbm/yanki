@@ -80,6 +80,13 @@ test('keyboard only: "go to a chat" (Ctrl+K, Ctrl+G from the field), type, Enter
       .getByRole('list', { name: t.sidebar('listLabel') })
       .getByRole('link', { name: can.displayName }),
   ).toBeVisible();
+  // Each row says its place in the whole list (the list draws only the rows in view).
+  const firstRow = page
+    .getByRole('list', { name: t.sidebar('listLabel') })
+    .getByRole('listitem')
+    .first();
+  await expect(firstRow).toHaveAttribute('aria-posinset', '1');
+  await expect(firstRow).toHaveAttribute('aria-setsize', /^[1-9]\d*$/);
   await page.keyboard.press('Control+K');
   const jump = page.getByRole('dialog', { name: t.sidebar('jumpTitle') });
   await expect(jump.getByRole('combobox', { name: t.sidebar('jumpField') })).toBeFocused();
@@ -93,6 +100,8 @@ test('keyboard only: "go to a chat" (Ctrl+K, Ctrl+G from the field), type, Enter
   await composer(page, t).focus();
   await page.keyboard.press('Control+G');
   await expect(jump.getByRole('combobox', { name: t.sidebar('jumpField') })).toBeFocused();
+  // It opens empty after the jump by Enter above (P20 (hc) 3).
+  await expect(jump.getByRole('combobox', { name: t.sidebar('jumpField') })).toHaveValue('');
   await page.keyboard.press('Escape');
   await expect(jump).toBeHidden();
 });

@@ -86,8 +86,20 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   parçacığı onu okur (P20 (ha) 4).
 - **Kısayollar** kabuğun kapılarıdır, her bölümde çalışır: "Sohbete git" Ctrl+G ile her yerden (mesaj ve yanıt alanı
   dahil; tarayıcının "sonrakini bul"u orada çalışmaz), Ctrl+K ile yazı alanı dışından açılır; açık bir iletişim
-  kutusunda, menüde ya da liste kutusunda ikisi de onu açmaz (P20 (gm), (ha) 3). Arama Ctrl+E ile yazı alanı dışından,
+  kutusunda, menüde ya da liste kutusunda ikisi de onu açmaz (P20 (gm), (ha) 3). "Sohbete git" her açılışta boştur:
+  her kapanış (seçim, Escape, dış tık) alanı boşaltır (P20 (hc) 3). Arama Ctrl+E ile yazı alanı dışından,
   Ctrl+Shift+F ile her yerden açılır.
+- **Satırların erişilebilir dili** (P20 (hc) 3): zaman çizelgesi satırının etiketi kişiye özel bahsetmede "sizden
+  bahsediyor" (mesaj herkese de seslense), yalnız herkese seslenen mesajda "herkese sesleniyor"dur; işaret çizgisi iki
+  durumda aynıdır. Kendi mesajının durumu yardımcı teknolojiye tek ifadedir ("düzenlendi, Gönderildi", "Kaydediliyor,
+  Gönderildi"), göze "düzenlendi" ve onay işareti görünür. Sohbet listesi yalnız görünen satırları çizer; her satır
+  toplam içindeki yerini söyler (`aria-posinset`, `aria-setsize`).
+- **Açık kanalın başlığı** (P20 (hc) 3) "Kanal ayrıntıları" düğmesi taşır (takımı istemcinin bilmediği kanalda yoktur):
+  takım sayfasındaki iletişim kutusunu `/teams/<takım>?channel=<kanal>&back=chat|teams` ile açar (kutu Takımlar
+  parçasında kalır). Kapanış başlığın açtığı geçmiş girdisinden geri adım atar, yani tarayıcının Geri'siyle aynı yere,
+  konuşmaya döner; sayfa yeniden yüklendiyse konuşma bu girdinin yerine açılır. Kullanıcı kanaldan çıktıysa (burada ya
+  da başka yerde) kapanış takım sayfasında kalır; takım sayfasından açılan kutu yine takım sayfasına kapanır
+  (`shell/channelDetails.ts`).
 - **Sırada bekleyen gönderim** ("Bağlantı gelince gönderilecek") satırında "Vazgeç" taşır: çekirdeğin sıradan silmesi
   `clientMsgId` ile çağrılır; çerçevesi hiç çıkmamışsa kayıt kalkar ve mesaj gönderilmez, çıkmış olabilirse ardına bir
   silme sıraya girer (P20 (gy) 3). Sıradaki gönderim düzenlenmez.

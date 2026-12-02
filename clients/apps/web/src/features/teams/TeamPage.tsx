@@ -1,4 +1,4 @@
-import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import type { Channel, ChatState, Team, TeamView } from '@yanki/core';
 import { normalizeId, useChatSelector } from '@yanki/hooks';
 import { Archive, Lock, LogOut, Pencil, Plus, Settings2 } from 'lucide-react';
@@ -11,6 +11,7 @@ import {
   useUserName,
 } from '../../data/index.ts';
 import { usePaged } from '../../data/paged.ts';
+import { takeChannelDetailsEntry } from '../../shell/channelDetails.ts';
 import { announce, Banner, Button, cx, Spinner, useT } from '../../ui/index.ts';
 import { ChannelDialog } from './ChannelDialog.tsx';
 import { ConfirmDialog, CreateChannelDialog, EditTeamDialog } from './dialogs.tsx';
@@ -75,6 +76,25 @@ function TeamScreen({ team }: { readonly team: Team }) {
   const [editing, setEditing] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [leaveText, setLeaveText] = useState('');
+  const router = useRouter();
+  // Details opened from a conversation's header: when they go (closed, or the browser's Back), the
+  // header's button the dialog came from was unmounted with it, so the dialog's own focus return
+  // finds nothing and leaves the focus on the body. The conversation's header button takes it,
+  // two tasks later: after the dialog's own return, which Radix defers by one task.
+  const returnTo =
+    search.back === undefined || search.channel === undefined
+      ? undefined
+      : normalizeId(search.channel);
+  useEffect(() => {
+    if (returnTo === undefined) return;
+    return () => {
+      setTimeout(() => {
+        setTimeout(() => {
+          document.querySelector<HTMLElement>(`[data-channel-details="${returnTo}"]`)?.focus();
+        });
+      });
+    };
+  }, [returnTo]);
 
   async function prepareLeave() {
     setLeaveText(owner ? await lastOwnerText() : t('leaveTeamBody', { name: team.name }));
@@ -167,9 +187,33 @@ function TeamScreen({ team }: { readonly team: Team }) {
               void navigate({
                 to: '/teams/$teamId',
                 params: { teamId: team.id },
-                search: channelId === undefined ? {} : { channel: channelId },
-                replace: channelId === undefined,
+                search: { channel: channelId },
               });
+            }}
+            onCloseSettings={(stay) => {
+              const { channel, back } = search;
+              // Opened from the channel's open conversation (its header): back there, unless the
+              // user is no longer in the channel (left it here or elsewhere). A step back on the
+              // entry the header pushed, so the dialog's close and the browser's Back end on the
+              // same entry; after a reload, the conversation replaces this entry.
+              const channelId = channel === undefined ? '' : normalizeId(channel);
+              const pushed = takeChannelDetailsEntry(router, channelId);
+              if (
+                back !== undefined &&
+                !stay &&
+                client.store.conversation(channelId) !== undefined
+              ) {
+                if (pushed) router.history.back();
+                else
+                  void navigate({
+                    to:
+                      back === 'teams' ? '/teams/channel/$conversationId' : '/chat/$conversationId',
+                    params: { conversationId: channelId },
+                    replace: true,
+                  });
+                return;
+              }
+              void navigate({ to: '/teams/$teamId', params: { teamId: team.id }, replace: true });
             }}
           />
         ) : (
@@ -206,10 +250,13 @@ function ChannelBrowser({
   team,
   openChannelId,
   onOpenSettings,
+  onCloseSettings,
 }: {
   readonly team: Team;
   readonly openChannelId: string | undefined;
-  readonly onOpenSettings: (channelId: string | undefined) => void;
+  readonly onOpenSettings: (channelId: string) => void;
+  /** `stay`: onto the team page whatever opened the dialog (the user left, or no such channel). */
+  readonly onCloseSettings: (stay: boolean) => void;
 }) {
   const t = useT(teamsMessages);
   const client = useChatClient();
@@ -293,7 +340,7 @@ function ChannelBrowser({
         <Banner
           tone="info"
           onDismiss={() => {
-            onOpenSettings(undefined);
+            onCloseSettings(true);
           }}
         >
           {t('channelNotFound')}
@@ -308,13 +355,13 @@ function ChannelBrowser({
           known={items}
           open
           onOpenChange={(open) => {
-            if (!open) onOpenSettings(undefined);
+            if (!open) onCloseSettings(false);
           }}
           onChanged={(next) => {
             channels.replace((item) => item.id === next.id, next);
           }}
           onLeft={() => {
-            onOpenSettings(undefined);
+            onCloseSettings(true);
             refresh();
           }}
         />
