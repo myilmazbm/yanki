@@ -21,9 +21,21 @@ describe("the chat list's undrawn rows", () => {
   });
 
   it('are counted from the scroll box at the top, in the middle and at the end', () => {
-    expect(undrawnRows(box(0, 13 * 58))).toEqual({ above: 0, below: 13, exact: false });
-    expect(undrawnRows(box(8 * 56, 4 * 58))).toEqual({ above: 8, below: 4, exact: false });
-    expect(undrawnRows(box(13 * 56, 0))).toEqual({ above: 13, below: 0, exact: false });
+    const guess = (above: number, below: number, aboveUpTo = above, belowUpTo = below) => ({
+      above,
+      below,
+      exact: false,
+      aboveUpTo,
+      belowUpTo,
+    });
+    expect(undrawnRows(box(0, 13 * 58))).toEqual(guess(0, 13));
+    expect(undrawnRows(box(8 * 56, 4 * 58))).toEqual(guess(8, 4));
+    expect(undrawnRows(box(13 * 56, 0))).toEqual(guess(13, 0));
+    // A longer list: the box cannot tell a row never drawn (58 px) from one drawn before (56 px),
+    // so the count is a range that holds the true one either way.
+    expect(undrawnRows(box(0, 30 * 58))).toEqual(guess(0, 30, 0, 31));
+    expect(undrawnRows(box(0, 30 * 56))).toEqual(guess(0, 29, 0, 30));
+    expect(chatListNote(guess(0, 30, 0, 31))).toContain('about 30 to 31 more below are');
     // A list that does not scroll draws every row.
     expect(undrawnRows({ ...box(0, 0), scrolls: false })).toEqual({
       above: 0,

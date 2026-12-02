@@ -245,18 +245,33 @@ export interface ListFacts {
   readonly pitch: number;
 }
 
-/** Rows the list holds and does not draw; `exact` false when guessed from the scroll box. */
+/**
+ * Rows the list holds and does not draw; `exact` false when guessed from the scroll box, and then
+ * `aboveUpTo` and `belowUpTo` are the larger end of the guess (equal to `above` and `below` when
+ * exact or when both ends agree).
+ */
 export interface Undrawn {
   readonly above: number;
   readonly below: number;
   readonly exact: boolean;
+  readonly aboveUpTo?: number;
+  readonly belowUpTo?: number;
 }
+
+/**
+ * How much more than a drawn row's pitch the virtual list may set aside for a row it has not yet
+ * drawn (measured 2026-12-02: 56.3 px apart when drawn, up to 58 px for a row never drawn, 3 %).
+ * Exact once the app's rows carry `aria-posinset`.
+ */
+const UNDRAWN_SLACK = 1.03;
 
 /**
  * The rows not drawn above and below the drawn ones. The rows' own position in the whole
  * (`aria-posinset` of `aria-setsize`) counts them exactly when every drawn row carries it; else the
- * scroll box's height not covered by drawn rows, divided by a row's height, gives the count (the
- * list's few pixels of padding round away). Null when nothing is drawn (nothing to say).
+ * scroll box's height not covered by drawn rows gives the count. A row drawn before takes the
+ * pitch there, one never drawn a little more, and the box does not say which: the count is the
+ * range between the two divisions (equal for a short list; the list's few pixels of padding round
+ * away). Null when nothing is drawn (nothing to say).
  */
 export function undrawnRows(facts: ListFacts): Undrawn | null {
   if (facts.drawn <= 0) return null;
@@ -271,8 +286,16 @@ export function undrawnRows(facts: ListFacts): Undrawn | null {
     return { above: first - 1, below: Math.max(0, size - last), exact: true };
   }
   if (!facts.scrolls || !(facts.pitch > 0)) return { above: 0, below: 0, exact: true };
-  const rows = (px: number) => Math.max(0, Math.round(px / facts.pitch));
-  return { above: rows(facts.abovePx), below: rows(facts.belowPx), exact: false };
+  const rows = (px: number, per: number) => Math.max(0, Math.round(px / per));
+  const fewest = (px: number) => rows(px, facts.pitch * UNDRAWN_SLACK);
+  const most = (px: number) => Math.max(fewest(px), rows(px, facts.pitch));
+  return {
+    above: fewest(facts.abovePx),
+    below: fewest(facts.belowPx),
+    exact: false,
+    aboveUpTo: most(facts.abovePx),
+    belowUpTo: most(facts.belowPx),
+  };
 }
 
 /**
@@ -280,15 +303,20 @@ export function undrawnRows(facts: ListFacts): Undrawn | null {
  * how many and how to reach them. Null when every row is drawn.
  */
 export function chatListNote(undrawn: Undrawn | null): string | null {
-  if (undrawn === null || (undrawn.above === 0 && undrawn.below === 0)) return null;
+  if (undrawn === null) return null;
+  const aboveUpTo = Math.max(undrawn.above, undrawn.aboveUpTo ?? 0);
+  const belowUpTo = Math.max(undrawn.below, undrawn.belowUpTo ?? 0);
+  if (aboveUpTo === 0 && belowUpTo === 0) return null;
   const about = undrawn.exact ? '' : 'about ';
+  const count = (low: number, high: number) =>
+    low === high ? String(low) : `${String(low)} to ${String(high)}`;
   const parts: string[] = [];
-  if (undrawn.below > 0) parts.push(`${about}${String(undrawn.below)} more below`);
-  if (undrawn.above > 0) parts.push(`${about}${String(undrawn.above)} above`);
-  const one = parts.length === 1 && undrawn.above + undrawn.below === 1;
+  if (belowUpTo > 0) parts.push(`${about}${count(undrawn.below, belowUpTo)} more below`);
+  if (aboveUpTo > 0) parts.push(`${about}${count(undrawn.above, aboveUpTo)} above`);
+  const one = parts.length === 1 && aboveUpTo + belowUpTo === 1;
   const ways: string[] = [];
-  if (undrawn.below > 0) ways.push('scroll down chats shows the rows below');
-  if (undrawn.above > 0) ways.push('scroll up chats the rows above');
+  if (belowUpTo > 0) ways.push('scroll down chats shows the rows below');
+  if (aboveUpTo > 0) ways.push('scroll up chats the rows above');
   return `chat list: only the rows that fit on the screen are drawn; ${parts.join(' and ')} ${one ? 'is' : 'are'} in the list and not drawn (not missing): ${ways.join(', ')}, and open <title> finds any chat of the list by its title`;
 }
 
