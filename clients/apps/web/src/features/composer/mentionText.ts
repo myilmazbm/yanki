@@ -178,6 +178,34 @@ export function insertMention(
   return { text: next, caret: query.start + label.length + 1 };
 }
 
+/**
+ * Characters that, typed right after a pick, take the place of the space the pick added
+ * (docs/m3-plan.md P20 fl): closing punctuation and the apostrophe of a Turkish suffix.
+ */
+const CLOSING = new Set(['.', ',', ';', ':', '!', '?', ')', "'", '\u2019']);
+
+/**
+ * The field after one input that followed a pick at once (P20 fl): `before` is the text the pick
+ * left, `space` the index of the space it added after the label (the caret was after it), `after`
+ * and `caret` the text and caret after the input. When the input typed one closing character
+ * ({@link CLOSING}) at the caret, the space goes and the character follows the label
+ * ("@Ad Soyad." and "@Ad Soyad'a"); any other input gives `undefined` and the text stays.
+ */
+export function dropPickSpace(
+  before: string,
+  space: number,
+  after: string,
+  caret: number,
+): { readonly text: string; readonly caret: number } | undefined {
+  if (before[space] !== ' ' || after.length !== before.length + 1 || caret !== space + 2)
+    return undefined;
+  const typed = after[space + 1] ?? '';
+  if (!CLOSING.has(typed)) return undefined;
+  if (after.slice(0, space + 1) !== before.slice(0, space + 1)) return undefined;
+  if (after.slice(space + 2) !== before.slice(space + 1)) return undefined;
+  return { text: after.slice(0, space) + after.slice(space + 1), caret: space + 1 };
+}
+
 /** Two typed lists are the same (ids as a set, and `everyone`). */
 export function sameMentions(a: MessageMentions | undefined, b: MessageMentions): boolean {
   const left = a ?? { userIds: [], everyone: false };

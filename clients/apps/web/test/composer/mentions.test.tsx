@@ -100,6 +100,38 @@ test('a key typed at once after a pick stays where it was typed', async () => {
   expect(document.activeElement).toBe(field());
 });
 
+test('punctuation or an apostrophe typed at once after a pick takes the place of its space', async () => {
+  const chat = new FakeChat();
+  chat.patch({ type: 'group', title: 'Ekip' });
+  chat.members = [{ userId: ALI, role: 'member' }];
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const user = userEvent.setup();
+  const pick = async (): Promise<void> => {
+    await user.keyboard('@name');
+    await screen.findByRole('option', { name: /Name a1/ });
+    await user.keyboard('{Enter}');
+  };
+  await user.click(field());
+  await pick();
+  await user.keyboard('.');
+  expect(field().value).toBe('@Name a1.');
+  expect(field().selectionStart).toBe('@Name a1.'.length);
+  await user.keyboard(' ');
+  // A Turkish suffix after an apostrophe.
+  await pick();
+  await user.keyboard("'a");
+  expect(field().value).toBe("@Name a1. @Name a1'a");
+  // The caret moved away and back: the space stays.
+  await user.keyboard(' ');
+  await pick();
+  await user.keyboard('{ArrowLeft}{ArrowRight}.');
+  expect(field().value).toBe("@Name a1. @Name a1'a @Name a1 .");
+  await user.keyboard('{Enter}');
+  expect(chat.sendsWith).toEqual([
+    [`<@${ALI}>. <@${ALI}>'a <@${ALI}> .`, undefined, { userIds: [ALI], everyone: false }],
+  ]);
+});
+
 test('a restored draft keeps its picks and labels; token-shaped text typed by the user stays text', async () => {
   const chat = new FakeChat();
   chat.patch({ type: 'group', title: 'Ekip' });
