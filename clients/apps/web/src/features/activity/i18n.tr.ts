@@ -14,7 +14,6 @@ export default defineCatalog({
   everyone: '{name} herkese seslendi: {where}',
   replied: '{name} yanıt dizisinde yanıtladı: {where}',
   notHeld: 'Mesaj bu cihazda artık tutulmuyor.',
-  deleted: 'Bu mesaj silindi.',
   someone: 'Biri',
   everyoneWord: '@kanal',
   unread: 'okunmadı',

@@ -6,6 +6,7 @@ import { Virtuoso } from 'react-virtuoso';
 import type { ListProps as VirtuosoListProps, VirtuosoHandle } from 'react-virtuoso';
 import {
   useConnectionState,
+  useConversation,
   useConversationFocus,
   useConversationStatus,
   useDirectoryCache,
@@ -20,7 +21,7 @@ import type { ListProps } from '../../ui/index.ts';
 import { announce, Banner, Button, Spinner, useListNavigation, useT } from '../../ui/index.ts';
 import { atIndex, MessageRow, RowNavigation } from './MessageRow.tsx';
 import { failureOf, groupingOf, queued } from './rows.ts';
-import { focusRowWhenDrawn } from './target.ts';
+import { focusRowWhenDrawn, onJumpAgain } from './target.ts';
 import { timelineMessages } from './messages.ts';
 
 /**
@@ -169,6 +170,18 @@ const OpenTimeline = memo(function OpenTimeline({
     }
     left.current = undefined;
   }, [targetSeq, jumpTo, showLatest]);
+  // A message link to the address already shown jumps again (`requestJumpAgain`); the count
+  // lets the list take the same target as a new one (tab stop and focus).
+  const [jumpRequest, setJumpRequest] = useState(0);
+  useEffect(
+    () =>
+      onJumpAgain((id, seq) => {
+        if (id !== conversationId) return;
+        setJumpRequest((count) => count + 1);
+        jumpTo(seq);
+      }),
+    [conversationId, jumpTo],
+  );
   // The jump ended in the window (back to the newest, a new own message went there, or the reader
   // reached the newest message): the
   // address drops its `seq`, so a reload does not jump again.
@@ -188,7 +201,14 @@ const OpenTimeline = memo(function OpenTimeline({
         <Spinner label={t('conversationLoading')} />
       </div>
     );
-  return <TimelineList timeline={timeline} unreadAfter={unreadAfter} focusTarget={focusTarget} />;
+  return (
+    <TimelineList
+      timeline={timeline}
+      unreadAfter={unreadAfter}
+      focusTarget={focusTarget}
+      jumpRequest={jumpRequest}
+    />
+  );
 });
 
 interface ListContext {
@@ -196,16 +216,20 @@ interface ListContext {
   readonly listProps: ListProps;
   readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
   readonly label: string;
+  /** The window's first row is drawn: the start-of-conversation marker may be read (P20 (gj)). */
+  readonly topDrawn: boolean;
 }
 
 function TimelineList({
   timeline,
   unreadAfter,
   focusTarget,
+  jumpRequest,
 }: {
   timeline: Timeline;
   unreadAfter: bigint | undefined;
   focusTarget: boolean;
+  jumpRequest: number;
 }) {
   const t = useT(timelineMessages);
   const self = useSelfId();
@@ -290,6 +314,20 @@ function TimelineList({
     [],
   );
 
+  // ---- Whether the window's first row is drawn (P20 (gj)). The marker above the rows is always
+  // in the DOM, so a screen reader would read it right before the first drawn row, whatever row
+  // that is: it is exposed only while the first row is drawn. Kept as the drawn first index when
+  // it is the window's first (with the list's epoch), so the state changes only at the top while
+  // scrolling, and a prepend (a lower `firstItemIndex`) hides the marker until the new first row
+  // is drawn.
+  const [drawnTop, setDrawnTop] = useState<{ readonly epoch: number; readonly index: number }>();
+  const topDrawn = drawnTop?.epoch === placement.epoch && drawnTop.index === firstItemIndex;
+  const onDrawnStart = (startIndex: number): void => {
+    const top = startIndex === firstItemIndex;
+    if (top === topDrawn) return;
+    setDrawnTop(top ? { epoch: placement.epoch, index: startIndex } : undefined);
+  };
+
   // ---- Keyboard: one tab stop, arrows move between messages (the kit's list movement).
   // No row is active until the list gets the focus (the newest one then): before that the list
   // itself is the tab stop, and a new message changes nothing the rows read.
@@ -330,19 +368,22 @@ function TimelineList({
   // A shown jump's target becomes the list's tab stop, and takes the focus once (P20 (gb)): every
   // jump comes from the user's own navigation (a `seq` in the address), but the focus is never
   // taken from a field or a dialog (`mayTakeFocus`).
+  // A link followed again to the same target (`jumpRequest`) is another request: tab stop and
+  // focus again.
   const shownKey = jump?.state === 'shown' ? jump.key : undefined;
+  const shownFor = shownKey === undefined ? undefined : `${String(jumpRequest)}:${shownKey}`;
   const [tabStopFor, setTabStopFor] = useState<string>();
-  if (shownKey !== undefined && shownKey !== tabStopFor) {
-    setTabStopFor(shownKey);
+  if (shownKey !== undefined && shownFor !== tabStopFor) {
+    setTabStopFor(shownFor);
     setActiveKey(shownKey);
   }
   const focusedJump = useRef<string>(undefined);
   useEffect(() => {
-    if (shownKey === undefined || !focusTarget || focusedJump.current === shownKey) return;
-    focusedJump.current = shownKey;
+    if (shownKey === undefined || !focusTarget || focusedJump.current === shownFor) return;
+    focusedJump.current = shownFor;
     // Not cancelled when the jump ends: in a short conversation it ends within a few frames.
     focusRowWhenDrawn(() => scroller.current, shownKey);
-  }, [shownKey, focusTarget]);
+  }, [shownKey, shownFor, focusTarget]);
 
   const listProps = navigation.getListProps();
   const context: ListContext = {
@@ -359,6 +400,7 @@ function TimelineList({
     },
     onKeyDown: navigation.onKeyDown,
     label: t('timelineLabel'),
+    topDrawn,
   };
 
   if (entries.length === 0)
@@ -440,6 +482,7 @@ function TimelineList({
           atBottomThreshold={48}
           rangeChanged={(range) => {
             timeline.setVisibleRange(range.startIndex, range.endIndex);
+            onDrawnStart(range.startIndex);
             reportSeen();
             // Older pages come while the reader is still some rows below the window's top: the
             // rows they add are above the rendered range, so the list keeps the reader's place
@@ -489,19 +532,69 @@ function TimelineList({
           {...LIST_SETTINGS.list}
         />
       </RowNavigation>
-      {atBottom && !hasNewer ? null : (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-          <Button
-            size="sm"
-            variant={unseen > 0 ? 'primary' : 'secondary'}
-            className="pointer-events-auto shadow-popover"
-            onClick={goToLatest}
-          >
-            <ArrowDown aria-hidden className="size-(--yk-size-icon-sm)" />
-            {t('newMessagesButton', { count: unseen })}
-          </Button>
-        </div>
-      )}
+      {/* Mounted also at the newest messages, where it draws nothing: it keeps the unread count
+          the reader was last there with. */}
+      <LatestButton
+        conversationId={timeline.conversationId}
+        unseen={unseen}
+        atNewest={atBottom && !hasNewer}
+        hasNewer={hasNewer}
+        onClick={goToLatest}
+      />
+    </div>
+  );
+}
+
+/**
+ * The way to the newest messages while the reader is away from them: "N yeni mesaj" with the
+ * count of others' messages below the reader when the window holds them, "Yeni mesajlar var" when
+ * it does not reach the newest message (after a jump, in a long conversation; P20 (gm)) and the
+ * conversation's unread count grew since (its messages, not replies or the user's own), "En yeni
+ * mesajlara git" otherwise. A component of its own: only it follows the conversation's view.
+ */
+function LatestButton({
+  conversationId,
+  unseen,
+  atNewest,
+  hasNewer,
+  onClick,
+}: {
+  readonly conversationId: string;
+  readonly unseen: number;
+  readonly atNewest: boolean;
+  readonly hasNewer: boolean;
+  readonly onClick: () => void;
+}) {
+  const t = useT(timelineMessages);
+  const unread = useConversation(conversationId)?.unread ?? 0n;
+  // The unread count the reader was last at the newest messages with, lowered as they read on:
+  // a count above it is a message that arrived since. Not taken while scrolled up: the messages
+  // the engine stores before the window learns that it no longer reaches the newest one (a
+  // skipped gap) count as arrived.
+  const [base, setBase] = useState(unread);
+  if (atNewest ? unread !== base : unread < base) setBase(unread);
+  // Once seen, the arrival holds until the window reaches the newest message: a row read after
+  // it lowers the count again, but the new message is still not seen.
+  const [latched, setLatched] = useState(false);
+  const rising = hasNewer && unread > base;
+  if (rising && !latched) setLatched(true);
+  else if (!hasNewer && latched) setLatched(false);
+  const arrived = hasNewer && (latched || rising);
+  useEffect(() => {
+    if (arrived) announce(t('newMessagesUnknown'));
+  }, [arrived, t]);
+  if (atNewest) return null;
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+      <Button
+        size="sm"
+        variant={unseen > 0 || arrived ? 'primary' : 'secondary'}
+        className="pointer-events-auto shadow-popover"
+        onClick={onClick}
+      >
+        <ArrowDown aria-hidden className="size-(--yk-size-icon-sm)" />
+        {arrived ? t('newMessagesUnknown') : t('newMessagesButton', { count: unseen })}
+      </Button>
     </div>
   );
 }
@@ -614,7 +707,7 @@ function setRef(ref: Ref<HTMLDivElement>, element: HTMLDivElement | null): void 
 
 function HistoryHeader({ context }: { context: ListContext }) {
   const t = useT(timelineMessages);
-  const { timeline } = context;
+  const { timeline, topDrawn } = context;
   // One height in every state: a header that grows or shrinks would move the rows below it.
   return (
     <div className="flex h-(--yk-size-control-lg) items-center justify-center gap-2 px-4 text-xs text-fg-muted">
@@ -636,7 +729,9 @@ function HistoryHeader({ context }: { context: ListContext }) {
           <Spinner size="sm" label={t('historyLoading')} />
         ) : null
       ) : (
-        <span>{t('historyStart')}</span>
+        // Read only while the conversation's first row is drawn (P20 (gj)): otherwise it would be
+        // heard right before a later row, which would pass for the first message.
+        <span aria-hidden={!topDrawn}>{t('historyStart')}</span>
       )}
     </div>
   );

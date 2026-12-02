@@ -78,6 +78,9 @@ export function ConversationScreen({
   if (targetSeq !== seenTarget) {
     setSeenTarget(targetSeq);
     if (targetSeq !== undefined) setOpenedHere(undefined);
+    // A link that names the thread already open (Activity, Search, a message link while this
+    // screen stays) opens it again: the focus goes to the panel, as from the timeline (P20 (gk)).
+    if (targetSeq !== undefined && threadId !== undefined) setThreadFocus((count) => count + 1);
   }
   // The rows read the slots: one value per screen, the route's latest callback behind it.
   const open = useRef(onOpenThread);

@@ -73,5 +73,10 @@ export const PEOPLE_N = {
   group: [62, 63, 64],
 } as const;
 
-// 64 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 65): a new flow raises
+/** A link to one of the app's own messages (B18; one person, a team of their own). */
+export const PEOPLE_K = {
+  links: 65,
+} as const;
+
+// 65 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 66): a new flow raises
 // `RIG_USERS` for its people instead of reusing an ordinal of another flow.

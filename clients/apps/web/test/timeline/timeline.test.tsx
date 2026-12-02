@@ -2,7 +2,8 @@
 // message re-renders, the row states and the jump to a `seq`.
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { VirtuosoMockContext } from 'react-virtuoso';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { parseBody } from '../../src/text/format.ts';
 import type * as ParseModule from '../../src/text/format.ts';
 import { Composer } from '../../src/features/composer/index.ts';
@@ -20,7 +21,11 @@ import {
   pendingSend,
   providers,
   SELF,
+  loadParts,
 } from './chat.tsx';
+
+// The lazy parts are loaded before any test renders one.
+beforeAll(loadParts);
 
 vi.mock('../../src/text/format.ts', async (original) => {
   const actual = await original<typeof ParseModule>();
@@ -301,4 +306,103 @@ test('a jump that cannot be loaded names the connection; a retry gets there', as
   });
   await screen.findByText(/not found or was deleted|bulunamadı ya da silindi/i);
   await screen.findByText('message 20');
+});
+
+test('the start-of-conversation marker is read only while the first row is drawn (P20 (gj))', async () => {
+  // Every row drawn (the tall viewport of `providers`): the marker is read before the first one.
+  const chat = new FakeChat();
+  chat.add(...messages(1, 40));
+  render(<ConversationTimeline conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const marker = await screen.findByText(/^(Start of the conversation|Konuşmanın başı)$/);
+  await waitFor(() => {
+    expect(marker.getAttribute('aria-hidden')).toBe('false');
+  });
+  expect(screen.getAllByRole('article', { hidden: true }).at(0)?.getAttribute('aria-setsize')).toBe(
+    '-1',
+  );
+
+  // Only the newest rows drawn: the marker stays in the DOM, hidden from the accessibility tree.
+  cleanup();
+  const Providers = providers(chat);
+  render(
+    <Providers>
+      <VirtuosoMockContext value={{ viewportHeight: 400, itemHeight: 40 }}>
+        <ConversationTimeline conversationId={CONVERSATION} />
+      </VirtuosoMockContext>
+    </Providers>,
+  );
+  await screen.findByText('message 40');
+  expect(screen.queryByText('message 1')).toBeNull();
+  const away = screen.getByText(/^(Start of the conversation|Konuşmanın başı)$/);
+  expect(away.getAttribute('aria-hidden')).toBe('true');
+});
+
+test('a window that does not reach the newest message says that new messages came (P20 (gm))', async () => {
+  const chat = new FakeChat();
+  const all = messages(1, 1000);
+  chat.serverOnly = all.slice(0, 900);
+  chat.frontier = 900n;
+  chat.add(...all.slice(900));
+  chat.patch({ lastReadSeq: 1000n, unread: 0n });
+  render(<ConversationTimeline conversationId={CONVERSATION} targetSeq={300n} />, {
+    wrapper: providers(chat),
+  });
+  await screen.findByText('message 300');
+  const button = (name: RegExp) => screen.findByRole('button', { name, hidden: true });
+  await button(/^(Go to the newest messages|En yeni mesajlara git)$/);
+
+  // A message of another arrives at the newest messages, outside the window.
+  act(() => {
+    chat.add(message(1001));
+    chat.patch({ unread: 1n });
+  });
+  await button(/^(New messages|Yeni mesajlar var)$/);
+  // A row read after it lowers the count again: the new message is still not seen.
+  act(() => {
+    chat.patch({ unread: 0n });
+  });
+  const latest = await button(/^(New messages|Yeni mesajlar var)$/);
+  expect(screen.queryByText('message 1001')).toBeNull();
+  await userEvent.click(latest);
+  await screen.findByText('message 1001');
+});
+
+test('messages stored before the window learns that it no longer reaches the newest one count as new', async () => {
+  // The reader is scrolled up in a window that reaches the newest message (a jump's target near
+  // the start); the engine then skips a gap: the unread count grows at once, the window learns
+  // only on its next read that it no longer reaches the newest message.
+  const chat = new FakeChat();
+  chat.add(...messages(1, 40));
+  chat.patch({ lastReadSeq: 40n, unread: 0n });
+  const Providers = providers(chat);
+  render(
+    <Providers>
+      <VirtuosoMockContext value={{ viewportHeight: 400, itemHeight: 40 }}>
+        <ConversationTimeline conversationId={CONVERSATION} targetSeq={5n} />
+      </VirtuosoMockContext>
+    </Providers>,
+  );
+  await screen.findByText('message 5');
+  const button = (name: RegExp) => screen.findByRole('button', { name, hidden: true });
+  // jsdom does not scroll: the scroller says where it is, and the list hears it leave the end.
+  const scroller = document.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+  if (scroller === null) throw new Error('no scroller');
+  Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 1600 });
+  Object.defineProperty(scroller, 'offsetHeight', { configurable: true, value: 400 });
+  const scrollTo = (top: number) => {
+    act(() => {
+      scroller.scrollTop = top;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+  };
+  scrollTo(1200);
+  scrollTo(0);
+  await button(/^(Go to the newest messages|En yeni mesajlara git)$/);
+  act(() => {
+    chat.frontier = 1000n;
+    chat.add(...messages(1001, 1050));
+    chat.patch({ unread: 50n });
+  });
+  await button(/^(New messages|Yeni mesajlar var)$/);
+  expect(screen.queryByText('message 1050')).toBeNull();
 });

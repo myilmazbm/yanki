@@ -8,6 +8,25 @@ export function parseSeq(value: unknown): bigint | undefined {
   return BigInt(text);
 }
 
+type JumpAgain = (conversationId: string, seq: bigint) => void;
+const jumpAgainListeners = new Set<JumpAgain>();
+
+/**
+ * A message link followed to the address already shown (its `seq` is still there while the jump
+ * it made lasts): the address does not change, so the open timeline is asked to jump again.
+ */
+export function requestJumpAgain(conversationId: string, seq: bigint): void {
+  for (const listener of jumpAgainListeners) listener(conversationId, seq);
+}
+
+/** Hears {@link requestJumpAgain}; returns the unsubscribe. */
+export function onJumpAgain(listener: JumpAgain): () => void {
+  jumpAgainListeners.add(listener);
+  return () => {
+    jumpAgainListeners.delete(listener);
+  };
+}
+
 /**
  * A jump the user asked for (a search result, an Activity item, a message link: every `seq` in the
  * address is one) may take the focus to its target, but never from someone who is typing or
@@ -28,13 +47,17 @@ export function mayTakeFocus(): boolean {
   );
 }
 
-/** Frames a target row is waited for (the list draws it after measuring). */
-const FOCUS_FRAMES = 10;
+/**
+ * Frames a target row is waited for: the list draws it after measuring, and the virtual list keeps
+ * its rows hidden (`visibility: hidden`) until it stands at its first position, where a row cannot
+ * take the focus yet.
+ */
+const FOCUS_FRAMES = 30;
 
 /**
- * Moves the focus to the row `key` inside `container` once it is drawn (a few frames at most),
- * when `focus` is asked and {@link mayTakeFocus} allows it at that moment; with `scroll` the row is
- * first brought to the middle of its scrolling box (a list that is not virtual).
+ * Moves the focus to the row `key` inside `container` once it is drawn and shown (a few frames at
+ * most), when `focus` is asked and {@link mayTakeFocus} allows it at that moment; with `scroll` the
+ * row is first brought to the middle of its scrolling box (a list that is not virtual).
  */
 export function focusRowWhenDrawn(
   container: () => HTMLElement | null,
@@ -48,8 +71,10 @@ export function focusRowWhenDrawn(
     );
     if (row !== null && row !== undefined) {
       if (scroll) row.scrollIntoView({ block: 'center' });
-      if (focus && mayTakeFocus()) row.focus({ preventScroll: true });
-      return;
+      if (!focus || !mayTakeFocus()) return;
+      row.focus({ preventScroll: true });
+      // Taken, or the row is still hidden: tried again in the next frame.
+      if (document.activeElement === row) return;
     }
     left -= 1;
     if (left > 0) requestAnimationFrame(attempt);

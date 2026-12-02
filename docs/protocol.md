@@ -1149,6 +1149,8 @@ Gövde düz metin olarak saklanır ve taşınır; sunucu onu değiştirmez ve (a
   `[metin](mailto:a@corp.example)`.
 - **Bağlantı başlığı** (`[x](https://a "başlık")`) ayrıştırılır ama çizilmez (araç ipucu da yoktur).
 - **Satır sonu**: paragraf içindeki her satır sonu katı satır sonudur (sohbet alışkanlığı; CommonMark'ın yumuşak satır sonundan farklı).
+- **Tembel devam yoktur**: liste işareti taşımayan ve öğenin içerik girintisine ulaşmayan satır listeyi bitirir; `>` taşımayan satır alıntıyı bitirir
+  (sohbet alışkanlığı; CommonMark'ın tembel devam satırından farklı).
 - **Bağlantı şemaları**: satır içi bağlantının hedefinin şeması büyük/küçük harf duyarsız `http`, `https` ya da `mailto` değilse
   bağlantı kurulmaz, yalnız metni gösterilir. Çizim `rel="noopener noreferrer"` ile yapılır; içerik HTML olarak basılmaz (T13).
 - **Mention belirteçleri** (`<@kimlik>`, `<@everyone>`) yalnız **kaçışsız kaynak metinde** ve yalnız **kanonik biçimde** tanınır:

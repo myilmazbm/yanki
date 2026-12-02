@@ -962,6 +962,35 @@ export class TimelineWindow {
           }
           low = this.rows[0]?.seq ?? low;
         }
+        if (this.heldAt(low) === undefined) {
+          // The window's first rows are in no held range any more: the engine skipped a gap above
+          // them while the conversation was open (a long sleep or a long time offline, rule 4:
+          // the frontier rose above them), or the visibility frontier rose. Rows still held stay;
+          // a window left wholly below the frontier no longer reaches the newest messages.
+          const kept = this.rows.findIndex(
+            (view) => view.seq !== undefined && this.heldAt(view.seq) !== undefined,
+          );
+          if (kept > 0 && (this.visible === null || this.visible.start >= kept)) {
+            this.dropTop(kept);
+            low = this.rows[0]?.seq ?? low;
+          } else if (kept > 0) {
+            // The reader is on the rows below the frontier: they keep the place, as in a window
+            // wholly below it. The rows above it go (between them lies what the gap skipped);
+            // `loadNewer` places the window at the newest messages.
+            this.rows = this.rows.slice(0, kept);
+            this.tail = false;
+          } else if (kept < 0 && this.tail) {
+            // A reader at the window's end (or one the list has not reported yet) is taken to the
+            // newest messages, where they were; one scrolled up keeps the place and the list
+            // offers the newest messages ("Yeni mesajlar var"; `loadNewer` places them there).
+            if (this.atEnd()) {
+              this.placingAt = at;
+              await this.placeLatest(generation);
+              return;
+            }
+            this.tail = false;
+          }
+        }
         // The whole window again: an edit, a reaction or a delete anywhere in it changes a view.
         const range = this.heldAt(low) ?? { from: low, to: this.rows.at(-1)?.seq ?? low };
         const high = this.rows.at(-1)?.seq ?? low;
@@ -1037,6 +1066,25 @@ export class TimelineWindow {
         }
       }
     }
+  }
+
+  /** Drops the first `count` rows (the shown ones keep their absolute indices). */
+  private dropTop(count: number): void {
+    this.rows = this.rows.slice(count);
+    this.firstIndex += count;
+    this.hasOlder = true;
+    this.atBottom = false;
+    if (this.visible !== null) {
+      this.visible = {
+        start: Math.max(0, this.visible.start - count),
+        end: Math.max(0, this.visible.end - count),
+      };
+    }
+  }
+
+  /** The list shows the window's last row (or has not said what it shows yet). */
+  private atEnd(): boolean {
+    return this.visible === null || this.visible.end >= this.rows.length - 1;
   }
 
   /** Position of the placement's row (the newest row without one). */

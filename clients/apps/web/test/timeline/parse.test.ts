@@ -172,7 +172,8 @@ describe('blocks', () => {
           ],
         ],
       },
-      { t: 'quote', c: [{ t: 'p', c: [text('q'), { t: 'br' }, text('lazy')] }] },
+      { t: 'quote', c: [{ t: 'p', c: [text('q')] }] },
+      { t: 'p', c: [text('lazy')] },
     ]);
     expect(parseBody('# Title\n---\n| a | b |')).toEqual<Block[]>([
       {
@@ -182,6 +183,53 @@ describe('blocks', () => {
     ]);
     expect(parseBody('    indented *code*')).toEqual<Block[]>([
       { t: 'p', c: [text('    indented '), { t: 'em', c: [text('code')] }] },
+    ]);
+  });
+
+  test('no lazy continuation: an unmarked line ends a list, a line without > ends a quote', () => {
+    // The finding's five lines (P20 (gl)): the total is a paragraph of its own, not the last item.
+    expect(
+      parseBody('Faturalar:\n- FT-1 10 TL\n- FT-2 20 TL\n- FT-3 30 TL\nToplam: 60 TL'),
+    ).toEqual<Block[]>([
+      { t: 'p', c: [text('Faturalar:')] },
+      {
+        t: 'list',
+        ordered: false,
+        start: 1,
+        items: [
+          [{ t: 'p', c: [text('FT-1 10 TL')] }],
+          [{ t: 'p', c: [text('FT-2 20 TL')] }],
+          [{ t: 'p', c: [text('FT-3 30 TL')] }],
+        ],
+      },
+      { t: 'p', c: [text('Toplam: 60 TL')] },
+    ]);
+    // What does not change: a line indented to the content stays in the item (a nested list by
+    // indent too), a blank line inside an item keeps it open, a quote of marked lines is one.
+    expect(parseBody('1. a\n   more\n   - b\n\n   c\n2. d')).toEqual<Block[]>([
+      {
+        t: 'list',
+        ordered: true,
+        start: 1,
+        items: [
+          [
+            { t: 'p', c: [text('a'), { t: 'br' }, text('more')] },
+            { t: 'list', ordered: false, start: 1, items: [[{ t: 'p', c: [text('b')] }]] },
+            { t: 'p', c: [text('c')] },
+          ],
+          [{ t: 'p', c: [text('d')] }],
+        ],
+      },
+    ]);
+    expect(parseBody('> a\n> b\n>\n> c\nafter')).toEqual<Block[]>([
+      {
+        t: 'quote',
+        c: [
+          { t: 'p', c: [text('a'), { t: 'br' }, text('b')] },
+          { t: 'p', c: [text('c')] },
+        ],
+      },
+      { t: 'p', c: [text('after')] },
     ]);
   });
 

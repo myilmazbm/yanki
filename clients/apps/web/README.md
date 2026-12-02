@@ -56,7 +56,9 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   yanıtı (gerekirse eski sayfalarını okuyarak) gösterir (P20 (gb)). Atlanan satır `aria-current`, etiketinde "aranan
   mesaj" ve renk dışı bir çerçeve taşır, listenin sekme durağı olur ve odağı alır; odak bir alandan ya da pencereden
   alınmaz. "En yeni mesajlara dön" ve atlamanın bitişi adresten `seq`'i kaldırır (geçmiş girdisinin yerine); Geri
-  düğmesi `seq`'li bir adrese dönerse yeniden atlar.
+  düğmesi `seq`'li bir adrese dönerse yeniden atlar. Mesajın içindeki bir uygulama adresi (aynı köken; mesaj bağlantısı,
+  sohbet, kanal ya da takım yolu; `src/text/appLink.ts`) aynı sekmede yönlendiriciyle izlenir ve mesaja atlar; öteki her
+  bağlantı yeni sekmede açılır (P20 (gi)).
 - **Konuşmanın adı** tek kuraldır (`data/hooks.ts`, P20 (fz)): DM'de karşıdaki kişi, grup ve kanalda başlık, Genel kanalda
   "Genel". Takım ağacının dışında (liste satırı ve menüsü, Ctrl+K, başlık, thread paneli, Etkinlik, arama, masaüstü
   bildirimi, kanal ayrıntıları) kanalın adından sonra soluk ikinci metin olarak takımın adı gelir: "Genel · Operasyon";
@@ -65,9 +67,14 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
 - **Zaman çizelgesi penceresi** `@yanki/hooks`'un `useTimeline`'ıdır: yalnız ana akış (kök ve düz mesajlar; thread yanıtı
   satır değildir, T1), mesaj görünümleri (kuyruktaki kendi düzenleme ya da silme hemen görünür), sınırlı (yaklaşık 200
   satır; ekrandan uzak satırlar büyüdüğü yönün karşısından düşer). Okunmamışı çok geride olan konuşma ilk okunmamış
-  mesajda, sayfa sayfa yüklenmeden açılır.
+  mesajda, sayfa sayfa yüklenmeden açılır. Pencere en yeni mesaja ulaşmıyorken gelen mesajlar "Yeni mesajlar var"
+  düğmesiyle söylenir; motor açık konuşmada büyük bir boşluğu atlarsa pencere en yenilere yerleşir ya da okuyucu yukarıdaysa
+  bu düğmeyi gösterir (P20 (gm), `docs/client-core.md`). "Konuşmanın başı" yalnız ilk satır çizilmişken okunur (P20 (gj)).
 - **Mesaj biçiminin tek ayrıştırıcısı** `src/text/format.ts`'tir: zaman çizelgesi düğümlerini çizer, liste satırı ve
-  bildirim metni (`src/text/plainText.ts`) aynı düğümlerden türetilir; mention belirteci her yerde tek kuralla okunur.
+  bildirim metni (`src/text/plainText.ts`) ile arama parçacığı (`features/search/snippet.ts`) aynı düğümlerden türetilir;
+  mention belirteci her yerde tek kuralla okunur. Blok kuralı (tembel devam yoktur, P20 (gl)) yalnız burada vardır: yazma
+  alanının önizlemesi yoktur, mention taraması (`features/composer/mentionText.ts`, çekirdeğin gönderim denetimi)
+  belirteç düzeyindedir ve blok kuralı taşımaz.
 - **Taslaklar** kullanıcının yerel deposundadır (`useDrafts()`, `Storage.kv`): yerel veriyi silen her yol (oturumu
   kapatma, iptal, sayfa açılışında bulunan iptal, başka kullanıcının girişi) onları da siler.
 - **Bildirim tercihi** tarayıcıda kullanıcı başına tutulur ve o kullanıcı açana kadar kapalıdır; gösterilmiş bildirimler

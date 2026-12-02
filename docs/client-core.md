@@ -817,6 +817,15 @@ değişiklik gelirse ilk işleme alındığı andaki satırları gösterir ve pe
 sonra). Bugünkü yerleştirmenin okuması ile aboneliği arasındaki yarışla (`changedWhilePlacing`) aynı türdendir. Thread
 panelinin penceresi tutulmaz. Ölçüsü `clients/tools/web-perf` (`--split` geçişin dökümünü verir).
 
+**Açık pencerenin altında kalan satırlar** (P20 (gm)). Konuşma açıkken motor büyük bir boşluğu atlarsa (uzun uyku ya da uzun
+çevrimdışılık; en yeni sayfa su işaretinin çok üstünden başlar, `H` onun altına çıkar) ya da görünürlük sınırı yükselirse
+pencerenin satırları hiçbir tutulan aralıkta kalmaz. Yeniden okuma bunu görür: hâlâ tutulan satırlar kalır, altındakiler
+düşer (geçmiş olmuşlardır, yukarı kaydırma onları yeniden okur). Okuyucu düşecek satırların üstündeyse onlar kalır,
+tutulanlar gider (aralarında atlanan boşluk vardır) ve pencere aşağıdaki gibi en yeniye uzanmaz. Satırların hepsi dışarıda kaldıysa ve pencere en yeni mesaja
+uzanıyorduysa, liste son satırı gösteriyorken (ya da henüz ne gösterdiğini söylemediyse) pencere en yeni mesajlara yeniden
+yerleştirilir: okuyucu zaten en yenideydi. Yukarı kaydırmış okuyucu yerini korur; pencere artık en yeniye uzanmaz
+(`hasNewer`), liste "Yeni mesajlar var" düğmesini gösterir ve `loadNewer` pencereyi en yeni mesajlara yerleştirir.
+
 ## Sonra
 
 - **Ağ farkındalığı:** `Platform.network` bağlanınca çevrimdışıyken boşuna deneme yapılmaz.

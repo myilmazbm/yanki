@@ -2,10 +2,13 @@
 // who is offered "everyone", a reply sent with its parent, nothing offered below feature level 3.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, beforeAll, expect, test } from 'vitest';
 import { Composer } from '../../src/features/composer/index.ts';
 import { fromWire, mentionQuery, toWire } from '../../src/features/composer/mentionText.ts';
-import { CONVERSATION, FakeChat, OTHER, providers, SELF } from '../timeline/chat.tsx';
+import { CONVERSATION, FakeChat, OTHER, providers, SELF, loadParts } from '../timeline/chat.tsx';
+
+// The lazy parts are loaded before any test renders one.
+beforeAll(loadParts);
 
 afterEach(cleanup);
 

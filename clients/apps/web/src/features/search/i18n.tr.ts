@@ -51,7 +51,7 @@ export default defineCatalog({
   moreFailed: 'Sonraki sonuçlar yüklenemedi.',
   cursorRefused: 'Sonraki sonuçlar artık okunamıyor; aramayı yeniden başlatın.',
   helpIntro:
-    'Bütün sözcükleri içeren mesajlar, yeniden eskiye sıralı gelir. Türkçe harfsiz yazmak da olur ("gorusme" "görüşme"yi bulur).',
+    'Bütün sözcükleri içeren mesajlar. Sonuçlar gün gün, yeniden eskiye gelir; bir günün içinde önce sözcüğün aynısını içerenler, sonra ekli biçimleri. Türkçe harfsiz yazmak da olur ("gorusme" "görüşme"yi bulur).',
   helpPhrase: '"proje planı": sözcükler yan yana ve bu sırayla.',
   helpFrom: 'from:ayşe ya da from:"Ayşe Yılmaz": bir kişinin mesajları.',
   helpIn: 'in:"Satış ekibi": yalnız bir konuşmada.',
