@@ -38,8 +38,7 @@ class HandDrivenResizeObserver {
   static reportScroller(): void {
     for (const observer of [...HandDrivenResizeObserver.all])
       for (const target of observer.targets)
-        if (target.matches('[data-virtuoso-scroller]'))
-          observer.callback([], observer);
+        if (target.matches('[data-virtuoso-scroller]')) observer.callback([], observer);
   }
 }
 
