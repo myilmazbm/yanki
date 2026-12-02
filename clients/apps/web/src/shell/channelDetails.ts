@@ -23,7 +23,8 @@ function historyIndex(router: RegisteredRouter): number {
  * page owns, on `/teams/<team>?channel=<id>&back=<route>` (it stays in the Teams part).
  */
 export function useOpenChannelDetails(): (teamId: string, channelId: string) => void {
-  const router = useRouter();
+  // Read at the click only: a header drawn outside a router (a component test) stays quiet.
+  const router = useRouter({ warn: false });
   return (teamId, channelId) => {
     const back: ChannelDetailsReturn = router.state.location.pathname.startsWith('/teams/')
       ? 'teams'
